@@ -185,11 +185,20 @@ internal class PostgresLogAccess(
     suspend fun replace(type: AggregateType, before: AccessWalk?, after: AccessWalk): Boolean = dispatcher.jdbc {
         dataSource.autoCommitted { connection ->
             granted(listOf(type)) {
-                connection.prepareStatement(tables.replaceWalk).use { update ->
+                val sql = if (before == null) PostgresAccessWalks.REPLACE_WHEN_ABSENT else PostgresAccessWalks.REPLACE_RECORDED
+                connection.prepareStatement(sql).use { update ->
                     update.setString(1, PostgresAccessWalks.textOf(after))
                     update.setString(2, context)
                     update.setString(3, type.name)
-                    update.setNullableString(4, before?.let(PostgresAccessWalks::textOf))
+                    if (before != null) {
+                        update.setString(4, before.schema)
+                        update.setInt(5, before.epoch)
+                        update.setString(6, PostgresAccessWalks.headsTextOf(before.heads))
+                        update.setNullableString(7, before.cursor)
+                        update.setLong(8, before.walked)
+                        update.setBoolean(9, before.completed)
+                        update.setInt(10, before.crossings)
+                    }
                     update.executeUpdate() == 1
                 }
             }

@@ -28,22 +28,34 @@ import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
+import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.runtime.health.StoreActivity
 import me.ahoo.wow.runtime.health.trackedLog
+import me.ahoo.wow.runtime.ledger.MaintenanceSkips
+import me.ahoo.wow.runtime.ledger.SkipLedger
+import me.ahoo.wow.runtime.ledger.UnreplayableHistoryException
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.observation.ObservedEvent
+import me.ahoo.wow.spi.observation.ObservedEvent.MaintenanceSkipped.Work
 import me.ahoo.wow.spi.subscription.LeaseGroup
+import me.ahoo.wow.spi.subscription.LeaseStore
+import me.ahoo.wow.spi.subscription.Member
+import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TestTimeSource
 
 /**
  * Epoch-fenced access walk invariants: idempotent `crossings` bumps during rolling deploys, `StoreActivity` forwarding
@@ -238,5 +250,103 @@ class AccessEpochFenceTest : AccessWalkingFixtures() {
             }
             activity.failingSince.assert().isEqualTo(StoreActivity.NONE)
             activity.lastError.assert().isNull()
+        }
+
+    @Test
+    fun `lapsed membership throws StorageUnavailableException instead of resolving retry or skipping stamp`(): Unit =
+        runBlocking {
+            val log = InMemoryEventLog()
+            val leases = InMemoryLeaseStore()
+            unstamped(log, listOf("d-1"), "sales")
+            val ref = type.ref("tenant", "d-1")
+            val ledger = InMemoryFailureLedger()
+            val skips = MaintenanceSkips("office", Work.ACCESS_WALK, { SkipLedger(ledger, log.partitions) })
+            val clock = TestTimeSource()
+            val walker = AccessWalking(
+                "office",
+                LeaseGroup.of("service", "office"),
+                "n-1",
+                listOf(model),
+                Kernel(log),
+                { log },
+                leases,
+                options,
+                skips = skips,
+                time = clock,
+            )
+            walker.enter(noHeartbeats)
+            log.replace(type, null, AccessWalk.first(AccessSchema.of(model), mapOf(0 to 1L), completed = true))
+                .assert().isTrue()
+
+            // Park d-1 in the skip ledger via a simulated domain failure.
+            val walkSubscription = SubscriptionId("office", MaintenanceSkips.ACCESS_WALK)
+            skips.attempt(ref) { throw UnreplayableHistoryException(ref, IllegalStateException("poison")) }
+                .assert().isFalse()
+            ledger.count(walkSubscription, 10).assert().isEqualTo(1)
+
+            // Lapse membership past 2/3 of memberTtl.
+            clock += options.memberTtl
+            walker.membership.held.assert().isFalse()
+
+            // retry, stampRetried, and stampCurrent must all throw StorageUnavailableException — NEVER resolve/skip.
+            assertThrows<StorageUnavailableException> { walker.retry(ref) }
+            ledger.count(walkSubscription, 10).assert().isEqualTo(1)
+            assertThrows<StorageUnavailableException> { walker.stampRetried(ref) }
+            assertThrows<StorageUnavailableException> {
+                walker.stampCurrent(model, ref, ObservedEvent.AccessStamped.Cause.CATCH_UP)
+            }
+            log.read(ref).toList().single().access.assert().isNull()
+        }
+
+    @Test
+    fun `ModelMembership runs onReenter after a slow heartbeat and keeps held false if onReenter fails`(): Unit =
+        runBlocking {
+            val clock = TestTimeSource()
+            val slowNext = AtomicBoolean(false)
+            val backing = InMemoryLeaseStore()
+            val slowLeases = object : LeaseStore by backing {
+                override suspend fun heartbeat(
+                    service: String,
+                    node: String,
+                    address: String,
+                    ttl: Duration,
+                    groups: Set<String>,
+                    membership: String,
+                ): Member = backing.heartbeat(service, node, address, ttl, groups, membership).also {
+                    if (slowNext.get()) {
+                        clock += ttl
+                    }
+                }
+            }
+            val membership = ModelMembership(
+                LeaseGroup.of("service", "office"),
+                "n-1",
+                listOf(model),
+                slowLeases,
+                30.seconds,
+                time = clock,
+            )
+            val reentered = AtomicInteger()
+            var failReenter = true
+            membership.onReenter {
+                reentered.incrementAndGet()
+                if (failReenter) throw StorageUnavailableException("store down")
+            }
+            membership.heartbeat()
+            membership.held.assert().isTrue()
+
+            // Heartbeat starts while held is true, but takes >= ttl so held lapses mid-call.
+            // onReenter must fire, and because it throws, held must stay false.
+            slowNext.set(true)
+            assertThrows<StorageUnavailableException> { membership.heartbeat() }
+            reentered.get().assert().isEqualTo(1)
+            membership.held.assert().isFalse()
+
+            // Once onReenter succeeds, held recovers to true.
+            slowNext.set(false)
+            failReenter = false
+            membership.heartbeat()
+            reentered.get().assert().isEqualTo(2)
+            membership.held.assert().isTrue()
         }
 }

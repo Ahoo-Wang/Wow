@@ -123,7 +123,7 @@ class IncompleteSnapshotQueriesTest {
     fun `queries should tell the table is rebuilding while N's snapshot is stored`(): Unit = runBlocking {
         val upgraded = snapshottedByN()
         upgraded.snapshotStatus.rebuilding(ORDER).assert().isTrue()
-        snapshots.rebuilds!!.pending(ORDER, 1, limit = 10).map { it.id }.assert().containsExactly(DISCOUNTED)
+        snapshots.rebuilds!!.pending(ORDER, 1, limit = 10).map { it.ref.id }.assert().containsExactly(DISCOUNTED)
     }
 
     /**

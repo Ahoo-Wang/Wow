@@ -87,7 +87,7 @@ internal class AccessWalkClaims(
      * Bumps `crossings` once on every existing foreign-schema walk at node startup (after entering [membership], before
      * admitting commands) so any in-flight completion CAS fails atomically, and learns initial claim epochs.
      */
-    suspend fun bumpForeign() {
+    suspend fun bumpForeign(throwOnFailure: Boolean = false) {
         schemas.forEach { (type, schema) ->
             try {
                 val walks = walksOf(type) ?: return@forEach
@@ -105,9 +105,10 @@ internal class AccessWalkClaims(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (
-                @Suppress("TooGenericExceptionCaught") // Best-effort startup bump; maintenance retries.
+                @Suppress("TooGenericExceptionCaught") // Best-effort startup bump; required on re-entry.
                 failure: Exception,
             ) {
+                if (throwOnFailure) throw failure
                 logger.warn(failure) {
                     "Could not check foreign access walk of $type on startup; maintenance retries."
                 }

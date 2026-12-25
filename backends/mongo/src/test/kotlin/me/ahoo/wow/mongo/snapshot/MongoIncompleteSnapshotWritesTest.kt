@@ -59,8 +59,8 @@ class MongoIncompleteSnapshotWritesTest {
         MongoSnapshotWrites.clearGuardOf(complete, null).assert().isNull()
         MongoSnapshotWrites.clearGuardOf(complete, 6).assert().isNull()
         MongoSnapshotWrites.clearGuardOf(incomplete, 5).assert().isNull()
-        val guard = MongoSnapshotWrites.clearGuardOf(complete, 5) as BsonDocument
+        val guard = MongoSnapshotWrites.clearGuardOf(complete, 3) as BsonDocument
         guard.getString(SCHEMA_FINGERPRINT).value.assert().isEqualTo(complete.schemaFingerprint)
-        guard[STALE_VERSION].assert().isEqualTo(BsonDocument("\$lte", BsonInt32(5)))
+        guard[STALE_VERSION].assert().isEqualTo(BsonInt32(3))
     }
 }

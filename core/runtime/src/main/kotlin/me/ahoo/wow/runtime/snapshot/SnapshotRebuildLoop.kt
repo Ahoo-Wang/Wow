@@ -167,6 +167,11 @@ internal class SnapshotRebuildLoop(
                     releaseLease = true
                     return null
                 }
+                if (scan.cleanForeign && membership.foreign(type)) {
+                    cursors.remove(key)
+                    releaseLease = true
+                    return null
+                }
                 if (scan.isCleanFor(claim)) {
                     val latest = rebuilds.table(type)
                     if (latest == null) {
@@ -291,7 +296,8 @@ internal class SnapshotRebuildLoop(
         if (stored.tag != pending.tag) return Rewrite.SKIPPED
         val improves = stored.version < record.version ||
             stored.stateRevision != record.stateRevision ||
-            record.lacksLessThan(stored)
+            record.lacksLessThan(stored) ||
+            (stored.access != record.access && !stored.lacksLessThan(record))
         val written = improves && rebuilds.rewrite(record, pending.tag)
         return if (written) Rewrite.WRITTEN_INCOMPLETE else Rewrite.LEFT_INCOMPLETE
     }
@@ -322,7 +328,8 @@ internal class SnapshotRebuildLoop(
 
         private var cleanEpoch: Int = 0
         private var cleanMarks: Long = -1L
-        private var cleanForeign: Boolean = false
+        var cleanForeign: Boolean = false
+            private set
 
         fun beginClean(table: SnapshotTable, foreign: Boolean) {
             cleanEpoch = table.epoch

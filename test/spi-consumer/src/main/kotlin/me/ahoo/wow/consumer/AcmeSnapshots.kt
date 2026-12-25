@@ -144,7 +144,8 @@ class AcmeSnapshotStore(private val queries: InMemoryQueryStorage) : SnapshotSto
 
     private fun applySave(stored: Stored?, clean: SnapshotRecord): Pair<SnapshotSaveOutcome, Stored> {
         if (stored == null) {
-            return SnapshotSaveOutcome.Written to Stored(clean, staleOf(clean))
+            val inserted = Stored(clean, staleOf(clean))
+            return writtenOutcome(inserted) to inserted
         }
         if (clean.version > stored.snapshot.version) {
             return applyNewerVersion(stored, clean)
@@ -167,8 +168,12 @@ class AcmeSnapshotStore(private val queries: InMemoryQueryStorage) : SnapshotSto
             val stale = maxOf(stored.staleVersion ?: 0, clean.version)
             return SnapshotSaveOutcome.WrittenPending to Stored(clean, stale)
         }
-        return SnapshotSaveOutcome.Written to stored.replacedBy(clean)
+        val next = stored.replacedBy(clean)
+        return writtenOutcome(next) to next
     }
+
+    private fun writtenOutcome(stored: Stored): SnapshotSaveOutcome =
+        if (stored.staleVersion != null) SnapshotSaveOutcome.WrittenPending else SnapshotSaveOutcome.Written
 
     override suspend fun load(ref: AggregateRef): SnapshotRecord? = snapshots[ref]?.record()
 

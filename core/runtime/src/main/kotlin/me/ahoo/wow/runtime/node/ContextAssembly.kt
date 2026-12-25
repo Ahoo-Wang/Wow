@@ -208,8 +208,8 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
         membership.onReenter {
             accessEpochs.clear()
             snapshotEpochs.clear()
-            maintenance?.bumpForeign()
-            stamping.walking?.bumpForeign()
+            maintenance?.bumpForeign(throwOnFailure = true)
+            stamping.walking?.bumpForeign(throwOnFailure = true)
         }
         val builtIns = snapshots.map { it.subscription } + stamping.subscription +
             listOfNotNull(maintenance?.rebuildSubscription, keys?.subscription)

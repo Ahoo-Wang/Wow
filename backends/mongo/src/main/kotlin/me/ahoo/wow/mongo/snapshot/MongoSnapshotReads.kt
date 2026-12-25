@@ -74,6 +74,12 @@ internal object MongoSnapshotReads {
         Projections.excludeId(),
     )
 
+    /** What a refused save inspects to classify `Refused` vs `RefusedPending` or detect a rollback retry race. */
+    val BEFORE_REFUSE_PROJECTION: Bson = Projections.fields(
+        Projections.include(VERSION, STATE_REVISION, CLAIM_EPOCH, STALE_VERSION),
+        Projections.excludeId(),
+    )
+
     /** The keys of [tenantId]'s snapshots: one range of `_id`. */
     fun tenantKeys(tenantId: String): Bson = Filters.and(
         Filters.gt(ID, BsonDocument(KEY_TENANT, BsonString(tenantId)).append(KEY_AGGREGATE, BsonMinKey())),

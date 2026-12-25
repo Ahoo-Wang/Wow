@@ -21,14 +21,11 @@ import com.mongodb.client.MongoCollection
 import com.mongodb.client.MongoDatabase
 import com.mongodb.client.model.BulkWriteOptions
 import com.mongodb.client.model.Filters
-import com.mongodb.client.model.FindOneAndUpdateOptions
 import com.mongodb.client.model.IndexOptions
 import com.mongodb.client.model.Indexes
-import com.mongodb.client.model.ReturnDocument
 import com.mongodb.client.model.Sorts
 import com.mongodb.client.model.UpdateOneModel
 import com.mongodb.client.model.UpdateOptions
-import com.mongodb.client.model.Updates
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.currentCoroutineContext
@@ -45,7 +42,6 @@ import me.ahoo.wow.mongo.MongoSharding
 import me.ahoo.wow.mongo.MongoShards
 import me.ahoo.wow.mongo.MongoStoreProvider
 import me.ahoo.wow.mongo.MongoTimeouts
-import me.ahoo.wow.mongo.conditionalUpsert
 import me.ahoo.wow.mongo.forEachClosing
 import me.ahoo.wow.mongo.mapClosing
 import me.ahoo.wow.mongo.mongo
@@ -203,55 +199,7 @@ class MongoSnapshotStore(
     override suspend fun save(snapshot: SnapshotRecord): SnapshotSaveOutcome = dispatcher.mongo {
         require(snapshot.ref.type.context == context) { "${snapshot.ref} is not in context $context." }
         val snapshots = collectionOf(snapshot.ref.type.name) ?: return@mongo SnapshotSaveOutcome.Refused
-        MongoFailures.refusing("the snapshot of ${snapshot.ref}") { saveNow(snapshots, snapshot) }
-    }
-
-    /**
-     * Version- and epoch-guarded save of [snapshot]: returns [SnapshotSaveOutcome.WrittenPending] when written with a
-     * non-null `stale_version` (lower-epoch overwrite, incomplete snapshot, or stale mark above version),
-     * [SnapshotSaveOutcome.Written] when written clean, [SnapshotSaveOutcome.RefusedPending] when refused and marked
-     * stale (higher state revision, existing stale mark, or strictly lower `claim_epoch` than a claimed writer), and
-     * [SnapshotSaveOutcome.Refused] otherwise.
-     */
-    private fun saveNow(snapshots: MongoCollection<Document>, snapshot: SnapshotRecord): SnapshotSaveOutcome {
-        val update = MongoSnapshotWrites.updateOf(snapshot)
-        var priorStale: Number? = null
-        var priorEpoch = 0
-        val written = conditionalUpsert { upsert ->
-            val before = snapshots.findOneAndUpdate(
-                MongoSnapshotWrites.guardOf(snapshot),
-                update,
-                FindOneAndUpdateOptions().upsert(upsert)
-                    .projection(MongoSnapshotReads.BEFORE_SAVE_PROJECTION)
-                    .returnDocument(ReturnDocument.BEFORE),
-            )
-            priorStale = before?.get(STALE_VERSION) as Number?
-            priorEpoch = (before?.get(CLAIM_EPOCH) as Number?)?.toInt() ?: 0
-            before != null || upsert
-        }
-        if (written) {
-            if (snapshot.epoch < priorEpoch) {
-                if (!snapshot.incomplete && (priorStale == null || priorStale.toLong() < snapshot.version)) {
-                    snapshots.updateOne(
-                        MongoSnapshotWrites.lowerEpochMarkGuardOf(snapshot),
-                        Updates.max(STALE_VERSION, snapshot.version),
-                    )
-                }
-                return SnapshotSaveOutcome.WrittenPending
-            }
-            if (snapshot.incomplete || (priorStale != null && priorStale.toLong() > snapshot.version)) {
-                return SnapshotSaveOutcome.WrittenPending
-            }
-            MongoSnapshotWrites.clearGuardOf(snapshot, priorStale)?.let {
-                snapshots.updateOne(it, Updates.unset(STALE_VERSION))
-            }
-            return SnapshotSaveOutcome.Written
-        }
-        val marked = snapshots.updateOne(
-            MongoSnapshotWrites.refusedPendingGuardOf(snapshot),
-            MongoSnapshotWrites.markRefusedStaleUpdate(snapshot),
-        ).matchedCount > 0
-        return if (marked) SnapshotSaveOutcome.RefusedPending else SnapshotSaveOutcome.Refused
+        MongoFailures.refusing("the snapshot of ${snapshot.ref}") { MongoSnapshotWrites.saveNow(snapshots, snapshot) }
     }
 
     /**
@@ -377,7 +325,7 @@ class MongoSnapshotStore(
 
     /** [snapshot] saved alone, as [save] saves it: one the store can never take fails alone, refused. */
     private fun alone(snapshots: MongoCollection<Document>, snapshot: SnapshotRecord): SnapshotSaveOutcome = try {
-        MongoFailures.refusing("the snapshot of ${snapshot.ref}") { saveNow(snapshots, snapshot) }
+        MongoFailures.refusing("the snapshot of ${snapshot.ref}") { MongoSnapshotWrites.saveNow(snapshots, snapshot) }
     } catch (refused: StorageRefusedException) {
         SnapshotSaveOutcome.Failed(refused)
     }

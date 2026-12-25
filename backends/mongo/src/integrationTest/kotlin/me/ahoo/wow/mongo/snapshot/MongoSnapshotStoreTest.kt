@@ -473,8 +473,45 @@ class MongoSnapshotStoreTest : SnapshotStoreSpec() {
                 runBlocking { store.saveAll(listOf(of("s2", 1), of("s3", 2))) }
             }
             third.assert().containsExactly(SnapshotSaveOutcome.Refused, SnapshotSaveOutcome.Written)
-            refused.map { it.name }.assert().containsExactly("update", "findAndModify", "findAndModify", "update")
+            refused.map { it.name }.assert().containsExactly(
+                "update",
+                "findAndModify",
+                "findAndModify",
+                "findAndModify",
+            )
         }
+
+    /** A rollback rewrite lowering `state_revision` between Step 1 and Step 2 of `saveNow` retries instead of refusing. */
+    @Test
+    fun `a save racing with a rollback rewrite retries and writes instead of answering Refused`(): Unit = runBlocking {
+        val context = MongoLogFixture.newContext()
+        val store = store(context)
+        val type = AggregateType(context, "aggregate")
+        val v5Rev2 = snapshot("rb-1", 5, aggregate = type).copyWith(stateRevision = 2, epoch = 2)
+        store.save(v5Rev2).assert().isEqualTo(SnapshotSaveOutcome.Written)
+        val beforeTag = checkNotNull(store.load(v5Rev2.ref)).tag
+        val v5Rev1Rebuilt = v5Rev2.copyWith(stateRevision = 1, epoch = 3)
+        val v6Rev1 = v5Rev2.copyWith(version = 6, stateRevision = 1, epoch = 3)
+
+        var raced = 0
+        heldRefuseMarks = {
+            if (raced++ == 0) {
+                runBlocking { store.rewrite(v5Rev1Rebuilt, beforeTag).assert().isTrue() }
+            }
+        }
+        try {
+            MongoSnapshotStore(gatedClient, MongoLogFixture.DATABASE, context)
+                .save(v6Rev1).assert().isEqualTo(SnapshotSaveOutcome.Written)
+        } finally {
+            heldRefuseMarks = {}
+        }
+        raced.assert().isEqualTo(1)
+        val stored = checkNotNull(store.load(v6Rev1.ref))
+        stored.version.assert().isEqualTo(6)
+        stored.stateRevision.assert().isEqualTo(1)
+        stored.epoch.assert().isEqualTo(3)
+        stored.staleVersion.assert().isNull()
+    }
 
     @Test
     fun `a batch's snapshot whose state cannot be BSON fails alone`(): Unit = runBlocking {
@@ -708,10 +745,14 @@ class MongoSnapshotStoreTest : SnapshotStoreSpec() {
         @Volatile
         var heldClears: () -> Unit = {}
 
+        /** What [gatedClient] calls before the refused-save pipeline `findAndModify` on a snapshot. */
+        @Volatile
+        var heldRefuseMarks: () -> Unit = {}
+
         /**
-         * A client whose writes to [MongoSnapshotStore.TABLES] each call [heldWrites] first, and its updates of a
-         * snapshot [heldClears]: the driver announces a command on the thread that sends it, before it sends it, and
-         * waits while the listener runs.
+         * A client whose writes to [MongoSnapshotStore.TABLES] each call [heldWrites] first, its updates of a
+         * snapshot [heldClears], and its refused-save pipeline [heldRefuseMarks]: the driver announces a command on the
+         * thread that sends it, before it sends it, and waits while the listener runs.
          */
         val gatedClient: MongoClient by lazy {
             MongoClients.create(
@@ -726,6 +767,10 @@ class MongoSnapshotStoreTest : SnapshotStoreSpec() {
                                     if (event.commandName in RECORD_WRITES) heldWrites()
                                 } else if (event.commandName == "update") {
                                     heldClears()
+                                } else if (event.commandName == "findAndModify" &&
+                                    event.command["update"]?.isArray == true
+                                ) {
+                                    heldRefuseMarks()
                                 }
                             }
                         },

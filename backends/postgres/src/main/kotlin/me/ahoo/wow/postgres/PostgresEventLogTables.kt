@@ -70,13 +70,6 @@ internal class PostgresEventLogTables(val context: String) {
     val walk = "SELECT access_walk FROM $REGISTRY WHERE context = ? AND aggregate = ?"
 
     /**
-     * Whole-record compare-and-set on an aggregate type's access walk: new walk, context, aggregate, expected walk
-     * (null when none is recorded yet). Concurrent claims and advances serialize on the registry row.
-     */
-    val replaceWalk = "UPDATE $REGISTRY SET access_walk = ?::jsonb WHERE context = ? AND aggregate = ? " +
-        "AND access_walk IS NOT DISTINCT FROM ?::jsonb"
-
-    /**
      * Records an aggregate table: context, aggregate, table, and the walk its creation records (null when the log
      * serves no schema for the aggregate). An existing record is kept, its walk with it.
      */

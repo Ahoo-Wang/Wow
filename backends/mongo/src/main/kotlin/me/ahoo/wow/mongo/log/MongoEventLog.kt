@@ -648,13 +648,6 @@ class MongoEventLog(
 
         /** A registry document's access walk: `{schema, epoch, heads: {partition: head}, cursor, walked, completed, crossings}`. */
         const val ACCESS_WALK = "access_walk"
-        const val SCHEMA = "schema"
-        const val EPOCH = "epoch"
-        const val HEADS = "heads"
-        const val CURSOR = "cursor"
-        const val WALKED = "walked"
-        const val COMPLETED = "completed"
-        const val CROSSINGS = "crossings"
         const val TRANSPORT = "transport"
         const val CONTEXT = "context"
         const val EVENTS = "events"

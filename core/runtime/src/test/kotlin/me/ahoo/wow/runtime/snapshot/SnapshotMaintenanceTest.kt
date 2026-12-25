@@ -387,17 +387,17 @@ class SnapshotMaintenanceTest {
             )
             val maintenance = maintenance(2, store, options = options)
             maintenance.prepare()
-            // A node of revision 3, alive, claims the table just before the scan from the first that would end it.
-            leases.heartbeat(
-                GROUP.service,
-                "three",
-                "three:8080",
-                1.hours,
-                groups = setOf(ModelMembership.groupOf(type, 3, "")),
-                membership = "${GROUP.name}#model",
-            )
+            // A node of revision 3 arrives and claims the table just before the scan from the first that would end it.
             store.beforeScan = { after ->
                 if (after == null && store.scans.isNotEmpty()) {
+                    leases.heartbeat(
+                        GROUP.service,
+                        "three",
+                        "three:8080",
+                        1.hours,
+                        groups = setOf(ModelMembership.groupOf(type, 3, "")),
+                        membership = "${GROUP.name}#model",
+                    )
                     val current = checkNotNull(store.memory.table(type))
                     store.memory.replace(type, current, current.claimed(3, ""))
                 }

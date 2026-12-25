@@ -110,10 +110,18 @@ abstract class SnapshotRebuildSpec {
         val second = start("node-2", revision = 2)
         // Backfilled already: node-1 met the table on a fresh store with an empty log, which its subscription wrote
         // from the beginning.
-        table(A).assert()
-            .isEqualTo(
-                SnapshotTable(2, epoch = 2, rebuilding = true, backfilled = true, fill = SnapshotFill.SUBSCRIPTION),
+        table(A).let {
+            it.assert().isEqualTo(
+                SnapshotTable(
+                    2,
+                    epoch = 2,
+                    rebuilding = true,
+                    backfilled = true,
+                    fill = SnapshotFill.SUBSCRIPTION,
+                    marks = it.marks,
+                ),
             )
+        }
         second.snapshotStatus.rebuilding(type).assert().isTrue()
         // The write side does not read a snapshot of another revision back: it replays the log.
         add(second, IDS.first(), 1)
@@ -122,9 +130,18 @@ abstract class SnapshotRebuildSpec {
             maintain(second)
             !table(A).catchingUp
         }
-        table(A).assert().isEqualTo(
-            SnapshotTable(2, epoch = 2, rebuilding = false, backfilled = true, fill = SnapshotFill.SUBSCRIPTION),
-        )
+        table(A).let {
+            it.assert().isEqualTo(
+                SnapshotTable(
+                    2,
+                    epoch = 2,
+                    rebuilding = false,
+                    backfilled = true,
+                    fill = SnapshotFill.SUBSCRIPTION,
+                    marks = it.marks,
+                ),
+            )
+        }
         snapshot(A, IDS.first())!!.assertCounter(revision = 2, version = 3, total = 5, adds = 3)
         IDS.drop(1).forEach { snapshot(A, it)!!.assertCounter(revision = 2, version = 2, total = 4, adds = 2) }
         second.snapshotStatus.rebuilding(type).assert().isFalse()
@@ -147,7 +164,10 @@ abstract class SnapshotRebuildSpec {
             // The old node still takes commands; whichever node writes their snapshots, none goes back to revision 1.
             IDS.forEach { add(old, it, 1) }
             maintain(old)
-            table(A).assert().isEqualTo(table(A).copyWith(revision = 2, rebuilding = true))
+            table(A).let {
+                it.revision.assert().isEqualTo(2)
+                it.rebuilding.assert().isTrue()
+            }
             eventually {
                 // The old node keeps the table rebuilding on each of its runs: its refused saves leave stale marks.
                 maintain(old)
@@ -170,7 +190,10 @@ abstract class SnapshotRebuildSpec {
             // The rollback: the new revision is gone, a node of the old one starts and rebuilds back.
             new.stop()
             val back = start("old-2", revision = 1)
-            table(A).assert().isEqualTo(table(A).copyWith(revision = 1, rebuilding = true))
+            table(A).let {
+                it.revision.assert().isEqualTo(1)
+                it.rebuilding.assert().isTrue()
+            }
             eventually {
                 maintain(back)
                 !table(A).rebuilding

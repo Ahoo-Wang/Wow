@@ -133,7 +133,7 @@ class SnapshotMaintenance(
         if (ownsMembership) {
             membership.onReenter {
                 epochs.clear()
-                bumpForeign()
+                bumpForeign(throwOnFailure = true)
             }
         }
     }
@@ -177,8 +177,9 @@ class SnapshotMaintenance(
     }
 
     /**
-     * Heartbeats this node's model membership once, claims every target's table at this node's model, and returns
-     * backfill subscriptions for targets whose store subscription is already past the log's beginning.
+     * Heartbeats this node's model membership once (when owned by this maintenance), claims every target's table at
+     * this node's model, and returns backfill subscriptions for targets whose store subscription is already past the
+     * log's beginning.
      */
     suspend fun prepare(): List<SnapshotSubscription> {
         if (ownsMembership) {
@@ -195,7 +196,7 @@ class SnapshotMaintenance(
         type: AggregateType,
         members: List<Member>,
     ): SnapshotSubscription? {
-        val table = claim(store, type, members)
+        val table = claim(store, type)
         if (table.backfilled || table.removed) {
             return null
         }
@@ -209,7 +210,7 @@ class SnapshotMaintenance(
      * bumps `marks` on any target table claimed by a foreign model so an in-flight seal on another node is broken
      * before this node's first write, and learns own/foreign epochs.
      */
-    suspend fun bumpForeign() {
+    suspend fun bumpForeign(throwOnFailure: Boolean = false) {
         stored.forEach { (store, types) ->
             val storeRebuilds = rebuildsOf(store)
             types.forEach { type ->
@@ -225,9 +226,10 @@ class SnapshotMaintenance(
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (
-                    @Suppress("TooGenericExceptionCaught") // Best-effort startup bump; maintenance retries.
+                    @Suppress("TooGenericExceptionCaught") // Best-effort startup bump; required on re-entry.
                     failure: Exception,
                 ) {
+                    if (throwOnFailure) throw failure
                     logger.warn(failure) {
                         "Could not check foreign snapshot claim of $type in $store on startup; maintenance retries."
                     }
@@ -287,13 +289,12 @@ class SnapshotMaintenance(
             types.any { type -> tables[store to type]?.let { it.backfilled || it.removed } != true }
         }
         val heads = if (catchingUp) heads() else null
-        val members = membership.members()
-        stored.forEach { (store, types) -> types.forEach { type -> maintainTable(store, type, members) } }
+        stored.forEach { (store, types) -> types.forEach { type -> maintainTable(store, type) } }
         previousHeads = heads?.let { round to it }
     }
 
-    private suspend fun maintainTable(store: String, type: AggregateType, members: List<Member>) {
-        val table = claim(store, type, members)
+    private suspend fun maintainTable(store: String, type: AggregateType) {
+        val table = claim(store, type)
         if (table.removed) {
             return
         }
@@ -452,11 +453,11 @@ class SnapshotMaintenance(
     }
 
     /** Claims [type]'s table in [store] at this node's `(stateRevision, accessSchema)` using prepare + replace CAS. */
-    private suspend fun claim(store: String, type: AggregateType, members: List<Member>): SnapshotTable {
+    private suspend fun claim(store: String, type: AggregateType): SnapshotTable {
         val revision = revisionOf(type)
         val schema = accessSchemas.getValue(type)
         val storeRebuilds = rebuildsOf(store)
-        val recorded = claimLoop(store, type, revision, schema, storeRebuilds, members)
+        val recorded = claimLoop(store, type, revision, schema, storeRebuilds)
         val claimed = generations.claimed(store, type, storeRebuilds, recorded)
         epochs.learn(store to type, claimed.epoch, matchesModel(type, claimed))
         tables[store to type] = claimed
@@ -473,7 +474,6 @@ class SnapshotMaintenance(
         revision: Int,
         schema: String,
         storeRebuilds: SnapshotRebuildStore,
-        members: List<Member>,
     ): SnapshotTable {
         repeat(MAX_CAS_ATTEMPTS) {
             val table = storeRebuilds.table(type)

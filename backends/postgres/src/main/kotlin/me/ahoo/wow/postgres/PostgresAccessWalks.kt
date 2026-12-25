@@ -24,6 +24,12 @@ import me.ahoo.wow.spi.json.WowJson
 internal object PostgresAccessWalks {
     private val json = WowJson.mapper
 
+    fun headsTextOf(heads: Map<Int, Long>): String {
+        val node = json.createObjectNode()
+        heads.toSortedMap().forEach { (partition, head) -> node.put(partition.toString(), head) }
+        return json.writeValueAsString(node)
+    }
+
     fun textOf(walk: AccessWalk): String {
         val node = json.createObjectNode()
             .put(SCHEMA, walk.schema)
@@ -49,6 +55,26 @@ internal object PostgresAccessWalks {
             crossings = node.get(CROSSINGS)?.asInt() ?: 0,
         )
     }
+
+    /** Compare-and-set SQL when no walk is recorded yet: new walk, context, aggregate. */
+    const val REPLACE_WHEN_ABSENT =
+        "UPDATE ${PostgresEventLogTables.REGISTRY} SET access_walk = ?::jsonb " +
+            "WHERE context = ? AND aggregate = ? AND access_walk IS NULL"
+
+    /**
+     * Field-level compare-and-set SQL on a recorded walk: compares every known field individually (with defaults for
+     * pre-10.0 rows) so future post-GA JSONB fields do not break CAS.
+     */
+    const val REPLACE_RECORDED =
+        "UPDATE ${PostgresEventLogTables.REGISTRY} SET access_walk = ?::jsonb " +
+            "WHERE context = ? AND aggregate = ? AND access_walk IS NOT NULL " +
+            "AND access_walk->>'schema' = ? " +
+            "AND COALESCE((access_walk->>'epoch')::integer, 1) = ? " +
+            "AND access_walk->'heads' = ?::jsonb " +
+            "AND access_walk->>'cursor' IS NOT DISTINCT FROM ? " +
+            "AND (access_walk->>'walked')::bigint = ? " +
+            "AND (access_walk->>'completed')::boolean = ? " +
+            "AND COALESCE((access_walk->>'crossings')::integer, 0) = ?"
 
     private const val SCHEMA = "schema"
     private const val EPOCH = "epoch"

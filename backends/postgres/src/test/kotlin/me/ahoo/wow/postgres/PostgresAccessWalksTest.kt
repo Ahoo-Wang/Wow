@@ -45,20 +45,28 @@ class PostgresAccessWalksTest {
     }
 
     @Test
-    fun `replace fences every write on the full expected walk or null when none is recorded`(): Unit = runBlocking {
+    fun `replace fences every write on each known walk field or null when none is recorded`(): Unit = runBlocking {
         val type = AggregateType("shop", "order")
         val tables = PostgresEventLogTables("shop")
-        val bound = linkedMapOf<Int, String?>()
+        val bound = linkedMapOf<Int, Any?>()
+        var lastSql = ""
         var updated = 1
         val statement = mockk<PreparedStatement>(relaxed = true) {
             every { setString(any(), any()) } answers { bound[firstArg()] = secondArg() }
+            every { setInt(any(), any()) } answers { bound[firstArg()] = secondArg() }
+            every { setLong(any(), any()) } answers { bound[firstArg()] = secondArg() }
+            every { setBoolean(any(), any()) } answers { bound[firstArg()] = secondArg() }
             every { setNull(any(), Types.VARCHAR) } answers { bound[firstArg()] = null }
             every { executeUpdate() } answers { updated }
         }
         val connection = mockk<Connection>(relaxed = true) {
             answersSession()
             every { autoCommit } returns true
-            every { prepareStatement(tables.replaceWalk) } returns statement
+            every { prepareStatement(any<String>()) } answers {
+                lastSql = firstArg()
+                bound.clear()
+                statement
+            }
         }
         val dataSource = mockk<DataSource> {
             every { this@mockk.connection } returns connection
@@ -67,15 +75,23 @@ class PostgresAccessWalksTest {
 
         val first = AccessWalk.first("region:string", mapOf(0 to 1L))
         access.replace(type, before = null, after = first).assert().isTrue()
+        lastSql.assert().isEqualTo(PostgresAccessWalks.REPLACE_WHEN_ABSENT)
         bound[1].assert().isEqualTo(PostgresAccessWalks.textOf(first))
         bound[2].assert().isEqualTo("shop")
         bound[3].assert().isEqualTo("order")
-        bound[4].assert().isNull()
+        bound.containsKey(4).assert().isFalse()
 
         val next = first.copy(cursor = "3:a-1t", walked = 1)
         access.replace(type, before = first, after = next).assert().isTrue()
+        lastSql.assert().isEqualTo(PostgresAccessWalks.REPLACE_RECORDED)
         bound[1].assert().isEqualTo(PostgresAccessWalks.textOf(next))
-        bound[4].assert().isEqualTo(PostgresAccessWalks.textOf(first))
+        bound[4].assert().isEqualTo(first.schema)
+        bound[5].assert().isEqualTo(first.epoch)
+        bound[6].assert().isEqualTo(PostgresAccessWalks.headsTextOf(first.heads))
+        bound[7].assert().isNull()
+        bound[8].assert().isEqualTo(first.walked)
+        bound[9].assert().isEqualTo(first.completed)
+        bound[10].assert().isEqualTo(first.crossings)
 
         updated = 0
         access.replace(type, before = first, after = next).assert().isFalse()

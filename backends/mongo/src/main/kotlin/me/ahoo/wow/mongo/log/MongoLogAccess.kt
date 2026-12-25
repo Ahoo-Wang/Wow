@@ -34,18 +34,11 @@ import me.ahoo.wow.mongo.log.MongoEventLog.Companion.ACCESS_KEY
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.ACCESS_VERSION
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.ACCESS_WALK
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.AGGREGATE_ID
-import me.ahoo.wow.mongo.log.MongoEventLog.Companion.COMPLETED
-import me.ahoo.wow.mongo.log.MongoEventLog.Companion.CROSSINGS
-import me.ahoo.wow.mongo.log.MongoEventLog.Companion.CURSOR
-import me.ahoo.wow.mongo.log.MongoEventLog.Companion.EPOCH
-import me.ahoo.wow.mongo.log.MongoEventLog.Companion.HEADS
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.ID
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.PARTITION
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.REGISTRY
-import me.ahoo.wow.mongo.log.MongoEventLog.Companion.SCHEMA
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.TENANT_ID
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.VERSION
-import me.ahoo.wow.mongo.log.MongoEventLog.Companion.WALKED
 import me.ahoo.wow.mongo.mongo
 import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessWalk
@@ -318,6 +311,14 @@ internal class MongoLogAccess(
 
         /** Ends the partition of an [aggregates] cursor. */
         private const val CURSOR_PARTITION = "/"
+
+        private const val SCHEMA = "schema"
+        private const val EPOCH = "epoch"
+        private const val HEADS = "heads"
+        private const val CURSOR = "cursor"
+        private const val WALKED = "walked"
+        private const val COMPLETED = "completed"
+        private const val CROSSINGS = "crossings"
 
         fun headsOf(heads: Map<Int, Long>): Document =
             Document(heads.toSortedMap().mapKeys { (partition, _) -> partition.toString() })

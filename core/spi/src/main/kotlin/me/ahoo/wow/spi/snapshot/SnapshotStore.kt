@@ -56,11 +56,13 @@ interface SnapshotStore {
      * revision, and returns its [SnapshotSaveOutcome] (never [SnapshotSaveOutcome.Failed]: failures are thrown).
      *
      * - Inserting over no row writes [snapshot] (stale at its version if incomplete) and answers
-     *   [SnapshotSaveOutcome.Written].
+     *   [SnapshotSaveOutcome.WrittenPending] if incomplete, or [SnapshotSaveOutcome.Written] otherwise.
      * - Updating a lower version with a same or higher state revision writes [snapshot]: when [snapshot]'s claim epoch
      *   is lower than the stored row's, it marks the row stale at `max(stored.staleVersion, snapshot.version)` and
      *   answers [SnapshotSaveOutcome.WrittenPending]; otherwise it clears any stale mark up to [snapshot]'s version
-     *   (or marks it at [snapshot]'s version if incomplete) and answers [SnapshotSaveOutcome.Written].
+     *   (or marks it at [snapshot]'s version if incomplete) and answers [SnapshotSaveOutcome.WrittenPending] whenever
+     *   the stored row still carries a stale mark (incomplete or a higher existing mark), or
+     *   [SnapshotSaveOutcome.Written] when clean.
      * - A higher version refused by a higher stored state revision marks the stored row stale at
      *   `max(stored.staleVersion, stored.version, snapshot.version)` and answers [SnapshotSaveOutcome.RefusedPending].
      * - A same or lower version is refused: if the stored row is already stale, or [snapshot]'s claim epoch is positive

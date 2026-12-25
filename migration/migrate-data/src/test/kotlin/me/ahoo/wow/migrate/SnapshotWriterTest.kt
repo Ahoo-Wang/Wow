@@ -135,11 +135,11 @@ class SnapshotWriterTest {
             writer().writeAll(order)
             val snapshot = store.load(ref)!!
             val current = AccessValues.ofStream(emptyMap(), snapshot.scope)
-            log.read(ref).toList().map { it.access to it.accessVersion }.assert().containsExactly(
-                later to 9,
-                current to 4,
-                current to 4,
-                current to 4,
+            log.read(ref).toList().map { Triple(it.access, it.accessVersion, it.accessEpoch) }.assert().containsExactly(
+                Triple(later, 9, 0),
+                Triple(current, 4, 2),
+                Triple(current, 4, 2),
+                Triple(current, 4, 2),
             )
             // A catch-up stamps the instances the log changed since, as of their new last version.
             val last = streams.last { it.aggregate == order }

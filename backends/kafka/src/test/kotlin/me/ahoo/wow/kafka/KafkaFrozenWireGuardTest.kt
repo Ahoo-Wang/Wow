@@ -142,6 +142,7 @@ class KafkaFrozenWireGuardTest {
             ),
             imported = false,
             accessVersion = 2,
+            accessEpoch = 3,
         )
 
     private fun assertRoundTrip(

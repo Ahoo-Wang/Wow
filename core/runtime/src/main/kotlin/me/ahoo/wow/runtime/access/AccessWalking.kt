@@ -103,7 +103,7 @@ class AccessWalking(
         if (ownsMembership) {
             membership.onReenter {
                 epochs.clear()
-                bumpForeign()
+                bumpForeign(throwOnFailure = true)
             }
         }
     }
@@ -142,7 +142,7 @@ class AccessWalking(
     internal suspend fun markCrossed(type: AggregateType, walk: AccessWalk) = claims.markCrossed(type, walk)
 
     /** Bumps `crossings` once on every existing foreign-schema walk at startup and learns initial claim epochs. */
-    internal suspend fun bumpForeign() = claims.bumpForeign()
+    internal suspend fun bumpForeign(throwOnFailure: Boolean = false) = claims.bumpForeign(throwOnFailure)
 
     /**
      * Adds [stamps], another store of [type]'s history (an index of its streams, which a sink writes and follows the
@@ -239,8 +239,21 @@ class AccessWalking(
             verified != null && verified.schema == schemas[ref.type] -> verified.epoch
             else -> 0
         }
-        stampCurrentInClaim(model, ref, cause, resolvedEpoch, skipped = false)
+        when (val result = stampCurrentInClaim(model, ref, cause, resolvedEpoch, skipped = false)) {
+            is StampResult.Done -> result.stamped
+            StampResult.Empty -> null
+            StampResult.ClaimLost -> claimLost(ref)
+        }
     }
+
+    private sealed interface StampResult {
+        data class Done(val stamped: Stamped) : StampResult
+        data object Empty : StampResult
+        data object ClaimLost : StampResult
+    }
+
+    private fun claimLost(ref: AggregateRef): Nothing =
+        throw StorageUnavailableException("Model membership or access walk claim lost while stamping $ref.")
 
     private suspend fun <T> afterClaim(type: AggregateType, block: suspend (AccessWalk?) -> T): T {
         val walks = walksOf(type) ?: return block(null)
@@ -258,34 +271,36 @@ class AccessWalking(
         skipped: Boolean,
         targetStamps: MutableList<AccessStamp>? = null,
         copy: AccessStamps? = null,
-    ): Stamped? {
-        val log = logOf(ref.type) ?: return null
-        val stamps = log as? AccessStamps ?: return null
+    ): StampResult {
+        val log = logOf(ref.type) ?: return StampResult.Empty
+        val stamps = log as? AccessStamps ?: return StampResult.Empty
+        if (membershipLapsed()) {
+            return StampResult.ClaimLost
+        }
         val started = time.markNow()
         val fold: (() -> CachedState) -> CachedState = if (skipped) ({ replaying(ref, it) }) else ({ it() })
         val seen = if (copy === log) HistoryStampState() else null
         val streams = log.read(ref).onEach { seen?.observe(it) }
-        val replayed = gate.replay(ref) { kernel.replay(model, ref, streams, fold) } ?: return null
+        val replayed = gate.replay(ref) { kernel.replay(model, ref, streams, fold) } ?: return StampResult.Empty
         val deriveAccess = {
             AccessValues.ofStream(kernel.accessOf(model, replayed.state.state), replayed.state.scope)
         }
         val access = if (skipped) replaying(ref, deriveAccess) else deriveAccess()
         val head = replayed.last.version
-        if (epoch > 0 && !claimStillHeld(ref.type, epoch)) {
-            return null
+        if (membershipLapsed() || (epoch > 0 && !claimStillHeld(ref.type, epoch))) {
+            return StampResult.ClaimLost
         }
         val stamp = AccessStamp(ref, access, head, epoch, 1, head + 1)
         val written = applyStamp(log, stamps, copy, seen, stamp)
         recordTargets(targetStamps, copy, stamp)
         val millis = started.elapsedNow().inWholeMilliseconds
         observer.observed(ObservedEvent.AccessStamped(ref.type, cause, written, millis))
-        return Stamped(head, access, epoch)
+        return StampResult.Done(Stamped(head, access, epoch))
     }
 
+    private fun membershipLapsed(): Boolean = (!ownsMembership || membership.hasEntered) && !membership.held
+
     private suspend fun claimStillHeld(type: AggregateType, epoch: Int): Boolean {
-        if ((!ownsMembership || membership.hasEntered) && !membership.held) {
-            return false
-        }
         val verified = walksOf(type)?.walk(type)
         if (verified == null || verified.epoch != epoch) {
             verified?.let { claims.recorded(type, it) }
@@ -328,9 +343,12 @@ class AccessWalking(
                     verified != null && verified.schema == schemas[ref.type] -> verified.epoch
                     else -> epochs.get(ref.type)
                 }
-                stampCurrentInClaim(model, ref, Cause.CATCH_UP, epoch, skipped = true, copy = copy)
+                if (stampCurrentInClaim(model, ref, Cause.CATCH_UP, epoch, skipped = true, copy = copy) ===
+                    StampResult.ClaimLost
+                ) {
+                    claimLost(ref)
+                }
             }
-            Unit
         }
         skips?.attemptPart(ref, stamp) ?: stamp()
     }
@@ -518,8 +536,9 @@ class AccessWalking(
         var aborted = false
         val done = run.stamping {
             attempt(ref, resolves = { !aborted }) {
-                val stamped = stampCurrentInClaim(model, ref, Cause.WALK, epoch, skipped = true, targetStamps)
-                if (stamped == null && epoch > 0 && claimLostLocally(ref.type, epoch)) {
+                if (stampCurrentInClaim(model, ref, Cause.WALK, epoch, skipped = true, targetStamps) ===
+                    StampResult.ClaimLost
+                ) {
                     aborted = true
                 }
             }
@@ -530,10 +549,6 @@ class AccessWalking(
             else -> StampOutcome.SKIPPED
         }
     }
-
-    private fun claimLostLocally(type: AggregateType, epoch: Int): Boolean =
-        ((!ownsMembership || membership.hasEntered) && !membership.held) ||
-            claims.ownWalk(type)?.epoch != epoch
 
     private suspend fun attempt(ref: AggregateRef, resolves: () -> Boolean = { true }, work: suspend () -> Unit): Boolean =
         skips?.attempt(ref, resolves = resolves, work = work) ?: run {
@@ -559,10 +574,13 @@ class AccessWalking(
         }
     }
 
-    private suspend fun stampedLast(ref: AggregateRef, stamp: suspend () -> Stamped?) {
-        val stamped = stamp() ?: return
-        if (movedOn(ref, stamped.version)) {
-            stamp()
+    private suspend fun stampedLast(ref: AggregateRef, stamp: suspend () -> StampResult) {
+        when (val first = stamp()) {
+            StampResult.Empty -> return
+            StampResult.ClaimLost -> claimLost(ref)
+            is StampResult.Done -> if (movedOn(ref, first.stamped.version) && stamp() === StampResult.ClaimLost) {
+                claimLost(ref)
+            }
         }
     }
 

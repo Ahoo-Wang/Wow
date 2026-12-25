@@ -187,12 +187,14 @@ internal class SnapshotWriter(
         }
         val startedAt = clock()
         val stats = PhaseStats()
+        val log = logOf(aggregatePlan.target.context)
         val target = Target(
             aggregate,
             aggregatePlan,
             models.of(aggregatePlan),
-            logOf(aggregatePlan.target.context),
+            log,
             storeOf(aggregatePlan.target.context),
+            stampEpochOf(log, aggregatePlan.target),
         )
         val saved = checkpoints.load().snapshotsOf(aggregate)?.takeUnless { options.restart }
         if (saved?.completed == true && saved.failedInstances != null) {
@@ -431,8 +433,10 @@ internal class SnapshotWriter(
             instance {
                 val access = codec.accessOf(target.model, state.state)
                 val current = AccessValues.ofStream(access, state.scope)
-                val stamp = streams.firstOrNull { it.access != current }
-                    ?.let { AccessStamp(ref, current, last.version, epoch = 0, it.version, last.version + 1) }
+                val stamp = streams.firstOrNull { it.access != current || it.accessEpoch < target.stampEpoch }
+                    ?.let {
+                        AccessStamp(ref, current, last.version, epoch = target.stampEpoch, it.version, last.version + 1)
+                    }
                 codec.snapshotOf(
                     target.model,
                     ref,
@@ -498,6 +502,16 @@ internal class SnapshotWriter(
         }
     }
 
+    /**
+     * The epoch the type's access walk will complete at (or already completed at): `1` when no walk is recorded yet,
+     * `current.epoch + 1` when replacing [IMPORTING], or `current.epoch` when already recorded for a model schema.
+     */
+    private suspend fun stampEpochOf(log: EventLog, type: AggregateType): Int {
+        val walks = log as? AccessWalks ?: return 0
+        val current = walks.walk(type) ?: return 1
+        return if (current.schema == IMPORTING) current.epoch + 1 else current.epoch
+    }
+
     /** Where the snapshots of the 9.x [aggregate] are rebuilt from and written to. */
     private inner class Target(
         val aggregate: NineXAggregate,
@@ -505,6 +519,7 @@ internal class SnapshotWriter(
         val model: AggregateModel<Any>,
         val log: EventLog,
         val store: SnapshotStore,
+        val stampEpoch: Int,
     ) {
         val kernel = Kernel(log, codec)
 

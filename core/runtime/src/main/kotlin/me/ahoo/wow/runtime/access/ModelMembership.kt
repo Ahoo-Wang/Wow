@@ -113,7 +113,7 @@ class ModelMembership(
         val asked = time.markNow()
         try {
             leases.heartbeat(group.service, node, address(), ttl, served, membership)
-            if (wasLapsed) {
+            if (wasLapsed || (entered && !held)) {
                 onReenter?.invoke()
             }
             if (!left) {
