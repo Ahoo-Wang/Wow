@@ -197,8 +197,9 @@ internal object BuiltInFailures : FailureClassifier {
  *   used in a way it cannot serve ([Misuse]: a read of a state class no aggregate has, a command to a context no peer
  *   describes).
  * - [FailureClass.RECOVERABLE], every [AggregateOwnFailure] (a handler's timeout, a version gap, an undecodable record,
- *   a peer event revision or upgrade failure, a non-contiguous history, an undeliverable receipt, a hung command
- *   decision) and an unreadable stored schedule rule ([UnreadableScheduleRuleException]).
+ *   an own-log newer-revision or unknown-event decode mismatch, a peer event revision or upgrade failure, a
+ *   non-contiguous history, an undeliverable receipt, a hung command decision) and an unreadable stored schedule rule
+ *   ([UnreadableScheduleRuleException]).
  */
 internal object KernelFailures : FailureClassifier {
     override fun classify(failure: Throwable): FailureClass? = when {
@@ -219,10 +220,14 @@ internal object KernelFailures : FailureClassifier {
  * - an attempt that ran past its handler's timeout ([HandlerTimeoutException], #8467): a hung aggregate spends its own
  *   budget, while a store that hangs for every aggregate still counts when its own time limit
  *   ([me.ahoo.wow.spi.StorageTimeoutException]) is shorter than the handler's timeout;
+ * - an own-log newer-revision ([EventRevisionException]) or unknown-event ([UnknownEventException]) decode mismatch
+ *   during a rolling upgrade (#11074), whether thrown bare or wrapped in [UnreadableEventException] (or a local
+ *   [WowProblemException] carrying one);
  * - an undecodable topic record, a state topic version gap, a peer event revision or upgrade mismatch, a
  *   non-contiguous aggregate history, a hung command decision, and a command intake's undeliverable receipt (#7804).
  *
- * The pause reads the failure itself, not its causes: Wow throws each of them unwrapped, and [isOwn] treats a
+ * The pause inspects [isOwn] rather than walking arbitrary application causes: Wow throws its own failures unwrapped
+ * or inside [UnreadableEventException] (or a local [WowProblemException] carrying one), and [isOwn] also treats a
  * [WowProblemException] answered with [FrameworkCodes.AGGREGATE_HISTORY_INCOMPLETE] from a read or command the same
  * way (whose cause does not cross a forward or a peer HTTP hop).
  */
@@ -231,12 +236,19 @@ interface AggregateOwnFailure {
     @InternalWowApi
     companion object {
         /**
-         * Whether [failure] is established to be its aggregate's own failure: an [AggregateOwnFailure], or a
-         * [WowProblemException] answered with [FrameworkCodes.AGGREGATE_HISTORY_INCOMPLETE].
+         * Whether [failure] is established to be its aggregate's own recoverable failure: an [AggregateOwnFailure]
+         * itself, an [UnreadableEventException] whose cause is one, a [WowProblemException] answered with
+         * [FrameworkCodes.AGGREGATE_HISTORY_INCOMPLETE], or a [WowProblemException] directly wrapping such an
+         * [UnreadableEventException].
          */
-        fun isOwn(failure: Throwable): Boolean =
-            failure is AggregateOwnFailure ||
-                (failure is WowProblemException && failure.code == FrameworkCodes.AGGREGATE_HISTORY_INCOMPLETE)
+        fun isOwn(failure: Throwable): Boolean = when (failure) {
+            is AggregateOwnFailure -> true
+            is UnreadableEventException -> failure.cause is AggregateOwnFailure
+            is WowProblemException ->
+                failure.code == FrameworkCodes.AGGREGATE_HISTORY_INCOMPLETE ||
+                    (failure.cause as? UnreadableEventException)?.let(::isOwn) == true
+            else -> false
+        }
     }
 }
 

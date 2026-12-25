@@ -14,8 +14,10 @@
 package me.ahoo.wow.kernel
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.client.CommandRejectedException
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.decide.Command
@@ -27,10 +29,13 @@ import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.api.subscribe.ExecutionId
 import me.ahoo.wow.api.subscribe.UnrecoverableHandlingException
+import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.id.IdGenerators
+import me.ahoo.wow.spi.log.EventRecord
+import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.sink.SinkDestinationRemovedException
 import me.ahoo.wow.spi.subscription.FailureClass
 import me.ahoo.wow.spi.subscription.FailureClassifier
@@ -298,5 +303,89 @@ class FailureClassificationTest {
         withApp.classify(incomplete, HandlerRetry(unrecoverable = listOf(WowProblemException::class.java)))
             .assert().isEqualTo(FailureClass.RECOVERABLE)
         withApp.classify(incomplete, null).assert().isEqualTo(FailureClass.RECOVERABLE)
+    }
+
+    private suspend fun decodeFailureViaKernel(
+        model: AggregateModel<Order>,
+        codec: EventCodec,
+        id: String,
+        record: EventRecord,
+    ): Throwable {
+        val log = InMemoryEventLog(1)
+        val ref = model.type.ref("t", id)
+        log.append(
+            EventStreamRecord(
+                ref = ref,
+                version = 1,
+                commandId = "c-$id",
+                requestId = "r-$id",
+                commandType = "shop.order.Place",
+                commitTime = 1L,
+                events = listOf(record),
+                scope = Scope.NONE,
+            ),
+        )
+        return checkNotNull(runCatching { Kernel(log, codec = codec).stateAt(model, ref, 1) }.exceptionOrNull())
+    }
+
+    private fun commandFailedProblem(cause: Throwable) =
+        WowProblemException(FrameworkCodes.COMMAND_FAILED, 500, RetryAdvice.NONE, null, "failed", cause = cause)
+
+    @Test
+    fun `own-log newer-revision and unknown-event decode failures stay recoverable before retry lists and classifiers`():
+        Unit = runBlocking {
+        val model = aggregate<Order>("shop", "order") {
+            initial { Order(it.id) }
+            evolve<OrderPlaced> { }
+            retired("shop.order.Legacy")
+        }
+        val codec = EventCodec()
+        val newerRecord = EventRecord("shop.order.OrderPlaced", 2, """{"note":"ok"}""")
+        val unknownRecord = EventRecord("shop.order.AddedInNextMinor", 1, """{"note":"ok"}""")
+        val malformedRecord = EventRecord("shop.order.OrderPlaced", 1, "{not json")
+        val retiredRecord = EventRecord("shop.order.Legacy", 1, "{}")
+        val bareNewer = checkNotNull(runCatching { codec.decode(model, newerRecord) }.exceptionOrNull())
+        val bareUnknown = checkNotNull(runCatching { codec.decode(model, unknownRecord) }.exceptionOrNull())
+        val bareMalformed = checkNotNull(runCatching { codec.decode(model, malformedRecord) }.exceptionOrNull())
+        val bareRetired = checkNotNull(runCatching { codec.decode(model, retiredRecord) }.exceptionOrNull())
+        val wrappedNewer = decodeFailureViaKernel(model, codec, "o-newer", newerRecord)
+        val wrappedUnknown = decodeFailureViaKernel(model, codec, "o-unknown", unknownRecord)
+        val wrappedMalformed = decodeFailureViaKernel(model, codec, "o-bad", malformedRecord)
+
+        val classes = listOf(IllegalStateException::class.java, IllegalArgumentException::class.java)
+        val retryLists = listOf(HandlerRetry(unrecoverable = classes), HandlerRetry(systemic = classes))
+        val appClassifiers = listOf(
+            FailureClassification.of(listOf(FailureClassifier { FailureClass.UNRECOVERABLE })),
+            FailureClassification.of(listOf(FailureClassifier { FailureClass.SYSTEMIC })),
+        )
+
+        // Rolling-upgrade mismatches (bare and wrapped in UnreadableEventException) are Wow's own recoverable
+        // failures before any @Retry list or application classifier (#11074).
+        bareNewer.assert().isInstanceOf(EventRevisionException::class.java)
+        bareUnknown.assert().isInstanceOf(UnknownEventException::class.java)
+        val own = listOf(bareNewer, bareUnknown, wrappedNewer, wrappedUnknown, commandFailedProblem(wrappedNewer))
+        val notOwn = listOf(
+            bareMalformed,
+            bareRetired,
+            wrappedMalformed,
+            commandFailedProblem(wrappedMalformed),
+            IllegalStateException("x"),
+        )
+        own.forEach { AggregateOwnFailure.isOwn(it).assert().isTrue() }
+        notOwn.forEach { AggregateOwnFailure.isOwn(it).assert().isFalse() }
+        listOf(bareNewer, bareUnknown, wrappedNewer, wrappedUnknown).forEach { failure ->
+            retryLists.forEach { classification.classify(failure, it).assert().isEqualTo(FailureClass.RECOVERABLE) }
+            appClassifiers.forEach { custom ->
+                custom.classify(failure, retryLists.first()).assert().isEqualTo(FailureClass.RECOVERABLE)
+            }
+        }
+
+        // Genuine payload deserialization errors remain classified by their cause.
+        bareMalformed.assert().isNotInstanceOf(AggregateOwnFailure::class.java)
+        bareRetired.assert().isNotInstanceOf(AggregateOwnFailure::class.java)
+        val unrecoverablePayload = HandlerRetry(unrecoverable = listOf(RuntimeException::class.java))
+        classification.classify(bareMalformed, unrecoverablePayload).assert().isEqualTo(FailureClass.UNRECOVERABLE)
+        classification.classify(wrappedMalformed, unrecoverablePayload).assert().isEqualTo(FailureClass.UNRECOVERABLE)
+        appClassifiers.first().classify(wrappedMalformed, null).assert().isEqualTo(FailureClass.UNRECOVERABLE)
     }
 }

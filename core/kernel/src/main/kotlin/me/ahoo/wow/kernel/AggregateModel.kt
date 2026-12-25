@@ -535,12 +535,9 @@ class AggregateModel<S : Any> @InternalWowApi constructor(
      * The event type named [name] (or formerly named so) in the log. A retired name ([isRetired]) has none: its
      * records are skipped, not read.
      */
-    fun eventType(name: String): EventType = requireNotNull(findEventType(name)) {
-        if (isRetired(name)) {
-            "$type retired the event $name: its records are skipped, never read."
-        } else {
-            "$type has no event named $name."
-        }
+    fun eventType(name: String): EventType = findEventType(name) ?: run {
+        require(!isRetired(name)) { "$type retired the event $name: its records are skipped, never read." }
+        throw UnknownEventException(type, name)
     }
 
     /**

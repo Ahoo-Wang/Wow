@@ -137,6 +137,9 @@ internal enum class KernelPhrase {
     EVENT,
     REVISION,
     NOT_READABLE,
+    IS_NEWER_THAN_REVISION,
+    THIS_MODEL_READS,
+    IS_UNKNOWN_IN,
     TIMED_OUT_AFTER,
     MS,
     SCHEDULE,
@@ -166,6 +169,23 @@ internal object KernelDescriptions : FailureDescriber {
             phrase(KernelPhrase.REVISION),
             code(failure.revision.toLong()),
             phrase(KernelPhrase.NOT_READABLE),
+        ).let { FailureDescription.of(*it.toTypedArray()) }
+
+        is EventRevisionException -> listOfNotNull(
+            phrase(KernelPhrase.EVENT),
+            runCatching { name(failure.name) }.getOrNull(),
+            phrase(KernelPhrase.REVISION),
+            code(failure.found.toLong()),
+            phrase(KernelPhrase.IS_NEWER_THAN_REVISION),
+            code(failure.known.toLong()),
+            phrase(KernelPhrase.THIS_MODEL_READS),
+        ).let { FailureDescription.of(*it.toTypedArray()) }
+
+        is UnknownEventException -> listOfNotNull(
+            phrase(KernelPhrase.EVENT),
+            runCatching { name(failure.name) }.getOrNull(),
+            phrase(KernelPhrase.IS_UNKNOWN_IN),
+            runCatching { name(failure.aggregate.toString()) }.getOrNull(),
         ).let { FailureDescription.of(*it.toTypedArray()) }
 
         is HandlerTimeoutException -> FailureDescription.of(

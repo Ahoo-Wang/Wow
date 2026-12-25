@@ -19,7 +19,9 @@ import me.ahoo.wow.api.aggregate.AggregateRef
  * An event of [ref]'s stream at [version] that its model cannot read: its record [name] at [revision] fails to decode
  * or to upgrade, as [cause] says. The kernel throws it from rebuilding a state, so the failure names the aggregate.
  * Its message describes [cause] through [FailureReasons] (path and expected type, never a value from the event), and
- * it classifies as its [cause] does: a handler's `@Retry` lists and the failure classifiers see through it
+ * it classifies as its [cause] does: Wow's own rolling-upgrade decode mismatches ([EventRevisionException],
+ * [UnknownEventException]) classify recoverable as [AggregateOwnFailure] before any `@Retry` list or classifier,
+ * while payload decode errors see through to a handler's `@Retry` lists and the failure classifiers
  * (`FailureClassification`).
  */
 class UnreadableEventException(
