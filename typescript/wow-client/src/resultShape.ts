@@ -149,6 +149,7 @@ export function isReadableResult(value: unknown): value is RefusedResult {
     typeof requestId !== 'string' ||
     typeof correlationId !== 'string' ||
     typeof status !== 'string' ||
+    // JS JSON.parse rounds integers past 2^53 (and 1.0 equals 1); bound to signed int64 range.
     typeof signalTime !== 'number' ||
     !Number.isInteger(signalTime) ||
     signalTime < INT64_MIN ||
@@ -170,7 +171,12 @@ export function isReadableResult(value: unknown): value is RefusedResult {
     return false;
   }
   if (duplicate !== undefined && typeof duplicate !== 'boolean') return false;
-  if (results !== undefined && !isRecord(results)) return false;
+  if (
+    results !== undefined &&
+    (!isRecord(results) || !Object.values(results).every(item => item !== null))
+  ) {
+    return false;
+  }
   if (
     transformedFrom !== undefined &&
     transformedFrom !== null &&

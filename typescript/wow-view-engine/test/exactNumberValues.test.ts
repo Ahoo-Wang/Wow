@@ -396,9 +396,17 @@ describe('309-digit exact text never leaks Infinity, NaN, wrong 0, or undefined'
         },
       ],
     });
-    const projected = summed(config, [{ big: big309, cnt: 5 }], () => [], [
-      'big',
-    ]);
+    const big308 = '9'.repeat(308) as `${number}`;
+    const projected = summed(
+      config,
+      [
+        { big: big308, cnt: 5 },
+        { big: big308, cnt: 5 },
+      ],
+      () => [],
+      ['big'],
+    );
+    expect(projected.big).toBe(`1${'9'.repeat(307)}8`);
     expect(projected.div).toBeNull();
     expect(projected.mul).toBeNull();
     expect(projected.ratio).toBeNull();

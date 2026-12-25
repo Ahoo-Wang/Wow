@@ -275,6 +275,14 @@ export function foldOther(
   };
 }
 
+function finiteTerm(value: number | `${number}`): number | undefined {
+  return typeof value === 'number'
+    ? Number.isFinite(value)
+      ? value
+      : undefined
+    : finiteNumberOf(value);
+}
+
 /**
  * What the whole leaves once the parts are taken from it, as the decimal it
  * stands for: the difference in exact decimals over the numbers as written
@@ -288,14 +296,6 @@ export function foldOther(
  * the largest number in the sum — is nothing; fifty under 98,765,432,109.87
  * is fifty.
  */
-function finiteTerm(value: number | `${number}`): number | undefined {
-  return typeof value === 'number'
-    ? Number.isFinite(value)
-      ? value
-      : undefined
-    : finiteNumberOf(value);
-}
-
 function remainder(
   total: number | `${number}`,
   parts: readonly (number | `${number}`)[],

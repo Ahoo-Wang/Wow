@@ -927,6 +927,35 @@
       "mayHaveCommitted": true
     },
     {
+      "what": "malformed result with null value inside results",
+      "status": 422,
+      "body": {
+        "type": "urn:wow:error:shop.full",
+        "title": "Cart full",
+        "status": 422,
+        "code": "shop.full",
+        "retry": "none",
+        "result": {
+          "format": 1,
+          "commandId": "c-1",
+          "requestId": "r-1",
+          "correlationId": "c-1",
+          "ref": { "type": { "context": "shop", "name": "cart" }, "tenantId": "t1", "id": "cart-1" },
+          "hop": { "stage": "committed", "context": "shop" },
+          "function": { "kind": "command", "context": "shop", "processor": "cart", "name": "AddItem" },
+          "status": "rejected",
+          "results": { "a": null },
+          "error": { "code": "shop.full", "message": "Cart is full." },
+          "signalTime": 1
+        }
+      },
+      "hasResult": false,
+      "code": "shop.full",
+      "retry": "none",
+      "outcome": "problem",
+      "mayHaveCommitted": true
+    },
+    {
       "what": "malformed result with blank transformedFrom command",
       "status": 422,
       "body": {

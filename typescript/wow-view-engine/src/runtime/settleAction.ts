@@ -27,12 +27,24 @@ export type SettledAction =
 /** The names a timeout or a cancelled request is thrown under. */
 const UNANSWERED = new Set(['AbortError', 'TimeoutError', 'FetchTimeoutError']);
 
+const OPEN_OUTCOME_CODES = new Set([
+  'wow.command.unknown',
+  'wow.wait.timeout',
+  'wow.subscription.parked',
+]);
+
+function stringOf(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined;
+}
+
 /**
  * Structural fallback for errors that look like a command problem or result
  * (dual package installs or host-copied errors that fail `instanceof` inside
- * `mayHaveCommitted`): enforces the same four-step outcome precedence so a
- * later-handler rejection, derived-command failure, or unreadable `result`
- * never downgrades to `failed` unless `wow.command.request-voided` settles it.
+ * `mayHaveCommitted`): enforces four-step outcome safety for wrapped/dual-install
+ * parked, unknown, and timeout codes, later-handler or derived-command results,
+ * and unreadable `problem.result` objects, while leaving unrelated host `result`
+ * properties untouched. Newer-service unknown `wow.*` codes on real client
+ * errors are already handled by `mayHaveCommitted(cause)` above.
  */
 function structuralMayHaveCommitted(cause: object): boolean {
   const {
@@ -52,19 +64,31 @@ function structuralMayHaveCommitted(cause: object): boolean {
           resultUnreadable?: unknown;
         })
       : undefined;
-  const code = typeof ownCode === 'string' ? ownCode : p?.code;
   const result = ownResult ?? p?.result;
-  if (typeof result === 'object' && result !== null && !Array.isArray(result)) {
-    const { status, hop, commandId, correlationId } = result as {
-      status?: unknown;
-      hop?: { stage?: unknown };
-      commandId?: unknown;
-      correlationId?: unknown;
-    };
+  const fromProblem = ownResult === undefined && p?.result !== undefined;
+  const resultRecord =
+    typeof result === 'object' && result !== null && !Array.isArray(result)
+      ? (result as {
+          status?: unknown;
+          hop?: { stage?: unknown };
+          commandId?: unknown;
+          correlationId?: unknown;
+          error?: { code?: unknown };
+        })
+      : undefined;
+  const code =
+    stringOf(ownCode) ??
+    stringOf(p?.code) ??
+    (typeof resultRecord?.error === 'object' && resultRecord.error !== null
+      ? stringOf(resultRecord.error.code)
+      : undefined);
+  if (resultRecord !== undefined) {
+    const { status, hop, commandId, correlationId } = resultRecord;
     const stage =
       typeof hop === 'object' && hop !== null ? hop.stage : undefined;
     const readable = typeof status === 'string' && typeof stage === 'string';
-    if (!readable) return code !== 'wow.command.request-voided';
+    if (!readable) return fromProblem && code !== 'wow.command.request-voided';
+    if (code !== undefined && OPEN_OUTCOME_CODES.has(code)) return true;
     if (status !== 'failed' && status !== 'rejected') return true;
     if (stage !== 'accepted' && stage !== 'committed') return true;
     if (
@@ -76,7 +100,8 @@ function structuralMayHaveCommitted(cause: object): boolean {
     return false;
   }
   if (code === 'wow.command.request-voided') return false;
-  return p?.resultUnreadable === true;
+  if (p?.resultUnreadable === true) return true;
+  return code !== undefined && OPEN_OUTCOME_CODES.has(code);
 }
 
 /**

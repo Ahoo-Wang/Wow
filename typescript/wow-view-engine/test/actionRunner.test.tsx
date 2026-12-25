@@ -724,6 +724,47 @@ describe('an outcome nobody knows', () => {
         }),
         'failed',
       ],
+      [
+        'wrapped dual-install wow.subscription.parked',
+        Object.assign(new Error('Wrapped'), {
+          cause: Object.assign(new Error('Parked'), {
+            problem: { status: 500, code: 'wow.subscription.parked' },
+          }),
+        }),
+        'unknown',
+      ],
+      [
+        'wrapped dual-install wow.command.unknown',
+        Object.assign(new Error('Wrapped'), {
+          cause: Object.assign(new Error('Unknown'), {
+            problem: { status: 502, code: 'wow.command.unknown' },
+          }),
+        }),
+        'unknown',
+      ],
+      [
+        'wrapped dual-install wow.wait.timeout on CommandFailedError shape',
+        Object.assign(new Error('Wrapped'), {
+          cause: Object.assign(new Error('Timed out'), {
+            result: {
+              status: 'failed',
+              hop: { stage: 'committed' },
+              commandId: 'c-1',
+              correlationId: 'c-1',
+              error: { code: 'wow.wait.timeout', message: 'Timed out' },
+            },
+          }),
+        }),
+        'unknown',
+      ],
+      [
+        'unrelated host error with arbitrary result object stays failed',
+        Object.assign(new Error('Bad input'), {
+          status: 400,
+          result: { message: 'x' },
+        }),
+        'failed',
+      ],
     ];
     for (const [label, error, expected] of cases) {
       const { result: runner } = renderHook(() => useActionRunner());
