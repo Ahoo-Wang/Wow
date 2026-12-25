@@ -103,6 +103,20 @@ class MongoTailReadsHeadsTest {
     }
 
     @Test
+    fun `cold log populates registry once from committedRegistry without a second registry read`() {
+        val cold = Harness(count = 1, cold = true)
+        cold.counterFindResponses += listOf(Document(ID, 0).append(SEQUENCE, 10L))
+        cold.collectionFindResponses[cold.names[0]] = mutableListOf(
+            listOf(Document(PARTITION, 0).append(SEQUENCE, 9L)),
+        )
+
+        cold.reads.headOf(0).assert().isEqualTo(9L)
+        cold.registerCalls.assert().isEqualTo(1)
+        cold.registryFinds.assert().isZero()
+        cold.registerSources.single().assert().isSameAs(cold.committedRegistry)
+    }
+
+    @Test
     fun `discovers unknown collection registered by another node and handles no-op register`() {
         // Case 1: registry lists a new collection that register() adds -> newly registered collection is queried.
         val discovered = Harness(count = 2, initiallyKnown = 1)
@@ -395,6 +409,7 @@ class MongoTailReadsHeadsTest {
         initiallyKnown: Int = count,
         mongos: Boolean = false,
         maxUnions: Int = UNIONS,
+        cold: Boolean = false,
     ) {
         val types = (0 until count).map { AggregateType(context, "agg$it") }
         val names = types.map { MongoNames.of(MongoEventLog.PREFIX, context, it.name) }
@@ -403,6 +418,7 @@ class MongoTailReadsHeadsTest {
         val registryResponses = ArrayDeque<List<Document>>()
         var registryFinds = 0
         var registerCalls = 0
+        val registerSources = ArrayList<MongoCollection<Document>>()
         val distinctCalls = ArrayList<String>()
         val distinctResponses = HashMap<String, MutableList<List<Int>>>()
         val collectionFinds = HashMap<String, MutableList<Bson>>()
@@ -419,7 +435,7 @@ class MongoTailReadsHeadsTest {
                 findIterableOf(counterFindResponses.removeFirst())
             }
         }
-        private val committedRegistry: MongoCollection<Document> = mockk {
+        val committedRegistry: MongoCollection<Document> = mockk {
             every { namespace } returns MongoNamespace("wow", MongoEventLog.REGISTRY)
             every { find(any<Bson>()) } answers {
                 registryFinds++
@@ -458,11 +474,14 @@ class MongoTailReadsHeadsTest {
         private val allCollections = types.zip(names).map { (type, name) ->
             AggregateCollection(type.name, name, database, 5_000L, context)
         }
-        private var currentKnown: List<AggregateCollection> = allCollections.take(initiallyKnown)
+        private var currentKnown: List<AggregateCollection>? =
+            if (cold) null else allCollections.take(initiallyKnown)
         val collections: MongoLogCollections = mockk {
-            every { known() } answers { currentKnown }
-            every { register() } answers {
+            every { knownOrNull() } answers { currentKnown }
+            every { known() } answers { currentKnown ?: allCollections }
+            every { register(any()) } answers {
                 registerCalls++
+                registerSources += firstArg<MongoCollection<Document>>()
                 currentKnown = allCollections
                 allCollections
             }
