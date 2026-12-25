@@ -158,6 +158,7 @@ class HttpClusterChannel internal constructor(
             opening.lastUsed = clock()
         } catch (failure: IOException) {
             connections.remove(address, opening)
+            rethrowIfFatal(failure)
             throw ClusterChannelException("Connecting to $address failed: $failure", failure, unsent = true)
         } catch (timeout: ReadTimeoutException) {
             connections.remove(address, opening)
@@ -166,6 +167,7 @@ class HttpClusterChannel internal constructor(
             if (opening.future.isCompletedExceptionally) {
                 connections.remove(address, opening)
             }
+            rethrowIfFatal(failure)
             throw failure
         }
     }

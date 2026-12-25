@@ -296,6 +296,11 @@ class ClusterTransportReplyCapTest {
             val wrappedReactive = Exceptions.propagate(java.io.IOException(OutOfMemoryError("reactive-oom")))
             assertThrownBy<OutOfMemoryError> { rethrowIfFatal(wrappedReactive) }
                 .message().isEqualTo("reactive-oom")
+            val suppressed = java.io.IOException("outer").apply {
+                addSuppressed(OutOfMemoryError("suppressed-oom"))
+            }
+            assertThrownBy<OutOfMemoryError> { rethrowIfFatal(suppressed) }
+                .message().isEqualTo("suppressed-oom")
             rethrowIfFatal(StackOverflowError("non-fatal-soe"))
 
             // ReactorNettyClusterTransport.post rethrows VirtualMachineError from clock/upstream unwrapped.
@@ -414,6 +419,44 @@ class ClusterTransportReplyCapTest {
                 )
             }.unsent.assert().isFalse()
         }
+
+    @Test
+    fun `async connect propagates wrapped and direct VirtualMachineErrors unwrapped`(): Unit = runBlocking {
+        val ioWrapped = failingAsyncJdkClient(java.io.IOException(OutOfMemoryError("async-io-oom")))
+        assertThrownBy<OutOfMemoryError> {
+            runBlocking { HttpClusterChannel(ioWrapped).connect("127.0.0.1:19090") }
+        }.message().isEqualTo("async-io-oom")
+
+        val directOom = failingAsyncJdkClient(OutOfMemoryError("async-direct-oom"))
+        assertThrownBy<OutOfMemoryError> {
+            runBlocking { HttpClusterChannel(directOom).connect("127.0.0.1:19090") }
+        }.message().isEqualTo("async-direct-oom")
+    }
+
+    private fun failingAsyncJdkClient(failure: Throwable): HttpClient = object : HttpClient() {
+        override fun cookieHandler() = java.util.Optional.empty<java.net.CookieHandler>()
+        override fun connectTimeout() = java.util.Optional.empty<java.time.Duration>()
+        override fun followRedirects() = Redirect.NEVER
+        override fun proxy() = java.util.Optional.empty<java.net.ProxySelector>()
+        override fun sslContext() = javax.net.ssl.SSLContext.getDefault()
+        override fun sslParameters() = javax.net.ssl.SSLParameters()
+        override fun authenticator() = java.util.Optional.empty<java.net.Authenticator>()
+        override fun version() = Version.HTTP_2
+        override fun executor() = java.util.Optional.empty<java.util.concurrent.Executor>()
+        override fun <T> send(request: HttpRequest, handler: HttpResponse.BodyHandler<T>): HttpResponse<T> =
+            throw failure
+
+        override fun <T> sendAsync(
+            request: HttpRequest,
+            handler: HttpResponse.BodyHandler<T>,
+        ): CompletableFuture<HttpResponse<T>> = CompletableFuture.failedFuture(failure)
+
+        override fun <T> sendAsync(
+            request: HttpRequest,
+            handler: HttpResponse.BodyHandler<T>,
+            pushHandler: HttpResponse.PushPromiseHandler<T>?,
+        ): CompletableFuture<HttpResponse<T>> = CompletableFuture.failedFuture(failure)
+    }
 
     private fun responseInfo(contentLength: String?): HttpResponse.ResponseInfo = object : HttpResponse.ResponseInfo {
         override fun statusCode(): Int = 200

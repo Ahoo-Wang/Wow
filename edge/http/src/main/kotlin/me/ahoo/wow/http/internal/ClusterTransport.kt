@@ -45,6 +45,8 @@ import java.net.http.HttpResponse
 import java.net.http.HttpTimeoutException
 import java.nio.ByteBuffer
 import java.nio.channels.UnresolvedAddressException
+import java.util.Collections
+import java.util.IdentityHashMap
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
 import java.util.concurrent.CompletionStage
@@ -432,16 +434,23 @@ internal class JdkClusterTransport(
 }
 
 /**
- * Rethrows the first fatal JVM error ([Fatals.isFatal]) in [failure] or its unwrapped cause chain (including Reactor's
- * `ReactiveException` and [CompletionException]), so fatal errors never collapse into transport failures.
+ * Rethrows the first fatal JVM error ([Fatals.isFatal]) in [failure], its unwrapped cause chain (including Reactor's
+ * `ReactiveException` and [CompletionException]), or its suppressed exceptions, so fatal errors never collapse into
+ * transport failures.
  */
 internal fun rethrowIfFatal(failure: Throwable) {
-    var current: Throwable? = failure
-    val seen = HashSet<Throwable>()
-    while (current != null && seen.add(current)) {
+    val seen = Collections.newSetFromMap(IdentityHashMap<Throwable, Boolean>())
+    val pending = ArrayDeque<Throwable>()
+    pending.addLast(failure)
+    while (pending.isNotEmpty()) {
+        val current = pending.removeFirst()
+        if (!seen.add(current)) continue
         val unwrapped = Exceptions.unwrap(current)
         if (Fatals.isFatal(unwrapped)) throw unwrapped
-        current = unwrapped.cause
+        unwrapped.cause?.let(pending::addLast)
+        for (suppressed in unwrapped.suppressed) {
+            pending.addLast(suppressed)
+        }
     }
 }
 
