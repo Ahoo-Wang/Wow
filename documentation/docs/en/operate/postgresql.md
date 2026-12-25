@@ -62,7 +62,7 @@ SELECT count(*) FROM wow_log__<context>__<aggregate> WHERE version IS NULL;
 
 **A snapshot table dropped under its record** in `wow_snapshot_table` is not created again: the first statement that misses it, or the next start, records it removed, and it is served no more until its generation is raised (`snapshot.generation`, or `query.snapshot.generation` for a query copy), which creates it again and fills it from the beginning of the log ([A snapshot table removed under its record](./replay#fill-it-again-raise-its-generation)). Under `ddl: none` its queries are refused while it is missing, and nothing is written to the record, so one put back empty is answered from as it is: [fill it again in this order](./replay#fill-it-again-under-ddl-none).
 
-**Formats.** Every structure claims its format version in `wow_format` before it is created. A structure recorded under another version, or one that exists without a record, is refused: a build of Wow never reads or writes a layout it does not know.
+**Formats.** Every structure claims its format version in `wow_format` before it is created. A structure recorded under another version, or one that exists without a record, is refused: a build of Wow never reads or writes a layout it does not know. A table whose schema holds a `wow_format` shadowed by an earlier `wow_format` on `search_path` is refused: point `currentSchema` or `search_path` at the schema holding this service's tables (do not drop `wow_format`).
 
 ## Manage the schema
 

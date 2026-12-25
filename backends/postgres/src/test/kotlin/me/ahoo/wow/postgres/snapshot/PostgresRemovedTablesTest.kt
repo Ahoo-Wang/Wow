@@ -71,8 +71,12 @@ class PostgresRemovedTablesTest {
             every { prepareStatement(any<String>()) } answers {
                 val sql = firstArg<String>()
                 val rows = mockk<ResultSet>(relaxed = true) {
-                    every { next() } returns (PostgresFormat.TABLE in sql || "to_regclass" in sql)
+                    every { next() } returnsMany listOf(
+                        PostgresFormat.TABLE in sql || "to_regclass" in sql || "pg_class" in sql,
+                        false,
+                    )
                     every { getInt(1) } returns version
+                    every { getString(1) } returns "r"
                     every { getBoolean(1) } returns true
                 }
                 mockk<PreparedStatement>(relaxed = true) { every { executeQuery() } returns rows }

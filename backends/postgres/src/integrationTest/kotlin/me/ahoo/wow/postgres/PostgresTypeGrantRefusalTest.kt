@@ -110,8 +110,7 @@ class PostgresTypeGrantRefusalTest : PostgresGrantRefusalFixture() {
                 var reads = 0
                 val failing = onPrepare(account.dataSource) { sql ->
                     if ("INSERT INTO" in sql) armed = true
-                    val isExistenceRead = "to_regclass" in sql && "pg_index" !in sql
-                    if (armed && isExistenceRead && ++reads >= 3) {
+                    if (armed && isMissingTableRead(sql) && ++reads >= 3) {
                         throw SQLException("The table is not read.", "XX000")
                     }
                 }
@@ -433,6 +432,10 @@ class PostgresTypeGrantRefusalTest : PostgresGrantRefusalFixture() {
             "FROM information_schema.columns WHERE (quote_ident(table_schema) || '.' || " +
             "quote_ident(table_name))::regclass = '$schema.${logOf(aggregate)}'::regclass"
     ) { it.getString(1) }
+
+    /** Whether [sql] is a missing-table existence read (`PostgresSchema.exists`), excluding key and format checks. */
+    private fun isMissingTableRead(sql: String): Boolean =
+        "to_regclass" in sql && "pg_index" !in sql && "c.relkind" !in sql
 
     /** [target], whose connections run [before] when a statement reading the table grants is prepared. */
     private fun onGrantRead(target: DataSource, before: () -> Unit): DataSource =
