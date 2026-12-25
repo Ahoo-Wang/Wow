@@ -14,6 +14,7 @@
 package me.ahoo.wow.runtime.subscription
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
@@ -295,6 +296,128 @@ class PartitionPauseTest {
     }
 
     @Test
+    fun `a wait for the probe's turn ends when the partition resumes without waiting for the probe to be released`():
+        Unit = runBlocking {
+        val pause = pause(SystemicFailureOptions(initialBackoff = 1.milliseconds, maxBackoff = 1.milliseconds))
+        pause.failed(cart("x"), FailureClass.SYSTEMIC, failure, probing = false)
+        val probing = checkNotNull(pause.admit(never))
+        probing.assert().isTrue()
+        val firstWaiting = async { pause.admit(never) }
+        val secondWaiting = async { pause.admit(never) }
+        repeat(WAITS) { yield() }
+        firstWaiting.isCompleted.assert().isFalse()
+        secondWaiting.isCompleted.assert().isFalse()
+
+        // An earlier attempt succeeds and resumes the partition while the probe holder is still running.
+        pause.succeeded(cart("other"))
+        withTimeout(10.seconds) { firstWaiting.await() }.assert().isFalse()
+        withTimeout(10.seconds) { secondWaiting.await() }.assert().isFalse()
+
+        // Once the probe holder finally finishes, a later pause can still grant its probe cleanly.
+        pause.release(probing)
+        pause.failed(cart("x"), FailureClass.SYSTEMIC, failure, probing = false)
+        withTimeout(10.seconds) { pause.admit(never) }.assert().isTrue()
+        pause.release(true)
+    }
+
+    @Test
+    fun `a wait for the probe's turn passes a handed-over turn on when resume and re-pause race with release`():
+        Unit = runBlocking {
+        val pause = pause(SystemicFailureOptions(initialBackoff = 1.milliseconds, maxBackoff = 1.milliseconds))
+        pause.failed(cart("x"), FailureClass.SYSTEMIC, failure, probing = false)
+        val firstProbe = checkNotNull(pause.admit(never))
+        firstProbe.assert().isTrue()
+        val waitingFirstPause = async(start = CoroutineStart.UNDISPATCHED) { pause.admit(never) }
+
+        // Pause 1 resumes, Pause 2 starts before the waiter runs, and a new waiter queues for Pause 2.
+        pause.succeeded(cart("other"))
+        pause.failed(cart("y"), FailureClass.SYSTEMIC, failure, probing = false)
+        val waitingSecondPause = async(start = CoroutineStart.UNDISPATCHED) { pause.admit(never) }
+        // Releasing Pause 1's probe hands the turn to waitingFirstPause, which must pass it on to waitingSecondPause
+        // and respect Pause 2 instead of stampeding past the gate.
+        pause.release(firstProbe)
+        withTimeout(10.seconds) { waitingSecondPause.await() }.assert().isTrue()
+        waitingFirstPause.isCompleted.assert().isFalse()
+        pause.release(true)
+        withTimeout(10.seconds) { waitingFirstPause.await() }.assert().isTrue()
+        pause.release(true)
+    }
+
+    @Test
+    fun `a wait for the probe's turn returns stopped when stop completes before or on entry while paused`(): Unit =
+        runBlocking {
+            val pause = pause(SystemicFailureOptions(initialBackoff = 1.milliseconds, maxBackoff = 1.milliseconds))
+            pause.failed(cart("x"), FailureClass.SYSTEMIC, failure, probing = false)
+            val probing = checkNotNull(pause.admit(never))
+            val stop = CompletableDeferred<Unit>()
+            val waiting = async(start = CoroutineStart.UNDISPATCHED) { pause.admit(stop) }
+            stop.complete(Unit)
+            pause.succeeded(cart("other"))
+            withTimeout(10.seconds) { waiting.await() }.assert().isNull()
+            pause.release(probing)
+            // A call arriving after stop is already completed while paused returns null and leaves the probe free.
+            pause.failed(cart("x"), FailureClass.SYSTEMIC, failure, probing = false)
+            pause.admit(stop).assert().isNull()
+            withTimeout(10.seconds) { pause.admit(never) }.assert().isTrue()
+            pause.release(true)
+        }
+
+    @Test
+    fun `a caller waiting in backoff re-enters a new pause when resume and re-pause happen together`(): Unit =
+        runBlocking {
+            val pause = pause(SLOW_PROBES)
+            pause.failed(cart("x"), FailureClass.SYSTEMIC, failure, probing = false)
+            val waiting = async(start = CoroutineStart.UNDISPATCHED) { pause.admit(never) }
+            // Pause 1 resumes while waiting is in its backoff, and Pause 2 starts before it proceeds.
+            pause.succeeded(cart("x"))
+            pause.failed(cart("y"), FailureClass.SYSTEMIC, failure, probing = false)
+            repeat(WAITS) { yield() }
+            waiting.isCompleted.assert().isFalse()
+            pause.succeeded(cart("y"))
+            withTimeout(10.seconds) { waiting.await() }.assert().isFalse()
+        }
+
+    @Test
+    fun `a waiter that takes the turn just before the pause ends returns false and frees the probe`(): Unit =
+        runBlocking {
+            val pause = pause(SystemicFailureOptions(initialBackoff = 1.milliseconds, maxBackoff = 1.milliseconds))
+            pause.failed(cart("x"), FailureClass.SYSTEMIC, failure, probing = false)
+            val firstProbe = checkNotNull(pause.admit(never))
+            val waiter = async(start = CoroutineStart.UNDISPATCHED) { pause.admit(never) }
+            // Release completes the queued turn first (selecting TAKEN), then succeeded clears pause before waiter runs.
+            pause.release(firstProbe)
+            pause.succeeded(cart("x"))
+            withTimeout(10.seconds) { waiter.await() }.assert().isFalse()
+            // The probe freed by waiter's finally block must be available for a subsequent pause.
+            pause.failed(cart("y"), FailureClass.SYSTEMIC, failure, probing = false)
+            withTimeout(10.seconds) { pause.admit(never) }.assert().isTrue()
+            pause.release(true)
+        }
+
+    @Test
+    fun `a wait for the probe's turn ends when the pause runs out or preparation succeeds while the probe is held`():
+        Unit = runBlocking {
+        val inferred = pause(SystemicFailureOptions(initialBackoff = 1.milliseconds, maxBackoff = 1.milliseconds))
+        listOf("x", "y", "z").forEach { inferred.failed(cart(it), FailureClass.RECOVERABLE, failure, probing = false) }
+        val inferredProbe = checkNotNull(inferred.admit(never))
+        val waitingInferred = async { inferred.admit(never) }
+        repeat(WAITS) { yield() }
+        clock.advance(BOUND)
+        inferred.failed(cart("x"), FailureClass.RECOVERABLE, failure, probing = false).assert().isFalse()
+        withTimeout(10.seconds) { waitingInferred.await() }.assert().isFalse()
+        inferred.release(inferredProbe)
+
+        val preparing = pause(SystemicFailureOptions(initialBackoff = 1.milliseconds, maxBackoff = 1.milliseconds))
+        preparing.failedPreparation(failure)
+        val prepProbe = checkNotNull(preparing.admit(never))
+        val waitingPrep = async { preparing.admit(never) }
+        repeat(WAITS) { yield() }
+        preparing.prepared()
+        withTimeout(10.seconds) { waitingPrep.await() }.assert().isFalse()
+        preparing.release(prepProbe)
+    }
+
+    @Test
     fun `a wait for the probe's turn ends with the stop, and a turn handed over as it stops is passed on`(): Unit =
         runBlocking {
             // Certain as every test here: one thread, coroutines in start order, the probe held before the others
@@ -336,22 +459,18 @@ class PartitionPauseTest {
 
     @Test
     fun `a wait out the probe's backoff ends with the stop and gives the probe back`(): Unit = runBlocking {
-        // What makes it certain: the backoff is a minute, past the test's bound, so only the stop ends the wait; the
-        // stopped caller held the probe as it waited, and the next caller can take it only if it was given back.
-        val pause = pause(SystemicFailureOptions(initialBackoff = 1.minutes, maxBackoff = 1.minutes))
+        // What makes it certain: UNDISPATCHED enters the backoff wait synchronously before stop completes, so only
+        // stop ends the wait while holding the probe; the subsequent admit(never) while still paused can return true
+        // only if stopped gave the probe back in its finally block.
+        val pause = pause(SystemicFailureOptions(initialBackoff = 150.milliseconds, maxBackoff = 150.milliseconds))
         pause.failed(cart("x"), FailureClass.SYSTEMIC, failure, probing = false)
         val stop = CompletableDeferred<Unit>()
-        val stopped = async { pause.admit(stop) }
-        repeat(WAITS) { yield() }
+        val stopped = async(start = CoroutineStart.UNDISPATCHED) { pause.admit(stop) }
         stop.complete(Unit)
         withTimeout(10.seconds) { stopped.await() }.assert().isNull()
-        pause.succeeded(cart("x"))
-        // Not paused any more: the next caller attempts at once, and a paused one would need the probe given back.
-        pause.failed(cart("x"), FailureClass.SYSTEMIC, failure, probing = false)
-        val next = async { pause.admit(never) }
-        repeat(WAITS) { yield() }
-        pause.succeeded(cart("x"))
-        withTimeout(10.seconds) { next.await() }.assert().isFalse()
+        // Still paused: the next caller takes the probe and returns true after its backoff, proving no leak.
+        withTimeout(10.seconds) { pause.admit(never) }.assert().isTrue()
+        pause.release(true)
     }
 
     @Test

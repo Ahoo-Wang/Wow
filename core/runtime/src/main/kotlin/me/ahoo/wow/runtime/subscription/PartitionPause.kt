@@ -77,7 +77,10 @@ internal class PartitionPause(
     /** Whether a caller holds the probe while paused; guarded by the monitor. */
     private var probeHeld = false
 
-    /** The callers waiting for the probe, first come first served, so the lanes take turns; guarded by the monitor. */
+    /**
+     * The callers waiting for the probe, first come first served within a pause, so the lanes take turns; guarded by
+     * the monitor.
+     */
     private val probeTurns = ArrayDeque<CompletableDeferred<Unit>>()
 
     /** Guarded by the monitor; volatile so the unpaused hot path reads without acquiring the monitor. */
@@ -115,57 +118,73 @@ internal class PartitionPause(
     /**
      * Passes the gate before an attempt: at once while the partition runs (false); while it is paused, once it is
      * this caller's turn to probe and the probe backoff has passed (true: the caller holds the probe and [release]s
-     * it after the attempt), or as soon as the partition resumes meanwhile (false); null once [stop] completes first,
-     * holding nothing: the attempt is given up.
+     * it after the attempt), or as soon as the partition resumes meanwhile (false, re-queuing behind callers already
+     * waiting if a new pause begins before it proceeds); null once [stop] completes first, holding nothing: the
+     * attempt is given up.
      */
     suspend fun admit(stop: Deferred<Unit>): Boolean? {
-        if (!isPaused) {
-            return false
-        }
-        if (!takeProbe(stop)) {
-            return null
-        }
-        var probing = false
-        try {
-            val current = synchronized(this) { pause } ?: return false
-            // Null once the backoff passed: the caller probes. True once the stop came first, false once resumed.
-            val stopped = withTimeoutOrNull(options.backoff(current.probes + 1)) {
-                select<Boolean> {
-                    stop.onAwait { true }
-                    current.resumed.onAwait { false }
+        while (isPaused) {
+            when (takeProbe(stop)) {
+                ProbeWait.STOPPED -> return null
+                ProbeWait.RESUMED -> continue
+                ProbeWait.TAKEN -> Unit
+            }
+            var probing = false
+            try {
+                val current = synchronized(this) { pause } ?: return false
+                // Null once the backoff passed: the caller probes. True once the stop came first, false once resumed.
+                val stopped = withTimeoutOrNull(options.backoff(current.probes + 1)) {
+                    select<Boolean> {
+                        stop.onAwait { true }
+                        current.resumed.onAwait { false }
+                    }
+                }
+                probing = stopped == null
+                if (stopped == true) {
+                    return null
+                }
+                if (probing) {
+                    return true
+                }
+            } finally {
+                if (!probing) {
+                    giveProbe()
                 }
             }
-            probing = stopped == null
-            return if (stopped == true) null else probing
-        } finally {
-            if (!probing) {
-                giveProbe()
-            }
         }
+        return false
     }
 
-    /** Waits for the turn to hold the probe: true once taken; false once [stop] comes first, taking nothing. */
-    private suspend fun takeProbe(stop: Deferred<Unit>): Boolean {
-        val turn = synchronized(this) {
+    /** Outcome of waiting for the turn to hold the probe ([takeProbe]). */
+    private enum class ProbeWait { TAKEN, RESUMED, STOPPED }
+
+    /**
+     * Waits for the turn to hold the probe: [ProbeWait.TAKEN] once taken, [ProbeWait.RESUMED] once the partition
+     * resumes meanwhile, or [ProbeWait.STOPPED] once [stop] completes first, taking nothing in the latter two.
+     */
+    private suspend fun takeProbe(stop: Deferred<Unit>): ProbeWait {
+        val (current, turn) = synchronized(this) {
+            val current = pause ?: return ProbeWait.RESUMED
             if (!probeHeld) {
                 probeHeld = true
-                return true
+                return ProbeWait.TAKEN
             }
-            CompletableDeferred<Unit>().also { probeTurns.addLast(it) }
+            current to CompletableDeferred<Unit>().also { probeTurns.addLast(it) }
         }
-        val taken = try {
-            select<Boolean> {
-                stop.onAwait { false }
-                turn.onAwait { true }
+        val outcome = try {
+            select<ProbeWait> {
+                stop.onAwait { ProbeWait.STOPPED }
+                current.resumed.onAwait { ProbeWait.RESUMED }
+                turn.onAwait { ProbeWait.TAKEN }
             }
         } catch (cancelled: CancellationException) {
             leaveProbe(turn)
             throw cancelled
         }
-        if (!taken) {
+        if (outcome != ProbeWait.TAKEN) {
             leaveProbe(turn)
         }
-        return taken
+        return outcome
     }
 
     /** Leaves the wait for [turn]: the probe handed over as it left is passed on. */
