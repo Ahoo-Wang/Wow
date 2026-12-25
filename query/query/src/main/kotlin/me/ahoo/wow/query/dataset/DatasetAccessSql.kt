@@ -18,7 +18,6 @@ import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.ElementMatchFilter
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.MatchAllFilter
-import me.ahoo.wow.api.query.MatchNoneFilter
 import me.ahoo.wow.query.schema.QueryViolation
 
 /**
@@ -124,45 +123,45 @@ object DatasetAccessSql {
         }
 
     /**
-     * SQL guard expression for a `LEFT + MASK_COLUMNS` source, or `null` when [predicate] allows all rows without
-     * masking.
+     * SQL guard expression for a `LEFT + MASK_COLUMNS` source, or `null` when [grant] allows all rows without masking.
      */
     fun maskGuardOf(
-        predicate: FilterExpression,
+        grant: SourceGrant,
         rawNullable: Boolean,
         quotedRaw: String,
         compiledPredicate: String?,
         dialect: SqlAccessDialect,
-    ): String? = when (predicate) {
-        MatchAllFilter -> null
-        MatchNoneFilter -> dialect.falseLiteral
-        else -> "(${presenceOf(rawNullable, quotedRaw, dialect)} AND ($compiledPredicate))"
+    ): String? = when (grant) {
+        SourceGrant.Trusted -> null
+        SourceGrant.Denied -> dialect.falseLiteral
+        is SourceGrant.Restricted -> "(${presenceOf(rawNullable, quotedRaw, dialect)} AND ($compiledPredicate))"
     }
 
-    /** SQL row-filtering condition for a non-masking governed source. */
+    /** SQL row-filtering condition for a non-masking governed source under [grant]. */
     fun rowConditionOf(
         source: QueryDatasetAccessSource,
-        predicate: FilterExpression,
+        grant: SourceGrant,
         rawNullable: Boolean,
         quotedRaw: String,
         compiledPredicate: String?,
         dialect: SqlAccessDialect,
     ): String {
         if (source.role == DatasetAccessSourceRole.LEFT && source.allowUnmatched) {
-            return when (predicate) {
-                MatchAllFilter -> dialect.trueLiteral
-                MatchNoneFilter -> dialect.isNull(quotedRaw)
-                else -> "(${dialect.isNull(quotedRaw)} OR (${dialect.notEmpty(quotedRaw)} AND ($compiledPredicate)))"
+            return when (grant) {
+                SourceGrant.Trusted -> dialect.trueLiteral
+                SourceGrant.Denied -> dialect.isNull(quotedRaw)
+                is SourceGrant.Restricted ->
+                    "(${dialect.isNull(quotedRaw)} OR (${dialect.notEmpty(quotedRaw)} AND ($compiledPredicate)))"
             }
         }
-        return when (predicate) {
-            MatchAllFilter -> if (source.role == DatasetAccessSourceRole.LEFT) {
+        return when (grant) {
+            SourceGrant.Trusted -> if (source.role == DatasetAccessSourceRole.LEFT) {
                 dialect.isNotNull(quotedRaw)
             } else {
                 dialect.trueLiteral
             }
-            MatchNoneFilter -> dialect.falseLiteral
-            else -> "(${presenceOf(rawNullable, quotedRaw, dialect)} AND ($compiledPredicate))"
+            SourceGrant.Denied -> dialect.falseLiteral
+            is SourceGrant.Restricted -> "(${presenceOf(rawNullable, quotedRaw, dialect)} AND ($compiledPredicate))"
         }
     }
 

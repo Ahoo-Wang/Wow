@@ -135,7 +135,7 @@ A store matches a regular expression of `value` that lists each letter's case fo
 | `op` | Properties | Matches |
 | --- | --- | --- |
 | `contains-all` | `field`, `values`: a non-empty array of scalars | The array field holds every one of `values` |
-| `is-empty` | `field` | The array field is empty |
+| `is-empty` | `field` | The array field is empty (also `null` or absent on `null-or-empty-as-missing` storages; see [Presence](#presence)) |
 | `element-match` | `field`, `predicate`: a filter | An element of the array field matches `predicate`, whose fields are relative to the element |
 
 <!-- sample: fragment -->
@@ -158,7 +158,7 @@ The predicate matches one element: both conditions hold on the same line. It can
 
 ### Presence
 
-A missing field and an explicit `null` are both null; only a missing field does not exist. A comparison with a value, a string operator or a range never matches a null field, while `ne` and `not-in` do. On an array field, a scalar operand matches any element, and an `eq` with an array operand (in process only) matches the whole array. A `between` asks one element for both its bounds, on every backend: `[2, 9]` holds nothing between 3 and 6. So does the window of a [relative date](#relative-time): a list of yesterday and tomorrow does not match `today`. Two comparisons joined by `and` are two conditions, and an element of its own may meet each: `gte` 3 and `lte` 6 match `[2, 9]`. Presence asks about the field's value, not its elements: an array that holds a `null` element (`[null, "x"]`) is present and not null, so `is-null` never matches it and `is-not-null` does, on every backend.
+A missing field and an explicit `null` are both null; only a missing field does not exist. A comparison with a value, a string operator or a range never matches a null field, while `ne` and `not-in` do. On an array field, a scalar operand matches any element, and an `eq` with an array operand (in process only) matches the whole array. A `between` asks one element for both its bounds, on every backend: `[2, 9]` holds nothing between 3 and 6. So does the window of a [relative date](#relative-time): a list of yesterday and tomorrow does not match `today`. Two comparisons joined by `and` are two conditions, and an element of its own may meet each: `gte` 3 and `lte` 6 match `[2, 9]`. Presence asks about the field's value, not its elements: an array that holds a `null` element (`[null, "x"]`) is present and not null, so `is-null` never matches it and `is-not-null` does, on every backend. On a storage whose model descriptor lists a field under the `null-or-empty-as-missing` constraint (Elasticsearch, ClickHouse datasets, and PostgreSQL datasets), an explicit `null` or an empty array (`[]`) is indistinguishable from a missing field: `is-null`, `not-exists`, and `is-empty` match all three, while `is-not-null` and `exists` require a non-null, non-empty value.
 
 | `op` | Properties | Matches |
 | --- | --- | --- |

@@ -250,11 +250,13 @@ class PostgresDatasetSqlCompilerTest {
         compileFilter(NotInFilter(tags, listOf("a"))).first.assert().contains("IS NOT TRUE")
         compileFilter(ContainsAllFilter(tags, listOf("a", "b"))).first.assert().contains("@>")
         compileFilter(ContainsAllFilter(tags, listOf("a\u0000b"))).first.assert().isEqualTo("FALSE")
-        compileFilter(IsEmptyFilter(tags)).first.assert().contains("cardinality")
-        compileFilter(IsNullFilter(tags)).first.assert().contains("IS NULL")
-        compileFilter(IsNotNullFilter(tags)).first.assert().contains("IS NOT NULL")
-        compileFilter(ExistsFilter(tags)).first.assert().contains("IS NOT NULL")
-        compileFilter(NotExistsFilter(tags)).first.assert().contains("IS NULL")
+        val absentArray = "(\"tags\" IS NULL OR cardinality(\"tags\") = 0)"
+        val presentArray = "(\"tags\" IS NOT NULL AND cardinality(\"tags\") > 0)"
+        compileFilter(IsEmptyFilter(tags)).first.assert().isEqualTo(absentArray)
+        compileFilter(IsNullFilter(tags)).first.assert().isEqualTo(absentArray)
+        compileFilter(IsNotNullFilter(tags)).first.assert().isEqualTo(presentArray)
+        compileFilter(ExistsFilter(tags)).first.assert().isEqualTo(presentArray)
+        compileFilter(NotExistsFilter(tags)).first.assert().isEqualTo(absentArray)
 
         // Expressions: DateDiff across epoch units + arithmetic operators.
         val diffSec = AggregationExpression.DateDiff(
@@ -502,6 +504,22 @@ class PostgresDatasetSqlCompilerTest {
         compiler.bindScalar(floatCol, "not-a-number").assert().isEqualTo("?")
         assertThrows<QuerySchemaValidationException> { compiler.bindScalar(floatCol, Double.NaN) }
         assertThrows<QuerySchemaValidationException> { compiler.bindScalar(floatCol, Double.POSITIVE_INFINITY) }
+
+        // Float32 (real/float4) rounds numeric operands to IEEE-754 Float32 and refuses out-of-range/underflow values.
+        val float4Col = PostgresDatasetColumn("flt32", "float4", NOT_NULL)
+        val float4Params = SqlParameters()
+        val float4Table = PostgresDatasetTable("analytics", "f4", listOf(float4Col))
+        val float4Compiler = PostgresDatasetFilterCompiler(admitted, float4Table, float4Params)
+        float4Compiler.bindScalar(float4Col, 0.1).assert().isEqualTo("?::float4")
+        float4Params.values.last().assert().isEqualTo(SqlParameter.Float8(0.1f.toDouble()))
+        float4Compiler.bindScalar(float4Col, Float.MIN_VALUE).assert().isEqualTo("?::float4")
+        float4Compiler.compile(InFilter(QueryField("flt32"), listOf(0.1, 0.7))).assert().contains("= ANY(?)")
+        float4Params.values.last().assert().isEqualTo(SqlParameter.Array("float4", listOf(0.1f, 0.7f)))
+        assertThrows<QuerySchemaValidationException> { float4Compiler.bindScalar(float4Col, 1e39) }
+        assertThrows<QuerySchemaValidationException> { float4Compiler.bindScalar(float4Col, BigDecimal("1e-50")) }
+        assertThrows<QuerySchemaValidationException> {
+            float4Compiler.compile(InFilter(QueryField("flt32"), listOf(0.1, 1e39)))
+        }
         PostgresDatasetFilterCompiler.toBigDecimalOrNull(1.5f).assert().isEqualByComparingTo(BigDecimal("1.5"))
         PostgresDatasetFilterCompiler.toBigDecimalOrNull(Float.NaN).assert().isNull()
         PostgresDatasetFilterCompiler.toBigDecimalOrNull(Double.NaN).assert().isNull()

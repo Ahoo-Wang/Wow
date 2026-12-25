@@ -16,15 +16,16 @@ package me.ahoo.wow.query.memory
 import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.FieldPredicate
 import me.ahoo.wow.api.query.FilterExpression
-import me.ahoo.wow.api.query.MatchAllFilter
-import me.ahoo.wow.api.query.MatchNoneFilter
 import me.ahoo.wow.api.query.NorFilter
 import me.ahoo.wow.api.query.OrFilter
+import me.ahoo.wow.query.admission.AdmittedQuery
+import me.ahoo.wow.query.dataset.DatasetAccessPlan
 import me.ahoo.wow.query.dataset.DatasetAccessSourceRole
 import me.ahoo.wow.query.dataset.DatasetAccessSql
 import me.ahoo.wow.query.dataset.DatasetJoinAccessMode
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetAccessSource
+import me.ahoo.wow.query.dataset.SourceGrant
 import me.ahoo.wow.query.schema.DeclarationValue
 import me.ahoo.wow.query.schema.QueryFieldDeclaration
 import tools.jackson.databind.node.ObjectNode
@@ -49,6 +50,7 @@ import tools.jackson.databind.node.ObjectNode
  * answered.
  */
 internal class InMemoryDatasetSources private constructor(
+    private val dataset: QueryDataset,
     private val table: String,
     private val sources: List<QueryDatasetAccessSource>,
 ) {
@@ -63,22 +65,26 @@ internal class InMemoryDatasetSources private constructor(
      * The rows [filter] reads out of [rows], each as the caller sees it, and the caller's filter left once the
      * restrictions of the sources are taken out of it.
      */
-    fun view(rows: List<ObjectNode>, filter: FilterExpression, filters: InMemoryFilters): View {
-        // Every row holds the record column of every governed source, whatever the restriction, as PostgreSQL
+    fun view(
+        rows: List<ObjectNode>,
+        admitted: AdmittedQuery<*>,
+        filter: FilterExpression,
+        filters: InMemoryFilters,
+    ): View {
+        val plan = DatasetAccessPlan.of(dataset, admitted, filter)
+        // Every row holds the record column of every governed source, whatever the grant, as PostgreSQL
         // resolves them before it reads a row.
         rows.forEach { row -> governed.forEach { row.unmatched(it) } }
-        val (restrictions, remaining) = DatasetAccessSql.extractSourceRestrictions(filter)
-        val (masks, restricts) = governed.partition(DatasetAccessSql::isMaskSource)
         val read = rows.filter { row ->
-            restricts.all { admits(it, restrictions[it.alias] ?: MatchAllFilter, row, filters) }
+            plan.rows.all { (source, grant) -> admits(source, grant, row, filters) }
         }.map { row ->
-            val masked = masks.filterNot { unmasked(it, restrictions[it.alias] ?: MatchAllFilter, row, filters) }
-                .flatMapTo(linkedSetOf()) { it.dependentColumns }
+            val masked = plan.masks.filterNot { (source, grant) -> unmasked(source, grant, row, filters) }
+                .flatMapTo(linkedSetOf()) { (source, _) -> source.dependentColumns }
             masked.forEach { row.mask(it) }
             row.propertyNames().filter(::hidden).forEach(row::remove)
             row
         }
-        return View(read, remaining)
+        return View(read, plan.residual)
     }
 
     /** A row with no record of [source] (`NULL`); one that lacks the column is refused. */
@@ -91,37 +97,38 @@ internal class InMemoryDatasetSources private constructor(
     private fun ObjectNode.present(source: QueryDatasetAccessSource): Boolean =
         !unmatched(source) && get(checkNotNull(source.rawAccessColumn)).let { !(it.isString && it.stringValue().isEmpty()) }
 
-    /** Whether a `RESTRICT` [source] reads [row] under [predicate], as [DatasetAccessSql.rowConditionOf] says. */
+    /** Whether a `RESTRICT` [source] reads [row] under [grant], as [DatasetAccessSql.rowConditionOf] says. */
     private fun admits(
         source: QueryDatasetAccessSource,
-        predicate: FilterExpression,
+        grant: SourceGrant,
         row: ObjectNode,
         filters: InMemoryFilters,
     ): Boolean {
         if (source.role == DatasetAccessSourceRole.LEFT && source.allowUnmatched) {
-            return when (predicate) {
-                MatchAllFilter -> true
-                MatchNoneFilter -> row.unmatched(source)
-                else -> row.unmatched(source) || row.present(source) && allows(source, predicate, row, filters)
+            return when (grant) {
+                SourceGrant.Trusted -> true
+                SourceGrant.Denied -> row.unmatched(source)
+                is SourceGrant.Restricted -> row.unmatched(source) || row.present(source) &&
+                    allows(source, grant.predicate, row, filters)
             }
         }
-        return when (predicate) {
-            MatchAllFilter -> source.role != DatasetAccessSourceRole.LEFT || !row.unmatched(source)
-            MatchNoneFilter -> false
-            else -> row.present(source) && allows(source, predicate, row, filters)
+        return when (grant) {
+            SourceGrant.Trusted -> source.role != DatasetAccessSourceRole.LEFT || !row.unmatched(source)
+            SourceGrant.Denied -> false
+            is SourceGrant.Restricted -> row.present(source) && allows(source, grant.predicate, row, filters)
         }
     }
 
     /** Whether a `MASK_COLUMNS` [source] leaves [row]'s columns as they are, as [DatasetAccessSql.maskGuardOf] says. */
     private fun unmasked(
         source: QueryDatasetAccessSource,
-        predicate: FilterExpression,
+        grant: SourceGrant,
         row: ObjectNode,
         filters: InMemoryFilters,
-    ): Boolean = when (predicate) {
-        MatchAllFilter -> true
-        MatchNoneFilter -> false
-        else -> row.present(source) && allows(source, predicate, row, filters)
+    ): Boolean = when (grant) {
+        SourceGrant.Trusted -> true
+        SourceGrant.Denied -> false
+        is SourceGrant.Restricted -> row.present(source) && allows(source, grant.predicate, row, filters)
     }
 
     /** Whether [source]'s attributes in [row] pass [predicate]: each attribute read from its inlined column. */
@@ -172,7 +179,7 @@ internal class InMemoryDatasetSources private constructor(
                         "[$table]'s rows with nothing declared below it."
                 }
             }
-            return InMemoryDatasetSources("the in-memory table $table", sources)
+            return InMemoryDatasetSources(dataset, "the in-memory table $table", sources)
         }
 
         /** Whether [this] declares fields of its own: properties, a map's values, or those of its elements. */

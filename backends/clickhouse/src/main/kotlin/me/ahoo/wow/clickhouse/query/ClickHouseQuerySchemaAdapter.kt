@@ -15,8 +15,8 @@ package me.ahoo.wow.clickhouse.query
 
 import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.api.query.QueryField
-import me.ahoo.wow.api.query.QueryValueKind
-import me.ahoo.wow.query.dataset.DatasetJoinAccessMode
+import me.ahoo.wow.query.dataset.DatasetColumnSpec
+import me.ahoo.wow.query.dataset.DatasetSchemaBinding
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.error.QueryDatasetUnavailableException
 import me.ahoo.wow.query.schema.AbsentValues
@@ -24,20 +24,14 @@ import me.ahoo.wow.query.schema.AggregationSupport
 import me.ahoo.wow.query.schema.LogicalQuerySchema
 import me.ahoo.wow.query.schema.PagingSupport
 import me.ahoo.wow.query.schema.QueryCapability
-import me.ahoo.wow.query.schema.QueryFieldBindingTemplate
-import me.ahoo.wow.query.schema.QueryPathSegment
 import me.ahoo.wow.query.schema.QuerySchemaException
 import me.ahoo.wow.query.schema.QuerySchemaUnavailableException
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryStorageAdapter
 import me.ahoo.wow.query.schema.QueryStorageFacts
-import me.ahoo.wow.query.schema.QueryStorageType
-import me.ahoo.wow.query.schema.QueryValueBindings
-import me.ahoo.wow.query.schema.QueryValueSchema
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.schema.StorageSupport
 import me.ahoo.wow.query.schema.SupportMode
-import me.ahoo.wow.query.schema.Temporal
 
 /**
  * What a dataset's table proves about its declaration,
@@ -109,7 +103,6 @@ internal class ClickHouseQuerySchemaAdapter(
         }
     }
 
-    @Suppress("ThrowsCount") // Each check states one way the table can contradict the declaration.
     private fun facts(
         logicalSchema: LogicalQuerySchema,
         table: ClickHouseTable,
@@ -117,37 +110,19 @@ internal class ClickHouseQuerySchemaAdapter(
         rebuilding: Boolean = false,
     ): QueryStorageFacts {
         requireFinalSupport(table)
-        val keys = dataset.scope.fields + listOfNotNull(dataset.identity)
-        // An array column's elements are part of the column: their path ends in an item segment.
-        val paths = logicalSchema.values.filterKeys { it.segments.isNotEmpty() && it.segments.last() != ITEM }
-        if (paths.keys.any { it.segments.size > 1 }) {
-            throw invalid("declares a nested field; a dataset declares root columns only")
-        }
-        val maskedByJoin = dataset.scope.accessSources
-            .filter { it.mode == DatasetJoinAccessMode.MASK_COLUMNS }
-            .flatMapTo(HashSet()) { it.dependentColumns }
-        val bindings = paths.mapValues { (path, value) ->
-            val name = (path.segments.single() as QueryPathSegment.Property).name
-            val column = table.columns[name]
-                ?: throw invalid("declares [$name], which table [${table.name}] has no column for")
-            column.requireDeclared(value)
-            if (QueryField(name) in keys) {
-                if (column.nullable) throw invalid("keys on the Nullable column [$name]")
-                if (column.array) throw invalid("keys on the array column [$name]")
-            }
-            if (QueryField(name) == dataset.scope.access?.id && column.family != ClickHouseTypeFamily.STRING) {
-                throw invalid("holds its aggregate's ids in [$name], which is not a String column")
-            }
-            val native = QueryFieldBindingTemplate(path, setOf(QueryStorageType(column.family.name)))
-            val capabilities = column.capabilities().let { caps ->
-                if (name in maskedByJoin && !column.array) {
-                    (caps - QueryCapability.CURSOR_SORT) + QueryCapability.PRESENCE
-                } else {
-                    caps
+        val bindings = DatasetSchemaBinding.bind(
+            dataset = dataset,
+            logicalSchema = logicalSchema,
+            tableDescription = "table [${table.name}]",
+            columnOf = { name -> table.columns[name]?.toSpec() },
+            nullableLabel = "Nullable",
+            extraCheck = { name, _ ->
+                val column = table.column(name)
+                if (QueryField(name) == dataset.scope.access?.id && column.family != ClickHouseTypeFamily.STRING) {
+                    throw invalid("holds its aggregate's ids in [$name], which is not a String column")
                 }
-            }
-            QueryValueBindings(capabilities.associateWith { native }, path, path)
-        }
+            },
+        )
         return QueryStorageFacts(
             bindings = bindings,
             approximateMetrics = setOf("PERCENTILE"),
@@ -157,44 +132,32 @@ internal class ClickHouseQuerySchemaAdapter(
         )
     }
 
-    @Suppress("ThrowsCount")
-    private fun TypedColumn.requireDeclared(value: QueryValueSchema) {
-        if (family == ClickHouseTypeFamily.UNSUPPORTED) {
-            throw invalid("declares [$name] of the unsupported type [$type]")
-        }
-        if (array) return requireDeclaredArray(value)
-        if (value.kind != QueryValueKind.SCALAR) {
-            throw invalid("declares [$name] as ${value.kind}; column [$type] is scalar")
-        }
-        val expected = when (family) {
-            ClickHouseTypeFamily.STRING, ClickHouseTypeFamily.ENUM -> QueryValueType.STRING
+    private fun TypedColumn.toSpec(): DatasetColumnSpec = DatasetColumnSpec(
+        name = name,
+        typeName = type,
+        storageType = family.name,
+        scalarValueType = when (family) {
+            ClickHouseTypeFamily.STRING,
+            ClickHouseTypeFamily.ENUM,
+            ClickHouseTypeFamily.DATE,
+            ClickHouseTypeFamily.DATE_TIME,
+            -> QueryValueType.STRING
             ClickHouseTypeFamily.INTEGER -> QueryValueType.INTEGER
             ClickHouseTypeFamily.FLOAT, ClickHouseTypeFamily.DECIMAL -> QueryValueType.DECIMAL
             ClickHouseTypeFamily.BOOLEAN -> QueryValueType.BOOLEAN
-            // Dates; arrays and unsupported types were handled above.
-            else -> QueryValueType.STRING
-        }
-        if (value.valueTypes != setOf(expected)) {
-            throw invalid("declares [$name] as ${value.valueTypes}, but column type [$type] holds $expected")
-        }
-        if (temporal && value.semanticType != Temporal.Date) {
-            throw invalid("must declare the date column [$name] with the TEMPORAL_DATE semantic")
-        }
-        if (nullable && !value.nullable) throw invalid("declares [$name] non-null, but its column is Nullable")
-    }
-
-    private fun TypedColumn.requireDeclaredArray(value: QueryValueSchema) {
-        val strings = value.items?.takeIf { it.kind == QueryValueKind.SCALAR }?.valueTypes == setOf(QueryValueType.STRING)
-        if (value.kind != QueryValueKind.ARRAY || !strings) {
-            throw invalid("must declare the column [$name] of type [$type] as an array of strings")
-        }
-    }
+            ClickHouseTypeFamily.STRING_ARRAY, ClickHouseTypeFamily.UNSUPPORTED -> null
+        },
+        array = array,
+        supported = family != ClickHouseTypeFamily.UNSUPPORTED,
+        temporal = temporal,
+        declaredNullable = nullable,
+        capabilities = capabilities(),
+    )
 
     private fun invalid(message: String): QuerySchemaValidationException =
         QuerySchemaValidationException("Dataset [${dataset.name}] $message.")
 
     companion object {
-        private val ITEM = QueryPathSegment.Item
         internal const val VIEW_ENGINE = "View"
         internal const val STATE_FLAT_SUFFIX = "__state_flat"
         internal const val STATE_SUFFIX = "__state"

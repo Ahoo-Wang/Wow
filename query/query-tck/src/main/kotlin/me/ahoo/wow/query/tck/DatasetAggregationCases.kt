@@ -15,6 +15,7 @@ package me.ahoo.wow.query.tck
 import kotlinx.coroutines.flow.single
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.api.query.AggregationDatePart
 import me.ahoo.wow.api.query.AggregationDateUnit
 import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AggregationExpressionOperator
@@ -331,6 +332,41 @@ abstract class DatasetAggregationCases internal constructor() : DatasetRecordCas
             day(1, 2) to 2L,
             day(2, 1) to 1L,
             day(2, 15) to 1L,
+        )
+
+        // Fixed non-whole-hour offsets (such as +05:30) work consistently across date-histogram and date-part groups.
+        val halfHourOffset = ZoneId.of("+05:30")
+        val offsetRows = orders.aggregate(
+            AggregationQuery(
+                filter = EqualFilter(TENANT_COLUMN, "t1"),
+                groupBy = listOf(
+                    AggregationGroup.DateHistogram(CREATED_AT, "day", AggregationDateUnit.DAY, "+05:30"),
+                ),
+                metrics = listOf(AggregationMetric.Count("orders")),
+            ),
+        )
+        fun offsetDay(month: Int, day: Int) =
+            LocalDate.of(2025, month, day).atStartOfDay(halfHourOffset).toInstant().toEpochMilli()
+        offsetRows.map { it.get("day").asLong() to it.get("orders").asLong() }.assert().containsExactly(
+            offsetDay(1, 1) to 1L,
+            offsetDay(1, 2) to 2L,
+            offsetDay(2, 1) to 1L,
+            offsetDay(2, 15) to 1L,
+        )
+        val offsetParts = orders.aggregate(
+            AggregationQuery(
+                filter = EqualFilter(TENANT_COLUMN, "t1"),
+                groupBy = listOf(
+                    AggregationGroup.DatePart(CREATED_AT, "hour", AggregationDatePart.HOUR_OF_DAY, "+05:30"),
+                ),
+                metrics = listOf(AggregationMetric.Count("orders")),
+            ),
+        )
+        offsetParts.map { it.get("hour").asInt() to it.get("orders").asLong() }.assert().containsExactly(
+            5 to 2L,
+            6 to 1L,
+            15 to 1L,
+            17 to 1L,
         )
         Unit
     }

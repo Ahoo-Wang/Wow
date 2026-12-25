@@ -13,8 +13,7 @@
 
 package me.ahoo.wow.postgres.query
 
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
+import me.ahoo.wow.query.dataset.ExpiringSingleFlight
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.schema.QuerySchemaUnavailableException
 import java.time.Duration
@@ -183,61 +182,24 @@ internal class PostgresTableMissingException(val schema: String, val table: Stri
 }
 
 /**
- * A PostgreSQL relation's metadata, [load]ed from `pg_catalog` at most once per [ttl].
+ * A PostgreSQL relation's metadata, [load]ed from `pg_catalog` at most once per [ttl] via [ExpiringSingleFlight].
  *
  * Callers finding no fresh metadata share one in-flight load; failed loads are not cached so subsequent reads after
  * DDL changes recover immediately, and cancelling the leading caller leaves the load to any waiter.
  */
 internal class PostgresDatasetTableMetadata(
-    private val ttl: Duration,
-    private val clock: () -> Long = System::nanoTime,
-    private val load: suspend () -> PostgresDatasetTable,
+    ttl: Duration,
+    clock: () -> Long = System::nanoTime,
+    load: suspend () -> PostgresDatasetTable,
 ) {
-    @Volatile
-    private var cached: Pair<PostgresDatasetTable, Long>? = null
+    private val cache = ExpiringSingleFlight(ttl, clock, load)
 
-    private var loading: CompletableDeferred<PostgresDatasetTable?>? = null
+    /** The relation metadata, reloaded once [ttl] has elapsed since the previous load or after [invalidate]. */
+    suspend fun table(): PostgresDatasetTable = cache.get()
 
-    /** The relation metadata, reloaded once [ttl] has elapsed since the previous load. */
-    suspend fun table(): PostgresDatasetTable {
-        while (true) {
-            val (pending, leads) = synchronized(this) {
-                fresh()?.let { return it }
-                val running = loading
-                if (running != null) {
-                    running to false
-                } else {
-                    CompletableDeferred<PostgresDatasetTable?>().also { loading = it } to true
-                }
-            }
-            (if (leads) lead(pending) else pending.await())?.let { return it }
-        }
-    }
-
-    private fun fresh(): PostgresDatasetTable? =
-        cached?.takeIf { (_, readAt) -> clock() - readAt < ttl.toNanos() }?.first
-
-    @Suppress("TooGenericExceptionCaught")
-    private suspend fun lead(pending: CompletableDeferred<PostgresDatasetTable?>): PostgresDatasetTable {
-        try {
-            val table = load().also { cached = it to clock() }
-            settle(pending) { it.complete(table) }
-            return table
-        } catch (cancelled: CancellationException) {
-            settle(pending) { it.complete(null) }
-            throw cancelled
-        } catch (failure: Throwable) {
-            settle(pending) { it.completeExceptionally(failure) }
-            throw failure
-        }
-    }
-
-    private inline fun settle(
-        pending: CompletableDeferred<PostgresDatasetTable?>,
-        end: (CompletableDeferred<PostgresDatasetTable?>) -> Unit,
-    ) {
-        synchronized(this) { loading = null }
-        end(pending)
+    /** Marks the cached metadata expired so the next [table] call reloads from `pg_catalog` immediately. */
+    fun invalidate() {
+        cache.invalidate()
     }
 }
 

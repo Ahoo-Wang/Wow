@@ -21,16 +21,24 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.CountQuery
+import me.ahoo.wow.api.query.EqualFilter
+import me.ahoo.wow.api.query.ExistsFilter
+import me.ahoo.wow.api.query.IsEmptyFilter
+import me.ahoo.wow.api.query.IsNotNullFilter
+import me.ahoo.wow.api.query.IsNullFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.NotExistsFilter
 import me.ahoo.wow.api.query.PagedQuery
 import me.ahoo.wow.api.query.Pagination
 import me.ahoo.wow.api.query.QueryErrorCodes
+import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.TotalMode
 import me.ahoo.wow.postgres.PostgresFixture
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.QueryBackendStorages
 import me.ahoo.wow.query.backend.QueryBindings
+import me.ahoo.wow.query.backend.countBounded
 import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.backend.paged
 import me.ahoo.wow.query.dataset.QueryDataset
@@ -134,6 +142,9 @@ class PostgresDatasetQueryBackendTest : DatasetQueryBackendSpec() {
     override val semanticDivergences: Set<String> = setOf(
         "string.exists",
         "string.not-exists",
+        "array.is-empty",
+        "array.is-null",
+        "array.is-not-null",
         "array.exists",
         "array.not-exists",
         // A string array takes no range: one is refused at admission (unsupported-capability).
@@ -261,6 +272,129 @@ class PostgresDatasetQueryBackendTest : DatasetQueryBackendSpec() {
             job.join()
             job.isCancelled.assert().isTrue()
         }
+
+    @Test
+    fun `float32 range edges and B-tree index seek hold on PostgreSQL`(): Unit = runBlocking {
+        // B3: Float32 accepts Float.MIN_VALUE and refuses out-of-range/underflow operands on real PostgreSQL.
+        val score = QueryField("score")
+        val f32 = target(
+            DatasetTable(
+                name = "float32_edges",
+                columns = listOf(
+                    DatasetColumn("id", DatasetColumn.Type.STRING),
+                    DatasetColumn("tenant_id", DatasetColumn.Type.STRING),
+                    DatasetColumn("score", DatasetColumn.Type.FLOAT32),
+                ),
+                rows = listOf(
+                    mapOf("id" to "r1", "tenant_id" to "t1", "score" to 0.1),
+                    mapOf("id" to "r2", "tenant_id" to "t1", "score" to Float.MIN_VALUE.toDouble()),
+                    mapOf("id" to "r3", "tenant_id" to "t1", "score" to 0.0),
+                ),
+            ),
+        )
+        f32.count(EqualFilter(score, 0.1)).assert().isEqualTo(1L)
+        f32.count(EqualFilter(score, 0.100000001)).assert().isEqualTo(1L)
+        f32.count(EqualFilter(score, Float.MIN_VALUE)).assert().isEqualTo(1L)
+        f32.count(EqualFilter(score, 0.0)).assert().isEqualTo(1L)
+        assertThrows<QuerySchemaValidationException> { f32.count(EqualFilter(score, 1e39)) }
+        assertThrows<QuerySchemaValidationException> { f32.count(EqualFilter(score, BigDecimal("1e-50"))) }
+
+        // Verify PostgreSQL can use a B-tree index on a real (float4) column when binding ::float4 operands.
+        PostgresFixture.dataSource.connection.use { conn ->
+            conn.autoCommit = false
+            try {
+                conn.createStatement().use { st ->
+                    st.execute("CREATE INDEX idx_float32_edges_score ON \"$schema\".\"float32_edges\" (score)")
+                    st.execute("SET LOCAL enable_seqscan = off")
+                }
+                conn.prepareStatement(
+                    "EXPLAIN SELECT id FROM \"$schema\".\"float32_edges\" WHERE score = ?::float4",
+                ).use { ps ->
+                    ps.setDouble(1, 0.1f.toDouble())
+                    ps.executeQuery().use { rs ->
+                        val plan = buildString { while (rs.next()) appendLine(rs.getString(1)) }
+                        plan.assert().contains("Index")
+                    }
+                }
+            } finally {
+                conn.rollback()
+                conn.autoCommit = true
+            }
+        }
+    }
+
+    @Test
+    fun `empty arrays follow AbsentValues AS_MISSING contract on PostgreSQL`(): Unit = runBlocking {
+        // B5: AS_MISSING treats both SQL NULL and empty text[] arrays identically as absent.
+        val tags = QueryField("tags")
+        val arrays = target(
+            DatasetTable(
+                name = "empty_arrays_as_missing",
+                columns = listOf(
+                    DatasetColumn("id", DatasetColumn.Type.STRING),
+                    DatasetColumn("tenant_id", DatasetColumn.Type.STRING),
+                    DatasetColumn("tags", DatasetColumn.Type.STRING_ARRAY, nullable = true),
+                ),
+                rows = listOf(
+                    mapOf("id" to "a1", "tenant_id" to "t1", "tags" to listOf("vip")),
+                    mapOf("id" to "a2", "tenant_id" to "t1", "tags" to emptyList<String>()),
+                    mapOf("id" to "a3", "tenant_id" to "t1", "tags" to null),
+                ),
+            ),
+        )
+        arrays.list(ListQuery(ExistsFilter(tags))).map { it.path("id").stringValue() }
+            .assert().containsExactly("a1")
+        arrays.list(ListQuery(IsNotNullFilter(tags))).map { it.path("id").stringValue() }
+            .assert().containsExactly("a1")
+        arrays.list(ListQuery(NotExistsFilter(tags))).map { it.path("id").stringValue() }
+            .assert().containsExactlyInAnyOrder("a2", "a3")
+        arrays.list(ListQuery(IsNullFilter(tags))).map { it.path("id").stringValue() }
+            .assert().containsExactlyInAnyOrder("a2", "a3")
+        arrays.list(ListQuery(IsEmptyFilter(tags))).map { it.path("id").stringValue() }
+            .assert().containsExactlyInAnyOrder("a2", "a3")
+    }
+
+    @Test
+    fun `stale dataset metadata is invalidated immediately after DDL drift before TTL expires`(): Unit = runBlocking {
+        ensureSchema()
+        val tableName = "ddl_drift_table"
+        val qualified = "\"$schema\".\"$tableName\""
+        PostgresFixture.dataSource.connection.use { conn ->
+            conn.createStatement().use { st ->
+                st.execute("DROP TABLE IF EXISTS $qualified")
+                st.execute("CREATE TABLE $qualified (id text NOT NULL, tenant_id text NOT NULL, note text NOT NULL)")
+                st.execute("INSERT INTO $qualified VALUES ('r1', 't1', 'ok')")
+            }
+        }
+        val dataset = QueryDataset.of(AggregateType(CONTEXT, tableName)) {
+            tenant("tenant_id")
+            identity("id")
+            storage(WowJson.mapper.createObjectNode().put("table", "$schema.$tableName"))
+            field("id") { types(QueryValueType.STRING) }
+            field("tenant_id") { types(QueryValueType.STRING) }
+            field("note") { types(QueryValueType.STRING) }
+        }
+        val pgBindings = localBindings(metadataTtl = Duration.ofMinutes(10))
+        val datasets = QueryDatasets(listOf(dataset))
+        val binding = checkNotNull(pgBindings.binding(dataset))
+        val adapter = binding.storage
+        val backend = binding.backend
+        val initialSchema = localCatalog(datasets, pgBindings).schema(dataset.name, QueryModel.DATASET)
+        backend.countBounded(QueryAdmission.Trusted.count(CountQuery(MatchAllFilter), initialSchema))
+            .count.assert().isEqualTo(1L)
+
+        // Drop the table while the 10-minute metadata TTL is still fresh; the query fails and invalidates metadata.
+        PostgresFixture.dataSource.connection.use { conn ->
+            conn.createStatement().use { st -> st.execute("DROP TABLE $qualified") }
+        }
+        assertThrows<QuerySchemaUnavailableException> {
+            backend.countBounded(QueryAdmission.Trusted.count(CountQuery(MatchAllFilter), initialSchema))
+        }
+        // Subsequent schema resolution immediately observes the dropped table instead of stale cached metadata.
+        assertThrows<QuerySchemaUnavailableException> {
+            adapter.facts(initialSchema.definition)
+        }
+    }
 
     private fun DatasetColumn.nativeType(): String {
         val base = when (type) {

@@ -13,8 +13,12 @@
 
 package me.ahoo.wow.clickhouse.query
 
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.query.AggregationDatePart
+import me.ahoo.wow.api.query.AggregationDateUnit
 import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AggregationExpressionOperator
 import me.ahoo.wow.api.query.AggregationGroup
@@ -22,6 +26,7 @@ import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.ComparisonOperator
 import me.ahoo.wow.api.query.CursorQuery
+import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.ExpressionFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
@@ -31,11 +36,18 @@ import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.CursorPosition
 import me.ahoo.wow.query.backend.PageWindow
+import me.ahoo.wow.query.backend.QueryBackendStorages
 import me.ahoo.wow.query.backend.QueryBindings
+import me.ahoo.wow.query.backend.aggregate
 import me.ahoo.wow.query.dataset.QueryDataset
+import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.error.QueryRequestException
+import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
+import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.query.tck.DatasetColumn
 import me.ahoo.wow.query.tck.DatasetDateBucketCases.Companion.BEFORE_1970_PARTIAL_CHANGE
@@ -47,8 +59,12 @@ import me.ahoo.wow.query.tck.SnapshotAggregationCases.Companion.SUBNORMAL_REFUSE
 import me.ahoo.wow.query.tck.SnapshotMatrixCases.Companion.LONG_LIST_REFUSED
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.node.ObjectNode
+import java.math.BigDecimal
 import java.time.Duration
+import java.time.Instant
+import java.util.concurrent.TimeUnit
 
 /** The dataset TCK on ClickHouse. */
 class ClickHouseDatasetQueryBackendTest : DatasetQueryBackendSpec() {
@@ -192,6 +208,125 @@ class ClickHouseDatasetQueryBackendTest : DatasetQueryBackendSpec() {
                 AggregationExpression.Constant(1.0E-200),
             )
             orders.list(ListQuery(ExpressionFilter(scaled, ComparisonOperator.GT, 0.0))).assert().hasSize(6)
+        }
+
+    @Test
+    fun `all epoch time units floor pre-1970 instants and fixed offsets bucket cleanly on ClickHouse`(): Unit =
+        runBlocking {
+            val units = listOf(
+                "ns" to TimeUnit.NANOSECONDS,
+                "us" to TimeUnit.MICROSECONDS,
+                "ms" to TimeUnit.MILLISECONDS,
+                "sec" to TimeUnit.SECONDS,
+                "min" to TimeUnit.MINUTES,
+                "hr" to TimeUnit.HOURS,
+                "dy" to TimeUnit.DAYS,
+            )
+            ClickHouseContainers.load(epochUnitsTable(units.map { it.first }))
+            val dataset = epochUnitsDataset(units)
+            val chBindings = createDatasetBindings()
+            val datasets = QueryDatasets(listOf(dataset))
+            val schema = QuerySchemaCatalog(
+                storages = QueryBackendStorages(datasetBindings = chBindings, datasets = datasets),
+                compiler = QueryModelCompiler.of(datasets = datasets),
+                datasets = datasets,
+            ).schema(dataset.name, QueryModel.DATASET)
+            val backend = checkNotNull(chBindings.binding(dataset)).backend
+            val pre1969 = Instant.parse("1969-12-31T00:00:00Z").toEpochMilli()
+            val post2025 = Instant.parse("2025-01-01T00:00:00Z").toEpochMilli()
+            units.forEach { (col, _) ->
+                val dayGroup = AggregationGroup.DateHistogram(
+                    QueryField(col),
+                    "day",
+                    AggregationDateUnit.DAY,
+                    "UTC",
+                )
+                val query = AggregationQuery(
+                    groupBy = listOf(dayGroup),
+                    metrics = listOf(AggregationMetric.Count("n")),
+                    sort = listOf(Sort(QueryField("day"), Sort.Direction.ASC)),
+                )
+                val buckets = backend.aggregate(QueryAdmission.Trusted.aggregate(query, schema)).toList()
+                    .map { it.get("day").asLong() to it.get("n").asLong() }
+                buckets.assert().describedAs("epoch unit $col").containsExactly(pre1969 to 1L, post2025 to 1L)
+            }
+
+            // Fixed negative half-hour offset (-03:30) works for both DateHistogram and DatePart.
+            val negOffset = AggregationQuery(
+                filter = EqualFilter(QueryField("id"), "post"),
+                groupBy = listOf(
+                    AggregationGroup.DateHistogram(QueryField("sec"), "day", AggregationDateUnit.DAY, "-03:30"),
+                    AggregationGroup.DatePart(QueryField("sec"), "hour", AggregationDatePart.HOUR_OF_DAY, "-03:30"),
+                ),
+                metrics = listOf(AggregationMetric.Count("n")),
+            )
+            val row = backend.aggregate(QueryAdmission.Trusted.aggregate(negOffset, schema)).toList().single()
+            row.get("day").asLong().assert().isEqualTo(Instant.parse("2025-01-01T03:30:00Z").toEpochMilli())
+            row.get("hour").asInt().assert().isEqualTo(16)
+        }
+
+    private fun epochUnitsDataset(units: List<Pair<String, TimeUnit>>): QueryDataset =
+        QueryDataset.of(AggregateType("tck", "epoch_units_ch")) {
+            tenant("tenant_id")
+            identity("id")
+            storage(WowJson.mapper.createObjectNode().put("table", "${ClickHouseContainers.DATABASE}.epoch_units_ch"))
+            field("id") { types(QueryValueType.STRING) }
+            field("tenant_id") { types(QueryValueType.STRING) }
+            units.forEach { (col, unit) ->
+                field(col) {
+                    types(QueryValueType.INTEGER)
+                    temporalEpoch(unit)
+                }
+            }
+        }
+
+    private fun epochUnitsTable(unitCols: List<String>): DatasetTable = DatasetTable(
+        name = "epoch_units_ch",
+        columns = listOf(
+            DatasetColumn("id", DatasetColumn.Type.STRING),
+            DatasetColumn("tenant_id", DatasetColumn.Type.STRING),
+        ) + unitCols.map { DatasetColumn(it, DatasetColumn.Type.INTEGER) },
+        rows = listOf(
+            // -1 ns / -1 us before 1970-01-01T00:00:00Z must floor into 1969-12-31T23:59:59Z, not 1970.
+            mapOf("id" to "pre", "tenant_id" to "t1") + unitCols.associateWith { -1L },
+            // 2025-01-01T20:00:00Z = 1_735_761_600 s.
+            mapOf(
+                "id" to "post",
+                "tenant_id" to "t1",
+                "ns" to 1_735_761_600_000_000_000L,
+                "us" to 1_735_761_600_000_000L,
+                "ms" to 1_735_761_600_000L,
+                "sec" to 1_735_761_600L,
+                "min" to 28_929_360L,
+                "hr" to 482_156L,
+                "dy" to 20_089L,
+            ),
+        ),
+    )
+
+    @Test
+    fun `float32 range edges accept Float MIN_VALUE and refuse overflow or underflow on ClickHouse`(): Unit =
+        runBlocking {
+            val score = QueryField("score")
+            val f32 = target(
+                DatasetTable(
+                    name = "float32_edges_ch",
+                    columns = listOf(
+                        DatasetColumn("id", DatasetColumn.Type.STRING),
+                        DatasetColumn("tenant_id", DatasetColumn.Type.STRING),
+                        DatasetColumn("score", DatasetColumn.Type.FLOAT32),
+                    ),
+                    rows = listOf(
+                        mapOf("id" to "r1", "tenant_id" to "t1", "score" to 0.1),
+                        mapOf("id" to "r2", "tenant_id" to "t1", "score" to Float.MIN_VALUE.toDouble()),
+                    ),
+                ),
+            )
+            f32.count(EqualFilter(score, 0.1)).assert().isEqualTo(1L)
+            f32.count(EqualFilter(score, 0.100000001)).assert().isEqualTo(1L)
+            f32.count(EqualFilter(score, Float.MIN_VALUE)).assert().isEqualTo(1L)
+            assertThrows<QuerySchemaValidationException> { f32.count(EqualFilter(score, 1e39)) }
+            assertThrows<QuerySchemaValidationException> { f32.count(EqualFilter(score, BigDecimal("1e-50"))) }
         }
 
     private companion object {

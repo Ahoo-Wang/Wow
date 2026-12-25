@@ -207,8 +207,14 @@ internal class ClickHouseAggregationCompiler(
      * negative fraction of a second toward zero.
      */
     private fun dateHistogram(group: AggregationGroup.DateHistogram): String {
-        val zone = group.effectiveTimeZone().sqlTimeZone()
         val second = "toStartOfSecond(${filters.instant(group.field)})"
+        return when (val zone = group.effectiveTimeZone().clickHouseTimeZone()) {
+            is ClickHouseTimeZone.Named -> namedDateHistogram(group, second, zone.sqlLiteral)
+            is ClickHouseTimeZone.FixedOffset -> fixedOffsetDateHistogram(group.unit, second, zone.totalSeconds)
+        }
+    }
+
+    private fun namedDateHistogram(group: AggregationGroup.DateHistogram, second: String, zone: String): String {
         val start = when (group.unit) {
             AggregationDateUnit.YEAR -> "toStartOfYear($second, $zone)"
             AggregationDateUnit.QUARTER -> "toStartOfQuarter($second, $zone)"
@@ -231,6 +237,29 @@ internal class ClickHouseAggregationCompiler(
     }
 
     /**
+     * Buckets [second] in a fixed offset of [offsetSeconds] by shifting into wall-clock UTC, truncating in `'UTC'`,
+     * and shifting the resulting epoch milliseconds back by `offsetSeconds * 1000`.
+     */
+    private fun fixedOffsetDateHistogram(unit: AggregationDateUnit, second: String, offsetSeconds: Int): String {
+        if (unit == AggregationDateUnit.SECOND) {
+            return "toUnixTimestamp64Milli(toDateTime64($second, 3, 'UTC'))"
+        }
+        val shifted = "addSeconds($second, $offsetSeconds)"
+        val truncated = when (unit) {
+            AggregationDateUnit.YEAR -> "toStartOfYear($shifted, 'UTC')"
+            AggregationDateUnit.QUARTER -> "toStartOfQuarter($shifted, 'UTC')"
+            AggregationDateUnit.MONTH -> "toStartOfMonth($shifted, 'UTC')"
+            AggregationDateUnit.WEEK -> "toMonday($shifted, 'UTC')"
+            AggregationDateUnit.DAY -> "toStartOfDay($shifted, 'UTC')"
+            AggregationDateUnit.HOUR -> "toStartOfHour($shifted, 'UTC')"
+            AggregationDateUnit.MINUTE -> "toStartOfMinute($shifted, 'UTC')"
+            AggregationDateUnit.SECOND -> shifted
+        }
+        val offsetMillis = offsetSeconds.toLong() * MILLIS_PER_SECOND
+        return "(toUnixTimestamp64Milli(toDateTime64($truncated, 3, 'UTC')) - ($offsetMillis))"
+    }
+
+    /**
      * The start of the wall-clock unit of [unitSeconds] holding [instant], by the bucket rule, for a zone whose offset
      * can move by part of the unit ([shiftsByWhole]). The seconds [instant] is into its unit on the wall clock are its
      * epoch seconds plus its own offset, modulo the unit, the offset the comparison below reads anyway. [instant] less
@@ -250,7 +279,11 @@ internal class ClickHouseAggregationCompiler(
     }
 
     private fun datePart(group: AggregationGroup.DatePart): String {
-        val local = "toTimeZone(${filters.instant(group.field)}, ${group.effectiveTimeZone().sqlTimeZone()})"
+        val instant = filters.instant(group.field)
+        val local = when (val zone = group.effectiveTimeZone().clickHouseTimeZone()) {
+            is ClickHouseTimeZone.Named -> "toTimeZone($instant, ${zone.sqlLiteral})"
+            is ClickHouseTimeZone.FixedOffset -> "addSeconds(toTimeZone($instant, 'UTC'), ${zone.totalSeconds})"
+        }
         return when (group.part) {
             AggregationDatePart.DAY_OF_WEEK -> "toDayOfWeek($local)"
             AggregationDatePart.DAY_OF_MONTH -> "toDayOfMonth($local)"
@@ -497,6 +530,7 @@ internal class ClickHouseAggregationCompiler(
         const val PERCENT = 100.0
         const val SECONDS_PER_HOUR = 3600
         const val SECONDS_PER_MINUTE = 60
+        const val MILLIS_PER_SECOND = 1000L
         const val NARROW_BITS = 32
         const val NATIVE_BITS = 64
         const val MAX_BITS = 256
