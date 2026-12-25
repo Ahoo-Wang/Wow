@@ -38,18 +38,19 @@ import { callerKey, isOperator, type OpsCaller } from "@/services/caller.ts";
 import { TopologyInspector } from "@/topology/TopologyInspector.tsx";
 import { TopologyL1Canvas } from "@/topology/TopologyL1Canvas.tsx";
 import { TopologyL2Canvas } from "@/topology/TopologyL2Canvas.tsx";
+import { TopologySearchResults } from "@/topology/TopologySearchResults.tsx";
 import { TopologyStatusBanners } from "@/topology/TopologyReadStatus.tsx";
 import { topologyFreshnessOf } from "@/topology/topologyService.ts";
 import {
   buildCrossContextLinks,
   buildL2Model,
-  buildSearchIndex,
   DEFAULT_FILTERS,
   groupCrossLinks,
   groupProcessors,
   hasL2Node,
   isProcessorVisible,
   isProtocolVisible,
+  layersOff,
   parseManifestJson,
   withPlaceholderContexts,
   type CrossContextLink,
@@ -113,6 +114,7 @@ function TopologyWorkbench({ caller }: { caller: OpsCaller }) {
     reads: serverReads,
     readsUnavailable,
     cut: serverCut,
+    readFailed,
     loading,
     load,
     mountedRef,
@@ -191,6 +193,9 @@ function TopologyWorkbench({ caller }: { caller: OpsCaller }) {
     importedRecords === null && serverCut ? serverRecords.length : null;
   const ofFirst =
     cutAt === null ? null : words.ofFirst.replace("{count}", String(cutAt));
+  // An estate without a record is empty only when the last read said so.
+  const estateKnown = baseRecords.length > 0 || (!loading && !readFailed);
+  const layersOffCount = layersOff(filters);
   const crossLinks = useMemo(
     () => buildCrossContextLinks(baseRecords),
     [baseRecords],
@@ -446,29 +451,6 @@ function TopologyWorkbench({ caller }: { caller: OpsCaller }) {
         : null,
     [selection, level, records, crossLinks, filters, l2Model],
   );
-
-  // Lazily build search index only once the user opens or types in search, with pre-lowercased fields.
-  const searchIndex = useMemo(() => {
-    if (!searchOpen && !searchQuery.trim()) return [];
-    return buildSearchIndex(realRecords).map((hit) => ({
-      hit,
-      labelLower: hit.label.toLowerCase(),
-      subLower: hit.sub.toLowerCase(),
-    }));
-  }, [realRecords, searchOpen, searchQuery]);
-
-  const searchHits = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return [];
-    const results: (typeof searchIndex)[number]["hit"][] = [];
-    for (const entry of searchIndex) {
-      if (entry.labelLower.includes(q) || entry.subLower.includes(q)) {
-        results.push(entry.hit);
-        if (results.length >= 12) break;
-      }
-    }
-    return results;
-  }, [searchIndex, searchQuery]);
 
   const initCompactL2State = useCallback(
     (ctxName: string, focusId: string | null) => {
@@ -920,47 +902,22 @@ function TopologyWorkbench({ caller }: { caller: OpsCaller }) {
               </button>
             ) : null}
             {searchOpen && searchQuery.trim() ? (
-              <div className="absolute right-0 top-full z-40 mt-1 max-h-80 w-96 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-lg border border-border bg-card p-1 shadow-xl">
-                {ofFirst ? (
-                  <div className="px-2.5 pt-1.5 text-[11px] text-muted-foreground">
-                    {ofFirst}
-                  </div>
-                ) : null}
-                {searchHits.length === 0 ? (
-                  <div className="p-2.5 text-xs text-muted-foreground">
-                    {words.noMatches}
-                  </div>
-                ) : (
-                  searchHits.map((hit) => (
-                    <button
-                      key={`${hit.kind}:${hit.context}:${hit.focusId ?? hit.label}`}
-                      type="button"
-                      onClick={() => {
-                        setSearchOpen(false);
-                        if (hit.kind === "context") {
-                          const rec = records.find((r) => r.name === hit.context);
-                          setLevel("L1");
-                          setSelection(
-                            rec
-                              ? { type: "context", id: rec.name, data: rec }
-                              : null,
-                          );
-                        } else {
-                          drillIntoContext(hit.context, hit.focusId);
-                        }
-                      }}
-                      className="flex w-full flex-col gap-0.5 rounded px-2.5 py-1.5 text-left text-xs hover:bg-accent"
-                    >
-                      <span className="break-all font-mono font-medium">
-                        {hit.label}
-                      </span>
-                      <span className="truncate text-muted-foreground">
-                        {hit.kind} · {hit.sub}
-                      </span>
-                    </button>
-                  ))
-                )}
-              </div>
+              <TopologySearchResults
+                query={searchQuery}
+                records={realRecords}
+                ofFirst={ofFirst}
+                words={words}
+                onPick={(hit) => {
+                  setSearchOpen(false);
+                  if (hit.kind === "context") {
+                    const rec = records.find((r) => r.name === hit.context)!;
+                    setLevel("L1");
+                    setSelection({ type: "context", id: rec.name, data: rec });
+                  } else {
+                    drillIntoContext(hit.context, hit.focusId);
+                  }
+                }}
+              />
             ) : null}
           </div>
 
@@ -968,10 +925,24 @@ function TopologyWorkbench({ caller }: { caller: OpsCaller }) {
             type="button"
             variant="outline"
             size="sm"
+            aria-expanded={filtersOpen}
+            aria-label={
+              layersOffCount > 0
+                ? words.filtersOff.replace("{count}", String(layersOffCount))
+                : words.filters
+            }
             onClick={() => setFiltersOpen((v) => !v)}
           >
             <SlidersHorizontal className="size-3.5" />
             <span className="max-sm:hidden">{words.filters}</span>
+            {layersOffCount > 0 ? (
+              <span
+                data-testid="topology-layers-off"
+                className="rounded-full bg-primary px-1.5 text-[10px] leading-4 text-primary-foreground"
+              >
+                {layersOffCount}
+              </span>
+            ) : null}
           </Button>
 
           <input
@@ -1162,6 +1133,13 @@ function TopologyWorkbench({ caller }: { caller: OpsCaller }) {
               <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
                 {words.loading}
               </div>
+            ) : !estateKnown ? (
+              <p
+                data-testid="topology-unknown"
+                className="m-auto flex h-full max-w-md items-center text-center text-xs leading-relaxed text-muted-foreground"
+              >
+                {words.unknownEstate}
+              </p>
             ) : records.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center">
                 <h2 className="text-base font-semibold">{words.emptyTitle}</h2>
@@ -1321,6 +1299,7 @@ function TopologyWorkbench({ caller }: { caller: OpsCaller }) {
             crossLinks={crossLinks}
             freshness={freshness}
             ofFirst={ofFirst}
+            known={estateKnown}
             selection={effectiveSelection}
             canRemove={isOperator(caller)}
             removing={removing}

@@ -15,11 +15,12 @@ import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   computeL2CausalHighlight,
   hasL2Node,
-  parseFullRef,
-  type L2BoundaryItem,
+  shownOf,
   type L2Model,
   type TopologyRecord,
 } from "./topologyGraph.ts";
+import { TopologyBoundaryColumn } from "./TopologyBoundaryColumn.tsx";
+import { parseFullRef } from "./topologyCommands.ts";
 import type { TopologyWords } from "./topologyWords.ts";
 import type { TopologySelection } from "./types.ts";
 
@@ -64,51 +65,6 @@ function laneCoord(min: number, max: number, index: number, slots: number): numb
   if (max <= min) return (min + max) / 2;
   const slot = index % slots;
   return min + ((slot + 0.5) / slots) * (max - min);
-}
-
-function protocolBadge(item: L2BoundaryItem, words: TopologyWords) {
-  if (item.protocol === "call") {
-    return (
-      <span className="topo-badge-saga shrink-0 rounded px-1.5 py-0.5 text-xs">
-        ⚡ {words.syncCall}
-      </span>
-    );
-  }
-  if (item.protocol === "event") {
-    return (
-      <span className="topo-badge-event shrink-0 rounded px-1.5 py-0.5 text-xs">
-        ◉ {words.eventStream}
-      </span>
-    );
-  }
-  if (item.protocol === "receipt") {
-    return (
-      <span
-        className={`shrink-0 rounded px-1.5 py-0.5 text-xs ${
-          item.receiptKind === "committed"
-            ? "topo-badge-projection"
-            : "topo-badge-error"
-        }`}
-      >
-        ↩{" "}
-        {item.receiptKind === "committed"
-          ? words.receiptCommitted
-          : words.receiptRejected}
-      </span>
-    );
-  }
-  if (item.protocol === "schedule") {
-    return (
-      <span className="topo-badge-saga shrink-0 rounded px-1.5 py-0.5 text-xs">
-        ⏱ {words.protoSchedule}
-      </span>
-    );
-  }
-  return (
-    <span className="topo-badge-command shrink-0 rounded px-1.5 py-0.5 text-xs">
-      ➤ {words.asyncDerive}
-    </span>
-  );
 }
 
 export const TopologyL2Canvas = memo(function TopologyL2Canvas({
@@ -301,8 +257,9 @@ export const TopologyL2Canvas = memo(function TopologyL2Canvas({
           topBusIdx++;
           d = `M ${a.right} ${a.cy} L ${xStart - r} ${a.cy} Q ${xStart} ${a.cy} ${xStart} ${a.cy - r} L ${xStart} ${yBus + r} Q ${xStart} ${yBus} ${xStart + r} ${yBus} L ${xDrop - r} ${yBus} Q ${xDrop} ${yBus} ${xDrop} ${yBus + r} L ${xDrop} ${b.cy - r} Q ${xDrop} ${b.cy} ${xDrop + r} ${b.cy} L ${b.left} ${b.cy}`;
         } else if (
-          (e.from.startsWith("evt:") || e.from.startsWith("agg:")) &&
-          e.to.startsWith("out-evt:")
+          e.to.startsWith("out-evt:") ||
+          e.to.startsWith("out-rcpt:") ||
+          (e.from.startsWith("agg:") && e.to.startsWith("out-cmd:"))
         ) {
           const yBus = frameBottom + 14 + (bottomBusIdx % 6) * 9;
           const xDown = laneCoord(midGutterMin, midGutterMax, bottomBusIdx, 5);
@@ -369,6 +326,15 @@ export const TopologyL2Canvas = memo(function TopologyL2Canvas({
     () => new Set(records.filter((r) => !r.placeholder).map((r) => r.name)),
     [records],
   );
+
+  const boundary = {
+    model,
+    knownContexts,
+    words,
+    clsFor,
+    onSelect,
+    onJumpPeer,
+  };
 
   return (
     <div
@@ -513,94 +479,11 @@ export const TopologyL2Canvas = memo(function TopologyL2Canvas({
       </svg>
 
       <div className="relative flex items-start gap-16">
-        {/* LEFT OUTSIDE: INBOUND GROUPED BY PEER CONTEXT */}
-        <div ref={inboundColRef} className="relative z-20 w-64 shrink-0 space-y-2.5 pt-10">
-          <div>
-            <div className="text-xs font-semibold text-foreground">
-              {words.inboundTitle}
-            </div>
-            <div className="text-xs text-muted-foreground">{words.inboundSub}</div>
-          </div>
-          {model.inboundGroups.length > 0 ? (
-            <div className="space-y-2.5">
-              {model.inboundGroups.map((grp) => (
-                <div
-                  key={grp.id}
-                  data-l2-node={grp.id}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onSelect({
-                      type: "inboundGroup",
-                      id: grp.id,
-                      l2NodeId: grp.id,
-                      context: model.ctx.name,
-                      data: grp,
-                    });
-                  }}
-                  className={`topo-tint-external cursor-pointer space-y-2 rounded-xl border border-dashed p-2.5 transition-all hover:border-primary ${clsFor(grp.id)}`}
-                >
-                  <div className="flex items-center justify-between gap-2 border-b border-border pb-1.5">
-                    <span className="truncate font-mono text-xs font-bold">
-                      {grp.peerContext}
-                    </span>
-                    {knownContexts.has(grp.peerContext) ? (
-                      <button
-                        type="button"
-                        title={words.jumpPeer}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onJumpPeer(grp.peerContext);
-                        }}
-                        className="shrink-0 rounded bg-secondary px-1.5 py-0.5 text-xs font-medium text-secondary-foreground hover:bg-primary hover:text-primary-foreground"
-                      >
-                        →
-                      </button>
-                    ) : null}
-                  </div>
-                  <div className="space-y-1.5">
-                    {grp.items.map((item) => (
-                      <div
-                        key={item.id}
-                        data-l2-node={item.id}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onSelect({
-                            type: "inbound",
-                            id: item.id,
-                            l2NodeId: item.id,
-                            context: model.ctx.name,
-                            data: item,
-                          });
-                        }}
-                        className={`cursor-pointer rounded-md border border-border bg-card/90 px-2.5 py-1.5 transition-all hover:border-primary ${clsFor(item.id)}`}
-                      >
-                        <div className="flex items-center justify-between gap-1.5">
-                          <span
-                            title={item.primaryText}
-                            className="truncate font-mono text-xs font-semibold"
-                          >
-                            {item.primaryText}
-                          </span>
-                          {protocolBadge(item, words)}
-                        </div>
-                        <div
-                          title={item.secondaryText}
-                          className="mt-0.5 truncate font-mono text-xs text-muted-foreground"
-                        >
-                          {item.secondaryText}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="rounded-lg border border-dashed border-border p-3 text-xs text-muted-foreground">
-              {words.noInbound}
-            </div>
-          )}
-        </div>
+        <TopologyBoundaryColumn
+          direction="inbound"
+          columnRef={inboundColRef}
+          {...boundary}
+        />
 
         {/* CENTER: BOUNDED CONTEXT FRAME */}
         <div
@@ -631,7 +514,11 @@ export const TopologyL2Canvas = memo(function TopologyL2Canvas({
                 {model.ctx.aggregates.length} {words.aggregates}
               </span>
               <span className="rounded-md border border-border bg-background px-2 py-1">
-                {model.procs.length} {words.processors}
+                {shownOf(
+                  model.procs.length,
+                  model.procs.length + model.hidden.procs,
+                )}{" "}
+                {words.processors}
               </span>
             </div>
           </div>
@@ -1043,103 +930,23 @@ export const TopologyL2Canvas = memo(function TopologyL2Canvas({
                 })
               ) : (
                 <div className="rounded-lg border border-dashed border-border p-3 text-xs text-muted-foreground">
-                  {words.noSubscriptions}
+                  {model.hidden.procs > 0
+                    ? words.hiddenByLayers.replace(
+                        "{count}",
+                        String(model.hidden.procs),
+                      )
+                    : words.noSubscriptions}
                 </div>
               )}
             </div>
           </div>
         </div>
 
-        {/* RIGHT OUTSIDE: OUTBOUND GROUPED BY PEER CONTEXT */}
-        <div ref={outboundColRef} className="relative z-20 w-64 shrink-0 space-y-2.5 pt-10">
-          <div>
-            <div className="text-xs font-semibold text-foreground">
-              {words.outboundTitle}
-            </div>
-            <div className="text-xs text-muted-foreground">
-              {words.outboundSub}
-            </div>
-          </div>
-          {model.outboundGroups.length > 0 ? (
-            <div className="space-y-2.5">
-              {model.outboundGroups.map((grp) => (
-                <div
-                  key={grp.id}
-                  data-l2-node={grp.id}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onSelect({
-                      type: "outboundGroup",
-                      id: grp.id,
-                      l2NodeId: grp.id,
-                      context: model.ctx.name,
-                      data: grp,
-                    });
-                  }}
-                  className={`topo-tint-external cursor-pointer space-y-2 rounded-xl border border-dashed p-2.5 transition-all hover:border-primary ${clsFor(grp.id)}`}
-                >
-                  <div className="flex items-center justify-between gap-2 border-b border-border pb-1.5">
-                    <span className="truncate font-mono text-xs font-bold">
-                      {grp.peerContext}
-                    </span>
-                    {knownContexts.has(grp.peerContext) ? (
-                      <button
-                        type="button"
-                        title={words.jumpPeer}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onJumpPeer(grp.peerContext);
-                        }}
-                        className="shrink-0 rounded bg-secondary px-1.5 py-0.5 text-xs font-medium text-secondary-foreground hover:bg-primary hover:text-primary-foreground"
-                      >
-                        →
-                      </button>
-                    ) : null}
-                  </div>
-                  <div className="space-y-1.5">
-                    {grp.items.map((item) => (
-                      <div
-                        key={item.id}
-                        data-l2-node={item.id}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onSelect({
-                            type: "outbound",
-                            id: item.id,
-                            l2NodeId: item.id,
-                            context: model.ctx.name,
-                            data: item,
-                          });
-                        }}
-                        className={`cursor-pointer rounded-md border border-border bg-card/90 px-2.5 py-1.5 transition-all hover:border-primary ${clsFor(item.id)}`}
-                      >
-                        <div className="flex items-center justify-between gap-1.5">
-                          <span
-                            title={item.primaryText}
-                            className="truncate font-mono text-xs font-semibold"
-                          >
-                            {item.primaryText}
-                          </span>
-                          {protocolBadge(item, words)}
-                        </div>
-                        <div
-                          title={item.secondaryText}
-                          className="mt-0.5 truncate font-mono text-xs text-muted-foreground"
-                        >
-                          {item.secondaryText}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="rounded-lg border border-dashed border-border p-3 text-xs text-muted-foreground">
-              {words.noOutbound}
-            </div>
-          )}
-        </div>
+        <TopologyBoundaryColumn
+          direction="outbound"
+          columnRef={outboundColRef}
+          {...boundary}
+        />
       </div>
       </div>
     </div>

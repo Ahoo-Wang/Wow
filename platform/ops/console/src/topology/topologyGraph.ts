@@ -12,6 +12,14 @@
  */
 
 import type { TopologyContext, TopologyState } from "@/generated/index.ts";
+import {
+  parseFullRef,
+  subscriptionCommands,
+  UNNAMED_CONTEXT,
+  type ReceiptKind,
+} from "./topologyCommands.ts";
+
+export { parseFullRef } from "./topologyCommands.ts";
 
 export interface TopoRoute {
   method: string;
@@ -99,12 +107,14 @@ export type CrossProtocol = "event" | "derive" | "call" | "schedule" | "receipt"
 export interface CrossContextLink {
   id: string;
   protocol: CrossProtocol;
-  receiptKind?: "committed" | "rejected";
+  receiptKind?: ReceiptKind;
   fromContext: string;
   fromDetail: string;
   toContext: string;
   toDetail: string;
-  processorKind: ProcessorKind;
+  /** Undefined for aggregate-origin schedules, which belong to no processor layer. */
+  processorKind?: ProcessorKind;
+  sourceAggregate?: string;
   items: string[];
   sourceAggregates?: string[];
   targetAggregate?: string;
@@ -152,25 +162,11 @@ export const DEFAULT_FILTERS: TopologyFilters = {
   systemCmds: false,
 };
 
-export interface ParsedRef {
-  context: string | null;
-  aggregate: string | null;
-  name: string;
-}
-
-export function parseFullRef(fullName: string): ParsedRef {
-  if (!fullName || fullName.startsWith("wow.") || fullName.startsWith("#/")) {
-    return { context: null, aggregate: null, name: fullName };
-  }
-  const parts = fullName.split(".");
-  if (parts.length >= 3) {
-    return {
-      context: parts[0],
-      aggregate: parts[1],
-      name: parts.slice(2).join("."),
-    };
-  }
-  return { context: null, aggregate: null, name: fullName };
+/** How many layers shown by default are switched off; system commands are hidden by default, so they do not count. */
+export function layersOff(filters: TopologyFilters): number {
+  return (Object.keys(DEFAULT_FILTERS) as (keyof TopologyFilters)[]).filter(
+    (layer) => DEFAULT_FILTERS[layer] && !filters[layer],
+  ).length;
 }
 
 function normalizeKind(kind: string | undefined): ProcessorKind {
@@ -375,9 +371,10 @@ export function groupProcessors(record: TopologyRecord): ProcessorGroup[] {
 }
 
 export function isProcessorVisible(
-  kind: ProcessorKind,
+  kind: ProcessorKind | undefined,
   filters: TopologyFilters,
 ): boolean {
+  if (!kind) return true;
   if (kind === "saga") return filters.saga;
   if (kind === "projection") return filters.projection;
   return filters.reactor;
@@ -393,6 +390,19 @@ export function isProtocolVisible(
   if (protocol === "receipt") return filters.receipt;
   return filters.schedule;
 }
+
+/** A count of what the layers show, with the whole beside it while they hide some of it. */
+export function shownOf(shown: number, total: number): string {
+  return shown === total ? String(total) : `${shown}/${total}`;
+}
+
+const LINK_ID_PREFIX = {
+  derive: "drv",
+  call: "call",
+  schedule: "sch",
+  committed: "rcpt-ok",
+  rejected: "rcpt-rej",
+} as const;
 
 /** Derives all cross-context collaborations across every loaded context. */
 export function buildCrossContextLinks(
@@ -417,109 +427,60 @@ export function buildCrossContextLinks(
           fn: sub.fn,
         });
       }
-      for (const cmd of sub.derives) {
-        const ref = parseFullRef(cmd);
-        if (ref.context && ref.context !== ctx.name) {
-          links.push({
-            id: `drv:${ctx.name}->${ref.context}:${sub.name}:${cmd}`,
-            protocol: "derive",
-            fromContext: ctx.name,
-            fromDetail: `${sub.processor}.${sub.fn}`,
-            toContext: ref.context,
-            toDetail: `${ref.aggregate}.${ref.name}`,
-            processorKind: sub.kind,
-            items: [ref.name],
-            targetAggregate: ref.aggregate ?? undefined,
-            subscriptionName: sub.name,
-            processor: sub.processor,
-            fn: sub.fn,
-          });
-        }
+      for (const { protocol, receiptKind, full, ref } of subscriptionCommands(
+        ctx,
+        sub,
+      )) {
+        if (!ref.context || ref.context === ctx.name) continue;
+        const command = ref.aggregate ? `${ref.aggregate}.${ref.name}` : full;
+        const handler = `${sub.processor}.${sub.fn}`;
+        // A receipt runs from the command's context back to this one; what the handler sends runs the other way.
+        const [fromContext, toContext] = receiptKind
+          ? [ref.context, ctx.name]
+          : [ctx.name, ref.context];
+        links.push({
+          id: `${LINK_ID_PREFIX[receiptKind ?? (protocol as "derive" | "call" | "schedule")]}:${fromContext}->${toContext}:${sub.name}:${full}`,
+          protocol,
+          receiptKind,
+          fromContext,
+          fromDetail: receiptKind ? `${command} (${receiptKind})` : handler,
+          toContext,
+          toDetail: receiptKind ? handler : command,
+          processorKind: sub.kind,
+          items: [ref.name],
+          targetAggregate: ref.aggregate ?? undefined,
+          subscriptionName: sub.name,
+          processor: sub.processor,
+          fn: sub.fn,
+        });
       }
-      for (const cmd of sub.calls) {
-        const ref = parseFullRef(cmd);
-        if (ref.context && ref.context !== ctx.name) {
-          links.push({
-            id: `call:${ctx.name}->${ref.context}:${sub.name}:${cmd}`,
-            protocol: "call",
-            fromContext: ctx.name,
-            fromDetail: `${sub.processor}.${sub.fn}`,
-            toContext: ref.context,
-            toDetail: `${ref.aggregate}.${ref.name}`,
-            processorKind: sub.kind,
-            items: [ref.name],
-            targetAggregate: ref.aggregate ?? undefined,
-            subscriptionName: sub.name,
-            processor: sub.processor,
-            fn: sub.fn,
-          });
-        }
-      }
-      for (const cmd of sub.schedules) {
-        const ref = parseFullRef(cmd);
-        if (ref.context && ref.context !== ctx.name) {
-          links.push({
-            id: `sch:${ctx.name}->${ref.context}:${sub.name}:${cmd}`,
-            protocol: "schedule",
-            fromContext: ctx.name,
-            fromDetail: `${sub.processor}.${sub.fn}`,
-            toContext: ref.context,
-            toDetail: `${ref.aggregate}.${ref.name}`,
-            processorKind: sub.kind,
-            items: [ref.name],
-            targetAggregate: ref.aggregate ?? undefined,
-            subscriptionName: sub.name,
-            processor: sub.processor,
-            fn: sub.fn,
-          });
-        }
-      }
-      for (const cmd of sub.committed ?? []) {
-        const ref = parseFullRef(cmd);
-        if (ref.context && ref.context !== ctx.name) {
-          links.push({
-            id: `rcpt-ok:${ref.context}->${ctx.name}:${sub.name}:${cmd}`,
-            protocol: "receipt",
-            receiptKind: "committed",
-            fromContext: ref.context,
-            fromDetail: `${ref.aggregate}.${ref.name} (committed)`,
-            toContext: ctx.name,
-            toDetail: `${sub.processor}.${sub.fn}`,
-            processorKind: sub.kind,
-            items: [ref.name],
-            targetAggregate: ref.aggregate ?? undefined,
-            subscriptionName: sub.name,
-            processor: sub.processor,
-            fn: sub.fn,
-          });
-        }
-      }
-      for (const cmd of sub.rejected ?? []) {
-        const ref = parseFullRef(cmd);
-        if (ref.context && ref.context !== ctx.name) {
-          links.push({
-            id: `rcpt-rej:${ref.context}->${ctx.name}:${sub.name}:${cmd}`,
-            protocol: "receipt",
-            receiptKind: "rejected",
-            fromContext: ref.context,
-            fromDetail: `${ref.aggregate}.${ref.name} (rejected)`,
-            toContext: ctx.name,
-            toDetail: `${sub.processor}.${sub.fn}`,
-            processorKind: sub.kind,
-            items: [ref.name],
-            targetAggregate: ref.aggregate ?? undefined,
-            subscriptionName: sub.name,
-            processor: sub.processor,
-            fn: sub.fn,
-          });
-        }
+    }
+    for (const agg of ctx.aggregates) {
+      for (const full of agg.schedules) {
+        const ref = parseFullRef(full);
+        if (!ref.context || ref.context === ctx.name) continue;
+        const command = ref.aggregate ? `${ref.aggregate}.${ref.name}` : full;
+        links.push({
+          id: `asch:${ctx.name}->${ref.context}:${agg.name}:${full}`,
+          protocol: "schedule",
+          fromContext: ctx.name,
+          fromDetail: agg.name,
+          toContext: ref.context,
+          toDetail: command,
+          sourceAggregate: agg.name,
+          items: [ref.name],
+          targetAggregate: ref.aggregate ?? undefined,
+          subscriptionName: "",
+          processor: agg.name,
+          fn: "",
+        });
       }
     }
   }
   return links;
 }
 
-/** Appends placeholder records for peer contexts referenced in links but not synced to Ops yet. */
+/** Appends placeholder records for what links refer to and no record is of: contexts not synced yet, and `UNNAMED_CONTEXT`. */
 export function withPlaceholderContexts(
   records: readonly TopologyRecord[],
   links: readonly CrossContextLink[],
@@ -534,7 +495,7 @@ export function withPlaceholderContexts(
   const placeholders: TopologyRecord[] = Array.from(missing)
     .sort()
     .map((name) => ({
-      service: "external",
+      service: name === UNNAMED_CONTEXT ? "" : "external",
       version: null,
       syncedAt: null,
       name,
@@ -837,9 +798,10 @@ export interface L2BoundaryItem {
     | "peerEvent"
     | "peerReceipt"
     | "peerCommandOut"
+    | "peerReceiptOut"
     | "peerSubscriber";
   protocol: CrossProtocol;
-  receiptKind?: "committed" | "rejected";
+  receiptKind?: ReceiptKind;
   peerContext: string;
   primaryText: string;
   secondaryText: string;
@@ -861,7 +823,7 @@ export interface L2Edge {
   from: string;
   to: string;
   kind: "produces" | "transform" | "event" | "derive" | "call" | "receipt" | "schedule";
-  receiptKind?: "committed" | "rejected";
+  receiptKind?: ReceiptKind;
   loop?: "top" | "bottom";
   handler?: string;
   wildcard?: boolean;
@@ -878,6 +840,8 @@ export interface L2Model {
   inboundGroups: L2BoundaryGroup[];
   outboundGroups: L2BoundaryGroup[];
   edges: L2Edge[];
+  /** What switched-off layers hide of this context: processors, and links in and out. */
+  hidden: { procs: number; inbound: number; outbound: number };
 }
 
 function groupBoundaryByPeer(
@@ -899,6 +863,12 @@ function groupBoundaryByPeer(
   }));
 }
 
+const HANDLER_EDGE_PREFIX = {
+  derive: "pc",
+  call: "pcall",
+  schedule: "psch",
+} as const;
+
 /** Builds the complete L2 Context Inside graph model for one bounded context. */
 export function buildL2Model(
   records: readonly TopologyRecord[],
@@ -910,9 +880,13 @@ export function buildL2Model(
   if (!ctx) return null;
 
   const publishedMap = new Map(ctx.published.map((p) => [p.aggregate, p.topic]));
-  const procs = groupProcessors(ctx).filter((p) =>
-    isProcessorVisible(p.kind, filters),
-  );
+  const allProcs = groupProcessors(ctx);
+  const procs = allProcs.filter((p) => isProcessorVisible(p.kind, filters));
+  const hidden = {
+    procs: allProcs.length - procs.length,
+    inbound: 0,
+    outbound: 0,
+  };
 
   const commands: L2CommandNode[] = [];
   const aggregates: L2AggregateNode[] = [];
@@ -939,12 +913,30 @@ export function buildL2Model(
     }
   }
 
+  // A receipt leaves the command decided here; one with no node of its own (a hidden system command) its aggregate.
+  const commandNodes = (
+    aggregate: string | null | undefined,
+    name: string,
+  ): string[] => {
+    const id = `cmd:${aggregate}.${name}`;
+    if (commands.some((c) => c.id === id)) return [id];
+    return aggregates.some((a) => a.agg.name === aggregate)
+      ? [`agg:${aggregate}`]
+      : [];
+  };
+
   const inbound: L2BoundaryItem[] = [];
   const outbound: L2BoundaryItem[] = [];
 
   for (const l of crossLinks) {
-    if (!isProcessorVisible(l.processorKind, filters)) continue;
-    if (!isProtocolVisible(l.protocol, filters)) continue;
+    if (
+      !isProcessorVisible(l.processorKind, filters) ||
+      !isProtocolVisible(l.protocol, filters)
+    ) {
+      if (l.toContext === contextName) hidden.inbound += 1;
+      if (l.fromContext === contextName) hidden.outbound += 1;
+      continue;
+    }
 
     if (l.toContext === contextName) {
       if (l.protocol === "derive" || l.protocol === "call" || l.protocol === "schedule") {
@@ -955,7 +947,7 @@ export function buildL2Model(
           protocol: l.protocol,
           peerContext: l.fromContext,
           primaryText: l.items[0] ?? "",
-          secondaryText: `${l.processor}.${l.fn}`,
+          secondaryText: l.fn ? `${l.processor}.${l.fn}` : l.processor,
           targetNodeId: `cmd:${l.targetAggregate}.${l.items[0]}`,
           link: l,
         });
@@ -989,6 +981,7 @@ export function buildL2Model(
 
     if (l.fromContext === contextName) {
       if (l.protocol === "derive" || l.protocol === "call" || l.protocol === "schedule") {
+        const origin = l.sourceAggregate ?? `${l.processor}.${l.fn}()`;
         outbound.push({
           id: `out-cmd:${l.id}`,
           direction: "outbound",
@@ -996,8 +989,12 @@ export function buildL2Model(
           protocol: l.protocol,
           peerContext: l.toContext,
           primaryText: l.items[0] ?? "",
-          secondaryText: `${l.processor}.${l.fn}() → ${l.targetAggregate ?? ""}`,
-          sourceNodeIds: [`hdl:${l.subscriptionName}`],
+          secondaryText: `${origin}${l.targetAggregate ? ` → ${l.targetAggregate}` : ""}`,
+          sourceNodeIds: [
+            l.sourceAggregate
+              ? `agg:${l.sourceAggregate}`
+              : `hdl:${l.subscriptionName}`,
+          ],
           link: l,
         });
       } else if (l.protocol === "event") {
@@ -1036,6 +1033,19 @@ export function buildL2Model(
           secondaryText: `${l.fn}() ← ${l.items.join(", ")}`,
           sourceNodeIds: Array.from(sourceSet),
           wildcard: isWildcard,
+          link: l,
+        });
+      } else {
+        outbound.push({
+          id: `out-rcpt:${l.id}`,
+          direction: "outbound",
+          kind: "peerReceiptOut",
+          protocol: "receipt",
+          receiptKind: l.receiptKind,
+          peerContext: l.toContext,
+          primaryText: l.items[0],
+          secondaryText: `→ ${l.processor}.${l.fn}()`,
+          sourceNodeIds: commandNodes(l.targetAggregate, l.items[0]),
           link: l,
         });
       }
@@ -1132,50 +1142,31 @@ export function buildL2Model(
           }
         }
       }
-      if (filters.derive) {
-        for (const cmdFull of h.derives) {
-          const ref = parseFullRef(cmdFull);
-          if (ref.context === contextName && ref.aggregate) {
+      for (const { protocol, receiptKind, ref } of subscriptionCommands(ctx, h)) {
+        if (ref.context !== contextName || !isProtocolVisible(protocol, filters))
+          continue;
+        if (protocol === "receipt") {
+          for (const from of commandNodes(ref.aggregate, ref.name)) {
             edges.push({
-              id: `pc:${hdlId}->${ref.aggregate}.${ref.name}`,
-              from: hdlId,
-              to: `cmd:${ref.aggregate}.${ref.name}`,
-              kind: "derive",
-              loop: "top",
+              id: `rcpt:${receiptKind}:${ref.aggregate}.${ref.name}->${hdlId}`,
+              from,
+              to: hdlId,
+              kind: protocol,
+              receiptKind,
               handler: h.fn,
             });
           }
+          continue;
         }
-      }
-      if (filters.call) {
-        for (const cmdFull of h.calls) {
-          const ref = parseFullRef(cmdFull);
-          if (ref.context === contextName && ref.aggregate) {
-            edges.push({
-              id: `pcall:${hdlId}->${ref.aggregate}.${ref.name}`,
-              from: hdlId,
-              to: `cmd:${ref.aggregate}.${ref.name}`,
-              kind: "call",
-              loop: "top",
-              handler: h.fn,
-            });
-          }
-        }
-      }
-      if (filters.schedule) {
-        for (const cmdFull of h.schedules) {
-          const ref = parseFullRef(cmdFull);
-          if (ref.context === contextName && ref.aggregate) {
-            edges.push({
-              id: `psch:${hdlId}->${ref.aggregate}.${ref.name}`,
-              from: hdlId,
-              to: `cmd:${ref.aggregate}.${ref.name}`,
-              kind: "schedule",
-              loop: "top",
-              handler: h.fn,
-            });
-          }
-        }
+        const target = `${ref.aggregate}.${ref.name}`;
+        edges.push({
+          id: `${HANDLER_EDGE_PREFIX[protocol]}:${hdlId}->${target}`,
+          from: hdlId,
+          to: `cmd:${target}`,
+          kind: protocol,
+          loop: "top",
+          handler: h.fn,
+        });
       }
     }
   }
@@ -1198,6 +1189,7 @@ export function buildL2Model(
         from: sourceNodeId,
         to: item.id,
         kind: item.protocol,
+        receiptKind: item.receiptKind,
         wildcard: item.wildcard,
       });
     }
@@ -1214,6 +1206,7 @@ export function buildL2Model(
     inboundGroups: groupBoundaryByPeer(inbound, "inbound"),
     outboundGroups: groupBoundaryByPeer(outbound, "outbound"),
     edges,
+    hidden,
   };
 }
 
