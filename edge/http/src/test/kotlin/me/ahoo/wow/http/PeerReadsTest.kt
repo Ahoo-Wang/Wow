@@ -22,6 +22,7 @@ import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.query.AggregateIdFilter
 import me.ahoo.wow.api.query.AggregationMetric
@@ -530,7 +531,7 @@ class PeerReadsTest {
         }.exceptionOrNull() as WowProblemException
         failure.code.assert().isEqualTo(FrameworkCodes.AGGREGATE_HISTORY_INCOMPLETE)
         failure.status.assert().isEqualTo(500)
-        failure.retry.assert().isEqualTo(me.ahoo.wow.api.problem.RetryAdvice.NONE)
+        failure.retry.assert().isEqualTo(RetryAdvice.NONE)
         failure.message.assert().contains("The history of $ref is incomplete: version 2 is missing.")
     }
 

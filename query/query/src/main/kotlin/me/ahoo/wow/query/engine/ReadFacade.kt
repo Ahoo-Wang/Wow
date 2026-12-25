@@ -35,6 +35,7 @@ import me.ahoo.wow.query.policy.ReadAction
 import me.ahoo.wow.query.policy.ReadAuthorizer
 import me.ahoo.wow.query.policy.authorizeOrThrow
 import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.state.IncompleteHistoryException
 import me.ahoo.wow.query.state.InvalidStateReadException
 import me.ahoo.wow.query.state.StateNotFoundException
 import me.ahoo.wow.query.state.StateNotFoundException.Reason
@@ -251,10 +252,11 @@ class ReadFacade(
     }
 
     /**
-     * The aggregate at its log's head as the node can read it for a verdict on a caller: its [state], and the refusal
-     * a caller it shows is answered when the catch-up reached no head within the bound ([beyond]).
+     * The aggregate at its log's head as the node can read it for a verdict on a caller: its [state], and the failure
+     * a caller it shows is answered when the catch-up reached no head within the bound ([InvalidStateReadException]) or
+     * met an incomplete history ([IncompleteHistoryException]).
      */
-    private class Head(val state: Snapshot<JsonNode>, val beyond: InvalidStateReadException?)
+    private class Head(val state: Snapshot<JsonNode>, val beyond: RuntimeException?)
 
     /**
      * The aggregate [ref] at its log's head, the one statement of it that [current] and [reached] read: its latest
@@ -262,9 +264,11 @@ class ReadFacade(
      * ([CommittedStates.caughtUp]); with no snapshot to catch up from ([CommittedStates.CatchUp.NoSnapshot]), its
      * latest state as [stored], which is its log at its head already; when a stale snapshot was stored over an empty
      * log ([CommittedStates.CatchUp.Missing]), [StateNotFoundException] with [Reason.MISSING], never falling back to
-     * [stored]. A catch-up longer than the node replays reaches no head the node can read: the head is then the latest
-     * state as [stored], the one state it can read, [Head.beyond] the catch-up's [InvalidStateReadException]
-     * (`replay-too-long`). Any other failure of the catch-up is thrown as it is.
+     * [stored]. A catch-up longer than the node replays or meeting a broken history reaches no head the node can read:
+     * the head is then the latest state as [stored], the one state it can read, with [Head.beyond] holding the
+     * catch-up's [InvalidStateReadException] (`replay-too-long`) or [IncompleteHistoryException], so a caller hidden on
+     * the stored snapshot is still answered 404 while a visible caller gets the failure. Any other failure of the
+     * catch-up is thrown as it is.
      */
     private suspend fun head(
         states: CommittedStates,
@@ -276,6 +280,8 @@ class ReadFacade(
         } catch (tooLong: InvalidStateReadException) {
             if (tooLong.code != QueryErrorCodes.REPLAY_TOO_LONG) throw tooLong
             return Head(stored(), tooLong)
+        } catch (broken: IncompleteHistoryException) {
+            return Head(stored(), broken)
         }
         return when (caughtUp) {
             is CommittedStates.CatchUp.Head -> Head(caughtUp.state, null)

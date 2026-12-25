@@ -20,8 +20,6 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.aggregate.AggregateRef
-import me.ahoo.wow.api.problem.WowProblemException
-import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.kernel.AggregateOwnFailure
 import me.ahoo.wow.kernel.schedule.UnreadableScheduleRuleException
 import me.ahoo.wow.spi.observation.ObservedEvent
@@ -270,13 +268,13 @@ internal class PartitionPause(
      * already, unless the pause ran out ([SystemicFailureOptions.maxInferredPause]), and when [failure] pauses it: a
      * systemic one, or the recoverable one of the last of [SystemicFailureOptions.failingAggregates] different
      * aggregates within the window. Otherwise it is the aggregate's own: retried within its budget, or, unrecoverable,
-     * parked. A recoverable [AggregateOwnFailure] (or a [WowProblemException] answered with
-     * [FrameworkCodes.AGGREGATE_HISTORY_INCOMPLETE]) is always its aggregate's own: it neither ends the pause nor
-     * defers its bound, and leaves the count as it was. [ref] only stands no more for the outage it met before in the
-     * pause, for which a wait would hold on past the bound ([awaitRunning]).
+     * parked. A recoverable [AggregateOwnFailure] (including a `WowProblemException` answered with
+     * `wow.aggregate.history-incomplete`, [AggregateOwnFailure.isOwn]) is always its aggregate's own: it neither ends
+     * the pause nor defers its bound, and leaves the count as it was. [ref] only stands no more for the outage it met
+     * before in the pause, for which a wait would hold on past the bound ([awaitRunning]).
      */
     fun failed(ref: AggregateRef, kind: FailureClass, failure: Throwable, probing: Boolean): Boolean {
-        if (kind == FailureClass.RECOVERABLE && isAggregateOwn(failure)) {
+        if (kind == FailureClass.RECOVERABLE && AggregateOwnFailure.isOwn(failure)) {
             if (isPaused) {
                 synchronized(this) { pause?.failedAlone(ref) }
             }
@@ -300,11 +298,6 @@ internal class PartitionPause(
         ranOut(ended, "from $ref on")
         return false
     }
-
-    /** Whether [failure] is established to be its aggregate's alone, never a systemic failure of the partition. */
-    private fun isAggregateOwn(failure: Throwable): Boolean =
-        failure is AggregateOwnFailure ||
-            (failure is WowProblemException && failure.code == FrameworkCodes.AGGREGATE_HISTORY_INCOMPLETE)
 
     /** [ref]'s failure in a running partition: whether it pauses the partition, which it then logs and tells. */
     private fun pauses(ref: AggregateRef, kind: FailureClass, failure: Throwable): Boolean {

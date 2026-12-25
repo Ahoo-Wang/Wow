@@ -201,9 +201,11 @@ internal object BuiltInFailures : FailureClassifier {
  *   decision) and an unreadable stored schedule rule ([UnreadableScheduleRuleException]).
  */
 internal object KernelFailures : FailureClassifier {
-    override fun classify(failure: Throwable): FailureClass? = when (failure) {
-        is UndeclaredSendException, is InvalidDerivedRequestException, is Misuse -> FailureClass.UNRECOVERABLE
-        is AggregateOwnFailure, is UnreadableScheduleRuleException -> FailureClass.RECOVERABLE
+    override fun classify(failure: Throwable): FailureClass? = when {
+        failure is UndeclaredSendException || failure is InvalidDerivedRequestException || failure is Misuse ->
+            FailureClass.UNRECOVERABLE
+        AggregateOwnFailure.isOwn(failure) || failure is UnreadableScheduleRuleException ->
+            FailureClass.RECOVERABLE
         else -> null
     }
 }
@@ -220,11 +222,23 @@ internal object KernelFailures : FailureClassifier {
  * - an undecodable topic record, a state topic version gap, a peer event revision or upgrade mismatch, a
  *   non-contiguous aggregate history, a hung command decision, and a command intake's undeliverable receipt (#7804).
  *
- * The pause reads the failure itself, not its causes: Wow throws each of them unwrapped, and treats a
- * `WowProblemException` answered with `wow.aggregate.history-incomplete` from a read or command the same way.
+ * The pause reads the failure itself, not its causes: Wow throws each of them unwrapped, and [isOwn] treats a
+ * [WowProblemException] answered with [FrameworkCodes.AGGREGATE_HISTORY_INCOMPLETE] from a read or command the same
+ * way (whose cause does not cross a forward or a peer HTTP hop).
  */
 @InternalWowApi
-interface AggregateOwnFailure
+interface AggregateOwnFailure {
+    @InternalWowApi
+    companion object {
+        /**
+         * Whether [failure] is established to be its aggregate's own failure: an [AggregateOwnFailure], or a
+         * [WowProblemException] answered with [FrameworkCodes.AGGREGATE_HISTORY_INCOMPLETE].
+         */
+        fun isOwn(failure: Throwable): Boolean =
+            failure is AggregateOwnFailure ||
+                (failure is WowProblemException && failure.code == FrameworkCodes.AGGREGATE_HISTORY_INCOMPLETE)
+    }
+}
 
 /**
  * A handling that failed for a business reason, which no retry changes: a subscription does not retry it but parks

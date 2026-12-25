@@ -187,7 +187,7 @@ class StateReplayLimitException(val ref: AggregateRef, val limit: Int, cause: Th
  * `wow.aggregate.history-incomplete` (HTTP 500, no retry). Extends [IllegalStateException].
  */
 @InternalWowApi
-class StateHistoryIncompleteException(val ref: AggregateRef, message: String, cause: Throwable? = null) :
+class StateHistoryIncompleteException(val ref: AggregateRef, override val message: String, cause: Throwable? = null) :
     IllegalStateException(message, cause)
 
 /**

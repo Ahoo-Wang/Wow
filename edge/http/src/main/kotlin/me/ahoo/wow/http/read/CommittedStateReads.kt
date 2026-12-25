@@ -43,13 +43,13 @@ class CommittedStateReads(
     private val latestTooLong: ((limit: Int) -> InvalidStateReadException)? = { replayTooLong(it) },
     private val reads: () -> StateReads,
 ) : CommittedStates {
-    override suspend fun committed(ref: AggregateRef): Snapshot<JsonNode>? =
-        latestTooLong?.let { bounded(it) { reads().latest(ref) } }
-            ?: try {
-                reads().latest(ref)
-            } catch (broken: StateHistoryIncompleteException) {
-                throw historyIncomplete(broken)
-            }
+    override suspend fun committed(ref: AggregateRef): Snapshot<JsonNode>? = try {
+        reads().latest(ref)
+    } catch (replay: StateReplayLimitException) {
+        throw latestTooLong?.invoke(replay.limit) ?: replay
+    } catch (broken: StateHistoryIncompleteException) {
+        throw historyIncomplete(broken)
+    }
 
     override suspend fun committed(ref: AggregateRef, minVersion: Int): Snapshot<JsonNode>? =
         bounded(tooLong) { reads().latest(ref, minVersion) }
@@ -88,6 +88,6 @@ class CommittedStateReads(
 
         /** The one failure of a state read whose log lost a version or holds one twice. */
         fun historyIncomplete(failure: StateHistoryIncompleteException): IncompleteHistoryException =
-            IncompleteHistoryException(checkNotNull(failure.message), failure)
+            IncompleteHistoryException(failure.message, failure)
     }
 }

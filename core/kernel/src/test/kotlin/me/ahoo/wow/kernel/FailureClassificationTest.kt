@@ -279,4 +279,24 @@ class FailureClassificationTest {
             classOf(make).assert().describedAs(mistake).isEqualTo(FailureClass.UNRECOVERABLE)
         }
     }
+
+    @Test
+    fun `a cause-less history-incomplete problem stays recoverable despite systemic or unrecoverable handler rules`() {
+        val incomplete = WowProblemException(
+            FrameworkCodes.AGGREGATE_HISTORY_INCOMPLETE,
+            500,
+            RetryAdvice.NONE,
+            null,
+            "The history of shop.cart/t/c-1 is incomplete: version 2 is missing.",
+        )
+        val systemicApp = FailureClassifier {
+            FailureClass.SYSTEMIC.takeIf { _ -> it is WowProblemException && it.status >= 500 }
+        }
+        val withApp = FailureClassification.of(listOf(systemicApp), modules = emptyList())
+        withApp.classify(incomplete, HandlerRetry(systemic = listOf(WowProblemException::class.java)))
+            .assert().isEqualTo(FailureClass.RECOVERABLE)
+        withApp.classify(incomplete, HandlerRetry(unrecoverable = listOf(WowProblemException::class.java)))
+            .assert().isEqualTo(FailureClass.RECOVERABLE)
+        withApp.classify(incomplete, null).assert().isEqualTo(FailureClass.RECOVERABLE)
+    }
 }

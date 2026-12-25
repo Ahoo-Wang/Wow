@@ -33,9 +33,11 @@ class StateLostHistoryRoutesTest {
     private val ref = AggregateType(CONTEXT, "cart").ref(TENANT, "c-1")
     private val node = HttpNode().apply { addItems(ref, 3) }
 
-    private fun snapshot() = runBlocking {
-        val cart = Cart().apply { items = 3 }
-        node.snapshots.save(EventCodec().snapshotOf(cartModel, ref, cart, 3, Scope("alice"), 1000L, 3000L))
+    private fun snapshot(version: Int = 3) = runBlocking {
+        val cart = Cart().apply { items = version }
+        node.snapshots.save(
+            EventCodec().snapshotOf(cartModel, ref, cart, version, Scope("alice"), 1000L, 1000L * version),
+        )
     }
 
     private fun assertHistoryIncomplete(answer: Answer, label: String, expectedDetail: String) {
@@ -121,6 +123,43 @@ class StateLostHistoryRoutesTest {
             "?version=4" to NOT_FOUND,
         )
         node.get("/shop/cart/c-1/state/trace", user = "bob").status.assert().isEqualTo(NOT_FOUND)
+    }
+
+    @Test
+    fun `with a snapshot before the lost version, a hidden caller gets 404 while a visible caller gets history-incomplete`() {
+        snapshot(version = 1)
+        node.lost = 2
+        assertAnswers(
+            MISSING_DETAIL,
+            "" to OK,
+            "?minVersion=3" to FAILED,
+            "?version=3" to FAILED,
+            "?version=2" to FAILED,
+            "?version=1" to FAILED,
+            "?at=$SECOND_COMMIT" to FAILED,
+            "/trace" to FAILED,
+            "/trace?to=1" to FAILED,
+        )
+        listOf(
+            "",
+            "?minVersion=3",
+            "?version=3",
+            "?version=2",
+            "?version=1",
+            "?at=$SECOND_COMMIT",
+            "/trace",
+            "/trace?to=1",
+        ).forEach { path ->
+            node.get("/shop/cart/c-1/state$path", user = "bob").status.assert().describedAs("bob $path")
+                .isEqualTo(NOT_FOUND)
+        }
+    }
+
+    @Test
+    fun `a missing aggregate loads its snapshot only once`() {
+        node.snapshotsLoaded.set(0)
+        node.get("/shop/cart/c-missing/state").status.assert().isEqualTo(NOT_FOUND)
+        node.snapshotsLoaded.get().assert().isEqualTo(1)
     }
 
     @Test
