@@ -63,7 +63,7 @@ internal data class EventRead(
  * below [schemaPath] that the comparison reports their object at. None for what nothing ever read (a computed property and
  * what it holds, a type id), nor for what a value of any names holds, which reads it still unless its class computes it,
  * nor for the fields of a subtype removed whole, whose loss the comparison refused itself. A baseline [untold] does not
- * say that a computed property was no field before, so what one holds is asked for.
+ * say that a computed property was no field before, so one is asked for by its own name for a field recorded below it.
  */
 internal fun SchemaCompatibility.recordedNames(
     schemaPath: String,
@@ -80,7 +80,7 @@ internal fun SchemaCompatibility.recordedNames(
     val stored = storedOf(tombstone, LiveBody(baseline.schema, baselineDefs).computed.takeUnless { untold })
     stored.map { TombstoneAlternatives.placed(body.unfolded(readAs[it] ?: it)) }.forEach { field ->
         body.objects.forEach { holder ->
-            body.asked(field, holder)?.let { name ->
+            body.asked(field, holder, untold)?.let { name ->
                 val at = if (holder.at.isEmpty() || holder.at[0] in "[{") holder.at else ".${holder.at}"
                 names.merge(schemaPath + at, setOf(name), Set<String>::plus)
             }
@@ -89,15 +89,19 @@ internal fun SchemaCompatibility.recordedNames(
     return names
 }
 
-/** The name a recorded [field] is asked for by of the object at [holder]; null where it is not, or of an object within. */
-private fun LiveBody.asked(field: TombstoneAlternatives.Placed, holder: LiveBody.Place): String? {
+/**
+ * The name a recorded [field] is asked for by of the object at [holder]; null where it is not, or of an object within,
+ * which one that is computed is not over a baseline [untold]: nothing is asked of below it.
+ */
+private fun LiveBody.asked(field: TombstoneAlternatives.Placed, holder: LiveBody.Place, untold: Boolean): String? {
     val held = holder.names ?: return null
     val name = field.within(holder.place, holder.lone) ?: return null
+    if (untold) holder.computed.firstOrNull { name.isUnder(it) }?.let { return it }
     // A longer path than a name: a deeper object's field, one of an object that is gone, or a name with a dot.
     val first = name.substringBefore('.').substringBefore('[').substringBefore('{')
     if (holder.open && first !in held) return null
     val inside = EventTombstones.join(holder.place.stored, first)
-    val within = first != name && objects.any { it.place.stored.isUnder(inside) }
+    val within = first != name && objects.any { it.place.stored.isUnder(inside) && it.isIn(holder) }
     return (if (first in held) name else first).takeUnless { within }
 }
 
@@ -206,13 +210,15 @@ private class ObjectPair(private val event: EventRead, private val was: ObjectRe
     /** Why [name] may not be read as it is now, at [path]. */
     fun refusal(path: String, name: String): ManifestChange {
         val after = now.of(name)
+        val computed = was.of(name).computed
         return when {
             after.by.isEmpty() && !after.givenUp && was.of(name).by.all { it == name } ->
                 event.refusal(
                     path,
                     "records ${if (was.of(name).by.isEmpty()) "may hold" else "hold"} '$name', which ${now.type} " +
-                        if (now.readsAnyName && !after.computed) AMONG_OTHERS else LOST,
-                    ", or name \"$name\" $GIVE_UP",
+                        (if (now.readsAnyName && !after.computed) AMONG_OTHERS else LOST) +
+                        if (computed && event.untold) ", unless ${was.type} always computed it: $NEVER_READ" else "",
+                    ", or name \"$name\" $GIVE_UP" + if (computed) "" else TAKE_OVER,
                 )
             !plain && after.isOnly(name) -> event.refusal(path, "field added to ${now.type}, which $NOT_PLAIN")
             else -> event.refusal(path, "'$name' of ${now.type} $RULE")
@@ -295,8 +301,10 @@ internal val ManifestChange.isWarned: Boolean
 
 private const val LOST = "neither reads nor names as given up, so its value is lost without a word"
 private const val AMONG_OTHERS = "reads among any other names now (an any-setter), no longer as the property it was"
+private const val NEVER_READ = "then nothing is lost, and giving the name up changes nothing"
 private const val GIVE_UP = "in @JsonIgnoreProperties on that class to give the value up (with allowGetters = true where " +
-    "the class computes it now), or list it as the @JsonAlias of the one new property of the same type"
+    "the class computes it now)"
+private const val TAKE_OVER = ", or list it as the @JsonAlias of the one new property of the same type"
 private const val NOT_PLAIN = "Jackson does not read plainly (a @JsonUnwrapped member, @JsonIncludeProperties, " +
     "@JsonAppend, an any-setter, a reader or converter of its own, or names in @JsonIgnoreProperties on the property that " +
     "holds it), so an older node may leave its value out without a word"

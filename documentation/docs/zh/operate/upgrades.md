@@ -188,7 +188,7 @@ Java record 的组件或 `@JsonCreator` 参数接收的基本类型（`int`、`l
 
 基于 10.0.0 重新构建所有模块并刷新全部生成的契约产物：
 
-- **重新记录 `manifest/baseline.json`。** 升级到 10.0.0 后运行 `updateWowManifestBaseline`，使基线匹配正式版的生成器修订号、schema 形状与 `idProperty` 规则，并复核变更差异。生成器修订号现在是 2，因为 schema 写明了 Jackson 怎样读取每个类，以及映射的键是什么（`propertyNames`），所以每个服务都会在 `checkWowManifest` 处停下一次，记录基线后即通过；不需要任何标志，此后若改变键而使存储的键不再能读，就会被拒绝。较早的发布在同一修订号下删除或重命名的事件字段，即基线列在 `eventTombstones` 下的，同样被拒绝，直到它的类放弃它，或唯一一个同类型的新属性接管它（`@JsonAlias`），或事件有了新的修订号（[演进事件](../guide/event-evolution#a-field-given-up-or-renamed)）；没有标志能记录它（[Manifest 与兼容](../guide/manifest#the-compatibility-check)）。
+- **重新记录 `manifest/baseline.json`。** 升级到 10.0.0 后运行 `updateWowManifestBaseline`，使基线匹配正式版的生成器修订号、schema 形状与 `idProperty` 规则，并复核变更差异。生成器修订号现在是 2，因为 schema 写明了 Jackson 怎样读取每个类，以及映射的键是什么（`propertyNames`），所以每个服务都会在 `checkWowManifest` 处停下一次，记录基线后即通过；不需要任何标志，此后若改变键而使存储的键不再能读，就会被拒绝。较早的发布在同一修订号下删除或重命名的事件字段，即基线列在 `eventTombstones` 下的，同样被拒绝，直到它的类放弃它，或唯一一个同类型的新属性接管它（`@JsonAlias`），或事件有了新的修订号（[演进事件](../guide/event-evolution#a-field-given-up-or-renamed)）；没有标志能记录它（[Manifest 与兼容](../guide/manifest#the-compatibility-check)）。如果包含该字段的属性现在由类计算得出，被要求放弃的是这个计算属性的名字，因为较早的基线没有写明它以前是否存储过；从未存储过的，放弃它的名字（`allowGetters = true`）不会改变任何事。如果它下面没有记录过任何字段，构建就分辨不出来，也不会要求：记录基线之前，请自己查一遍事件里有没有较早的发布存储过、现在由类计算得出的属性，并放弃它的名字。
 - **重新生成客户端与 OpenAPI。** 使用匹配版本的 `@ahoo-wang/wow-generator` 重新生成所有 TypeScript 客户端，并重新构建对端 api 模块，在编译期捕获契约变化（例如保留的聚合名或结果包装形状）。
 - **按编译与测试提示调整。** 对照 10.0.0 参考文档修复 Kotlin 或测试 DSL（`wow-test`）中的编译错误（[注解](../reference/annotations)、[API 级别](../reference/api-levels)、[TypeScript 参考](../reference/typescript/)）。
 
