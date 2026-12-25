@@ -500,7 +500,9 @@ class AccessResolveClient(
                 throw AccessResolveException(
                     status = HTTP_OK,
                     code = FrameworkCodes.PEER_UNAVAILABLE,
-                    message = "Invalid AccessResolveResult from $from: ${ex.javaClass.name}",
+                    message = "Invalid AccessResolveResult from $from (${ex.javaClass.name}): " +
+                        "the answer lacks a field or names a value this node does not know; " +
+                        "the peer may be newer than this node.",
                     cause = ex,
                     peerDecided = false,
                 )

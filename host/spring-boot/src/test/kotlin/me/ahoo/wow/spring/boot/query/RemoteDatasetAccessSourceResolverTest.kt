@@ -137,14 +137,16 @@ class RemoteDatasetAccessSourceResolverTest {
     }
 
     @Test
-    fun `logs AccessResolveException message at WARN without stack trace and cause at DEBUG (#11192)`() = runTest {
+    fun `logs AccessResolveException class at WARN without cause or body values (#11192)`() = runTest {
         val client = mockk<AccessResolveClient>()
         val resolver = RemoteDatasetAccessSourceResolver(client)
         val rootCause = IllegalArgumentException("Invalid aggregate 'hunter2token'.")
         val failure = AccessResolveException(
             status = 200,
             code = FrameworkCodes.PEER_UNAVAILABLE,
-            message = "Invalid AccessResolveResult from context 'crm': java.lang.IllegalArgumentException",
+            message = "Invalid AccessResolveResult from context 'crm' (java.lang.IllegalArgumentException): " +
+                "the answer lacks a field or names a value this node does not know; " +
+                "the peer may be newer than this node.",
             cause = rootCause,
             peerDecided = false,
         )
@@ -164,11 +166,10 @@ class RemoteDatasetAccessSourceResolverTest {
             logger.level = previousLevel
         }
         val warn = appender.list.single { it.level == Level.WARN }
-        warn.formattedMessage.assert().contains("java.lang.IllegalArgumentException").doesNotContain("hunter2token")
-        warn.throwableProxy.assert().isNull()
-
-        val debug = appender.list.single { it.level == Level.DEBUG }
-        debug.throwableProxy.assert().isNotNull()
-        debug.throwableProxy.cause.message.assert().contains("hunter2token")
+        warn.formattedMessage.assert().contains("java.lang.IllegalArgumentException")
+        appender.list.forEach { event ->
+            event.formattedMessage.assert().doesNotContain("hunter2token")
+            event.throwableProxy.assert().isNull()
+        }
     }
 }
