@@ -1,12 +1,14 @@
 # `@ahoo-wang/wow-view-store`
 
+[![npm version](https://img.shields.io/npm/v/@ahoo-wang/wow-view-store.svg)](https://www.npmjs.com/package/@ahoo-wang/wow-view-store)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/Ahoo-Wang/Wow/blob/main/LICENSE)
+[![文档](https://img.shields.io/badge/docs-wow.ahoo.me-4f46e5.svg)](https://wow.ahoo.me/zh/typescript/view-engine/storage)
+
 [English](./README.md)
 
-视图引擎的 `ViewStore` 落在 Wow 视图存储服务上：[`@ahoo-wang/wow-view-engine`](../wow-view-engine/README.zh-CN.md)
-保存的视图与偏好，由视图存储服务（Wow 仓库中的 `platform/view-store`）保管——两个 Wow 聚合，经由从服务
-Manifest 生成的客户端访问；另有视图引擎在 Wow 服务查询路由上的数据源。
+**将个人、共享与系统视图、用户偏好及租户级数据集措辞持久化到 Wow 视图存储服务（`platform/view-store`）——内置乐观修订号、幂等请求 ID，零租户/所有者参数样板。**
 
-随 Wow 发布，与 Wow 同一个 tag、同一个版本号，与视图引擎一起发布。
+`WowViewStore` 通过从服务 Manifest 生成的客户端实现 [`@ahoo-wang/wow-view-engine`](../wow-view-engine/README.zh-CN.md) 的 `ViewStore` 端口，并配套提供 `datasetCatalogOf` 与 `WowDatasetWordings` 接入运行时数据集。随 Wow 同 tag、同版本号与视图引擎一起发布。
 
 > **兼容性。** 从 10.0.0 起，只有主版本才会破坏公开面（入口的导出与错误码），它的发布说明
 > 逐条列出每个破坏与迁移步骤。Wow 包请停在同一个次版本上，见[版本范围](https://wow.ahoo.me/zh/typescript/compatibility#version-ranges)。
@@ -91,6 +93,8 @@ await datasets.refresh();
 | 想做的事                                                          | 读                                                                                                        |
 | ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
 | 选择视图放在哪里、接入 `WowViewStore`、给出权限、服务不登录的宿主 | [视图存在哪里](https://wow.ahoo.me/zh/typescript/view-engine/storage#wowviewstore-views-on-a-wow-service) |
+| 通过 `console-relay` 接入 Wow Insights 与平台控制台               | [Wow Insights 与联邦数据集](https://wow.ahoo.me/zh/data/insights#persisting-views-with-console-relay)     |
+| 按 L1 快速嵌入 / L2 `createWowViewApp` / L3 工作台渐进接入        | [视图引擎核心概念](https://wow.ahoo.me/zh/typescript/view-engine/)                                        |
 | 导出、合同、端口发出的每个请求，以及服务端错误怎样映射到端口      | [wow-view-store 参考](https://wow.ahoo.me/zh/reference/typescript/wow-view-store/)                        |
 
 ## 测试

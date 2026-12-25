@@ -1,10 +1,10 @@
 # `@ahoo-wang/wow-client`
 
-The TypeScript client of a Wow service's routes, built on Fetcher: commands
-with their waits, state reads, snapshot, event and dataset queries, the
-Manifest, and the RFC 9457 problems the service answers with. The query DSL
-(`filter`, `aggregation`, sort, projection, pagination) is on its own entry,
-`@ahoo-wang/wow-client/dsl`.
+[![npm version](https://img.shields.io/npm/v/@ahoo-wang/wow-client.svg)](https://www.npmjs.com/package/@ahoo-wang/wow-client)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/Ahoo-Wang/Wow/blob/main/LICENSE)
+[![Docs](https://img.shields.io/badge/docs-wow.ahoo.me-4f46e5.svg)](https://wow.ahoo.me/typescript/)
+
+**Eliminate hand-written REST wrappers, async polling loops, duplicate submits and IEEE-754 rounding bugs.** `@ahoo-wang/wow-client` is the TypeScript runtime of Wow v10's Manifest-driven stack—built on Fetcher for causal commands with cross-context `WaitPlan`s (and hop-by-hop SSE streams), UUIDv7 `Wow-Request-Id` idempotency, state reads, typed snapshot/event/dataset queries, exact `int64`/`decimal` serialization and RFC 9457 problems. The HTTP-free query DSL (`filter`, `aggregation`, sort, projection, pagination) lives at `@ahoo-wang/wow-client/dsl`.
 
 Node `>=22.12.0` or a current browser. ES modules only (CommonJS code on
 Node.js `>=22.12.0` can still `require('@ahoo-wang/wow-client')` through
@@ -217,7 +217,12 @@ const refused = problemResponse(
 
 ## Documentation
 
-- [TypeScript guide](https://wow.ahoo.me/typescript/)
-- [Interactive query stories](https://wow.ahoo.me/storybook/)
+- [TypeScript overview](https://wow.ahoo.me/typescript/)
+- [Generate typed clients from a Manifest](https://wow.ahoo.me/typescript/generate)
+- [Send commands and WaitPlan](https://wow.ahoo.me/typescript/commands)
+- [Read and query snapshots, events & datasets](https://wow.ahoo.me/typescript/queries)
+- [AI tools (`@ahoo-wang/wow-ai-tools`)](https://wow.ahoo.me/typescript/ai-tools)
+- [wow-client API reference](https://wow.ahoo.me/reference/typescript/wow-client/)
+- [Interactive query stories (Storybook)](https://wow.ahoo.me/storybook/)
 
 [中文](./README.zh-CN.md) · [License](https://github.com/Ahoo-Wang/Wow/blob/main/LICENSE)

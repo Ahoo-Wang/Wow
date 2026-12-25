@@ -1,15 +1,14 @@
 # `@ahoo-wang/wow-view-store`
 
+[![npm version](https://img.shields.io/npm/v/@ahoo-wang/wow-view-store.svg)](https://www.npmjs.com/package/@ahoo-wang/wow-view-store)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/Ahoo-Wang/Wow/blob/main/LICENSE)
+[![Docs](https://img.shields.io/badge/docs-wow.ahoo.me-4f46e5.svg)](https://wow.ahoo.me/typescript/view-engine/storage)
+
 [简体中文](./README.zh-CN.md)
 
-The view engine's `ViewStore` on the Wow view store service: the saved views
-and preferences of [`@ahoo-wang/wow-view-engine`](../wow-view-engine/README.md),
-kept by the view store service (`platform/view-store` in the Wow repository) —
-two Wow aggregates, reached through the clients generated from the service's
-Manifest — and the view engine's sources over a Wow service's query routes.
+**Persist personal, shared and system views, reader preferences and tenant dataset wordings on Wow's view store service (`platform/view-store`)—with optimistic revisions, idempotent request IDs and zero tenant/owner boilerplate.**
 
-Released with Wow, from the same tag and with the same version, together
-with the view engine.
+`WowViewStore` implements [`@ahoo-wang/wow-view-engine`](../wow-view-engine/README.md)'s `ViewStore` port over two Manifest-generated Wow aggregates, paired with `datasetCatalogOf` and `WowDatasetWordings` for runtime-discovered datasets. Released with Wow, from the same tag and with the same version, together with the view engine.
 
 > **Compatibility.** From 10.0.0 on, only a major release breaks the public
 > surface (the exports of the entry and the error codes), and its release
@@ -116,10 +115,12 @@ expected revision (`'0'` for one never written) and `clear` removes it.
 
 ## Documentation
 
-| To                                                                                              | Read                                                                                                  |
-| ----------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| Choose where views live, wire `WowViewStore`, give permissions, serve a host nobody signs in to | [Saved views](https://wow.ahoo.me/typescript/view-engine/storage#wowviewstore-views-on-a-wow-service) |
-| The exports, the contract, every request the port sends and how server errors map to the port   | [wow-view-store reference](https://wow.ahoo.me/reference/typescript/wow-view-store/)                  |
+| To                                                                                              | Read                                                                                                       |
+| ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| Choose where views live, wire `WowViewStore`, give permissions, serve a host nobody signs in to | [Saved views](https://wow.ahoo.me/typescript/view-engine/storage#wowviewstore-views-on-a-wow-service)      |
+| Connect Wow Insights & platform consoles via `console-relay`                                    | [Wow Insights & Federated Datasets](https://wow.ahoo.me/data/insights#persisting-views-with-console-relay) |
+| Adopt View Engine progressively (L1 Quick Embed, L2 `createWowViewApp`, L3 Workbench)           | [View Engine Concepts](https://wow.ahoo.me/typescript/view-engine/)                                        |
+| The exports, the contract, every request the port sends and how server errors map to the port   | [wow-view-store reference](https://wow.ahoo.me/reference/typescript/wow-view-store/)                       |
 
 ## Testing
 

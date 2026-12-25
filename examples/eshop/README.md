@@ -1,25 +1,32 @@
 # Wow eShop
 
-A multi-service shop on Wow, modelled on the classic eShop reference application ([dotnet/eShop](https://github.com/dotnet/eShop)). It checks two things:
+A complete **5-context, full-stack event-sourced microservices reference application** on Wow v10 (modelled on [dotnet/eShop](https://github.com/dotnet/eShop)) — proving Wow's **Write, Deliver, and Use** values end to end across PostgreSQL, Kafka, ClickHouse, CoSec, and a generated React web UI.
 
-- that Wow's features work together across several services;
-- that the developer experience holds up for someone who knows Wow only from the public documentation and the Skills. Each gap goes into [DX-GAPS.md](DX-GAPS.md).
+## Try the full 5-service shop + React UI in 2 minutes
 
-The eShop builds on the modules only, and is never published. It is the example: the shop (`examples/shop`), its inventory (`examples/inventory`) and their end-to-end tests (`examples/e2e`) came before it and were folded into it, each scenario they alone tested now covered here (see [Tests](#tests)).
+Run all five services in a single JVM (in-memory topics, zero Docker required) with the React storefront (JDK 21 + pnpm):
 
-> **Status: E.1 to E.7 done.** The catalog has its products, brands and categories, and its storefront queries. The basket, ordering, inventory and payment contexts and the order flow between them work end to end on PostgreSQL and Kafka, the payment over a simulated gateway. All five services run together on PostgreSQL, Kafka and ClickHouse, with the sales dataset, a node killed mid-flow, and a load script with its baseline ([e2e/README.md](e2e/README.md)). The ordering runs on two nodes in the suite. A web UI drives the shop end to end ([Web UI](#web-ui)).
+```bash
+./gradlew :eshop-e2e:eshopLocal          # starts all 5 services on ports 8081–8085
+pnpm --filter wow-eshop-web... build     # once: build workspace TypeScript packages
+pnpm --filter wow-eshop-web dev          # open http://localhost:5173
+```
+
+Switch between buyers (`alice`, `bob`) and staff (`erin`) in the header to publish products, receive stock, check out a basket while streaming a **15-hop cross-service `Wow-Wait`** live, trigger short-stock rejections and declined payments, and ship paid orders.
+
+> Looking for the guided walkthrough? See the [End-to-End Tutorial](https://wow.ahoo.me/start/tutorial), [Developer Guide](https://wow.ahoo.me/guide/), [TypeScript Clients](https://wow.ahoo.me/typescript/), and [Datasets](https://wow.ahoo.me/data/datasets). Open developer-experience tracking notes live in [DX-GAPS.md](DX-GAPS.md); multi-service container tests and load baselines live in [e2e/README.md](e2e/README.md).
 
 ## Contexts
 
-Five bounded contexts. Each one runs as its own service, and the services will talk over Kafka.
+Five bounded contexts, each deployable as its own Spring Boot service and communicating over Kafka and internal HTTP ports:
 
-| Context | Projects (`examples/eshop/<context>/`) | Aggregate today | Planned behaviour | In the classic eShop |
+| Context | Projects (`examples/eshop/<context>/`) | Aggregates | What it demonstrates | In classic eShop |
 | --- | --- | --- | --- | --- |
-| `eshop-catalog` | `:eshop-catalog-{api,domain,server}` | `product`, `brand`, `category` (see [Catalog](#catalog)) | Done (E.1): products, brands and categories; storefront queries with `@QueryIndex` | `Catalog.API` (brands and types) |
-| `eshop-basket` | `:eshop-basket-{api,domain,server}` | `basket`, one per buyer (its id the buyer's) | Done (E.2): add, change and remove items, clear; checkout sends `SubmitOrder` to ordering | `Basket.API` |
-| `eshop-ordering` | `:eshop-ordering-{api,domain,server}` | `order` | Done (E.3): the order state machine, the order-process saga, the payment grace period | `Ordering.API`, `Ordering.Domain`, `OrderProcessor`, `GracePeriodManager` |
-| `eshop-inventory` | `:eshop-inventory-{api,domain,server}` | `stock`, one per product | Done (E.4): reservation, commit and release; a short stock is rejected, and ordering's `@OnRejected` cancels the order | The `AvailableStock` of `Catalog.API` and its stock-confirmation events, split out into a context of their own |
-| `eshop-payment` | `:eshop-payment-{api,domain,server}` | `payment`, one per order (its id the order's) | Done (E.5): a payment requested once the order's stock is confirmed, charged through a simulated gateway; it pays the order or cancels it | `PaymentProcessor` |
+| `eshop-catalog` | `:eshop-catalog-{api,domain,server}` | `product`, `brand`, `category` ([Catalog](#catalog)) | `Ownership.TENANT`, unique keys (`DecideScope.reserve`), `@QueryIndex` storefront queries, `@ServiceRoute` | `Catalog.API` |
+| `eshop-basket` | `:eshop-basket-{api,domain,server}` | `basket` (one per buyer, `AggregateIdSource.OWNER`) | Owner-addressed ID-less routes, synchronous `context.call` checkout saga, 15-hop `Wow-Wait` | `Basket.API` |
+| `eshop-ordering` | `:eshop-ordering-{api,domain,server}` | `order` | Order state machine, `wow-cosid` order numbering (`SO-…`), durable payment grace-period timer, ClickHouse `sales` dataset | `Ordering.API`, `OrderProcessor`, `GracePeriodManager` |
+| `eshop-inventory` | `:eshop-inventory-{api,domain,server}` | `stock` (one per product) | Atomic reservation/commit/release, `@OnCommitted` & `@OnRejected` cross-context receipts, `@OnSchedule` morning delivery job | `AvailableStock` |
+| `eshop-payment` | `:eshop-payment-{api,domain,server}` | `payment` (one per order) | `@InternalCommand`, `@MountedCommand` + `CommandTransformer` chargeback callback, published-stream consumption, gateway retries & refunds | `PaymentProcessor` |
 
 The rest of the classic eShop maps like this:
 
@@ -100,7 +107,7 @@ A command's shape is checked before its aggregate decides: each `-api` puts Jaka
 
 ## Payment
 
-Work package E.5, after the classic eShop's `PaymentProcessor`. One aggregate, `payment`, one per order: its id is the order's.
+Modelled on classic eShop's `PaymentProcessor`: one aggregate, `payment`, one per order (its ID is the order's ID).
 
 | Command | Sent by | Accepted when | Rejections |
 | --- | --- | --- | --- |
@@ -122,7 +129,7 @@ Work package E.5, after the classic eShop's `PaymentProcessor`. One aggregate, `
 
 ## Sales
 
-Work package E.6. The ordering's `clickhouse` profile turns on the ClickHouse Sink: it writes the order stream to `eshop_ordering__order__state_events`, with the views `eshop_ordering__order__state` and `eshop_ordering__order__state_flat`. The dataset file `META-INF/wow/dataset/eshop-ordering.sales.json` of the ordering server declares the `eshop-ordering.sales` dataset over the flat view: one row per order in its current state, with its `status` and `totalAmount` beside the system columns (`aggregate_id`, `owner_id`, the buyer, `commit_time`, ...). The items are a list, which the flat view leaves out, so the dataset has no revenue per product.
+The ordering's `clickhouse` profile turns on the ClickHouse Sink: it writes the order stream to `eshop_ordering__order__state_events`, with the views `eshop_ordering__order__state` and `eshop_ordering__order__state_flat`. The dataset file `META-INF/wow/dataset/eshop-ordering.sales.json` of the ordering server declares the `eshop-ordering.sales` dataset over the flat view: one row per order in its current state, with its `status` and `totalAmount` beside the system columns (`aggregate_id`, `owner_id`, the buyer, `commit_time`, ...). The items are a list, which the flat view leaves out, so the dataset has no revenue per product.
 
 The ordering serves it at `/wow/dataset/eshop-ordering/sales/query`. For example, the revenue by status, then the shipped revenue by day:
 
@@ -142,7 +149,7 @@ The Sink writes behind the commits, so a query right after an order's change may
 
 ## Catalog
 
-Work package E.1. Three aggregates, the classic eShop's catalog items, brands and types:
+Three aggregates corresponding to classic eShop's catalog items, brands, and types:
 
 | Aggregate | Commands | Rejections |
 | --- | --- | --- |
@@ -242,7 +249,7 @@ curl -s "localhost:8085/eshop-payment/payment/$ORDER/state"
 
 ## Web UI
 
-Work package E.7: `examples/eshop/web`, a React app (Vite, shadcn) on the clients `wow-generator` writes from the five Manifest baselines into `src/generated/<context>/` (`pnpm --filter wow-eshop-web generate`; a test holds them byte for byte). A switcher in its header picks the caller it sends as `Wow-User` with `Wow-Owner` or `Wow-Roles`: the buyers `alice` and `bob`, or the employee `erin`.
+`examples/eshop/web` is a React app (Vite, shadcn) built on the TypeScript clients `wow-generator` generates from the five Manifest baselines into `src/generated/<context>/` (`pnpm --filter wow-eshop-web generate`; a test holds them byte for byte). A switcher in its header picks the caller it sends as `Wow-User` with `Wow-Owner` or `Wow-Roles`: the buyers `alice` and `bob`, or the employee `erin`.
 
 - **Shop.** Products from the catalog's snapshot query, searched by name and category, sorted and paged, and their stock from the inventory's, in one query. The search, category, sort and page are kept in the address, so a link, a reload and Back show the same products. A buyer sees the published ones and adds those in stock to the basket.
 - **Catalog admin** (employee). Brands and categories, each listed and renamed in place. Products: created as drafts, edited (name, description, brand, category), priced, published or delisted, discontinued, and their stock received in the inventory. Each action's outcome shows where it was taken.

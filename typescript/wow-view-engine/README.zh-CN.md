@@ -1,10 +1,15 @@
 # Wow View Engine
 
+[![npm version](https://img.shields.io/npm/v/@ahoo-wang/wow-view-engine.svg)](https://www.npmjs.com/package/@ahoo-wang/wow-view-engine)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/Ahoo-Wang/Wow/blob/main/LICENSE)
+[![文档](https://img.shields.io/badge/docs-wow.ahoo.me-4f46e5.svg)](https://wow.ahoo.me/zh/typescript/view-engine/)
+[![Storybook](https://img.shields.io/badge/storybook-live%20demos-ff4785.svg)](https://wow.ahoo.me/storybook/)
+
 随 Wow 发布，与 Wow 同一个 tag、同一个版本号。
 
-**Wow View Engine 是面向 Wow 业务应用的数据视图引擎。** 业务应用用代码声明一份数据"能被怎样观察"：字段、类型、操作符、可用的维度与指标。用户在界面上决定"这一次怎样观察"：筛选、列、排序、维度与指标、图表、面板组合。引擎把这种观察方式编译成 Wow 查询、执行、渲染，并把有价值的观察方式保存下来供下次直接打开。
+**不必再为每个业务对象重复手写列表、筛选、图表与仪表盘页面。** `@ahoo-wang/wow-view-engine` 将任意 Wow 查询路由或已发布的 ClickHouse 数据集变成可配置的表格、看板、分析图表或 24 列仪表盘——最快 5 行嵌入 `QuickTable` / `QuickAnalysis`（L1），一步通过 `createWowViewApp` 装配自动发现的数据集工作台（L2），或围绕领域聚合定制带声明式命令的工作台（L3）。数据查询、租户隔离与敏感脱敏始终由背后的 Wow 服务强制执行。
 
-它是 `@ahoo-wang/wow-client` 之上的展示层，也是 `@ahoo-wang/fetcher-viewer` 的继任者。指南与参考都在[文档站](https://wow.ahoo.me/zh/typescript/view-engine/)；本页只讲安装、最短的可运行示例与各个入口。
+它是 `@ahoo-wang/wow-client` 之上的展示层，也是 `@ahoo-wang/fetcher-viewer` 的继任者。完整指南与参考见[文档站](https://wow.ahoo.me/zh/typescript/view-engine/)；本页覆盖安装、渐进式快速开始与各个入口。
 
 > **兼容性。** 从 10.0.0 起，只有主版本才会破坏公开面：除 `/spi` 外每个入口的导出，包括后端实现的 `ViewStore` 端口；CSS 合同（[什么是公开的](https://wow.ahoo.me/zh/typescript/view-engine/theming#什么是公开的)）；消息键与 issue code；以及 `wow-view-engine` 命令，`theme-check --json` 所打印的形状除外。`/spi` 是实验性的，次版本可能改动它。发布说明逐条列出每个破坏与迁移步骤；Wow 包请停在同一个次版本上，见[版本范围](https://wow.ahoo.me/zh/typescript/compatibility#version-ranges)。存储的视图按原样读取：读取时不迁移任何存储的配置，引擎读不了的配置带着它的问题打开、等待修正，从不被改写。
 
@@ -25,7 +30,92 @@ Peer 依赖：`@ahoo-wang/wow-client`（以及它需要的 fetcher 包）；`rea
 
 ## 快速开始
 
-### 1. 声明定义
+### L1：5 行嵌入已发布数据集（零 `ViewStore`、零 `instanceId`）
+
+直接从 `/ui/embed` 引入 `QuickTable` 或 `QuickAnalysis`（搭配轻量的 `embed.css`，不引入仪表盘网格或拖拽依赖）即可放进任意 React 页面：
+
+```tsx
+import { Fetcher } from '@ahoo-wang/fetcher';
+import {
+  QuickAnalysis,
+  QuickTable,
+  zhCN,
+} from '@ahoo-wang/wow-view-engine/ui/embed';
+import '@ahoo-wang/wow-view-engine/embed.css';
+
+const fetcher = new Fetcher({ baseURL: '/api' });
+
+export function SalesWidget({ customerId }: { customerId: string }) {
+  return (
+    <div style={{ display: 'grid', gap: 16 }}>
+      <div style={{ height: 360 }}>
+        <QuickAnalysis
+          fetcher={fetcher}
+          dataset="eshop-ordering.sales"
+          scopeFilter={{ customerId }}
+          interaction="interactive"
+          size="fill"
+          locale="zh-CN"
+          messages={zhCN}
+        />
+      </div>
+      <div style={{ height: 480 }}>
+        <QuickTable
+          fetcher={fetcher}
+          dataset="eshop-ordering.sales"
+          scopeFilter={{ customerId }}
+          interaction="interactive"
+          size="fill"
+          locale="zh-CN"
+          messages={zhCN}
+        />
+      </div>
+    </div>
+  );
+}
+```
+
+### L2：一站式数据集工作台（`createWowViewApp`）
+
+一次调用完成 `/wow/dataset` 自动发现、租户措辞与远程/本地视图存储自动降级：
+
+```tsx
+import { Fetcher } from '@ahoo-wang/fetcher';
+import {
+  createWowViewApp,
+  DatasetWorkbench,
+  ViewHost,
+  zhCN,
+} from '@ahoo-wang/wow-view-engine/ui/workbench';
+import { useDatasets } from '@ahoo-wang/wow-view-engine/react';
+import { WowDatasetWordings, WowViewStore } from '@ahoo-wang/wow-view-store';
+import '@ahoo-wang/wow-view-engine/styles.css';
+
+const fetcher = new Fetcher({ baseURL: '/api', timeout: 30_000 });
+const app = createWowViewApp({
+  fetcher,
+  datasets: { wordings: new WowDatasetWordings({ fetcher }) },
+  store: {
+    kind: 'auto',
+    remote: new WowViewStore({ fetcher }),
+    fallback: 'local',
+  },
+});
+void app.ready();
+
+export function SalesExplorer() {
+  const datasets = useDatasets(app.datasets!);
+  return (
+    <ViewHost app={app} locale="zh-CN" messages={zhCN} tokenSource="auto">
+      <DatasetWorkbench datasets={datasets} datasetId="eshop-ordering.sales" />
+    </ViewHost>
+  );
+}
+```
+
+### L3：深度定制领域工作台（`ViewDefinition` + `ViewEngine`）
+
+#### 1. 声明定义
 
 <!-- typecheck: file=orders.ts -->
 
@@ -103,7 +193,7 @@ export const orders: ViewDefinition = {
 };
 ```
 
-### 2. 创建引擎
+#### 2. 创建引擎
 
 <!-- typecheck-context
 import { orders } from './orders';
@@ -123,7 +213,7 @@ const engine = new ViewEngine({
 
 每个**资源**把一份定义和它的行从哪里来配成一对；在应用启动时把每个资源登记一次，**整个应用一个引擎**。要把定义收窄到服务端允许的范围，给来源加上 `describe`（[引擎与资源](https://wow.ahoo.me/zh/typescript/view-engine/host)）。
 
-### 3. 渲染工作台
+#### 3. 渲染工作台
 
 <!-- typecheck-context
 import { ViewEngine } from '@ahoo-wang/wow-view-engine';
@@ -171,15 +261,18 @@ export const customerFields: FieldDefinition[] = [
 
 | 想做的事                                           | 读                                                                                                                 |
 | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| 判断引擎是否合适，以及它的模型                     | [概览](https://wow.ahoo.me/zh/typescript/view-engine/)、[核心概念](https://wow.ahoo.me/zh/typescript/view-engine/) |
+| 了解核心概念与 L1 → L2 → L3 渐进接入               | [视图引擎的核心概念](https://wow.ahoo.me/zh/typescript/view-engine/)                                               |
 | 写定义：手写，或从查询描述生成                     | [写好一份定义](https://wow.ahoo.me/zh/typescript/view-engine/definitions)                                          |
 | 把引擎放进宿主：`ViewHost`、路由、嵌入、措辞、测试 | [宿主](https://wow.ahoo.me/zh/typescript/view-engine/host)                                                         |
 | 在记录上提供命令                                   | [声明式操作](https://wow.ahoo.me/zh/typescript/view-engine/actions)                                                |
-| 保存视图                                           | [存储](https://wow.ahoo.me/zh/typescript/view-engine/storage)                                                      |
+| 将视图持久化到 `platform/view-store`               | [存储](https://wow.ahoo.me/zh/typescript/view-engine/storage)                                                      |
+| 部署开箱即用的业务租户 BI 门户与联邦数据集 BFF     | [Wow Insights 与联邦数据集](https://wow.ahoo.me/zh/data/insights)                                                  |
+| 接入应用内 AI 助手（`@ahoo-wang/wow-ai-tools`）    | [AI 工具](https://wow.ahoo.me/zh/typescript/ai-tools)                                                              |
 | 主题，以及检查宿主主题                             | [主题](https://wow.ahoo.me/zh/typescript/view-engine/theming)                                                      |
 | 在严格的内容安全策略下运行                         | [CSP](https://wow.ahoo.me/zh/typescript/view-engine/csp)                                                           |
 | 可访问性                                           | [可访问性](https://wow.ahoo.me/zh/typescript/view-engine/accessibility)                                            |
 | 按入口列出的全部导出                               | [参考](https://wow.ahoo.me/zh/reference/typescript/wow-view-engine/)                                               |
+| 在线体验全部交互状态                               | [Storybook](https://wow.ahoo.me/storybook/)                                                                        |
 
 设计——模型、内核、运行时与界面上的决定——在 [docs/design/](https://github.com/Ahoo-Wang/Wow/tree/main/typescript/wow-view-engine/docs/design/)，它是模型的唯一依据。
 

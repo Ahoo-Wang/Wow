@@ -1,7 +1,10 @@
 # `@ahoo-wang/wow-generator`
 
-Generate the typed TypeScript clients of a Wow service from its Manifest, and
-TypeScript models and Fetcher decorator clients from any OpenAPI 3 document.
+[![npm version](https://img.shields.io/npm/v/@ahoo-wang/wow-generator.svg)](https://www.npmjs.com/package/@ahoo-wang/wow-generator)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/Ahoo-Wang/Wow/blob/main/LICENSE)
+[![Docs](https://img.shields.io/badge/docs-wow.ahoo.me-4f46e5.svg)](https://wow.ahoo.me/typescript/generate)
+
+**Zero hand-maintained DTOs, zero silent API drift.** Point `wow-generator` at a Wow service's committed Manifest (`manifest/baseline.json`) to generate typed command, query, state and route clients with exact-number serialization, domain error codes and cross-context wait hops—and guard frontend/backend parity in CI with `--check`. Also generates TypeScript models and Fetcher decorator clients from any OpenAPI 3 document.
 
 ## From a Wow Manifest
 
@@ -222,8 +225,8 @@ Regenerate after every contract change and compile the result before publishing.
 
 ## Documentation
 
-- [Generate a client from a Wow service](https://wow.ahoo.me/typescript/generate)
-- [Regenerate in CI](https://wow.ahoo.me/typescript/generate#keep-the-clients-in-step)
+- [Generate a client from a Wow Manifest](https://wow.ahoo.me/typescript/generate)
+- [Keep clients in step in CI (`--check`)](https://wow.ahoo.me/typescript/generate#keep-the-clients-in-step)
 - [Generate a client from any OpenAPI document](https://wow.ahoo.me/typescript/openapi-client)
 - [wow-generator reference](https://wow.ahoo.me/reference/typescript/wow-generator/)
 - [Compatibility and versions](https://wow.ahoo.me/typescript/compatibility)
