@@ -22,15 +22,14 @@ import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.HttpJson
+import me.ahoo.wow.http.MatrixParameters
 import me.ahoo.wow.http.WowHttpOptions
 import me.ahoo.wow.http.awaitBytesOrNull
 import me.ahoo.wow.http.caller.CallerResolver
-import me.ahoo.wow.http.caller.DeclaredServices
 import me.ahoo.wow.http.caller.verifyCaller
 import me.ahoo.wow.http.command.Negotiation
 import me.ahoo.wow.http.problem.ErrorStatuses
 import me.ahoo.wow.http.problem.FailureProblems
-import me.ahoo.wow.http.problem.Problem
 import me.ahoo.wow.http.problem.answering
 import me.ahoo.wow.http.problem.tooLargeProblem
 import me.ahoo.wow.manifest.AggregateManifest
@@ -46,7 +45,6 @@ import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.json.WowJson
 import org.springframework.core.io.buffer.DataBufferLimitException
 import org.springframework.http.CacheControl
-import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.web.reactive.function.server.RouterFunction
 import org.springframework.web.reactive.function.server.ServerRequest
@@ -109,7 +107,7 @@ fun accessResolveRoutes(
         POST(InternalHttp.ACCESS_RESOLVE_PATH) { request ->
             problems.answering { handler.handle(request) }
         }
-    }
+    }.filter(MatrixParameters(statuses))
 }
 
 private class AccessResolveHandler(
@@ -126,11 +124,12 @@ private class AccessResolveHandler(
     private data class Item(val aggregate: AggregateType, val queryType: QueryType)
 
     suspend fun handle(request: ServerRequest): ServerResponse {
-        if (requireService && DeclaredServices.nameOf(request) == null) {
-            return unauthenticated(
-                "The internal port takes this request from a service that names itself (${WowHeaders.SERVICE}).",
-            )
-        }
+        InternalServiceTarget.refusal(
+            rawServiceHeader = request.headers().firstHeader(WowHeaders.SERVICE),
+            path = request.path(),
+            required = requireService,
+            statuses = statuses,
+        )?.let { return it.respond() }
         // Security constraint: bare vouched callers strip roles and custom attributes.
         if (request.headers().firstHeader(WowHeaders.CALL) != null) {
             return forbidden(
@@ -269,26 +268,14 @@ private class AccessResolveHandler(
         return Item(aggregate, queryType)
     }
 
-    private suspend fun unauthenticated(detail: String): ServerResponse = Problem(
-        HttpStatus.UNAUTHORIZED.value(),
-        HttpStatus.UNAUTHORIZED.reasonPhrase,
-        detail,
-        FrameworkCodes.AUTH_UNAUTHENTICATED,
-    ).respond()
+    private suspend fun unauthenticated(detail: String): ServerResponse =
+        statuses.problemOf(FrameworkCodes.AUTH_UNAUTHENTICATED, detail).respond()
 
-    private suspend fun forbidden(detail: String): ServerResponse = Problem(
-        HttpStatus.FORBIDDEN.value(),
-        HttpStatus.FORBIDDEN.reasonPhrase,
-        detail,
-        FrameworkCodes.AUTH_FORBIDDEN,
-    ).respond()
+    private suspend fun forbidden(detail: String): ServerResponse =
+        statuses.problemOf(FrameworkCodes.AUTH_FORBIDDEN, detail).respond()
 
-    private suspend fun malformed(detail: String): ServerResponse = Problem(
-        HttpStatus.BAD_REQUEST.value(),
-        HttpStatus.BAD_REQUEST.reasonPhrase,
-        detail,
-        FrameworkCodes.REQUEST_MALFORMED,
-    ).respond()
+    private suspend fun malformed(detail: String): ServerResponse =
+        statuses.problemOf(FrameworkCodes.REQUEST_MALFORMED, detail).respond()
 }
 
 private val logger = KotlinLogging.logger {}

@@ -18,6 +18,8 @@ import io.swagger.v3.oas.models.OpenAPI
 import io.swagger.v3.oas.models.PathItem
 import io.swagger.v3.oas.models.Paths
 import io.swagger.v3.oas.models.SpecVersion
+import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.manifest.RouteTemplate
 
 /**
  * Merges the Wow document into springdoc's (①②): its paths, components, tags and global security join
@@ -79,7 +81,8 @@ internal object SpringdocMerge {
     }
 
     /** A route: [method] and [path] with its variables unnamed, as a router matches it. */
-    private fun route(path: String, method: PathItem.HttpMethod): String = "$method ${path.replace(VARIABLE, "{}")}"
+    @OptIn(InternalWowApi::class)
+    private fun route(path: String, method: PathItem.HttpMethod): String = "$method ${RouteTemplate(path).matchForm}"
 
     private fun mergeComponents(target: OpenAPI, wow: Components?, conflicts: MutableList<String>) {
         if (wow == null) {
@@ -106,8 +109,6 @@ internal object SpringdocMerge {
             }
         }
     }
-
-    private val VARIABLE = Regex("\\{[^}]*}")
 
     private val KINDS: List<Kind<*>> = listOf(
         Kind("schemas", Components::getSchemas) { components, key, value -> components.addSchemas(key, value) },

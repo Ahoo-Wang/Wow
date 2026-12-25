@@ -22,8 +22,8 @@ import java.io.File
  *   allowlisted shared client factory ([FACTORIES]) or in a type implementing `AutoCloseable` with `override fun close()`.
  *   JDK 21 `HttpClient` owns selector threads and executors that leak when unclosed.
  * - [blockingOrUncappedExchanges]: files using `java.net.http.HttpClient` must not call synchronous blocking
- *   `httpClient.send(` / `client.send(` or unbounded `BodyHandlers.ofByteArray()` / `BodyHandlers.ofString()` outside
- *   [ALLOWED_BYTE_ARRAY_HANDLERS]; use bounded async `sendAsync` exchanges (`BoundedHttpExchange` / `ofPublisher()`).
+ *   `httpClient.send(` / `client.send(` or unbounded `BodyHandlers.ofByteArray()` / `BodyHandlers.ofString()`; use
+ *   bounded async `sendAsync` exchanges (`BoundedHttpExchange` / custom bounded `BodyHandler` / `ofPublisher()`).
  * - [pinnedIoReads]: files using `java.net.http.HttpClient` must not pair `Dispatchers.IO` with `readLine(`, which
  *   pins a carrier thread for the lifetime of an idle stream.
  */
@@ -46,12 +46,6 @@ object HttpClientRules {
             "factory returning a Spring-managed or caller-closed peer HttpClient",
     )
 
-    /** Async exchanges that legitimately read byte arrays under an already-enforced port message cap. */
-    val ALLOWED_BYTE_ARRAY_HANDLERS: Map<String, String> = mapOf(
-        "edge/http/src/main/kotlin/me/ahoo/wow/http/internal/ClusterTransport.kt" to
-            "internal cluster forwards are bounded by InternalHttp.messageLimit and deadline-cancelled",
-    )
-
     private val NEW_CLIENT = Regex("""HttpClient\.(?:newBuilder|newHttpClient)\(""")
     private val CLOSE_OVERRIDE = Regex("""override\s+fun\s+close\s*\(\s*\)""")
     private val BLOCKING_SEND = Regex("""\b(?:httpClient|client)\s*\.\s*send\s*\(""")
@@ -71,7 +65,7 @@ object HttpClientRules {
         }
     }
 
-    /** Blocking `HttpClient.send(` or uncapped `BodyHandlers.ofByteArray`/`ofString` lines outside allowlists. */
+    /** Blocking `HttpClient.send(` or uncapped `BodyHandlers.ofByteArray`/`ofString` lines. */
     fun blockingOrUncappedExchanges(repositoryRoot: File): List<String> =
         sources(repositoryRoot).flatMap { (path, text) ->
             if ("import java.net.http.HttpClient" !in text) {
@@ -80,7 +74,7 @@ object HttpClientRules {
             text.lines().mapIndexedNotNull { index, line ->
                 when {
                     BLOCKING_SEND.containsMatchIn(line) -> "$path:${index + 1}: blocking HttpClient.send"
-                    UNCAPPED_BODY_HANDLER.containsMatchIn(line) && path !in ALLOWED_BYTE_ARRAY_HANDLERS ->
+                    UNCAPPED_BODY_HANDLER.containsMatchIn(line) ->
                         "$path:${index + 1}: uncapped BodyHandlers.ofByteArray/ofString"
                     else -> null
                 }

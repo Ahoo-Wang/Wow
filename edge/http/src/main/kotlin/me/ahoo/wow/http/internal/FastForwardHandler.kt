@@ -23,9 +23,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import me.ahoo.wow.api.annotation.InternalWowApi
-import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.WowHeaders
-import me.ahoo.wow.http.caller.DeclaredServices
 import me.ahoo.wow.http.problem.Problem
 import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.runtime.cluster.ClusterChannelHandler
@@ -35,7 +33,6 @@ import me.ahoo.wow.runtime.cluster.ForwardReply
 import me.ahoo.wow.runtime.cluster.Refusal
 import me.ahoo.wow.runtime.cluster.UnknownFormatException
 import me.ahoo.wow.runtime.health.NodeFatals
-import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import reactor.core.publisher.Mono
 import reactor.netty.http.server.HttpServerRequest
@@ -81,31 +78,11 @@ class FastForwardHandler(
             }
     }
 
-    private fun refusalProblem(request: HttpServerRequest): Problem? {
-        val expected = service ?: return null
-        val named = request.requestHeaders().get(WowHeaders.SERVICE)?.trim()?.takeIf(DeclaredServices::isName)
-        if (named == null) {
-            logger.debug { "A request on ${InternalHttp.FORWARD_PATH} names no service." }
-            return Problem(
-                HttpStatus.UNAUTHORIZED.value(),
-                HttpStatus.UNAUTHORIZED.reasonPhrase,
-                "The internal port takes this request from a service that names itself (${WowHeaders.SERVICE}).",
-                FrameworkCodes.AUTH_UNAUTHENTICATED,
-            )
-        }
-        if (named == expected) {
-            return null
-        }
-        val detail = "Only the nodes of service $expected use ${InternalHttp.FORWARD_PATH}; the request names " +
-            "service $named."
-        logger.warn { "Refused a request on ${InternalHttp.FORWARD_PATH}: $detail" }
-        return Problem(
-            HttpStatus.FORBIDDEN.value(),
-            HttpStatus.FORBIDDEN.reasonPhrase,
-            detail,
-            FrameworkCodes.AUTH_FORBIDDEN,
-        )
-    }
+    private fun refusalProblem(request: HttpServerRequest): Problem? = InternalServiceTarget.refusal(
+        rawServiceHeader = request.requestHeaders().get(WowHeaders.SERVICE),
+        path = InternalHttp.FORWARD_PATH,
+        expectedService = service,
+    )
 
     @Suppress("TooGenericExceptionCaught")
     private fun dispatch(response: HttpServerResponse, bytes: ByteArray): Mono<Void> {

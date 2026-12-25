@@ -18,8 +18,10 @@ import kotlinx.coroutines.isActive
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.client.EndpointResolver
 import me.ahoo.wow.client.WowClient
+import me.ahoo.wow.http.WowHttpOptions
 import me.ahoo.wow.http.bff.FederatedDatasetBffOptions
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.json.WowJson
@@ -370,5 +372,108 @@ class DatasetBffAutoConfigurationTest {
             captured = routesScope
         }
         checkNotNull(captured).scope.isActive.assert().isFalse()
+    }
+
+    @Test
+    fun `directory fetch and proxy should strip Connection-nominated and Proxy- headers via RelayHeaders`() {
+        val observed = CopyOnWriteArrayList<Map<String, String>>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/wow/dataset") { exchange ->
+                exchange.use {
+                    observed += mapOf(
+                        "auth" to it.requestHeaders.getFirst(HttpHeaders.AUTHORIZATION).orEmpty(),
+                        "trace" to it.requestHeaders.getFirst("X-Trace").orEmpty(),
+                        "hop" to it.requestHeaders.getFirst("X-Custom-Hop").orEmpty(),
+                        "proxy" to it.requestHeaders.getFirst("Proxy-Connection").orEmpty(),
+                    )
+                    val body = """{"datasets":[]}""".toByteArray()
+                    it.responseHeaders.add(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
+                    it.sendResponseHeaders(200, body.size.toLong())
+                    it.responseBody.write(body)
+                }
+            }
+            start()
+        }
+        try {
+            runner.withPropertyValues(
+                "wow.bff.datasets.upstreams.ordering=http://127.0.0.1:${server.address.port}",
+            ).run { context ->
+                @Suppress("UNCHECKED_CAST")
+                val routes = context.getBean(
+                    DatasetBffAutoConfiguration.BFF_ROUTES_BEAN,
+                    RouterFunction::class.java,
+                ) as RouterFunction<ServerResponse>
+                val client = WebTestClient.bindToRouterFunction(routes).build()
+                listOf("/wow/dataset", "/api/datasets/ordering/wow/dataset/shop/orders/query").forEach { path ->
+                    client.get().uri(path)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer u-1")
+                        .header("X-Trace", "t-1")
+                        .header(HttpHeaders.CONNECTION, "X-Custom-Hop, Keep-Alive")
+                        .header("X-Custom-Hop", "must-strip")
+                        .header("Proxy-Connection", "keep-alive")
+                        .exchange()
+                        .expectStatus().isOk
+                }
+            }
+            observed.assert().containsExactly(
+                mapOf("auth" to "Bearer u-1", "trace" to "t-1", "hop" to "", "proxy" to ""),
+                mapOf("auth" to "Bearer u-1", "trace" to "t-1", "hop" to "", "proxy" to ""),
+            )
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    @OptIn(InternalWowApi::class)
+    fun `auto-configuration should apply configured ErrorStatuses from wow-http properties and WowHttpOptions bean`() {
+        // 1. Standalone BFF host (no WowHttpOptions bean): binds wow.http.errors.* from Environment.
+        runner.withPropertyValues(
+            "wow.bff.datasets.upstreams.ordering=http://127.0.0.1:8080",
+            "wow.http.errors.[${FrameworkCodes.AUTH_FORBIDDEN}].status=451",
+            "wow.http.errors.[${FrameworkCodes.QUERY_DATASET_NOT_FOUND}].status=410",
+        ).run { context ->
+            @Suppress("UNCHECKED_CAST")
+            val routes = context.getBean(
+                DatasetBffAutoConfiguration.BFF_ROUTES_BEAN,
+                RouterFunction::class.java,
+            ) as RouterFunction<ServerResponse>
+            val client = WebTestClient.bindToRouterFunction(routes).build()
+
+            // InternalPortHeaders refusal honors configured override for wow.auth.forbidden.
+            val forbiddenBody = client.get().uri("/wow/dataset")
+                .header(WowHeaders.CALL, "forged")
+                .exchange()
+                .expectStatus().isEqualTo(451)
+                .expectBody(String::class.java).returnResult().responseBody!!
+            WowJson.mapper.readTree(forbiddenBody).let { problem ->
+                problem["code"].asString().assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+                problem["title"].asString().assert().isEqualTo("Forbidden")
+            }
+
+            // Unknown upstream refusal honors configured override for wow.query.dataset-not-found.
+            client.get().uri("/api/datasets/unknown/wow/dataset/shop/orders/query")
+                .exchange()
+                .expectStatus().isEqualTo(410)
+        }
+
+        // 2. Full host with WowHttpOptions bean: uses the bean's errorStatuses.
+        runner.withBean(
+            WowHttpOptions::class.java,
+            { WowHttpOptions(errorStatuses = mapOf(FrameworkCodes.AUTH_FORBIDDEN to 418)) },
+        ).withPropertyValues(
+            "wow.bff.datasets.upstreams.ordering=http://127.0.0.1:8080",
+        ).run { context ->
+            @Suppress("UNCHECKED_CAST")
+            val routes = context.getBean(
+                DatasetBffAutoConfiguration.BFF_ROUTES_BEAN,
+                RouterFunction::class.java,
+            ) as RouterFunction<ServerResponse>
+            WebTestClient.bindToRouterFunction(routes).build()
+                .get().uri("/wow/dataset")
+                .header(WowHeaders.SERVICE, "spoofed-svc")
+                .exchange()
+                .expectStatus().isEqualTo(418)
+        }
     }
 }

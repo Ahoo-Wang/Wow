@@ -54,9 +54,9 @@ import kotlin.time.Duration.Companion.seconds
  * deadline was not sent, which the router answers as withdrawn or busy, never by running it locally beside the owner.
  *
  * Whatever keeps a reply from arriving (no connection, no reply by the deadline and its grace, a reset stream or a
- * closed connection, a status other than 200, a body that is not a reply, a reply of a format this node does not read)
- * is a [ClusterChannelException]. Only one raised before the request was sent is
- * [unsent][ClusterChannelException.unsent], which the router degrades to running the command locally while the
+ * closed connection, a reply larger than [MAX_REPLY_BYTES], a status other than 200, a body that is not a reply, a
+ * reply of a format this node does not read) is a [ClusterChannelException]. Only one raised before the request was
+ * sent is [unsent][ClusterChannelException.unsent], which the router degrades to running the command locally while the
  * forward's deadline is ahead; nothing after the send is, whose outcome is unknown.
  *
  * Each forward names the node's [service] in `Wow-Service`. A peer that answers 401 or 403 did not take the forward,
@@ -455,6 +455,9 @@ class HttpClusterChannel internal constructor(
          * than racing the request deadline.
          */
         val DEFAULT_NOTIFY_TIMEOUT: Duration = 3.seconds
+
+        /** Fixed maximum size of an internal cluster reply body (16 MiB). */
+        internal const val MAX_REPLY_BYTES: Int = ClusterTransport.MAX_REPLY_BYTES
 
         private const val TOUCH_INTERVAL_MILLIS = 1_000L
         private val REFUSED = setOf(HttpURLConnection.HTTP_UNAUTHORIZED, HttpURLConnection.HTTP_FORBIDDEN)

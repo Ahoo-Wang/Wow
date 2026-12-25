@@ -83,6 +83,10 @@ class StandbyRoutesTest {
         send(InternalHttp.ACTIVATE_PATH, """{"reason":"cut-over"}""").also {
             it.statusCode().assert().isEqualTo(400)
             it.body().assert().contains("names who activates the node")
+            me.ahoo.wow.http.HttpJson.mapper.readTree(it.body()).let { problem ->
+                problem["code"].asString().assert().isEqualTo("wow.command.malformed")
+                problem["title"].asString().assert().isEqualTo("Malformed command")
+            }
         }
         send(InternalHttp.ACTIVATE_PATH, """{"by":" "}""").statusCode().assert().isEqualTo(400)
         send(InternalHttp.ACTIVATE_PATH, """{"by":7}""").statusCode().assert().isEqualTo(400)

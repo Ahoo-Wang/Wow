@@ -21,14 +21,21 @@ import me.ahoo.wow.client.ForwardedHeaders
 import me.ahoo.wow.client.UserCredential
 import me.ahoo.wow.client.WowClient
 import me.ahoo.wow.client.WowClientOptions
+import me.ahoo.wow.http.RelayHeaders
+import me.ahoo.wow.http.WowHttpOptions
 import me.ahoo.wow.http.bff.BffDatasetEntry
 import me.ahoo.wow.http.bff.DatasetDirectoryFetcher
 import me.ahoo.wow.http.bff.FederatedDatasetBffOptions
 import me.ahoo.wow.http.bff.federatedDatasetBffRoutes
+import me.ahoo.wow.http.problem.ErrorStatuses
+import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.spring.boot.WowAutoConfiguration
+import me.ahoo.wow.spring.boot.WowProperties
 import me.ahoo.wow.spring.boot.config.WowPropertiesBinder
 import me.ahoo.wow.spring.boot.node.RoutesScope
 import me.ahoo.wow.spring.boot.security.IdentityRelaying
+import me.ahoo.wow.spring.boot.transport.PortProviders.Companion.configured
+import org.springframework.beans.factory.ObjectProvider
 import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.boot.autoconfigure.AutoConfiguration
 import org.springframework.boot.autoconfigure.condition.ConditionOutcome
@@ -84,13 +91,27 @@ class DatasetBffAutoConfiguration {
 
     @Bean(name = [BFF_ROUTES_BEAN])
     @ConditionalOnMissingBean(name = [BFF_ROUTES_BEAN])
+    @OptIn(InternalWowApi::class)
     internal fun wowDatasetBffRoutes(
         options: FederatedDatasetBffOptions,
         @Qualifier(BFF_CLIENT_BEAN) wowDatasetBffClient: WowClient,
         routes: RoutesScope,
         environment: Environment,
+        httpOptions: ObjectProvider<WowHttpOptions>,
+        manifest: ObjectProvider<Manifest>,
     ): RouterFunction<ServerResponse> {
         val withheld = IdentityRelaying.withheldHeaders(environment)
+        val errorStatusOverrides = httpOptions.ifAvailable?.errorStatuses
+            ?: configured("${WowProperties.PREFIX}.http") {
+                WowHttpOptions(
+                    errorStatuses = WowPropertiesBinder.bind(
+                        environment,
+                        ConfigurationPropertyName.of("${WowProperties.PREFIX}.http"),
+                        HttpProperties::class.java,
+                    ).errorStatuses(),
+                ).errorStatuses
+            }
+        val statuses = ErrorStatuses(manifest.getIfAvailable { Manifest() }, errorStatusOverrides)
         val fetcher = DatasetDirectoryFetcher { upstream, _, request, tag ->
             val headers = forwardedHeadersOf(request, withheld)
             withContext(ForwardedHeaders(headers)) {
@@ -112,13 +133,23 @@ class DatasetBffAutoConfiguration {
                 }
             }
         }
-        return federatedDatasetBffRoutes(options, fetcher, scope = routes.scope, withheldHeaders = withheld)
+        return federatedDatasetBffRoutes(
+            options,
+            fetcher,
+            scope = routes.scope,
+            withheldHeaders = withheld,
+            statuses = statuses,
+        )
     }
 
+    @OptIn(InternalWowApi::class)
     private fun forwardedHeadersOf(request: ServerRequest, withheld: Set<String>): Map<String, String> {
+        val source = request.headers().asHttpHeaders()
+        val connectionTokens = RelayHeaders.connectionTokens(source)
         val headers = LinkedHashMap<String, String>()
-        request.headers().asHttpHeaders().forEach { name, values ->
-            val excluded = name.lowercase() in EXCLUDED_DIRECTORY_HEADERS || withheld.any { it.equals(name, true) }
+        source.forEach { name, values ->
+            val excluded = RelayHeaders.isHopByHop(name, connectionTokens, DIRECTORY_STRIP_HEADERS) ||
+                withheld.any { it.equals(name, ignoreCase = true) }
             if (!excluded && values.isNotEmpty()) {
                 headers[name] = values.joinToString(", ")
             }
@@ -129,21 +160,13 @@ class DatasetBffAutoConfiguration {
     internal companion object {
         const val BFF_CLIENT_BEAN: String = "wowDatasetBffClient"
         const val BFF_ROUTES_BEAN: String = "wowDatasetBffRoutes"
-        private val EXCLUDED_DIRECTORY_HEADERS = setOf(
-            HttpHeaders.HOST.lowercase(),
-            HttpHeaders.CONNECTION.lowercase(),
-            "keep-alive",
-            HttpHeaders.TRANSFER_ENCODING.lowercase(),
-            HttpHeaders.CONTENT_LENGTH.lowercase(),
+
+        @OptIn(InternalWowApi::class)
+        private val DIRECTORY_STRIP_HEADERS: Set<String> = RelayHeaders.REQUEST_STRIP_HEADERS + setOf(
             HttpHeaders.ACCEPT.lowercase(),
             HttpHeaders.ACCEPT_ENCODING.lowercase(),
             HttpHeaders.EXPECT.lowercase(),
             HttpHeaders.IF_NONE_MATCH.lowercase(),
-            HttpHeaders.PROXY_AUTHENTICATE.lowercase(),
-            HttpHeaders.PROXY_AUTHORIZATION.lowercase(),
-            "te",
-            "trailer",
-            "upgrade",
         )
     }
 }
