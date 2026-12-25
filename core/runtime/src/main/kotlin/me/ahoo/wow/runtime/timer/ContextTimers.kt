@@ -219,16 +219,8 @@ internal class ContextTimerFirer(
                 ),
             )
         }
-        // A busy node is backpressure: the runner sends it again without counting an attempt.
-        settlement.busyOf(command)?.let { busy ->
-            return failedResult(
-                command,
-                timer,
-                settlement,
-                settlement.committed.error ?: ErrorInfo(FrameworkCodes.COMMAND_FAILED, busy.message ?: "Busy"),
-                busy,
-            )
-        }
+        // A busy node or an undeclared non-sharded job (#10420): retried without counting an attempt.
+        retryableFailure(command, timer, settlement)?.let { return it }
         if (settlement.failed) {
             val problem = failureOf(timer, settlement)
             return failedResult(
@@ -256,6 +248,15 @@ internal class ContextTimerFirer(
                 version = settlement.committed.version,
             ),
         )
+    }
+
+    private fun retryableFailure(
+        command: me.ahoo.wow.api.decide.Command<*>,
+        timer: Timer,
+        settlement: Settlement,
+    ): TimerFireResult? {
+        val retryable = settlement.busyOf(command) ?: settlement.unknownJobOf(command) ?: return null
+        return failedResult(command, timer, settlement, checkNotNull(settlement.committed.error), retryable)
     }
 
     private fun failedResult(

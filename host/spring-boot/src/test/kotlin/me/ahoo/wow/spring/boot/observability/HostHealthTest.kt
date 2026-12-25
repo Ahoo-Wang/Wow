@@ -93,6 +93,7 @@ class HostHealthTest {
                 "secondaryStores",
                 "topics",
                 "subscriptions",
+                "schedules",
                 "executor",
                 "liveness",
                 "queries",

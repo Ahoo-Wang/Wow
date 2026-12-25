@@ -17,6 +17,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.FunctionInfo
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.kernel.AggregateModel
@@ -26,6 +27,7 @@ import me.ahoo.wow.kernel.NonContiguousHistoryException
 import me.ahoo.wow.kernel.ScheduleNotDueException
 import me.ahoo.wow.kernel.UndeclaredEventException
 import me.ahoo.wow.kernel.UnreadableEventException
+import me.ahoo.wow.kernel.schedule.UnknownScheduleJobException
 import me.ahoo.wow.runtime.CommandWithdrawnException
 import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.ExecutorBusyException
@@ -72,7 +74,9 @@ internal class LocalExecution(
      * not finish in time (its bound, a store's time limit or a call it bounded: [DecideTimeoutException]) is
      * [ResultCodes.DECIDE_TIMEOUT], with its message (#8484). A log that lost a version of the aggregate or holds one
      * twice ([NonContiguousHistoryException]) is [ResultCodes.HISTORY_INCOMPLETE], naming the aggregate and the
-     * version (#10352). Any other
+     * version (#10352). A tick of a non-sharded job this node does not declare ([UnknownScheduleJobException]) is
+     * FAILED with [FrameworkCodes.SCHEDULE_JOB_INVALID] (carrying the exception as [Settlement.cause]), logged at
+     * DEBUG, so the firing runner keeps the slot pending without parking it (#10420). Any other
      * failure of its handling (a decide function or an after hook that throws, a missing
      * dependency), which the kernel compensated, is [ResultCodes.FAILED], logged with its cause and answered without
      * it: the owner of a forwarded command answers it so, not with an error the sender could not tell from a lost
@@ -103,6 +107,17 @@ internal class LocalExecution(
                     hop,
                     clock.millis()
                 ).failed(ResultCodes.SCHEDULE_NOT_DUE, early.message!!),
+            )
+        } catch (unknown: UnknownScheduleJobException) {
+            logger.debug { unknown.message }
+            return Settlement(
+                reachedResult(
+                    command,
+                    function,
+                    hop,
+                    clock.millis(),
+                ).failed(FrameworkCodes.SCHEDULE_JOB_INVALID, unknown.message!!),
+                cause = unknown,
             )
         } catch (undeclared: UndeclaredEventException) {
             return undeclared(command, function, hop, undeclared)

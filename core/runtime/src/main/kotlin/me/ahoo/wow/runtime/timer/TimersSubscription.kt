@@ -14,6 +14,7 @@
 package me.ahoo.wow.runtime.timer
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Operator
@@ -66,6 +67,7 @@ class TimersSubscription(
     context: String,
     private val store: TimerStore,
     private val partitions: Int,
+    private val cancelled: (AggregateRef, String?) -> Unit = { _, _ -> },
     private val written: (Timer) -> Unit = {},
 ) {
     init {
@@ -87,6 +89,7 @@ class TimersSubscription(
         if (stream.events.any { it.name == Lifecycle.AGGREGATE_DELETED }) {
             // Below the stream's version: the timers it sets are held at it, and a second delivery must keep them.
             store.cancelAll(owner, version - 1)
+            cancelled(owner, null)
         }
         stream.events.forEach { event ->
             when (event.name) {
@@ -97,8 +100,11 @@ class TimersSubscription(
                     }
                 }
 
-                Schedules.SCHEDULE_CANCELLED ->
-                    store.cancel(owner, json.readValue(event.body, ScheduleCancelled::class.java).key, version)
+                Schedules.SCHEDULE_CANCELLED -> {
+                    val key = json.readValue(event.body, ScheduleCancelled::class.java).key
+                    store.cancel(owner, key, version)
+                    cancelled(owner, key)
+                }
             }
         }
     }

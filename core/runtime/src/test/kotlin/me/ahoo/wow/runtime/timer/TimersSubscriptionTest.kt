@@ -17,6 +17,7 @@ import ch.qos.logback.classic.Level
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.Causation
@@ -178,6 +179,18 @@ class TimersSubscriptionTest {
             timer.scope.assert().isEqualTo(Scope.NONE)
             timer.causation.assert().isNotNull()
         }
+
+    @Test
+    fun `cancelling a schedule or deleting the aggregate notifies the cancelled callback`(): Unit = runBlocking {
+        val cancelled = ArrayList<Pair<AggregateRef, String?>>()
+        val local = TimersSubscription(SHOP, store, PARTITIONS, cancelled = { ref, key -> cancelled += ref to key })
+        local.subscription.handle(SubscribedEntry(stream(1, put("pay", ScheduleRule.At(5_000))), null, emptyList()))
+        val cancelStream = stream(2, event(Schedules.SCHEDULE_CANCELLED, ScheduleCancelled("pay")))
+        local.subscription.handle(SubscribedEntry(cancelStream, null, cancelStream.events))
+        val deleteStream = stream(3, EventRecord(Lifecycle.AGGREGATE_DELETED, 1, "{}"))
+        local.subscription.handle(SubscribedEntry(deleteStream, null, deleteStream.events))
+        cancelled.assert().containsExactly(owner to "pay", owner to null)
+    }
 
     @Test
     fun `deleting the aggregate cancels its pending timers before the stream's own changes`(): Unit = runBlocking {

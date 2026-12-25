@@ -77,7 +77,9 @@ import kotlin.time.TimeSource
  *   far behind, [me.ahoo.wow.runtime.wait.ResultCodes.SCHEDULE_NOT_DUE]): the timer stays PENDING, due again after
  *   [TimerOptions.retry]'s backoff, until its attempts are spent; its target is then recorded in the failure ledger
  *   under [TimerOptions.PARKED_SUBSCRIPTION] and the timer PARKED, in that order, for an operator to [retry] or [skip].
- *   A ledger that fails to record it leaves the timer PENDING, its last attempt made again after the backoff;
+ *   A ledger that fails to record it leaves the timer PENDING, its last attempt made again after the backoff (a tick of
+ *   an undeclared non-sharded job is an exception: [UnknownJobTicks] retries it on backoff without parking and keeps
+ *   its [Timer.expireFrom], #10420);
  * - refused as busy ([me.ahoo.wow.runtime.wait.ResultCodes.BUSY]): backpressure, not a failure:
  *   the timer stays PENDING, due again after [TimerOptions.retry]'s first backoff, its attempts as
  *   they were, up to [TimerOptions.maxBusyRetries] times in a row on this node; one refusal more counts as a failed
@@ -104,9 +106,10 @@ import kotlin.time.TimeSource
  * operator; after the park an operator's [retry] runs them again. Either way the slot as loaded is then sent,
  * coalesced into a later slot as its rule's misfire says, or expired: unreadable-rule retries and parks preserve the
  * slot's [Timer.expireFrom] apart from [Timer.dueAt] (#8201), so [TimerOptions.expiresAfter] still judges the slot
- * from when it was due before those retries, while a later slot it is coalesced into is judged from its own time and
- * a send-failure retry or operator retry of a failed send is judged from the [Timer.dueAt] its retry set. A timer
- * cancelled or rescheduled since it was loaded fails the claim and is neither retried, parked nor entered in the ledger.
+ * from when it was due before those retries (and likewise for unknown-job retries, #10420), while a later slot it is
+ * coalesced into is judged from its own time and an ordinary send-failure retry or operator retry of a failed send is
+ * judged from the [Timer.dueAt] its retry set. A timer cancelled or rescheduled since it was loaded fails the claim
+ * and is neither retried, parked nor entered in the ledger.
  *
  * At least once, applied once: a crash after sending and before writing sends the timer again, and its target finds
  * the request id committed already.
@@ -137,6 +140,9 @@ class TimerRunner(
 
     /** What this runner works out from a timer's rule before the claim, and logs when it cannot read the rule. */
     internal val ruleReading = TimerRuleReading(loop)
+
+    /** Retries and health tracking for ticks of non-sharded jobs this node does not declare (#10420). */
+    internal val unknownJobs = UnknownJobTicks(this)
 
     /** Synchronous operator actions (`fireNow`, parked `retry` and `skip`) sharing this runner's partition tracking. */
     private val operatorActions = TimerOperatorActions(this)
@@ -288,9 +294,7 @@ class TimerRunner(
      */
     internal suspend fun flush() {
         val batch = generateSequence { settling.poll() }.toList()
-        if (batch.isEmpty()) {
-            return
-        }
+        if (batch.isEmpty()) return
         try {
             quietly("write the outcomes of ${batch.size} timers") { store.settle(batch.map { it.change }) }
         } finally {
@@ -307,22 +311,22 @@ class TimerRunner(
      * the store does not hold so is not sent.
      */
     internal fun offer(timer: Timer) {
-        if (timer.status != TimerStatus.PENDING) {
-            return
-        }
+        if (timer.status != TimerStatus.PENDING) return
         val part = parts[timer.partition] ?: return
-        if (timer.dueAt > loop.clock.millis() + options.lookahead.inWholeMilliseconds) {
-            return
-        }
+        if (timer.dueAt > loop.clock.millis() + options.lookahead.inWholeMilliseconds) return
         synchronized(part) {
-            if (timer.id in part.sending) {
-                return
-            }
+            if (timer.id in part.sending) return
             part.wheel.removeIf { it.id == timer.id }
             part.wheel.add(timer)
         }
         loop.wakeUp()
     }
+
+    /** Clears unknown-job tracking when [owner]'s tick timer (or all its timers when [key] is null) is cancelled. */
+    internal fun cancelled(owner: AggregateRef, key: String?) = unknownJobs.cancelled(parts.values, owner, key)
+
+    /** The unknown jobs this runner's owned partitions met on their latest tries, sorted and distinct. */
+    internal fun unknownJobNames(): Set<String> = unknownJobs.names(parts.values)
 
     /** How many timers of [partition] are loaded and not sent yet. */
     internal fun loaded(partition: Int): Int = parts[partition]?.let { synchronized(it) { it.wheel.size } } ?: 0
@@ -376,6 +380,7 @@ class TimerRunner(
         if (slots.expired) {
             logger.warn { "The timer ${timer.id} was due ${slots.overdue} ago; it expired." }
             part.busy.remove(timer.id)
+            if (slots.next == null) part.unknown.clear(timer.owner)
             val next = slots.next?.copyWith(outcome = TimerOutcomes.EXPIRED)
                 ?: current.copyWith(status = TimerStatus.CANCELLED, outcome = TimerOutcomes.EXPIRED, expireFrom = null)
             settle(part, timer, next)
@@ -384,6 +389,10 @@ class TimerRunner(
         val claimed = claim(part, timer, current, now) ?: return
         val outcome = try {
             firer.fire(claimed)
+        } catch (unknown: UnknownJobTickException) {
+            currentCoroutineContext().ensureActive()
+            unknownJobs.retry(part, current, claimed, unknown, loop.clock.millis())
+            return
         } catch (failure: Throwable) {
             if (NodeFatals.isFatal(failure)) {
                 throw failure
@@ -396,6 +405,7 @@ class TimerRunner(
             return
         }
         part.busy.remove(claimed.id)
+        part.unknown.clear(claimed.owner)
         settle(part, claimed, fired(claimed, outcome, loop.clock.millis(), slots.next))
     }
 
@@ -414,7 +424,7 @@ class TimerRunner(
         val claimed = current.copyWith(
             status = TimerStatus.FIRING,
             dueAt = now + options.claimTtl.inWholeMilliseconds,
-            expireFrom = if (preserveExpiry) current.expireFrom ?: current.dueAt else null,
+            expireFrom = if (preserveExpiry) current.expireFrom ?: current.dueAt else current.expireFrom,
         )
         val won = quietly("claim the timer ${loaded.id}") {
             store.settle(listOf(TimerChange(loaded, claimed))).single()
@@ -480,19 +490,18 @@ class TimerRunner(
     ) {
         val reason = classification.reasonOf(failure)
         val busy = failure is CommandBusyException
+        val keptExpiry = if (unreadable == null) null else timer.expireFrom
         if (busy && (part.busy.merge(timer.id, 1, Int::plus) ?: 1) <= options.maxBusyRetries) {
             // Backpressure, not a failure: sent again after the first backoff, no attempt counted.
             val backoff = options.retry.initialBackoff
             logger.debug { "The target of the timer ${timer.id} is busy; sending it again in $backoff." }
-            settle(
-                part,
-                timer,
-                timer.copyWith(
-                    status = TimerStatus.PENDING,
-                    outcome = reason,
-                    dueAt = now + backoff.inWholeMilliseconds
-                ),
+            val next = timer.copyWith(
+                status = TimerStatus.PENDING,
+                outcome = reason,
+                dueAt = now + backoff.inWholeMilliseconds,
+                expireFrom = keptExpiry,
             )
+            settle(part, timer, next)
             return
         }
         // A target still busy after every retry spends an attempt, and the count of refusals starts again.
@@ -507,16 +516,14 @@ class TimerRunner(
             } else {
                 ruleReading.retrying(timer, unreadable, attempts, backoff)
             }
-            settle(
-                part,
-                timer,
-                timer.copyWith(
-                    status = TimerStatus.PENDING,
-                    attempts = attempts,
-                    outcome = reason,
-                    dueAt = now + backoff.inWholeMilliseconds,
-                ),
+            val next = timer.copyWith(
+                status = TimerStatus.PENDING,
+                attempts = attempts,
+                outcome = reason,
+                dueAt = now + backoff.inWholeMilliseconds,
+                expireFrom = keptExpiry,
             )
+            settle(part, timer, next)
             return
         }
         if (unreadable == null) {
@@ -526,7 +533,7 @@ class TimerRunner(
         } else {
             ruleReading.parking(timer, unreadable, attempts)
         }
-        operatorActions.park(part, timer, attempts, reason, now)
+        operatorActions.park(part, timer.copyWith(expireFrom = keptExpiry), attempts, reason, now)
     }
 
     @Suppress("TooGenericExceptionCaught") // A failed write is retried by the next poll.
@@ -548,6 +555,7 @@ class TimerRunner(
 
         /** How many times in a row each timer's target refused it as busy, by timer id. */
         val busy = ConcurrentHashMap<String, Int>()
+        val unknown = UnknownJobTicks.PartState()
         val permits = Semaphore(options.parallelism)
 
         /** The time between two sends at the partition's rate, none without one. */

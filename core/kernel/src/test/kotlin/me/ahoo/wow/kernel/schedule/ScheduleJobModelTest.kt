@@ -385,9 +385,34 @@ class ScheduleJobModelTest {
             JobRescheduled(rule, shanghai),
             ScheduleSet(ScheduleJobs.TICK_KEY, rule, ref, ScheduleJobs.TICK_JOB, commandOf()),
         )
-        // A node without the job disables the instance on its next tick.
+        // A node without a non-sharded job commits nothing and fails with UnknownScheduleJobException (#10420).
         val next = Command("c-3", "r-3", ref, TickJob(), headers = ScheduleContext(timer, "tick", 2, 950).headers())
-        val disabled = kernel.execute(ScheduleJobModel.model("billing", emptyList()), next) as CommandOutcome.Committed
+        assertThrownBy<UnknownScheduleJobException> {
+            runBlocking { kernel.execute(ScheduleJobModel.model("billing", emptyList()), next) }
+        }.isInstanceOfSatisfying(UnknownScheduleJobException::class.java) {
+            it.ref.assert().isEqualTo(ref)
+            it.job.assert().isEqualTo("invoice")
+        }
+        // Nothing was committed on the failed tick, so the instance stays enabled.
+        val streamsAfterFailed = kernel.execute(
+            ScheduleJobModel.model("billing", listOf(changed)),
+            Command("c-4", "r-4", ref, TickJob(), headers = ScheduleContext(timer, "tick", 2, 950).headers()),
+        ) as CommandOutcome.Committed
+        streamsAfterFailed.stream.events.map { codec.decode(model, it) }.assert()
+            .containsExactly(JobTicked(timer, 2, 950, 0))
+        // A node without a SHARDED job still cleans it up at its next tick, since the next owner enables it.
+        val shardRef = ScheduleJobModel.shardRef("billing", "sweep", 0, 1)
+        kernel.execute(model, Command("c-5", "r-5", shardRef, EnableJob("sweep")))
+        val shardTimer = "$shardRef#tick@1"
+        val shardTick = Command(
+            "c-6",
+            "r-6",
+            shardRef,
+            TickJob(),
+            headers = ScheduleContext(shardTimer, "tick", 1, 960).headers(),
+        )
+        val emptyModel = ScheduleJobModel.model("billing", emptyList())
+        val disabled = kernel.execute(emptyModel, shardTick) as CommandOutcome.Committed
         disabled.stream.events.map { codec.decode(model, it) }.assert()
             .containsExactly(JobDisabled(), ScheduleCancelled(ScheduleJobs.TICK_KEY))
     }

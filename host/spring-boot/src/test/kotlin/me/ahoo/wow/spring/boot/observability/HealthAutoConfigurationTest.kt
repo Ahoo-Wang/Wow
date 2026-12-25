@@ -65,6 +65,7 @@ class HealthAutoConfigurationTest {
                 NodeHealth.SECONDARY_STORES,
                 NodeHealth.TOPICS,
                 NodeHealth.SUBSCRIPTIONS,
+                NodeHealth.SCHEDULES,
                 NodeHealth.EXECUTOR,
                 NodeHealth.LIVENESS,
             )
