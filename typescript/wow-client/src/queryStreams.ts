@@ -25,6 +25,7 @@ import {
 } from './problem.js';
 import { PROBLEM_NUMBERS } from './recordNumbers.js';
 import {
+  describeObjectShape,
   END_EVENT,
   eventsOf,
   hasUnquotedComma,
@@ -180,6 +181,23 @@ function streamLost(detail: string, cause?: unknown): WowProblemError {
     },
     cause === undefined ? {} : { cause },
   );
+}
+
+/**
+ * The error of a query stream row whose JSON data is not a JSON object
+ * (internal): a non-retryable `wow.query.failed` (502) problem naming only the
+ * JSON kind, never any row value, matching Kotlin's `HttpQueryApi.kt`.
+ */
+function invalidRow(reason: string): WowProblemError {
+  const code = FrameworkErrorCodes.QUERY_FAILED;
+  return new WowProblemError({
+    type: `${PROBLEM_TYPE_PREFIX}${code}`,
+    title: 'Query failed',
+    status: BAD_GATEWAY,
+    code,
+    retry: 'none',
+    detail: `The stream query row could not be read: ${reason}`,
+  });
 }
 
 function problemOf(data: unknown): WowProblemError {
@@ -351,6 +369,10 @@ export function resumableQueryRows<T>(
         } else {
           const { event, id, data } = next.value;
           if (event === ROW_EVENT || event === UNNAMED_EVENT) {
+            const shapeIssue = describeObjectShape(data, []);
+            if (shapeIssue !== undefined) {
+              throw invalidRow(shapeIssue);
+            }
             if (id) lastEventId = id;
             received++;
             failures = 0;

@@ -50,12 +50,17 @@ class RetryPolicy private constructor(
 
     /**
      * How long to wait before attempt [attempt] + 1 (the first retry after attempt 1), [retryAfter] the peer asked for;
-     * null when no attempt is left or the peer asked for longer than [maxRetryAfter].
+     * null when no attempt is left or the peer asked for longer than [maxRetryAfter]. Without [retryAfter], [backoff]
+     * doubles at each attempt and is capped at [maxRetryAfter] when [maxRetryAfter] is positive (so
+     * `maxRetryAfter == Duration.ZERO` refuses peer `Retry-After` without collapsing backoff to zero).
      */
     internal fun delayBefore(attempt: Int, retryAfter: Duration?): Duration? = when {
         attempt >= maxAttempts -> null
         retryAfter != null -> retryAfter.takeIf { it <= maxRetryAfter }
-        else -> backoff * (1 shl (attempt - 1).coerceAtMost(MAX_SHIFT))
+        else -> {
+            val wait = backoff * (1 shl (attempt - 1).coerceAtMost(MAX_SHIFT))
+            if (maxRetryAfter.isPositive()) wait.coerceAtMost(maxRetryAfter) else wait
+        }
     }
 
     companion object {

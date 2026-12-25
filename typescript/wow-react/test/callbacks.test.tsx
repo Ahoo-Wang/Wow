@@ -300,20 +300,20 @@ describe.each(streamFamilies)('callbacks of $name', family => {
     const onSuccess = vi.fn();
     const hook = family.render(server, { onSuccess });
     await waitFor(() => expect(server.requests).toHaveLength(1));
-    stream.send({ data: 1 });
+    stream.send({ data: { id: 1 } });
     await settle();
-    stream.send({ data: 2 });
+    stream.send({ data: { id: 2 } });
     await settle();
     expect(onSuccess).not.toHaveBeenCalled();
     stream.close();
     await waitFor(() => expect(hook.result.current.status).toBe('success'));
     expect(onSuccess).toHaveBeenCalledTimes(1);
-    expect(onSuccess).toHaveBeenCalledWith([1, 2]);
+    expect(onSuccess).toHaveBeenCalledWith([{ id: 1 }, { id: 2 }]);
   });
 
   it('onError runs once with the WowProblemError of an error event', async () => {
     const server = fakeServer(() =>
-      sse({ data: 1 }, errorEvent('wow.query.invalid', 'bad')),
+      sse({ data: { id: 1 } }, errorEvent('wow.query.invalid', 'bad')),
     );
     const onError = vi.fn();
     const hook = family.render(server, { onError });
@@ -329,7 +329,7 @@ describe.each(streamFamilies)('callbacks of $name', family => {
     const onError = vi.fn();
     const hook = family.render(server, { onSuccess, onError });
     await waitFor(() => expect(server.requests).toHaveLength(1));
-    stream.send({ data: 1 });
+    stream.send({ data: { id: 1 } });
     await settle();
     await act(async () => hook.result.current.abort());
     await settle();

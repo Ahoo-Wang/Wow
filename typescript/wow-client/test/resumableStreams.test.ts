@@ -723,6 +723,44 @@ describe('resumable query streams (decision D253)', () => {
     });
     expect(only.cancelled()).toBe(true);
   });
+
+  it.each<[string, string, string]>([
+    ['string', '"sk-secret-row"', 'got string'],
+    ['null', 'null', 'got null'],
+    ['number', '42', 'got number'],
+    ['boolean', 'true', 'got boolean'],
+    ['array', '[{"secret":"sk-secret-row"}]', 'got array'],
+  ])(
+    'fails immediately with non-retryable 502 wow.query.failed when a row event carries a %s instead of an object',
+    async (_label, payload, expectedKind) => {
+      const only = heldOpen(
+        row('p1') + `id:p2\nevent:row\ndata:${payload}\n\n` + end('complete'),
+      );
+      const { requests } = answers(() => only.response);
+      const stream = await new SnapshotQueryClient(PRODUCT, client()).stream(
+        query,
+      );
+      const read: unknown[] = [];
+      const failure = await (async () => {
+        for await (const item of stream) read.push(item);
+      })().catch((e: unknown) => e);
+      expect(ids(read)).toEqual(['p1']);
+      expect(failure).toBeInstanceOf(WowProblemError);
+      expect(failure).toMatchObject({
+        status: 502,
+        code: 'wow.query.failed',
+        retry: 'none',
+      });
+      expect((failure as WowProblemError).problem.detail).toContain(
+        expectedKind,
+      );
+      expect((failure as WowProblemError).message).not.toContain(
+        'sk-secret-row',
+      );
+      expect(requests).toHaveLength(1);
+      expect(only.cancelled()).toBe(true);
+    },
+  );
 });
 
 /** What reading `stream` to its end fails with. */

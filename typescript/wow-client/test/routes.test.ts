@@ -363,4 +363,97 @@ describe('ServiceRoutes', () => {
       }),
     ).toThrow(TypeError);
   });
+
+  it('fills underscore, hyphen, regex-constrained, nested-quantifier, and catch-all route templates', () => {
+    expect(
+      previewRouteRequest(
+        client(),
+        'shop',
+        'byOrder',
+        {
+          method: 'GET',
+          path: '/shop/orders/{order_id}/items/{item-id}',
+        },
+        { path: { order_id: 'ord 1', 'item-id': 'it/2' } },
+      ),
+    ).toEqual({ target: '/shop/orders/ord%201/items/it%2F2' });
+
+    expect(
+      previewRouteRequest(
+        client(),
+        'shop',
+        'constrained',
+        {
+          method: 'GET',
+          path: '/shop/entries/by-{kind:[a-z]+}/{year:[0-9]{4}}',
+        },
+        { path: { kind: 'sale', year: 2026 } },
+      ),
+    ).toEqual({ target: '/shop/entries/by-sale/2026' });
+
+    expect(
+      previewRouteRequest(
+        client(),
+        'shop',
+        'files',
+        { method: 'GET', path: '/shop/files/{*rest}' },
+        { path: { rest: 'docs/my file.txt' } },
+      ),
+    ).toEqual({ target: '/shop/files/docs/my%20file.txt' });
+
+    expect(
+      previewRouteRequest(
+        client(),
+        'shop',
+        'files',
+        { method: 'GET', path: '/shop/files/{*rest}' },
+        { path: { rest: '/docs/a/b' } },
+      ),
+    ).toEqual({ target: '/shop/files/docs/a/b' });
+
+    // A literal brace inside a caller value is percent-encoded and never rejected as an unfilled template.
+    expect(
+      previewRouteRequest(
+        client(),
+        'shop',
+        'summary',
+        { method: 'GET', path: '/shop/summaries/{day}' },
+        { path: { day: 'a{b}c' } },
+      ),
+    ).toEqual({ target: '/shop/summaries/a%7Bb%7Dc' });
+  });
+
+  it('refuses catch-all path traversal and any leftover template braces with WowRequestError', () => {
+    expect(() =>
+      previewRouteRequest(
+        client(),
+        'shop',
+        'files',
+        { method: 'GET', path: '/shop/files/{*rest}' },
+        { path: { rest: 'docs/../secret' } },
+      ),
+    ).toThrow(TypeError);
+
+    for (const badPath of [
+      '/shop/entries/{unclosed',
+      '/shop/entries/a}b',
+      '/shop/entries/{}',
+      '/shop/entries/{*}',
+      '/shop/entries/{:[a-z]+}',
+      '/shop/entries/{*rest:[a-z]+}',
+      '/shop/entries/{a}b}c',
+    ]) {
+      expect(
+        () =>
+          previewRouteRequest(
+            client(),
+            'shop',
+            'broken',
+            { method: 'GET', path: badPath },
+            { path: { a: '1', rest: 'x' } },
+          ),
+        badPath,
+      ).toThrow(/unfilled path template/);
+    }
+  });
 });

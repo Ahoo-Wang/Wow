@@ -168,8 +168,9 @@ internal class HttpCommandClient(
     } ?: transport.exchange(peer.http, Exchange.COMMAND)
 
     /**
-     * Reads named stage result events from an SSE [lines] stream for [peer], skipping unnamed (`message`) and unknown
-     * events, and requiring an `end` event with reason `complete` (#8187).
+     * Reads named stage result events from an SSE [lines] stream for [peer] — both stages this client knows and newer
+     * stages whose JSON `hop.stage` matches `event.event` — skipping unnamed (`message`) and non-result events, and
+     * requiring an `end` event with reason `complete` (#8187).
      */
     private fun streamResults(peer: Sent, lines: Flow<String>): Flow<CommandResult> = flow {
         // The stream's `end` event, after its last result, and its reason: `complete` says it is whole.
@@ -180,8 +181,9 @@ internal class HttpCommandClient(
                 (event.event != END_EVENT).also { going -> if (!going) reason = reasonOf(event.data) }
                     .also { going -> ended = !going }
             }
-            // A result is a stage's named event alone; unnamed (`message`) or newer events are skipped.
-            .filter { event -> event.event in RESULTS }
+            // A result is a known stage's event or a named event whose JSON hop.stage matches its event name;
+            // unnamed (`message`) or non-result events are skipped cleanly.
+            .filter(::isResultEvent)
             .map { event -> decode(peer, event.data.toByteArray()) }
             // Upstream of the collector: past an oversized line or event, or a lost connection, the outcome is unknown.
             .catch { lost ->
@@ -515,11 +517,37 @@ internal class HttpCommandClient(
         /** The `end` event's reason that says the stream is whole. */
         const val COMPLETE = "complete"
 
+        /** The default SSE event name assigned to unnamed events (`data:` without `event:`). */
+        const val UNNAMED_EVENT = "message"
+
         /**
-         * The names of a command's result events: its stages' wire names alone. Any other event, including an unnamed
-         * server-sent event (`message`), is skipped (#8187).
+         * The wire names of the stages this client knows. A named non-`end` event outside this set is still read as a
+         * result when its JSON carries `hop.stage == event.event` (a stage a newer server added); unnamed
+         * (`message`) and non-result events are skipped (#8187).
          */
-        val RESULTS: Set<String> = Stage.entries.mapTo(HashSet()) { WireNames.of(it) }
+        val RESULTS: Set<String> = Stage.entries
+            .filter { it != Stage.UNKNOWN }
+            .mapTo(HashSet()) { WireNames.of(it) }
+
+        /** Whether [event] is a command result: a known stage, or a named newer stage whose JSON `hop.stage` matches. */
+        fun isResultEvent(event: ServerSentEvent): Boolean = when {
+            event.event in RESULTS -> true
+            event.event.isEmpty() || event.event == UNNAMED_EVENT -> false
+            else -> stageOf(event.data) == event.event
+        }
+
+        /** The `hop.stage` wire name in [data], or null when [data] is not a JSON object naming one. */
+        fun stageOf(data: String): String? = try {
+            ClientJson.mapper.readTree(data)
+                ?.takeIf { it.isObject }
+                ?.get("hop")
+                ?.takeIf { it.isObject }
+                ?.get("stage")
+                ?.takeIf { it.isString }
+                ?.asString()
+        } catch (_: JacksonException) {
+            null
+        }
 
         /** The `reason` of an `end` event's [data], null when it names none or does not read. */
         fun reasonOf(data: String): String? =

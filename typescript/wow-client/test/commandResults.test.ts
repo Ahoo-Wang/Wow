@@ -157,6 +157,66 @@ describe('CommandClient', () => {
     },
   );
 
+  it('never throws uncaught TypeError when a problem or 2xx rejected/failed result lacks a valid ref', async () => {
+    const commands = new CommandClient(client(), { manifest: TEST_MANIFEST });
+
+    // Non-2xx problem with rejected result missing ref drops result and stays WowProblemError.
+    stubFetch(() =>
+      problemResponse(422, 'shop.full', {
+        result: {
+          status: 'rejected',
+          error: { code: 'shop.full', message: 'Full' },
+        },
+      }),
+    );
+    const fromProblem = await commands
+      .wait({ command: 'c.a.X', aggregateId: '1', requestId: 'req-noref' })
+      .catch((e: unknown) => e);
+    expect(fromProblem).toBeInstanceOf(WowProblemError);
+    expect(fromProblem).not.toBeInstanceOf(CommandRejectedError);
+    expect((fromProblem as WowProblemError).result).toBeUndefined();
+
+    // Even a hand-constructed WowProblemError from a fetcher interceptor stays WowProblemError.
+    const rawProblem = new WowProblemError({
+      type: 'urn:wow:error:shop.full',
+      title: 'Full',
+      status: 422,
+      code: 'shop.full',
+      retry: 'none',
+      result: {
+        status: 'rejected',
+        error: { code: 'shop.full', message: 'Full' },
+      } as unknown as RefusedResult,
+    });
+    const customFetcher = client().fetcher;
+    vi.spyOn(customFetcher, 'fetch').mockRejectedValueOnce(rawProblem);
+    const fromInterceptor = await new CommandClient(
+      { fetcher: customFetcher },
+      { manifest: TEST_MANIFEST },
+    )
+      .wait({ command: 'c.a.X', aggregateId: '1', requestId: 'req-int' })
+      .catch((e: unknown) => e);
+    expect(fromInterceptor).toBe(rawProblem);
+
+    // 2xx body with empty ref object on rejected/failed turns into wow.command.unknown instead of TypeError.
+    for (const status of ['rejected', 'failed'] as const) {
+      stubFetch(() => jsonResponse({ ...result(status), ref: {} }));
+      const fromBody = await commands
+        .wait({
+          command: 'c.a.X',
+          aggregateId: '1',
+          requestId: 'req-2xx-badref',
+          throwOnFailed: true,
+        })
+        .catch((e: unknown) => e);
+      expect(fromBody).toBeInstanceOf(WowProblemError);
+      expect(fromBody).toMatchObject({
+        code: FrameworkErrorCodes.COMMAND_UNKNOWN,
+        retry: 'same-request',
+      });
+    }
+  });
+
   it('remembers the request id of the first send an error failed, and none for what is not an object', () => {
     const error = new Error('down');
     rememberRequestId(error, 'first');

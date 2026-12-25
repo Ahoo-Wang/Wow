@@ -61,12 +61,47 @@ class HttpCommandStreamEventsTest {
         peer.reply(
             Reply.events(
                 "id: 0\nevent: accepted\ndata: $accepted\n\n",
+                "event:\ndata: {\"hop\":{\"stage\":\"\"}}\n\n",
                 "event: progress\ndata: {\"done\":1}\n\n",
+                "event: progress\ndata: not-json-at-all\n\n",
+                "event: progress\ndata: {\"hop\":\"not-object\"}\n\n",
+                "event: progress\ndata: {\"hop\":{}}\n\n",
+                "event: progress\ndata: {\"hop\":{\"stage\":123}}\n\n",
+                "event: heartbeat\ndata: null\n\n",
+                "event: notice\ndata: $committed\n\n",
                 "id: 1\nevent: committed\ndata: $committed\n\n",
                 END,
             ),
         )
         stream().toList().map { it.hop.stage }.assert().containsExactly(Stage.ACCEPTED, Stage.COMMITTED)
+    }
+
+    @Test
+    fun `a newer minor stage event whose hop stage matches its event name should be emitted, and a malformed one should fail unknown`():
+        Unit = runBlocking {
+        val committed = WowJson.mapper.writeValueAsString(resultOf(ref))
+        val indexed = committed.replace(""""stage":"committed"""", """"stage":"indexed"""")
+        peer.reply(
+            Reply.events(
+                "id: 0\nevent: committed\ndata: $committed\n\n",
+                "id: 1\nevent: indexed\ndata: $indexed\n\n",
+                END,
+            ),
+        )
+        stream().toList().map { it.hop.stage }.assert().containsExactly(Stage.COMMITTED, Stage.UNKNOWN)
+
+        peer.reply(
+            Reply.events(
+                "id: 0\nevent: committed\ndata: $committed\n\n",
+                "id: 1\nevent: indexed\ndata: {\"hop\":{\"stage\":\"indexed\"}}\n\n",
+                END,
+            ),
+        )
+        val emitted = mutableListOf<CommandResult>()
+        val failure = caught<WowProblemException> { runBlocking { stream().toList(emitted) } }
+        emitted.map { it.hop.stage }.assert().containsExactly(Stage.COMMITTED)
+        failure.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
+        failure.retry.assert().isEqualTo(RetryAdvice.SAME_REQUEST)
     }
 
     @Test
