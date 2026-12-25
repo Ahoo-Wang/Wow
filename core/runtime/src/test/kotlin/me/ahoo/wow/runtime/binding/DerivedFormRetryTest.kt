@@ -140,10 +140,13 @@ class DerivedFormRetryTest {
         }
 
     @Test
-    fun `a command that carries a caller has nothing looked up`(): Unit = runBlocking {
+    fun `a command that carries a caller or has no causation has nothing looked up`(): Unit = runBlocking {
         val alice = Caller.of("other", subject = "alice")
         derived().execute(listOf(adding("other")), TENANT, null)
         derived(tenants = fixedTo("one")).execute(listOf(adding("other", caller = alice)), TENANT, null)
+            .rejected.assert().hasSize(1)
+        val nonDerived = Command("c-1", "c-1", CART.ref("other", "alice"), AddItems(listOf("apple")))
+        derived(tenants = fixedTo("one")).execute(listOf(nonDerived), TENANT, null)
             .rejected.assert().hasSize(1)
         reads.lookups.assert().isEmpty()
     }

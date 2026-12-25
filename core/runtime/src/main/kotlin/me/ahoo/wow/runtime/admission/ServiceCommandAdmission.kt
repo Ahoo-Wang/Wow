@@ -128,10 +128,13 @@ internal class ServiceCommandAdmission(
      * request of a creation that names no aggregate was voided ([CreationIds.voided]), as the caller's path answers it.
      *
      * One the validators refuse whose request committed, or may commit still, is admitted all the same, to be answered
-     * by its commit ([RefusedRetries]). A store that cannot be read, for that or for an id, refuses nothing: its failure is thrown.
+     * by its commit ([RefusedRetries]); so is a server-owned command refused by 1, 2 or 4 when its request committed
+     * ([RefusedRetries.ofForm], unless [lookUpForm] is false, as for a relayed record). A store that cannot be read,
+     * for that or for an id, refuses nothing: its failure is thrown.
      *
-     * It suspends only for those reads: a command refused by 1, 2 or 4 is answered before its caller's first suspension.
-     * The intake has asked [callerRefusalOf] first, whose authorizer may have suspended.
+     * It suspends only for those reads: a command carrying a caller (or with [lookUpForm] false) refused by 1, 2 or 4
+     * is answered before its caller's first suspension. The intake has asked [callerRefusalOf] first, whose authorizer
+     * may have suspended.
      */
     suspend inline fun <C : Any> admit(
         model: AggregateModel<*>,
@@ -139,8 +142,18 @@ internal class ServiceCommandAdmission(
         acting: String?,
         coordinator: WaitCoordinator,
         onRefused: (ErrorInfo) -> Nothing,
+    ): Command<C> = admit(model, command, acting, coordinator, lookUpForm = true, onRefused = onRefused)
+
+    suspend inline fun <C : Any> admit(
+        model: AggregateModel<*>,
+        command: Command<C>,
+        acting: String?,
+        coordinator: WaitCoordinator,
+        lookUpForm: Boolean,
+        onRefused: (ErrorInfo) -> Nothing,
     ): Command<C> {
         malformed(command, acting)?.let { malformed ->
+            if (!lookUpForm) onRefused(malformed)
             val sent = command.copyWith(ref = targetOf(command, acting) ?: command.ref)
             return refusedRetries.ofForm(model, sent, coordinator).orRefuse(malformed, onRefused)
         }
@@ -151,6 +164,7 @@ internal class ServiceCommandAdmission(
         }
         // One that names none and cannot be given one (no owner to take it from, or no creation) is the sender's mistake.
         unaddressed(model, sent)?.let {
+            if (!lookUpForm) onRefused(it)
             return refusedRetries.ofForm(model, sent, coordinator).orRefuse(it, onRefused)
         }
         return creations.assign(model, sent) ?: onRefused(CreationIds.voided(sent.requestId))

@@ -14,16 +14,19 @@ package me.ahoo.wow.runtime.admission
 
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateIdSource
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.Causation
+import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.spi.auth.Authorization
@@ -75,10 +78,10 @@ class CallRetriesTest : CommandGatewayFixtures() {
 
     private val service = Caller(subject = "service:basket", service = true)
 
-    private fun call(id: String = "call-1", request: CallRequest? = null) = CallContext(
+    private fun call(id: String = "call-1", request: CallRequest? = null, scope: Scope = Scope("alice")) = CallContext(
         commandId = id,
         tenantId = TENANT,
-        scope = Scope("alice"),
+        scope = scope,
         causation = Causation("root-1", "basket/t/alice@2").takeIf { request == null },
         operator = Operator("alice", TENANT),
         actingTenant = TENANT,
@@ -137,6 +140,71 @@ class CallRetriesTest : CommandGatewayFixtures() {
             refused.assertRefused(FrameworkCodes.COMMAND_MALFORMED)
             refused.error.assert().isEqualTo(unused.error)
             refused.ref.assert().isEqualTo(unused.ref)
+        }
+
+    @Test
+    fun `an unassigned non-creating call is authorized on the committed aggregate before answering`(): Unit =
+        runBlocking {
+            // Release 1: AddItem creates without an id (version 1).
+            val first = gateway(model).execute(called(aggregateId = null, requestId = "r-created"))
+            first.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+            // Release 2: AddItem no longer creates (Creation.NONE), so aggregateId = null fails identityConflict.
+            val nonCreating = aggregate<Cart>(CONTEXT, "cart") {
+                initial { Cart() }
+                decide<AddItem>(Creation.NONE) { _, body -> Decision.events(ItemAdded(body.sku, body.quantity)) }
+                evolve<ItemAdded> { }
+            }
+            val gateway = gateway(nonCreating, authorizer)
+
+            // Denied on the created aggregate (allowed on UNADDRESSED): must not disclose its commit!
+            denied = first.ref.id
+            val refused = gateway.execute(called(aggregateId = null, requestId = "r-created"))
+            val unused = gateway.execute(called(aggregateId = null, requestId = "r-created-unused"))
+            refused.assertRefused(FrameworkCodes.COMMAND_MALFORMED)
+            refused.error.assert().isEqualTo(unused.error)
+            refused.ref.assert().isEqualTo(unused.ref)
+
+            // Allowed on the created aggregate: authorized on first.ref (not UNADDRESSED) and answered as duplicate.
+            denied = null
+            asked.clear()
+            gateway.execute(called(aggregateId = null, requestId = "r-created")).assertCommitted(first)
+            asked.single().ref.assert().isEqualTo(first.ref)
+        }
+
+    @Test
+    fun `a call to an owner-id aggregate whose owner id is refused by now is answered by its commit`(): Unit =
+        runBlocking {
+            val owned = aggregate<Cart>(CONTEXT, "cart") {
+                id(AggregateIdSource.OWNER)
+                initial { Cart() }
+                decide<AddItem>(Creation.ALLOWED) { _, body -> Decision.events(ItemAdded(body.sku, body.quantity)) }
+                evolve<ItemAdded> { }
+            }
+            val owner = "o/bad"
+            val ref = owned.type.ref(TENANT, owner)
+            val call = call(scope = Scope(owner))
+            val gateway = gateway(owned, authorizer)
+            // Uncommitted: refused as malformed after lookup.
+            gateway.execute(called(aggregateId = null, requestId = "r-owned-new", call = call))
+                .assertRefused(FrameworkCodes.COMMAND_MALFORMED)
+
+            // Committed under an earlier release that accepted the owner id.
+            Kernel(log).execute(
+                owned,
+                Command("c-owned", "r-owned", ref, AddItem("apple"), scope = Scope(owner), causation = call.causation),
+            )
+            // Denied on owner's aggregate: stays refused without disclosure.
+            denied = owner
+            gateway.execute(called(aggregateId = null, requestId = "r-owned", call = call))
+                .assertRefused(FrameworkCodes.COMMAND_MALFORMED)
+            // Allowed: authorized on the owner's ref and answered as duplicate.
+            denied = null
+            asked.clear()
+            val retry = gateway.execute(called(aggregateId = null, requestId = "r-owned", call = call))
+            retry.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+            retry.duplicate.assert().isTrue()
+            retry.ref.assert().isEqualTo(ref)
+            asked.single().ref.assert().isEqualTo(ref)
         }
 
     @Test
@@ -216,6 +284,10 @@ class CallRetriesTest : CommandGatewayFixtures() {
             called("Gone", caller = alice),
             called("Gone", target = TargetScope(TENANT)),
         ).forEach { gateway.execute(it).status.assert().isEqualTo(CommandResult.Status.REJECTED) }
+        // Unfindable ids (NUL and lone surrogate) are refused without touching the store.
+        listOf("r-\u0000", "r-\uD800").forEach { badId ->
+            gateway.execute(called(body = "[]", requestId = badId)).assertRefused(FrameworkCodes.COMMAND_MALFORMED)
+        }
         reads.lookups.assert().isEmpty()
     }
 

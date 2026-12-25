@@ -44,12 +44,13 @@ internal fun AggregateModel<*>.commandNamed(name: String): CommandType? =
  *
  * It is told of the commit only when it passes what the first attempt did before its body was read: the call is a
  * service's, its caller is admitted ([CallerAdmission.admit]), and [authorizer] allows the command on its aggregate. It
- * is asked first what step 3 asks, unless it was; only where the body names the aggregate (`@AggregateId`), which is not
- * read, is it asked about the one that committed, once that is found and before anything is told of it. A denial keeps
- * the refusal of the form, word for word. A command type the node does not have cannot be authorized: with an
- * authorizer, the outcome of one that committed is unknown.
+ * is asked first what step 3 asks, unless it was; where the aggregate is not known without the commit (`@AggregateId`
+ * in an unread body, or a non-creating command naming no aggregate), it is asked about the one that committed once that
+ * is found and before anything is told of it. A denial keeps the refusal of the form, word for word. A command type the
+ * node does not have cannot be authorized: with an authorizer, the outcome of one that committed is unknown.
  *
- * A type a transformer takes is [TransformedRetries]' alone, by the input its commit records.
+ * A type a transformer takes is [TransformedRetries]' alone, by the input its commit records (adding or dropping a
+ * transformer, or dropping its input type, is not matched here). In-flight attempts not yet committed are not looked up.
  */
 internal class CallRetries(
     private val registry: ModelRegistry,
@@ -136,8 +137,7 @@ internal class CallRetries(
 
     /** Whether [authorizer] allows [asked]'s command, of [type], on [ref], unless it was asked just that (step 3). */
     private suspend fun allows(asked: Asked, type: CommandType, ref: AggregateRef): Boolean {
-        val creation = asked.model.decider(type.type)?.creation ?: Creation.NONE
-        val action = CommandAction(type, ref, asked.origin.scope, creation)
+        val action = CommandAction(type, ref, asked.origin.scope, asked.creation)
         return ref == asked.facts.authorized || authorizer.refusalOf(asked.request.caller, action) == null
     }
 
@@ -152,14 +152,20 @@ internal class CallRetries(
         /** Null when [model] has no command of the name any more. */
         val type: CommandType? = model.commandNamed(request.command)
 
+        /** Whether [type] may create its aggregate; [Creation.NONE] when gone or mounted. */
+        val creation: Creation = type?.let { model.decider(it.type)?.creation } ?: Creation.NONE
+
         /** The aggregate it names, beside its body: by its id, or as its owner's; unassigned when it names none. */
         val ref: AggregateRef = model.keyRefOf(
             facts.type.ref(origin.tenantId, request.aggregateId?.takeIf { it.isNotBlank() } ?: UNADDRESSED),
             origin.scope,
         )
 
-        /** Whether its body may name its aggregate, which nobody knows before the commit is found. */
-        val unread: Boolean = !ref.isAssigned && (type == null || model.idFromBody(type.type))
+        /**
+         * Whether the aggregate is not known before the commit is found: a dropped type, a body id, or a non-creating
+         * command naming none.
+         */
+        val unread: Boolean = !ref.isAssigned && (type == null || model.idFromBody(type.type) || creation == Creation.NONE)
 
         /** The command it is, without its body and what a command's build may refuse. */
         fun unreadCommand(coordinator: WaitCoordinator): Command<Unit> = Command(

@@ -230,9 +230,15 @@ class IntakeUnreadRetryTest : CommandIntakeFixtures() {
             intake.execute(wire.copyWith(type = "stock.item.Book"), null)
             refusal().code.assert().isEqualTo(FrameworkCodes.COMMAND_UNHANDLED)
         }
-        // No log holds a stream under such an id: asking one would fail.
-        intake.execute(derived("r-\u0000").unreadable(), null)
+        // Relayed records with no caller do not look up via ServiceCommandAdmission.admit either.
+        val fixed = intake(tenants = TenantPolicy.fixed(mapOf(ITEM to "one")))
+        fixed.execute(derived(relayed = true).copyWith(actingTenant = "other"), null)
         refusal().code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+        // No log holds a stream under such an id (NUL or lone surrogate): asking one would fail.
+        listOf("r-\u0000", "r-\uD800").forEach { badId ->
+            intake.execute(derived(badId).unreadable(), null)
+            refusal().code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+        }
         reads.lookups.assert().isEmpty()
     }
 

@@ -241,7 +241,7 @@ class CommandIntake internal constructor(
         }
         val relayed = admission.asItsCallers(model, received, wire.target, wire.actingTenant)
         // For the tenant its sender sent it for: without one, the tenant its ref names counts.
-        val command = admission.admit(model, relayed, wire.actingTenant, coordinator) {
+        val command = admission.admit(model, relayed, wire.actingTenant, coordinator, lookUpForm = !wire.relayed) {
             return refuse(wire, wait, at, it)
         }
         awaitDue(command)

@@ -86,7 +86,7 @@ internal class RefusedRetries(private val creations: CreationIds) {
     /**
      * What [command], of [model], refused for its form (its tenant, an id admission refuses, or no aggregate it can be
      * given), is a retry of, when the server itself made it ([isTheServersOwn], #11059); null when the refusal stands.
-     * What is in flight is not asked for: this node admitted no such command.
+     * In-flight attempts are not looked up: form refusals check committed requests alone.
      */
     suspend fun <C : Any> ofForm(
         model: AggregateModel<*>,

@@ -598,7 +598,8 @@ class CommandGateway @InternalWowApi constructor(
             when (val id = ownId(request.aggregateId, scope, sender)) {
                 is OwnId.Refused -> {
                     facts.ref = facts.type.ref(tenantId, request.aggregateId ?: UNADDRESSED)
-                    return facts.refuse(id.code, id.message)
+                    val refusal = facts.refuse(id.code, id.message)
+                    return if (id.code == FrameworkCodes.COMMAND_MALFORMED) facts.form(refusal) else refusal
                 }
 
                 is OwnId.Of -> id.id
