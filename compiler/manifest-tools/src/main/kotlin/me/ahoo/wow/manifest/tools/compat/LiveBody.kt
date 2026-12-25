@@ -37,16 +37,21 @@ internal class LiveBody(schema: String, private val defs: Map<String, Any?>) {
      * An object of properties of the [names], reported [at]; of an [open] class, which reads any other name too, those it
      * computes. No [names] for a place that nothing is asked of below: a computed property, which nothing reads; a value
      * of any names, which reads them all; and a union whose type id cannot be told. [lone] is what names the one subtype
-     * of a type on its path, by the place of the type.
+     * of a type on its path, by the place of the type. [computed] are those of the names that its class computes.
      */
     class Place(
         key: String,
         val at: String,
         val names: Set<String>?,
         val open: Boolean,
+        val computed: Set<String>,
         val lone: Map<Int, List<String>>,
     ) {
         val place = TombstoneAlternatives.placed(key)
+
+        /** Whether this one is of the subtypes that [holder] is of, and not of another with a property of that name. */
+        fun isIn(holder: Place): Boolean =
+            holder.place.alternatives.all { (at, id) -> place.alternatives[at] == id }
     }
 
     /** Each property that is read: not one that is computed (`readOnly`), nor what it holds. */
@@ -122,7 +127,7 @@ internal class LiveBody(schema: String, private val defs: Map<String, Any?>) {
             !told && holdsAnyObject(resolved, defs) -> place(key, at, null)
             isObject(resolved, defs) -> {
                 val open = JsonReading.readsAnyName(resolved, defs)
-                place(key, at, if (open) computes else held.keys, open)
+                place(key, at, if (open) computes else held.keys, open, computes)
             }
         }
         computes.forEach { name ->
@@ -134,9 +139,16 @@ internal class LiveBody(schema: String, private val defs: Map<String, Any?>) {
         }
     }
 
-    private fun place(key: String, at: String, names: Set<String>?, open: Boolean = false) {
+    private fun place(
+        key: String,
+        at: String,
+        names: Set<String>?,
+        open: Boolean = false,
+        computed: Set<String> = emptySet(),
+    ) {
         val on = lone.filterKeys { it.isEmpty() || key.isUnder(it) }
-        objects += Place(key, at, names, open, on.mapKeys { (type) -> TombstoneAlternatives.placed(type).stored.length })
+            .mapKeys { (type) -> TombstoneAlternatives.placed(type).stored.length }
+        objects += Place(key, at, names, open, computed, on)
     }
 
     private fun walkProperty(schema: Any?, key: String, at: String, into: MutableMap<String, Property>) {

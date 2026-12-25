@@ -63,7 +63,7 @@ internal data class EventRead(
  * below [schemaPath] that the comparison reports their object at. None for what nothing ever read (a computed property and
  * what it holds, a type id), nor for what a value of any names holds, which reads it still unless its class computes it,
  * nor for the fields of a subtype removed whole, whose loss the comparison refused itself. A baseline [untold] does not
- * say that a computed property was no field before, so what one holds is asked for.
+ * say that a computed property was no field before, so one is asked for by its own name for a field recorded below it.
  */
 internal fun SchemaCompatibility.recordedNames(
     schemaPath: String,
@@ -80,7 +80,7 @@ internal fun SchemaCompatibility.recordedNames(
     val stored = storedOf(tombstone, LiveBody(baseline.schema, baselineDefs).computed.takeUnless { untold })
     stored.map { TombstoneAlternatives.placed(body.unfolded(readAs[it] ?: it)) }.forEach { field ->
         body.objects.forEach { holder ->
-            body.asked(field, holder)?.let { name ->
+            body.asked(field, holder, untold)?.let { name ->
                 val at = if (holder.at.isEmpty() || holder.at[0] in "[{") holder.at else ".${holder.at}"
                 names.merge(schemaPath + at, setOf(name), Set<String>::plus)
             }
@@ -89,15 +89,19 @@ internal fun SchemaCompatibility.recordedNames(
     return names
 }
 
-/** The name a recorded [field] is asked for by of the object at [holder]; null where it is not, or of an object within. */
-private fun LiveBody.asked(field: TombstoneAlternatives.Placed, holder: LiveBody.Place): String? {
+/**
+ * The name a recorded [field] is asked for by of the object at [holder]; null where it is not, or of an object within,
+ * which one that is computed is not over a baseline [untold]: nothing is asked of below it.
+ */
+private fun LiveBody.asked(field: TombstoneAlternatives.Placed, holder: LiveBody.Place, untold: Boolean): String? {
     val held = holder.names ?: return null
     val name = field.within(holder.place, holder.lone) ?: return null
     // A longer path than a name: a deeper object's field, one of an object that is gone, or a name with a dot.
     val first = name.substringBefore('.').substringBefore('[').substringBefore('{')
     if (holder.open && first !in held) return null
+    if (untold && first in holder.computed) return first
     val inside = EventTombstones.join(holder.place.stored, first)
-    val within = first != name && objects.any { it.place.stored.isUnder(inside) }
+    val within = first != name && objects.any { it.place.stored.isUnder(inside) && it.isIn(holder) }
     return (if (first in held) name else first).takeUnless { within }
 }
 
