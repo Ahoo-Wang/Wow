@@ -146,12 +146,7 @@ class CommandSender(private val contracts: ContractDirectory, private val topics
         trace: Map<String, String>,
     ): TopicMessage {
         val wire = ClusterCodec.wire(commandType, command, replyTo, actingTenant)
-        return CommandMessages.command(
-            wire,
-            Partitioner.partitionOf(CommandMessages.laneOf(wire), partitionCount),
-            wait = null,
-            trace = trace,
-        )
+        return CommandMessages.command(wire, partitionCount, wait = null, trace = trace)
     }
 
     /** Publishes already-encoded [messages] to [topic] and waits for broker acknowledgment. */
