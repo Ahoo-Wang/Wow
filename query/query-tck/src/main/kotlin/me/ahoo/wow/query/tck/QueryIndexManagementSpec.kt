@@ -167,7 +167,9 @@ abstract class QueryIndexManagementSpec {
 
     @Test
     fun `prepare under validate and none creates no storage`() {
-        indexes(Ddl.VALIDATE).prepare(type)
+        runCatching { indexes(Ddl.VALIDATE).prepare(type) }
+            .exceptionOrNull()
+            ?.let { it.assert().isInstanceOf(IllegalStateException::class.java) }
         indexes(Ddl.NONE).prepare(type)
         indexNames().assert().isEmpty()
     }

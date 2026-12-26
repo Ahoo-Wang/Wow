@@ -50,8 +50,17 @@ class PostgresEventQueryIndexManagementTest : EventQueryIndexManagementSpec() {
     override fun binding(type: AggregateType): QueryBackendBinding<QueryBackend> =
         checkNotNull(PostgresEventQueryStorage(PostgresFixture.dataSource, type.context).binding(type))
 
-    override fun queries(ddl: Ddl): StoreQueryBindings =
-        checkNotNull(checkNotNull(store.facet<StoreQueries>()).events(StoreQueryOptions.of(ddl)))
+    override fun queries(ddl: Ddl): StoreQueryBindings {
+        val configured = if (ddl == Ddl.AUTO) {
+            store
+        } else {
+            PostgresStore(
+                StoreConfig("event-indexes", PostgresStoreProvider.TYPE, ddl = ddl),
+                PostgresFixture.dataSource,
+            )
+        }
+        return checkNotNull(checkNotNull(configured.facet<StoreQueries>()).events(StoreQueryOptions.of(ddl)))
+    }
 
     override fun holdBuild(): AutoCloseable = holdWrites()
 

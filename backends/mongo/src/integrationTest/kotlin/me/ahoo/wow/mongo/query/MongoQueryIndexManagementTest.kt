@@ -72,7 +72,7 @@ class MongoQueryIndexManagementTest : SnapshotQueryIndexManagementSpec() {
     override fun queries(ddl: Ddl): StoreQueryBindings {
         val store =
             MongoStore(
-                StoreConfig.of("indexes", MongoStoreProvider.TYPE),
+                StoreConfig.of("indexes", MongoStoreProvider.TYPE, ddl = ddl),
                 client,
                 MongoLogFixture.DATABASE
             )

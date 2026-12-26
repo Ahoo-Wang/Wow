@@ -42,7 +42,10 @@ class PostgresQueryIndexManagementTest : SnapshotQueryIndexManagementSpec() {
         checkNotNull(PostgresSnapshotQueryStorage(PostgresFixture.dataSource, type.context).binding(type))
 
     override fun queries(ddl: Ddl): StoreQueryBindings {
-        val store = PostgresStore(StoreConfig("indexes", PostgresStoreProvider.TYPE), PostgresFixture.dataSource)
+        val store = PostgresStore(
+            StoreConfig("indexes", PostgresStoreProvider.TYPE, ddl = ddl),
+            PostgresFixture.dataSource,
+        )
         return checkNotNull(checkNotNull(store.facet<StoreQueries>()).snapshots(StoreQueryOptions.of(ddl)))
     }
 

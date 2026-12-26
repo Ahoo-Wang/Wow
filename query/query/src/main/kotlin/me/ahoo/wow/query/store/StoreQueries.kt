@@ -119,7 +119,8 @@ fun interface StoreQueryBindings : QueryBindings<AggregateType> {
  *   Where a store holds one index of one specification, an index exactly as planned is the planned one whatever its
  *   name: it is not built again, never unplanned nor dropped, and a report names it as it stands.
  * - **[prepare].** Under `auto`, makes sure the type's storage exists before its plan is made of the storage's facts
- *   and its indexes are built; under `validate` and `none`, creates nothing.
+ *   and its indexes are built; under `validate`, creates nothing and may refuse storage that is missing or differs;
+ *   under `none`, creates nothing and may refuse storage recorded in another format.
  * - **[manage].** Under `auto`, builds each planned index that is missing or invalid (dropping the invalid one
  *   first), one at a time, holding the reads and writes of the table or collection back for no longer than a short
  *   bound of the store's, or, where the store may not see its own step wait, for no longer than the transaction it
@@ -142,7 +143,8 @@ fun interface StoreQueryBindings : QueryBindings<AggregateType> {
 interface StoreQueryIndexes {
     /**
      * Makes sure [type]'s storage exists under `auto`, before its plan is made of the storage's facts and its indexes
-     * are built; creates nothing under `validate` or `none`.
+     * are built; under `validate` creates nothing and may refuse missing or differing storage; under `none` creates
+     * nothing and may refuse storage recorded in another format.
      */
     fun prepare(type: AggregateType)
 

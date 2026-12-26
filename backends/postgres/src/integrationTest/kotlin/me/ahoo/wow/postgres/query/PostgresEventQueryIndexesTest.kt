@@ -124,24 +124,11 @@ class PostgresEventQueryIndexesTest {
             manage(Ddl.VALIDATE).missing.assert().containsExactlyInAnyOrderElementsOf(names)
             manage(Ddl.AUTO).created.assert().containsExactlyInAnyOrderElementsOf(names)
             manage(Ddl.VALIDATE).assert().isEqualTo(QueryIndexReport.NONE)
-            // Through the stores' port: what stands, and nothing to drop; prepare under validate/none creates nothing.
+            // Through the stores' port: what stands, and nothing to drop.
             val store = PostgresStore(StoreConfig("events", PostgresStoreProvider.TYPE), PostgresFixture.dataSource)
-            store.log(type.context, PARTITIONS)
-            val queries = checkNotNull(store.facet<StoreQueries>())
-            val unprepared = AggregateType(type.context, "unprepared")
-            listOf(Ddl.VALIDATE, Ddl.NONE).forEach { ddl ->
-                checkNotNull(queries.events(StoreQueryOptions.of(ddl))?.indexes).prepare(unprepared)
-            }
-            PostgresFixture.dataSource.connection.use { connection ->
-                connection.prepareStatement("SELECT to_regclass(?) IS NULL").use { query ->
-                    query.setString(1, PostgresEventLogTables(type.context).aggregate(unprepared.name).log)
-                    query.executeQuery().use { rows ->
-                        rows.next()
-                        rows.getBoolean(1).assert().isTrue()
-                    }
-                }
-            }
-            val eventIndexes = checkNotNull(queries.events(StoreQueryOptions.DEFAULT)?.indexes)
+            val eventIndexes = checkNotNull(
+                checkNotNull(store.facet<StoreQueries>()).events(StoreQueryOptions.DEFAULT)?.indexes,
+            )
             val plan = QueryIndexPlan.of(schema, declarations)
             eventIndexes.inspect(type, plan).assert().isEqualTo(QueryIndexReport.NONE)
             eventIndexes.dropUnplanned(type, plan).assert().isEmpty()
@@ -176,6 +163,62 @@ class PostgresEventQueryIndexesTest {
             count(OrFilter(listOf(EqualFilter(QueryField("access.owner"), "u-7"), EqualFilter(multiple, "K7"))))
                 .assert().contains(owner).contains(teams)
         }
+
+    @Test
+    fun `prepare under validate and none creates no missing log table while recording an existing unrecorded one`() {
+        PostgresFixture.log(PARTITIONS, type.context, listOf(type.name))
+        val unprepared = AggregateType(type.context, "unprepared")
+        listOf(Ddl.VALIDATE, Ddl.NONE).forEach { ddl ->
+            val configured = PostgresStore(
+                StoreConfig("events-$ddl", PostgresStoreProvider.TYPE, ddl = ddl),
+                PostgresFixture.dataSource,
+            )
+            configured.log(type.context, PARTITIONS)
+            val configuredIndexes = checkNotNull(
+                checkNotNull(configured.facet<StoreQueries>()).events(StoreQueryOptions.of(ddl))?.indexes,
+            )
+            runCatching { configuredIndexes.prepare(unprepared) }.exceptionOrNull()?.let { failure ->
+                ddl.assert().isEqualTo(Ddl.VALIDATE)
+                failure.assert().isInstanceOf(IllegalStateException::class.java)
+            }
+        }
+        PostgresFixture.dataSource.connection.use { connection ->
+            connection.prepareStatement("SELECT to_regclass(?) IS NULL").use { query ->
+                query.setString(1, PostgresEventLogTables(type.context).aggregate(unprepared.name).log)
+                query.executeQuery().use { rows ->
+                    rows.next()
+                    rows.getBoolean(1).assert().isTrue()
+                }
+            }
+            connection.prepareStatement(
+                "DELETE FROM ${PostgresEventLogTables.REGISTRY} WHERE context = ? AND aggregate = ?",
+            ).use { delete ->
+                delete.setString(1, type.context)
+                delete.setString(2, type.name)
+                delete.executeUpdate().assert().isEqualTo(1)
+            }
+        }
+        val noneStore = PostgresStore(
+            StoreConfig("events-reregister", PostgresStoreProvider.TYPE, ddl = Ddl.NONE),
+            PostgresFixture.dataSource,
+        )
+        noneStore.log(type.context, PARTITIONS)
+        checkNotNull(
+            checkNotNull(noneStore.facet<StoreQueries>()).events(StoreQueryOptions.of(Ddl.NONE))?.indexes,
+        ).prepare(type)
+        PostgresFixture.dataSource.connection.use { connection ->
+            connection.prepareStatement(
+                "SELECT count(*) FROM ${PostgresEventLogTables.REGISTRY} WHERE context = ? AND aggregate = ?",
+            ).use { query ->
+                query.setString(1, type.context)
+                query.setString(2, type.name)
+                query.executeQuery().use { rows ->
+                    rows.next()
+                    rows.getInt(1).assert().isEqualTo(1)
+                }
+            }
+        }
+    }
 
     private fun explain(statement: SqlStatement): String = PostgresFixture.dataSource.connection.use { connection ->
         connection.autoCommit = false

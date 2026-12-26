@@ -61,9 +61,8 @@ private class MongoEventQueries(private val store: MongoStore, options: StoreQue
         }.binding(key)
 
     override val indexes: StoreQueryIndexes = object : StoreQueryIndexes {
-        // The collection is made sure of on an aggregate type's first append; an index needs it now under `auto`.
+        // Creates the collection on `auto`; records existing collections in the registry under every `ddl`.
         override fun prepare(type: AggregateType) {
-            if (!indexDdl.creates) return
             logOf(type)?.createCollection(type.name)
         }
 

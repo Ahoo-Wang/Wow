@@ -276,6 +276,29 @@ class PostgresSnapshotQueryStorageTest {
     }
 
     @Test
+    fun `prepare under ddl none still refuses a snapshot table recorded in another format`() {
+        val type = newType()
+        PostgresSnapshotStore(PostgresFixture.dataSource, type.context).createTable(type.name)
+        val table = PostgresSnapshotTables(type.context, type.name)
+        PostgresFixture.dataSource.connection.use { connection ->
+            connection.prepareStatement("UPDATE ${PostgresFormat.TABLE} SET version = version + 1 WHERE structure = ?")
+                .use { update ->
+                    update.setString(1, table.base)
+                    update.executeUpdate().assert().isEqualTo(1)
+                }
+        }
+        val noneStore = PostgresStore(
+            StoreConfig("none-format", PostgresStoreProvider.TYPE, ddl = Ddl.NONE),
+            PostgresFixture.dataSource,
+        )
+        val noneIndexes = checkNotNull(
+            checkNotNull(noneStore.facet<StoreQueries>()).snapshots(StoreQueryOptions.of(Ddl.NONE))?.indexes,
+        )
+        runCatching { noneIndexes.prepare(type) }.exceptionOrNull()
+            .assert().isInstanceOf(IllegalStateException::class.java)
+    }
+
+    @Test
     fun `auto creates the declared indexes, validate and none only look`(): Unit = runBlocking {
         val type = newType()
         val schema = schema(type)

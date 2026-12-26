@@ -190,14 +190,35 @@ class MongoEventQueryIndexesTest {
             builds.assert().isNotEmpty()
             builds.map { it.w }.distinct().assert().containsExactly("majority")
             builds.map { it.maxTimeMs }.distinct().assert().containsExactly(null)
-            // Once a log is opened on the store, prepare under validate/none still creates no collection.
-            store.log(type.context, PARTITIONS)
+            // Under validate/none, prepare creates no missing collection while still recording an existing unrecorded
+            // log collection in the registry.
             val unprepared = AggregateType(type.context, "unprepared")
             listOf(Ddl.VALIDATE, Ddl.NONE).forEach { ddl ->
-                checkNotNull(MongoQueries(store).events(StoreQueryOptions.of(ddl)).indexes).prepare(unprepared)
+                val configured = MongoStore(
+                    StoreConfig.of("events-$ddl", MongoStoreProvider.TYPE, ddl = ddl),
+                    MongoLogFixture.client,
+                    MongoLogFixture.DATABASE,
+                )
+                configured.log(type.context, PARTITIONS)
+                val configuredIndexes = checkNotNull(MongoQueries(configured).events(StoreQueryOptions.of(ddl)).indexes)
+                runCatching { configuredIndexes.prepare(unprepared) }.exceptionOrNull()?.let { failure ->
+                    ddl.assert().isEqualTo(Ddl.VALIDATE)
+                    failure.assert().isInstanceOf(IllegalStateException::class.java)
+                }
             }
             database.listCollectionNames().toList().assert()
                 .doesNotContain(MongoQueryIndexes.logCollection(type.context, unprepared.name))
+            val registry = database.getCollection(MongoEventLog.REGISTRY)
+            val filter = Filters.and(Filters.eq("context", type.context), Filters.eq("aggregate", type.name))
+            registry.deleteOne(filter).deletedCount.assert().isEqualTo(1L)
+            val noneStore = MongoStore(
+                StoreConfig.of("events-reregister", MongoStoreProvider.TYPE, ddl = Ddl.NONE),
+                MongoLogFixture.client,
+                MongoLogFixture.DATABASE,
+            )
+            noneStore.log(type.context, PARTITIONS)
+            checkNotNull(MongoQueries(noneStore).events(StoreQueryOptions.of(Ddl.NONE)).indexes).prepare(type)
+            registry.countDocuments(filter).assert().isEqualTo(1L)
         }
     }
 
