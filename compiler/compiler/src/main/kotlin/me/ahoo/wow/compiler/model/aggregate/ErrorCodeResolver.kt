@@ -19,7 +19,6 @@ import com.google.devtools.ksp.symbol.KSDeclaration
 import com.google.devtools.ksp.symbol.KSPropertyDeclaration
 import com.google.devtools.ksp.symbol.KSType
 import com.google.devtools.ksp.symbol.Modifier
-import com.google.devtools.ksp.symbol.Origin
 import me.ahoo.wow.api.annotation.AggregateRoot
 import me.ahoo.wow.api.annotation.ErrorCode
 import me.ahoo.wow.api.naming.NameRules
@@ -59,15 +58,15 @@ internal data class ErrorCodeBinding(
 }
 
 /**
- * Reads `@ErrorCode` properties: a Kotlin `const val`, or a Java `static final String` field.
+ * Reads `@ErrorCode` properties: a Kotlin `const val` of type `String`.
  * KSP has no API for a property's value, so the code is read from the source: the initializer must be one
  * string literal, without templates.
  *
  * A code without a dot is a local name: it is declared within its `@AggregateRoot` class (in a Kotlin
- * `object` nested in it, its companion included, or as a Java field of it or of a class nested in it), and the
- * Manifest names it `context.aggregate.code` ([ErrorCodeBinding.qualified]). A code with a dot is a full code, as
- * written: one the context shares (`context.code`), or one declared outside an aggregate. Either is a code by the one
- * rule of a code ([NameRules.codeProblem]): one that ends in a dot, or has an empty segment, is a problem here, not an
+ * `object` nested in it, its companion included), and the Manifest names it `context.aggregate.code`
+ * ([ErrorCodeBinding.qualified]). A code with a dot is a full code, as written: one the context shares
+ * (`context.code`), or one declared outside an aggregate. Either is a code by the one rule of a code
+ * ([NameRules.codeProblem]): one that ends in a dot, or has an empty segment, is a problem here, not an
  * exception of the contract generated from the Manifest.
  */
 internal object ErrorCodeResolver {
@@ -91,15 +90,13 @@ internal object ErrorCodeResolver {
         val annotation = property.argumentsOf(ErrorCode::class, unread)
             ?: return ErrorCodeBinding(name, null, unread)
         val status = annotation.int(STATUS)
-        val java = property.origin == Origin.JAVA
-        if (!isConstant(property, java) || property.type.resolve().makeNotNullable() != stringType) {
-            val form = if (java) "a static final String field" else "a const val of type String"
-            return ErrorCodeBinding(name, null, listOf("@ErrorCode property $name must be $form"))
+        if (Modifier.CONST !in property.modifiers || property.type.resolve().makeNotNullable() != stringType) {
+            return ErrorCodeBinding(name, null, listOf("@ErrorCode property $name must be a const val of type String"))
         }
         // A property of the module's sources has a file location.
         val location = property.location as FileLocation
         val source = File(location.filePath).readText()
-        val code = literal(source, location.lineNumber, property.simpleName.asString(), java)
+        val code = literal(source, location.lineNumber, property.simpleName.asString())
             ?: return ErrorCodeBinding(
                 name,
                 null,
@@ -149,21 +146,12 @@ internal object ErrorCodeResolver {
                 declaration.annotations.any { it.isOf(AGGREGATE_ROOT) }
             }?.sourceName()
 
-    /** A Kotlin `const val`, or a Java field that is `static final`. */
-    private fun isConstant(property: KSPropertyDeclaration, java: Boolean): Boolean =
-        if (java) {
-            Modifier.JAVA_STATIC in property.modifiers && Modifier.FINAL in property.modifiers
-        } else {
-            Modifier.CONST in property.modifiers
-        }
-
     /**
-     * The string literal that initializes the property [name] declared at or after line [line] (1-based) of [source],
-     * a Kotlin `val` or, when [java], a Java `String` field; null when the initializer is not one string literal
-     * without templates. A Java literal has no templates: `$` is itself.
+     * The string literal that initializes the Kotlin `val` [name] declared at or after line [line] (1-based) of
+     * [source]; null when the initializer is not one string literal without templates.
      */
-    fun literal(source: String, line: Int, name: String, java: Boolean = false): String? {
-        var index = initializer(source, line, name, java) ?: return null
+    fun literal(source: String, line: Int, name: String): String? {
+        var index = initializer(source, line, name) ?: return null
         if (source.getOrNull(index) != '"' || source.startsWith("\"\"\"", index)) {
             return null
         }
@@ -171,10 +159,9 @@ internal object ErrorCodeResolver {
         val literal = StringBuilder()
         while (index < source.length) {
             when (val char = source[index]) {
-                '"' -> return literal.toString().takeIf { endsDeclaration(source, index + 1, java) }
+                '"' -> return literal.toString().takeIf { endsDeclaration(source, index + 1) }
                 '\\' -> index += escape(source, index, literal) ?: return null
-                '\n', '\r' -> return null
-                '$' -> if (java) literal.append(char) else return null
+                '\n', '\r', '$' -> return null
                 else -> literal.append(char)
             }
             index++
@@ -199,120 +186,10 @@ internal object ErrorCodeResolver {
     }
 
     /** Where the initializer of [name] declared at or after line [line] of [source] starts; null when not found. */
-    private fun initializer(source: String, line: Int, name: String, java: Boolean): Int? {
+    private fun initializer(source: String, line: Int, name: String): Int? {
         val start = lineStart(source, line)
-        if (java) {
-            return javaInitializer(source, start, name)
-        }
         val pattern = """\bval\s+`?${Regex.escape(name)}`?\s*(:\s*[\w.]+\s*)?=\s*"""
         return Regex(pattern).find(source, start.coerceAtMost(source.length))?.let { it.range.last + 1 }
-    }
-
-    /**
-     * Where the initializer of the Java field [name] declared at or after [start] of [source] starts; null when not
-     * found. Skips comments, quoted literals and parenthesized expressions (such as `@ErrorCode(description = …)` or
-     * call arguments) so every declarator of a multi-declarator field (`String A = "a", B = "b";`) is located by its
-     * own `name =` without matching inside trivia, literals or calls.
-     */
-    private fun javaInitializer(source: String, start: Int, name: String): Int? {
-        var i = start.coerceAtMost(source.length)
-        var depth = 0
-        while (i < source.length) {
-            i = skipJavaTrivia(source, i) ?: return null
-            if (i >= source.length) return null
-            val ch = source[i]
-            when {
-                isQuote(ch) -> i = skipQuoted(source, i, ch) ?: return null
-                ch == '(' -> {
-                    depth++
-                    i++
-                }
-                ch == ')' -> {
-                    depth = (depth - 1).coerceAtLeast(0)
-                    i++
-                }
-                depth == 0 && Character.isJavaIdentifierStart(ch) -> {
-                    val end = identifierEnd(source, i)
-                    val found = matchDeclarator(source, i, end, name)
-                    if (found != NOT_A_DECLARATOR) return found.takeIf { it >= 0 }
-                    i = end
-                }
-                else -> i++
-            }
-        }
-        return null
-    }
-
-    private fun isQuote(ch: Char): Boolean = ch == '"' || ch == '\''
-
-    /**
-     * Checks whether the Java identifier at `[start, end)` matches [name] as a field declarator: returns the start
-     * index of its initializer after `=`, [NO_INITIALIZER] when the declarator ends without `=` (`;` or `,`) or hits
-     * an unclosed block comment, or [NOT_A_DECLARATOR] to keep scanning.
-     */
-    private fun matchDeclarator(source: String, start: Int, end: Int, name: String): Int {
-        if (end - start != name.length || !source.regionMatches(start, name, 0, name.length)) {
-            return NOT_A_DECLARATOR
-        }
-        val after = skipJavaTrivia(source, end) ?: return NO_INITIALIZER
-        return when (source.getOrNull(after)) {
-            '=' -> skipJavaTrivia(source, after + 1) ?: NO_INITIALIZER
-            ';', ',' -> NO_INITIALIZER
-            else -> NOT_A_DECLARATOR
-        }
-    }
-
-    private fun identifierEnd(source: String, start: Int): Int {
-        var i = start + 1
-        while (i < source.length && Character.isJavaIdentifierPart(source[i])) {
-            i++
-        }
-        return i
-    }
-
-    /** Advances past a Java string literal, text block or char literal starting at [start]; null when unclosed. */
-    private fun skipQuoted(source: String, start: Int, quote: Char): Int? {
-        if (quote == '"' && source.startsWith("\"\"\"", start)) {
-            var i = start + 3
-            while (i < source.length) {
-                when {
-                    source[i] == '\\' -> i += 2
-                    source.startsWith("\"\"\"", i) -> return i + 3
-                    else -> i++
-                }
-            }
-            return null
-        }
-        var i = start + 1
-        while (i < source.length) {
-            when (source[i]) {
-                '\\' -> i += 2
-                quote -> return i + 1
-                else -> i++
-            }
-        }
-        return null
-    }
-
-    /**
-     * Advances [from] past Java trivia (whitespace, `//` line comments and `/* ... */` block comments); null when a
-     * block comment is unclosed.
-     */
-    private fun skipJavaTrivia(source: String, from: Int): Int? {
-        var i = from
-        while (i < source.length) {
-            when {
-                source[i] == ' ' || source[i] == '\t' || source[i] == '\n' || source[i] == '\r' -> i++
-                source.startsWith("//", i) -> i = skipLine(source, i + 2)
-                source.startsWith("/*", i) -> {
-                    val close = source.indexOf("*/", i + 2)
-                    if (close < 0) return null
-                    i = close + 2
-                }
-                else -> return i
-            }
-        }
-        return i
     }
 
     /**
@@ -334,16 +211,10 @@ internal object ErrorCodeResolver {
     }
 
     /**
-     * Whether the literal ending at [from] terminates the initializer: for Java, the next non-trivia token (skipping
-     * whitespace and comments across lines) is `;` or `,` (before another declarator of the same field); for Kotlin,
-     * nothing but horizontal whitespace, comments, `;` or `}` precedes the end of the line (or file).
+     * Whether the literal ending at [from] terminates the initializer: nothing but horizontal whitespace, comments,
+     * `;` or `}` precedes the end of the line (or file).
      */
-    private fun endsDeclaration(source: String, from: Int, java: Boolean): Boolean {
-        if (java) {
-            val next = skipJavaTrivia(source, from) ?: return false
-            val ch = source.getOrNull(next)
-            return ch == ';' || ch == ','
-        }
+    private fun endsDeclaration(source: String, from: Int): Boolean {
         var i = from
         while (i < source.length) {
             when {
@@ -360,17 +231,6 @@ internal object ErrorCodeResolver {
         return true
     }
 
-    /** The index of the line break ending the line at [from], or [source.length] at end of file. */
-    private fun skipLine(source: String, from: Int): Int {
-        var i = from
-        while (i < source.length && source[i] != '\n' && source[i] != '\r') {
-            i++
-        }
-        return i
-    }
-
-    private const val NO_INITIALIZER = -1
-    private const val NOT_A_DECLARATOR = -2
     private const val HEX = 16
 
     /** `\uXXXX` is six characters; the loop moves past the last. */

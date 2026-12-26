@@ -219,7 +219,6 @@ class ProducesAndErrorCodeTest {
         )
     }
 
-    @Suppress("LongMethod") // The sources, whole.
     @Test
     fun `a local code within an aggregate root should be qualified with its context and aggregate`() {
         val cart = SourceFile.kotlin(
@@ -259,30 +258,11 @@ class ProducesAndErrorCodeTest {
             }
             """.trimIndent(),
         )
-        val javaCodes = SourceFile.java(
-            "Ledger.java",
-            """
-            package sample;
-
-            import me.ahoo.wow.api.annotation.AggregateRoot;
-            import me.ahoo.wow.api.annotation.ErrorCode;
-
-            @AggregateRoot
-            public class Ledger {
-                @ErrorCode
-                public static final String LOCKED = "locked";
-
-                public void onSourcing(CartOpened event) {
-                }
-            }
-            """.trimIndent(),
-        )
-        val (compilation, result) = compileModel("generate", context, cart, javaCodes)
+        val (compilation, result) = compileModel("generate", context, cart)
         result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
         fragment(compilation).contexts.single().errors.assert().containsExactly(
             ErrorManifest("orders.basket.closed", 422),
             ErrorManifest("orders.basket.empty", 409, "Nothing in it"),
-            ErrorManifest("orders.ledger.locked", 422),
             ErrorManifest("orders.shared", 422),
         )
     }
@@ -427,7 +407,7 @@ class ProducesAndErrorCodeTest {
     }
 
     @Test
-    fun `a Java static final String field should be an error code`() {
+    fun `a Java field annotated with ErrorCode should be refused as not a Kotlin const val`() {
         val javaErrors = SourceFile.java(
             "OrderJavaErrors.java",
             """
@@ -440,56 +420,16 @@ class ProducesAndErrorCodeTest {
                 public static final String HELD = "orders.held";
 
                 @ErrorCode
-                public static final String PRICED =
-                    "orders.priced-in-usd"; // The literal may follow on the next line.
-
-                private OrderJavaErrors() {
-                }
+                public static String MUTABLE = "orders.mutable";
             }
             """.trimIndent(),
         )
-        val (compilation, result) = compileModel("generate", context, javaErrors)
-        result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
-        fragment(compilation).contexts.single().errors.assert().containsExactly(
-            ErrorManifest("orders.held", 409, "Read from Java"),
-            ErrorManifest("orders.priced-in-usd", 422),
-        )
-    }
-
-    @Test
-    fun `a Java error code should be a static final String field holding a literal`() {
-        val bad = SourceFile.java(
-            "BadJava.java",
-            """
-            package sample;
-
-            import me.ahoo.wow.api.annotation.ErrorCode;
-
-            public class BadJava {
-                @ErrorCode public static String MUTABLE = "orders.mutable";
-                @ErrorCode public final String INSTANCE = "orders.instance";
-                @ErrorCode public static final int NUMBER = 7;
-                @ErrorCode public static final String JOINED = "orders." + "joined";
-            }
-            """.trimIndent(),
-        )
-        val (_, result) = compileModel("generate", context, bad)
+        val (_, result) = compileModel("generate", context, javaErrors)
         result.exitCode.assert().isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)
         result.messages.assert().contains(
-            "@ErrorCode property sample.BadJava.MUTABLE must be a static final String field",
-            "@ErrorCode property sample.BadJava.INSTANCE must be a static final String field",
-            "@ErrorCode property sample.BadJava.NUMBER must be a static final String field",
-            "@ErrorCode property sample.BadJava.JOINED must be initialized with a string literal without templates",
+            "@ErrorCode property sample.OrderJavaErrors.HELD must be a const val of type String",
+            "@ErrorCode property sample.OrderJavaErrors.MUTABLE must be a const val of type String",
         )
-    }
-
-    @Test
-    fun `a Java literal should be read with its escapes and a literal dollar`() {
-        val quote = "\""
-        val backslash = "\\"
-        ErrorCodeResolver.literal("String X = ${quote}a${'$'}b${backslash}t$quote;", 1, "X", java = true)
-            .assert().isEqualTo("a${'$'}b\t")
-        ErrorCodeResolver.literal("int X = 7;", 1, "X", java = true).assert().isNull()
     }
 
     @Test
