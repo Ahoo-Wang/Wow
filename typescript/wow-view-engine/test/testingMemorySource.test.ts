@@ -409,7 +409,8 @@ describe('memorySource', () => {
         '2026-11-01T05:00:00.000Z',
         '2026-11-01T06:00:00.000Z',
       ]);
-      // Lord Howe moves half an hour: 02:00 becomes 02:30 on 2026-10-04.
+      // Lord Howe moves half an hour: 02:00 becomes 02:30 on 2026-10-04, so
+      // 02:45 +11:00 falls in the 30-minute 02:00 hour starting at 15:30Z.
       expect(
         iso(
           await cut(
@@ -421,7 +422,7 @@ describe('memorySource', () => {
             'Australia/Lord_Howe',
           ),
         ),
-      ).toEqual(['2026-10-03T15:00:00.000Z', '2026-10-04T01:00:00.000Z']);
+      ).toEqual(['2026-10-03T15:30:00.000Z', '2026-10-04T01:00:00.000Z']);
       expect(
         iso(
           await cut(
@@ -551,7 +552,7 @@ describe('memorySource', () => {
           count: 2,
           amount: 40,
           buyers: 2,
-          someone: 'b',
+          someone: 'a',
           median: 20,
           average: 20,
         },
@@ -868,12 +869,12 @@ describe('memorySource', () => {
       expect(answer[1].variance).toBeCloseTo(800 / 9, 10);
     });
 
-    it('answers ANY with the greatest value, as wow-mongo picks it', async () => {
+    it('answers ANY with the first non-null value in record-key order', async () => {
       const { rows: answer } = await memoryRecords([
-        { kind: 'a', name: 'pear' },
-        { kind: 'a', name: 'apple' },
-        { kind: 'a', name: null },
-        { kind: 'b' },
+        { aggregateId: '2', kind: 'a', name: 'pear' },
+        { aggregateId: '1', kind: 'a', name: 'apple' },
+        { aggregateId: '0', kind: 'a', name: null },
+        { aggregateId: '3', kind: 'b' },
       ]).aggregate(
         query(
           [
@@ -882,7 +883,7 @@ describe('memorySource', () => {
               type: AggregationMetricType.ANY,
               field: 'name',
               alias: 'gated',
-              filter: eq('name', 'apple'),
+              filter: eq('name', 'pear'),
             },
           ],
           {
@@ -892,7 +893,7 @@ describe('memorySource', () => {
         ),
       );
       expect(answer).toEqual([
-        { kind: 'a', name: 'pear', gated: 'apple' },
+        { kind: 'a', name: 'apple', gated: 'pear' },
         { kind: 'b', name: null, gated: null },
       ]);
     });
@@ -970,6 +971,115 @@ describe('memorySource', () => {
         ),
       );
       expect(answer).toEqual([{ shop: 'a', open: 10, close: 12 }]);
+    });
+
+    it('breaks ANY, FIRST and LAST ties by aggregateId, tenantId, version, then array order', async () => {
+      const streams = [
+        {
+          aggregateId: 'o1',
+          tenantId: 't1',
+          version: 3,
+          commitTime: 10,
+          label: 'v3',
+        },
+        {
+          aggregateId: 'o1',
+          tenantId: 't1',
+          version: 1,
+          commitTime: 10,
+          label: 'v1',
+        },
+        {
+          aggregateId: 'o1',
+          tenantId: 't1',
+          version: 2,
+          commitTime: 10,
+          label: 'v2',
+        },
+      ];
+      const { rows: byVersion } = await memoryRecords(streams).aggregate(
+        query(
+          [
+            { type: AggregationMetricType.ANY, field: 'label', alias: 'any' },
+            edge(AggregationMetricType.FIRST, 'first'),
+            edge(AggregationMetricType.LAST, 'last'),
+          ].map(m => ({ ...m, field: 'label' })) as AggregationMetric[],
+        ),
+      );
+      expect(byVersion).toEqual([{ any: 'v1', first: 'v1', last: 'v3' }]);
+
+      const noKeys = [
+        { commitTime: 10, label: 'first-in-array' },
+        { commitTime: 10, label: 'second-in-array' },
+      ];
+      const { rows: byArray } = await memoryRecords(noKeys).aggregate(
+        query([
+          { type: AggregationMetricType.ANY, field: 'label', alias: 'any' },
+          { type: AggregationMetricType.FIRST, field: 'label', alias: 'first' },
+          { type: AggregationMetricType.LAST, field: 'label', alias: 'last' },
+        ]),
+      );
+      expect(byArray).toEqual([
+        {
+          any: 'first-in-array',
+          first: 'first-in-array',
+          last: 'first-in-array',
+        },
+      ]);
+      const mixedKeys = [
+        { aggregateId: 'b', commitTime: 10, label: 'has-id' },
+        { commitTime: 10, label: 'missing-id' },
+      ];
+      const { rows: byMixed } = await memoryRecords(mixedKeys).aggregate(
+        query([
+          { type: AggregationMetricType.ANY, field: 'label', alias: 'any' },
+          { type: AggregationMetricType.FIRST, field: 'label', alias: 'first' },
+          { type: AggregationMetricType.LAST, field: 'label', alias: 'last' },
+        ]),
+      );
+      expect(byMixed).toEqual([
+        { any: 'missing-id', first: 'missing-id', last: 'has-id' },
+      ]);
+
+      const digitIds = [
+        { aggregateId: '999999999999999999', commitTime: 10, label: 'nines' },
+        {
+          aggregateId: '1000000000000000000',
+          commitTime: 10,
+          label: 'one-e18',
+        },
+        { aggregateId: '1001', commitTime: 10, label: 'short' },
+      ];
+      const { rows: byDigitIds } = await memoryRecords(digitIds).aggregate(
+        query([
+          { type: AggregationMetricType.ANY, field: 'label', alias: 'any' },
+          { type: AggregationMetricType.FIRST, field: 'label', alias: 'first' },
+          { type: AggregationMetricType.LAST, field: 'label', alias: 'last' },
+        ]),
+      );
+      expect(byDigitIds).toEqual([
+        { any: 'one-e18', first: 'one-e18', last: 'nines' },
+      ]);
+    });
+
+    it('compares text ranges by code point inside ELEMENT_MATCH predicates and requires an array', async () => {
+      const docs = [
+        { aggregateId: 'fullwidth', lines: [{ tag: '\uFF21' }] },
+        { aggregateId: 'emoji', lines: [{ tag: '\uD83D\uDE00' }] },
+        { aggregateId: 'non-array', lines: { tag: '\uD83D\uDE00' } },
+      ];
+      const { list } = await memoryRecords(docs).paged({
+        filter: {
+          op: FilterOperator.ELEMENT_MATCH,
+          field: 'lines',
+          predicate: {
+            op: FilterOperator.GT,
+            field: 'tag',
+            value: '\uFF21',
+          },
+        },
+      });
+      expect(list.map(row => row.aggregateId)).toEqual(['emoji']);
     });
 
     it('orders by the field it names, under its own condition', async () => {

@@ -175,6 +175,69 @@ export function settleExact(
   return isExactNumberText(text) ? text : null;
 }
 
+/**
+ * Exact decimal average of finite numbers and exact number texts, keeping full
+ * integer precision and dividing to `max(sumScale, 0) + 34` fractional digits
+ * with half-even rounding (matching Kotlin `InMemoryAggregation.exactAverage`),
+ * or `null` when empty or any entry is not finite.
+ */
+export function exactDecimalAverage(
+  values: readonly (number | `${number}`)[],
+): `${number}` | null {
+  if (values.length === 0) return null;
+  const sum = exactDecimalSum(values);
+  if (sum === null) return null;
+  const parts = decimalParts(sum);
+  if (parts === null) return null;
+  if (parts.digits === '') return '0';
+  const targetScale = Math.max(-parts.exponent, 0) + 34;
+  const shift = parts.exponent + targetScale;
+  const numerator = BigInt(parts.digits) * 10n ** BigInt(shift);
+  const divisor = BigInt(values.length);
+  let quotient = numerator / divisor;
+  const remainder = numerator % divisor;
+  const twice = remainder * 2n;
+  if (twice > divisor || (twice === divisor && (quotient & 1n) === 1n))
+    quotient += 1n;
+  return formatScaledDecimal(
+    parts.negative ? -quotient : quotient,
+    -targetScale,
+  );
+}
+
+/**
+ * Exact decimal histogram bucket of `value` at positive `interval`
+ * (`floor(value / interval) * interval` in decimal arithmetic, matching Kotlin
+ * `InMemoryAggregation.decimalBucket`), kept as canonical decimal text so
+ * buckets past `2^53` stay distinct through grouping and sorting, or `null`
+ * when out of finite double range.
+ */
+export function exactDecimalBucket(
+  value: number | `${number}`,
+  interval: number,
+): `${number}` | null {
+  if (!Number.isFinite(interval) || interval <= 0) return null;
+  const valParts = decimalParts(String(value));
+  const stepParts = decimalParts(String(interval));
+  if (valParts === null || stepParts === null || stepParts.digits === '')
+    return null;
+  if (valParts.digits === '') return '0';
+  const minExponent = Math.min(valParts.exponent, stepParts.exponent);
+  const scaledValue =
+    (valParts.negative ? -1n : 1n) *
+    BigInt(valParts.digits) *
+    10n ** BigInt(valParts.exponent - minExponent);
+  const scaledStep =
+    BigInt(stepParts.digits) * 10n ** BigInt(stepParts.exponent - minExponent);
+  let quotient = scaledValue / scaledStep;
+  if (scaledValue % scaledStep !== 0n && scaledValue < 0n) quotient -= 1n;
+  const bucketText = formatScaledDecimal(
+    quotient * BigInt(stepParts.digits),
+    stepParts.exponent,
+  );
+  return Number.isFinite(Number(bucketText)) ? bucketText : null;
+}
+
 function formatScaledDecimal(scaled: bigint, exponent: number): `${number}` {
   if (scaled === 0n) return '0';
   const sign = scaled < 0n ? '-' : '';

@@ -60,7 +60,6 @@
     "typescript/wow-view-engine/src/runtime/viewRuntime.ts": 755,
     "typescript/wow-view-engine/src/runtime/writeLedger.ts": 682,
     "typescript/wow-view-engine/src/store/MemoryViewStore.ts": 614,
-    "typescript/wow-view-engine/src/testing/aggregate.ts": 628,
     "typescript/wow-view-engine/src/ui/DataWorkbench.tsx": 677,
     "typescript/wow-view-engine/src/ui/analysis/AnalysisTable.tsx": 612,
     "typescript/wow-view-engine/src/ui/charts/EChart.tsx": 745,

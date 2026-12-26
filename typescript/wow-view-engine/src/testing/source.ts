@@ -31,7 +31,14 @@ import {
   checkPagedBudget,
   invalidCursor,
 } from './refusal.js';
-import { valueAt } from './values.js';
+import {
+  compareValues,
+  flattened,
+  isExactNumberColumn,
+  sortKeyOf,
+  valueAt,
+  valuesAt,
+} from './values.js';
 
 /**
  * How `memorySource` keeps and reads its documents. None of it changes an
@@ -200,17 +207,29 @@ function matchedIn(
   filter: FilterExpression,
   sort: readonly FieldSort[] = [],
 ): RecordData[] {
-  const cursor = find(scoped(table, filter), withDeletionDefault(filter));
-  return (sort.length > 0 ? cursor.sort(sortSpec(sort)) : cursor).all();
-}
-
-function sortSpec(sort: readonly FieldSort[]): Record<string, 1 | -1> {
-  return Object.fromEntries(
-    sort.map(({ field, direction }) => [
-      field,
-      direction === SortDirection.DESC ? -1 : 1,
-    ]),
-  );
+  const matched = find(
+    scoped(table, filter),
+    withDeletionDefault(filter),
+  ).all();
+  if (sort.length === 0) return matched;
+  const specs = sort.map(({ field, direction }) => ({
+    field,
+    ascending: direction !== SortDirection.DESC,
+    exactNumbers: isExactNumberColumn(
+      matched.flatMap(document => flattened(valuesAt(document, field))),
+    ),
+  }));
+  return [...matched].sort((left, right) => {
+    for (const { field, ascending, exactNumbers } of specs) {
+      const by = compareValues(
+        sortKeyOf(left, field, ascending, exactNumbers),
+        sortKeyOf(right, field, ascending, exactNumbers),
+        exactNumbers,
+      );
+      if (by !== 0) return ascending ? by : -by;
+    }
+    return 0;
+  });
 }
 
 /**

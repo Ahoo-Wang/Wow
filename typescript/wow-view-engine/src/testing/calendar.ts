@@ -113,10 +113,16 @@ function newBucketer(
     const day = dayOf(at);
     if (day.regular)
       return day.start + Math.floor((at - day.start) / width) * width;
-    // The wall clock's own remainder, taken off the instant: the hour keeps
-    // the offset it is read in, as `wow-mongo` truncates it.
+    // Truncate the wall-clock time to `width` in `at`'s own offset when that
+    // wall time exists there (splitting repeated fall-back hours); otherwise
+    // resolve via `clock.instant` (earlier offset for extended hours like
+    // Lord Howe 01:00, or exact transition instant when truncated into a gap).
     const wall = clock.wall(at);
-    return at - (mod(wall, DAY_MS) % width);
+    const localStart = wall - (mod(wall, DAY_MS) % width);
+    const sameOffset = localStart - (wall - at);
+    return clock.wall(sameOffset) === localStart
+      ? sameOffset
+      : clock.instant(localStart);
   };
 }
 
@@ -164,10 +170,11 @@ function wallClock(zone: string): WallClock {
 }
 
 /**
- * The instant a wall time names in a zone, as `java.time` resolves one — and
- * so as Wow's dense grid does (`ZonedDateTime`): a wall time the clock passes
- * twice is the earlier instant; one the clock skips is moved later by the
- * gap, so a midnight the zone skips starts its day when the clock resumes.
+ * The instant a wall time names in a zone, matching Kotlin `DateBuckets`:
+ * a wall time the clock passes twice resolves to the earlier instant; one the
+ * clock skips (falls in a spring-forward gap) resolves to the transition's
+ * instant — the first instant whose wall clock is at or after `local` — so a
+ * bucket never starts after its records.
  */
 function instantAt(local: number, wall: (at: number) => number): number {
   const before = wall(local - DAY_MS) - (local - DAY_MS);
@@ -175,7 +182,16 @@ function instantAt(local: number, wall: (at: number) => number): number {
   const named = [local - before, local - after]
     .filter(at => wall(at) === local)
     .sort((left, right) => left - right);
-  return named[0] ?? local - before;
+  if (named.length > 0) return named[0];
+  // `local` lies in a spring-forward gap: binary-search the transition instant.
+  let low = local - Math.max(before, after) - DAY_MS;
+  let high = local - Math.min(before, after) + DAY_MS;
+  while (low < high) {
+    const mid = low + Math.floor((high - low) / 2);
+    if (wall(mid) < local) low = mid + 1;
+    else high = mid;
+  }
+  return low;
 }
 
 function localDay(

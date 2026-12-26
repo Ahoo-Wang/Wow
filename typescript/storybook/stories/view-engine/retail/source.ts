@@ -226,9 +226,10 @@ export function createRetailEngine(
   definitions: DataViewDefinition[],
   instances: ViewInstance[] = [],
   limits: Partial<RuntimeLimits> = {},
+  sourceOf: (key: RetailSourceKey) => ViewSource = retailSource,
 ): ViewEngine {
   return new ViewEngine({
-    resources: retailResources(definitions),
+    resources: retailResources(definitions, sourceOf),
     // Wow 的查询服务一页最多 100 行；导出按运行时最大的页取，所以这里也是。
     limits: { ...DEFAULT_RUNTIME_LIMITS, maxPageSize: 100, ...limits },
     store: new MemoryViewStore({ instances }),

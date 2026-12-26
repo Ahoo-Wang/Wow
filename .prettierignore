@@ -37,6 +37,9 @@ typescript/wow-client/test/fixtures/scope-spellings.json
 # A dataset's descriptor as its query route writes it, written byte for byte by
 # query's TypeScriptDatasetDescriptorTest and read by wow-client's datasetNumbers.test.ts.
 typescript/wow-client/test/fixtures/dataset-descriptor.json
+# Reference answers of Wow's in-memory query backend, written byte for byte by
+# query's TypeScriptMemorySourceCasesTest and held by wow-view-engine's testingMemorySourceCases.test.ts.
+typescript/wow-view-engine/test/fixtures/memory-source-cases.json
 # Generated from the view store's Manifest baseline, held byte for byte by
 # typescript/wow-view-store/test/generated.test.ts.
 typescript/wow-view-store/src/generated/

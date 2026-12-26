@@ -178,8 +178,9 @@ describe("the memory source's having", () => {
     expect(byGroup.num.total).toBe(PAST);
     expect(byGroup.even.total).toBe(9007199254740992);
     expect(byGroup.empty.total).toBeNull();
-    // AVG and derived metrics stay doubles and can read exact-text inputs/metrics.
-    expect(byGroup.dec.avg).toBeCloseTo(0.15);
+    // Plain-field AVG is exact in decimals (34 digits) and answered as the nearest double;
+    // derived metrics stay doubles and read exact-text inputs/metrics.
+    expect(byGroup.dec.avg).toBe(0.15);
     expect(byGroup.text.avg).toBe(Number(PAST) / 2);
     expect(byGroup.text.doubled).toBe(Number(PAST) * 2);
     // Exact sort orders 9007199254740993 ahead of 9007199254740992 ahead of 0.3.
@@ -190,6 +191,37 @@ describe("the memory source's having", () => {
       'dec',
       'empty',
     ]);
+
+    // Having compares plain-field AVG in exact 34-digit decimals: 1/3 != double 1/3,
+    // and (0.1 + 0.2) / 2 === 0.15 exactly.
+    const avgMetric: [AggregationMetric] = [
+      metric(AggregationFunction.AVG, 'amount', 'avg'),
+    ];
+    expect(await kept(records, avgMetric, having.eq('avg', '0.15'))).toEqual([
+      'dec',
+    ]);
+    expect(
+      await kept(
+        [
+          { group: 'third', amount: 1 },
+          { group: 'third', amount: 0 },
+          { group: 'third', amount: 0 },
+        ],
+        avgMetric,
+        having.eq('avg', 1 / 3),
+      ),
+    ).toEqual([]);
+    expect(
+      await kept(
+        [
+          { group: 'third', amount: 1 },
+          { group: 'third', amount: 0 },
+          { group: 'third', amount: 0 },
+        ],
+        avgMetric,
+        having.gt('avg', 1 / 3),
+      ),
+    ).toEqual(['third']);
 
     // Having compares plain-field SUM exactly: 0.3 != 0.300000000000000044,
     // and 2^53 != 2^53 + 1.
