@@ -63,11 +63,43 @@ import kotlin.io.path.writeText
 class FrozenWireShapesGuardTest {
     @Test
     fun `topic names, command wire with TargetScope, committed receipt, access envelope, and transport should match golden`() {
-        val unprefixed = SourceTopics(source = mockk(relaxed = true))
-        val prefixed = SourceTopics(source = mockk(relaxed = true), prefix = "prod.")
+        assertGolden(renderPayload(), GOLDEN_DIR.resolve("runtime-wire.json"))
+    }
 
-        val payload = linkedMapOf<String, Any?>(
-            "topic_names" to linkedMapOf(
+    private fun assertGolden(actual: String, file: Path) {
+        if (UPDATE) {
+            file.parent.createDirectories()
+            file.writeText(actual)
+            return
+        }
+        if (!file.exists()) {
+            throw AssertionError("Missing golden file $file: run with -D$UPDATE_PROP=true to write it.")
+        }
+        actual.assert().describedAs("Frozen runtime wire guard $file (rewrite with -D$UPDATE_PROP=true)")
+            .isEqualTo(file.readText())
+    }
+
+    internal companion object {
+        val ACCOUNT = AggregateType("bank", "account")
+        val REF = ACCOUNT.ref("t1", "alice")
+        val TRANSFER = AggregateType("bank", "transfer").ref("t1", "tr-9")
+        val OPERATOR = Operator("u-42", "t1", actedElsewhere = true)
+        val CAUSATION = Causation("c-1", "bank.transfer/t1/tr-9@1")
+        val EXECUTION = ExecutionId("bank", "TransferSaga.onRequested", TRANSFER, 1)
+        val WAIT = WaitContext(
+            waitId = "w-7",
+            origin = Origin("bank-service", "bank-1"),
+            remaining = listOf(Hop.snapshot("bank")),
+            deadline = 1_760_950_810_000L,
+        )
+        const val UPDATE_PROP = "wow-test.snapshot.update"
+        val UPDATE = System.getProperty(UPDATE_PROP).equals("true", ignoreCase = true)
+        val GOLDEN_DIR: Path = Path.of("src/test/resources/frozen")
+
+        fun sampleTopicNames(): Map<String, String> {
+            val unprefixed = SourceTopics(source = mockk(relaxed = true))
+            val prefixed = SourceTopics(source = mockk(relaxed = true), prefix = "prod.")
+            return linkedMapOf(
                 "commands" to unprefixed.commandsOf("bank"),
                 "receipts" to unprefixed.receiptsOf("bank"),
                 "published" to unprefixed.topicOf("wow.bank.account"),
@@ -77,19 +109,10 @@ class FrozenWireShapesGuardTest {
                 "intake_subscription" to CommandIntake.NAME,
                 "intake_ledger" to CommandIntake.LEDGER_NAME,
                 "receipts_subscription" to Receipts.nameOf("bank"),
-            ),
-            "command_message" to describeMessage(sampleCommandMessage()),
-            "committed_receipt_message" to describeMessage(sampleCommittedReceiptMessage()),
-            "rejected_receipt_message" to describeMessage(sampleRejectedReceiptMessage()),
-            "state_event_with_access_message" to describeMessage(sampleStateEventMessage()),
-            "transport" to WowJson.mapper.readTree(TransportCodec.encode(sampleTransport())),
-        )
-        val rendered = WowJson.mapper.writerWithDefaultPrettyPrinter().writeValueAsString(payload) + "\n"
-        assertGolden(rendered, GOLDEN_DIR.resolve("runtime-wire.json"))
-    }
+            )
+        }
 
-    private fun sampleCommandMessage(): TopicMessage {
-        val commandWire = ClusterCodec.wire(
+        fun sampleCommandWire() = ClusterCodec.wire(
             type = "bank.account.Withdraw",
             command = Command(
                 id = "c-3",
@@ -106,16 +129,15 @@ class FrozenWireShapesGuardTest {
             target = TargetScope.of("t2", Scope("u-target", "sp-target")),
             relayed = true,
         )
-        return CommandMessages.command(
-            wire = commandWire,
+
+        fun sampleCommandMessage(): TopicMessage = CommandMessages.command(
+            wire = sampleCommandWire(),
             partition = 5,
             wait = WAIT,
             trace = linkedMapOf("traceparent" to "00-cmd-01"),
         )
-    }
 
-    private fun sampleCommittedReceiptMessage(): TopicMessage {
-        val committedReceipt = CommandReceipt.Committed<Any>(
+        fun sampleCommittedReceipt(): CommandReceipt.Committed<Any> = CommandReceipt.Committed(
             commandId = "c-3",
             commandType = "bank.account.Withdraw",
             ref = REF,
@@ -136,15 +158,14 @@ class FrozenWireShapesGuardTest {
             scope = Scope("u-42", "sp-1"),
             headers = linkedMapOf("app_id" to "teller-app"),
         )
-        return CommandMessages.receipt(
-            committed = committedReceipt,
+
+        fun sampleCommittedReceiptMessage(): TopicMessage = CommandMessages.receipt(
+            committed = sampleCommittedReceipt(),
             trace = linkedMapOf("traceparent" to "00-rcpt-01"),
             wait = WAIT,
         )
-    }
 
-    private fun sampleRejectedReceiptMessage(): TopicMessage {
-        val rejectedReceipt = CommandReceipt.Rejected<Any>(
+        fun sampleRejectedReceipt(): CommandReceipt.Rejected<Any> = CommandReceipt.Rejected(
             commandId = "c-4",
             commandType = "bank.account.Withdraw",
             ref = REF,
@@ -156,11 +177,10 @@ class FrozenWireShapesGuardTest {
             headers = linkedMapOf("app_id" to "teller-app"),
             version = 4,
         )
-        return CommandMessages.receipt(rejectedReceipt)
-    }
 
-    private fun sampleStateEventMessage(): TopicMessage {
-        val stateRecord = StateEventRecord(
+        fun sampleRejectedReceiptMessage(): TopicMessage = CommandMessages.receipt(sampleRejectedReceipt())
+
+        fun sampleStateEventRecord(): StateEventRecord = StateEventRecord(
             ref = REF,
             version = 4,
             commandId = "c-3",
@@ -180,49 +200,31 @@ class FrozenWireShapesGuardTest {
             transport = Transport(wait = WAIT, trace = linkedMapOf("traceparent" to "00-se-01")),
             accessVersion = 4,
         )
-        return EnvelopeCodec.placed(stateRecord, partitions = 8)
-    }
 
-    private fun sampleTransport(): Transport = Transport(
-        wait = WAIT,
-        trace = linkedMapOf("traceparent" to "00-tr-01"),
-    )
+        fun sampleStateEventMessage(): TopicMessage = EnvelopeCodec.placed(sampleStateEventRecord(), partitions = 8)
 
-    private fun describeMessage(message: TopicMessage): Map<String, Any?> = linkedMapOf(
-        "key" to message.key,
-        "partition" to message.partition,
-        "headers" to message.headers.toSortedMap(),
-        "value" to WowJson.mapper.readTree(message.value),
-    )
-
-    private fun assertGolden(actual: String, file: Path) {
-        if (UPDATE) {
-            file.parent.createDirectories()
-            file.writeText(actual)
-            return
-        }
-        if (!file.exists()) {
-            throw AssertionError("Missing golden file $file: run with -D$UPDATE_PROP=true to write it.")
-        }
-        actual.assert().describedAs("Frozen runtime wire guard $file (rewrite with -D$UPDATE_PROP=true)")
-            .isEqualTo(file.readText())
-    }
-
-    private companion object {
-        val ACCOUNT = AggregateType("bank", "account")
-        val REF = ACCOUNT.ref("t1", "alice")
-        val TRANSFER = AggregateType("bank", "transfer").ref("t1", "tr-9")
-        val OPERATOR = Operator("u-42", "t1", actedElsewhere = true)
-        val CAUSATION = Causation("c-1", "bank.transfer/t1/tr-9@1")
-        val EXECUTION = ExecutionId("bank", "TransferSaga.onRequested", TRANSFER, 1)
-        val WAIT = WaitContext(
-            waitId = "w-7",
-            origin = Origin("bank-service", "bank-1"),
-            remaining = listOf(Hop.snapshot("bank")),
-            deadline = 1_760_950_810_000L,
+        fun sampleTransport(): Transport = Transport(
+            wait = WAIT,
+            trace = linkedMapOf("traceparent" to "00-tr-01"),
         )
-        const val UPDATE_PROP = "wow-test.snapshot.update"
-        val UPDATE = System.getProperty(UPDATE_PROP).equals("true", ignoreCase = true)
-        val GOLDEN_DIR: Path = Path.of("src/test/resources/frozen")
+
+        fun renderPayload(): String {
+            val payload = linkedMapOf<String, Any?>(
+                "topic_names" to sampleTopicNames(),
+                "command_message" to describeMessage(sampleCommandMessage()),
+                "committed_receipt_message" to describeMessage(sampleCommittedReceiptMessage()),
+                "rejected_receipt_message" to describeMessage(sampleRejectedReceiptMessage()),
+                "state_event_with_access_message" to describeMessage(sampleStateEventMessage()),
+                "transport" to WowJson.mapper.readTree(TransportCodec.encode(sampleTransport())),
+            )
+            return WowJson.mapper.writerWithDefaultPrettyPrinter().writeValueAsString(payload) + "\n"
+        }
+
+        private fun describeMessage(message: TopicMessage): Map<String, Any?> = linkedMapOf(
+            "key" to message.key,
+            "partition" to message.partition,
+            "headers" to message.headers.toSortedMap(),
+            "value" to WowJson.mapper.readTree(message.value),
+        )
     }
 }

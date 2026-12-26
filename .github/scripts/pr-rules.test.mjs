@@ -15,7 +15,14 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { limitOf, LOWERED, PATHS, review, sizeErrors } from './pr-rules.mjs';
+import {
+  frozenSampleErrors,
+  limitOf,
+  LOWERED,
+  PATHS,
+  review,
+  sizeErrors,
+} from './pr-rules.mjs';
 import { readProjectVersion, ROOT } from './project-version.mjs';
 import { trackedFiles } from './repo-hygiene.mjs';
 import { permissionsOf, workflowJobs } from './test-support/workflow-jobs.mjs';
@@ -638,5 +645,76 @@ test('PR Safety refuses what the body does not say of a limit, a break and what 
   assert.match(
     run([now], review_, { sha }).commands.join(),
     /^::error .*Re-run this check/,
+  );
+});
+
+test('frozen/<x.Y.0>/ samples cannot be changed, renamed or removed once base is x.Y.0 or later', () => {
+  const sample =
+    'core/runtime/src/test/resources/frozen/10.0.0/runtime-wire.json';
+  const renamedInside =
+    'core/runtime/src/test/resources/frozen/10.0.0/other.json';
+  const renamedOut = 'core/runtime/src/test/resources/frozen/other.json';
+  const flatGolden = 'core/runtime/src/test/resources/frozen/runtime-wire.json';
+  const nextSample =
+    'core/runtime/src/test/resources/frozen/10.1.0/runtime-wire.json';
+
+  const rows = [
+    // Changed, renamed, removed under frozen/10.0.0/: allowed on 10.0.0-rc.32, refused on 10.0.0 & 10.1.0-alpha.1.
+    [{ filename: sample, status: 'modified' }, '10.0.0-rc.32', 0],
+    [{ filename: sample, status: 'modified' }, '10.0.0', 1],
+    [{ filename: sample, status: 'modified' }, '10.0.1', 1],
+    [{ filename: sample, status: 'modified' }, '10.1.0-alpha.1', 1],
+    [
+      { filename: renamedInside, previous_filename: sample, status: 'renamed' },
+      '10.0.0-rc.32',
+      0,
+    ],
+    [
+      { filename: renamedInside, previous_filename: sample, status: 'renamed' },
+      '10.0.0',
+      1,
+    ],
+    [
+      { filename: renamedOut, previous_filename: sample, status: 'renamed' },
+      '10.1.0-alpha.1',
+      1,
+    ],
+    [
+      { filename: sample, previous_filename: renamedOut, status: 'renamed' },
+      '10.0.0',
+      1,
+    ],
+    [{ filename: sample, status: 'removed' }, '10.0.0-rc.32', 0],
+    [{ filename: sample, status: 'removed' }, '10.0.0', 1],
+    [{ filename: sample, status: 'removed' }, '10.1.0-alpha.1', 1],
+    // A new file is always allowed, at any base version.
+    [{ filename: sample, status: 'added' }, '10.0.0-rc.32', 0],
+    [{ filename: sample, status: 'added' }, '10.0.0', 0],
+    [{ filename: sample, status: 'added' }, '10.1.0-alpha.1', 0],
+    // Next minor's directory stays mutable during its pre-release, then locks at 10.1.0.
+    [{ filename: nextSample, status: 'modified' }, '10.1.0-alpha.1', 0],
+    [{ filename: nextSample, status: 'modified' }, '10.1.0', 1],
+    // Flat golden files outside frozen/<x.Y.0>/ are unaffected.
+    [{ filename: flatGolden, status: 'modified' }, '10.0.0', 0],
+  ];
+  for (const [file, version, expected] of rows) {
+    const errors = frozenSampleErrors([file], version);
+    assert.equal(
+      errors.length,
+      expected,
+      `${file.status} ${file.filename} @ ${version}: ${errors}`,
+    );
+  }
+
+  // Wired into pr-safety.sh -> pr-rules.mjs main(): a released 9.0.0 sample is refused on current base.
+  const old = {
+    ...filesOf({ 'core/runtime/src/test/resources/frozen/9.0.0/a.json': 2 })[0],
+    status: 'modified',
+  };
+  const refused = prSafety({ pages: [[old]], body: '' });
+  assert.equal(refused.status, 1);
+  assert.match(
+    refused.commands.join(),
+    /^::error title=PR Safety::core\/runtime\/src\/test\/resources\/frozen\/9\.0\.0\/a\.json: frozen sample under frozen\/9\.0\.0\//,
   );
 });

@@ -15,7 +15,11 @@ import {
   unreadLines,
   unsaidLimits,
 } from './pr-guards.mjs';
-import { readProjectVersion } from './project-version.mjs';
+import {
+  compareVersions,
+  parseVersion,
+  readProjectVersion,
+} from './project-version.mjs';
 
 // PR Safety holds on every pull request: the review line of its body
 // (CONTRIBUTING.md, "Who reviews"), and that it is of the code that merges; what the
@@ -246,6 +250,34 @@ export function sizeErrors(files, before, after) {
   });
 }
 
+const FROZEN_SAMPLE = /(?:^|\/)frozen\/(\d+\.\d+\.0)\//;
+
+/**
+ * An error for each file under `frozen/<x.Y.0>/` that a pull request changes,
+ * renames or removes once the base version is `x.Y.0` or later. A new file is
+ * always allowed; pre-releases before `x.Y.0` may still update `frozen/<x.Y.0>/`.
+ */
+export function frozenSampleErrors(files, version) {
+  const base = parseVersion(version);
+  if (!base) throw new Error(`not a version: ${version}`);
+  return files.flatMap(({ filename, previous_filename, status }) => {
+    if (status === 'added' || status === 'copied') return [];
+    const paths =
+      previous_filename && previous_filename !== filename
+        ? [previous_filename, filename]
+        : [filename];
+    for (const path of paths) {
+      const match = FROZEN_SAMPLE.exec(path);
+      if (!match) continue;
+      const release = parseVersion(match[1]);
+      if (compareVersions(base, release) >= 0) {
+        return `${path}: frozen sample under frozen/${match[1]}/ cannot be changed, renamed or removed once the base is ${match[1]} or later (base is ${version}).`;
+      }
+    }
+    return [];
+  });
+}
+
 function main() {
   const { pr, files } = JSON.parse(readFileSync(0, 'utf8'));
   const { base, head } = pr;
@@ -267,15 +299,17 @@ function main() {
   const bot =
     head.repo?.full_name === repository &&
     /^(renovate|dependabot)\//.test(head.ref);
+  const version = readProjectVersion();
   const { level, lines, verdict, message, commit } = review(
     { files, body: pr.body, bot },
-    readProjectVersion(),
+    version,
   );
   console.log(
     `Review: ${level}, with ${lines} changed lines of published main code: ${verdict}`,
   );
   if (verdict === 'refused') refuse(message);
   if (verdict === 'lowered') print('warning', message);
+  frozenSampleErrors(files, version).forEach(refuse);
 
   const github = path =>
     JSON.parse(
