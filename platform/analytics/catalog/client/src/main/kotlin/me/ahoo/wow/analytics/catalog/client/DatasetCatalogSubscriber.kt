@@ -17,12 +17,14 @@ package me.ahoo.wow.analytics.catalog.client
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.read.DatasetName
@@ -408,7 +410,7 @@ internal class DatasetCatalogSubscriber(
         runBlocking { initialSync() }
         job = launch(WORKER) {
             delay(options.pollInterval.toMillis())
-            pollOnce()
+            withContext(Dispatchers.IO) { pollOnce() }
             true
         }
     }

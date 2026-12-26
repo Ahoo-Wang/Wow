@@ -69,7 +69,14 @@ class CatalogWatcherTest {
     fun `a table is synced until its SyncSource succeeds, as the catalog administrator`(): Unit = runBlocking {
         var nowNanos = 0L
         val commands = commands()
-        val watcher = CatalogWatcher(catalog, { commands }, Duration.ofSeconds(1), NONE, clock = { nowNanos })
+        val watcher = CatalogWatcher(
+            catalog,
+            { commands },
+            Duration.ofSeconds(1),
+            NONE,
+            testCatalogServerLaunch,
+            clock = { nowNanos },
+        )
         watcher.look().assert().isEqualTo(1)
         sent.map { (it.second.command as SyncSource).table }.assert().containsExactly("ok", "bad", "down")
         sent.all { it.first == CatalogWatcher.CALLER }.assert().isTrue()
@@ -103,7 +110,7 @@ class CatalogWatcherTest {
                 ),
             )
         }
-        val watcher = CatalogWatcher(altered, { commands }, Duration.ofSeconds(1), NONE)
+        val watcher = CatalogWatcher(altered, { commands }, Duration.ofSeconds(1), NONE, testCatalogServerLaunch)
         watcher.look().assert().isEqualTo(1)
         watcher.look().assert().isEqualTo(0)
         fingerprint = "f-2"
@@ -132,12 +139,14 @@ class CatalogWatcherTest {
                 held += connection to database
                 setOf("ok", "orders")
             }
-            CatalogWatcher(warehouse, { commands }, Duration.ofSeconds(1), sources).look().assert().isEqualTo(2)
+            CatalogWatcher(warehouse, { commands }, Duration.ofSeconds(1), sources, testCatalogServerLaunch).look()
+                .assert().isEqualTo(2)
             // The table is dropped while no watcher runs; the next process's watcher syncs it, once.
             listed = listOf("ok")
             sent.clear()
             held.clear()
-            val restarted = CatalogWatcher(warehouse, { commands }, Duration.ofSeconds(1), sources)
+            val restarted =
+                CatalogWatcher(warehouse, { commands }, Duration.ofSeconds(1), sources, testCatalogServerLaunch)
             restarted.look().assert().isEqualTo(2)
             sent.map { (it.second.command as SyncSource).table }.assert().containsExactlyInAnyOrder("ok", "orders")
             sent.clear()
@@ -161,6 +170,7 @@ class CatalogWatcherTest {
             { commands },
             Duration.ofSeconds(1),
             CatalogSources { _, _ -> setOf("down") },
+            testCatalogServerLaunch,
             clock = { nowNanos },
         )
         watcher.look().assert().isEqualTo(0)
@@ -192,6 +202,7 @@ class CatalogWatcherTest {
             commands = { commands },
             interval = Duration.ofSeconds(10),
             sources = NONE,
+            launch = testCatalogServerLaunch,
             maxBackoff = Duration.ofSeconds(35),
             clock = { nowNanos },
         )
@@ -260,6 +271,7 @@ class CatalogWatcherTest {
                 commands = { commands },
                 interval = Duration.ofSeconds(30),
                 sources = NONE,
+                launch = testCatalogServerLaunch,
                 maxBackoff = Duration.ofMinutes(30),
                 clock = { nowNanos },
             )
@@ -313,6 +325,7 @@ class CatalogWatcherTest {
                 commands = { commands },
                 interval = Duration.ofSeconds(30),
                 sources = NONE,
+                launch = testCatalogServerLaunch,
                 clock = { nowNanos },
             )
 
@@ -351,14 +364,28 @@ class CatalogWatcherTest {
     fun `validates non-negative durations and handles zero interval or interval above maxBackoff`(): Unit = runBlocking {
         val commands = commands()
         assertThrows<IllegalArgumentException> {
-            CatalogWatcher(catalog, { commands }, Duration.ofSeconds(-1), NONE)
+            CatalogWatcher(catalog, { commands }, Duration.ofSeconds(-1), NONE, testCatalogServerLaunch)
         }
         assertThrows<IllegalArgumentException> {
-            CatalogWatcher(catalog, { commands }, Duration.ofSeconds(1), NONE, maxBackoff = Duration.ofSeconds(-1))
+            CatalogWatcher(
+                catalog,
+                { commands },
+                Duration.ofSeconds(1),
+                NONE,
+                testCatalogServerLaunch,
+                maxBackoff = Duration.ofSeconds(-1),
+            )
         }
 
         // Zero interval retries on every look without overflow or division by zero.
-        val zeroWatcher = CatalogWatcher(catalog, { commands }, Duration.ZERO, NONE, clock = { 0L })
+        val zeroWatcher = CatalogWatcher(
+            catalog,
+            { commands },
+            Duration.ZERO,
+            NONE,
+            testCatalogServerLaunch,
+            clock = { 0L },
+        )
         zeroWatcher.look().assert().isEqualTo(1)
         down = false
         zeroWatcher.look().assert().isEqualTo(1)
@@ -371,6 +398,7 @@ class CatalogWatcherTest {
             { commands },
             Duration.ofSeconds(60),
             NONE,
+            testCatalogServerLaunch,
             maxBackoff = Duration.ofSeconds(10),
             clock = { nowNanos },
         )
@@ -406,7 +434,7 @@ class CatalogWatcherTest {
                 }
             }
 
-            val watcher = CatalogWatcher(batched, { commands }, Duration.ofSeconds(1), NONE)
+            val watcher = CatalogWatcher(batched, { commands }, Duration.ofSeconds(1), NONE, testCatalogServerLaunch)
             watcher.look().assert().isEqualTo(2)
             snapshotCalls.assert().isEqualTo(1)
             sent.map { (it.second.command as SyncSource).let { cmd -> "${cmd.database}.${cmd.table}" } }
@@ -415,7 +443,13 @@ class CatalogWatcherTest {
             watcher.look().assert().isEqualTo(0)
             snapshotCalls.assert().isEqualTo(2)
 
-            val emptyWatcher = CatalogWatcher(WarehouseCatalog.NONE, { commands }, Duration.ofSeconds(1), NONE)
+            val emptyWatcher = CatalogWatcher(
+                WarehouseCatalog.NONE,
+                { commands },
+                Duration.ofSeconds(1),
+                NONE,
+                testCatalogServerLaunch,
+            )
             emptyWatcher.look().assert().isEqualTo(0)
         }
 
@@ -446,7 +480,8 @@ class CatalogWatcherTest {
                         ),
                     )
                 }
-                val watcher = CatalogWatcher(batched, { commands }, Duration.ofSeconds(1), NONE)
+                val watcher =
+                    CatalogWatcher(batched, { commands }, Duration.ofSeconds(1), NONE, testCatalogServerLaunch)
                 watcher.look().assert().isEqualTo(2)
                 sent.clear()
 
@@ -491,6 +526,7 @@ class CatalogWatcherTest {
             { commands },
             Duration.ofSeconds(1),
             sources,
+            testCatalogServerLaunch,
             wallClock = Clock.fixed(fixedAt, ZoneOffset.UTC),
         )
 
@@ -569,6 +605,7 @@ class CatalogWatcherTest {
                 { commands },
                 Duration.ofSeconds(1),
                 sources,
+                testCatalogServerLaunch,
                 wallClock = Clock.fixed(fixedAt, ZoneOffset.UTC),
             ).also { watcherRef = it }
 
@@ -610,7 +647,14 @@ class CatalogWatcherTest {
                     ),
                 )
             }
-            val watcher = CatalogWatcher(warehouse, { commands }, Duration.ofMinutes(5), NONE, clock = { nowNanos })
+            val watcher = CatalogWatcher(
+                warehouse,
+                { commands },
+                Duration.ofMinutes(5),
+                NONE,
+                testCatalogServerLaunch,
+                clock = { nowNanos },
+            )
 
             // L1 succeeds and enters seen.
             watcher.look().assert().isEqualTo(1)
@@ -663,6 +707,7 @@ class CatalogWatcherTest {
                 { commands },
                 Duration.ofSeconds(10),
                 NONE,
+                testCatalogServerLaunch,
                 clock = { nowNanos },
                 wallClock = Clock.fixed(fixedAt, ZoneOffset.UTC),
             )
@@ -715,7 +760,7 @@ class CatalogWatcherTest {
                     )
                 }
             }
-            val watcher = CatalogWatcher(batched, { commands }, Duration.ofSeconds(1), NONE)
+            val watcher = CatalogWatcher(batched, { commands }, Duration.ofSeconds(1), NONE, testCatalogServerLaunch)
 
             assertThrows<IOException> { runBlocking { watcher.look() } }
             watcher.healthSnapshot().failingDatabases.assert().isEqualTo(
@@ -744,7 +789,13 @@ class CatalogWatcherTest {
                 override suspend fun watchSnapshot(): Map<String, DatabaseWatchSnapshot> =
                     throw CancellationException("stop")
             }
-            val w1 = CatalogWatcher(cancellingSnapshot, { commands() }, Duration.ofSeconds(1), NONE)
+            val w1 = CatalogWatcher(
+                cancellingSnapshot,
+                { commands() },
+                Duration.ofSeconds(1),
+                NONE,
+                testCatalogServerLaunch,
+            )
             assertThrows<CancellationException> { runBlocking { w1.look() } }
             w1.healthSnapshot().failingDatabases.assert().isEmpty()
 
@@ -754,17 +805,35 @@ class CatalogWatcherTest {
                 override suspend fun watchSnapshot(): Map<String, DatabaseWatchSnapshot> =
                     mapOf("a" to DatabaseWatchSnapshot(emptyList(), emptyMap(), CancellationException("stop")))
             }
-            val w2 = CatalogWatcher(snapshotWithCancel, { commands() }, Duration.ofSeconds(1), NONE)
+            val w2 = CatalogWatcher(
+                snapshotWithCancel,
+                { commands() },
+                Duration.ofSeconds(1),
+                NONE,
+                testCatalogServerLaunch,
+            )
             assertThrows<CancellationException> { runBlocking { w2.look() } }
             w2.healthSnapshot().failingDatabases.assert().isEmpty()
 
             val cancellingSources = CatalogSources { _, _ -> throw CancellationException("stop") }
-            val w3 = CatalogWatcher(catalog, { commands() }, Duration.ofSeconds(1), cancellingSources)
+            val w3 = CatalogWatcher(
+                catalog,
+                { commands() },
+                Duration.ofSeconds(1),
+                cancellingSources,
+                testCatalogServerLaunch,
+            )
             assertThrows<CancellationException> { runBlocking { w3.look() } }
             w3.healthSnapshot().failingDatabases.assert().isEmpty()
 
             val cancellingCommands = answeringCommandClient { throw CancellationException("stop") }
-            val w4 = CatalogWatcher(catalog, { cancellingCommands }, Duration.ofSeconds(1), NONE)
+            val w4 = CatalogWatcher(
+                catalog,
+                { cancellingCommands },
+                Duration.ofSeconds(1),
+                NONE,
+                testCatalogServerLaunch,
+            )
             assertThrows<CancellationException> { runBlocking { w4.look() } }
             w4.healthSnapshot().failingTables.assert().isEmpty()
         }

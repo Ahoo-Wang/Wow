@@ -95,7 +95,12 @@ class ClickHouseCatalogVisibilityIntegrationTest {
                 snapshots.getValue("vis_future").tables.map { it.name }.assert().containsExactly("orders")
 
                 // CatalogInserterWatcher flags vis_hidden.wow_catalog rather than skipping it silently.
-                val inserters = CatalogInserterWatcher(reader, listOf("vis_hidden", "vis_future"), setOf("sink"))
+                val inserters = CatalogInserterWatcher(
+                    reader,
+                    listOf("vis_hidden", "vis_future"),
+                    setOf("sink"),
+                    testCatalogServerLaunch,
+                )
                 inserters.look().single().assert().contains("vis_hidden.wow_catalog", "SELECT")
                 inserters.healthSnapshot().hiddenCatalogDatabases.assert().containsExactly("vis_hidden")
 

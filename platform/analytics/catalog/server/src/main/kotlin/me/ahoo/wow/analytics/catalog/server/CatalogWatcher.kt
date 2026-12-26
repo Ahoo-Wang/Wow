@@ -11,28 +11,28 @@
  * limitations under the License.
  */
 
+@file:OptIn(WowSpi::class)
+
 package me.ahoo.wow.analytics.catalog.server
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
 import me.ahoo.wow.analytics.catalog.api.source.SyncSource
 import me.ahoo.wow.analytics.catalog.domain.warehouse.DatabaseWatchSnapshot
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseCatalog
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.client.CommandClient
 import me.ahoo.wow.api.client.CommandRejectedException
 import me.ahoo.wow.api.client.wait
 import me.ahoo.wow.api.problem.WowProblemException
+import me.ahoo.wow.spi.Fatals
 import org.springframework.context.SmartLifecycle
 import java.time.Clock
 import java.time.Duration
@@ -56,16 +56,11 @@ class CatalogWatcher(
     private val commands: () -> CommandClient,
     private val interval: Duration,
     private val sources: CatalogSources,
+    private val launch: (loop: String, round: suspend () -> Boolean) -> Job,
     private val maxBackoff: Duration = DEFAULT_MAX_BACKOFF,
     private val clock: () -> Long = System::nanoTime,
     private val wallClock: Clock = Clock.systemUTC(),
 ) : SmartLifecycle {
-    constructor(
-        catalog: WarehouseCatalog,
-        commands: () -> CommandClient,
-        interval: Duration,
-        sources: CatalogSources,
-    ) : this(catalog, commands, interval, sources, DEFAULT_MAX_BACKOFF, System::nanoTime, Clock.systemUTC())
 
     /** Health state of the warehouse watcher, read concurrently by Actuator without touching the warehouse. */
     data class HealthSnapshot(
@@ -105,7 +100,8 @@ class CatalogWatcher(
 
     @Volatile
     private var health: HealthSnapshot = HealthSnapshot()
-    private var scope: CoroutineScope? = null
+
+    @Volatile
     private var job: Job? = null
 
     init {
@@ -154,6 +150,7 @@ class CatalogWatcher(
         @Suppress("TooGenericExceptionCaught") // A whole-pass warehouse failure marks every database failing.
         failure: Exception,
     ) {
+        rethrowIfFatal(failure)
         val error = errorOf(failure)
         catalog.databases.forEach { database -> databaseFailures[database] = error }
         publishHealth()
@@ -166,6 +163,7 @@ class CatalogWatcher(
             if (snapshotFailure is CancellationException) {
                 throw snapshotFailure
             }
+            rethrowIfFatal(snapshotFailure)
             databaseFailures[database] = errorOf(snapshotFailure)
             return 0 to snapshotFailure
         }
@@ -179,6 +177,7 @@ class CatalogWatcher(
             @Suppress("TooGenericExceptionCaught") // One failing database never stops the remaining ones.
             failure: Exception,
         ) {
+            rethrowIfFatal(failure)
             databaseFailures[database] = errorOf(failure)
             0 to failure
         }
@@ -281,6 +280,10 @@ class CatalogWatcher(
 
     private fun keyOf(database: String, table: String): String = "$database\u0000$table"
 
+    private fun rethrowIfFatal(failure: Throwable) {
+        Fatals.fatalIn(failure)?.let { throw it }
+    }
+
     private fun errorOf(failure: Exception): String = when (failure) {
         is CommandRejectedException -> failure.code
         is WowProblemException -> failure.code
@@ -303,6 +306,7 @@ class CatalogWatcher(
             @Suppress("TooGenericExceptionCaught") // Any per-table failure backs off without stopping later tables.
             failure: Exception,
         ) {
+            rethrowIfFatal(failure)
             SyncFailure(
                 error = failure.javaClass.name,
                 logDetail = "failed: ${failure.javaClass.name} ${failure.message.orEmpty()}".trimEnd(),
@@ -311,11 +315,11 @@ class CatalogWatcher(
         }
     }
 
+    @Synchronized
     override fun start() {
-        val started = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        scope = started
-        job = started.launch {
-            while (isActive) {
+        if (isRunning) return
+        job = launch(WORKER) {
+            withContext(Dispatchers.IO) {
                 try {
                     look()
                 } catch (cancelled: CancellationException) {
@@ -324,16 +328,18 @@ class CatalogWatcher(
                     @Suppress("TooGenericExceptionCaught") // Any failure of a look is tried again at the next.
                     failure: Exception,
                 ) {
+                    rethrowIfFatal(failure)
                     logger.warn(failure) { "The catalog could not look at the warehouse; it tries again in $interval." }
                 }
-                delay(interval.toMillis())
             }
+            delay(interval.toMillis())
+            true
         }
     }
 
+    @Synchronized
     override fun stop() {
-        scope?.cancel()
-        scope = null
+        job?.cancel()
         job = null
     }
 
@@ -343,6 +349,8 @@ class CatalogWatcher(
     override fun getPhase(): Int = SmartLifecycle.DEFAULT_PHASE
 
     companion object {
+        const val WORKER: String = "catalog watch"
+
         /** The listing of a table the catalog holds a source of and the watcher has not synced: no table's listing. */
         private const val HELD = ""
 

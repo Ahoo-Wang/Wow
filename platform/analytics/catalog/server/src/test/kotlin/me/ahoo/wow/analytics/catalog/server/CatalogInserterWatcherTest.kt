@@ -66,7 +66,7 @@ class CatalogInserterWatcherTest {
 
     @Test
     fun `it should warn of each set of accounts outside the trusted writers once`(): Unit = runBlocking {
-        val watcher = CatalogInserterWatcher(client, listOf("db", "none"), setOf("sink"))
+        val watcher = CatalogInserterWatcher(client, listOf("db", "none"), setOf("sink"), testCatalogServerLaunch)
         grants = grant("sink")
         watcher.look().assert().isEmpty()
         grants = listOf(grant("sink"), grant("etl"), grant("wide", "d")).joinToString("\n")
@@ -105,13 +105,13 @@ class CatalogInserterWatcherTest {
             """{"user_name":"but","role_name":null,"database":"db","table":null,"column":null,"is_partial_revoke":1}""",
         ).joinToString("\n")
         roles = """{"user_name":"member","role_name":null,"granted_role_name":"writers"}"""
-        CatalogInserterWatcher(client, listOf("db"), setOf("sink")).look().single().assert()
+        CatalogInserterWatcher(client, listOf("db"), setOf("sink"), testCatalogServerLaunch).look().single().assert()
             .contains("trusted-writers: [member] may insert into it.")
     }
 
     @Test
     fun `it should say once that it may not read the grants, and look again`(): Unit = runBlocking {
-        val watcher = CatalogInserterWatcher(client, listOf("db"), setOf("sink"))
+        val watcher = CatalogInserterWatcher(client, listOf("db"), setOf("sink"), testCatalogServerLaunch)
         refused = IllegalStateException("query", ServerException(497, "Not enough privileges", 403, "q"))
         watcher.look().single().assert().contains("checks nothing").contains("system.role_grants")
         watcher.healthSnapshot().assert().isEqualTo(
@@ -150,9 +150,12 @@ class CatalogInserterWatcherTest {
 
     @Test
     fun `it should ask nothing while no writer is trusted, and look as long as it runs`() {
-        runBlocking { CatalogInserterWatcher(client, listOf("db"), emptySet()).look() }.assert().isEmpty()
+        runBlocking {
+            CatalogInserterWatcher(client, listOf("db"), emptySet(), testCatalogServerLaunch).look()
+        }.assert().isEmpty()
         verify(exactly = 0) { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) }
-        val watcher = CatalogInserterWatcher(client, listOf("db"), setOf("sink"), Duration.ofMillis(1))
+        val watcher =
+            CatalogInserterWatcher(client, listOf("db"), setOf("sink"), testCatalogServerLaunch, Duration.ofMillis(1))
         watcher.stop()
         watcher.isRunning.assert().isFalse()
         watcher.start()
@@ -168,13 +171,13 @@ class CatalogInserterWatcherTest {
     @Test
     fun `it should skip grant scans when no configured database has wow_catalog or databases is empty`(): Unit =
         runBlocking {
-            val emptyDbs = CatalogInserterWatcher(client, emptyList(), setOf("sink"))
+            val emptyDbs = CatalogInserterWatcher(client, emptyList(), setOf("sink"), testCatalogServerLaunch)
             emptyDbs.look().assert().isEmpty()
             emptyDbs.healthSnapshot().grantsReadable.assert().isNull()
             seenSql.assert().isEmpty()
 
             catalogDatabases = ""
-            val noCatalog = CatalogInserterWatcher(client, listOf("db1", "db2"), setOf("sink"))
+            val noCatalog = CatalogInserterWatcher(client, listOf("db1", "db2"), setOf("sink"), testCatalogServerLaunch)
             noCatalog.look().assert().isEmpty()
             noCatalog.healthSnapshot().grantsReadable.assert().isNull()
             seenSql.count { "system.tables" in it }.assert().isEqualTo(1)

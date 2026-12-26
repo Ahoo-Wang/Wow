@@ -34,8 +34,6 @@ object RequestContextRules {
 
     private const val HTTP = "edge/http/src/main/kotlin/me/ahoo/wow/http"
     private const val HOST = "host/spring-boot/src/main/kotlin/me/ahoo/wow/spring/boot"
-    private const val CATALOG =
-        "platform/analytics/catalog/server/src/main/kotlin/me/ahoo/wow/analytics/catalog/server"
 
     /**
      * The calls, as [detached] names them, that need nothing of a request's context or are given it another way: each
@@ -60,9 +58,6 @@ object RequestContextRules {
             "one batch of signals, of many commands",
         "$HOST/http/PeerDiscoveries.kt collectLate: launch" to "one lookup of DNS, shared by every caller",
         "$HOST/http/PeerDiscoveries.kt lookUp: async" to "one lookup of DNS, shared by every caller",
-        "$CATALOG/CatalogInserterWatcher.kt start: launch" to "the node's own loop",
-        "$CATALOG/CatalogWatcher.kt start: launch" to "the node's own loop",
-        "$CATALOG/DatasetPublicationWatcher.kt start: launch" to "the node's own loop",
         "platform/console-relay/src/main/kotlin/me/ahoo/wow/platform/console/relay/HttpRelay.kt cancelBody: subscribe" to
             "cancels a discarded or unwritten upstream response body to release its Netty connection and buffers",
         "query/query/src/main/kotlin/me/ahoo/wow/query/admission/AdaptiveQueryLimit.kt start: launch" to

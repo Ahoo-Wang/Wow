@@ -27,6 +27,7 @@ import me.ahoo.wow.analytics.catalog.domain.warehouse.TrustedWriters
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseCatalog
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
+import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.PlatformRoles
 import me.ahoo.wow.api.client.CommandClient
 import me.ahoo.wow.api.read.NodeQueryApi
@@ -43,6 +44,7 @@ import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.policy.ReadAuthorizer
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.runtime.admission.ServiceRouteAuthorizer
+import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.spring.boot.security.DevelopmentCallerResolver
 import me.ahoo.wow.spring.boot.security.SignedInCallerResolver
 import org.springframework.beans.factory.ObjectProvider
@@ -184,15 +186,18 @@ class AnalyticsCatalogConfiguration {
 
     /** Warns of the accounts outside the trusted writers that may insert into a database's `wow_catalog`. */
     @Bean
+    @OptIn(WowSpi::class)
     @ConditionalOnProperty(prefix = ClickHouseClients.PREFIX, name = ["endpoint"])
     fun catalogInserterWatcher(
         client: ObjectProvider<Client>,
         catalog: WarehouseCatalog,
         properties: AnalyticsCatalogProperties,
+        node: ObjectProvider<ServiceNode>,
     ): CatalogInserterWatcher = CatalogInserterWatcher(
         client.getObject(),
         catalog.databases,
         properties.trustedWriters.filterValues { it.isNotEmpty() }.keys.toSet(),
+        launch = { loop, round -> node.getObject().launchWorker(loop, round) },
     )
 
     @Bean
@@ -258,18 +263,21 @@ class AnalyticsCatalogConfiguration {
         )
 
     @Bean
+    @OptIn(WowSpi::class)
     @ConditionalOnProperty(prefix = DATASETS, name = ["serving.enabled"], matchIfMissing = true)
     fun datasetPublicationWatcher(
         queries: ObjectProvider<NodeQueryApi>,
         datasets: QueryDatasets,
         properties: AnalyticsCatalogProperties,
         meters: ObjectProvider<MeterRegistry>,
+        node: ObjectProvider<ServiceNode>,
     ): DatasetPublicationWatcher {
         val watcher = DatasetPublicationWatcher(
             { queries.getObject() },
             datasets,
             properties.datasets.refreshInterval,
             properties.datasets.reconcileInterval,
+            launch = { loop, round -> node.getObject().launchWorker(loop, round) },
         )
         meters.ifAvailable?.let { registry ->
             Gauge.builder(DATASETS_SYNC_AGE, watcher) { watcher.syncAge() }
@@ -318,17 +326,20 @@ class AnalyticsCatalogConfiguration {
     }
 
     @Bean
+    @OptIn(WowSpi::class)
     @ConditionalOnProperty(prefix = AnalyticsCatalogProperties.PREFIX, name = ["watch.enabled"], matchIfMissing = true)
     fun catalogWatcher(
         catalog: WarehouseCatalog,
         commands: ObjectProvider<CommandClient>,
         properties: AnalyticsCatalogProperties,
         queries: ObjectProvider<NodeQueryApi>,
+        node: ObjectProvider<ServiceNode>,
     ): CatalogWatcher = CatalogWatcher(
         catalog,
         { commands.getObject() },
         properties.refreshInterval,
         QueriedCatalogSources { queries.getObject() },
+        launch = { loop, round -> node.getObject().launchWorker(loop, round) },
     )
 
     /** The settings under `wow.clickhouse`, keys relative to it, as the Sink and the dataset backend read them. */

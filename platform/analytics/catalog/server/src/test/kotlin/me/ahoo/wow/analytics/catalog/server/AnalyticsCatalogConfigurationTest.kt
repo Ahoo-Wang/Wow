@@ -40,6 +40,7 @@ import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.platform.console.ConsoleProperties
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
+import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.test.answeringCommandClient
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -108,7 +109,12 @@ class AnalyticsCatalogConfigurationTest {
     fun `the accounts trusted for a context should be the writers the grants are held to`() {
         val client = mockk<Client>()
         val nobody = AnalyticsCatalogProperties(trustedWriters = linkedMapOf("idle" to mutableListOf()))
-        val watcher = configuration.catalogInserterWatcher(provider(client), WarehouseCatalog.NONE, nobody)
+        val watcher = configuration.catalogInserterWatcher(
+            provider(client),
+            WarehouseCatalog.NONE,
+            nobody,
+            provider(mockk<ServiceNode>()),
+        )
         // Nobody is trusted: it asks the server nothing, which this client would refuse.
         runBlocking { watcher.look() }.assert().isEmpty()
         val trusting = AnalyticsCatalogProperties(trustedWriters = linkedMapOf("sink" to mutableListOf("shop")))
@@ -128,7 +134,8 @@ class AnalyticsCatalogConfigurationTest {
             configuration.catalogInserterWatcher(
                 provider(client),
                 catalog,
-                trusting
+                trusting,
+                provider(mockk<ServiceNode>()),
             ).look()
         }.assert().isEmpty()
         asked.assert().contains(listOf("a", "b"))
@@ -154,6 +161,7 @@ class AnalyticsCatalogConfigurationTest {
             QueryDatasets(),
             properties,
             provider(registry),
+            provider(mockk<ServiceNode>()),
         )
         registry.get("wow.analytics.catalog.datasets.sync.age").gauge().value().isNaN().assert().isTrue()
         registry.get("wow.analytics.catalog.datasets.publication.lag").gauge().value().assert().isEqualTo(0.0)
@@ -177,6 +185,7 @@ class AnalyticsCatalogConfigurationTest {
             QueryDatasets(),
             properties,
             provider<io.micrometer.core.instrument.MeterRegistry>(null),
+            provider(mockk<ServiceNode>()),
         ).synced.assert().isFalse()
     }
 
@@ -213,7 +222,13 @@ class AnalyticsCatalogConfigurationTest {
                 error("the warehouse is down")
             }
         }
-        val watcher = CatalogWatcher(failing, { mockk<CommandClient>() }, Duration.ofMillis(10)) { _, _ -> emptySet() }
+        val watcher = CatalogWatcher(
+            failing,
+            { mockk<CommandClient>() },
+            Duration.ofMillis(10),
+            CatalogSources { _, _ -> emptySet() },
+            testCatalogServerLaunch,
+        )
         watcher.phase.assert().isEqualTo(org.springframework.context.SmartLifecycle.DEFAULT_PHASE)
         watcher.isRunning.assert().isFalse()
         watcher.start()
@@ -243,6 +258,22 @@ class AnalyticsCatalogConfigurationTest {
             factory.destroy()
         }
     }
+
+    private fun testCatalogWatcher(
+        catalog: WarehouseCatalog = WarehouseCatalog.NONE,
+        commands: () -> CommandClient = { mockk<CommandClient>() },
+        interval: Duration = Duration.ofSeconds(1),
+        clock: () -> Long = System::nanoTime,
+        wallClock: Clock = Clock.systemUTC(),
+    ): CatalogWatcher = CatalogWatcher(
+        catalog = catalog,
+        commands = commands,
+        interval = interval,
+        sources = CatalogSources { _, _ -> emptySet() },
+        launch = testCatalogServerLaunch,
+        clock = clock,
+        wallClock = wallClock,
+    )
 
     @Test
     fun `catalogWatch health indicator reports DEGRADED for failing databases and tables and recovers to UP`(): Unit =
@@ -282,11 +313,9 @@ class AnalyticsCatalogConfigurationTest {
                     else -> call.committed(ref = ref)
                 }
             }
-            val watcher = CatalogWatcher(
+            val watcher = testCatalogWatcher(
                 catalog = catalog,
                 commands = { commands },
-                interval = Duration.ofSeconds(1),
-                sources = CatalogSources { _, _ -> emptySet() },
                 clock = { nowNanos },
                 wallClock = Clock.fixed(fixedAt, ZoneOffset.UTC),
             )
@@ -327,12 +356,7 @@ class AnalyticsCatalogConfigurationTest {
     @Test
     fun `catalogWatch health indicator reports DEGRADED for unreadable grants or untrusted inserters and recovers to UP`(): Unit =
         runBlocking {
-            val watcher = CatalogWatcher(
-                WarehouseCatalog.NONE,
-                { mockk<CommandClient>() },
-                Duration.ofSeconds(1),
-                CatalogSources { _, _ -> emptySet() },
-            )
+            val watcher = testCatalogWatcher()
             val cleanGrant =
                 """{"user_name":"sink","role_name":null,"database":"db_a","table":null,"column":null,"is_partial_revoke":0}"""
             val rogueGrant =
@@ -353,7 +377,8 @@ class AnalyticsCatalogConfigurationTest {
                     CompletableFuture.completedFuture(response)
                 }
             }
-            val inserterWatcher = CatalogInserterWatcher(clickHouse, listOf("db_a"), setOf("sink"))
+            val inserterWatcher =
+                CatalogInserterWatcher(clickHouse, listOf("db_a"), setOf("sink"), testCatalogServerLaunch)
             val indicator = configuration.catalogWatchHealthIndicator(watcher, provider(inserterWatcher))
 
             indicator.health(true)!!.let { health ->

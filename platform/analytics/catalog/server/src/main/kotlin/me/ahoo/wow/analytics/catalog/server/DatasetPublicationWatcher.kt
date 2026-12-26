@@ -11,19 +11,17 @@
  * limitations under the License.
  */
 
+@file:OptIn(WowSpi::class)
+
 package me.ahoo.wow.analytics.catalog.server
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.toList
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistribution
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetStatus
@@ -32,6 +30,7 @@ import me.ahoo.wow.analytics.catalog.client.Publication
 import me.ahoo.wow.analytics.catalog.client.PublicationCodec
 import me.ahoo.wow.analytics.catalog.client.PublicationStorage
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetState
+import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.dsl.listQuery
 import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.read.NodeQueryApi
@@ -39,6 +38,7 @@ import me.ahoo.wow.api.read.Snapshot
 import me.ahoo.wow.api.read.snapshots
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
+import me.ahoo.wow.spi.Fatals
 import org.springframework.context.SmartLifecycle
 import java.time.Clock
 import java.time.Duration
@@ -70,6 +70,7 @@ class DatasetPublicationWatcher(
     private val datasets: QueryDatasets,
     private val interval: Duration,
     private val reconcileInterval: Duration,
+    private val launch: (loop: String, round: suspend () -> Boolean) -> Job,
     private val clock: Clock = Clock.systemUTC(),
 ) : SmartLifecycle {
     private data class AppliedPublication(
@@ -86,7 +87,8 @@ class DatasetPublicationWatcher(
     private val shadowing = HashSet<DatasetName>()
     private var watermark = 0L
     private var lastFull = 0L
-    private var scope: CoroutineScope? = null
+
+    @Volatile
     private var job: Job? = null
 
     @Volatile
@@ -236,6 +238,7 @@ class DatasetPublicationWatcher(
             @Suppress("TooGenericExceptionCaught") // Isolate any build/decode failure so later datasets still sync.
             failure: Exception,
         ) {
+            rethrowIfFatal(failure)
             recordRefused(name, target.version, failure)
             return withhold(name, publication, target, revision, protection = false)
         }
@@ -256,6 +259,7 @@ class DatasetPublicationWatcher(
             @Suppress("TooGenericExceptionCaught") // One dataset's refusal must not stop the others from syncing.
             failure: Exception,
         ) {
+            rethrowIfFatal(failure)
             recordRefused(name, target.version, failure)
             false
         }
@@ -290,6 +294,7 @@ class DatasetPublicationWatcher(
             @Suppress("TooGenericExceptionCaught") // Fallback to removal when putting the unavailable dataset fails.
             failure: Exception,
         ) {
+            rethrowIfFatal(failure)
             val removed = try {
                 datasets.remove(name).also { applied.remove(name) }
             } catch (cancelled: CancellationException) {
@@ -298,6 +303,7 @@ class DatasetPublicationWatcher(
                 @Suppress("TooGenericExceptionCaught") // Keep applied[name] so later retire/reconcile retries removal.
                 removeFailure: Exception,
             ) {
+                rethrowIfFatal(removeFailure)
                 logger.warn(removeFailure) { "Dataset $name could not be withdrawn after unavailable put failed." }
                 false
             }
@@ -317,6 +323,7 @@ class DatasetPublicationWatcher(
         @Suppress("TooGenericExceptionCaught") // One dataset's refusal must not stop the others from syncing.
         failure: Exception,
     ) {
+        rethrowIfFatal(failure)
         recordRefused(name, 0, failure)
         false
     }
@@ -350,11 +357,15 @@ class DatasetPublicationWatcher(
         refused = refusedVersions.mapValues { (_, entry) -> entry.second }
     }
 
+    private fun rethrowIfFatal(failure: Throwable) {
+        Fatals.fatalIn(failure)?.let { throw it }
+    }
+
+    @Synchronized
     override fun start() {
-        val started = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        scope = started
-        job = started.launch {
-            while (isActive) {
+        if (isRunning) return
+        job = launch(WORKER) {
+            withContext(Dispatchers.IO) {
                 try {
                     sync()
                 } catch (cancelled: CancellationException) {
@@ -363,22 +374,26 @@ class DatasetPublicationWatcher(
                     @Suppress("TooGenericExceptionCaught") // Any failure of a read is tried again at the next.
                     failure: Exception,
                 ) {
+                    rethrowIfFatal(failure)
                     logger.warn(failure) { "The datasets' publications could not be read; tried again in $interval." }
                 }
-                delay(interval.toMillis())
             }
+            delay(interval.toMillis())
+            true
         }
     }
 
+    @Synchronized
     override fun stop() {
-        scope?.cancel()
-        scope = null
+        job?.cancel()
         job = null
     }
 
     override fun isRunning(): Boolean = job?.isActive == true
 
     companion object {
+        const val WORKER: String = "dataset publications"
+
         /** Why a dataset that needs revision is unavailable, as its queries are answered: fixed words. */
         const val NEEDS_REVISION: String = "needs revision"
 

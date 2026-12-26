@@ -93,8 +93,14 @@ class DatasetPublicationWatcherTest {
         field("tenant_id") {}
     }
     private val datasets = QueryDatasets(listOf(file))
-    private val watcher =
-        DatasetPublicationWatcher({ api }, datasets, Duration.ofSeconds(5), Duration.ofMinutes(5), clock)
+    private val watcher = DatasetPublicationWatcher(
+        { api },
+        datasets,
+        Duration.ofSeconds(5),
+        Duration.ofMinutes(5),
+        testCatalogServerLaunch,
+        clock,
+    )
 
     @Test
     fun `a node should serve each published version, read incrementally, and drop what is retired or gone`(): Unit =

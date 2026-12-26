@@ -13,6 +13,12 @@
 
 package me.ahoo.wow.analytics.catalog.server
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import me.ahoo.cosec.testkit.IdentityHeader
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
@@ -182,3 +188,14 @@ fun eventually(what: String, timeout: Duration = Duration.ofSeconds(30), conditi
 }
 
 private const val POLL_MILLIS = 100L
+
+private val TEST_CATALOG_SERVER_SCOPE = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+/** Runs a watcher round loop in unit and integration tests without booting a [me.ahoo.wow.runtime.node.ServiceNode]. */
+val testCatalogServerLaunch: (String, suspend () -> Boolean) -> Job = { _, round ->
+    TEST_CATALOG_SERVER_SCOPE.launch {
+        while (isActive && round()) {
+            // Next round runs until round returns false or the job is cancelled.
+        }
+    }
+}
