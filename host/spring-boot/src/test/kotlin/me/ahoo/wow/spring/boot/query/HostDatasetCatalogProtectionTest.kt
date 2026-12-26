@@ -328,55 +328,57 @@ class HostDatasetCatalogProtectionTest {
         }
 
     @Test
-    fun `LKG round trip preserves unknown Field and Sensitivity properties and keeps datasets withheld`(
+    fun `LKG round trip preserves unknown Field, Sensitivity, and MetricFilter properties cleanly across restart`(
         @TempDir tempDir: Path,
     ): Unit = runBlocking {
         val lkg = tempDir.resolve("lkg.json")
         val unknownFieldName = AggregateType("shop", "with_props")
         val unknownSensitiveName = AggregateType("shop", "with_strategy")
-        val feedBody = """
-            {
-              "channel":"stable","cursor":10,"incremental":false,
-              "datasets":[
-                {
-                  "name":"shop.with_props","context":"shop","dataset":"with_props",
-                  "scope":{"tenant":"tenant_id"},
-                  "storage":{"backend":"clickhouse","table":"wow_datasets.with_props"},
-                  "schema":{"fields":{
-                    "tenant_id":{"types":["string"]},
-                    "profile":{"kind":"object","properties":{"phone":{"types":["string"]}}}
-                  }}
-                },
-                {
-                  "name":"shop.with_strategy","context":"shop","dataset":"with_strategy",
-                  "scope":{"tenant":"tenant_id"},
-                  "storage":{"backend":"clickhouse","table":"wow_datasets.with_strategy"},
-                  "schema":{"fields":{
-                    "tenant_id":{"types":["string"]},
-                    "phone":{"types":["string"],"sensitive":{"level":"confidential","strategy":"token"}}
-                  }}
-                }
-              ]
-            }
-        """.trimIndent().toByteArray()
-        val parsed = CatalogFeedReading.read(feedBody)
+        val collisionFieldName = AggregateType("shop", "with_collision")
+        val metricFilterName = AggregateType("shop", "with_metric_filter")
+        fun doc(dataset: String, fields: String, metrics: String = "[]") = """
+            {"name":"shop.$dataset","context":"shop","dataset":"$dataset","scope":{"tenant":"tenant_id"},
+             "storage":{"backend":"clickhouse","table":"wow_datasets.$dataset"},
+             "schema":{"fields":{"tenant_id":{"types":["string"]},$fields}},"metrics":$metrics}
+        """.trimIndent()
+        val entries = listOf(
+            doc("with_props", """"profile":{"kind":"object","properties":{"phone":{"types":["string"]}}}"""),
+            doc(
+                "with_strategy",
+                """"phone":{"types":["string"],"sensitive":{"level":"confidential","strategy":"t"}}""",
+            ),
+            doc("with_collision", """"phone":{"types":["string"],"unknownProperties":{"types":5}}"""),
+            doc(
+                "with_metric_filter",
+                """"status":{"types":["string"]}""",
+                """[{"name":"all_orders","metric":"count"},
+                    {"name":"bad_op","metric":"count","filter":{"field":"status","operator":"NOT_IN","values":["X"]}}]""",
+            ),
+        ).joinToString(",")
+        val parsed = CatalogFeedReading.read(
+            """{"channel":"stable","cursor":10,"incremental":false,"datasets":[$entries]}""".toByteArray(),
+        )
         parsed.unread.assert().isEmpty()
 
         val datasets = QueryDatasets()
         val subscriber = following(datasets, *parsed.feed.datasets.toTypedArray(), lkg = lkg)
-        repeat(2) { subscriber.sync() }
-        listOf(unknownFieldName, unknownSensitiveName).forEach { name ->
+        repeat(4) { subscriber.sync() }
+        listOf(unknownFieldName, unknownSensitiveName, collisionFieldName).forEach { name ->
             datasets[name]!!.unavailable.assert().isEqualTo(HostDatasetCatalogSubscriber.UNREADABLE_PROTECTION)
             subscriber.refused.keys.assert().contains(name)
         }
+        datasets[metricFilterName]!!.unavailable.assert().isNull()
+        datasets[metricFilterName]!!.metrics.map { it.name }.assert().containsExactly("all_orders")
 
         val restarted = QueryDatasets()
         val offline = following(restarted, lkg = lkg)
         offline.initialSync()
         offline.servingLkg.assert().isTrue()
-        listOf(unknownFieldName, unknownSensitiveName).forEach { name ->
+        listOf(unknownFieldName, unknownSensitiveName, collisionFieldName).forEach { name ->
             restarted[name]!!.unavailable.assert().isEqualTo(HostDatasetCatalogSubscriber.UNREADABLE_PROTECTION)
             offline.refused.keys.assert().contains(name)
         }
+        restarted[metricFilterName]!!.unavailable.assert().isNull()
+        restarted[metricFilterName]!!.metrics.map { it.name }.assert().containsExactly("all_orders")
     }
 }

@@ -113,7 +113,7 @@ object DatasetPublicationCodec {
         } catch (unreadable: RuntimeException) {
             return Decoded.Withheld(
                 parseFailureReason(unreadable),
-                unreadable,
+                cause = null,
                 protection = false,
             )
         }
@@ -218,7 +218,7 @@ object DatasetPublicationCodec {
 
     /** Compiles a publication KPI [metric] into a `wow-query-api` [AggregationMetric], or `null` if skipped. */
     internal fun toAggregationMetric(metric: Metric, strictQuantile: Boolean = false): AggregationMetric? {
-        if (metric.name.isBlank()) return null
+        if (metric.name.isBlank() || metric.unknownEntries().isNotEmpty()) return null
         val metricFilter = resolveFilter(metric.filter) ?: return null
         val normalized = metric.metric.lowercase()
         NUMERIC_FUNCTIONS[normalized]?.let { fn ->
@@ -361,7 +361,7 @@ object DatasetPublicationCodec {
 
     private fun resolveFilter(filter: CatalogDatasetPublications.MetricFilter?): FilterExpression? {
         val f = filter ?: return MatchAllFilter
-        if (f.unknownProperties.isNotEmpty()) return null
+        if (f.unknownEntries().isNotEmpty()) return null
         if (f.field.isBlank()) return null
         if (f.value != null && f.values.isNotEmpty()) return null
         return when {
@@ -411,14 +411,14 @@ object DatasetPublicationCodec {
     }
 
     private fun requireFieldProtectionRead(path: String, field: Field) {
-        require(field.unknownProperties.isEmpty()) {
-            "Dataset field [$path] carries unsupported properties ${field.unknownProperties.keys.sorted()}."
+        require(field.unknownEntries().isEmpty()) {
+            "Dataset field [$path] carries unsupported properties ${field.unknownEntries().keys.sorted()}."
         }
         var current = field.items
         var currentPath = "$path.items"
         while (current != null) {
-            require(current.unknownProperties.isEmpty()) {
-                "Dataset field [$currentPath] carries unsupported properties ${current.unknownProperties.keys.sorted()}."
+            require(current.unknownEntries().isEmpty()) {
+                "Dataset field [$currentPath] carries unsupported properties ${current.unknownEntries().keys.sorted()}."
             }
             require(current.sensitive == null) {
                 "Dataset field [$currentPath] cannot declare sensitivity on array items."
@@ -429,6 +429,9 @@ object DatasetPublicationCodec {
     }
 
     private fun requireScope(scope: Scope) {
+        require(scope.unknownEntries().isEmpty()) {
+            "The publication's scope carries unsupported properties ${scope.unknownEntries().keys.sorted()}."
+        }
         val tenant = scope.tenant?.takeIf(String::isNotBlank)
         require((tenant == null) == scope.tenantless) {
             "The publication's scope names a tenant column only when it is not tenantless: " +
@@ -462,8 +465,8 @@ object DatasetPublicationCodec {
     /** How [declared] is protected; null only when no sensitivity block is present. */
     private fun maskOf(field: String, declared: Field): Pair<SensitivityLevel, QueryMask>? {
         val sensitive = declared.sensitive ?: return null
-        require(sensitive.unknownProperties.isEmpty()) {
-            "Dataset field [$field.sensitive] carries unsupported properties ${sensitive.unknownProperties.keys.sorted()}."
+        require(sensitive.unknownEntries().isEmpty()) {
+            "Dataset field [$field.sensitive] carries unsupported properties ${sensitive.unknownEntries().keys.sorted()}."
         }
         val level = requireNotNull(SensitivityLevel.fromWireNameOrConfidential(sensitive.level)) {
             "Dataset field [$field.sensitive.level] must be a non-blank sensitivity level."
@@ -492,6 +495,9 @@ object DatasetPublicationCodec {
             ?: QueryValueKind.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) }
 
     private fun toQueryAccessSource(source: AccessSource): QueryDatasetAccessSource {
+        require(source.unknownEntries().isEmpty()) {
+            "Access source [${source.alias}] carries unsupported properties ${source.unknownEntries().keys.sorted()}."
+        }
         require(source.alias.isNotBlank() && source.context.isNotBlank() && source.aggregate.isNotBlank()) {
             "An access source of the publication has no alias, context or aggregate."
         }

@@ -293,10 +293,82 @@ class CatalogDatasetPublicationsRefusalTest {
             withheld.reason.assert().contains(expectedKey).doesNotContain(marker)
         }
 
-        // Standard DTOs serialize without emitting a synthetic unknownProperties wrapper key.
+        // Standard DTOs serialize without emitting synthetic capture wrapper keys.
         val clean = me.ahoo.wow.spi.json.WowJson.mapper.writeValueAsString(
             descriptor(sensitivity = Sensitivity("confidential")),
         )
-        clean.assert().doesNotContain("unknownProperties")
+        clean.assert().doesNotContain("unknownProperties").doesNotContain("unknownEntries").doesNotContain("captured")
+    }
+
+    @Test
+    fun `literal unknownProperties key cannot clear captured unknown members and unknown Scope or AccessSource keys withhold`() {
+        fun rawDoc(
+            fields: String = """"tenant_id":{"types":["string"]}""",
+            scope: String = """{"tenant":"tenant_id"}""",
+            sources: String = "[]",
+        ) = """
+            {"name":"analytics.orders","context":"analytics","dataset":"orders",
+             "schema":{"fields":{$fields}},"scope":$scope,
+             "storage":{"backend":"clickhouse","table":"wow_datasets.orders"},"accessSources":$sources}
+        """.trimIndent()
+
+        val cases = listOf(
+            rawDoc(
+                """"tenant_id":{"types":["string"]},""" +
+                    """"phone":{"types":["string"],"Sensitive":{"level":"confidential"},"unknownProperties":{}}""",
+            ),
+            rawDoc(
+                """"tenant_id":{"types":["string"]},""" +
+                    """"phone":{"types":["string"],"sensitive":{"level":"display","keepPrefix":3,""" +
+                    """"strategy":"x","unknownProperties":{}}}""",
+            ),
+            rawDoc(""""tenant_id":{"types":["string"]},"phone":{"types":["string"],"unknownProperties":{"types":5}}"""),
+            rawDoc(scope = """{"tenant":"tenant_id","Owner":"owner_id"}"""),
+            rawDoc(sources = """[{"alias":"o","context":"ordering","aggregate":"order","ruleVersion":2}]"""),
+        )
+        cases.forEach { raw ->
+            val decoded = DatasetPublicationCodec.decode(raw.toByteArray())
+            val withheld = decoded as DatasetPublicationCodec.Decoded.Withheld
+            withheld.protection.assert().describedAs(raw).isTrue()
+            (withheld.cause is UnreadableProtectionException).assert().isTrue()
+        }
+    }
+
+    @Test
+    fun `rolling upgrade null unknown members are accepted and UnknownAware equality distinguishes extras`() {
+        val rollingUpgrade = """
+            {
+              "name":"analytics.orders","context":"analytics","dataset":"orders",
+              "schema":{"fields":{
+                "tenant_id":{"types":["string"],"futureFieldProp":null},
+                "phone":{"types":["string"],"sensitive":{"level":"display","futureSensitivityProp":null}}
+              }},
+              "scope":{"tenant":"tenant_id","futureScopeProp":null},
+              "storage":{"backend":"clickhouse","table":"wow_datasets.orders"},
+              "accessSources":[{
+                "alias":"o","context":"ordering","aggregate":"order","role":"PRIMARY",
+                "accessColumnPrefix":"__access_o_","rawAccessColumn":"__access_o__raw",
+                "attributes":[{"name":"region","type":"string"}],
+                "futureSourceProp":null
+              }]
+            }
+        """.trimIndent().toByteArray()
+        (DatasetPublicationCodec.decode(rollingUpgrade) is DatasetPublicationCodec.Decoded.Servable).assert().isTrue()
+
+        val mapper = me.ahoo.wow.spi.json.WowJson.mapper
+        val pairs = listOf(
+            mapper.readValue("""{"types":["string"]}""", Field::class.java) to
+                mapper.readValue("""{"types":["string"],"extra":1}""", Field::class.java),
+            mapper.readValue("""{"level":"display"}""", Sensitivity::class.java) to
+                mapper.readValue("""{"level":"display","extra":1}""", Sensitivity::class.java),
+            mapper.readValue("""{"tenant":"t"}""", Scope::class.java) to
+                mapper.readValue("""{"tenant":"t","extra":1}""", Scope::class.java),
+            mapper.readValue("""{"alias":"o","context":"c","aggregate":"a"}""", AccessSource::class.java) to
+                mapper.readValue("""{"alias":"o","context":"c","aggregate":"a","extra":1}""", AccessSource::class.java),
+        )
+        pairs.forEach { (plain, extra) ->
+            (plain == extra).assert().isFalse()
+            (plain.hashCode() != extra.hashCode()).assert().isTrue()
+        }
     }
 }

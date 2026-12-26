@@ -533,7 +533,10 @@ class DatasetPublicationCodecTest {
                 {"name":"bad_filter_path","metric":"count","filter":{"field":"bad..filter","value":"x"}},
                 {"name":"orders","metric":"avg","field":"amount"},
                 {"name":"unknown_op_in","metric":"count","filter":{"field":"status","operator":"NOT_IN","values":["X"]}},
+                {"name":"unknown_op_collision","metric":"count","filter":{"field":"status","operator":"NOT_IN","values":["X"],"unknownProperties":{}}},
                 {"name":"unknown_op_gt","metric":"count","filter":{"field":"amount","op":"gt","value":10}},
+                {"name":"unknown_metric_key","metric":"count","filters":[{"field":"status","value":"PAID"}]},
+                {"name":"future_null_members","metric":"count","futureMetricProp":null,"filter":{"field":"status","value":"PAID","futureFilterProp":null}},
                 {"name":"total_amount","metric":"sum","field":"amount"}
               ]
             }
@@ -541,7 +544,8 @@ class DatasetPublicationCodecTest {
         lateinit var decoded: DatasetPublicationCodec.Decoded
         val warnings = captureWarnings { decoded = DatasetPublicationCodec.decode(raw) }
         val servable = decoded as DatasetPublicationCodec.Decoded.Servable
-        servable.dataset.metrics.map { it.name }.assert().containsExactly("orders", "total_amount")
+        servable.dataset.metrics.map { it.name }.assert()
+            .containsExactly("orders", "future_null_members", "total_amount")
         servable.skippedKpis.assert().containsExactly(
             "__wow_total",
             "gmv.total",
@@ -549,9 +553,22 @@ class DatasetPublicationCodecTest {
             "bad_filter_path",
             "orders",
             "unknown_op_in",
+            "unknown_op_collision",
             "unknown_op_gt",
+            "unknown_metric_key",
         )
-        warnings.assert().hasSize(7)
+        warnings.assert().hasSize(9)
+
+        val filterType = CatalogDatasetPublications.MetricFilter::class.java
+        val mf1 = WowJson.mapper.readValue("""{"field":"status","value":"PAID"}""", filterType)
+        val mf2 = WowJson.mapper.readValue("""{"field":"status","value":"PAID","op":"ne"}""", filterType)
+        (mf1 == mf2).assert().isFalse()
+        (mf1.hashCode() != mf2.hashCode()).assert().isTrue()
+
+        val m1 = WowJson.mapper.readValue("""{"name":"orders","metric":"count"}""", Metric::class.java)
+        val m2 = WowJson.mapper.readValue("""{"name":"orders","metric":"count","extra":1}""", Metric::class.java)
+        (m1 == m2).assert().isFalse()
+        (m1.hashCode() != m2.hashCode()).assert().isTrue()
     }
 
     @Test
@@ -580,6 +597,7 @@ class DatasetPublicationCodecTest {
             """{"broken": $marker}""".toByteArray(),
         ) as DatasetPublicationCodec.Decoded.Withheld
         withheld.protection.assert().isFalse()
+        withheld.cause.assert().isNull()
         withheld.reason.assert().startsWith("tools.jackson.").doesNotContain(marker)
 
         fun failure(loc: tools.jackson.core.TokenStreamLocation?) =
