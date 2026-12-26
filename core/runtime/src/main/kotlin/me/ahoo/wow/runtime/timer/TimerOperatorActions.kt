@@ -122,7 +122,8 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
             claimed = claim
             val firedResult = fireDetailed(claim, now?.toEpochMilli(), realNow).also { sent = it }
             if (firedResult.failed != null) {
-                val failed = putBack(claim, restored, reasonOf(firedResult))
+                val reason = reasonOf(firedResult)
+                val failed = putBack(claim, restored, reason)
                 claimed = null
                 offered = failed
                 return TimerTriggerResult(
@@ -131,9 +132,9 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
                     key = key,
                     now = effectiveInstant,
                     timerId = loaded.id,
-                    timerStatus = failed.status,
+                    timerStatus = failed?.status ?: restored.status,
                     commands = listOf(firedResult.command),
-                    reason = failed.outcome,
+                    reason = failed?.outcome ?: reason,
                 )
             }
             val next = runner.fired(claim, checkNotNull(firedResult.outcome).value, runner.clock.millis(), probe)
@@ -162,11 +163,11 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
                 commands = listOf(firedResult.command),
             )
         } catch (cancelled: CancellationException) {
-            offered = if (claimed == null) restored else putBackAfter(cancelled, claimed, restored)
+            offered = putBackAfter(cancelled, claimed, restored)
             throw cancelled
         } catch (failure: Exception) {
             Fatals.fatalIn(failure)?.let { throw it }
-            offered = if (claimed == null) restored else putBackAfter(failure, claimed, restored)
+            offered = putBackAfter(failure, claimed, restored)
             return TimerTriggerResult(
                 status = TriggerStatus.FAILED,
                 owner = owner,
@@ -192,16 +193,23 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
      * be unknown, so a manual run of the slot waits for the slot's own tick (#9014). Never cut by the fire's
      * cancellation (its caller gone), which may come after its send reached the target.
      */
-    private suspend fun putBack(claimed: Timer, restored: Timer, reason: String): Timer =
-        restored.copyWith(outcome = reason).also {
-            withContext(NonCancellable) { runner.store.settle(listOf(TimerChange(claimed, it))) }
+    private suspend fun putBack(claimed: Timer, restored: Timer, reason: String): Timer? {
+        val next = restored.copyWith(outcome = reason)
+        val written = withContext(NonCancellable) {
+            runner.store.settle(listOf(TimerChange(claimed, next))).single()
         }
+        return next.takeIf { written }
+    }
 
     /** [putBack] after [failure], which the fire ends with whatever this one fails with but a fatal error. */
-    private suspend fun putBackAfter(failure: Exception, claimed: Timer, restored: Timer): Timer? =
-        runCatching { putBack(claimed, restored, runner.classification.reasonOf(failure)) }
-            .onFailure { failed -> Fatals.fatalIn(failed)?.let { throw it } }
-            .getOrElse { restored }
+    private suspend fun putBackAfter(failure: Exception, claimed: Timer?, restored: Timer): Timer? =
+        if (claimed == null) {
+            restored
+        } else {
+            runCatching { putBack(claimed, restored, runner.classification.reasonOf(failure)) }
+                .onFailure { failed -> Fatals.fatalIn(failed)?.let { throw it } }
+                .getOrElse { restored }
+        }
 
     /** Why a fire failed: its command's error, else its failure as the node classifies it. */
     private fun reasonOf(fired: TimerFireResult): String =

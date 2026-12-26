@@ -77,13 +77,15 @@ internal class TimerPart(val partition: Int, loop: TimerLoop, private val timeSo
         retrying.entries.removeIf { (id, timer) ->
             val fresh = listed[id]
             when {
-                fresh != null -> timer.dueAt <= until && fresh.dueAt >= timer.dueAt
+                fresh != null -> fresh.slot > timer.slot || (timer.dueAt <= until && fresh.dueAt >= timer.dueAt)
                 id in sending -> false
                 !truncated -> timer.dueAt <= until
                 else -> timer.dueAt < coveredUntil
             }
         }
-        due.filterNot { it.id in sending || retrying.containsKey(it.id) }.forEach(wheel::add)
+        // Never let retrying block a store-listed row from entering the wheel (e.g. a recurring slot advanced on
+        // another node, a lapsed claim, or a failed put-back): retrying serves only the overdue gauge.
+        due.filterNot { it.id in sending }.forEach(wheel::add)
     }
 
     /**
@@ -156,6 +158,18 @@ internal class TimerPart(val partition: Int, loop: TimerLoop, private val timeSo
     /** Drops delayed-retry entries for [owner]'s cancelled timer (or all of [owner]'s timers when [key] is null). */
     fun cancelled(owner: AggregateRef, key: String?) {
         retrying.values.removeIf { it.owner == owner && (key == null || it.key == key) }
+    }
+
+    /**
+     * The conditional claim for [loaded] lost its race: stops tracking it as in-flight, and clears any matching
+     * retrying entry only if it is no newer than [loaded] (so a stale loaded row cannot drop a newer retry).
+     */
+    fun claimLost(loaded: Timer) {
+        sending.remove(loaded.id)
+        taken.remove(loaded.id)
+        retrying.computeIfPresent(loaded.id) { _, held ->
+            if (held.slot > loaded.slot || held.dueAt > loaded.dueAt) held else null
+        }
     }
 
     /** The timer [id] is not sent, for the store failed its claim or settle: still due until the next [load]. */

@@ -14,6 +14,7 @@
 package me.ahoo.wow.runtime.timer
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.kernel.schedule.ScheduleSlots
@@ -256,6 +257,129 @@ class OverdueTimersTest : TimerRunnerFixtures() {
         advanceRounds(2)
         runner.overdue().assert().isEqualTo(1500.milliseconds)
     }
+
+    @Test
+    fun `a recurring cron timer advanced by another node during long backoff should evict retrying and keep firing`():
+        Unit = runTimerTest {
+        val cron = ScheduleRule.Cron("0/5 * * * * *")
+        val firstDue = ScheduleSlots.firstDue(cron, clock.millis())
+        moveTo(firstDue)
+        answers["tick"] = IllegalStateException("The target refuses it.")
+        store.put(recurring("tick", cron, firstDue))
+        val runner = runner(timers = timers, loop = loop(maxAttempts = 8))
+        runner.startPartition(0)
+        // Drive backoff to 8s (> 5s cron interval, > 1s lookahead): dueAt = firstDue + 1s + 2s + 4s + 8s = firstDue + 15s.
+        awaitUntil { status("tick").attempts == 1 }
+        clock.advance(1.seconds)
+        awaitUntil { status("tick").attempts == 2 }
+        clock.advance(2.seconds)
+        awaitUntil { status("tick").attempts == 3 }
+        clock.advance(4.seconds)
+        awaitUntil { status("tick").attempts == 4 }
+        // Held in retrying with dueAt = now + 8s (firstDue + 15s); latest coalesced slot was firstDue + 5s (2s overdue).
+        advanceRounds(2)
+        runner.overdue().assert().isEqualTo(2.seconds)
+
+        // Another node fires the timer after target recovers, advancing to next slot (firstDue + 10s < firstDue + 15s).
+        answers.remove("tick")
+        val current = status("tick")
+        val advanced = checkNotNull(ScheduleSlots.afterFired(current, clock.millis()))
+        store.settle(listOf(me.ahoo.wow.spi.timer.TimerChange(current, advanced))).single().assert().isTrue()
+
+        // Advance to the new slot's due time (before the old 8s retry time): owner must evict retrying and fire it!
+        moveTo(advanced.dueAt)
+        awaitUntil { status("tick").slot > advanced.slot }
+        runner.overdue().assert().isEqualTo(Duration.ZERO)
+    }
+
+    @Test
+    fun `another node's lapsed claim during long backoff should still be taken over and fired by the owner`():
+        Unit = runTimerTest {
+        answers["pay"] = IllegalStateException("The target refuses it.")
+        store.put(timer("pay"))
+        val runner = runner(timers = timers, loop = loop(maxAttempts = 8))
+        runner.startPartition(0)
+        awaitUntil { status("pay").attempts == 1 }
+        clock.advance(1.seconds)
+        awaitUntil { status("pay").attempts == 2 }
+        clock.advance(2.seconds)
+        awaitUntil { status("pay").attempts == 3 }
+        // Held in retrying with 4s backoff (> 1s lookahead, > 2s claim TTL).
+        advanceRounds(2)
+        runner.overdue().assert().isEqualTo(3.seconds)
+
+        // Non-owner node claims pay (FIRING, deadline = now + 2s < old retry dueAt = now + 4s) and crashes.
+        val current = status("pay")
+        val lapsed = current.copyWith(
+            status = TimerStatus.FIRING,
+            dueAt = clock.millis() + CLAIM.inWholeMilliseconds,
+        )
+        store.settle(listOf(me.ahoo.wow.spi.timer.TimerChange(current, lapsed))).single().assert().isTrue()
+
+        // Target recovers and the claim lapses at +2s (before +4s retry): owner must take over and fire it!
+        answers.remove("pay")
+        clock.advance(CLAIM)
+        awaitUntil { status("pay").status == TimerStatus.FIRED }
+        awaitUntil { runner.overdue() == Duration.ZERO }
+    }
+
+    @Test
+    fun `a failed fireNow whose putBack write fails should still recover via lapsed claim and fire`(): Unit =
+        runTimerTest {
+            answers["pay"] = IllegalStateException("The target refuses it.")
+            store.put(timer("pay"))
+            val runner = runner(timers = timers, loop = loop(maxAttempts = 8))
+            runner.startPartition(0)
+            awaitUntil { status("pay").attempts == 1 }
+            clock.advance(1.seconds)
+            awaitUntil { status("pay").attempts == 2 }
+            clock.advance(2.seconds)
+            awaitUntil { status("pay").attempts == 3 }
+            // In 4s backoff (> 1s lookahead, > 2s claim TTL).
+            advanceRounds(2)
+            runner.overdue().assert().isEqualTo(3.seconds)
+
+            // Operator calls fireNow: claim wins, send fails, then putBack write fails (store stays FIRING until +2s).
+            gates["pay"] = CompletableDeferred()
+            val failingFire = async { runner.fireNow(order("o-1"), "pay") }
+            awaitUntil { status("pay").status == TimerStatus.FIRING }
+            timers.writesDown = true
+            gates.remove("pay")!!.complete(Unit)
+            val result = failingFire.await()
+            result.status.assert().isEqualTo(me.ahoo.wow.runtime.node.TriggerStatus.FAILED)
+
+            // Store and target recover; at claim TTL (+2s < +4s backoff) the owner takes over the lapsed FIRING row.
+            timers.writesDown = false
+            answers.remove("pay")
+            clock.advance(CLAIM)
+            awaitUntil { status("pay").status == TimerStatus.FIRED }
+            awaitUntil { runner.overdue() == Duration.ZERO }
+        }
+
+    @Test
+    fun `a failed fireNow whose timer was cancelled while in flight should not re-add it to retrying`(): Unit =
+        runTimerTest {
+            answers["pay"] = IllegalStateException("The target refuses it.")
+            store.put(timer("pay"))
+            val runner = runner(timers = timers, loop = loop(maxAttempts = 5))
+            runner.startPartition(0)
+            awaitUntil { status("pay").attempts == 1 }
+            clock.advance(1.seconds)
+            awaitUntil { status("pay").attempts == 2 }
+            advanceRounds(2)
+            runner.overdue().assert().isEqualTo(1.seconds)
+
+            // Operator invokes fireNow; while target is in flight, the timer is cancelled in the store.
+            gates["pay"] = CompletableDeferred()
+            val failingFire = async { runner.fireNow(order("o-1"), "pay") }
+            awaitUntil { status("pay").status == TimerStatus.FIRING }
+            store.cancel(order("o-1"), "pay", version = 2)
+            gates.remove("pay")!!.complete(Unit)
+            failingFire.await().status.assert().isEqualTo(me.ahoo.wow.runtime.node.TriggerStatus.FAILED)
+
+            // putBack's settle returned false: retrying must NOT be re-populated with the cancelled timer.
+            runner.overdue().assert().isEqualTo(Duration.ZERO)
+        }
 
     @Test
     fun `while due-timer reads keep failing with nothing known due, overdue should omit 0 until reads recover`():

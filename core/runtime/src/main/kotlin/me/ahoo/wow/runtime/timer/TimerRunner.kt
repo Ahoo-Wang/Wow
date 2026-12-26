@@ -467,7 +467,7 @@ class TimerRunner(
             store.settle(listOf(TimerChange(loaded, claimed))).single()
         }
         if (won != true) {
-            if (won == null) part.missed(loaded.id) else part.done(loaded.id)
+            if (won == null) part.missed(loaded.id) else part.claimLost(loaded)
             part.busy.remove(loaded.id)
             return null
         }

@@ -99,7 +99,15 @@ internal class PartitionRuns(
         val caller = currentCoroutineContext()
         return withContext(NonCancellable) {
             val asked = timeSource.markNow()
-            acquireLease(partition) ?: return@withContext false
+            try {
+                acquireLease(partition) ?: return@withContext false
+            } catch (cancelled: CancellationException) {
+                if (failures != null && caller.isActive) {
+                    failures.record("partition $partition", cancelled)
+                    return@withContext false
+                }
+                throw cancelled
+            }
             // Tracked from now on, so the renewals keep the lease while the partition starts; it takes no command yet.
             val gate = PartitionGate(asked, unrenewedLimit)
             gate.current = !gate.overdue
