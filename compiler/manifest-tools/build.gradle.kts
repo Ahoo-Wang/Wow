@@ -17,6 +17,7 @@ dependencies {
     implementation("jakarta.validation:jakarta.validation-api")
     implementation("tools.jackson.module:jackson-module-kotlin")
     implementation(kotlin("reflect"))
+    implementation(libs.kotlin.metadata.jvm)
     testImplementation("com.fasterxml.jackson.core:jackson-annotations")
     testImplementation("com.fasterxml.jackson.core:jackson-databind")
     // Only for the fixtures that carry swagger's @Schema, which the tools read by name: the main code has none of it.

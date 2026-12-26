@@ -26,7 +26,16 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonUnwrapped
 import com.fasterxml.jackson.annotation.JsonValue
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.Manifest.Companion.schemaRef
+import me.ahoo.wow.manifest.RouteManifest
+import me.ahoo.wow.manifest.ServiceRouteManifest
+import me.ahoo.wow.manifest.StateManifest
+import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.PlanState
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.commandFragment
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.eventFragment
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
@@ -37,10 +46,15 @@ import me.ahoo.wow.spi.json.StateJson
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.PropertyNamingStrategies
 import tools.jackson.databind.annotation.JsonNaming
+import tools.jackson.databind.annotation.JsonSerialize
+import tools.jackson.databind.util.StdConverter
 import java.util.Optional
 import java.beans.Transient as BeansTransient
 
 private typealias AllocationAlias = InternalSerializedPropertiesTest.NestedAllocation
+
+internal val InternalSerializedPropertiesTest.CleanState.extensionProp: Int
+    get() = 1
 
 /**
  * #10571: Manifest generation inspects what Jackson actually writes and reads from [WrittenModels] and warns when a
@@ -83,6 +97,77 @@ class InternalSerializedPropertiesTest {
 
     class UnwrappedNested {
         internal var unwrappedLimit: Int = 0
+    }
+
+    class InternalUnwrappedHolder(val id: String = "1") {
+        @get:JsonUnwrapped
+        internal var address: UnwrappedNested = UnwrappedNested()
+    }
+
+    class WrappedPayment {
+        internal var secretLimit: Int = 0
+    }
+
+    @JvmInline
+    value class Tender(val payment: WrappedPayment)
+
+    class WrappedValueClassState(val id: String = "1") {
+        var tender: Tender = Tender(WrappedPayment())
+        var tenders: List<Tender> = listOf(Tender(WrappedPayment()))
+    }
+
+    class JsonValuePayment(val payment: WrappedPayment = WrappedPayment()) {
+        @JsonValue
+        fun unwrap(): WrappedPayment = payment
+    }
+
+    class PaymentConverter : StdConverter<ConvertedPayment, WrappedPayment>() {
+        override fun convert(value: ConvertedPayment): WrappedPayment = value.payment
+    }
+
+    @JsonSerialize(converter = PaymentConverter::class)
+    class ConvertedPayment(val payment: WrappedPayment = WrappedPayment())
+
+    class WrappedOtherHolder(val id: String = "1") {
+        var jsonValue: JsonValuePayment = JsonValuePayment()
+        var converted: ConvertedPayment = ConvertedPayment()
+    }
+
+    class GrowingBag<T> {
+        @JsonAnyGetter
+        fun entries(): Map<String, GrowingBag<List<T>>> = emptyMap()
+    }
+
+    class AnySetterOnlyRequest(val id: String = "1") {
+        @JsonAnySetter
+        @Suppress("UNUSED_PARAMETER")
+        fun putExtra(key: String, value: AnyGetterNested) = Unit
+    }
+
+    class GrowingBagRoot(val id: String = "1") {
+        val bag: GrowingBag<String> = GrowingBag()
+    }
+
+    class CyclicNode(val id: String = "1") {
+        var next: CyclicNode? = null
+        internal var cycleLimit: Int = 0
+    }
+
+    class GenericBox<T>(val value: T) {
+        internal var boxLimit: Int = 0
+    }
+
+    class GenericAndPlatformState(val id: String = "1") {
+        var box: GenericBox<String> = GenericBox("a")
+        var ref: AggregateRef = AggregateRef(AggregateType("shop", "plan"), "t", "a")
+    }
+
+    class NonAsciiInternalState(val id: String = "1") {
+        // Kotlin compiles `getétat$<module>` (ASCII-only capitalization), which Jackson ignores as a non-getter.
+        internal val état: String = "fr"
+
+        // Non-ASCII non-lowercase initial letter (`getÉtat$<module>`) is serialized by Jackson and warns.
+        internal val État: String = "FR"
     }
 
     class AnyGetterNested {
@@ -270,23 +355,53 @@ class InternalSerializedPropertiesTest {
         @get:JvmName("getShape\$Pin5")
         internal val jvmNamedDollarVal: String = "jvm-named-dollar"
 
-        val shape: Shape = Shape.Pin("p")
+        // Starts with default getter name `getTag`, followed by author-written `$Pin` (not `$<module>`).
+        @get:JvmName("getTag\$Pin")
+        internal val tag: String = "jvm-named-prefix-dollar"
+
+        val wrappedShape: Shape = Shape.Pin("p")
         val javaBean: JavaDollarNamedBean = JavaDollarNamedBean()
+
+        @Suppress("FunctionNaming")
+        fun `getMethod$Dollar`(): String = id
     }
 
     class MangledDollarInternalState(val id: String = "1") {
         internal val `Shape$Pin`: String = "mangled-dollar"
     }
 
-    private fun introspectWarnings(fragment: Manifest): List<String> {
+    private fun introspectWarnings(
+        fragment: Manifest,
+        schemaOverrides: Map<String, String> = emptyMap(),
+    ): List<String> {
         val warnings = mutableListOf<String>()
         SchemaIntrospector(
             javaClass.classLoader,
+            schemaOverrides = schemaOverrides,
             models = WrittenModels(),
             warn = warnings::add,
         ).complete(fragment)
         return warnings
     }
+
+    private fun routeFragment(request: Class<*>? = null, response: Class<*>? = null): Manifest = Manifest(
+        contexts = listOf(
+            ContextManifest(
+                "shop",
+                aggregates = listOf(
+                    AggregateManifest("plan", state = StateManifest(schemaRef(PlanState::class.java.name))),
+                ),
+                routes = listOf(
+                    ServiceRouteManifest(
+                        name = "show",
+                        route = RouteManifest("POST", "/show"),
+                        request = request?.let { mapOf("\$ref" to schemaRef(it.name)) },
+                        response = response?.let { mapOf("\$ref" to schemaRef(it.name)) },
+                    ),
+                ),
+            ),
+        ),
+    )
 
     @Test
     fun `warns on internal var, val, computed val, typealias, and nested classes on states`() {
@@ -295,6 +410,7 @@ class InternalSerializedPropertiesTest {
             it.contains("InvoiceState#invoiceAmountLimit") &&
                 it.contains("invoiceAmountLimit$") &&
                 it.contains("@get:JsonProperty(\"invoiceAmountLimit\") @set:JsonProperty(\"invoiceAmountLimit\")") &&
+                it.contains("(outside persisted state `var`s)") &&
                 !it.contains("InternalSerializedProperty")
         }
         warnings.assert().anyMatch {
@@ -322,30 +438,41 @@ class InternalSerializedPropertiesTest {
         isBoolean.assert().hasSize(1)
         isBoolean.single().let {
             it.property.assert().isEqualTo("isActive")
-            it.getterMangled.assert().isTrue()
-            it.setterMangled.assert().isTrue()
+            it.getterWireName.assert().isNotNull().startsWith("isActive$")
+            it.setterWireName.assert().isNotNull().startsWith("active$")
+            it.formatWarning().assert().contains("isActive$").contains("active$")
         }
     }
 
     @Test
-    fun `warns on internal properties and internal setters on commands, events, and any-getter values`() {
+    fun `warns on internal properties and internal setters on commands, events, routes, and any-getter values`() {
         val commandWarnings = introspectWarnings(commandFragment(OpenInvoice::class.java))
         commandWarnings.assert().anyMatch {
             it.contains("OpenInvoice#commandSecret (internal val)") && it.contains("commandSecret$")
         }
         commandWarnings.assert().anyMatch {
-            it.contains("OpenInvoice#privateSetVar (internal var)") && it.contains("privateSetVar$")
+            it.contains("OpenInvoice#privateSetVar (internal var)") &&
+                it.contains("privateSetVar$") &&
+                it.contains("(outside persisted state `var`s)")
         }
 
-        // An unbacked/getter-ignored `internal set` (including value-class setters) leaks `$<module>` and warns.
-        val setterWarnings = mutableListOf<String>()
-        InternalSerializedProperties.warn(listOf(InternalSetterOnlyHolder::class.java), warn = setterWarnings::add)
-        setterWarnings.assert().hasSize(2)
-        setterWarnings.assert().anyMatch {
+        // On states/commands, UnwrittenReads refuses setter-only internal set and `internal var isX: Boolean`;
+        // on service route payloads, they reach InternalSerializedProperties and warn with both wire names.
+        runCatching { introspectWarnings(stateFragment(IsBooleanHolder::class.java)) }.isFailure.assert().isTrue()
+        runCatching { introspectWarnings(commandFragment(InternalSetterOnlyHolder::class.java)) }
+            .isFailure.assert().isTrue()
+
+        val routeWarnings = introspectWarnings(
+            routeFragment(request = InternalSetterOnlyHolder::class.java, response = IsBooleanHolder::class.java),
+        )
+        routeWarnings.assert().anyMatch {
             it.contains("InternalSetterOnlyHolder#setterOnly has an internal setter") && it.contains("setterOnly$")
         }
-        setterWarnings.assert().anyMatch {
+        routeWarnings.assert().anyMatch {
             it.contains("InternalSetterOnlyHolder#amountOnly has an internal setter") && it.contains("amountOnly-")
+        }
+        routeWarnings.assert().anyMatch {
+            it.contains("IsBooleanHolder#isActive") && it.contains("isActive$") && it.contains("active$")
         }
 
         val eventWarnings = introspectWarnings(eventFragment(InvoiceOpened::class.java))
@@ -357,6 +484,9 @@ class InternalSerializedPropertiesTest {
         anyGetterWarnings.assert().anyMatch {
             it.contains("AnyGetterNested#mapEntryFlag") && it.contains("mapEntryFlag$")
         }
+
+        val anySetterOnly = InternalSerializedProperties.found(listOf(AnySetterOnlyRequest::class.java))
+        anySetterOnly.map { it.where }.assert().containsExactly("${AnyGetterNested::class.java.name}#mapEntryFlag")
     }
 
     @Test
@@ -386,13 +516,67 @@ class InternalSerializedPropertiesTest {
         val partial = InternalSerializedProperties.found(listOf(PartialAccessorCommand::class.java))
         partial.map { it.property }.assert().containsExactlyInAnyOrder("emptyGetterSetter", "notTransient")
         partial.first { it.property == "emptyGetterSetter" }.let {
-            it.getterMangled.assert().isTrue()
-            it.setterMangled.assert().isTrue()
+            it.getterWireName.assert().isNotNull()
+            it.setterWireName.assert().isNotNull()
         }
         partial.first { it.property == "notTransient" }.let {
-            it.getterMangled.assert().isTrue()
-            it.setterMangled.assert().isFalse()
+            it.getterWireName.assert().isNotNull()
+            it.setterWireName.assert().isNull()
         }
+    }
+
+    @Test
+    fun `warns inside value-class, JsonValue, and converter wrappers, cyclic, generic, and non-ASCII properties`() {
+        StateJson.mapper.writeValueAsString(WrappedValueClassState()).assert().contains("secretLimit$")
+        val valueClassWarnings = introspectWarnings(
+            stateFragment(WrappedValueClassState::class.java),
+            schemaOverrides = mapOf(Tender::class.java.name to """{"type":"object"}"""),
+        )
+        valueClassWarnings.assert().hasSize(1)
+        valueClassWarnings.single().assert().contains("WrappedPayment#secretLimit").contains("secretLimit$")
+
+        val boxedOnly = InternalSerializedProperties.found(listOf(WrappedValueClassState::class.java))
+        boxedOnly.map { it.where }.assert().containsExactly("${WrappedPayment::class.java.name}#secretLimit")
+
+        val wrappedOther = introspectWarnings(
+            routeFragment(response = WrappedOtherHolder::class.java),
+            schemaOverrides = mapOf(
+                JsonValuePayment::class.java.name to """{"type":"object"}""",
+                ConvertedPayment::class.java.name to """{"type":"object"}""",
+            ),
+        )
+        wrappedOther.assert().hasSize(1)
+        wrappedOther.single().assert().contains("WrappedPayment#secretLimit").contains("secretLimit$")
+
+        // Growing generic `@JsonAnyGetter` (`Bag<T> -> Bag<List<T>>`) terminates cleanly without StackOverflowError.
+        InternalSerializedProperties.found(listOf(GrowingBagRoot::class.java)).assert().isEmpty()
+
+        // `@JsonUnwrapped internal var` never writes the holder's own mangled name, only inner properties.
+        StateJson.mapper.writeValueAsString(InternalUnwrappedHolder()).assert()
+            .doesNotContain("address$")
+            .contains("unwrappedLimit$")
+        val unwrappedWarnings = introspectWarnings(stateFragment(InternalUnwrappedHolder::class.java))
+        unwrappedWarnings.assert().hasSize(1)
+        unwrappedWarnings.single().assert()
+            .contains("UnwrappedNested#unwrappedLimit")
+            .doesNotContain("address")
+
+        // Cyclic class reports one warning, generic holder warns while platform AggregateRef stays clean.
+        val cyclicWarnings = introspectWarnings(stateFragment(CyclicNode::class.java))
+        cyclicWarnings.assert().hasSize(1)
+        cyclicWarnings.single().assert().contains("CyclicNode#cycleLimit")
+
+        val genericWarnings = introspectWarnings(stateFragment(GenericAndPlatformState::class.java))
+        genericWarnings.assert().hasSize(1)
+        genericWarnings.single().assert().contains("GenericBox#boxLimit")
+
+        // Non-ASCII initial letters: Kotlin capitalizes ASCII 'a'..'z' only, so `getétat$` is ignored by Jackson
+        // while `getÉtat$` is serialized (decapitalized to `état$...`) and warns.
+        val nonAsciiJson = StateJson.mapper.writeValueAsString(NonAsciiInternalState())
+        nonAsciiJson.assert().contains("état$")
+        val nonAsciiWarnings = introspectWarnings(stateFragment(NonAsciiInternalState::class.java))
+        nonAsciiWarnings.assert().hasSize(1)
+        nonAsciiWarnings.single().assert().contains("NonAsciiInternalState#État").contains("état$")
     }
 
     @Test
@@ -412,6 +596,7 @@ class InternalSerializedPropertiesTest {
             .doesNotContain("safeInternalSet$", "valueClassProp$")
         StateJson.mapper.readValue(cleanJson, CleanState::class.java).safeInternalSet.assert().isEqualTo(4)
 
+        CleanState().extensionProp.assert().isEqualTo(1)
         introspectWarnings(stateFragment(CleanState::class.java)).assert().isEmpty()
         introspectWarnings(commandFragment(CleanIgnoredVarsCommand::class.java)).assert().isEmpty()
         introspectWarnings(stateFragment(ProtectedSetState::class.java)).assert().isEmpty()
@@ -419,6 +604,8 @@ class InternalSerializedPropertiesTest {
 
     @Test
     fun `does not warn on author-written dollar names, WRAPPER_OBJECT Shape$Pin, or Java dollar fields`() {
+        StateJson.mapper.writeValueAsString(AuthorDollarNamesState()).assert()
+            .contains("\"tag\$Pin\":\"jvm-named-prefix-dollar\"")
         val warnings = introspectWarnings(stateFragment(AuthorDollarNamesState::class.java))
         warnings.assert().isEmpty()
 

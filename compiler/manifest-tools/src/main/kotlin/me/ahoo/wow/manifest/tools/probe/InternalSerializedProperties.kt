@@ -18,10 +18,13 @@ import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.model.WrittenShapes
 import me.ahoo.wow.manifest.tools.model.attempt
 import me.ahoo.wow.spi.json.StateJson
+import tools.jackson.databind.JavaType
 import tools.jackson.databind.introspect.AnnotatedMethod
 import java.lang.reflect.Method
 import java.util.Collections
 import java.util.IdentityHashMap
+import kotlin.metadata.jvm.KotlinClassMetadata
+import kotlin.metadata.jvm.moduleName
 import kotlin.reflect.KMutableProperty
 import kotlin.reflect.KProperty
 import kotlin.reflect.KVisibility
@@ -31,93 +34,108 @@ import kotlin.reflect.jvm.javaSetter
 import me.ahoo.wow.manifest.tools.model.WrittenNode as Node
 
 /**
- * Warns during Manifest generation when a Kotlin `internal` property (or `internal set`) of a payload class or any
- * nested object it reaches is written or read by Jackson under its `$<module>`-mangled JVM accessor name (#10571).
+ * Warns during Manifest generation when a Kotlin `internal` property (or `internal set` on a payload not already
+ * refused by [UnwrittenReads]) of a payload class or any nested/wrapped object it reaches is written or read by
+ * Jackson under its `$<module>`-mangled JVM accessor name (#10571).
  *
- * Unlike source-level guessing, this inspects the compiled [WrittenModel] that Jackson actually builds, so it only
- * warns on properties whose `$<module>`-mangled JVM getter or setter is actually serialized or deserialized without an
- * explicit wire name (`@get:JsonProperty` / `@set:JsonProperty` / `@get:JsonGetter` / `@set:JsonSetter`). Author-written
- * `$` names (such as a public `` `Shape$Pin` `` property, a polymorphic `WRAPPER_OBJECT` type id, an explicit
- * `@get:JsonProperty("Shape$Pin")`, or a Java member containing `$`) never trigger a warning.
+ * Unlike source-level guessing, this inspects the compiled [WrittenModel] that Jackson actually builds (following
+ * `@JvmInline value class`, `@JsonValue`, converter wrappers, and `@JsonAnyGetter`/`@JsonAnySetter` values via
+ * [ReachedObjects] and [WrappedValues]), and verifies the mangling suffix against the declaring class's actual Kotlin
+ * `@Metadata` module name. Author-written `$` names (such as a public `` `Shape$Pin` `` property, a polymorphic
+ * `WRAPPER_OBJECT` type id, an explicit `@get:JsonProperty("Shape$Pin")`, `@get:JvmName("getShape$Pin")`, or a Java
+ * member containing `$`) and `@JsonUnwrapped` holder properties never trigger a warning.
  */
 internal object InternalSerializedProperties {
-    /** A Kotlin `internal` property [property] of [type] serialized/deserialized under the mangled name [wireName]. */
+    private val MODULE_INVALID = Regex("[^\\p{L}\\p{Digit}]")
+
+    /** A Kotlin `internal` property [property] of [type] serialized/deserialized under module-mangled wire names. */
     data class Found(
         val type: Class<*>,
         val property: String,
-        val wireName: String,
+        val getterWireName: String?,
+        val setterWireName: String?,
         val mutable: Boolean,
-        val getterMangled: Boolean,
-        val setterMangled: Boolean,
     ) {
         val where: String get() = "${type.name}#$property"
 
         fun formatWarning(): String = when {
-            getterMangled && setterMangled ->
-                "$where is serialized and deserialized by Jackson under the module-mangled JSON name '$wireName' " +
-                    "(breaking deserialization if the Gradle module is renamed): make it public (with `private set` " +
-                    "if needed), bind a stable wire name with `@get:JsonProperty(\"$property\") " +
-                    "@set:JsonProperty(\"$property\")`, or mark it `@get:JsonIgnore @set:JsonIgnore` if not persisted."
-            getterMangled -> {
+            getterWireName != null && setterWireName != null -> {
+                val names = if (getterWireName == setterWireName) {
+                    "is serialized and deserialized by Jackson under the module-mangled JSON name '$getterWireName'"
+                } else {
+                    "is serialized as '$getterWireName' and deserialized as '$setterWireName' by Jackson " +
+                        "(module-mangled JSON names)"
+                }
+                "$where $names (breaking deserialization if the Gradle module is renamed): make it public (with " +
+                    "`private set` if needed), bind a stable wire name with `@get:JsonProperty(\"$property\") " +
+                    "@set:JsonProperty(\"$property\")`, or (outside persisted state `var`s) mark it " +
+                    "`@get:JsonIgnore @set:JsonIgnore` if not persisted."
+            }
+            getterWireName != null -> {
                 val kind = if (mutable) "internal var" else "internal val"
-                "$where ($kind) is serialized by Jackson under the module-mangled JSON name '$wireName' (breaking " +
-                    "deserialization if the Gradle module is renamed): make it public, bind a stable wire name with " +
-                    "`@get:JsonProperty(\"$property\")`, or mark it `@get:JsonIgnore` if not persisted."
+                val ignore = if (mutable) {
+                    "(outside persisted state `var`s) mark it `@get:JsonIgnore`"
+                } else {
+                    "mark it `@get:JsonIgnore`"
+                }
+                "$where ($kind) is serialized by Jackson under the module-mangled JSON name '$getterWireName' " +
+                    "(breaking deserialization if the Gradle module is renamed): make it public, bind a stable wire " +
+                    "name with `@get:JsonProperty(\"$property\")`, or $ignore if not persisted."
             }
             else ->
                 "$where has an internal setter deserialized by Jackson under the module-mangled JSON name " +
-                    "'$wireName' (leaking the Gradle module name into the schema and deserializer): use `private " +
+                    "'$setterWireName' (leaking the Gradle module name into the schema and deserializer): use `private " +
                     "set`, bind a stable wire name with `@set:JsonProperty(\"$property\")`, or mark the setter " +
                     "`@set:JsonIgnore`."
         }
     }
 
     /** Emits one warning per affected `(type, property)` reachable from [roots] via [warn]. */
-    fun warn(roots: Collection<Class<*>>, models: WrittenModels = WrittenModels(), warn: (String) -> Unit) {
+    fun warn(roots: Collection<Class<*>>, models: WrittenModels, warn: (String) -> Unit) {
         found(roots, models).forEach { warn(it.formatWarning()) }
     }
 
     /** Every Kotlin `internal` `$<module>`-mangled property reachable from [roots] in [models]. */
     fun found(roots: Collection<Class<*>>, models: WrittenModels = WrittenModels()): List<Found> =
-        Walk().also { walk ->
-            roots.distinct().forEach { root -> walk.walk(models.of(root, StateJson.mapper, StateJson.mapper)) }
-        }.results()
+        Scanner(models).scan(roots)
 
-    private class Walk {
+    private class Scanner(private val models: WrittenModels) {
         private val seenObjects = Collections.newSetFromMap(IdentityHashMap<Node.Object, Boolean>())
+        private val seenModels = HashSet<JavaType>()
+        private val moduleSuffixes = HashMap<Class<*>, String?>()
         private val hits = LinkedHashMap<String, Found>()
 
-        fun walk(model: WrittenModel) = walkNode(model, model.root)
-
-        fun results(): List<Found> = hits.values.toList()
-
-        private fun walkNode(model: WrittenModel, node: Node) {
-            when (node) {
-                is Node.Bean -> walkObject(model, model.objectOf(node))
-                is Node.Array -> walkNode(model, node.element)
-                is Node.Map -> {
-                    walkNode(model, node.key)
-                    walkNode(model, node.value)
-                }
-                is Node.Reference -> walkNode(model, node.content)
-                is Node.Union -> node.branches.forEach { walkNode(model, it.node) }
-                is Node.Object, is Node.Declared, is Node.Scalar, is Node.Enum, is Node.Tree, is Node.Unknown -> Unit
+        fun scan(roots: Collection<Class<*>>): List<Found> {
+            val queue = ArrayDeque<WrittenModel>()
+            roots.distinct().forEach { root ->
+                val model = models.of(root, StateJson.mapper, StateJson.mapper)
+                seenModels.add(model.root.type)
+                queue += model
             }
+            while (queue.isNotEmpty()) {
+                val model = queue.removeFirst()
+                for (owner in ReachedObjects.writtenIn(model)) {
+                    inspectObject(owner)
+                    val setter = owner.anySetterValue ?: continue
+                    if (setter.type == owner.anyGetterValue?.type) continue
+                    if (WrappedValues.entryOf(model, setter) != null && seenModels.add(setter.type)) {
+                        queue += models.of(setter.type, StateJson.mapper, StateJson.mapper)
+                    }
+                }
+            }
+            return hits.values.toList()
         }
 
-        private fun walkObject(model: WrittenModel, owner: Node.Object) {
+        private fun inspectObject(owner: Node.Object) {
             if (!seenObjects.add(owner)) return
-            val type = owner.type.rawClass
-            if (!type.isEnum && !isUnwalked(type)) {
+            if (!isUnwalked(owner.type.rawClass)) {
                 owner.properties.forEach(::inspectProperty)
             }
-            owner.properties.forEach { walkNode(model, it.node) }
-            owner.anyGetterValue?.let { walkNode(model, model.laterAt(it)) }
-            owner.anySetterValue?.let { walkNode(model, model.laterAt(it)) }
         }
 
         private fun inspectProperty(property: Node.Property) {
-            if ('$' !in property.name || hasExplicitName(property)) return
+            // An unwrapped holder's own name is never written to JSON; the inner object's properties are walked.
+            if (property.unwrapped != null || '$' !in property.name || hasExplicitName(property)) return
             val getterHit = if (property.written) mangledAccessorOf(property, isSetter = false) else null
             val setterHit =
                 if (property.read == Node.Read.SETTER) mangledAccessorOf(property, isSetter = true) else null
@@ -126,17 +144,38 @@ internal object InternalSerializedProperties {
             val found = Found(
                 type = representative.first,
                 property = representative.second.name,
-                wireName = property.name,
+                getterWireName = property.name.takeIf { getterHit != null },
+                setterWireName = property.name.takeIf { setterHit != null },
                 mutable = representative.second is KMutableProperty<*>,
-                getterMangled = getterHit != null,
-                setterMangled = setterHit != null,
             )
             hits.merge(key, found) { prev, next ->
                 prev.copy(
-                    getterMangled = prev.getterMangled || next.getterMangled,
-                    setterMangled = prev.setterMangled || next.setterMangled,
+                    getterWireName = prev.getterWireName ?: next.getterWireName,
+                    setterWireName = prev.setterWireName ?: next.setterWireName,
                 )
             }
+        }
+
+        private fun mangledAccessorOf(property: Node.Property, isSetter: Boolean): Pair<Class<*>, KProperty<*>>? {
+            val arity = if (isSetter) 1 else 0
+            val annotated = property.members.filterIsInstance<AnnotatedMethod>()
+                .firstOrNull { it.parameterCount == arity }
+                ?: return null
+            val method = annotated.annotated
+            val moduleSuffix = moduleSuffixOf(method.declaringClass) ?: return null
+            val kprop = kotlinPropertyOf(method, isSetter) ?: return null
+            val visible = if (isSetter) (kprop as KMutableProperty<*>).setter.visibility else kprop.visibility
+            if (visible != KVisibility.INTERNAL) return null
+            val base = if (isSetter) setterBase(kprop.name) else getterBase(kprop.name)
+            if (!isModuleMangled(base, method.name, moduleSuffix)) return null
+            return method.declaringClass to kprop
+        }
+
+        private fun moduleSuffixOf(declaring: Class<*>): String? = moduleSuffixes.computeIfAbsent(declaring) { cls ->
+            val metadata = cls.getAnnotation(Metadata::class.java) ?: return@computeIfAbsent null
+            val kmClass = (attempt { KotlinClassMetadata.readStrict(metadata) } as? KotlinClassMetadata.Class)?.kmClass
+                ?: return@computeIfAbsent null
+            "$" + MODULE_INVALID.replace(kmClass.moduleName ?: "main", "_")
         }
     }
 
@@ -150,52 +189,33 @@ internal object InternalSerializedProperties {
         }
     }
 
-    private fun mangledAccessorOf(property: Node.Property, isSetter: Boolean): Pair<Class<*>, KProperty<*>>? {
-        val arity = if (isSetter) 1 else 0
-        val annotated = property.members.filterIsInstance<AnnotatedMethod>().firstOrNull { it.parameterCount == arity }
-            ?: return null
-        val method = annotated.annotated
-        val kprop = kotlinPropertyOf(method, isSetter) ?: return null
-        val visible = if (isSetter) (kprop as KMutableProperty<*>).setter.visibility else kprop.visibility
-        if (visible != KVisibility.INTERNAL) return null
-        val base = if (isSetter) setterBase(kprop.name) else getterBase(kprop.name)
-        val suffix = mangledSuffix(base, method.name) ?: return null
-        if (!property.internalName.endsWith(suffix)) return null
-        return method.declaringClass to kprop
-    }
-
-    private fun kotlinPropertyOf(method: Method, isSetter: Boolean): KProperty<*>? {
-        val declaring = method.declaringClass
-        if (!declaring.isAnnotationPresent(Metadata::class.java)) return null
-        return attempt {
-            declaring.kotlin.memberProperties.firstOrNull { prop ->
-                if (isSetter) (prop as? KMutableProperty<*>)?.javaSetter == method else prop.javaGetter == method
-            }
+    private fun kotlinPropertyOf(method: Method, isSetter: Boolean): KProperty<*>? = attempt {
+        method.declaringClass.kotlin.memberProperties.firstOrNull { prop ->
+            if (isSetter) (prop as? KMutableProperty<*>)?.javaSetter == method else prop.javaGetter == method
         }
     }
 
     private fun isIsPrefix(name: String): Boolean =
         name.startsWith("is") && name.length > 2 && name[2] !in 'a'..'z'
 
+    /** Matches Kotlin's `JvmAbi` accessor capitalization: only ASCII `'a'..'z'` is uppercased. */
+    private fun capitalizeAscii(name: String): String =
+        if (name[0] in 'a'..'z') name[0].uppercaseChar() + name.substring(1) else name
+
     private fun getterBase(name: String): String =
-        if (isIsPrefix(name)) name else "get" + name.replaceFirstChar(Char::uppercaseChar)
+        if (isIsPrefix(name)) name else "get" + capitalizeAscii(name)
 
     private fun setterBase(name: String): String =
-        if (isIsPrefix(name)) "set" + name.removePrefix("is") else "set" + name.replaceFirstChar(Char::uppercaseChar)
+        if (isIsPrefix(name)) "set" + name.removePrefix("is") else "set" + capitalizeAscii(name)
 
     /**
-     * Extracts Kotlin's `$<module>` mangling suffix from [methodName] after [base] (allowing an optional value-class
-     * `-<hash>` mangling before `$<module>`); null when [methodName] is not Kotlin `$<module>`-mangled.
+     * Whether [methodName] is Kotlin's `$<module>`-mangled accessor for [base] under [moduleSuffix] (allowing an
+     * optional value-class `-<hash>` suffix before [moduleSuffix]).
      */
-    private fun mangledSuffix(base: String, methodName: String): String? {
-        if (!methodName.startsWith(base)) return null
+    private fun isModuleMangled(base: String, methodName: String, moduleSuffix: String): Boolean {
+        if (!methodName.startsWith(base)) return false
         val remainder = methodName.removePrefix(base)
-        val dollar = if (remainder.startsWith('-')) remainder.indexOf('$') else 0
-        return if (dollar in 0 until remainder.lastIndex && remainder[dollar] == '$') {
-            remainder.substring(dollar)
-        } else {
-            null
-        }
+        return remainder == moduleSuffix || (remainder.startsWith('-') && remainder.endsWith(moduleSuffix))
     }
 
     private fun isUnwalked(type: Class<*>): Boolean =

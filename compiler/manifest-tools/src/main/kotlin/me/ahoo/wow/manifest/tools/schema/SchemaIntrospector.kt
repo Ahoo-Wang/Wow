@@ -112,8 +112,9 @@ import tools.jackson.module.kotlin.KotlinModule
  * - A state, an event, a command or a service route's response with an unwrapped member of a prefix or a suffix whose
  *   type unwraps a member of its own fails the generation, naming each path to one ([NestedUnwrapping]): Wow's JSON
  *   writes the inner member's properties without the outer prefix and reads them with it.
- * - A Kotlin `internal` property (or unbacked `internal set`) that Jackson writes or reads under its `$<module>`-mangled
- *   JVM accessor name warns via [warn], naming the property, wire name, and ways out ([InternalSerializedProperties]).
+ * - A Kotlin `internal` property (or setter-only `internal set` on a route payload not already refused by
+ *   [UnwrittenReads]) that Jackson writes or reads under its `$<module>`-mangled JVM accessor name warns via [warn],
+ *   naming the property, wire name, and ways out ([InternalSerializedProperties]).
  */
 internal class SchemaIntrospector(
     private val classLoader: ClassLoader,

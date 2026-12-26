@@ -120,7 +120,7 @@ wow {
 - **Jackson 树**：Jackson 3 `tools.jackson.databind` 的 `ObjectNode`（`{"type":"object"}`）、`ArrayNode` 与 `JsonNode`（`{}`）无需声明。Jackson 2 `com.fasterxml.jackson.databind.JsonNode` 一律拒绝（即使声明了 `schemaOverrides`），因为 Jackson 3 会按其 getter 把它写成普通 bean。
 - **无符号数值的值类**：包装 `UInt`、`ULong`、`UShort`、`UByte` 的 Kotlin `value class` **一律拒绝**（即使声明了 `schemaOverrides`），因为 Jackson 会将其写出为有符号底层值（如 `UInt.MAX_VALUE` 写成 `-1`）且可空形式无法往返。请直接使用无符号类型，或改用包装 `Long`/`String` 的值类。
 - **含连字符的 Kotlin 属性名**（`` val `card-id` ``）：在状态、事件、命令及服务路由响应中，除非标注 `@get:JsonProperty("card-id")`（或改用无连字符属性名配 `@JsonProperty("card-id")`，或 `@JvmField`），否则构建失败——`jackson-module-kotlin` 会在第一个 `-` 处截断 getter 名称。
-- **带模块名改编的 `internal` 属性**：当状态、事件、命令、路由载荷或嵌套类上的 Kotlin `internal` 属性（或无幕后字段/忽略 getter 的 `internal set`）被 Jackson 按 `$<module>` 改编后的 JVM 访问器名（例如 `limit$my_module`）写出或读回时，`generateWowManifestFragment` 会输出一条构建警告，指出该属性、改编后的线上名称与修改方式（改为公开/`private set`、用 `@get:JsonProperty` / `@set:JsonProperty` 绑定稳定名称，或用 `@get:JsonIgnore` / `@set:JsonIgnore` 忽略访问器）。作者主动写出的 `$` 名称（如名称中含 `$` 的公开属性、显式 `@get:JsonProperty("Shape$Pin")` 或 `WRAPPER_OBJECT` 类型标识）不会触发警告。
+- **带模块名改编的 `internal` 属性**：当载荷或其嵌套/包装对象上的 Kotlin `internal` 属性（以及服务路由载荷上未被状态/事件/命令的「只读/不写出成员」规则拒绝的纯 setter `internal set`）被 Jackson 按 `$<module>` 改编后的 JVM 访问器名（例如 `limit$my_module`）写出或读回时，`generateWowManifestFragment` 会输出一条构建警告，指出该属性、改编后的线上名称与修改方式（改为公开/`private set`、用 `@get:JsonProperty` / `@set:JsonProperty` 绑定稳定名称，或在非持久化状态 `var` 场景下用 `@get:JsonIgnore` / `@set:JsonIgnore` 忽略访问器）。作者主动写出的 `$` 名称（如名称中含 `$` 的公开属性、显式 `@get:JsonProperty("Shape$Pin")`、`@get:JvmName("getShape$Pin")` 或 `WRAPPER_OBJECT` 类型标识）以及 `@JsonUnwrapped` 宿主属性不会触发警告。
 
 ### 读不回原值的值类 {#a-value-class-that-does-not-read-back}
 
