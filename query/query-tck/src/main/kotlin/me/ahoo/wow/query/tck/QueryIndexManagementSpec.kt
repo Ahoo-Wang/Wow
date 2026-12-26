@@ -166,6 +166,13 @@ abstract class QueryIndexManagementSpec {
     }
 
     @Test
+    fun `prepare under validate and none creates no storage`() {
+        indexes(Ddl.VALIDATE).prepare(type)
+        indexes(Ddl.NONE).prepare(type)
+        indexNames().assert().isEmpty()
+    }
+
+    @Test
     fun `a planned index should be built once, under a managed name, and never again`() {
         seeded()
         val plan = runBlocking { plan(firstKey) }

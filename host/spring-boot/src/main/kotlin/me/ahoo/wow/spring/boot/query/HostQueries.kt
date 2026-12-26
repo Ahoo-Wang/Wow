@@ -52,7 +52,7 @@ import java.util.concurrent.ConcurrentHashMap
 class StoreQueryRoute(
     val store: String,
     val queries: StoreQueryBindings,
-    val ddl: Ddl = Ddl.AUTO,
+    val ddl: Ddl,
 ) {
     /** Whether the host builds and drops indexes on this route: the store manages them and its `ddl` creates. */
     val buildsIndexes: Boolean get() = ddl.creates && queries.indexes != null

@@ -190,6 +190,14 @@ class MongoEventQueryIndexesTest {
             builds.assert().isNotEmpty()
             builds.map { it.w }.distinct().assert().containsExactly("majority")
             builds.map { it.maxTimeMs }.distinct().assert().containsExactly(null)
+            // Once a log is opened on the store, prepare under validate/none still creates no collection.
+            store.log(type.context, PARTITIONS)
+            val unprepared = AggregateType(type.context, "unprepared")
+            listOf(Ddl.VALIDATE, Ddl.NONE).forEach { ddl ->
+                checkNotNull(MongoQueries(store).events(StoreQueryOptions.of(ddl)).indexes).prepare(unprepared)
+            }
+            database.listCollectionNames().toList().assert()
+                .doesNotContain(MongoQueryIndexes.logCollection(type.context, unprepared.name))
         }
     }
 

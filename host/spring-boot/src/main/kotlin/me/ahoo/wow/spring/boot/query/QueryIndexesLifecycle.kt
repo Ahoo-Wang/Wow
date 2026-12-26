@@ -75,7 +75,7 @@ class QueryIndexesLifecycle(
     /** Runs the builds' worker in the node's background, named, until it is done or the node stops. */
     private val launch: (loop: String, round: suspend () -> Boolean) -> Job,
     /** The key of the `ddl` that applies to a store, by the store's name: `wow.ddl` unless the store sets its own. */
-    private val ddlKeyOf: (store: String?) -> String = { DDL },
+    private val ddlKeyOf: (store: String) -> String = { DDL },
 ) : SmartLifecycle {
     @Volatile
     private var running = false
@@ -214,11 +214,13 @@ class QueryIndexesLifecycle(
         val route = backend.routeOf(type) ?: return@mapNotNull null
         val declarations = QueryIndexDeclaration.of(manifest, type.context, type.name) +
             QueryIndexDeclaration.accessOf(manifest, type.context, type.name)
+        // Always plan snapshot declarations even when indexes == null so invalid @QueryIndex keys still refuse startup.
         target(type, QueryModel.SNAPSHOT, route, declarations)
     }
 
     private fun logTargets(): List<Target> = eventTypes.mapNotNull { type ->
         val route = events.routeOf(type) ?: return@mapNotNull null
+        // Skip unindexed event stores (e.g., Sink-backed indices or memory) before compiling any log index plan.
         if (route.queries.indexes == null || route.queries.binding(type) == null) return@mapNotNull null
         val declarations = QueryIndexDeclaration.accessOf(manifest, type.context, type.name) +
             QueryIndexDeclaration.BUILT_IN_ACCESS

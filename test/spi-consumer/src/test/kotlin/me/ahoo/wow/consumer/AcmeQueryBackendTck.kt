@@ -50,6 +50,7 @@ class AcmeQueryBackendTck : QueryBackendSpec() {
     @Test
     fun `a declared index should be created once and kept`(): Unit = runBlocking {
         val indexes = checkNotNull(queries.indexes)
+        indexes.prepare(type)
         val status = indexPlan("ix_status" to listOf("state.status"))
         val name = indexes.inspect(type, status).missing.single()
         name.assert().startsWith("ix_status" + QueryIndexNames.MARK)

@@ -124,11 +124,24 @@ class PostgresEventQueryIndexesTest {
             manage(Ddl.VALIDATE).missing.assert().containsExactlyInAnyOrderElementsOf(names)
             manage(Ddl.AUTO).created.assert().containsExactlyInAnyOrderElementsOf(names)
             manage(Ddl.VALIDATE).assert().isEqualTo(QueryIndexReport.NONE)
-            // Through the stores' port: what stands, and nothing to drop.
+            // Through the stores' port: what stands, and nothing to drop; prepare under validate/none creates nothing.
             val store = PostgresStore(StoreConfig("events", PostgresStoreProvider.TYPE), PostgresFixture.dataSource)
-            val eventIndexes = checkNotNull(
-                checkNotNull(store.facet<StoreQueries>()).events(StoreQueryOptions.DEFAULT)?.indexes,
-            )
+            store.log(type.context, PARTITIONS)
+            val queries = checkNotNull(store.facet<StoreQueries>())
+            val unprepared = AggregateType(type.context, "unprepared")
+            listOf(Ddl.VALIDATE, Ddl.NONE).forEach { ddl ->
+                checkNotNull(queries.events(StoreQueryOptions.of(ddl))?.indexes).prepare(unprepared)
+            }
+            PostgresFixture.dataSource.connection.use { connection ->
+                connection.prepareStatement("SELECT to_regclass(?) IS NULL").use { query ->
+                    query.setString(1, PostgresEventLogTables(type.context).aggregate(unprepared.name).log)
+                    query.executeQuery().use { rows ->
+                        rows.next()
+                        rows.getBoolean(1).assert().isTrue()
+                    }
+                }
+            }
+            val eventIndexes = checkNotNull(queries.events(StoreQueryOptions.DEFAULT)?.indexes)
             val plan = QueryIndexPlan.of(schema, declarations)
             eventIndexes.inspect(type, plan).assert().isEqualTo(QueryIndexReport.NONE)
             eventIndexes.dropUnplanned(type, plan).assert().isEmpty()

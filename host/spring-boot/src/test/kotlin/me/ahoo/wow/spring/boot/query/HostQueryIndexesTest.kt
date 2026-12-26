@@ -22,6 +22,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.http.ops.QueryIndexDrop
 import me.ahoo.wow.http.query.HttpQueries
+import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
@@ -31,6 +32,7 @@ import me.ahoo.wow.query.admission.QueryBudget
 import me.ahoo.wow.query.backend.QueryBackendStorages
 import me.ahoo.wow.query.engine.ManifestStateSchemas
 import me.ahoo.wow.query.index.QueryIndexPlan
+import me.ahoo.wow.query.memory.InMemoryEventQueryStorage
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
@@ -149,7 +151,7 @@ class HostQueryIndexesTest {
         Job()
     }
 
-    private fun lifecycle(backend: SnapshotQueryBackend, ddlKeyOf: (String?) -> String = { "wow.ddl" }) =
+    private fun lifecycle(backend: SnapshotQueryBackend, ddlKeyOf: (String) -> String = { "wow.ddl" }) =
         QueryIndexesLifecycle(
             manifest,
             listOf(ACCOUNT),
@@ -424,6 +426,61 @@ class HostQueryIndexesTest {
         mixed.reports.keys.assert().containsExactly(ACCOUNT)
         mixed.drop(ACCOUNT).assert().isInstanceOf(QueryIndexDrop.Dropped::class.java)
         mixed.drop(ledger).assert().isNull()
+    }
+
+    @Test
+    fun `an unindexed snapshot store paired with an indexed event log still manages and drops the log's indexes`() {
+        val steps = mutableListOf<String>()
+        var built = false
+        val dropped = mutableListOf<String>()
+        val eventStorage = InMemoryEventQueryStorage.of(InMemoryEventLog(1))
+        val eventBindings = object : StoreQueryBindings {
+            override fun binding(key: AggregateType) = eventStorage.binding(key)
+
+            override val indexes: StoreQueryIndexes = indexCap(
+                prepare = { steps += "prepare $it" },
+                manage = { type, _ ->
+                    steps += "manage $type"
+                    built = true
+                    report(created = listOf("ix_owner"), missing = listOf("ix_owner"), unplanned = listOf("ix_old_log"))
+                },
+                inspect = { type, _ ->
+                    steps += "inspect $type"
+                    if (built) {
+                        report(unplanned = listOf("ix_old_log").filterNot { it in dropped })
+                    } else {
+                        report(missing = listOf("ix_owner"), unplanned = listOf("ix_old_log"))
+                    }
+                },
+                drop = { _, _ -> listOf("ix_old_log").also { dropped += it } },
+            )
+        }
+        val eventBackend = EventQueryBackend.routing { StoreQueryRoute("pg", eventBindings, Ddl.AUTO) }
+        val eventCatalog = QuerySchemaCatalog(
+            QueryBackendStorages(InMemoryQueryStorage(), events = eventBackend.bindings),
+        )
+        val lifecycle = QueryIndexesLifecycle(
+            manifest,
+            listOf(ACCOUNT),
+            routedSnapshots(indexes = null, store = "memory", ddl = Ddl.AUTO),
+            eventCatalog,
+            eventBackend,
+            listOf(ACCOUNT),
+            launch,
+        )
+        val queries = QueryAutoConfiguration.NodeQueries()
+        lifecycle.manages.assert().isTrue()
+        queries.wowQueryIndexDrops(lifecycle).assert().isNotNull()
+        queries.wowQueryIndexesReadiness(lifecycle).assert().isNotNull()
+        lifecycle.start()
+        steps.assert().containsExactly("prepare $ACCOUNT", "inspect $ACCOUNT")
+        lifecycle.reports.assert().isEmpty()
+        lifecycle.eventReports.keys.assert().containsExactly(ACCOUNT)
+        lifecycle.readiness().status.assert().isEqualTo(HealthStatus.DOWN)
+        runBlocking { rounds.single()() }.assert().isFalse()
+        lifecycle.readiness().status.assert().isEqualTo(HealthStatus.UP)
+        (lifecycle.drop(ACCOUNT) as QueryIndexDrop.Dropped).names.assert().containsExactly("ix_old_log")
+        dropped.assert().containsExactly("ix_old_log")
     }
 
     @Test

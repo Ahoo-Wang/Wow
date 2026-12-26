@@ -49,6 +49,7 @@ import java.util.concurrent.ConcurrentHashMap
 class AcmeQueries(private val storage: InMemoryQueryStorage) : StoreQueries {
     private val held = ConcurrentHashMap<AggregateType, Set<String>>()
 
+    // region indexes
     override fun snapshots(options: StoreQueryOptions): StoreQueryBindings = object : StoreQueryBindings {
         override fun binding(key: AggregateType): QueryBackendBinding<QueryBackend> =
             QueryBackendBinding.of(storage.binding(key).backend, AcmeStorageAdapter)
@@ -56,7 +57,6 @@ class AcmeQueries(private val storage: InMemoryQueryStorage) : StoreQueries {
         override val indexes: StoreQueryIndexes = AcmeIndexes(options.indexDdl)
     }
 
-    // region indexes
     private inner class AcmeIndexes(private val ddl: Ddl) : StoreQueryIndexes {
         override fun prepare(type: AggregateType) = Unit
 

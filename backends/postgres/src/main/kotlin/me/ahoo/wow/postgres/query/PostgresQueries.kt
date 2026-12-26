@@ -59,8 +59,9 @@ private class PostgresEventQueries(private val store: PostgresStore, options: St
         }.binding(key)
 
     override val indexes: StoreQueryIndexes = object : StoreQueryIndexes {
-        // The table is created on an aggregate type's first append; an index needs it now.
+        // The table is created on an aggregate type's first append; an index needs it now under `auto`.
         override fun prepare(type: AggregateType) {
+            if (!indexDdl.creates) return
             (store.openedLog(type.context) as? PostgresEventLog)?.createTable(type.name)
         }
 
@@ -160,8 +161,9 @@ private class PostgresSnapshotQueries(
     override fun binding(key: AggregateType): QueryBackendBinding<QueryBackend>? = storage(key.context).binding(key)
 
     override val indexes: StoreQueryIndexes = object : StoreQueryIndexes {
-        // The table is created on an aggregate type's first write; an index needs it now.
+        // The table is created on an aggregate type's first write; an index needs it now under `auto`.
         override fun prepare(type: AggregateType) {
+            if (!queryOptions.indexDdl.creates) return
             (store.snapshots(type.context) as? PostgresSnapshotStore)?.createTable(type.name)
         }
 

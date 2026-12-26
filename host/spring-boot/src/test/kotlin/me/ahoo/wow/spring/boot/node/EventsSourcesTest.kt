@@ -18,6 +18,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.query.store.StoreQueryBindings
 import me.ahoo.wow.runtime.access.EventsSource
 import me.ahoo.wow.runtime.store.StoreLayout
+import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spring.boot.query.EventQueryBackend
 import me.ahoo.wow.spring.boot.query.StoreQueryRoute
 import org.junit.jupiter.api.Test
@@ -37,8 +38,8 @@ class EventsSourcesTest {
     fun `each type's events model is served from its log, another store or nowhere`() {
         val events = EventQueryBackend.routing { type ->
             when (type) {
-                cart -> StoreQueryRoute("main", empty)
-                order -> StoreQueryRoute("search", empty)
+                cart -> StoreQueryRoute("main", empty, Ddl.AUTO)
+                order -> StoreQueryRoute("search", empty, Ddl.AUTO)
                 else -> null
             }
         }
@@ -50,7 +51,7 @@ class EventsSourcesTest {
 
     @Test
     fun `without the host's stores or its events backend, no type is checked`() {
-        val events = EventQueryBackend.routing { StoreQueryRoute("main", empty) }
+        val events = EventQueryBackend.routing { StoreQueryRoute("main", empty, Ddl.AUTO) }
         eventsSources(null, events).of(cart).assert().isNull()
         eventsSources(layout, null).of(cart).assert().isNull()
     }

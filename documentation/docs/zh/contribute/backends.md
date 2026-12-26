@@ -73,6 +73,13 @@ override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts
 <!-- sample: test/spi-consumer/src/main/kotlin/me/ahoo/wow/consumer/AcmeQueries.kt#indexes -->
 
 ```kotlin
+override fun snapshots(options: StoreQueryOptions): StoreQueryBindings = object : StoreQueryBindings {
+    override fun binding(key: AggregateType): QueryBackendBinding<QueryBackend> =
+        QueryBackendBinding.of(storage.binding(key).backend, AcmeStorageAdapter)
+
+    override val indexes: StoreQueryIndexes = AcmeIndexes(options.indexDdl)
+}
+
 private inner class AcmeIndexes(private val ddl: Ddl) : StoreQueryIndexes {
     override fun prepare(type: AggregateType) = Unit
 
