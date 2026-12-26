@@ -439,6 +439,68 @@ class SnapshotRewriteSkipsTest {
             store.table(type)!!.rebuilding.assert().isTrue()
         }
 
+    @Test
+    fun `replayOnce memoizes non-fatal failures but propagates cancellation and fatal errors without memoizing`(): Unit =
+        runBlocking {
+            val store = InMemorySnapshotStore()
+            val ref = type.ref("tenant", "replay-once")
+            val counter = java.util.concurrent.atomic.AtomicInteger()
+            var nextThrowable: Throwable? = IllegalStateException("non-fatal")
+            val throwingLog = object : me.ahoo.wow.spi.log.EventLog by log {
+                override fun read(
+                    ref: AggregateRef,
+                    fromVersion: Int,
+                    toVersion: Int,
+                ): kotlinx.coroutines.flow.Flow<EventStreamRecord> = kotlinx.coroutines.flow.flow {
+                    counter.incrementAndGet()
+                    nextThrowable?.let { throw it }
+                }
+            }
+            val m = model(2)
+            val rebuild = SnapshotTargetRebuild(
+                targets = SnapshotTargets.single(store),
+                records = RebuiltSnapshots(
+                    me.ahoo.wow.kernel.Kernel(throwingLog, codec),
+                    codec,
+                    throwingLog,
+                ),
+                membership = me.ahoo.wow.runtime.access.ModelMembership(
+                    GROUP,
+                    "node",
+                    listOf(m),
+                    leases,
+                    2.hours,
+                ),
+                epochs = me.ahoo.wow.runtime.access.ClaimEpochs(),
+                tables = java.util.concurrent.ConcurrentHashMap(),
+                matchesModel = { _, _ -> true },
+            )
+
+            // Non-fatal failure is memoized so sibling targets do not replay again.
+            val nonFatal = rebuild.replayOnce(m, ref)
+            assertThrows<IllegalStateException> { runBlocking { nonFatal() } }
+            assertThrows<IllegalStateException> { runBlocking { nonFatal() } }
+            counter.get().assert().isEqualTo(1)
+
+            // CancellationException propagates without memoizing.
+            counter.set(0)
+            nextThrowable = kotlinx.coroutines.CancellationException("cancelled")
+            val cancelled = rebuild.replayOnce(m, ref)
+            assertThrows<kotlinx.coroutines.CancellationException> { runBlocking { cancelled() } }
+            nextThrowable = null
+            cancelled().assert().isNull()
+            counter.get().assert().isEqualTo(2)
+
+            // Fatal errors propagate without memoizing.
+            counter.set(0)
+            nextThrowable = OutOfMemoryError("fatal")
+            val fatal = rebuild.replayOnce(m, ref)
+            assertThrows<OutOfMemoryError> { runBlocking { fatal() } }
+            nextThrowable = null
+            fatal().assert().isNull()
+            counter.get().assert().isEqualTo(2)
+        }
+
     private companion object {
         const val CONTEXT = "shop"
         val GROUP = LeaseGroup.of("service", "shop")

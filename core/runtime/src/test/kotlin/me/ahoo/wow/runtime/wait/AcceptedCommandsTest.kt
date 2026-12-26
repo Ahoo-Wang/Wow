@@ -527,7 +527,7 @@ class AcceptedCommandsTest {
             ).awaitAll()
             val stored = backing.parked(sub, targetRef)!!
             stored.reason.assert().endsWith("; and 3 more")
-            stored.failedAt.assert().isEqualTo(initialFailedAt)
+            stored.failedAt.assert().isGreaterThan(initialFailedAt)
             stored.parkingId.assert().isNotEqualTo(initial.parkingId)
             reparkCalls.get().assert().isGreaterThanOrEqualTo(3)
         }

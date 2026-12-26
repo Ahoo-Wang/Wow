@@ -231,7 +231,7 @@ internal class ParkedRetryRun(
 
     /**
      * Confirms the entry [pass] is about to run from before invoking the handler, null when it runs nothing. When its
-     * item names a parking ([LaneItem.Retry.failedAt]), a disappeared or replaced entry finishes the item with
+     * item names a parking ([LaneItem.Retry.parkingId]), a disappeared or replaced entry finishes the item with
      * [RetryOutcome.NOT_PARKED] or [RetryOutcome.STALE] (#8996). An unnamed run picks up any newer parking landed while
      * it waited in the lane (#8834). A disappeared entry this worker held entries back by is put back first, named or
      * not, as one found gone a read earlier is (#10760), unless a skip of it that went unanswered took it (#10877).

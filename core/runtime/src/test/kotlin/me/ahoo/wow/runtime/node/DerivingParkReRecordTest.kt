@@ -169,10 +169,10 @@ class DerivingParkReRecordTest {
 
             val standing = checkNotNull(ledger.inner.parked(subId, ref))
             (resolvedIds + standing.parkingId).distinct().assert().hasSize(3)
-            standing.failedAt.assert().isEqualTo(at)
+            standing.failedAt.assert().isEqualTo(at + 2)
             notices.assert().hasSize(1)
             notices.single().kind.assert().isEqualTo(ParkedNotice.Kind.PARKED)
-            notices.single().at.assert().isEqualTo(at)
+            notices.single().at.assert().isEqualTo(at + 2)
         }
 
     @Test
@@ -213,16 +213,19 @@ class DerivingParkReRecordTest {
             val exhausted = checkNotNull(ledger.inner.parked(subId, ref))
             exhausted.retries.assert().isEqualTo(1)
             exhausted.parkingId.assert().isNotEqualTo(firstEntry.parkingId)
-            exhausted.failedAt.assert().isEqualTo(at)
+            exhausted.failedAt.assert().isEqualTo(at + 1)
             exhausted.lastRetryAt.assert().isEqualTo(exhausted.failedAt)
             notices.map { it.kind }.assert().containsExactly(ParkedNotice.Kind.EXHAUSTED)
             notices.single().at.assert().isEqualTo(exhausted.failedAt)
 
-            // Resolved between Refused and repark: re-parked with a fresh parkingId.
+            // Resolved between Refused and repark: re-parked with a fresh parkingId and strictly later failedAt.
             val standing = checkNotNull(ledger.inner.parked(subId, ref))
             ledger.beforeRepark = { ParkedAggregates(ledger.inner).resolve(standing.token) }
             parker.park(first, UnhandledReceiptRejectionException(SALES, first), LogPosition(0, 3)).assert().isTrue()
-            ledger.inner.parked(subId, ref)!!.parkingId.assert().isNotEqualTo(standing.parkingId)
+            ledger.inner.parked(subId, ref)!!.let {
+                it.parkingId.assert().isNotEqualTo(standing.parkingId)
+                it.failedAt.assert().isEqualTo(standing.failedAt + 1)
+            }
         }
 
     private companion object {

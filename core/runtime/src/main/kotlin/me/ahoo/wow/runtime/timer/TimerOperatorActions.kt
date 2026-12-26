@@ -382,7 +382,7 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
         val entries = ParkedAggregates(runner.ledger)
         val attempt = ParkAttempt()
         val record: suspend () -> Parking = {
-            attempt.run { id -> entries.park(entryOf(timer, reason, runner.clock.millis(), id)) }
+            attempt.run { id -> entries.park(entryOf(timer, reason, attempt.nextFailedAt(runner.clock.millis()), id)) }
         }
         if (runner.quietly("record the parked target of the timer ${timer.id}") { record() } == null) {
             // Never parked without its entry: its last attempt is made again after the backoff, and parks then.
@@ -413,9 +413,9 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
     /**
      * Gives [target]'s parking its next revision, a timer of the target just written PARKED: an operator's retry or
      * skip that read the PARKED timers before takes the entry off only at the revision it read ([release]). One that
-     * took it off already left the timer without: the entry is recorded again through [record] at a later failure time
-     * (an equal one would be taken by ops for a late record of the parking resolved, #10958), while a timer of the
-     * target is PARKED, or may be, the write [unanswered]. A ledger that fails is tried until it answers, on the loop's
+     * took it off already left the timer without: the entry is recorded again through [record] with a fresh
+     * `parkingId` and strictly later `failedAt` (#10958), while a timer of the target is PARKED, or may be, the write
+     * [unanswered]. A ledger that fails is tried until it answers, on the loop's
      * scope, whoever owns the partition by then (#10898); only a node that stops before it does leaves it undone. An
      * operator may have settled the target by a later try: that one, finding the entry gone, writes [unanswered] again
      * before it asks the store whether a timer is left, so none is PARKED behind the answer.

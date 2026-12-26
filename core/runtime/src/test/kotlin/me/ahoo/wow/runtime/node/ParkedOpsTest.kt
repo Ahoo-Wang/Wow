@@ -267,6 +267,57 @@ class ParkedOpsTest {
         assertThrownBy<IllegalArgumentException> { runBlocking { both.count(shopSnapshot, 0) } }
     }
 
+    @Test
+    fun `unfenced ops follow concurrent replacements while fenced skip rejects same-ms reparks`(): Unit = runBlocking {
+        val inner = InMemoryFailureLedger()
+        val ref = cart("amend-race")
+        val first = ParkedAggregate.of(ID, ref, 0, 1, "first", FIRST)
+        val second = ParkedAggregate.of(ID, ref, 0, 1, "second", FIRST)
+        val third = ParkedAggregate.of(ID, ref, 0, 1, "third", FIRST)
+        val fourth = ParkedAggregate.of(ID, ref, 0, 1, "fourth", FIRST)
+        var onWrite: (suspend () -> Unit)? = null
+        val racy = object : FailureLedger by inner {
+            override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
+                onWrite?.also { onWrite = null }?.invoke()
+                return inner.replace(before, after)
+            }
+        }
+        val runtime =
+            SubscriptionRuntime(testGroup("group"), log, InMemoryCheckpointStore(), racy, listOf(subscription), options)
+        val ops = ParkedOps { listOf(ParkedOps.Scope.of(runtime)) }
+
+        // 1) markRecoverable racing F1 -> F2 lands on F2.
+        ParkedAggregates(inner).park(first)
+        onWrite = { ParkedAggregates(inner).repark(first.token, second) }
+        val marked = ops.markRecoverable(ID, ref, Recoverable.UNRECOVERABLE)!!
+        marked.entry.parkingId.assert().isEqualTo(second.parkingId)
+        marked.entry.recoverable.assert().isEqualTo(Recoverable.UNRECOVERABLE)
+        marked.entry.failedAt.assert().isEqualTo(FIRST + 1)
+
+        // 2) Same-ms repark advanced failedAt, so a stale fenced skip at FIRST is rejected.
+        ops.skip(ID, ref, FIRST).assert().isEqualTo(ParkedOps.Outcome.STALE)
+
+        // 3) applyRetrySpec racing F2 -> F3 lands on F3.
+        val customSpec = ParkedRetrySpec(maxRetries = 5)
+        onWrite = { ParkedAggregates(inner).repark(second.token, third) }
+        val applied = ops.applyRetrySpec(ID, ref, customSpec)!!
+        applied.entry.parkingId.assert().isEqualTo(third.parkingId)
+        applied.entry.retrySpec.assert().isEqualTo(customSpec)
+
+        // 4) Unfenced retry request racing F3 -> F4 lands on F4.
+        onWrite = { ParkedAggregates(inner).repark(third.token, fourth) }
+        ops.retry(ID, ref).assert().isEqualTo(ParkedOps.Outcome.REQUESTED)
+        inner.parked(ID, ref)!!.let {
+            it.parkingId.assert().isEqualTo(fourth.parkingId)
+            it.request.assert().isEqualTo(LedgerRequest.RETRY)
+        }
+
+        // 5) Unfenced markRecoverable/retry racing a concurrent resolve returns null / NOT_PARKED.
+        onWrite = { ParkedAggregates(inner).resolve(fourth.token) }
+        ops.markRecoverable(ID, ref, Recoverable.RECOVERABLE).assert().isNull()
+        ops.retry(ID, ref).assert().isEqualTo(ParkedOps.Outcome.NOT_PARKED)
+    }
+
     private suspend fun park(id: String, subscription: SubscriptionId = ID) {
         ParkedAggregates(ledger).park(
             ParkedAggregate.of(subscription, CART.ref("t", id), 0, 1, "$id failed", 1_700_000_000_000L),

@@ -182,10 +182,11 @@ class HeldEntriesTest {
         appender.append("x")
         passed(first)
 
-        // From where it was, for its reason, and with a new parkingId, which ops would else take it for.
+        // From where it was, for its reason, with a new parkingId and later failedAt, which ops would else take it for.
         parked()!!.let {
             it.assert().isEqualTo(gone.copyWith(parkingId = it.parkingId, failedAt = it.failedAt, revision = 0))
             it.parkingId.assert().isNotEqualTo(gone.parkingId)
+            it.failedAt.assert().isGreaterThan(gone.failedAt)
         }
         first.stop()
         failing.clear()
@@ -222,9 +223,10 @@ class HeldEntriesTest {
             appender.append("x")
             passed(runtime)
 
-            // By a clock behind the one that parked it, too, it gets a fresh parkingId.
+            // By a clock behind the one that parked it, too, it gets a fresh parkingId and strictly later failedAt.
             val reparked = checkNotNull(parked())
             reparked.parkingId.assert().isNotEqualTo(before.parkingId)
+            reparked.failedAt.assert().isEqualTo(before.failedAt + 1)
             reparked.assert().isEqualTo(
                 before.copyWith(
                     parkingId = reparked.parkingId,
@@ -605,6 +607,7 @@ class HeldEntriesTest {
             parked()!!.let {
                 it.fromVersion.assert().isEqualTo(2)
                 it.parkingId.assert().isNotEqualTo(aheadEntry.parkingId)
+                it.failedAt.assert().isEqualTo(ahead + 1)
             }
             first.stop()
 
@@ -614,19 +617,20 @@ class HeldEntriesTest {
             failing += 3
             val second = runtime(recording(Handled()))
             second.start(setOf(0))
-            var firstParkingId: String? = null
+            var firstParked: ParkedAggregate? = null
             afterPark.set { changed ->
                 changed.assert().isTrue()
-                firstParkingId = checkNotNull(
+                firstParked = checkNotNull(
                     ParkedAggregates(inner).resolve(checkNotNull(parked()).token).removedOrNull,
-                ).parkingId
+                )
                 error("The connection broke before the answer.")
             }
             appender.append("x")
             passed(second)
             parked()!!.let {
                 it.fromVersion.assert().isEqualTo(3)
-                it.parkingId.assert().isNotEqualTo(checkNotNull(firstParkingId))
+                it.parkingId.assert().isNotEqualTo(checkNotNull(firstParked).parkingId)
+                it.failedAt.assert().isGreaterThan(checkNotNull(firstParked).failedAt)
             }
         }
 

@@ -164,6 +164,7 @@ class LedgerRecordsTest {
         val earlierUnmarked = parked(2, failedAt = 100L).copyWith(retries = 3, lastRetryAt = 90L, nextAttemptAt = 999L)
         standingLater.adoptedWith(earlierUnmarked).assert().isEqualTo(
             earlierUnmarked.copyWith(
+                failedAt = 101L,
                 retrySpec = specA,
                 recoverable = Recoverable.UNRECOVERABLE,
                 request = null,

@@ -266,8 +266,8 @@ class MaintenanceSkips(
     private suspend fun park(target: SkipLedger, ref: AggregateRef, reason: String, failure: Exception?) {
         val partition = Partitioner.partitionOf(ref, target.partitions)
         val entries = ParkedAggregates(target.ledger)
-        val outcome = parkedHere(entries, ref) { id ->
-            ParkedAggregate.of(subscription, ref, partition, 1, reason, clock.millis(), parkingId = id)
+        val outcome = parkedHere(entries, ref) { id, at ->
+            ParkedAggregate.of(subscription, ref, partition, 1, reason, at, parkingId = id)
         }
         val standing = when (outcome) {
             is Parking.Changed -> outcome.after
@@ -294,13 +294,13 @@ class MaintenanceSkips(
     private suspend fun parkedHere(
         entries: ParkedAggregates,
         ref: AggregateRef,
-        entryWith: (String) -> ParkedAggregate,
+        entryWith: (String, Long) -> ParkedAggregate,
     ): Parking {
         val attempt = unanswered.remove(ref) ?: ParkAttempt()
         var answered = false
         try {
             val parking = try {
-                attempt.run { id -> entries.park(entryWith(id)) }
+                attempt.run { id -> entries.park(entryWith(id, attempt.nextFailedAt(clock.millis()))) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (
@@ -310,7 +310,7 @@ class MaintenanceSkips(
                 logger.debug(lost) {
                     "The park of $ref under ${subscription.name} went unanswered; asking once more."
                 }
-                attempt.run { id -> entries.park(entryWith(id)) }
+                attempt.run { id -> entries.park(entryWith(id, attempt.nextFailedAt(clock.millis()))) }
             }
             answered = true
             return parking

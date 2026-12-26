@@ -103,4 +103,22 @@ class ParkAttemptTest {
         }.assert().isEqualTo(Parking.Changed(null, fresh))
         attempt.run { Parking.Refused(fresh) }.assert().isEqualTo(Parking.Changed(null, fresh))
     }
+
+    @Test
+    fun `nextFailedAt advances strictly past earlier tries, foreign entries, and placed entries`(): Unit = runBlocking {
+        val attempt = ParkAttempt(sequentialIds("ts"))
+        attempt.nextFailedAt(100L).assert().isEqualTo(100L)
+        attempt.nextFailedAt(100L).assert().isEqualTo(101L)
+        attempt.nextFailedAt(90L).assert().isEqualTo(102L)
+
+        // Meeting a foreign entry ahead of the clock advances the floor to that entry's failedAt.
+        val foreign = entry(parkingId = "other", failedAt = 500L)
+        attempt.run { Parking.Refused(foreign) }.assert().isEqualTo(Parking.Refused(foreign))
+        attempt.nextFailedAt(100L).assert().isEqualTo(501L)
+
+        // A Changed outcome whose placed entry has a later failedAt also advances the floor.
+        val placed = entry(parkingId = "ts-2", failedAt = 900L)
+        attempt.run { Parking.Changed(null, placed) }.assert().isEqualTo(Parking.Changed(null, placed))
+        attempt.nextFailedAt(100L).assert().isEqualTo(901L)
+    }
 }

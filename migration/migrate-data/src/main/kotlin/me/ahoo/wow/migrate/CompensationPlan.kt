@@ -132,7 +132,8 @@ internal class CompensationPlan(
      * the entry the 9.x [execution] parks now ([parkedOf]): why it is parked and its retry state, as 9.x went on
      * retrying the execution after the import parked it. Null when [parked] is not the import's entry of [execution]
      * (another execution's, or one V10 parked or re-parked itself, whose reason has no such mark), or already says
-     * what [target] says. Applied at the parking token and revision read, so it covers no write made since.
+     * what [target] says. Never moves `failedAt` backward below a standing monotonic merge timestamp (#8988, #9422).
+     * Applied at the parking token and revision read, so it covers no write made since.
      */
     fun restateOf(
         parked: ParkedAggregate,
@@ -145,7 +146,7 @@ internal class CompensationPlan(
         val restate = Restate(
             token = parked.tokenAsRead,
             reason = target.reason,
-            failedAt = target.failedAt,
+            failedAt = maxOf(parked.failedAt, target.failedAt),
             retries = target.retries,
             lastRetryAt = target.lastRetryAt,
             retrySpec = target.retrySpec,

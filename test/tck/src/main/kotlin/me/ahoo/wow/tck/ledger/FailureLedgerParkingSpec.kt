@@ -123,7 +123,7 @@ abstract class FailureLedgerParkingSpec {
                 ).awaitAll()
             }
             parked().parkingId.assert().isEqualTo(reparked.parkingId)
-            parked().failedAt.assert().isEqualTo(firstTime)
+            parked().failedAt.assert().isEqualTo(firstTime + 1)
             parked().request.assert().isNull()
             entries.resolve(parked().token)
         }
@@ -136,17 +136,18 @@ abstract class FailureLedgerParkingSpec {
             entries.park(first)
             entries.request(first.token, LedgerRequest.RETRY)
 
-            // Re-home preserves parkingId and operator request.
+            // Re-home preserves parkingId, failedAt, and operator request.
             entries.repark(first.tokenInPartition, first.copyWith(partition = 3)).changed.assert().isTrue()
             parked().partition.assert().isEqualTo(3)
             parked().parkingId.assert().isEqualTo(first.parkingId)
+            parked().failedAt.assert().isEqualTo(FAILED_AT)
             parked().request.assert().isEqualTo(LedgerRequest.RETRY)
 
-            // Earlier version with a new parkingId clears request even when failedAt is equal or earlier.
+            // Earlier version with a new parkingId clears request and advances failedAt monotonically.
             val earlier = entry(2, FAILED_AT - 10, partition = 3)
             entries.park(earlier).changed.assert().isTrue()
             parked().parkingId.assert().isEqualTo(earlier.parkingId)
-            parked().failedAt.assert().isEqualTo(FAILED_AT - 10)
+            parked().failedAt.assert().isEqualTo(FAILED_AT + 1)
             parked().request.assert().isNull()
 
             entries.request(earlier.token, LedgerRequest.SKIP)
@@ -154,7 +155,7 @@ abstract class FailureLedgerParkingSpec {
             entries.repark(earlier.tokenInPartition, again).changed.assert().isTrue()
             parked().parkingId.assert().isEqualTo(again.parkingId)
             parked().request.assert().isNull()
-            parked().failedAt.assert().isEqualTo(FAILED_AT - 10)
+            parked().failedAt.assert().isEqualTo(FAILED_AT + 2)
         }
 
     @Test
@@ -274,7 +275,7 @@ abstract class FailureLedgerParkingSpec {
             }
         }
 
-        // Merging an earlier version at equal failedAt keeps failedAt intact, replaces parkingId, and clears request.
+        // Merging an earlier version at equal failedAt replaces parkingId, advances failedAt, and clears request.
         val later = entry(5, FAILED_AT, reason = "later")
         val earlier = entry(2, FAILED_AT, reason = "earlier")
         entries.park(later)
@@ -282,7 +283,7 @@ abstract class FailureLedgerParkingSpec {
         entries.park(earlier).changed.assert().isTrue()
         val merged = parked()
         merged.fromVersion.assert().isEqualTo(2)
-        merged.failedAt.assert().isEqualTo(FAILED_AT)
+        merged.failedAt.assert().isEqualTo(FAILED_AT + 1)
         merged.parkingId.assert().isEqualTo(earlier.parkingId)
         merged.request.assert().isNull()
         entries.resolve(later.tokenInPartition).removedOrNull.assert().isNull()
@@ -357,7 +358,7 @@ abstract class FailureLedgerParkingSpec {
         parked().assert().isEqualTo(scheduled.copyWith(nextAttemptAt = null, revision = 0))
         entries.resolve(scheduled.token)
 
-        // Equal/later merge + redundant no-op + earlier takeover without bumping failedAt.
+        // Equal/later merge + redundant no-op + earlier takeover advancing failedAt monotonically.
         val standing = entry(2, FAILED_AT)
         entries.park(standing)
         entries.schedule(standing.tokenAsRead, ParkedAggregate.NEVER)
@@ -385,7 +386,7 @@ abstract class FailureLedgerParkingSpec {
         entries.adopt(incomingEarliest).changed.assert().isTrue()
         val earliest = parked()
         earliest.fromVersion.assert().isEqualTo(1)
-        earliest.failedAt.assert().isEqualTo(FAILED_AT)
+        earliest.failedAt.assert().isEqualTo(FAILED_AT + 1)
         earliest.parkingId.assert().isEqualTo(incomingEarliest.parkingId)
         earliest.recoverable.assert().isEqualTo(Recoverable.UNRECOVERABLE)
         earliest.retrySpec.assert().isEqualTo(SPEC)

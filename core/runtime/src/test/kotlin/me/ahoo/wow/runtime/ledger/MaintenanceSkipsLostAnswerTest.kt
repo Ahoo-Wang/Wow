@@ -297,7 +297,7 @@ class MaintenanceSkipsLostAnswerTest {
                 f.skips.attempt(ref) { throw StorageRefusedException("bad") }.assert().isFalse()
                 val reParked = f.ledger.inner.parked(parked, ref)!!
                 reParked.parkingId.assert().isNotEqualTo(original.parkingId)
-                reParked.failedAt.assert().isEqualTo(original.failedAt)
+                reParked.failedAt.assert().isGreaterThan(original.failedAt)
                 f.skippedCount().assert().isEqualTo(1)
                 warnCount(logs, ref).assert().isEqualTo(1)
             }

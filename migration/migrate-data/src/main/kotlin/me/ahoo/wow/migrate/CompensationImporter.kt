@@ -204,13 +204,14 @@ internal class CompensationImporter(
         }
         val entries = ParkedAggregates(ledger)
         plan.compensation.importedEntries(ledger, source, options.pageSize, onPageEnd) { entry, execution ->
-            entries.resolve(entry.token)
-            report(
-                "RESOLVED ${entry.subscription.name} ${entry.ref} from v${entry.fromVersion}: the 9.x execution " +
-                    "${execution ?: CompensationPlan.originOf(entry.reason)} it was imported for is " +
-                    statusOf(execution),
-            )
-            resolved++
+            if (entries.resolve(entry.token).changed) {
+                report(
+                    "RESOLVED ${entry.subscription.name} ${entry.ref} from v${entry.fromVersion}: the 9.x execution " +
+                        "${execution ?: CompensationPlan.originOf(entry.reason)} it was imported for is " +
+                        statusOf(execution),
+                )
+                resolved++
+            }
         }
         return resolved
     }

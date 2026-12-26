@@ -537,7 +537,7 @@ class LateSharedMemberTakeoverTest {
         eventually(BOUND) { ledger.parked(sharedId, refs[1])?.nextAttemptAt != null }
         val standing = ledger.parked(sharedId, refs[1])!!
         standing.fromVersion.assert().isEqualTo(1)
-        standing.failedAt.assert().isEqualTo(sameTime)
+        standing.failedAt.assert().isEqualTo(sameTime + 1)
         standing.parkingId.assert().isNotEqualTo(existing.parkingId)
         standing.request.assert().isNull()
     }
@@ -563,7 +563,7 @@ class LateSharedMemberTakeoverTest {
             eventually(BOUND) { 6L in handled }
             val standing = ledger.parked(sharedId, refs[1])!!
             standing.fromVersion.assert().isEqualTo(1)
-            standing.failedAt.assert().isEqualTo(sameTime)
+            standing.failedAt.assert().isEqualTo(sameTime + 1)
             standing.parkingId.assert().isNotEqualTo(existing.parkingId)
         }
 

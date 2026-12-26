@@ -24,20 +24,23 @@ import me.ahoo.wow.api.ledger.Recoverable
  * it whenever a new parking id replaces the prior parking.
  */
 @InternalWowApi
-fun ParkedAggregate.placedAs(entry: ParkedAggregate): ParkedAggregate = copyWith(
-    parkingId = entry.parkingId,
-    request = request.takeIf { entry.parkingId == parkingId },
-    unknownRequest = unknownRequest.takeIf { entry.parkingId == parkingId },
-    partition = entry.partition,
-    fromVersion = entry.fromVersion,
-    reason = entry.reason,
-    failedAt = entry.failedAt,
-    fromPosition = entry.fromPosition,
-    skipOnly = entry.skipOnly,
-    fromIncarnation = entry.fromIncarnation,
-    nextAttemptAt = null,
-    revision = revision + 1,
-)
+fun ParkedAggregate.placedAs(entry: ParkedAggregate): ParkedAggregate {
+    val sameParking = entry.parkingId == parkingId
+    return copyWith(
+        parkingId = entry.parkingId,
+        request = request.takeIf { sameParking },
+        unknownRequest = unknownRequest.takeIf { sameParking },
+        partition = entry.partition,
+        fromVersion = entry.fromVersion,
+        reason = entry.reason,
+        failedAt = if (sameParking) entry.failedAt else maxOf(entry.failedAt, failedAt + 1),
+        fromPosition = entry.fromPosition,
+        skipOnly = entry.skipOnly,
+        fromIncarnation = entry.fromIncarnation,
+        nextAttemptAt = null,
+        revision = revision + 1,
+    )
+}
 
 /**
  * This entry normalized for insertion by [ParkedAggregates.adopt]: revision 0, keeping [ParkedAggregate.nextAttemptAt]
@@ -137,7 +140,7 @@ private fun ParkedAggregate.adoptEarlier(entry: ParkedAggregate): ParkedAggregat
         partition = entry.partition,
         fromVersion = entry.fromVersion,
         reason = entry.reason,
-        failedAt = entry.failedAt,
+        failedAt = if (entry.parkingId == parkingId) entry.failedAt else maxOf(entry.failedAt, failedAt + 1),
         fromPosition = entry.fromPosition,
         skipOnly = entry.skipOnly,
         retries = entry.retries,

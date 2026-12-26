@@ -276,7 +276,8 @@ abstract class FailureLedgerSpec {
 
             val earlier = entry(ref("a"), 2).copyWith(fromPosition = Long.MAX_VALUE)
             entries.park(earlier).changed.assert().isTrue()
-            ledger.parked(subscription, ref("a")).assert().isEqualTo(earlier.at(1))
+            val expectedEarlier = earlier.copyWith(failedAt = parked.failedAt + 1, revision = 1)
+            ledger.parked(subscription, ref("a")).assert().isEqualTo(expectedEarlier)
 
             val skipOnly = earlier.copyWith(
                 parkingId = "park-a-skip",
@@ -285,12 +286,14 @@ abstract class FailureLedgerSpec {
                 skipOnly = true
             )
             entries.repark(earlier.tokenInPartition, skipOnly).changed.assert().isTrue()
-            ledger.parked(subscription, ref("a")).assert().isEqualTo(skipOnly.at(2))
+            val expectedSkipOnly = skipOnly.copyWith(failedAt = parked.failedAt + 2, revision = 2)
+            ledger.parked(subscription, ref("a")).assert().isEqualTo(expectedSkipOnly)
 
             val withoutPosition = earlier.copyWith(parkingId = "park-a-nopos", fromPosition = null)
             entries.repark(skipOnly.tokenInPartition, withoutPosition).changed.assert().isTrue()
-            ledger.parked(subscription, ref("a")).assert().isEqualTo(withoutPosition.at(3))
-            entries.resolve(withoutPosition.token).removedOrNull.assert().isEqualTo(withoutPosition.at(3))
+            val expectedWithoutPosition = withoutPosition.copyWith(failedAt = parked.failedAt + 3, revision = 3)
+            ledger.parked(subscription, ref("a")).assert().isEqualTo(expectedWithoutPosition)
+            entries.resolve(withoutPosition.token).removedOrNull.assert().isEqualTo(expectedWithoutPosition)
         }
 
     @Test
@@ -301,7 +304,10 @@ abstract class FailureLedgerSpec {
             }.awaitAll()
         }
         changed.assert().contains(true)
-        ledger.parked(subscription, ref("a"))!!.at(0).assert().isEqualTo(entry(ref("a"), 1))
+        val first = entry(ref("a"), 1)
+        val standing = ledger.parked(subscription, ref("a"))!!
+        standing.failedAt.assert().isGreaterThanOrEqualTo(first.failedAt)
+        standing.copyWith(failedAt = first.failedAt, revision = 0).assert().isEqualTo(first)
     }
 
     @Test

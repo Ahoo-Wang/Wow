@@ -263,7 +263,7 @@ class DerivingParkTest {
             parker.park(first, UnhandledReceiptRejectionException(SALES, first), LogPosition(0, 2)).assert().isTrue()
             val anew = ledger.parked(subId, ref)!!
             anew.parkingId.assert().isNotEqualTo(parked.parkingId)
-            anew.failedAt.assert().isEqualTo(parked.failedAt)
+            anew.failedAt.assert().isEqualTo(parked.failedAt + 1)
             anew.fromVersion.assert().isEqualTo(1)
             anew.retries.assert().isEqualTo(0)
             // The operator's request was made for the parking it replaces.
@@ -275,7 +275,7 @@ class DerivingParkTest {
             ledger.parked(subId, ref)!!.let {
                 it.fromVersion.assert().isEqualTo(1)
                 it.parkingId.assert().isNotEqualTo(anew.parkingId)
-                it.failedAt.assert().isEqualTo(parked.failedAt)
+                it.failedAt.assert().isEqualTo(parked.failedAt + 2)
                 // Still parked for version 1's rejection: its reason stays.
                 it.reason.assert().isEqualTo(anew.reason)
             }
@@ -471,9 +471,10 @@ class DerivingParkTest {
 
             parker.park(first, UnhandledReceiptRejectionException(SALES, first), AT).assert().isTrue()
 
-            ledger.parked(subId, ref)!!.parkingId.assert().isNotEqualTo(before.parkingId)
+            val after = ledger.parked(subId, ref)!!
+            after.parkingId.assert().isNotEqualTo(before.parkingId)
+            after.failedAt.assert().isEqualTo(before.failedAt + 1)
             // A position still remembered is a copy.
-            val after = ledger.parked(subId, ref)
             parker.park(first, UnhandledReceiptRejectionException(SALES, first), LogPosition(0, REMEMBERED + 1L))
             ledger.parked(subId, ref).assert().isEqualTo(after)
         }

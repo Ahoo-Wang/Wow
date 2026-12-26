@@ -498,8 +498,8 @@ class CompensationImporterTest {
         parked.retries.assert().isEqualTo(10)
         parked.lastRetryAt.assert().isEqualTo(base.executeAt + 60_000)
         parked.retrySpec.assert().isEqualTo(ParkedRetrySpec.of(5, 30.seconds, 15.seconds))
-        // Both executions tied on executeAt: parkingId distinguishes the merged parking and failedAt stays truthful.
-        parked.failedAt.assert().isEqualTo(base.executeAt)
+        // Both executions tied on executeAt: parkingId distinguishes the merged parking and failedAt advances monotonically.
+        parked.failedAt.assert().isEqualTo(base.executeAt + 1)
 
         val compared = CompensationComparison(executions, plan, { log }, { ledger }, 2, { reports += it }).compare()
         compared.differ.assert().isEqualTo(0L)
@@ -522,7 +522,7 @@ class CompensationImporterTest {
         val merged = ledger.parked(cartSaga, ref)!!
         merged.fromVersion.assert().isEqualTo(1)
         merged.retries.assert().isEqualTo(0)
-        merged.failedAt.assert().isEqualTo(standing)
+        merged.failedAt.assert().isEqualTo(standing + 1)
         merged.parkingId.assert().isNotEqualTo(firstParked.parkingId)
 
         // A resolve or retry repark naming the replaced parking token must be rejected by the fence.
@@ -601,7 +601,7 @@ class CompensationImporterTest {
         importer(from = distinctTime).importAll().assert().isEqualTo(CompensationProgress(2, 0, 0, 0, true))
         val afterDistinct = ledger.parked(cartSaga, ref)!!
         afterDistinct.fromVersion.assert().isEqualTo(1)
-        afterDistinct.failedAt.assert().isEqualTo(base.executeAt)
+        afterDistinct.failedAt.assert().isEqualTo(base.executeAt + 1_001)
         afterDistinct.revision.assert().isEqualTo(1L)
         CompensationComparison(distinctTime, plan, { log }, { ledger }, 2).compare().passed.assert().isTrue()
 

@@ -292,7 +292,7 @@ class AcceptedCommands internal constructor(
                 partition = partition,
                 fromVersion = 1,
                 reason = entryReason,
-                failedAt = clock.millis(),
+                failedAt = attempt.nextFailedAt(clock.millis()),
                 skipOnly = true,
                 parkingId = id,
             )

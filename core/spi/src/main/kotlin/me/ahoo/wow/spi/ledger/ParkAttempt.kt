@@ -29,23 +29,38 @@ import me.ahoo.wow.spi.id.GlobalIdGenerator
 @InternalWowApi
 class ParkAttempt(private val ids: GlobalIdGenerator = GlobalIdGenerator.UUID_V7) {
     private val tried = HashSet<String>()
+    private var after: Long = Long.MIN_VALUE
 
     /** Runs one park [write] with a freshly minted `parkingId`, recognizing any earlier unanswered try's id. */
     suspend fun run(write: suspend (parkingId: String) -> Parking): Parking {
         val id = nextId()
         val outcome = write(id)
         if (outcome !is Parking.Refused) {
+            if (outcome is Parking.Changed) {
+                outcome.after?.let { placed -> synchronized(tried) { after = maxOf(after, placed.failedAt) } }
+            }
             return outcome
         }
         val held = outcome.held
         val own = synchronized(tried) {
             val matched = held.parkingId != id && held.parkingId in tried
             if (!matched) {
+                after = maxOf(after, held.failedAt)
                 tried.clear()
             }
             matched
         }
         return if (own) Parking.Changed(null, held) else outcome
+    }
+
+    /**
+     * Returns a `failedAt` strictly later than every earlier try or foreign standing entry observed by this attempt,
+     * keeping operator actions fenced on `failedAt` safe across post-resolve re-parks (#10958).
+     */
+    fun nextFailedAt(now: Long): Long = synchronized(tried) {
+        val at = if (after == Long.MIN_VALUE) now else maxOf(now, after + 1)
+        after = maxOf(after, at)
+        at
     }
 
     /** Whether [parkingId] was minted by an earlier unanswered try of this attempt (distinct from [currentId]). */

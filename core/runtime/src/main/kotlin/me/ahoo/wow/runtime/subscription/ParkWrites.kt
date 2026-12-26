@@ -130,7 +130,9 @@ internal class ParkWrites(
         var stored: ParkedAggregate?
         do {
             stored = retryForever(readRetry, { "park ${stream.ref} for $subscription" }) {
-                attempt.run { id -> entries.park(template.copyWith(parkingId = id)) }.afterOrNull
+                attempt.run { id ->
+                    entries.park(template.copyWith(parkingId = id, failedAt = attempt.nextFailedAt(clock.millis())))
+                }.afterOrNull
             }
             // Unchanged, another parking holds the failed entry back, unless it was resolved since: then it parks anew.
         } while (stored == null && !holds(stream.ref))
@@ -160,7 +162,7 @@ internal class ParkWrites(
      */
     suspend fun putBack(parked: ParkedAggregate, once: Boolean = false): ParkedAggregate? {
         val template = parked.copyWith(
-            failedAt = clock.millis(),
+            failedAt = maxOf(clock.millis(), parked.failedAt + 1),
             retries = 0,
             lastRetryAt = null,
             request = null,
@@ -184,7 +186,10 @@ internal class ParkWrites(
         } else {
             val attempt = ParkAttempt()
             retryForever(readRetry, { "park ${template.ref} again for $subscription" }) {
-                attempt.run { id -> entries.park(template.copyWith(parkingId = id)) }.afterOrNull
+                attempt.run { id ->
+                    val at = attempt.nextFailedAt(maxOf(clock.millis(), parked.failedAt + 1))
+                    entries.park(template.copyWith(parkingId = id, failedAt = at))
+                }.afterOrNull
             }
         } ?: return null
         workerLogger.warn {
