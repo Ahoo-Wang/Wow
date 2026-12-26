@@ -75,7 +75,7 @@ internal class BackendQueryFaultsTest : BackendQueriesFixtures() {
 
             (listOf(nan, infinite) + nonStandard).forEach { row ->
                 val backend = RecordingBackend(
-                    pages = { BackendPage(listOf(row), 1, listOf(CursorPosition(listOf(1L)))) },
+                    pages = { BackendPage(listOf(row), 1, listOf(CursorPosition(listOf("a")))) },
                     records = { flowOf(row) },
                 )
                 assertThrows<QueryExecutionException> {
@@ -184,7 +184,7 @@ internal class BackendQueryFaultsTest : BackendQueriesFixtures() {
             val slow = RecordingBackend(
                 pages = {
                     delay(SLOW)
-                    BackendPage(listOf(row("a")), 1, listOf(CursorPosition(listOf(1L))))
+                    BackendPage(listOf(row("a")), 1, listOf(CursorPosition(listOf("a"))))
                 },
                 records = { flow { delay(SLOW) } },
                 groups = { flow { delay(SLOW) } },

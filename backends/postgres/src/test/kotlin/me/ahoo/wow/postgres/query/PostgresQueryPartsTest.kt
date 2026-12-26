@@ -248,6 +248,16 @@ class PostgresQueryPartsTest {
             PostgresSnapshotSqlCompiler(QueryTestSchemas.TABLE)
                 .keyset(admitted, PageWindow.Keyset(CursorPosition(listOf(null, null)), 2))
         }.violation.assert().isEqualTo(me.ahoo.wow.query.schema.QueryViolation.InvalidCursor)
+
+        // A null position on a proven NOT NULL non-unique column (such as `version`) is also rejected as InvalidCursor.
+        val byVersion = QueryAdmission.Trusted.cursor(
+            CursorQuery(MatchAllFilter, sort = listOf(Sort(QueryField("version"), Sort.Direction.ASC)), size = 1),
+            QueryTestSchemas.SCHEMA,
+        )
+        org.junit.jupiter.api.assertThrows<me.ahoo.wow.query.error.QueryRequestException> {
+            PostgresSnapshotSqlCompiler(QueryTestSchemas.TABLE)
+                .keyset(byVersion, PageWindow.Keyset(CursorPosition(listOf(null, "t1", "a1")), 2))
+        }.violation.assert().isEqualTo(me.ahoo.wow.query.schema.QueryViolation.InvalidCursor)
     }
 
     @Test

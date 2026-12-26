@@ -20,19 +20,27 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.CountQuery
+import me.ahoo.wow.api.query.CursorQuery
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.mongo.log.MongoLogFixture
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
+import me.ahoo.wow.query.backend.cursor
 import me.ahoo.wow.query.backend.list
+import me.ahoo.wow.query.error.QueryRequestException
+import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.query.tck.EventQueryBackendSpec
 import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import org.bson.Document
+import org.bson.RawBsonDocument
+import org.bson.codecs.DocumentCodec
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import java.util.Base64
 
 /** The events backend contract against MongoDB (decision D235): each test's fresh context is a fresh log. */
 class MongoEventQueryBackendTest : EventQueryBackendSpec() {
@@ -97,6 +105,28 @@ class MongoEventQueryBackendTest : EventQueryBackendSpec() {
         val backend = binding(type).backend
         backend.list(QueryAdmission.Trusted.list(ListQuery(MatchAllFilter), schema)).toList().assert().hasSize(7)
         backend.count(QueryAdmission.Trusted.count(CountQuery(MatchAllFilter), schema)).assert().isEqualTo(7L)
+    }
+
+    @Test
+    fun `a cursor with null in the event unique key is rejected as invalid cursor`(): Unit = runBlocking {
+        val schema = given().schema
+        val backend = binding(type).backend
+        val first = backend.cursor(QueryAdmission.Trusted.cursor(CursorQuery(MatchAllFilter, size = 1), schema))
+        val bytes = Base64.getUrlDecoder().decode(checkNotNull(first.nextCursor))
+        val header = bytes.copyOf(17)
+        val codec = DocumentCodec()
+        val original = (RawBsonDocument(bytes.copyOfRange(17, bytes.size)).decode(codec)["values"] as List<*>).toList()
+        original.indices.forEach { slot ->
+            val tampered = original.toMutableList().apply { set(slot, null) }
+            val buf = RawBsonDocument(Document("values", tampered), codec).byteBuffer.asNIO()
+            val forged = Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(header + ByteArray(buf.remaining()).also { buf.get(it) })
+            assertThrows<QueryRequestException> {
+                backend.cursor(
+                    QueryAdmission.Trusted.cursor(CursorQuery(MatchAllFilter, size = 1, cursor = forged), schema),
+                )
+            }.violation.assert().isEqualTo(QueryViolation.InvalidCursor)
+        }
     }
 
     private companion object {

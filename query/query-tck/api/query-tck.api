@@ -157,6 +157,13 @@ public final class me/ahoo/wow/query/tck/DatasetDateBucketCases$Companion {
 	public final fun getZONED ()Lme/ahoo/wow/query/tck/DatasetTable;
 }
 
+public abstract class me/ahoo/wow/query/tck/DatasetKeyCases : me/ahoo/wow/query/tck/DatasetMatrixCases {
+	public final fun boolean, decimal, float, and temporal scope keys are refused at schema binding ()V
+	public final fun decimal and temporal identity keys still order rows while refusing ID and IDS system filters ()V
+	public final fun forged cursor payloads with mismatched key types are rejected while nullable keys resume ()V
+	public final fun integer dataset keys match canonical system filter text and reject non-canonical forms ()V
+}
+
 public abstract class me/ahoo/wow/query/tck/DatasetMatrixCases : me/ahoo/wow/query/tck/DatasetDateBucketCases {
 	public final fun a HAVING operand past a double meets an exact sum as the number its text spells ()V
 	public final fun matrix - ANY, FIRST and LAST answer a tie by the dataset's identity ()V
@@ -168,7 +175,7 @@ public abstract class me/ahoo/wow/query/tck/DatasetMatrixCases : me/ahoo/wow/que
 	public final fun matrix - the null group of a histogram and an expression group over a nullable column ()V
 }
 
-public abstract class me/ahoo/wow/query/tck/DatasetQueryBackendSpec : me/ahoo/wow/query/tck/DatasetMatrixCases {
+public abstract class me/ahoo/wow/query/tck/DatasetQueryBackendSpec : me/ahoo/wow/query/tck/DatasetKeyCases {
 	public static final field CONTEXT Ljava/lang/String;
 	public static final field Companion Lme/ahoo/wow/query/tck/DatasetQueryBackendSpec$Companion;
 	public static final field ID Ljava/lang/String;
@@ -202,6 +209,7 @@ public abstract class me/ahoo/wow/query/tck/DatasetQueryFixtures {
 	protected fun getStoresInfiniteTimes ()Z
 	protected fun getStoresNonFiniteDecimals ()Z
 	public fun setup ()V
+	protected final fun target (Lme/ahoo/wow/query/tck/DatasetTable;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	protected final fun target (Lme/ahoo/wow/query/tck/DatasetTable;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	protected final fun walk (Lme/ahoo/wow/api/query/Sort;Lme/ahoo/wow/query/tck/DatasetQueryFixtures$Target;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun walk$default (Lme/ahoo/wow/query/tck/DatasetQueryFixtures;Lme/ahoo/wow/api/query/Sort;Lme/ahoo/wow/query/tck/DatasetQueryFixtures$Target;ILkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
@@ -594,6 +602,7 @@ public abstract class me/ahoo/wow/query/tck/SnapshotKeysetCases : me/ahoo/wow/qu
 	public final fun cursor token issued for another sort is the invalid cursor ()V
 	public final fun cursor traverses tied records once each in sort order ()V
 	public final fun records tied on a sort follow its last direction, in a list, a page and a cursor ()V
+	public final fun spliced cursor token carrying another sort kind payload is the invalid cursor ()V
 }
 
 public abstract class me/ahoo/wow/query/tck/SnapshotMatrixCases : me/ahoo/wow/query/tck/SnapshotHavingOperandCases {

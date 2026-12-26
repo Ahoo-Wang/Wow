@@ -206,6 +206,7 @@ API 只是升级要保持兼容的三样东西之一。在同一个主版本内�
 | `me.ahoo.wow.query.backend.paged` | fun | `wow-query` |
 | `me.ahoo.wow.query.backend.cursor` | fun | `wow-query` |
 | `me.ahoo.wow.query.backend.aggregate` | fun | `wow-query` |
+| `me.ahoo.wow.query.backend.CursorKey` | class | `wow-query` |
 | `me.ahoo.wow.query.backend.CursorPosition` | class | `wow-query` |
 | `me.ahoo.wow.query.backend.CursorPositionCodec` | interface | `wow-query` |
 | `me.ahoo.wow.query.backend.QueryBackendBinding` | class | `wow-query` |
@@ -316,6 +317,7 @@ API 只是升级要保持兼容的三样东西之一。在同一个主版本内�
 | `me.ahoo.wow.query.tck.DatasetAccessSpec` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.DatasetAggregationCases` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.DatasetDateBucketCases` | class | `wow-query-tck` |
+| `me.ahoo.wow.query.tck.DatasetKeyCases` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.DatasetMatrixCases` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.DatasetQueryBackendSpec` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.DatasetQueryFixtures` | class | `wow-query-tck` |

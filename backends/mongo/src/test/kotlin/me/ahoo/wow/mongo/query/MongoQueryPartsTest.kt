@@ -28,10 +28,12 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.mongo.MongoOperators
 import me.ahoo.wow.query.admission.QueryAdmission
+import me.ahoo.wow.query.backend.CursorKey
 import me.ahoo.wow.query.backend.CursorPosition
 import me.ahoo.wow.query.error.QueryRequestException
 import me.ahoo.wow.query.schema.QueryPathSegment
 import me.ahoo.wow.query.schema.QueryPathTemplate
+import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.spi.StorageTimeoutException
 import me.ahoo.wow.spi.log.Partitioner
@@ -49,36 +51,68 @@ class MongoQueryPartsTest {
     private fun admitted(projection: Projection) =
         QueryAdmission.Trusted.list(ListQuery(MatchAllFilter, projection = projection), schema)
 
+    private fun cursorKey(type: QueryValueType, mayHoldNull: Boolean = true): CursorKey =
+        CursorKey(setOf(type), null, mayHoldNull)
+
     @Test
     fun `a position keeps each BSON scalar exactly`() {
+        val keys = listOf(
+            cursorKey(QueryValueType.STRING, mayHoldNull = true),
+            cursorKey(QueryValueType.STRING, mayHoldNull = false),
+            cursorKey(QueryValueType.BOOLEAN, mayHoldNull = false),
+            cursorKey(QueryValueType.INTEGER, mayHoldNull = false),
+            cursorKey(QueryValueType.INTEGER, mayHoldNull = false),
+            cursorKey(QueryValueType.DECIMAL, mayHoldNull = false),
+            cursorKey(QueryValueType.DECIMAL, mayHoldNull = false),
+        )
         val position = CursorPosition(listOf(null, "a", true, 1, 2L, 1.5, Decimal128(BigDecimal("0.10"))))
-        val decoded = MongoCursorCodec.decode(MongoCursorCodec.encode(position), position.values.size)
-        decoded.assert().isEqualTo(position)
+        val encoded = MongoCursorCodec.encode(position)
+        MongoCursorCodec.decode(encoded, keys).assert().isEqualTo(position)
         assertThrownBy<IllegalArgumentException> { MongoCursorCodec.encode(CursorPosition(listOf(Document()))) }
-        assertThrownBy<IllegalArgumentException> { MongoCursorCodec.decode(MongoCursorCodec.encode(position), 2) }
-        assertThrownBy<IllegalArgumentException> { MongoCursorCodec.decode(MongoCursorCodec.encode(position), 0) }
+        assertThrownBy<IllegalArgumentException> { MongoCursorCodec.decode(encoded, keys.take(2)) }
+        assertThrownBy<IllegalArgumentException> { MongoCursorCodec.decode(encoded, emptyList()) }
         assertThrownBy<IllegalArgumentException> {
-            MongoCursorCodec.encode(
-                CursorPosition(List(Sort.MAX_FIELDS + 1) { 1 })
-            )
+            MongoCursorCodec.encode(CursorPosition(List(Sort.MAX_FIELDS + 1) { 1 }))
         }
+        val intKeys = listOf(cursorKey(QueryValueType.INTEGER))
         val scalar = org.bson.RawBsonDocument(
             BsonDocument.parse("""{"values": 1}"""),
-            org.bson.codecs.BsonDocumentCodec()
+            org.bson.codecs.BsonDocumentCodec(),
         ).byteBuffer.asNIO()
         assertThrownBy<IllegalArgumentException> {
-            MongoCursorCodec.decode(ByteArray(scalar.remaining()).also { scalar.get(it) }, 1)
+            MongoCursorCodec.decode(ByteArray(scalar.remaining()).also { scalar.get(it) }, intKeys)
         }
         val other = BsonDocument.parse("""{"other": [1]}""")
         val bytes = org.bson.RawBsonDocument(other, org.bson.codecs.BsonDocumentCodec()).byteBuffer.asNIO()
         assertThrownBy<IllegalArgumentException> {
-            MongoCursorCodec.decode(ByteArray(bytes.remaining()).also { bytes.get(it) }, 1)
+            MongoCursorCodec.decode(ByteArray(bytes.remaining()).also { bytes.get(it) }, intKeys)
         }
         // A later minor version may attach optional metadata keys alongside "values".
         val extended = BsonDocument.parse("""{"values": ["a", 1], "format": 1, "hint": "v10.1"}""")
         val extendedBytes = org.bson.RawBsonDocument(extended, org.bson.codecs.BsonDocumentCodec()).byteBuffer.asNIO()
-        MongoCursorCodec.decode(ByteArray(extendedBytes.remaining()).also { extendedBytes.get(it) }, 2)
-            .assert().isEqualTo(CursorPosition(listOf("a", 1)))
+        MongoCursorCodec.decode(
+            ByteArray(extendedBytes.remaining()).also { extendedBytes.get(it) },
+            listOf(cursorKey(QueryValueType.STRING), cursorKey(QueryValueType.INTEGER)),
+        ).assert().isEqualTo(CursorPosition(listOf("a", 1)))
+    }
+
+    @Test
+    fun `MongoCursorCodec rejects non-finite numbers on encode and mismatched or non-finite values on decode`() {
+        listOf(Double.NaN, Double.POSITIVE_INFINITY, Decimal128.NaN, Decimal128.POSITIVE_INFINITY).forEach { bad ->
+            assertThrownBy<IllegalArgumentException> { MongoCursorCodec.encode(CursorPosition(listOf(bad))) }
+        }
+        listOf(
+            Document("values", listOf(Decimal128.NaN)) to listOf(cursorKey(QueryValueType.DECIMAL)),
+            Document("values", listOf(Decimal128.NEGATIVE_INFINITY)) to listOf(cursorKey(QueryValueType.DECIMAL)),
+            Document("values", listOf(Double.NaN)) to listOf(cursorKey(QueryValueType.DECIMAL)),
+            Document("values", listOf("text")) to listOf(cursorKey(QueryValueType.INTEGER)),
+            Document("values", listOf(null)) to listOf(cursorKey(QueryValueType.STRING, mayHoldNull = false)),
+        ).forEach { (doc, targetKeys) ->
+            val buf = org.bson.RawBsonDocument(doc, org.bson.codecs.DocumentCodec()).byteBuffer.asNIO()
+            assertThrownBy<IllegalArgumentException> {
+                MongoCursorCodec.decode(ByteArray(buf.remaining()).also { buf.get(it) }, targetKeys)
+            }
+        }
     }
 
     @Test

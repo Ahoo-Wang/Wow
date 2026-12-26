@@ -511,7 +511,6 @@ class PostgresDatasetSqlCompilerTest {
         val big = BigInteger.valueOf(Long.MAX_VALUE).add(BigInteger.ONE)
         compiler.bindScalar(PostgresDatasetColumn("cnt", "int8", NOT_NULL), big).assert().isEqualTo("?")
         val floatCol = PostgresDatasetColumn("flt", "float8", NOT_NULL)
-        compiler.bindScalar(floatCol, "not-a-number").assert().isEqualTo("?")
         assertThrows<QuerySchemaValidationException> { compiler.bindScalar(floatCol, Double.NaN) }
         assertThrows<QuerySchemaValidationException> { compiler.bindScalar(floatCol, Double.POSITIVE_INFINITY) }
 
@@ -534,6 +533,51 @@ class PostgresDatasetSqlCompilerTest {
         PostgresDatasetFilterCompiler.toBigDecimalOrNull(Float.NaN).assert().isNull()
         PostgresDatasetFilterCompiler.toBigDecimalOrNull(Double.NaN).assert().isNull()
         PostgresDatasetFilterCompiler.toBigDecimalOrNull("abc").assert().isNull()
+    }
+
+    @Test
+    fun `bindScalar refuses mismatched operand kinds instead of binding NULL`() {
+        val admitted = mockk<AdmittedQuery<*>>(relaxed = true) {
+            every { physicalPath(any()) } answers { firstArg<QueryField<*>>().path }
+        }
+        val compiler = PostgresDatasetFilterCompiler(admitted, table, SqlParameters())
+        assertThrows<QueryExecutionException> {
+            compiler.bindScalar(PostgresDatasetColumn("flt", "float8", NOT_NULL), "not-a-number")
+        }
+        assertThrows<QueryExecutionException> {
+            compiler.bindScalar(PostgresDatasetColumn("txt", "text", NOT_NULL), 42)
+        }
+        assertThrows<QueryExecutionException> {
+            compiler.bindScalar(PostgresDatasetColumn("flag", "bool", NOT_NULL), "true")
+        }
+        assertThrows<QueryExecutionException> {
+            compiler.bindScalar(PostgresDatasetColumn("cnt", "int8", NOT_NULL), "42")
+        }
+        assertThrows<QueryExecutionException> {
+            compiler.bindScalar(PostgresDatasetColumn("amt", "numeric", NOT_NULL), "42.5")
+        }
+    }
+
+    @Test
+    fun `integer system filters drop operands past int8 cleanly`() {
+        val intTable = PostgresDatasetTable(
+            "analytics",
+            "int_keys",
+            listOf(
+                PostgresDatasetColumn("id", "int8", NOT_NULL),
+                PostgresDatasetColumn("tenant_id", "int8", NOT_NULL),
+            ),
+        )
+        val admitted = mockk<AdmittedQuery<*>>(relaxed = true) {
+            every { systemPath(any()) } returns "id"
+        }
+        val params = SqlParameters()
+        val compiler = PostgresDatasetFilterCompiler(admitted, intTable, params)
+        val pastLong = "9223372036854775808"
+        compiler.compile(me.ahoo.wow.api.query.IdFilter(pastLong)).assert().isEqualTo("FALSE")
+        compiler.compile(me.ahoo.wow.api.query.IdsFilter(listOf(pastLong))).assert().isEqualTo("FALSE")
+        compiler.compile(me.ahoo.wow.api.query.IdsFilter(listOf("7", pastLong))).assert().contains("= ANY(?)")
+        params.values.single().assert().isEqualTo(SqlParameter.Array("int8", listOf(7L)))
     }
 
     @Test

@@ -39,9 +39,9 @@ outline: deep
 | 属性 | 说明 |
 | --- | --- |
 | `title` | 数据集展示名称 |
-| `identity` | 租户内唯一标识一行的列：作为 `id` 过滤的目标，并在租户列之后充当列表、分页与游标的决胜排序列。严禁指向敏感列（[见下文](#protection)） |
+| `identity` | 租户内唯一标识一行的列：作为 `id` 过滤的目标，并在租户列之后充当列表、分页与游标的决胜排序列。非时间字符串与整数键支持 `id`/`ids` 过滤（整数键仅匹配规范 ASCII 整数文本 `0` 或 `-?[1-9][0-9]*`，非规范文本不命中任何行）；小数与时间类型的 `identity` 仍参与行排序，但拒绝 `id`/`ids` 过滤。严禁指向敏感列（[见下文](#protection)） |
 | `eventTime` | 相对时间过滤的默认列及 `FIRST`/`LAST` 指标的排序列，同样严禁指向敏感列 |
-| `scope` | 映射每行 `tenant`、`owner`、`space` 的列，确保调用方仅看到自身作用域内的行。无租户列的表可设为 `"tenantless": true`（归属默认租户；ClickHouse Sink 写入的表均含 `tenant_id`，对其声明 `tenantless` 或改用其他租户列会被拒绝）。配置 `access` 可改由聚合访问策略控制可见行（[见下文](#rows-of-an-aggregate-with-an-access-policy)） |
+| `scope` | 映射每行 `tenant`、`owner`、`space` 的列，确保调用方仅看到自身作用域内的行。作用域键列必须为非时间字符串或整数（布尔、小数、浮点与时间作用域键会在绑定时被拒绝）；整数作用域键仅匹配规范 ASCII 整数文本（`0` 或 `-?[1-9][0-9]*`），非规范调用方标识按空结果静默收口。无租户列的表可设为 `"tenantless": true`（归属默认租户；ClickHouse Sink 写入的表均含 `tenant_id`，对其声明 `tenantless` 或改用其他租户列会被拒绝）。配置 `access` 可改由聚合访问策略控制可见行（[见下文](#rows-of-an-aggregate-with-an-access-policy)） |
 | `storage` | 后端存储绑定：ClickHouse 下指定 `table` 及可选 `deduplicate`（默认 `"NONE"`，合并类 MergeTree 引擎，或本地引擎为合并类且分片键仅引用本地排序键列的 `Distributed` 表可设 `"FINAL"`）。因 `<ctx>__<agg>__state` 为 `ReplacingMergeTree`，直接读取且未设 `"deduplicate": "FINAL"` 会读到未合并的历史提交行；优先使用已按 `_state FINAL` 构建的 `<ctx>__<agg>__state_flat`，或在 `_state` 上设置 `"deduplicate": "FINAL"` |
 | `lineage` | 保护血缘来源：`source`（默认）或 `none`（[见下文](#protection)） |
 | `fields` | 各列定义（`types`、`nullable` 及可选 `semantic`、`enum`、`description`）。状态中的 `BigDecimal` 对应 `decimal`、`BigInteger` 对应 `integer` 并保留完整精度（[ClickHouse](../operate/clickhouse#the-columns-and-the-ddl)）；ClickHouse 返回小数时会省略末尾零（`2.50` 返回 `2.5`） |

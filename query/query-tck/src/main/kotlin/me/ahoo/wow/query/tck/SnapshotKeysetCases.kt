@@ -38,7 +38,9 @@ import me.ahoo.wow.query.tck.QueryBackendSpec.Companion.OTHER_TENANT
 import me.ahoo.wow.query.tck.QueryBackendSpec.Companion.T0
 import me.ahoo.wow.query.tck.QueryBackendSpec.Companion.TENANT
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.node.ObjectNode
+import java.util.Base64
 
 /**
  * The keyset cases of the snapshot contract: cursors and streams. They read only [SnapshotQueryFixtures]'s fixtures and
@@ -211,6 +213,40 @@ abstract class SnapshotKeysetCases internal constructor() : SnapshotRecordCases(
         val error = runCatching { fixture.backend.cursor(QueryAdmission.Trusted.cursor(byName, fixture.schema)) }
             .exceptionOrNull()
         (error as QueryRequestException).violation.assert().isEqualTo(QueryViolation.InvalidCursor)
+        Unit
+    }
+
+    @Test
+    fun `spliced cursor token carrying another sort kind payload is the invalid cursor`() = blocking {
+        val fixture = given(orders())
+        assumeSupported(fixture.schema.storage.paging.keyset, "storage.paging.keyset", "keyset pages")
+        val byAmount = listOf(Sort(AMOUNT, Sort.Direction.ASC))
+        val byName = listOf(Sort(QueryField("state.name"), Sort.Direction.ASC))
+        val amountToken = fixture.backend.cursor(
+            QueryAdmission.Trusted.cursor(CursorQuery(MatchAllFilter, sort = byAmount, size = 1), fixture.schema),
+        ).nextCursor!!
+        val nameToken = fixture.backend.cursor(
+            QueryAdmission.Trusted.cursor(CursorQuery(MatchAllFilter, sort = byName, size = 1), fixture.schema),
+        ).nextCursor!!
+        fun splice(headerFrom: String, payloadFrom: String): String {
+            val decoder = Base64.getUrlDecoder()
+            val header = decoder.decode(headerFrom).copyOf(17)
+            val payload = decoder.decode(payloadFrom).let { it.copyOfRange(17, it.size) }
+            return Base64.getUrlEncoder().withoutPadding().encodeToString(header + payload)
+        }
+        listOf(
+            byAmount to splice(amountToken, nameToken),
+            byName to splice(nameToken, amountToken),
+        ).forEach { (sort, forged) ->
+            assertThrows<QueryRequestException> {
+                fixture.backend.cursor(
+                    QueryAdmission.Trusted.cursor(
+                        CursorQuery(MatchAllFilter, sort = sort, size = 1, cursor = forged),
+                        fixture.schema,
+                    ),
+                )
+            }.violation.assert().isEqualTo(QueryViolation.InvalidCursor)
+        }
         Unit
     }
 

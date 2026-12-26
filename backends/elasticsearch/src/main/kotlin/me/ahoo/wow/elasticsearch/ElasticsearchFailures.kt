@@ -136,6 +136,17 @@ internal object ElasticsearchFailures {
         }
     }
 
+    /**
+     * Whether [failure] is Elasticsearch refusing a malformed `search_after` cursor value (`400` with a parse or
+     * argument error, excluding `too_many_clauses`). Only called on keyset requests carrying a caller-supplied
+     * `search_after` array.
+     */
+    fun isInvalidSearchAfter(failure: Throwable): Boolean =
+        failure is ElasticsearchException &&
+            failure.status() == BAD_REQUEST &&
+            !isTooManyClauses(failure) &&
+            errorCauseTypes(failure.error()).any { it in INVALID_SEARCH_AFTER_TYPES }
+
     private fun errorCauseTypes(root: ErrorCause): Set<String> {
         val types = LinkedHashSet<String>()
         val pending = ArrayDeque<ErrorCause>()
@@ -311,6 +322,12 @@ internal object ElasticsearchFailures {
     private const val FIELD_LIMIT = "Limit of total fields"
     private const val TOO_MANY_CLAUSES = "a query with more clauses than the Elasticsearch node's maxClauseCount"
     private val TOO_MANY_CLAUSES_TYPES = setOf("too_many_clauses", "too_many_nested_clauses")
+    private val INVALID_SEARCH_AFTER_TYPES = setOf(
+        "parse_exception",
+        "parsing_exception",
+        "illegal_argument_exception",
+        "number_format_exception",
+    )
 }
 
 /**

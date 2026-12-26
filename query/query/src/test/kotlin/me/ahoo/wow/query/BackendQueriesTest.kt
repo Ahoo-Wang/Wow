@@ -155,9 +155,10 @@ internal class BackendQueriesTest : BackendQueriesFixtures() {
         runTest {
             val backend = RecordingBackend(
                 pages = { window ->
-                    val after = (window as PageWindow.Keyset).after?.values?.single() as? Long ?: 0L
+                    val after = (window as PageWindow.Keyset).after?.values?.single()?.toString()?.removePrefix("r")
+                        ?.toInt() ?: 0
                     val rows = (after + 1..after + 3).map { row("r$it") }
-                    BackendPage(rows, positions = (after + 1..after + 3).map { CursorPosition(listOf(it)) })
+                    BackendPage(rows, positions = (after + 1..after + 3).map { CursorPosition(listOf("r$it")) })
                 },
             )
             val first = backend.cursor(QueryAdmission.Trusted.cursor(CursorQuery(MatchAllFilter, size = 2), schema))
@@ -168,7 +169,7 @@ internal class BackendQueriesTest : BackendQueriesFixtures() {
             val second = backend.cursor(
                 QueryAdmission.Trusted.cursor(CursorQuery(MatchAllFilter, size = 2, cursor = first.nextCursor), schema)
             )
-            backend.windows.last().assert().isEqualTo(PageWindow.Keyset(CursorPosition(listOf(2L)), 3))
+            backend.windows.last().assert().isEqualTo(PageWindow.Keyset(CursorPosition(listOf("r2")), 3))
             second.list.map { it["name"].stringValue() }.assert().containsExactly("r3", "r4")
         }
     }
@@ -177,7 +178,7 @@ internal class BackendQueriesTest : BackendQueriesFixtures() {
     fun `cursor without a look-ahead row ends the pages`() {
         runTest {
             val backend = RecordingBackend(
-                pages = { BackendPage(listOf(row("only")), positions = listOf(CursorPosition(listOf(1L)))) },
+                pages = { BackendPage(listOf(row("only")), positions = listOf(CursorPosition(listOf("only")))) },
             )
             backend.cursor(QueryAdmission.Trusted.cursor(CursorQuery(MatchAllFilter, size = 2), schema))
                 .nextCursor.assert().isNull()
@@ -201,7 +202,7 @@ internal class BackendQueriesTest : BackendQueriesFixtures() {
                 pages = {
                     BackendPage(
                         listOf(row("a"), row("b")),
-                        positions = List(2) { CursorPosition(listOf(it.toLong())) }
+                        positions = List(2) { CursorPosition(listOf("a$it")) }
                     )
                 },
             )

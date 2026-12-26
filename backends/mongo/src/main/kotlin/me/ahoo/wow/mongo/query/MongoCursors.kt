@@ -16,6 +16,7 @@ package me.ahoo.wow.mongo.query
 import com.mongodb.client.model.Filters
 import com.mongodb.client.model.Sorts
 import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.query.backend.CursorKey
 import me.ahoo.wow.query.backend.CursorPosition
 import me.ahoo.wow.query.backend.CursorPositionCodec
 import me.ahoo.wow.query.backend.KeysetPlan
@@ -44,21 +45,29 @@ internal object MongoCursorCodec : CursorPositionCodec {
         return ByteArray(buffer.remaining()).also { buffer.get(it) }
     }
 
-    override fun decode(payload: ByteArray, size: Int): CursorPosition {
-        require(size in 1..Sort.MAX_FIELDS)
+    override fun decode(payload: ByteArray, keys: List<CursorKey>): CursorPosition {
+        require(keys.size in 1..Sort.MAX_FIELDS)
         val document = RawBsonDocument(payload).decode(documentCodec)
         require(VALUES in document)
         val values = document[VALUES] as? List<*> ?: throw IllegalArgumentException("Cursor values are missing.")
-        require(values.size == size && values.all(Any?::isMongoCursorScalar))
+        require(values.size == keys.size)
+        values.forEachIndexed { index, value ->
+            require(value.isMongoCursorScalar())
+            require(keys[index].holds(value.toCursorKeyValue()))
+        }
         return CursorPosition(values.toList())
     }
 }
 
-/** Whether this is a scalar a snapshot document holds: what a sort key can be. */
+/** Whether this is a finite scalar a snapshot document holds: what a sort key can be. */
 internal fun Any?.isMongoCursorScalar(): Boolean = when (this) {
-    null, is String, is Boolean, is Int, is Long, is Double, is Decimal128 -> true
+    null, is String, is Boolean, is Int, is Long -> true
+    is Double -> isFinite()
+    is Decimal128 -> isFinite
     else -> false
 }
+
+private fun Any?.toCursorKeyValue(): Any? = if (this is Decimal128) bigDecimalValue() else this
 
 /** The keyset condition and the sort of a cursor's physical sort. */
 internal object MongoKeyset {

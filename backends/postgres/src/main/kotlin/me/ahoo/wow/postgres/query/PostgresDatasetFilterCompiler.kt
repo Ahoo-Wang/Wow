@@ -444,52 +444,59 @@ internal class PostgresDatasetFilterCompiler(
     ): String {
         val operand = value.operandValue() ?: throw QueryExecutionException("A null operand cannot be bound.")
         return when (column.family) {
-            PostgresDatasetTypeFamily.STRING -> {
-                val text = operand as? String
-                parameters.bind(SqlParameter.Text(text))
-            }
-            PostgresDatasetTypeFamily.BOOLEAN -> {
-                val bool = operand as? Boolean
-                parameters.bind(SqlParameter.Bool(bool))
-            }
-            PostgresDatasetTypeFamily.INTEGER -> {
-                val decimal = toBigDecimalOrNull(operand)
-                val exactLong = decimal?.toLongExactOrNull()
-                if (exactLong != null) {
-                    parameters.bind(SqlParameter.Int8(exactLong))
-                } else {
-                    parameters.bind(SqlParameter.Numeric(decimal))
-                }
-            }
-            PostgresDatasetTypeFamily.DECIMAL -> parameters.bind(SqlParameter.Numeric(toBigDecimalOrNull(operand)))
-            PostgresDatasetTypeFamily.FLOAT -> {
-                if (operand !is Number) {
-                    parameters.bind(SqlParameter.Numeric(null))
-                } else if (column.typeName == FLOAT4) {
-                    val single = DatasetFloatPlan.coerceFloat32(operand, field)
-                    "${parameters.bind(SqlParameter.Float8(single.toDouble()))}::$FLOAT4"
-                } else {
-                    val number = operand.toDouble()
-                    if (!number.isFinite()) {
-                        throw QueryViolation.StorageUnsupported("a non-finite numeric operand", field).rejection()
-                    }
-                    "${parameters.bind(SqlParameter.Float8(number))}::float8"
-                }
-            }
-            PostgresDatasetTypeFamily.DATE, PostgresDatasetTypeFamily.TIMESTAMP -> {
-                val parameter = SqlParameter.TimestampTz.ofOrNull(parseInstant(operand, field))
-                    ?: throw QueryViolation.StorageUnsupported(
-                        "a date operand outside ${SqlParameter.TimestampTz.EARLIEST} to " +
-                            "${SqlParameter.TimestampTz.LATEST}",
-                        field,
-                    ).rejection()
-                parameters.bind(parameter)
-            }
+            PostgresDatasetTypeFamily.STRING -> parameters.bind(
+                SqlParameter.Text(operand as? String ?: throw expectedOperand(column, "text")),
+            )
+            PostgresDatasetTypeFamily.BOOLEAN -> parameters.bind(
+                SqlParameter.Bool(operand as? Boolean ?: throw expectedOperand(column, "boolean")),
+            )
+            PostgresDatasetTypeFamily.INTEGER -> bindIntegerScalar(column, operand)
+            PostgresDatasetTypeFamily.DECIMAL -> parameters.bind(
+                SqlParameter.Numeric(toBigDecimalOrNull(operand) ?: throw expectedOperand(column, "numeric")),
+            )
+            PostgresDatasetTypeFamily.FLOAT -> bindFloatScalar(column, operand, field)
+            PostgresDatasetTypeFamily.DATE, PostgresDatasetTypeFamily.TIMESTAMP -> bindTemporalScalar(operand, field)
             else -> throw QueryExecutionException(
                 "Column [${column.name}] of type [${column.typeName}] has no scalar operand."
             )
         }
     }
+
+    private fun bindIntegerScalar(column: PostgresDatasetColumn, operand: Any): String {
+        val decimal = toBigDecimalOrNull(operand) ?: throw expectedOperand(column, "numeric")
+        val exactLong = decimal.toLongExactOrNull()
+        return if (exactLong != null) {
+            parameters.bind(SqlParameter.Int8(exactLong))
+        } else {
+            parameters.bind(SqlParameter.Numeric(decimal))
+        }
+    }
+
+    private fun bindFloatScalar(column: PostgresDatasetColumn, operand: Any, field: QueryField<*>): String {
+        if (operand !is Number) throw expectedOperand(column, "numeric")
+        if (column.typeName == FLOAT4) {
+            val single = DatasetFloatPlan.coerceFloat32(operand, field)
+            return "${parameters.bind(SqlParameter.Float8(single.toDouble()))}::$FLOAT4"
+        }
+        val number = operand.toDouble()
+        if (!number.isFinite()) {
+            throw QueryViolation.StorageUnsupported("a non-finite numeric operand", field).rejection()
+        }
+        return "${parameters.bind(SqlParameter.Float8(number))}::float8"
+    }
+
+    private fun bindTemporalScalar(operand: Any, field: QueryField<*>): String {
+        val parameter = SqlParameter.TimestampTz.ofOrNull(parseInstant(operand, field))
+            ?: throw QueryViolation.StorageUnsupported(
+                "a date operand outside ${SqlParameter.TimestampTz.EARLIEST} to " +
+                    "${SqlParameter.TimestampTz.LATEST}",
+                field,
+            ).rejection()
+        return parameters.bind(parameter)
+    }
+
+    private fun expectedOperand(column: PostgresDatasetColumn, kind: String): QueryExecutionException =
+        QueryExecutionException("Column [${column.name}] expects a $kind operand.")
 
     private fun unsupported(filter: FilterExpression) =
         QueryViolation.StorageUnsupported("filter [${filter.operator}]").rejection()

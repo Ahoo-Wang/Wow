@@ -131,6 +131,65 @@ class ElasticsearchFailuresTest {
         ).forEach { ElasticsearchFailures.isFieldLimit(it).assert().isFalse() }
     }
 
+    @Test
+    fun `a 400 parse or argument failure on search_after is recognized as an invalid cursor`() {
+        val dateParse = ElasticsearchException(
+            "search",
+            ErrorResponse.of { response ->
+                response.status(400).error { error ->
+                    error.type("search_phase_execution_exception")
+                        .reason("all shards failed")
+                        .rootCause(
+                            ErrorCause.of { root ->
+                                root.type("parse_exception").reason("failed to parse date field")
+                            },
+                        )
+                }
+            },
+        )
+        val boolParse = ElasticsearchException(
+            "search",
+            ErrorResponse.of { response ->
+                response.status(400).error { error ->
+                    error.type("search_phase_execution_exception")
+                        .reason("all shards failed")
+                        .rootCause(
+                            ErrorCause.of { root ->
+                                root.type("illegal_argument_exception").reason("Cannot parse boolean")
+                            },
+                        )
+                }
+            },
+        )
+        val tooManyClauses = ElasticsearchException(
+            "search",
+            ErrorResponse.of { response ->
+                response.status(400).error { error ->
+                    error.type("search_phase_execution_exception")
+                        .reason("all shards failed")
+                        .rootCause(
+                            ErrorCause.of { root ->
+                                root.type("illegal_argument_exception")
+                                    .reason("failed to create query: maxClauseCount is set to 1024")
+                            },
+                        )
+                }
+            },
+        )
+        val notFound = ElasticsearchException(
+            "search",
+            ErrorResponse.of { response ->
+                response.status(404).error { error ->
+                    error.type("index_not_found_exception").reason("no such index")
+                }
+            },
+        )
+        ElasticsearchFailures.isInvalidSearchAfter(dateParse).assert().isTrue()
+        ElasticsearchFailures.isInvalidSearchAfter(boolParse).assert().isTrue()
+        ElasticsearchFailures.isInvalidSearchAfter(tooManyClauses).assert().isFalse()
+        ElasticsearchFailures.isInvalidSearchAfter(notFound).assert().isFalse()
+    }
+
     private fun refusedMapping(
         reason: String?,
         status: Int = 400,

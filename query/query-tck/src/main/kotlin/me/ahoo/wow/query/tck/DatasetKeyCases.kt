@@ -33,13 +33,19 @@ import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.chunks
 import me.ahoo.wow.query.backend.cursor
 import me.ahoo.wow.query.backend.paged
+import me.ahoo.wow.query.error.QueryRequestException
+import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
+import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.query.schema.SupportMode
 import me.ahoo.wow.query.tck.DatasetQueryBackendSpec.Companion.ID
+import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import tools.jackson.databind.node.ArrayNode
 import java.math.BigDecimal
 import java.time.Instant
+import java.util.Base64
 
 /**
  * Dataset key-type binding and system-filter operand coercion contract (`M2-C3`):
@@ -189,9 +195,87 @@ abstract class DatasetKeyCases internal constructor() : DatasetMatrixCases() {
             }
         }
 
+    @Test
+    fun `forged cursor payloads with mismatched key types are rejected while nullable keys resume`() = blocking {
+        val intKeys = target(INT_KEYS, owner = OWNER, space = SPACE)
+        assumeSupported(intKeys.schema.storage.paging.keyset, "storage.paging.keyset", "keyset pages")
+
+        fun forgeFirstSlot(token: String, replace: (ArrayNode) -> Unit): String {
+            val bytes = Base64.getUrlDecoder().decode(token)
+            val header = bytes.copyOf(17)
+            val array = WowJson.mapper.readTree(bytes.copyOfRange(17, bytes.size)) as ArrayNode
+            replace(array)
+            return Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(header + WowJson.mapper.writeValueAsBytes(array))
+        }
+
+        val byId = listOf(Sort(QueryField(ID), Sort.Direction.ASC))
+        suspend fun assertInvalid(target: Target, forged: String) {
+            val query = QueryAdmission.Trusted.cursor(
+                CursorQuery(MatchAllFilter, sort = byId, size = 1, cursor = forged),
+                target.schema,
+            )
+            assertThrows<QueryRequestException> { target.backend.cursor(query) }
+                .violation.assert().isEqualTo(QueryViolation.InvalidCursor)
+        }
+
+        val intToken = intKeys.backend.cursor(
+            QueryAdmission.Trusted.cursor(CursorQuery(MatchAllFilter, sort = byId, size = 1), intKeys.schema),
+        ).nextCursor!!
+        assertInvalid(intKeys, forgeFirstSlot(intToken) { it.set(0, "abc") })
+        assertInvalid(intKeys, forgeFirstSlot(intToken) { it.set(0, true) })
+        if (QueryCapability.PRESENCE !in intKeys.schema.field(QueryField(ID))!!.capabilities) {
+            assertInvalid(intKeys, forgeFirstSlot(intToken) { it.setNull(0) })
+        }
+
+        val strToken = orders.backend.cursor(
+            QueryAdmission.Trusted.cursor(CursorQuery(MatchAllFilter, sort = byId, size = 1), orders.schema),
+        ).nextCursor!!
+        assertInvalid(orders, forgeFirstSlot(strToken) { it.set(0, 42) })
+        assertInvalid(orders, forgeFirstSlot(strToken) { it.set(0, false) })
+        if (QueryCapability.PRESENCE !in orders.schema.field(QueryField(ID))!!.capabilities) {
+            assertInvalid(orders, forgeFirstSlot(strToken) { it.setNull(0) })
+        }
+
+        // A nullable key still resumes cleanly from a null position where the store orders cursors by it.
+        val nullableTarget = target(NULLABLE_KEY)
+        val rankCaps = nullableTarget.schema.field(QueryField(RANK))!!.capabilities
+        if (QueryCapability.PRESENCE in rankCaps && QueryCapability.CURSOR_SORT in rankCaps) {
+            val byRank = listOf(Sort(QueryField(RANK), Sort.Direction.ASC))
+            val walked = mutableListOf<String>()
+            var cursor: String? = null
+            do {
+                val page = nullableTarget.backend.cursor(
+                    QueryAdmission.Trusted.cursor(
+                        CursorQuery(MatchAllFilter, sort = byRank, size = 1, cursor = cursor),
+                        nullableTarget.schema,
+                    ),
+                )
+                walked += page.list.map { it.path(ID).stringValue() }
+                cursor = page.nextCursor
+            } while (cursor != null)
+            walked.assert().containsExactly("a", "b", "c")
+        }
+    }
+
     private companion object {
         const val OWNER = "owner_id"
         const val SPACE = "space_id"
+        const val RANK = "rank"
+
+        val NULLABLE_KEY = DatasetTable(
+            name = "nullable_key",
+            columns = listOf(
+                DatasetColumn(ID, DatasetColumn.Type.STRING),
+                DatasetColumn(TENANT_COLUMN.path, DatasetColumn.Type.STRING),
+                DatasetColumn(RANK, DatasetColumn.Type.INTEGER, nullable = true),
+            ),
+            rows = listOf(
+                mapOf(ID to "a", TENANT_COLUMN.path to "t1", RANK to null),
+                mapOf(ID to "b", TENANT_COLUMN.path to "t1", RANK to null),
+                mapOf(ID to "c", TENANT_COLUMN.path to "t1", RANK to 10L),
+            ),
+        )
 
         val INT_KEYS = DatasetTable(
             name = "int_keys",

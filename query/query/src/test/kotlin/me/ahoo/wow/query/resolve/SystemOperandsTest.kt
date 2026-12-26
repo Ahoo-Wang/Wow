@@ -108,4 +108,79 @@ class SystemOperandsTest {
             gateway.list(ListQuery(MatchAllFilter), QueryCaller.of(Caller.of(subject = "u1", tenantId = "042")))
                 .toList().assert().isEmpty()
         }
+
+    @Test
+    fun `protected integer tenant still refuses explicit tenant filter before integer coercion`() = runTest {
+        val storage = InMemoryDatasetStorage()
+        val name = AggregateType("shop", "protected_int_tenant")
+        val binding = storage.put(
+            name.name,
+            listOf(WowJson.mapper.readTree("""{"id":1,"tenant_id":42}""") as ObjectNode),
+        )
+        val dataset = QueryDataset.of(name) {
+            tenant("tenant_id")
+            identity("id")
+            storage(binding)
+            field("id") { types(QueryValueType.INTEGER) }
+            field("tenant_id") { types(QueryValueType.INTEGER) }
+            sensitive(
+                "tenant_id",
+                me.ahoo.wow.api.query.annotation.SensitivityLevel.CONFIDENTIAL,
+                me.ahoo.wow.query.schema.QueryMask.REDACT,
+            )
+        }
+        val datasets = QueryDatasets(listOf(dataset))
+        val catalog = QuerySchemaCatalog(
+            storages = QueryBackendStorages(datasetBindings = storage, datasets = datasets),
+            compiler = QueryModelCompiler.of(datasets = datasets),
+            datasets = datasets,
+        )
+        val schema = catalog.schema(dataset.name, QueryModel.DATASET)
+        // Protection check runs before integer coercion, so even non-canonical "042" is refused as protected.
+        assertThrows<QuerySchemaValidationException> {
+            QueryAdmission.Trusted.list(ListQuery(TenantIdFilter("042")), schema)
+        }
+    }
+
+    @Test
+    fun `SystemOperands coerce handles aggregate id filters, deletion filters, and array scope keys`() = runTest {
+        val intSchema = me.ahoo.wow.query.schema.QueryValueSchema(
+            kind = me.ahoo.wow.api.query.QueryValueKind.SCALAR,
+            valueTypes = setOf(QueryValueType.INTEGER),
+        )
+        val field = me.ahoo.wow.api.query.QueryField("id")
+        val deletion = me.ahoo.wow.api.query.DeletionFilter(me.ahoo.wow.api.query.DeletionState.ACTIVE)
+        SystemOperands.coerce(deletion, intSchema, field).assert().isSameAs(deletion)
+        SystemOperands.coerce(me.ahoo.wow.api.query.AggregateIdFilter("42"), intSchema, field)
+            .assert().isEqualTo(me.ahoo.wow.api.query.AggregateIdFilter("42"))
+        SystemOperands.coerce(me.ahoo.wow.api.query.AggregateIdFilter("042"), intSchema, field)
+            .assert().isEqualTo(MatchNoneFilter)
+        SystemOperands.coerce(me.ahoo.wow.api.query.AggregateIdsFilter(listOf("1", "01")), intSchema, field)
+            .assert().isEqualTo(me.ahoo.wow.api.query.AggregateIdsFilter(listOf("1")))
+        SystemOperands.coerce(me.ahoo.wow.api.query.AggregateIdsFilter(listOf("01")), intSchema, field)
+            .assert().isEqualTo(MatchNoneFilter)
+        SystemOperands.coerce(MatchAllFilter, intSchema, field).assert().isSameAs(MatchAllFilter)
+
+        val nullOnly = me.ahoo.wow.query.schema.QueryValueSchema(kind = me.ahoo.wow.api.query.QueryValueKind.NULL)
+        SystemOperands.coerce(IdFilter("a"), nullOnly, field).assert().isEqualTo(IdFilter("a"))
+
+        // In-memory DatasetSchemaBinding refuses array scope keys cleanly.
+        val storage = InMemoryDatasetStorage()
+        val arrayDataset = QueryDataset.of(AggregateType("shop", "array_scope")) {
+            tenant("tenant_id")
+            identity("id")
+            storage(storage.put("array_scope", emptyList()))
+            field("id") { types(QueryValueType.STRING) }
+            field("tenant_id") { items { types(QueryValueType.STRING) } }
+        }
+        val datasets = QueryDatasets(listOf(arrayDataset))
+        val catalog = QuerySchemaCatalog(
+            storages = QueryBackendStorages(datasetBindings = storage, datasets = datasets),
+            compiler = QueryModelCompiler.of(datasets = datasets),
+            datasets = datasets,
+        )
+        assertThrows<QuerySchemaValidationException> {
+            catalog.schema(arrayDataset.name, QueryModel.DATASET)
+        }
+    }
 }

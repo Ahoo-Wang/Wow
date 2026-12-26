@@ -38,6 +38,7 @@ import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.backend.QueryBindings
 import me.ahoo.wow.query.backend.RecordProjection
 import me.ahoo.wow.query.backend.orderOf
+import me.ahoo.wow.query.backend.parseInstant
 import me.ahoo.wow.query.backend.toQueryRecord
 import me.ahoo.wow.query.dataset.DatasetSchemaBinding
 import me.ahoo.wow.query.dataset.QueryDataset
@@ -52,6 +53,7 @@ import me.ahoo.wow.query.schema.QueryStorageFacts
 import me.ahoo.wow.query.schema.QueryStorageFamily
 import me.ahoo.wow.query.schema.QueryValueBindings
 import me.ahoo.wow.query.schema.QueryValueSchema
+import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.query.schema.StorageSupport
 import me.ahoo.wow.query.schema.SupportMode
 import me.ahoo.wow.query.schema.Temporal
@@ -212,7 +214,17 @@ class InMemoryQueryBackend internal constructor(
             }
             is PageWindow.Keyset -> {
                 val sort = query.query.sort
-                val after = window.after?.let { position -> position.values.map { it.positionNode() } }
+                val after = window.after?.let { position ->
+                    if (position.values.size != sort.size) throw QueryViolation.InvalidCursor.rejection()
+                    position.values.mapIndexed { index, value ->
+                        if (value != null && query.field(sort[index].field).temporal == Temporal.Date) {
+                            if (value !is String || parseInstant(value) == null) {
+                                throw QueryViolation.InvalidCursor.rejection()
+                            }
+                        }
+                        value.positionNode()
+                    }
+                }
                 val page = rows.filter { after == null || isAfter(query, sort, it, after) }.take(window.limit)
                 BackendPage(
                     page.map { project(query, it) },
