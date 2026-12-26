@@ -58,7 +58,7 @@ It runs as user 10001. Its heap is 75% of the container's memory limit, and an `
 | `--snapshots` | After `import`, runs `snapshot`. |
 | `--overwrite-compensation` | Overrides the guard that refuses to overwrite imported compensation entries when the target's failure ledger already holds V10 activity or an operator's marks (recoverability, retry spec, retry/skip requests, or V10 scheduling/retrying/parking entries). |
 | `--once` | `tail` makes one pass and ends. |
-| `--sample <percent>` | `compare` compares that share of the instances, chosen by a hash of tenant and id, so every run compares the same ones. Another sample restarts the comparison. |
+| `--sample <percent>` | `compare` compares that share of the instances, chosen by a hash of tenant and id, so every run compares the same ones; an unreadable 9.x snapshot is still reported regardless of the sample unless excluded. Another sample restarts the comparison. |
 | `--force` | `draft-map` replaces an existing map, whole: a crash leaves the old map or the new one, never a partial one. |
 
 Every word is an option the command takes or the value after `--config`, `--out` or `--sample`. Any other word, such as `-dry-run` or `dry-run`, an option without its value, and two values for one option are usage errors: the command opens nothing.

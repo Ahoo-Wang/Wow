@@ -18,10 +18,12 @@ import com.mongodb.client.model.Updates
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.tck.containers.WowContainers
+import org.bson.BsonRegularExpression
 import org.bson.BsonTimestamp
 import org.bson.BsonUndefined
 import org.bson.Document
 import org.bson.types.Decimal128
+import org.bson.types.ObjectId
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
@@ -102,6 +104,40 @@ class UndatedKeysTest {
         output.toString().assert().contains("FAILED The 9.x PrepareKey order_no/NO-1 has a ttlAt of the type Integer")
         keys.updateOne(Filters.eq("_id", "NO-1"), Updates.set("ttlAt", Date(NineXPreparedKey.TTL_FOREVER)))
         run("compare", MONGO).assert().describedAs(output.toString()).isEqualTo(MigrateData.OK)
+    }
+
+    /** #10589: a PrepareKey value of a BSON type without JSON, or a non-text _id, fails naming the key and field. */
+    @Test
+    fun `a PrepareKey value with no JSON or a non-text _id is refused naming the key and field`() {
+        keys.insertOne(
+            Document("_id", "NO-TS").append("value", Document("orderId", BsonTimestamp(1, 1)))
+                .append("ttlAt", Date(NineXPreparedKey.TTL_FOREVER)),
+        )
+        keys.insertOne(
+            Document("_id", "NO-RE").append("value", BsonRegularExpression("^a"))
+                .append("ttlAt", Date(NineXPreparedKey.TTL_FOREVER)),
+        )
+        assertThrows<MigrationException> { source.key("order_no", "NO-TS") }.message.assert()
+            .startsWith("The 9.x PrepareKey order_no/NO-TS, value: Unsupported BSON value of type ")
+        assertThrows<MigrationException> { source.key("order_no", "NO-RE") }.message.assert()
+            .startsWith("The 9.x PrepareKey order_no/NO-RE, value: Unsupported BSON value of type ")
+        run("check", MONGO).assert().describedAs(output.toString()).isEqualTo(MigrateData.FAILED)
+        output.toString().assert().contains("FAILED The 9.x PrepareKey order_no/NO-")
+            .contains(", value: Unsupported BSON value of type ")
+
+        keys.deleteMany(Document())
+        keys.insertOne(
+            Document("_id", ObjectId("65f0c0c0c0c0c0c0c0c0c0c0"))
+                .append("value", Document("orderId", "o-1"))
+                .append("ttlAt", Date(NineXPreparedKey.TTL_FOREVER)),
+        )
+        keys.insertOne(
+            Document("_id", "NO-1")
+                .append("value", Document("orderId", "o-1"))
+                .append("ttlAt", Date(NineXPreparedKey.TTL_FOREVER)),
+        )
+        assertThrows<MigrationException> { source.keys("order_no", null, 1) }.message.assert()
+            .contains("9.x PrepareKey order_no", "_id", "65f0c0c0c0c0c0c0c0c0c0c0", "ObjectId")
     }
 
     private fun run(command: String, target: String): Int {

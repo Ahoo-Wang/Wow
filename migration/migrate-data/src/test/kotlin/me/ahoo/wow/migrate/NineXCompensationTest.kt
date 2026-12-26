@@ -85,6 +85,14 @@ class NineXCompensationTest {
         state.remove("function")
         assertThrows<MigrationException> { NineXExecutionFailed.parse(node) }.message!!.assert()
             .isEqualTo("9.x execution 0VYC0mp1nA0001 has no function.contextName.")
+        val blank = WowJson.mapper.readTree(NineXCompensationExample.resource(1)) as ObjectNode
+        (blank.at("/state/function") as ObjectNode).put("contextName", " ")
+        assertThrows<MigrationException> { NineXExecutionFailed.parse(blank) }.message!!.assert()
+            .isEqualTo("9.x execution 0VYC0mp1nA0001 has no text at function.contextName.")
+        val badDeleted = WowJson.mapper.readTree(NineXCompensationExample.resource(1)) as ObjectNode
+        badDeleted.put("deleted", "yes")
+        assertThrows<MigrationException> { NineXExecutionFailed.parse(badDeleted) }.message!!.assert()
+            .contains("9.x execution 0VYC0mp1nA0001 has deleted \"yes\", which is no boolean")
         node.remove("state")
         assertThrows<MigrationException> { NineXExecutionFailed.parse(node) }.message!!.assert()
             .isEqualTo("9.x execution 0VYC0mp1nA0001 has no state.")

@@ -101,6 +101,25 @@ class NineXStreamTest {
         NineXStream.parse(stream("null")).header["x"].assert().isEqualTo("7")
     }
 
+    /** #10589: a header that is no JSON object is refused by name instead of reading as empty headers. */
+    @ParameterizedTest
+    @ValueSource(strings = ["\"bad\"", "7", "true", "[1]"])
+    fun `a stream whose header is no object is refused by its name`(header: String) {
+        assertThrows<MigrationException> { streamWith(header) }.message.assert().isEqualTo(
+            "9.x stream s1 has header (${WowJson.mapper.readTree(header).nodeType}), which is no object, as 9.x " +
+                "writes it; correct it in the 9.x store, or exclude the instance.",
+        )
+    }
+
+    @Test
+    fun `a stream whose header is null or absent reads as no headers`() {
+        streamWith("null").header.assert().isEmpty()
+        NineXStream.parse(
+            """{"_id":"s1","contextName":"c","aggregateName":"a","aggregateId":"i","tenantId":"t","commandId":"cmd",
+                "version":1,"createTime":5,"body":[{"name":"e"}]}""",
+        ).header.assert().isEmpty()
+    }
+
     @Test
     fun `a stream without an aggregate id should read as one of the empty id, which V10 refuses`() {
         val stream = """{"id":"s","contextName":"c","aggregateName":"a","tenantId":"t","commandId":"c","version":1,""" +

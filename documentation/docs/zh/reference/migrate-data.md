@@ -58,7 +58,7 @@ docker run --rm -v /path/to/migration:/config:ro -e WOW_PG_PASSWORD \
 | `--snapshots` | 在 `import` 之后运行 `snapshot`。 |
 | `--overwrite-compensation` | 当目标的失败台账已有 V10 活动或操作员标记（可恢复标记、重试策略、重试/跳过请求，或 V10 已调度、重试、停放过条目）时，放行默认拒绝，显式覆写已导入的补偿条目。 |
 | `--once` | `tail` 跑一轮就结束。 |
-| `--sample <percent>` | `compare` 只比对这个比例的实例，按租户和 ID 的哈希挑选，所以每次运行比对的都是同一批。换一个比例会重新开始比对。 |
+| `--sample <percent>` | `compare` 只比对这个比例的实例，按租户和 ID 的哈希挑选，所以每次运行比对的都是同一批；未排除的读不出的 9.x 快照无论采样比例如何仍会报告。换一个比例会重新开始比对。 |
 | `--force` | `draft-map` 整体替换已有的映射文件：崩溃时留下的要么是旧文件，要么是新文件，不会是写了一半的文件。 |
 
 每个词要么是命令接受的选项，要么是 `--config`、`--out` 或 `--sample` 之后的值。其他任何词（如 `-dry-run` 或 `dry-run`）、缺少值的选项，以及给了两个值的选项，都属于用法错误：命令什么都不会打开。

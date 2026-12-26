@@ -52,18 +52,21 @@ internal data class NineXSnapshot(
          */
         fun parse(node: JsonNode): NineXSnapshot {
             require(node is ObjectNode) { "A 9.x snapshot is a JSON object." }
-            val id = node.text("_id") ?: node.text("aggregateId")
+            val id = node.optionalText("_id", "A 9.x snapshot") ?: node.optionalText("aggregateId", "A 9.x snapshot")
             val subject = id?.let { "9.x snapshot $it" } ?: "A 9.x snapshot"
             fun <T : Any> required(field: String, value: T?): T =
                 value ?: throw MigrationException("$subject has no $field.")
             fun text(field: String): String = required(field, node.text(field)?.takeIf { it.isNotBlank() })
             return NineXSnapshot(
                 aggregate = NineXAggregate(text("contextName"), text("aggregateName")),
-                aggregateId = NineXAggregateId(required("aggregateId", id), node.text("tenantId").orEmpty()),
+                aggregateId = NineXAggregateId(
+                    required("aggregateId", id),
+                    node.optionalText("tenantId", subject).orEmpty(),
+                ),
                 version = node.requiredInt("version", subject),
-                ownerId = node.text("ownerId").orEmpty(),
-                spaceId = node.text("spaceId").orEmpty(),
-                deleted = node.get("deleted")?.asBoolean() ?: false,
+                ownerId = node.optionalText("ownerId", subject).orEmpty(),
+                spaceId = node.optionalText("spaceId", subject).orEmpty(),
+                deleted = node.optionalBoolean("deleted", subject),
                 tags = NineXTags.of(node.get("tags")).orEmpty(),
                 state = required("state", node.get("state")?.takeIf { !it.isNull }),
                 snapshotTime = node.get("snapshotTime")?.wholeOrNull(),
@@ -86,9 +89,9 @@ internal interface NineXSnapshotSource {
     fun snapshots(aggregate: NineXAggregate, after: NineXAggregateId?, limit: Int): List<NineXSnapshot>
 
     /**
-     * At most [limit] ids of [aggregate]'s snapshots after the instance [after] (from the first when null), in aggregate
-     * id order, each with its tenant: read without parsing a snapshot, the page a comparison reads one by one when a
-     * snapshot does not read. A snapshot is keyed by its id, so each id comes once.
+     * Up to [limit] text ids of [aggregate]'s snapshots after [after] (from the first when null), in aggregate id
+     * order, each with its tenant; on the first page, any non-text `_id` strays are listed first so none is skipped
+     * when a page is read one by one. A stray may map to the same id as a text snapshot, so callers deduplicate reads.
      */
     fun ids(aggregate: NineXAggregate, after: NineXAggregateId?, limit: Int): List<NineXAggregateId>
 

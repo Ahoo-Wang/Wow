@@ -16,7 +16,6 @@ package me.ahoo.wow.migrate
 import com.mongodb.client.MongoDatabase
 import com.mongodb.client.model.Filters
 import com.mongodb.client.model.Projections
-import com.mongodb.client.model.Sorts
 import me.ahoo.wow.mongo.MongoDatabases
 import org.bson.Document
 import tools.jackson.databind.JsonNode
@@ -100,12 +99,7 @@ internal class MongoNineXReservationSource(database: MongoDatabase) : NineXReser
     override fun count(name: String): Long = database.getCollection(PREFIX + name).countDocuments()
 
     override fun keys(name: String, after: String?, limit: Int): List<NineXPreparedKey> =
-        database.getCollection(PREFIX + name)
-            .find(after?.let { Filters.gt(ID, it) } ?: Filters.empty())
-            .sort(Sorts.ascending(ID))
-            .limit(limit)
-            .map { keyOf(name, it) }
-            .toList()
+        database.getCollection(PREFIX + name).page(Filters.empty(), after, limit) { keyOf(name, it) }
 
     override fun undated(name: String): Map<String, String> =
         database.getCollection(PREFIX + name).find(Filters.expr(UNDATED)).projection(Projections.include(TTL_AT))
@@ -114,19 +108,27 @@ internal class MongoNineXReservationSource(database: MongoDatabase) : NineXReser
     override fun key(name: String, key: String): NineXPreparedKey? =
         database.getCollection(PREFIX + name).find(Filters.eq(ID, key)).first()?.let { keyOf(name, it) }
 
-    private fun keyOf(name: String, document: Document) = NineXPreparedKey(
-        name = name,
-        key = document.get(ID).toString(),
-        value = NineXBson.toNode(document[VALUE]),
-        ttlAt = when (val ttlAt = document[TTL_AT]) {
-            null -> null
-            is Date -> ttlAt.time
-            else -> throw MigrationException(
-                "The 9.x PrepareKey ${NineXPreparedKey.shown(name, document.get(ID).toString())} has a ttlAt of the " +
-                    "type ${typeOf(ttlAt)}, no date: ${NineXPreparedKey.MEND_TTL}.",
-            )
-        },
-    )
+    private fun keyOf(name: String, document: Document): NineXPreparedKey {
+        val raw = document[ID]
+        val key = raw as? String ?: throw MigrationException(
+            "The 9.x PrepareKey $name holds a key whose $ID is ${bsonShown(raw)} " +
+                "(${raw?.javaClass?.simpleName ?: "null"}), no text; correct it in the 9.x store.",
+        )
+        val shown = NineXPreparedKey.shown(name, key)
+        return NineXPreparedKey(
+            name = name,
+            key = key,
+            value = nodeOf(document[VALUE], "The 9.x PrepareKey $shown, $VALUE"),
+            ttlAt = when (val ttlAt = document[TTL_AT]) {
+                null -> null
+                is Date -> ttlAt.time
+                else -> throw MigrationException(
+                    "The 9.x PrepareKey $shown has a $TTL_AT of the type ${typeOf(ttlAt)}, no date: " +
+                        "${NineXPreparedKey.MEND_TTL}.",
+                )
+            },
+        )
+    }
 
     private fun typeOf(ttlAt: Any): String = ttlAt.javaClass.simpleName
 

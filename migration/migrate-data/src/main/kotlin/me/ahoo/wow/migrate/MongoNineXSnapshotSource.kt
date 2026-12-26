@@ -16,13 +16,15 @@ package me.ahoo.wow.migrate
 import com.mongodb.client.MongoDatabase
 import com.mongodb.client.model.Filters
 import com.mongodb.client.model.Projections
-import com.mongodb.client.model.Sorts
 import me.ahoo.wow.migrate.NineXMongoFields.CONTEXT_NAME
 import me.ahoo.wow.migrate.NineXMongoFields.ID
 import me.ahoo.wow.migrate.NineXMongoFields.TENANT_ID
 import me.ahoo.wow.migrate.NineXMongoFields.VERSION
 import me.ahoo.wow.mongo.MongoDatabases
+import org.bson.BsonType
 import org.bson.Document
+import org.bson.types.ObjectId
+import org.bson.types.Symbol
 
 /**
  * The snapshots of a 9.x MongoDB store, read by their storage format (9.x `wow-mongo`'s `MongoSnapshotStore`): one
@@ -31,32 +33,31 @@ import org.bson.Document
  */
 internal class MongoNineXSnapshotSource(database: MongoDatabase) : NineXSnapshotSource {
     private val database: MongoDatabase = MongoDatabases.plainDocuments(database)
-    override fun snapshots(aggregate: NineXAggregate, after: NineXAggregateId?, limit: Int): List<NineXSnapshot> {
-        val filters = listOfNotNull(Filters.eq(CONTEXT_NAME, aggregate.context), after?.let { Filters.gt(ID, it.id) })
-        return database.getCollection(aggregate.name + SUFFIX)
-            .find(Filters.and(filters))
-            .sort(Sorts.ascending(ID))
-            .limit(limit)
-            .map { NineXSnapshot.parse(NineXBson.toNode(it)) }
-            .toList()
-    }
-
-    override fun ids(aggregate: NineXAggregate, after: NineXAggregateId?, limit: Int): List<NineXAggregateId> {
-        val filters = listOfNotNull(Filters.eq(CONTEXT_NAME, aggregate.context), after?.let { Filters.gt(ID, it.id) })
-        return database.getCollection(aggregate.name + SUFFIX)
-            .find(Filters.and(filters))
-            .projection(Projections.include(TENANT_ID))
-            .sort(Sorts.ascending(ID))
-            .limit(limit)
-            .map { NineXAggregateId(it[ID].toString(), it[TENANT_ID] as? String ?: "") }
-            .toList()
-    }
-
-    override fun snapshot(aggregate: NineXAggregate, id: String): NineXSnapshot? =
+    override fun snapshots(aggregate: NineXAggregate, after: NineXAggregateId?, limit: Int): List<NineXSnapshot> =
         database.getCollection(aggregate.name + SUFFIX)
-            .find(Filters.and(Filters.eq(CONTEXT_NAME, aggregate.context), Filters.eq(ID, id)))
-            .first()
-            ?.let { NineXSnapshot.parse(NineXBson.toNode(it)) }
+            .page(Filters.eq(CONTEXT_NAME, aggregate.context), after?.id, limit) { it.toSnapshot() }
+
+    override fun ids(aggregate: NineXAggregate, after: NineXAggregateId?, limit: Int): List<NineXAggregateId> =
+        database.getCollection(aggregate.name + SUFFIX)
+            .page(Filters.eq(CONTEXT_NAME, aggregate.context), after?.id, limit, Projections.include(TENANT_ID)) {
+                NineXAggregateId(idOf(it[ID]), it.tenant())
+            }
+
+    override fun snapshot(aggregate: NineXAggregate, id: String): NineXSnapshot? {
+        val matching = when {
+            id.isEmpty() -> Filters.and(
+                Filters.not(Filters.gt(ID, "")),
+                Filters.not(Filters.type(ID, BsonType.OBJECT_ID)),
+            )
+
+            else -> id.objectIdOrNull()?.let { Filters.`in`(ID, id, it) } ?: Filters.eq(ID, id)
+        }
+        return database.getCollection(aggregate.name + SUFFIX)
+            .find(Filters.and(Filters.eq(CONTEXT_NAME, aggregate.context), matching))
+            .map { it.toSnapshot() }
+            .toList()
+            .firstOrNull()
+    }
 
     /**
      * No index orders `snapshotTime`, so the pages read the collection once in `_id` order, each up to [limit]
@@ -69,18 +70,19 @@ internal class MongoNineXSnapshotSource(database: MongoDatabase) : NineXSnapshot
         limit: Int,
         excluded: Set<String>,
     ): List<NineXSnapshot> {
-        val filters = listOfNotNull(
+        val filter = Filters.and(
             Filters.eq(CONTEXT_NAME, aggregate.context),
             butOf(excluded, field = ID),
             Filters.not(Filters.lt(SNAPSHOT_TIME, from)),
-            after?.let { Filters.gt(ID, it) },
         )
-        return database.getCollection(aggregate.name + SUFFIX)
-            .find(Filters.and(filters))
-            .sort(Sorts.ascending(ID))
-            .limit(limit)
-            .map { NineXSnapshot.parse(NineXBson.toNode(it)) }
-            .toList()
+        return database.getCollection(aggregate.name + SUFFIX).page(filter, after, limit) { it.toSnapshot() }
+    }
+
+    private fun idOf(raw: Any?): String = when (raw) {
+        is String -> raw
+        is ObjectId -> raw.toHexString()
+        is Symbol -> raw.symbol
+        else -> ""
     }
 
     override fun instances(aggregate: NineXAggregate): Long =
