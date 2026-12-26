@@ -24,14 +24,11 @@ import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTable
 import me.ahoo.wow.analytics.catalog.testing.MemoryDatasetWarehouse
 import me.ahoo.wow.analytics.catalog.testing.MemoryWarehouse
 import me.ahoo.wow.analytics.catalog.testing.MemoryWarehouseConfiguration
-import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Caller
-import me.ahoo.wow.api.problem.WowProblemException
+import me.ahoo.wow.api.wire.DevelopmentHeaders
 import me.ahoo.wow.api.wire.WowHeaders
-import me.ahoo.wow.http.WowHttpOptions
 import me.ahoo.wow.http.caller.CallerResolver
-import me.ahoo.wow.http.caller.PublicCallers
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
@@ -42,13 +39,12 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.springframework.context.annotation.Bean
 import org.springframework.http.HttpHeaders
-import org.springframework.web.reactive.function.server.ServerRequest
 
 /**
- * Contract tests for the incremental publications HTTP feed (`GET /analytics-catalog/publications`):
- * authentication/authorization, OR target filtering, channel & `appOverrides` resolution, storage-neutral JSON
- * without ClickHouse DDL/SQL leakage, `Cache-Control`, polling-only responses without `ETag`/304 or SSE, and `since`
- * incremental cursors including `RETIRED` tombstones.
+ * Contract tests for the incremental publications HTTP feed (`GET /analytics-catalog/publications`), a service route of
+ * the Manifest: authentication and authorization before the parameters are read, OR target filtering, channel &
+ * `appOverrides` resolution, storage-neutral JSON without ClickHouse DDL/SQL leakage, `Cache-Control`, polling-only
+ * responses without `ETag`/304 or SSE, and `since` incremental cursors including `RETIRED` tombstones.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class DatasetPublicationsServerTest {
@@ -70,6 +66,14 @@ class DatasetPublicationsServerTest {
             }
         }
     }
+
+    /** The callers of an application that takes every request for a service's: the public port takes none. */
+    class ServiceIdentityConfiguration {
+        @Bean
+        fun serviceIdentityCallers(): CallerResolver =
+            CallerResolver { Caller.ofService("peer", AnalyticsCatalogContext.TENANT_ID) }
+    }
+
     private val warehouse = node.context.getBean(MemoryWarehouse::class.java)
     private val views = node.context.getBean(MemoryDatasetWarehouse::class.java)
 
@@ -114,74 +118,93 @@ class DatasetPublicationsServerTest {
     }
 
     @Test
-    fun `publications feed should enforce authentication, reader role, and parameter validation`() {
-        node.get("/analytics-catalog/publications", Who(emptyMap()))
-            .assertProblem(UNAUTHORIZED, "wow.auth.unauthenticated")
-        val forbidden = node.get("/analytics-catalog/publications", Who.NOBODY_IN_PARTICULAR)
-            .assertProblem(FORBIDDEN, "wow.auth.forbidden")
-        forbidden.json["type"].asString().assert().isEqualTo("urn:wow:error:wow.auth.forbidden")
-        forbidden.json["title"].asString().assert().isEqualTo("Forbidden")
-        node.get(
-            "/analytics-catalog/publications",
-            Who(
-                mapOf(
-                    "Wow-User" to "mallory",
-                    "Wow-Roles" to AnalyticsCatalogRoles.VIEWER,
-                    "Wow-Tenant" to "(0)",
-                ),
-            ),
-        ).assertProblem(FORBIDDEN, "wow.auth.forbidden")
-        val badSince = node.get("/analytics-catalog/publications?since=not-a-number", Who.VIEWER)
-            .assertProblem(BAD_REQUEST, "wow.request.malformed")
-        badSince.json["type"].asString().assert().isEqualTo("urn:wow:error:wow.request.malformed")
-        badSince.json["title"].asString().assert().isEqualTo("Malformed request")
-        node.get("/analytics-catalog/publications?since=-5", Who.VIEWER)
-            .assertProblem(BAD_REQUEST, "wow.request.malformed")
-        node.get("/analytics-catalog/publications?channel=bad+channel", Who.VIEWER)
-            .assertProblem(BAD_REQUEST, "wow.request.malformed")
-        val noEvents = node.get("/analytics-catalog/publications/events", Who.VIEWER)
-        noEvents.status.assert().isEqualTo(NOT_FOUND)
-        noEvents.text.assert().contains("No route GET /analytics-catalog/publications/events")
+    fun `the feed should be a service route of the Manifest, the only one kept to the catalog's readers`() {
+        val routes = node.context.getBean(Manifest::class.java).contexts
+            .single { it.name == AnalyticsCatalogContext.NAME }.routes
+        // A route added is the readers' alone: open it in CatalogRouteAuthorizer.OPEN, or name it beside the feed here.
+        routes.map { it.name }.toSet().assert().isEqualTo(CatalogRouteAuthorizer.OPEN + "publications")
+        val feed = routes.single { it.name == "publications" }
+        feed.route.method.assert().isEqualTo("GET")
+        feed.route.path.assert().isEqualTo(FEED)
+        feed.parameters.map { it.name }.toSet().assert()
+            .isEqualTo(setOf("app", "contexts", "tags", "channel", "since"))
+        feed.parameters.none { it.required }.assert().isTrue()
     }
 
     @Test
-    @OptIn(InternalWowApi::class)
-    fun `publications feed enforces public-port guardrails for reserved subject, space mismatch, and service identity`() {
-        node.get(
-            "/analytics-catalog/publications",
-            Who(
-                mapOf(
-                    "Wow-User" to "system:probe",
-                    "Wow-Roles" to AnalyticsCatalogRoles.VIEWER,
-                    "Wow-Tenant" to AnalyticsCatalogContext.TENANT_ID,
-                ),
-            ),
-        ).assertProblem(FORBIDDEN, "wow.auth.forbidden")
-
-        node.get(
-            "/analytics-catalog/publications",
-            Who(
-                mapOf(
-                    "Wow-User" to "viewer",
-                    "Wow-Roles" to AnalyticsCatalogRoles.VIEWER,
-                    "Wow-Tenant" to AnalyticsCatalogContext.TENANT_ID,
-                    WowHeaders.SPACE to "space-other",
-                ),
-            ),
-        ).assertProblem(FORBIDDEN, "wow.auth.forbidden")
-
-        val options = WowHttpOptions()
-        val callers = PublicCallers({ CallerResolver { Caller.ofService("peer") } }, { options }, { Manifest() })
-        val route = DatasetPublicationsRoute({ mockk() }, callers)
-        val request = mockk<ServerRequest>(relaxed = true) {
-            every { headers().firstHeader(any()) } returns null
+    fun `the feed should be refused to anyone but a reader of the platform tenant, whatever the parameters`() {
+        val reader = Who.VIEWER.headers
+        val refused = mapOf(
+            "no reader role" to Who.NOBODY_IN_PARTICULAR,
+            "a reader role in another tenant" to Who(reader + (DevelopmentHeaders.TENANT to Caller.DEFAULT_TENANT)),
+            "a reserved subject" to Who(reader + (DevelopmentHeaders.USER to "system:probe")),
+            "a space it does not act in" to Who(reader + (WowHeaders.SPACE to "space-other")),
+        )
+        // A parameter that would be refused 400 is not read before the caller is authorized.
+        listOf("", "?since=abc", "?since=1&since=2", "?channel=bad+channel", "?unknown=1").forEach { query ->
+            node.get(FEED + query, Who(emptyMap())).assertProblem(UNAUTHORIZED, "wow.auth.unauthenticated")
+            refused.forEach { (why, who) ->
+                val problem = node.get(FEED + query, who)
+                problem.status.assert().describedAs("$why, $query").isEqualTo(FORBIDDEN)
+                problem.assertProblem(FORBIDDEN, "wow.auth.forbidden")
+            }
         }
-        val failure = runCatching { runBlocking { route.handle(request) } }.exceptionOrNull()
-        failure.assert().isInstanceOf(WowProblemException::class.java)
-        (failure as WowProblemException).also { refused ->
-            refused.status.assert().isEqualTo(FORBIDDEN)
-            refused.code.assert().isEqualTo("wow.auth.forbidden")
+        val forbidden = node.get(FEED, Who.NOBODY_IN_PARTICULAR)
+        forbidden.json["type"].asString().assert().isEqualTo("urn:wow:error:wow.auth.forbidden")
+        forbidden.json["title"].asString().assert().isEqualTo("Forbidden")
+        forbidden.json["detail"].asString().assert().contains("may not call analytics-catalog.publications")
+        node.get(FEED, refused.getValue("a reader role in another tenant"))
+            .assertProblem(FORBIDDEN, "wow.auth.forbidden")
+            .json["detail"].asString().assert().contains("a platform role")
+    }
+
+    @Test
+    fun `the feed should refuse a service identity on the public port`() {
+        startCatalog(
+            "wow.analytics.catalog.watch.enabled" to false,
+            sources = listOf(ServiceIdentityConfiguration::class.java),
+        ).use { catalog ->
+            catalog.get(FEED, Who.VIEWER)
+                .assertProblem(FORBIDDEN, "wow.auth.forbidden")
+                .json["detail"].asString().assert().contains("is a service identity")
         }
+    }
+
+    @Test
+    fun `the feed should refuse a parameter it does not read as 400, naming it`() {
+        listOf(
+            "since=abc" to "since",
+            "since=1.5" to "since",
+            "since=" to "since",
+            "since=-5" to "since",
+            "since=1&since=2" to "since",
+            "channel=" to "channel",
+            "channel=+" to "channel",
+            "channel=bad+channel" to "channel",
+            "channel=1st" to "channel",
+            "app=" to "app",
+            "app=+" to "app",
+            "contexts=" to "contexts",
+            "contexts=," to "contexts",
+            "contexts=a,,b" to "contexts",
+            "tags=" to "tags",
+            "tags=a,+" to "tags",
+            "contexts=a&contexts=b" to "contexts",
+            "tags=a&tags=b" to "tags",
+            "app=a&app=b" to "app",
+            "unknown=1" to "unknown",
+        ).forEach { (query, parameter) ->
+            val refused = node.get("$FEED?$query", Who.VIEWER).assertProblem(BAD_REQUEST, "wow.route.malformed")
+            refused.json["type"].asString().assert().isEqualTo("urn:wow:error:wow.route.malformed")
+            refused.json["title"].asString().assert().isEqualTo("Malformed route request")
+            refused.problem!!.violations.single().path.assert().describedAs(query).isEqualTo(parameter)
+        }
+        val feed = node.get("$FEED?since=0", Who.VIEWER).assertOk().json
+        feed["channel"].asString().assert().isEqualTo("stable")
+        feed["incremental"].asBoolean().assert().isTrue()
+        val noEvents = node.get("$FEED/events", Who.VIEWER)
+        noEvents.status.assert().isEqualTo(NOT_FOUND)
+        noEvents.text.assert().contains("No route GET $FEED/events")
     }
 
     private fun publishDistributedOrders(): Pair<String, Int> {
@@ -496,6 +519,7 @@ class DatasetPublicationsServerTest {
     }
 
     private companion object {
+        const val FEED = "/analytics-catalog/publications"
         const val BAD_REQUEST = 400
         const val UNAUTHORIZED = 401
         const val FORBIDDEN = 403

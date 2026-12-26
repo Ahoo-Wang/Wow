@@ -41,7 +41,13 @@ class AnalyticsCatalogSwaggerUiTest {
         startCatalog("wow.analytics.catalog.watch.enabled" to false).use { node ->
             val docs = get(node, "/v3/api-docs")
             docs.statusCode().assert().describedAs(docs.body()).isEqualTo(OK)
-            docs.body().assert().contains("\"/analytics-catalog/", "\"${DevelopmentHeaders.USER}\"")
+            // The commands and queries, and the service routes, the feed the query nodes poll among them.
+            docs.body().assert()
+                .contains(
+                    "\"/analytics-catalog/",
+                    "\"/analytics-catalog/publications\"",
+                    "\"${DevelopmentHeaders.USER}\""
+                )
                 // The internal port's routes are never in it.
                 .doesNotContain("/wow/internal/", "/wow/node/")
             get(node, "/swagger-ui.html").statusCode().assert().isEqualTo(OK)

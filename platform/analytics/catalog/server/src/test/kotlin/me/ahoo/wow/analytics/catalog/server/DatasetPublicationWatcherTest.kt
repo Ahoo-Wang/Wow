@@ -43,7 +43,6 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSource
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetStatus
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetAccessSource
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetState
-import me.ahoo.wow.analytics.catalog.server.DatasetPublicationsRoute.FeedQuery
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
@@ -56,10 +55,7 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.Snapshot
-import me.ahoo.wow.http.WowHttpOptions
-import me.ahoo.wow.http.caller.CallerResolver
-import me.ahoo.wow.http.caller.PublicCallers
-import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.api.route.RouteCall
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetChange
 import me.ahoo.wow.query.dataset.QueryDatasetLineage
@@ -166,10 +162,15 @@ class DatasetPublicationWatcherTest {
                 }
                 rows.filter { it.lastEventTime >= since }.asFlow()
             }
-            val callers = PublicCallers({ CallerResolver { null } }, { WowHttpOptions() }, { Manifest() })
-            val route = DatasetPublicationsRoute({ api }, callers)
-            suspend fun poll(since: Long) =
-                route.loadFeed(FeedQuery(app = null, emptySet(), emptySet(), DatasetDistribution.STABLE_CHANNEL, since))
+            val route = DatasetPublicationsRoute { api }
+            suspend fun poll(since: Long) = route.publications(
+                call = mockk<RouteCall>(),
+                app = null,
+                contexts = null,
+                tags = null,
+                channel = null,
+                since = since,
+            )
             rows = listOf(row("items", 1, at = 103_000L))
             poll(since = 90_000L).cursor.assert().isEqualTo(103_000L)
             // Committed before it, readable after it.

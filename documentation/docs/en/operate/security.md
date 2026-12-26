@@ -181,7 +181,7 @@ A command and a service route have one CoSec name, whether CoSec decides the HTT
 | A command route that names no aggregate id, such as a creation or a mounted command | `<context>:<command>` | `<aggregate>`: `order` |
 | The snapshot rebuild of an aggregate type | `<context>:wow.snapshot.RebuildSnapshot` | `snapshot/<aggregate>` |
 | A scheduled job's command | `<context>:wow.schedule.EnableJob` and the other job commands | `schedule/<job>` |
-| A service route | `<context>:<route>` | `route/<route>` |
+| A service route | `<context>:<route>`: `analytics-catalog:publications` | `route/<route>`: `route/publications` |
 | A query or state route | `http:<METHOD>` | its path |
 
 A route that names no aggregate id leaves the id to the server, so its HTTP request is on the aggregate type alone while the command, in the process, is on the aggregate it addresses, and on `<aggregate>/(none)` until the server has chosen one: a creation that names no id is authorized before it is given one, so a request the authorizer refuses reads and writes nothing in the store. A policy for such a command names the aggregate type both with and without an id. A policy on `http:` actions never covers the command and service routes: they are in their context's namespace.

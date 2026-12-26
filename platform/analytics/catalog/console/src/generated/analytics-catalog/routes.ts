@@ -3,7 +3,7 @@
 import type { WowClientOptions } from '@ahoo-wang/wow-client';
 import { type ServiceRouteOptions, ServiceRoutes } from '@ahoo-wang/wow-client/routes';
 import { AnalyticsCatalogManifest } from './manifest.js';
-import type { CatalogSettings, ReferenceActions, WowCommandResult } from './types.js';
+import type { CatalogSettings, PublicationFeed, ReferenceActions, WowCommandResult } from './types.js';
 
 /** The service routes of `analytics-catalog`: routes whose handler is the service's own code, each called by its Manifest's name. */
 export class AnalyticsCatalogRoutes {
@@ -12,7 +12,15 @@ export class AnalyticsCatalogRoutes {
 
   /** @param options - How the service is reached */
   constructor(options?: WowClientOptions) {
-    this.routes = new ServiceRoutes(options, { manifest: AnalyticsCatalogManifest, textNumbers: { 'analytics-catalog.sendReferenceAction': { response: { signalTime: true } } } });
+    this.routes = new ServiceRoutes(options, { manifest: AnalyticsCatalogManifest, textNumbers: { 'analytics-catalog.publications': { response: { cursor: true, datasets: { '*': { updatedAt: true } } } }, 'analytics-catalog.sendReferenceAction': { response: { signalTime: true } } } });
+  }
+
+  /**
+   * The datasets published to query nodes on channel (`stable` by default; a letter, then letters, digits, `_` or `-`) that match app, or one of the comma-separated non-blank contexts or tags; every dataset when none of the three is given. With since (`0` or more, the `cursor` of an earlier answer), only what changed since, a dataset to stop serving as a `RETIRED` withdrawal.
+   * `GET /analytics-catalog/publications`
+   */
+  publications(query?: { readonly app?: string; readonly contexts?: string; readonly tags?: string; readonly channel?: string; readonly since?: string; }, options?: ServiceRouteOptions): Promise<PublicationFeed> {
+    return this.routes.call('analytics-catalog', 'publications', { query }, options) as Promise<PublicationFeed>;
   }
 
   /**

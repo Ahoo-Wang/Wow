@@ -53,6 +53,7 @@ description: 部署分析目录的控制台，让数据负责人登录，并用�
 
 - **仅限平台角色（`(platform)`）：** 四个角色只对 `(platform)` 租户主体生效；其他租户主体即便持有这些角色，所有请求均返 `403 wow.auth.forbidden`（[平台角色](./security#platform-roles)）。
 - **控制面读取保护：** 查看数据源、列定义、保护级别与血缘必须持有四角色之一（否则返 `403 wow.auth.forbidden`）；读取数据集**数据行**仍面向已授权的数据面调用方开放，无需目录角色。
+- **发布流：** 订阅的服务轮询 `GET /analytics-catalog/publications`，它是目录的一条服务路由，列在 Manifest 与 OpenAPI 文档里。发布带着数据集的存储位置，所以无论 CoSec 是否裁决，都要持有 `(platform)` 中四角色之一（否则返 `403 wow.auth.forbidden`）；订阅方用 `wow.query.dataset.catalog.headers` 附带凭据。由 CoSec 在目录服务内裁决时（`cosec.pipeline.mode: enforce`），订阅方还需要一条允许 `analytics-catalog:publications`（资源 `route/publications`）的 CoSec 策略，开启 `wow.cosec.authorizer.enabled: true` 后 `CoSecServiceRouteAuthorizer` 也按它裁决。在 CoSec 网关之后（`cosec` profile），网关的策略写该路径上的 `http:GET`（[动作名称](./security#action-names)）。
 - **职责分离：** `admin` 不能审批保护下调、数据源或数据集发布——特权审批专属 `analytics.catalog.approver`。
 - **内部维护命令：** `SyncSource`、`RecompileDataset` 与 `DropDatasetViews` 均为 `@InternalCommand`（[只在内部受理的命令](../guide/aggregates#keep-a-command-internal)），公开端口即便管理员访问也返 `404`。监视器每 `wow.analytics.catalog.refresh-interval`（30 秒）同步变更表，并在节点启动时全量同步所有表（含将已删表标记为缺失），因此重启节点即可触发手动全量同步。重编译期间若 ClickHouse 未给出裁决，`RecompileDataset` 会自行调度 5 分钟后重试。
 - **CoSec 策略鉴权下（`wow.cosec.authorizer.enabled: true`）：** 所有命令改由 CoSec 策略裁决，但控制台无法预读策略，界面按钮仍按上表角色控制启用状态。请同时授予对应令牌角色以启用按钮（或直接调用 API；策略拒绝返 `wow.auth.forbidden`）。

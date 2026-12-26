@@ -341,6 +341,46 @@ export interface PromoteDatasetChannel {
 }
 
 
+/** - key: `analytics-catalog.PublicationFeed` */
+export interface PublicationFeed {
+  channel?: string;
+  cursor?: string;
+  datasets?: { accessSources?: { accessColumnPrefix?: string | null; accessMode?: string; aggregate?: string; alias?: string; allowUnmatched?: boolean; context?: string; dependentColumns?: string[]; joinKind?: string; ownership?: string; policyDigest?: string; policyMode?: string; policyRule?: string; rawAccessColumn?: string | null; role?: string; service?: string;[key: string]: unknown; }[]; catalogVersion?: number; channel?: string; context: string; dataset: string; description?: string | null; eventTime?: string | null; identity?: string | null; metrics?: { description?: string | null; field?: string | null; filter?: { field?: string; value?: unknown; values?: unknown[];[key: string]: unknown; } | null; group?: string | null; metric?: string; name?: string; quantile?: number | null; semantic?: null | PublicationSemantic; title?: string | null;[key: string]: unknown; }[]; name: string; schema?: { fields?: Record<string, PublicationField>; }; scope?: { owner?: string | null; space?: string | null; tenant?: string | null; tenantless?: boolean;[key: string]: unknown; }; status?: string; storage?: { backend?: string; deduplicate?: string; table?: string; }; tags?: string[]; title?: string | null; unavailable?: string | null; updatedAt?: string; }[];
+  incremental?: boolean;
+}
+
+
+/** - key: `analytics-catalog.PublicationField` */
+export interface PublicationField {
+  description?: string | null;
+  enumValues?: { description?: string | null; value?: string; }[];
+  exactNumber?: boolean | null;
+  group?: string | null;
+  items?: null | PublicationField;
+  kind?: string | null;
+  nullable?: boolean | null;
+  semantic?: null | PublicationSemantic;
+  sensitive?: { keepPrefix?: number; keepSuffix?: number; level?: string | null; redact?: boolean;[key: string]: unknown; } | null;
+  title?: string | null;
+  types?: string[];
+  [key: string]: unknown;
+}
+
+
+/** - key: `analytics-catalog.PublicationSemantic` */
+export interface PublicationSemantic {
+  aggregateName?: string | null;
+  contextName?: string | null;
+  currency?: string | null;
+  currencyField?: string | null;
+  pattern?: string | null;
+  scale?: number | null;
+  tenantField?: string | null;
+  timeUnit?: string | null;
+  type?: string;
+}
+
+
 /**
  * Publish the dataset's definition as its next version
  * - key: `analytics-catalog.dataset.PublishDataset`

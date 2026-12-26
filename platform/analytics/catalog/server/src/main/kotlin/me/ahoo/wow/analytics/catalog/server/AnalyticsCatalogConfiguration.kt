@@ -34,13 +34,13 @@ import me.ahoo.wow.api.read.snapshots
 import me.ahoo.wow.clickhouse.ClickHouseClients
 import me.ahoo.wow.client.WowClient
 import me.ahoo.wow.cosec.CoSecCommandAuthorizer
-import me.ahoo.wow.http.caller.PublicCallers
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.platform.console.ConsoleProperties
 import me.ahoo.wow.platform.console.ConsoleViewStoreRoutes
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.policy.ReadAuthorizer
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
+import me.ahoo.wow.runtime.admission.ServiceRouteAuthorizer
 import me.ahoo.wow.spring.boot.security.DevelopmentCallerResolver
 import me.ahoo.wow.spring.boot.security.SignedInCallerResolver
 import org.springframework.beans.factory.ObjectProvider
@@ -71,7 +71,8 @@ import kotlin.time.toKotlinDuration
  *   CoSec does not start.
  * - What each may send: [AnalyticsCatalogAuthorizer], by role, or CoSec's policies when CoSec decides the requests
  *   itself (its `AuthorizationChecker`) and `wow.cosec.authorizer.enabled` is on; what each may read:
- *   [AnalyticsCatalogReaderRole].
+ *   [AnalyticsCatalogReaderRole]; which service route each may call: [CatalogRouteAuthorizer], and CoSec's policies
+ *   too where they decide.
  * - The ClickHouse client: one client of `wow.clickhouse.endpoint` and its credentials ([ClickHouseClients]) the
  *   catalog, its datasets' warehouse, and the host's Sink and dataset backend share, closed with the context.
  * - The catalog: the [WarehouseCatalog] of the ClickHouse server that client reaches, over
@@ -103,6 +104,10 @@ class AnalyticsCatalogConfiguration {
     @Bean
     fun analyticsCatalogReaderRole(): ReadAuthorizer = AnalyticsCatalogReaderRole()
 
+    /** Who calls the catalog's service routes, by role, whether or not CoSec's policies decide them too. */
+    @Bean
+    fun catalogRouteAuthorizer(): ServiceRouteAuthorizer = CatalogRouteAuthorizer()
+
     /** The catalog's roles, declared platform roles: the edge refuses a caller of another tenant that holds one. */
     @Bean
     fun analyticsCatalogPlatformRoles(): PlatformRoles = AnalyticsCatalogRoles.PLATFORM
@@ -122,15 +127,10 @@ class AnalyticsCatalogConfiguration {
         environment,
     )
 
-    /** Incremental dataset publication feed (`GET /analytics-catalog/publications`). */
+    /** The publication feed the query nodes poll, a service route: `GET /analytics-catalog/publications`. */
     @Bean
-    fun analyticsCatalogPublicationsRouter(
-        queries: ObjectProvider<NodeQueryApi>,
-        callers: PublicCallers,
-    ): RouterFunction<ServerResponse> = DatasetPublicationsRoute(
-        queries = { queries.getObject() },
-        callers = callers,
-    ).router()
+    fun datasetPublicationsRoute(queries: ObjectProvider<NodeQueryApi>): DatasetPublicationsRoute =
+        DatasetPublicationsRoute { queries.getObject() }
 
     /**
      * The service's one ClickHouse client, of `wow.clickhouse.*` as the Sink and the dataset backend read it: they use

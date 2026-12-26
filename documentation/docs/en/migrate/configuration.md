@@ -73,3 +73,10 @@ Three rules to keep in mind before editing `application.yml`:
 **New in V10 (no 9.x counterpart):** `wow.log.partitions` (fixed once the log is created), `wow.internal.*` (internal cluster port, `9090` by default), `wow.node.*`, `wow.wait.*`, `wow.tenant.default`, `wow.health.*`, `wow.timers.*`, and `wow.node.standby`.
 
 **Dataset subscription:** `wow.query.dataset.catalog.*` and `wow.query.dataset.precedence` belong to `wow-analytics-catalog-client`, not to the host. A service that follows the [Analytics Catalog](../data/datasets) adds `implementation("me.ahoo.wow:wow-analytics-catalog-client")`; without it these keys are unknown and refuse the start. The subscription's health is the Actuator component `wowDatasetCatalog` (10.0 release candidates reported it as `datasetCatalog` inside `wow`: move dashboards and alerts that read it).
+
+**Dataset publication feed (from a 10.0 release candidate):** the catalog's `GET /analytics-catalog/publications` is now a service route (`@ServiceRoute`) in its Manifest and OpenAPI document. What changes for a subscriber:
+
+- Where CoSec decides in the catalog itself (`cosec.pipeline.mode: enforce`), the action is `analytics-catalog:publications` on the resource `route/publications`, no longer `http:GET` on the path, and `CoSecServiceRouteAuthorizer` evaluates it too with `wow.cosec.authorizer.enabled: true`. Add a policy that allows it for the subscribers' identity before you upgrade the catalog; without one they get `403` and keep serving the last publications they loaded.
+- Behind the CoSec gateway, policies keep naming `http:GET` on the path.
+- One of the catalog's four roles in `(platform)` is needed either way, as before.
+- A query parameter that is unknown, repeated, blank (including an empty item in `contexts` or `tags`) or unreadable answers `400 wow.route.malformed`; release candidates read blank text parameters as left out and answered `wow.request.malformed` for an unreadable one.
