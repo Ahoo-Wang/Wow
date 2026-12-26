@@ -174,7 +174,7 @@ class NullableTypeArgumentsTest {
     @Test
     fun `a service route's response, which nothing reads back, is not refused for nullable unwrapped arguments`() {
         outcomeOf(NtSub::class.java, ValueClassPayload.RESPONSE).assert().describedAs("NtSub response").isNull()
-        // Victools' UnwrappedMembers still rejects generic NtBase<NtHome?> schemas until P5 replaces it; verify the
+        // UnwrappedMembers still rejects generic NtBase<NtHome?> schemas until P5 lifts it; verify the
         // round-trip refusal itself exempts responses (#10549).
         listOf(NtSub::class.java, NtShown::class.java, NtBoth::class.java).forEach { type ->
             WrittenModelRefusals.requireSupported(

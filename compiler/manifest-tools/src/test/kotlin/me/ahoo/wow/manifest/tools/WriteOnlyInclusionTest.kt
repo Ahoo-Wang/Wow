@@ -15,11 +15,9 @@ package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonProperty
-import com.github.victools.jsonschema.generator.FieldScope
-import com.github.victools.jsonschema.generator.MemberScope
-import com.github.victools.jsonschema.generator.impl.TypeContextFactory
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.commandFragment
+import me.ahoo.wow.manifest.tools.model.DescribedMember
 import me.ahoo.wow.manifest.tools.model.WrittenModel
 import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.model.WrittenNode
@@ -173,13 +171,8 @@ class WriteOnlyInclusionTest {
         requiredOf(schemaOf(WiContentMark::class.java)).assert().isEqualTo(setOf("id", "labels"))
     }
 
-    private fun fieldOf(type: Class<*>, name: String): FieldScope {
-        val context = TypeContextFactory.createDefaultTypeContext()
-        val resolved = context.resolve(type)
-        val members = context.resolveWithMembers(resolved)
-        val field = members.memberFields.single { it.name == name }
-        return context.createFieldScope(field, MemberScope.DeclarationDetails(resolved, members))
-    }
+    private fun fieldOf(type: Class<*>, name: String): DescribedMember =
+        DescribedMember.of(type, type.getDeclaredField(name), name)
 
     @Test
     fun `a service route request with a custom deserializer should not require a write-only property it may omit`() {

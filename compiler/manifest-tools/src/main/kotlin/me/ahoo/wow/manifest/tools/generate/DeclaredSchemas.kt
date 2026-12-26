@@ -58,6 +58,7 @@ internal class DeclaredSchemas(private val declared: Map<String, ObjectNode>) {
     /** The scalar the `@JsonValue` member of the application's class [type] writes; null when it writes none. */
     fun scalarOf(type: Class<*>): ObjectNode? {
         if (!isOwn(type) || type.isEnum || Modifier.isAbstract(type.modifiers)) return null
+        if (SchemaGuards.hasOwnSerializer(type) || SchemaGuards.hasObjectIdentity(type)) return null
         return JsonValueSchemas.scalarClassSchemaOf(type, Json.mapper)
     }
 
@@ -69,7 +70,7 @@ internal class DeclaredSchemas(private val declared: Map<String, ObjectNode>) {
     }
 
     /** The key a schema of [member]'s property is declared under: the member Wow's JSON writes, else reads, it by. */
-    private fun keyOf(member: DescribedMember): String? {
+    fun keyOf(member: DescribedMember): String? {
         if (!isOwn(member.declaring)) return null
         val described = described.getOrPut(member.declaring) { DescribedClass(member.declaring, Json.mapper) }
         val name = member.member.name

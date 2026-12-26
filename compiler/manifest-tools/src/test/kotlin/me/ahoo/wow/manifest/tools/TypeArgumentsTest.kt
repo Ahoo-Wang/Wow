@@ -26,12 +26,11 @@ import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.moneySchema
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorTest.Money
 import me.ahoo.wow.manifest.tools.codegen.StateViewSources
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
-import me.ahoo.wow.manifest.tools.schema.TypeArguments
 import me.ahoo.wow.spi.json.StateJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
-/** A type argument nullable where its type is used keeps its nullability in the schema ([TypeArguments]). */
+/** A type argument nullable where its type is used keeps its nullability in the schema. */
 class TypeArgumentsTest {
     data class Box<T>(val value: T)
     data class Pair<A, B>(val first: A, val second: B)

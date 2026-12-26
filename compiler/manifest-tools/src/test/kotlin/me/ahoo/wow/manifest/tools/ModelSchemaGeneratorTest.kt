@@ -39,8 +39,6 @@ import jakarta.validation.constraints.Size
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.annotation.QueryIndex
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
-import me.ahoo.wow.manifest.tools.generate.ModelSchemaGenerator
-import me.ahoo.wow.manifest.tools.generate.ShadowComparison
 import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi
@@ -201,181 +199,11 @@ class SgIndexedState(
     val code: String,
 )
 
-/** Verifies [ShadowComparison] and `ModelSchemaGenerator` parity through `SchemaIntrospector.complete()` (#8862). */
+/** Verifies `ModelSchemaGenerator` validation bounds, inheritance, and `-jvm-default` handling through `SchemaIntrospector.complete()` (#8862). */
 @OptIn(ExperimentalCompilerApi::class)
-class ShadowSchemaGeneratorTest {
+class ModelSchemaGeneratorTest {
     @Test
-    fun `require passes when maps hold equal schemas regardless of keyword order`() {
-        val victools = mapOf(
-            "a.Item" to mapOf(
-                "type" to "object",
-                "properties" to mapOf("a" to mapOf("type" to "string"), "b" to mapOf("type" to "integer")),
-                "required" to listOf("a", "b"),
-            ),
-        )
-        val model = mapOf(
-            "a.Item" to mapOf(
-                "required" to listOf("a", "b"),
-                "properties" to mapOf("a" to mapOf("type" to "string"), "b" to mapOf("type" to "integer")),
-                "type" to "object",
-            ),
-        )
-        ShadowComparison.differences(victools, model).assert().isEmpty()
-        ShadowComparison.require(victools, model)
-
-        val reorderedProps = mapOf(
-            "a.Item" to mapOf(
-                "type" to "object",
-                "properties" to mapOf("b" to mapOf("type" to "integer"), "a" to mapOf("type" to "string")),
-                "required" to listOf("a", "b"),
-            ),
-        )
-        ShadowComparison.differences(victools, reorderedProps).map { it.place to it.what }.assert()
-            .containsExactly("a.Item/properties#order" to "property order differs")
-    }
-
-    @Test
-    fun `property order tracking ignores keyword order on a field named properties but checks its nested properties`() {
-        val namedPropertiesVictools = mapOf(
-            "a.Bag" to mapOf(
-                "type" to "object",
-                "properties" to mapOf(
-                    "properties" to mapOf("type" to "object", "description" to "Bag"),
-                ),
-            ),
-        )
-        val namedPropertiesModel = mapOf(
-            "a.Bag" to mapOf(
-                "type" to "object",
-                "properties" to mapOf(
-                    "properties" to mapOf("description" to "Bag", "type" to "object"),
-                ),
-            ),
-        )
-        ShadowComparison.differences(namedPropertiesVictools, namedPropertiesModel).assert().isEmpty()
-
-        val nestedPropertiesVictools = mapOf(
-            "a.Bag" to mapOf(
-                "type" to "object",
-                "properties" to mapOf(
-                    "properties" to mapOf(
-                        "type" to "object",
-                        "properties" to mapOf("a" to mapOf("type" to "string"), "b" to mapOf("type" to "integer")),
-                    ),
-                ),
-            ),
-        )
-        val nestedPropertiesModel = mapOf(
-            "a.Bag" to mapOf(
-                "type" to "object",
-                "properties" to mapOf(
-                    "properties" to mapOf(
-                        "type" to "object",
-                        "properties" to mapOf("b" to mapOf("type" to "integer"), "a" to mapOf("type" to "string")),
-                    ),
-                ),
-            ),
-        )
-        ShadowComparison.differences(nestedPropertiesVictools, nestedPropertiesModel)
-            .map { it.place to it.what }.assert()
-            .containsExactly("a.Bag/properties/properties/properties#order" to "property order differs")
-    }
-
-    @Test
-    fun `differences reports missing, extra, keyword, list, and value mismatches`() {
-        val victools = mapOf(
-            "a.OnlyVictools" to mapOf("type" to "string"),
-            "a.KeywordDiff" to mapOf("type" to "object", "additionalProperties" to true),
-            "a.ExtraKeyword" to mapOf("type" to "string"),
-            "a.ListItemDiff" to mapOf("required" to listOf("a", "b")),
-            "a.ListSizeDiff" to mapOf("required" to listOf("a")),
-            "a.ValueDiff" to mapOf("type" to "integer"),
-        )
-        val model = mapOf(
-            "a.OnlyModel" to mapOf("type" to "string"),
-            "a.KeywordDiff" to mapOf("type" to "object"),
-            "a.ExtraKeyword" to mapOf("type" to "string", "format" to "uuid"),
-            "a.ListItemDiff" to mapOf("required" to listOf("a", "c")),
-            "a.ListSizeDiff" to mapOf("required" to listOf("a", "b")),
-            "a.ValueDiff" to mapOf("type" to "string"),
-        )
-        val diffs = ShadowComparison.differences(victools, model)
-        diffs.map { it.place to it.what }.assert().containsExactly(
-            "a.ExtraKeyword/format" to "only the model writes it",
-            "a.KeywordDiff/additionalProperties" to "only victools writes it",
-            "a.ListItemDiff/required/1" to "they differ",
-            "a.ListSizeDiff/required" to "they differ",
-            "a.OnlyModel" to "the model defines it, victools does not",
-            "a.OnlyVictools" to "victools defines it, the model does not",
-            "a.ValueDiff/type" to "they differ",
-        )
-        val error = runCatching { ShadowComparison.require(victools, model) }.exceptionOrNull()
-        error.assert().isInstanceOf(IllegalStateException::class.java)
-        error!!.message.assert().contains("in 7 of 7 definitions", "a.ValueDiff/type: they differ")
-    }
-
-    @Test
-    fun `require filters known differences and truncates output past twenty definitions`() {
-        val victools = (1..25).associate { i -> "a.T$i" to mapOf("type" to "string") }
-        val model = (1..25).associate { i -> "a.T$i" to mapOf("type" to "integer") }
-        val allKnown = (1..25).mapTo(HashSet()) { i -> "a.T$i/type" }
-        ShadowComparison.require(victools, model, known = allKnown)
-
-        val error = runCatching { ShadowComparison.require(victools, model) }.exceptionOrNull()
-        error.assert().isInstanceOf(IllegalStateException::class.java)
-        error!!.message.assert().contains("in 25 of 25 definitions", "and 5 more")
-    }
-
-    @Test
-    fun `SchemaIntrospector complete invokes shadow comparison and wraps shadow generator failures`() {
-        val divergent = SchemaIntrospector(
-            javaClass.classLoader,
-            models = WrittenModels(),
-            shadowGenerator = { _, _, _, _ -> ModelSchemaGenerator.Generated(emptyMap()) },
-        )
-        val mismatch = runCatching { divergent.complete(stateFragment(SgAllValidationBounds::class.java)) }
-            .exceptionOrNull()
-        mismatch.assert().isInstanceOf(IllegalStateException::class.java)
-        mismatch!!.message.assert().contains("The schemas written from the walked model differ", "issues/8862")
-
-        val crashing = SchemaIntrospector(
-            javaClass.classLoader,
-            models = WrittenModels(),
-            shadowGenerator = { _, _, _, _ -> error("boom") },
-        )
-        val wrapped = runCatching { crashing.complete(stateFragment(SgAllValidationBounds::class.java)) }
-            .exceptionOrNull()
-        wrapped.assert().isInstanceOf(IllegalStateException::class.java)
-        wrapped!!.message.assert().contains("walked-model schema generator failed", "issues/8862", "boom")
-        wrapped.cause.assert().isInstanceOf(IllegalStateException::class.java)
-
-        val overflowing = SchemaIntrospector(
-            javaClass.classLoader,
-            models = WrittenModels(),
-            shadowGenerator = { _, _, _, _ -> throw StackOverflowError("cycle") },
-        )
-        val wrappedOverflow = runCatching { overflowing.complete(stateFragment(SgAllValidationBounds::class.java)) }
-            .exceptionOrNull()
-        wrappedOverflow.assert().isInstanceOf(IllegalStateException::class.java)
-        wrappedOverflow!!.message.assert().contains("overflowed the stack", "issues/8862")
-        wrappedOverflow.cause.assert().isInstanceOf(StackOverflowError::class.java)
-
-        val missingIndexes = SchemaIntrospector(
-            javaClass.classLoader,
-            models = WrittenModels(),
-            shadowGenerator = { inputs, types, existing, load ->
-                val actual = ModelSchemaGenerator(inputs, load).generate(types, existing)
-                ModelSchemaGenerator.Generated(actual.schemas)
-            },
-        )
-        val indexDiff = runCatching { missingIndexes.complete(stateFragment(SgIndexedState::class.java)) }
-            .exceptionOrNull()
-        indexDiff.assert().isInstanceOf(IllegalStateException::class.java)
-        indexDiff!!.message.assert().contains("x-wow-index")
-    }
-
-    @Test
-    fun `Jakarta validation bounds and inherited constraints match victools through SchemaIntrospector complete`() {
+    fun `Jakarta validation bounds and inherited constraints are written through SchemaIntrospector complete`() {
         val allCompleted = SchemaIntrospector(javaClass.classLoader, models = WrittenModels())
             .complete(stateFragment(SgAllValidationBounds::class.java))
         val allProps = (allCompleted.defs.values.single() as Map<*, *>)["properties"] as Map<*, *>
@@ -484,7 +312,7 @@ class ShadowSchemaGeneratorTest {
         displayName["pattern"].assert().describedAs("mode=$mode").isNull()
 
         // Under -jvm-default=enable, an interface default getter with @QueryIndex compiles to a bridge on the state
-        // class itself, so both victools and the walked-model generator accept it and emit identical x-wow-index.
+        // class itself, so the walked-model generator accepts it and emits x-wow-index.
         if (mode == "enable") {
             val indexedType = loader.loadClass("sg.IndexedDefaultState")
             val indexed = SchemaIntrospector(loader, models = WrittenModels()).complete(stateFragment(indexedType))

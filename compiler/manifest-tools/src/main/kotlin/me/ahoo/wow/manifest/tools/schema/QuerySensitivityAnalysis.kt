@@ -22,10 +22,9 @@ import me.ahoo.wow.manifest.tools.model.OverriddenMember
 import me.ahoo.wow.manifest.tools.model.ValueMember
 import me.ahoo.wow.manifest.tools.model.agreed
 import me.ahoo.wow.manifest.tools.model.sensitivesOf
-import me.ahoo.wow.manifest.tools.schema.QueryFieldKeywords.Companion.PLATFORM_PACKAGES
-import me.ahoo.wow.manifest.tools.schema.QueryFieldKeywords.Companion.TYPES
-import me.ahoo.wow.manifest.tools.schema.QueryFieldKeywords.Companion.valueClass
-import me.ahoo.wow.manifest.tools.schema.QueryFieldKeywords.Companion.valuesOf
+import me.ahoo.wow.manifest.tools.schema.QueryFieldKeywords.PLATFORM_PACKAGES
+import me.ahoo.wow.manifest.tools.schema.QueryFieldKeywords.valueClass
+import me.ahoo.wow.manifest.tools.schema.QueryFieldKeywords.valueClassOf
 import tools.jackson.databind.node.ObjectNode
 import java.lang.reflect.Modifier
 
@@ -151,7 +150,7 @@ internal fun Class<*>.sensitiveValueType(within: Set<Class<*>> = emptySet()): Se
                 "disagree: declare it once, on $name."
         }
     }
-    val valueType = member.kotlinType?.valueClass() ?: valuesOf(TYPES.resolve(member.javaType)).type
+    val valueType = member.kotlinType?.valueClass() ?: valueClassOf(member.javaType)
     val wrapped = valueType.sensitiveValueType(within + this)
     val stated = declared ?: own ?: return wrapped
     if (wrapped != null) {

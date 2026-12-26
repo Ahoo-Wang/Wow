@@ -14,10 +14,8 @@
 package me.ahoo.wow.manifest.tools.codegen
 
 import com.fasterxml.jackson.annotation.JsonProperty
-import com.github.victools.jsonschema.generator.MemberScope
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.tools.model.DescribedMember
-import me.ahoo.wow.manifest.tools.schema.described
 import java.lang.reflect.AnnotatedElement
 import java.math.BigDecimal
 import java.math.BigInteger
@@ -114,10 +112,6 @@ internal object StateViewDefaults {
             bigDecimalOf(raw)?.let { "java.math.BigDecimal(${literal(it.toPlainString())})" }
         },
     )
-
-    /** The `default` of the property [member] is ([jsonPropertyDefault]). */
-    fun jsonPropertyDefault(member: MemberScope<*, *>): Any? =
-        jsonPropertyDefault(member.described(), member.type.erasedType)
 
     /**
      * Extracts a typed JSON Schema `default` value from `@JsonProperty(defaultValue = …)` on [member] (field,

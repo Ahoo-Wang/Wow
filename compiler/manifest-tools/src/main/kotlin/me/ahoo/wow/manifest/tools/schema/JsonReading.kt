@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.manifest.tools.schema
 
-import com.github.victools.jsonschema.generator.FieldScope
 import me.ahoo.wow.manifest.SchemaDialect
 import me.ahoo.wow.manifest.tools.compat.EventRead
 import me.ahoo.wow.manifest.tools.model.DescribedClass
@@ -118,10 +117,6 @@ internal object JsonReading {
         val reader = attempt { reading.findContextualValueDeserializer(reading.constructType(type), null) }
         return (reader as? BeanDeserializerBase)?.hasAnySetter() != true
     }
-
-    /** Says in [attributes], the schema of [field]'s property, that the property's own annotations change how it is read. */
-    fun describe(attributes: ObjectNode, field: FieldScope) =
-        describe(attributes, field.described().described, field.declaredName)
 
     /** Says in [attributes], the schema of the property the [field] of [type] holds, what its own annotations say. */
     fun describe(attributes: ObjectNode, type: Class<*>, field: String) {

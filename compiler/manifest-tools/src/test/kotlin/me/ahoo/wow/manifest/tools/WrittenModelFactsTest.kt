@@ -213,11 +213,11 @@ class WrittenModelFactsTest {
             ),
         ).assert().describedAs("tools/probe must stay acyclic below schema, codegen, and generate").isEmpty()
         violations(
-            "generate",
+            ".",
             listOf(
                 "com.github.victools.",
                 "com.fasterxml.classmate.",
             ),
-        ).assert().describedAs("tools/generate must not depend on victools or classmate").isEmpty()
+        ).assert().describedAs("manifest-tools must not depend on victools or classmate").isEmpty()
     }
 }

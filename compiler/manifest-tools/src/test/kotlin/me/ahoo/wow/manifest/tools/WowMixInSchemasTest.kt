@@ -15,11 +15,6 @@ package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
-import com.github.victools.jsonschema.generator.CustomDefinitionProviderV2
-import com.github.victools.jsonschema.generator.OptionPreset
-import com.github.victools.jsonschema.generator.SchemaGenerator
-import com.github.victools.jsonschema.generator.SchemaGeneratorConfigBuilder
-import com.github.victools.jsonschema.generator.SchemaVersion
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.schedule.Misfire
@@ -40,7 +35,6 @@ import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import tools.jackson.databind.json.JsonMapper
-import tools.jackson.databind.node.ObjectNode
 import java.nio.file.Path
 import java.time.Instant
 import kotlin.time.Duration.Companion.seconds
@@ -96,16 +90,6 @@ class WowMixInSchemasTest {
     @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "type")
     @JsonSubTypes
     private abstract class EmptySubTypesMixIn
-
-    private fun generateWith(mapper: JsonMapper, type: Class<*>): ObjectNode {
-        val mixIns = WowMixInSchemas(mapper)
-        val builder = SchemaGeneratorConfigBuilder(mapper, SchemaVersion.DRAFT_2020_12, OptionPreset.PLAIN_JSON)
-        lateinit var provider: CustomDefinitionProviderV2
-        provider = CustomDefinitionProviderV2 { resolved, context -> mixIns.definitionOf(resolved, context, provider) }
-        builder.forTypesInGeneral().withCustomDefinitionProvider(provider)
-        builder.forFields().withRequiredCheck { true }
-        return SchemaGenerator(builder.build()).generateSchema(type)
-    }
 
     private fun rejectedSetScheduleFragment(): Manifest = Manifest(
         contexts = listOf(
@@ -218,42 +202,29 @@ class WowMixInSchemasTest {
     }
 
     @Test
-    fun `single-subtype mix-in uses allOf, default property and simpleName, and ignores unlisted subclasses`() {
+    fun `single-subtype mix-in resolves default property and simpleName and ignores unlisted subclasses`() {
         val mapper = JsonMapper.builder()
             .addMixIn(SingleBase::class.java, SingleBaseMixIn::class.java)
             .build()
-
-        val baseSchema = generateWith(mapper, SingleBase::class.java)
-        baseSchema["anyOf"].assert().isNull()
-        baseSchema[WireTypes.CLASS_KEYWORD].asString().assert().isEqualTo(SingleBase::class.java.name)
-        // Victools inlines a single-branch allOf when the subtype is referenced once; its discriminator survives.
-        baseSchema["properties"]["@type"]["const"].asString().assert().isEqualTo("EmptyBranch")
-        baseSchema["required"].values().map { it.asString() }.assert().containsExactly("@type")
-
-        // EmptyBranch has no fields of its own: properties and required are created with the default "@type" const.
-        val emptySchema = generateWith(mapper, SingleBase.EmptyBranch::class.java)
-        emptySchema["properties"]["@type"]["const"].asString().assert().isEqualTo("EmptyBranch")
-        emptySchema["required"].values().map { it.asString() }.assert().containsExactly("@type")
-
-        // UnlistedBranch is not named in @JsonSubTypes, so no discriminator is added.
-        val unlistedSchema = generateWith(mapper, SingleBase.UnlistedBranch::class.java)
-        unlistedSchema["properties"]["@type"].assert().isNull()
-        unlistedSchema["properties"]["label"].assert().isNotNull()
+        val mixIns = WowMixInSchemas(mapper)
+        val spec = checkNotNull(mixIns.mixInSpecOf(SingleBase::class.java))
+        spec.property.assert().isEqualTo("@type")
+        spec.subtypes.map { it.value.java }.assert().containsExactly(SingleBase.EmptyBranch::class.java)
+        mixIns.subtypeOf(SingleBase.EmptyBranch::class.java).assert().isEqualTo("@type" to "EmptyBranch")
+        mixIns.subtypeOf(SingleBase.UnlistedBranch::class.java).assert().isNull()
     }
 
     @Test
-    fun `subtype that already requires the discriminator property gets const without duplicating required`() {
+    fun `subtype mix-in resolves explicit property and discriminator value`() {
         val mapper = JsonMapper.builder()
             .addMixIn(ExistingDiscriminatorBase::class.java, ExistingDiscriminatorMixIn::class.java)
             .build()
-
-        val namedSchema = generateWith(mapper, ExistingDiscriminatorBase.Named::class.java)
-        namedSchema["properties"]["kind"]["const"].asString().assert().isEqualTo("named")
-        namedSchema["required"].values().map { it.asString() }.assert().containsExactlyInAnyOrder("kind", "value")
+        val mixIns = WowMixInSchemas(mapper)
+        mixIns.subtypeOf(ExistingDiscriminatorBase.Named::class.java).assert().isEqualTo("kind" to "named")
     }
 
     @Test
-    fun `mix-ins without NAME-PROPERTY JsonTypeInfo and non-empty JsonSubTypes are left to standard generation`() {
+    fun `mix-ins without NAME-PROPERTY JsonTypeInfo and non-empty JsonSubTypes return no mix-in spec`() {
         listOf(
             NoTypeInfoMixIn::class.java,
             ClassIdMixIn::class.java,
@@ -262,10 +233,7 @@ class WowMixInSchemasTest {
             EmptySubTypesMixIn::class.java,
         ).forEach { mixIn ->
             val mapper = JsonMapper.builder().addMixIn(PlainTarget::class.java, mixIn).build()
-            val schema = generateWith(mapper, PlainTarget::class.java)
-            schema["anyOf"].assert().isNull()
-            schema["allOf"].assert().isNull()
-            schema["properties"]["x"]["type"].asString().assert().isEqualTo("string")
+            WowMixInSchemas(mapper).mixInSpecOf(PlainTarget::class.java).assert().isNull()
         }
     }
 }

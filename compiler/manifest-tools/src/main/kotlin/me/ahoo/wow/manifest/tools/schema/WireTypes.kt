@@ -13,13 +13,7 @@
 
 package me.ahoo.wow.manifest.tools.schema
 
-import com.github.victools.jsonschema.generator.CustomDefinition
-import com.github.victools.jsonschema.generator.CustomPropertyDefinition
-import com.github.victools.jsonschema.generator.CustomPropertyDefinitionProvider
-import com.github.victools.jsonschema.generator.MemberScope
-import com.github.victools.jsonschema.generator.impl.module.SimpleTypeModule
 import me.ahoo.wow.manifest.tools.codegen.StateViewSources
-import me.ahoo.wow.manifest.tools.model.KotlinMembers
 import me.ahoo.wow.manifest.tools.model.WireScalars
 import me.ahoo.wow.manifest.tools.model.WrittenShapes
 import tools.jackson.databind.JsonNode
@@ -89,13 +83,10 @@ internal object WireTypes {
 
     /**
      * The platform classes a state, a command or an event holds as a scalar, as Wow's JSON (`WowJson`) writes them,
-     * with their schema's type and format ([WireScalars.SCALARS]): the one place both come from. [SchemaIntrospector]
-     * describes each by it ([module]), ahead of the schema generator's own list, which describes some of them as
-     * objects (a `YearMonth` as `{year, month}`, written `"2026-01"`), and a `Byte` as a string. A class matches by
-     * itself, not by a subclass. `WireScalarsTest` writes a value of each with `WowJson` and compares, so an entry
-     * without a value there fails it, and so does a class written otherwise. Every entry is part of the contract:
-     * another platform class written as a scalar (a `Charset`, an `AtomicLong`, a `Path`) has no entry, and a property
-     * holding it is refused ([SchemaOverrides]), naming it.
+     * with their schema's type and format ([WireScalars.SCALARS]): the one place both come from. `WireScalarsTest`
+     * writes a value of each with `WowJson` and compares, so an entry without a value there fails it, and so does a
+     * class written otherwise. Every entry is part of the contract: another platform class written as a scalar (a
+     * `Charset`, an `AtomicLong`, a `Path`) has no entry, and a property holding it is refused, naming it.
      */
     val SCALARS: Map<Class<*>, Scalar> get() = WireScalars.SCALARS
 
@@ -113,58 +104,6 @@ internal object WireTypes {
     /** The format of each class whose values a plain JSON type does not tell apart, as [SCALARS] gives it. */
     val FORMATS: Map<Class<*>, String> = SCALARS.mapNotNull { (type, scalar) -> scalar.format?.let { type to it } }.toMap()
 
-    /**
-     * The schema of a property Kotlin declares as a value class the JVM holds as a primitive, as Wow's JSON writes it:
-     * a `kotlin.time.Duration` ([kotlinDurations]) or an unsigned number ([kotlinUnsigned]). None for any other.
-     */
-    fun <M : MemberScope<*, *>> kotlinValues(): CustomPropertyDefinitionProvider<M> {
-        val durations = kotlinDurations<M>()
-        val unsigned = kotlinUnsigned<M>()
-        return CustomPropertyDefinitionProvider { member, context ->
-            durations.provideCustomSchemaDefinition(member, context)
-                ?: unsigned.provideCustomSchemaDefinition(member, context)
-        }
-    }
-
-    /**
-     * The schema of a property Kotlin declares as a `kotlin.time.Duration`, which the JVM holds as a `long`: the
-     * ISO-8601 text Wow's JSON writes, as [SCALARS] describes a `Duration` it holds as a class. None for any other.
-     */
-    private fun <M : MemberScope<*, *>> kotlinDurations(): CustomPropertyDefinitionProvider<M> =
-        CustomPropertyDefinitionProvider { member, context ->
-            val unboxed = member.type.erasedType.isPrimitive
-            if (!unboxed || KotlinMembers.typeOf(member)?.classifier != kotlin.time.Duration::class) {
-                null
-            } else {
-                val schema = context.generatorConfig.createObjectNode()
-                    .put("type", JsonType.STRING.keyword)
-                    .put(FORMAT, DURATION)
-                    .put(CLASS_KEYWORD, kotlin.time.Duration::class.java.name)
-                CustomPropertyDefinition(schema, CustomDefinition.AttributeInclusion.YES)
-            }
-        }
-
-    /**
-     * The schema of a property Kotlin declares as an unsigned number, which the JVM holds as its signed primitive: the
-     * unsigned class's ([SCALARS], [BOUNDS]), as Wow's JSON writes it, not the primitive's (#7679). None for any other.
-     */
-    private fun <M : MemberScope<*, *>> kotlinUnsigned(): CustomPropertyDefinitionProvider<M> =
-        CustomPropertyDefinitionProvider { member, context ->
-            val declared = (KotlinMembers.typeOf(member)?.classifier as? kotlin.reflect.KClass<*>)?.java
-            val bounds = declared?.let(BOUNDS::get)
-            if (!member.type.erasedType.isPrimitive || bounds == null) {
-                null
-            } else {
-                val scalar = SCALARS.getValue(declared)
-                val schema = context.generatorConfig.createObjectNode()
-                    .put("type", scalar.type.keyword)
-                    .put(FORMAT, scalar.format)
-                    .put(CLASS_KEYWORD, declared.name)
-                putBounds(schema, bounds)
-                CustomPropertyDefinition(schema, CustomDefinition.AttributeInclusion.YES)
-            }
-        }
-
     /** [bounds] as the `minimum` and `maximum` of [schema]. */
     fun putBounds(schema: ObjectNode, bounds: Bounds) {
         listOf(MINIMUM to bounds.minimum, MAXIMUM to bounds.maximum).forEach { (keyword, value) ->
@@ -178,18 +117,6 @@ internal object WireTypes {
 
     private const val MINIMUM = "minimum"
     private const val MAXIMUM = "maximum"
-
-    /** The schema generator's description of each of [SCALARS], by its JSON type alone; its format is [FORMATS]'. */
-    fun module(): SimpleTypeModule = SimpleTypeModule().also { module ->
-        SCALARS.forEach { (type, scalar) ->
-            when (scalar.type) {
-                JsonType.STRING -> module.withStringType(type)
-                JsonType.INTEGER -> module.withIntegerType(type)
-                JsonType.NUMBER -> module.withNumberType(type)
-                JsonType.BOOLEAN -> module.withBooleanType(type)
-            }
-        }
-    }
 
     /**
      * The numbers each range holds exactly, by the ranges within it, itself included, as Wow's JSON writes and reads

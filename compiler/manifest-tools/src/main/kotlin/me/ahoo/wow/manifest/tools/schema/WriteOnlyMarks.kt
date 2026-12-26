@@ -14,10 +14,8 @@
 package me.ahoo.wow.manifest.tools.schema
 
 import com.fasterxml.jackson.annotation.JsonProperty
-import com.github.victools.jsonschema.generator.FieldScope
-import com.github.victools.jsonschema.generator.MethodScope
 import me.ahoo.wow.manifest.tools.model.DescribedClass
-import me.ahoo.wow.manifest.tools.model.KotlinMembers
+import me.ahoo.wow.manifest.tools.model.DescribedMember
 import me.ahoo.wow.manifest.tools.model.WrittenShapes
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.cfg.MapperConfig
@@ -64,14 +62,6 @@ internal class WriteOnlyMarks {
     /** Where each write-only mark Wow's JSON does not take stands, by the class's and the property's name. */
     private val untaken = ConcurrentSkipListMap<String, String>()
 
-    /**
-     * Whether [field]'s property is read-only in the class being described: Wow's JSON writes it and does not read it
-     * back (#7852).
-     */
-    fun readOnly(field: FieldScope): Boolean {
-        return readOnly(field.declarationDetails.schemaTargetType.erasedType, field.declaredName)
-    }
-
     /** Whether Wow's JSON writes the property of the field [name] of [type] and does not read it back. */
     fun readOnly(type: Class<*>, name: String): Boolean = written(type, name) && !read(type, name)
 
@@ -79,15 +69,15 @@ internal class WriteOnlyMarks {
     fun writeOnly(type: Class<*>, name: String): Boolean = !written(type, name) && read(type, name)
 
     /**
-     * Whether [field]'s property is write-only in the class being described. A write-only mark of a property Wow's
+     * Whether [member]'s property is write-only in the class being described. A write-only mark of a property Wow's
      * JSON writes (directly or through a split Kotlin getter such as `@get:JvmName` or `internal val`, #7852) is
      * noted, for [problems].
      */
-    fun writeOnly(field: FieldScope): Boolean {
-        val type = field.declarationDetails.schemaTargetType.erasedType
-        val name = field.declaredName
+    fun writeOnly(member: DescribedMember): Boolean {
+        val type = member.described
+        val name = member.field?.name ?: member.name
         if (!written(type, name)) {
-            splitGetterMark(type, field, name)?.let { mark -> untaken.putIfAbsent("${type.name}.$name", mark) }
+            splitGetterMark(type, member, name)?.let { mark -> untaken.putIfAbsent("${type.name}.$name", mark) }
             return read(type, name)
         }
         untakenMark(type, name)?.let { mark -> untaken.putIfAbsent("${type.name}.$name", mark) }
@@ -95,11 +85,10 @@ internal class WriteOnlyMarks {
     }
 
     /**
-     * Notes a write-only mark Wow's JSON does not take on a computed property ([JacksonNames.computed]) that Wow's
+     * Notes a write-only mark Wow's JSON does not take on a computed property of [type] with [internalName] that Wow's
      * JSON writes, such as a `WRITE_ONLY` setter or creator parameter paired with a readable getter (#7852).
      */
-    fun noteComputed(method: MethodScope, internalName: String) {
-        val type = method.declarationDetails.schemaTargetType.erasedType
+    fun noteComputed(type: Class<*>, internalName: String) {
         untakenMark(type, internalName)?.let { mark -> untaken.putIfAbsent("${type.name}.$internalName", mark) }
     }
 
@@ -136,8 +125,8 @@ internal class WriteOnlyMarks {
      * Kotlin property's value under another wire name through its split JVM getter (e.g. `@get:JvmName` or an
      * `internal` property's mangled getter, #7852); null when none is written.
      */
-    private fun splitGetterMark(type: Class<*>, field: FieldScope, name: String): String? {
-        val getter = KotlinMembers.propertyOf(field)?.javaGetter ?: return null
+    private fun splitGetterMark(type: Class<*>, member: DescribedMember, name: String): String? {
+        val getter = member.property?.javaGetter ?: return null
         val writtenAs = describedOf(type).writtenProperties.firstOrNull { property ->
             property.internalName != name &&
                 property.getter?.annotated == getter &&

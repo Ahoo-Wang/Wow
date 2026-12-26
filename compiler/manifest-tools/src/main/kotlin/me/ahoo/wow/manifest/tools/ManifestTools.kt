@@ -46,7 +46,7 @@ import java.io.File
 import java.util.function.Consumer
 
 /**
- * What the plugin's workers run: the plugin resolves these tools (victools, Jackson, the kernel) into
+ * What the plugin's workers run: the plugin resolves these tools (Jackson, the kernel, schema generation) into
  * a configuration of the build's project and loads them in an isolated class loader, so none of them reaches the
  * build script's class path. The plugin calls these functions by name, through reflection, and passes only JDK
  * types across that boundary.

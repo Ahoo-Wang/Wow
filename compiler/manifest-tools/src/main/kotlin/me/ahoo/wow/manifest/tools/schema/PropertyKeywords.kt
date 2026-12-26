@@ -24,8 +24,8 @@ import me.ahoo.wow.manifest.tools.model.OverriddenMember
 import me.ahoo.wow.manifest.tools.model.OverriddenMembers
 import me.ahoo.wow.manifest.tools.model.agreed
 import me.ahoo.wow.manifest.tools.model.declaration
-import me.ahoo.wow.manifest.tools.schema.QueryFieldKeywords.Companion.heldGenerically
-import me.ahoo.wow.manifest.tools.schema.QueryFieldKeywords.Companion.valueClass
+import me.ahoo.wow.manifest.tools.schema.QueryFieldKeywords.heldGenerically
+import me.ahoo.wow.manifest.tools.schema.QueryFieldKeywords.valueClass
 import tools.jackson.databind.node.ObjectNode
 import java.lang.reflect.AnnotatedElement
 import java.lang.reflect.Method

@@ -64,7 +64,7 @@ internal object WowArtifacts {
     }
 
     /**
-     * [TOOLS_CONFIGURATION]: the introspection tools the workers load (victools, Jackson, the kernel), resolved in
+     * [TOOLS_CONFIGURATION]: the introspection tools the workers load (Jackson, the kernel, schema generation), resolved in
      * the build's project so they stay off the build script's class path. By default it holds
      * `me.ahoo.wow:wow-manifest-tools` of the plugin's version; declaring a dependency in it replaces that default.
      */

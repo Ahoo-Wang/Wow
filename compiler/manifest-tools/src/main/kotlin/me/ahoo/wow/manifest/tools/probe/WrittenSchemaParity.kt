@@ -14,10 +14,8 @@
 package me.ahoo.wow.manifest.tools.probe
 
 import com.fasterxml.jackson.annotation.JsonSubTypes
-import com.github.victools.jsonschema.generator.FieldScope
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.SchemaDialect
-import me.ahoo.wow.manifest.tools.model.DescribedClass
 import me.ahoo.wow.manifest.tools.model.WrittenModel
 import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.model.WrittenShapes
@@ -50,17 +48,6 @@ internal object WrittenSchemaParity {
     private const val WRITE_ONLY = "writeOnly"
 
     private val UNWALKED = WrittenShapes.UNWALKED_PACKAGES
-
-    /**
-     * Whether [field] is neither written nor read by Jackson on its schema target class (e.g., excluded by
-     * `@JsonIncludeProperties`, #7939, or conflicting `WRITE_ONLY`/`READ_ONLY` access marks), which victools' Jackson
-     * module does not drop.
-     */
-    fun excludedByJackson(field: FieldScope): Boolean {
-        val target = DescribedClass(field.declarationDetails.schemaTargetType.erasedType)
-        val name = field.declaredName
-        return !target.writes(name) && !target.reads(name)
-    }
 
     /** Fails if any root in [roots] diverges from its schema in [defs], skipping [declared] overrides. */
     fun require(

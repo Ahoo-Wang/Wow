@@ -45,7 +45,7 @@ import java.util.Properties
  * Gradle's isolated projects; the configuration cache is supported.
  *
  * Every task that reads or writes a Manifest runs its work over [TOOLS_CONFIGURATION], never on the build script's
- * class path: the plugin's jar depends on nothing, so it brings no Wow module, Jackson, victools or Kotlin
+ * class path: the plugin's jar depends on nothing, so it brings no Wow module, Jackson or Kotlin
  * reflection to the build script, and a build of Wow itself can include it to apply it. [GenerateManifestFragment]
  * loads the module's compiled classes, so its worker is a process on the module's Java toolchain (a module that
  * compiles for a JDK newer than the one that runs Gradle builds); the others read Manifests and contracts as files, and

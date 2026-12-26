@@ -19,13 +19,6 @@ import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonValue
 import com.fasterxml.jackson.annotation.JsonView
-import com.github.victools.jsonschema.generator.FieldScope
-import com.github.victools.jsonschema.generator.MemberScope
-import com.github.victools.jsonschema.generator.MethodScope
-import com.github.victools.jsonschema.generator.OptionPreset
-import com.github.victools.jsonschema.generator.SchemaGeneratorConfigBuilder
-import com.github.victools.jsonschema.generator.SchemaVersion
-import com.github.victools.jsonschema.generator.impl.TypeContextFactory
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.ContextManifest
@@ -34,6 +27,7 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.Manifest.Companion.schemaRef
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.tools.compat.SchemaReferences
+import me.ahoo.wow.manifest.tools.model.DescribedMember
 import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.probe.WrittenModelRefusals
 import me.ahoo.wow.manifest.tools.schema.Requiredness
@@ -180,25 +174,11 @@ class CustomIncludeAndVoidSchemaTest {
         ),
     )
 
-    private fun defaultTypeContext() = TypeContextFactory.createDefaultTypeContext(
-        SchemaGeneratorConfigBuilder(SchemaVersion.DRAFT_2020_12, OptionPreset.PLAIN_JSON).build(),
-    )
+    private fun fieldOf(owner: Class<*>, name: String): DescribedMember =
+        DescribedMember.of(owner, owner.getDeclaredField(name), name)
 
-    private fun fieldOf(owner: Class<*>, name: String): FieldScope {
-        val context = defaultTypeContext()
-        val members = context.resolveWithMembers(context.resolve(owner))
-        val field = members.memberFields.single { it.name == name }
-        val details = MemberScope.DeclarationDetails(context.resolve(owner), members)
-        return context.createFieldScope(field, details)
-    }
-
-    private fun methodOf(owner: Class<*>, name: String): MethodScope {
-        val context = defaultTypeContext()
-        val members = context.resolveWithMembers(context.resolve(owner))
-        val method = members.memberMethods.single { it.name == name }
-        val details = MemberScope.DeclarationDetails(context.resolve(owner), members)
-        return context.createMethodScope(method, details)
-    }
+    private fun methodOf(owner: Class<*>, name: String): DescribedMember =
+        DescribedMember.of(owner, owner.getDeclaredMethod(name), name)
 
     @Test
     fun `accepts @JsonInclude(CUSTOM), keeps suppressed properties optional, and preserves enum in $defs`() {

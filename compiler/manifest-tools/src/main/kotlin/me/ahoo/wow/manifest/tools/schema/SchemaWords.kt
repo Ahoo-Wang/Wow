@@ -13,8 +13,6 @@
 
 package me.ahoo.wow.manifest.tools.schema
 
-import com.github.victools.jsonschema.generator.MemberScope
-import com.github.victools.jsonschema.generator.SchemaGeneratorConfigBuilder
 import me.ahoo.wow.api.annotation.Description
 import me.ahoo.wow.api.annotation.Summary
 import me.ahoo.wow.manifest.SchemaDialect
@@ -67,25 +65,6 @@ internal object SchemaWords {
     /** Swagger's schema annotation, by name: Wow depends on no swagger artifact. */
     private const val SWAGGER_SCHEMA = "io.swagger.v3.oas.annotations.media.Schema"
 
-    /**
-     * Resolves both keywords of types and members from Wow's annotations. Called ahead of the Jackson module, whose
-     * `@JsonClassDescription` and `@JsonPropertyDescription` describe what Wow's annotations do not.
-     */
-    fun applyTo(builder: SchemaGeneratorConfigBuilder) {
-        builder.forTypesInGeneral()
-            .withTitleResolver { scope -> titleOf(scope.type.erasedType) }
-            .withDescriptionResolver { scope -> descriptionOf(scope.type.erasedType) }
-            .withTypeAttributeOverride { attributes, scope, _ ->
-                writeEnumDescriptions(attributes, scope.type.erasedType)
-            }
-        builder.forFields()
-            .withTitleResolver { wordOf(it, ::titleOf) }
-            .withDescriptionResolver { wordOf(it, ::descriptionOf) }
-        builder.forMethods()
-            .withTitleResolver { wordOf(it, ::titleOf) }
-            .withDescriptionResolver { wordOf(it, ::descriptionOf) }
-    }
-
     /** The `title` of the class [type]. */
     fun titleOf(type: Class<*>): String? = summary(type.declaredAnnotations.asList())
 
@@ -98,10 +77,6 @@ internal object SchemaWords {
     /** The `description` of the property [member] is. */
     fun descriptionOf(member: DescribedMember): String? =
         candidateAnnotations(member).firstNotNullOfOrNull(::description)
-
-    /** What [read] says of [member]'s property: nothing of a container's item, whose words are the property's. */
-    private fun wordOf(member: MemberScope<*, *>, read: (DescribedMember) -> String?): String? =
-        if (member.isFakeContainerItemScope) null else read(member.described())
 
     /**
      * The [schema] of a command or an event, described as its fragment [entry] says, ahead of its class's own
