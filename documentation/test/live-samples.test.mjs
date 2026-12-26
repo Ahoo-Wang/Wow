@@ -3,12 +3,12 @@ import {mkdirSync, mkdtempSync, readFileSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {test} from 'node:test'
-import {liveSamples} from '../docs/.vitepress/live-samples.mjs'
+import {liveSamples, liveSamplesPlugin} from '../docs/.vitepress/live-samples.mjs'
 
-test('liveSamples reads frozen sample changes directly when rendering Markdown', () => {
+test('liveSamples and liveSamplesPlugin read frozen sample changes directly from empty or stale fences', () => {
     const fake = mkdtempSync(join(tmpdir(), 'live-samples-'))
-    mkdirSync(join(fake, 'frozen'), {recursive: true})
-    const sample = join(fake, 'frozen/rows.json')
+    mkdirSync(join(fake, 'backends/mongo/src/test/resources/frozen'), {recursive: true})
+    const sample = join(fake, 'backends/mongo/src/test/resources/frozen/rows.json')
     writeFileSync(sample, '{\n  "row" : {\n    "amount" : 19.50\n  }\n}\n')
 
     const rules = []
@@ -24,25 +24,62 @@ test('liveSamples reads frozen sample changes directly when rendering Markdown',
     liveSamples(md, fake)
     assert.equal(rules.length, 1)
 
-    const markdown = '<!-- sample: frozen/rows.json#row -->\n\n```json\n{"stale": true}\n```\n'
-    const first = {src: markdown}
+    const plugin = liveSamplesPlugin(fake)
+    const emptyMarkdown =
+        '<!-- sample: backends/mongo/src/test/resources/frozen/rows.json#row -->\n\n```json\n```\n'
+    const first = {src: emptyMarkdown}
     rules[0].fn(first)
     assert.ok(first.src.includes('"amount": 19.50'), first.src)
+    assert.ok(plugin.transform(emptyMarkdown, '/tmp/page.md').includes('"amount": 19.50'))
 
     writeFileSync(sample, '{\n  "row" : {\n    "amount" : 42.75\n  }\n}\n')
-    const second = {src: markdown}
+    const second = {src: emptyMarkdown}
     rules[0].fn(second)
     assert.ok(second.src.includes('"amount": 42.75'), second.src)
     assert.ok(!second.src.includes('"amount": 19.50'), second.src)
+    const transformed = plugin.transform(emptyMarkdown, '/tmp/page.md')
+    assert.ok(transformed.includes('"amount": 42.75'), transformed)
+    assert.ok(!transformed.includes('"amount": 19.50'), transformed)
 })
 
-test('built EN and ZH protocols pages include stored log frozen samples', () => {
-    for (const rel of ['reference/protocols.html', 'zh/reference/protocols.html']) {
-        const html = readFileSync(new URL(`../docs/.vitepress/dist/${rel}`, import.meta.url), 'utf8')
-        assert.ok(html.includes('wow_log__shop__order__shape'), `${rel} missing PostgreSQL DDL sample`)
-        assert.ok(html.includes('19.50'), `${rel} missing PostgreSQL/MongoDB row sample`)
-        assert.ok(html.includes('access_as_of_epoch'), `${rel} missing MongoDB document sample`)
-        assert.ok(html.includes('version_key'), `${rel} missing MongoDB indexes sample`)
-        assert.ok(html.includes('wow.rejection.code'), `${rel} missing rejection stream sample`)
+test('VitePress config wires liveSamples in markdown.config and liveSamplesPlugin before llmstxt', () => {
+    const config = readFileSync(new URL('../docs/.vitepress/config.mts', import.meta.url), 'utf8')
+    const pluginIdx = config.indexOf('liveSamplesPlugin()')
+    const llmsIdx = config.indexOf('llmstxt(')
+    assert.ok(pluginIdx >= 0, 'config.mts must register liveSamplesPlugin()')
+    assert.ok(llmsIdx > pluginIdx, 'liveSamplesPlugin() must run before llmstxt()')
+    assert.ok(config.includes('md.use(liveSamples)'), 'config.mts must register md.use(liveSamples)')
+})
+
+test('protocols.md keeps no second copy of frozen log samples while built HTML, Markdown and llms-full expand them', () => {
+    const sampleOnlyTokens = [
+        'wow_log__shop__order__shape',
+        'cmd-2',
+        '19.50',
+        '2:t1vip',
+        'req-void-1',
+        'WithdrawalRefused',
+    ]
+    for (const sourceRel of ['en/reference/protocols.md', 'zh/reference/protocols.md']) {
+        const source = readFileSync(new URL(`../docs/${sourceRel}`, import.meta.url), 'utf8')
+        for (const token of sampleOnlyTokens) {
+            assert.ok(
+                !source.includes(token),
+                `${sourceRel} must not duplicate frozen sample token ${token} in Markdown`,
+            )
+        }
+    }
+    const builtOutputs = [
+        'reference/protocols.html',
+        'zh/reference/protocols.html',
+        'reference/protocols.md',
+        'zh/reference/protocols.md',
+        'llms-full.txt',
+    ]
+    for (const rel of builtOutputs) {
+        const content = readFileSync(new URL(`../docs/.vitepress/dist/${rel}`, import.meta.url), 'utf8')
+        for (const token of sampleOnlyTokens) {
+            assert.ok(content.includes(token), `${rel} missing expanded frozen sample token ${token}`)
+        }
     }
 })

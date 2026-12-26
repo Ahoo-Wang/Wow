@@ -287,7 +287,7 @@ class ProtocolSamplesTest {
             SAMPLES.listFiles().orEmpty()
                 .filter { it.isFile && it.name.endsWith(".json") }
                 .map { "core/runtime/src/test/resources/protocols/${it.name}" } +
-                REQUIRED_STORED_LOG_SAMPLES
+                requiredStoredLogSamples(root)
             ).sorted()
         expected.assert().isNotEmpty()
         val missing = mutableListOf<String>()
@@ -325,13 +325,34 @@ class ProtocolSamplesTest {
         val LANGUAGES = listOf("en", "zh")
         val HEADER_ROW_LABELS = mapOf("en" to "Headers", "zh" to "头")
         val SAMPLE_COMMENT = Regex("""^<!-- sample: (\S+) -->[ \t]*$""", RegexOption.MULTILINE)
-        val REQUIRED_STORED_LOG_SAMPLES = listOf(
-            "core/spi/src/test/resources/protocols/partitioner-golden.json",
-            "backends/postgres/src/test/resources/frozen/postgres-ddl.sql#event_log_aggregate",
-            "backends/postgres/src/test/resources/frozen/postgres-rows.json#log_stream_write",
-            "backends/mongo/src/test/resources/frozen/mongo-documents.json#log_stream",
-            "backends/mongo/src/test/resources/frozen/mongo-indexes.json#indexes.event_log",
+        val SQL_SECTION = Regex("""^-- == ([\w.-]+) ==[ \t]*$""")
+        const val PARTITIONER_GOLDEN = "core/spi/src/test/resources/protocols/partitioner-golden.json"
+        const val PG_DDL = "backends/postgres/src/test/resources/frozen/postgres-ddl.sql"
+        const val PG_ROWS = "backends/postgres/src/test/resources/frozen/postgres-rows.json"
+        const val MONGO_DOCS = "backends/mongo/src/test/resources/frozen/mongo-documents.json"
+        const val MONGO_INDEXES = "backends/mongo/src/test/resources/frozen/mongo-indexes.json"
+        val EXCLUDED_LOG_SAMPLES = setOf(
+            "$PG_DDL#event_log_registry_and_partitions",
+            "$MONGO_DOCS#log_counter",
         )
+
+        /** Discovers all stored-log frozen samples dynamically so new `log_*`/`event_log*` entries cannot be missed. */
+        fun requiredStoredLogSamples(root: File): List<String> {
+            val pgDdlSections = File(root, PG_DDL).readLines()
+                .mapNotNull { SQL_SECTION.matchEntire(it)?.groupValues?.get(1) }
+                .filter { it.startsWith("event_log") }
+                .map { "$PG_DDL#$it" }
+            val pgRowKeys = WowJson.mapper.readTree(File(root, PG_ROWS)).propertyNames()
+                .filter { it.startsWith("log_") }
+                .map { "$PG_ROWS#$it" }
+            val mongoDocKeys = WowJson.mapper.readTree(File(root, MONGO_DOCS)).propertyNames()
+                .filter { it.startsWith("log_") }
+                .map { "$MONGO_DOCS#$it" }
+            val mongoIndex = listOf("$MONGO_INDEXES#indexes.event_log")
+                .filter { WowJson.mapper.readTree(File(root, MONGO_INDEXES)).path("indexes").has("event_log") }
+            return (listOf(PARTITIONER_GOLDEN) + pgDdlSections + pgRowKeys + mongoDocKeys + mongoIndex)
+                .filterNot { it in EXCLUDED_LOG_SAMPLES }
+        }
         val HEADING_ANCHOR = Regex("""\{#([a-z0-9-]+)\}\s*$""")
         val INLINE_CODE = Regex("""`([^`]+)`""")
         val IDENTIFIER = Regex("""[A-Za-z][A-Za-z0-9_-]*""")

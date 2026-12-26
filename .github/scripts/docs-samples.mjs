@@ -3,10 +3,16 @@
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
  */
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { trackedFiles } from './docs-layout.mjs';
+import {
+  isLiveSamplePath,
+  jsonMember,
+  requiredProtocolSamples,
+  sqlSection,
+} from './docs-frozen-samples.mjs';
 
 // Holds the code samples of the documentation to the sources they show, so a
 // sample compiles and its tests pass, or this check fails. A fenced block that
@@ -49,20 +55,11 @@ const SAMPLE = /^<!-- sample: (\S+) -->[ \t]*$/;
 const FENCE = /^(`{3,})([\w-]*)/;
 const WHOLE_FILE = new Set(['kotlin', 'kt', 'java']);
 const MARKER = /^\s*(?:\/\/|#|<!--)\s*(end)?region\b\s*([\w.-]*)/;
-const SQL_SECTION = /^-- == ([\w.-]+) ==[ \t]*$/;
 const LICENSE_HEADER = /^\/\*[\s\S]*?\*\/\n+/;
 
 const PROTOCOL_PAGES = [
   'documentation/docs/en/reference/protocols.md',
   'documentation/docs/zh/reference/protocols.md',
-];
-const PROTOCOL_SAMPLES_DIR = 'core/runtime/src/test/resources/protocols';
-export const REQUIRED_STORED_LOG_SAMPLES = [
-  'core/spi/src/test/resources/protocols/partitioner-golden.json',
-  'backends/postgres/src/test/resources/frozen/postgres-ddl.sql#event_log_aggregate',
-  'backends/postgres/src/test/resources/frozen/postgres-rows.json#log_stream_write',
-  'backends/mongo/src/test/resources/frozen/mongo-documents.json#log_stream',
-  'backends/mongo/src/test/resources/frozen/mongo-indexes.json#indexes.event_log',
 ];
 
 /** The fenced blocks of a page: `{ line, info, body, sample }`, sample the comment before it, if any. */
@@ -107,134 +104,6 @@ const dedent = lines => {
   return lines.map(line => line.slice(Number.isFinite(indent) ? indent : 0));
 };
 
-const sqlSection = (lines, region) => {
-  const start = lines.findIndex(line => SQL_SECTION.exec(line)?.[1] === region);
-  if (start < 0) return undefined;
-  let end = lines.length;
-  for (let i = start + 1; i < lines.length; i++) {
-    if (SQL_SECTION.test(lines[i])) {
-      end = i;
-      break;
-    }
-  }
-  return lines
-    .slice(start + 1, end)
-    .join('\n')
-    .trim();
-};
-
-const parseJsonAst = source => {
-  let i = 0;
-  const skip = () => {
-    while (i < source.length && /\s/.test(source[i])) i++;
-  };
-  const readString = () => {
-    const start = i++;
-    while (i < source.length) {
-      const ch = source[i++];
-      if (ch === '\\') i++;
-      else if (ch === '"') return source.slice(start, i);
-    }
-    return undefined;
-  };
-  const readValue = () => {
-    skip();
-    if (i >= source.length) return undefined;
-    const ch = source[i];
-    if (ch === '{') {
-      i++;
-      const entries = [];
-      skip();
-      if (source[i] === '}') {
-        i++;
-        return { kind: 'object', entries };
-      }
-      while (i < source.length) {
-        skip();
-        if (source[i] !== '"') return undefined;
-        const rawKey = readString();
-        if (!rawKey) return undefined;
-        skip();
-        if (source[i++] !== ':') return undefined;
-        const value = readValue();
-        if (!value) return undefined;
-        entries.push([JSON.parse(rawKey), rawKey, value]);
-        skip();
-        if (source[i] === ',') {
-          i++;
-          continue;
-        }
-        if (source[i] === '}') {
-          i++;
-          return { kind: 'object', entries };
-        }
-        return undefined;
-      }
-      return undefined;
-    }
-    if (ch === '[') {
-      i++;
-      const items = [];
-      skip();
-      if (source[i] === ']') {
-        i++;
-        return { kind: 'array', items };
-      }
-      while (i < source.length) {
-        const value = readValue();
-        if (!value) return undefined;
-        items.push(value);
-        skip();
-        if (source[i] === ',') {
-          i++;
-          continue;
-        }
-        if (source[i] === ']') {
-          i++;
-          return { kind: 'array', items };
-        }
-        return undefined;
-      }
-      return undefined;
-    }
-    if (ch === '"') {
-      const text = readString();
-      return text ? { kind: 'raw', text } : undefined;
-    }
-    const start = i;
-    while (i < source.length && !/[\s,\]}]/.test(source[i])) i++;
-    return i > start
-      ? { kind: 'raw', text: source.slice(start, i) }
-      : undefined;
-  };
-  const value = readValue();
-  skip();
-  return value && i === source.length ? value : undefined;
-};
-
-const prettyJsonAst = (node, indent = '') => {
-  const inner = `${indent}  `;
-  if (node.kind === 'raw') return node.text;
-  if (node.kind === 'array') {
-    if (node.items.length === 0) return '[]';
-    return `[\n${node.items.map(item => `${inner}${prettyJsonAst(item, inner)}`).join(',\n')}\n${indent}]`;
-  }
-  if (node.entries.length === 0) return '{}';
-  return `{\n${node.entries.map(([, rawKey, val]) => `${inner}${rawKey}: ${prettyJsonAst(val, inner)}`).join(',\n')}\n${indent}}`;
-};
-
-const jsonMember = (source, region) => {
-  if (!source.trimStart().startsWith('{')) return undefined;
-  let node = parseJsonAst(source);
-  for (const segment of region.split('.')) {
-    if (node?.kind !== 'object') return undefined;
-    const found = node.entries.find(([key]) => key === segment);
-    if (!found) return undefined;
-    node = found[2];
-  }
-  return node ? prettyJsonAst(node) : undefined;
-};
-
 /** The text a sample shows: the file without its license header, one region, one SQL `-- ==` section, or one JSON dot-path member; undefined if there is none. */
 export function sampleText(source, region) {
   const lines = source.replace(LICENSE_HEADER, '').split('\n');
@@ -268,7 +137,11 @@ export function sampleText(source, region) {
 }
 
 /** Rewrites every `<!-- sample: path[#region] -->` fenced block in `text` from its live file under `root`. */
-export function syncSamples(text, root = ROOT) {
+export function syncSamples(
+  text,
+  root = ROOT,
+  { expandEmptyLive = true } = {},
+) {
   const lines = text.split('\n');
   const out = [];
   let sample;
@@ -290,18 +163,26 @@ export function syncSamples(text, root = ROOT) {
       );
       const close = end < 0 ? lines.length : end;
       out.push(line);
+      const bodyLines = lines.slice(i + 1, close);
+      const currentBody = bodyLines.join('\n');
       let replacement;
       if (sample && sample !== 'fragment' && sample !== '9.x') {
         const [path, region] = sample.split('#');
-        const file = join(root, path);
-        if (existsSync(file)) {
-          replacement = sampleText(readFileSync(file, 'utf8'), region);
+        if (
+          expandEmptyLive ||
+          currentBody.trim() !== '' ||
+          !isLiveSamplePath(path)
+        ) {
+          const file = join(root, path);
+          if (existsSync(file)) {
+            replacement = sampleText(readFileSync(file, 'utf8'), region);
+          }
         }
       }
       if (replacement !== undefined) {
         out.push(replacement);
       } else {
-        for (let j = i + 1; j < close; j++) out.push(lines[j]);
+        for (const bodyLine of bodyLines) out.push(bodyLine);
       }
       if (end >= 0) out.push(lines[close]);
       sample = undefined;
@@ -316,14 +197,7 @@ export function syncSamples(text, root = ROOT) {
 
 /** Ensures both EN and ZH protocols reference pages include every message envelope and stored log frozen sample. */
 export function protocolSampleProblems(root = ROOT) {
-  const dir = join(root, PROTOCOL_SAMPLES_DIR);
-  const envelopeSamples = existsSync(dir)
-    ? readdirSync(dir)
-        .filter(name => name.endsWith('.json'))
-        .sort()
-        .map(name => `${PROTOCOL_SAMPLES_DIR}/${name}`)
-    : [];
-  const required = [...envelopeSamples, ...REQUIRED_STORED_LOG_SAMPLES];
+  const required = requiredProtocolSamples(root);
   const problems = [];
   for (const page of PROTOCOL_PAGES) {
     const file = join(root, page);
@@ -436,6 +310,8 @@ export function sampleProblems(page, text, root = ROOT, declared) {
     const expected = sampleText(readFileSync(file, 'utf8'), region);
     if (expected === undefined) {
       problems.push(`${where}: ${path} has no region ${region}`);
+    } else if (block.body.trim() === '' && isLiveSamplePath(path)) {
+      // Live frozen/protocol samples have no second copy in Markdown; VitePress fills them from disk.
     } else if (block.body.trimEnd() !== expected) {
       problems.push(
         `${where}: the sample differs from ${block.sample.path}; copy the source into the page`,
@@ -557,7 +433,7 @@ if (
     for (const page of pages) {
       const file = join(ROOT, page);
       const before = readFileSync(file, 'utf8');
-      const after = syncSamples(before, ROOT);
+      const after = syncSamples(before, ROOT, { expandEmptyLive: false });
       if (after !== before) {
         writeFileSync(file, after, 'utf8');
         console.log(`Updated ${page}`);

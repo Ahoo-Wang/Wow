@@ -8,7 +8,7 @@ import {navbarEn} from "./configs/navbar.en";
 import {sidebarEn} from "./configs/sidebar.en";
 import {head} from "./configs/head";
 import {isStorybookLink, storybookLinks} from "./storybook-links.mjs";
-import {liveSamples} from "./live-samples.mjs";
+import {liveSamples, liveSamplesPlugin} from "./live-samples.mjs";
 import {writeRedirects} from "./redirects.mjs";
 
 // https://vitepress.dev/reference/site-config
@@ -76,13 +76,16 @@ const userConfig = defineConfig({
         },
     },
     vite: {
-        plugins: [llmstxt({
-            ignoreFiles: ['index.md'],
-            ignoreFilesPerOutput: {
-                llmsTxt: ['zh.md', 'zh/**'],
-                llmsFullTxt: ['zh.md', 'zh/**']
-            }
-        })],
+        plugins: [
+            liveSamplesPlugin(),
+            llmstxt({
+                ignoreFiles: ['index.md'],
+                ignoreFilesPerOutput: {
+                    llmsTxt: ['zh.md', 'zh/**'],
+                    llmsFullTxt: ['zh.md', 'zh/**']
+                }
+            }),
+        ],
         optimizeDeps: {
             include: ['mermaid']
         }

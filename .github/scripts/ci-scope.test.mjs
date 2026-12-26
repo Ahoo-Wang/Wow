@@ -459,6 +459,20 @@ test('Kotlin, Gradle, console and prose changes skip the TypeScript workflow job
     assert.ok(none([path]), path);
 });
 
+test('frozen backend and protocol samples run the documentation build', () => {
+  for (const path of [
+    'backends/postgres/src/test/resources/frozen/postgres-ddl.sql',
+    'backends/postgres/src/test/resources/frozen/postgres-rows.json',
+    'backends/mongo/src/test/resources/frozen/mongo-documents.json',
+    'backends/mongo/src/test/resources/frozen/mongo-indexes.json',
+    'core/runtime/src/test/resources/protocols/state-event.json',
+    'core/spi/src/test/resources/protocols/partitioner-golden.json',
+  ]) {
+    assert.deepEqual(on([path]), ['docs'], path);
+    assert.ok(scopes([path]).jvm, path);
+  }
+});
+
 test('Wow modules skip the TypeScript workflow jobs', () => {
   for (const path of [
     'api/api/src/main/kotlin/me/ahoo/wow/api/decide/Command.kt',

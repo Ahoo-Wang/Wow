@@ -434,9 +434,59 @@ test('syncSamples rewrites drifted sample blocks from their live sources and lea
   );
 });
 
-test('protocolSampleProblems fails when protocols.md omits any log or envelope sample', () => {
+test('empty fenced blocks are allowed only for resolvable live frozen/protocol samples', () => {
+  const fake = mkdtempSync(join(tmpdir(), 'docs-live-empty-'));
+  mkdirSync(join(fake, 'backends/mongo/src/test/resources/frozen'), {
+    recursive: true,
+  });
+  writeFileSync(
+    join(fake, 'backends/mongo/src/test/resources/frozen/mongo-documents.json'),
+    '{\n  "log_stream" : { "amount" : 19.50 }\n}\n',
+  );
+  const validLive = page(
+    '<!-- sample: backends/mongo/src/test/resources/frozen/mongo-documents.json#log_stream -->',
+    '',
+    '```json',
+    '```',
+  );
+  assert.deepEqual(sampleProblems('p.md', validLive, fake), []);
+  // `--write` mode (`expandEmptyLive: false`) keeps empty live fences empty; VitePress expands them.
+  assert.equal(
+    syncSamples(validLive, fake, { expandEmptyLive: false }),
+    validLive,
+  );
+  assert.ok(syncSamples(validLive, fake).includes('"amount": 19.50'));
+  // Missing selector still fails even with an empty fence.
+  const missingRegion = page(
+    '<!-- sample: backends/mongo/src/test/resources/frozen/mongo-documents.json#log_missing -->',
+    '```json',
+    '```',
+  );
+  assert.match(
+    sampleProblems('p.md', missingRegion, fake)[0],
+    /has no region log_missing/,
+  );
+  // Non-live Kotlin sample with an empty fence still fails.
+  const emptyKotlin = page(
+    '<!-- sample: src/Account.kt#open -->',
+    '```kotlin',
+    '```',
+  );
+  assert.match(
+    sampleProblems('p.md', emptyKotlin, root)[0],
+    /the sample differs from src\/Account\.kt#open/,
+  );
+});
+
+test('protocolSampleProblems dynamically discovers new log samples and fails when protocols.md omits them', () => {
   const fake = mkdtempSync(join(tmpdir(), 'docs-proto-'));
   mkdirSync(join(fake, 'core/runtime/src/test/resources/protocols'), {
+    recursive: true,
+  });
+  mkdirSync(join(fake, 'backends/postgres/src/test/resources/frozen'), {
+    recursive: true,
+  });
+  mkdirSync(join(fake, 'backends/mongo/src/test/resources/frozen'), {
     recursive: true,
   });
   mkdirSync(join(fake, 'documentation/docs/en/reference'), { recursive: true });
@@ -444,6 +494,14 @@ test('protocolSampleProblems fails when protocols.md omits any log or envelope s
   writeFileSync(
     join(fake, 'core/runtime/src/test/resources/protocols/state-event.json'),
     '{}\n',
+  );
+  writeFileSync(
+    join(fake, 'backends/postgres/src/test/resources/frozen/postgres-ddl.sql'),
+    '-- == event_log_aggregate ==\nCREATE TABLE t();\n-- == event_log_registry_and_partitions ==\nCREATE TABLE r();\n',
+  );
+  writeFileSync(
+    join(fake, 'backends/mongo/src/test/resources/frozen/mongo-documents.json'),
+    '{\n  "log_counter" : {},\n  "log_stream" : {},\n  "log_extra" : {}\n}\n',
   );
   writeFileSync(
     join(fake, 'documentation/docs/en/reference/protocols.md'),
@@ -459,6 +517,22 @@ test('protocolSampleProblems fails when protocols.md omits any log or envelope s
       p.includes(
         'documentation/docs/en/reference/protocols.md: missing sample backends/postgres/src/test/resources/frozen/postgres-ddl.sql#event_log_aggregate',
       ),
+    ),
+    problems.join('\n'),
+  );
+  assert.ok(
+    problems.some(p =>
+      p.includes(
+        'documentation/docs/en/reference/protocols.md: missing sample backends/mongo/src/test/resources/frozen/mongo-documents.json#log_extra',
+      ),
+    ),
+    problems.join('\n'),
+  );
+  assert.ok(
+    !problems.some(
+      p =>
+        p.includes('#log_counter') ||
+        p.includes('#event_log_registry_and_partitions'),
     ),
     problems.join('\n'),
   );

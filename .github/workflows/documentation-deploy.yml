@@ -27,6 +27,10 @@ on:
     paths:
       - '.github/workflows/documentation-deploy.yml'
       - 'documentation/**'
+      - 'backends/postgres/src/test/resources/frozen/**'
+      - 'backends/mongo/src/test/resources/frozen/**'
+      - 'core/runtime/src/test/resources/protocols/**'
+      - 'core/spi/src/test/resources/protocols/**'
       - 'typescript/storybook/**'
       - 'typescript/*/src/**'
       - 'typescript/*/package.json'
