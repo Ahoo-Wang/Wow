@@ -81,7 +81,10 @@ export function serve(
         answers.rows ??
           '{"list":[],"limited":false,"rows":[],"total":0,"exact":true,"count":0,"nextCursor":null}',
         {
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            'Wow-Freshness': 'current',
+          },
         },
       );
     }

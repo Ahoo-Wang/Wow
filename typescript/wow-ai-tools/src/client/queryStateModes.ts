@@ -13,6 +13,7 @@
 
 import {
   OwnStateClient,
+  type ReadFreshness,
   StateClient,
   type TextNumbers,
   textNumbersFromDescriptor,
@@ -59,14 +60,19 @@ export function fitSinglePayload(
   data: ToolJsonValue,
   maxBytes: number,
   redacted = false,
+  freshness?: ReadFreshness,
 ): ToolJsonObject {
+  const freshnessField: ToolJsonObject =
+    freshness === undefined ? {} : { freshness };
   const fullWarnings = buildQueryWarnings({
     outputTruncated: false,
     redacted,
+    freshness,
   });
   const envelope: ToolJsonObject = {
     ok: true,
     ...base,
+    ...freshnessField,
     data,
     ...(fullWarnings.length > 0 ? { warnings: fullWarnings } : {}),
     outputTruncated: false,
@@ -77,10 +83,12 @@ export function fitSinglePayload(
   const truncatedWarnings = buildQueryWarnings({
     outputTruncated: true,
     redacted,
+    freshness,
   });
   return {
     ok: true,
     ...base,
+    ...freshnessField,
     data: truncateTextToBudget(
       JSON.stringify(data),
       Math.max(256, maxBytes - 512),

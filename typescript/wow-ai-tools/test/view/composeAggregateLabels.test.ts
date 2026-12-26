@@ -418,7 +418,10 @@ function mockAggregateFetch(rowsProvider: () => readonly ToolJsonObject[]) {
       if (method === 'POST' && url.endsWith('/query')) {
         return new Response(JSON.stringify({ rows: rowsProvider() }), {
           status: 200,
-          headers: { 'content-type': 'application/json' },
+          headers: {
+            'content-type': 'application/json',
+            'Wow-Freshness': 'current',
+          },
         });
       }
       return new Response(null, { status: 404 });

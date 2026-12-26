@@ -20,6 +20,7 @@ import type { TextNumbers } from './exactJson.js';
 import { servicePath } from './datasetPath.js';
 import { marksNumberAt } from './numberPaths.js';
 import { WowProblemError } from './problem.js';
+import { type QueryOptions, withoutFreshness } from './freshness.js';
 import {
   entityTag,
   pathSegment,
@@ -28,11 +29,8 @@ import {
   type WowClientOptions,
   WowHeaders,
 } from './http.js';
-import {
-  invalidQueryAnswer,
-  QueryModelClient,
-  readQueryJson,
-} from './queries.js';
+import { QueryModelClient } from './queries.js';
+import { invalidQueryAnswer, readQueryJson } from './queryAnswers.js';
 import type { ShapeField } from './streams.js';
 import type { DatasetEntry, DatasetList } from './wire.js';
 
@@ -276,7 +274,7 @@ class DescribedQueryClient<R, FIELDS extends string> extends QueryModelClient<
 
   override async describe(
     version?: string,
-    options?: RequestOptions,
+    options?: QueryOptions,
   ): Promise<DescriptorResult> {
     let result: DescriptorResult;
     try {
@@ -307,13 +305,13 @@ class DescribedQueryClient<R, FIELDS extends string> extends QueryModelClient<
   }
 
   protected override async recordMarks(
-    options?: RequestOptions,
+    options?: QueryOptions,
   ): Promise<TextNumbers | undefined> {
     // Each read before the first descriptor reads it, in the read's own
-    // scope and cancelled by its own signal.
+    // scope and cancelled by its own signal, without firing the query's onFreshness.
     if (this.described === null) {
       try {
-        await this.describe(undefined, options);
+        await this.describe(undefined, withoutFreshness(options));
       } catch (error) {
         if (!unserved(error)) throw error;
       }

@@ -78,7 +78,9 @@ type  PublishedManifest
 value QUERYABLE_SUBSCRIPTION
 type  QueryManifest
 value QueryModelClient
+type  QueryOptions
 type  ReadAllPagesOptions
+type  ReadFreshness
 type  RefusedResult
 type  RequestOptions
 type  RetryAdvice
@@ -163,6 +165,7 @@ value mayHaveCommitted
 value newRequestId
 value parseHop
 value parseJson
+value parseReadFreshness
 value parseWaitPlan
 value partitionViolations
 value previewCommandRequest

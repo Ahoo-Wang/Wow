@@ -15,7 +15,7 @@ import type { FilterExpression } from './dsl/filter/types.js';
 import type { Projected } from './dsl/projection.js';
 import type { PagedList, PagedQuery } from './dsl/queryable.js';
 import type { FieldSort } from './dsl/sort.js';
-import type { RequestOptions } from './http.js';
+import type { QueryOptions } from './freshness.js';
 import type { Including } from './queries.js';
 
 const DEFAULT_PAGE_SIZE = 100;
@@ -31,14 +31,14 @@ export interface PagedClient<R, FIELDS extends string = string> {
   /** Fetches a single page matching `query`. */
   paged(
     query: PagedQuery<FIELDS>,
-    options?: RequestOptions,
+    options?: QueryOptions,
   ): Promise<Pick<PagedList<R>, 'list'>>;
 }
 
 /** A function that fetches a single page matching `query`. */
 export type PagedExecutor<R, FIELDS extends string = string> = (
   query: PagedQuery<FIELDS>,
-  options?: RequestOptions,
+  options?: QueryOptions,
 ) => Promise<Pick<PagedList<R>, 'list'>>;
 
 /** Either a {@link PagedClient} or a {@link PagedExecutor}. */
@@ -58,7 +58,7 @@ export type AllPagesQuery<FIELDS extends string = string> = Omit<
 };
 
 /** Options for {@link iterateAll} and {@link readAllPages}. */
-export interface ReadAllPagesOptions extends RequestOptions {
+export interface ReadAllPagesOptions extends QueryOptions {
   /**
    * Rows requested per page. Defaults to `100` (Wow's default maximum page
    * size). Must be a positive integer.
@@ -110,13 +110,13 @@ function buildSort<FIELDS extends string>(
 
 function toRequestOptions(
   options: ReadAllPagesOptions,
-): RequestOptions | undefined {
+): QueryOptions | undefined {
   const copy: Record<string, unknown> = { ...options };
   delete copy.pageSize;
   delete copy.maxPages;
   delete copy.maxItems;
   delete copy.tieBreaker;
-  return Object.keys(copy).length === 0 ? undefined : (copy as RequestOptions);
+  return Object.keys(copy).length === 0 ? undefined : (copy as QueryOptions);
 }
 
 /**

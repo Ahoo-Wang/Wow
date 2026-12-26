@@ -11,6 +11,7 @@
  * limitations under the License.
  */
 
+import type { ReadFreshness } from '@ahoo-wang/wow-client';
 import type { QueryModelDescriptor } from '@ahoo-wang/wow-client/dsl';
 import type { ToolJsonObject } from '../core/contract.js';
 import { hasOwnKey } from '../core/ownKeys.js';
@@ -450,6 +451,22 @@ export function enrichClientError(
   return hints.length > 0 ? { ...error, hints } : error;
 }
 
+/** Returns a user-facing warning sentence for any non-`'current'` freshness value. */
+export function freshnessWarning(
+  freshness: ReadFreshness | undefined,
+): string | undefined {
+  switch (freshness) {
+    case 'rebuilding':
+      return 'Read model is rebuilding or backfilling (freshness: rebuilding); rows or totals may be incomplete until the rebuild finishes.';
+    case 'behind':
+      return 'Read model is behind the event log or holds parked entries (freshness: behind); recent commits may be missing.';
+    case 'unknown':
+      return 'Read model freshness could not be verified (freshness: unknown); data may lag behind recent commits.';
+    default:
+      return undefined;
+  }
+}
+
 /** Builds structured `warnings` for `wow_query` responses when caveats apply. */
 export function buildQueryWarnings(options: {
   readonly outputTruncated: boolean;
@@ -462,8 +479,13 @@ export function buildQueryWarnings(options: {
   readonly limit?: number;
   readonly traceOmittedState?: boolean;
   readonly redacted?: boolean;
+  readonly freshness?: ReadFreshness;
 }): readonly string[] {
   const warnings: string[] = [];
+  const stale = freshnessWarning(options.freshness);
+  if (stale !== undefined) {
+    warnings.push(stale);
+  }
   if (options.cursorTruncated === true) {
     warnings.push(
       'Output was truncated to fit the response byte budget, so nextCursor was omitted to avoid skipping rows. Re-run from the same cursor with a smaller pagination.size or fewer fields in projection.include.',

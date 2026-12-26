@@ -92,7 +92,9 @@ Every name `@ahoo-wang/wow-client` exports, with its kind and the first sentence
 | `QUERYABLE_SUBSCRIPTION` | const | The name a `queryable` hop gives the snapshot subscription of the store an aggregate type's snapshot queries read: its copy's where it has one, else its own store's, as `snapshot` is. | — |
 | `QueryManifest` | interface | A query model of an aggregate (snapshot, events) and its routes. | — |
 | `QueryModelClient` | class | Queries one query model of a Wow service: `POST {path}` with a body whose `kind` names the operation, `GET {path}` for the capability descriptor. | — |
+| `QueryOptions` | interface | Options for a query method on `QueryModelClient`: every request option plus an optional `onFreshness` observer called once per successful answer (including `single()` 404 no-match and `describe()` 304) with the parsed `Wow-Freshness` header. | — |
 | `ReadAllPagesOptions` | interface | Options for `iterateAll` and `readAllPages`. | — |
+| `ReadFreshness` | type | How fresh the data behind a query answer is, carried in the `Wow-Freshness` response header: | — |
 | `RefusedResult` | interface | A result that may not have succeeded, as a rejection or a problem carries it (`CommandRejectedError.result`, `WowProblemError.result`): a command refused before an aggregate id was decided names none (`CommandRef`). | — |
 | `RequestOptions` | interface | What every request may carry beside its own parameters. | — |
 | `RetryAdvice` | type | What a retry of a request answered with an error may do, as the error catalog declares it for the error's code and every problem carries it (`retry`): `none`, a retry fails alike; `same-request`, send it again with the same request id (`Wow-Request-Id`), so a command that did commit is answered as its duplicate; `new-request`, send it again as it is. | — |
@@ -122,7 +124,7 @@ Every name `@ahoo-wang/wow-client` exports, with its kind and the first sentence
 | `StateTrace` | interface | What `GET /{context}/{aggregate}/{id}/state/trace` answers: the aggregate, its commits in version order, and the next page's `from` version. | — |
 | `StateTraceOptions` | interface | Which commits a trace reads. | — |
 | `StreamAccess` | type | The `access` of an event stream: the aggregate's current owner and space beside its declared access attributes `A`. | — |
-| `StreamOptions` | interface | How a list is streamed: the request's options, and how it resumes. | — |
+| `StreamOptions` | interface | How a list is streamed: the query's options, and how it resumes. | — |
 | `StreamResumeOptions` | interface | How a streamed list resumes. | — |
 | `SubscriptionHandlerManifest` | interface | One member handler of a shared ordered saga subscription. | — |
 | `SubscriptionManifest` | interface | A subscription of a bounded context: what it reads and what its handler derives. | — |
@@ -177,6 +179,7 @@ Every name `@ahoo-wang/wow-client` exports, with its kind and the first sentence
 | `newRequestId` | function | A new request id (`Wow-Request-Id`): a UUIDv7 (RFC 9562), the Unix milliseconds it was made in, then random bits. | — |
 | `parseHop` | function | The hop one part of a `Wow-Wait` value spells; see `parseWaitPlan`: a keyword of ASCII letters, then, after optional white space, an argument in parentheses that holds none, white space around it ignored. | — |
 | `parseJson` | function | `text` read as `JSON.parse` reads it, but each number `marks` marks comes back as its exact text, a string. | — |
+| `parseReadFreshness` | function | Parses a `Wow-Freshness` header value into a `ReadFreshness`. | — |
 | `parseWaitPlan` | function | The plan a `Wow-Wait` value spells, as the service reads it: hops separated by `>`, each `accepted`, `committed`, `snapshot`, `queryable` or `handled(subscription)`, with its context in parentheses (`committed(ctx)`, `handled(ctx/subscription)`); the inverse of `formatWaitPlan`. | — |
 | `partitionViolations` | function | Partitions RFC 9457 `Violation` entries (including indexed array paths such as `items[0].quantity` or `items.0.quantity`) into direct field errors, indexed array-item errors, and unmatched form-level errors. | — |
 | `previewCommandRequest` | function | Resolves the HTTP method, target URL, and JSON body that `request` would send against `command` without issuing any network call. | — |

@@ -25,13 +25,18 @@ import type {
   DescriptorResult,
   QueryModelDescriptor,
 } from './dsl/descriptor.js';
-import {
-  FrameworkErrorCodes,
-  PROBLEM_TYPE_PREFIX,
-  WowProblemError,
-} from './problem.js';
 import { bodyNumbers, rowNumbers } from './queryNumbers.js';
-import { sanitizeCause } from './sanitizeError.js';
+import {
+  AGGREGATION_RESULT_FIELDS,
+  COUNT_RESULT_FIELDS,
+  CURSOR_PAGE_FIELDS,
+  DESCRIPTOR_FIELDS,
+  isNoMatch,
+  LIST_RESULT_FIELDS,
+  PAGED_LIST_FIELDS,
+  readQueryJson,
+  SINGLE_RECORD_FIELDS,
+} from './queryAnswers.js';
 import type {
   CountQuery,
   CountResult,
@@ -42,9 +47,13 @@ import type {
   PagedQuery,
 } from './dsl/queryable.js';
 import {
+  freshnessOfError,
+  type QueryOptions,
+  readFreshnessOf,
+} from './freshness.js';
+import {
   type Answer,
   entityTag,
-  type RequestOptions,
   send,
   typePath,
   type WowClientOptions,
@@ -65,10 +74,9 @@ import {
   type Positioned,
   type StreamResumeOptions,
 } from './queryStreams.js';
-import { describeObjectShape, type ShapeField } from './streams.js';
 
-/** How a list is streamed: the request's options, and how it resumes. */
-export interface StreamOptions extends RequestOptions {
+/** How a list is streamed: the query's options, and how it resumes. */
+export interface StreamOptions extends QueryOptions {
   /** How the stream resumes (decision D253); `false` never resumes it. */
   readonly resume?: StreamResumeOptions | false;
 }
@@ -138,7 +146,7 @@ export class QueryModelClient<R, FIELDS extends string = string> {
    * @param options - The read's own options, for a request it makes first
    */
   protected recordMarks(
-    options?: RequestOptions,
+    options?: QueryOptions,
   ): Promise<TextNumbers | undefined> {
     void options;
     return Promise.resolve(this.textNumbers);
@@ -150,15 +158,15 @@ export class QueryModelClient<R, FIELDS extends string = string> {
    */
   list<const INCLUDE extends FIELDS>(
     query: Including<ListQuery<FIELDS>, INCLUDE>,
-    options?: RequestOptions,
+    options?: QueryOptions,
   ): Promise<ListResult<Projected<R, INCLUDE>>>;
   list(
     query: ListQuery<FIELDS>,
-    options?: RequestOptions,
+    options?: QueryOptions,
   ): Promise<ListResult<R>>;
   async list(
     query: ListQuery<FIELDS>,
-    options?: RequestOptions,
+    options?: QueryOptions,
   ): Promise<unknown> {
     const records = await this.recordMarks(options);
     const answer = await this.post(
@@ -168,7 +176,9 @@ export class QueryModelClient<R, FIELDS extends string = string> {
       page(records),
       options,
     );
-    return readQueryJson(answer, 'list', LIST_RESULT_FIELDS);
+    const result = await readQueryJson(answer, 'list', LIST_RESULT_FIELDS);
+    options?.onFreshness?.(readFreshnessOf(answer.response));
+    return result;
   }
 
   /**
@@ -247,25 +257,27 @@ export class QueryModelClient<R, FIELDS extends string = string> {
       );
     };
     const first = await open(resume?.lastEventId, 0, options.signal);
-    return resumableQueryRows<R>(first, open, {
+    const stream = resumableQueryRows<R>(first, open, {
       ...resume,
       ...(options.signal === undefined ? {} : { signal: options.signal }),
       ...(limit === undefined ? {} : { limit }),
     });
+    options.onFreshness?.(readFreshnessOf(first.response));
+    return stream;
   }
 
   /** One page of the records that match, and their total. */
   paged<const INCLUDE extends FIELDS>(
     query: Including<PagedQuery<FIELDS>, INCLUDE>,
-    options?: RequestOptions,
+    options?: QueryOptions,
   ): Promise<PagedList<Projected<R, INCLUDE>>>;
   paged(
     query: PagedQuery<FIELDS>,
-    options?: RequestOptions,
+    options?: QueryOptions,
   ): Promise<PagedList<R>>;
   async paged(
     query: PagedQuery<FIELDS>,
-    options?: RequestOptions,
+    options?: QueryOptions,
   ): Promise<unknown> {
     const records = await this.recordMarks(options);
     const answer = await this.post(
@@ -275,21 +287,23 @@ export class QueryModelClient<R, FIELDS extends string = string> {
       page(records),
       options,
     );
-    return readQueryJson(answer, 'paged', PAGED_LIST_FIELDS);
+    const result = await readQueryJson(answer, 'paged', PAGED_LIST_FIELDS);
+    options?.onFreshness?.(readFreshnessOf(answer.response));
+    return result;
   }
 
   /** One page of a forward-only cursor over the records that match. */
   cursor<const INCLUDE extends FIELDS>(
     query: Including<CursorQuery<FIELDS>, INCLUDE>,
-    options?: RequestOptions,
+    options?: QueryOptions,
   ): Promise<CursorPage<Projected<R, INCLUDE>>>;
   cursor(
     query: CursorQuery<FIELDS>,
-    options?: RequestOptions,
+    options?: QueryOptions,
   ): Promise<CursorPage<R>>;
   async cursor(
     query: CursorQuery<FIELDS>,
-    options?: RequestOptions,
+    options?: QueryOptions,
   ): Promise<unknown> {
     const records = await this.recordMarks(options);
     const answer = await this.post(
@@ -299,7 +313,9 @@ export class QueryModelClient<R, FIELDS extends string = string> {
       page(records),
       options,
     );
-    return readQueryJson(answer, 'cursor', CURSOR_PAGE_FIELDS);
+    const result = await readQueryJson(answer, 'cursor', CURSOR_PAGE_FIELDS);
+    options?.onFreshness?.(readFreshnessOf(answer.response));
+    return result;
   }
 
   /**
@@ -310,36 +326,47 @@ export class QueryModelClient<R, FIELDS extends string = string> {
    */
   single<const INCLUDE extends FIELDS>(
     query: Including<SingleQuery<FIELDS>, INCLUDE>,
-    options?: RequestOptions,
+    options?: QueryOptions,
   ): Promise<Projected<R, INCLUDE> | undefined>;
   single(
     query: SingleQuery<FIELDS>,
-    options?: RequestOptions,
+    options?: QueryOptions,
   ): Promise<R | undefined>;
   async single(
     query: SingleQuery<FIELDS>,
-    options?: RequestOptions,
+    options?: QueryOptions,
   ): Promise<unknown> {
     const records = await this.recordMarks(options);
     let answer: Answer;
     try {
       answer = await this.post('single', query, records, records, options);
     } catch (error) {
-      if (isNoMatch(error)) return undefined;
+      if (isNoMatch(error)) {
+        options?.onFreshness?.(freshnessOfError(error));
+        return undefined;
+      }
       throw error;
     }
-    return readQueryJson(answer, 'single', SINGLE_RECORD_FIELDS);
+    const result = await readQueryJson(answer, 'single', SINGLE_RECORD_FIELDS);
+    options?.onFreshness?.(readFreshnessOf(answer.response));
+    return result;
   }
 
   /** How many records match, bounded by the count's limit. */
   async count(
     query: CountQuery<FIELDS>,
-    options?: RequestOptions,
+    options?: QueryOptions,
   ): Promise<CountResult> {
     // A count is an integer far below 2^53: no exact numbers in its answer.
     const records = await this.recordMarks(options);
     const answer = await this.post('count', query, records, undefined, options);
-    return readQueryJson<CountResult>(answer, 'count', COUNT_RESULT_FIELDS);
+    const result = await readQueryJson<CountResult>(
+      answer,
+      'count',
+      COUNT_RESULT_FIELDS,
+    );
+    options?.onFreshness?.(readFreshnessOf(answer.response));
+    return result;
   }
 
   /**
@@ -359,7 +386,7 @@ export class QueryModelClient<R, FIELDS extends string = string> {
    */
   async aggregate<ROW = Record<string, unknown>>(
     query: AggregationQuery<FIELDS, string>,
-    options?: RequestOptions,
+    options?: QueryOptions,
   ): Promise<AggregationResult<ROW>> {
     const records = await this.recordMarks(options);
     const answer = await this.post(
@@ -369,11 +396,13 @@ export class QueryModelClient<R, FIELDS extends string = string> {
       rowNumbers(query, records),
       options,
     );
-    return readQueryJson<AggregationResult<ROW>>(
+    const result = await readQueryJson<AggregationResult<ROW>>(
       answer,
       'aggregate',
       AGGREGATION_RESULT_FIELDS,
     );
+    options?.onFreshness?.(readFreshnessOf(answer.response));
+    return result;
   }
 
   /**
@@ -382,7 +411,7 @@ export class QueryModelClient<R, FIELDS extends string = string> {
    */
   async describe(
     version?: string,
-    options?: RequestOptions,
+    options?: QueryOptions,
   ): Promise<DescriptorResult> {
     const answer = await send(this.options, {
       method: 'GET',
@@ -397,30 +426,28 @@ export class QueryModelClient<R, FIELDS extends string = string> {
     });
     const tag = entityTag(answer.response);
     if (answer.response.status === 304) {
+      options?.onFreshness?.(readFreshnessOf(answer.response));
       return { notModified: true, version: tag ?? version ?? '' };
     }
+    const descriptor = await readQueryJson<QueryModelDescriptor>(
+      answer,
+      'describe',
+      DESCRIPTOR_FIELDS,
+    );
+    options?.onFreshness?.(readFreshnessOf(answer.response));
     return {
       notModified: false,
       ...(tag === undefined ? {} : { version: tag }),
-      descriptor: await readQueryJson<QueryModelDescriptor>(
-        answer,
-        'describe',
-        DESCRIPTOR_FIELDS,
-      ),
+      descriptor,
     };
   }
 
-  /**
-   * Posts a query of `kind`, its answer's exact numbers `numbers`: each
-   * filter's operands on a field the records (marked `records`) hold as exact
-   * text are written as the numbers they spell (`bodyNumbers`).
-   */
   private post(
     kind: string,
     query: object,
     records: TextNumbers | undefined,
     numbers: TextNumbers | undefined,
-    options?: RequestOptions,
+    options?: QueryOptions,
     accept?: string,
     lastEventId?: string,
   ): Promise<Answer> {
@@ -438,99 +465,6 @@ export class QueryModelClient<R, FIELDS extends string = string> {
 /** The marks of a list or page of records marked `records`. */
 function page(records: TextNumbers | undefined): TextNumbers | undefined {
   return records === undefined ? undefined : { list: { '*': records } };
-}
-
-/**
- * Whether `error` is a 404 that answers "no match": a query that found no
- * record, or an aggregate that does not exist. A 404 of another code, or of
- * none (a route that does not exist), is a mistake the caller must hear of.
- */
-function isNoMatch(error: unknown): boolean {
-  return (
-    error instanceof WowProblemError &&
-    error.status === 404 &&
-    (error.code === FrameworkErrorCodes.QUERY_NOT_FOUND ||
-      error.code === FrameworkErrorCodes.AGGREGATE_NOT_FOUND)
-  );
-}
-
-const BAD_GATEWAY = 502;
-
-const isBoolean = (value: unknown): boolean => typeof value === 'boolean';
-const isString = (value: unknown): boolean => typeof value === 'string';
-const isFiniteNumber = (value: unknown): boolean =>
-  typeof value === 'number' && Number.isFinite(value);
-
-const LIST_RESULT_FIELDS: readonly ShapeField[] = [
-  ['list', 'array', Array.isArray],
-  ['limited', 'boolean', isBoolean],
-];
-
-const PAGED_LIST_FIELDS: readonly ShapeField[] = [
-  ['list', 'array', Array.isArray],
-  ['total', 'number or null', value => value === null || isFiniteNumber(value)],
-  ['exact', 'boolean', isBoolean, true],
-];
-
-const CURSOR_PAGE_FIELDS: readonly ShapeField[] = [
-  ['list', 'array', Array.isArray],
-  ['nextCursor', 'string or null', value => value === null || isString(value)],
-];
-
-const SINGLE_RECORD_FIELDS: readonly ShapeField[] = [];
-
-const COUNT_RESULT_FIELDS: readonly ShapeField[] = [
-  ['count', 'number', isFiniteNumber],
-  ['exact', 'boolean', isBoolean],
-];
-
-const AGGREGATION_RESULT_FIELDS: readonly ShapeField[] = [
-  ['rows', 'array', Array.isArray],
-];
-
-const DESCRIPTOR_FIELDS: readonly ShapeField[] = [
-  ['model', 'string', isString],
-];
-
-/**
- * The `wow.query.failed` (502) error of a query answer that cannot be read
- * (internal): `reason` says why.
- */
-export function invalidQueryAnswer(
-  operation: string,
-  reason: string,
-  cause?: unknown,
-): WowProblemError {
-  const code = FrameworkErrorCodes.QUERY_FAILED;
-  return new WowProblemError(
-    {
-      type: `${PROBLEM_TYPE_PREFIX}${code}`,
-      title: 'Query failed',
-      status: BAD_GATEWAY,
-      code,
-      retry: 'none',
-      detail: `The ${operation} query answer could not be read: ${reason}`,
-    },
-    cause === undefined ? {} : { cause },
-  );
-}
-
-/** `answer`'s JSON, checked to have `fields` (internal). */
-export async function readQueryJson<T>(
-  answer: Answer,
-  operation: string,
-  fields: readonly ShapeField[],
-): Promise<T> {
-  const data = await answer.json<unknown>().catch((error: unknown) => {
-    // A connection lost past the head, or an abort, is told as it came.
-    if (!(error instanceof SyntaxError)) throw sanitizeCause(error);
-    throw invalidQueryAnswer(operation, 'body is not valid JSON.', error);
-  });
-  const issue = describeObjectShape(data, fields);
-  if (issue !== undefined) {
-    throw invalidQueryAnswer(operation, issue);
-  }
-  return data as T;
 }
 
 /**

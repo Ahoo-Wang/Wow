@@ -25,6 +25,7 @@ import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.read.DatasetQueries
 import me.ahoo.wow.api.read.EventQueries
+import me.ahoo.wow.api.read.FreshnessListener
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.Queries
 import me.ahoo.wow.api.read.SubscriptionQueries
@@ -112,6 +113,22 @@ class ContextQueriesTest {
         val pinned = mockk<SubscriptionQueries>()
         val node = mockk<TenantQueryApi> { every { tenant("acme") } returns pinned }
         ContextQueries.of(node).of("acme").assert().isSameAs(pinned)
+    }
+
+    @Test
+    fun `observing on fallback TenantQueries should attach the listener to queries and trusted`() {
+        val observedQueries = mockk<Queries>()
+        val observedTrusted = mockk<TrustedQueries>()
+        val listener = FreshnessListener { }
+        every { tenantQueries.observing(listener) } returns observedQueries
+        every { trusted.observing(listener) } returns observedTrusted
+
+        val observed = ContextQueries.of(api).of("acme").observing(listener)
+        observed.tenantId.assert().isEqualTo("acme")
+        observed.trusted().assert().isSameAs(observedTrusted)
+
+        every { observedQueries.snapshots(order) } returns snapshots
+        observed.snapshots(order).assert().isSameAs(snapshots)
     }
 
     @Test

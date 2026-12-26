@@ -81,21 +81,6 @@ internal class PeerRequest(
 internal class NoNodeListed(context: String, port: Port) :
     IOException("The lookup of $context lists no node on its ${port.name.lowercase()} port now.")
 
-/** What a peer answered: a 2xx response's [Ok], or a [Problem]. */
-internal sealed interface Answer<out T> {
-    /** [open]: the problem of an attempt before it that may have been carried out, which a stream may leave so. */
-    class Ok<T>(val value: T, val open: PeerProblem? = null) : Answer<T>
-
-    class Problem(val problem: PeerProblem) : Answer<Nothing>
-}
-
-/** What a streamed exchange answered: SSE [Lines], or a single [Whole] body when a non-SSE 2xx body is allowed. */
-internal sealed interface StreamBody {
-    class Lines(val lines: Flow<String>) : StreamBody
-
-    class Whole(val body: ByteArray) : StreamBody
-}
-
 /**
  * The kind of a request, as the transport treats it: the problems it sends it again for ([retries]), and the catalog
  * code of one it sent and got no answer to: a command's outcome is then unknown (`wow.command.unknown`, sent again with
@@ -190,7 +175,7 @@ internal class HttpTransport(
                 when (val read = readBytes(body, kind)) {
                     is Answer.Problem -> read
                     is Answer.Ok -> if (status in SUCCESS) {
-                        read
+                        Answer.Ok(read.value, read.open, freshnessOf(response.headers()))
                     } else {
                         Answer.Problem(Problems.read(status, response.headers(), read.value))
                     }
@@ -249,6 +234,7 @@ internal class HttpTransport(
                             request.timeout?.let { body.lines(maxEventLineBytes).within(request, sent, it) }
                                 ?: body.lines(maxEventLineBytes, streamIdleTimeout),
                         ),
+                        freshness = freshnessOf(response.headers()),
                     )
                     else -> onNonEventStream(status, response.headers(), body)
                 }

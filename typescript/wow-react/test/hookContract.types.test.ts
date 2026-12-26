@@ -185,7 +185,7 @@ const HOOK_CONTRACTS: Record<keyof typeof WowReact, () => void> = {
       StreamExecutor<ListQuery<Fields>, Item>
     >();
     expectTypeOf<Options['requestOptions']>().toEqualTypeOf<
-      Omit<StreamOptions, 'signal'> | undefined
+      Omit<StreamOptions, 'signal' | 'onFreshness'> | undefined
     >();
     expectTypeOf<Omit<Options, 'execute'>>().toEqualTypeOf<
       Omit<

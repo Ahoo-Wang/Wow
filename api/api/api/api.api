@@ -1331,6 +1331,10 @@ public final class me/ahoo/wow/api/read/EventStream$Companion {
 	public final fun of (Lme/ahoo/wow/api/aggregate/AggregateRef;IJLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/caller/Operator;Ljava/util/List;)Lme/ahoo/wow/api/read/EventStream;
 }
 
+public abstract interface class me/ahoo/wow/api/read/FreshnessListener {
+	public abstract fun read (Lme/ahoo/wow/api/read/ReadFreshness;)V
+}
+
 public final class me/ahoo/wow/api/read/MinVersionNotReachedException : java/lang/RuntimeException {
 	public fun <init> (Lme/ahoo/wow/api/aggregate/AggregateRef;II)V
 	public final fun getMinVersion ()I
@@ -1362,6 +1366,8 @@ public final class me/ahoo/wow/api/read/Positioned$Companion {
 }
 
 public abstract interface class me/ahoo/wow/api/read/Queries : me/ahoo/wow/api/read/QueryModels {
+	public abstract fun observing (Lme/ahoo/wow/api/read/FreshnessListener;)Lme/ahoo/wow/api/read/Queries;
+	public synthetic fun observing (Lme/ahoo/wow/api/read/FreshnessListener;)Lme/ahoo/wow/api/read/QueryModels;
 	public synthetic fun snapshots (Ljava/lang/Class;)Lme/ahoo/wow/api/read/SnapshotQueries;
 	public abstract fun snapshots (Ljava/lang/Class;)Lme/ahoo/wow/api/read/TenantSnapshotQueries;
 	public synthetic fun snapshots (Lme/ahoo/wow/api/aggregate/AggregateType;)Lme/ahoo/wow/api/read/SnapshotQueries;
@@ -1376,6 +1382,7 @@ public abstract interface class me/ahoo/wow/api/read/QueryApi {
 public abstract interface class me/ahoo/wow/api/read/QueryModels {
 	public abstract fun datasets (Lme/ahoo/wow/api/read/DatasetName;Ljava/lang/Class;)Lme/ahoo/wow/api/read/DatasetQueries;
 	public abstract fun events (Lme/ahoo/wow/api/aggregate/AggregateType;)Lme/ahoo/wow/api/read/EventQueries;
+	public abstract fun observing (Lme/ahoo/wow/api/read/FreshnessListener;)Lme/ahoo/wow/api/read/QueryModels;
 	public abstract fun snapshots (Ljava/lang/Class;)Lme/ahoo/wow/api/read/SnapshotQueries;
 	public abstract fun snapshots (Lme/ahoo/wow/api/aggregate/AggregateType;)Lme/ahoo/wow/api/read/SnapshotQueries;
 }
@@ -1453,6 +1460,9 @@ public final class me/ahoo/wow/api/read/StateView$Companion {
 
 public abstract interface class me/ahoo/wow/api/read/SubscriptionQueries : me/ahoo/wow/api/read/Queries {
 	public abstract fun getTenantId ()Ljava/lang/String;
+	public synthetic fun observing (Lme/ahoo/wow/api/read/FreshnessListener;)Lme/ahoo/wow/api/read/Queries;
+	public synthetic fun observing (Lme/ahoo/wow/api/read/FreshnessListener;)Lme/ahoo/wow/api/read/QueryModels;
+	public abstract fun observing (Lme/ahoo/wow/api/read/FreshnessListener;)Lme/ahoo/wow/api/read/SubscriptionQueries;
 	public abstract fun revealed ()Lme/ahoo/wow/api/read/SubscriptionQueries;
 	public abstract fun trusted ()Lme/ahoo/wow/api/read/TrustedQueries;
 }
@@ -1463,6 +1473,8 @@ public abstract interface class me/ahoo/wow/api/read/TenantSnapshotQueries : me/
 }
 
 public abstract interface class me/ahoo/wow/api/read/TrustedQueries : me/ahoo/wow/api/read/QueryModels {
+	public synthetic fun observing (Lme/ahoo/wow/api/read/FreshnessListener;)Lme/ahoo/wow/api/read/QueryModels;
+	public abstract fun observing (Lme/ahoo/wow/api/read/FreshnessListener;)Lme/ahoo/wow/api/read/TrustedQueries;
 	public abstract fun revealed ()Lme/ahoo/wow/api/read/TrustedQueries;
 	public abstract fun unbounded ()Lme/ahoo/wow/api/read/TrustedQueries;
 }

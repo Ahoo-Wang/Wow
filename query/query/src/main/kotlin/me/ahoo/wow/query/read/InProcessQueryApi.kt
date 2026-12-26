@@ -27,7 +27,6 @@ import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.Misuse
 import me.ahoo.wow.api.decide.requireUse
-import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.CountResult
@@ -43,16 +42,17 @@ import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.read.DatasetQueries
 import me.ahoo.wow.api.read.EventQueries
 import me.ahoo.wow.api.read.EventStream
+import me.ahoo.wow.api.read.FreshnessListener
 import me.ahoo.wow.api.read.Positioned
 import me.ahoo.wow.api.read.Queries
 import me.ahoo.wow.api.read.QueryApi
+import me.ahoo.wow.api.read.QueryModels
 import me.ahoo.wow.api.read.RowQueries
 import me.ahoo.wow.api.read.Snapshot
 import me.ahoo.wow.api.read.SnapshotQueries
 import me.ahoo.wow.api.read.SubscriptionQueries
 import me.ahoo.wow.api.read.TenantSnapshotQueries
 import me.ahoo.wow.api.read.TrustedQueries
-import me.ahoo.wow.manifest.FrameworkErrors
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.QueryGateway
@@ -69,7 +69,6 @@ import me.ahoo.wow.query.dataset.toAggregateType
 import me.ahoo.wow.query.engine.CommittedStates
 import me.ahoo.wow.query.engine.QueryEngine
 import me.ahoo.wow.query.engine.ReadFacade
-import me.ahoo.wow.query.error.QueryError
 import me.ahoo.wow.query.error.QueryErrors
 import me.ahoo.wow.query.error.QueryRequestException
 import me.ahoo.wow.query.policy.queryTenantOf
@@ -153,20 +152,27 @@ class InProcessQueryApi @InternalWowApi constructor(
     override fun tenant(tenantId: String): SubscriptionQueries = TenantScoped(tenantId)
 
     /** The queries of [caller]; a state read by id reads in the [pinned] tenant when given, else in the caller's. */
-    private open inner class Scoped(val caller: QueryCaller, val pinned: String? = null) : Queries {
+    private open inner class Scoped(
+        val caller: QueryCaller,
+        val pinned: String? = null,
+        val listener: FreshnessListener? = null,
+    ) : Queries {
+        override fun observing(listener: FreshnessListener): Queries =
+            Scoped(caller, pinned, this.listener.andThen(listener))
+
         override fun <S : Any> snapshots(stateType: Class<S>): TenantSnapshotQueries<S> =
-            Snapshots(models.typeOf(stateType), stateType, { caller }, pinned)
+            Snapshots(models.typeOf(stateType), stateType, { caller }, pinned, listener)
 
         override fun snapshots(type: AggregateType): TenantSnapshotQueries<ObjectNode> =
-            Snapshots(type, ObjectNode::class.java, { caller }, pinned)
+            Snapshots(type, ObjectNode::class.java, { caller }, pinned, listener)
 
-        override fun events(type: AggregateType): EventQueries = Events(type) { caller }
+        override fun events(type: AggregateType): EventQueries = Events(type, { caller }, listener)
 
         override fun <R : Any> datasets(name: DatasetName, rowType: Class<R>): DatasetQueries<R> {
             // The caller is admitted before the dataset's visibility is asked of it, as every read admits it first.
             mapped(name.context) { QueryTargets.checkSubject(caller) }
             datasetGateway(name, caller)
-            return Datasets(name, { datasetGateway(name, it) }, { caller }) { decode(it, rowType) }
+            return Datasets(name, { datasetGateway(name, it) }, { caller }, listener) { decode(it, rowType) }
         }
     }
 
@@ -174,21 +180,28 @@ class InProcessQueryApi @InternalWowApi constructor(
      * The queries of [caller] naming a [target] scope: each model admits [caller] and [target] through
      * [QueryEngine.targets] on [QueryEntry.IN_PROCESS] after checking [QueryTargets.checkSubject].
      */
-    private inner class Targeted(private val caller: Caller, private val target: TargetScope) : Queries {
+    private inner class Targeted(
+        private val caller: Caller,
+        private val target: TargetScope,
+        private val listener: FreshnessListener? = null,
+    ) : Queries {
+        override fun observing(listener: FreshnessListener): Queries =
+            Targeted(caller, target, this.listener.andThen(listener))
+
         override fun <S : Any> snapshots(stateType: Class<S>): TenantSnapshotQueries<S> {
             val type = models.typeOf(stateType)
-            return Snapshots(type, stateType, { admit(type) }, null)
+            return Snapshots(type, stateType, { admit(type) }, null, listener)
         }
 
         override fun snapshots(type: AggregateType): TenantSnapshotQueries<ObjectNode> =
-            Snapshots(type, ObjectNode::class.java, { admit(type) }, null)
+            Snapshots(type, ObjectNode::class.java, { admit(type) }, null, listener)
 
-        override fun events(type: AggregateType): EventQueries = Events(type) { admit(type) }
+        override fun events(type: AggregateType): EventQueries = Events(type, { admit(type) }, listener)
 
         override fun <R : Any> datasets(name: DatasetName, rowType: Class<R>): DatasetQueries<R> {
             val type = name.toAggregateType()
             datasetGateway(name, admit(type))
-            return Datasets(name, { datasetGateway(name, it) }, { admit(type) }) { decode(it, rowType) }
+            return Datasets(name, { datasetGateway(name, it) }, { admit(type) }, listener) { decode(it, rowType) }
         }
 
         private fun admit(type: AggregateType): QueryCaller = mapped(type.context) {
@@ -201,32 +214,55 @@ class InProcessQueryApi @InternalWowApi constructor(
      * Trusted code's queries, of [caller]'s entry, the in-process budget's or none ([unbounded]), revealing `DISPLAY`
      * values or not ([revealed]): each keeps the other.
      */
-    private inner class Trusted(caller: QueryCaller = QueryCaller.IN_PROCESS) : Scoped(caller), TrustedQueries {
+    private inner class Trusted(
+        private val caller: QueryCaller = QueryCaller.IN_PROCESS,
+        private val listener: FreshnessListener? = null,
+    ) : TrustedQueries, QueryModels by Scoped(caller, listener = listener) {
         private val unbounded: TrustedQueries by lazy {
-            if (caller.entry == QueryEntry.UNBOUNDED) this else Trusted(caller.copy(entry = QueryEntry.UNBOUNDED))
+            if (caller.entry == QueryEntry.UNBOUNDED) {
+                this
+            } else {
+                Trusted(caller.copy(entry = QueryEntry.UNBOUNDED), listener)
+            }
         }
 
         private val revealed: TrustedQueries by lazy {
-            if (caller.revealsDisplay) this else Trusted(caller.copy(revealsDisplay = true))
+            if (caller.revealsDisplay) this else Trusted(caller.copy(revealsDisplay = true), listener)
         }
+
+        override fun observing(listener: FreshnessListener): TrustedQueries =
+            Trusted(caller, this.listener.andThen(listener))
 
         override fun unbounded(): TrustedQueries = unbounded
 
         override fun revealed(): TrustedQueries = revealed
     }
 
-    private inner class TenantScoped(override val tenantId: String, revealsDisplay: Boolean = false) :
-        Scoped(
-            QueryCaller(entry = QueryEntry.IN_PROCESS, revealsDisplay = revealsDisplay)
-                .withScope(TenantIdFilter(tenantId)),
-            tenantId,
-        ),
+    private inner class TenantScoped(
+        override val tenantId: String,
+        revealsDisplay: Boolean = false,
+        listener: FreshnessListener? = null,
+    ) : Scoped(
+        QueryCaller(entry = QueryEntry.IN_PROCESS, revealsDisplay = revealsDisplay)
+            .withScope(TenantIdFilter(tenantId)),
+        tenantId,
+        listener,
+    ),
         SubscriptionQueries {
-        override fun trusted(): TrustedQueries =
-            if (caller.revealsDisplay) this@InProcessQueryApi.trusted.revealed() else this@InProcessQueryApi.trusted
+        override fun observing(listener: FreshnessListener): SubscriptionQueries =
+            TenantScoped(tenantId, caller.revealsDisplay, this.listener.andThen(listener))
+
+        override fun trusted(): TrustedQueries {
+            val base = if (caller.revealsDisplay) {
+                this@InProcessQueryApi.trusted.revealed()
+            } else {
+                this@InProcessQueryApi.trusted
+            }
+            return listener?.let(base::observing) ?: base
+        }
 
         override fun revealed(): SubscriptionQueries =
-            if (caller.revealsDisplay) this else TenantScoped(tenantId, revealsDisplay = true)
+            if (caller.revealsDisplay) this else TenantScoped(tenantId, revealsDisplay = true, listener = listener)
     }
 
     /**
@@ -237,21 +273,25 @@ class InProcessQueryApi @InternalWowApi constructor(
         protected val context: String,
         protected val gatewayOf: (QueryCaller) -> QueryGateway,
         val callerOf: () -> QueryCaller,
+        protected val listener: FreshnessListener? = null,
         private val check: (ProjectionCapable) -> Unit = {},
         private val row: (ObjectNode) -> R,
     ) : RowQueries<R> {
         constructor(
             gateway: QueryGateway,
             callerOf: () -> QueryCaller,
+            listener: FreshnessListener?,
             check: (ProjectionCapable) -> Unit,
             row: (ObjectNode) -> R,
-        ) : this(gateway.aggregateType.context, { gateway }, callerOf, check, row)
+        ) : this(gateway.aggregateType.context, { gateway }, callerOf, listener, check, row)
 
         override suspend fun single(query: SingleQuery): R? {
             check(query)
-            return mapped(context) {
-                val caller = callerOf()
-                gatewayOf(caller).single(query, caller)
+            return observeQuery(listener) {
+                mapped(context) {
+                    val caller = callerOf()
+                    gatewayOf(caller).single(query, caller)
+                }
             }?.let(row)
         }
 
@@ -261,11 +301,14 @@ class InProcessQueryApi @InternalWowApi constructor(
             val gateway = mapped(context) { gatewayOf(caller) }
             val default = gateway.entryPolicy.budget(caller.entry)?.listDefault(defaultListSize)
             if (query.limit != null || default == null) {
-                emitAll(gateway.list(query, caller).mapped(context).map(row))
+                emitAll(gateway.list(query, caller).mapped(context).map(row).observeFlow(listener))
             } else {
                 // Read whole before its first row, so nobody acts on a part of a list taken for every match.
-                val read = mapped(context) { gateway.listResult(query.withDefaultLimit(default), caller) }
-                if (read.limited) throw problemOf(defaultSizeExceeded(default), context)
+                val read = observeQuery(listener) {
+                    mapped(context) { gateway.listResult(query.withDefaultLimit(default), caller) }.also {
+                        if (it.limited) throw problemOf(defaultSizeExceeded(default), context)
+                    }
+                }
                 emitAll(read.list.asFlow().map(row))
             }
         }
@@ -277,21 +320,27 @@ class InProcessQueryApi @InternalWowApi constructor(
             if (mapped(context) { gateway.resumes(query, caller) }) {
                 emitAll(
                     gateway.stream(query, caller, after, chunkSize).mapped(context)
-                        .map { Positioned.of(row(it.record), it.position) },
+                        .map { Positioned.of(row(it.record), it.position) }
+                        .observeFlow(listener),
                 )
             } else {
                 if (after != null) throw problemOf(QueryViolation.InvalidCursor.rejection(), context)
                 // Without positions it cannot be resumed: it reads the limit it names, or is refused.
                 if (query.limit == null) throw problemOf(QueryViolation.StreamNotResumable.rejection(), context)
-                emitAll(gateway.list(query, caller).mapped(context).map { Positioned.of(row(it), null) })
+                emitAll(
+                    gateway.list(query, caller).mapped(context).map { Positioned.of(row(it), null) }
+                        .observeFlow(listener),
+                )
             }
         }
 
         override suspend fun paged(query: PagedQuery): PagedList<R> {
             check(query)
-            val page = mapped(context) {
-                val caller = callerOf()
-                gatewayOf(caller).paged(query, caller)
+            val page = observeQuery(listener) {
+                mapped(context) {
+                    val caller = callerOf()
+                    gatewayOf(caller).paged(query, caller)
+                }
             }
             return PagedList(page.total, page.list.map(row), page.exact)
         }
@@ -300,19 +349,24 @@ class InProcessQueryApi @InternalWowApi constructor(
             check(query)
             val caller = callerOf()
             val gateway = mapped(context) { gatewayOf(caller) }
-            val page = mapped(context) { gateway.cursor(query.withCursorDefault(gateway, caller), caller) }
+            val page = observeQuery(listener) {
+                mapped(context) { gateway.cursor(query.withCursorDefault(gateway, caller), caller) }
+            }
             return CursorPage(page.list.map(row), page.nextCursor)
         }
 
-        override suspend fun count(query: CountQuery): CountResult = mapped(context) {
-            val caller = callerOf()
-            gatewayOf(caller).count(query, caller)
+        override suspend fun count(query: CountQuery): CountResult = observeQuery(listener) {
+            mapped(context) {
+                val caller = callerOf()
+                gatewayOf(caller).count(query, caller)
+            }
         }
 
         override fun <G : Any> aggregate(query: AggregationQuery, groupType: Class<G>): Flow<G> = flow {
             val caller = callerOf()
             val gateway = mapped(context) { gatewayOf(caller) }
-            emitAll(gateway.aggregate(query, caller).mapped(context).map { decode(it, groupType) })
+            val groups = gateway.aggregate(query, caller).mapped(context).map { decode(it, groupType) }
+            emitAll(groups.observeFlow(listener))
         }
 
         /**
@@ -335,11 +389,18 @@ class InProcessQueryApi @InternalWowApi constructor(
         private val stateType: Class<S>,
         callerOf: () -> QueryCaller,
         private val tenantId: String?,
-    ) : Rows<Snapshot<S>>(snapshotGateway(type), callerOf, ::wholeRecords, { it.toSnapshot(type, stateType) }),
+        listener: FreshnessListener? = null,
+    ) : Rows<Snapshot<S>>(
+        snapshotGateway(type),
+        callerOf,
+        listener,
+        ::wholeRecords,
+        { it.toSnapshot(type, stateType) },
+    ),
         TenantSnapshotQueries<S> {
         override fun <T : Any> dynamic(
             rowType: Class<T>
-        ): RowQueries<T> = Rows(context, gatewayOf, callerOf) { decode(it, rowType) }
+        ): RowQueries<T> = Rows(context, gatewayOf, callerOf, listener) { decode(it, rowType) }
 
         override suspend fun state(id: String): Snapshot<S>? {
             val caller = callerOf()
@@ -446,53 +507,38 @@ class InProcessQueryApi @InternalWowApi constructor(
         }
     }
 
-    private inner class Events(override val type: AggregateType, callerOf: () -> QueryCaller) :
-        Rows<EventStream>(
-            eventGateway(type),
-            callerOf,
-            ::wholeRecords,
-            // The events query answers each event as the model reads it now, at its revision: the name decides.
-            { record -> record.toEventStream(type) { name, _ -> models.eventTypeOf(type, name) } },
-        ),
+    private inner class Events(
+        override val type: AggregateType,
+        callerOf: () -> QueryCaller,
+        listener: FreshnessListener? = null,
+    ) : Rows<EventStream>(
+        eventGateway(type),
+        callerOf,
+        listener,
+        ::wholeRecords,
+        // The events query answers each event as the model reads it now, at its revision: the name decides.
+        { record -> record.toEventStream(type) { name, _ -> models.eventTypeOf(type, name) } },
+    ),
         EventQueries {
         override fun <T : Any> dynamic(
             rowType: Class<T>
-        ): RowQueries<T> = Rows(context, gatewayOf, callerOf) { decode(it, rowType) }
+        ): RowQueries<T> = Rows(context, gatewayOf, callerOf, listener) { decode(it, rowType) }
     }
 
     private inner class Datasets<R : Any>(
         override val name: DatasetName,
         gatewayOf: (QueryCaller) -> QueryGateway,
         callerOf: () -> QueryCaller,
+        listener: FreshnessListener? = null,
         row: (ObjectNode) -> R,
-    ) : Rows<R>(name.context, gatewayOf, callerOf, row = row),
+    ) : Rows<R>(name.context, gatewayOf, callerOf, listener, row = row),
         DatasetQueries<R> {
         override fun <T : Any> dynamic(rowType: Class<T>): DatasetQueries<T> =
-            Datasets(name, gatewayOf, callerOf) { decode(it, rowType) }
+            Datasets(name, gatewayOf, callerOf, listener) { decode(it, rowType) }
     }
 
-    /**
-     * The failure the public port would answer [failure] with: a [QueryError] of the query engine is the
-     * [WowProblemException] of its code, status (from [statusOverrides], the context's error table in [engine], else
-     * [FrameworkErrors.problemOf]), retry and `Retry-After`, so a caller handles one exception in process and over
-     * HTTP; any other is itself.
-     */
-    private fun problemOf(failure: Throwable, context: String? = null): Throwable {
-        val error = failure as? QueryError ?: return failure
-        val problem = FrameworkErrors.problemOf(error.errorCode, error.message, cause = failure)
-        val status = statusOverrides[error.errorCode] ?: engine.errorStatus(error.errorCode, context) ?: problem.status
-        if (status == problem.status && error.violations.isEmpty()) return problem
-        return WowProblemException(
-            problem.code,
-            status,
-            problem.retry,
-            problem.retryAfter,
-            error.message,
-            problem.result,
-            problem.cause,
-            error.violations,
-        )
-    }
+    private fun problemOf(failure: Throwable, context: String? = null): Throwable =
+        problemOfQueryError(failure, engine, statusOverrides, context)
 
     /** [read], its failures as [problemOf] maps them. */
     @Suppress("TooGenericExceptionCaught") // Each failure is mapped once here, a QueryError to its problem.
