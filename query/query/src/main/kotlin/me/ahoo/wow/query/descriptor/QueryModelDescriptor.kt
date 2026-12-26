@@ -450,8 +450,10 @@ data class ConstraintDescriptor(
         const val OVERLONG_KEYWORD_SKIPPED = "overlong-keyword-skipped"
 
         /**
-         * Model-wide, without `fields`: a computed expression value past the finite range of a double is omitted as
-         * "no value" rather than refusing the query (`wow.query.out-of-range`).
+         * Model-wide, without `fields`: a record-level computed expression (`expression` filter, expression group, or
+         * expression metric) whose value exceeds the finite range of a double is omitted as "no value" rather than
+         * refusing the query (`wow.query.out-of-range`). Derived metrics and windows over aggregated groups are
+         * evaluated by the core and turn non-finite values into `null` on every backend.
          */
         const val COMPUTED_OVERFLOW_OMITTED = "computed-overflow-omitted"
     }

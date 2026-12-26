@@ -51,10 +51,17 @@ internal object RoundingContract {
     )
 
     val DECIMAL128_EXACT: Map<AggregationFunction, BigDecimal> = mapOf(
-        AggregationFunction.SUM to BigDecimal("19999999999999999999999999999999998"),
-        AggregationFunction.AVG to BigDecimal("9999999999999999999999999999999999"),
-        AggregationFunction.MIN to BigDecimal("9999999999999999999999999999999999"),
+        AggregationFunction.SUM to BigDecimal("19999999999999999999999999999999997"),
+        AggregationFunction.AVG to BigDecimal("9999999999999999999999999999999998.5"),
+        AggregationFunction.MIN to BigDecimal("9999999999999999999999999999999998"),
         AggregationFunction.MAX to BigDecimal("9999999999999999999999999999999999"),
+    )
+
+    val INT32_EXACT: Map<AggregationFunction, BigDecimal> = mapOf(
+        AggregationFunction.SUM to BigDecimal("2000000004"),
+        AggregationFunction.AVG to BigDecimal("1000000002"),
+        AggregationFunction.MIN to BigDecimal("1000000001"),
+        AggregationFunction.MAX to BigDecimal("1000000003"),
     )
 
     val FLOAT_EXACT: Map<AggregationFunction, BigDecimal> = mapOf(

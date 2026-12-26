@@ -30,6 +30,7 @@ import me.ahoo.wow.query.schema.NumericArithmetic
 import me.ahoo.wow.query.schema.SupportMode
 import me.ahoo.wow.query.tck.SnapshotAggregationCases.Companion.EXACT_PLAIN_AGGREGATE
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.json.query.SnapshotFields
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.node.ObjectNode
 import java.math.BigDecimal
@@ -45,7 +46,7 @@ import java.math.BigInteger
 @WowSpi
 abstract class SnapshotHavingOperandCases internal constructor() : SnapshotValueComparisonCases() {
     @Test
-    fun `plain decimal and wide integer aggregations match declared numeric rounding`(): Unit = blocking {
+    fun `plain decimal, wide integer, and int32 aggregations match declared numeric rounding`(): Unit = blocking {
         val fixture = given(
             listOf(
                 snapshot("w1", """{"status":"W","amount":9999999999999999.97}"""),
@@ -53,7 +54,9 @@ abstract class SnapshotHavingOperandCases internal constructor() : SnapshotValue
                 snapshot("n1", """{"status":"N","quantity":9007199254740993}"""),
                 snapshot("n2", """{"status":"N","quantity":9007199254740997}"""),
                 snapshot("x1", """{"status":"X","amount":9999999999999999999999999999999999}"""),
-                snapshot("x2", """{"status":"X","amount":9999999999999999999999999999999999}"""),
+                snapshot("x2", """{"status":"X","amount":9999999999999999999999999999999998}"""),
+                snapshot("i1", """{"status":"I"}""", version = 1_000_000_001),
+                snapshot("i2", """{"status":"I"}""", version = 1_000_000_003),
             ),
         )
         fun rowFor(status: String, field: QueryField<*>) = blocking {
@@ -66,6 +69,23 @@ abstract class SnapshotHavingOperandCases internal constructor() : SnapshotValue
                 ),
             ).single()
         }
+        val version = QueryField(SnapshotFields.VERSION)
+        ReferenceRoundingTable.assertMatchesReference(
+            matrixColumn,
+            RoundingFieldKind.DECIMAL,
+            fixture.schema.field(AMOUNT)?.rounding.orEmpty(),
+        )
+        ReferenceRoundingTable.assertMatchesReference(
+            matrixColumn,
+            RoundingFieldKind.WIDE_INTEGER,
+            fixture.schema.field(QUANTITY)?.rounding.orEmpty(),
+        )
+        ReferenceRoundingTable.assertMatchesReference(
+            matrixColumn,
+            RoundingFieldKind.INT32,
+            fixture.schema.field(version)?.rounding.orEmpty(),
+        )
+        fixture.schema.field(version)?.rounding.orEmpty().assert().isEmpty()
         RoundingContract.assertRounding(
             fixture.schema,
             AMOUNT,
@@ -85,6 +105,13 @@ abstract class SnapshotHavingOperandCases internal constructor() : SnapshotValue
             AMOUNT,
             rowFor("X", AMOUNT),
             RoundingContract.DECIMAL128_EXACT,
+            setOf(NumericArithmetic.DOUBLE, NumericArithmetic.DECIMAL128),
+        )
+        RoundingContract.assertRounding(
+            fixture.schema,
+            version,
+            rowFor("I", version),
+            RoundingContract.INT32_EXACT,
             setOf(NumericArithmetic.DOUBLE, NumericArithmetic.DECIMAL128),
         )
     }

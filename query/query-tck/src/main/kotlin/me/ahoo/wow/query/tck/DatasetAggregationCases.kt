@@ -44,13 +44,18 @@ import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.RunningFunction
 import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.query.DefaultQueryGateway
+import me.ahoo.wow.query.QueryCaller
+import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.backend.aggregate
 import me.ahoo.wow.query.backend.single
 import me.ahoo.wow.query.error.QueryError
 import me.ahoo.wow.query.error.QueryErrors
 import me.ahoo.wow.query.error.QueryRequestException
+import me.ahoo.wow.query.schema.FixedQueryModelSchemaProvider
 import me.ahoo.wow.query.schema.NumericArithmetic
 import me.ahoo.wow.query.schema.QueryCapability
+import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.query.tck.DatasetQueryBackendSpec.Companion.HISTORY
@@ -830,6 +835,7 @@ abstract class DatasetAggregationCases internal constructor() : DatasetRecordCas
             "wide_decimals",
             "amount",
             DatasetColumn.Type.DECIMAL,
+            RoundingFieldKind.DECIMAL,
             listOf(BigDecimal("9999999999999999.97"), BigDecimal("9999999999999999.99")),
             RoundingContract.WIDE_DECIMAL_EXACT,
         )
@@ -837,6 +843,7 @@ abstract class DatasetAggregationCases internal constructor() : DatasetRecordCas
             "wide_integers",
             "quantity",
             DatasetColumn.Type.INTEGER,
+            RoundingFieldKind.WIDE_INTEGER,
             listOf(9007199254740993L, 9007199254740997L),
             RoundingContract.WIDE_INTEGER_EXACT,
         )
@@ -844,15 +851,18 @@ abstract class DatasetAggregationCases internal constructor() : DatasetRecordCas
             "float_rounding",
             "score",
             DatasetColumn.Type.FLOAT,
+            RoundingFieldKind.FLOAT,
             listOf(0.1, 0.2),
             RoundingContract.FLOAT_EXACT,
         )
     }
 
+    @Suppress("LongParameterList")
     private suspend fun assertColumnRounding(
         table: String,
         column: String,
         type: DatasetColumn.Type,
+        kind: RoundingFieldKind,
         values: List<Any>,
         exact: Map<AggregationFunction, BigDecimal>,
     ) {
@@ -868,6 +878,21 @@ abstract class DatasetAggregationCases internal constructor() : DatasetRecordCas
             ),
         )
         val field = QueryField(column)
+        val compiledField = checkNotNull(loaded.schema.field(field))
+        ReferenceRoundingTable.assertMatchesReference(matrixColumn, kind, compiledField.rounding)
+        val described = DefaultQueryGateway(
+            loaded.dataset.name,
+            loaded.backend,
+            FixedQueryModelSchemaProvider(loaded.schema),
+            model = QueryModel.DATASET,
+        ).describe(QueryEntry.IN_PROCESS, QueryCaller.IN_PROCESS).fields.single { it.path == column }
+        if (type == DatasetColumn.Type.FLOAT && matrixColumn != "memory") {
+            compiledField.floating.assert().describedAs("$column floating on $matrixColumn").isTrue()
+            described.exactNumber.assert().describedAs("$column exactNumber on $matrixColumn").isEqualTo(false)
+        } else if (type == DatasetColumn.Type.DECIMAL || type == DatasetColumn.Type.INTEGER) {
+            compiledField.floating.assert().describedAs("$column floating on $matrixColumn").isFalse()
+            described.exactNumber.assert().describedAs("$column exactNumber on $matrixColumn").isNotEqualTo(false)
+        }
         val row = loaded.aggregate(
             AggregationQuery(
                 MatchAllFilter,

@@ -95,9 +95,9 @@ class RoundingContractTest {
         }
 
         val exactHuge = row(
-            sum = "19999999999999999999999999999999998",
-            avg = "9999999999999999999999999999999999",
-            min = "9999999999999999999999999999999999",
+            sum = "19999999999999999999999999999999997",
+            avg = "9999999999999999999999999999999998.5",
+            min = "9999999999999999999999999999999998",
             max = "9999999999999999999999999999999999",
         )
         val staleDec128 = schemaWith(mapOf(AggregationFunction.SUM to NumericArithmetic.DECIMAL128))

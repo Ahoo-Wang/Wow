@@ -447,4 +447,44 @@ class InMemoryAggregationNumericEdgesTest {
             result[1].path("band").decimalValue().assert().isEqualByComparingTo(java.math.BigDecimal("0.2"))
             result[1].path("n").longValue().assert().isEqualTo(1L)
         }
+
+    @Test
+    fun `plain-field AVG keeps full integer precision past 34 digits and 34 fractional digits for repeating decimals`() =
+        runTest {
+            fun decimalRow(id: String, value: String, grp: String) = WowJson.mapper.createObjectNode().apply {
+                put("id", id)
+                put("tenant", "t1")
+                put("grp", grp)
+                put("amount", java.math.BigDecimal(value))
+                put("factor", 1.0)
+            }
+            val rows = gateway(
+                listOf(
+                    decimalRow("w1", "1", "wide"),
+                    decimalRow("w2", "9999999999999999999999999999999998", "wide"),
+                    decimalRow("r1", "1", "third"),
+                    decimalRow("r2", "0", "third"),
+                    decimalRow("r3", "0", "third"),
+                    decimalRow("e1", "20", "even"),
+                    decimalRow("e2", "0", "even"),
+                ),
+            ).aggregate(
+                AggregationQuery(
+                    groupBy = listOf(AggregationGroup.Terms(QueryField("grp"), alias = "grp")),
+                    metrics = listOf(
+                        AggregationMetric.Numeric(
+                            AggregationFunction.AVG,
+                            AggregationExpression.Field(QueryField("amount")),
+                            "avg",
+                        ),
+                    ),
+                ),
+                QueryCaller.IN_PROCESS,
+            ).toList().associate { it.path("grp").stringValue() to it.path("avg").decimalValue() }
+
+            rows.getValue("wide").assert()
+                .isEqualByComparingTo(java.math.BigDecimal("4999999999999999999999999999999999.5"))
+            rows.getValue("third").scale().assert().isEqualTo(34)
+            rows.getValue("even").toString().assert().isEqualTo("10")
+        }
 }

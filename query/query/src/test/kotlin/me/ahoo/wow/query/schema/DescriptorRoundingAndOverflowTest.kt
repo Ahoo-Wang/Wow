@@ -148,6 +148,16 @@ class DescriptorRoundingAndOverflowTest {
     }
 
     @Test
+    fun `coarserArithmetic prefers DOUBLE over DECIMAL128`() {
+        coarserArithmetic(NumericArithmetic.DOUBLE, NumericArithmetic.DECIMAL128).assert()
+            .isEqualTo(NumericArithmetic.DOUBLE)
+        coarserArithmetic(NumericArithmetic.DECIMAL128, NumericArithmetic.DOUBLE).assert()
+            .isEqualTo(NumericArithmetic.DOUBLE)
+        coarserArithmetic(NumericArithmetic.DECIMAL128, NumericArithmetic.DECIMAL128).assert()
+            .isEqualTo(NumericArithmetic.DECIMAL128)
+    }
+
+    @Test
     fun `float dataset column sets exactNumber false and policy hides protected fields from rounding`() {
         val dataset = floatDataset()
         val logical = logicalOf(dataset.declaration)

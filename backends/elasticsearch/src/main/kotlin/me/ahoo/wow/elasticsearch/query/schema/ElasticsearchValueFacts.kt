@@ -16,11 +16,13 @@ package me.ahoo.wow.elasticsearch.query.schema
 import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.elasticsearch.query.ElasticsearchIndexMapping
+import me.ahoo.wow.elasticsearch.query.ElasticsearchMappedField
 import me.ahoo.wow.query.schema.IntegerWidth
 import me.ahoo.wow.query.schema.NumericArithmetic
 import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QueryFieldBindingTemplate
 import me.ahoo.wow.query.schema.QueryPathSegment
+import me.ahoo.wow.query.schema.QueryPathTemplate
 import me.ahoo.wow.query.schema.QueryValueSchema
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.schema.operationValues
@@ -67,8 +69,9 @@ internal fun elasticsearchRoundingOf(
 }
 
 /**
- * Whether any bound keyword/string capability on this field reads a mapped field with an `ignore_above` length cap
- * that can omit stored values (an enum whose declared values all fit within the cap is never skipped).
+ * Whether any bound keyword/string capability on this field reads a mapped field (including a `flattened` ancestor for
+ * map keys and named descendants) with an `ignore_above` length cap that can omit stored values (an enum whose declared
+ * values all fit within the cap is never skipped).
  */
 internal fun ElasticsearchIndexMapping.skipsOverlong(
     value: QueryValueSchema,
@@ -77,11 +80,20 @@ internal fun ElasticsearchIndexMapping.skipsOverlong(
     val caps = bindings.entries.filter { (capability, _) -> capability in OVERLONG_CAPABILITIES }
     if (caps.isEmpty()) return false
     return caps.any { (_, binding) ->
-        if (binding.physicalPath.segments.any { it is QueryPathSegment.Key }) return@any false
-        val physical = binding.physicalPath.field(emptyList()).path
-        val cap = fields[physical]?.ignoreAbove ?: return@any false
+        val cap = mappedFieldOf(binding.physicalPath)?.ignoreAbove ?: return@any false
         !value.allEnumValuesFit(cap)
     }
+}
+
+private fun ElasticsearchIndexMapping.mappedFieldOf(path: QueryPathTemplate): ElasticsearchMappedField? {
+    val physical = if (path.segments.any { it is QueryPathSegment.Key }) {
+        path.segments.takeWhile { it is QueryPathSegment.Property }
+            .joinToString(".") { (it as QueryPathSegment.Property).name }
+            .takeIf(String::isNotEmpty) ?: return null
+    } else {
+        path.field(emptyList()).path
+    }
+    return find(physical)
 }
 
 private fun QueryValueSchema.allEnumValuesFit(limit: Int): Boolean {
