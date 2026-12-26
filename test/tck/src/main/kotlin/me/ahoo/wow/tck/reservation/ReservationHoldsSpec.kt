@@ -88,7 +88,11 @@ abstract class ReservationHoldsSpec {
     private suspend fun row(key: ReservationKey = alice): ReservationRow? =
         ReservationRows(store).read(scope, key.digest)
 
-    private suspend fun holder(key: ReservationKey = alice): AggregateRef? = keys.find(scope, key.digest)
+    private suspend fun holder(key: ReservationKey = alice): AggregateRef? {
+        val row = row(key) ?: return null
+        return row.conf?.owner
+            ?: row.holds.map { it.owner }.distinct().singleOrNull()?.takeIf { row.isLive(clock.millis()) }
+    }
 
     /** Appends the stream of [hold]'s attempt to [on], which reserved [reserved] by it and released [released]. */
     private suspend fun append(
@@ -156,9 +160,9 @@ abstract class ReservationHoldsSpec {
             reserve(first).assert().isTrue()
             commit(first)
             clock.advance(TTL)
-            holder().assert().isEqualTo(a)
             reserve(hold(b)).assert().isFalse()
             row()!!.text.assert().isEqualTo("""{"conf":{"tenantId":"$TENANT","id":"a","version":1}}""")
+            holder().assert().isEqualTo(a)
             confirm(first).lost.assert().isFalse()
         }
 
@@ -227,7 +231,9 @@ abstract class ReservationHoldsSpec {
                 append(first, listOf(key), on = parted).assert().describedAs(case).isInstanceOf(
                     if (meet) AppendOutcome.AlreadyCommitted::class.java else AppendOutcome.Voided::class.java,
                 )
-                rule.find(scope, key.digest).assert().describedAs(case).isEqualTo(second.owner)
+                rule.confirm(scope, key, second.owner, 1, second.id).lost.assert().describedAs(case).isFalse()
+                ReservationRows(store).read(scope, key.digest)!!.conf!!.owner
+                    .assert().describedAs(case).isEqualTo(second.owner)
             }
         }
 
@@ -256,6 +262,7 @@ abstract class ReservationHoldsSpec {
         clock.advance(TTL)
         reserve(hold(b)).assert().isTrue()
         holder().assert().isEqualTo(b)
+        reserve(hold(b), bob).assert().isFalse()
         holder(bob).assert().isEqualTo(a)
     }
 

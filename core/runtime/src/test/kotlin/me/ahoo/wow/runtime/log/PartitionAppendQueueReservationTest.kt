@@ -36,6 +36,8 @@ import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.reservation.KeyReservations
+import me.ahoo.wow.spi.reservation.ReservationHold
+import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.spi.reservation.ReservationScope
 import org.junit.jupiter.api.Test
 import kotlin.time.Duration.Companion.seconds
@@ -86,11 +88,21 @@ class PartitionAppendQueueReservationTest {
             log.calls.assert().isEqualTo(listOf(1, 2))
             val scope = ReservationScope(model.type, "t", NAMES)
             val expired = KeyReservations(reservations, queue, clock = { Long.MAX_VALUE })
-            expired.find(scope, scope.digestOf("ahoo")).assert().isEqualTo(model.type.ref("t", "u-1"))
+            val other = model.type.ref("t", "other")
+            expired.reserve(
+                scope,
+                ReservationKey(NAMES, scope.digestOf("ahoo")),
+                ReservationHold("h-other-ahoo", other, "r-other-ahoo", 1),
+            ).assert().isFalse()
+            reservations.row(scope, "ahoo")!!.conf!!.owner.assert().isEqualTo(model.type.ref("t", "u-1"))
             // An unknown stream whose version slot is empty compensates nothing: its key stays pending until it
             // expires, since the stream may yet be found committed.
             reservations.row(scope, "bob")!!.holds.single().owner.assert().isEqualTo(model.type.ref("t", "u-2"))
-            expired.find(scope, scope.digestOf("bob")).assert().isNull()
+            expired.reserve(
+                scope,
+                ReservationKey(NAMES, scope.digestOf("bob")),
+                ReservationHold("h-other-bob", other, "r-other-bob", 1),
+            ).assert().isTrue()
             queue.close()
         }
 

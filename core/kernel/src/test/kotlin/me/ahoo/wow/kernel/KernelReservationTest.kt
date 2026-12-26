@@ -37,14 +37,19 @@ import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.RequestLookup
+import me.ahoo.wow.spi.reservation.KeyReservations
+import me.ahoo.wow.spi.reservation.ReservationHold
 import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.spi.reservation.ReservationRow
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
+import me.ahoo.wow.tck.MutableClock
 import org.junit.jupiter.api.Test
 import java.io.IOException
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Decisions D38, D50: a decide function reserves and releases unique keys; the kernel gives up what did not commit and
@@ -527,6 +532,57 @@ class KernelReservationTest {
         failure.assert().isInstanceOf(CancellationException::class.java)
         failure.assert().isNotInstanceOf(PortFailureException::class.java)
         failure.assert().isNotInstanceOf(DecideTimeoutException::class.java)
+    }
+
+    @Test
+    fun `an expired hold whose attempt committed keys that cannot be read is given to no one`() = runTest {
+        val clock = MutableClock()
+        val ttl = 30.seconds
+        val scope = ReservationScope(model.type, "t", NAMES)
+        var unreadable: String? = null
+        var voids = 0
+        val delegate = InMemoryEventLog(partitions = 1)
+        val wrapped = object : EventLog by delegate {
+            override suspend fun findByRequestId(ref: AggregateRef, requestId: String): RequestLookup? {
+                val found = delegate.findByRequestId(ref, requestId)
+                val text = unreadable
+                return if (text != null && found is EventStreamRecord) {
+                    found.copyWith(keyChanges = KeyChanges.ofText(text))
+                } else {
+                    found
+                }
+            }
+
+            override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup {
+                voids++
+                return delegate.voidRequest(ref, requestId)
+            }
+        }
+        val store = InMemoryReservationStore()
+        val expiringKernel = Kernel(
+            wrapped,
+            clock = clock::millis,
+            reservations = store,
+            options = KernelOptions(reservationTtl = ttl),
+        )
+        expiringKernel.execute(model, Command("c-1", "r-1", user("u-1"), Register("ahoo")))
+            .assert().isInstanceOf(CommandOutcome.Committed::class.java)
+        clock.advance(ttl)
+        val rule = KeyReservations(store, wrapped, clock::millis, ttl)
+        val ahoo = ReservationKey(NAMES, scope.digestOf("ahoo"))
+        // Neither taken over nor voided when the committed stream's keys text cannot be read.
+        listOf(
+            "{not-json",
+            """{"reserved":[{"namespace":"$NAMES","digest":"${ahoo.digest}"}]}""",
+        ).forEach { text ->
+            unreadable = text
+            runCatching {
+                rule.reserve(scope, ahoo, ReservationHold("h-taker", user("u-2"), "r-taker", 1))
+            }.exceptionOrNull().assert().describedAs(text).isNotNull().isNotInstanceOf(AssertionError::class.java)
+        }
+        voids.assert().isEqualTo(0)
+        unreadable = null
+        rule.reserve(scope, ahoo, ReservationHold("h-taker", user("u-2"), "r-taker", 1)).assert().isFalse()
     }
 
     private companion object {

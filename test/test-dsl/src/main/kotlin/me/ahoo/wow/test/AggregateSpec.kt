@@ -45,7 +45,7 @@ import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
-import me.ahoo.wow.spi.reservation.KeyReservations
+import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.spi.reservation.ReservationRows
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.tenant.TenantPolicy
@@ -175,7 +175,14 @@ class AggregateSpec<S : Any> private constructor(
     fun holds(namespace: String, key: String, tenancy: ReservationTenancy = ReservationTenancy.TENANT): Boolean =
         runBlocking {
             val scope = ReservationScope.of(ref.type, ref.tenantId, namespace, tenancy)
-            KeyReservations(reservations, log, { millis }).find(scope, scope.digestOf(key)) == ref
+            val target = ReservationKey(namespace, scope.digestOf(key), scope.isSystem)
+            var held = false
+            log.read(ref).collect { stream ->
+                val changes = stream.keyChanges ?: return@collect
+                if (target in changes.released) held = false
+                if (target in changes.reserved) held = true
+            }
+            held
         }
 
     /**

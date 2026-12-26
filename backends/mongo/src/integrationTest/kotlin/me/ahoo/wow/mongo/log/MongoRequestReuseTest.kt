@@ -32,6 +32,7 @@ import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.reservation.KeyReservations
 import me.ahoo.wow.spi.reservation.ReservationHold
 import me.ahoo.wow.spi.reservation.ReservationKey
+import me.ahoo.wow.spi.reservation.ReservationRows
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.tck.MutableClock
 import org.junit.jupiter.api.Test
@@ -147,8 +148,10 @@ class MongoRequestReuseTest {
                     send("c-2-$case").assert().describedAs(case).isInstanceOf(CommandOutcome.Committed::class.java)
                     log.findByRequestId(first, "r-$case").assert().describedAs(case).isEqualTo(RequestLookup.Voided)
                 }
-                log.read(second).toList().size.assert().describedAs(case).isEqualTo(1)
-                rule.find(scope, key.digest).assert().describedAs(case).isEqualTo(second)
+                val hold = log.read(second).toList().single().keyChanges!!.hold!!
+                rule.confirm(scope, key, second, 1, hold).lost.assert().describedAs(case).isFalse()
+                ReservationRows(keys).read(scope, key.digest)!!.conf!!.owner
+                    .assert().describedAs(case).isEqualTo(second)
             }
         }
 

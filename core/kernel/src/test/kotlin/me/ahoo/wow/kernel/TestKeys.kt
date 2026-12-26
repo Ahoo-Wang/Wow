@@ -31,7 +31,7 @@ import kotlin.time.Duration
 internal class TestKeys(
     private val store: ReservationStore,
     private val log: EventLog,
-    clock: () -> Long = System::currentTimeMillis,
+    private val clock: () -> Long = System::currentTimeMillis,
     ttl: Duration = KeyReservations.DEFAULT_TTL,
 ) {
     val rule = KeyReservations(store, log, clock, ttl)
@@ -39,7 +39,10 @@ internal class TestKeys(
     suspend fun row(scope: ReservationScope, name: String): ReservationRow? =
         ReservationRows(store).read(scope, scope.digestOf(name))
 
-    suspend fun holder(scope: ReservationScope, name: String): AggregateRef? = rule.find(scope, scope.digestOf(name))
+    suspend fun holder(scope: ReservationScope, name: String): AggregateRef? {
+        val row = row(scope, name) ?: return null
+        return row.conf?.owner ?: row.holds.map { it.owner }.distinct().singleOrNull()?.takeIf { row.isLive(clock()) }
+    }
 
     /** Reserves [name] by an attempt of [owner] at [version] for [request], one that the kernel under test never made. */
     suspend fun reserve(
