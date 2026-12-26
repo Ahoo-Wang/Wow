@@ -41,9 +41,9 @@ import me.ahoo.wow.spi.log.Partitioner
  *   by its joined name, so two aggregates whose tenant and id join alike keep their timers apart;
  *   [version] orders the owner's changes ([TimerStore]).
  * - [slot] counts the times the schedule is due, from 1: firing a slot marks it fired and moves [dueAt] to the next
- *   one in one write; a rule due once has one slot, after which the timer is FIRED. A recurring rule's slot is the
- *   number of its times since it was set, so slots it [skipped] (missed and coalesced, [me.ahoo.wow.api.schedule.Misfire])
- *   are counted too: [skipped] is how many slots before this one were not sent.
+ *   one in one write; a rule due once has one slot, after which the timer is FIRED. A recurring rule's slot advances
+ *   by the slots it [skipped] (missed and coalesced, [me.ahoo.wow.api.schedule.Misfire]): [skipped] counts how many
+ *   slots before this one were not sent, stopping at [ScheduleContext.MAX_SKIPPED] (which means at least that many).
  * - [slotDueAt] is when the current [slot] is due, as its rule said; [dueAt] is when the firing loop next looks at the
  *   timer: the slot's due time at first, then the claim's deadline while it is sent, or the next attempt after a
  *   technical failure. Every send of the slot, retried or claimed anew, carries [slotDueAt] ([context]), so its

@@ -108,6 +108,11 @@ class SchedulesTest {
         context.headers().keys.assert().doesNotContain(ScheduleContext.SKIPPED)
         assertThrownBy<IllegalArgumentException> { ScheduleContext("t", "k", 1, 0, skipped = 1) }
         ScheduleContext.HEADERS.assert().containsExactlyInAnyOrder(*skipped.headers().keys.toTypedArray())
+        ScheduleContext.MAX_SKIPPED.assert().isEqualTo(100_000L)
+        ScheduleTick.MAX_SKIPPED.assert().isEqualTo(ScheduleContext.MAX_SKIPPED)
+        JobTicked.MAX_SKIPPED.assert().isEqualTo(ScheduleContext.MAX_SKIPPED)
+        val capped = context.copyWith(slot = ScheduleContext.MAX_SKIPPED + 1, skipped = ScheduleContext.MAX_SKIPPED)
+        ScheduleContext.of(capped.headers()).assert().isEqualTo(capped)
     }
 
     @Test

@@ -15,6 +15,7 @@ package me.ahoo.wow.kernel.schedule
 
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.schedule.Misfire
+import me.ahoo.wow.api.schedule.ScheduleContext
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.api.schedule.ScheduleSet
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -37,13 +38,14 @@ import java.util.Collections
  *   rule's [Misfire] says: [Misfire.COALESCE] moves to the latest time due, the ones in between counted in
  *   [Timer.skipped] and never sent; [Misfire.CATCH_UP] sends each in turn. A slot moved to is always a time its rule
  *   names, and it is due at that time ([Timer.dueAt] and [Timer.slotDueAt] alike), so how late it is, and whether it
- *   expired, is judged from its own time. Beyond [MAX_COUNTED] missed slots only their count is estimated, from the
- *   period.
+ *   expired, is judged from its own time. Counting stops at [MAX_COUNTED] ([ScheduleContext.MAX_SKIPPED]): reaching
+ *   that bound still moves to the exact latest due time and reports [MAX_COUNTED] ("at least that many"), never an
+ *   estimate.
  */
 @InternalWowApi
 object ScheduleSlots {
-    /** How many missed slots are counted one by one before the rest are estimated. */
-    const val MAX_COUNTED: Long = 100_000
+    /** How many missed slots are counted before stopping at [ScheduleContext.MAX_SKIPPED] ("at least that many"). */
+    const val MAX_COUNTED: Long = ScheduleContext.MAX_SKIPPED
 
     /**
      * How many parsed expressions are kept, the least recently used dropped first: an expression may
@@ -174,7 +176,7 @@ object ScheduleSlots {
             slot = timer.slot + steps,
             slotDueAt = due,
             dueAt = due,
-            skipped = timer.skipped + steps,
+            skipped = if (timer.skipped >= MAX_COUNTED) MAX_COUNTED else minOf(MAX_COUNTED, timer.skipped + steps),
             expireFrom = null,
         )
     }
@@ -202,8 +204,8 @@ object ScheduleSlots {
     }
 
     /**
-     * The latest time of [rule] due by [now] from [from], a time of it, and how many times it moved on from [from]:
-     * none when the next one is not due yet.
+     * The latest time of [rule] due by [now] from [from], a time of it, and how many times it moved on from [from]
+     * (capped at [MAX_COUNTED], meaning at least that many): none when the next one is not due yet.
      */
     private fun latest(rule: ScheduleRule.Cron, from: Long, now: Long): Pair<Long, Long> {
         val parsed = Parsed(rule)
@@ -217,19 +219,9 @@ object ScheduleSlots {
             due = next
             steps++
             if (steps == MAX_COUNTED) {
-                return estimated(parsed, from, due, steps, now)
+                return latestBy(parsed, due, now) to MAX_COUNTED
             }
         }
-    }
-
-    /**
-     * Past [MAX_COUNTED] slots counted from [from] to [due]: the latest time of the rule due by [now] ([latestBy]),
-     * and the slots up to it counted by the period the counted ones took, an estimate.
-     */
-    private fun estimated(parsed: Parsed, from: Long, due: Long, steps: Long, now: Long): Pair<Long, Long> {
-        val latest = latestBy(parsed, due, now)
-        val period = maxOf(1L, (due - from) / steps)
-        return latest to steps + (latest - due) / period
     }
 
     /**

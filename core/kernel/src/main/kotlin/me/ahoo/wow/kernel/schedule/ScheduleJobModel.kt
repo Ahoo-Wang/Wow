@@ -77,7 +77,8 @@ class ScheduleJob @InternalWowApi constructor(
  * [override] (null: the job's default); whether it is [enabled], and, disabled, whether an operator's disable [held]
  * it ([JobDisabled.held]); the log [partition] of a [JobScope.SHARDED] job's
  * instance; and the last tick: the [timer] and [slot] it ran, due at [due], with how many [ticks] and how many slots
- * [skipped] in all. Only the job aggregate's own evolve functions change it: a test reads it
+ * [skipped] in all (each tick's count stops at [me.ahoo.wow.api.schedule.ScheduleContext.MAX_SKIPPED], meaning at
+ * least that many). Only the job aggregate's own evolve functions change it: a test reads it
  * (`ScheduleSpec.instanceOf`) but cannot set it.
  */
 class JobState {

@@ -208,7 +208,10 @@ sealed interface ScheduleRule {
  * tests.
  */
 enum class Misfire {
-    /** Fires the latest missed time only, and counts the others as skipped: the default. */
+    /**
+     * Fires the latest missed time only, and counts the others as skipped up to [ScheduleContext.MAX_SKIPPED]: the
+     * default.
+     */
     COALESCE,
 
     /** Fires each missed time in turn. */
@@ -322,9 +325,11 @@ class ScheduleCancelled @InternalWowApi constructor(val key: String) {
 /**
  * Which time of a schedule a command was sent for, as its target reads it from
  * [me.ahoo.wow.api.decide.Command.schedule]: the [timer] (`ref#key@version`) of the schedule [key], its [slot] (from 1,
- * one per time it is due), the time that slot was [due] (epoch milliseconds), and how many slots before it a
- * recurring schedule [skipped] because they were missed ([Misfire.COALESCE]). A command sent for a schedule carries it
- * in its headers ([HEADERS]); its request id is `timer#slot`.
+ * one per time it is due, advancing by the counted skipped slots on coalescing), the time that slot was [due] (epoch
+ * milliseconds), and how many slots before it a recurring schedule [skipped] because they were missed
+ * ([Misfire.COALESCE]). Counts below [MAX_SKIPPED] are exact; a value equal to [MAX_SKIPPED] means at least that many
+ * slots were skipped. A command sent for a schedule carries it in its headers ([HEADERS]); its request id is
+ * `timer#slot`.
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
@@ -370,6 +375,12 @@ class ScheduleContext @InternalWowApi constructor(
         const val SLOT: String = "wow.schedule.slot"
         const val DUE: String = "wow.schedule.due"
         const val SKIPPED: String = "wow.schedule.skipped"
+
+        /**
+         * The bound at which missed-slot counting stops for one firing: counts below it are exact, and a [skipped]
+         * value equal to [MAX_SKIPPED] means at least that many slots were skipped.
+         */
+        const val MAX_SKIPPED: Long = 100_000
 
         /** The header names a scheduled command carries its context in. */
         @JvmField
