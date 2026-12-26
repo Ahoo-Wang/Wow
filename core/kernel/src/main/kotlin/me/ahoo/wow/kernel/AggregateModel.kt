@@ -82,15 +82,15 @@ sealed interface DecideFunction<S : Any> {
  * hook the model builder makes runs after a system command (a lifecycle or `wow.schedule` one) only when it names it
  * ([AggregateModelBuilder.after]). Like a decide function it keeps its form; a [Suspending.blocking] one runs on a
  * virtual thread.
- *
- * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.
  */
+@InternalWowApi
 sealed interface AfterFunction<S : Any> {
     val applies: (Class<*>) -> Boolean
 
     /** The events it may produce, as [DecideFunction.produces]; null when they are unknown, and then not checked. */
     val produces: Set<Class<*>>?
 
+    @InternalWowApi
     class Sync<S : Any>(
         override val applies: (Class<*>) -> Boolean,
         override val produces: Set<Class<*>>? = null,
@@ -98,6 +98,7 @@ sealed interface AfterFunction<S : Any> {
     ) : AfterFunction<S>
 
     /** A suspending after hook; a [blocking] one blocks its thread, so the kernel runs it on a virtual thread. */
+    @InternalWowApi
     class Suspending<S : Any>(
         override val applies: (Class<*>) -> Boolean,
         val blocking: Boolean = false,
@@ -449,6 +450,7 @@ class AggregateModel<S : Any> @InternalWowApi constructor(
     fun occurredAtOf(command: Any): Long? = occurredAts[command.javaClass]?.invoke(command)
 
     /** The after hooks that run for [commandType], in declaration order. */
+    @InternalWowApi
     fun afterFunctions(commandType: Class<*>): List<AfterFunction<S>> = afterByCommand[commandType].orEmpty()
 
     /**

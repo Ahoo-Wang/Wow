@@ -153,7 +153,7 @@ Reactor 只在 `reactor`、`http`、`cosec`、`spring-boot` 与 Spring Cloud 的
 - **只多出行**，随时可以，用户的源码因此编不过的除外：给他会实现、又没有标记的接口加没有默认实现的成员，给封闭的枚举或密封类型加值，10.0.0 起等下个主版本，`breaking-change` 手工加。**少了行或改了行**（删、改名、改返回类型、加参数，哪怕带默认值），旧的二进制就跑不了：10.0.0 前可以，PR 写明去了哪些签名、为什么；10.0.0 起，没有标记的只随 x.Y.0，连调用方的 Kotlin 源码也编不过的，等下个主版本。清单分不出后两种，由审查的人判。工厂函数加带默认值的参数，一并加 `@JvmOverloads`。
 - 接口只为 Kotlin 设，没有 Java 门面、阻塞桥与 Java 测试接口，理由见 [01](01-programming-model.md#kotlin-是唯一推荐的语言java-不作支持)。已有的 `@JvmStatic`、`@JvmOverloads` 与收 `java.time.Duration` 的重载留着，不算承诺。
 - 标 `@InternalWowApi` 有三处意外：接口的成员标了，别的模块里实现它的类也会少一行；外层类标了，嵌套类与伴生对象仍在清单里，要各自再标；构造函数标了、又收 `Duration` 的类（如各 `*Options`），仍留一行带 `DefaultConstructorMarker` 的，变了不算破坏。
-- 公开签名带出的类型也得公开（闭包规则）；`spi` 与 `query` 的顶层声明，除了名单里给应用用的，都标级别；测试 DSL 不露 `spi` 的类型；`data class` 见 [08](08-data-protocols.md)。理由见 `SurfaceRules`，由 `:architecture:check` 守，模块自己的 `check` 不查。
+- 公开签名带出的类型也得公开（闭包规则）；受控模块（`SurfaceRules.LEVELED`）的顶层声明，除名单里给应用用的外都标级别；测试 DSL 不露 `spi` 类型；`data class` 见 [08](08-data-protocols.md)。由 `:architecture:check` 守，模块自己的 `check` 不查。
 - 不为旧二进制留隐藏的重载或 `compat(...)`，守 `ArchitectureTest`。它也拦 `@Deprecated`：10.0.0 起第一个弃用正式接口的 PR 要一并改它。
 - 公开的枚举与密封类型在 KDoc 里写明会不会加值，照抄 `CaseSetRules` 的两句之一：集合天生是全的，写不会加，要加就等下个主版本；其余都写会加，使用者的 `when` 留 `else`。Wow 自己的 `when` 不留，加值时编译器逐处点名。守 `CaseSetRulesTest`。
 - 清单只在一台机器上变的，用 `--rerun-tasks --no-build-cache` 重跑再提交。主构造函数标了 `@InternalWowApi`、参数都有默认值的类，别的文件只经它的成员（`copyWith`）复制，不直接调用：否则两种编译的字节码不同（#6551）。

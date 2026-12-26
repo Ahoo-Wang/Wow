@@ -46,7 +46,8 @@ import java.util.IdentityHashMap
  * The context of a projection's or a reactor's handler for one execution; its [queries] are [contextQueries]' of the
  * commit's tenant.
  */
-class ExecutionContext @InternalWowApi constructor(
+@InternalWowApi
+class ExecutionContext(
     override val executionId: ExecutionId,
     private val contextQueries: ContextQueries,
 ) : SubscriptionContext {
