@@ -34,6 +34,7 @@ import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -133,18 +134,28 @@ class PostgresTailReadsTest : PostgresLogFixtures() {
             // holds while it appends (#7328).
             fun warnings() = synchronized(appender) { appender.list.toList() }
                 .filter { it.level == Level.WARN && context in it.formattedMessage }
+            val seen = CopyOnWriteArrayList<Long>()
             try {
-                val tail = launch { log.tail(0).take(2).toList() }
+                val tail = launch { log.tail(0).collect { seen += it.position.sequence } }
+                // Wait past the second stall warning to prove the tail never steps over sequence 2 after warning (#10383).
                 withTimeout(TAIL_TIMEOUT_MS) {
-                    while (warnings().isEmpty()) delay(POLL_MS)
+                    while (warnings().size < 2) delay(POLL_MS)
                 }
+                tail.isActive.assert().isTrue()
+                seen.assert().containsExactly(1L)
                 tail.cancel()
             } finally {
                 logger.detachAppender(appender)
             }
-            warnings().first().formattedMessage.assert().startsWith(
-                "The tail of partition 0 of the log of $context has waited ",
-            ).contains("for sequence 2: the partition's counter is at 3, but no log table that wow_log_aggregate lists")
+            val found = warnings()
+            (found.size >= 2).assert().isTrue()
+            found.take(2).forEach { warning ->
+                warning.formattedMessage.assert().startsWith(
+                    "The tail of partition 0 of the log of $context has waited ",
+                ).contains(
+                    "for sequence 2: the partition's counter is at 3, but no log table that wow_log_aggregate lists",
+                )
+            }
         }
 
     private fun stream(ref: AggregateRef) = EventStreamRecord(

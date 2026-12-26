@@ -40,6 +40,7 @@ import me.ahoo.wow.mongo.log.faulty
 import me.ahoo.wow.mongo.query.MongoEventQueryStorage
 import me.ahoo.wow.mongo.subscription.MongoLeaseStore
 import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
@@ -251,6 +252,40 @@ class MongoFailoverTest {
         // The secondaries caught up, so the stream stands: it answers the void.
         val settled = retrying { taker.voidRequest(held.ref, held.requestId) } as EventStreamRecord
         settled.ref.assert().isEqualTo(held.ref)
+    }
+
+    @Test
+    fun `each stream of a group append is unknown when no majority can acknowledge it`(): Unit = runBlocking {
+        assumeTrue(System.getProperty(CONTAINER) != null, "Pauses members in the cluster's container: -D$CONTAINER.")
+        val context = MongoLogFixture.newContext()
+        val type = AggregateType(context, "order")
+        val log = MongoEventLog(
+            client,
+            MongoLogFixture.DATABASE,
+            context,
+            1,
+            options = MongoEventLogOptions(appendTimeout = APPEND_TIMEOUT),
+        ).also {
+            it.createSchema()
+            it.createCollection(type.name)
+        }
+        log.append(stream(type, COMMITTED)).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+
+        val first = stream(type, "group-1")
+        val second = stream(type, "group-2")
+        val secondaries = secondaryPorts()
+        secondaries.forEach { signal(it, "STOP") }
+        try {
+            val outcomes = log.appendAll(listOf(Append.of(first), Append.of(second)))
+            outcomes.size.assert().isEqualTo(2)
+            outcomes[0].assert().isInstanceOf(AppendOutcome.Unknown::class.java)
+            outcomes[1].assert().isInstanceOf(AppendOutcome.Unknown::class.java)
+        } finally {
+            secondaries.forEach { signal(it, "CONT") }
+        }
+        awaitHealthy()
+        retrying { log.append(first) }.assert().isInstanceOf(AppendOutcome.AlreadyCommitted::class.java)
+        retrying { log.append(second) }.assert().isInstanceOf(AppendOutcome.AlreadyCommitted::class.java)
     }
 
     /** The server's refusal of an insert whose key is taken. */
