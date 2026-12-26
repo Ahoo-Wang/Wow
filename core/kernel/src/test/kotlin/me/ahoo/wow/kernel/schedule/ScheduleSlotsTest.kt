@@ -218,20 +218,20 @@ class ScheduleSlotsTest {
         val onePast = from + (bound + 1) * 1_000
         val caughtOnePast = ScheduleSlots.caughtUp(timer(everySecond, from), onePast + 500)
         caughtOnePast.slotDueAt.assert().isEqualTo(onePast)
-        caughtOnePast.slot.assert().isEqualTo(1 + bound)
+        caughtOnePast.slot.assert().isEqualTo(1 + bound + 1)
         caughtOnePast.skipped.assert().isEqualTo(bound)
 
         val twoDays = from + 2 * 86_400_000L + 500
         val caughtTwoDays = ScheduleSlots.caughtUp(timer(everySecond, from), twoDays)
         caughtTwoDays.slotDueAt.assert().isEqualTo(twoDays - 500)
-        caughtTwoDays.slot.assert().isEqualTo(1 + bound)
+        caughtTwoDays.slot.assert().isEqualTo(1 + 2 * 86_400L)
         caughtTwoDays.skipped.assert().isEqualTo(bound)
         caughtTwoDays.context.skipped.assert().isEqualTo(bound)
         ScheduleContext.of(caughtTwoDays.context.headers()).assert().isEqualTo(caughtTwoDays.context)
 
         val after = checkNotNull(ScheduleSlots.afterFired(timer(everySecond, from), twoDays))
         after.slotDueAt.assert().isEqualTo(twoDays - 500)
-        after.slot.assert().isEqualTo(2 + bound)
+        after.slot.assert().isEqualTo(1 + 2 * 86_400L)
         after.skipped.assert().isEqualTo(bound)
     }
 

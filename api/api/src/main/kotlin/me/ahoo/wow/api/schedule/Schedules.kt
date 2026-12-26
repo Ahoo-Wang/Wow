@@ -325,10 +325,10 @@ class ScheduleCancelled @InternalWowApi constructor(val key: String) {
 /**
  * Which time of a schedule a command was sent for, as its target reads it from
  * [me.ahoo.wow.api.decide.Command.schedule]: the [timer] (`ref#key@version`) of the schedule [key], its [slot] (from 1,
- * one per time it is due, advancing by the counted skipped slots on coalescing), the time that slot was [due] (epoch
- * milliseconds), and how many slots before it a recurring schedule [skipped] because they were missed
- * ([Misfire.COALESCE]). Counts below [MAX_SKIPPED] are exact; a value equal to [MAX_SKIPPED] means at least that many
- * slots were skipped. A command sent for a schedule carries it in its headers ([HEADERS]); its request id is
+ * a monotonic slot identity that advances ahead of already-sent slots even across timer-store rebuilds), the time that
+ * slot was [due] (epoch milliseconds), and how many slots before it a recurring schedule [skipped] because they were
+ * missed ([Misfire.COALESCE]). Counts below [MAX_SKIPPED] are exact; a value equal to [MAX_SKIPPED] means at least that
+ * many slots were skipped. A command sent for a schedule carries it in its headers ([HEADERS]); its request id is
  * `timer#slot`.
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.

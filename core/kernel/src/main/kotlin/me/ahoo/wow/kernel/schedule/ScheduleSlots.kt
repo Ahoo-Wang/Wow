@@ -38,9 +38,10 @@ import java.util.Collections
  *   rule's [Misfire] says: [Misfire.COALESCE] moves to the latest time due, the ones in between counted in
  *   [Timer.skipped] and never sent; [Misfire.CATCH_UP] sends each in turn. A slot moved to is always a time its rule
  *   names, and it is due at that time ([Timer.dueAt] and [Timer.slotDueAt] alike), so how late it is, and whether it
- *   expired, is judged from its own time. Counting stops at [MAX_COUNTED] ([ScheduleContext.MAX_SKIPPED]): reaching
- *   that bound still moves to the exact latest due time and reports [MAX_COUNTED] ("at least that many"), never an
- *   estimate.
+ *   expired, is judged from its own time. Beyond [MAX_COUNTED] ([ScheduleContext.MAX_SKIPPED]) missed slots,
+ *   [Timer.slot] still advances past already-sent slots from the rule's period so rebuilding the timer store from the
+ *   log never reuses an old slot, while [Timer.skipped] stops at [MAX_COUNTED] ("at least that many"), never reporting
+ *   an estimate.
  */
 @InternalWowApi
 object ScheduleSlots {
@@ -168,15 +169,20 @@ object ScheduleSlots {
         if (rule.misfire != Misfire.COALESCE) {
             return timer
         }
-        val (due, steps) = latest(rule, timer.slotDueAt, now)
-        if (steps == 0L) {
+        val (due, slotSteps) = latest(rule, timer.slotDueAt, now)
+        if (slotSteps == 0L) {
             return timer
         }
+        val skipped = if (timer.skipped >= MAX_COUNTED || slotSteps >= MAX_COUNTED - timer.skipped) {
+            MAX_COUNTED
+        } else {
+            timer.skipped + slotSteps
+        }
         return timer.copyWith(
-            slot = timer.slot + steps,
+            slot = timer.slot + slotSteps,
             slotDueAt = due,
             dueAt = due,
-            skipped = if (timer.skipped >= MAX_COUNTED) MAX_COUNTED else minOf(MAX_COUNTED, timer.skipped + steps),
+            skipped = skipped,
             expireFrom = null,
         )
     }
@@ -191,21 +197,22 @@ object ScheduleSlots {
     fun afterFired(timer: Timer, now: Long): Timer? {
         val rule = timer.rule as? ScheduleRule.Cron ?: return null
         val next = next(rule, timer.slotDueAt) ?: return null
-        val (due, steps) = if (rule.misfire == Misfire.COALESCE) latest(rule, next, now) else next to 0L
+        val (due, slotSteps) = if (rule.misfire == Misfire.COALESCE) latest(rule, next, now) else next to 0L
         return timer.copyWith(
             status = TimerStatus.PENDING,
-            slot = timer.slot + 1 + steps,
+            slot = timer.slot + 1 + slotSteps,
             slotDueAt = due,
             dueAt = due,
-            skipped = steps,
+            skipped = minOf(MAX_COUNTED, slotSteps),
             attempts = 0,
             expireFrom = null,
         )
     }
 
     /**
-     * The latest time of [rule] due by [now] from [from], a time of it, and how many times it moved on from [from]
-     * (capped at [MAX_COUNTED], meaning at least that many): none when the next one is not due yet.
+     * The latest time of [rule] due by [now] from [from], a time of it, and the slot advance from [from]: exact up to
+     * [MAX_COUNTED], and past it derived from the period so [Timer.slot] stays ahead of already-sent slots across
+     * timer-store rebuilds (callers cap [Timer.skipped] at [MAX_COUNTED]).
      */
     private fun latest(rule: ScheduleRule.Cron, from: Long, now: Long): Pair<Long, Long> {
         val parsed = Parsed(rule)
@@ -219,7 +226,9 @@ object ScheduleSlots {
             due = next
             steps++
             if (steps == MAX_COUNTED) {
-                return latestBy(parsed, due, now) to MAX_COUNTED
+                val latest = latestBy(parsed, due, now)
+                val period = maxOf(1L, (due - from) / steps)
+                return latest to steps + (latest - due) / period
             }
         }
     }
