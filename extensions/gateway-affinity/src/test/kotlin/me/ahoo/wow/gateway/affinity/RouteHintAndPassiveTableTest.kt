@@ -90,7 +90,7 @@ class RouteHintAndPassiveTableTest {
     }
 
     @Test
-    fun `PassiveRouteTable rejects out-of-range slots or moduli and handles split and stale lower modulus`() {
+    fun `PassiveRouteTable rejects out-of-range slots or moduli and replaces table on another modulus`() {
         val table = PassiveRouteTable()
         table.modulus.assert().isEqualTo(0)
         table.lookup(-1).assert().isNull()
@@ -109,18 +109,18 @@ class RouteHintAndPassiveTableTest {
         table.lookup(5).assert().isEqualTo("node-a")
         table.lookup(69).assert().isEqualTo("node-a") // 69 & 63 == 5
 
-        // 2x online split: modulus grows 64 -> 128, preserving parent and recording split child.
+        // Another modulus replaces the table without copying prior entries.
         table.record(slot = 69, modulus = 128, ownerNode = "node-b")
         table.modulus.assert().isEqualTo(128)
-        table.lookup(5).assert().isEqualTo("node-a")
+        table.lookup(5).assert().isNull()
         table.lookup(69).assert().isEqualTo("node-b")
 
-        // Stale in-flight hint with modulus < current.modulus is discarded (no 4096 sparse downgrade).
-        table.record(slot = 133, modulus = 64, ownerNode = "node-stale")
-        table.modulus.assert().isEqualTo(128)
-        table.lookup(5).assert().isEqualTo("node-a")
-        table.lookup(69).assert().isEqualTo("node-b")
-        table.lookup(133).assert().isEqualTo("node-a") // 133 & 127 == 5
+        // A smaller modulus replaces the table in the same way.
+        table.record(slot = 133, modulus = 32, ownerNode = "node-c")
+        table.modulus.assert().isEqualTo(32)
+        table.lookup(133).assert().isEqualTo("node-c")
+        table.lookup(5).assert().isEqualTo("node-c") // 133 & 31 == 5
+        table.lookup(6).assert().isNull()
     }
 
     @Test

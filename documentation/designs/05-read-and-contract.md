@@ -45,7 +45,7 @@
 
 ### 没归类的 JSON 形状在构建时拒绝
 
-描述错了，敏感值就落在没有标记的路径上，读的人也跟着读错；拒绝只让作者多写一段 schema。所以形状列成一张封闭的表（`ContractShapes`），每种写明支持、要声明还是拒绝。对象标识、视图、写成数组的 bean 列为拒绝，没归类的序列化器也一样；出路是由模块声明 schema（`wow { schemaOverrides }`），或换一种写法。声明只解决描述不出：状态、事件与命令里，写出的样子自己读不回来的（如写成对象的枚举），声明了也拒绝。Jackson 根本没有读法的值（如函数类型）不同，声明了就放行。
+描述错了，敏感值就落在没有标记的路径上，读的人也跟着读错；拒绝只让作者多写一段 schema。所以形状列成一张封闭的表（`ContractShapes`），每条归类都落在其中。对象标识、视图、写成数组的 bean 列为拒绝，没归类的序列化器也一样；出路是由模块声明 schema（`wow { schemaOverrides }`），或换一种写法。声明只解决描述不出：状态、事件与命令里，写出的样子自己读不回来的（如写成对象的枚举），声明了也拒绝。Jackson 根本没有读法的值（如函数类型）不同，声明了就放行。
 
 - 没取：照 victools 的猜测描述，错了再补规则；只按标注列白名单，漏掉不靠标注的，如模块注册的序列化器
 - 守住：`ContractShapesStep4Test` `UnrowedTypeRefusalsTest` `ContractShapesTableTest` `ContractShapesInventoryTest`

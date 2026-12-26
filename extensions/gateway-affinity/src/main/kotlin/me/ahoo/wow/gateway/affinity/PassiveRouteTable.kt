@@ -26,10 +26,9 @@ import java.util.concurrent.atomic.AtomicReferenceArray
  * Compact, lock-free L1d-friendly passive route table for a single `(serviceId, context)`.
  *
  * - In steady state (`P = 64`), holds a single `AtomicReferenceArray<String>(64)` (~256–512 B, resident in L1d).
- * - On a larger modulus (`hint.m > modulus`), atomically expands to `AtomicReferenceArray<String>(hint.m)` via CAS,
- *   preserving existing entries across child partitions until each child emits its own hint. No log that holds entries
- *   sends one yet: its partition count is fixed, and an online split is not designed (#8888).
- * - Any stale in-flight hint with `hint.m < modulus` is discarded so the table never regresses or balloons in size.
+ * - On a hint carrying a different modulus (`modulus != current.modulus`), atomically replaces the table with a
+ *   fresh `AtomicReferenceArray<String>(modulus)` via CAS. A populated log's partition count is fixed and online
+ *   splitting is not designed (#8888), so entries are not copied across moduli.
  */
 @ExperimentalWowApi
 class PassiveRouteTable {
@@ -53,33 +52,14 @@ class PassiveRouteTable {
         }
         while (true) {
             val current = state.get()
-            when {
-                current.modulus == 0 -> {
-                    val owners = AtomicReferenceArray<String>(modulus)
-                    owners.set(slot and (modulus - 1), ownerNode)
-                    if (state.compareAndSet(current, State(modulus, owners))) {
-                        return
-                    }
-                }
-                current.modulus == modulus -> {
-                    current.owners.set(slot and (modulus - 1), ownerNode)
-                    return
-                }
-                modulus > current.modulus -> {
-                    val expanded = AtomicReferenceArray<String>(modulus)
-                    val oldMask = current.modulus - 1
-                    for (i in 0 until modulus) {
-                        expanded.set(i, current.owners.get(i and oldMask))
-                    }
-                    expanded.set(slot and (modulus - 1), ownerNode)
-                    if (state.compareAndSet(current, State(modulus, expanded))) {
-                        return
-                    }
-                }
-                else -> {
-                    // Stale in-flight hint from before a 2x split: discard safely without regressing.
-                    return
-                }
+            if (current.modulus == modulus) {
+                current.owners.set(slot and (modulus - 1), ownerNode)
+                return
+            }
+            val owners = AtomicReferenceArray<String>(modulus)
+            owners.set(slot and (modulus - 1), ownerNode)
+            if (state.compareAndSet(current, State(modulus, owners))) {
+                return
             }
         }
     }
