@@ -305,8 +305,7 @@ internal object InMemoryReferenceStorageAdapter :
 /**
  * The facts of [InMemoryQueryStorageAdapter] for a dataset ([InMemoryDatasetStorage]): its access restriction, read on
  * the current access record of each aggregate the storage holds, and its governed sources' ([InMemoryDatasetSources]).
- * A column a `MASK_COLUMNS` source may empty is known to hold `NULL` and orders no cursor, as on PostgreSQL and
- * ClickHouse.
+ * A column a `MASK_COLUMNS` source may empty is known to hold `NULL` and orders no cursor, as on ClickHouse.
  */
 internal fun inMemoryDatasetStorageAdapter(dataset: QueryDataset): QueryStorageAdapter = InMemoryStorageAdapter(
     InMemoryStorageAdapter.DATASET_SUPPORT,

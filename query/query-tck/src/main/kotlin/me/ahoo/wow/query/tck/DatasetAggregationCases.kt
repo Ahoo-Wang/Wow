@@ -999,7 +999,7 @@ abstract class DatasetAggregationCases internal constructor() : DatasetRecordCas
         )
     }
 
-    private fun nonFiniteMetricFilterExclusion(): List<DynamicTest> = NOT_FINITE.map { table ->
+    private fun nonFiniteMetricFilterExclusion(): List<DynamicTest> = notFiniteTables.map { table ->
         DynamicTest.dynamicTest("metric filter excluding bad row over ${table.name}") {
             val excludeBad = NotEqualFilter(QueryField(ID), NOT_FINITE_ID)
             val row = blocking {

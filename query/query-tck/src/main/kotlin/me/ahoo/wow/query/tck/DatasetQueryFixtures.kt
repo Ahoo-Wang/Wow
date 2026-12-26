@@ -117,6 +117,16 @@ abstract class DatasetQueryFixtures internal constructor() {
      */
     protected open val storesInfiniteTimes: Boolean = false
 
+    /**
+     * Whether a `DECIMAL` column can hold non-finite values (`NaN`, `Infinity`, `-Infinity`): when `true`,
+     * [createTable] stores non-finite [Double] values in unconstrained decimal columns and the non-finite refusal cases
+     * run over them alongside float columns.
+     */
+    protected open val storesNonFiniteDecimals: Boolean = false
+
+    internal val notFiniteTables: List<DatasetTable>
+        get() = if (storesNonFiniteDecimals) NOT_FINITE + NOT_FINITE_DECIMALS else NOT_FINITE
+
     /** A dataset's backend with the schema its Catalog compiled. */
     protected class Target @InternalWowApi constructor(
         val dataset: QueryDataset,
@@ -177,7 +187,7 @@ abstract class DatasetQueryFixtures internal constructor() {
      * silent drop, or a store-specific rank; over the finite rows it satisfies [NonFiniteCase.expectFinite] (non-empty
      * list by default) (#10747).
      */
-    internal fun refusesNotFinite(vararg queries: NonFiniteCase): List<DynamicTest> = NOT_FINITE.flatMap { table ->
+    internal fun refusesNotFinite(vararg queries: NonFiniteCase): List<DynamicTest> = notFiniteTables.flatMap { table ->
         queries.map { case ->
             DynamicTest.dynamicTest("${case.name} over ${table.name}") {
                 val finite = blocking { case.run(table, NotEqualFilter(QueryField(ID), NOT_FINITE_ID)) }
@@ -241,17 +251,22 @@ abstract class DatasetQueryFixtures internal constructor() {
         const val NOT_FINITE_ID = "s1"
 
         /** A table for each float that is no number, held by one row beside two finite ones. */
-        val NOT_FINITE: List<DatasetTable> = listOf(
-            "score_nan" to Double.NaN,
-            "score_infinity" to Double.POSITIVE_INFINITY,
-            "score_negative_infinity" to Double.NEGATIVE_INFINITY,
+        val NOT_FINITE: List<DatasetTable> = nonFiniteTablesOf(DatasetColumn.Type.FLOAT, suffix = "")
+
+        /** A table for each non-finite decimal value, held by one row beside two finite ones. */
+        val NOT_FINITE_DECIMALS: List<DatasetTable> = nonFiniteTablesOf(DatasetColumn.Type.DECIMAL, suffix = "_decimal")
+
+        private fun nonFiniteTablesOf(scoreType: DatasetColumn.Type, suffix: String): List<DatasetTable> = listOf(
+            "score_nan$suffix" to Double.NaN,
+            "score_infinity$suffix" to Double.POSITIVE_INFINITY,
+            "score_negative_infinity$suffix" to Double.NEGATIVE_INFINITY,
         ).map { (name, value) ->
             DatasetTable(
                 name = name,
                 columns = listOf(
                     DatasetColumn(ID, DatasetColumn.Type.STRING),
                     DatasetColumn(TENANT_COLUMN.path, DatasetColumn.Type.STRING),
-                    DatasetColumn(SCORE.path, DatasetColumn.Type.FLOAT),
+                    DatasetColumn(SCORE.path, scoreType),
                     DatasetColumn(CREATED_AT.path, DatasetColumn.Type.DATE),
                 ),
                 rows = listOf(NOT_FINITE_ID to value, "s2" to 1.5, "s3" to 4.5).map { (id, score) ->

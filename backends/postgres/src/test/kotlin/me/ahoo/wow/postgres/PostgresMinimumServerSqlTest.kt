@@ -51,6 +51,7 @@ class PostgresMinimumServerSqlTest {
             "jsonb_path_query_first_tz", "pg_current_xact_id", "pg_xact_status", "pg_current_snapshot",
             // 14
             "trim_array", "date_bin", "string_to_table", "bit_count", "range_agg", "unistr", "idle_session_timeout",
+            "Infinity'::numeric",
             // 15
             "regexp_count", "regexp_instr", "regexp_like", "regexp_substr", "MERGE\\s+INTO", "NULLS\\s+NOT\\s+DISTINCT",
             // 16

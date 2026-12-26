@@ -72,6 +72,7 @@ import java.util.UUID
 class PostgresDatasetQueryBackendTest : DatasetQueryBackendSpec() {
     override val matrixColumn: String = "postgres"
     override val storesInfiniteTimes: Boolean = true
+    override val storesNonFiniteDecimals: Boolean = true
 
     private val schema: String = "tck_ds_" + UUID.randomUUID().toString().replace("-", "").take(12)
 
@@ -113,7 +114,9 @@ class PostgresDatasetQueryBackendTest : DatasetQueryBackendSpec() {
             connection.createStatement().use { statement ->
                 statement.execute("DROP TABLE IF EXISTS $qualified CASCADE")
                 val columns = table.columns.joinToString(", ") { column ->
-                    "\"${column.name}\" ${column.nativeType()}"
+                    val unconstrainedDecimal = column.type == DatasetColumn.Type.DECIMAL &&
+                        table.rows.any { row -> (row[column.name] as? Double)?.isFinite() == false }
+                    "\"${column.name}\" ${column.nativeType(unconstrainedDecimal)}"
                 }
                 statement.execute("CREATE TABLE $qualified ($columns)")
             }
@@ -396,13 +399,13 @@ class PostgresDatasetQueryBackendTest : DatasetQueryBackendSpec() {
         }
     }
 
-    private fun DatasetColumn.nativeType(): String {
+    private fun DatasetColumn.nativeType(unconstrainedDecimal: Boolean = false): String {
         val base = when (type) {
             DatasetColumn.Type.STRING -> "text"
             DatasetColumn.Type.INTEGER -> "bigint"
             DatasetColumn.Type.FLOAT -> "double precision"
             DatasetColumn.Type.FLOAT32 -> "real"
-            DatasetColumn.Type.DECIMAL -> "numeric(18, 2)"
+            DatasetColumn.Type.DECIMAL -> if (unconstrainedDecimal) "numeric" else "numeric(18, 2)"
             DatasetColumn.Type.BOOLEAN -> "boolean"
             DatasetColumn.Type.DATE -> "timestamptz"
             DatasetColumn.Type.STRING_ARRAY -> "text[]"

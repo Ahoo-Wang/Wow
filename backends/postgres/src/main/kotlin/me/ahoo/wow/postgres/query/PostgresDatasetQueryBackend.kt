@@ -343,7 +343,7 @@ internal class PostgresDatasetQueryBackend(
 
     private inner class Select(
         private val admitted: AdmittedQuery<Queryable<*>>,
-        table: PostgresDatasetTable,
+        private val table: PostgresDatasetTable,
     ) {
         private val query = admitted.query
         private val parameters = SqlParameters()
@@ -353,27 +353,26 @@ internal class PostgresDatasetQueryBackend(
             table,
             parameters,
             query.filter,
-            postFloatGuards = { _, compiler ->
+            postFloatGuards = { compiler ->
                 DatasetFloatPlan.sortFloatGuards(
                     query.sort,
                     compiler::columnOf,
-                    { it.family == PostgresDatasetTypeFamily.FLOAT },
+                    PostgresDatasetColumn::mayHoldNonFinite,
                     PostgresDatasetColumn::name,
                 )
             },
         )
-        private val effectiveTable = plan.effectiveTable
-        private val filters = PostgresDatasetFilterCompiler(admitted, effectiveTable, parameters)
-        private val columns: List<PostgresDatasetColumn> = selectedColumns(query.projection).map(effectiveTable::column)
+        private val filters = PostgresDatasetFilterCompiler(admitted, table, parameters)
+        private val columns: List<PostgresDatasetColumn> = selectedColumns(query.projection).map(table::column)
         private val sort: List<Pair<PostgresDatasetColumn, Sort.Direction>> = query.sort.map {
             filters.columnOf(it.field) to it.direction
         }
-        private val positionAliases: List<String> = sort.indices.map { effectiveTable.ownName("__pos$it") }
-        private val placeholder: String? = if (columns.isEmpty()) effectiveTable.ownName("__rec") else null
+        private val positionAliases: List<String> = sort.indices.map { table.ownName("__pos$it") }
+        private val placeholder: String? = if (columns.isEmpty()) table.ownName("__rec") else null
 
         /** A list or an offset page, its order made total by the record's key ([AdmittedQuery.tieBreakers]). */
         fun records(limit: Int?, offset: Long): SqlStatement {
-            val ties = admitted.tieBreakers.map { effectiveTable.column(it.field.path) to it.direction }
+            val ties = admitted.tieBreakers.map { table.column(it.field.path) to it.direction }
             return statement(plan.where, limit, offset, positions = false, order = sort + ties)
         }
 

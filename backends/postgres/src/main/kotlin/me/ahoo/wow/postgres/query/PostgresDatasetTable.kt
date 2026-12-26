@@ -96,38 +96,9 @@ internal data class PostgresDatasetColumn(
             family == PostgresDatasetTypeFamily.FLOAT ||
             family == PostgresDatasetTypeFamily.DECIMAL
 
-    /**
-     * The column expression used for comparisons, sorts and text operations: strings compare by code point
-     * (`COLLATE "C"`), `uuid`/enums/padded chars cast to `text` first, and temporal columns normalize to UTC
-     * `timestamptz`.
-     */
-    val compared: String
-        get() = when (family) {
-            PostgresDatasetTypeFamily.STRING -> if (typeName == "text" || typeName == "varchar") {
-                "($quoted COLLATE \"C\")"
-            } else {
-                "($quoted::text COLLATE \"C\")"
-            }
-            PostgresDatasetTypeFamily.DATE -> "(($quoted::timestamp) AT TIME ZONE 'UTC')"
-            PostgresDatasetTypeFamily.TIMESTAMP -> if (typeName == "timestamptz") {
-                quoted
-            } else {
-                "($quoted AT TIME ZONE 'UTC')"
-            }
-            else -> quoted
-        }
-
-    /** The `timestamptz` instant expression for date bucketing and differences. */
-    val instant: String
-        get() = when (family) {
-            PostgresDatasetTypeFamily.DATE -> "(($quoted::timestamp) AT TIME ZONE 'UTC')"
-            PostgresDatasetTypeFamily.TIMESTAMP -> if (typeName == "timestamptz") {
-                quoted
-            } else {
-                "($quoted AT TIME ZONE 'UTC')"
-            }
-            else -> throw QueryExecutionException("Column [$name] of type [$typeName] is not a temporal column.")
-        }
+    /** Whether values of this column may hold non-finite numbers (`float4`/`float8` or PostgreSQL `numeric`). */
+    val mayHoldNonFinite: Boolean
+        get() = family == PostgresDatasetTypeFamily.FLOAT || family == PostgresDatasetTypeFamily.DECIMAL
 
     companion object {
         private val STRING_TYPES = setOf("text", "varchar", "bpchar", "name", "citext", "uuid")
