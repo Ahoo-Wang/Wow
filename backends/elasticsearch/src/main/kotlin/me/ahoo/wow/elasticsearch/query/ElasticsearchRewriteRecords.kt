@@ -83,9 +83,9 @@ internal class ElasticsearchRewriteRecords(
         val current = existing.rewriteMeta
         val next = record(existing)?.normalized()
         if (next == current) return current
-        check(putMapping(index, metaOf(existing, next))) {
-            "Elasticsearch did not acknowledge the rewrite record of [$index]."
-        }
+        val acknowledged = putMapping(index, metaOf(existing, next))
+        // Even an unacknowledged mapping PUT was applied on the cluster and can have dropped a concurrent field's debt:
+        // reconcile before checking acknowledgement (#9416).
         val reconciled = reconcileOwed(
             index = index,
             initialFields = existing.fields.keys,
@@ -93,6 +93,9 @@ internal class ElasticsearchRewriteRecords(
             excluded = settled.toSet(),
             requiredFields = emptyList(),
         )
+        check(acknowledged) {
+            "Elasticsearch did not acknowledge the rewrite record of [$index]."
+        }
         check(reconciled.acknowledged) {
             "Elasticsearch did not acknowledge preserving concurrent rewrite debt of [$index]."
         }
@@ -110,14 +113,17 @@ internal class ElasticsearchRewriteRecords(
         val body = mapping.deepCopy().also {
             it.set("_meta", ElasticsearchIndexMapping.metaWithRewrite(fresh.meta, owing))
         }
-        if (!putMapping(index, body)) return false
-        return reconcileOwed(
+        val acknowledged = putMapping(index, body)
+        // Even an unacknowledged mapping PUT was applied on the cluster: reconcile concurrent `_meta` debt before
+        // reporting the unacknowledged status (#9416).
+        val reconciled = reconcileOwed(
             index = index,
             initialFields = fresh.fields.keys,
             mustKeep = created.toSet(),
             excluded = emptySet(),
             requiredFields = created,
-        ).acknowledged
+        )
+        return acknowledged && reconciled.acknowledged
     }
 
     /** Puts [body] on [index], and has its mapping read again: whether every node acknowledged it. */

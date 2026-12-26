@@ -123,8 +123,14 @@ internal class InMemoryRewriteRecords : RewriteRecords {
         return stored.updateAndGet { it?.let(change)?.normalized() }
     }
 
-    override suspend fun owe(index: String, fields: Collection<String>): RewriteMeta? =
-        stored.updateAndGet { (it ?: RewriteMeta(emptyList())).owing(fields).normalized() }
+    /** Fields currently mapped on the simulated index; null means every field passed to [owe] is mapped. */
+    var mappedFields: MutableSet<String>? = null
+
+    override suspend fun owe(index: String, fields: Collection<String>): RewriteMeta? {
+        val present = mappedFields?.let { mapped -> fields.filter { it in mapped } } ?: fields
+        if (present.isEmpty()) return record
+        return stored.updateAndGet { (it ?: RewriteMeta(emptyList())).owing(present).normalized() }
+    }
 }
 
 /**

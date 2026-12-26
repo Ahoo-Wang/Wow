@@ -174,4 +174,32 @@ class ElasticsearchRewritePagingTest {
         cluster.records.record.assert().isEqualTo(theirs)
         rewrites.owes(INDEX).assert().isTrue()
     }
+
+    @Test
+    fun `a single heartbeat failure or reverted own token does not abort a paged rewrite (#10755)`() {
+        val went = mutableListOf<Boolean>()
+        cluster.paged = { onPage ->
+            val initial = checkNotNull(cluster.records.record)
+            // Transient heartbeat failure at 1m is tolerated while within the 3m stale window.
+            time += 60.seconds
+            cluster.records.changeFails = 1
+            went += onPage()
+            // Next renewal at 2m succeeds, then a concurrent write puts back an earlier token of this same node.
+            time += 60.seconds
+            went += onPage()
+            cluster.records.record = initial
+            time += 60.seconds
+            went += onPage()
+            PagedRewriteResult(updated = 3)
+        }
+        cluster.answer(taskStatus(response = REFUSED_RESPONSE))
+        cluster.owe("state.name")
+        time += 10.seconds
+        val warnings = rewriteLogs(Level.WARN) { cluster.look() }
+
+        went.assert().containsExactly(true, true, true)
+        warnings.any { "renewing the claim of the paged rewrite failed" in it }.assert().isTrue()
+        cluster.records.record.assert().isNull()
+        rewrites.owes(INDEX).assert().isFalse()
+    }
 }

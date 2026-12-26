@@ -96,19 +96,22 @@ internal class ElasticsearchRewrites(
             RewriteDebt((owing.fields + more.fields).distinct(), timeSource, owing.expected)
         }!!
         var mapped = false
+        var returned = false
         try {
             mapped = map()
+            returned = true
         } finally {
+            // An unacknowledged mapping PUT was still applied on the cluster, where another node's concurrent stale
+            // `_meta` write can drop its debt (#9416): keep its fields expected so the next look restores them. A
+            // throwing PUT (e.g. a 400 mapper conflict where another node mapped a field otherwise) is NOT marked
+            // expected; if the call failed after applying on the cluster, `_meta.wow_rewrite` already records it.
+            if (returned) debt.expected = (debt.expected + fields).distinct()
             if (!mapped) {
-                // Whether the fields were mapped at all, the index alone says: none is expected on its record.
                 debt.backOff()
                 debt.release()
             }
         }
-        if (mapped) {
-            debt.expected = (debt.expected + fields).distinct()
-            return launchLook(index, debt)
-        }
+        if (mapped) return launchLook(index, debt)
         log.warn {
             "Elasticsearch index [$index] mapped ${debt.fields}, and not every node acknowledged it yet; the " +
                 "rewrite of its earlier documents runs in ${debt.wait}, after a refresh, at a query of the index."
@@ -188,10 +191,11 @@ internal class ElasticsearchRewrites(
             throw failure
         } catch (failure: Exception) {
             val wait = debt.backOff()
+            val forbidden = if (outcomes.forbidden(failure)) " (check the cluster privilege monitor)" else ""
             log.warn(failure) {
                 "Elasticsearch index [$index]: the look at the rewrite of its earlier documents for ${debt.fields} " +
-                    "failed ($failure); the rewrite stays owed, and is looked at again in $wait, at a query of the " +
-                    "index."
+                    "failed ($failure)$forbidden; the rewrite stays owed, and is looked at again in $wait, at a " +
+                    "query of the index."
             }
         }
     }
@@ -354,11 +358,14 @@ internal class ElasticsearchRewrites(
     }
 
     /** Follows the task [record] names, in place of any other; it is looked at again after the interval. */
-    private fun adopt(index: String, debt: RewriteDebt, record: RewriteMeta) {
+    private suspend fun adopt(index: String, debt: RewriteDebt, record: RewriteMeta) {
         val task = checkNotNull(record.task) { "The rewrite record of [$index] names no task." }
         val before = debt.task
         if (before != task) {
-            if (debt.started) {
+            // Only warn of a duplicate when the task this node started is still running: if another node already
+            // settled it and started the follow-up release's task, there is nothing to cancel.
+            val duplicate = before != null && debt.started && isRunning(before)
+            if (duplicate) {
                 log.warn {
                     "Elasticsearch index [$index] records the rewrite task [$task], not [$before], which this node " +
                         "started: another node started one too. This node follows [$task]; both index the same " +
@@ -372,6 +379,15 @@ internal class ElasticsearchRewrites(
             }
         }
         debt.follow(task, record.covers)
+    }
+
+    @Suppress("TooGenericExceptionCaught") // Cannot tell whether [task] still runs: err on advising to check it.
+    private suspend fun isRunning(task: String): Boolean = try {
+        outcomes.of(task) is RewriteOutcome.Running
+    } catch (failure: CancellationException) {
+        throw failure
+    } catch (_: Exception) {
+        true
     }
 
     /**
@@ -414,15 +430,38 @@ internal class ElasticsearchRewrites(
 
     /** The claim of a rewrite in pages, renewed as it goes. */
     private inner class Heartbeat(private val index: String, private val debt: RewriteDebt) {
-        private var renewedAt = timeSource.markNow()
+        private var lastAttemptAt = timeSource.markNow()
+        private var lastSucceededAt = lastAttemptAt
 
-        /** Whether the run is still this node's: asked of the index, the claim renewed, once each interval. */
+        /**
+         * Whether the run is still this node's: asked of the index, the claim renewed, once each interval. A transient
+         * write failure is tolerated while within [staleClaimTimeout] (so a multi-hour paged rewrite does not restart
+         * from document 1 on one glitch), and a concurrent `_meta` write that temporarily restores an earlier token of
+         * this same node still counts as owned.
+         */
+        @Suppress("TooGenericExceptionCaught") // A single renewal glitch is tolerated while the claim is still fresh.
         suspend fun beat(): Boolean {
-            if (renewedAt.elapsedNow() < pagedHeartbeatInterval) return true
+            if (lastAttemptAt.elapsedNow() < pagedHeartbeatInterval) return true
             val token = debt.nextClaim()
-            val standing = records.change(index) { if (debt.owns(it.claim)) it.renewed(token) else it }
-            renewedAt = timeSource.markNow()
-            return standing?.claim == token
+            lastAttemptAt = timeSource.markNow()
+            val standing = try {
+                records.change(index) { if (debt.owns(it.claim)) it.renewed(token) else it }
+            } catch (failure: CancellationException) {
+                throw failure
+            } catch (failure: Exception) {
+                if (lastSucceededAt.elapsedNow() >= staleClaimTimeout) throw failure
+                log.warn {
+                    "Elasticsearch index [$index]: renewing the claim of the paged rewrite failed " +
+                        "(${failure.javaClass.simpleName}); continuing while the previous renewal is still within " +
+                        "$staleClaimTimeout."
+                }
+                return true
+            }
+            if (debt.owns(standing?.claim)) {
+                lastSucceededAt = timeSource.markNow()
+                return true
+            }
+            return false
         }
     }
 

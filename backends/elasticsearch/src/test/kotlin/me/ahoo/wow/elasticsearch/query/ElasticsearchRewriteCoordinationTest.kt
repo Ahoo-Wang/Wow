@@ -99,6 +99,10 @@ class ElasticsearchRewriteCoordinationTest {
     private inner class Node {
         val time = TestTimeSource()
 
+        /** Whether mapping writes are acknowledged by every node of the cluster. */
+        @Volatile
+        var acknowledged: Boolean = true
+
         /** Runs once, before the node's next write of the mapping lands. */
         @Volatile
         var beforePut: () -> Unit = {}
@@ -123,7 +127,7 @@ class ElasticsearchRewriteCoordinationTest {
                 val hook = beforePut
                 beforePut = {}
                 hook()
-                true
+                acknowledged
             },
         ).also { client ->
             every { client.tasks() } returns tasks
@@ -400,8 +404,12 @@ class ElasticsearchRewriteCoordinationTest {
             runs.size.assert().isEqualTo(1)
 
             ended("node:1")
-            first.look()
-            second.look()
+            // Second settles node:1 and starts node:2; when first looks next, node:1 is done so no duplicate WARN logs.
+            val warnings = rewriteLogs(Level.WARN) {
+                second.look()
+                first.look()
+            }
+            warnings.assert().isEmpty()
             store.rewrite().assert()
                 .isEqualTo(RewriteMeta(listOf("state.b"), covers = listOf("state.b"), task = "node:2"))
             runs.assert().containsExactly(listOf("state.a"), listOf("state.b"))
@@ -412,6 +420,28 @@ class ElasticsearchRewriteCoordinationTest {
             store.rewrite().assert().isNull()
             listOf(first.owes, second.owes).assert().containsExactly(false, false)
             runs.size.assert().isEqualTo(2)
+        }
+
+    @Test
+    fun `unacknowledged mapping and settle writes racing never drop the newly mapped field's rewrite debt`(): Unit =
+        runBlocking {
+            val (settler, mapper) = List(2) { Node() }
+            settler.map("state.a")
+            ended("node:1")
+
+            // Both nodes receive acknowledged=false; mapper maps state.b while settler's stale settle PUT is in flight.
+            settler.acknowledged = false
+            mapper.acknowledged = false
+            settler.beforePut = { runBlocking { mapper.map("state.b") } }
+            settler.look()
+
+            // Even after both nodes recover acknowledgement, state.b remains owed and gets rewritten.
+            settler.acknowledged = true
+            mapper.acknowledged = true
+            mapper.look()
+            store.rewrite().assert()
+                .isEqualTo(RewriteMeta(listOf("state.b"), covers = listOf("state.b"), task = "node:2"))
+            runs.assert().containsExactly(listOf("state.a"), listOf("state.b"))
         }
 
     @Test
