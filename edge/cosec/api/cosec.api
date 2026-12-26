@@ -42,10 +42,11 @@ public final class me/ahoo/wow/cosec/CoSecIdentity {
 	public static final field Companion Lme/ahoo/wow/cosec/CoSecIdentity$Companion;
 	public static final field DEFAULT_TENANT Ljava/lang/String;
 	public static final field HEADER Ljava/lang/String;
-	public fun <init> (Ljava/lang/String;Ljava/util/Collection;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/time/Duration;Ljava/util/Map;)V
-	public synthetic fun <init> (Ljava/lang/String;Ljava/util/Collection;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/time/Duration;Ljava/util/Map;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;Ljava/util/Collection;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/time/Duration;Ljava/util/Map;Lme/ahoo/wow/api/caller/CredentialKind;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/util/Collection;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/time/Duration;Ljava/util/Map;Lme/ahoo/wow/api/caller/CredentialKind;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getApp ()Ljava/lang/String;
 	public final fun getAttributes ()Ljava/util/Map;
+	public final fun getCredentialKind ()Lme/ahoo/wow/api/caller/CredentialKind;
 	public final fun getRoles ()Ljava/util/Collection;
 	public final fun getSpace ()Ljava/lang/String;
 	public final fun getSubject ()Ljava/lang/String;

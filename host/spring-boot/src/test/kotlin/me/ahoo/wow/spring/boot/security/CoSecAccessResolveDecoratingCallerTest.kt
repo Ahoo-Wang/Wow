@@ -27,6 +27,7 @@ import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.CredentialKind
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.cosec.CoSecCallerResolver
 import me.ahoo.wow.cosec.CoSecIdentity
@@ -330,6 +331,128 @@ class CoSecAccessResolveDecoratingCallerTest {
             caller.subject.assert().isEqualTo("user-99")
             caller.attributes["team"].assert().isNull()
             config.invoked.get().assert().isFalse()
+        }
+    }
+
+    /** Decorator that skips member narrowing for [CredentialKind.WORKLOAD] callers while narrowing persons and unstated callers. */
+    class WorkloadAwareVisibilityDecorator(
+        override val decorated: CallerResolver,
+        private val visibleMembers: List<String>,
+    ) : DecoratingCallerResolver {
+        override suspend fun resolve(request: ServerRequest): Caller? {
+            val base = decorated.resolve(request) ?: return null
+            val sanitized = base.attributes - setOf("visibleAll", "visibleMembers")
+            val attrs = when (base.credentialKind) {
+                CredentialKind.WORKLOAD -> sanitized
+                else -> sanitized + ("visibleMembers" to visibleMembers)
+            }
+            return Caller.of(
+                tenantId = base.tenantId,
+                scope = base.scope,
+                subject = base.subject,
+                crossScope = base.crossScope,
+                attributes = attrs,
+                service = base.service,
+            )
+        }
+    }
+
+    @AutoConfiguration(after = [CoSecAutoConfiguration::class])
+    class WorkloadAwareChainAutoConfig {
+        @Bean
+        @Primary
+        fun visibilityDecorator(decorated: CoSecCallerResolver): WorkloadAwareVisibilityDecorator =
+            WorkloadAwareVisibilityDecorator(decorated, listOf("member-1", "member-2"))
+
+        @Bean
+        fun teamDecoratorPostProcessor(): BeanPostProcessor = object : BeanPostProcessor {
+            override fun postProcessAfterInitialization(bean: Any, beanName: String): Any =
+                if (bean is WorkloadAwareVisibilityDecorator) TeamDecorator(bean, "sales-east") else bean
+        }
+    }
+
+    private fun workloadPolicyClient(resolveCaller: CallerResolver): WebTestClient {
+        val orderType = AggregateType("trading", "trade_order")
+        val manifest = Manifest(
+            contexts = listOf(
+                ContextManifest(
+                    name = "trading",
+                    aggregates = listOf(
+                        AggregateManifest(
+                            name = "trade_order",
+                            ownership = Ownership.TENANT,
+                            state = StateManifest(Manifest.schemaRef("TradeOrder")),
+                            access = listOf(
+                                AccessAttributeManifest("salesOwnerId", AccessAttributeManifest.Type.STRING),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val policy = accessPolicy<TradeOrderState> {
+            read { caller ->
+                when (caller.credentialKind) {
+                    CredentialKind.WORKLOAD -> if (caller.hasRole("openapi-reader")) allowAll() else denyAll()
+                    else -> TradeOrderAccess.SALES_OWNER_ID isIn caller.claims("visibleMembers")
+                }
+            }
+            write { denyAll() }
+        }
+        val policies = AccessPolicies.of(manifest, setOf("trading"), listOf(policy), { listOf(orderType) })
+        return WebTestClient.bindToRouterFunction(
+            accessResolveRoutes(manifest = manifest, access = policies, callerResolver = resolveCaller),
+        ).build()
+    }
+
+    @Test
+    fun `workload caller skips person member narrowing across decorators while policy still requires its role`() {
+        runner.withConfiguration(AutoConfigurations.of(WorkloadAwareChainAutoConfig::class.java)).run { context ->
+            val dedicated = context.getBean(AccessResolveCallerResolver::class.java)
+            val primary = context.getBean(CallerResolver::class.java)
+            val client = workloadPolicyClient(
+                NodeInternalPort.accessResolveCallerResolver(listOf(dedicated.resolver), primary),
+            )
+            fun resolvePredicate(header: String): AccessPredicate {
+                val body = postAccessResolve(client, header)
+                    .expectStatus().isOk
+                    .expectBody(String::class.java)
+                    .returnResult().responseBody!!
+                return AccessPredicateJson.fromJsonNode(WowJson.mapper.readTree(body)["results"][0]["predicate"])
+            }
+
+            // Authorized workload bypasses member narrowing and credentialKind survives multi-layer Caller.of rebuilds.
+            val workloadAllowed = CoSecIdentity(
+                subject = "ak-sync",
+                roles = listOf("openapi-reader"),
+                tenant = "acme",
+                credentialKind = CredentialKind.WORKLOAD,
+            ).header()
+            resolvePredicate(workloadAllowed).assert().isEqualTo(AccessPredicate.Allowed)
+
+            // Workload without the required role is denied: credentialKind never grants access by itself.
+            val workloadDenied = CoSecIdentity(
+                subject = "ak-other",
+                roles = listOf("unrelated"),
+                tenant = "acme",
+                credentialKind = CredentialKind.WORKLOAD,
+            ).header()
+            resolvePredicate(workloadDenied).assert().isEqualTo(AccessPredicate.Denied)
+
+            // Human person still gets narrowed to visibleMembers.
+            val personHeader = CoSecIdentity(
+                subject = "user-42",
+                roles = listOf("openapi-reader"),
+                tenant = "acme",
+                credentialKind = CredentialKind.PERSON,
+            ).header()
+            resolvePredicate(personHeader).assert().isEqualTo(
+                AccessPredicate.Comparison(
+                    TradeOrderAccess.SALES_OWNER_ID,
+                    AccessOperator.IN,
+                    listOf("member-1", "member-2"),
+                ),
+            )
         }
     }
 

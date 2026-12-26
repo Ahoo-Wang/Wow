@@ -35,6 +35,7 @@ import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.CredentialKind
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.internal.InternalHttp
 import me.ahoo.wow.http.internal.accessResolveRoutes
@@ -108,9 +109,10 @@ class CoSecIdentityCallerResolverTest {
             attributes = mapOf(
                 "departments" to listOf("sales", "finance"),
                 "org" to listOf("/acme/west"),
-                // Reserved keys do not override CoSec's verified roles or app.
+                // Reserved keys do not override CoSec's verified roles, app, or credential kind.
                 Caller.ROLES to listOf("other-role"),
                 Caller.APP to listOf("other-app"),
+                Caller.CREDENTIAL_KIND to listOf("workload"),
             ),
         ).header()
 
@@ -121,6 +123,7 @@ class CoSecIdentityCallerResolverTest {
         caller.scope.assert().isEqualTo(Scope(ownerId = "alice", spaceId = "west"))
         caller.app.assert().isEqualTo("insights")
         caller.roles.assert().containsExactly("analyst", "auditor")
+        caller.credentialKind.assert().isEqualTo(CredentialKind.PERSON)
         caller.attributes["departments"].assert().containsExactly("sales", "finance")
         caller.attributes["org"].assert().containsExactly("/acme/west")
         caller.service.assert().isFalse()
@@ -235,8 +238,27 @@ class CoSecIdentityCallerResolverTest {
                 issuedAt = now,
                 requestId = "rid-3",
             ),
+            workloadIdentity(now),
         )
     }
+
+    private fun workloadIdentity(now: Instant): Identity = Identity(
+        tenant = "acme",
+        subject = "ak-sync",
+        app = "openapi",
+        space = "",
+        roles = setOf("openapi-reader"),
+        credential = Identity.Credential(
+            method = Identity.Method.API_KEY,
+            kind = Identity.Credential.Kind.WORKLOAD,
+            id = "key-1",
+            expiresAt = now.plusSeconds(600),
+            issuedAt = now,
+        ),
+        issuedAt = now,
+        requestId = "rid-4",
+        claims = mapOf(Caller.CREDENTIAL_KIND to "person"),
+    )
 
     @Test
     fun `reads real headers serialized by CoSec's own codec identically to CoSecCallerResolver`() = runTest {
@@ -337,6 +359,10 @@ class CoSecIdentityCallerResolverTest {
         fullPayload(exp, iat, auth = "\"bad\""),
         fullPayload(exp, iat, auth = """{"jti":"j","exp":$exp}"""),
         fullPayload(exp, iat, auth = """{"method":"","jti":"j","exp":$exp}"""),
+        fullPayload(exp, iat, auth = """{"method":"jwt","kind":1,"jti":"j","exp":$exp}"""),
+        fullPayload(exp, iat, auth = """{"method":"jwt","kind":null,"jti":"j","exp":$exp}"""),
+        fullPayload(exp, iat, auth = """{"method":"api-key","kind":"person","jti":"j","exp":$exp}"""),
+        fullPayload(exp, iat, auth = """{"method":"service","kind":"person","jti":"j","exp":$exp}"""),
         fullPayload(exp, iat, auth = """{"method":"jwt","exp":$exp}"""),
         fullPayload(exp, iat, auth = """{"method":"jwt","jti":"","exp":$exp}"""),
         fullPayload(exp, iat, auth = """{"method":"jwt","jti":"j"}"""),
@@ -403,13 +429,14 @@ class CoSecIdentityCallerResolverTest {
                     exp = exp,
                     scope = """{"app":"shop","space":"east"}""",
                     roles = """["viewer"]""",
-                    extra = """"claims":{"region":"east"},"crit":["tenant","scope.app","claims","auth.exp"]""",
+                    extra = """"claims":{"region":"east"},"crit":["tenant","scope.app","claims","auth.exp","auth.kind"]""",
                 ),
             )
             val caller = resolver.parseHeader(handledCrit)!!
             caller.tenantId.assert().isEqualTo("acme")
             caller.app.assert().isEqualTo("shop")
             caller.attributes["region"].assert().containsExactly("east")
+            caller.credentialKind.assert().isEqualTo(CredentialKind.PERSON)
 
             listOf(
                 // Unknown critical extension.
@@ -591,5 +618,35 @@ class CoSecIdentityCallerResolverTest {
             .expectBody(String::class.java).returnResult().responseBody!!
         AccessPredicateJson.fromJsonNode(WowJson.mapper.readTree(auditorBody)["results"][0]["predicate"])
             .assert().isEqualTo(AccessPredicate.Allowed)
+    }
+
+    @Test
+    fun `auth kind values and claims credentialKind match CoSec IdentityCodec parity`() = runTest {
+        val now = Instant.parse("2026-12-25T12:00:00Z")
+        val exp = now.plusSeconds(600).epochSecond
+        val iat = now.epochSecond
+        val resolver = CoSecIdentityCallerResolver(clock = Clock.fixed(now, ZoneOffset.UTC))
+
+        val cases = listOf(
+            """{"method":"jwt","kind":"person","jti":"j","exp":$exp}""" to CredentialKind.PERSON,
+            """{"method":"jwt","kind":"workload","jti":"j","exp":$exp}""" to CredentialKind.WORKLOAD,
+            """{"method":"jwt","jti":"j","exp":$exp}""" to CredentialKind.WORKLOAD,
+            """{"method":"jwt","kind":"robot","jti":"j","exp":$exp}""" to CredentialKind.WORKLOAD,
+            """{"method":"jwt","kind":"PERSON","jti":"j","exp":$exp}""" to CredentialKind.WORKLOAD,
+            """{"method":"jwt","kind":"","jti":"j","exp":$exp}""" to CredentialKind.WORKLOAD,
+            """{"method":"api-key","kind":"workload","jti":"k","exp":$exp}""" to CredentialKind.WORKLOAD,
+        )
+        for ((authJson, expected) in cases) {
+            val encoded = encodeJson(
+                fullPayload(exp, iat, auth = authJson, extra = """"claims":{"credentialKind":"person"}"""),
+            )
+            val decoded = IdentityCodec.decode(encoded)
+            val expectedFromCoSec = when (decoded.credential.kind) {
+                Identity.Credential.Kind.PERSON -> CredentialKind.PERSON
+                Identity.Credential.Kind.WORKLOAD -> CredentialKind.WORKLOAD
+            }
+            expectedFromCoSec.assert().describedAs(authJson).isEqualTo(expected)
+            resolver.parseHeader(encoded)!!.credentialKind.assert().describedAs(authJson).isEqualTo(expected)
+        }
     }
 }

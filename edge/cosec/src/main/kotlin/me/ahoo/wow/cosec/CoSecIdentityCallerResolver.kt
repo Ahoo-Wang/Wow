@@ -15,6 +15,7 @@ package me.ahoo.wow.cosec
 
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.CredentialKind
 import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.spi.json.WowJson
 import org.springframework.web.reactive.function.server.ServerRequest
@@ -66,7 +67,7 @@ class CoSecIdentityCallerResolver(
         val subject = readNonBlankText(node.get("sub"))?.takeIf { !it.startsWith(RESERVED_PREFIX) } ?: return null
         val scope = readScope(node.get("scope")) ?: return null
         val roles = readRoles(node.get("roles")) ?: return null
-        val exp = readAuthExpiry(node.get("auth")) ?: return null
+        val (exp, credentialKind) = readAuth(node.get("auth")) ?: return null
         if (exp <= clock.instant().epochSecond) return null
         if (readSeconds(node.get("iat")) == null || readNonBlankText(node.get("rid")) == null) return null
         val claims = readClaims(node.get("claims")) ?: return null
@@ -79,6 +80,7 @@ class CoSecIdentityCallerResolver(
             rawApp = scope.first,
             rawSpace = scope.second,
             claims = claims,
+            credentialKind = credentialKind,
         )
     }
 
@@ -123,11 +125,21 @@ class CoSecIdentityCallerResolver(
         return seconds.takeIf { it in 0L..MAX_SECONDS }
     }
 
-    private fun readAuthExpiry(authNode: JsonNode?): Long? {
+    private fun readAuth(authNode: JsonNode?): Pair<Long, CredentialKind>? {
         if (authNode == null || !authNode.isObject) return null
-        if (readNonEmptyText(authNode.get("method")) == null) return null
+        val method = readNonEmptyText(authNode.get("method")) ?: return null
+        val kind = readKind(authNode.get("kind"), method) ?: return null
         if (readNonEmptyText(authNode.get("jti")) == null) return null
-        return readSeconds(authNode.get("exp"))
+        val exp = readSeconds(authNode.get("exp")) ?: return null
+        return exp to kind
+    }
+
+    private fun readKind(node: JsonNode?, method: String): CredentialKind? = when {
+        node == null -> CredentialKind.WORKLOAD
+        !node.isString -> null
+        node.asString() != CredentialKind.PERSON.value -> CredentialKind.WORKLOAD
+        method == METHOD_API_KEY || method == METHOD_SERVICE -> null
+        else -> CredentialKind.PERSON
     }
 
     private fun readScope(scopeNode: JsonNode?): Pair<String, String>? {
@@ -207,6 +219,8 @@ class CoSecIdentityCallerResolver(
         const val MAX_SECONDS = 253_402_300_799L
         const val RESERVED_PREFIX = '('
         const val WILDCARD = "*"
+        const val METHOD_API_KEY = "api-key"
+        const val METHOD_SERVICE = "service"
         val SUPPORTED_CRIT_MEMBERS = setOf(
             "v",
             "tenant",
@@ -217,6 +231,7 @@ class CoSecIdentityCallerResolver(
             "roles",
             "auth",
             "auth.method",
+            "auth.kind",
             "auth.jti",
             "auth.exp",
             "iat",

@@ -95,6 +95,8 @@ import org.springframework.test.web.reactive.server.WebTestClient
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 import java.time.Duration
+import java.time.Instant
+import java.time.temporal.ChronoUnit
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.seconds
 import me.ahoo.wow.api.decide.Decision as WowDecision
@@ -288,20 +290,53 @@ class CoSecPipeline(
 
     private fun authenticate(credentials: Credentials): AuthnResult {
         val token = credentials.token ?: return AuthnResult.Anonymous
-        val parts = token.removePrefix("Bearer ").split(';') + List(4) { "" }
+        val parts = token.removePrefix("Bearer ").split(';') + List(5) { "" }
         val tenant = parts[1].ifBlank { SecurityContext.DEFAULT_TENANT_ID }
         val attributes = parts[4].split(',').filter { '=' in it }
             .associate { it.substringBefore('=') to it.substringAfter('=') }
+        val (method, credential) = credentialOf(parts[5].trim())
         return AuthnResult.Authenticated(
             AuthenticatedPrincipal(
                 PrincipalId(parts[0]),
                 TenantId(tenant),
                 MembershipClaims.parse(parts[2].split(',').filter(String::isNotBlank), emptyList()),
                 attributes,
+                credential = credential,
                 app = parts[3].ifBlank { null }?.let(::AppId),
             ),
-            Identity.Method("test"),
+            method,
         )
+    }
+
+    private fun credentialOf(spec: String): Pair<Identity.Method, Identity.Credential?> {
+        val now = Instant.now().truncatedTo(ChronoUnit.SECONDS)
+        val expiresAt = now.plusSeconds(300)
+        val customMethod = Identity.Method("test")
+        return when (spec) {
+            "" -> customMethod to null
+            "person" -> customMethod to Identity.Credential(
+                customMethod,
+                Identity.Credential.Kind.PERSON,
+                "jti-person",
+                expiresAt,
+                issuedAt = now,
+            )
+            "workload" -> customMethod to Identity.Credential(
+                customMethod,
+                Identity.Credential.Kind.WORKLOAD,
+                "jti-workload",
+                expiresAt,
+                issuedAt = now,
+            )
+            "api-key" -> Identity.Method.API_KEY to Identity.Credential(
+                Identity.Method.API_KEY,
+                Identity.Credential.Kind.WORKLOAD,
+                "key-1",
+                expiresAt,
+                issuedAt = now,
+            )
+            else -> error("Unknown test credential spec: $spec")
+        }
     }
 
     companion object {

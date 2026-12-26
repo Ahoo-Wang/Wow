@@ -89,6 +89,15 @@ class Caller @InternalWowApi constructor(
     /** Whether the caller holds the role [role], one of its [roles]. */
     fun hasRole(role: String): Boolean = role in roles
 
+    /**
+     * The kind of credential that authenticated the caller: the single value of its [CREDENTIAL_KIND] attribute, which
+     * only its resolver sets from what it authenticated; null when the resolver did not state one or the attribute is
+     * unrecognized. Selects lookup or visibility rules (such as skipping per-person member narrowing for a
+     * [CredentialKind.WORKLOAD] caller), and never grants access by itself.
+     */
+    val credentialKind: CredentialKind?
+        get() = attributes[CREDENTIAL_KIND]?.singleOrNull()?.let(CredentialKind::of)
+
     /** This Caller with the given fields replaced: Wow's own copy, left out of the ABI. */
     @InternalWowApi
     fun copyWith(
@@ -121,6 +130,9 @@ class Caller @InternalWowApi constructor(
 
         /** The standard attribute listing the caller's [roles]. */
         const val ROLES: String = "roles"
+
+        /** The standard attribute naming the caller's [credentialKind]. */
+        const val CREDENTIAL_KIND: String = "credentialKind"
 
         /** An unauthenticated caller: the default tenant, no scope, no subject. */
         @JvmField
@@ -195,8 +207,9 @@ class Caller @InternalWowApi constructor(
 
         /**
          * A Caller of the given fields; parameters added later come last, with a default. [roles] are its [ROLES]
-         * attribute (`Caller.of(subject = "e1", roles = listOf("editor"))`): given with [attributes] that name
-         * [ROLES] too, it fails, since the two would say different things.
+         * attribute (`Caller.of(subject = "e1", roles = listOf("editor"))`), and [credentialKind] is its
+         * [CREDENTIAL_KIND] attribute: each fails when [attributes] also names the same key, since the two would say
+         * different things.
          */
         @JvmStatic
         @JvmOverloads
@@ -208,11 +221,23 @@ class Caller @InternalWowApi constructor(
             attributes: Map<String, List<String>> = emptyMap(),
             service: Boolean = false,
             roles: Collection<String> = emptyList(),
+            credentialKind: CredentialKind? = null,
         ): Caller {
             require(roles.isEmpty() || ROLES !in attributes) {
                 "A caller's roles are given once: by roles or by the attribute $ROLES, not both."
             }
-            val all = if (roles.isEmpty()) attributes else attributes + (ROLES to roles.toList())
+            require(credentialKind == null || CREDENTIAL_KIND !in attributes) {
+                "A caller's credential kind is given once: by credentialKind or by the attribute $CREDENTIAL_KIND, not both."
+            }
+            val all = if (roles.isEmpty() && credentialKind == null) {
+                attributes
+            } else {
+                buildMap {
+                    putAll(attributes)
+                    if (roles.isNotEmpty()) put(ROLES, roles.toList())
+                    if (credentialKind != null) put(CREDENTIAL_KIND, listOf(credentialKind.value))
+                }
+            }
             return Caller(tenantId, scope, subject, crossScope, all, service)
         }
     }

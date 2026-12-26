@@ -59,6 +59,7 @@ flowchart LR
 - **空间**是 CoSec 作用域的空间。客户端在 `CoSec-Space-Id` 中指明它，只有当主体在那个空间中有角色时 CoSec 才接受；不带它时，请求处于 CoSec 的默认空间，这不是任何 Wow 空间。在 CoSec 宿主上，`CoSec-Space-Id` 是宿主自己的空间请求头：OpenAPI 文档以 `CoSec-Space-Id` 替代 `Wow-Space`，携带 `Wow-Space` 的请求会得到 400 `wow.request.malformed`，并指出应发送 `CoSec-Space-Id`。
 - **应用。** 调用方的应用（`Caller.app`），也就是提交记录的请求事实 `app_id`，是 CoSec 作用域的应用：宿主自己的应用（`cosec.authorization.scope.app-id`）；没有时，是请求的凭据声明的应用（令牌的 `aud`、API Key 的 `app`）；再没有时，在 CoSec 网关之后，是网关转发的应用。客户端不能自己声明应用：CoSec 不读取 `CoSec-App-Id`。作用域没有应用时，调用方也没有应用。
 - **角色和属性。** 调用方的 `roles` 属性列出主体在作用域空间中的角色，其余每个主体属性都以自己的名字成为一项声明，供访问策略读取（`caller.claims("departments")`）。CoSec 不告诉应用主体的策略，所以 `wow.cosec.tenant-level` 和 `wow.cosec.cross-scope` 只按角色指明调用方。在 CoSec 网关之后，声明就是网关转发的那些（`cosec.gateway.identity.claims`）。
+- **凭据种类。** `Caller.credentialKind`（保留属性 `Caller.CREDENTIAL_KIND`）报告 CoSec 验过的是自然人登录（`CredentialKind.PERSON`）还是工作负载 / API Key（`CredentialKind.WORKLOAD`），认证器未声明凭据时为 `null`；主体自带的同名声明一律忽略。由于 CoSec 对缺少 `cosec.kind` 声明的令牌（以及缺少 `auth.kind` 的转发头）默认按 `WORKLOAD` 处理，`credentialKind` 只用于选择查表或可见性分支（例如在 `DecoratingCallerResolver` 中对工作负载跳过按成员收窄），本身从不作为访问授权依据。
 - **在别处行事。** 只有平台租户 `(platform)` 中、具有 `wow.cosec.cross-scope` 中某个角色的主体，才能在 `Wow-Scope` 里指明另一个租户或作用域。在别的租户中持有同一角色什么也不授予，边缘会拒绝持有者（[平台角色](#platform-roles)）。
 - **服务。** CoSec 主体从来不是服务身份。服务只在内部端口上声明自己（[关上内部端口](#close-the-internal-port)）。
 

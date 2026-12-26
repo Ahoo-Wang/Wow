@@ -51,6 +51,14 @@ Wow 不认证终端用户。登录、令牌、限流、CORS 与对外的 TLS 归
 - 守住：`DerivedDefaultsEnvironmentPostProcessorTest` `CoSecIdentityCallerResolverTest`；chart 的 `only_gateway_test.yaml` `configmap_test.yaml`
 - 来历：D295 D296 D549 #8456
 
+### 凭据种类放进保留属性，不另加 `Caller` 构造字段
+
+CoSec 区分自然人（`person`）与工作负载/API Key（`workload`）。`Caller` 将其存入保留标准属性 `Caller.CREDENTIAL_KIND`，经可空 `Caller.credentialKind` 读取；`CoSecCallerResolver` 丢弃主体同名声明，并从 `RequestSecurity` 读 `principal.apiKey` 与 `principal.credential?.kind`（不用会把未声明凭据判为工作负载的 `principal.workload`）。无 `cosec.kind` 的旧令牌默认按 `workload` 读，故该字段只选分支不单独授权；`Caller.service` 仍仅留给内部端口。
+
+- 没取：另加构造字段（`Caller.of` 装饰器会静默丢失，摘要与主题线格式均须改）；布尔 `workload`（掩盖 `null`）
+- 守住：`CallerTest` `CoSecCallerResolverTest` `CoSecIdentityCallerResolverTest` `CoSecAccessResolveDecoratingCallerTest` `AccessResolveClientDigestTest`
+- 来历：#10625
+
 ### 是不是开发用的节点，只看 `wow.dev-profiles`
 
 开发用的节点信请求头自报的身份，数据可以只在内存。生产节点误判成它，谁都能自报身份。所以要有列在这个键里的 profile 生效才算；默认只有 `dev` 与 `local`，名为 `test`、`demo` 的多是共用环境，由用户自己列。

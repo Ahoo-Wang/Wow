@@ -14,12 +14,15 @@
 package me.ahoo.wow.cosec
 
 import me.ahoo.cosec.api.context.SecurityContext
+import me.ahoo.cosec.runtime.http.RequestSecurity
+import me.ahoo.cosec.spi.identity.Identity
 import me.ahoo.cosec.webflux.ServerWebExchanges.securityContextOrNull
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.CredentialKind
 import me.ahoo.wow.http.caller.CallerResolver
 import org.springframework.web.reactive.function.server.ServerRequest
 
@@ -76,10 +79,13 @@ class CoSecCallerOptions @InternalWowApi constructor(
  * - **Cross scope**: [CoSecCallerOptions.crossScopeRoles], held by a caller of the platform tenant.
  * - **Never a service identity**: a service names itself on the internal port (`Wow-Service`), never
  *   through CoSec, so no principal asserts a synchronous call's root command, whatever headers its request carries.
+ * - **Credential kind** ([Caller.credentialKind]): from CoSec's verified credential ([CredentialKind.PERSON] for a
+ *   person token, [CredentialKind.WORKLOAD] for a workload token or API key), or `null` when the authenticator stated
+ *   no credential or the context was not built by CoSec's pipeline.
  * - **Attributes**: the principal's roles in its scope ([Caller.ROLES], its [Caller.roles]), and every other attribute of the principal under its
  *   own name, the claims an access policy reads (`caller.claims("departments")`); a value is a list, an array or a
- *   comma-separated string. An attribute named as one of those the caller holds already ([Caller.ROLES], [Caller.APP]) is
- *   not a claim: CoSec's roles and application win.
+ *   comma-separated string. An attribute named as one of those the caller holds already ([Caller.ROLES], [Caller.APP],
+ *   [Caller.CREDENTIAL_KIND]) is not a claim: CoSec's roles, application, and credential kind win.
  */
 @ExperimentalWowApi
 class CoSecCallerResolver(private val options: CoSecCallerOptions = CoSecCallerOptions()) : CallerResolver {
@@ -113,12 +119,23 @@ class CoSecCallerResolver(private val options: CoSecCallerOptions = CoSecCallerO
             rawApp = scope.appId,
             rawSpace = scope.spaceId,
             claims = claims,
+            credentialKind = credentialKindOf(context),
         )
+    }
+
+    private fun credentialKindOf(context: SecurityContext): CredentialKind? {
+        val principal = RequestSecurity.of(context)?.principal ?: return null
+        if (principal.apiKey) return CredentialKind.WORKLOAD
+        return when (principal.credential?.kind) {
+            Identity.Credential.Kind.PERSON -> CredentialKind.PERSON
+            Identity.Credential.Kind.WORKLOAD -> CredentialKind.WORKLOAD
+            null -> null
+        }
     }
 
     companion object {
         /** The attributes a caller holds from CoSec itself, which no attribute of the principal takes. */
-        private val RESERVED = setOf(Caller.ROLES, Caller.APP)
+        private val RESERVED = setOf(Caller.ROLES, Caller.APP, Caller.CREDENTIAL_KIND)
 
         private const val PRE_RESOLVED_CALLER_ATTRIBUTE =
             "me.ahoo.wow.cosec.CoSecCallerResolver.PRE_RESOLVED_CALLER"
@@ -163,6 +180,7 @@ class CoSecCallerResolver(private val options: CoSecCallerOptions = CoSecCallerO
             rawApp: String?,
             rawSpace: String?,
             claims: Map<String, List<String>>,
+            credentialKind: CredentialKind? = null,
         ): Caller {
             val tenantId = tenantOf(rawTenant, options.defaultTenant)
             val roles = rawRoles.distinct().sorted()
@@ -182,6 +200,9 @@ class CoSecCallerResolver(private val options: CoSecCallerOptions = CoSecCallerO
             }
             if (app != null) {
                 attributes[Caller.APP] = listOf(app)
+            }
+            if (credentialKind != null) {
+                attributes[Caller.CREDENTIAL_KIND] = listOf(credentialKind.value)
             }
             return Caller(
                 tenantId = tenantId,
