@@ -46,7 +46,9 @@ import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.FailureClassifier
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.transport.PartitionedSource
+import me.ahoo.wow.spi.transport.ReadPosition
 import me.ahoo.wow.spi.transport.SourceMessage
+import me.ahoo.wow.spi.transport.SourceSignal
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
@@ -307,11 +309,8 @@ class TopicVersionGapTest : TopicSubscriptionsFixtures() {
         @Volatile
         var readable = false
 
-        override fun read(topic: String, partition: Int, from: Long): Flow<SourceMessage> =
-            delegate.read(topic, partition, from).map { hide(partition, it) }
-
-        override fun read(topic: String, partition: Int, from: Long, until: Long): Flow<SourceMessage> =
-            delegate.read(topic, partition, from, until).map { hide(partition, it) }
+        override fun read(topic: String, partition: Int, from: ReadPosition, until: Long?): Flow<SourceSignal> =
+            delegate.read(topic, partition, from, until).map { if (it is SourceMessage) hide(partition, it) else it }
 
         private fun hide(partition: Int, message: SourceMessage): SourceMessage =
             if (!readable && hidden == partition to message.offset) {

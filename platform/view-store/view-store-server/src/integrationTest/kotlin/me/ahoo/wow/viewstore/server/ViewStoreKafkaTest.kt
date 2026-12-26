@@ -38,6 +38,8 @@ import me.ahoo.wow.runtime.node.SourceTopics
 import me.ahoo.wow.spi.transport.Envelope
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.transport.EnvelopeKind
+import me.ahoo.wow.spi.transport.ReadPosition
+import me.ahoo.wow.spi.transport.SourceMessage
 import me.ahoo.wow.tck.containers.WowContainers
 import me.ahoo.wow.test.server.eventually
 import me.ahoo.wow.viewstore.api.ViewStoreContext
@@ -229,7 +231,9 @@ class ViewStoreKafkaTest {
 
     private fun receipts(): List<Envelope> = runBlocking {
         val end = source.offsets(RECEIPTS, 0).end
-        source.read(RECEIPTS, 0, 0, end).toList().map { EnvelopeCodec.decode(it.value) }
+        source.read(RECEIPTS, 0, ReadPosition.First(0L), end).toList()
+            .filterIsInstance<SourceMessage>()
+            .map { EnvelopeCodec.decode(it.value) }
     }
 
     /** The views of [definition] [who] lists. */

@@ -24,9 +24,11 @@ import me.ahoo.wow.spi.state.PublishedState
 import me.ahoo.wow.spi.state.StateEventPayload
 import me.ahoo.wow.spi.state.StateEventRecord
 import me.ahoo.wow.spi.transport.EnvelopeCodec
+import me.ahoo.wow.spi.transport.OffsetGapException
 import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.PartitionedSource
-import me.ahoo.wow.spi.transport.SourceMessage
+import me.ahoo.wow.spi.transport.ReadPosition
+import me.ahoo.wow.spi.transport.SourceSignal
 import me.ahoo.wow.spi.transport.TopicProducer
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
@@ -78,10 +80,11 @@ suspend fun <T> T.publish(vararg records: StateEventRecord, topic: String = ORDE
 }
 
 /**
- * [topics] as Kafka's source reads them under `wow.kafka.offset-gap: fail`: a read from an offset the partition no
- * longer retains fails.
+ * Fault-injecting and gap-recording spy over [topics]: every gap check runs natively in [InMemoryTopics] (which
+ * defaults to [me.ahoo.wow.spi.transport.OffsetGapPolicy.FAIL]), and any [OffsetGapException] thrown is recorded in
+ * [gaps] before being rethrown.
  */
-class StoppingAtGaps(private val topics: InMemoryTopics) : PartitionedSource by topics {
+class TopicFaultSource(private val topics: InMemoryTopics) : PartitionedSource by topics {
     /** The offsets the reads that met a gap were to start from. */
     val gaps = CopyOnWriteArrayList<Long>()
 
@@ -109,13 +112,13 @@ class StoppingAtGaps(private val topics: InMemoryTopics) : PartitionedSource by 
     override suspend fun offsets(topic: String, partition: Int): PartitionOffsets =
         if (oneDescribed) topics.offsets(topic, partition) else offsets(topic, listOf(partition)).getValue(partition)
 
-    override fun read(topic: String, partition: Int, from: Long): Flow<SourceMessage> = flow {
+    override fun read(topic: String, partition: Int, from: ReadPosition, until: Long?): Flow<SourceSignal> = flow {
         check(!down) { "The broker is away." }
-        val start = topics.offsets(topic, partition).start
-        if (from < start) {
-            gaps += from
-            error("Partition $partition of $topic no longer retains offset $from: it starts at $start.")
+        try {
+            emitAll(topics.read(topic, partition, from, until))
+        } catch (gap: OffsetGapException) {
+            gaps += gap.offset
+            throw gap
         }
-        emitAll(topics.read(topic, partition, from))
     }
 }

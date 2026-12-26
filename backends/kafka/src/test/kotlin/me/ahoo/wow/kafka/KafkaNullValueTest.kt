@@ -16,11 +16,14 @@ package me.ahoo.wow.kafka
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.spi.transport.ReadPosition
+import me.ahoo.wow.spi.transport.SourceMessage
 import org.apache.kafka.clients.consumer.ConsumerRecord
 import org.apache.kafka.clients.consumer.MockConsumer
 import org.apache.kafka.common.TopicPartition
@@ -73,8 +76,12 @@ class KafkaNullValueTest {
         runBlocking {
             val shared = consumer()
             val source = KafkaPartitionedSource({ shared }, pollTimeout = 1.milliseconds)
-            val healthy = async(Dispatchers.Default) { source.read(topic, 0, 0).take(1).toList() }
-            val tombstoned = async(Dispatchers.Default) { source.read(topic, 1, 0).take(1).toList() }
+            val healthy = async(Dispatchers.Default) {
+                source.read(topic, 0, ReadPosition.First.of()).filterIsInstance<SourceMessage>().take(1).toList()
+            }
+            val tombstoned = async(Dispatchers.Default) {
+                source.read(topic, 1, ReadPosition.First.of()).filterIsInstance<SourceMessage>().take(1).toList()
+            }
             eventually { shared.assignment() == setOf(zero, one) }
             shared.updateEndOffsets(mapOf(zero to 1L, one to 1L))
             shared.addRecord(record(0, null, partition = 1))
@@ -96,7 +103,9 @@ class KafkaNullValueTest {
             schedulePollTask { addRecord(record(0, null, partition = 0)) }
         }
         val reader = KafkaPartitionedSource({ reading }, pollTimeout = 1.milliseconds)
-        withTimeout(10.seconds) { reader.read(topic, 0, 0, 1).toList() }.single().value.assert().isEmpty()
+        withTimeout(10.seconds) {
+            reader.read(topic, 0, ReadPosition.First.of(), 1).filterIsInstance<SourceMessage>().toList()
+        }.single().value.assert().isEmpty()
         reader.close()
     }
 

@@ -23,6 +23,7 @@ import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.config.configCheck
 import me.ahoo.wow.spi.config.shownAddress
 import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.transport.OffsetGapPolicy
 import me.ahoo.wow.spi.transport.TopicTransport
 import me.ahoo.wow.spi.transport.TopicTransportOptions
 import me.ahoo.wow.spi.transport.TransportConfig
@@ -226,8 +227,8 @@ class KafkaTransportProvider : TransportProvider {
         val TOPIC_CONFIGS: ProviderOption<Map<String, String>> = ProviderOption.map(
             "topics.configs",
             "other topic configs auto creates every topic with (command, receipts and state topics alike), such as " +
-                "retention.ms; cleanup.policy containing compact is refused because compacting a command or " +
-                "receipts topic drops unread messages without a gap.",
+                "retention.ms; cleanup.policy containing compact is refused because log compaction drops earlier " +
+                "records of a key without a gap.",
         )
 
         private const val MIN_INSYNC = "min.insync.replicas"
@@ -374,11 +375,12 @@ class KafkaTransportProvider : TransportProvider {
                     "${config.key}.${TOPIC_CONFIGS.key}.${TopicConfig.CLEANUP_POLICY_CONFIG}",
                     policy,
                     "Remove compact from ${config.key}.${TOPIC_CONFIGS.key}.${TopicConfig.CLEANUP_POLICY_CONFIG}; " +
-                        "topics.configs applies to every topic auto creates, including command and receipts topics. " +
-                        "Configure log compaction on state topics at the broker instead.",
+                        "use delete with retention instead, because log compaction drops earlier records of a key " +
+                        "without a gap.",
                 ) {
-                    "Log compaction (${TopicConfig.CLEANUP_POLICY_CONFIG}=$policy) cannot be applied to every topic " +
-                        "auto creates: compacting a command or receipts topic drops unread messages without a gap."
+                    "Log compaction (${TopicConfig.CLEANUP_POLICY_CONFIG}=$policy) cannot be enabled on Wow topics: " +
+                        "compacting drops earlier records of an aggregate without a gap, breaking commands, receipts, " +
+                        "contiguous state-event delivery, and parked retries."
                 }
             }
             putAll(configured)

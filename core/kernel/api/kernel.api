@@ -451,11 +451,13 @@ public final class me/ahoo/wow/kernel/memory/InMemoryTopics : me/ahoo/wow/spi/tr
 	public static final field DEFAULT_RETENTION I
 	public fun <init> ()V
 	public fun <init> (I)V
-	public synthetic fun <init> (IILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (ILme/ahoo/wow/spi/transport/OffsetGapPolicy;)V
+	public synthetic fun <init> (ILme/ahoo/wow/spi/transport/OffsetGapPolicy;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun create (Ljava/lang/String;I)V
 	public fun create (Ljava/util/Map;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun create$default (Lme/ahoo/wow/kernel/memory/InMemoryTopics;Ljava/lang/String;IILjava/lang/Object;)V
 	public final fun getFailure ()Ljava/lang/Exception;
+	public final fun getOffsetGap ()Lme/ahoo/wow/spi/transport/OffsetGapPolicy;
 	public final fun getRetention ()I
 	public final fun grow (Ljava/lang/String;I)V
 	public final fun messages (Ljava/lang/String;)Ljava/util/List;
@@ -463,11 +465,11 @@ public final class me/ahoo/wow/kernel/memory/InMemoryTopics : me/ahoo/wow/spi/tr
 	public fun partitionOf (Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun partitions (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun partitions (Ljava/util/Set;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public fun read (Ljava/lang/String;IJ)Lkotlinx/coroutines/flow/Flow;
-	public fun read (Ljava/lang/String;IJJ)Lkotlinx/coroutines/flow/Flow;
+	public fun read (Ljava/lang/String;ILme/ahoo/wow/spi/transport/ReadPosition;Ljava/lang/Long;)Lkotlinx/coroutines/flow/Flow;
 	public final fun retain (Ljava/lang/String;IJ)V
 	public fun send (Ljava/lang/String;Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun setFailure (Ljava/lang/Exception;)V
+	public final fun setOffsetGap (Lme/ahoo/wow/spi/transport/OffsetGapPolicy;)V
 	public final fun setRetention (I)V
 }
 

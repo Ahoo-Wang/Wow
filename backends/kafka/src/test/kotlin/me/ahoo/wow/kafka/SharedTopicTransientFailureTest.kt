@@ -16,11 +16,15 @@ package me.ahoo.wow.kafka
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.spi.transport.OffsetGapException
+import me.ahoo.wow.spi.transport.ReadPosition
+import me.ahoo.wow.spi.transport.SourceMessage
 import me.ahoo.wow.spi.transport.TransportUnavailableException
 import org.apache.kafka.clients.consumer.ConsumerRecord
 import org.apache.kafka.clients.consumer.ConsumerRecords
@@ -134,7 +138,9 @@ class SharedTopicTransientFailureTest {
             },
             pollTimeout = 1.milliseconds,
         )
-        val healthy = async(Dispatchers.Default) { source.read(topic, 0, 0).take(2).toList() }
+        val healthy = async(Dispatchers.Default) {
+            source.read(topic, 0, ReadPosition.Resume.of(0)).filterIsInstance<SourceMessage>().take(2).toList()
+        }
         eventually { tail.sought[0] == 1 }
         // Cold first placement uses the consumer's configured default timeout (1-arg overload).
         tail.startTimeouts.assert().containsExactly(null)
@@ -145,7 +151,7 @@ class SharedTopicTransientFailureTest {
 
         fail(tail, TimeoutException("Failed to get offsets by times in 5000ms"))
         val joining = withTimeout(10.seconds) {
-            runCatching { source.read(topic, 1, 0).toList() }.exceptionOrNull()
+            runCatching { source.read(topic, 1, ReadPosition.Resume.of(0)).toList() }.exceptionOrNull()
         }
         joining.assert().isInstanceOf(TransportUnavailableException::class.java)
         eventually { tail.assignment() == setOf(zero) }
@@ -153,7 +159,9 @@ class SharedTopicTransientFailureTest {
         tail.startTimeouts.last().assert().isEqualTo(Duration.ofSeconds(5))
 
         fail(tail, null)
-        val again = async(Dispatchers.Default) { source.read(topic, 1, 0).take(1).toList() }
+        val again = async(Dispatchers.Default) {
+            source.read(topic, 1, ReadPosition.Resume.of(0)).filterIsInstance<SourceMessage>().take(1).toList()
+        }
         eventually { tail.assignment() == setOf(zero, one) && tail.sought[1] == 1 }
         tail.endTimeouts.last().assert().isEqualTo(Duration.ofSeconds(5))
         tail.addRecord(record(1, 0))
@@ -180,13 +188,13 @@ class SharedTopicTransientFailureTest {
     fun `two partitions joining together fail placement while a placed third reads on`(): Unit = runBlocking {
         val tail = Tail(listOf(zero, one, two))
         val shared = SharedTopicConsumer(topic, { tail }, pollTimeout = 1.milliseconds, dispatcher = Dispatchers.IO)
-        val healthy = checkNotNull(shared.join(0, 0))
+        val healthy = checkNotNull(shared.join(0, ReadPosition.Resume.of(0)))
         eventually { tail.sought[0] == 1 }
 
         // Join partitions 1 and 2 together while offset lookups time out; both fail while partition 0 stays placed.
         tail.starts = TimeoutException("leader unavailable")
-        val first = checkNotNull(shared.join(1, 0))
-        val second = checkNotNull(shared.join(2, 0))
+        val first = checkNotNull(shared.join(1, ReadPosition.Resume.of(0)))
+        val second = checkNotNull(shared.join(2, ReadPosition.Resume.of(0)))
         withTimeout(10.seconds) {
             first.channel.receiveCatching().exceptionOrNull().assert()
                 .isInstanceOf(TransportUnavailableException::class.java)
@@ -195,7 +203,7 @@ class SharedTopicTransientFailureTest {
         }
         eventually { tail.assignment() == setOf(zero) }
         tail.addRecord(record(0, 0))
-        withTimeout(10.seconds) { healthy.channel.receive() }.offset.assert().isEqualTo(0L)
+        (withTimeout(10.seconds) { healthy.channel.receive() } as SourceMessage).offset.assert().isEqualTo(0L)
         tail.sought.toMap().assert().isEqualTo(mapOf(0 to 1))
         shared.close()
     }
@@ -204,7 +212,7 @@ class SharedTopicTransientFailureTest {
     fun `queued rejoins after a failed placement do not starve already-placed partitions`(): Unit = runBlocking {
         val tail = Tail(listOf(zero, one, two))
         val shared = SharedTopicConsumer(topic, { tail }, pollTimeout = 1.milliseconds, dispatcher = Dispatchers.IO)
-        val healthy = checkNotNull(shared.join(0, 0))
+        val healthy = checkNotNull(shared.join(0, ReadPosition.Resume.of(0)))
         eventually { tail.sought[0] == 1 }
         tail.events.clear()
 
@@ -214,15 +222,15 @@ class SharedTopicTransientFailureTest {
         tail.starts = TimeoutException("partition 1 and 2 unavailable")
         tail.onStartLookup = { partitions ->
             if (partitions.any { it.partition() == 1 }) {
-                queuedSecond = checkNotNull(shared.join(2, 0))
+                queuedSecond = checkNotNull(shared.join(2, ReadPosition.Resume.of(0)))
                 tail.addRecord(record(0, 0))
             }
         }
-        val first = checkNotNull(shared.join(1, 0))
+        val first = checkNotNull(shared.join(1, ReadPosition.Resume.of(0)))
         withTimeout(10.seconds) {
             first.channel.receiveCatching().exceptionOrNull().assert()
                 .isInstanceOf(TransportUnavailableException::class.java)
-            healthy.channel.receive().offset.assert().isEqualTo(0L)
+            (healthy.channel.receive() as SourceMessage).offset.assert().isEqualTo(0L)
             checkNotNull(queuedSecond).channel.receiveCatching().exceptionOrNull().assert()
                 .isInstanceOf(TransportUnavailableException::class.java)
         }
@@ -242,10 +250,14 @@ class SharedTopicTransientFailureTest {
         val second = Tail(listOf(zero))
         val made = ArrayDeque(listOf(first, second))
         val source = KafkaPartitionedSource({ made.removeFirst() }, 1.milliseconds)
-        withTimeout(10.seconds) { runCatching { source.read(topic, 0, 0).toList() }.exceptionOrNull() }
+        withTimeout(10.seconds) {
+            runCatching { source.read(topic, 0, ReadPosition.Resume.of(0)).toList() }.exceptionOrNull()
+        }
             .assert().isInstanceOf(TransportUnavailableException::class.java)
         eventually { first.closed() }
-        val again = async(Dispatchers.Default) { source.read(topic, 0, 0).take(1).toList() }
+        val again = async(Dispatchers.Default) {
+            source.read(topic, 0, ReadPosition.Resume.of(0)).filterIsInstance<SourceMessage>().take(1).toList()
+        }
         eventually { second.sought[0] == 1 }
         second.addRecord(record(0, 0))
         withTimeout(10.seconds) { again.await() }.map { it.offset }.assert().containsExactly(0L)
@@ -258,9 +270,11 @@ class SharedTopicTransientFailureTest {
             val tail = Tail(listOf(zero, one))
             val source = KafkaPartitionedSource({ tail }, 1.milliseconds)
             val failing = async(Dispatchers.Default) {
-                runCatching { source.read(topic, 0, 0).toList() }.exceptionOrNull()
+                runCatching { source.read(topic, 0, ReadPosition.Resume.of(0)).toList() }.exceptionOrNull()
             }
-            val healthy = async(Dispatchers.Default) { source.read(topic, 1, 0).take(1).toList() }
+            val healthy = async(Dispatchers.Default) {
+                source.read(topic, 1, ReadPosition.Resume.of(0)).filterIsInstance<SourceMessage>().take(1).toList()
+            }
             eventually { tail.sought.size == 2 }
             tail.schedulePollTask {
                 tail.updateBeginningOffsets(mapOf(zero to 4L))
@@ -271,7 +285,9 @@ class SharedTopicTransientFailureTest {
             withTimeout(10.seconds) { failing.await() }.assert().isInstanceOf(TransportUnavailableException::class.java)
             source.offsetGaps.assert().isZero()
             tail.starts = null
-            withTimeout(10.seconds) { runCatching { source.read(topic, 0, 0).toList() }.exceptionOrNull() }
+            withTimeout(10.seconds) {
+                runCatching { source.read(topic, 0, ReadPosition.Resume.of(0)).toList() }.exceptionOrNull()
+            }
                 .assert().isInstanceOf(OffsetGapException::class.java)
             source.offsetGaps.assert().isEqualTo(1L)
             tail.addRecord(record(1, 0))
@@ -292,12 +308,12 @@ class SharedTopicTransientFailureTest {
             val placeTail = Tail(listOf(zero, one))
             KafkaPartitionedSource({ placeTail }, 1.milliseconds).use { source ->
                 val placed = async(Dispatchers.Default) {
-                    runCatching { source.read(topic, 0, 0).toList() }.exceptionOrNull()
+                    runCatching { source.read(topic, 0, ReadPosition.Resume.of(0)).toList() }.exceptionOrNull()
                 }
                 eventually { placeTail.sought[0] == 1 }
                 placeTail.starts = failure
                 val joining = withTimeout(10.seconds) {
-                    runCatching { source.read(topic, 1, 0).toList() }.exceptionOrNull()
+                    runCatching { source.read(topic, 1, ReadPosition.Resume.of(0)).toList() }.exceptionOrNull()
                 }
                 joining.assert().isInstanceOf(expectedType)
                 withTimeout(10.seconds) { placed.await() }.assert().isInstanceOf(expectedType)

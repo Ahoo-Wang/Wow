@@ -34,9 +34,10 @@ import kotlin.time.Duration.Companion.seconds
  * warning, and a [TrimmedStart] to [observer]. The warning is given again when the offset moved on before the
  * partition opened. A search for an instant that ends at that offset is told of the same way ([instantAt], #10654).
  *
- * The caller saves that offset as the subscription's checkpoint before it reads, and asks once more after any wait
- * before reading begins (#10855 for a start from the beginning, #11056 for a start at an instant via [instantFrom]).
- * Once the partition starts reading, or after a restart, a deleted record is one the subscription lost, a gap for the
+ * The caller saves that offset as the subscription's checkpoint before it reads, and starts its first read with
+ * [me.ahoo.wow.spi.transport.ReadPosition.First]: if retention trims further before reading begins, the source emits a
+ * [me.ahoo.wow.spi.transport.SourceGap] which [trimmedTo] warns and observes without counting an offset gap. Once the
+ * partition receives its first signal, or after a restart, a deleted record is one the subscription lost, a gap for the
  * transport to stop at: only a partition without a checkpoint is asked for here, and a checkpoint of 0 is one like any
  * other.
  *
@@ -70,17 +71,15 @@ internal class TopicBeginnings(
     }
 
     /**
-     * The first retained offset of [partition] at or past [found], for a first read starting at [instant] (#11056):
-     * [found] itself when retention has not passed it; otherwise the earliest offset still retained, warned and
-     * observed as [instantAt].
+     * Tells that a [me.ahoo.wow.spi.transport.ReadPosition.First] read of [partition] met a
+     * [me.ahoo.wow.spi.transport.SourceGap] up to [start]: retention trimmed the partition before reading reached it.
      */
-    suspend fun instantFrom(partition: Int, instant: Instant, found: Long): Long {
-        val start = firstRetainedIn(partition)
-        if (start <= found) {
-            return found
+    fun trimmedTo(partition: Int, start: Long) {
+        if (start > 0L) {
+            tell(partition, start, null) {
+                "that first read it: the records before it were deleted before their read reached them"
+            }
         }
-        instantAt(partition, instant, start)
-        return start
     }
 
     /**

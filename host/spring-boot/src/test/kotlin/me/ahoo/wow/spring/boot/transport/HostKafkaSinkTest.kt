@@ -24,7 +24,6 @@ import me.ahoo.wow.kafka.KafkaPartitionedSource
 import me.ahoo.wow.kafka.KafkaTopicAdmin
 import me.ahoo.wow.kafka.KafkaTopicProducer
 import me.ahoo.wow.kafka.KafkaTransportProvider
-import me.ahoo.wow.kafka.OffsetGapPolicy
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.PublishedManifest
@@ -42,6 +41,7 @@ import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.read.StateMasks
 import me.ahoo.wow.spi.transport.EnvelopeCodec
+import me.ahoo.wow.spi.transport.OffsetGapPolicy
 import me.ahoo.wow.spi.transport.TopicAdmin
 import me.ahoo.wow.spi.transport.TopicMessage
 import me.ahoo.wow.spi.transport.TopicProducer

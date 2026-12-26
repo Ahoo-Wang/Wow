@@ -233,11 +233,11 @@ class ConcurrentStopsTest {
 
         fun most(partition: Int): Int = mostReading[partition] ?: 0
 
-        override fun tail(partition: Int, after: Long?): Flow<SourcedEntry> = flow {
+        override fun tail(partition: Int, from: me.ahoo.wow.spi.transport.ReadPosition): Flow<SourcedEntry> = flow {
             val now = reading.computeIfAbsent(partition) { AtomicInteger() }.incrementAndGet()
             mostReading.merge(partition, now, ::maxOf)
             try {
-                emitAll(inner.tail(partition, after))
+                emitAll(inner.tail(partition, from))
             } finally {
                 reading.getValue(partition).decrementAndGet()
             }

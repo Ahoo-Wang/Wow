@@ -88,8 +88,8 @@ internal class UndecodableMessage(val failure: Throwable) {
  */
 internal object PassedOverMessage {
     /** The entry of such a message at [position]. */
-    fun entryOf(position: LogPosition, leaderEpoch: Int?): SourcedEntry =
-        SourcedEntry(position, STREAM, null, leaderEpoch = leaderEpoch)
+    fun entryOf(position: LogPosition, leaderEpoch: Int?, clearLeaderEpoch: Boolean = false): SourcedEntry =
+        SourcedEntry(position, STREAM, null, leaderEpoch = leaderEpoch, clearLeaderEpoch = clearLeaderEpoch)
 
     /** Whether [stream] is that of such a message's entry: one comparison of references. */
     fun isPassedOver(stream: EventStreamRecord): Boolean = stream === STREAM

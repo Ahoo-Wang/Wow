@@ -31,7 +31,8 @@ import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.PartitionedSource
-import me.ahoo.wow.spi.transport.SourceMessage
+import me.ahoo.wow.spi.transport.ReadPosition
+import me.ahoo.wow.spi.transport.SourceSignal
 import me.ahoo.wow.spi.transport.TopicMessage
 import org.junit.jupiter.api.Test
 import java.util.concurrent.atomic.AtomicInteger
@@ -129,26 +130,29 @@ class IntakeIncarnationTest {
         Unit = runBlocking {
         val intake = IntakeIncarnation(told, TOPIC, GROUP, store)
         intake.resolve().assert().isEqualTo(A)
-        intake.guarded.read(TOPIC, 0, 0, 0).toList().assert().isEmpty()
+        intake.guarded.read(TOPIC, 0, ReadPosition.First.of(), 0).toList().assert().isEmpty()
         // The new incarnation holds a command at the offset read: a read placed in it would end with it.
         topics.send(TOPIC, listOf(TopicMessage.of("k", byteArrayOf(1), emptyMap(), 0)))
         told.incarnation = B
-        assertThrownBy<TopicIncarnationException> { runBlocking { intake.guarded.read(TOPIC, 0, 0, 1).toList() } }
+        assertThrownBy<TopicIncarnationException> {
+            runBlocking { intake.guarded.read(TOPIC, 0, ReadPosition.First.of(), 1).toList() }
+        }
             .hasMessageContaining("incarnation $B now").hasMessageContaining("join $B, when its node starts again.")
         intake.resolve().assert().isEqualTo(A)
 
         // Bounded read spanning a recreation through the intake's guard refuses with the intake's wording.
         told.incarnation = A
         val spanning = object : PartitionedSource by told {
-            override fun read(topic: String, partition: Int, from: Long, until: Long) = kotlinx.coroutines.flow.flow {
-                told.incarnation = B
-                topics.read(topic, partition, from, until).collect { emit(it) }
-            }
+            override fun read(topic: String, partition: Int, from: ReadPosition, until: Long?) =
+                kotlinx.coroutines.flow.flow {
+                    told.incarnation = B
+                    topics.read(topic, partition, from, until).collect { emit(it) }
+                }
         }
         val spanningIntake = IntakeIncarnation(spanning, TOPIC, GROUP, store)
         spanningIntake.resolve().assert().isEqualTo(A)
         assertThrownBy<TopicIncarnationException> {
-            runBlocking { spanningIntake.guarded.read(TOPIC, 0, 0, 1).toList() }
+            runBlocking { spanningIntake.guarded.read(TOPIC, 0, ReadPosition.First.of(), 1).toList() }
         }
             .hasMessageContaining("incarnation $B now").hasMessageContaining("join $B, when its node starts again.")
 
@@ -214,7 +218,7 @@ class IntakeIncarnationTest {
                 override suspend fun incarnation(topic: String): String =
                     error("Topic $topic does not exist on the broker.")
 
-                override fun read(topic: String, partition: Int, from: Long): Flow<SourceMessage> =
+                override fun read(topic: String, partition: Int, from: ReadPosition, until: Long?): Flow<SourceSignal> =
                     error("Must not read $topic when reads() is false.")
 
                 override suspend fun offsets(topic: String, partition: Int): PartitionOffsets =
@@ -229,7 +233,9 @@ class IntakeIncarnationTest {
             store.listByIncarnation(INTAKE).keys.assert().containsExactly("")
             intake.guarded.offsets(TOPIC, 0).assert().isEqualTo(PartitionOffsets.of(0L, 0L))
             intake.guarded.offsets(TOPIC, listOf(0)).assert().isEqualTo(mapOf(0 to PartitionOffsets.of(0L, 0L)))
-            withTimeoutOrNull(20.milliseconds) { intake.guarded.read(TOPIC, 0, 0L).first() }.assert().isNull()
+            withTimeoutOrNull(20.milliseconds) {
+                intake.guarded.read(TOPIC, 0, ReadPosition.First.of()).first()
+            }.assert().isNull()
             // services() maps the log group name to the intake group without touching the broker, forwarding others.
             store.saveAll(
                 CheckpointGroup.of(LeaseGroup.of("other-svc", "other-group")),

@@ -27,7 +27,8 @@ import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.PartitionedSource
-import me.ahoo.wow.spi.transport.SourceMessage
+import me.ahoo.wow.spi.transport.ReadPosition
+import me.ahoo.wow.spi.transport.SourceSignal
 
 /**
  * The incarnations of one topic its subscriptions read ([PartitionedSource.incarnation]): a topic deleted and created
@@ -223,22 +224,21 @@ internal class TopicIncarnations(
             }
         }
 
-        override fun read(topic: String, partition: Int, from: Long): Flow<SourceMessage> = flow {
+        override fun read(topic: String, partition: Int, from: ReadPosition, until: Long?): Flow<SourceSignal> = flow {
             check(topic)
-            emitAll(source.read(topic, partition, from))
-        }
-
-        override fun read(topic: String, partition: Int, from: Long, until: Long): Flow<SourceMessage> = flow {
-            check(topic)
-            try {
-                emitAll(source.read(topic, partition, from, until))
-            } catch (aborted: CancellationException) {
-                if (currentCoroutineContext().isActive) {
-                    check(topic)
+            if (until == null) {
+                emitAll(source.read(topic, partition, from, null))
+            } else {
+                try {
+                    emitAll(source.read(topic, partition, from, until))
+                } catch (aborted: CancellationException) {
+                    if (currentCoroutineContext().isActive) {
+                        check(topic)
+                    }
+                    throw aborted
                 }
-                throw aborted
+                check(topic)
             }
-            check(topic)
         }
 
         override suspend fun offsets(topic: String, partition: Int): PartitionOffsets {

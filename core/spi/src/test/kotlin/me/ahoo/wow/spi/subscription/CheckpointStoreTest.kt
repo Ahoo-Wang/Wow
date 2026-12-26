@@ -99,7 +99,7 @@ class CheckpointStoreTest {
         Checkpoint.advance(base, Checkpoint.of("saga", 0, 10L, leaderEpoch = 3))
             .assert().isEqualTo(Checkpoint.of("saga", 0, 10L, leaderEpoch = 3))
         Checkpoint.advance(base, Checkpoint.of("saga", 0, 15L, leaderEpoch = null))
-            .assert().isEqualTo(Checkpoint.of("saga", 0, 15L, leaderEpoch = 2))
+            .assert().isEqualTo(Checkpoint.of("saga", 0, 15L, leaderEpoch = null))
         Checkpoint.advance(base, Checkpoint.of("saga", 0, 15L, leaderEpoch = 3))
             .assert().isEqualTo(Checkpoint.of("saga", 0, 15L, leaderEpoch = 3))
         Checkpoint.advance(Checkpoint.of("saga", 0, 10L), Checkpoint.of("saga", 0, 10L, leaderEpoch = 0))

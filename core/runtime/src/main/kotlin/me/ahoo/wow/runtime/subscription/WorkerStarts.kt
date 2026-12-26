@@ -53,13 +53,22 @@ internal class WorkerStarts(
     /** Node-wide instant-start search permits shared across runtimes; null falls back to [options]. */
     startSearches: Semaphore? = null,
 ) {
+    /** Whether [source] can trim its oldest records (topics, not the context's event log). */
+    private val canTrim: Boolean get() = source.topic != null
+
+    private fun isFirstRead(asked: Checkpoint?, standing: Checkpoint?): Boolean =
+        canTrim && asked != null && asked == standing
+
     /** Per partition, the sequence up to which the log holds imported history ([cutover]); 0 for none. */
     private val importedThrough = ConcurrentHashMap<Int, Long>()
 
-    private val searches =
-        StartSearches(group, source, checkpoints, options, startSearches) { run, partition, workers, starts ->
-            placeWorkers(run, partition, workers, starts)
-        }
+    private val searches = StartSearches(
+        source = source,
+        options = options,
+        permits = startSearches,
+        place = { run, partition, workers, starts, fresh -> placeWorkers(run, partition, workers, starts, fresh) },
+        sync = { run, partition, workers -> syncFirstReads(group, checkpoints, run, partition, workers) },
+    )
 
     /** Heads read by [checkAll] before the node opens its gateway, consumed once by the next [requireWithinHead]. */
     private var checkedHeads: Map<Int, Long>? = null
@@ -193,8 +202,9 @@ internal class WorkerStarts(
                     resolved.saved[it.name],
                     parked,
                     resolved.pending[it.name],
-                    resolved.placedAtBeginning[it.name],
-                    searchOf(it).takeIf { _ -> it.name !in resolved.saved && it.name !in resolved.pending },
+                    firstRead = it.name in resolved.firstReads,
+                    pendingFirstRead = it.name in resolved.pendingFirstReads,
+                    search = searchOf(it).takeIf { _ -> it.name !in resolved.saved && it.name !in resolved.pending },
                 )
             }
         }
@@ -203,7 +213,8 @@ internal class WorkerStarts(
     private class Standing(
         val saved: Map<String, Checkpoint>,
         val pending: Map<String, Checkpoint>,
-        val placedAtBeginning: Map<String, Checkpoint>,
+        val firstReads: Set<String>,
+        val pendingFirstReads: Set<String>,
     )
 
     /**
@@ -233,17 +244,24 @@ internal class WorkerStarts(
         val first = immediate.filter { it.saved == null }.mapNotNull { it.takenOver ?: told[it.subscription.name] }
         val pending = deferred.mapNotNull { it.takenOver ?: told[it.subscription.name] }.associateBy { it.subscription }
         val saved = (immediate.mapNotNull { it.saved } + begin(first)).associateBy { it.subscription }
-        val placedAtBeginning = buildMap {
-            for ((name, start) in starts) {
-                if (start == SubscriptionStart.Beginning) {
-                    val asked = told[name]
-                    if (asked != null && saved[name] == asked) {
-                        put(name, asked)
+        val firstReads = if (!canTrim) {
+            emptySet()
+        } else {
+            buildSet {
+                for ((name, asked) in told) {
+                    if (saved[name] == asked) {
+                        add(name)
                     }
                 }
             }
         }
-        return Standing(saved, pending, placedAtBeginning)
+        val pendingFirstReads = if (!canTrim) {
+            emptySet()
+        } else {
+            deferred.filter { it.takenOver == null && it.subscription.name in told }
+                .mapTo(HashSet()) { it.subscription.name }
+        }
+        return Standing(saved, pending, firstReads, pendingFirstReads)
     }
 
     /**
@@ -274,9 +292,6 @@ internal class WorkerStarts(
      * Opening hooks for [part] of [run] before its [workers] start reading ([PartitionRunner.start]):
      * - `place` / `workerPlaces`: place untold workers all or none (non-preparable ones together before the partition
      *   reads; unprepared [me.ahoo.wow.spi.sink.PreparableSink] ones individually after their own `prepare()` succeeds).
-     * - `refresh`: once the partition waited before opening, asks once more for the first offset of workers this start
-     *   placed at the beginning and moves any behind it (#10855), checking the stored checkpoint first so a fenced
-     *   owner does not overwrite another owner's progress.
      * - `searches`: one for each instant workers without a checkpoint start at, run once the partition reads.
      */
     fun opening(
@@ -289,33 +304,25 @@ internal class WorkerStarts(
         val (searching, known) = workers.partition { starts.getValue(it.subscription.name).search != null }
         val untold = known.filterNot { starts.getValue(it.subscription.name).told }
         val (deferred, immediate) = untold.partition { it.subscription.needsPreparation }
+        val partitionAttempted = HashMap<String, MutableSet<Checkpoint>>()
         val partitionPlace: (suspend () -> Unit)? = if (immediate.isEmpty()) {
             null
         } else {
-            val askedAcrossAttempts = HashMap<String, MutableSet<Checkpoint>>()
-            suspend {
-                placeWorkers(
-                    run,
-                    partition,
-                    immediate,
-                    askedBeginning = askedAcrossAttempts,
-                    recordBeginning = part::recordBeginning,
-                )
-            }
+            suspend { placeWorkers(run, partition, immediate, attempted = partitionAttempted) }
         }
         val workerPlaces: Map<SubscriptionWorker, suspend () -> Unit> = deferred.associateWith { worker ->
-            val precomputed = starts.getValue(worker.subscription.name).pending
-            {
-                placeWorkers(run, partition, listOf(worker), listOfNotNull(precomputed).associateBy { it.subscription })
-            }
+            val start = starts.getValue(worker.subscription.name)
+            val precomputed = listOfNotNull(start.pending).associateBy { it.subscription }
+            val fresh = if (start.pendingFirstRead) setOf(worker.subscription.name) else emptySet()
+            val attempted = HashMap<String, MutableSet<Checkpoint>>()
+            suspend { placeWorkers(run, partition, listOf(worker), precomputed, fresh, attempted) }
         }
         return PartitionOpening(
             place = partitionPlace,
             workerPlaces = workerPlaces,
-            refresh = { onMoved -> refreshBeginningStarts(group, source, checkpoints, run, part, onMoved) },
-            onOpened = part::clearBeginnings,
             searches = searching.groupBy { checkNotNull(starts.getValue(it.subscription.name).search) }
                 .map { (at, workers) -> searches.of(run, partition, at, workers) },
+            syncFirstReads = suspend { syncFirstReads(group, checkpoints, run, partition, known) },
         )
     }
 
@@ -330,7 +337,9 @@ internal class WorkerStarts(
             start.search != null -> part.runner.attach(searches.of(run, partition, start.search, workers))
             start.told -> part.runner.attach(worker)
             else -> part.runner.attach(worker) {
-                placeWorkers(run, partition, workers, listOfNotNull(start.pending).associateBy { it.subscription })
+                val precomputed = listOfNotNull(start.pending).associateBy { it.subscription }
+                val fresh = if (start.pendingFirstRead) setOf(worker.subscription.name) else emptySet()
+                placeWorkers(run, partition, workers, precomputed, fresh)
             }
         }
     }
@@ -344,28 +353,23 @@ internal class WorkerStarts(
         partition: Int,
         workers: List<SubscriptionWorker>,
         precomputed: Map<String, Checkpoint> = emptyMap(),
-        askedBeginning: MutableMap<String, MutableSet<Checkpoint>>? = null,
-        recordBeginning: ((SubscriptionWorker, Checkpoint) -> Unit)? = null,
+        freshPrecomputed: Set<String> = emptySet(),
+        attempted: MutableMap<String, MutableSet<Checkpoint>> = HashMap(),
     ): Map<String, Checkpoint> {
         val joined = run.joined[partition].orEmpty()
         val missing = workers.map { it.subscription }.filter { it.name !in precomputed }
         val missingStarts = missing.associate { it.name to startOf(it, joined) }
         val asked = if (missingStarts.isEmpty()) precomputed else precomputed + firstsIn(partition, missingStarts)
-        if (askedBeginning != null) {
-            for ((name, start) in missingStarts) {
-                if (start == SubscriptionStart.Beginning) {
-                    askedBeginning.getOrPut(name) { HashSet() } += asked.getValue(name)
-                }
-            }
+        val fresh = freshPrecomputed + missingStarts.keys
+        fresh.forEach { name ->
+            asked[name]?.let { attempted.computeIfAbsent(name) { HashSet() }.add(it) }
         }
         val standing = begin(workers.map { asked.getValue(it.subscription.name) }).associateBy { it.subscription }
         workers.forEach { worker ->
             val name = worker.subscription.name
             val checkpoint = standing.getValue(name)
-            if (recordBeginning != null && askedBeginning?.get(name)?.contains(checkpoint) == true) {
-                recordBeginning(worker, checkpoint)
-            }
-            moveWorkerTo(run, worker, partition, checkpoint)
+            val firstRead = canTrim && name in fresh && checkpoint in attempted[name].orEmpty()
+            moveWorkerTo(run, worker, partition, checkpoint, firstRead)
         }
         return standing
     }
@@ -401,7 +405,7 @@ internal class WorkerStarts(
                 )
             }
         }
-        val askedBeginning = HashMap<Int, Checkpoint>()
+        val askedFresh = HashMap<Int, Checkpoint>()
         val search = searchOf(subscription)
         val standing = if (subscription.needsPreparation || search != null) {
             emptyMap()
@@ -411,9 +415,7 @@ internal class WorkerStarts(
                 pair.second ?: run {
                     val start = startOf(subscription, joined[partition].orEmpty())
                     val checkpoint = Checkpoint.of(subscription.name, partition, source.checkpointOf(start, partition))
-                    if (start == SubscriptionStart.Beginning) {
-                        askedBeginning[partition] = checkpoint
-                    }
+                    askedFresh[partition] = checkpoint
                     checkpoint
                 }
             }
@@ -423,12 +425,11 @@ internal class WorkerStarts(
         val parked = run.parked.parkedIn(subscription, partitions)
         return loaded.mapValues { (partition, pair) ->
             val start = pair.first ?: standing[partition]
-            val placedAtBeginning = askedBeginning[partition]?.takeIf { it == start }
             WorkerStart(
                 subscription,
                 start,
                 parked[partition].orEmpty(),
-                placedAtBeginning = placedAtBeginning,
+                firstRead = isFirstRead(askedFresh[partition], start),
                 search = search.takeIf { start == null },
             )
         }
@@ -541,8 +542,10 @@ internal class WorkerStart(
     start: Checkpoint?,
     val parked: Map<AggregateRef, ParkedAggregate>,
     val pending: Checkpoint? = null,
-    /** The first checkpoint this start stored at [SubscriptionStart.Beginning], if any (#10855). */
-    val placedAtBeginning: Checkpoint? = null,
+    /** Whether [start] was freshly placed by this start and should begin with [me.ahoo.wow.spi.transport.ReadPosition.First]. */
+    val firstRead: Boolean = false,
+    /** Whether [pending] was freshly computed (not taken over) for a deferred [me.ahoo.wow.spi.sink.PreparableSink]. */
+    val pendingFirstRead: Boolean = false,
     /** The instant it starts at, which its partition is searched for; null when its start is known, or soon told. */
     val search: SubscriptionStart.At? = null,
 ) {

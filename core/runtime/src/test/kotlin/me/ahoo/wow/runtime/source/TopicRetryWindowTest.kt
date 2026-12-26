@@ -35,7 +35,9 @@ import me.ahoo.wow.spi.log.VersionPages
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.transport.PartitionedSource
+import me.ahoo.wow.spi.transport.ReadPosition
 import me.ahoo.wow.spi.transport.SourceMessage
+import me.ahoo.wow.spi.transport.SourceSignal
 import me.ahoo.wow.spi.transport.TopicMessage
 import org.junit.jupiter.api.Test
 import java.util.concurrent.atomic.AtomicBoolean
@@ -89,9 +91,9 @@ class TopicRetryWindowTest : TopicSubscriptionsFixtures() {
     /** A [PartitionedSource] over [topics] counting messages of [key] emitted by bounded retry scans. */
     private fun countingSource(key: String, readCount: AtomicInteger): PartitionedSource =
         object : PartitionedSource by topics {
-            override fun read(topic: String, partition: Int, from: Long, until: Long): Flow<SourceMessage> =
+            override fun read(topic: String, partition: Int, from: ReadPosition, until: Long?): Flow<SourceSignal> =
                 topics.read(topic, partition, from, until).onEach {
-                    if (it.key == key) readCount.incrementAndGet()
+                    if (until != null && it is SourceMessage && it.key == key) readCount.incrementAndGet()
                 }
         }
 

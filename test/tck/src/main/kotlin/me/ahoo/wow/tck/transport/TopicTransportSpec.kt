@@ -16,6 +16,8 @@ package me.ahoo.wow.tck.transport
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
@@ -23,16 +25,25 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.spi.transport.AdvancedTo
+import me.ahoo.wow.spi.transport.OffsetGapException
+import me.ahoo.wow.spi.transport.OffsetGapPolicy
 import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.PartitionedSource
+import me.ahoo.wow.spi.transport.ReadPosition
+import me.ahoo.wow.spi.transport.RecreatedTopicException
+import me.ahoo.wow.spi.transport.SourceGap
 import me.ahoo.wow.spi.transport.SourceMessage
+import me.ahoo.wow.spi.transport.SourceSignal
 import me.ahoo.wow.spi.transport.TopicMessage
 import me.ahoo.wow.spi.transport.TopicProducer
 import me.ahoo.wow.spi.transport.TopicTransportOptions
 import me.ahoo.wow.spi.transport.TransportConfig
 import me.ahoo.wow.spi.transport.TransportProvider
+import me.ahoo.wow.spi.transport.TruncatedPartitionException
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -58,6 +69,41 @@ abstract class TopicTransportSpec {
      */
     protected open fun provided(): Pair<TransportProvider, TransportConfig>? = null
 
+    /**
+     * Opens a [PartitionedSource] with [policy] against the same broker for gap-policy contract tests, or null when
+     * the transport test does not supply alternate-policy sources.
+     */
+    protected open fun sourceWith(policy: OffsetGapPolicy): PartitionedSource? = null
+
+    /**
+     * Drops records of [partition] of [topic] before [from] so offsets start at [from]; returns false when the
+     * transport harness does not expose retention trimming.
+     */
+    protected open suspend fun retain(topic: String, partition: Int, from: Long): Boolean = false
+
+    /**
+     * Truncates [partition] of [topic] back to [toOffset] under [newEpoch]; returns false when the transport harness
+     * does not expose partition truncation.
+     */
+    protected open suspend fun truncate(topic: String, partition: Int, toOffset: Long, newEpoch: Int): Boolean = false
+
+    /**
+     * Sets the leader epoch of [partition] of [topic] for subsequent writes; returns false when unsupported.
+     */
+    protected open suspend fun setLeaderEpoch(topic: String, partition: Int, epoch: Int): Boolean = false
+
+    /**
+     * Deletes and recreates [topic] with [partitions] partitions at offset 0 and epoch 0; returns false when
+     * unsupported.
+     */
+    protected open suspend fun recreate(topic: String, partitions: Int): Boolean = false
+
+    /**
+     * Advances [partition] of [topic]'s end offset by [count] without writing messages (simulating aborted
+     * transactions or control batches); returns false when unsupported.
+     */
+    protected open suspend fun advanceEmpty(topic: String, partition: Int, count: Long): Boolean = false
+
     @Test
     fun `the transport should read only the options it declares, each declared once`() {
         val provided = provided()
@@ -70,12 +116,27 @@ abstract class TopicTransportSpec {
         config.settings.read.assert().describedAs("the options the transport read").isSubsetOf(declared.map { it.key })
     }
 
-    private suspend fun read(topic: String, partition: Int, from: Long, count: Int): List<SourceMessage> =
-        if (count == 0) {
-            emptyList()
-        } else {
-            withTimeout(readTimeout) { source.read(topic, partition, from).take(count).toList() }
+    private suspend fun read(
+        topic: String,
+        partition: Int,
+        from: ReadPosition,
+        count: Int,
+        reader: PartitionedSource = source,
+    ): List<SourceMessage> = if (count == 0) {
+        emptyList()
+    } else {
+        withTimeout(readTimeout) {
+            reader.read(topic, partition, from).filterIsInstance<SourceMessage>().take(count).toList()
         }
+    }
+
+    private suspend fun readSignals(
+        topic: String,
+        partition: Int,
+        from: ReadPosition,
+        count: Int,
+        reader: PartitionedSource = source,
+    ): List<SourceSignal> = withTimeout(readTimeout) { reader.read(topic, partition, from).take(count).toList() }
 
     private fun message(key: String, value: String, headers: Map<String, String> = emptyMap()) =
         TopicMessage.of(key, value.toByteArray(), headers)
@@ -97,7 +158,7 @@ abstract class TopicTransportSpec {
         producer.send(topic, message("order-a", "a-5", headers))
         val read = source.partitions(topic).flatMap { partition ->
             val end = source.offsets(topic, partition).end
-            read(topic, partition, 0, end.toInt()).map { partition to it }
+            read(topic, partition, ReadPosition.First.of(), end.toInt()).map { partition to it }
         }
         read.size.assert().isEqualTo(7)
         val ofA = read.filter { it.second.key == "order-a" }
@@ -115,7 +176,7 @@ abstract class TopicTransportSpec {
         producer.send(topic, keys.map { message(it, it) })
         val landed = source.partitions(topic).flatMap { partition ->
             val end = source.offsets(topic, partition).end
-            read(topic, partition, 0, end.toInt()).map { it.key to partition }
+            read(topic, partition, ReadPosition.First.of(), end.toInt()).map { it.key to partition }
         }.toMap()
         keys.forEach { key -> source.partitionOf(topic, key).assert().isEqualTo(landed.getValue(key)) }
     }
@@ -125,7 +186,7 @@ abstract class TopicTransportSpec {
         val topic = newTopic(3)
         producer.send(topic, (0 until 3).map { TopicMessage.of("same-key", "p-$it".toByteArray(), partition = it) })
         (0 until 3).forEach { partition ->
-            read(topic, partition, 0, 1).single().text.assert().isEqualTo("p-$partition")
+            read(topic, partition, ReadPosition.First.of(), 1).single().text.assert().isEqualTo("p-$partition")
         }
     }
 
@@ -133,11 +194,13 @@ abstract class TopicTransportSpec {
     fun `a bounded read should complete after the messages before its bound`(): Unit = runBlocking {
         val topic = newTopic(1)
         producer.send(topic, (0 until 5).map { message("k", "v-$it") })
-        withTimeout(readTimeout) { source.read(topic, 0, 1, 4).toList() }
+        withTimeout(readTimeout) { source.read(topic, 0, ReadPosition.Resume.of(1), 4).toList() }
+            .filterIsInstance<SourceMessage>()
             .map { it.text }.assert().containsExactly("v-1", "v-2", "v-3")
-        withTimeout(readTimeout) { source.read(topic, 0, 3, 3).toList() }.assert().isEmpty()
-        withTimeout(readTimeout) { source.read(topic, 0, 0, source.offsets(topic, 0).end).toList() }
-            .size.assert().isEqualTo(5)
+        withTimeout(readTimeout) { source.read(topic, 0, ReadPosition.Resume.of(3), 3).toList() }.assert().isEmpty()
+        withTimeout(readTimeout) {
+            source.read(topic, 0, ReadPosition.First.of(), source.offsets(topic, 0).end).toList()
+        }.filterIsInstance<SourceMessage>().size.assert().isEqualTo(5)
     }
 
     @Test
@@ -152,7 +215,7 @@ abstract class TopicTransportSpec {
     fun `a read should start at the offset given`(): Unit = runBlocking {
         val topic = newTopic(1)
         producer.send(topic, (0 until 4).map { message("k", "v-$it") })
-        val read = read(topic, 0, 2, 2)
+        val read = read(topic, 0, ReadPosition.Resume.of(2), 2)
         read.map { it.offset }.assert().containsExactly(2L, 3L)
         read.map { it.text }.assert().containsExactly("v-2", "v-3")
     }
@@ -161,10 +224,112 @@ abstract class TopicTransportSpec {
     fun `a read should wait for the messages sent after it started`(): Unit = runBlocking {
         val topic = newTopic(1)
         producer.send(topic, message("k", "before"))
-        val reading = async(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) { read(topic, 0, 1, 2) }
+        val reading = async(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) {
+            read(topic, 0, ReadPosition.Resume.of(1), 2)
+        }
         yield()
         producer.send(topic, message("k", "after-1"))
         producer.send(topic, message("k", "after-2"))
         reading.await().map { it.text }.assert().containsExactly("after-1", "after-2")
+    }
+
+    @Test
+    fun `a read past the partition end should fail with OffsetGapException`(): Unit = runBlocking {
+        val topic = newTopic(1)
+        producer.send(topic, (0 until 2).map { message("k", "v-$it") })
+        val failure = assertThrows<OffsetGapException> {
+            withTimeout(readTimeout) { source.read(topic, 0, ReadPosition.Resume.of(5)).first() }
+        }
+        failure.topic.assert().isEqualTo(topic)
+        failure.partition.assert().isEqualTo(0)
+        failure.offset.assert().isEqualTo(5L)
+        failure.end.assert().isEqualTo(2L)
+    }
+
+    @Test
+    fun `a bounded read past the partition end should fail with OffsetGapException`(): Unit = runBlocking {
+        val topic = newTopic(1)
+        producer.send(topic, (0 until 2).map { message("k", "v-$it") })
+        val failure = assertThrows<OffsetGapException> {
+            withTimeout(readTimeout) { source.read(topic, 0, ReadPosition.Resume.of(0), 5).toList() }
+        }
+        failure.offset.assert().isEqualTo(5L)
+        failure.end.assert().isEqualTo(2L)
+    }
+
+    @Test
+    fun `a first read on a trimmed partition should emit a source gap and continue`(): Unit = runBlocking {
+        val topic = newTopic(1)
+        producer.send(topic, (0 until 4).map { message("k", "v-$it") })
+        assumeTrue(retain(topic, 0, 2L), "Transport harness does not expose retention trimming.")
+        val signals = readSignals(topic, 0, ReadPosition.First.of(0L), 3)
+        signals[0].assert().isEqualTo(SourceGap.of(0L, 2L))
+        (signals[1] as SourceMessage).text.assert().isEqualTo("v-2")
+        (signals[2] as SourceMessage).text.assert().isEqualTo("v-3")
+    }
+
+    @Test
+    fun `a resumed read behind the earliest retained offset should respect OffsetGapPolicy`(): Unit = runBlocking {
+        val topic = newTopic(1)
+        producer.send(topic, (0 until 4).map { message("k", "v-$it") })
+        assumeTrue(retain(topic, 0, 2L), "Transport harness does not expose retention trimming.")
+        val failSource = sourceWith(OffsetGapPolicy.FAIL) ?: source
+        val gap = assertThrows<OffsetGapException> {
+            withTimeout(readTimeout) { failSource.read(topic, 0, ReadPosition.Resume.of(0L)).first() }
+        }
+        gap.offset.assert().isEqualTo(0L)
+        gap.start.assert().isEqualTo(2L)
+        val earliestSource = sourceWith(OffsetGapPolicy.EARLIEST)
+        assumeTrue(earliestSource != null, "Transport harness does not supply an EARLIEST source.")
+        val signals = readSignals(topic, 0, ReadPosition.Resume.of(0L), 3, checkNotNull(earliestSource))
+        signals[0].assert().isEqualTo(SourceGap.of(0L, 2L))
+        (signals[1] as SourceMessage).text.assert().isEqualTo("v-2")
+        (signals[2] as SourceMessage).text.assert().isEqualTo("v-3")
+    }
+
+    @Test
+    fun `a resumed read with a diverged leader epoch should fail with TruncatedPartitionException`(): Unit = runBlocking {
+        val topic = newTopic(1)
+        producer.send(topic, (0 until 15).map { message("k", "old-$it") })
+        assumeTrue(truncate(topic, 0, toOffset = 10L, newEpoch = 1), "Transport harness does not expose truncation.")
+        producer.send(topic, (10 until 20).map { message("k", "new-$it") })
+        val truncated = assertThrows<TruncatedPartitionException> {
+            withTimeout(readTimeout) {
+                source.read(topic, 0, ReadPosition.Resume.of(15L, leaderEpoch = 0)).first()
+            }
+        }
+        truncated.offset.assert().isEqualTo(15L)
+        truncated.leaderEpoch.assert().isEqualTo(0)
+        truncated.divergedAt.assert().isEqualTo(10L)
+        // Resuming with a null leader epoch still reads from the regrown partition.
+        read(topic, 0, ReadPosition.Resume.of(15L, leaderEpoch = null), 1).single().text.assert().isEqualTo("new-15")
+    }
+
+    @Test
+    fun `a read seeing a lower leader epoch on a recreated topic should fail with RecreatedTopicException`(): Unit =
+        runBlocking {
+            val topic = newTopic(1)
+            assumeTrue(setLeaderEpoch(topic, 0, 2), "Transport harness does not expose leader epochs.")
+            producer.send(topic, (0 until 3).map { message("k", "v-$it") })
+            assumeTrue(recreate(topic, 1), "Transport harness does not expose topic recreation.")
+            producer.send(topic, (0 until 5).map { message("k", "new-$it") })
+            val failure = assertThrows<RecreatedTopicException> {
+                withTimeout(readTimeout) {
+                    source.read(topic, 0, ReadPosition.Resume.of(2L, leaderEpoch = 2)).first()
+                }
+            }
+            failure.epoch.assert().isEqualTo(0)
+            failure.previous.assert().isEqualTo(2)
+        }
+
+    @Test
+    fun `a read past empty offsets should emit AdvancedTo`(): Unit = runBlocking {
+        val topic = newTopic(1)
+        producer.send(topic, message("k", "v-0"))
+        assumeTrue(advanceEmpty(topic, 0, 2L), "Transport harness does not expose empty-offset advancement.")
+        val signals = readSignals(topic, 0, ReadPosition.First.of(0L), 2)
+        (signals[0] as SourceMessage).offset.assert().isEqualTo(0L)
+        val advanced = signals[1] as AdvancedTo
+        advanced.next.assert().isEqualTo(3L)
     }
 }

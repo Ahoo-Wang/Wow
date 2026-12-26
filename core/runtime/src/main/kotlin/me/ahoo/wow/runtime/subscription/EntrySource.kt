@@ -16,6 +16,7 @@ package me.ahoo.wow.runtime.subscription
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.spi.StorageTimeoutException
@@ -28,7 +29,16 @@ import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.state.StateEventRecord
+import me.ahoo.wow.spi.transport.AdvancedTo
+import me.ahoo.wow.spi.transport.OffsetGapException
 import me.ahoo.wow.spi.transport.PartitionOffsets
+import me.ahoo.wow.spi.transport.PartitionedSource
+import me.ahoo.wow.spi.transport.ReadPosition
+import me.ahoo.wow.spi.transport.RecreatedTopicException
+import me.ahoo.wow.spi.transport.SourceGap
+import me.ahoo.wow.spi.transport.SourceGapException
+import me.ahoo.wow.spi.transport.SourceMessage
+import me.ahoo.wow.spi.transport.TruncatedPartitionException
 
 /**
  * One entry a [SubscriptionRuntime] hands its subscriptions: a committed [stream] at its [position] in the source's
@@ -46,6 +56,7 @@ internal class SourcedEntry(
     val published: StateEventRecord? = null,
     val message: Any? = null,
     val leaderEpoch: Int? = null,
+    val clearLeaderEpoch: Boolean = false,
 ) {
     /**
      * A log entry, whole: its position, stream and transport, which the primary constructor takes apart, as a topic's
@@ -90,7 +101,8 @@ internal interface EntrySource {
     fun requirePartition(partition: Int)
 
     /**
-     * The entries of [partition] after the sequence [after] (exclusive; null from the start); it never completes.
+     * The entries of [partition] starting from [from] (for the log, after `from.offset`, or from the beginning when 0);
+     * it never completes.
      *
      * What a record of a topic holds never throws out of the flow, nor out of [retryEntries] (#8127): a failure there
      * stops the partition's read, every aggregate of it waiting on the one record, with nothing an operator can skip.
@@ -102,7 +114,7 @@ internal interface EntrySource {
      * (such as its transport) is isolated to an [UndecodableMessage] for that aggregate at its version as well, so one
      * unreadable entry never stalls the partition for every other aggregate.
      */
-    fun tail(partition: Int, after: Long?): Flow<SourcedEntry>
+    fun tail(partition: Int, from: ReadPosition): Flow<SourcedEntry>
 
     /**
      * The checkpoint a subscription without one starts from in [partition], as [start] says. A
@@ -111,13 +123,6 @@ internal interface EntrySource {
      * find: it is asked for only once the partition is read ([StartSearch]).
      */
     suspend fun checkpointOf(start: SubscriptionStart, partition: Int): Long
-
-    /**
-     * The first retained offset of [partition] at or past [found], when [found] was found for a first read starting at
-     * [start]: [found] itself when the source drops nothing or still retains [found]; otherwise the earliest offset
-     * still retained, warned and observed as a trimmed start (#11056).
-     */
-    suspend fun retainedFrom(start: SubscriptionStart.At, found: Long, partition: Int): Long
 
     /**
      * How far [partition] reaches now, 0 when it holds nothing: a figure, what a partition opening behind catches up to
@@ -280,6 +285,82 @@ private fun movedReason(topic: String, parked: ParkedAggregate, now: Int): Strin
         "${parked.partition} from offset ${parked.fromPosition}, its later ones in partition $now, where they wait. " +
         "It cannot be retried: skip it once its earlier records are dealt with, or rebuild the projection."
 
+/**
+ * Re-scans [partition] of [topic] from [fromPosition] to before [end] for [parked]'s aggregate, requiring the exact
+ * parked record at [fromPosition] to still be present before decoding or version filtering. A missing starting offset
+ * (compaction, retention, or truncation affecting [fromPosition]), [SourceGap], or [SourceGapException] proving
+ * [fromPosition] is lost fails with [UnrecoverableException] so [ParkedRetryRun] marks the entry skip-only instead of
+ * silently dropping it; mid-scan gaps past an intact [fromPosition] are rethrown as retriable.
+ */
+@Suppress("LongParameterList")
+internal fun topicRetryEntries(
+    topic: String,
+    source: PartitionedSource,
+    partition: Int,
+    parked: ParkedAggregate,
+    fromPosition: Long,
+    end: Long,
+    entryOf: (SourceMessage) -> SourcedEntry,
+    accept: (SourcedEntry) -> Boolean,
+): Flow<SourcedEntry> = flow {
+    val key = parked.ref.toString()
+    var matchedStart = false
+    try {
+        source.read(topic, partition, ReadPosition.Resume.of(fromPosition), end).collect { signal ->
+            when (signal) {
+                is SourceGap -> throw UnrecoverableException(
+                    "Partition $partition of $topic no longer retains offset $fromPosition of ${parked.ref} " +
+                        "(gap ${signal.from}..${signal.next}): the parked record is gone.",
+                )
+                is AdvancedTo -> Unit
+                is SourceMessage -> {
+                    if (signal.key == key) {
+                        if (!matchedStart) {
+                            if (signal.offset != fromPosition) {
+                                throw UnrecoverableException(
+                                    "Partition $partition of $topic no longer holds offset $fromPosition of " +
+                                        "${parked.ref} (first record for it is at offset ${signal.offset}): " +
+                                        "the parked record was compacted or deleted.",
+                                )
+                            }
+                            matchedStart = true
+                        }
+                        val entry = entryOf(signal)
+                        if (accept(entry)) {
+                            emit(entry)
+                        }
+                    } else if (!matchedStart && signal.offset == fromPosition) {
+                        throw UnrecoverableException(
+                            "Offset $fromPosition of partition $partition of $topic no longer belongs to " +
+                                "${parked.ref}: the parked record is gone.",
+                        )
+                    }
+                }
+            }
+        }
+    } catch (gap: SourceGapException) {
+        if (!isLostFromPosition(gap, fromPosition, matchedStart)) {
+            throw gap
+        }
+        throw UnrecoverableException(
+            "Partition $partition of $topic lost offset $fromPosition of ${parked.ref}: ${gap.message}",
+        ).apply { initCause(gap) }
+    }
+    if (!matchedStart) {
+        throw UnrecoverableException(
+            "Partition $partition of $topic no longer holds offset $fromPosition of ${parked.ref}: " +
+                "the parked record was compacted or deleted.",
+        )
+    }
+}
+
+private fun isLostFromPosition(gap: SourceGapException, fromPosition: Long, matchedStart: Boolean): Boolean =
+    when (gap) {
+        is RecreatedTopicException -> true
+        is OffsetGapException -> fromPosition < gap.start || fromPosition >= gap.end
+        is TruncatedPartitionException -> !matchedStart || gap.divergedAt?.let { it <= fromPosition } == true
+    }
+
 /** The context's [log]. */
 internal class LogSource(private val log: EventLog) : EntrySource {
     override val name: String get() = "the log"
@@ -287,15 +368,13 @@ internal class LogSource(private val log: EventLog) : EntrySource {
     override fun requirePartition(partition: Int) =
         require(partition in 0 until log.partitions) { "The log has ${log.partitions} partitions." }
 
-    override fun tail(partition: Int, after: Long?): Flow<SourcedEntry> =
-        log.tail(partition, after).map(::entryOf)
+    override fun tail(partition: Int, from: ReadPosition): Flow<SourcedEntry> =
+        log.tail(partition, from.offset.takeIf { it > 0L }).map(::entryOf)
 
     override suspend fun checkpointOf(start: SubscriptionStart, partition: Int): Long = start.checkpointIn(
         log,
         partition
     )
-
-    override suspend fun retainedFrom(start: SubscriptionStart.At, found: Long, partition: Int): Long = found
 
     override suspend fun headOf(partition: Int): Long = log.head(partition) ?: 0L
 

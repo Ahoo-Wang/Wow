@@ -32,7 +32,8 @@ class TopicEnvelopeStreamTest : TopicSubscriptionsFixtures() {
         runBlocking {
             val partition = partitionOf("o-1")
             topics.publish(orderRecord("o-1", 1).copyWith(access = mapOf("tier" to "gold")))
-            val entry = TopicEntries(ORDER_TOPIC, topics, PARTITIONS).tail(partition, null).first()
+            val entry = TopicEntries(ORDER_TOPIC, topics, PARTITIONS)
+                .tail(partition, me.ahoo.wow.spi.transport.ReadPosition.First.of()).first()
             UndecodableMessage.isUndecodable(entry).assert().isTrue()
             entry.stream.ref.assert().isEqualTo(order("o-1"))
         }

@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.kafka
 
+import me.ahoo.wow.spi.causesOf
 import me.ahoo.wow.spi.transport.TransportRefusedException
 import me.ahoo.wow.spi.transport.TransportUnavailableException
 import org.apache.kafka.common.InvalidRecordException
@@ -75,14 +76,17 @@ internal object KafkaFailures {
     /** [failure] as what it says ([KafkaFailures]): unavailable, refused, or as it is. */
     fun translate(failure: Throwable): Throwable = when {
         isUnavailable(failure) -> TransportUnavailableException("Kafka is unavailable; retry later.", failure)
-        isAuthFailure(failure) -> TransportUnavailableException(
-            "Kafka refused the node's credentials or permissions (${failure.javaClass.simpleName}: " +
-                "${failure.message}); fix the node's Kafka security settings.",
-            failure,
-        )
+        isAuthFailure(failure) -> authUnavailable(failure, failure)
         isRefused(
             failure
         ) -> TransportRefusedException("Kafka refuses the record for good: ${failure.message}", failure)
-        else -> failure
+        else -> causesOf(failure).firstOrNull(::isAuthFailure)?.let { authUnavailable(failure, it) } ?: failure
     }
+
+    private fun authUnavailable(failure: Throwable, auth: Throwable): TransportUnavailableException =
+        TransportUnavailableException(
+            "Kafka refused the node's credentials or permissions (${auth.javaClass.simpleName}: " +
+                "${auth.message}); fix the node's Kafka security settings.",
+            failure,
+        )
 }

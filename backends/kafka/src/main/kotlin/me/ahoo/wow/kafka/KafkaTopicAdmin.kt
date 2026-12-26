@@ -257,9 +257,10 @@ class KafkaTopicAdmin(
                 }
             }
             replicas.mapValues { (topic, factor) ->
-                val minInsync = configs[ConfigResource(ConfigResource.Type.TOPIC, topic)]
-                    ?.get(MIN_INSYNC_REPLICAS)?.value()?.toIntOrNull()
-                TopicDurability(factor, minInsync ?: 1)
+                val config = configs[ConfigResource(ConfigResource.Type.TOPIC, topic)]
+                val minInsync = config?.get(MIN_INSYNC_REPLICAS)?.value()?.toIntOrNull()
+                val compacting = isCompacting(config?.get(TopicConfig.CLEANUP_POLICY_CONFIG)?.value())
+                TopicDurability(factor, minInsync ?: 1, compacting)
             }
         }
     }
@@ -290,11 +291,13 @@ class KafkaTopicAdmin(
                 val resources = replicas.keys.map { ConfigResource(ConfigResource.Type.TOPIC, it) }
                 admin.describeConfigs(resources).values().forEach { (resource, future) ->
                     val topic = resource.name()
-                    val minInsync = readTopicFuture(topic, denied, { firstAuthFailure = firstAuthFailure ?: it }) {
-                        future.get().get(MIN_INSYNC_REPLICAS)?.value()?.toIntOrNull() ?: 1
+                    val config = readTopicFuture(topic, denied, { firstAuthFailure = firstAuthFailure ?: it }) {
+                        future.get()
                     }
-                    if (minInsync != null) {
-                        readable[topic] = TopicDurability(replicas.getValue(topic), minInsync)
+                    if (config != null) {
+                        val minInsync = config.get(MIN_INSYNC_REPLICAS)?.value()?.toIntOrNull() ?: 1
+                        val compacting = isCompacting(config.get(TopicConfig.CLEANUP_POLICY_CONFIG)?.value())
+                        readable[topic] = TopicDurability(replicas.getValue(topic), minInsync, compacting)
                     }
                 }
             }
@@ -380,22 +383,32 @@ class KafkaTopicAdmin(
 }
 
 /**
- * What a write to a topic survives: its partitions' fewest replicas ([replicationFactor]) and the
- * replicas an `acks=all` write waits for ([minInsyncReplicas], the broker's 1 when the topic sets none). A record
- * acknowledged on a topic is durable once acknowledged only when both are at least 2: then losing one broker loses no
- * acknowledged write.
+ * What a write to a topic survives: its partitions' fewest replicas ([replicationFactor]), the replicas an `acks=all`
+ * write waits for ([minInsyncReplicas], the broker's 1 when the topic sets none), and whether the topic enables log
+ * compaction ([compacting]). A record acknowledged on a topic is durable once acknowledged only when both replica
+ * counts are at least 2: then losing one broker loses no acknowledged write.
  */
 @Poko
-internal class TopicDurability(val replicationFactor: Int, val minInsyncReplicas: Int) {
+internal class TopicDurability(
+    val replicationFactor: Int,
+    val minInsyncReplicas: Int,
+    val compacting: Boolean = false,
+) {
     /** Whether an acknowledged write survives the loss of one broker. */
     val survivesOneBroker: Boolean get() = replicationFactor >= DURABLE && minInsyncReplicas >= DURABLE
 
     companion object {
         /** A TopicDurability of the given fields; parameters added later come last, with a default. */
         @JvmStatic
-        fun of(replicationFactor: Int, minInsyncReplicas: Int): TopicDurability = TopicDurability(
+        @JvmOverloads
+        fun of(
+            replicationFactor: Int,
+            minInsyncReplicas: Int,
+            compacting: Boolean = false,
+        ): TopicDurability = TopicDurability(
             replicationFactor,
-            minInsyncReplicas
+            minInsyncReplicas,
+            compacting,
         )
 
         /** The replication factor and `min.insync.replicas` that "accepted is durable" rests on, at least. */

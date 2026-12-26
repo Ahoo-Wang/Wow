@@ -61,7 +61,8 @@ import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.transport.PartitionedSource
-import me.ahoo.wow.spi.transport.SourceMessage
+import me.ahoo.wow.spi.transport.ReadPosition
+import me.ahoo.wow.spi.transport.SourceSignal
 import me.ahoo.wow.spi.transport.TopicMessage
 import me.ahoo.wow.spi.transport.TransportUnavailableException
 import org.junit.jupiter.api.AfterEach
@@ -81,7 +82,7 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 class TopicInstantStartWaitTest {
     private val topics = InMemoryTopics(1).also { it.create(TOPIC, 1) }
-    private val source = StoppingAtGaps(topics)
+    private val source = TopicFaultSource(topics)
     private var topicSource: PartitionedSource = source
     private val baseCheckpoints = InMemoryCheckpointStore()
     private var checkpoints: CheckpointStore = baseCheckpoints
@@ -311,11 +312,15 @@ class TopicInstantStartWaitTest {
         topics.retain(TOPIC, 0, 3)
         val trimmedDuringScan = AtomicBoolean(false)
         topicSource = object : PartitionedSource by source {
-            override fun read(topic: String, partition: Int, from: Long, until: Long): Flow<SourceMessage> =
-                source.read(topic, partition, from, until).onCompletion {
-                    if (trimmedDuringScan.compareAndSet(false, true)) {
-                        topics.retain(TOPIC, 0, 10)
+            override fun read(topic: String, partition: Int, from: ReadPosition, until: Long?): Flow<SourceSignal> =
+                if (until != null) {
+                    source.read(topic, partition, from, until).onCompletion {
+                        if (trimmedDuringScan.compareAndSet(false, true)) {
+                            topics.retain(TOPIC, 0, 10)
+                        }
                     }
+                } else {
+                    source.read(topic, partition, from)
                 }
         }
 

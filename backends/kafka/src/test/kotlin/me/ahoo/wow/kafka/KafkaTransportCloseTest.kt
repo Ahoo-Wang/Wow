@@ -24,6 +24,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.spi.transport.ReadPosition
 import org.apache.kafka.clients.admin.Admin
 import org.apache.kafka.clients.consumer.CloseOptions
 import org.apache.kafka.clients.consumer.ConsumerRecords
@@ -107,7 +108,9 @@ class KafkaTransportCloseTest {
                 updateEndOffsets(mapOf(partition to 0L))
             }
             val source = KafkaPartitionedSource({ tail }, pollTimeout = 1.milliseconds, dispatcher = Dispatchers.IO)
-            val reading = async(Dispatchers.Default) { runCatching { source.read("orders", 0, 0).toList() } }
+            val reading = async(Dispatchers.Default) {
+                runCatching { source.read("orders", 0, ReadPosition.First.of()).toList() }
+            }
             tail.polling.await()
             source.close()
             tail.closed().assert().isTrue()
@@ -123,8 +126,8 @@ class KafkaTransportCloseTest {
             MockConsumer("earliest")
         })
         source.close()
-        assertThrows<IllegalStateException> { source.read("orders", 0, 0).toList() }
-        assertThrows<IllegalStateException> { source.read("orders", 0, 0, 10).toList() }
+        assertThrows<IllegalStateException> { source.read("orders", 0, ReadPosition.First.of()).toList() }
+        assertThrows<IllegalStateException> { source.read("orders", 0, ReadPosition.First.of(), 10).toList() }
         assertThrows<IllegalStateException> { source.partitions("orders") }
         assertThrows<IllegalStateException> { source.offsets("orders", 0) }
         made.assert().isZero()
@@ -250,8 +253,12 @@ class KafkaTransportCloseTest {
             dispatcher = Dispatchers.IO,
         )
         source.partitions("orders")
-        val readingOrders = async(Dispatchers.Default) { runCatching { source.read("orders", 0, 0).toList() } }
-        val readingPayments = async(Dispatchers.Default) { runCatching { source.read("payments", 0, 0).toList() } }
+        val readingOrders = async(Dispatchers.Default) {
+            runCatching { source.read("orders", 0, ReadPosition.First.of()).toList() }
+        }
+        val readingPayments = async(Dispatchers.Default) {
+            runCatching { source.read("payments", 0, ReadPosition.First.of()).toList() }
+        }
         failingTail.polling.await(UNWOKEN_SECONDS, TimeUnit.SECONDS).assert().isTrue()
         healthyTail.polling.await(UNWOKEN_SECONDS, TimeUnit.SECONDS).assert().isTrue()
 
@@ -329,7 +336,9 @@ class KafkaTransportCloseTest {
     fun `a topic's shared consumer closed should refuse a join, as a read that took it before the close makes`() {
         val shared = SharedTopicConsumer("orders", { MockConsumer("earliest") }, 1.milliseconds, Dispatchers.IO)
         shared.close()
-        assertThrows<IllegalStateException> { shared.join(0, 0) }.message.assert().contains("closed")
+        assertThrows<IllegalStateException> {
+            shared.join(0, ReadPosition.First.of())
+        }.message.assert().contains("closed")
     }
 
     @Test
@@ -359,7 +368,7 @@ class KafkaTransportCloseTest {
                 1.milliseconds,
                 Dispatchers.IO,
             )
-            val reader = checkNotNull(shared.join(0, 0))
+            val reader = checkNotNull(shared.join(0, ReadPosition.First.of()))
             making.await()
             // Nothing to wake yet: the close has to wait for the session, which closes the consumer it is given.
             val closing = async(Dispatchers.Default) {

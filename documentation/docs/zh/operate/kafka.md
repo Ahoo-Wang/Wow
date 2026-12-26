@@ -89,7 +89,7 @@ wow:
 
 | `ddl` | 启动时 |
 | --- | --- |
-| `auto`（默认） | 节点先用日志的分区数、`wow.kafka.topics.replication-factor`、`wow.kafka.topics.min-insync-replicas` 和 `wow.kafka.topics.configs.*` 创建缺失的主题，然后校验。它从不修改已存在的主题。`wow.kafka.topics.configs.*` 会应用到 `auto` 创建的每一个主题（命令主题、回执主题与状态主题一并适用），因此包含 `compact` 的 `cleanup.policy` 会被拒绝（压缩命令主题或回执主题会在不产生缺口的情况下丢弃未读消息）。`min-insync-replicas` 小于 1 或高于 `replication-factor` 会拒绝启动：每一次等待全部副本的写入都会失败。在开发模式之外，把 `replication-factor` 或 `min-insync-replicas` 设得低于 2 同样会拒绝启动，除非显式开启 `wow.kafka.topics.allow-single-replica: true`。 |
+| `auto`（默认） | 节点先用日志的分区数、`wow.kafka.topics.replication-factor`、`wow.kafka.topics.min-insync-replicas` 和 `wow.kafka.topics.configs.*` 创建缺失的主题，然后校验。它从不修改已存在的主题。`wow.kafka.topics.configs.*` 会应用到 `auto` 创建的每一个主题（命令主题、回执主题与状态主题一并适用），因此包含 `compact` 的 `cleanup.policy` 会被拒绝（日志压缩会在不产生缺口的情况下丢弃同一个键更早的记录，破坏命令、回执、状态事件的连续交付与停放重试）。`min-insync-replicas` 小于 1 或高于 `replication-factor` 会拒绝启动：每一次等待全部副本的写入都会失败。在开发模式之外，把 `replication-factor` 或 `min-insync-replicas` 设得低于 2 同样会拒绝启动，除非显式开启 `wow.kafka.topics.allow-single-replica: true`。 |
 | `validate` | 只要它的某个主题缺失，或者命令主题的分区数与日志不完全相同，节点就不启动。消息会列出每个这样的主题。以 `wow.ops.publish.enabled: true` 发布失败台账的服务，即使没有其他上下文调用它，也需要自己的命令主题，用于 ops 的 `wow.ledger.*` 操作；而在发布为 `auto`（默认）且节点不接收命令时，`validate` 不把该命令主题列入必需项，缺失时改为发出警告并在没有台账命令的情况下运行（检查它是否存在仍需对该主题的 `DESCRIBE` 权限，否则可设 `wow.ops.publish.enabled: false`）。它还会检查类路径上每个带有契约且会决策命令的对端上下文的命令主题——因为网关可能把请求转发给其中任意一个，而不只限于本节点主动发送的目标——且从不创建这些主题；当它的某个 Saga 可能向另一个上下文发送命令时（见上面的主题表），无论 Saga 是否处理这些命令的拒绝，它还需要自己的回执主题：没有处理函数接收的拒绝会停放 Saga 的聚合（[编写 Saga](../guide/sagas#handle-a-rejection)）。它不检查本上下文要写的回执主题：那些是给它发命令的上下文的主题，它的契约并不列出它们。 |
 | `none` | 节点不创建也不校验它的主题：主题由别人管理。但接收某个上下文命令的节点，在该命令主题缺失或分区数与日志不同时仍拒绝启动。 |
 
@@ -105,7 +105,7 @@ kafka-topics --bootstrap-server kafka:9092 --create --topic wow.eshop-ordering.o
 
 ## 持久性 {#durability}
 
-上下文的命令主题、回执主题和已发布状态主题上已确认的记录，都必须挺过一个 broker 的丢失：否则已接收的命令会丢失、被拒命令的 `@OnRejected` 永远不会运行，或者读取发布流的一方会漏掉版本（发送方已经推进了自己的偏移量或检查点，不会再发一遍）。只有当主题的副本数和 `min.insync.replicas` 都至少为 2 时才成立。在开发模式之外（`wow.dev-profiles` 中的 profile——默认为 `dev` 和 `local`——均未激活时），只要配置会创建低于此要求的主题（`wow.kafka.topics.replication-factor` 或 `wow.kafka.topics.min-insync-replicas` 小于 2），或者节点上下文已存在的任一命令主题的副本数或 `min.insync.replicas` 小于 2，节点都会在启动时拒绝启动。若在非开发环境中刻意采用单副本部署，可显式设置 `wow.kafka.topics.allow-single-replica: true`，改为记录 `WARN` 警告并放行启动。在开发模式之外，对于上下文读取的已存在回执主题和发布的已存在状态主题，若副本数或 `min.insync.replicas` 小于 2，节点会在启动时记录指明该主题和这两个值的 `WARN` 警告而不拒绝启动（设置 `wow.kafka.topics.allow-single-replica: true` 时也照常警告）；调整时先提高副本数、再提高 `min.insync.replicas`，避免中途 `acks=all` 写入失败。检查每个主题的 `min.insync.replicas` 会调用 `describeConfigs`，需要服务命令主题、回执主题和已发布状态主题上的 `DESCRIBE_CONFIGS` 权限：`READ` 和 `WRITE` 只蕴含 `DESCRIBE`，不包含 `DESCRIBE_CONFIGS`。节点会把命令主题与回执主题、已发布状态主题分开查询，并按主题逐个读取回执与状态主题的配置，因此在某一个回执或状态主题上缺少 `DESCRIBE_CONFIGS` 权限不会跳过对命令主题或其他可读回执与状态主题的检查。当 Kafka 拒绝 `describeConfigs` 调用时，节点会记录一条指明 `DESCRIBE_CONFIGS` 和被拒主题的 `WARN` 日志，并在不校验这些主题持久性的情况下继续运行。
+上下文的命令主题、回执主题和已发布状态主题上已确认的记录，都必须挺过一个 broker 的丢失：否则已接收的命令会丢失、被拒命令的 `@OnRejected` 永远不会运行，或者读取发布流的一方会漏掉版本（发送方已经推进了自己的偏移量或检查点，不会再发一遍）。只有当主题的副本数和 `min.insync.replicas` 都至少为 2 时才成立。在开发模式之外（`wow.dev-profiles` 中的 profile——默认为 `dev` 和 `local`——均未激活时），只要配置会创建低于此要求的主题（`wow.kafka.topics.replication-factor` 或 `wow.kafka.topics.min-insync-replicas` 小于 2），或者节点上下文已存在的任一命令主题的副本数或 `min.insync.replicas` 小于 2，节点都会在启动时拒绝启动。若在非开发环境中刻意采用单副本部署，可显式设置 `wow.kafka.topics.allow-single-replica: true`，改为记录 `WARN` 警告并放行启动。在开发模式之外，对于上下文读取的已存在回执主题和发布的已存在状态主题，若副本数或 `min.insync.replicas` 小于 2，节点会在启动时记录指明该主题和这两个值的 `WARN` 警告而不拒绝启动（设置 `wow.kafka.topics.allow-single-replica: true` 时也照常警告）；调整时先提高副本数、再提高 `min.insync.replicas`，避免中途 `acks=all` 写入失败。在开发模式之外，启动还会拒绝任何 `cleanup.policy` 包含 `compact` 的已存在命令主题（不能用 `wow.kafka.topics.allow-single-replica` 放行），并对 `cleanup.policy` 包含 `compact` 的已存在回执主题和已发布状态主题记录 `WARN` 警告：请改用 `cleanup.policy=delete` 配合保留期。检查每个主题的 `min.insync.replicas` 和 `cleanup.policy` 会调用 `describeConfigs`，需要服务命令主题、回执主题和已发布状态主题上的 `DESCRIBE_CONFIGS` 权限：`READ` 和 `WRITE` 只蕴含 `DESCRIBE`，不包含 `DESCRIBE_CONFIGS`。节点会把命令主题与回执主题、已发布状态主题分开查询，并按主题逐个读取回执与状态主题的配置，因此在某一个回执或状态主题上缺少 `DESCRIBE_CONFIGS` 权限不会跳过对命令主题或其他可读回执与状态主题的检查。当 Kafka 拒绝 `describeConfigs` 调用时，节点会记录一条指明 `DESCRIBE_CONFIGS` 和被拒主题的 `WARN` 日志，并在不校验这些主题持久性的情况下继续运行。
 
 无论 `wow.kafka.properties` 怎么设，生产者都是幂等的，并等待所有同步副本确认（`acks=all`）。在一次发送中，同一聚合的下一条消息要等前一条被确认后才交给 broker。被 Kafka 永久拒绝的消息，无论是客户端还是 broker 拒绝的，都不会被该聚合之后的消息越过：同一次发送中排在它之后的消息不会写入，这次发送失败。不同聚合的消息一起发送。
 
@@ -145,7 +145,7 @@ kafka-topics --bootstrap-server kafka:9092 --create --topic wow.eshop-ordering.o
 
 无论哪种，缺口都会记为一条错误，并计入指标 `wow.subscription.offset.gaps`；为它设置报警。每个主题的保留时间都要长于任何订阅可能落后的时间。
 
-**第一次读不算缺口。** 从头读主题的订阅或摄入，在还没有检查点的分区上从最早保留的偏移量开始，不论 `wow.kafka.offset-gap` 怎么设：在那之前就被删除的记录，本来就轮不到它读。节点会报出它从哪里开始，每个分区一次：一条告警，写明主题、分区和偏移量（分区打开读取之前起点又往后移的，再告警一次），并计入指标 `wow.subscription.trimmed.starts`。从某个时刻开始的订阅，如果查找该时刻时停在最早保留的偏移量且该偏移量大于 0，或开始读取前保留策略越过了找到的偏移量，也以同样方式报出：该时刻之后写入的记录，可能在它读到之前就已被删除。这样建起来的投影缺少已被删除的内容；在摄入第一次读到之前就被删除的命令不会执行，尽管发送方得到过 `accepted`；被删除的回执也不会送到等它的处理函数。要让后来的读取方拿到更多，就把主题保留得更久。这个偏移量在读取任何记录之前就保存为订阅的检查点；对于从头开始或从某个时刻开始的订阅，开始读取之前（包括排队等待 `wow.subscription.max-catch-ups` 许可，默认 2 个，之后）还会再问一次起点，所以首次读取前保留策略继续删除会把起点往前移，而不会停在缺口。一旦开始读取，或在排队期间发生重启或分区移交（此时已能看到保存的检查点），读到之前被删除的都是缺口，服务在处理第一条记录之前就停下的也一样。读取方服务没有任何节点运行时给主题增加的分区同样没有检查点，所以节点再次启动之前从中删除的内容计为从保留处开始，而不是缺口。
+**第一次读不算缺口。** 从头读主题的订阅或摄入，在还没有检查点的分区上从最早保留的偏移量开始，不论 `wow.kafka.offset-gap` 怎么设：在那之前就被删除的记录，本来就轮不到它读。节点会报出它从哪里开始，每个分区一次：一条告警，写明主题、分区和偏移量（分区打开读取之前起点又往后移的，再告警一次），并计入指标 `wow.subscription.trimmed.starts`。从某个时刻开始的订阅，如果查找该时刻时停在最早保留的偏移量且该偏移量大于 0，或开始读取前保留策略越过了找到的偏移量，也以同样方式报出：该时刻之后写入的记录，可能在它读到之前就已被删除。这样建起来的投影缺少已被删除的内容；在摄入第一次读到之前就被删除的命令不会执行，尽管发送方得到过 `accepted`；被删除的回执也不会送到等它的处理函数。要让后来的读取方拿到更多，就把主题保留得更久。这个偏移量在读取任何记录之前就保存为订阅的检查点，首次读取以 `ReadPosition.First` 开始：若在开始读取之前（包括排队等待 `wow.subscription.max-catch-ups` 许可，默认 2 个，期间）保留策略继续后移，源会发出 `SourceGap` 推进检查点并告警而不计作偏移量缺口，收到首条信号后转为 `ReadPosition.Resume`。一旦开始读取，或在排队期间发生重启或分区移交（此时已能看到保存的检查点），读到之前被删除的都是缺口，服务在处理第一条记录之前就停下的也一样。读取方服务没有任何节点运行时给主题增加的分区同样没有检查点，所以节点再次启动之前从中删除的内容计为从保留处开始，而不是缺口。
 
 所以新服务读取开头已被删除的主题时不需要 `earliest`，即使各分区排队等读时保留策略还在继续删除；在短保留期的长追赶中途重启、移交分区或打开后读取持续失败，且尚未读到第一条记录时，仍可能停在缺口。若服务跨重启追赶耗时超过保留期，调大该主题的保留（`retention.ms`，设了 `retention.bytes` 的也要调大）。曾为此留在 `earliest` 的，把它改回 `fail`：`earliest` 连真正的丢失也会越过。检查点早于最早保留偏移量的订阅，仍要靠它才能继续。
 
@@ -174,9 +174,9 @@ Subscription <subscription> of group <group> partition <partition> received sequ
 
 **停放条目与 unclean leader 选举。** 订阅在旧主题里停放的聚合不会挡住新主题里的任何记录：它的条目只能跳过，原因写明它指向的是先前那个主题的偏移量，跳过它也不会丢掉之后读到的任何内容。该聚合如果在新主题里再次失败，新的停放会替换那个条目，并记录一条告警，写明被替换的条目，并说明它在旧主题里拦下的内容已随那个主题而去；新的停放照常显示，按重试规格重试，也可以发起请求。主题订阅停放的条目显示在它所读 incarnation 的分组之下，按各部分给出：`service` 为 `<service>`，`group` 为 `topic:<topic>`，`incarnation` 为 `<主题 id>`，`/wow/ops/subscriptions`、`/wow/ops/parked` 与 webhook 都一样，`wow.subscription.parked.aggregates` 上则是它的 `wow.group` 与 `wow.incarnation`；订阅加入新的 incarnation 之后，它的所有条目（在旧 incarnation 里停放的也在内）都显示在新 incarnation 的分组之下。
 
-`wow.kafka.offset-gap` 只决定早于分区最早保留偏移量的那种偏移量。因 unclean leader 选举（`unclean.leader.election.enable`）而被截断的分区，同样会在正在进行的读取的偏移量之前结束，这次读取也同样结束，无论这个选项怎么设；只有等分区再次包含这个偏移量时，读取才会重新放置，因此这期间写在该偏移量之下的记录不会被读到。unclean 选举会丢弃 Kafka 已经确认过的记录，这超出了 Kafka 自身所保证的范围。读取主题 id 需要该主题的 `DESCRIBE` 权限，`READ` 已经包含它。
+`wow.kafka.offset-gap` 只决定早于分区最早保留偏移量的那种偏移量。当主题上报了代（incarnation）时，续读还会把持久化的 leader epoch 传给 Kafka 的 `seek`（KIP-320），因此因 unclean leader 选举（`unclean.leader.election.enable`）而被截断的分区——即便之后又长回并超过检查点偏移量——无论 `wow.kafka.offset-gap` 怎么设，都会仅让该分区以 `TruncatedPartitionException` 结束。`wow.kafka.offset-gap: earliest` 不会清除 `TruncatedPartitionException`；核查丢失或被重写的数据后，按上文 `LeaderEpochRegressionException` 相同的停服、导出、删除步骤移除 `wow_checkpoint` 中受影响分区的检查点行，并为那次启动将 `wow.subscriptions.[<context>.<name>].start` 设为 `beginning` 或 `end`。结束在读取偏移量之前的分区同样以 `OffsetGapException` 结束。停放重试同样要求停放时记下的精确偏移量仍在主题中：若被日志压缩、保留期或截断移走，重试会把该停放标为 `skipOnly`，而不是悄悄跳过被停放的记录。unclean 选举会丢弃 Kafka 已经确认过的记录，这超出了 Kafka 自身所保证的范围。读取主题 id 需要该主题的 `DESCRIBE` 权限，`READ` 已经包含它。
 
-要恢复因缺口而停下的订阅，设置 `wow.kafka.offset-gap: earliest` 并重启它的节点：读取从最早保留的偏移量继续。跳过的区间对这个订阅来说就丢失了，并仍计入 `wow.subscription.offset.gaps`。之后把这个选项改回 `fail`，以保持严格的默认行为。如果这种丢失不可接受，而发布过的内容在别处仍然完整，就改为用一个新的订阅名重建。
+要恢复因保留期缺口而停下的订阅，设置 `wow.kafka.offset-gap: earliest` 并重启它的节点：读取发出 `SourceGap`，将检查点推进并保存到最早保留偏移量（即使分区已清空也是如此），然后从那里继续。跳过的区间对这个订阅来说就丢失了，并仍计入 `wow.subscription.offset.gaps`。之后把这个选项改回 `fail`，以保持严格的默认行为。如果这种丢失不可接受，而发布过的内容在别处仍然完整，就改为用一个新的订阅名重建。
 
 主题里也可能有 Wow 读不了的记录：
 
@@ -203,7 +203,7 @@ broker 当时没有给出主题 id 时保存的检查点不带代：即分组 `t
 
 ### 手工挪动或删除检查点 {#move-or-drop-a-checkpoint-by-hand}
 
-谁也不要手工改写 Wow 的表：所有保证都以此为前提。这里只要一个条件写错，就会略过一段日志，或让 Saga 与 Reactor 重做一遍。但有三种情形会让订阅停住，又没有别的出路：[leader epoch 回退](#reading-other-contexts-streams)、[检查点没有主题 id](#checkpoints-of-no-incarnation)、[日志恢复到了检查点之前](./backup#when-checkpoints-are-ahead-of-the-log)。文档只为这三种给出语句，到 10.1.0 有了取代它们的运维命令为止（[#8879](https://github.com/Ahoo-Wang/Wow/issues/8879)）。每一种都这样做：
+谁也不要手工改写 Wow 的表：所有保证都以此为前提。这里只要一个条件写错，就会略过一段日志，或让 Saga 与 Reactor 重做一遍。但有四种情形会让订阅停住，又没有别的出路：[leader epoch 回退](#reading-other-contexts-streams)、[broker 日志截断（`TruncatedPartitionException`）](#reading-other-contexts-streams)、[检查点没有主题 id](#checkpoints-of-no-incarnation)、[日志恢复到了检查点之前](./backup#when-checkpoints-are-ahead-of-the-log)。文档只为这四种给出语句，到 10.1.0 有了取代它们的运维命令为止（[#8879](https://github.com/Ahoo-Wang/Wow/issues/8879)）。每一种都这样做：
 
 1. **停下服务的所有节点。** 仍在运行的节点会用自己的位置盖掉你改的。
 2. **导出该服务的检查点**，并保存好这个文件：别处没有记录每个订阅读到了哪里。PostgreSQL 上，在 `psql` 里执行 `\copy (SELECT * FROM wow_checkpoint WHERE service = '<service>') TO 'wow_checkpoint.csv' CSV HEADER`。MongoDB 上执行 `mongoexport --uri "<uri>" --db "<database>" --collection wow_checkpoint --query '{"service": "<service>"}' --out wow_checkpoint.json`。

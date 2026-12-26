@@ -24,6 +24,8 @@ class TopicDurabilityTest {
             durability
         ).isEqualTo(TopicDurability.of(3, 2)).isNotEqualTo(TopicDurability.of(1, 1))
         durability.hashCode().assert().isEqualTo(TopicDurability.of(3, 2).hashCode())
-        durability.toString().assert().isEqualTo("TopicDurability(replicationFactor=3, minInsyncReplicas=2)")
+        durability.toString().assert()
+            .isEqualTo("TopicDurability(replicationFactor=3, minInsyncReplicas=2, compacting=false)")
+        TopicDurability.of(3, 2, compacting = true).compacting.assert().isTrue()
     }
 }

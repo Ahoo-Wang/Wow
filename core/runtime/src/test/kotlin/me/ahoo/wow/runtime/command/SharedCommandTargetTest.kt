@@ -69,7 +69,8 @@ class SharedCommandTargetTest {
         runBlocking {
             sender.send(Command("first", "first", AggregateType("peer", "alpha").ref("t", "a"), Refresh("ok")))
             sender.send(Command("second", "second", AggregateType("peer", "beta").ref("t", "b"), Refresh("ok")))
-            val sent = topics.read(sender.topicOf("peer"), 0, 0).take(2).toList()
+            val sent = topics.read(sender.topicOf("peer"), 0, me.ahoo.wow.spi.transport.ReadPosition.First.of())
+                .take(2).toList().filterIsInstance<me.ahoo.wow.spi.transport.SourceMessage>()
             sent.map {
                 CommandMessages.commandOf(
                     EnvelopeCodec.decode(it.value)

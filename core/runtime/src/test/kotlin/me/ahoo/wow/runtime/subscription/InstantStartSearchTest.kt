@@ -109,9 +109,9 @@ class InstantStartSearchTest {
             return whole.headOf(partition)
         }
 
-        override fun tail(partition: Int, after: Long?): Flow<SourcedEntry> {
-            if (partition == 0) tails += after
-            return whole.tail(partition, after)
+        override fun tail(partition: Int, from: me.ahoo.wow.spi.transport.ReadPosition): Flow<SourcedEntry> {
+            if (partition == 0) tails += from.offset.takeIf { it > 0L }
+            return whole.tail(partition, from)
         }
     }
 

@@ -18,7 +18,7 @@ import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.observation.Observation
 
 /** An entry's place in a [SubscriptionWorker]'s window: [done] once it completed, with its optional [leaderEpoch]. */
-internal class LaneSlot(val sequence: Long, val leaderEpoch: Int? = null) {
+internal class LaneSlot(val sequence: Long, val leaderEpoch: Int? = null, val clearLeaderEpoch: Boolean = false) {
     var done = false
 }
 

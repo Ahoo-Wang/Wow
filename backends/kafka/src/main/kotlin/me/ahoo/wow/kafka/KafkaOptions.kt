@@ -38,7 +38,7 @@ import kotlin.time.Duration.Companion.seconds
  *   `group.remote.assignor` so `wakeup()` interrupts placement offsets too), and commits nothing ([consumerConfig]):
  *   the runtime assigns partitions by its leases and keeps the offsets in its checkpoint store; it resets no offset on
  *   its own (`auto.offset.reset=none`): a read whose offset is no longer retained is an offset gap, which the source
- *   handles by its [OffsetGapPolicy];
+ *   handles by its [me.ahoo.wow.spi.transport.OffsetGapPolicy];
  *   asking about a topic never creates it (`allow.auto.create.topics=false`), so a topic is made only by its owner,
  *   by an operator or by `wow.kafka.ddl=auto`, with the partitions it needs;
  *   it reads only committed records (`isolation.level=read_committed`), so aborted transactions of foreign

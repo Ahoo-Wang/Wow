@@ -281,3 +281,5 @@ me.ahoo.wow.spi.timer.TimerStatus.PARKED=parked
 me.ahoo.wow.spi.transport.EnvelopeKind.STATE_EVENT=state-event
 me.ahoo.wow.spi.transport.EnvelopeKind.COMMAND=command
 me.ahoo.wow.spi.transport.EnvelopeKind.COMMAND_RECEIPT=command-receipt
+me.ahoo.wow.spi.transport.OffsetGapPolicy.FAIL=fail
+me.ahoo.wow.spi.transport.OffsetGapPolicy.EARLIEST=earliest

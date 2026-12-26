@@ -17,7 +17,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.flow.transformWhile
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
@@ -37,7 +36,8 @@ import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.PartitionedSource
-import me.ahoo.wow.spi.transport.SourceMessage
+import me.ahoo.wow.spi.transport.ReadPosition
+import me.ahoo.wow.spi.transport.SourceSignal
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CopyOnWriteArrayList
@@ -213,24 +213,27 @@ class CommandIntakeRecreatedTopicTest : CommandIntakeFixtures() {
         override suspend fun offsets(topic: String, partition: Int): PartitionOffsets =
             current.offsets(topic, partition)
 
-        override fun read(topic: String, partition: Int, from: Long): Flow<SourceMessage> = channelFlow {
-            val bound = current
-            launch {
-                while (bound === current) {
-                    delay(2)
-                }
-                throw IllegalStateException("Topic $topic was deleted.")
-            }
-            bound.read(topic, partition, from).collect { send(it) }
-        }
-
-        override fun read(topic: String, partition: Int, from: Long, until: Long): Flow<SourceMessage> =
-            if (from >= until) {
+        override fun read(topic: String, partition: Int, from: ReadPosition, until: Long?): Flow<SourceSignal> =
+            if (until != null && from.offset >= until) {
                 emptyFlow()
             } else {
-                read(topic, partition, from).transformWhile { message ->
-                    if (message.offset < until) emit(message)
-                    message.offset < until - 1
+                channelFlow {
+                    val bound = current
+                    val watcher = if (until == null) {
+                        launch {
+                            while (bound === current) {
+                                delay(2)
+                            }
+                            throw IllegalStateException("Topic $topic was deleted.")
+                        }
+                    } else {
+                        null
+                    }
+                    try {
+                        bound.read(topic, partition, from, until).collect { send(it) }
+                    } finally {
+                        watcher?.cancel()
+                    }
                 }
             }
     }

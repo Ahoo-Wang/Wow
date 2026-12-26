@@ -68,7 +68,8 @@ import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.transport.PartitionedSource
-import me.ahoo.wow.spi.transport.SourceMessage
+import me.ahoo.wow.spi.transport.ReadPosition
+import me.ahoo.wow.spi.transport.SourceSignal
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import java.time.Instant
@@ -336,8 +337,14 @@ class InstantStartActivationTest {
                 if (after == null) gatedScan(memory.tail(partition, null)) else memory.tail(partition, after)
         }
         val gatedSource = object : PartitionedSource by topics {
-            override fun read(topic: String, partition: Int, from: Long, until: Long): Flow<SourceMessage> =
-                gatedScan(topics.read(topic, partition, from, until))
+            override fun read(topic: String, partition: Int, from: ReadPosition, until: Long?): Flow<SourceSignal> =
+                if (until != null) {
+                    gatedScan(
+                        topics.read(topic, partition, from, until)
+                    )
+                } else {
+                    topics.read(topic, partition, from)
+                }
         }
         val topicAudited = CopyOnWriteArrayList<String>()
         sharedSearchNode(gatedLog, gatedSource, topics, topicAudited).start()

@@ -44,7 +44,8 @@ import me.ahoo.wow.spi.state.StateEventRecord
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.PartitionedSource
-import me.ahoo.wow.spi.transport.SourceMessage
+import me.ahoo.wow.spi.transport.ReadPosition
+import me.ahoo.wow.spi.transport.SourceSignal
 import me.ahoo.wow.spi.transport.TransportUnavailableException
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.params.ParameterizedTest
@@ -76,9 +77,9 @@ class TopicReaderMetricsTest {
             return topics.offsets(topic, partitions)
         }
 
-        override fun read(topic: String, partition: Int, from: Long): Flow<SourceMessage> = flow {
+        override fun read(topic: String, partition: Int, from: ReadPosition, until: Long?): Flow<SourceSignal> = flow {
             reads.await()
-            emitAll(topics.read(topic, partition, from))
+            emitAll(topics.read(topic, partition, from, until))
         }
     }
     private val manifest = salesManifest()

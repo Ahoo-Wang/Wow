@@ -41,6 +41,7 @@ import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.sink.PreparableSink
 import me.ahoo.wow.spi.subscription.FailureClass
 import me.ahoo.wow.spi.transport.PartitionOffsets
+import me.ahoo.wow.spi.transport.ReadPosition
 import me.ahoo.wow.spi.transport.TransportUnavailableException
 import org.junit.jupiter.api.Test
 import java.time.Clock
@@ -260,8 +261,8 @@ class PreparableSinkUnitCoverageTest {
             override val name: String = "topic wow.shop.order.state"
             override val topic: String = "wow.shop.order.state"
             override fun requirePartition(partition: Int) = require(partition == 0)
-            override fun tail(partition: Int, after: Long?): Flow<SourcedEntry> = flow {
-                if ((after ?: 0L) < 1L) emit(entry)
+            override fun tail(partition: Int, from: ReadPosition): Flow<SourcedEntry> = flow {
+                if (from.offset < 1L) emit(entry)
                 awaitCancellation()
             }
 
@@ -269,8 +270,6 @@ class PreparableSinkUnitCoverageTest {
                 if (!allowTold.get()) throw TransportUnavailableException("leader unavailable")
                 return 0L
             }
-
-            override suspend fun retainedFrom(start: SubscriptionStart.At, found: Long, partition: Int): Long = found
 
             override suspend fun headOf(partition: Int): Long = 1L
             override suspend fun offsetsOf(partitions: Collection<Int>): Map<Int, PartitionOffsets> =

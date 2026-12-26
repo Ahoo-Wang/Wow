@@ -67,7 +67,7 @@ class TopicBeginningsTest {
     enum class Read { STREAM, COMMANDS, RECEIPTS }
 
     private val topics = InMemoryTopics(1).also { it.create(TOPIC, 1) }
-    private val source = StoppingAtGaps(topics)
+    private val source = TopicFaultSource(topics)
     private val checkpoints = InMemoryCheckpointStore()
     private val observed = CopyOnWriteArrayList<ObservedEvent>()
 

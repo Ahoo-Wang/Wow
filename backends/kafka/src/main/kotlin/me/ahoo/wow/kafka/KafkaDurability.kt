@@ -17,6 +17,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withTimeout
 import me.ahoo.wow.spi.causesOf
 import me.ahoo.wow.spi.config.WowConfigurationException
+import org.apache.kafka.common.config.TopicConfig
 import org.slf4j.LoggerFactory
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
@@ -59,12 +60,27 @@ internal class KafkaDurability(
     }
 
     /**
-     * Checks the command topics [durability] reads: outside development, refuses startup when any topic does not
-     * survive one broker's loss unless [allowSingleReplica] is enabled, in which case warnings are returned.
+     * Checks the command topics [durability] reads: outside development, refuses startup when any topic enables log
+     * compaction (never overridable by [allowSingleReplica]) or does not survive one broker's loss unless
+     * [allowSingleReplica] is enabled, in which case warnings are returned.
      */
     fun warnings(durability: Map<String, TopicDurability>): List<String> {
         if (dev) {
             return emptyList()
+        }
+        val compacting = durability.filterValues { it.compacting }.keys.sorted()
+        if (compacting.isNotEmpty()) {
+            val detail = compacting.joinToString(" ") { topic ->
+                "Command topic $topic has ${TopicConfig.CLEANUP_POLICY_CONFIG} containing compact: log compaction " +
+                    "drops earlier commands for an aggregate without a gap, silently losing unread commands."
+            }
+            throw WowConfigurationException(
+                TopicConfig.CLEANUP_POLICY_CONFIG,
+                TopicConfig.CLEANUP_POLICY_COMPACT,
+                detail,
+                "Change ${TopicConfig.CLEANUP_POLICY_CONFIG} to delete on ${compacting.joinToString()} before " +
+                    "starting the node.",
+            )
         }
         val messages = durability.filterValues { !it.survivesOneBroker }.map { (topic, it) ->
             "Command topic $topic has replication factor ${it.replicationFactor} and min.insync.replicas " +
@@ -87,17 +103,29 @@ internal class KafkaDurability(
 
     /**
      * Checks the receipts and published state topics [durability] reads: outside development, warns about each topic
-     * that does not survive one broker's loss and never refuses startup.
+     * that enables log compaction or does not survive one broker's loss, and never refuses startup.
      */
     fun advisoryWarnings(durability: Map<String, TopicDurability>): List<String> {
         if (dev) {
             return emptyList()
         }
-        return durability.filterValues { !it.survivesOneBroker }.map { (topic, it) ->
-            "Topic $topic has replication factor ${it.replicationFactor} and min.insync.replicas " +
-                "${it.minInsyncReplicas}: what it acknowledged can be lost with one broker, and nobody sends it " +
-                "again. Raise its replication factor, then its min.insync.replicas, to at least " +
-                "${TopicDurability.DURABLE}."
+        return buildList {
+            durability.filterValues { !it.survivesOneBroker }.forEach { (topic, it) ->
+                add(
+                    "Topic $topic has replication factor ${it.replicationFactor} and min.insync.replicas " +
+                        "${it.minInsyncReplicas}: what it acknowledged can be lost with one broker, and nobody sends " +
+                        "it again. Raise its replication factor, then its min.insync.replicas, to at least " +
+                        "${TopicDurability.DURABLE}.",
+                )
+            }
+            durability.filterValues { it.compacting }.forEach { (topic, _) ->
+                add(
+                    "Topic $topic enables log compaction (${TopicConfig.CLEANUP_POLICY_CONFIG} contains compact): " +
+                        "compaction drops earlier records of an aggregate without a gap, breaking contiguous " +
+                        "state-event delivery, receipts, and parked retries. Set " +
+                        "${TopicConfig.CLEANUP_POLICY_CONFIG}=delete on the topic.",
+                )
+            }
         }
     }
 
@@ -118,7 +146,7 @@ internal class KafkaDurability(
         return runQuietly(
             what = "The durability of ${topics.sorted().joinToString()}",
             grant = "grant DESCRIBE_CONFIGS on the service's command topics so startup can verify their " +
-                "replication factor and min.insync.replicas",
+                "replication factor, min.insync.replicas, and ${TopicConfig.CLEANUP_POLICY_CONFIG}",
             timeout = timeout,
             warnOnFailure = !allowSingleReplica,
             read = { read(topics) },
@@ -210,7 +238,7 @@ internal class KafkaDurability(
         internal val CHECK_TIMEOUT: Duration = 10.seconds
         private const val ADVISORY_GRANT =
             "grant DESCRIBE_CONFIGS on the service's receipts and published state topics so startup can verify their " +
-                "replication factor and min.insync.replicas"
+                "replication factor, min.insync.replicas, and ${TopicConfig.CLEANUP_POLICY_CONFIG}"
         private const val AUTO_CREATE_WARNING =
             "Kafka broker has auto.create.topics.enable=true: the broker auto-creates missing topics at " +
                 "num.partitions, so any client can create a Wow topic with a non-Wow partition count. " +

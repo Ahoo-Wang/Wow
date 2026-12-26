@@ -22,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -29,6 +30,8 @@ import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.spi.causesOf
 import me.ahoo.wow.spi.transport.PartitionOffsets
+import me.ahoo.wow.spi.transport.ReadPosition
+import me.ahoo.wow.spi.transport.SourceMessage
 import me.ahoo.wow.spi.transport.TransportUnavailableException
 import org.apache.kafka.clients.consumer.CloseOptions
 import org.apache.kafka.clients.consumer.Consumer
@@ -61,7 +64,7 @@ class KafkaPartitionedSourceLifecycleTest {
             dispatcher = Dispatchers.IO,
         )
         val pollFailure = assertThrows<TransportUnavailableException> {
-            runBlocking { source.read("orders", 0, 0L, 10L).toList() }
+            runBlocking { source.read("orders", 0, ReadPosition.First.of(), 10L).toList() }
         }
         causesOf(pollFailure).any {
             it is TimeoutException && it.message == "metadata fetch timed out"
@@ -92,7 +95,7 @@ class KafkaPartitionedSourceLifecycleTest {
             verify(exactly = 1) { consumer.close(any<CloseOptions>()) }
         }
 
-        verifyCancelledCreationCloses { source -> source.read("orders", 0, 0L, 10L).toList() }
+        verifyCancelledCreationCloses { source -> source.read("orders", 0, ReadPosition.First.of(), 10L).toList() }
     }
 
     @Test
@@ -112,7 +115,8 @@ class KafkaPartitionedSourceLifecycleTest {
             pollTimeout = 50.milliseconds,
             dispatcher = Dispatchers.IO,
         )
-        val polled = pollSource.read("orders", 0, 0L, 2L).toList()
+        val polled = pollSource.read("orders", 0, ReadPosition.First.of(), 2L)
+            .filterIsInstance<SourceMessage>().toList()
         polled.map { it.offset }.assert().containsExactly(0L, 1L)
         verify(exactly = 1) { pollConsumer.close(any<CloseOptions>()) }
     }
@@ -192,7 +196,7 @@ class KafkaPartitionedSourceLifecycleTest {
                 pollTimeout = 50.milliseconds,
                 dispatcher = Dispatchers.IO,
             )
-            val first = launch { source.read(topic, 0, 0L).toList() }
+            val first = launch { source.read(topic, 0, ReadPosition.First.of()).toList() }
             try {
                 // Wait until partition 0 is held by the shared consumer so the second read opens its own consumer.
                 withTimeout(5.seconds) {
@@ -203,7 +207,7 @@ class KafkaPartitionedSourceLifecycleTest {
                 var caught: Throwable? = null
                 val second = launch {
                     try {
-                        source.read(topic, 0, 0L).toList()
+                        source.read(topic, 0, ReadPosition.First.of()).toList()
                     } catch (e: CancellationException) {
                         caught = e
                         throw e
@@ -254,7 +258,7 @@ class KafkaPartitionedSourceLifecycleTest {
         var caught: Throwable? = null
         val reading = launch {
             try {
-                source.read(topic, 0, 0L, 10L).toList()
+                source.read(topic, 0, ReadPosition.First.of(), 10L).toList()
             } catch (e: CancellationException) {
                 caught = e
                 throw e
@@ -299,11 +303,11 @@ class KafkaPartitionedSourceLifecycleTest {
             gate.countDown()
         }
         val shared = SharedTopicConsumer(topic, { consumer }, 50.milliseconds, Dispatchers.IO)
-        val first = checkNotNull(shared.join(0, 0L))
+        val first = checkNotNull(shared.join(0, ReadPosition.First.of()))
         inEndOffsets.await()
 
         // Joining or leaving while another partition remains joined must NOT wake placement's endOffsets.
-        val second = checkNotNull(shared.join(1, 0L))
+        val second = checkNotNull(shared.join(1, ReadPosition.First.of()))
         wakeups.get().assert().isZero()
         shared.leave(second)
         wakeups.get().assert().isZero()

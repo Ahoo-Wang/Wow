@@ -563,19 +563,32 @@ public abstract class me/ahoo/wow/tck/timer/TimerStoreSpec {
 
 public abstract class me/ahoo/wow/tck/transport/TopicTransportSpec {
 	public fun <init> ()V
+	public final fun a bounded read past the partition end should fail with OffsetGapException ()V
 	public final fun a bounded read should complete after the messages before its bound ()V
+	public final fun a first read on a trimmed partition should emit a source gap and continue ()V
 	public final fun a key's partition should be the one its messages land in ()V
 	public final fun a message naming its partition should land in it whatever its key ()V
+	public final fun a read past empty offsets should emit AdvancedTo ()V
+	public final fun a read past the partition end should fail with OffsetGapException ()V
+	public final fun a read seeing a lower leader epoch on a recreated topic should fail with RecreatedTopicException ()V
 	public final fun a read should start at the offset given ()V
 	public final fun a read should wait for the messages sent after it started ()V
+	public final fun a resumed read behind the earliest retained offset should respect OffsetGapPolicy ()V
+	public final fun a resumed read with a diverged leader epoch should fail with TruncatedPartitionException ()V
 	public final fun a topic should list its partitions ()V
+	protected fun advanceEmpty (Ljava/lang/String;IJLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	protected abstract fun getProducer ()Lme/ahoo/wow/spi/transport/TopicProducer;
 	protected fun getReadTimeout-UwyO8pc ()J
 	protected abstract fun getSource ()Lme/ahoo/wow/spi/transport/PartitionedSource;
 	protected abstract fun newTopic (ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	protected fun provided ()Lkotlin/Pair;
+	protected fun recreate (Ljava/lang/String;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	protected fun retain (Ljava/lang/String;IJLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	protected fun setLeaderEpoch (Ljava/lang/String;IILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	protected fun sourceWith (Lme/ahoo/wow/spi/transport/OffsetGapPolicy;)Lme/ahoo/wow/spi/transport/PartitionedSource;
 	public final fun the messages of a key should be read back from one partition in the order sent ()V
 	public final fun the offsets should run from the first message retained to the next one written ()V
 	public final fun the transport should read only the options it declares, each declared once ()V
+	protected fun truncate (Ljava/lang/String;IJILkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 

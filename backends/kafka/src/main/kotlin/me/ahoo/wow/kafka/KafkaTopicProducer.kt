@@ -76,7 +76,8 @@ class KafkaTopicProducer(
     /**
      * Checks whether a topic exists on the broker without triggering auto-creation (`AdminClient.describeTopics`),
      * verified once per topic before the first [send] and re-verified if a send fails with
-     * [UnknownTopicOrPartitionException] or [TimeoutException]; null skips the check (direct test construction).
+     * [UnknownTopicOrPartitionException], [TimeoutException], or [InterruptException]; null skips the check (direct
+     * test construction).
      */
     private val topicExists: (suspend (String) -> Boolean)? = null,
 ) : TopicProducer, AutoCloseable {

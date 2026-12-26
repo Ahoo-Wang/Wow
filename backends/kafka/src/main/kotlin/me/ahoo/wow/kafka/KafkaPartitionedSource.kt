@@ -28,13 +28,18 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.Closing
 import me.ahoo.wow.spi.VirtualThreads
 import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.transport.AdvancedTo
+import me.ahoo.wow.spi.transport.OffsetGapPolicy
 import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.PartitionedSource
-import me.ahoo.wow.spi.transport.SourceMessage
+import me.ahoo.wow.spi.transport.ReadPosition
+import me.ahoo.wow.spi.transport.SourceGap
+import me.ahoo.wow.spi.transport.SourceSignal
 import org.apache.kafka.clients.consumer.CloseOptions
 import org.apache.kafka.clients.consumer.Consumer
 import org.apache.kafka.clients.consumer.ConsumerRecords
 import org.apache.kafka.clients.consumer.KafkaConsumer
+import org.apache.kafka.clients.consumer.LogTruncationException
 import org.apache.kafka.clients.consumer.OffsetOutOfRangeException
 import org.apache.kafka.common.KafkaException
 import org.apache.kafka.common.TopicPartition
@@ -161,76 +166,151 @@ class KafkaPartitionedSource(
         return admin?.offsets(topic, partitions) ?: super.offsets(topic, partitions)
     }
 
-    override fun read(topic: String, partition: Int, from: Long): Flow<SourceMessage> = flow {
-        require(from >= 0) { "An offset is never negative." }
-        val topicConsumer = synchronized(sharing) {
-            check(!closed) { CLOSED }
-            shared.getOrPut(topic) {
-                SharedTopicConsumer(topic, { consumers(named("tail.$topic")) }, pollTimeout, dispatcher, gaps = gaps)
-            }
+    override fun read(topic: String, partition: Int, from: ReadPosition, until: Long?): Flow<SourceSignal> {
+        if (until != null) {
+            return if (from.offset >= until) emptyFlow() else poll(topic, partition, from, until)
         }
-        val reader = topicConsumer.join(partition, from)
-        if (reader == null) {
-            emitAll(poll(topic, partition, from, until = null))
-            return@flow
-        }
-        try {
-            for (message in reader.channel) {
-                emit(message)
+        return flow {
+            val topicConsumer = synchronized(sharing) {
+                check(!closed) { CLOSED }
+                shared.getOrPut(topic) {
+                    SharedTopicConsumer(
+                        topic,
+                        { consumers(named("tail.$topic")) },
+                        pollTimeout,
+                        dispatcher,
+                        gaps = gaps,
+                    )
+                }
             }
-        } finally {
-            topicConsumer.leave(reader)
+            val reader = topicConsumer.join(partition, from)
+            if (reader == null) {
+                emitAll(poll(topic, partition, from, until = null))
+                return@flow
+            }
+            try {
+                for (signal in reader.channel) {
+                    emit(signal)
+                }
+            } finally {
+                topicConsumer.leave(reader)
+            }
         }
     }
 
-    /**
-     * Polls a consumer of its own until its position reaches [until], so a partition ending in a gap completes too,
-     * and ends as a gap if the partition ends before [until] (at placement or on an empty poll below [until]).
-     */
-    override fun read(topic: String, partition: Int, from: Long, until: Long): Flow<SourceMessage> =
-        if (from >= until) emptyFlow() else poll(topic, partition, from, until)
+    private class PollState(
+        from: ReadPosition,
+        val epochs: LeaderEpochs,
+        var next: Long,
+        var position: Long = next,
+    ) {
+        var first: Boolean = from is ReadPosition.First
+        var leaderEpoch: Int? = (from as? ReadPosition.Resume)?.leaderEpoch
 
-    private fun poll(topic: String, partition: Int, from: Long, until: Long?): Flow<SourceMessage> = flow {
-        require(from >= 0) { "An offset is never negative." }
+        fun currentPosition(): ReadPosition =
+            if (first) ReadPosition.First.of(next) else ReadPosition.Resume.of(next, leaderEpoch)
+
+        fun onGap(target: Long) {
+            next = target
+            position = target
+            first = false
+            leaderEpoch = null
+        }
+
+        fun advance(nextOffset: Long, epoch: Int?) {
+            next = nextOffset
+            first = false
+            epoch?.let { leaderEpoch = it }
+        }
+    }
+
+    private fun poll(topic: String, partition: Int, from: ReadPosition, until: Long?): Flow<SourceSignal> = flow {
         check(!closed) { CLOSED }
         val target = TopicPartition(topic, partition)
         withConsumer(topic, partition) { consumer ->
-            var next = dispatcher.interruptibly {
+            val epochs = gaps.epochsOf(topic, partition, (from as? ReadPosition.Resume)?.leaderEpoch)
+            val initial = dispatcher.interruptibly {
                 consumer.assign(listOf(target))
                 place(consumer, target, from, until)
             }
-            val epochs = gaps.epochsOf(topic, partition)
-            val timeout = pollTimeout.toJavaDuration()
-            var position = next
-            while (until == null || position < until) {
-                val records = dispatcher.interruptibly {
-                    try {
-                        consumer.poll(timeout).also { polled ->
-                            position = consumer.position(target)
-                            if (until != null && polled.isEmpty && position < until) {
-                                verifyEnd(consumer, target, until)
-                            }
-                        }
-                    } catch (_: OffsetOutOfRangeException) {
-                        // The retention deleted what was still to be read, or the topic was created again, while it
-                        // was being read: placed again forward, or ended ([OffsetGaps.resolve]).
-                        next = place(consumer, target, next, until)
-                        position = next
-                        ConsumerRecords.empty<String, ByteArray>()
-                    }
-                }
-                for (record in records) {
-                    if (until != null && record.offset() >= until) {
-                        return@withConsumer
-                    }
-                    if (record.offset() >= next) {
-                        // Another topic of the same name: ended after what came before, as the shared tail ends it.
-                        epochs.recreatedAt(record)?.let { throw it }
-                        next = record.offset() + 1
-                        emit(sourceMessageOf(record))
-                    }
-                }
+            val state = PollState(from, epochs, initial.next)
+            initial.gap?.let { gap ->
+                state.onGap(initial.next)
+                emit(gap)
             }
+            val timeout = pollTimeout.toJavaDuration()
+            while (until == null || state.position < until) {
+                val (records, gap) = pollOnce(consumer, target, timeout, state, until)
+                gap?.let {
+                    state.onGap(it.next)
+                    emit(it)
+                }
+                if (emitPolledRecords(records, state, until)) {
+                    return@withConsumer
+                }
+                emitAdvancedIfNeeded(records, target, state, until)
+            }
+        }
+    }
+
+    private suspend fun pollOnce(
+        consumer: Consumer<String, ByteArray>,
+        target: TopicPartition,
+        timeout: java.time.Duration,
+        state: PollState,
+        until: Long?,
+    ): Pair<ConsumerRecords<String, ByteArray>, SourceGap?> = dispatcher.interruptibly {
+        try {
+            val polled = consumer.poll(timeout)
+            state.position = polled.nextOffsets()[target]?.offset() ?: consumer.position(target)
+            if (until != null && polled.isEmpty && state.position < until) {
+                verifyEnd(consumer, target, until)
+            }
+            polled to null
+        } catch (truncated: LogTruncationException) {
+            val divergedAt = truncated.divergentOffsets()[target]?.offset()
+            throw gaps.truncated(target.topic(), target.partition(), state.next, state.leaderEpoch, divergedAt)
+        } catch (_: OffsetOutOfRangeException) {
+            val placed = place(consumer, target, state.currentPosition(), until)
+            state.next = placed.next
+            state.position = placed.next
+            ConsumerRecords.empty<String, ByteArray>() to placed.gap
+        }
+    }
+
+    private suspend fun kotlinx.coroutines.flow.FlowCollector<SourceSignal>.emitPolledRecords(
+        records: ConsumerRecords<String, ByteArray>,
+        state: PollState,
+        until: Long?,
+    ): Boolean {
+        for (record in records) {
+            if (until != null && record.offset() >= until) {
+                return true
+            }
+            if (record.offset() >= state.next) {
+                state.epochs.recreatedAt(record)?.let { throw it }
+                val message = sourceMessageOf(record)
+                state.advance(record.offset() + 1, message.leaderEpoch)
+                emit(message)
+            }
+        }
+        return false
+    }
+
+    private suspend fun kotlinx.coroutines.flow.FlowCollector<SourceSignal>.emitAdvancedIfNeeded(
+        records: ConsumerRecords<String, ByteArray>,
+        target: TopicPartition,
+        state: PollState,
+        until: Long?,
+    ) {
+        val nextMeta = records.nextOffsets()[target]
+        val advanced = nextMeta?.offset() ?: state.position
+        val targetNext = if (until != null) minOf(advanced, until) else advanced
+        if (targetNext > state.next) {
+            val epoch = nextMeta?.leaderEpoch()?.orElse(null)
+            state.epochs.recreatedAt(targetNext - 1, epoch)?.let { throw it }
+            state.advance(targetNext, epoch)
+            emit(AdvancedTo.of(targetNext, epoch))
         }
     }
 
@@ -270,13 +350,21 @@ class KafkaPartitionedSource(
      * Seeks [consumer] to [from] in [target], or where [offsetGap] says when the partition does not hold it; a bounded
      * read ([until] non-null) ends as a gap if the partition already ends before [until].
      */
-    private fun place(consumer: Consumer<String, ByteArray>, target: TopicPartition, from: Long, until: Long?): Long {
+    private fun place(
+        consumer: Consumer<String, ByteArray>,
+        target: TopicPartition,
+        from: ReadPosition,
+        until: Long?,
+    ): OffsetPlacement {
         val start = consumer.beginningOffsets(listOf(target)).values.single()
         val end = consumer.endOffsets(listOf(target)).values.single()
-        if (from <= end && until != null && end < until) {
+        if (from.offset <= end && until != null && end < until) {
             throw gaps.pastEnd(target.topic(), target.partition(), until, start, end)
         }
-        return gaps.resolve(target.topic(), target.partition(), from, start, end).also { consumer.seek(target, it) }
+        val placement = gaps.resolve(target.topic(), target.partition(), from, start, end)
+        val seekEpoch = if (placement.gap == null) (from as? ReadPosition.Resume)?.leaderEpoch else null
+        seek(consumer, target, placement.next, seekEpoch)
+        return placement
     }
 
     /** Ends a bounded read as a gap if [target] now ends before [until] (e.g. recreated shorter while reading). */

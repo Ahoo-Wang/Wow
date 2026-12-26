@@ -279,7 +279,8 @@ class CommandMessagesTest {
                 execution
             )
             topics.send(RECEIPTS, listOf(CommandMessages.receipt(committed()), CommandMessages.receipt(rejected)))
-            val entries = MessageEntries.receipts(RECEIPTS, topics, 1).tail(0, null).take(2).toList()
+            val entries = MessageEntries.receipts(RECEIPTS, topics, 1)
+                .tail(0, me.ahoo.wow.spi.transport.ReadPosition.First.of()).take(2).toList()
             entries.map { it.message }.assert().containsExactly(committed(), rejected)
             entries.forEach {
                 it.stream.ref.assert().isEqualTo(execution.ref)
@@ -628,7 +629,8 @@ class CommandMessagesTest {
                     ),
                 ),
             )
-            val entries = MessageEntries.receipts(compatReceipts, topics, 1).tail(0, null).take(3).toList()
+            val entries = MessageEntries.receipts(compatReceipts, topics, 1)
+                .tail(0, me.ahoo.wow.spi.transport.ReadPosition.First.of()).take(3).toList()
             entries.forEach { entry ->
                 UndecodableMessage.isUndecodable(entry).assert().isTrue()
                 entry.stream.ref.assert().isEqualTo(execution.ref)
@@ -684,7 +686,7 @@ class CommandMessagesTest {
                 ),
             )
             val entries = MessageEntries.commands(compatCommands, topics, PARTITIONS)
-                .tail(partition, null)
+                .tail(partition, me.ahoo.wow.spi.transport.ReadPosition.First.of())
                 .take(2)
                 .toList()
             entries.forEach { entry ->
