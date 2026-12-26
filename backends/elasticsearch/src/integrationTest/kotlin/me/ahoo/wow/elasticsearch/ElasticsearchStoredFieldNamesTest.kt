@@ -259,6 +259,9 @@ class ElasticsearchStoredFieldNamesTest {
             .containsExactlyInAnyOrder("id", "tenant_id", "acted_elsewhere")
         rawSnapshot.path("first_operator").propertyNames().assert()
             .containsExactlyInAnyOrder("id", "tenant_id", "acted_elsewhere")
+        // The entry's own fields are the store's; the rule in it is Wow's JSON, in camelCase.
+        rawSnapshot.path("schedules").toString().assert()
+            .isEqualTo("""[{"key":"remind","rule":{"type":"at","epochMillis":3000}}]""")
     }
 
     private fun assertSnakeEventDocument(rawEvent: ObjectNode) {
@@ -311,6 +314,6 @@ class ElasticsearchStoredFieldNamesTest {
     }
 
     private companion object {
-        val SKIP_SUBTREES = setOf("state", "access", "schedules", "access_present", "events.body")
+        val SKIP_SUBTREES = setOf("state", "access", "schedules.rule", "access_present", "events.body")
     }
 }

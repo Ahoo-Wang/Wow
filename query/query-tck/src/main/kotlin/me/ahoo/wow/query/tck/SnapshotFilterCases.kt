@@ -142,8 +142,11 @@ abstract class SnapshotFilterCases internal constructor() : SnapshotQueryFixture
                 snapshot("s2", """{"name":"Two"}""", schedules = mapOf("tick" to ScheduleRule.Cron("0 0 3 * * *"))),
                 snapshot("s3", """{"name":"Three"}""", schedules = mapOf("pay" to ScheduleRule.After(60_000))),
                 snapshot("s4", """{"name":"Four"}"""),
-            ),
+            ) + SnapshotScheduleContract.SCHEDULES.map { (id, schedules) ->
+                snapshot(id, """{"name":"$id"}""", schedules = schedules)
+            },
         )
+        SnapshotScheduleContract(fixture.backend, fixture.schema).verify()
         fixture.ids(EqualFilter(QueryField("schedules.tick.timeZone"), "Asia/Shanghai")).assert().containsExactly("s1")
         fixture.ids(EqualFilter(QueryField("schedules.tick.type"), "cron")).assert()
             .containsExactlyInAnyOrder("s1", "s2")

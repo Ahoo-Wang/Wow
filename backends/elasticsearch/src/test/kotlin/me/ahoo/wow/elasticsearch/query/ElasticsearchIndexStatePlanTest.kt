@@ -265,13 +265,12 @@ class ElasticsearchIndexStatePlanTest {
             "3 more are kept free for the access markers (access_present.<name>)",
             "1008 in all, where its index.mapping.total_fields.limit is 1000",
             "a map (flattened) counts as one",
-            "Dynamic schedules keys",
             """PUT /orders/_settings {"index.mapping.total_fields.limit": 2000}""",
             "start the node again",
             "index template",
             "[${ElasticsearchIndices.concreteOf("orders")}]",
             """["orders*"]""",
-        )
+        ).doesNotContain("schedules")
         // No marker to keep free, and a limit an operator raised before.
         val unmarked = FieldBudget(limit = 1_500, stored = 1_400, planned = 600, reserved = 0)
         ElasticsearchFieldBudget.refusal("orders", unmarked).assert()
@@ -281,7 +280,8 @@ class ElasticsearchIndexStatePlanTest {
 
     @Test
     fun `an index's fields are counted as Elasticsearch counts them`() {
-        ElasticsearchIndexMapping.from("s", ElasticsearchSnapshotIndex.typeMapping()).fieldCount.assert().isEqualTo(25)
+        // The schedules among them take 9, whatever keys are scheduled under (#10752).
+        ElasticsearchIndexMapping.from("s", ElasticsearchSnapshotIndex.typeMapping()).fieldCount.assert().isEqualTo(33)
         ElasticsearchIndexMapping.from("e", ElasticsearchEventIndex.typeMapping()).fieldCount.assert().isEqualTo(22)
         // An object, its value and the value's sub-field; a map; an alias; two runtime fields, a composite one of them.
         val mixed = typeMappingOf(

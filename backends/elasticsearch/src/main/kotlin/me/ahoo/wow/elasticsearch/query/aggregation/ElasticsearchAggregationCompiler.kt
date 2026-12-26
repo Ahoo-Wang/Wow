@@ -28,6 +28,7 @@ import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.elasticsearch.query.ElasticsearchFilterCompiler
+import me.ahoo.wow.elasticsearch.query.ElasticsearchSchedulePaths
 import me.ahoo.wow.elasticsearch.query.ElasticsearchSortCompiler.toSortOrder
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.aggregation.denseGroup
@@ -35,6 +36,7 @@ import me.ahoo.wow.query.aggregation.metricSorted
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.error.checkExecution
 import me.ahoo.wow.query.schema.QueryCardinality
+import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.query.schema.Temporal
 
 internal object ElasticsearchAggregationCompiler {
@@ -201,7 +203,7 @@ internal object ElasticsearchAggregationCompiler {
         filter: Query?,
     ): ElasticsearchAggregationMetric.Edge {
         val field = admitted.physicalPath(field)
-        val orderBy = admitted.physicalPath(checkNotNull(orderBy))
+        val orderBy = admitted.orderPath(checkNotNull(orderBy))
         return ElasticsearchAggregationMetric.Edge(
             alias,
             field,
@@ -215,6 +217,19 @@ internal object ElasticsearchAggregationCompiler {
             },
             tieKey = admitted.tieKey(),
         )
+    }
+
+    /**
+     * Where FIRST and LAST read [field], the value they order by. A part of a schedule sorts a list and is admitted
+     * here by the same capability, but is refused before any request: the metric reads the record's own document, which
+     * holds no part of its nested schedules, so every record would answer as one without the value.
+     */
+    private fun AdmittedQuery<AggregationQuery>.orderPath(field: QueryField<*>): String {
+        val path = physicalPath(field)
+        if (ElasticsearchSchedulePaths.of(path) != null) {
+            throw QueryViolation.StorageUnsupported("ordering FIRST or LAST by a schedule", field).rejection()
+        }
+        return path
     }
 
     /**

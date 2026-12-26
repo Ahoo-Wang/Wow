@@ -35,7 +35,9 @@ internal object ElasticsearchSortCompiler {
 
     /**
      * Each sort at its admitted physical field, missing values first ascending and last descending, and through the
-     * nested mapping its binding lies in ([ResolvedField.physicalScope]).
+     * nested mapping its binding lies in ([ResolvedField.physicalScope]). A part of a schedule sorts by the entry of its
+     * key alone ([ElasticsearchSchedulePaths]): a record without that key sorts as missing, and two keys are two sorts
+     * of one field, told apart by the entry each filters.
      */
     private fun compilePhysical(
         sort: List<Sort>,
@@ -43,13 +45,21 @@ internal object ElasticsearchSortCompiler {
         missingOnMetadata: Boolean,
     ): List<SortOptions> = sort.map {
         val resolved = admitted.field(it.field)
+        val path = admitted.physicalPath(it.field)
+        val schedule = ElasticsearchSchedulePaths.of(path)
         SortOptions.of { sortBuilder ->
             sortBuilder.field { fieldBuilder ->
-                fieldBuilder.field(admitted.physicalPath(it.field)).order(it.direction.toSortOrder())
+                fieldBuilder.field(schedule?.part?.let(ElasticsearchSchedulePaths::rulePath) ?: path)
+                    .order(it.direction.toSortOrder())
                 if (missingOnMetadata || resolved.physicalField !in METADATA_SORT_FIELDS) {
                     fieldBuilder.missing(if (it.direction == Sort.Direction.ASC) "_first" else "_last")
                 }
-                resolved.physicalScope?.let { scope -> fieldBuilder.nested { nested -> nested.path(scope.path) } }
+                resolved.physicalScope?.let { scope ->
+                    fieldBuilder.nested { nested ->
+                        schedule?.let { entry -> nested.filter(ElasticsearchSchedulePaths.entry(entry.key)) }
+                        nested.path(scope.path)
+                    }
+                }
                 fieldBuilder
             }
         }

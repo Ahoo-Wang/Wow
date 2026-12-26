@@ -42,9 +42,9 @@ import java.util.concurrent.CompletableFuture
 
 /**
  * [ElasticsearchSnapshotDocuments.snapshot] and [ElasticsearchSnapshotStore] isolate unreadable 10.1 schedule rules
- * and misfire values per document: [load] returns null so the caller falls back to event log replay, [loadAll] skips
- * only the unreadable document without poisoning readable 10.0 snapshots in the same batch, and WARN logs never leak
- * raw rule text.
+ * and misfire values, and schedules of another layout than the array of `{key, rule}`, per document: [load] returns
+ * null so the caller falls back to event log replay, [loadAll] skips only the unreadable document without poisoning
+ * readable 10.0 snapshots in the same batch, and WARN logs never leak raw rule text.
  */
 class ElasticsearchSnapshotSchedulesTest {
     private val order = AggregateType("shop", "order")
@@ -68,15 +68,15 @@ class ElasticsearchSnapshotSchedulesTest {
         val secret = "es-snap-secret-554"
         val unknownType = documentWithSchedules(
             "o-1",
-            """{"remind":{"type":"es_future_rule_101","secret":"$secret"}}""",
+            """[{"key":"remind","rule":{"type":"es_future_rule_101","secret":"$secret"}}]""",
         )
         val unknownMisfire = documentWithSchedules(
             "o-2",
-            """{"remind":{"type":"cron","expression":"0 0 * * * *","timeZone":"UTC","misfire":"es_future_misfire_101"}}""",
+            """[{"key":"remind","rule":{"type":"cron","expression":"0 0 * * * *","timeZone":"UTC","misfire":"es_future_misfire_101"}}]""",
         )
         val malformed = documentWithSchedules(
             "o-3",
-            """{"remind":{"type":"at","epochMillis":"$secret"}}""",
+            """[{"key":"remind","rule":{"type":"at","epochMillis":"$secret"}}]""",
         )
 
         val logger = LoggerFactory.getLogger(UnknownStoredValues::class.java) as Logger
@@ -90,6 +90,9 @@ class ElasticsearchSnapshotSchedulesTest {
             ElasticsearchSnapshotDocuments.unknown.seen.assert().contains("schedules.misfire=es_future_misfire_101")
 
             ElasticsearchSnapshotDocuments.snapshot(order, malformed).assert().isNull()
+            // The path is the rule's own: neither the entry's place in the array nor the `rule` it is in.
+            ElasticsearchSnapshotDocuments.unknown.seen
+                .filter { it.startsWith("schedules.rule.") || it.startsWith("schedules.0") }.assert().isEmpty()
 
             appender.list.forEach { event ->
                 event.formattedMessage.contains(secret).assert().isFalse()
@@ -100,18 +103,74 @@ class ElasticsearchSnapshotSchedulesTest {
     }
 
     @Test
+    fun `schedules of another layout are unreadable and never read as none (#10752)`() {
+        val secret = "es-snap-layout-secret-101"
+        val rule = """{"type":"at","epochMillis":5000}"""
+        val unreadable = mapOf(
+            // The object of rules by key a release candidate stored, empty or not.
+            """{"$secret":$rule}""" to "schedules=OBJECT, not an array",
+            "{}" to "schedules=OBJECT, not an array",
+            """"$secret"""" to "schedules=STRING, not an array",
+            "null" to "schedules=NULL, not an array",
+            """["$secret"]""" to "schedules.key=MISSING, not a string",
+            """[{"rule":$rule}]""" to "schedules.key=MISSING, not a string",
+            """[{"key":7,"rule":$rule}]""" to "schedules.key=NUMBER, not a string",
+            """[{"key":"$secret"}]""" to "schedules.rule=MISSING, not an object",
+            """[{"key":"pay","rule":null}]""" to "schedules.rule=NULL, not an object",
+            """[{"key":"pay","rule":$rule},{"key":"ship","rule":"$secret"}]""" to
+                "schedules.rule=STRING, not an object",
+        )
+        val logger = LoggerFactory.getLogger(UnknownStoredValues::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        try {
+            repeat(2) {
+                unreadable.forEach { (schedules, warned) ->
+                    ElasticsearchSnapshotDocuments.snapshot(order, documentWithSchedules("o-1", schedules)).assert()
+                        .describedAs(schedules).isNull()
+                    ElasticsearchSnapshotDocuments.unknown.seen.assert().contains(warned)
+                }
+            }
+            val messages = appender.list.map { it.formattedMessage }
+            messages.assert().doesNotHaveDuplicates()
+            messages.filter { secret in it }.assert().isEmpty()
+        } finally {
+            logger.detachAppender(appender)
+        }
+    }
+
+    @Test
+    fun `a document without the field holds no schedules`() {
+        val document = documentWithSchedules("o-1", "[]")
+        document.remove(ElasticsearchSnapshotDocuments.SCHEDULES)
+        checkNotNull(ElasticsearchSnapshotDocuments.snapshot(order, document)).schedules.assert().isEmpty()
+        // One a source filter left out is absent of the record too, not an empty map.
+        ElasticsearchSnapshotDocuments.record(document).has("schedules").assert().isFalse()
+    }
+
+    @Test
+    fun `a record shows the object a release candidate stored as it is`() {
+        val stored = """{"remind":{"type":"at","epochMillis":5000}}"""
+        ElasticsearchSnapshotDocuments.record(documentWithSchedules("o-1", stored)).path("schedules").toString()
+            .assert().isEqualTo(stored)
+    }
+
+    @Test
     fun `load and loadAll isolate a single unreadable 10_1 snapshot document and return all readable 10_0 snapshots`(): Unit =
         runBlocking {
             val good1 = order.ref("t", "o-1")
             val bad = order.ref("t", "o-bad")
             val good2 = order.ref("t", "o-2")
             val docsById = mapOf(
-                ElasticsearchNames.documentId(good1) to documentWithSchedules("o-1", """{"pay":{"type":"at","epochMillis":5000}}"""),
+                ElasticsearchNames.documentId(good1) to documentWithSchedules(
+                    "o-1",
+                    """[{"key":"pay","rule":{"type":"at","epochMillis":5000}}]""",
+                ),
                 ElasticsearchNames.documentId(bad) to documentWithSchedules(
                     "o-bad",
-                    """{"pay":{"type":"at","epochMillis":5000},"later":{"type":"es_batch_future_101"}}""",
+                    """[{"key":"pay","rule":{"type":"at","epochMillis":5000}},{"key":"later","rule":{"type":"es_batch_future_101"}}]""",
                 ),
-                ElasticsearchNames.documentId(good2) to documentWithSchedules("o-2", "{}"),
+                ElasticsearchNames.documentId(good2) to documentWithSchedules("o-2", "[]"),
             )
 
             val indices = mockk<ElasticsearchIndicesAsyncClient> {

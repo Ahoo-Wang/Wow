@@ -98,6 +98,8 @@ class ElasticsearchDocumentFieldsTest {
         doc.path("operator").path("acted_elsewhere").booleanValue().assert().isTrue()
         doc.path("first_operator").path("tenant_id").asString().assert().isEqualTo("t-1")
         doc.path("access_null").single().asString().assert().isEqualTo("region")
+        doc.path("schedules").toString().assert()
+            .isEqualTo("""[{"key":"remind","rule":{"type":"at","epochMillis":30}}]""")
         ElasticsearchSnapshotDocuments.staleVersionOf(doc).assert().isEqualTo(4)
         ElasticsearchSnapshotDocuments.snapshot(type, doc).assert().isEqualTo(snapshot.copyWith(staleVersion = 4))
         ElasticsearchSnapshotDocuments.tagOf(doc).assert().isEqualTo(snapshot.copyWith(staleVersion = 4).tag)
@@ -114,6 +116,7 @@ class ElasticsearchDocumentFieldsTest {
         record.path("operator").path("tenantId").asString().assert().isEqualTo("t-2")
         record.path("operator").path("actedElsewhere").booleanValue().assert().isTrue()
         record.path("firstOperator").path("tenantId").asString().assert().isEqualTo("t-1")
+        record.path("schedules").toString().assert().isEqualTo("""{"remind":{"type":"at","epochMillis":30}}""")
 
         val partial = WowJson.mapper.createObjectNode().apply {
             set("operator", WowJson.mapper.createObjectNode().put("tenant_id", "t-2"))
@@ -123,6 +126,7 @@ class ElasticsearchDocumentFieldsTest {
             mapped.path("operator").path("tenantId").asString().assert().isEqualTo("t-2")
             mapped.path("operator").has("id").assert().isFalse()
             mapped.path("firstOperator").isNull.assert().isTrue()
+            mapped.has("schedules").assert().isFalse()
         }
     }
 
