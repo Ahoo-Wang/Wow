@@ -288,7 +288,7 @@ class WowApiPlugin : Plugin<Project> {
  *   knows into `build/wow/helm/values.yaml`: the service's name, the peers whose contracts are on its runtime class
  *   path, and the route of its Manifest; the deployment's own values go in a file passed after it;
  * - [WowPlugin.DOCKERFILE_TASK] ([GenerateDockerfile]) writes a multi-stage non-root JVM Dockerfile into
- *   `build/wow/docker/Dockerfile` from the service's name, Gradle distribution name, chart `ports` values and any
+ *   `build/wow/docker/Dockerfile` from the service's name, Gradle distribution name, and any
  *   `wow { docker { … } }` overrides;
  * - [WowPlugin.CHECK_TASK] ([CheckManifestCompatibility]), part of `check`, compares the merged Manifest with the
  *   committed baseline (`manifest/baseline.json`, [WowServiceExtension.manifestBaseline]) and fails, naming
