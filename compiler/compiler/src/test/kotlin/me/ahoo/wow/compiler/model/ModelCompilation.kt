@@ -29,9 +29,9 @@ fun modelOptions(context: String = "shop", module: String? = "$context-domain"):
         }
     }
 
-/** Compiles [sources] with the model processor in [mode] (`generate`, `report` or `off`). */
+/** Compiles [sources] with the model processor in [mode] (`generate`, or `null` to omit `wow.model`). */
 @OptIn(ExperimentalCompilerApi::class)
-fun compileModel(mode: String, vararg sources: SourceFile): Pair<KotlinCompilation, JvmCompilationResult> =
+fun compileModel(mode: String?, vararg sources: SourceFile): Pair<KotlinCompilation, JvmCompilationResult> =
     compileModel(mode, emptyMap(), *sources)
 
 /**
@@ -39,7 +39,7 @@ fun compileModel(mode: String, vararg sources: SourceFile): Pair<KotlinCompilati
  */
 @OptIn(ExperimentalCompilerApi::class)
 fun compileModel(
-    mode: String,
+    mode: String?,
     options: Map<String, String>,
     vararg sources: SourceFile,
 ): Pair<KotlinCompilation, JvmCompilationResult> = compileModel(mode, options, null, *sources)
@@ -63,7 +63,7 @@ fun compileLibrary(vararg sources: SourceFile): File {
 /** Compiles [sources] as [compileModel] does, with the [libraries] (directories of classes) on the class path. */
 @OptIn(ExperimentalCompilerApi::class)
 fun compileModelAgainst(
-    mode: String,
+    mode: String?,
     libraries: List<File>,
     vararg sources: SourceFile,
 ): Pair<KotlinCompilation, JvmCompilationResult> = compileModel(mode, emptyMap(), null, libraries, *sources)
@@ -71,7 +71,7 @@ fun compileModelAgainst(
 /** Compiles [sources] as [compileModelAgainst] does, with the further KSP [options]. */
 @OptIn(ExperimentalCompilerApi::class)
 fun compileModelAgainst(
-    mode: String,
+    mode: String?,
     options: Map<String, String>,
     libraries: List<File>,
     vararg sources: SourceFile,
@@ -83,7 +83,7 @@ fun compileModelAgainst(
  */
 @OptIn(ExperimentalCompilerApi::class)
 fun compileModel(
-    mode: String,
+    mode: String?,
     options: Map<String, String>,
     onClasspath: ((File) -> Boolean)?,
     vararg sources: SourceFile,
@@ -91,7 +91,7 @@ fun compileModel(
 
 @OptIn(ExperimentalCompilerApi::class)
 private fun compileModel(
-    mode: String,
+    mode: String?,
     options: Map<String, String>,
     onClasspath: ((File) -> Boolean)?,
     libraries: List<File>,
@@ -106,7 +106,9 @@ private fun compileModel(
         this.sources = sources.toList() + NineXStubs.SOURCES
         configureKsp {
             symbolProcessorProviders += ModelSymbolProcessorProvider()
-            processorOptions[ModelSymbolProcessorProvider.OPTION] = mode
+            if (mode != null) {
+                processorOptions[ModelSymbolProcessorProvider.OPTION] = mode
+            }
             processorOptions.putAll(options)
         }
         jvmTarget = "21"

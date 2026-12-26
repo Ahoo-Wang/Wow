@@ -24,18 +24,17 @@ import me.ahoo.wow.manifest.ContextName
 /**
  * The module's `@BoundedContext`s, as [ModelSymbolProcessor] collects them round by round: their names and
  * descriptions, those whose arguments KSP has not evaluated yet, and their files; and the context the module is
- * compiled for ([context]), the KSP option `wow.context` ([option]) else the module's one `@BoundedContext`. In generate
- * mode ([generate]), a context name that breaks the rule of one ([ContextName]) fails the compilation.
+ * compiled for ([context]), the KSP option `wow.context` ([option]) else the module's one `@BoundedContext`. A
+ * context name that breaks the rule of one ([ContextName]) fails the compilation.
  */
 internal class BoundedContexts(
-    private val generate: Boolean,
     private val logger: KSPLogger,
     private val option: String?,
 ) {
 
     /**
-     * The `@BoundedContext`s of the module: name to description. In generate mode, a name that breaks the rule of a
-     * context name ([ContextName]), the annotation's or the KSP option's, fails the compilation.
+     * The `@BoundedContext`s of the module: name to description. A name that breaks the rule of a context name
+     * ([ContextName]), the annotation's or the KSP option's, fails the compilation.
      */
     private val boundedContexts = sortedMapOf<String, String>()
 
@@ -91,13 +90,11 @@ internal class BoundedContexts(
             }
             read.filterNotNull().forEach { context ->
                 boundedContexts[context.name] = context.description
-                if (generate) {
-                    ContextName.problem(context.name)?.let { logger.error("@BoundedContext: $it", declaration) }
-                }
+                ContextName.problem(context.name)?.let { logger.error("@BoundedContext: $it", declaration) }
             }
             false
         }.toList()
-        if (generate && !optionChecked) {
+        if (!optionChecked) {
             optionChecked = true
             option?.let(ContextName::problem)?.let {
                 logger.error("KSP option ${ModelSymbolProcessorProvider.CONTEXT_OPTION}: $it")

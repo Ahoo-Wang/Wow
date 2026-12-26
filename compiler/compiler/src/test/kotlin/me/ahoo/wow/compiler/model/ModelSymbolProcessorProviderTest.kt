@@ -13,8 +13,10 @@
 
 package me.ahoo.wow.compiler.model
 
+import com.google.devtools.ksp.processing.KSPLogger
 import com.google.devtools.ksp.processing.SymbolProcessor
 import com.google.devtools.ksp.processing.SymbolProcessorEnvironment
+import com.google.devtools.ksp.symbol.KSNode
 import com.tschuchort.compiletesting.KotlinCompilation
 import com.tschuchort.compiletesting.SourceFile
 import me.ahoo.test.asserts.assert
@@ -44,6 +46,61 @@ class ModelSymbolProcessorProviderTest {
         )
         ModelSymbolProcessorProvider().create(environment)
         registered.assert().isEmpty()
+    }
+
+    @Test
+    fun `unknown wow model option should log an error naming the option, value and generate while absent stays off`() {
+        val version = KotlinVersion(2, 3)
+        for (bad in listOf("Generate", "report", "")) {
+            val errors = mutableListOf<String>()
+            val logger = object : KSPLogger {
+                override fun logging(message: String, symbol: KSNode?) = Unit
+                override fun info(message: String, symbol: KSNode?) = Unit
+                override fun warn(message: String, symbol: KSNode?) = Unit
+                override fun error(message: String, symbol: KSNode?) {
+                    errors += message
+                }
+                override fun exception(e: Throwable) = Unit
+            }
+            val environment = SymbolProcessorEnvironment(
+                options = mapOf(ModelSymbolProcessorProvider.OPTION to bad),
+                kotlinVersion = version,
+                codeGenerator = fake { error("No code is generated.") },
+                logger = logger,
+                apiVersion = version,
+                compilerVersion = version,
+                platforms = emptyList(),
+                kspVersion = version,
+                registerProcessorForNewFeatures = {},
+            )
+            ModelSymbolProcessorProvider().create(environment)
+            errors.assert().hasSize(1)
+            errors.single().assert()
+                .contains(ModelSymbolProcessorProvider.OPTION)
+                .contains(bad)
+                .contains("generate")
+        }
+
+        val simple = SourceFile.kotlin("Empty.kt", "package sample\nclass Empty")
+        val (_, badResult) = compileModel("Generate", simple)
+        badResult.exitCode.assert().isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)
+        badResult.messages.assert()
+            .contains(ModelSymbolProcessorProvider.OPTION)
+            .contains("Generate")
+            .contains("generate")
+
+        val (_, reportResult) = compileModel("report", simple)
+        reportResult.exitCode.assert().isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)
+        reportResult.messages.assert()
+            .contains(ModelSymbolProcessorProvider.OPTION)
+            .contains("report")
+            .contains("generate")
+
+        val (offCompilation, offResult) = compileModel(null, simple)
+        offResult.exitCode.assert().withFailMessage { offResult.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
+        offCompilation.workingDir.walkTopDown()
+            .none { it.isFile && it.invariantSeparatorsPath.contains("META-INF/wow/manifest/") }
+            .assert().isTrue()
     }
 
     @Test

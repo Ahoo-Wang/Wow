@@ -151,14 +151,6 @@ class UpgradeAndAliasTest {
     }
 
     @Test
-    fun `report mode should list a missing chain as a problem`() {
-        val (compilation, result) = compileModel("report", ledger(revision = 2, extra = ""))
-        result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
-        compilation.workingDir.walkTopDown().single { it.name == "model-report.json" }.readText()
-            .assert().contains("event Entered is at revision 2 but has no @Upgrade")
-    }
-
-    @Test
     fun `an upgrade of an event at revision 1 is out of range`() {
         val source = ledger(
             revision = 1,
