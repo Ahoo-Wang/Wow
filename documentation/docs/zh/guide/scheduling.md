@@ -123,7 +123,7 @@ wow:
 
 开启 `wow.http.ops.enabled: true` 后，Wow 在 `/wow/ops/schedules` 下提供两个需运维授权的按需接口，用于历史补跑、人工推进或联调验证（完整请求/响应契约见 [Ops 服务与控制台](../operate/ops-console)与 [HTTP API 参考](../reference/http)）：
 
-- **`POST /wow/ops/schedules/run-job`**——立即执行一次 `@OnSchedule` 任务（可按 `tenantId`、`aggregateIds`、`partition` 过滤，或传入仅对本次生效的模拟 `now` 传递到 `scope.now` 而绝不改动节点时钟），并通过定时器原子占坑与常规调度互斥协调：
+- **`POST /wow/ops/schedules/run-job`**——立即执行一次 `@OnSchedule` 任务（可按 `tenantId`、`aggregateIds`、`partition` 过滤，或传入仅对本次生效的模拟 `now` 传递到 `scope.now` 而绝不改动节点时钟；事件流的物理 `commitTime`、派生出的相对 `after`/cron 定时以及 `@OccurredAt` 上界仍按节点时钟计算，若状态需要模拟决策时刻请写入事件字段），并通过定时器原子占坑与常规调度互斥协调：
 
 ```json
 {

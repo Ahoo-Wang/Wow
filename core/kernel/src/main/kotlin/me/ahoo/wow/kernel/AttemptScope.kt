@@ -59,7 +59,10 @@ internal fun Prepared.Done.compensationReason(): CompensationReason = when (outc
 internal class AttemptScope(
     override val command: Command<*>,
     override val ids: Ids,
-    /** The time of this attempt on the node's clock: what its decision reads, and its stream's commit time. */
+    /**
+     * The time this attempt's decision reads ([DecideScope.now]): `@OccurredAt` when declared, else
+     * [Command.decidedAt] when set by an operational trigger, else [writtenAt].
+     */
     override val now: Long,
     override val loaded: CachedState,
     private val reservations: KeyReservations?,
@@ -67,17 +70,24 @@ internal class AttemptScope(
     /** The type name and JSON object of a command scheduled for a target. */
     private val encode: (AggregateRef, Any) -> Pair<String, ObjectNode>,
     /**
-     * The node's clock: [now] unless the command declares when it occurred (`@OccurredAt`), whose time [now] is; when
-     * the stream is actually written, recorded in its headers then ([me.ahoo.wow.spi.log.EventStreamRecord.WRITTEN_AT]).
+     * The node's wall clock when this attempt opened: always the physical write time (recorded in
+     * [me.ahoo.wow.spi.log.EventStreamRecord.WRITTEN_AT] when [declaresTime] is true) and the stream's [commitTime]
+     * unless [declaresTime] is true.
      */
     val writtenAt: Long = now,
-    /** Whether [now] is the time the command declares, not the clock's ([writtenAt]). */
+    /** Whether [now] is the time the command declares via `@OccurredAt`, not the clock's ([writtenAt]). */
     val declaresTime: Boolean = false,
     /** The resolved command type name (`context.aggregate.Name`), logged if a hook fails. */
     private val commandType: String = command.body.javaClass.simpleName,
     /** Reports user-registered hook failures ([CommandHookFailed]). */
     private val observer: Observer = Observer.NONE,
 ) : DecideScope, KernelLifecycle.MetadataScope {
+    /**
+     * The persisted commit time of this attempt's stream: [now] when [declaresTime] (`@OccurredAt`, bounded by
+     * [writtenAt]), otherwise [writtenAt] (the node's real clock even when [Command.decidedAt] overrides [now]).
+     */
+    val commitTime: Long get() = if (declaresTime) now else writtenAt
+
     private enum class Phase {
         /** The decision (and its after hooks) is running: all registrations are open. */
         DECIDING,

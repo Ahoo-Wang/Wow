@@ -64,26 +64,27 @@ internal class AttemptScopes(
         { target: AggregateRef, body: Any -> scheduledCommand(model, target, body) }
 
     /**
-     * An attempt of [command] on [loaded], at [now] (this kernel's time unless given), with [wait] and [encode]; at
-     * [occurredAt] instead when the command declares it, written at [now] all the same ([AttemptScope.writtenAt]).
+     * An attempt of [command] on [loaded], written at [writtenAt] (this kernel's real clock unless given), with [wait]
+     * and [encode]: its decision reads [occurredAt] when declared, else [Command.decidedAt] when set, else [writtenAt];
+     * its persisted commit time stays [occurredAt] (when declared) or [writtenAt] ([AttemptScope.commitTime]).
      */
     fun open(
         command: Command<*>,
         loaded: CachedState,
         wait: WaitContext?,
         encode: (AggregateRef, Any) -> Pair<String, ObjectNode>,
-        now: Long = command.decidedAt ?: clock(),
+        writtenAt: Long = clock(),
         occurredAt: Long? = null,
         commandType: String = command.body.javaClass.simpleName,
     ): AttemptScope = AttemptScope(
         command,
         guardedIds,
-        occurredAt ?: now,
+        occurredAt ?: command.decidedAt ?: writtenAt,
         loaded,
         keys,
         wait,
         encode,
-        writtenAt = now,
+        writtenAt = writtenAt,
         declaresTime = occurredAt != null,
         commandType = commandType,
         observer = observer,
@@ -91,8 +92,9 @@ internal class AttemptScopes(
 
     /**
      * An attempt as [open] opens it, at this kernel's time read once; none when [command] was sent for a slot that
-     * time finds not yet due (the clock stepped back since the kernel waited for it), to be waited for again: an
-     * attempt never decides, nor commits, before its slot's due time.
+     * its effective decision time ([Command.decidedAt] or the clock) finds not yet due (the clock stepped back since
+     * the kernel waited for it), to be waited for again: an attempt never decides before its slot's due time (and
+     * never commits before it unless [Command.decidedAt] overrides decision time).
      */
     fun openDue(
         command: Command<*>,
@@ -102,9 +104,10 @@ internal class AttemptScopes(
         occurredAt: Long?,
         commandType: String = command.body.javaClass.simpleName,
     ): AttemptScope? {
-        val now = command.decidedAt ?: clock()
+        val writtenAt = clock()
+        val decisionNow = command.decidedAt ?: writtenAt
         val schedule = command.schedule
-        return if (schedule != null && now < schedule.due) {
+        return if (schedule != null && decisionNow < schedule.due) {
             null
         } else {
             open(
@@ -112,7 +115,7 @@ internal class AttemptScopes(
                 loaded,
                 wait,
                 encode,
-                now,
+                writtenAt,
                 occurredAt,
                 commandType,
             )

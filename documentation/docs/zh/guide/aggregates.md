@@ -292,7 +292,7 @@ suspend fun onCommand(command: LendBook, queries: NodeQueryApi, scope: DecideSco
 | 成员 | 作用 |
 | --- | --- |
 | `command` | 当前受理的 `Command<*>` |
-| `now` | 决策时间戳（毫秒，将作为提交时间写入——务必用它而非系统时钟，以便测试控制时间） |
+| `now` | 决策时间戳（毫秒，通常作为提交时间写入——务必用它而非系统时钟，以便测试控制时间；手动 `run-job` / `fire-timer` 指定 `now` 时，`now` 为模拟时刻而事件流仍按节点时钟提交） |
 | `ids` | 节点 ID 生成器 |
 | `putResult(key, value)` | 向本次应答附加临时键值结果（不落盘，重复重试时不再次返回） |
 | `reject(code, message)` | 以错误码和可选 `extensions` 拒绝命令（[拒绝与错误码](./rejections#reject-with-a-code)） |
@@ -382,7 +382,7 @@ fun onSourcing(event: OrderPaid, commit: EventStream) {
 }
 ```
 
-`commit.commitTime` 与决策时的 `scope.now` 完全一致。不可变状态写作 `(event, commit): OrderState`，代码 DSL 模型使用 `evolve<E> { event, commit -> … }`。
+常规命令与 `@OccurredAt` 命令的 `commit.commitTime` 与决策时的 `scope.now` 一致；手动 `run-job` 或 `fire-timer` 指定 `now` 时，`scope.now` 为模拟时刻而 `commit.commitTime` 仍保持节点时钟（若领域状态需要决策时刻，请写入事件字段）。不可变状态写作 `(event, commit): OrderState`，代码 DSL 模型使用 `evolve<E> { event, commit -> … }`。
 
 ### 不要读取时钟 {#read-no-clock}
 

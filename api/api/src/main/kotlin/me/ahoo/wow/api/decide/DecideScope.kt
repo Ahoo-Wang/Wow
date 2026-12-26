@@ -46,13 +46,15 @@ interface DecideScope {
     val command: Command<*>
 
     /**
-     * The time of this decision, epoch milliseconds, from the node's clock: the commit time its events are recorded
-     * at, which a sourcing function reads back as `EventStream.commitTime`. A decision computes a deadline or an
-     * expiry from it, not from the system clock, so a test sets it: the test DSL's time starts at its `start` and
+     * The time of this decision, epoch milliseconds, from the node's clock: normally the commit time its events are
+     * recorded at, which a sourcing function reads back as `EventStream.commitTime`. A decision computes a deadline or
+     * an expiry from it, not from the system clock, so a test sets it: the test DSL's time starts at its `start` and
      * moves with `advanceTime`. A decision decided again, after a version conflict, reads the clock anew.
      *
      * A creation command that declares when what it records occurred (`@OccurredAt`) is decided, and committed, at
-     * that time instead.
+     * that time instead. When an operational `run-job` or `fire-timer` trigger passes an explicit `now`, [now] reads
+     * that simulated instant while the stream still commits at the node's clock (or `@OccurredAt`), so domain state
+     * that needs the decision time should carry it on the event.
      */
     val now: Long
 

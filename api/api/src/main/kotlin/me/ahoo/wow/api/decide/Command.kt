@@ -84,7 +84,9 @@ class Command<C : Any> @InternalWowApi constructor(
     /**
      * An explicit decision timestamp (epoch milliseconds) for this single command invocation, set only by trusted
      * internal operational triggers (never from public requests or relayed caller commands). When set, the kernel
-     * decides and commits this command at [decidedAt] instead of reading the node's clock.
+     * decides this command (and checks its schedule slot due time) at [decidedAt] instead of reading the node's clock,
+     * while the event stream still commits at the node's clock (or its `@OccurredAt` time, up to the node's clock) so
+     * physical commit times stay ordered with subsequent real-clock commands.
      */
     @property:InternalWowApi
     val decidedAt: Long? = null,

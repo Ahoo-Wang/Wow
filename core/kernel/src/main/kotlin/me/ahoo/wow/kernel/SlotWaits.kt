@@ -56,8 +56,8 @@ internal class SlotWaits(private val clock: () -> Long, private val maxEarlyWait
      *
      * A wait runs on the coroutine's clock, which need not advance as the kernel's does (a wall clock slewed or
      * stepped back), so the clock is read again after each wait; an attempt opens at a reading of its own, and one
-     * that finds the slot not yet due waits again ([awaitLate]): an attempt never decides, nor commits, before the
-     * slot's due time.
+     * that finds the slot not yet due waits again ([awaitLate]): an attempt never decides before its slot's due time
+     * (and never commits before it unless [Command.decidedAt] overrides decision time).
      */
     suspend fun awaitDue(command: Command<*>, due: Long, now: Long) {
         if (command.decidedAt != null) {
