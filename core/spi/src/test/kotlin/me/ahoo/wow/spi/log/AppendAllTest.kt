@@ -249,6 +249,9 @@ class AppendAllTest {
             "Not voided here."
         )
 
+        override fun sharesRequestKey(one: AggregateRef, other: AggregateRef): Boolean =
+            one.type == other.type && one.tenantId == other.tenantId
+
         override fun tail(partition: Int, after: Long?): Flow<LogEntry> = emptyFlow()
 
         override suspend fun head(partition: Int): Long? = null

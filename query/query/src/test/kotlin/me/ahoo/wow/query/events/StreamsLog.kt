@@ -56,6 +56,8 @@ class StreamsLog : EventLog {
 
     override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup = unused()
 
+    override fun sharesRequestKey(one: AggregateRef, other: AggregateRef): Boolean = unused()
+
     override fun tail(partition: Int, after: Long?): Flow<LogEntry> = unused()
 
     override suspend fun head(partition: Int): Long? = unused()

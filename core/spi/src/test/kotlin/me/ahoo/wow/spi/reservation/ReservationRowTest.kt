@@ -27,8 +27,8 @@ class ReservationRowTest {
     private val alice = type.ref("acme", "u-1")
     private val bob = type.ref("acme", "u-2")
 
-    private fun hold(id: String, version: Int = 1, owner: String = "u-1", request: String = "r-1", drawn: Boolean = false) =
-        ReservationHold(id, type.ref("acme", owner), request, drawn, version, expiresAt = 100L * version)
+    private fun hold(id: String, version: Int = 1, owner: String = "u-1", request: String = "r-1") =
+        ReservationHold(id, type.ref("acme", owner), request, version, expiresAt = 100L * version)
 
     private fun row(text: String?) = ReservationRow.of(scope, text!!)
 
@@ -50,16 +50,16 @@ class ReservationRowTest {
         row(settled).holds.assert().isEmpty()
         ReservationRow.imported(bob).assert().isEqualTo("""{"conf":{"tenantId":"acme","id":"u-2","version":0}}""")
 
-        row(settled).reserved(hold("h-2", version = 2, drawn = true)).assert().isEqualTo(
+        row(settled).reserved(hold("h-2", version = 2)).assert().isEqualTo(
             """{"conf":{"tenantId":"acme","id":"u-1","version":1},"holds":[{"id":"h-2","tenantId":"acme",""" +
-                """"aggregateId":"u-1","requestId":"r-1","drawn":true,"version":2,"expiresAt":200}]}""",
+                """"aggregateId":"u-1","requestId":"r-1","version":2,"expiresAt":200}]}""",
         )
     }
 
     @Test
     fun `a row of a system scope holds aggregates of any tenant`() {
         val system = ReservationScope.of(type, "acme", "login", ReservationTenancy.SYSTEM)
-        val other = ReservationHold("h-1", type.ref("other", "u-9"), "r-1", drawn = false, version = 1)
+        val other = ReservationHold("h-1", type.ref("other", "u-9"), "r-1", version = 1)
         ReservationRow.of(system, ReservationRow.first(other)).holds.single().owner.assert()
             .isEqualTo(type.ref("other", "u-9"))
     }
@@ -89,6 +89,26 @@ class ReservationRowTest {
         spaced.released(alice, 1).assert().isNull()
     }
 
+    /** A rolling upgrade: a node of an earlier version marks the hold of an id admission drew. Nothing reads it now. */
+    @Test
+    fun `a hold an earlier version marked as drawn is read as any other, and keeps its mark while it stays`() {
+        val marked = """{"id":"h-1","tenantId":"acme","aggregateId":"u-1","requestId":"r-1","drawn":true,""" +
+            """"version":1,"expiresAt":100}"""
+        val row = row("""{"holds":[$marked]}""")
+        row.holds.assert().containsExactly(hold("h-1"))
+
+        row(row.reserved(hold("h-2", version = 2))).let { joined ->
+            joined.text.assert().contains(marked)
+            joined.holds.assert().containsExactly(hold("h-1"), hold("h-2", version = 2))
+            joined.abandoned("h-2").assert().isEqualTo(row.text)
+        }
+        row(row.taken(hold("h-9", owner = "u-2")) { it.id == "h-1" }).let { taken ->
+            taken.text.assert().contains(marked)
+            taken.holds.assert().containsExactly(hold("h-1"), hold("h-9", owner = "u-2"))
+        }
+        row.taken(hold("h-9", owner = "u-2")).assert().isEqualTo(ReservationRow.first(hold("h-9", owner = "u-2")))
+    }
+
     @Test
     fun `a commit takes the key from every other hold and from its own up to its version`() {
         val row = rowOf(hold("h-1"), hold("h-2", version = 2), hold("h-3", version = 3), hold("h-4", owner = "u-2"))
@@ -116,27 +136,17 @@ class ReservationRowTest {
     }
 
     @Test
-    fun `a takeover keeps the holds of its own request alone`() {
+    fun `a takeover keeps the holds it is told to, and none by default`() {
         val row = rowOf(
-            hold("h-1", owner = "u-2", request = "r-1", drawn = true),
-            hold("h-2", owner = "u-3", request = "r-1"),
-            hold("h-3", owner = "u-4", request = "r-2", drawn = true),
+            hold("h-1", owner = "u-2", request = "r-1"),
+            hold("h-2", owner = "u-3", request = "r-2"),
+            hold("h-3", owner = "u-4", request = "r-1"),
         )
-        row(row.taken(hold("h-9", request = "r-1", drawn = true))).holds.map(ReservationHold::id).assert()
-            .containsExactly("h-1", "h-9")
-        // An id of the caller's own choosing may be one of several one request is sent to: that is not one request.
-        row(row.taken(hold("h-9", request = "r-1"))).holds.map(ReservationHold::id).assert().containsExactly("h-9")
-    }
-
-    @Test
-    fun `holds are of one request only in one tenant, by both ids drawn`() {
-        val drawn = hold("h-1", drawn = true)
-        drawn.sameRequest(hold("h-2", owner = "u-2", drawn = true)).assert().isTrue()
-        drawn.sameRequest(hold("h-2", owner = "u-2")).assert().isFalse()
-        hold("h-2").sameRequest(drawn).assert().isFalse()
-        drawn.sameRequest(hold("h-2", request = "r-2", drawn = true)).assert().isFalse()
-        drawn.sameRequest(ReservationHold("h-2", type.ref("other", "u-1"), "r-1", drawn = true, version = 1))
-            .assert().isFalse()
+        val taker = hold("h-9", request = "r-1")
+        row(row.taken(taker) { it.requestId == taker.requestId }).holds.map(ReservationHold::id).assert()
+            .containsExactly("h-1", "h-3", "h-9")
+        // The row knows no request keys: a hold of the taker's request goes as any other unless the caller keeps it.
+        row(row.taken(taker)).holds.map(ReservationHold::id).assert().containsExactly("h-9")
     }
 
     @Test
@@ -182,7 +192,6 @@ class ReservationRowTest {
             """{"holds":[{${hold.replace("\"version\":1", "\"version\":0")}}]}""",
             """{"holds":[{${hold.replace("100", "1.5")}}]}""",
             """{"holds":[{${hold.replace("\"requestId\":\"r-1\",", "")}}]}""",
-            """{"holds":[{$hold,"drawn":"yes"}]}""",
         ).forEach { text ->
             val refused = assertThrows<IllegalStateException>(text) { ReservationRow.of(scope, text) }
             refused.stackTraceToString().assert().describedAs(text).contains("user.email")

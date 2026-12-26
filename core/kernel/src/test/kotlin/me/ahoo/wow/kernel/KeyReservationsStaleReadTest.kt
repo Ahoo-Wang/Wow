@@ -40,7 +40,7 @@ class KeyReservationsStaleReadTest {
     private val scope = ReservationScope(type, "t", "user.name")
     private val key = ReservationKey(scope.namespace, scope.digestOf("ahoo"))
     private val owner = type.ref("t", "u-1")
-    private val hold = ReservationHold("h-1", owner, "r-1", drawn = false, version = 1)
+    private val hold = ReservationHold("h-1", owner, "r-1", version = 1)
 
     private val rows = InMemoryReservationStore()
 
@@ -110,7 +110,7 @@ class KeyReservationsStaleReadTest {
     fun `a key is reserved by an aggregate of its own type only`(): Unit = runBlocking {
         val other = AggregateType("test", "team").ref("t", "t-1")
         assertThrows<IllegalArgumentException> {
-            runBlocking { keys.reserve(scope, key, ReservationHold("h-1", other, "r-1", drawn = false, version = 1)) }
+            runBlocking { keys.reserve(scope, key, ReservationHold("h-1", other, "r-1", version = 1)) }
         }
         assertThrows<IllegalArgumentException> {
             runBlocking { ReservationRows(rows).import(scope, key.digest, other) }

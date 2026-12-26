@@ -54,7 +54,7 @@
 - **定时、删除与转移也是事件**：与领域事件同一次提交；定时器的存储、`deleted` 标记与快照里的定时都由它们推出，可以重建（[01](01-events-and-schedules.md)）。
 - **`access`、`access_as_of`、`access_as_of_epoch`**：事件流当前访问属性、版本与认领纪元（`Int`，`0` 无认领，认领从 `1` 递增）；快照行存 `claim_epoch`、`stale_version`。
 - **框架自己要记的少数几样写在 `headers` 里**，以 `wow.` 开头，不另开栏：随拒绝一起提交的拒绝、声明了发生时间的提交实际写入的时间、转换之前的命令，以及转换出的创建的 ID 是不是准入取的（`wow.transformed-assigned`，没有就是转换器指明的）。调用方不能写这些名字。
-- **预留不在日志里**，是 `wow_reservation__…` 的 `reservation` 一栏里的一段文本，只有 `:spi` 读写（`ReservationRow`）：`conf` 是按哪次提交归谁（`tenantId` `id` `version`），`holds` 是还没确认的占用（`id` `tenantId` `aggregateId` `requestId` `drawn` `version` `expiresAt`）。空的不写，不认识的成员原样留着；存储只比文本，所以 PostgreSQL 用 `text`，不用会改写它的 `jsonb`。
+- **预留不在日志里**，是 `wow_reservation__…` 的 `reservation` 一栏里的一段文本，只有 `:spi` 读写（`ReservationRow`）：`conf` 是按哪次提交归谁（`tenantId` `id` `version`），`holds` 是还没确认的占用（`id` `tenantId` `aggregateId` `requestId` `version` `expiresAt`）。空的不写，不认识的成员原样留着；存储只比文本，所以 PostgreSQL 用 `text`，不用会改写它的 `jsonb`。
 
 ### 预留键是提交的事实，只存摘要
 

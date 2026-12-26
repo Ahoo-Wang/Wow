@@ -28,6 +28,7 @@ import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.KeyChanges
+import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.reservation.KeyReservations
 import me.ahoo.wow.spi.reservation.ReservationHold
@@ -74,12 +75,13 @@ abstract class ReservationHoldsSpec {
     private val c = type.ref(TENANT, "c")
 
     /** The hold of an attempt of [owner] to commit [version] for the request [request]. */
-    private fun hold(
-        owner: AggregateRef,
-        version: Int = 1,
-        request: String = "r-${owner.id}-$version",
-        drawn: Boolean = false,
-    ) = ReservationHold(UUID.randomUUID().toString(), owner, request, drawn, version)
+    private fun hold(owner: AggregateRef, version: Int = 1, request: String = "r-${owner.id}-$version") =
+        ReservationHold(UUID.randomUUID().toString(), owner, request, version)
+
+    /** An aggregate, its id led by [prefix], in [partition] of a log of [PARTITIONS]. */
+    private fun placed(prefix: String, partition: Int): AggregateRef =
+        generateSequence(1) { it + 1 }.map { type.ref(TENANT, "$prefix-$it") }
+            .first { Partitioner.partitionOf(it, PARTITIONS) == partition }
 
     private suspend fun reserve(hold: ReservationHold, key: ReservationKey = alice) = keys.reserve(scope, key, hold)
 
@@ -88,12 +90,13 @@ abstract class ReservationHoldsSpec {
 
     private suspend fun holder(key: ReservationKey = alice): AggregateRef? = keys.find(scope, key.digest)
 
-    /** Appends the stream of [hold]'s attempt, which reserved [reserved] by it and released [released]. */
+    /** Appends the stream of [hold]'s attempt to [on], which reserved [reserved] by it and released [released]. */
     private suspend fun append(
         hold: ReservationHold,
         reserved: List<ReservationKey> = listOf(alice),
         released: List<ReservationKey> = emptyList(),
-    ): AppendOutcome = log.append(
+        on: EventLog = log,
+    ): AppendOutcome = on.append(
         EventStreamRecord(
             ref = hold.owner,
             version = hold.version,
@@ -161,10 +164,10 @@ abstract class ReservationHoldsSpec {
 
     /** #10976: the retry of a creation draws another id, and either attempt may be the one that commits. */
     @Test
-    fun `two attempts of one request whose ids admission drew hold a key together, and the one that commits has it`():
+    fun `two attempts of one request whose appends meet hold a key together, and the one that commits has it`():
         Unit = runBlocking {
-        val first = hold(a, request = "r", drawn = true)
-        val retry = hold(b, request = "r", drawn = true)
+        val first = hold(a, request = "r")
+        val retry = hold(b, request = "r")
         reserve(first).assert().isTrue()
         reserve(retry).assert().isTrue()
         reserve(hold(c)).assert().isFalse()
@@ -178,8 +181,8 @@ abstract class ReservationHoldsSpec {
 
     @Test
     fun `the confirmation of the attempt that committed drops the hold of the one that did not`(): Unit = runBlocking {
-        val first = hold(a, request = "r", drawn = true)
-        val retry = hold(b, request = "r", drawn = true)
+        val first = hold(a, request = "r")
+        val retry = hold(b, request = "r")
         reserve(first).assert().isTrue()
         reserve(retry).assert().isTrue()
         commit(retry)
@@ -190,16 +193,43 @@ abstract class ReservationHoldsSpec {
         holder().assert().isEqualTo(b)
     }
 
-    /** A caller may send one request id to two ids of its own: their appends need not meet, so neither may join. */
+    /**
+     * One request sent to two aggregates, in one partition and in two. Where the two appends meet, at most one of them
+     * commits, so they hold a key together. Where they do not, both could commit with it, whoever chose the two ids:
+     * the second is refused, and takes the key once the first expired, by voiding it. Whether they meet is learnt from
+     * what the log does with another request, sent to two aggregates placed alike, not from what the log says of it.
+     */
     @Test
-    fun `one request sent to two ids of the caller's own does not share a key`(): Unit = runBlocking {
-        reserve(hold(a, request = "r")).assert().isTrue()
-        reserve(hold(b, request = "r")).assert().isFalse()
-        reserve(hold(b, request = "r", drawn = true)).assert().describedAs("one of the two drawn").isFalse()
-        clock.advance(TTL)
-        reserve(hold(b, request = "r")).assert().isTrue()
-        append(hold(a, request = "r")).assert().isEqualTo(AppendOutcome.Voided)
-    }
+    fun `one request sent to two aggregates shares a key where their appends meet, and nowhere else`(): Unit =
+        runBlocking {
+            val parted = createLog(context, PARTITIONS)
+            val rule = KeyReservations(store, parted, clock::millis, TTL)
+            for (partition in 0..1) {
+                val case = "partitions 0 and $partition"
+                val probe = "probe-$partition"
+                append(hold(placed("$probe-a", 0), request = probe), on = parted)
+                    .assert().describedAs(case).isInstanceOf(AppendOutcome.Committed::class.java)
+                val probed = append(hold(placed("$probe-b", partition), request = probe), on = parted)
+                val meet = probed is AppendOutcome.AlreadyCommitted
+                if (partition == 0) meet.assert().describedAs(case).isTrue()
+
+                val key = ReservationKey(scope.namespace, scope.digestOf(case))
+                val first = hold(placed("first-$partition", 0), request = "r-$partition")
+                val second = hold(placed("second-$partition", partition), request = "r-$partition")
+                rule.reserve(scope, key, first).assert().describedAs(case).isTrue()
+                rule.reserve(scope, key, second).assert().describedAs(case).isEqualTo(meet)
+                if (!meet) {
+                    clock.advance(TTL)
+                    rule.reserve(scope, key, second).assert().describedAs(case).isTrue()
+                }
+                append(second, listOf(key), on = parted)
+                    .assert().describedAs(case).isInstanceOf(AppendOutcome.Committed::class.java)
+                append(first, listOf(key), on = parted).assert().describedAs(case).isInstanceOf(
+                    if (meet) AppendOutcome.AlreadyCommitted::class.java else AppendOutcome.Voided::class.java,
+                )
+                rule.find(scope, key.digest).assert().describedAs(case).isEqualTo(second.owner)
+            }
+        }
 
     @Test
     fun `an attempt whose request another aggregate voided holds the key no more`(): Unit = runBlocking {
@@ -483,6 +513,7 @@ abstract class ReservationHoldsSpec {
     private companion object {
         const val TENANT = "tenant"
         const val CONTEXT_SUFFIX = 12
+        const val PARTITIONS = 4
         const val CONTENDERS = 16
         const val OWNERS = 4
         val TTL = 30.seconds

@@ -238,7 +238,7 @@ class ReservationImporterTest {
         comparison().compare("order_no").passed.assert().isTrue()
 
         store.free(scope("(0)"), "NO-1", owner)
-        val pending = ReservationHold("hold", owner, "r-hold", drawn = false, version = 1, expiresAt = Long.MAX_VALUE)
+        val pending = ReservationHold("hold", owner, "r-hold", version = 1, expiresAt = Long.MAX_VALUE)
         store.replace(scope("(0)"), scope("(0)").digestOf("NO-1"), null, ReservationRow.first(pending))
             .assert().isTrue()
         store.free(scope("tenant-b"), "NO-2", ownerB)

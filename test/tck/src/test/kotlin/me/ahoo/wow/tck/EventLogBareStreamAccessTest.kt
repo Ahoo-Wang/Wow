@@ -87,6 +87,9 @@ class EventLogBareStreamAccessTest {
 
         override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup = RequestLookup.Voided
 
+        override fun sharesRequestKey(one: AggregateRef, other: AggregateRef): Boolean =
+            one.type == other.type && one.tenantId == other.tenantId
+
         override fun tail(partition: Int, after: Long?): Flow<LogEntry> =
             entries.filter { it.position.partition == partition && (after == null || it.position.sequence > after) }
                 .map { LogEntry(it.position, it.stream.readBack(), it.transport) }

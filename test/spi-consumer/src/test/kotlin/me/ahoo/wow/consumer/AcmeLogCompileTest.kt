@@ -43,6 +43,16 @@ class AcmeLogCompileTest {
         wrapped.partitions.assert().isEqualTo(1)
         wrapped.head(0).assert().isNull()
         wrapped.frontier(0).assert().isEqualTo(0L)
+        val order = AggregateType("acme", "order")
+        val others = mapOf(
+            order.ref("t", "o-2") to true,
+            order.ref("u", "o-1") to false,
+            AggregateType("acme", "invoice").ref("t", "o-1") to false,
+        )
+        others.forEach { (other, shares) ->
+            log.sharesRequestKey(order.ref("t", "o-1"), other).assert().isEqualTo(shares)
+            wrapped.sharesRequestKey(order.ref("t", "o-1"), other).assert().isEqualTo(shares)
+        }
         Unit
     }
 
@@ -62,6 +72,9 @@ class AcmeLogCompileTest {
             null
 
         override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup = RequestLookup.Voided
+
+        override fun sharesRequestKey(one: AggregateRef, other: AggregateRef): Boolean =
+            one.type == other.type && one.tenantId == other.tenantId
 
         override suspend fun claimCreation(
             type: AggregateType,

@@ -480,6 +480,10 @@ class MongoEventLog(
         lookups.voidIn(collections.writable(ref.type), ref, requestId, AppendDeadline(appendMillis))
     }
 
+    /** The request key leads with the partition ([MongoLogLookups.sharesRequestKey]). */
+    override fun sharesRequestKey(one: AggregateRef, other: AggregateRef): Boolean =
+        lookups.sharesRequestKey(one, other)
+
     /** The request key is unique within a partition: a creation's id is claimed ([MongoCreationClaims]). */
     override suspend fun claimCreation(
         type: AggregateType,

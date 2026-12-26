@@ -229,6 +229,9 @@ internal class FakeStore(
             return RequestLookup.Voided
         }
 
+        /** It looks a request up by its aggregate, so only one aggregate's appends meet. */
+        override fun sharesRequestKey(one: AggregateRef, other: AggregateRef): Boolean = one == other
+
         override suspend fun claimCreation(
             type: AggregateType,
             tenantId: String,

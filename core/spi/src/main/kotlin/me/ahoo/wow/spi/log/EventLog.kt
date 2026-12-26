@@ -242,6 +242,14 @@ interface EventLog {
     suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup
 
     /**
+     * Whether one request id sent to [one] and to [other] meets at one request key here: an append of it to either then
+     * meets what the other's committed or voided, so at most one commits. False for another type or tenant, and for
+     * another partition where a request key is unique within a partition. Reads nothing. A log that wraps another
+     * forwards the call: it has no default.
+     */
+    fun sharesRequestKey(one: AggregateRef, other: AggregateRef): Boolean
+
+    /**
      * The claim of the aggregate that the creation of request [requestId] within [tenantId] in [type] targets:
      * [claim], the attempt's own (its freshly drawn id), when the request has none, else the request's first claim.
      * Admission calls it, after [findByRequestId] found nothing committed, for a creation command that names no

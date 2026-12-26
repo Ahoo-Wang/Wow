@@ -74,7 +74,7 @@ outline: deep
 | `wow.aggregate.version-mismatch`（409；带 `If-Match` 为 412） | 聚合当前版本与客户端预期不符 | 重新读取最新状态后决定是否重试 |
 | `wow.command.contended`（409） | 并发写入反复抢先赢得乐观锁版本 | 用同一请求 ID 重试 |
 | `wow.command.request-id-reused`（409） | 请求 ID 已被其他已知命令类型或同类型另一聚合占用（MongoDB 上限于同一分区内：在另一个分区复用的请求 ID 识别不到，会提交；滚动升级期间任一侧命令名未知且不同时，改为返回 `503 wow.command.unknown`）。`CommandTransformer` 接手的请求，只要命令类型与指明的聚合（或都没有指明）和第一次相同，就不算复用，不论命令体里写了什么、转换器现在把它变成什么：以第一次的提交应答，标记为重复 | 为每条命令生成唯一请求 ID |
-| `wow.command.request-voided`（409） | 唯一键预留在提交前过期，且另一聚合抢占了该键，导致本次请求永久作废。同一个请求 ID 发给调用方自己选定的两个聚合 ID，也会这样作废自己 | 使用**新**请求 ID 重新发送命令，每条命令一个 |
+| `wow.command.request-voided`（409） | 唯一键预留在提交前过期，且另一聚合抢占了该键，导致本次请求永久作废。在 MongoDB 上，同一个请求 ID 发给位于不同日志分区的两个聚合 ID，也会这样作废自己较早的那次尝试 | 使用**新**请求 ID 重新发送命令，每条命令一个 |
 | `wow.aggregate.forbidden`（403） | 创建命令指向了其他属主/空间的聚合（其他命令会返回 `404 wow.aggregate.not-found`），或在访问策略下调用方可读但无权修改/创建/变更其访问属性 | 核查调用方作用域与目标 ID（[内核检查什么](../guide/ownership#what-the-kernel-checks)），或核对策略 `write` 规则与声明（[策略在哪里生效](../guide/ownership#where-a-policy-applies)） |
 | `wow.auth.forbidden`（403） | 授权器拒绝调用方执行该命令 | 检查调用方角色或授权策略 |
 | `wow.call.command-forbidden`（403） | 对端服务调用了未在其 `wow.callers` 中放行的命令 | 在目标服务的 `wow.callers` 中添加该命令 |

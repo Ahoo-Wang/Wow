@@ -335,6 +335,29 @@ class LogGroupRouterTest {
     }
 
     @Test
+    fun `whether two aggregates share a request key is their type's group log's to say, and two types never do`() {
+        fun answering(log: EventLog, rule: (AggregateRef, AggregateRef) -> Boolean) = object : EventLog by log {
+            override fun sharesRequestKey(one: AggregateRef, other: AggregateRef): Boolean = rule(one, other)
+        }
+        val order = orders.ref("t", "o-1")
+        val invoice = invoices.ref("t", "i-1")
+        // The default log's request key spans the type; the group's meets one aggregate's own appends alone.
+        val routed = LogGroupRouter(default, mapOf(invoices to answering(grouped) { one, other -> one == other }))
+        routed.sharesRequestKey(order, orders.ref("t", "o-2")).assert().isTrue()
+        routed.sharesRequestKey(order, orders.ref("other", "o-2")).assert().isFalse()
+        routed.sharesRequestKey(invoice, invoices.ref("t", "i-2")).assert().isFalse()
+        routed.sharesRequestKey(invoice, invoice).assert().isTrue()
+        // Two types' streams may lie in two logs: neither log is asked.
+        val always = LogGroupRouter(
+            answering(default) { _, _ -> true },
+            mapOf(invoices to answering(grouped) { _, _ -> true }),
+        )
+        always.sharesRequestKey(order, invoice).assert().isFalse()
+        always.sharesRequestKey(invoice, order).assert().isFalse()
+        always.sharesRequestKey(order, receipts.ref("t", "r-1")).assert().isFalse()
+    }
+
+    @Test
     fun `a partition is read in each group's log, not here`(): Unit = runBlocking {
         assertThrows<UnsupportedOperationException> { router.tail(0, null) }
         assertThrows<UnsupportedOperationException> { router.head(0) }

@@ -23,10 +23,9 @@ import tools.jackson.databind.node.ObjectNode
 
 /**
  * One attempt's hold of a key: its [id], which its commit names ([me.ahoo.wow.spi.log.KeyChanges.hold]), the aggregate
- * [owner] it reserves for, the [requestId] a taker looks up in the log, whether admission drew the owner's id for that
- * request ([drawn], [me.ahoo.wow.api.decide.Command.assigned]), the [version] its stream commits at if it commits at
- * all, and when it expires ([expiresAt], epoch milliseconds by the clock of the node that wrote it). One attempt's keys
- * share a hold.
+ * [owner] it reserves for, the [requestId] a taker looks up in the log, the [version] its stream commits at if it
+ * commits at all, and when it expires ([expiresAt], epoch milliseconds by the clock of the node that wrote it). One
+ * attempt's keys share a hold.
  */
 @InternalWowApi
 @Poko
@@ -34,7 +33,6 @@ class ReservationHold(
     val id: String,
     val owner: AggregateRef,
     val requestId: String,
-    val drawn: Boolean,
     val version: Int,
     val expiresAt: Long = 0,
 ) {
@@ -45,15 +43,7 @@ class ReservationHold(
     }
 
     /** This hold, expiring at [time]. */
-    fun until(time: Long): ReservationHold = ReservationHold(id, owner, requestId, drawn, version, time)
-
-    /**
-     * Whether this hold and [other] are of one request whose appends are sure to meet at one request key, in every log:
-     * MongoDB's spans one partition, and a drawn id falls into its request's or is claimed for the request, while a
-     * caller may send one request id to two ids of its own choosing.
-     */
-    fun sameRequest(other: ReservationHold): Boolean =
-        drawn && other.drawn && requestId == other.requestId && owner.tenantId == other.owner.tenantId
+    fun until(time: Long): ReservationHold = ReservationHold(id, owner, requestId, version, time)
 }
 
 /**
@@ -62,13 +52,13 @@ class ReservationHold(
  *
  * ```json
  * {"conf":{"tenantId":"t","id":"A","version":3},
- *  "holds":[{"id":"…","tenantId":"t","aggregateId":"A","requestId":"r","drawn":true,"version":4,"expiresAt":1790000000000}]}
+ *  "holds":[{"id":"…","tenantId":"t","aggregateId":"A","requestId":"r","version":4,"expiresAt":1790000000000}]}
  * ```
  *
- * `conf` is left out when no commit is known to hold the key, `holds` when it is empty, `drawn` when false; a row with
- * neither is none. The aggregates are of the type of its scope. A change is made in the JSON as it was read, so members
- * this version does not know stay, the row's and each kept hold's; and it answers the whole text to write, which
- * [ReservationStore.replace] takes only while the row is still [text].
+ * `conf` is left out when no commit is known to hold the key, `holds` when it is empty; a row with neither is none. The
+ * aggregates are of the type of its scope. A change is made in the JSON as it was read, so members this version does not
+ * know stay, the row's and each kept hold's; and it answers the whole text to write, which [ReservationStore.replace]
+ * takes only while the row is still [text].
  *
  * A text this version cannot read is refused by the row's scope and the member it lacks, never by what it holds.
  */
@@ -93,8 +83,9 @@ class ReservationRow private constructor(
         return requireNotNull(edited(holder ?: conf, hold) { holder == null || it.isAfter(holder) })
     }
 
-    /** The row [hold] takes over, whose other requests were voided: its own hold and those of the same request. */
-    fun taken(hold: ReservationHold): String = requireNotNull(edited(null, hold) { it.sameRequest(hold) })
+    /** The row [hold] takes over, whose other requests were voided: its own hold and those [keeps] keeps. */
+    fun taken(hold: ReservationHold, keeps: (ReservationHold) -> Boolean = { false }): String =
+        requireNotNull(edited(null, hold, keeps))
 
     /**
      * The row of [owner]'s commit at [version]: its `conf`, or a later one of its own; the holds of other aggregates go,
@@ -152,7 +143,6 @@ class ReservationRow private constructor(
         private const val TENANT_ID = "tenantId"
         private const val AGGREGATE_ID = "aggregateId"
         private const val REQUEST_ID = "requestId"
-        private const val DRAWN = "drawn"
         private const val VERSION = "version"
         private const val EXPIRES_AT = "expiresAt"
 
@@ -183,7 +173,7 @@ class ReservationRow private constructor(
             val holds = (0 until (nodes?.size() ?: 0)).map { at ->
                 Member(scope, nodes!!.get(at), "$HOLDS[$at]").run {
                     val version = version(IMPORTED + 1)
-                    ReservationHold(string(ID), owner(AGGREGATE_ID), string(REQUEST_ID), drawn(), version, expiresAt())
+                    ReservationHold(string(ID), owner(AGGREGATE_ID), string(REQUEST_ID), version, expiresAt())
                 }
             }
             if (conf == null && holds.isEmpty()) refuse(scope, "has neither `$CONF` nor `$HOLDS`")
@@ -202,7 +192,6 @@ class ReservationRow private constructor(
             .put(TENANT_ID, hold.owner.tenantId)
             .put(AGGREGATE_ID, hold.owner.id)
             .put(REQUEST_ID, hold.requestId)
-            .apply { if (hold.drawn) put(DRAWN, true) }
             .put(VERSION, hold.version)
             .put(EXPIRES_AT, hold.expiresAt)
 
@@ -224,9 +213,6 @@ class ReservationRow private constructor(
                 value(VERSION) { it.isIntegralNumber && it.canConvertToInt() && it.intValue() >= least }.intValue()
 
             fun expiresAt(): Long = value(EXPIRES_AT) { it.isIntegralNumber && it.canConvertToLong() }.longValue()
-
-            /** False when it is left out. */
-            fun drawn(): Boolean = node.has(DRAWN) && value(DRAWN, JsonNode::isBoolean).booleanValue()
 
             fun owner(field: String): AggregateRef = scope.type.ref(string(TENANT_ID), string(field))
 
