@@ -204,6 +204,14 @@ internal class ClickHouseFilterCompiler(
         }
         val equality = operator == ComparisonOperator.EQ || operator == ComparisonOperator.NE
         val compared = if (equality) column.equated(value as? List<*> ?: listOf(value)) else column.compared
+        if (equality && column.family == ClickHouseTypeFamily.FLOAT) {
+            val terms = floatInTerms(column, value, field)
+            if (terms.size > 1) {
+                val membership = if (operator == ComparisonOperator.NE) "NOT IN" else "IN"
+                return "$compared $membership (${terms.joinToString(", ")})"
+            }
+            return "$compared ${comparison(operator)} ${terms.single()}"
+        }
         return "$compared ${comparison(operator)} ${bind(column, value, field)}"
     }
 
@@ -347,8 +355,8 @@ internal class ClickHouseFilterCompiler(
         }
 
     /**
-     * ClickHouse evaluates `IN` / `NOT IN` by raw float bits, so a zero operand binds both `+0.0` and `-0.0` while
-     * keeping the column expression bare for key indexes (#11281).
+     * ClickHouse evaluates `IN` / `NOT IN` and `bloom_filter` skip indexes by raw float bits, so a zero operand binds
+     * both `+0.0` and `-0.0` while keeping the column expression bare for key indexes (#11281, #11291).
      */
     private fun floatInTerms(column: TypedColumn, value: Any?, field: QueryField<*>): List<String> {
         val operand = scalar(value, field)
