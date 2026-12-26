@@ -28,6 +28,8 @@ concurrency:
 
 env:
   CI: GITHUB_ACTIONS
+  # Disable Gradle test retries on nightly/dispatched cluster runs so races fail on attempt 1.
+  WOW_TEST_NO_RETRY: 'true'
 
 jobs:
   cluster:

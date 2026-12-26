@@ -56,6 +56,9 @@ concurrency:
 
 env:
   CI: GITHUB_ACTIONS
+  # Disable Gradle test retries on workflow_dispatch (nightly and release admission) full runs
+  # so concurrency and container races fail immediately on attempt 1.
+  WOW_TEST_NO_RETRY: ${{ github.event_name == 'workflow_dispatch' }}
   # CI runners have 16 GiB RAM; give the Gradle daemon more headroom than local -Xmx2g.
   GRADLE_OPTS: -Dorg.gradle.jvmargs="-Xmx5g -Dfile.encoding=UTF-8"
   # Optional read-only shared HTTP remote Gradle Build Cache (inactive when unset;

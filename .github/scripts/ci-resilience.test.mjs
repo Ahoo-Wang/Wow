@@ -373,3 +373,54 @@ test('GA e2e pulls each base image with a few tries before it builds, and the bu
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('nightly/dispatch Gradle runs disable test retries and every retry block keeps failOnPassedAfterRetry = true', () => {
+  const build = readFileSync(join(ROOT, 'build.gradle.kts'), 'utf8');
+  assert.match(
+    build,
+    /val testRetryEnabled = isInCI &&[\s\S]*?gradleProperty\("wow\.test\.retry"\)[\s\S]*?environmentVariable\("WOW_TEST_NO_RETRY"\)/,
+    'build.gradle.kts must honor -Pwow.test.retry=false and WOW_TEST_NO_RETRY=true',
+  );
+  const retryBlocks = [...build.matchAll(/^ {8}retry \{[\s\S]*?^ {8}\}/gm)].map(
+    ([block]) => block,
+  );
+  assert.equal(
+    retryBlocks.length,
+    2,
+    'build.gradle.kts configures retry on unit and integration Test tasks',
+  );
+  for (const block of retryBlocks) {
+    assert.match(
+      block,
+      /if \(testRetryEnabled\)/,
+      'retry block must gate maxRetries on testRetryEnabled',
+    );
+    assert.match(
+      block,
+      /maxRetries = 0/,
+      'retry block must explicitly set maxRetries = 0 when testRetryEnabled is false',
+    );
+    assert.match(
+      block,
+      /failOnPassedAfterRetry = true/,
+      'retry block must keep failOnPassedAfterRetry = true so retry-passed flakes never pass silently',
+    );
+  }
+
+  const ci = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8');
+  assert.match(
+    ci,
+    /^ {2}WOW_TEST_NO_RETRY: \$\{\{ github\.event_name == 'workflow_dispatch' \}\}$/m,
+    'ci.yml must disable Gradle test retries on workflow_dispatch (nightly / release admission) full runs',
+  );
+
+  const mongoCluster = readFileSync(
+    join(ROOT, '.github/workflows/mongo-cluster.yml'),
+    'utf8',
+  );
+  assert.match(
+    mongoCluster,
+    /^ {2}WOW_TEST_NO_RETRY: 'true'$/m,
+    'mongo-cluster.yml must disable Gradle test retries on nightly/dispatched runs',
+  );
+});
