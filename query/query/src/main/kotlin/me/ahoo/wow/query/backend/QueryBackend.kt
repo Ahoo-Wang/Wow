@@ -60,8 +60,8 @@ class QueryBackendBinding<out B : QueryBackend> @InternalWowApi constructor(
  * passes to its storage (`SET LOCAL statement_timeout`, `maxTimeMS`); the core enforces the same timeout around every
  * call. The gateway admits through a [QueryAdmission] instance, whose step 3 appends model defaults such as Snapshot
  * ACTIVE. Direct callers admit through [QueryAdmission.Trusted], which skips steps 0 to 3, so they supply any required
- * deletion or access predicates themselves. A snapshot backend always restricts its records to its [aggregateType]
- * itself: the aggregate type is not a filter of the query.
+ * deletion or access predicates themselves. A snapshot backend always restricts its records to its [ref]'s aggregate
+ * type itself: the aggregate type is not a filter of the query.
  *
  * Every collection of a returned flow, and every call, must own fresh mutable [ObjectNode] instances. Implementations
  * must not cache or share nodes across calls, emit cached nodes, or mutate nodes after emitting them.

@@ -83,14 +83,17 @@ fun interface QueryOwnership {
  * - the tenant [tenants] gives the caller, when it gives one; else, for a [cross-tenant][QueryCaller.crossTenant]
  *   caller, its tenants (none for every tenant): a type whose tenant is fixed keeps its own;
  * - the default rule ([ScopeAccess]) of the [caller][QueryCaller.caller] in the scope it acts in
- *   ([AccessPolicies.defaultRuleOf]): of an aggregate type that [ownerships] says belongs to its owner, an owner equality
- *   when the scope names one (an owner-level caller), nothing for a caller that reaches its whole tenant, and that no
- *   owner is recorded for any other; and a space equality when the scope names a space. The kernel holds a command to
- *   the same rule. It is the access rule of an aggregate without an access policy of its own: one with a policy
- *   ([AccessPolicies.governs]), and a dataset whose rows are such an aggregate's, read by that policy instead
- *   ([AccessQueryPolicy]). On the events, the owner and space compared are the aggregate's current ones each stream
- *   records among its access attributes (`access.owner`, `access.space`), not those of its commit: an aggregate's
- *   history shows to its owner of now, and a stream not yet stamped to no owner or space, nor as one without an owner;
+ *   ([AccessPolicies.defaultRuleOf] for aggregates, [AccessPolicies.datasetDefaultRuleOf] for datasets): of an
+ *   aggregate type that [ownerships] says belongs to its owner, an owner equality when the scope names one (an
+ *   owner-level caller), nothing for a caller that reaches its whole tenant, and that no owner is recorded for any
+ *   other; and a space equality when the scope names a space. A dataset bound to an aggregate follows that aggregate's
+ *   default rule; an unbound dataset is read by [Ownership.OWNER] ([AccessPolicies.UNBOUND_DATASET_OWNERSHIP]). The
+ *   kernel holds a command to the same rule. It is the access rule of an aggregate without an access policy of its own:
+ *   one with a policy ([AccessPolicies.governs]), and a dataset whose rows are such an aggregate's, read by that policy
+ *   instead ([AccessQueryPolicy]). On the events, the owner and space compared are the aggregate's current ones each
+ *   stream records among its access attributes (`access.owner`, `access.space`), not those of its commit: an
+ *   aggregate's history shows to its owner of now, and a stream not yet stamped to no owner or space, nor as one
+ *   without an owner;
  * - the deletion scope the model defaults to (a snapshot query sees active aggregates) unless the query states its
  *   own deletion filter. Admission's step 3 would add the same default; stating it here keeps the whole scope one
  *   audited policy.
@@ -143,10 +146,7 @@ class ScopeQueryPolicy(
             else -> if (caller.caller == null) {
                 AccessPredicate.Allowed
             } else {
-                ScopeAccess.of(
-                    caller.caller,
-                    Ownership.OWNER
-                )
+                ScopeAccess.of(caller.caller, AccessPolicies.UNBOUND_DATASET_OWNERSHIP)
             }
         }
         val tenant = if (aggregate != null) tenants.queryTenantOf(aggregate, caller) else caller.tenantId

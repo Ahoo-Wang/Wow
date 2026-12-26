@@ -214,7 +214,11 @@ class AccessPolicies private constructor(
             val ownership = ownershipOrNull(bound) ?: ownerships.ownershipOf(bound)
             return defaultRuleOf(bound, ownership, caller)
         }
-        return if (caller == null) AccessPredicate.Allowed else ScopeAccess.of(caller, Ownership.OWNER)
+        return if (caller == null) {
+            AccessPredicate.Allowed
+        } else {
+            ScopeAccess.of(caller, UNBOUND_DATASET_OWNERSHIP)
+        }
     }
 
     /**
@@ -251,6 +255,9 @@ class AccessPolicies private constructor(
 
     @InternalWowApi
     companion object {
+        /** The ownership rule of a dataset bound to no aggregate, shared across scope and reserved-target admission. */
+        internal val UNBOUND_DATASET_OWNERSHIP: Ownership = Ownership.OWNER
+
         /** No policy: every aggregate reads by the default rule. */
         @JvmField
         val NONE: AccessPolicies = AccessPolicies(emptyMap(), emptyMap())

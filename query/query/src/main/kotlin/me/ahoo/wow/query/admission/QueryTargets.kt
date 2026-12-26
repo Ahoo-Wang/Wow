@@ -208,7 +208,7 @@ class QueryTargets(
         acting: Caller?,
         elsewhere: String,
     ): String? {
-        val ownership = ref.aggregate?.let(ownerships::ownershipOf) ?: Ownership.OWNER
+        val ownership = ref.aggregate?.let(ownerships::ownershipOf) ?: AccessPolicies.UNBOUND_DATASET_OWNERSHIP
         val opens = TenantPolicy.opens(target, originTenantId) {
             val owner = target.scope?.ownerId
             acting != null && owner != null && restrictions.restricts(ref, ownership, acting, owner)

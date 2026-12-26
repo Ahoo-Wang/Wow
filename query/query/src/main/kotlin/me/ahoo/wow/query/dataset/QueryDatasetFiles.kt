@@ -28,7 +28,8 @@ import kotlin.io.path.nameWithoutExtension
  * `<configDirectory>/wow/dataset/`, which takes precedence, else from the classpath's `META-INF/wow/dataset/`.
  *
  * Every failure to find, read or parse a file is a [QuerySchemaUnavailableException] whose cause says what is wrong.
- * An invalid file key (such as one containing path separators) or a duplicate classpath declaration throws
+ * An invalid file stem in the config directory (not `<context>.<name>`, or invalid [DatasetName] segments) fails with
+ * [IllegalArgumentException] naming the file and how to rename it; a duplicate classpath declaration also throws
  * [IllegalArgumentException].
  */
 class QueryDatasetFiles @JvmOverloads constructor(

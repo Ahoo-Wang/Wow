@@ -51,8 +51,9 @@ fun interface DatasetVisibility {
          * What the scope policy lets the caller read under [access] and [ownerships], matching
          * [me.ahoo.wow.query.policy.ScopeQueryPolicy]: a dataset whose governed primary source decides its rows' owner
          * and space ([AccessPolicies.primarySources]) needs no literal `owner` or `space` column; any other dataset
-         * needs the `owner` and `space` columns [AccessPolicies.defaultRuleOf] compares for its bound aggregate (or for
-         * the dataset itself when unbound).
+         * needs the `owner` and `space` columns [AccessPolicies.datasetDefaultRuleOf] compares — following its bound
+         * aggregate's default rule when bound, or owner scope ([me.ahoo.wow.api.aggregate.Ownership.OWNER]) when
+         * unbound.
          */
         @InternalWowApi
         fun of(

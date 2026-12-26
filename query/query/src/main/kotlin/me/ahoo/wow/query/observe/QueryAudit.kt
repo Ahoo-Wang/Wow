@@ -156,8 +156,9 @@ internal class QueryAuditTrail(
 
     /**
      * The masked fields of a state read's or a trace's response, named from the schemas it is masked by: its masked
-     * and revealed fields, while [QueryAudit.model] stays null, as for every state read. A state of the aggregate's
-     * history is masked as its latest state is for the same caller, so it reveals what the latest state does.
+     * and revealed fields, while [QueryAudit.modelVersion] stays null and [QueryAudit.ref] names the aggregate's
+     * [QueryModelRef.Snapshot] or [QueryModelRef.Events] model. A state of the aggregate's history is masked as its
+     * latest state is for the same caller, so it reveals what the latest state does.
      */
     fun read(fields: MaskedPaths) {
         this.fields = fields

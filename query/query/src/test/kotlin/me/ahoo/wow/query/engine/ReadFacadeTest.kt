@@ -51,6 +51,7 @@ class ReadFacadeTest {
     /** What an observer saw, in order. */
     private class Recording(override val audits: Boolean = true) : QueryObserver {
         val seen = mutableListOf<String>()
+        val cancelledRefs = mutableListOf<QueryModelRef>()
         val audited = mutableListOf<QueryAudit>()
 
         override fun start(ref: QueryModelRef, queryType: QueryType): Observation {
@@ -76,6 +77,7 @@ class ReadFacadeTest {
 
         override fun onCancel(ref: QueryModelRef, queryType: QueryType) {
             seen += "cancel:$queryType"
+            cancelledRefs += ref
         }
 
         override fun onAudit(audit: QueryAudit) {
@@ -141,13 +143,23 @@ class ReadFacadeTest {
     @Test
     fun `a cancelled read is a cancellation`(): Unit = runBlocking {
         val observer = Recording()
+        val facade = ReadFacade({ null }, observer = observer)
         runCatching {
-            ReadFacade({ null }, observer = observer).observed<Unit>(cart, StateRead.LATEST, caller) {
+            facade.observed<Unit>(cart, StateRead.LATEST, caller) {
                 throw CancellationException("gone")
             }
         }.exceptionOrNull().assert().isInstanceOf(CancellationException::class.java)
-        observer.seen.assert().contains("cancel:STATE")
-        observer.audited.single().outcome.assert().isEqualTo(QueryAudit.Outcome.CANCEL)
+        runCatching {
+            facade.observed<Unit>(cart, StateRead.TRACE, caller) {
+                throw CancellationException("gone")
+            }
+        }.exceptionOrNull().assert().isInstanceOf(CancellationException::class.java)
+        observer.seen.assert().contains("cancel:STATE", "cancel:TRACE")
+        observer.cancelledRefs.assert().containsExactly(QueryModelRef.Snapshot(cart), QueryModelRef.Events(cart))
+        observer.audited.map { it.ref to it.outcome }.assert().containsExactly(
+            QueryModelRef.Snapshot(cart) to QueryAudit.Outcome.CANCEL,
+            QueryModelRef.Events(cart) to QueryAudit.Outcome.CANCEL,
+        )
     }
 
     @Test
