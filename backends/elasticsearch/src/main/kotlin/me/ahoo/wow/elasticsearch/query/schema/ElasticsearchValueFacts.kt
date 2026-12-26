@@ -87,8 +87,9 @@ internal fun ElasticsearchIndexMapping.skipsOverlong(
 
 private fun ElasticsearchIndexMapping.mappedFieldOf(path: QueryPathTemplate): ElasticsearchMappedField? {
     val physical = if (path.segments.any { it is QueryPathSegment.Key }) {
-        path.segments.takeWhile { it is QueryPathSegment.Property }
-            .joinToString(".") { (it as QueryPathSegment.Property).name }
+        path.segments.takeWhile { it !is QueryPathSegment.Key }
+            .filterIsInstance<QueryPathSegment.Property>()
+            .joinToString(".") { it.name }
             .takeIf(String::isNotEmpty) ?: return null
     } else {
         path.field(emptyList()).path

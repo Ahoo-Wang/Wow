@@ -150,15 +150,7 @@ internal class ElasticsearchQuerySchemaAdapter(
                 val physical = physicalPath(model, path)
                 val symbolic = physical.segments.any { it is QueryPathSegment.Key }
                 val source = if (symbolic) null else physical.field(emptyList()).path
-                val projection = when {
-                    source in METADATA_FIELDS -> null
-                    source != null && source in mapping.fields -> mapping.fields.getValue(
-                        source
-                    ).projectionPath?.let { target ->
-                        if (target == source) physical else target.sourceTemplate(arrayPaths + nestedPaths)
-                    }
-                    else -> physical
-                }?.takeIf { mapping.sourceAvailable(it) }
+                val projection = mapping.projectionPathOf(source, physical, arrayPaths + nestedPaths)
                 val capabilityBindings = mapping.valueBindings(
                     model,
                     physical,
@@ -200,6 +192,18 @@ internal class ElasticsearchQuerySchemaAdapter(
         /** [STORAGE_SUPPORT] over this index: its offset window, and a native top-N where it has one shard. */
         private fun ElasticsearchIndexMapping.storageSupport(): StorageSupport =
             storageSupport(maxResultWindow, if (singleShard) EXACT_TERMS_TOP_N else emptySet())
+
+        private fun ElasticsearchIndexMapping.projectionPathOf(
+            source: String?,
+            physical: QueryPathTemplate,
+            arrays: Set<String>,
+        ): QueryPathTemplate? = when {
+            source in METADATA_FIELDS -> null
+            source != null && source in fields -> fields.getValue(source).projectionPath?.let { target ->
+                if (target == source) physical else target.sourceTemplate(arrays)
+            }
+            else -> physical
+        }?.takeIf { sourceAvailable(it) }
 
         private fun ElasticsearchIndexMapping.valueBindings(
             model: QueryModel,

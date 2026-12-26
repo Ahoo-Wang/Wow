@@ -15,7 +15,7 @@ Files from the user's project, shown inline:
 ```json
 {
   "model" : "snapshot",
-  "version" : "sha256:41729d7fa4be6df1d3deb49abd451f7ead04383c26edd287ba2b5db7ac966841",
+  "version" : "sha256:21f759df15c8a98fe7c743b0b9e1c6d4cd672ed7abf94ca3d02f1e07770a4af7",
   "timeZone" : "Z",
   "record" : {
     "identity" : "aggregateId",
@@ -61,7 +61,12 @@ Files from the user's project, shown inline:
     "dateDiffUnits" : [ "second", "minute", "hour", "day" ],
     "firstLastOrderBy" : "lastEventTime",
     "windows" : [ "total", "running", "previous", "rank" ],
-    "rootGroups" : true
+    "rootGroups" : true,
+    "rounding" : [ {
+      "arithmetic" : "double",
+      "functions" : [ "sum", "avg", "min", "max" ],
+      "fields" : [ "firstEventTime", "lastEventTime" ]
+    } ]
   },
   "fields" : [ {
     "path" : "access",
@@ -648,6 +653,8 @@ Files from the user's project, shown inline:
     "fields" : [ "firstOperator", "operator", "ownerId", "spaceId" ]
   }, {
     "type" : "array-equality"
+  }, {
+    "type" : "computed-overflow-omitted"
   }, {
     "type" : "cursor-unique-sort",
     "appended" : "aggregateId",
