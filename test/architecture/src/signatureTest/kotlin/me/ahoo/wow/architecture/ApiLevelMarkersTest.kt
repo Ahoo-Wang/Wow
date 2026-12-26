@@ -125,15 +125,10 @@ class ApiLevelMarkersTest {
             classAnnotations(ArchitectureRules.QUERY, internalName)
                 .assert().describedAs(internalName).doesNotContain(EXPERIMENTAL, WOW_SPI, INTERNAL)
         }
-        classAnnotations(ArchitectureRules.HTTP, "me/ahoo/wow/http/bff/FederatedDatasetBffOptions")
-            .assert().doesNotContain(EXPERIMENTAL, WOW_SPI, INTERNAL)
-        listOf(
-            "me/ahoo/wow/spring/boot/http/DatasetBffAutoConfiguration",
+        classAnnotations(
+            ArchitectureRules.SPRING_BOOT,
             "me/ahoo/wow/spring/boot/store/ClickHouseClientAutoConfiguration",
-        ).forEach { internalName ->
-            classAnnotations(ArchitectureRules.SPRING_BOOT, internalName)
-                .assert().describedAs(internalName).doesNotContain(EXPERIMENTAL, WOW_SPI, INTERNAL)
-        }
+        ).assert().doesNotContain(EXPERIMENTAL, WOW_SPI, INTERNAL)
     }
 
     @Test

@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-package me.ahoo.wow.http.bff
+package me.ahoo.wow.analytics.insights.server
 
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
@@ -19,54 +19,45 @@ import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.client.EndpointResolver
 import me.ahoo.wow.client.UserCredential
 import me.ahoo.wow.client.WowClient
-import me.ahoo.wow.http.internal.InternalServer
-import me.ahoo.wow.http.internal.withRefusingPort
-import me.ahoo.wow.http.query.PeerDatasetListing
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.springframework.http.HttpHeaders
 import org.springframework.http.MediaType
 import org.springframework.test.web.reactive.server.EntityExchangeResult
 import org.springframework.test.web.reactive.server.WebTestClient
+import org.springframework.web.reactive.function.server.RequestPredicates
+import org.springframework.web.reactive.function.server.RouterFunctions
 import org.springframework.web.reactive.function.server.ServerResponse
-import org.springframework.web.reactive.function.server.bodyValueAndAwait
-import org.springframework.web.reactive.function.server.buildAndAwait
-import org.springframework.web.reactive.function.server.coRouter
 import tools.jackson.databind.JsonNode
 import java.net.URI
-import kotlin.time.Duration.Companion.seconds
+import java.time.Duration
 
 /**
- * The dataset directory when upstreams fail beside one that lists (#10374): the answer names them. When none lists, see
- * [FederatedDatasetBffRefusalTest].
+ * The portal dataset directory when upstreams fail beside one that lists (#10374): the answer names them in `missing`,
+ * carries no `ETag`, and never returns `304`. When none lists, see [DatasetBffRefusalTest].
  */
-class FederatedDatasetBffMissingTest {
-    /** A dataset `shop.<dataset>` as an upstream lists it. */
+class DatasetBffMissingTest {
     private fun entry(dataset: String) =
         """{"name":"shop.$dataset","context":"shop","dataset":"$dataset","path":"/wow/dataset/shop/$dataset/query"}"""
 
     private fun listing(vararg entries: String) = """{"datasets":[${entries.joinToString()}]}"""
 
-    /** [use] of upstreams on one server, each by its name in [bodies], whose directory answers 200 with that body. */
     private fun answering(bodies: Map<String, String>, use: (Map<String, URI>) -> Unit) {
-        val routes = coRouter {
-            GET("/{upstream}/wow/dataset") { request ->
-                val body = bodies.getValue(request.pathVariable("upstream"))
-                val answer = ServerResponse.ok().contentType(MediaType.APPLICATION_JSON)
-                if (body.isEmpty()) answer.buildAndAwait() else answer.bodyValueAndAwait(body)
-            }
+        val routes = RouterFunctions.route(RequestPredicates.GET("/{upstream}/wow/dataset")) { request ->
+            val body = bodies.getValue(request.pathVariable("upstream"))
+            val answer = ServerResponse.ok().contentType(MediaType.APPLICATION_JSON)
+            if (body.isEmpty()) answer.build() else answer.bodyValue(body)
         }
-        InternalServer(routes).use { server ->
+        TestUpstreamServer(routes).use { server ->
             use(bodies.mapValues { (name, _) -> URI.create("http://${server.address}/$name") })
         }
     }
 
     private fun optionsOf(upstreams: Map<String, URI>) =
-        FederatedDatasetBffOptions(upstreams, timeout = 2.seconds, connectTimeout = 1.seconds)
+        DatasetBffOptions(upstreams, timeout = Duration.ofSeconds(2), connectTimeout = Duration.ofSeconds(1))
 
-    /** What the BFF over [upstreams] answers its directory, a 200. */
     private fun listed(upstreams: Map<String, URI>, ifNoneMatch: String? = null): EntityExchangeResult<ByteArray> =
-        WebTestClient.bindToRouterFunction(federatedDatasetBffRoutes(optionsOf(upstreams))).build()
+        WebTestClient.bindToRouterFunction(datasetBffRoutes(optionsOf(upstreams))).build()
             .get().uri("/wow/dataset")
             .headers { headers -> ifNoneMatch?.let { headers.set(HttpHeaders.IF_NONE_MATCH, it) } }
             .exchange()
@@ -80,7 +71,7 @@ class FederatedDatasetBffMissingTest {
         get() = json["datasets"].toList().map { it["path"].asString() }
 
     @Test
-    fun `an incomplete listing should name each upstream that failed, without an ETag and never as a 304`() {
+    fun `an incomplete listing names each failed upstream, omits ETag, and never returns 304`() {
         val bodies = mapOf("ordering" to listing(entry("orders")), "catalog" to listing(entry("orders"), entry("gmv")))
         answering(bodies) { live ->
             withRefusingPort { deadPort ->
@@ -95,12 +86,10 @@ class FederatedDatasetBffMissingTest {
                 incomplete.json["datasets"].assert().isEqualTo(whole.json["datasets"])
                 incomplete.responseHeaders.eTag.assert().isNull()
                 incomplete.responseHeaders.cacheControl.assert().isEqualTo("private, no-cache")
-                // The tag of the same datasets listed whole, the digest of this very body, and any tag.
-                listOf(wholeTag, PeerDatasetListing.etagOf(incomplete.responseBody!!), "*").forEach { tag ->
+                listOf(wholeTag, etagOf(incomplete.responseBody!!), "*").forEach { tag ->
                     listed(upstreams, ifNoneMatch = tag).json.assert().describedAs(tag).isEqualTo(incomplete.json)
                 }
 
-                // The upstream listed first is down: another's dataset stands under its name, and the answer says so.
                 val replaced = listed(live + ("ordering" to dead))
                 replaced.paths.first().assert().isEqualTo("/api/datasets/catalog/wow/dataset/shop/orders/query")
                 replaced.missing.assert().containsExactly("ordering")
@@ -109,7 +98,7 @@ class FederatedDatasetBffMissingTest {
     }
 
     @Test
-    fun `a 200 without a listing, or with an entry that cannot be read, should count as failed`() {
+    fun `a 200 without a listing or with an unreadable entry counts as failed`() {
         val unreadable = mapOf(
             "empty" to "",
             "text" to "not JSON",
@@ -123,18 +112,17 @@ class FederatedDatasetBffMissingTest {
             "path" to listing(entry("x"), """{"name":"shop.y","context":"shop","dataset":"y"}"""),
         )
         answering(unreadable + ("ok" to listing(entry("ok")))) { upstreams ->
-            val listed = listed(upstreams)
-            listed.missing.assert().containsExactlyElementsOf(unreadable.keys)
-            // An upstream with one entry that cannot be read lists none.
-            listed.paths.assert().containsExactly("/api/datasets/ok/wow/dataset/shop/ok/query")
+            val result = listed(upstreams)
+            result.missing.assert().containsExactlyElementsOf(unreadable.keys)
+            result.paths.assert().containsExactly("/api/datasets/ok/wow/dataset/shop/ok/query")
         }
     }
 
     @Test
-    fun `a WowClient should read the names the BFF writes`() =
+    fun `a WowClient reads the missing upstream names written by the portal BFF`() =
         answering(mapOf("ordering" to listing(entry("orders")), "catalog" to "")) { upstreams ->
-            InternalServer(federatedDatasetBffRoutes(optionsOf(upstreams))).use { bff ->
-                val endpoints = EndpointResolver.of(mapOf("bff" to URI.create("http://${bff.address}")))
+            TestUpstreamServer(datasetBffRoutes(optionsOf(upstreams))).use { bff ->
+                val endpoints = EndpointResolver.of(mapOf("bff" to bff.baseUri))
                 WowClient.user(UserCredential.NONE, endpoints).use { client ->
                     val listed = runBlocking { client.datasetsOf("bff", Caller.ANONYMOUS).list() }
                     listed.datasets.map { it.name }.assert().containsExactly("shop.orders")
@@ -144,7 +132,7 @@ class FederatedDatasetBffMissingTest {
         }
 
     @Test
-    fun `an upstream whose listing carries missing should count as failed, never as whole`() {
+    fun `an upstream whose listing carries missing counts as failed, never as whole`() {
         val whole = mapOf(
             "emptyMissing" to """{"datasets":[${entry("a")}],"missing":[]}""",
             "nullMissing" to """{"datasets":[${entry("b")}],"missing":null}""",
@@ -171,23 +159,21 @@ class FederatedDatasetBffMissingTest {
             listed(upstreams, ifNoneMatch = "*").json.assert().isEqualTo(incomplete.json)
         }
 
-        // Two BFFs in a row over one live and one dead upstream (#10616): the outer names the inner, never lists whole.
+        // Two BFFs in a row over one live and one dead upstream: outer names inner in missing, or 503 if sole.
         answering(mapOf("ordering" to listing(entry("orders")), "direct" to listing(entry("direct")))) { services ->
             withRefusingPort { deadPort ->
                 val innerUpstreams = mapOf(
                     "ordering" to services.getValue("ordering"),
                     "catalog" to URI.create("http://127.0.0.1:$deadPort"),
                 )
-                InternalServer(federatedDatasetBffRoutes(optionsOf(innerUpstreams))).use { inner ->
-                    val innerUri = URI.create("http://${inner.address}")
-                    val outer = listed(mapOf("inner" to innerUri, "direct" to services.getValue("direct")))
+                TestUpstreamServer(datasetBffRoutes(optionsOf(innerUpstreams))).use { inner ->
+                    val outer = listed(mapOf("inner" to inner.baseUri, "direct" to services.getValue("direct")))
                     outer.missing.assert().containsExactly("inner")
                     outer.paths.assert().containsExactly("/api/datasets/direct/wow/dataset/shop/direct/query")
                     outer.responseHeaders.eTag.assert().isNull()
 
-                    // When the incomplete inner BFF is the sole upstream, the outer answers 503.
                     WebTestClient.bindToRouterFunction(
-                        federatedDatasetBffRoutes(optionsOf(mapOf("inner" to innerUri))),
+                        datasetBffRoutes(optionsOf(mapOf("inner" to inner.baseUri))),
                     ).build()
                         .get().uri("/wow/dataset")
                         .exchange()

@@ -14,6 +14,7 @@
 package me.ahoo.wow.platform.console
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.platform.console.relay.RelayHttpClients
 import me.ahoo.wow.test.server.Answer
 import me.ahoo.wow.test.server.WowHttp
 import org.springframework.beans.factory.ObjectProvider
@@ -26,7 +27,6 @@ import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.context.annotation.Bean
 import org.springframework.core.env.Environment
 import org.springframework.http.client.ReactorResourceFactory
-import org.springframework.web.reactive.function.client.WebClient
 import org.springframework.web.reactive.function.server.RouterFunction
 import org.springframework.web.reactive.function.server.ServerResponse
 import tools.jackson.databind.JsonNode
@@ -58,11 +58,14 @@ open class ConsoleRelayTestApp {
     @Bean
     open fun consoleViewStoreRouter(
         consoleProperties: ConsoleProperties,
-        webClientBuilder: ObjectProvider<WebClient.Builder>,
+        resourceFactory: ObjectProvider<ReactorResourceFactory>,
         environment: Environment,
     ): RouterFunction<ServerResponse> = ConsoleViewStoreRoutes.router(
         consoleProperties,
-        (webClientBuilder.ifAvailable ?: WebClient.builder()).build(),
+        RelayHttpClients.webClient(
+            responseTimeout = consoleProperties.viewStore.timeout,
+            resourceFactory = resourceFactory.ifAvailable,
+        ),
         environment,
     )
 }

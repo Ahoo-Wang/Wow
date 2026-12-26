@@ -25,7 +25,7 @@ Wow 不认证终端用户。登录、令牌、限流、CORS 与对外的 TLS 归
 
 - 公开端口上的命令、读取与 `@ServiceRoute` 各由谁授权，服务要写明，有四种说法：本服务的授权器（`CommandAuthorizer`、`ReadAuthorizer`、`ServiceRouteAuthorizer`）；本服务入口上的 CoSec；CoSec 网关（`wow.cosec.mode: gateway` 或 `cosec.pipeline.mode: gateway`）；对所有人开放，或由别的网关判，就把该类型的 `ALLOW_ALL` 注册为 bean。缺一样就拒绝启动，开发用的节点除外；没有 `@ServiceRoute` 的服务不问第三样。只管运维命令的授权器不算说过命令；自己的 `ReadAuthorizer` 由查询面来问，查询面开着才算数。谁能碰整个租户，由解析器在 `Caller.tenantLevel` 上说；它是一个字段，不是一项属性，因为属性照抄主体的声明，这件事只由解析器定。两样都不靠默认，见[准则](principles.md)第五条；守住：`HostPublicPortAuthorizationTest`。
 - 执行命令或 `@ServiceRoute` 的 `POST` 必须写明 JSON 类型，没有正文也一样，否则 415。浏览器跨站发请求，不先预检的只有简单类型与没写类型的，防跨站靠的就是这一道。
-- 这一道和三个请求头的 403，只管 Wow 自己的路由。应用另写的路由要自己防跨站；控制器里要了 `Caller` 参数，或过滤器与自定义路由向宿主的 `PublicCallers` 问调用方，身份才照公开端口的规矩查。宿主装上的数据集 BFF 与 `platform/console-relay` 共用 `RelayedRequests`（拦截内部 `Wow-` 头并为正常与拒绝应答均附安全头）与 `IdentityRelaying.believesIdentity`。
+- 这一道和三个请求头的 403，只管 Wow 自己的路由。应用另写的路由要自己防跨站；控制器里要了 `Caller` 参数，或过滤器与自定义路由向宿主的 `PublicCallers` 问调用方，身份才照公开端口的规矩查。数据洞察的数据集 BFF 与视图存储中继共用 `platform/console-relay` 的请求守卫（拦截内部与非法 `Wow-` 头并为正常与拒绝应答均附安全头）与身份信任规则（默认不转本服务不信的 `CoSec-Identity`）。
 
 ### 系统内部不要凭据，边界是网络
 

@@ -21,7 +21,6 @@ import me.ahoo.wow.spi.store.StoreProvider
 import me.ahoo.wow.spi.transport.TransportProvider
 import me.ahoo.wow.spring.boot.config.ConfigurationKeys
 import me.ahoo.wow.spring.boot.config.WowPropertiesBinder
-import me.ahoo.wow.spring.boot.http.DatasetBffProperties
 import me.ahoo.wow.spring.boot.http.DnsPeerDiscovery
 import me.ahoo.wow.spring.boot.observability.ObservabilityProperties
 import me.ahoo.wow.spring.boot.query.QueryProperties
@@ -176,7 +175,6 @@ class ConfigurationMetadataTest {
             QueryProperties::class.java to QueryProperties.PREFIX,
             QueryStateProperties::class.java to QueryStateProperties.PREFIX,
             ObservabilityProperties::class.java to ObservabilityProperties.PREFIX,
-            DatasetBffProperties::class.java to DatasetBffProperties.PREFIX,
         )
     }
 }

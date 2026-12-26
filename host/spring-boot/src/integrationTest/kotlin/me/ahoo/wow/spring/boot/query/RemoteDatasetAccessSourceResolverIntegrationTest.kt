@@ -23,15 +23,11 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.result.FrameworkCodes
-import me.ahoo.wow.api.wire.DevelopmentHeaders
 import me.ahoo.wow.client.AccessResolveClient
 import me.ahoo.wow.query.dataset.DatasetAccessSourceRole
 import me.ahoo.wow.query.dataset.DatasetJoinAccessMode
 import me.ahoo.wow.query.dataset.QueryDatasetAccessSource
 import me.ahoo.wow.query.filter.QueryType
-import me.ahoo.wow.spi.json.WowJson
-import me.ahoo.wow.spring.boot.HostTestApp
-import me.ahoo.wow.spring.boot.startHost
 import org.junit.jupiter.api.Test
 import org.springframework.http.HttpHeaders
 import org.springframework.http.MediaType
@@ -40,46 +36,10 @@ import java.net.URI
 import java.net.http.HttpClient
 import java.nio.charset.StandardCharsets
 import java.time.Duration
-import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicReference
 
-/**
- * The host's dataset [DatasetBffAutoConfiguration] against an upstream over HTTP, and
- * [RemoteDatasetAccessSourceResolver]'s fail-closed decisions.
- */
-class DatasetBffHostIntegrationTest {
-    @Test
-    fun `a BFF host lists an upstream's datasets and proxies their queries`() {
-        val server = startUpstreamServer()
-        try {
-            val baseUrl = "http://127.0.0.1:${server.address.port}"
-            startHost(
-                "wow.log.partitions" to 2,
-                "wow.bff.datasets.prefix" to "/bff/datasets",
-                "wow.bff.datasets.upstreams.retail" to baseUrl,
-                "wow.bff.datasets.timeout" to "10s",
-                "wow.bff.datasets.connect-timeout" to "3s",
-                sources = listOf(HostTestApp::class.java),
-            ).use { host ->
-                val t1 = mapOf(DevelopmentHeaders.USER to "reader", DevelopmentHeaders.TENANT to "t1")
-                val directory = host.get("/wow/dataset?tag=retail", t1)
-                directory.status.assert().isEqualTo(OK)
-                directory.body!!["datasets"].values().map { it["name"].asString() }.toList()
-                    .assert().contains("shop.orders")
-                directory.body!!["datasets"].first()["path"].asString()
-                    .assert().startsWith("/bff/datasets/retail/")
-
-                val proxied = host.get("/bff/datasets/retail/wow/dataset/shop/orders/query", t1)
-                proxied.status.assert().isEqualTo(OK)
-                proxied.body!!["proxied"].asBoolean().assert().isTrue()
-            }
-        } finally {
-            server.stop(0)
-            (server.executor as? ExecutorService)?.shutdownNow()
-        }
-    }
-
+/** [RemoteDatasetAccessSourceResolver]'s fail-closed decisions over HTTP. */
+class RemoteDatasetAccessSourceResolverIntegrationTest {
     @Test
     fun `RemoteDatasetAccessSourceResolver propagates allowed predicates and fails closed on deny, omission, and errors`(): Unit =
         runBlocking {
@@ -152,37 +112,6 @@ class DatasetBffHostIntegrationTest {
                 authServer.stop(0)
             }
         }
-
-    private fun startUpstreamServer(): HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
-        executor = Executors.newCachedThreadPool()
-        createContext("/wow/dataset") { exchange ->
-            exchange.use {
-                val path = it.requestURI.rawPath
-                val bytes = if (path == "/wow/dataset") {
-                    WowJson.mapper.writeValueAsBytes(
-                        mapOf(
-                            "datasets" to listOf(
-                                mapOf(
-                                    "name" to "shop.orders",
-                                    "context" to "shop",
-                                    "dataset" to "orders",
-                                    "title" to "Upstream Orders",
-                                    "tags" to listOf("retail"),
-                                    "path" to "/wow/dataset/shop/orders/query",
-                                ),
-                            ),
-                        ),
-                    )
-                } else {
-                    """{"proxied":true,"path":"$path"}""".toByteArray(StandardCharsets.UTF_8)
-                }
-                it.responseHeaders.add(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
-                it.sendResponseHeaders(OK, bytes.size.toLong())
-                it.responseBody.write(bytes)
-            }
-        }
-        start()
-    }
 
     private companion object {
         const val OK = 200

@@ -42,10 +42,6 @@ object RequestContextRules {
      * one's reason. A second call of a function is another entry, so none hides behind the first.
      */
     val LISTED: Map<String, String> = mapOf(
-        "$HTTP/bff/FederatedDatasetBff.kt relay: asFlux" to
-            "its body reads the channel the read of the upstream, which carries it, fills",
-        "$HTTP/bff/FederatedDatasetBff.kt hookOnError: subscribe" to
-            "a publisher `inRequestContext()`, in a coroutine that carries it",
         "$HTTP/RequestBodies.kt readBoundedBytes: subscribe" to
             "the subscriber's own context is the coroutine's Reactor context",
         "$HTTP/command/CommandHandler.kt stream: bodyAndAwait" to
@@ -67,6 +63,8 @@ object RequestContextRules {
         "$CATALOG/CatalogInserterWatcher.kt start: launch" to "the node's own loop",
         "$CATALOG/CatalogWatcher.kt start: launch" to "the node's own loop",
         "$CATALOG/DatasetPublicationWatcher.kt start: launch" to "the node's own loop",
+        "platform/console-relay/src/main/kotlin/me/ahoo/wow/platform/console/relay/HttpRelay.kt cancelBody: subscribe" to
+            "cancels a discarded or unwritten upstream response body to release its Netty connection and buffers",
         "query/query/src/main/kotlin/me/ahoo/wow/query/admission/AdaptiveQueryLimit.kt start: launch" to
             "the node's own loop",
     )

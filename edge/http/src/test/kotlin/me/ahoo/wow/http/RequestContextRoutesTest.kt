@@ -19,27 +19,18 @@ import kotlinx.coroutines.reactor.ReactorContext
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.client.ForwardedHeaders
-import me.ahoo.wow.http.bff.DatasetDirectoryFetcher
-import me.ahoo.wow.http.bff.FederatedDatasetBffOptions
-import me.ahoo.wow.http.bff.federatedDatasetBffRoutes
 import me.ahoo.wow.query.policy.QueryPolicy
 import me.ahoo.wow.query.policy.ReadAuthorizer
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.spi.auth.Authorization
 import org.junit.jupiter.api.DynamicTest
-import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
-import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.test.web.reactive.server.WebTestClient
-import org.springframework.web.reactive.function.client.ClientResponse
-import org.springframework.web.reactive.function.client.WebClient
 import org.springframework.web.reactive.function.server.RouterFunction
 import org.springframework.web.reactive.function.server.ServerResponse
 import org.springframework.web.server.CoWebFilter
 import org.springframework.web.server.WebFilter
-import reactor.core.publisher.Mono
-import java.net.URI
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
@@ -121,25 +112,6 @@ class RequestContextRoutesTest {
                 row("a list of events", queries, "/shop/cart/events/query", RESUMABLE, accept),
             )
         }
-
-    @Test
-    fun `the dataset proxy's call to its upstream reads the request's Reactor context`() {
-        val read = CopyOnWriteArrayList<String>()
-        val upstream = WebClient.builder().filter { _, _ ->
-            Mono.deferContextual { context ->
-                read += context.getOrDefault(REACTOR_KEY, "none")!!
-                Mono.just(ClientResponse.create(HttpStatus.OK).body("[]").build())
-            }
-        }.build()
-        val routes = federatedDatasetBffRoutes(
-            FederatedDatasetBffOptions(mapOf("ordering" to URI.create("http://ordering.test"))),
-            DatasetDirectoryFetcher { _, _, _, _ -> emptyList() },
-            upstream,
-        )
-        client(routes).get().uri("/api/datasets/ordering/wow/dataset/shop/orders/query")
-            .exchange().expectStatus().isOk.expectBody().returnResult()
-        read.assert().containsExactly("reactor")
-    }
 
     private companion object {
         const val REACTOR_KEY = "host.user"

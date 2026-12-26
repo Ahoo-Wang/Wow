@@ -21,9 +21,9 @@ import java.io.File
  * - [unmanagedScopes]: every `CoroutineScope(` created in `host/spring-boot/src/main` must reside in a file backed by
  *   a Spring/JVM lifecycle (`SmartLifecycle`, `AutoCloseable`, `DisposableBean`, or `PeerTargets`) that cancels its
  *   scope (`.cancel(`).
- * - [unscopedRoutes]: every call to a Wow route factory (`wowRoutes`, `internalRoutes`, `peerReadRoutes`, `callRoutes`,
- *   `federatedDatasetBffRoutes`) in `host/spring-boot/src/main` must pass `routes.scope` rather than falling back to
- *   an orphan default `CoroutineScope`.
+ * - [unscopedRoutes]: every call to a Wow route factory (`wowRoutes`, `internalRoutes`, `peerReadRoutes`, `callRoutes`)
+ *   in `host/spring-boot/src/main` must pass `routes.scope` rather than falling back to an orphan default
+ *   `CoroutineScope`.
  */
 object HostLifecycleRules {
     private const val FUN_LOOKBACK = 20
@@ -31,7 +31,7 @@ object HostLifecycleRules {
     private val LIFECYCLE = Regex("""\b(?:SmartLifecycle|AutoCloseable|DisposableBean|PeerTargets)\b""")
     private val CANCEL = Regex("""\.\s*cancel\s*\(""")
     private val ROUTE_CALL = Regex(
-        """(?<![\w.])(wowRoutes|internalRoutes|peerReadRoutes|callRoutes|federatedDatasetBffRoutes)\s*\(""",
+        """(?<![\w.])(wowRoutes|internalRoutes|peerReadRoutes|callRoutes)\s*\(""",
     )
     private val BLOCK_COMMENT = Regex("""/\*.*?\*/""", RegexOption.DOT_MATCHES_ALL)
     private val LINE_COMMENT = Regex("""(?m)(^|[^:"])//.*$""")

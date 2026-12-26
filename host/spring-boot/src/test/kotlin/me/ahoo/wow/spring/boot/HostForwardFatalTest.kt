@@ -179,10 +179,8 @@ class HostForwardFatalTest {
     }
 
     @Test
-    fun `a host with dataset BFF upstreams configured uses the single node-wired RoutesScope bean`() {
-        startHost(
-            "wow.bff.datasets.upstreams.ordering" to "http://127.0.0.1:8080",
-        ).use { host ->
+    fun `a host uses the single node-wired RoutesScope bean`() {
+        startHost().use { host ->
             val scopes = host.context.getBeansOfType(RoutesScope::class.java)
             scopes.size.assert().isEqualTo(1)
             val routes = scopes.values.single()

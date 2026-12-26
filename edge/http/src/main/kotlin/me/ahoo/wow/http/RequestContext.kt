@@ -15,8 +15,6 @@ package me.ahoo.wow.http
 
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.reactor.ReactorContext
-import reactor.core.publisher.Flux
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
 
@@ -31,10 +29,3 @@ import kotlin.coroutines.CoroutineContext
  */
 internal suspend fun requestContext(): CoroutineContext =
     currentCoroutineContext().minusKey(Job).minusKey(ContinuationInterceptor)
-
-/**
- * This publisher, subscribed to with the Reactor context of the calling coroutine, which a subscriber of its own does
- * not have: what builds the publisher (a `WebClient`'s filters) reads the request there.
- */
-internal suspend fun <T : Any> Flux<T>.inRequestContext(): Flux<T> =
-    currentCoroutineContext()[ReactorContext]?.let { contextWrite(it.context) } ?: this

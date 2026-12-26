@@ -51,6 +51,7 @@ const MODULE_METADATA = [
   ['Console relay', 'platform/console-relay'],
   ['Analytics catalog', 'platform/analytics/catalog/server'],
   ['Analytics catalog client', 'platform/analytics/catalog/client'],
+  ['Wow Insights', 'platform/analytics/insights/server'],
   ['View store', 'platform/view-store/view-store-server'],
   ['CosId', 'extensions/cosid'],
   ['CoCache', 'extensions/cocache'],

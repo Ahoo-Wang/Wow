@@ -57,17 +57,6 @@ Per aggregate type, by `<context>.<aggregate>` (bracketed in a property name: `w
 | `wow.aggregates.[<context>.<aggregate>].snapshot.store` | `String` |  | The store of `wow.stores` the type's snapshots are kept on, over `wow.snapshot.store`. |
 | `wow.aggregates.[<context>.<aggregate>].tenant` | `String` |  | The tenant every aggregate of the type is in, whoever the caller is. |
 
-## `wow.bff.datasets`
-
-Configuration of the single-entry Federated Dataset BFF (`wow.bff.datasets.*`): aggregates `GET /wow/dataset` across multiple upstream Wow services and transparently proxies every request on an upstream's `/wow/dataset` or below it, whatever its method and route, under a single same-origin prefix.
-
-| Key | Type | Default | Description |
-| --- | --- | --- | --- |
-| `wow.bff.datasets.connect-timeout` | `Duration` | `PT5S` | Maximum duration to wait when establishing a TCP connection to a dataset upstream. Positive. |
-| `wow.bff.datasets.prefix` | `String` | `/api/datasets` | URL path prefix under which upstream dataset routes are proxied (`{prefix}/{upstream}/wow/dataset/...`), starting with `/` and without a trailing `/`. |
-| `wow.bff.datasets.timeout` | `Duration` | `PT30S` | Maximum duration to wait for an upstream dataset directory or proxy response. Positive. |
-| `wow.bff.datasets.upstreams` | `Map<String,java.net.URI>` |  | Ordered map of upstream service names to their public HTTP base URLs (for example `wow.bff.datasets.upstreams.ordering=http://ordering:8080`). When two upstreams serve the same dataset name, the upstream listed first wins, of those that answered. `GET /wow/dataset` names each upstream that gave no listing in the member `missing` of its answer, which then has no `ETag`; one that refused the caller (401, 403) is not named. When none lists, it answers the refusal, or `503 wow.peer.unavailable` when none refused the caller. An upstream is a service itself: the paths of another such BFF are not proxied. Leave empty to disable the federated dataset BFF routes. |
-
 ## `wow.callers.<service>`
 
 What each service that calls this one may call and read on the internal port, by the name it states (`Wow-Service`, its `spring.application.name`): optional lists that catch a misconfiguration. The internal port is reachable by the platform's own pods alone; a service that names itself is taken on that network's word.

@@ -34,6 +34,7 @@ dependencies {
     implementation("me.ahoo.wow:wow-observability")
     implementation("io.github.oshai:kotlin-logging-jvm")
     testImplementation("me.ahoo.wow:wow-test-spring-boot")
+    testImplementation(testFixtures(project(":spring-boot")))
     testImplementation("org.springframework:spring-test")
 }
 

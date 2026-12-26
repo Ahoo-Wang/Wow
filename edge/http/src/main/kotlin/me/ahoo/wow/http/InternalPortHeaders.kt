@@ -13,21 +13,14 @@
 
 package me.ahoo.wow.http
 
-import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.problem.ErrorStatuses
 import me.ahoo.wow.http.problem.Problem
-import me.ahoo.wow.manifest.Manifest
-import org.springframework.web.reactive.function.server.HandlerFilterFunction
-import org.springframework.web.reactive.function.server.HandlerFunction
-import org.springframework.web.reactive.function.server.ServerRequest
-import org.springframework.web.reactive.function.server.ServerResponse
-import reactor.core.publisher.Mono
 
 /**
  * The headers taken on the internal port alone, each with why the public port refuses it (403 `wow.auth.forbidden`),
- * whatever the request's credential: on every route of the public port, the ones that relay a request included.
+ * whatever the request's credential: on every route of the public port.
  */
 internal object InternalPortHeaders {
     private val REFUSALS: Map<String, String> = sortedMapOf(
@@ -48,20 +41,4 @@ internal object InternalPortHeaders {
     /** Why the public port refuses the header [name], or null when it is not one of these. */
     fun refusal(name: String, statuses: ErrorStatuses): Problem? =
         REFUSALS[name]?.let { statuses.problemOf(FrameworkCodes.AUTH_FORBIDDEN, it) }
-}
-
-/**
- * The filter of a route of the public port that relays its request to another service: it refuses the internal port's
- * headers as every other route of the public port does, since the service behind may take them where it is reached, and
- * gives its answers the public port's security headers. Any other header is the relayed service's to read or refuse.
- */
-@InternalWowApi
-class RelayedRequests(
-    private val statuses: ErrorStatuses = ErrorStatuses(Manifest()),
-) : HandlerFilterFunction<ServerResponse, ServerResponse> {
-    override fun filter(request: ServerRequest, next: HandlerFunction<ServerResponse>): Mono<ServerResponse> {
-        val refused = request.headers().asHttpHeaders().headerNames()
-            .firstNotNullOfOrNull { InternalPortHeaders.refusal(it, statuses) }
-        return (refused?.let { Mono.just(it.toResponse()) } ?: next.handle(request)).map(SecurityHeaders::wrap)
-    }
 }

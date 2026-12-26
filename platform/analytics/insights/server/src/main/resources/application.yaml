@@ -24,7 +24,6 @@ wow:
       # Transparent federated proxy prefix: `{prefix}/{upstream}/wow/dataset/...`.
       # Configure `wow.bff.datasets.upstreams.<name>=<baseUrl>` to federate domain services and the analytics catalog.
       prefix: /api/datasets
-      upstreams: {}
   console:
     view-store:
       # Keep saved views, preferences, and dataset wordings in a view store service instead of browser localStorage

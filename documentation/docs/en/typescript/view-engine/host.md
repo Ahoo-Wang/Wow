@@ -32,7 +32,7 @@ flowchart LR
 
 ## One-stop app factory (`createWowViewApp`) {#one-stop-app-factory-createwowviewapp}
 
-When your app serves runtime-discovered datasets (`GET /wow/dataset`, optionally federated behind `wow.bff.datasets.*`) alongside static definitions, `createWowViewApp` replaces manual `ViewEngine` + `DatasetClient` + `DatasetResources` + `ViewStore` setup with one call:
+When your app serves runtime-discovered datasets (`GET /wow/dataset`, optionally federated through Wow Insights via `wow.bff.datasets.*`) alongside static definitions, `createWowViewApp` replaces manual `ViewEngine` + `DatasetClient` + `DatasetResources` + `ViewStore` setup with one call:
 
 ```ts
 import { Fetcher } from '@ahoo-wang/fetcher';

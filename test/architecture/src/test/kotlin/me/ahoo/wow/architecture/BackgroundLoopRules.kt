@@ -129,7 +129,6 @@ object BackgroundLoopRules {
             "the renewal round's own context (`currentCoroutineContext()`), the ownership's",
         "$HTTP/PeerReadRoutes.kt" to "standalone route default; host passes RoutesScope (`fatals.contextOf`)",
         "$HTTP/WowRoutes.kt" to "standalone route default; host passes RoutesScope (`fatals.contextOf`)",
-        "$HTTP/bff/FederatedDatasetBff.kt" to "standalone route default; host passes RoutesScope (`fatals.contextOf`)",
         "$HTTP/internal/InternalRoutes.kt" to "standalone route default; host passes RoutesScope (`fatals.contextOf`)",
         "$HTTP/internal/HttpSignalSender.kt" to
             "per-origin signal outbox scope, closed with sender; host passes `HostFatals.contextOf(NODE, \"signals\")`",

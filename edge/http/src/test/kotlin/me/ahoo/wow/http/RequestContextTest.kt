@@ -22,7 +22,6 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import me.ahoo.test.asserts.assert
 import org.junit.jupiter.api.Test
-import reactor.core.publisher.Flux
 import reactor.util.context.Context
 import kotlin.coroutines.ContinuationInterceptor
 
@@ -38,13 +37,5 @@ class RequestContextTest {
         context[ReactorContext].assert().isSameAs(reactor)
         context[Job].assert().isNull()
         context[ContinuationInterceptor].assert().isNull()
-    }
-
-    @Test
-    fun `a publisher should be subscribed to with the coroutine's Reactor context, and as it is without one`() {
-        val user = Flux.deferContextual { Flux.just(it.getOrDefault("user", "none")!!) }
-        val reactor = ReactorContext(Context.of("user", "alice"))
-        runBlocking { withContext(reactor) { user.inRequestContext() } }.blockFirst().assert().isEqualTo("alice")
-        runBlocking { user.inRequestContext() }.blockFirst().assert().isEqualTo("none")
     }
 }
