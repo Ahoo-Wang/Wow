@@ -228,7 +228,7 @@ private val documentRuleAccess = accessPolicy<Document> {
 }
 ```
 
-- **何时选择规则形式：** 只要读判定只比较访问属性、字面量与调用方声明、作用域或角色，优先使用 `read(rule)`。ClickHouse Sink 会将声明式读规则写入 `wow_catalog`，分析目录和每个订阅服务节点都能本地直接求值，无需回问拥有该聚合的服务。只有当判定必须执行任意 Kotlin 逻辑或查询外部数据时才使用代码形式（`read { caller -> … }`）——此时其他服务上的数据集查询必须在查询时询问拥有聚合的服务，没有节点答复时对应该来源的读取直接拒绝（[数据集与分析目录](../data/datasets#define-a-dataset)）。
+- **何时选择规则形式：** 只要读判定只比较访问属性、字面量与调用方声明、作用域或角色，优先使用 `read(rule)`。ClickHouse Sink 会将声明式读规则写入 `wow_catalog`，分析目录和每个订阅服务节点都能本地直接求值，无需回问拥有该聚合的服务。只有当判定必须执行任意 Kotlin 逻辑或查询外部数据时才使用代码形式（`read { caller -> … }`）——此时其他服务上的数据集查询必须在查询时询问拥有聚合的服务，没有节点答复时整个查询都会被拒绝（通常是 `wow.peer.unavailable`，`LEFT` 关联也一样；见[数据集与分析目录](../data/datasets#define-a-dataset)）。
 - **数据集只看 `read`：** 把声明式 `read(rule)` 与 Kotlin 代码形式的 `write { caller -> … }` 组合在同一策略中时，读规则仍会随表写入 `wow_catalog`。
 
 ### 默认拒绝与启动校验 {#default-deny-and-the-startup-checks}
@@ -256,11 +256,12 @@ private val documentRuleAccess = accessPolicy<Document> {
 | 策略形式 | 新规则生效前经过的窗口 | 配置项 |
 | --- | --- | --- |
 | 代码（`read { … }`） | 读取节点为该调用方身份缓存的判定结果——默认 **20 秒**、至多 **30 秒**——自最后一个旧代码节点停止，或策略查询的外部数据变更起算 | 无配置项（默认 TTL 20 秒，客户端上限 30 秒） |
-| 规则（`read(rule)`） | 拥有聚合的服务的 ClickHouse Sink 在启动（或刷新）时写出更新后的 `wow_catalog` 行；分析目录监听器巡检变化、执行 `SyncSource` 并重新编译发布受影响的数据集；目录节点重新加载发布记录、订阅服务轮询发布流。重编译并重新发布耗时不足 **1 秒**（默认间隔下三次实测 66–145 ms），因此在没有冲突的旧版本在线时，目录节点上最坏界为**约 36 秒**（`30 s` + `5 s` + 编译发布），订阅服务上最坏界为**约 61 秒**（`30 s` + `30 s` + 编译发布） | `wow.analytics.catalog.refresh-interval`（30 秒）；随后目录节点按 `wow.analytics.catalog.datasets.refresh-interval`（5 秒），订阅服务按 `wow.query.dataset.catalog.poll-interval`（30 秒） |
+| 规则（`read(rule)`） | 拥有聚合的服务的 ClickHouse Sink 在启动（或刷新）时写出更新后的 `wow_catalog` 行；分析目录监听器巡检变化、执行 `SyncSource` 并重新编译发布受影响的数据集；目录节点重新加载发布记录、订阅服务轮询发布流。自新行的 `written_at` 起算（不含 Sink 启动、写入或轮询失败以及 `SyncSource` 退避），重编译并重新发布单个数据集耗时不足 **1 秒**（默认间隔下 ClickHouse 三次实测 66–145 ms），因此**旧规则停止继续生效**的最坏界在目录节点上为**约 36 秒**（`30 s` + `5 s` + 编译发布），在订阅服务上为**约 61 秒**（`30 s` + `30 s` + 编译发布）。修改已有规则时，只要旧版本最后的 `wow_catalog` 行仍在 45 分钟活跃窗口内，受影响的数据集答复 `409 wow.query.dataset-unavailable`，待旧行滑出活跃窗口后**新规则开始应答**（因运行中的 Sink 每 15 分钟刷新一次，旧版本停止后至多约 60 分钟） | `wow.analytics.catalog.refresh-interval`（30 秒）；随后目录节点按 `wow.analytics.catalog.datasets.refresh-interval`（5 秒），订阅服务按 `wow.query.dataset.catalog.poll-interval`（30 秒） |
 
 - **目录不可达或关闭监听：** 分析目录离线，或配置了 `wow.analytics.catalog.watch.enabled: false` 时，变更后的规则完全不会到达读取节点，各节点会继续沿用本地已缓存的发布定义。
 - **同步失败退避：** 某张表的 `SyncSource` 失败时，只要数仓表清单未发生变化，监听器会按指数增长的间隔重试，最长退避至 **30 分钟**（表清单一旦变化立即重试）。
-- **规则不同的滚动升级：** 若携带不同访问规则的新旧两个版本在 45 分钟活跃窗口内都写过 `wow_catalog`，受影响的数据集暂停服务（`409 wow.query.dataset-unavailable`），直至旧版本停止且其旧行滑出活跃窗口（至多约 1 小时；见[数据集与分析目录](../data/datasets#sources)）。
+- **要求来源审批：** 开启 `wow.analytics.catalog.require-source-approval: true` 时，采纳变更后的访问规则会重置该来源的 `ApproveSource` 审批，受影响的数据集将持续不可用（`409 wow.query.dataset-unavailable`），没有时间上限，直至审批人重新批准该来源。
+- **45 分钟活跃窗口内的规则分歧：** 目录依据 `wow_catalog.written_at` 而非进程是否存活判定活跃性；只要最新行之前 45 分钟内存在写有不同访问规则的另一条受信任行，受影响的数据集就会暂停服务（`409 wow.query.dataset-unavailable`）直至旧行过期——先停再启的部署与滚动升级均如此（旧版本停止后至多约 1 小时；见[数据集与分析目录](../data/datasets#sources)）。
 
 ## 哪些是受信的 {#what-is-trusted}
 

@@ -72,7 +72,7 @@ A definition declares aliased `sources`, optional `rollups` (pre-aggregated one-
       }
     ],
     "columns": [
-      { "name": "order_id", "from": "o.id" },
+      { "name": "order_id", "from": "o.aggregate_id" },
       { "name": "customer", "from": "c.name" },
       { "name": "month", "expression": "toStartOfMonth(o.created_at)" }
     ],
@@ -86,12 +86,12 @@ A definition declares aliased `sources`, optional `rollups` (pre-aggregated one-
 Post this as `DraftDataset` to `POST /analytics-catalog/dataset/draft-dataset` (id `<context>.<name>`), and update drafts with `ReviseDataset`. The catalog validates every source, column, join key and expression before accepting the definition:
 
 - **Tenant-safe joins:** Joins must pair whole tenant columns (`<alias>.<column>`) unless the joined source is an approver-reviewed shared dimension. Other join keys may reference a whole column (`<alias>.<column>`), a declared JSON sub-path (`<alias>.<column>.<path>`), or an unnested array field on either side (subject to `wow_catalog.declared_paths` and sensitivity rules). Referencing a right-hand unnest alias wraps the right-hand source in a pre-unnest subquery with inner `ARRAY JOIN` before `ON` (dropping empty arrays rather than emitting blank match rows). Join keys use typed extraction only when both sides are integer; otherwise JSON text keys (including rollup keys sourced from JSON text) are wrapped in `nullIf(..., '')` so missing keys yield `NULL` and never false-match on `'' = ''`. `kind` defaults to `INNER`; `LEFT` yields `null` on missing matches.
-- **Unmatched rows on restricted joins (`allowUnmatched`):** On a join, `allowUnmatched` (default `true`) counts only for a `LEFT` join with `accessMode: RESTRICT`: `true` keeps subject rows that have no match on the right and drops rows whose matched right row the caller may not read; `false` drops both unmatched rows and unauthorized matches.
+- **Unmatched rows on restricted joins (`allowUnmatched`):** On a join, `allowUnmatched` (default `true`) counts only for a `LEFT` join with `accessMode: RESTRICT` onto a source or rollup whose aggregate has an `AccessPolicy`: `true` keeps subject rows that have no match on the right and drops rows whose matched right row the caller may not read; `false` drops both unmatched rows and unauthorized matches. On sources without an access policy, `allowUnmatched` has no effect (use `INNER` to drop unmatched rows).
 - **Unnests (`unnests`):** Expand a JSON array into one row per element with `{ "alias", "from": "<alias>.<column>[.<path>]" }`; `from` may reference a source or an earlier unnest, never a rollup. Top-level unnests compile to `LEFT ARRAY JOIN` (keeping a row with empty fields when the array is empty and wrapping nullable `LEFT`-join parents in `ifNull(..., '')`); unnests inside a rollup or right-hand pre-unnest subquery compile to inner `ARRAY JOIN`, dropping empty arrays. When `wow_catalog.path_types` is present, references crossing an un-unnested array are refused (referencing the array container itself, such as `length(o.state.items)`, remains allowed), and unrelated parallel unnests that would form a Cartesian product are refused unless linked by a join key or top-level `AND` equality filter.
 - **Rollups (`rollups`):** Pre-aggregate a 1:N source before joining onto the subject so 1:N rows do not multiply subject totals: `groupBy` (must include the source's tenant column unless the source is a shared dimension, which has none), `metrics` (`SUM`, `COUNT`, `MIN` or `MAX` over `from` or a scalar `expression` such as `if(item.kind = 'CREDIT', -item.amount, item.amount)`; only `COUNT` may omit both; `SUM` rejects non-numeric columns, untyped JSON text paths and non-numeric expressions), optional `filters` over its own source (or inner `unnests`), and optional inner `unnests`. A join onto a rollup keys on its `groupBy` keys. All references across `unnests`, `groupBy`, `filters` and `metrics` (including condition branches and `COUNT` arguments) propagate sensitivity and trigger approval when sensitive. A rollup produces one row for each combination of its `groupBy` keys: a join that leaves a `groupBy` key out gives the subject one row for each value of that key, so a sum or count over the subject counts it several times and `identity` names several rows (a plain join to a source with many rows repeats the subject in the same way). Join on every `groupBy` key or leave the extra key out of the rollup; omitting a key is refused unless `identity` is omitted or references every omitted key (over a `LEFT` join, compute the key as non-null such as `ifNull(toString(pay.region), '')`; for a policy-governed rollup, join as `INNER`, or `LEFT` with `accessMode: RESTRICT` and a non-null expression such as `ifNull(...)`) and requires publication approval naming the omitted keys.
 - **Predefined KPI metrics (`metrics`):** Named KPI aggregations offered on the dataset (`name`, `kind`, optional `field`, `quantile`, `filter`, `title`, `description`, `semantic`, `group`). `kind` is one of the nine `DatasetMetricKind` values: `COUNT`, `SUM`, `AVG`, `MIN`, `MAX`, `DISTINCT_COUNT`, `STDDEV`, `VARIANCE` or `PERCENTILE`. `COUNT` takes no `field`; every other kind requires a declared dataset column `field`. `PERCENTILE` requires a `quantile` strictly between `0` and `1` (other kinds refuse `quantile`). An optional `filter` holds a column `field` and either `value` or `values` (not both). Neither `field` nor `filter.field` may reference a sensitive column.
 
-Example combining `allowUnmatched`, `unnests`, `rollups` and `metrics` inside `definition`:
+Example of `allowUnmatched`, `rollups` and `metrics` inside an order-grain `definition` (where `crm__customer__state` is a Wow source governed by an `AccessPolicy`):
 
 <!-- sample: fragment -->
 
@@ -99,12 +99,9 @@ Example combining `allowUnmatched`, `unnests`, `rollups` and `metrics` inside `d
 {
   "sources": [
     { "alias": "o", "sourceId": "default:wow:shop__order__state" },
-    { "alias": "c", "sourceId": "default:crm:customers" }
+    { "alias": "c", "sourceId": "default:wow:crm__customer__state" }
   ],
   "subject": "o",
-  "unnests": [
-    { "alias": "item", "from": "o.state.items" }
-  ],
   "rollups": [
     {
       "alias": "pay",
@@ -127,8 +124,8 @@ Example combining `allowUnmatched`, `unnests`, `rollups` and `metrics` inside `d
       "accessMode": "RESTRICT",
       "allowUnmatched": true,
       "on": [
-        { "left": "o.tenant_id", "right": "c.tenant" },
-        { "left": "o.owner_id", "right": "c.id" }
+        { "left": "o.tenant_id", "right": "c.tenant_id" },
+        { "left": "o.owner_id", "right": "c.aggregate_id" }
       ]
     },
     {
@@ -136,18 +133,18 @@ Example combining `allowUnmatched`, `unnests`, `rollups` and `metrics` inside `d
       "kind": "LEFT",
       "on": [
         { "left": "o.tenant_id", "right": "pay.tenant_id" },
-        { "left": "o.id", "right": "pay.order_id" }
+        { "left": "o.aggregate_id", "right": "pay.order_id" }
       ]
     }
   ],
   "columns": [
-    { "name": "order_id", "from": "o.id" },
-    { "name": "sku", "from": "item.sku" },
+    { "name": "order_id", "from": "o.aggregate_id" },
     { "name": "paid_total", "from": "pay.paid_total" },
     { "name": "status", "from": "o.state.status" }
   ],
+  "identity": "order_id",
   "metrics": [
-    { "name": "order_lines", "kind": "COUNT" },
+    { "name": "orders", "kind": "COUNT" },
     {
       "name": "paid_p95",
       "kind": "PERCENTILE",
@@ -155,6 +152,23 @@ Example combining `allowUnmatched`, `unnests`, `rollups` and `metrics` inside `d
       "quantile": 0.95,
       "filter": { "field": "status", "value": "PAID" }
     }
+  ]
+}
+```
+
+Example of top-level `unnests` (expanding an order's line items to one row per item):
+
+<!-- sample: fragment -->
+
+```json
+{
+  "unnests": [
+    { "alias": "item", "from": "o.state.items" }
+  ],
+  "columns": [
+    { "name": "order_id", "from": "o.aggregate_id" },
+    { "name": "sku", "from": "item.sku" },
+    { "name": "item_amount", "from": "item.amount" }
   ]
 }
 ```
