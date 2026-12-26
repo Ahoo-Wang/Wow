@@ -14,7 +14,6 @@
 package me.ahoo.wow.manifest.tools.compat
 
 import me.ahoo.wow.manifest.tools.ChangeKind
-import me.ahoo.wow.manifest.tools.ManifestChange
 import me.ahoo.wow.manifest.tools.SchemaDirection
 import me.ahoo.wow.manifest.tools.compat.SchemaCompatibility.Comparison
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes
@@ -135,9 +134,12 @@ internal fun Comparison.compareAlternatives(
             .also { it.compare(at, old, new, queryPath) }
     }
     if (direction == SchemaDirection.OUTPUT) {
-        compareProduced("$path.$keyword", keyword == ONE_OF, oldAlternatives, newAlternatives) { at, old, new ->
-            attempt(at, old, new).changes.takeIf { changes -> changes.all { it.kind == ChangeKind.ADDITIVE } }
+        val paired = if (queryPath != null) {
+            sameSubtypes(keyword, old, oldAlternatives, new, newAlternatives)
+        } else {
+            null
         }
+        compareProduced("$path.$keyword", keyword == ONE_OF, oldAlternatives, newAlternatives, paired, attempt)
         return
     }
     // Before the pairing, so that a damaged alternative of the baseline is known as the baseline's.
@@ -221,30 +223,35 @@ private fun matching(attempts: List<Comparison>, own: Comparison?): Comparison? 
 
 /**
  * An output's alternatives at [path]: each value a current alternative produces needs an old alternative that
- * accepts it, an unchanged one taken first. Of a `oneOf` ([exclusive]) old clients refuse a value two old
+ * accepts it, an unchanged one taken first. When a state's subtype ([paired]) has no accepting old alternative,
+ * its paired baseline subtype's field-level changes are reported directly so sibling reader breaks are never hidden
+ * behind a whole-subtype `alternative added` (#10798). Of a `oneOf` ([exclusive]) old clients refuse a value two old
  * alternatives accept (#6285), so the current alternative also needs each other old one it may share a value
  * with ([overlap]) to be [taken] whole by another current alternative, which the current `oneOf` then gives
  * that shared value to instead: removing or narrowing an alternative another overlaps breaks.
  */
+@Suppress("LongParameterList") // Path, exclusivity, both alternative lists, subtype pairing, and comparison trial.
 private fun Comparison.compareProduced(
     path: String,
     exclusive: Boolean,
     oldAlternatives: List<*>,
     newAlternatives: List<*>,
-    trial: (String, Any?, Any?) -> List<ManifestChange>?,
+    paired: List<Int>?,
+    attempt: (String, Any?, Any?) -> Comparison,
 ) {
     val matched = mutableSetOf<Int>()
     newAlternatives.forEachIndexed { index, alternative ->
         val at = "$path[$index]"
-        val candidates = oldAlternatives.indices.mapNotNull { old ->
-            trial(at, oldAlternatives[old], alternative)?.let { old to it }
+        val tried = oldAlternatives.map { old -> attempt(at, old, alternative).changes }
+        val candidates = tried.indices.mapNotNull { old ->
+            tried[old].takeIf { found -> found.all { it.kind == ChangeKind.ADDITIVE } }?.let { old to it }
         }
         val match = candidates.firstOrNull { (_, found) -> found.isEmpty() } ?: candidates.firstOrNull()
-        if (match == null) {
+        val (matchedOld, matchedChanges) = match ?: paired?.indexOf(index)?.takeIf { it >= 0 }
+            ?.let { it to tried[it] } ?: run {
             breaking(at, ALTERNATIVE_ADDED)
             return@forEachIndexed
         }
-        val (matchedOld, matchedChanges) = match
         matched += matchedOld
         changes += matchedChanges
         if (!exclusive) return@forEachIndexed

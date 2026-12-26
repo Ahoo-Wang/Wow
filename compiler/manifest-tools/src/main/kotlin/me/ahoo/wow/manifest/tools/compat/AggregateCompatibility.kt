@@ -230,12 +230,8 @@ private fun Changes.readerBreaks(
     // A write-only mark removed gives the readers a property the service's own records always held: theirs alone.
     list += outputs.filter { it.kind == ChangeKind.ADDITIVE && it.description == WRITE_ONLY_REMOVED }
     val breaks = outputs
-        // A change under one that already breaks the service's own records is reported there; an OUTPUT-only
-        // `alternative added` on a subtype whose own renamed/changed field already breaks is reported on that field.
-        .filter { change ->
-            change.kind == ChangeKind.BREAKING && ownBreaks.none { change.path.isUnder(it) } &&
-                !(change.description == ALTERNATIVE_ADDED && ownBreaks.any { it.isUnder(change.path) })
-        }
+        // A change under one that already breaks the service's own records is reported there.
+        .filter { change -> change.kind == ChangeKind.BREAKING && ownBreaks.none { change.path.isUnder(it) } }
     list.removeAll { change ->
         change.kind == ChangeKind.ADDITIVE && breaks.any {
             it.path == change.path &&

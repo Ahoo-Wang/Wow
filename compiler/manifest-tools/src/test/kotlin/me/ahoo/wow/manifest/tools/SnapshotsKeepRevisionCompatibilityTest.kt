@@ -232,6 +232,38 @@ class SnapshotsKeepRevisionCompatibilityTest {
         data class Transfer(val account: String) : RenamedPayment
     }
 
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+    @JsonSubTypes(
+        JsonSubTypes.Type(RenamedWidenedPayment.Card::class, name = "card"),
+        JsonSubTypes.Type(RenamedWidenedPayment.Transfer::class, name = "transfer"),
+    )
+    sealed interface RenamedWidenedPayment {
+        data class Card(
+            val price: Price?,
+            @field:QueryAlias("state.payment.note")
+            val memo: String?,
+            val opened: Boolean?,
+        ) : RenamedWidenedPayment
+
+        data class Transfer(val account: String) : RenamedWidenedPayment
+    }
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+    @JsonSubTypes(
+        JsonSubTypes.Type(GainedWidenedPayment.Card::class, name = "card"),
+        JsonSubTypes.Type(GainedWidenedPayment.Transfer::class, name = "transfer"),
+    )
+    sealed interface GainedWidenedPayment {
+        data class Card(
+            val price: Price?,
+            val note: String?,
+            val opened: Boolean?,
+            val extra: Boolean,
+        ) : GainedWidenedPayment
+
+        data class Transfer(val account: String) : GainedWidenedPayment
+    }
+
     class HoldingPaymentState {
         var payment: Payment = Payment.Transfer("a")
     }
@@ -242,6 +274,14 @@ class SnapshotsKeepRevisionCompatibilityTest {
 
     class RenamedSubtypeState {
         var payment: RenamedPayment = RenamedPayment.Transfer("a")
+    }
+
+    class RenamedWidenedSubtypeState {
+        var payment: RenamedWidenedPayment = RenamedWidenedPayment.Transfer("a")
+    }
+
+    class GainedWidenedSubtypeState {
+        var payment: GainedWidenedPayment = GainedWidenedPayment.Transfer("a")
     }
 
     data class LineItem(val sku: String, val note: String? = null)
@@ -374,7 +414,7 @@ class SnapshotsKeepRevisionCompatibilityTest {
                         service("status" to mapOf("anyOf" to listOf(STRING, INTEGER))),
                     listOf(
                         keepsNull("status.anyOf[0]", "alternative no longer accepted"),
-                        "ADDITIVE $CART.state.status.anyOf[1]: alternative added",
+                        "BREAKING $CART.state.status.anyOf[1]: alternative added: $readers read it",
                     ),
                 ),
                 Triple(
@@ -545,6 +585,31 @@ class SnapshotsKeepRevisionCompatibilityTest {
                     listOf(
                         keepsName("payment.anyOf[0].note", "memo", "state.payment.note"),
                         "ADDITIVE $CART.state.payment.anyOf[0].memo: query alias state.payment.note added",
+                    ),
+                ),
+                Triple(
+                    "subtype field renamed while sibling becomes nullable keeps both breaks",
+                    generated(HoldingPaymentState::class.java) to generated(RenamedWidenedSubtypeState::class.java),
+                    listOf(
+                        keepsName("payment.anyOf[0].note", "memo", "state.payment.note"),
+                        "ADDITIVE $CART.state.payment.anyOf[0].memo: query alias state.payment.note added",
+                        "BREAKING $CART.state.payment.anyOf[0].opened: field made optional: $readers read it",
+                        "BREAKING $CART.state.payment.anyOf[0].opened: type widened from [boolean] to " +
+                            "[boolean, null]: $readers read it",
+                    ),
+                ),
+                Triple(
+                    "subtype gaining required field while sibling becomes nullable keeps both breaks",
+                    generated(HoldingPaymentState::class.java) to generated(GainedWidenedSubtypeState::class.java),
+                    listOf(
+                        "BREAKING $CART.state.payment.anyOf[0].extra: required field added: stored snapshots stay " +
+                            "without it until their aggregates commit again or are loaded past the cache, and a " +
+                            "query takes it as null there: one by its value misses them; write " +
+                            "@AggregateRoot(stateRevision = 2) to have them written again; the change stays " +
+                            "breaking, as $readers read the state",
+                        "BREAKING $CART.state.payment.anyOf[0].opened: field made optional: $readers read it",
+                        "BREAKING $CART.state.payment.anyOf[0].opened: type widened from [boolean] to " +
+                            "[boolean, null]: $readers read it",
                     ),
                 ),
             ),

@@ -42,23 +42,40 @@ internal fun Comparison.compareKeywords(
     nullRefused: Boolean,
 ) {
     (old.keys + new.keys).filter { it !in HANDLED && it !in IGNORED }.sorted().forEach { keyword ->
+        if (keyword == CONST) {
+            compareConst(path, old, new, nullRefused)
+            return@forEach
+        }
         val oldValue = old[keyword]
         val newValue = new[keyword]
         when {
             oldValue == newValue -> Unit
-            keyword == CONST && enumValueKey(oldValue) == enumValueKey(newValue) -> Unit
             // A number's range, which its format is part of, where [compareNumbers] compares one.
             keyword == FORMAT && comparesRange(old, new) &&
                 listOfNotNull(oldValue, newValue).all(WireTypes::isNumeric) -> Unit
             keyword in QUERY_SEMANTICS -> breaking(path, "$keyword changed from $oldValue to $newValue")
             newValue == null -> widened(path, "$keyword $oldValue lifted")
-            oldValue == null -> narrowed(
-                path,
-                keepingNull("$keyword $newValue imposed", keyword == CONST && nullRefused),
-                keyword in CONSTRAINTS,
-            )
+            oldValue == null -> narrowed(path, "$keyword $newValue imposed", keyword in CONSTRAINTS)
             else -> compareBound(path, keyword, oldValue, newValue)
         }
+    }
+}
+
+private fun Comparison.compareConst(
+    path: String,
+    old: Map<String, Any?>,
+    new: Map<String, Any?>,
+    nullRefused: Boolean,
+) {
+    val had = CONST in old
+    val has = CONST in new
+    val oldValue = old[CONST]
+    val newValue = new[CONST]
+    when {
+        had && has && enumValueKey(oldValue) == enumValueKey(newValue) -> Unit
+        !had -> narrowed(path, keepingNull("$CONST $newValue imposed", nullRefused))
+        !has -> widened(path, "$CONST $oldValue lifted")
+        else -> refused(path, keepingNull("$CONST changed from $oldValue to $newValue", nullRefused))
     }
 }
 
