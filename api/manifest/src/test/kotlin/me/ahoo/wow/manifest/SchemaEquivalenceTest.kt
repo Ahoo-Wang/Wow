@@ -211,10 +211,12 @@ class SchemaEquivalenceTest {
         val assembledAB = PeerContracts.assemble(
             ":api",
             listOf(ManifestFragment("a", shop), ManifestFragment("b", sales)),
+            emptyMap(),
         ) { it.startsWith("sample.") }!!
         val assembledBA = PeerContracts.assemble(
             ":api",
             listOf(ManifestFragment("b", sales), ManifestFragment("a", shop)),
+            emptyMap(),
         ) { it.startsWith("sample.") }!!
         assembledAB.assert().isEqualTo(assembledBA)
         assembledAB.defs["sample.CartState"].assert().isEqualTo(addressRef + (CLASS_KEYWORD to "sample.CartState"))
@@ -228,6 +230,7 @@ class SchemaEquivalenceTest {
             PeerContracts.assemble(
                 ":api",
                 listOf(ManifestFragment("a", shop), ManifestFragment("b", differentSales)),
+                emptyMap(),
             ) { it.startsWith("sample.") }
         }.message.assert().contains("schema sample.CartState of b differs from that of another contract of :api")
     }

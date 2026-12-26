@@ -27,6 +27,5 @@ internal abstract class QuerySchemaMergerFixtures {
 
     protected fun string() = QueryFieldDeclaration(valueTypes = DeclarationValue.Set(setOf(QueryValueType.STRING)))
 
-    protected fun system(): QuerySchemaDeclaration =
-        SystemQuerySchemaSource.declaration(QueryModel.SNAPSHOT)
+    protected fun system(): QuerySchemaDeclaration = SnapshotQueryModelProfile.systemDeclaration
 }

@@ -68,9 +68,6 @@ import tools.jackson.databind.node.ObjectNode
  */
 @InternalWowApi
 object EventQueryGateways {
-    /** The model's name, the `{model}` segment of its route. */
-    const val MODEL: String = "events"
-
     @JvmStatic
     fun create(
         aggregateType: AggregateType,

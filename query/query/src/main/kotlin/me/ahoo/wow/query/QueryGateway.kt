@@ -173,12 +173,6 @@ interface QueryGateway {
     suspend fun allowsDescribe(caller: QueryCaller): Boolean = true
 
     /**
-     * The descriptor's [version][QueryModelDescriptor.version] on [entry] once [allowsDescribe] has already authorized
-     * the caller, or `null` when the model's schema is unavailable now.
-     */
-    suspend fun describeVersionUnchecked(entry: QueryEntry, defaultListSize: Int? = null): String? = null
-
-    /**
      * The single-aggregate visibility check of the policy chain: [record], the snapshot-shaped record of
      * one aggregate a point read chose by [selection] (a state read by id, its version or its trace, or the aggregate
      * of an events query), as [caller] may read it: admitted by the same caller scope and [QueryPolicy] restrictions
@@ -360,9 +354,6 @@ class DefaultQueryGateway(
         schemaProvider.schema().describe(entryPolicy.budget(entry), defaultListSize).withConstraints(constraints)
 
     override suspend fun allowsDescribe(caller: QueryCaller): Boolean = admission.allowsDescribe(caller)
-
-    override suspend fun describeVersionUnchecked(entry: QueryEntry, defaultListSize: Int?): String? =
-        unlessUnavailable { describeUnchecked(entry, defaultListSize).version }
 
     /**
      * Reads each backend record by [records], else masks it by the schema's response masks: every caller sees masked

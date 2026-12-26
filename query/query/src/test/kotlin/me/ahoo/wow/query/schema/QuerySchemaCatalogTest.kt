@@ -35,7 +35,7 @@ class QuerySchemaCatalogTest {
                     if (model == QueryModel.SNAPSHOT && aggregateType in setOf(order, cart)) {
                         SequenceStorage(exact)
                     } else {
-                        UnavailableQueryStorageAdapter("none")
+                        null
                     }
                 },
             )
@@ -43,9 +43,9 @@ class QuerySchemaCatalogTest {
 
             val unavailable = AggregateType("example", "audit")
             assertThrows<QuerySchemaUnavailableException> { catalog.schema(unavailable, QueryModel.SNAPSHOT) }
-                .message.assert().isEqualTo("none")
+                .message.assert().isEqualTo("No query backend is configured for aggregate[$unavailable].")
             assertThrows<QuerySchemaUnavailableException> { catalog.schema(order, QueryModel.DATASET) }
-                .message.assert().isEqualTo("none")
+                .message.assert().isEqualTo("No query backend is configured for aggregate[$order].")
         }
     }
 

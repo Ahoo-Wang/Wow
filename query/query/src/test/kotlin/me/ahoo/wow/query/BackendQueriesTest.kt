@@ -54,12 +54,14 @@ import me.ahoo.wow.query.error.QueryErrors
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.error.QueryRequestException
 import me.ahoo.wow.query.schema.AggregationSupport
+import me.ahoo.wow.query.schema.LogicalQuerySchema
 import me.ahoo.wow.query.schema.PagingSupport
+import me.ahoo.wow.query.schema.QuerySchemaUnavailableException
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
+import me.ahoo.wow.query.schema.QueryStorageAdapter
 import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.query.schema.StorageSupport
 import me.ahoo.wow.query.schema.SupportMode
-import me.ahoo.wow.query.schema.UnavailableQueryStorageAdapter
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.node.ObjectNode
@@ -373,7 +375,13 @@ internal class BackendQueriesTest : BackendQueriesFixtures() {
         admitted.entry.assert().isEqualTo(QueryEntry.IN_PROCESS)
         admitted.timeout.assert().isNull()
         admitted.toString().assert().contains("IN_PROCESS")
-        val binding = QueryBackendBinding(RecordingBackend(), UnavailableQueryStorageAdapter("no storage"))
+        val binding = QueryBackendBinding(
+            RecordingBackend(),
+            object : QueryStorageAdapter {
+                override suspend fun facts(logicalSchema: LogicalQuerySchema) =
+                    throw QuerySchemaUnavailableException("no storage")
+            },
+        )
         binding.backend.aggregateType.assert().isEqualTo(AggregateType("context", "aggregate"))
     }
 

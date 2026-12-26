@@ -51,7 +51,6 @@ import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.observe.QueryObserver
 import me.ahoo.wow.query.policy.DatasetPolicyEnforcement
 import me.ahoo.wow.query.policy.DatasetPolicyResolver
-import me.ahoo.wow.query.policy.DeniedColumns
 import me.ahoo.wow.query.policy.EffectiveDataset
 import me.ahoo.wow.query.policy.QueryEntryPolicy
 import me.ahoo.wow.query.policy.QueryPolicy
@@ -83,12 +82,6 @@ interface DatasetQueryGateway : QueryGateway {
      * The policy is asked once for authorization and column restrictions alike.
      */
     suspend fun effectiveDataset(caller: QueryCaller): EffectiveDataset?
-
-    /**
-     * The columns the dataset's policy denies [caller], for an answer about the dataset that names columns to leave
-     * out; `null` for a caller [allowsDescribe] refuses. The policy is asked once for both.
-     */
-    suspend fun deniedColumns(caller: QueryCaller): DeniedColumns? = effectiveDataset(caller)?.denied
 
     /**
      * The [version][QueryModelDescriptor.version] of the descriptor [describe] answers on [entry] the caller [effective]
@@ -319,22 +312,6 @@ class DatasetQueryGateways(gateways: Collection<DatasetQueryGateway>) {
     companion object {
         @JvmField
         val NONE: DatasetQueryGateways = DatasetQueryGateways(emptyList())
-
-        /**
-         * The gateways of [datasets], each [create]d for its dataset, now and whenever one joins or changes; a dataset
-         * that is [unavailable][QueryDataset.unavailable] gets one that answers every query with why.
-         * [requireServable] refuses a dataset no gateway can be made for (no backend serves its binding, say) before
-         * it joins. A gateway is created once the change is applied, so it reads the schema of the declaration it
-         * serves: build this after the Catalog that follows the same [datasets].
-         */
-        @JvmStatic
-        @JvmOverloads
-        fun of(
-            datasets: QueryDatasets,
-            requireServable: (QueryDataset) -> Unit = {},
-            create: (QueryDataset) -> DatasetQueryGateway,
-        ): DatasetQueryGateways =
-            build(datasets, requireServable, ReadAuthorizer.ALLOW_ALL, DatasetPolicyResolver.ALLOW_ALL, create)
 
         @OptIn(WowSpi::class)
         private fun build(

@@ -176,8 +176,8 @@ class DatasetPolicyMergedSchemaTest {
                 { gw.count(CountQuery(GreaterThanFilter(QueryField("bonus"), 1000)), ann) },
             )
             reads.forEach { read -> assertThrows<ReadDeniedException> { read() } }
-            ("pay" in gw.deniedColumns(ann)!!).assert().isTrue()
-            ("salary" in gw.deniedColumns(ann)!!).assert().isTrue()
+            ("pay" in gw.effectiveDataset(ann)!!.denied).assert().isTrue()
+            ("salary" in gw.effectiveDataset(ann)!!.denied).assert().isTrue()
             // Action naming a bean alias directly resolves to canonical `salary`.
             val byAlias = gateway(mapOf("pay" to ColumnAction.DENY), bean)
             assertThrows<ReadDeniedException> {
@@ -254,8 +254,8 @@ class DatasetPolicyMergedSchemaTest {
             denied.list(ListQuery(EqualFilter(QueryField("e.pay"), 90500)), ann).toList()
         }
         denied.describe(QueryEntry.HTTP, ann).fields.none { it.path == "emp.salary" }.assert().isTrue()
-        ("emp.salary" in denied.deniedColumns(ann)!!).assert().isTrue()
-        ("e.pay" in denied.deniedColumns(ann)!!).assert().isTrue()
+        ("emp.salary" in denied.effectiveDataset(ann)!!.denied).assert().isTrue()
+        ("e.pay" in denied.effectiveDataset(ann)!!.denied).assert().isTrue()
 
         // MASK and REDACT via composed nested alias null integer `emp.salary` and refuse comparisons.
         listOf(ColumnAction.MASK, ColumnAction.REDACT).forEach { action ->

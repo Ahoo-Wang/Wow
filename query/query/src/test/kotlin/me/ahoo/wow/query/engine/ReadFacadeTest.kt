@@ -158,7 +158,7 @@ class ReadFacadeTest {
         observer.seen.assert().containsExactly("start:STATE", "complete:STATE", "end")
         observer.audited.assert().isEmpty()
         // Without an observer, a read only runs.
-        ReadFacade.NONE.observed(cart, StateRead.LATEST, caller) { 1 }.assert().isEqualTo(1)
+        ReadFacade({ null }).observed(cart, StateRead.LATEST, caller) { 1 }.assert().isEqualTo(1)
     }
 
     @Test

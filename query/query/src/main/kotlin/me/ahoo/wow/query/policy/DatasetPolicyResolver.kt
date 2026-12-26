@@ -151,7 +151,7 @@ class DatasetPolicyDecision @InternalWowApi constructor(
  * asks the service that owns a source whose policy is code.
  *
  * Implementations are strictly tighten-only: every [DatasetPolicyDecision] is intersected via `AND` with source
- * aggregate policies ([DatasetPolicyDecisions.intersectRowFilter]) and never weakens static schema sensitivity.
+ * aggregate policies ([DatasetPolicyDecisions.intersect]) and never weakens static schema sensitivity.
  */
 @WowSpi
 fun interface DatasetPolicyResolver {
@@ -231,18 +231,6 @@ object DatasetPolicyDecisions {
             minGroupCount = minGroupCount,
         )
     }
-
-    /** Folds [decisions] monotonically from [DatasetPolicyDecision.ALLOW]. */
-    @JvmStatic
-    fun compose(decisions: Iterable<DatasetPolicyDecision>): DatasetPolicyDecision =
-        decisions.fold(DatasetPolicyDecision.ALLOW, ::intersect)
-
-    /**
-     * Intersects [sourcePolicy] with [decision]'s row restriction via monotonic `AND` (never loosens [sourcePolicy]).
-     */
-    @JvmStatic
-    fun intersectRowFilter(sourcePolicy: AccessPredicate, decision: DatasetPolicyDecision): AccessPredicate =
-        if (!decision.authorized) AccessPredicate.Denied else andPredicates(sourcePolicy, decision.rowFilter)
 
     private fun andPredicates(left: AccessPredicate, right: AccessPredicate): AccessPredicate = when {
         left === AccessPredicate.Denied || right === AccessPredicate.Denied -> AccessPredicate.Denied

@@ -178,8 +178,7 @@ class QuerySchemaMaskInheritanceTest {
         }
     )
 
-    private fun system(): QuerySchemaDeclaration =
-        SystemQuerySchemaSource.declaration(QueryModel.SNAPSHOT)
+    private fun system(): QuerySchemaDeclaration = SnapshotQueryModelProfile.systemDeclaration
 
     private fun fullMaskRule(): MaskRule {
         return MaskRule(SensitivityLevel.DISPLAY)

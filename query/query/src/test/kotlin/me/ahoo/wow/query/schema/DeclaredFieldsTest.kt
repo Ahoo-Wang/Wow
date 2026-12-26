@@ -50,6 +50,14 @@ class DeclaredFieldsTest {
             BeanQuerySchemaSource(listOf(registration)).load(context)
     }
 
+    private suspend fun QuerySchemaContext.declaredFields(sources: List<QuerySchemaSource>): Set<QueryField<*>> {
+        val declarations = sources.flatMap { source ->
+            source.load(this).map { PrioritizedQuerySchemaDeclaration(source.priority, it) }
+        }
+        val base = checkNotNull(QueryModelProfile.of(model)).systemDeclaration
+        return QuerySchemaMerger().merge(base, declarations, QuerySensitivityPolicy.DEFAULT).staticMatches.keys
+    }
+
     @Test
     fun `lists the fields every source declares, merged as the Catalog merges them`() {
         runTest {

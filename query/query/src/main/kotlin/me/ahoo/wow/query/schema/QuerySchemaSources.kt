@@ -30,14 +30,3 @@ class BeanQuerySchemaSource(
     override suspend fun load(context: QuerySchemaContext): List<QuerySchemaDeclaration> =
         registrations.filter { it.context == context }.map(QuerySchemaRegistration::declaration)
 }
-
-/** The system fields of [QuerySchemaContext.model]'s profile: the source every built-in model starts from. */
-internal object SystemQuerySchemaSource : QuerySchemaSource {
-    override val priority: Int = Int.MIN_VALUE
-
-    override suspend fun load(context: QuerySchemaContext): List<QuerySchemaDeclaration> =
-        listOf(declaration(context.model))
-
-    fun declaration(model: QueryModel): QuerySchemaDeclaration = QueryModelProfile.of(model)?.systemDeclaration
-        ?: throw QuerySchemaValidationException("Unsupported System query model: [$model].")
-}

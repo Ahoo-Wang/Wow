@@ -53,9 +53,6 @@ class ReadModels(models: Collection<Model>) {
         return models.single().type
     }
 
-    /** The state class of [type], or null when the node has no model of it. */
-    fun stateTypeOf(type: AggregateType): Class<*>? = byType[type]?.stateType
-
     /** The class of [type]'s event [name], or null when its model has none of that name. */
     fun eventTypeOf(type: AggregateType, name: String): Class<*>? = byType[type]?.events?.invoke(name)
 

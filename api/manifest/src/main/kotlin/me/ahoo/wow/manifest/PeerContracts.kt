@@ -270,13 +270,6 @@ object PeerContracts {
     fun assemble(
         owner: String,
         contracts: List<ManifestFragment>,
-        owns: (String) -> Boolean,
-    ): Manifest? = assemble(owner, contracts, emptyMap(), owns)
-
-    @InternalWowApi
-    fun assemble(
-        owner: String,
-        contracts: List<ManifestFragment>,
         systemCommands: Map<String, String>,
         owns: (String) -> Boolean,
     ): Manifest? {

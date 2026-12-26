@@ -399,11 +399,4 @@ class ReadFacade(
      */
     fun event(caller: QueryCaller, type: AggregateType, name: String, revision: Int, body: JsonNode): JsonNode =
         masks.event(type, name, revision, body, caller.revealsDisplay)
-
-    @InternalWowApi
-    companion object {
-        /** No policy and no mask: every state is seen as it is. */
-        @JvmField
-        val NONE: ReadFacade = ReadFacade({ null })
-    }
 }

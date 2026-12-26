@@ -69,9 +69,8 @@ class SnapshotPolicyGatewayTest {
 
     @Test
     fun `the policies decide on the state alone, as a snapshot query would`(): Unit = runBlocking {
-        StateVisibility.visible(gateway, caller("alice"), state).assert().isTrue()
-        StateVisibility.visible(gateway, caller("bob"), state).assert().isFalse()
         StateVisibility.admitted(gateway, caller("alice"), state)!!["items"].asInt().assert().isEqualTo(2)
+        StateVisibility.admitted(gateway, caller("bob"), state).assert().isNull()
     }
 
     @Test
@@ -81,14 +80,14 @@ class SnapshotPolicyGatewayTest {
             catalog.policyProvider(type),
             listOf(QueryPolicy { caller, _ -> if (caller.subject == "admin") MatchAllFilter else MatchNoneFilter }),
         )
-        StateVisibility.visible(denying, QueryCaller(Caller(subject = "alice")), state).assert().isFalse()
-        StateVisibility.visible(denying, QueryCaller(Caller(subject = "admin")), state).assert().isTrue()
+        StateVisibility.admitted(denying, QueryCaller(Caller(subject = "alice")), state).assert().isNull()
+        StateVisibility.admitted(denying, QueryCaller(Caller(subject = "admin")), state).assert().isNotNull()
     }
 
     @Test
     fun `a state of no owner, or of another, is hidden`(): Unit = runBlocking {
-        StateVisibility.visible(gateway, caller("alice"), stateOwnedBy(null)).assert().isFalse()
-        StateVisibility.visible(gateway, caller("alice"), stateOwnedBy("bob")).assert().isFalse()
+        StateVisibility.admitted(gateway, caller("alice"), stateOwnedBy(null)).assert().isNull()
+        StateVisibility.admitted(gateway, caller("alice"), stateOwnedBy("bob")).assert().isNull()
     }
 
     @Test
