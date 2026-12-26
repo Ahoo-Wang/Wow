@@ -39,6 +39,7 @@ pnpm add @ahoo-wang/fetcher @ahoo-wang/fetcher-eventstream \
 
 ```ts
 import { Fetcher } from '@ahoo-wang/fetcher';
+import type { ToolJsonObject } from '@ahoo-wang/wow-ai-tools';
 import {
   createWowClientTools,
   runWowToolWithApproval,
@@ -64,7 +65,7 @@ export const tools = createWowClientTools({
 
 export async function runTool(
   toolName: string,
-  args: Record<string, unknown>,
+  args: ToolJsonObject,
   conversationId: string,
   signal: AbortSignal,
   confirm: (prompt: unknown) => Promise<boolean>,
@@ -79,8 +80,8 @@ export async function runTool(
       mode: 'review',
       requestApproval: async ({ prompt }) =>
         (await confirm(prompt))
-          ? { approved: true }
-          : { approved: false, reason: 'User declined' },
+          ? 'confirmed'
+          : { outcome: 'declined', reason: 'User declined' },
     },
   );
 }
@@ -89,15 +90,23 @@ export async function runTool(
 ### 浏览器视图引擎宿主（按需加载 `/view`）
 
 ```tsx
+import type { ReactNode } from 'react';
 import {
   createViewToolRegistry,
   ToolRegistryProvider,
 } from '@ahoo-wang/wow-ai-tools/registry';
+import type { ViewEngine } from '@ahoo-wang/wow-view-engine';
 import { ViewHost } from '@ahoo-wang/wow-view-engine/ui/workbench';
 
 const registry = createViewToolRegistry();
 
-export function App({ engine, children }) {
+export function App({
+  engine,
+  children,
+}: {
+  engine: ViewEngine;
+  children: ReactNode;
+}) {
   return (
     <ToolRegistryProvider registry={registry}>
       <ViewHost engine={engine}>{children}</ViewHost>
@@ -109,16 +118,21 @@ export function App({ engine, children }) {
 用户打开助手面板时再动态导入 `composeWowTools`（或 `createViewEngineTools`）：
 
 ```ts
-const { composeWowTools } = await import('@ahoo-wang/wow-ai-tools/view');
-const tools = composeWowTools({
-  locale: 'zh-CN',
-  viewEngine: { registry, profile: 'operator' },
-  wowClient: {
-    services: { ordering: { fetcher, allowManifestFetch: false } },
-    defaultService: 'ordering',
-    profile: 'operator',
-  },
-});
+import type { Fetcher } from '@ahoo-wang/fetcher';
+import type { ViewToolRegistry } from '@ahoo-wang/wow-ai-tools/registry';
+
+export async function loadTools(registry: ViewToolRegistry, fetcher: Fetcher) {
+  const { composeWowTools } = await import('@ahoo-wang/wow-ai-tools/view');
+  return composeWowTools({
+    locale: 'zh-CN',
+    viewEngine: { registry, profile: 'operator' },
+    wowClient: {
+      services: { ordering: { fetcher, allowManifestFetch: false } },
+      defaultService: 'ordering',
+      profile: 'operator',
+    },
+  });
+}
 ```
 
 ## 写入与工具的存活时间

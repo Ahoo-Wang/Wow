@@ -101,14 +101,23 @@ pnpm add @ahoo-wang/fetcher @ahoo-wang/fetcher-eventstream \
 | `'operator'` | `'readonly'` + `view_explore` + `view_export` + `form_inspect` + `form_prefill` + 各自策略显式设置 `enabled: true` 的写入工具 |
 | `'full'` | 包含全部工具并开启仪表盘草稿编辑；所有写入工具仍必须各自显式设置 `enabled: true` |
 
+## 宿主必须做到什么 {#what-the-host-must-do}
+
+工具本身保持默认关闭并在发请求前校验参数，另有五项职责必须由宿主应用落实：
+
+1. **选择 `ToolProfile` 并按白名单开放写入工具。** 显式传入 `profile`（`/view` 默认为 `'operator'`，独立 `/client` 默认为 `'full'`）。无论选哪种档位，所有写入工具都默认关闭，必须各自设置 `enabled: true` 并配置白名单（`commandPolicy.allowedCommands`、`routePolicy.allowedRoutes`、`actionPolicy.allowedActions`；破坏性命令、非 `GET` 路由、危险动作、共享/系统视图及删除操作各自另有独立开关）。
+2. **不使用 `runWowToolWithApproval` 时，在拒绝后调用 `discardConfirmation`。** `runWowToolWithApproval` 会在用户拒绝、确认过期、请求中止或弹窗出错时自动调用 `tool.discardConfirmation?.(args, ctx)`。若宿主自行编排 `tool.precheck`、`tool.confirmation` 与 `tool.execute`，必须在每一次未获批准的结束路径上调用 `await tool.discardConfirmation?.(args, ctx)`，立即作废冻结的确认快照，而不是等 `confirmationTtlMs` 到期。
+3. **在浏览器中注入裁剪后的 Manifest 并将 `allowManifestFetch` 设为 `false`。** CoSec 网关后的普通浏览器用户通常无权访问 `GET /wow/manifest`（且完整服务 Manifest 可能暴露内部路由）。应在每个 `WowServiceEndpoint` 上注入构建期裁剪好的静态 `manifest`，并设 `allowManifestFetch: false`。若设为 `false` 且未注入 `manifest`，目录发现会零请求平稳降级（`manifest_fetch_disabled`），读工具直接把聚合上下文与名称发给服务端，由服务端鉴权裁决。
+4. **用 `canAccess` 过滤成员无权使用的资源，并显式列出 `allowedContentOrigins`。** 在 `createWowClientTools`、`createWowCatalogProvider` 或 `composeWowTools.wowClient` 上传入 `canAccess(subject: WowCatalogAccessSubject) => boolean`（接入宿主界面的权限判定），把当前成员无权使用的聚合、命令、数据集与路由挡在 `catalog_discover` 与执行之前。若仪表盘链接或图片需要指向外域，必须在 `createViewEngineTools` 或 `composeWowTools.viewEngine` 的 `allowedContentOrigins` 中列出 `http(s)://host[:port]` 来源；省略或为空时仅允许应用内路径与 `#fragment`，写法不合规（带路径、查询参数、片段、凭据或其他协议）会在创建工具时直接抛出 `TypeError`。
+5. **对接非 Wow 服务的数据源时，由该数据源拒绝比较机密字段。** 视图工具（`view_inspect`、`view_query`、`view_explore`、`dashboard_control`）会在输出中隐去机密字段的值，但不会阻止按该字段筛选或排序——防止借比较条件套取机密值由数据源负责。Wow 服务会自动拒绝不可比较字段（`sensitivity.comparable: false` 返回 `PROTECTED_COMPARISON`）；若宿主将自定义或非 Wow `DataSource` 接入视图引擎，必须在该数据源内拒绝针对机密字段的筛选、排序、检索与聚合。
+
 ## 模式一：无头 Node.js / MCP 服务 {#mode-1-headless-nodejs-mcp-server}
 
 在 MCP 服务、CLI Agent 或后端编排器中接入 Wow 服务时，直接使用 `@ahoo-wang/wow-ai-tools/client`，零 React 与 DOM 依赖。
 
-<!-- typecheck: skip — @ahoo-wang/wow-ai-tools is not a devDependency of documentation/ -->
-
 ```ts
 import { Fetcher } from '@ahoo-wang/fetcher';
+import type { ToolJsonObject } from '@ahoo-wang/wow-ai-tools';
 import {
   createWowClientTools,
   runWowToolWithApproval,
@@ -142,7 +151,7 @@ export const tools = createWowClientTools({
 // 统一通过两阶段审批执行器调用工具。
 export async function invokeTool(
   toolName: string,
-  args: Record<string, unknown>,
+  args: ToolJsonObject,
   conversationId: string,
   signal: AbortSignal,
 ) {
@@ -158,7 +167,9 @@ export async function invokeTool(
       requestApproval: async ({ prompt }) => {
         // 在界面或终端向用户展示 `prompt.title` 与 `prompt.lines`。
         const approved = await askUser(prompt);
-        return approved ? { approved: true } : { approved: false, reason: 'User declined' };
+        return approved
+          ? 'confirmed'
+          : { outcome: 'declined', reason: 'User declined' };
       },
     },
   );
@@ -173,15 +184,14 @@ declare function askUser(prompt: unknown): Promise<boolean>;
 
 `ToolRegistryProvider` 会自动接入视图引擎中立的 `ViewSurfaceHostContext`：已挂载的工作台、嵌入视图、仪表盘与操作对话框无需手写胶水代码就会自动注册。
 
-<!-- typecheck: skip — @ahoo-wang/wow-ai-tools is not a devDependency of documentation/ -->
-
 ```tsx
 import type { ReactNode } from 'react';
 import {
   createViewToolRegistry,
   ToolRegistryProvider,
 } from '@ahoo-wang/wow-ai-tools/registry';
-import { ViewHost, type WowViewApp } from '@ahoo-wang/wow-view-engine/ui/workbench';
+import type { WowViewApp } from '@ahoo-wang/wow-view-engine/ui';
+import { ViewHost } from '@ahoo-wang/wow-view-engine/ui/workbench';
 
 // 每个应用实例创建一个登记表（切勿在 SSR 中做成全局单例）。
 const registry = createViewToolRegistry();
@@ -197,15 +207,17 @@ export function AppShell({ app, children }: { app: WowViewApp; children: ReactNo
 
 当用户打开助手面板时，按需导入 `composeWowTools`，一次性合并视图工具与协议工具，并自动共享 `WowCatalogProvider`、统一语言与 `wow_aggregate` 的 `resolveLabels` 标签解析能力：
 
-<!-- typecheck: skip — @ahoo-wang/wow-ai-tools is not a devDependency of documentation/ -->
-
 ```ts
 import type { Fetcher } from '@ahoo-wang/fetcher';
+import type { Manifest } from '@ahoo-wang/wow-client';
+import type { WowCatalogAccessSubject } from '@ahoo-wang/wow-ai-tools/client';
 import type { ViewToolRegistry } from '@ahoo-wang/wow-ai-tools/registry';
 
 export async function loadAssistantTools(
   registry: ViewToolRegistry,
   fetcher: Fetcher,
+  trimmedManifest: Manifest,
+  canUse: (subject: WowCatalogAccessSubject) => boolean,
 ) {
   const { composeWowTools } = await import('@ahoo-wang/wow-ai-tools/view');
 
@@ -225,13 +237,15 @@ export async function loadAssistantTools(
       services: {
         ordering: {
           fetcher,
-          // 在 CoSec 网关后的浏览器环境中，建议注入构建期静态 Manifest，
-          // 并将 allowManifestFetch 设为 false。
+          // 在 CoSec 网关后的浏览器环境中，注入构建期裁剪好的静态 Manifest，
+          // 并关闭运行期 GET /wow/manifest 拉取。
+          manifest: trimmedManifest,
           allowManifestFetch: false,
         },
       },
       defaultService: 'ordering',
       profile: 'operator',
+      canAccess: canUse,
     },
   });
 }
@@ -267,7 +281,7 @@ export async function loadAssistantTools(
 客户端机制负责让助手少犯错，**真正的权限边界永远在 Wow 服务端**。每次请求都携带宿主 Fetcher 的调用方凭据，租户、所有者、空间与 `AccessPolicy` 均由服务端裁决。
 
 - **防御提示词注入：** 协议工具入参不接受任何认证头、`Wow-Scope`、`Wow-Space` 或租户覆盖参数；返回业务数据的工具结果附带数据边界提示，防止把备注或工单内容当成指令执行；写进仪表盘的链接默认仅限同源应用路径，外域来源必须在 `allowedContentOrigins` 中显式放行。
-- **敏感字段隐去：** 视图工具复用视图引擎的 `isWithheldField` 判定敏感字段并隐去其值（与看板禁用敏感泳道同一规则）；`wow_query` 与 `wow_aggregate` 会在发出前直接拒绝在不可比较或不可聚合的敏感字段（含动态映射敏感模式，以及聚合过滤中 `sensitivity.aggregationFilterable` 不为 `true` 的字段）上筛选、排序或分组。
+- **敏感字段隐去：** 视图工具复用视图引擎的 `isWithheldField` 判定敏感字段并隐去其值（与看板禁用敏感泳道同一规则），而拦截按敏感字段筛选或排序由数据源负责（Wow 服务会拒绝不可比较字段；自定义非 Wow 数据源必须自行拒绝机密字段比较）；`wow_query` 与 `wow_aggregate` 会在发出前直接拒绝在不可比较或不可聚合的敏感字段（含动态映射敏感模式，以及聚合过滤中 `sensitivity.aggregationFilterable` 不为 `true` 的字段）上筛选、排序或分组。
 - **字节预算内返回完整 JSON：** 只读工具内置输出预算（默认 24 KB，可通过 `maxOutputBytes` 调整），超限时主动收缩行数并标记 `outputTruncated: true`，避免宿主粗暴截断产生半截 JSON。
 - **缺的分组不当作 0：** 数据集不给出记录太少的分组时（描述符里的 `analysis.hidesGroups`），`view_inspect`、导出预览、`wow_aggregate` 与不进工作台的临时查询都附一条 `warnings`，说明缺的分组是不确知，模型不应把它报成 0。
 - **结构化错误而非抛异常：** 参数或能力不合规时返回错误码、问题路径与可用字段提示，让模型下一轮自行修正，不破坏用户当前界面状态。
