@@ -49,6 +49,7 @@ import me.ahoo.wow.query.schema.Reference
 import me.ahoo.wow.query.schema.Temporal
 import me.ahoo.wow.query.schema.TimeSpan
 import me.ahoo.wow.spi.json.WowJson
+import tools.jackson.core.JacksonException
 import tools.jackson.databind.node.ObjectNode
 import java.math.BigDecimal
 import java.util.concurrent.TimeUnit
@@ -111,12 +112,30 @@ object DatasetPublicationCodec {
             WowJson.mapper.readValue(json, Descriptor::class.java)
         } catch (unreadable: RuntimeException) {
             return Decoded.Withheld(
-                unreadable.message ?: "Unreadable publication JSON.",
+                parseFailureReason(unreadable),
                 unreadable,
                 protection = false,
             )
         }
         return decode(descriptor)
+    }
+
+    /**
+     * Value-free parse failure diagnostic: names only the exception class and, when a [JacksonException] carries a
+     * known token stream location, the line/column or offset — never raw parser messages or payload snippets.
+     */
+    fun parseFailureReason(failure: Throwable): String {
+        val name = failure.javaClass.name
+        val location = (failure as? JacksonException)?.location ?: return name
+        val position = when {
+            location.lineNr > 0 && location.columnNr > 0 -> "line ${location.lineNr}, column ${location.columnNr}"
+            location.lineNr > 0 -> "line ${location.lineNr}"
+            location.columnNr > 0 -> "column ${location.columnNr}"
+            location.byteOffset >= 0L -> "byte offset ${location.byteOffset}"
+            location.charOffset >= 0L -> "char offset ${location.charOffset}"
+            else -> return name
+        }
+        return "$name at $position"
     }
 
     /** Decodes a storage-neutral publication [publication] into either [Decoded.Servable] or [Decoded.Withheld]. */
@@ -297,30 +316,52 @@ object DatasetPublicationCodec {
         publication: Descriptor,
         skippedIndexes: MutableSet<Int>,
     ) {
+        val seenNames = HashSet<String>()
         publication.metrics.forEachIndexed { index, m ->
-            val agg = toAggregationMetric(m, strictQuantile = true)
-            if (agg == null) {
-                skippedIndexes += index
-                logger.warn {
-                    "Dataset [${publication.name}] skipped unreadable KPI [${m.name}] (metric=${m.metric})."
-                }
-            } else {
-                builder.metric(
+            val semantic = toQuerySemanticType(m.semantic)
+            if (m.metric.equals("percentile", ignoreCase = true) && m.name.isNotBlank() && !m.field.isNullOrBlank()) {
+                m.quantile?.let(::percentileOf)
+            }
+            val descriptor = try {
+                toAggregationMetric(m, strictQuantile = true)?.let { agg ->
                     SemanticMetricDescriptor.of(
                         name = m.name,
                         metric = agg,
                         title = m.title,
                         description = m.description,
-                        semantic = toQuerySemanticType(m.semantic),
+                        semantic = semantic,
                         group = m.group?.takeIf(String::isNotBlank),
-                    ),
-                )
+                    )
+                }
+            } catch (invalid: IllegalArgumentException) {
+                skippedIndexes += index
+                logger.warn {
+                    "Dataset [${publication.name}] skipped malformed KPI [${m.name}] (metric=${m.metric}): " +
+                        invalid.message
+                }
+                return@forEachIndexed
+            }
+            when {
+                descriptor == null -> {
+                    skippedIndexes += index
+                    logger.warn {
+                        "Dataset [${publication.name}] skipped unreadable KPI [${m.name}] (metric=${m.metric})."
+                    }
+                }
+                !seenNames.add(descriptor.name) -> {
+                    skippedIndexes += index
+                    logger.warn {
+                        "Dataset [${publication.name}] skipped duplicate KPI [${m.name}] (metric=${m.metric})."
+                    }
+                }
+                else -> builder.metric(descriptor)
             }
         }
     }
 
     private fun resolveFilter(filter: CatalogDatasetPublications.MetricFilter?): FilterExpression? {
         val f = filter ?: return MatchAllFilter
+        if (f.unknownProperties.isNotEmpty()) return null
         if (f.field.isBlank()) return null
         if (f.value != null && f.values.isNotEmpty()) return null
         return when {
@@ -359,7 +400,7 @@ object DatasetPublicationCodec {
             ?.let { throw IllegalArgumentException("The publication's scope names the undeclared field [$it].") }
         QueryDatasetScope.of(tenantless = true, accessSources = descriptor.accessSources.map(::toQueryAccessSource))
         val sensitive = fields.entries.mapNotNull { (name, field) ->
-            requireNoNestedSensitivity(name, field.items)
+            requireFieldProtectionRead(name, field)
             name.takeIf { maskOf(name, field) != null }
         }.toSet()
         listOfNotNull(descriptor.identity, descriptor.eventTime).forEach { key ->
@@ -369,10 +410,16 @@ object DatasetPublicationCodec {
         }
     }
 
-    private fun requireNoNestedSensitivity(path: String, item: Field?) {
-        var current = item
+    private fun requireFieldProtectionRead(path: String, field: Field) {
+        require(field.unknownProperties.isEmpty()) {
+            "Dataset field [$path] carries unsupported properties ${field.unknownProperties.keys.sorted()}."
+        }
+        var current = field.items
         var currentPath = "$path.items"
         while (current != null) {
+            require(current.unknownProperties.isEmpty()) {
+                "Dataset field [$currentPath] carries unsupported properties ${current.unknownProperties.keys.sorted()}."
+            }
             require(current.sensitive == null) {
                 "Dataset field [$currentPath] cannot declare sensitivity on array items."
             }
@@ -415,6 +462,9 @@ object DatasetPublicationCodec {
     /** How [declared] is protected; null only when no sensitivity block is present. */
     private fun maskOf(field: String, declared: Field): Pair<SensitivityLevel, QueryMask>? {
         val sensitive = declared.sensitive ?: return null
+        require(sensitive.unknownProperties.isEmpty()) {
+            "Dataset field [$field.sensitive] carries unsupported properties ${sensitive.unknownProperties.keys.sorted()}."
+        }
         val level = requireNotNull(SensitivityLevel.fromWireNameOrConfidential(sensitive.level)) {
             "Dataset field [$field.sensitive.level] must be a non-blank sensitivity level."
         }

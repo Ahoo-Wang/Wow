@@ -100,10 +100,17 @@ internal object CatalogFeedReading {
     private fun descriptorOf(publication: JsonNode): Any = try {
         when {
             holdsNullItem(publication) -> "a list of it holds null"
+            !hasValidStatus(publication) -> "unsupported publication status"
             else -> WowJson.mapper.treeToValue(publication, CatalogDatasetPublications.Descriptor::class.java)
         }
     } catch (unreadable: JacksonException) {
         parseFailureReason(unreadable)
+    }
+
+    /** Whether [publication]'s optional `status` field is omitted or one of the known publication statuses. */
+    private fun hasValidStatus(publication: JsonNode): Boolean {
+        val status = publication.get(STATUS) ?: return true
+        return status.isString && status.stringValue() in VALID_STATUSES
     }
 
     /** Whether a list at any depth of [node] holds `null`, which the catalog never writes and no descriptor reads. */
@@ -111,22 +118,17 @@ internal object CatalogFeedReading {
         node.isArray && node.any { it.isNull } || node.isContainer && node.any(::holdsNullItem)
 
     private const val DATASETS = "datasets"
+    private const val STATUS = "status"
+    private val VALID_STATUSES = setOf(
+        CatalogDatasetPublications.STATUS_PUBLISHED,
+        CatalogDatasetPublications.STATUS_NEEDS_REVISION,
+        CatalogDatasetPublications.STATUS_RETIRED,
+    )
 }
 
 /**
  * Value-free parse failure diagnostic: names only the exception class and, when a [JacksonException] carries a known
  * token stream location, the line/column or offset — never raw parser messages or payload snippets.
  */
-internal fun parseFailureReason(failure: Throwable): String {
-    val name = failure.javaClass.name
-    val location = (failure as? JacksonException)?.location ?: return name
-    val position = when {
-        location.lineNr > 0 && location.columnNr > 0 -> "line ${location.lineNr}, column ${location.columnNr}"
-        location.lineNr > 0 -> "line ${location.lineNr}"
-        location.columnNr > 0 -> "column ${location.columnNr}"
-        location.byteOffset >= 0L -> "byte offset ${location.byteOffset}"
-        location.charOffset >= 0L -> "char offset ${location.charOffset}"
-        else -> return name
-    }
-    return "$name at $position"
-}
+internal fun parseFailureReason(failure: Throwable): String =
+    CatalogDatasetPublications.parseFailureReason(failure)

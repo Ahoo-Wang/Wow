@@ -263,4 +263,40 @@ class CatalogDatasetPublicationsRefusalTest {
             (DatasetPublicationCodec.decode(allowed) is DatasetPublicationCodec.Decoded.Servable).assert().isTrue()
         }
     }
+
+    @Test
+    fun `unknown properties on Field, nested array items, or Sensitivity are withheld as unreadable protection`() {
+        val marker = "VALUE-MARKER-9912"
+        val cases = listOf(
+            "properties" to """"phone":{"kind":"object","properties":{"raw":{"types":["string"],"note":"$marker"}}}""",
+            "values" to """"phone":{"kind":"map","values":{"types":["string"],"note":"$marker"}}""",
+            "additionalProperties" to """"phone":{"types":["string"],"additionalProperties":"$marker"}""",
+            "anyOf" to """"phone":{"anyOf":[{"types":["string"],"note":"$marker"}]}""",
+            "Sensitive" to """"phone":{"types":["string"],"Sensitive":{"level":"confidential","note":"$marker"}}""",
+            "properties" to
+                """"phones":{"kind":"array","items":{"kind":"object","properties":{"raw":{"note":"$marker"}}}}""",
+            "strategy" to
+                """"phone":{"types":["string"],"sensitive":{"level":"confidential","strategy":"$marker"}}""",
+        )
+        cases.forEach { (expectedKey, fieldJson) ->
+            val raw = """
+                {
+                  "name":"analytics.orders","context":"analytics","dataset":"orders",
+                  "schema":{"fields":{"tenant_id":{"types":["string"]},$fieldJson}},
+                  "scope":{"tenant":"tenant_id"},
+                  "storage":{"backend":"clickhouse","table":"wow_datasets.orders"}
+                }
+            """.trimIndent().toByteArray()
+            val withheld = DatasetPublicationCodec.decode(raw) as DatasetPublicationCodec.Decoded.Withheld
+            withheld.protection.assert().describedAs(fieldJson).isTrue()
+            (withheld.cause is UnreadableProtectionException).assert().isTrue()
+            withheld.reason.assert().contains(expectedKey).doesNotContain(marker)
+        }
+
+        // Standard DTOs serialize without emitting a synthetic unknownProperties wrapper key.
+        val clean = me.ahoo.wow.spi.json.WowJson.mapper.writeValueAsString(
+            descriptor(sensitivity = Sensitivity("confidential")),
+        )
+        clean.assert().doesNotContain("unknownProperties")
+    }
 }

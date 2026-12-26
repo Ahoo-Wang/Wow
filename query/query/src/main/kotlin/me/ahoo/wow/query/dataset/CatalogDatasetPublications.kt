@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.query.dataset
 
+import com.fasterxml.jackson.annotation.JsonAnyGetter
+import com.fasterxml.jackson.annotation.JsonAnySetter
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
@@ -89,6 +91,9 @@ object CatalogDatasetPublications {
         val enumValues: List<EnumValue> = emptyList(),
         val items: Field? = null,
         val sensitive: Sensitivity? = null,
+        @param:JsonAnySetter
+        @get:JsonAnyGetter
+        val unknownProperties: Map<String, Any?> = emptyMap(),
     )
 
     @InternalWowApi
@@ -110,6 +115,9 @@ object CatalogDatasetPublications {
         val keepPrefix: Int = 0,
         val keepSuffix: Int = 0,
         val redact: Boolean = false,
+        @param:JsonAnySetter
+        @get:JsonAnyGetter
+        val unknownProperties: Map<String, Any?> = emptyMap(),
     )
 
     @InternalWowApi
@@ -151,6 +159,9 @@ object CatalogDatasetPublications {
         val field: String = "",
         val value: Any? = null,
         val values: List<Any> = emptyList(),
+        @param:JsonAnySetter
+        @get:JsonAnyGetter
+        val unknownProperties: Map<String, Any?> = emptyMap(),
     ) {
         init {
             value?.let { requireScalar(it, "value") }
@@ -229,4 +240,8 @@ object CatalogDatasetPublications {
     /** Translates a wire [Semantic] into its runtime [QuerySemanticType], refusing unrecognized time units. */
     fun toQuerySemanticType(semantic: Semantic?): QuerySemanticType? =
         DatasetPublicationCodec.toQuerySemanticType(semantic)
+
+    /** Value-free parse failure diagnostic: exception class and optional token stream location only. */
+    fun parseFailureReason(failure: Throwable): String =
+        DatasetPublicationCodec.parseFailureReason(failure)
 }

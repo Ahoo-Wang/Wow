@@ -382,7 +382,8 @@ class DatasetPublicationCodecTest {
 
     @Test
     fun `unrunnable KPIs are skipped with WARN while runnable KPIs are kept in publication order`() {
-        val filterOf = CatalogDatasetPublications::MetricFilter
+        fun filterOf(field: String, value: Any? = null, values: List<Any> = emptyList()) =
+            CatalogDatasetPublications.MetricFilter(field, value, values)
         val descriptor = baseDescriptor(
             fields = kpiCheckFields(),
             metrics = listOf(
@@ -510,5 +511,99 @@ class DatasetPublicationCodecTest {
             val withheld = DatasetPublicationCodec.decode(badRaw) as DatasetPublicationCodec.Decoded.Withheld
             withheld.protection.assert().describedAs(badFilter).isFalse()
         }
+    }
+
+    @Test
+    fun `malformed KPI names, invalid field paths, duplicate names, and unknown MetricFilter keys skip with WARN`() {
+        val raw = """
+            {
+              "name":"shop.orders","context":"shop","dataset":"orders",
+              "scope":{"tenant":"tenant_id"},
+              "storage":{"backend":"clickhouse","table":"wow_datasets.orders"},
+              "schema":{"fields":{
+                "tenant_id":{"types":["string"]},
+                "status":{"types":["string"]},
+                "amount":{"types":["decimal"]}
+              }},
+              "metrics":[
+                {"name":"orders","metric":"count"},
+                {"name":"__wow_total","metric":"count"},
+                {"name":"gmv.total","metric":"sum","field":"amount"},
+                {"name":"bad_field_path","metric":"sum","field":"bad..path"},
+                {"name":"bad_filter_path","metric":"count","filter":{"field":"bad..filter","value":"x"}},
+                {"name":"orders","metric":"avg","field":"amount"},
+                {"name":"unknown_op_in","metric":"count","filter":{"field":"status","operator":"NOT_IN","values":["X"]}},
+                {"name":"unknown_op_gt","metric":"count","filter":{"field":"amount","op":"gt","value":10}},
+                {"name":"total_amount","metric":"sum","field":"amount"}
+              ]
+            }
+        """.trimIndent().toByteArray()
+        lateinit var decoded: DatasetPublicationCodec.Decoded
+        val warnings = captureWarnings { decoded = DatasetPublicationCodec.decode(raw) }
+        val servable = decoded as DatasetPublicationCodec.Decoded.Servable
+        servable.dataset.metrics.map { it.name }.assert().containsExactly("orders", "total_amount")
+        servable.skippedKpis.assert().containsExactly(
+            "__wow_total",
+            "gmv.total",
+            "bad_field_path",
+            "bad_filter_path",
+            "orders",
+            "unknown_op_in",
+            "unknown_op_gt",
+        )
+        warnings.assert().hasSize(7)
+    }
+
+    @Test
+    fun `max and min on integer field with TEMPORAL_DATE semantic are kept while string TEMPORAL_DATE is skipped`() {
+        val descriptor = baseDescriptor(
+            fields = mapOf(
+                "tenant_id" to Field(types = listOf("string")),
+                "day_key" to Field(types = listOf("integer"), semantic = Semantic("TEMPORAL_DATE")),
+                "created_date" to Field(types = listOf("string"), semantic = Semantic("TEMPORAL_DATE")),
+            ),
+            metrics = listOf(
+                Metric(name = "max_day", metric = "max", field = "day_key"),
+                Metric(name = "min_day", metric = "min", field = "day_key"),
+                Metric(name = "max_date_str", metric = "max", field = "created_date"),
+            ),
+        )
+        val servable = DatasetPublicationCodec.decode(descriptor) as DatasetPublicationCodec.Decoded.Servable
+        servable.dataset.metrics.map { it.name }.assert().containsExactly("max_day", "min_day")
+        servable.skippedKpis.assert().containsExactly("max_date_str")
+    }
+
+    @Test
+    fun `decode from raw bytes reports value-free parseFailureReason without echoing payload text`() {
+        val marker = "SECRET-RAW-MARKER-4419"
+        val withheld = DatasetPublicationCodec.decode(
+            """{"broken": $marker}""".toByteArray(),
+        ) as DatasetPublicationCodec.Decoded.Withheld
+        withheld.protection.assert().isFalse()
+        withheld.reason.assert().startsWith("tools.jackson.").doesNotContain(marker)
+
+        fun failure(loc: tools.jackson.core.TokenStreamLocation?) =
+            object : tools.jackson.core.JacksonException("secret-text", loc, null) {}
+
+        val unknown = tools.jackson.core.io.ContentReference.unknown()
+        fun loc(bytes: Long = -1L, chars: Long = -1L, line: Int = -1, col: Int = -1) =
+            tools.jackson.core.TokenStreamLocation(unknown, bytes, chars, line, col)
+
+        DatasetPublicationCodec.parseFailureReason(failure(loc(10L, 5L, 2, 7)))
+            .assert().endsWith(" at line 2, column 7").doesNotContain("secret-text")
+        DatasetPublicationCodec.parseFailureReason(failure(loc(line = 4)))
+            .assert().endsWith(" at line 4").doesNotContain("secret-text")
+        DatasetPublicationCodec.parseFailureReason(failure(loc(col = 5)))
+            .assert().endsWith(" at column 5").doesNotContain("secret-text")
+        DatasetPublicationCodec.parseFailureReason(failure(loc(bytes = 42L)))
+            .assert().endsWith(" at byte offset 42").doesNotContain("secret-text")
+        DatasetPublicationCodec.parseFailureReason(failure(loc(chars = 19L)))
+            .assert().endsWith(" at char offset 19").doesNotContain("secret-text")
+        DatasetPublicationCodec.parseFailureReason(failure(tools.jackson.core.TokenStreamLocation.NA))
+            .assert().doesNotContain(" at ").doesNotContain("secret-text")
+        DatasetPublicationCodec.parseFailureReason(failure(null))
+            .assert().doesNotContain(" at ").doesNotContain("secret-text")
+        CatalogDatasetPublications.parseFailureReason(IllegalStateException("secret-text"))
+            .assert().isEqualTo(IllegalStateException::class.java.name)
     }
 }

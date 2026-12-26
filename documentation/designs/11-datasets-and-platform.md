@@ -71,9 +71,9 @@ flowchart LR
 
 ### 节点照信目录发布的保护，不验签名
 
-目录算好保护并附声明式策略，节点照用不再查源表；代码策略仅标归属，无策略时问属主服务（见[10](10-data-access.md)）。发布仅给平台角色；目录与远端宿主共用 `DatasetPublicationCodec`，无级或数组元素上的敏感、`redact` 配保留位按保护不可读扣留，带类型发布先编过模式再换版，解不出的指标告警略过，读不懂的发布不回退旧版。
+目录算好保护并附声明式策略，节点照用不查源表；代码策略仅标归属，无策略时问属主服务（见[10](10-data-access.md)）。发布仅限平台角色；目录与宿主共用 `DatasetPublicationCodec`：字段/敏感未知键、无级或数组敏感、`redact` 配保留位按保护扣留，读不懂的保护不减着用；带类型发布先编模式，越界分位或未知时间单位扣留，余下不可解指标告警略过；未知状态不回退旧版。
 
-- 没取：非对称签名（配宿主者本受信，反多一对待轮换密钥）
+- 没取：非对称签名（配宿主者本受信，多一套待轮换密钥）
 - 守住：`DatasetPublicationCodecTest` `CatalogDatasetPublicationsRefusalTest` `HostDatasetCatalogProtectionTest` `DatasetPublicationWatcherTest` `DatasetPublicationsServerTest`
 - 来历：D623 #10158
 
@@ -135,7 +135,7 @@ ClickHouse 把视图结果按建视图时的类型强转且多半不报错（2.7
 
 ### 框架不提供数据集行上的动作
 
-通用的动作接口要从请求里拿目标与租户，就得先设计发送怎么授权：目标限在调用方看得到的行，租户限在他自己的。现在由应用的视图声明动作，用自己的命令客户端发，由拥有聚合的服务判。分析目录的控制台另有自己的一份（`DatasetReferenceActions`），只转发拥有方 Manifest 里的命令，不是给框架用的。
+通用动作接口须先定发送授权（目标限可见行、租户限本人）；现由应用视图声明并用自有命令客户端发给属主服务判定。目录控制台的 `DatasetReferenceActions` 仅转发属主 Manifest 命令，不属框架。
 
 - 没取：把路由与客户端调用留着，等宿主接通（做过，没有宿主接过，已删）：发送的授权没有设计，接通了也不能用
 - 来历：D647 #9770

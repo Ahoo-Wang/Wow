@@ -264,26 +264,45 @@ class CatalogFeedPublicationsTest {
     }
 
     @Test
-    fun `non-string status values isolate only that publication as unread without failing the feed`() {
+    fun `unknown or non-string status values isolate only that publication as unread while NEEDS_REVISION is read`() {
+        fun withStatus(dataset: String, statusJson: String): String =
+            descriptorJson(dataset, 1).replace(""""status":"PUBLISHED"""", """"status":$statusJson""")
+
         val badStatuses = listOf(
             "num" to "123",
             "flag" to "true",
             "obj" to "{}",
             "arr" to "[]",
             "nil" to "null",
-        ).map { (dataset, statusJson) ->
-            """{"name":"shop.$dataset","context":"shop","dataset":"$dataset","status":$statusJson,"catalogVersion":"bad"}"""
-        }
+            "lower" to "\"retired\"",
+            "archived" to "\"ARCHIVED\"",
+            "blank" to "\"\"",
+        ).map { (dataset, statusJson) -> withStatus(dataset, statusJson) }
+        val omittedStatus = descriptorJson("omitted", 1).replace(""""status":"PUBLISHED",""", "")
+        val needsRevision = descriptorJson("rev", 1, status = CatalogDatasetPublications.STATUS_NEEDS_REVISION)
         val retiredBroken = """{"name":"shop.gone","context":"shop","dataset":"gone","status":"RETIRED","catalogVersion":"bad"}"""
         val json = feedJson(
             500L,
-            datasetsJson = (listOf(descriptorJson("orders", 1), retiredBroken) + badStatuses).joinToString(","),
+            datasetsJson = (listOf(descriptorJson("orders", 1), omittedStatus, needsRevision, retiredBroken) + badStatuses)
+                .joinToString(","),
         )
         val read = CatalogFeedReading.read(json.toByteArray())
         read.feed.datasets.map { it.dataset to it.status }.assert().containsExactly(
             "orders" to CatalogDatasetPublications.STATUS_PUBLISHED,
+            "omitted" to CatalogDatasetPublications.STATUS_PUBLISHED,
+            "rev" to CatalogDatasetPublications.STATUS_NEEDS_REVISION,
             "gone" to CatalogDatasetPublications.STATUS_RETIRED,
         )
-        read.unread.map { it.name.name }.assert().containsExactly("num", "flag", "obj", "arr", "nil")
+        read.unread.map { it.name.name }.assert().containsExactly(
+            "num",
+            "flag",
+            "obj",
+            "arr",
+            "nil",
+            "lower",
+            "archived",
+            "blank",
+        )
+        read.unread.all { it.reason == "unsupported publication status" }.assert().isTrue()
     }
 }

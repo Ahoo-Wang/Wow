@@ -326,4 +326,57 @@ class HostDatasetCatalogProtectionTest {
             (filters.getValue("tier_one") as me.ahoo.wow.api.query.EqualFilter).value.assert().isEqualTo(1)
             (filters.getValue("paid_orders") as me.ahoo.wow.api.query.EqualFilter).value.assert().isEqualTo(true)
         }
+
+    @Test
+    fun `LKG round trip preserves unknown Field and Sensitivity properties and keeps datasets withheld`(
+        @TempDir tempDir: Path,
+    ): Unit = runBlocking {
+        val lkg = tempDir.resolve("lkg.json")
+        val unknownFieldName = AggregateType("shop", "with_props")
+        val unknownSensitiveName = AggregateType("shop", "with_strategy")
+        val feedBody = """
+            {
+              "channel":"stable","cursor":10,"incremental":false,
+              "datasets":[
+                {
+                  "name":"shop.with_props","context":"shop","dataset":"with_props",
+                  "scope":{"tenant":"tenant_id"},
+                  "storage":{"backend":"clickhouse","table":"wow_datasets.with_props"},
+                  "schema":{"fields":{
+                    "tenant_id":{"types":["string"]},
+                    "profile":{"kind":"object","properties":{"phone":{"types":["string"]}}}
+                  }}
+                },
+                {
+                  "name":"shop.with_strategy","context":"shop","dataset":"with_strategy",
+                  "scope":{"tenant":"tenant_id"},
+                  "storage":{"backend":"clickhouse","table":"wow_datasets.with_strategy"},
+                  "schema":{"fields":{
+                    "tenant_id":{"types":["string"]},
+                    "phone":{"types":["string"],"sensitive":{"level":"confidential","strategy":"token"}}
+                  }}
+                }
+              ]
+            }
+        """.trimIndent().toByteArray()
+        val parsed = CatalogFeedReading.read(feedBody)
+        parsed.unread.assert().isEmpty()
+
+        val datasets = QueryDatasets()
+        val subscriber = following(datasets, *parsed.feed.datasets.toTypedArray(), lkg = lkg)
+        repeat(2) { subscriber.sync() }
+        listOf(unknownFieldName, unknownSensitiveName).forEach { name ->
+            datasets[name]!!.unavailable.assert().isEqualTo(HostDatasetCatalogSubscriber.UNREADABLE_PROTECTION)
+            subscriber.refused.keys.assert().contains(name)
+        }
+
+        val restarted = QueryDatasets()
+        val offline = following(restarted, lkg = lkg)
+        offline.initialSync()
+        offline.servingLkg.assert().isTrue()
+        listOf(unknownFieldName, unknownSensitiveName).forEach { name ->
+            restarted[name]!!.unavailable.assert().isEqualTo(HostDatasetCatalogSubscriber.UNREADABLE_PROTECTION)
+            offline.refused.keys.assert().contains(name)
+        }
+    }
 }
