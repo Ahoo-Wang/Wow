@@ -32,6 +32,7 @@ import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.kernel.CommittedBinding
 import me.ahoo.wow.kernel.ProcessorBinding
+import me.ahoo.wow.kernel.RejectionBinding
 import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.kernel.schedule.ScheduleJob
 import me.ahoo.wow.kernel.schedule.ScheduleJobModel
@@ -386,35 +387,63 @@ class ManualRunFailureIsolationTest {
     }
 
     @Test
-    fun `an OnCommitted receipt handler throwing a non-fatal Error preserves already-committed commands (#10514)`():
+    fun `failing OnCommitted and OnRejected hooks preserve commands, name the hook, and run remaining hooks (#10514)`():
         Unit = runBlocking {
         val fatalReceipt = AtomicBoolean(false)
+        val hooksSeen = CopyOnWriteArrayList<String>()
         val job = ScheduleJob("sharded", ScheduleRule.Cron("0 0 6 * * *"), JobScope.SHARDED)
         val handler = ProcessorBinding.schedule(
             "Jobs",
-            "withCommitHook",
+            "withReceiptHooks",
             job,
             derives = listOf(ReceiveStock::class.java),
             commits = listOf(
                 CommittedBinding.of("Jobs", "onCommitted", ReceiveStock::class.java) { receipt, _ ->
-                    if (receipt.ref.id == "p-1") {
+                    hooksSeen += "committed:${receipt.ref.id}"
+                    if (receipt.ref.id == "p-1a") {
                         if (fatalReceipt.get()) throw OutOfMemoryError("fatal receipt hook")
-                        throw NotImplementedError("receipt hook failed")
+                        throw NotImplementedError("first commit hook failed")
+                    }
+                    emptyList()
+                },
+            ),
+            rejections = listOf(
+                RejectionBinding.of("Jobs", "onRejected", ReceiveStock::class.java) { receipt, _ ->
+                    hooksSeen += "rejected:${receipt.ref.id}"
+                    if (receipt.ref.id == "p-2a") {
+                        throw NotImplementedError("first reject hook failed")
                     }
                     emptyList()
                 },
             ),
         ) { tick, _ ->
-            listOf(ReceiveStock(1).toCommandRequest(stockType.ref(tick.tenantId, "p-${tick.partition}")))
+            when (tick.partition) {
+                1 -> listOf(
+                    ReceiveStock(1).toCommandRequest(stockType.ref(tick.tenantId, "p-1a")),
+                    ReceiveStock(1).toCommandRequest(stockType.ref(tick.tenantId, "p-1b")),
+                )
+
+                2 -> listOf(
+                    ReceiveStock(-1).toCommandRequest(stockType.ref(tick.tenantId, "p-2a")),
+                    ReceiveStock(-1).toCommandRequest(stockType.ref(tick.tenantId, "p-2b")),
+                )
+
+                else -> listOf(ReceiveStock(1).toCommandRequest(stockType.ref(tick.tenantId, "p-${tick.partition}")))
+            }
         }
         val node = started(listOf(handler))
 
         val answer = node.run()
 
         answer.status.assert().isEqualTo(TriggerStatus.FAILED)
-        answer.reason.assert().contains(shards[1].id).contains(NotImplementedError::class.java.name)
+        answer.reason.assert().contains(shards[1].id).contains("@OnCommitted")
+            .contains(NotImplementedError::class.java.name)
         answer.commands.filter { it.status == CommandOutcomeStatus.COMMITTED }.map { it.ref.id }.assert()
-            .containsExactly("p-0", "p-1", "p-2", "p-3")
+            .containsExactly("p-0", "p-1a", "p-1b", "p-3")
+        answer.commands.filter { it.status == CommandOutcomeStatus.REJECTED }.map { it.ref.id }.assert()
+            .containsExactly("p-2a", "p-2b")
+        // Second hooks on both shards 1 and 2 still ran despite the first hooks throwing.
+        hooksSeen.assert().contains("committed:p-1b", "rejected:p-2b")
 
         fatalReceipt.set(true)
         assertThrows<OutOfMemoryError> { node.run() }

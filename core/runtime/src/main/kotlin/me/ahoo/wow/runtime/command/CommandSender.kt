@@ -26,6 +26,7 @@ import me.ahoo.wow.runtime.node.SourceTopics
 import me.ahoo.wow.spi.SystemCommandGroups
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.observation.trace
+import me.ahoo.wow.spi.transport.TopicMessage
 import me.ahoo.wow.spi.transport.TopicProducer
 import me.ahoo.wow.spi.wait.WaitContext
 import java.util.concurrent.ConcurrentHashMap
@@ -138,6 +139,33 @@ class CommandSender(private val contracts: ContractDirectory, private val topics
                 "on the api module of ${command.ref.type.context}, whose jar carries its contract."
         }
         error("${type.name} is the command $named, not one of ${command.ref.type}, the aggregate it is sent to.")
+    }
+
+    /** Resolves and caches the partition count of [topic] before encoding or publishing commands. */
+    internal suspend fun partitionCountOf(topic: String): Int = partitionsOf(topic)
+
+    /** Encodes [command] of resolved [commandType] into a [TopicMessage] without contacting the broker. */
+    @Suppress("LongParameterList")
+    internal fun encodeMessage(
+        commandType: String,
+        command: Command<*>,
+        replyTo: ReplyTo?,
+        actingTenant: String?,
+        partitionCount: Int,
+        trace: Map<String, String>,
+    ): TopicMessage {
+        val wire = ClusterCodec.wire(commandType, command, replyTo, actingTenant)
+        return CommandMessages.command(
+            wire,
+            Partitioner.partitionOf(CommandMessages.laneOf(wire), partitionCount),
+            wait = null,
+            trace = trace,
+        )
+    }
+
+    /** Publishes already-encoded [messages] to [topic] and waits for broker acknowledgment. */
+    internal suspend fun publish(topic: String, messages: List<TopicMessage>) {
+        producer.send(topic, messages)
     }
 
     private suspend fun partitionsOf(topic: String): Int = partitions[topic] ?: topics.source.partitions(topic).size

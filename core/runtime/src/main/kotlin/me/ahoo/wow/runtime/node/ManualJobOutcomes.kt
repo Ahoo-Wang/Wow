@@ -17,12 +17,16 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.subscribe.ExecutionId
 import me.ahoo.wow.kernel.FailureClassification
 import me.ahoo.wow.kernel.ProcessorBinding
 import me.ahoo.wow.kernel.schedule.ScheduleJob
+import me.ahoo.wow.runtime.binding.DerivedCommands
+import me.ahoo.wow.runtime.binding.SagaReceipts
 import me.ahoo.wow.runtime.timer.ManualTimerClaim
 import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.redacted
 import java.time.Instant
 
 /**
@@ -120,6 +124,70 @@ internal suspend inline fun runInstances(
 
 /** The runs' own category: [ScheduleOps]'s. */
 private val logger = KotlinLogging.logger(ScheduleOps::class.java.name)
+
+/**
+ * Runs `@OnCommitted` and `@OnRejected` receipt hooks for [executed] in order, isolating each hook so a non-fatal
+ * failure or local timeout is logged, recorded by hook name and command, and never skips remaining hooks or drops
+ * [executed]'s commands (#10514). Fatal JVM errors and caller cancellation still propagate.
+ */
+internal suspend fun runReceiptHooks(
+    binding: ProcessorBinding<*>,
+    executionId: ExecutionId,
+    executed: DerivedCommands.DetailedExecuted,
+    receipts: SagaReceipts,
+    classification: FailureClassification,
+): List<String> {
+    val failures = ArrayList<String>()
+    executed.committed.forEach { committed ->
+        runReceiptHook(
+            "@OnCommitted",
+            binding.name,
+            committed.command.id,
+            committed.result.ref,
+            classification,
+            failures,
+        ) {
+            receipts.committed(committed.toReceipt(executionId), committed.command.body.javaClass, wait = null)
+        }
+    }
+    executed.rejected.forEach { rejected ->
+        runReceiptHook(
+            "@OnRejected",
+            binding.name,
+            rejected.command.id,
+            rejected.command.ref,
+            classification,
+            failures,
+        ) {
+            receipts.rejected(rejected.toReceipt(executionId), rejected.command.body.javaClass)
+        }
+    }
+    return failures
+}
+
+@Suppress("LongParameterList", "TooGenericExceptionCaught")
+private suspend inline fun runReceiptHook(
+    hook: String,
+    handler: String,
+    commandId: String,
+    ref: AggregateRef,
+    classification: FailureClassification,
+    failures: MutableList<String>,
+    run: () -> Unit,
+) {
+    try {
+        run()
+    } catch (failure: Throwable) {
+        if (Fatals.isFatal(failure)) {
+            throw failure
+        }
+        currentCoroutineContext().ensureActive()
+        logger.warn(failure.redacted()) {
+            "Manual run $hook hook of handler '$handler' for command $commandId on $ref failed."
+        }
+        failures += "$hook hook for command $commandId on $ref failed: ${classification.reasonOf(failure)}"
+    }
+}
 
 /**
  * The outcomes of the handlers of one job instance's manual run, in the order they ran ([add]), out of [handlers]

@@ -189,7 +189,11 @@ internal class DerivedCommands(
         val results = arrayOfNulls<DetailedOutcome>(derived.size)
         coroutineScope {
             if (remote.isNotEmpty()) {
-                launch { sendRemoteDetailed(derived, remote, acting, replyTo, results) }
+                launch {
+                    DetailedRemoteSends.sendAll(contexts, sender, derived, remote, acting, replyTo) { index, outcome ->
+                        results[index] = DetailedOutcome(outcome)
+                    }
+                }
             }
             inTurn(derived, local, acting) { results[it] = executeHereDetailed(derived[it], acting) }
         }
@@ -200,99 +204,6 @@ internal class DerivedCommands(
             committed = settled.mapNotNull { it.committed },
         )
     }
-
-    private suspend fun sendRemoteDetailed(
-        derived: List<Command<*>>,
-        remote: List<Int>,
-        acting: String,
-        replyTo: (Command<*>) -> ReplyTo?,
-        results: Array<DetailedOutcome?>,
-    ) {
-        val toSend = ArrayList<Triple<Int, Command<*>, String>>(remote.size)
-        for (index in remote) {
-            val command = derived[index]
-            val prepared = prepareRemote(command)
-            if (prepared.failure != null) {
-                results[index] = prepared.failure
-            } else {
-                toSend += Triple(index, command, checkNotNull(prepared.type))
-            }
-        }
-        if (toSend.isEmpty()) return
-        val transport = checkNotNull(sender)
-        toSend.groupBy { (_, command, _) -> command.ref.type.context }.values.forEach { batch ->
-            sendRemoteBatch(transport, batch, acting, replyTo, results)
-        }
-    }
-
-    private fun prepareRemote(command: Command<*>): PreparedRemote {
-        val fallbackType = "${command.ref.type}.${command.body.javaClass.simpleName}"
-        if (command.ref.type.context in contexts) {
-            val message =
-                "A saga derived ${command.id} for ${command.ref}, an aggregate type its context does not have."
-            return PreparedRemote(
-                failure = failed(command, fallbackType, command.ref, ErrorInfo(FrameworkCodes.COMMAND_FAILED, message)),
-            )
-        }
-        val transport = sender
-        if (transport == null) {
-            val message = "A saga derived ${command.id} for ${command.ref}, of the context " +
-                "${command.ref.type.context}: a command across contexts goes through the command topic, " +
-                "and this node has no command transport."
-            return PreparedRemote(
-                failure = failed(command, fallbackType, command.ref, ErrorInfo(FrameworkCodes.COMMAND_FAILED, message)),
-            )
-        }
-        val type = try {
-            transport.typeOf(command)
-        } catch (failure: IllegalStateException) {
-            return PreparedRemote(
-                failure = failed(
-                    command,
-                    fallbackType,
-                    command.ref,
-                    ErrorInfo(FrameworkCodes.COMMAND_FAILED, checkNotNull(failure.message)),
-                ),
-            )
-        }
-        return PreparedRemote(type = type)
-    }
-
-    // Broker send errors report COMMAND_UNKNOWN because writes may have landed.
-    @Suppress("TooGenericExceptionCaught")
-    private suspend fun sendRemoteBatch(
-        transport: CommandSender,
-        batch: List<Triple<Int, Command<*>, String>>,
-        acting: String,
-        replyTo: (Command<*>) -> ReplyTo?,
-        results: Array<DetailedOutcome?>,
-    ) {
-        val acknowledged = try {
-            transport.sendAll(batch.map { (_, command, _) -> command to replyTo(command) }, null, acting)
-            true
-        } catch (thrown: Throwable) {
-            if (Fatals.isFatal(thrown)) throw thrown
-            currentCoroutineContext().ensureActive()
-            false
-        }
-        batch.forEach { (index, command, type) ->
-            results[index] = if (acknowledged) {
-                DetailedOutcome(TriggeredCommand(command.id, type, command.ref, CommandOutcomeStatus.SENT))
-            } else {
-                failed(
-                    command,
-                    type,
-                    command.ref,
-                    ErrorInfo(
-                        FrameworkCodes.COMMAND_UNKNOWN,
-                        "The command topic did not acknowledge the command; whether it was written is unknown.",
-                    ),
-                )
-            }
-        }
-    }
-
-    private class PreparedRemote(val type: String? = null, val failure: DetailedOutcome? = null)
 
     /**
      * Launches [execute] for each of [local], the indices of the commands of [derived] to the context's own aggregates:

@@ -252,14 +252,18 @@ class ManualJobOutcomesTest {
                     ownOutcome(job, JOB_REF, RuntimeFailures.DEFAULT) { throw OutOfMemoryError("fatal") }
                 }
             }
-            assertThrows<CancellationException> {
+            var returned = false
+            val cancelled = runCatching {
                 runBlocking {
                     ownOutcome(job, JOB_REF, RuntimeFailures.DEFAULT) {
                         coroutineContext[kotlinx.coroutines.Job]!!.cancel()
                         throw CancellationException("caller cancelled")
                     }
+                    returned = true
                 }
-            }
+            }.exceptionOrNull()
+            cancelled.assert().isInstanceOf(CancellationException::class.java)
+            returned.assert().isFalse()
             Unit
         }
 

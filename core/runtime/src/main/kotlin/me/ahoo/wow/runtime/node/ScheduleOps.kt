@@ -521,7 +521,7 @@ class ScheduleOps internal constructor(
         )
     }
 
-    @Suppress("LongParameterList", "TooGenericExceptionCaught")
+    @Suppress("LongParameterList")
     private suspend fun dispatchDerivedCommands(
         context: ContextNode,
         binding: ProcessorBinding<*>,
@@ -537,38 +537,15 @@ class ScheduleOps internal constructor(
             effectiveTenant,
             SubscriptionBindings.replyTo(binding, context.context, executionId),
         )
-        try {
-            executed.committed.forEach { committed ->
-                receipts.committed(
-                    committed.toReceipt(executionId),
-                    committed.command.body.javaClass,
-                    wait = null,
-                )
-            }
-            executed.rejected.forEach { rejected ->
-                receipts.rejected(
-                    rejected.toReceipt(executionId),
-                    rejected.command.body.javaClass,
-                )
-            }
-        } catch (failure: Throwable) {
-            if (Fatals.isFatal(failure)) {
-                throw failure
-            }
-            currentCoroutineContext().ensureActive()
-            return InstanceOutcome(
-                status = TriggerStatus.FAILED,
-                commands = executed.commands,
-                filteredOut = filtered,
-                reason = classification.reasonOf(failure),
-            )
-        }
+        val hookFailures = runReceiptHooks(binding, executionId, executed, receipts, classification)
         val firstFailure = executed.commands.firstOrNull { it.status == CommandOutcomeStatus.FAILED }
+        val reason = (listOfNotNull(firstFailure?.error?.message) + hookFailures).joinToString(" ").ifEmpty { null }
+        val failed = firstFailure != null || hookFailures.isNotEmpty()
         return InstanceOutcome(
-            status = if (firstFailure != null) TriggerStatus.FAILED else TriggerStatus.EXECUTED,
+            status = if (failed) TriggerStatus.FAILED else TriggerStatus.EXECUTED,
             commands = executed.commands,
             filteredOut = filtered,
-            reason = firstFailure?.error?.message,
+            reason = reason,
         )
     }
 
