@@ -95,6 +95,168 @@ class ResidualOperatorsTest {
     }
 
     @Test
+    fun `dense fill does not insert phantom rows across Africa Casablanca tzdata drift and fills genuine gaps`() {
+        runTest {
+            val casablancaDay = AggregationGroup.DateHistogram(
+                QueryField("createdAt"),
+                "day",
+                AggregationDateUnit.DAY,
+                "Africa/Casablanca",
+            )
+            val fill = DateHistogramFill(casablancaDay, listOf(AggregationMetric.Count("count")))
+            val oct10 = Instant.parse("2026-10-09T23:00:00Z").toEpochMilli()
+            val oct11 = Instant.parse("2026-10-10T23:00:00Z").toEpochMilli()
+            val oct13 = Instant.parse("2026-10-12T23:00:00Z").toEpochMilli()
+
+            // Adjacent store days under tzdata drift emit no phantom empty row in either direction.
+            fill.fill(flowOf(bucket(oct10, 2), bucket(oct11, 3)))
+                .map { it["day"].longValue() to it["count"].longValue() }.toList()
+                .assert().containsExactly(oct10 to 2L, oct11 to 3L)
+            fill.fill(flowOf(bucket(oct11, 3), bucket(oct10, 2)))
+                .map { it["day"].longValue() to it["count"].longValue() }.toList()
+                .assert().containsExactly(oct11 to 3L, oct10 to 2L)
+
+            // Genuine 2-day gap under tzdata drift fills exactly 2 empty days, strictly monotonic and symmetric.
+            val asc = fill.fill(flowOf(bucket(oct10, 2), bucket(oct13, 1))).toList()
+            val desc = fill.fill(flowOf(bucket(oct13, 1), bucket(oct10, 2))).toList()
+            val ascKeys = asc.map { it["day"].longValue() }
+            ascKeys.assert().hasSize(4)
+            ascKeys.zipWithNext().all { (a, b) -> a < b }.assert().isTrue()
+            asc.map { it["count"].longValue() }.assert().containsExactly(2L, 0L, 0L, 1L)
+            desc.map { it["day"].longValue() }.assert().containsExactlyElementsOf(ascKeys.reversed())
+
+            // Across the 2026-09-20 change itself: consecutive store days emit 0 phantom rows, a skipped day emits 1.
+            val sep20 = Instant.parse("2026-09-19T23:00:00Z").toEpochMilli()
+            val sep21 = Instant.parse("2026-09-20T23:00:00Z").toEpochMilli()
+            val sep22 = Instant.parse("2026-09-21T23:00:00Z").toEpochMilli()
+            fill.fill(flowOf(bucket(sep20, 1), bucket(sep21, 1), bucket(sep22, 1)))
+                .map { it["day"].longValue() }.toList()
+                .assert().containsExactly(sep20, sep21, sep22)
+            fill.fill(flowOf(bucket(sep20, 1), bucket(sep22, 1)))
+                .map { it["count"].longValue() }.toList()
+                .assert().containsExactly(1L, 0L, 1L)
+        }
+    }
+
+    @Test
+    fun `dense fill handles off-grid drift in both directions across calendar and sub-day units`() {
+        runTest {
+            suspend fun keysOf(unit: AggregationDateUnit, zone: String, vararg instants: String): List<String> {
+                val group = AggregationGroup.DateHistogram(QueryField("createdAt"), "b", unit, zone)
+                val fill = DateHistogramFill(group, listOf(AggregationMetric.Count("count")))
+                val input = instants.map { bucket(Instant.parse(it).toEpochMilli(), 1, "b") }
+                val asc = fill.fill(flowOf(*input.toTypedArray()))
+                    .map { Instant.ofEpochMilli(it["b"].longValue()).toString() }.toList()
+                val desc = fill.fill(flowOf(*input.reversed().toTypedArray()))
+                    .map { Instant.ofEpochMilli(it["b"].longValue()).toString() }.toList()
+                desc.assert().describedAs("$unit $zone DESC").containsExactlyElementsOf(asc.reversed())
+                return asc
+            }
+
+            // Store +01:00 vs JVM UTC (-1h off-grid): DAY, WEEK, MONTH, QUARTER, YEAR.
+            keysOf(AggregationDateUnit.DAY, "UTC", "2026-10-09T23:00:00Z", "2026-10-12T23:00:00Z")
+                .assert().containsExactly(
+                    "2026-10-09T23:00:00Z",
+                    "2026-10-11T00:00:00Z",
+                    "2026-10-12T00:00:00Z",
+                    "2026-10-12T23:00:00Z",
+                )
+            keysOf(AggregationDateUnit.WEEK, "UTC", "2026-10-04T23:00:00Z", "2026-10-11T23:00:00Z")
+                .assert().containsExactly("2026-10-04T23:00:00Z", "2026-10-11T23:00:00Z")
+            keysOf(AggregationDateUnit.WEEK, "UTC", "2026-10-04T23:00:00Z", "2026-10-18T23:00:00Z")
+                .assert().containsExactly("2026-10-04T23:00:00Z", "2026-10-12T00:00:00Z", "2026-10-18T23:00:00Z")
+            keysOf(AggregationDateUnit.MONTH, "UTC", "2026-09-30T23:00:00Z", "2026-10-31T23:00:00Z")
+                .assert().containsExactly("2026-09-30T23:00:00Z", "2026-10-31T23:00:00Z")
+            keysOf(AggregationDateUnit.MONTH, "UTC", "2026-09-30T23:00:00Z", "2026-11-30T23:00:00Z")
+                .assert().containsExactly("2026-09-30T23:00:00Z", "2026-11-01T00:00:00Z", "2026-11-30T23:00:00Z")
+            keysOf(AggregationDateUnit.QUARTER, "UTC", "2026-06-30T23:00:00Z", "2026-12-31T23:00:00Z")
+                .assert().containsExactly("2026-06-30T23:00:00Z", "2026-10-01T00:00:00Z", "2026-12-31T23:00:00Z")
+            keysOf(AggregationDateUnit.YEAR, "UTC", "2026-12-31T23:00:00Z", "2028-12-31T23:00:00Z")
+                .assert().containsExactly("2026-12-31T23:00:00Z", "2028-01-01T00:00:00Z", "2028-12-31T23:00:00Z")
+
+            // Opposite drift: Store UTC vs JVM +01:00 (+1h off-grid).
+            keysOf(AggregationDateUnit.DAY, "+01:00", "2026-10-10T00:00:00Z", "2026-10-11T00:00:00Z")
+                .assert().containsExactly("2026-10-10T00:00:00Z", "2026-10-11T00:00:00Z")
+            keysOf(AggregationDateUnit.DAY, "+01:00", "2026-10-10T00:00:00Z", "2026-10-13T00:00:00Z")
+                .assert().containsExactly(
+                    "2026-10-10T00:00:00Z",
+                    "2026-10-10T23:00:00Z",
+                    "2026-10-11T23:00:00Z",
+                    "2026-10-13T00:00:00Z",
+                )
+
+            // Sub-day HOUR drift: 30-minute tie (+08:30 vs +09:00) and 15-minute drift.
+            keysOf(AggregationDateUnit.HOUR, "+09:00", "2026-10-10T00:30:00Z", "2026-10-10T01:30:00Z")
+                .assert().containsExactly("2026-10-10T00:30:00Z", "2026-10-10T01:30:00Z")
+            keysOf(AggregationDateUnit.HOUR, "+09:00", "2026-10-10T00:30:00Z", "2026-10-10T03:30:00Z")
+                .assert().containsExactly(
+                    "2026-10-10T00:30:00Z",
+                    "2026-10-10T01:00:00Z",
+                    "2026-10-10T02:00:00Z",
+                    "2026-10-10T03:30:00Z",
+                )
+            keysOf(AggregationDateUnit.HOUR, "UTC", "2026-10-10T00:45:00Z", "2026-10-10T01:45:00Z")
+                .assert().containsExactly("2026-10-10T00:45:00Z", "2026-10-10T01:45:00Z")
+
+            // Duplicate keys and keys snapping to the same nearest bucket insert no fill rows.
+            keysOf(AggregationDateUnit.DAY, "UTC", "2026-10-10T00:00:00Z", "2026-10-10T00:00:00Z")
+                .assert().containsExactly("2026-10-10T00:00:00Z", "2026-10-10T00:00:00Z")
+            keysOf(AggregationDateUnit.DAY, "UTC", "2026-10-09T23:00:00Z", "2026-10-10T01:00:00Z")
+                .assert().containsExactly("2026-10-09T23:00:00Z", "2026-10-10T01:00:00Z")
+        }
+    }
+
+    @Test
+    fun `dense fill keeps standard 23-hour spring-forward and 25-hour fall-back DST transitions intact`() {
+        runTest {
+            val nyDay = AggregationGroup.DateHistogram(
+                QueryField("createdAt"),
+                "day",
+                AggregationDateUnit.DAY,
+                "America/New_York",
+            )
+            val fillDay = DateHistogramFill(nyDay, listOf(AggregationMetric.Count("count")))
+            // Spring-forward (2025-03-09 is 23h): gap fills the exact 23h day.
+            val mar08 = Instant.parse("2025-03-08T05:00:00Z").toEpochMilli()
+            val mar09 = Instant.parse("2025-03-09T05:00:00Z").toEpochMilli()
+            val mar10 = Instant.parse("2025-03-10T04:00:00Z").toEpochMilli()
+            fillDay.fill(flowOf(bucket(mar08, 1), bucket(mar10, 2)))
+                .map { it["day"].longValue() }.toList()
+                .assert().containsExactly(mar08, mar09, mar10)
+            fillDay.fill(flowOf(bucket(mar09, 1), bucket(mar10, 2)))
+                .map { it["day"].longValue() }.toList()
+                .assert().containsExactly(mar09, mar10)
+
+            // Fall-back (2025-11-02 is 25h): gap fills the exact 25h day.
+            val nov01 = Instant.parse("2025-11-01T04:00:00Z").toEpochMilli()
+            val nov02 = Instant.parse("2025-11-02T04:00:00Z").toEpochMilli()
+            val nov03 = Instant.parse("2025-11-03T05:00:00Z").toEpochMilli()
+            fillDay.fill(flowOf(bucket(nov01, 1), bucket(nov03, 2)))
+                .map { it["day"].longValue() }.toList()
+                .assert().containsExactly(nov01, nov02, nov03)
+            fillDay.fill(flowOf(bucket(nov02, 1), bucket(nov03, 2)))
+                .map { it["day"].longValue() }.toList()
+                .assert().containsExactly(nov02, nov03)
+
+            // Hourly fall-back repeats local 01:00 as two distinct UTC buckets (05:00Z and 06:00Z).
+            val nyHour = AggregationGroup.DateHistogram(
+                QueryField("createdAt"),
+                "hour",
+                AggregationDateUnit.HOUR,
+                "America/New_York",
+            )
+            val fillHour = DateHistogramFill(nyHour, listOf(AggregationMetric.Count("count")))
+            val h04 = Instant.parse("2025-11-02T04:00:00Z").toEpochMilli()
+            val h05 = Instant.parse("2025-11-02T05:00:00Z").toEpochMilli()
+            val h06 = Instant.parse("2025-11-02T06:00:00Z").toEpochMilli()
+            val h07 = Instant.parse("2025-11-02T07:00:00Z").toEpochMilli()
+            fillHour.fill(flowOf(bucket(h04, 1, "hour"), bucket(h07, 2, "hour")))
+                .map { it["hour"].longValue() }.toList()
+                .assert().containsExactly(h04, h05, h06, h07)
+        }
+    }
+
+    @Test
     fun `dense fill follows a descending stream`() {
         runTest {
             DateHistogramFill(day, listOf(AggregationMetric.Count("count")))

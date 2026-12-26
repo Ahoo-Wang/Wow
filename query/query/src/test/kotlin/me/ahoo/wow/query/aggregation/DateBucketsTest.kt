@@ -204,4 +204,29 @@ class DateBucketsTest {
         )
         hours.start(local(lordHowe, 2026, 7, 2, 1, 45)).assert().isEqualTo(local(lordHowe, 2026, 7, 2, 1))
     }
+
+    @Test
+    fun `nearest keeps on-grid keys and snaps off-grid keys to the closer boundary with ties toward start`() {
+        val utcDays = DateBuckets(AggregationDateUnit.DAY, utc)
+        utcDays.nearest(instant("2026-10-10T00:00:00Z")).assert().isEqualTo(instant("2026-10-10T00:00:00Z"))
+        // 1 hour before midnight snaps forward to the next day; 1 hour after snaps back; exact noon ties to floor.
+        utcDays.nearest(instant("2026-10-09T23:00:00Z")).assert().isEqualTo(instant("2026-10-10T00:00:00Z"))
+        utcDays.nearest(instant("2026-10-10T01:00:00Z")).assert().isEqualTo(instant("2026-10-10T00:00:00Z"))
+        utcDays.nearest(instant("2026-10-10T12:00:00Z")).assert().isEqualTo(instant("2026-10-10T00:00:00Z"))
+
+        // Coarse units snap an hour-shifted store boundary to the period it represents rather than a full period earlier.
+        DateBuckets(AggregationDateUnit.WEEK, utc).nearest(instant("2026-10-04T23:00:00Z"))
+            .assert().isEqualTo(instant("2026-10-05T00:00:00Z"))
+        DateBuckets(AggregationDateUnit.MONTH, utc).nearest(instant("2026-09-30T23:00:00Z"))
+            .assert().isEqualTo(instant("2026-10-01T00:00:00Z"))
+        DateBuckets(AggregationDateUnit.QUARTER, utc).nearest(instant("2026-09-30T23:00:00Z"))
+            .assert().isEqualTo(instant("2026-10-01T00:00:00Z"))
+        DateBuckets(AggregationDateUnit.YEAR, utc).nearest(instant("2026-12-31T23:00:00Z"))
+            .assert().isEqualTo(instant("2027-01-01T00:00:00Z"))
+
+        // Sub-day units: exact 30-minute tie snaps to floor; 45 minutes past snaps to next hour.
+        val utcHours = DateBuckets(AggregationDateUnit.HOUR, utc)
+        utcHours.nearest(instant("2026-10-10T00:30:00Z")).assert().isEqualTo(instant("2026-10-10T00:00:00Z"))
+        utcHours.nearest(instant("2026-10-10T00:45:00Z")).assert().isEqualTo(instant("2026-10-10T01:00:00Z"))
+    }
 }
