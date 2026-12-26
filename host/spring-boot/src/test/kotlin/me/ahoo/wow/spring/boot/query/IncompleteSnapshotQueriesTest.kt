@@ -57,8 +57,8 @@ import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.node.fastNodeOptions
 import me.ahoo.wow.runtime.snapshot.SnapshotOptions
 import me.ahoo.wow.spring.boot.HostQueryFixtures.eventually
-import me.ahoo.wow.spring.boot.store.HostBackends
 import me.ahoo.wow.spring.boot.store.QueriedSnapshotStore
+import me.ahoo.wow.spring.boot.store.memoryHostBackends
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CopyOnWriteArrayList
@@ -92,7 +92,7 @@ class IncompleteSnapshotQueriesTest {
 
     private val queries = InMemoryQueryStorage()
     private val snapshots = QueriedSnapshotStore(InMemorySnapshotStore(), queries)
-    private val backends = HostBackends.memory(PARTITIONS) { snapshots }
+    private val backends = memoryHostBackends(PARTITIONS) { snapshots }
     private val channel = LoopbackClusterChannel()
     private val nodes = CopyOnWriteArrayList<ServiceNode>()
 

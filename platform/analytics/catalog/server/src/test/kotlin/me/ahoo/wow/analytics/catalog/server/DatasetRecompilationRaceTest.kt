@@ -50,8 +50,16 @@ import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.snapshots
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.WaitPlan
+import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
+import me.ahoo.wow.kernel.memory.InMemoryEventLog
+import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
+import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
+import me.ahoo.wow.kernel.memory.InMemoryReservationStore
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
+import me.ahoo.wow.kernel.memory.InMemoryTimerStore
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
+import me.ahoo.wow.runtime.node.ContextBackends
+import me.ahoo.wow.runtime.store.StoreTypes
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
@@ -80,8 +88,22 @@ private class HeldDatasetSnapshotBackends {
         properties: WowProperties,
         queries: InMemoryQueryStorage,
         held: HeldDatasetSnapshots,
-    ): HostBackends = HostBackends.memory(properties.log.partitions) {
-        held.wrap(InMemorySnapshotStore(), queries)
+    ): HostBackends {
+        val checkpoints = InMemoryCheckpointStore()
+        val leases = InMemoryLeaseStore()
+        val ledger = InMemoryFailureLedger()
+        val reservations = InMemoryReservationStore()
+        return HostBackends(StoreTypes.MEMORY) { context, _ ->
+            ContextBackends.of(
+                InMemoryEventLog(properties.log.partitions, context),
+                checkpoints,
+                leases,
+                ledger,
+                held.wrap(InMemorySnapshotStore(), queries),
+                reservations,
+                InMemoryTimerStore(),
+            )
+        }
     }
 }
 

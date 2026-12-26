@@ -16,15 +16,12 @@ package me.ahoo.wow.spring.boot.store
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
-import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
 import me.ahoo.wow.runtime.node.BackendFactory
 import me.ahoo.wow.runtime.node.ContextBackends
 import me.ahoo.wow.runtime.store.StoreLayout
 import me.ahoo.wow.runtime.store.StoreTypes
 import me.ahoo.wow.spi.Closing
-import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.store.Store
-import me.ahoo.wow.spi.store.StoreConfig
 import me.ahoo.wow.spring.boot.node.WowLifecycles
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -89,21 +86,6 @@ class HostBackends @InternalWowApi constructor(
     fun querySnapshotStoreOf(type: AggregateType): Store? = layout?.let { stores[it.querySnapshotStoreOf(type)] }
 
     companion object {
-        /**
-         * In memory, each context its own log, snapshots and timers: for one node, whose data does not outlive it.
-         * [snapshots] opens each context's snapshot store, an [InMemorySnapshotStore] unless a test wraps it (to
-         * query the snapshots on the memory backend, say).
-         */
-        @WowSpi
-        fun memory(
-            partitions: Int,
-            snapshots: (context: String) -> SnapshotStore = { InMemorySnapshotStore() },
-        ): HostBackends {
-            val store =
-                MemoryStore(StoreConfig(ContextBackends.DEFAULT_STORE, StoreTypes.MEMORY), snapshotsOf = snapshots)
-            return of(mapOf(store.name to store), StoreLayout(store.name), partitions)
-        }
-
         /**
          * The node's [stores] by name, each context's stores opened as [layout] says, its logs of
          * [partitions] partitions.

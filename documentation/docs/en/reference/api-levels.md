@@ -298,7 +298,6 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.client.AccessResolveClient` | class | `wow-client` |
 | `me.ahoo.wow.spring.boot.store.HostBackends.factory` | val | `wow-spring-boot` |
 | `me.ahoo.wow.spring.boot.store.HostBackends.contexts` | val | `wow-spring-boot` |
-| `me.ahoo.wow.spring.boot.store.HostBackends.memory` | fun | `wow-spring-boot` |
 | `me.ahoo.wow.spring.boot.store.HostBackends.of` | fun | `wow-spring-boot` |
 | `me.ahoo.wow.cosid.CosIdAggregateIdGenerator` | class | `wow-cosid` |
 | `me.ahoo.wow.test.query.MemoryQueries.of` | fun | `wow-test-query` |

@@ -30,6 +30,7 @@ import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spring.boot.BankModels
 import me.ahoo.wow.spring.boot.DecidedCommands
 import me.ahoo.wow.spring.boot.store.HostBackends
+import me.ahoo.wow.spring.boot.store.memoryHostBackends
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.springframework.boot.availability.ApplicationAvailability
@@ -60,7 +61,7 @@ class WowLifecyclesTest {
             address = address,
             models = ServiceNode.models(dependencies, providers),
             manifest = ManifestLoader(javaClass.classLoader, WowJson.mapper).load("bank-service"),
-            backends = HostBackends.memory(2).factory,
+            backends = memoryHostBackends(2).factory,
             channel = ClusterChannel { _, _ -> error("A single node forwards nothing.") },
             options = ServiceNodeOptions(routing = Routing.LOCAL),
         )
@@ -163,7 +164,7 @@ class WowLifecyclesTest {
     fun `the backends lifecycle should create the schemas once started`() {
         var created = 0
         val backends = HostBackends(null, listOf({ created++ })) { _, _ ->
-            HostBackends.memory(1).factory.backends("bank")
+            memoryHostBackends(1).factory.backends("bank")
         }
         val lifecycle = BackendsLifecycle(backends)
         lifecycle.start()

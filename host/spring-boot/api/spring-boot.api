@@ -142,8 +142,6 @@ public final class me/ahoo/wow/spring/boot/store/HostBackends : java/lang/AutoCl
 }
 
 public final class me/ahoo/wow/spring/boot/store/HostBackends$Companion {
-	public final fun memory (ILkotlin/jvm/functions/Function1;)Lme/ahoo/wow/spring/boot/store/HostBackends;
-	public static synthetic fun memory$default (Lme/ahoo/wow/spring/boot/store/HostBackends$Companion;ILkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lme/ahoo/wow/spring/boot/store/HostBackends;
 	public final fun of (Lme/ahoo/wow/runtime/node/BackendFactory;)Lme/ahoo/wow/spring/boot/store/HostBackends;
 }
 

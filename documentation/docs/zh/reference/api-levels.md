@@ -298,7 +298,6 @@ API 只是升级要保持兼容的三样东西之一。在同一个主版本内�
 | `me.ahoo.wow.client.AccessResolveClient` | class | `wow-client` |
 | `me.ahoo.wow.spring.boot.store.HostBackends.factory` | val | `wow-spring-boot` |
 | `me.ahoo.wow.spring.boot.store.HostBackends.contexts` | val | `wow-spring-boot` |
-| `me.ahoo.wow.spring.boot.store.HostBackends.memory` | fun | `wow-spring-boot` |
 | `me.ahoo.wow.spring.boot.store.HostBackends.of` | fun | `wow-spring-boot` |
 | `me.ahoo.wow.cosid.CosIdAggregateIdGenerator` | class | `wow-cosid` |
 | `me.ahoo.wow.test.query.MemoryQueries.of` | fun | `wow-test-query` |
