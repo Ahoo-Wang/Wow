@@ -14,20 +14,6 @@
 package me.ahoo.wow.api.access
 
 /**
- * Whether an [AccessPolicy] can be exported and evaluated locally as pure-data [AccessRule] IR ([DECLARATIVE]), or
- * contains Kotlin closures that must be delegated to the owning service ([DELEGATED]).
- *
- * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.
- */
-enum class AccessPolicyMode {
-    /** Both read and write predicates are built exclusively from declarative [AccessRule] IR. */
-    DECLARATIVE,
-
-    /** At least one predicate uses a Kotlin closure and cannot be exported as pure-data IR. */
-    DELEGATED,
-}
-
-/**
  * The scalar value type of an access attribute referenced by an [AccessRule.Comparison]: [STRING] (including enum
  * names), [INT], [LONG] or [BOOLEAN].
  *
@@ -164,10 +150,9 @@ sealed interface AccessValue {
 }
 
 /**
- * A declarative, storage-neutral, JSON-serializable access rule IR ([AccessPolicy.readRule],
- * [AccessPolicy.writeRule]). Unlike a Kotlin closure predicate on [AccessPolicyBuilder], an [AccessRule] is pure data:
- * a source service evaluates it locally as an [AccessPredicate], and exports it with a deterministic
- * [AccessPolicy.policyDigest] so remote query nodes can evaluate it directly against a
+ * A declarative, storage-neutral, JSON-serializable access rule IR ([AccessPolicy.readRule]). Unlike a Kotlin closure
+ * predicate on [AccessPolicyBuilder], an [AccessRule] is pure data: a source service evaluates it locally as an
+ * [AccessPredicate], and exports it so remote query nodes can evaluate it directly against a
  * [me.ahoo.wow.api.caller.Caller] with zero RPC.
  *
  * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.

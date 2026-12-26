@@ -100,7 +100,7 @@ class AccessRuleJsonTest {
             AccessRuleJson.toCanonicalJson(parsed).assert().isEqualTo(canonical)
             AccessRuleJson.digest(parsed).assert().isEqualTo(AccessRuleJson.digest(rule))
 
-            val node = AccessRuleJson.toJsonNode(rule)
+            val node = WowJson.mapper.readTree(canonical)
             AccessRuleJson.fromJsonNode(node).assert().isEqualTo(rule)
         }
     }
@@ -134,27 +134,24 @@ class AccessRuleJsonTest {
     }
 
     @Test
-    fun `policy digest and canonical policy JSON align between AccessPolicy and AccessRuleJson`() {
-        val declarative = accessPolicy<DocumentState> {
+    fun `rule digest is deterministic and changes when rule changes`() {
+        val first = accessPolicy<DocumentState> {
             read(DocAccess.DEPARTMENT eq callerClaim("dept"))
             write(denyAll())
         }
-        val delegated = accessPolicy<DocumentState> {
-            read { allowAll() }
-            write { denyAll() }
+        val second = accessPolicy<DocumentState> {
+            read(DocAccess.DEPARTMENT eq callerClaim("dept"))
+            write(allowAll())
+        }
+        val different = accessPolicy<DocumentState> {
+            read(DocAccess.DEPARTMENT eq callerClaim("other"))
+            write(denyAll())
         }
 
-        val canonicalPolicy = AccessRuleJson.toCanonicalPolicyJson(declarative)
-        canonicalPolicy.assert().isNotNull()
-        canonicalPolicy.assert().isEqualTo(
-            AccessRuleJson.toCanonicalPolicyJson(declarative.readRule!!, declarative.writeRule!!),
-        )
-        AccessRuleJson.digest(declarative).assert().isEqualTo(declarative.policyDigest)
-        AccessRuleJson.digest(declarative.readRule!!, declarative.writeRule!!).assert()
-            .isEqualTo(declarative.policyDigest)
-
-        AccessRuleJson.toCanonicalPolicyJson(delegated).assert().isNull()
-        AccessRuleJson.digest(delegated).assert().isNull()
+        val digest = AccessRuleJson.digest(first.readRule!!)
+        digest.length.assert().isEqualTo(64)
+        digest.assert().isEqualTo(AccessRuleJson.digest(second.readRule!!))
+        digest.assert().isNotEqualTo(AccessRuleJson.digest(different.readRule!!))
     }
 
     @Test

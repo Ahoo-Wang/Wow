@@ -49,11 +49,8 @@ public final class me/ahoo/wow/api/access/AccessOperator : java/lang/Enum {
 
 public final class me/ahoo/wow/api/access/AccessPolicy {
 	public final fun getAggregate ()Lme/ahoo/wow/api/aggregate/AggregateType;
-	public final fun getPolicyDigest ()Ljava/lang/String;
-	public final fun getPolicyMode ()Lme/ahoo/wow/api/access/AccessPolicyMode;
 	public final fun getReadRule ()Lme/ahoo/wow/api/access/AccessRule;
 	public final fun getStateType ()Ljava/lang/Class;
-	public final fun getWriteRule ()Lme/ahoo/wow/api/access/AccessRule;
 	public final fun read (Lme/ahoo/wow/api/caller/Caller;Lme/ahoo/wow/api/aggregate/Ownership;)Lme/ahoo/wow/api/access/AccessPredicate;
 	public fun toString ()Ljava/lang/String;
 	public final fun write (Lme/ahoo/wow/api/caller/Caller;Lme/ahoo/wow/api/aggregate/Ownership;)Lme/ahoo/wow/api/access/AccessPredicate;
@@ -97,14 +94,6 @@ public final class me/ahoo/wow/api/access/AccessPolicyBuilder {
 public final class me/ahoo/wow/api/access/AccessPolicyKt {
 	public static final fun accessPolicy (Ljava/lang/Class;Lme/ahoo/wow/api/aggregate/AggregateType;Lkotlin/jvm/functions/Function1;)Lme/ahoo/wow/api/access/AccessPolicy;
 	public static synthetic fun accessPolicy$default (Ljava/lang/Class;Lme/ahoo/wow/api/aggregate/AggregateType;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lme/ahoo/wow/api/access/AccessPolicy;
-}
-
-public final class me/ahoo/wow/api/access/AccessPolicyMode : java/lang/Enum {
-	public static final field DECLARATIVE Lme/ahoo/wow/api/access/AccessPolicyMode;
-	public static final field DELEGATED Lme/ahoo/wow/api/access/AccessPolicyMode;
-	public static fun getEntries ()Lkotlin/enums/EnumEntries;
-	public static fun valueOf (Ljava/lang/String;)Lme/ahoo/wow/api/access/AccessPolicyMode;
-	public static fun values ()[Lme/ahoo/wow/api/access/AccessPolicyMode;
 }
 
 public abstract interface class me/ahoo/wow/api/access/AccessPredicate {

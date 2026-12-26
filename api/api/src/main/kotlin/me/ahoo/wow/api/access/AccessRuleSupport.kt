@@ -66,16 +66,6 @@ fun canonicalAccessRuleJson(rule: AccessRule): String = buildString {
     appendRuleJson(rule)
 }
 
-/** Deterministic, compact canonical JSON for a declarative policy's [read] and [write] rules. */
-@InternalWowApi
-fun canonicalAccessPolicyJson(read: AccessRule, write: AccessRule): String = buildString {
-    append("{\"read\":")
-    appendRuleJson(read)
-    append(",\"write\":")
-    appendRuleJson(write)
-    append('}')
-}
-
 /** Lowercase hexadecimal SHA-256 digest of [text] encoded as UTF-8. */
 @InternalWowApi
 fun sha256Hex(text: String): String {
