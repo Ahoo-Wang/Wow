@@ -14,19 +14,16 @@
 package me.ahoo.wow.elasticsearch.query
 
 import co.elastic.clients.transport.rest5_client.low_level.Rest5Client
-import io.mockk.mockk
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.elasticsearch.ElasticsearchStore
 import me.ahoo.wow.elasticsearch.ElasticsearchStoreProvider
 import me.ahoo.wow.elasticsearch.defaultMaxPerRoute
 import me.ahoo.wow.elasticsearch.maxConnectionsPerRoute
 import me.ahoo.wow.elasticsearch.poolOf
-import me.ahoo.wow.query.index.QueryIndexPlan
-import me.ahoo.wow.query.store.QueryIndexReport
 import me.ahoo.wow.query.store.StoreQueries
 import me.ahoo.wow.query.store.StoreQueryBounds
 import me.ahoo.wow.query.store.StoreQueryOptions
+import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.store.StoreConfig
 import me.ahoo.wow.spi.store.StorePool
 import me.ahoo.wow.spi.store.StoreResources
@@ -110,21 +107,12 @@ class ElasticsearchQueriesTest {
     }
 
     @Test
-    fun `a store's queries open its snapshot and events queries`() {
+    fun `snapshots expose index capability under every ddl while events expose none`() {
         val queries = checkNotNull(store(emptyMap(), mapOf("writes" to client())).facet<StoreQueries>())
-        queries.snapshots(StoreQueryOptions.DEFAULT).assert().isNotNull()
-        queries.events(StoreQueryOptions.DEFAULT).assert().isNotNull()
-    }
-
-    @Test
-    fun `the events queries manage no index of the Sink's, so they answer nothing and drop nothing`() {
-        val queries = checkNotNull(store(emptyMap(), mapOf("writes" to client())).facet<StoreQueries>())
-        val events = checkNotNull(queries.events(StoreQueryOptions.DEFAULT))
-        val type = AggregateType("shop", "order")
-        val plan = mockk<QueryIndexPlan>()
-        events.managesIndexes.assert().isFalse()
-        events.manageIndexes(type, plan).assert().isEqualTo(QueryIndexReport.NONE)
-        events.inspectIndexes(type, plan).assert().isEqualTo(QueryIndexReport.NONE)
-        events.dropUnplannedIndexes(type, plan).assert().isEmpty()
+        Ddl.entries.forEach { ddl ->
+            val options = StoreQueryOptions.of(ddl)
+            checkNotNull(queries.snapshots(options)).indexes.assert().describedAs("snapshots $ddl").isNotNull()
+            checkNotNull(queries.events(options)).indexes.assert().describedAs("events $ddl").isNull()
+        }
     }
 }

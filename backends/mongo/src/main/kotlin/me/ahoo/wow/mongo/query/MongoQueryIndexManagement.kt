@@ -28,7 +28,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * The query indexes of one collection under the stores' contract ([me.ahoo.wow.query.store.SnapshotStoreQueries]):
+ * The query indexes of one collection under the stores' contract ([me.ahoo.wow.query.store.StoreQueryIndexes]):
  * what stands is read from `listIndexes` with each build's information (a build in progress is listed as if it stood
  * without it), a build's progress from `$currentOp`. MongoDB keeps no index whose build ended before it finished: one
  * is there and valid, or building, or missing.

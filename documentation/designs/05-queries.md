@@ -74,7 +74,7 @@
 
 ### 查询索引的名字带定义的指纹，节点只建不删
 
-状态索引（`@QueryIndex`）与日志访问索引共用 `IndexedStoreQueries` 契约。`ddl: auto` 时后台建，不挡启动，建好前节点不报就绪，旧节点接着服务；`validate` 时缺了就拒绝启动。定义变了就是新名字，建在旧的旁边，旧的照常服务；哪个没人用了由运维全量升完后删，且只删带 `__wq_` 指纹后缀的，运维自建的不碰。
+状态索引（`@QueryIndex`）与日志访问索引共用 `StoreQueryIndexes` 契约。`ddl: auto` 时后台建，不挡启动，建好前节点不报就绪，旧节点接着服务；`validate` 时缺了就拒绝启动。定义变了就是新名字，建在旧的旁边，旧的照常服务；哪个没人用了由运维全量升完后删，且只删带 `__wq_` 指纹后缀的，运维自建的不碰。
 
 - 没取：原地换旧索引（改名、拿表锁、中途状态多）；启动时删计划外的；登记表加续期判活
 - 守住：`QueryIndexManagementSpec`（快照与日志） `HostQueryIndexesTest` `QueryIndexNamesTest`

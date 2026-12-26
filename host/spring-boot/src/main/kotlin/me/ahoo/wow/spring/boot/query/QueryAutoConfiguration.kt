@@ -52,13 +52,13 @@ import me.ahoo.wow.query.schema.MaskStrategyResolver
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QuerySchemaSource
-import me.ahoo.wow.query.store.QueryIndexReport
 import me.ahoo.wow.query.store.QueryStores
 import me.ahoo.wow.query.store.StoreQueries
+import me.ahoo.wow.query.store.StoreQueryBindings
+import me.ahoo.wow.query.store.StoreQueryOptions
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.state.ReplayGate
 import me.ahoo.wow.runtime.state.StateReads
-import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.config.configNotNull
 import me.ahoo.wow.spi.store.facet
 import me.ahoo.wow.spring.boot.WowAutoConfiguration
@@ -142,18 +142,15 @@ class QueryAutoConfiguration {
             wow: ObjectProvider<WowProperties>,
         ): SnapshotQueryBackend {
             applicationBindings.ifAvailable?.let { return SnapshotQueryBackend(it) }
-            // One backend per store the snapshots are on, each type's routed to its store's, from the
+            // One route per store the snapshots are on, each type's routed to its store's, from the
             // query provider of the store's type, with the store's own query settings.
-            val byStore = backends.layout?.snapshotStores.orEmpty().associateWith { name ->
-                val store = backends.stores.getValue(name)
-                val options = wow.ifAvailable.storeQueryOptions(name)
-                store.facet<StoreQueries>()?.snapshots(options)?.let { SnapshotQueryBackend.of(it, options.indexDdl) }
-            }
+            val byStore = routesOf(backends.layout?.snapshotStores.orEmpty(), backends, wow, StoreQueries::snapshots)
             val types = ManifestTypes.snapshots(manifest, node.contexts.keys)
             // A type's snapshot queries read its copy where it has one, else its own store; its commands and its state
             // reads read its own store whatever the queries read.
-            val storeOf = { type: AggregateType -> backends.querySnapshotStoreOf(type)?.name }
-            val backend = SnapshotQueryBackend.routing(types, storeOf) { type -> storeOf(type)?.let(byStore::get) }
+            val backend = SnapshotQueryBackend.routing(types) { type ->
+                backends.querySnapshotStoreOf(type)?.name?.let(byStore::get)
+            }
             val unserved = types.filterNot(backend::serves)
             if (unserved.isNotEmpty()) {
                 logger.info {
@@ -188,11 +185,7 @@ class QueryAutoConfiguration {
         ): EventQueryBackend {
             val layout = backends.layout
             val configured = HostEventStores.configured(wow.ifAvailable, backends.stores.keys)
-            val byStore = (layout?.logStores.orEmpty() + configured.values).associateWith { name ->
-                val store = backends.stores.getValue(name)
-                val options = wow.ifAvailable.storeQueryOptions(name)
-                store.facet<StoreQueries>()?.events(options)
-            }
+            val byStore = routesOf(layout?.logStores.orEmpty() + configured.values, backends, wow, StoreQueries::events)
             configured.forEach { (type, name) ->
                 configNotNull(
                     byStore[name],
@@ -205,18 +198,7 @@ class QueryAutoConfiguration {
                 }
             }
             val storeOf = { type: AggregateType -> configured[type] ?: layout?.logStoreOf(type) }
-            val indexed = { type: AggregateType ->
-                storeOf(type)?.let(byStore::get)?.takeIf { it.managesIndexes }
-            }
-            val backend = EventQueryBackend(
-                store = { type -> storeOf(type)?.takeIf { byStore[it] != null } },
-                prepare = { type -> indexed(type)?.prepare(type) },
-                indexes = { type, plan -> indexed(type)?.manageIndexes(type, plan) ?: QueryIndexReport.NONE },
-                manages = { type -> indexed(type) != null },
-                inspect = { type, plan -> indexed(type)?.inspectIndexes(type, plan) ?: QueryIndexReport.NONE },
-                drop = { type, plan -> indexed(type)?.dropUnplannedIndexes(type, plan).orEmpty() },
-                ddl = { type -> storeOf(type)?.let { wow.ifAvailable.storeQueryOptions(it).indexDdl } ?: Ddl.NONE },
-            ) { type -> storeOf(type)?.let(byStore::get)?.binding(type) }
+            val backend = EventQueryBackend.routing { type -> storeOf(type)?.let(byStore::get) }
             // The node's contexts, without the node: the node's state rebuilds replay under these stores' bounds.
             val unserved = ManifestTypes.events(manifest, models.models.mapTo(HashSet()) { it.type.context })
                 .filter { backend.binding(it) == null }
@@ -229,6 +211,18 @@ class QueryAutoConfiguration {
             }
             return backend
         }
+
+        private fun routesOf(
+            names: Collection<String>,
+            backends: HostBackends,
+            wow: ObjectProvider<WowProperties>,
+            queries: StoreQueries.(StoreQueryOptions) -> StoreQueryBindings?,
+        ): Map<String, StoreQueryRoute> = names.mapNotNull { name ->
+            val options = wow.ifAvailable.storeQueryOptions(name)
+            backends.stores.getValue(name).facet<StoreQueries>()?.queries(options)?.let {
+                name to StoreQueryRoute(name, it, options.indexDdl)
+            }
+        }.toMap()
 
         /**
          * The datasets of the dataset files, `wow.query.dataset.config-directory` first, then

@@ -126,10 +126,12 @@ class PostgresEventQueryIndexesTest {
             manage(Ddl.VALIDATE).assert().isEqualTo(QueryIndexReport.NONE)
             // Through the stores' port: what stands, and nothing to drop.
             val store = PostgresStore(StoreConfig("events", PostgresStoreProvider.TYPE), PostgresFixture.dataSource)
-            val events = checkNotNull(checkNotNull(store.facet<StoreQueries>()).events(StoreQueryOptions.DEFAULT))
+            val eventIndexes = checkNotNull(
+                checkNotNull(store.facet<StoreQueries>()).events(StoreQueryOptions.DEFAULT)?.indexes,
+            )
             val plan = QueryIndexPlan.of(schema, declarations)
-            events.inspectIndexes(type, plan).assert().isEqualTo(QueryIndexReport.NONE)
-            events.dropUnplannedIndexes(type, plan).assert().isEmpty()
+            eventIndexes.inspect(type, plan).assert().isEqualTo(QueryIndexReport.NONE)
+            eventIndexes.dropUnplanned(type, plan).assert().isEmpty()
             // The statistics a log of this size has, so the planner weighs a tenant's streams as it would.
             PostgresFixture.dataSource.connection.use { connection ->
                 connection.createStatement().use { it.execute("ANALYZE $table") }

@@ -2326,17 +2326,6 @@ public final class me/ahoo/wow/query/spec/MetricSpec : java/lang/Enum {
 	public static fun values ()[Lme/ahoo/wow/query/spec/MetricSpec;
 }
 
-public abstract interface class me/ahoo/wow/query/store/EventStoreQueries : me/ahoo/wow/query/store/IndexedStoreQueries {
-}
-
-public abstract interface class me/ahoo/wow/query/store/IndexedStoreQueries : me/ahoo/wow/query/backend/QueryBindings {
-	public fun dropUnplannedIndexes (Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/query/index/QueryIndexPlan;)Ljava/util/List;
-	public fun getManagesIndexes ()Z
-	public fun inspectIndexes (Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/query/index/QueryIndexPlan;)Lme/ahoo/wow/query/store/QueryIndexReport;
-	public fun manageIndexes (Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/query/index/QueryIndexPlan;)Lme/ahoo/wow/query/store/QueryIndexReport;
-	public fun prepare (Lme/ahoo/wow/api/aggregate/AggregateType;)V
-}
-
 public final class me/ahoo/wow/query/store/QueryIndexBuild {
 	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Long;Ljava/lang/Long;)V
 	public fun equals (Ljava/lang/Object;)Z
@@ -2375,12 +2364,20 @@ public final class me/ahoo/wow/query/store/QueryIndexReport {
 public final class me/ahoo/wow/query/store/QueryIndexReport$Companion {
 }
 
-public abstract interface class me/ahoo/wow/query/store/SnapshotStoreQueries : me/ahoo/wow/query/store/IndexedStoreQueries {
+public abstract interface class me/ahoo/wow/query/store/StoreQueries {
+	public fun events (Lme/ahoo/wow/query/store/StoreQueryOptions;)Lme/ahoo/wow/query/store/StoreQueryBindings;
+	public fun snapshots (Lme/ahoo/wow/query/store/StoreQueryOptions;)Lme/ahoo/wow/query/store/StoreQueryBindings;
 }
 
-public abstract interface class me/ahoo/wow/query/store/StoreQueries {
-	public fun events (Lme/ahoo/wow/query/store/StoreQueryOptions;)Lme/ahoo/wow/query/store/EventStoreQueries;
-	public fun snapshots (Lme/ahoo/wow/query/store/StoreQueryOptions;)Lme/ahoo/wow/query/store/SnapshotStoreQueries;
+public abstract interface class me/ahoo/wow/query/store/StoreQueryBindings : me/ahoo/wow/query/backend/QueryBindings {
+	public fun getIndexes ()Lme/ahoo/wow/query/store/StoreQueryIndexes;
+}
+
+public abstract interface class me/ahoo/wow/query/store/StoreQueryIndexes {
+	public abstract fun dropUnplanned (Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/query/index/QueryIndexPlan;)Ljava/util/List;
+	public abstract fun inspect (Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/query/index/QueryIndexPlan;)Lme/ahoo/wow/query/store/QueryIndexReport;
+	public abstract fun manage (Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/query/index/QueryIndexPlan;)Lme/ahoo/wow/query/store/QueryIndexReport;
+	public abstract fun prepare (Lme/ahoo/wow/api/aggregate/AggregateType;)V
 }
 
 public final class me/ahoo/wow/query/store/StoreQueryOptions {

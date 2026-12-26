@@ -20,8 +20,8 @@ import me.ahoo.wow.postgres.PostgresStoreProvider
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotTables
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
-import me.ahoo.wow.query.store.SnapshotStoreQueries
 import me.ahoo.wow.query.store.StoreQueries
+import me.ahoo.wow.query.store.StoreQueryBindings
 import me.ahoo.wow.query.store.StoreQueryOptions
 import me.ahoo.wow.query.tck.SnapshotQueryIndexManagementSpec
 import me.ahoo.wow.spi.Ddl
@@ -41,7 +41,7 @@ class PostgresQueryIndexManagementTest : SnapshotQueryIndexManagementSpec() {
     override fun binding(type: AggregateType): QueryBackendBinding<QueryBackend> =
         checkNotNull(PostgresSnapshotQueryStorage(PostgresFixture.dataSource, type.context).binding(type))
 
-    override fun queries(ddl: Ddl): SnapshotStoreQueries {
+    override fun queries(ddl: Ddl): StoreQueryBindings {
         val store = PostgresStore(StoreConfig("indexes", PostgresStoreProvider.TYPE), PostgresFixture.dataSource)
         return checkNotNull(checkNotNull(store.facet<StoreQueries>()).snapshots(StoreQueryOptions.of(ddl)))
     }

@@ -27,7 +27,7 @@ import me.ahoo.wow.mongo.log.MongoLogFixture
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
-import me.ahoo.wow.query.store.SnapshotStoreQueries
+import me.ahoo.wow.query.store.StoreQueryBindings
 import me.ahoo.wow.query.store.StoreQueryOptions
 import me.ahoo.wow.query.tck.SnapshotQueryIndexManagementSpec
 import me.ahoo.wow.spi.Ddl
@@ -69,14 +69,14 @@ class MongoQueryIndexManagementTest : SnapshotQueryIndexManagementSpec() {
     override fun binding(type: AggregateType): QueryBackendBinding<QueryBackend> =
         checkNotNull(MongoSnapshotQueryStorage(client, MongoLogFixture.DATABASE, type.context).binding(type))
 
-    override fun queries(ddl: Ddl): SnapshotStoreQueries {
+    override fun queries(ddl: Ddl): StoreQueryBindings {
         val store =
             MongoStore(
                 StoreConfig.of("indexes", MongoStoreProvider.TYPE),
                 client,
                 MongoLogFixture.DATABASE
             )
-        return checkNotNull(MongoQueries(store).snapshots(StoreQueryOptions.of(ddl)))
+        return MongoQueries(store).snapshots(StoreQueryOptions.of(ddl))
     }
 
     override fun holdBuild(): AutoCloseable {
@@ -145,12 +145,12 @@ class MongoQueryIndexManagementTest : SnapshotQueryIndexManagementSpec() {
     fun `a build that meets another's build of its index should be answered as that build, at once`() {
         runBlocking {
             store(orders())
-            queries().prepare(type)
+            indexes().prepare(type)
         }
         val plan = runBlocking { indexPlan("ix_joined" to listOf("state.status")) }
         val index = MongoQueryIndexes.plan(type.context, type.name, plan).single()
         val holder = holdBuild()
-        val first = CompletableFuture.supplyAsync { queries().manageIndexes(type, plan) }
+        val first = CompletableFuture.supplyAsync { indexes().manage(type, plan) }
         holder.use {
             while (buildOf(index.name) == null && !first.isDone) Thread.sleep(POLL_MS)
             // Another node that found the index missing a moment before: its createIndexes meets the first build.
@@ -178,12 +178,12 @@ class MongoQueryIndexManagementTest : SnapshotQueryIndexManagementSpec() {
     fun `a build killed as it began should be answered as building, and built again when asked again`() {
         runBlocking {
             store(orders())
-            queries().prepare(type)
+            indexes().prepare(type)
         }
         val plan = runBlocking { indexPlan("ix_race" to listOf("state.status")) }
-        val name = queries().inspectIndexes(type, plan).missing.single()
+        val name = indexes().inspect(type, plan).missing.single()
         val holder = holdBuild()
-        val building = CompletableFuture.supplyAsync { queries().manageIndexes(type, plan) }
+        val building = CompletableFuture.supplyAsync { indexes().manage(type, plan) }
         holder.use {
             var listed = buildOf(name)
             while (listed == null && !building.isDone) {
@@ -207,7 +207,7 @@ class MongoQueryIndexManagementTest : SnapshotQueryIndexManagementSpec() {
         answer.created.assert().isEmpty()
         answer.building.map { it.name }.assert().containsExactly(name)
         indexNames().assert().doesNotContain(name)
-        queries().manageIndexes(type, plan).created.assert().containsExactly(name)
+        indexes().manage(type, plan).created.assert().containsExactly(name)
     }
 
     override fun indexNames(): Set<String> = collection.listIndexes().mapTo(HashSet()) { it.getString("name") }

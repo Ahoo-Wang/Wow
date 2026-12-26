@@ -24,7 +24,7 @@ import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.error.QueryDatasetUnavailableException
 import me.ahoo.wow.query.schema.QueryModel
-import me.ahoo.wow.query.store.EventStoreQueries
+import me.ahoo.wow.query.store.StoreQueryBindings
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.json.query.EventStreamFields
 import me.ahoo.wow.spi.sink.SinkCheckpoints
@@ -54,7 +54,7 @@ internal class ElasticsearchEventQueries(
     private val store: String = ElasticsearchStoreProvider.TYPE,
     /** Host checkpoint lookup; null outside a host, where missing indices stay empty. */
     private val sinkCheckpoints: SinkCheckpoints? = null,
-) : EventStoreQueries {
+) : StoreQueryBindings {
     private val mappingResolver = ElasticsearchIndexMappingResolver(
         client,
         expectedLayout = ElasticsearchEventIndex.KIND to ElasticsearchEventIndex.FORMAT,

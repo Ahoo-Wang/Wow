@@ -260,9 +260,8 @@ API 只是升级要保持兼容的三样东西之一。在同一个主版本内�
 | `me.ahoo.wow.query.spec.MetricSpec` | class | `wow-query` |
 | `me.ahoo.wow.query.store.QueryIndexNames` | object | `wow-query` |
 | `me.ahoo.wow.query.store.StoreQueries` | interface | `wow-query` |
-| `me.ahoo.wow.query.store.IndexedStoreQueries` | interface | `wow-query` |
-| `me.ahoo.wow.query.store.SnapshotStoreQueries` | interface | `wow-query` |
-| `me.ahoo.wow.query.store.EventStoreQueries` | interface | `wow-query` |
+| `me.ahoo.wow.query.store.StoreQueryBindings` | interface | `wow-query` |
+| `me.ahoo.wow.query.store.StoreQueryIndexes` | interface | `wow-query` |
 | `me.ahoo.wow.query.store.QueryIndexReport` | class | `wow-query` |
 | `me.ahoo.wow.query.store.QueryIndexBuild` | class | `wow-query` |
 | `me.ahoo.wow.query.store.StoreQueryOptions` | class | `wow-query` |

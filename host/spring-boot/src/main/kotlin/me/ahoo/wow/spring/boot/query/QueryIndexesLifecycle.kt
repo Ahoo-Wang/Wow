@@ -28,6 +28,7 @@ import me.ahoo.wow.query.index.QueryIndexPlan
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.store.QueryIndexReport
+import me.ahoo.wow.query.store.StoreQueryIndexes
 import me.ahoo.wow.runtime.health.ComponentHealth
 import me.ahoo.wow.runtime.health.HealthStatus
 import me.ahoo.wow.spi.Ddl
@@ -90,8 +91,8 @@ class QueryIndexesLifecycle(
      * manages them under `auto`. Read from the configuration alone, it calls no store.
      */
     val manages: Boolean
-        get() = (backend.managesIndexes && types.any { backend.serves(it) && backend.ddlOf(it).creates }) ||
-            (events.managesIndexes && eventTypes.any { events.managesIndexes(it) && events.ddlOf(it).creates })
+        get() = types.any { backend.routeOf(it)?.buildsIndexes == true } ||
+            eventTypes.any { events.routeOf(it)?.buildsIndexes == true }
 
     /** What stands of each aggregate type's snapshot indexes, as last read or built. */
     val reports: Map<AggregateType, QueryIndexReport>
@@ -209,26 +210,31 @@ class QueryIndexesLifecycle(
         return QueryIndexDrop.Dropped(dropped)
     }
 
-    private fun snapshotTargets(): List<Target> {
-        if (!backend.managesIndexes) return emptyList()
-        return types.filter(backend::serves).map { type ->
-            backend.prepare(type)
-            val schema = runBlocking { catalog.schema(type, QueryModel.SNAPSHOT) }
-            val declarations = QueryIndexDeclaration.of(manifest, type.context, type.name) +
-                QueryIndexDeclaration.accessOf(manifest, type.context, type.name)
-            Target(type, false, QueryIndexPlan.of(schema, declarations), backend.ddlOf(type), backend.storeOf(type))
-        }
+    private fun snapshotTargets(): List<Target> = types.mapNotNull { type ->
+        val route = backend.routeOf(type) ?: return@mapNotNull null
+        val declarations = QueryIndexDeclaration.of(manifest, type.context, type.name) +
+            QueryIndexDeclaration.accessOf(manifest, type.context, type.name)
+        target(type, QueryModel.SNAPSHOT, route, declarations)
     }
 
-    private fun logTargets(): List<Target> {
-        if (!events.managesIndexes) return emptyList()
-        return eventTypes.filter { events.binding(it) != null && events.managesIndexes(it) }.map { type ->
-            events.prepare(type)
-            val schema = runBlocking { catalog.schema(type, QueryModel.EVENTS) }
-            val declarations = QueryIndexDeclaration.accessOf(manifest, type.context, type.name) +
-                QueryIndexDeclaration.BUILT_IN_ACCESS
-            Target(type, true, QueryIndexPlan.of(schema, declarations), events.ddlOf(type), events.storeOf(type))
-        }
+    private fun logTargets(): List<Target> = eventTypes.mapNotNull { type ->
+        val route = events.routeOf(type) ?: return@mapNotNull null
+        if (route.queries.indexes == null || route.queries.binding(type) == null) return@mapNotNull null
+        val declarations = QueryIndexDeclaration.accessOf(manifest, type.context, type.name) +
+            QueryIndexDeclaration.BUILT_IN_ACCESS
+        target(type, QueryModel.EVENTS, route, declarations)
+    }
+
+    private fun target(
+        type: AggregateType,
+        model: QueryModel,
+        route: StoreQueryRoute,
+        declarations: List<QueryIndexDeclaration>,
+    ): Target? {
+        val indexes = route.queries.indexes
+        indexes?.prepare(type)
+        val plan = QueryIndexPlan.of(runBlocking { catalog.schema(type, model) }, declarations)
+        return indexes?.let { Target(type, model == QueryModel.EVENTS, it, plan, route) }
     }
 
     /** Refuses the start when [validating], the plans `validate` checks, leave a planned index missing or invalid. */
@@ -259,14 +265,17 @@ class QueryIndexesLifecycle(
 
     override fun getPhase(): Int = WowLifecycles.QUERY_INDEXES_PHASE
 
-    /** One aggregate type's plan on its snapshots or, [log], its log, on the store whose [ddl] it is under. */
-    private inner class Target(
+    /** One aggregate type's plan on its snapshots or, [log], its log, on the store [route] names. */
+    private class Target(
         val type: AggregateType,
         val log: Boolean,
+        private val indexes: StoreQueryIndexes,
         val plan: QueryIndexPlan,
-        val ddl: Ddl,
-        val store: String?,
+        private val route: StoreQueryRoute,
     ) {
+        val ddl: Ddl get() = route.ddl
+        val store: String get() = route.store
+
         /** What stands, as last read or built. */
         @Volatile
         var report: QueryIndexReport = QueryIndexReport.NONE
@@ -289,14 +298,11 @@ class QueryIndexesLifecycle(
         val settled: Boolean
             get() = failure == null && stands
 
-        fun manage(): QueryIndexReport =
-            if (log) events.manageIndexes(type, plan) else backend.manageIndexes(type, plan)
+        fun manage(): QueryIndexReport = indexes.manage(type, plan)
 
-        fun inspect(): QueryIndexReport =
-            if (log) events.inspectIndexes(type, plan) else backend.inspectIndexes(type, plan)
+        fun inspect(): QueryIndexReport = indexes.inspect(type, plan)
 
-        fun drop(): List<String> =
-            if (log) events.dropUnplannedIndexes(type, plan) else backend.dropUnplannedIndexes(type, plan)
+        fun drop(): List<String> = indexes.dropUnplanned(type, plan)
 
         fun detail(): Map<String, Any?> = linkedMapOf(
             "missing" to report.missing - report.created.toSet(),

@@ -45,11 +45,10 @@ import me.ahoo.wow.query.schema.QueryModelCompiler
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QuerySchemaRegistration
-import me.ahoo.wow.query.store.EventStoreQueries
-import me.ahoo.wow.query.store.IndexedStoreQueries
 import me.ahoo.wow.query.store.QueryIndexNames
 import me.ahoo.wow.query.store.QueryIndexReport
-import me.ahoo.wow.query.store.SnapshotStoreQueries
+import me.ahoo.wow.query.store.StoreQueryBindings
+import me.ahoo.wow.query.store.StoreQueryIndexes
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.log.Append
@@ -67,7 +66,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
 /**
- * The contract of a store's index members ([IndexedStoreQueries], #8435), held for every store — both snapshot
+ * The contract of a store's index capability ([StoreQueryIndexes], #8435), held for every store — both snapshot
  * ([SnapshotQueryIndexManagementSpec]) and event-log ([EventQueryIndexManagementSpec]) queries — with the same cases:
  * a planned index is built once and never again; a changed definition is another index, built beside the one it
  * replaces, which stays valid until it is dropped, and is dropped only once the plan is valid; a build another manager
@@ -76,7 +75,7 @@ import kotlin.time.TimeSource
  * collection, behind a transaction that holds it for long: a build or a drop there waits, building, or is put off
  * until the transaction ends, as the store does it.
  *
- * A store's test gives its index members under each `ddl` ([queries]), and the fixtures only a store can make: a build
+ * A store's test gives its queries under each `ddl` ([queries]), and the fixtures only a store can make: a build
  * held while it runs ([holdBuild]), a long transaction that holds its table ([holdWrites]), an index whose build was
  * interrupted ([interrupt]), an index of its operator's own ([operatorIndex]), the names of every index the table
  * holds ([indexNames]) and an index's identity, which a build gives anew ([identity]).
@@ -87,8 +86,12 @@ abstract class QueryIndexManagementSpec {
     protected val type: AggregateType =
         AggregateType("tck_" + UUID.randomUUID().toString().replace("-", "").take(CONTEXT_SUFFIX), "order")
 
-    /** The index members of this store's queries, opened with [ddl] as its `ddl`. */
-    protected abstract fun queries(ddl: Ddl = Ddl.AUTO): IndexedStoreQueries
+    /** The store's queries, opened with [ddl] as its `ddl`. */
+    protected abstract fun queries(ddl: Ddl = Ddl.AUTO): StoreQueryBindings
+
+    /** The index capability of [queries] under [ddl], failing clearly if absent. */
+    protected fun indexes(ddl: Ddl = Ddl.AUTO): StoreQueryIndexes =
+        checkNotNull(queries(ddl).indexes) { "Store queries under ddl=$ddl returned null indexes." }
 
     /** Stores the initial records of [type] that an index is built over. */
     protected abstract suspend fun seedRecords()
@@ -152,22 +155,29 @@ abstract class QueryIndexManagementSpec {
     /** Stores the records an index is built over, and the table or collection they are in. */
     protected fun seeded() = runBlocking {
         seedRecords()
-        queries().prepare(type)
+        indexes().prepare(type)
+    }
+
+    @Test
+    fun `indexes capability is exposed under every ddl`() {
+        Ddl.entries.forEach { ddl ->
+            queries(ddl).indexes.assert().describedAs("ddl=$ddl").isNotNull()
+        }
     }
 
     @Test
     fun `a planned index should be built once, under a managed name, and never again`() {
         seeded()
         val plan = runBlocking { plan(firstKey) }
-        val built = queries().manageIndexes(type, plan)
+        val built = indexes().manage(type, plan)
         val name = built.created.single()
         built.assert().isEqualTo(report(created = listOf(name), missing = listOf(name)))
         QueryIndexNames.isManaged(name).assert().isTrue()
         indexNames().assert().contains(name)
         val identity = identity(name)
-        queries().manageIndexes(type, plan).assert().isEqualTo(QueryIndexReport.NONE)
+        indexes().manage(type, plan).assert().isEqualTo(QueryIndexReport.NONE)
         identity(name).assert().isEqualTo(identity)
-        queries().inspectIndexes(type, plan).assert().isEqualTo(QueryIndexReport.NONE)
+        indexes().inspect(type, plan).assert().isEqualTo(QueryIndexReport.NONE)
     }
 
     @Test
@@ -175,46 +185,54 @@ abstract class QueryIndexManagementSpec {
         seeded()
         val plan = runBlocking { plan(firstKey) }
         val before = indexNames()
-        val missing = queries(Ddl.VALIDATE).manageIndexes(type, plan)
+        val missing = indexes(Ddl.VALIDATE).manage(type, plan)
         missing.assert().isEqualTo(report(missing = listOf(missing.missing.single())))
-        queries(Ddl.VALIDATE).inspectIndexes(type, plan).assert().isEqualTo(missing)
-        queries(Ddl.VALIDATE).dropUnplannedIndexes(type, plan).assert().isEmpty()
+        indexes(Ddl.VALIDATE).inspect(type, plan).assert().isEqualTo(missing)
+        indexes(Ddl.VALIDATE).dropUnplanned(type, plan).assert().isEmpty()
         indexNames().assert().isEqualTo(before)
-        queries(Ddl.NONE).manageIndexes(type, plan).assert().isEqualTo(QueryIndexReport.NONE)
-        queries(Ddl.NONE).inspectIndexes(type, plan).assert().isEqualTo(QueryIndexReport.NONE)
+        indexes(Ddl.NONE).manage(type, plan).assert().isEqualTo(QueryIndexReport.NONE)
+        indexes(Ddl.NONE).inspect(type, plan).assert().isEqualTo(QueryIndexReport.NONE)
+        indexes(Ddl.NONE).dropUnplanned(type, plan).assert().isEmpty()
+        // With an unplanned index standing beside a valid plan, validate and none still drop nothing.
+        val old = indexes().manage(type, plan).created.single()
+        val later = runBlocking { plan(secondKey) }
+        indexes().manage(type, later).unplanned.assert().containsExactly(old)
+        indexes(Ddl.VALIDATE).dropUnplanned(type, later).assert().isEmpty()
+        indexes(Ddl.NONE).dropUnplanned(type, later).assert().isEmpty()
+        indexNames().assert().contains(old)
     }
 
     @Test
     fun `a changed definition should be built beside the index it replaces, which goes only once it stands`() {
         seeded()
         val earlier = runBlocking { plan(firstKey) }
-        val old = queries().manageIndexes(type, earlier).created.single()
+        val old = indexes().manage(type, earlier).created.single()
         val later = runBlocking { plan(firstKey, secondKey) }
-        val replacement = queries().inspectIndexes(type, later)
+        val replacement = indexes().inspect(type, later)
         val new = replacement.missing.single()
         replacement.assert().isEqualTo(report(missing = listOf(new), unplanned = listOf(old)))
         // Nothing is dropped while the plan is not valid.
-        queries().dropUnplannedIndexes(type, later).assert().isEmpty()
+        indexes().dropUnplanned(type, later).assert().isEmpty()
         val identity = identity(old)
         withHeldBuild(later, new) {
-            val held = queries().inspectIndexes(type, later)
+            val held = indexes().inspect(type, later)
             held.building.map { it.name }.assert().containsExactly(new)
             held.unplanned.assert().containsExactly(old)
-            queries().dropUnplannedIndexes(type, later).assert().isEmpty()
+            indexes().dropUnplanned(type, later).assert().isEmpty()
             identity(old).assert().isEqualTo(identity)
         }.assert().isEqualTo(report(created = listOf(new), missing = listOf(new), unplanned = listOf(old)))
-        queries().dropUnplannedIndexes(type, later).assert().containsExactly(old)
+        indexes().dropUnplanned(type, later).assert().containsExactly(old)
         indexNames().assert().doesNotContain(old)
-        queries().inspectIndexes(type, later).assert().isEqualTo(QueryIndexReport.NONE)
+        indexes().inspect(type, later).assert().isEqualTo(QueryIndexReport.NONE)
     }
 
     @Test
     fun `a build another manager runs should be answered as building at once, its progress with it`() {
         seeded()
         val plan = runBlocking { plan(firstKey) }
-        val name = queries().inspectIndexes(type, plan).missing.single()
+        val name = indexes().inspect(type, plan).missing.single()
         withHeldBuild(plan, name) {
-            val other = atOnce { queries().manageIndexes(type, plan) }
+            val other = atOnce { indexes().manage(type, plan) }
             other.created.assert().isEmpty()
             val build = other.building.single()
             build.name.assert().isEqualTo(name)
@@ -227,10 +245,10 @@ abstract class QueryIndexManagementSpec {
     fun `every planned index another manager's build keeps from a manager should be answered as building at once`() {
         seeded()
         val plan = runBlocking { two() }
-        val (first, second) = queries().inspectIndexes(type, plan).missing
+        val (first, second) = indexes().inspect(type, plan).missing
         withHeldBuild(plan, first) {
             // The first one builds; the second waits for the same manager: neither is this one's to build.
-            val other = atOnce { queries().manageIndexes(type, plan) }
+            val other = atOnce { indexes().manage(type, plan) }
             other.created.assert().isEmpty()
             other.building.map { it.name }.assert().containsExactlyInAnyOrder(first, second)
             other.building.forEach { it.builder.assert().isNotNull() }
@@ -241,13 +259,13 @@ abstract class QueryIndexManagementSpec {
     fun `a build of an index the plan does not name should be no reason to wait, nor a reason to drop`() {
         seeded()
         val earlier = runBlocking { plan(firstKey) }
-        val old = queries().manageIndexes(type, earlier).created.single()
+        val old = indexes().manage(type, earlier).created.single()
         val later = runBlocking { plan(firstKey, secondKey) }
-        val new = queries().inspectIndexes(type, later).missing.single()
+        val new = indexes().inspect(type, later).missing.single()
         withHeldBuild(later, new) {
             // A node of the earlier plan: its index stands, and another plan's build is only unplanned.
-            atOnce { queries().manageIndexes(type, earlier) }.assert().isEqualTo(report(unplanned = listOf(new)))
-            atOnce { queries().dropUnplannedIndexes(type, earlier) }.assert().isEmpty()
+            atOnce { indexes().manage(type, earlier) }.assert().isEqualTo(report(unplanned = listOf(new)))
+            atOnce { indexes().dropUnplanned(type, earlier) }.assert().isEmpty()
             indexNames().assert().contains(old, new)
         }
     }
@@ -256,12 +274,12 @@ abstract class QueryIndexManagementSpec {
     fun `a held build should keep building, however long it is held`() {
         seeded()
         val plan = runBlocking { plan(firstKey) }
-        val name = queries().inspectIndexes(type, plan).missing.single()
+        val name = indexes().inspect(type, plan).missing.single()
         withHeldBuild(plan, name) {
             // Longer than any lock wait a schema step takes: the build is not given up and taken again.
             val started = TimeSource.Monotonic.markNow()
             while (started.elapsedNow() < LONG_HOLD) {
-                queries().inspectIndexes(type, plan).building.map { it.name }.assert().containsExactly(name)
+                indexes().inspect(type, plan).building.map { it.name }.assert().containsExactly(name)
                 Thread.sleep(POLL.inWholeMilliseconds)
             }
         }.created.assert().containsExactly(name)
@@ -271,32 +289,32 @@ abstract class QueryIndexManagementSpec {
     fun `an interrupted build should be built again`() {
         seeded()
         val plan = runBlocking { plan(firstKey) }
-        val name = queries().manageIndexes(type, plan).created.single()
+        val name = indexes().manage(type, plan).created.single()
         interrupt(name)
         // Invalid where the store keeps what an interrupted build left, missing where it keeps nothing of it.
-        val left = queries(Ddl.VALIDATE).manageIndexes(type, plan)
+        val left = indexes(Ddl.VALIDATE).manage(type, plan)
         left.assert().isIn(report(invalid = listOf(name)), report(missing = listOf(name)))
-        queries().manageIndexes(type, plan)
+        indexes().manage(type, plan)
             .assert().isEqualTo(report(created = listOf(name), missing = left.missing, invalid = left.invalid))
         // Built again, and valid.
-        queries().inspectIndexes(type, plan).assert().isEqualTo(QueryIndexReport.NONE)
+        indexes().inspect(type, plan).assert().isEqualTo(QueryIndexReport.NONE)
     }
 
     @Test
     fun `an index exactly as planned should be the planned one whatever its name, where a store holds one of each`() {
         seeded()
         val earlier = runBlocking { plan(firstKey) }
-        val name = queries().manageIndexes(type, earlier).created.single()
+        val name = indexes().manage(type, earlier).created.single()
         val twin = sameSpecification(name)
         assumeTrue(twin != null, "The store holds several indexes of one specification.")
         indexNames().assert().contains(twin).doesNotContain(name)
         // It stands as the planned index: nothing is built, missing or unplanned.
-        queries().manageIndexes(type, earlier).assert().isEqualTo(QueryIndexReport.NONE)
-        queries().inspectIndexes(type, earlier).assert().isEqualTo(QueryIndexReport.NONE)
+        indexes().manage(type, earlier).assert().isEqualTo(QueryIndexReport.NONE)
+        indexes().inspect(type, earlier).assert().isEqualTo(QueryIndexReport.NONE)
         // Another plan's drop leaves it alone: its name is the operator's.
         val later = runBlocking { plan(secondKey) }
-        queries().manageIndexes(type, later).unplanned.assert().isEmpty()
-        queries().dropUnplannedIndexes(type, later).assert().isEmpty()
+        indexes().manage(type, later).unplanned.assert().isEmpty()
+        indexes().dropUnplanned(type, later).assert().isEmpty()
         indexNames().assert().contains(twin)
     }
 
@@ -306,10 +324,10 @@ abstract class QueryIndexManagementSpec {
         val earlier = runBlocking { plan(firstKey) }
         val own = indexNames()
         val operator = operatorIndex()
-        val old = queries().manageIndexes(type, earlier).created.single()
+        val old = indexes().manage(type, earlier).created.single()
         val later = runBlocking { plan(secondKey) }
-        queries().manageIndexes(type, later).unplanned.assert().containsExactly(old)
-        queries().dropUnplannedIndexes(type, later).assert().containsExactly(old)
+        indexes().manage(type, later).unplanned.assert().containsExactly(old)
+        indexes().dropUnplanned(type, later).assert().containsExactly(old)
         indexNames().assert().contains(operator).containsAll(own)
     }
 
@@ -317,20 +335,20 @@ abstract class QueryIndexManagementSpec {
     fun `no build or drop should hold back the table's reads and writes behind a long transaction`() {
         seeded()
         val earlier = runBlocking { plan(firstKey) }
-        val old = queries().manageIndexes(type, earlier).created.single()
+        val old = indexes().manage(type, earlier).created.single()
         val later = runBlocking { plan(firstKey, secondKey) }
-        val new = queries().inspectIndexes(type, later).missing.single()
+        val new = indexes().inspect(type, later).missing.single()
         // The build waits for the long transaction, or is put off until it ends, or, where the store cannot see its
         // step wait, waits as long as the store's own bound on the transaction: a read and a write go by it.
-        behindWrites("built", { queries().manageIndexes(type, later) }) { answer ->
+        behindWrites("built", { indexes().manage(type, later) }) { answer ->
             answer?.let { new in it.created || it.building.any { build -> build.name == new } }
-                ?: queries().inspectIndexes(type, later).building.any { it.name == new }
+                ?: indexes().inspect(type, later).building.any { it.name == new }
         }
         settled(later).assert().isEqualTo(report(unplanned = listOf(old)))
         // The drop, in a call of its own, waits for it too, or gives up until it ends, while a read and a write go by.
-        val dropped = behindWrites("dropped", { queries().dropUnplannedIndexes(type, later) }) { true }
-        dropped.ifEmpty { queries().dropUnplannedIndexes(type, later) }.assert().containsExactly(old)
-        queries().inspectIndexes(type, later).assert().isEqualTo(QueryIndexReport.NONE)
+        val dropped = behindWrites("dropped", { indexes().dropUnplanned(type, later) }) { true }
+        dropped.ifEmpty { indexes().dropUnplanned(type, later) }.assert().containsExactly(old)
+        indexes().inspect(type, later).assert().isEqualTo(QueryIndexReport.NONE)
     }
 
     private fun report(
@@ -386,11 +404,11 @@ abstract class QueryIndexManagementSpec {
     /** What stands of [plan] once each of its builds ended, asked again until none is missing or building. */
     private fun settled(plan: QueryIndexPlan): QueryIndexReport = runBlocking {
         withTimeout(ANSWER_BOUND) {
-            while (queries().manageIndexes(type, plan).let { it.building.isNotEmpty() || it.missing != it.created }) {
+            while (indexes().manage(type, plan).let { it.building.isNotEmpty() || it.missing != it.created }) {
                 delay(POLL)
             }
         }
-        queries().inspectIndexes(type, plan)
+        indexes().inspect(type, plan)
     }
 
     /**
@@ -400,10 +418,10 @@ abstract class QueryIndexManagementSpec {
     private fun withHeldBuild(plan: QueryIndexPlan, name: String, during: () -> Unit): QueryIndexReport {
         val holder = holdBuild()
         return runBlocking {
-            val building = async(Dispatchers.IO) { queries().manageIndexes(type, plan) }
+            val building = async(Dispatchers.IO) { indexes().manage(type, plan) }
             try {
                 withTimeout(ANSWER_BOUND) {
-                    while (queries().inspectIndexes(type, plan).building.none { it.name == name }) {
+                    while (indexes().inspect(type, plan).building.none { it.name == name }) {
                         delay(POLL)
                     }
                 }
@@ -433,7 +451,7 @@ abstract class QueryIndexManagementSpec {
 }
 
 /**
- * The [QueryIndexManagementSpec] contract wired over a store's snapshot queries ([SnapshotStoreQueries]).
+ * The [QueryIndexManagementSpec] contract wired over a store's snapshot queries ([me.ahoo.wow.query.store.StoreQueries.snapshots]).
  */
 @WowSpi
 abstract class SnapshotQueryIndexManagementSpec : QueryIndexManagementSpec() {
@@ -442,8 +460,6 @@ abstract class SnapshotQueryIndexManagementSpec : QueryIndexManagementSpec() {
 
     /** The query backend of [type]'s snapshots, with its storage adapter. */
     protected abstract fun binding(type: AggregateType): QueryBackendBinding<QueryBackend>
-
-    abstract override fun queries(ddl: Ddl): SnapshotStoreQueries
 
     protected fun snapshot(id: String, state: String): SnapshotRecord = SnapshotRecord(
         ref = type.ref(QueryBackendSpec.TENANT, id),
@@ -488,8 +504,8 @@ abstract class SnapshotQueryIndexManagementSpec : QueryIndexManagementSpec() {
 }
 
 /**
- * The [QueryIndexManagementSpec] contract wired over a store's event-log queries ([EventStoreQueries]), verifying the
- * same managed-index lifecycle for access-attribute indexes on the `events` model.
+ * The [QueryIndexManagementSpec] contract wired over a store's event-log queries ([me.ahoo.wow.query.store.StoreQueries.events]),
+ * verifying the same managed-index lifecycle for access-attribute indexes on the `events` model.
  */
 @WowSpi
 abstract class EventQueryIndexManagementSpec : QueryIndexManagementSpec() {
@@ -502,8 +518,6 @@ abstract class EventQueryIndexManagementSpec : QueryIndexManagementSpec() {
 
     /** The events query backend of [type], with its storage adapter. */
     protected abstract fun binding(type: AggregateType): QueryBackendBinding<QueryBackend>
-
-    abstract override fun queries(ddl: Ddl): EventStoreQueries
 
     protected val manifest: Manifest by lazy {
         Manifest(

@@ -68,54 +68,58 @@ override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts
 
 `StorageSupport.of` 声明存储的每一项能力，除数据集的访问限制外默认都是原生的：分页与聚合（`PagingSupport.of`、`AggregationSupport.of`）、按两个相互独立的数组排序（`parallelArraySort`）、存在性操作符如何看待存储的 `null` 和空数组（`absentValues`）、数组的精确相等（`arrayEquality`）、绑定到聚合的数据集的访问限制（`datasetAccess`，存储声明为 `NATIVE` 之前都是 `NONE`）、按内联访问列读取数据集受控来源的限制（`datasetSources`，不声明时与 `datasetAccess` 相同：只读聚合访问记录的存储应声明为 `NONE`），以及按可能含 `null` 元素的数组排序（`nullElementSort`：不索引 `null` 元素的存储声明为 `NONE`，准入会拒绝这样的排序，而不是让它按别的顺序排）。Wow 自己的后端也用它声明。
 
-聚合的 `x-wow-index` 索引以 `QueryIndexPlan` 的形式交给快照查询：核心按模型的 schema 对声明统一规划一次，拒绝模型不认识的键、以及存储既不能匹配、也不能范围查询或排序的键，并给出每个键的物理字段、存储类型和基数。后端在此之上再施加自己的规则，比如 PostgreSQL 要求单值键、MongoDB 只允许一个多值键，并为索引遵守同一份契约，由查询 TCK 的 `QueryIndexManagementSpec` 检查：每个计划的索引都有一个受管的名字（`QueryIndexNames.managed`：完整保留声明名的可读前缀，然后是 `__wq_` 和其定义的指纹），所以定义改变了就是另一个索引，建在被替换的索引旁边；在像 MongoDB 这样一种定义只保留一个索引的存储里，与计划完全相同的索引不论叫什么名字，都是计划的索引；`manageIndexes` 建立缺失或无效的索引，不重建有效的，也不重建另一个会话正在建的（那个索引它回答为 `building`，附上是谁在建、建到哪一步，而不是等待它），并且不删除任何索引；`inspectIndexes` 回答现状而不做任何改动：哪些是 `missing`、`invalid` 或 `building`，以及计划不再提到的受管索引（`unplanned`）；`dropUnplannedIndexes` 在计划全部有效后删除它们。存储只回答关于自己索引的事实；做什么由 `ddl` 决定：
+聚合的 `x-wow-index` 索引以 `QueryIndexPlan` 的形式交给快照查询：核心按模型的 schema 对声明统一规划一次，拒绝模型不认识的键、以及存储既不能匹配、也不能范围查询或排序的键，并给出每个键的物理字段、存储类型和基数。支持索引管理的存储通过 `StoreQueryBindings.indexes` 暴露其能力（`StoreQueryIndexes`，不支持时为 `null`），在此之上再施加自己的规则，比如 PostgreSQL 要求单值键、MongoDB 只允许一个多值键，并为索引遵守同一份契约，由查询 TCK 的 `QueryIndexManagementSpec` 检查：每个计划的索引都有一个受管的名字（`QueryIndexNames.managed`：完整保留声明名的可读前缀，然后是 `__wq_` 和其定义的指纹），所以定义改变了就是另一个索引，建在被替换的索引旁边；在像 MongoDB 这样一种定义只保留一个索引的存储里，与计划完全相同的索引不论叫什么名字，都是计划的索引；`manage` 建立缺失或无效的索引，不重建有效的，也不重建另一个会话正在建的（那个索引它回答为 `building`，附上是谁在建、建到哪一步，而不是等待它），并且不删除任何索引；`inspect` 回答现状而不做任何改动：哪些是 `missing`、`invalid` 或 `building`，以及计划不再提到的受管索引（`unplanned`）；`dropUnplanned` 在计划全部有效后删除它们。存储只回答关于自己索引的事实；做什么由 `ddl` 决定：
 
 <!-- sample: test/spi-consumer/src/main/kotlin/me/ahoo/wow/consumer/AcmeQueries.kt#indexes -->
 
 ```kotlin
-override fun manageIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport {
-    // Builds what the plan names and the store lacks, at once, under `auto`; drops nothing.
-    if (!options.indexDdl.creates) return inspectIndexes(type, plan)
-    val planned = namesOf(plan)
-    val missing = planned - indexes[type].orEmpty()
-    indexes.merge(type, planned) { held, _ -> held + planned }
-    return report(type, planned, missing.toList(), missing.toList())
-}
+private inner class AcmeIndexes(private val ddl: Ddl) : StoreQueryIndexes {
+    override fun prepare(type: AggregateType) = Unit
 
-override fun inspectIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport {
-    if (!options.indexDdl.checks) return QueryIndexReport.NONE
-    val planned = namesOf(plan)
-    return report(type, planned, emptyList(), (planned - indexes[type].orEmpty()).toList())
-}
-
-override fun dropUnplannedIndexes(type: AggregateType, plan: QueryIndexPlan): List<String> {
-    // Nothing goes while a planned index is not there: a replacement first, then what it replaces.
-    if (!options.indexDdl.creates) return emptyList()
-    val found = inspectIndexes(type, plan)
-    if (found.missing.isNotEmpty()) return emptyList()
-    indexes.computeIfPresent(type) { _, held -> held - found.unplanned.toSet() }
-    return found.unplanned
-}
-
-/** What Acme holds against [planned]: Acme builds an index at once, so none is invalid or building. */
-private fun report(type: AggregateType, planned: Set<String>, created: List<String>, missing: List<String>) =
-    QueryIndexReport(
-        created = created,
-        missing = missing,
-        invalid = emptyList(),
-        building = emptyList(),
-        unplanned = (indexes[type].orEmpty() - planned).filter(QueryIndexNames::isManaged),
-    )
-
-/** Each planned index's managed name: its fingerprint is of its keys, Acme's whole definition of an index. */
-private fun namesOf(plan: QueryIndexPlan): Set<String> = plan.indexes.mapTo(LinkedHashSet()) { index ->
-    // Acme's rule on top of the plan's: an index keys one value per record.
-    index.keys.forEach { key ->
-        require(key.cardinality == QueryCardinality.SINGLE) {
-            "Index [${index.name}] has the key [${key.field}], which holds many values."
-        }
+    override fun manage(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport {
+        // Builds what the plan names and the store lacks, at once, under `auto`; drops nothing.
+        if (!ddl.creates) return inspect(type, plan)
+        val planned = namesOf(plan)
+        val missing = planned - held[type].orEmpty()
+        held.merge(type, planned) { current, _ -> current + planned }
+        return report(type, planned, missing.toList(), missing.toList())
     }
-    QueryIndexNames.managed("", index.name, index.keys.joinToString { it.field.path }, index.name)
+
+    override fun inspect(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport {
+        if (!ddl.checks) return QueryIndexReport.NONE
+        val planned = namesOf(plan)
+        return report(type, planned, emptyList(), (planned - held[type].orEmpty()).toList())
+    }
+
+    override fun dropUnplanned(type: AggregateType, plan: QueryIndexPlan): List<String> {
+        // Nothing goes while a planned index is not there: a replacement first, then what it replaces.
+        if (!ddl.creates) return emptyList()
+        val found = inspect(type, plan)
+        if (found.missing.isNotEmpty()) return emptyList()
+        held.computeIfPresent(type) { _, current -> current - found.unplanned.toSet() }
+        return found.unplanned
+    }
+
+    /** What Acme holds against [planned]: Acme builds an index at once, so none is invalid or building. */
+    private fun report(type: AggregateType, planned: Set<String>, created: List<String>, missing: List<String>) =
+        QueryIndexReport(
+            created = created,
+            missing = missing,
+            invalid = emptyList(),
+            building = emptyList(),
+            unplanned = (held[type].orEmpty() - planned).filter(QueryIndexNames::isManaged),
+        )
+
+    /** Each planned index's managed name: its fingerprint is of its keys, Acme's whole definition of an index. */
+    private fun namesOf(plan: QueryIndexPlan): Set<String> = plan.indexes.mapTo(LinkedHashSet()) { index ->
+        // Acme's rule on top of the plan's: an index keys one value per record.
+        index.keys.forEach { key ->
+            require(key.cardinality == QueryCardinality.SINGLE) {
+                "Index [${index.name}] has the key [${key.field}], which holds many values."
+            }
+        }
+        QueryIndexNames.managed("", index.name, index.keys.joinToString { it.field.path }, index.name)
+    }
 }
 ```
 

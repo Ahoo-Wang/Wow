@@ -24,7 +24,7 @@ import me.ahoo.wow.mongo.log.MongoEventLog
 import me.ahoo.wow.mongo.log.MongoLogFixture
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
-import me.ahoo.wow.query.store.EventStoreQueries
+import me.ahoo.wow.query.store.StoreQueryBindings
 import me.ahoo.wow.query.store.StoreQueryOptions
 import me.ahoo.wow.query.tck.EventQueryIndexManagementSpec
 import me.ahoo.wow.spi.Ddl
@@ -66,7 +66,7 @@ class MongoEventQueryIndexManagementTest : EventQueryIndexManagementSpec() {
     override fun binding(type: AggregateType): QueryBackendBinding<QueryBackend> =
         checkNotNull(MongoEventQueryStorage(client, MongoLogFixture.DATABASE, type.context).binding(type))
 
-    override fun queries(ddl: Ddl): EventStoreQueries =
+    override fun queries(ddl: Ddl): StoreQueryBindings =
         MongoQueries(store).events(StoreQueryOptions.of(ddl))
 
     override fun holdBuild(): AutoCloseable {

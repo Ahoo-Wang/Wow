@@ -20,6 +20,7 @@ import me.ahoo.wow.postgres.PostgresStoreProvider
 import me.ahoo.wow.query.store.StoreQueries
 import me.ahoo.wow.query.store.StoreQueryBounds
 import me.ahoo.wow.query.store.StoreQueryOptions
+import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.store.StoreConfig
 import me.ahoo.wow.spi.store.StorePool
 import me.ahoo.wow.spi.store.StoreResources
@@ -155,11 +156,14 @@ class PostgresQueriesTest {
     }
 
     @Test
-    fun `the store's queries should open the snapshot and events queries, and no other facet`() {
+    fun `the store's queries should open the snapshot and events queries with index capability under every ddl`() {
         val store = store(SizedDataSource(10), SizedDataSource(4))
         val queries = checkNotNull(store.facet<StoreQueries>())
-        queries.snapshots(StoreQueryOptions.DEFAULT).assert().isNotNull()
-        queries.events(StoreQueryOptions.DEFAULT).assert().isNotNull()
+        Ddl.entries.forEach { ddl ->
+            val options = StoreQueryOptions.of(ddl)
+            checkNotNull(queries.snapshots(options)).indexes.assert().describedAs("snapshots $ddl").isNotNull()
+            checkNotNull(queries.events(options)).indexes.assert().describedAs("events $ddl").isNotNull()
+        }
         store.facet(String::class.java).assert().isNull()
     }
 }

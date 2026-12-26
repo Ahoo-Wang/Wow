@@ -351,8 +351,6 @@ public abstract class me/ahoo/wow/query/tck/EventQueryIndexManagementSpec : me/a
 	protected final fun getManifest ()Lme/ahoo/wow/manifest/Manifest;
 	protected fun getSecondKey ()Ljava/lang/String;
 	protected fun indexPlan ([Lkotlin/Pair;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	protected abstract fun queries (Lme/ahoo/wow/spi/Ddl;)Lme/ahoo/wow/query/store/EventStoreQueries;
-	public synthetic fun queries (Lme/ahoo/wow/spi/Ddl;)Lme/ahoo/wow/query/store/IndexedStoreQueries;
 	protected fun readAndWriteRecord (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	protected fun seedRecords (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	protected abstract fun store (Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -410,12 +408,15 @@ public abstract class me/ahoo/wow/query/tck/QueryIndexManagementSpec {
 	protected abstract fun identity (Ljava/lang/String;)Ljava/lang/Object;
 	protected abstract fun indexNames ()Ljava/util/Set;
 	protected abstract fun indexPlan ([Lkotlin/Pair;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	protected final fun indexes (Lme/ahoo/wow/spi/Ddl;)Lme/ahoo/wow/query/store/StoreQueryIndexes;
+	public final fun indexes capability is exposed under every ddl ()V
+	public static synthetic fun indexes$default (Lme/ahoo/wow/query/tck/QueryIndexManagementSpec;Lme/ahoo/wow/spi/Ddl;ILjava/lang/Object;)Lme/ahoo/wow/query/store/StoreQueryIndexes;
 	protected abstract fun interrupt (Ljava/lang/String;)V
 	public final fun no build or drop should hold back the table's reads and writes behind a long transaction ()V
 	public final fun no index of a name the store does not manage should be dropped ()V
 	protected abstract fun operatorIndex ()Ljava/lang/String;
-	protected abstract fun queries (Lme/ahoo/wow/spi/Ddl;)Lme/ahoo/wow/query/store/IndexedStoreQueries;
-	public static synthetic fun queries$default (Lme/ahoo/wow/query/tck/QueryIndexManagementSpec;Lme/ahoo/wow/spi/Ddl;ILjava/lang/Object;)Lme/ahoo/wow/query/store/IndexedStoreQueries;
+	protected abstract fun queries (Lme/ahoo/wow/spi/Ddl;)Lme/ahoo/wow/query/store/StoreQueryBindings;
+	public static synthetic fun queries$default (Lme/ahoo/wow/query/tck/QueryIndexManagementSpec;Lme/ahoo/wow/spi/Ddl;ILjava/lang/Object;)Lme/ahoo/wow/query/store/StoreQueryBindings;
 	protected abstract fun readAndWriteRecord (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	protected fun sameSpecification (Ljava/lang/String;)Ljava/lang/String;
 	protected abstract fun seedRecords (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -653,8 +654,6 @@ public abstract class me/ahoo/wow/query/tck/SnapshotQueryIndexManagementSpec : m
 	protected abstract fun binding (Lme/ahoo/wow/api/aggregate/AggregateType;)Lme/ahoo/wow/query/backend/QueryBackendBinding;
 	protected fun indexPlan ([Lkotlin/Pair;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	protected final fun orders ()Ljava/util/List;
-	public synthetic fun queries (Lme/ahoo/wow/spi/Ddl;)Lme/ahoo/wow/query/store/IndexedStoreQueries;
-	protected abstract fun queries (Lme/ahoo/wow/spi/Ddl;)Lme/ahoo/wow/query/store/SnapshotStoreQueries;
 	protected fun readAndWriteRecord (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	protected fun seedRecords (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	protected final fun snapshot (Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/spi/snapshot/SnapshotRecord;

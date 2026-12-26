@@ -22,8 +22,8 @@ import me.ahoo.wow.postgres.PostgresStore
 import me.ahoo.wow.postgres.PostgresStoreProvider
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
-import me.ahoo.wow.query.store.EventStoreQueries
 import me.ahoo.wow.query.store.StoreQueries
+import me.ahoo.wow.query.store.StoreQueryBindings
 import me.ahoo.wow.query.store.StoreQueryOptions
 import me.ahoo.wow.query.tck.EventQueryIndexManagementSpec
 import me.ahoo.wow.spi.Ddl
@@ -50,7 +50,7 @@ class PostgresEventQueryIndexManagementTest : EventQueryIndexManagementSpec() {
     override fun binding(type: AggregateType): QueryBackendBinding<QueryBackend> =
         checkNotNull(PostgresEventQueryStorage(PostgresFixture.dataSource, type.context).binding(type))
 
-    override fun queries(ddl: Ddl): EventStoreQueries =
+    override fun queries(ddl: Ddl): StoreQueryBindings =
         checkNotNull(checkNotNull(store.facet<StoreQueries>()).events(StoreQueryOptions.of(ddl)))
 
     override fun holdBuild(): AutoCloseable = holdWrites()

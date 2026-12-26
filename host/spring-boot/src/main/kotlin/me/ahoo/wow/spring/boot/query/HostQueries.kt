@@ -22,16 +22,12 @@ import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.backend.QueryBindings
 import me.ahoo.wow.query.engine.QueryEngine
 import me.ahoo.wow.query.events.UnpinnedEvents
-import me.ahoo.wow.query.index.QueryIndexPlan
 import me.ahoo.wow.query.memory.InMemoryEventQueryStorage
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
 import me.ahoo.wow.query.read.InProcessQueryApi
 import me.ahoo.wow.query.read.ReadModels
-import me.ahoo.wow.query.store.EventStoreQueries
-import me.ahoo.wow.query.store.QueryIndexReport
-import me.ahoo.wow.query.store.QueryStores
-import me.ahoo.wow.query.store.SnapshotStoreQueries
 import me.ahoo.wow.query.store.StoreQueries
+import me.ahoo.wow.query.store.StoreQueryBindings
 import me.ahoo.wow.query.store.StoreQueryOptions
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.state.StateReads
@@ -49,52 +45,36 @@ import org.springframework.beans.factory.SmartInitializingSingleton
 import java.util.concurrent.ConcurrentHashMap
 
 /**
+ * One store's query route for a model: the [store]'s name, its [queries] bindings and optional index management
+ * capability, and the index [ddl] that governs whether the host validates or builds its indexes.
+ */
+@InternalWowApi
+class StoreQueryRoute(
+    val store: String,
+    val queries: StoreQueryBindings,
+    val ddl: Ddl = Ddl.AUTO,
+) {
+    /** Whether the host builds and drops indexes on this route: the store manages them and its `ddl` creates. */
+    val buildsIndexes: Boolean get() = ddl.creates && queries.indexes != null
+}
+
+/**
  * The snapshot query backend of the node: the [bindings] of each aggregate type's backend and storage facts (null when
- * no backend serves the node's snapshots), and, for a backend the host manages, how it [prepare]s an aggregate's
- * storage and [manages][manageIndexes] its `x-wow-index` indexes and those of its access attributes at startup.
+ * no backend serves the node's snapshots), and, for stores the host manages, each served type's [StoreQueryRoute].
  */
 @InternalWowApi
 class SnapshotQueryBackend(
     val bindings: QueryBindings<AggregateType>?,
-    private val prepare: (AggregateType) -> Unit = {},
-    private val indexes: ((AggregateType, QueryIndexPlan) -> QueryIndexReport)? = null,
-    /** Whether the backend queries [AggregateType]'s snapshots: every type's, when it has [bindings]. */
-    private val serves: (AggregateType) -> Boolean = { bindings != null },
-    /** The store whose query bulkhead [AggregateType]'s snapshot queries run under; none for the application's own. */
-    private val store: (AggregateType) -> String? = { null },
-    /** What stands of a type's planned indexes, changing nothing ([SnapshotStoreQueries.inspectIndexes]). */
-    private val inspect: ((AggregateType, QueryIndexPlan) -> QueryIndexReport)? = null,
-    /** The drop of a type's managed indexes its plan does not name ([SnapshotStoreQueries.dropUnplannedIndexes]). */
-    private val drop: ((AggregateType, QueryIndexPlan) -> List<String>)? = null,
-    /** The index `ddl` of the store of [AggregateType]'s snapshot queries: whether the host builds its indexes. */
-    private val ddl: (AggregateType) -> Ddl = { Ddl.AUTO },
+    private val routes: ((AggregateType) -> StoreQueryRoute?)? = null,
 ) {
-    /** Whether the host manages this backend's indexes; an application's own backend manages its own. */
-    val managesIndexes: Boolean get() = bindings != null && indexes != null
-
     /** Whether the backend queries [type]'s snapshots: their store has a query backend. */
-    fun serves(type: AggregateType): Boolean = serves.invoke(type)
+    fun serves(type: AggregateType): Boolean = routes?.let { it(type) != null } ?: (bindings != null)
 
-    /** Makes sure [type]'s storage exists, so its facts are the storage's own. */
-    fun prepare(type: AggregateType) = prepare.invoke(type)
+    /** The host-managed route of [type]'s snapshot queries, or null for an application's own bindings or an unserved type. */
+    fun routeOf(type: AggregateType): StoreQueryRoute? = routes?.invoke(type)
 
     /** The store [type]'s snapshot queries run on, or null when the host does not know it. */
-    fun storeOf(type: AggregateType): String? = store.invoke(type)
-
-    /** Manages [plan], [type]'s indexes planned on its query model, as the `ddl` of its store says. */
-    fun manageIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport =
-        indexes?.invoke(type, plan) ?: QueryIndexReport.NONE
-
-    /** What stands of [plan], [type]'s planned indexes, changing nothing. */
-    fun inspectIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport =
-        inspect?.invoke(type, plan) ?: QueryIndexReport.NONE
-
-    /** Drops [type]'s managed indexes [plan] does not name, once it stands: their names. */
-    fun dropUnplannedIndexes(type: AggregateType, plan: QueryIndexPlan): List<String> =
-        drop?.invoke(type, plan).orEmpty()
-
-    /** The index `ddl` of the store of [type]'s snapshot queries. */
-    fun ddlOf(type: AggregateType): Ddl = ddl.invoke(type)
+    fun storeOf(type: AggregateType): String? = routeOf(type)?.store
 
     @InternalWowApi
     companion object {
@@ -102,38 +82,20 @@ class SnapshotQueryBackend(
         @JvmField
         val NONE: SnapshotQueryBackend = SnapshotQueryBackend(null)
 
-        /** The snapshot queries of one store ([StoreQueries.snapshots]), opened with the index [ddl], as a backend. */
-        fun of(queries: SnapshotStoreQueries, ddl: Ddl = Ddl.AUTO): SnapshotQueryBackend = SnapshotQueryBackend(
-            bindings = queries,
-            prepare = queries::prepare,
-            indexes = queries::manageIndexes.takeIf { queries.managesIndexes },
-            inspect = queries::inspectIndexes.takeIf { queries.managesIndexes },
-            drop = queries::dropUnplannedIndexes.takeIf { queries.managesIndexes },
-            ddl = { ddl },
-        )
-
         /**
-         * The backend of each aggregate type's snapshot store, [storeOf]: [backendOf] gives it, null
-         * when its store has none, whose snapshots are then not [serves]d and have no binding. [NONE] when no type's
-         * store has one.
+         * The route of each aggregate type's snapshot store: [routeOf] gives it, null when its store has none, whose
+         * snapshots are then not [serves]d and have no binding. [NONE] when no type's store has one.
          */
         fun routing(
             types: Collection<AggregateType>,
-            storeOf: (AggregateType) -> String? = { null },
-            backendOf: (AggregateType) -> SnapshotQueryBackend?,
+            routeOf: (AggregateType) -> StoreQueryRoute?,
         ): SnapshotQueryBackend {
-            if (types.none { backendOf(it) != null }) {
+            if (types.none { routeOf(it) != null }) {
                 return NONE
             }
             return SnapshotQueryBackend(
-                bindings = { type -> backendOf(type)?.bindings?.binding(type) },
-                prepare = { type -> backendOf(type)?.prepare(type) },
-                indexes = { type, plan -> backendOf(type)?.manageIndexes(type, plan) ?: QueryIndexReport.NONE },
-                serves = { type -> backendOf(type)?.serves(type) == true },
-                store = { type -> storeOf(type)?.takeIf { backendOf(type) != null } },
-                inspect = { type, plan -> backendOf(type)?.inspectIndexes(type, plan) ?: QueryIndexReport.NONE },
-                drop = { type, plan -> backendOf(type)?.dropUnplannedIndexes(type, plan).orEmpty() },
-                ddl = { type -> backendOf(type)?.ddlOf(type) ?: Ddl.NONE },
+                bindings = { type -> routeOf(type)?.queries?.binding(type) },
+                routes = routeOf,
             )
         }
     }
@@ -150,85 +112,51 @@ internal class MemoryQueries(
     private val queries: InMemoryQueryStorage?,
     private val scansEvents: Boolean,
 ) : StoreQueries {
-    override fun snapshots(options: StoreQueryOptions): SnapshotStoreQueries? = queries?.let { storage ->
-        object : SnapshotStoreQueries {
-            override fun binding(key: AggregateType): QueryBackendBinding<QueryBackend> = storage.binding(key)
-        }
-    }
+    override fun snapshots(options: StoreQueryOptions): StoreQueryBindings? =
+        queries?.let { storage -> StoreQueryBindings { storage.binding(it) } }
 
-    override fun events(options: StoreQueryOptions): EventStoreQueries? {
+    override fun events(options: StoreQueryOptions): StoreQueryBindings? {
         if (!scansEvents) return null
         val scanned = ConcurrentHashMap<String, InMemoryEventQueryStorage>()
-        return object : EventStoreQueries {
-            override fun binding(key: AggregateType): QueryBackendBinding<QueryBackend>? =
-                store.openedLog(key.context)?.let { log ->
-                    scanned.computeIfAbsent(key.context) { InMemoryEventQueryStorage.of(log) }.binding(key)
-                }
+        return StoreQueryBindings { key ->
+            store.openedLog(key.context)?.let { log ->
+                scanned.computeIfAbsent(key.context) { InMemoryEventQueryStorage.of(log) }.binding(key)
+            }
         }
     }
 }
 
 /**
- * The `events` query backend of the node: the [bindings] of each aggregate type's events backend and
- * storage facts, none for a type no backend serves (its events are then not queried), and the [store] its queries run
- * on, null for the application's own backend. For a store whose events queries manage indexes
- * ([me.ahoo.wow.query.store.EventStoreQueries]), how it [prepare]s a type's log and [manages][manageIndexes] the indexes of
- * its access attributes at startup. It is not itself [QueryBindings], so that it is never taken for the application's
- * snapshot bindings bean.
+ * The `events` query backend of the node: the [bindings] of each aggregate type's events backend and storage facts,
+ * none for a type no backend serves (its events are then not queried), and, for stores the host manages, each served
+ * type's [StoreQueryRoute]. It is not itself [QueryBindings], so that it is never taken for the application's snapshot
+ * bindings bean.
  */
 @InternalWowApi
 class EventQueryBackend(
-    private val store: (AggregateType) -> String? = { null },
-    private val prepare: (AggregateType) -> Unit = {},
-    private val indexes: ((AggregateType, QueryIndexPlan) -> QueryIndexReport)? = null,
-    /** Whether the store of [AggregateType]'s events queries manages their indexes, of those [indexes] serves: all. */
-    private val manages: (AggregateType) -> Boolean = { true },
-    /** What stands of the indexes of a type's access attributes on its log, changing nothing. */
-    private val inspect: ((AggregateType, QueryIndexPlan) -> QueryIndexReport)? = null,
-    /** The drop of the managed indexes of a type's log its plan does not name. */
-    private val drop: ((AggregateType, QueryIndexPlan) -> List<String>)? = null,
-    /** The index `ddl` of the store of [AggregateType]'s events queries: whether the host builds its indexes. */
-    private val ddl: (AggregateType) -> Ddl = { Ddl.AUTO },
+    private val routes: (AggregateType) -> StoreQueryRoute? = { null },
     val bindings: QueryBindings<AggregateType>,
 ) {
-    /** Whether the host manages this backend's indexes; an application's own backend manages its own. */
-    val managesIndexes: Boolean get() = indexes != null
-
-    /**
-     * Whether the host manages the indexes of [type]'s log: its events queries run on a store that manages them, not
-     * an index a Sink writes (Elasticsearch's), whose mapping indexes the attributes itself.
-     */
-    fun managesIndexes(type: AggregateType): Boolean = managesIndexes && manages(type)
-
     /** The binding of [type]'s events backend, or null when none serves them. */
     fun binding(type: AggregateType): QueryBackendBinding<QueryBackend>? = bindings.binding(type)
 
+    /** The host-managed route of [type]'s events queries, or null for an application's own backend or an unserved type. */
+    fun routeOf(type: AggregateType): StoreQueryRoute? = routes.invoke(type)
+
     /** The store [type]'s events queries run on, or null when the host does not know it. */
-    fun storeOf(type: AggregateType): String? = store.invoke(type)
-
-    /** Makes sure [type]'s log exists, so an index has a table or a collection to be on. */
-    fun prepare(type: AggregateType) = prepare.invoke(type)
-
-    /** Manages [plan], the indexes of [type]'s access attributes on its `events` model, as its store's `ddl` says. */
-    fun manageIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport =
-        indexes?.invoke(type, plan) ?: QueryIndexReport.NONE
-
-    /** What stands of [plan], the indexes of [type]'s access attributes on its log, changing nothing. */
-    fun inspectIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport =
-        inspect?.invoke(type, plan) ?: QueryIndexReport.NONE
-
-    /** Drops the managed indexes of [type]'s log [plan] does not name, once it stands: their names. */
-    fun dropUnplannedIndexes(type: AggregateType, plan: QueryIndexPlan): List<String> =
-        drop?.invoke(type, plan).orEmpty()
-
-    /** The index `ddl` of the store of [type]'s events queries. */
-    fun ddlOf(type: AggregateType): Ddl = ddl.invoke(type)
+    fun storeOf(type: AggregateType): String? = routeOf(type)?.store
 
     @InternalWowApi
     companion object {
         /** No backend: the node's events are not queried. */
         @JvmField
         val NONE: EventQueryBackend = EventQueryBackend { null }
+
+        /** The route of each aggregate type's events store: [routeOf] gives it, null when its store has none. */
+        fun routing(routeOf: (AggregateType) -> StoreQueryRoute?): EventQueryBackend = EventQueryBackend(
+            routes = routeOf,
+            bindings = { type -> routeOf(type)?.queries?.binding(type) },
+        )
     }
 }
 

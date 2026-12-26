@@ -264,12 +264,14 @@ class PostgresSnapshotQueryStorageTest {
             connection.createStatement().use { it.execute("DROP TABLE ${table.snapshot}") }
         }
         val store = PostgresStore(StoreConfig("removed", PostgresStoreProvider.TYPE), PostgresFixture.dataSource)
-        val queries = checkNotNull(checkNotNull(store.facet<StoreQueries>()).snapshots(StoreQueryOptions.DEFAULT))
-        queries.prepare(type)
-        queries.manageIndexes(type, plan).assert().isEqualTo(QueryIndexReport.NONE)
+        val indexes = checkNotNull(
+            checkNotNull(store.facet<StoreQueries>()).snapshots(StoreQueryOptions.DEFAULT)?.indexes,
+        )
+        indexes.prepare(type)
+        indexes.manage(type, plan).assert().isEqualTo(QueryIndexReport.NONE)
         // Read from the catalog alone: the removed table holds no index, and nothing is made for it.
-        queries.inspectIndexes(type, plan).missing.assert().hasSize(1)
-        queries.dropUnplannedIndexes(type, plan).assert().isEmpty()
+        indexes.inspect(type, plan).missing.assert().hasSize(1)
+        indexes.dropUnplanned(type, plan).assert().isEmpty()
         PostgresFixture.dataSource.connection.use { PostgresFormat.tableExists(it, table.base) }.assert().isFalse()
     }
 

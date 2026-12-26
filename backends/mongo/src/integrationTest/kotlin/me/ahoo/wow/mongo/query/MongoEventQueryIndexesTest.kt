@@ -178,11 +178,11 @@ class MongoEventQueryIndexesTest {
                 QueryIndexDeclaration.BUILT_IN_ACCESS
             val plan = QueryIndexPlan.of(schema(), declarations)
             recording.sent.clear()
-            val events = MongoQueries(store).events(StoreQueryOptions.DEFAULT)
-            events.manageIndexes(type, plan).created.assert().isNotEmpty()
+            val eventIndexes = checkNotNull(MongoQueries(store).events(StoreQueryOptions.DEFAULT).indexes)
+            eventIndexes.manage(type, plan).created.assert().isNotEmpty()
             // As it then stands, through the port: nothing missing, building or unplanned, and nothing to drop.
-            events.inspectIndexes(type, plan).assert().isEqualTo(QueryIndexReport.NONE)
-            events.dropUnplannedIndexes(type, plan).assert().isEmpty()
+            eventIndexes.inspect(type, plan).assert().isEqualTo(QueryIndexReport.NONE)
+            eventIndexes.dropUnplanned(type, plan).assert().isEmpty()
             // Listed from the primary, built at majority, each build waited for without a call's bound.
             val listing = recording.sent.first { it.name == "listIndexes" }
             listing.readPreference.assert().isNotEqualTo("secondaryPreferred")
