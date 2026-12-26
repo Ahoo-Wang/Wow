@@ -207,19 +207,13 @@ private class HostReadFreshnessSource(
 
     private fun sinkTypeOf(dataset: QueryDataset, bindings: QueryBindings<QueryDataset>?): String? {
         dataset.backend?.let { return it }
-        if (bindings is RoutingDatasetBindings) {
-            return bindings.providers.keys.singleOrNull()
-        }
-        return CLICKHOUSE_SINK
+        // Only host-managed RoutingDatasetBindings has a known sole provider; custom application bindings fail closed.
+        return (bindings as? RoutingDatasetBindings)?.providers?.keys?.singleOrNull()
     }
 
     private fun resolveSourceAggregate(sources: QueryDatasetSources, dataset: QueryDataset): AggregateType? = try {
         sources.sourceOf(dataset)?.aggregate
     } catch (_: IllegalArgumentException) {
         null
-    }
-
-    private companion object {
-        const val CLICKHOUSE_SINK: String = "clickhouse"
     }
 }

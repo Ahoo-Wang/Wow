@@ -161,17 +161,22 @@ class SnapshotMaintenance(
     /** The table records last seen, by store and aggregate type. */
     fun tables(): Map<Pair<String, AggregateType>, SnapshotTable> = tables.toMap()
 
-    /** Refreshes the cached table records read-only for standby freshness sampling without claiming or writing. */
-    internal suspend fun refreshTables() {
-        stored.forEach { (store, types) ->
-            val rebuilds = storeOf(store).rebuilds
-            types.forEach { type ->
-                val current = rebuilds.table(type)
-                if (current != null) {
-                    tables[store to type] = current
-                } else {
-                    tables.remove(store to type)
-                }
+    /** The snapshot store names managed by this maintenance. */
+    internal fun stores(): Set<String> = stored.keys
+
+    /**
+     * Refreshes the cached table records of [store] for standby freshness sampling without claiming or acquiring
+     * leases (a table read may still record the store's guarded `removed` mark as allowed by SPI).
+     */
+    internal suspend fun refreshTables(store: String) {
+        val types = stored[store] ?: return
+        val rebuilds = storeOf(store).rebuilds
+        types.forEach { type ->
+            val current = rebuilds.table(type)
+            if (current != null) {
+                tables[store to type] = current
+            } else {
+                tables.remove(store to type)
             }
         }
     }

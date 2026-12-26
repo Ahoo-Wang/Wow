@@ -87,7 +87,7 @@ class ReadFreshnessSampler(
     private val sampleTtl: Duration = interval * 3 + this.readTimeout
     private val headHistory = ConcurrentHashMap<GroupKey, ArrayDeque<HeadSample>>()
     private val groupSnapshots = ConcurrentHashMap<GroupKey, GroupSnapshot>()
-    private val standbyTables = ConcurrentHashMap<String, SampleStatus>()
+    private val standbyTables = ConcurrentHashMap<GroupKey, SampleStatus>()
     private val replicaSamples = ConcurrentHashMap<String, SampleStatus>()
     private val lastReplicaTrue = ConcurrentHashMap<String, Long>()
     private val failing = ConcurrentHashMap<String, Long>()
@@ -114,10 +114,10 @@ class ReadFreshnessSampler(
                     delay(interval)
                 }
             }
-            if (ctx.snapshotMaintenance != null) {
-                scope.launchLoop("freshness:tables:${ctx.context}") {
-                    reportRound("sample standby snapshot tables of ${ctx.context}") {
-                        sampleStandbyTables(ctx)
+            ctx.snapshotMaintenance?.stores()?.forEach { store ->
+                scope.launchLoop("freshness:tables:${ctx.context}:$store") {
+                    reportRound("sample standby snapshot tables of ${ctx.context}/$store") {
+                        sampleStandbyTables(ctx, store)
                     }
                     delay(interval)
                 }
@@ -148,8 +148,8 @@ class ReadFreshnessSampler(
                 ctx.logGroups.forEach { group ->
                     launch { sampleGroup(ctx, group) }
                 }
-                if (ctx.snapshotMaintenance != null) {
-                    launch { sampleStandbyTables(ctx) }
+                ctx.snapshotMaintenance?.stores()?.forEach { store ->
+                    launch { sampleStandbyTables(ctx, store) }
                 }
             }
             replicaProbes.forEach { (store, probe) ->
@@ -170,7 +170,7 @@ class ReadFreshnessSampler(
         val storeName = queryStore ?: targets.placementOf(type).query
         var signal = storeReplicaSignal(storeName)
         if (node.standby) {
-            val status = standbyTables[type.context]
+            val status = standbyTables[GroupKey(type.context, storeName)]
             if (status == null || !status.readable || isExpired(status.sampledAt)) {
                 signal = signal.merge(FreshnessSignal.UNKNOWN)
             } else if (maintenance.rebuilding(type)) {
@@ -248,24 +248,26 @@ class ReadFreshnessSampler(
 
     private fun lagSignal(snapshot: GroupSnapshot, subscriptionName: String): FreshnessSignal {
         val saved = snapshot.checkpoints[subscriptionName].orEmpty()
-        val reference = snapshot.referenceHeads
-        val reached = (0 until snapshot.partitions).all { partition ->
-            (saved[partition] ?: 0L) >= reference[partition]
+        val reachedReference = (0 until snapshot.partitions).all { partition ->
+            (saved[partition] ?: 0L) >= snapshot.referenceHeads[partition]
         }
-        return when {
-            reached -> FreshnessSignal.CURRENT
-            snapshot.hasFullWindow -> FreshnessSignal.LAGGING
-            else -> FreshnessSignal.UNKNOWN
+        if (!reachedReference) {
+            return if (snapshot.hasFullWindow) FreshnessSignal.LAGGING else FreshnessSignal.UNKNOWN
         }
+        val proof = snapshot.proofHeads ?: return FreshnessSignal.CURRENT
+        val reachedProof = (0 until snapshot.partitions).all { partition ->
+            (saved[partition] ?: 0L) >= proof[partition]
+        }
+        return if (reachedProof) FreshnessSignal.CURRENT else FreshnessSignal.UNKNOWN
     }
 
-    private suspend fun sampleStandbyTables(ctx: ContextNode) {
+    private suspend fun sampleStandbyTables(ctx: ContextNode, store: String) {
         if (isStopped() || !node.standby) return
         val maintenance = ctx.snapshotMaintenance ?: return
-        val ok = read("read snapshot tables of ${ctx.context}") {
-            maintenance.refreshTables()
+        val ok = read("read snapshot tables of ${ctx.context}/$store") {
+            maintenance.refreshTables(store)
         }
-        standbyTables[ctx.context] = SampleStatus(sampledAt = nanos(), readable = ok != null)
+        standbyTables[GroupKey(ctx.context, store)] = SampleStatus(sampledAt = nanos(), readable = ok != null)
     }
 
     private suspend fun sampleReplica(store: String, probe: suspend () -> Boolean) {
@@ -292,17 +294,18 @@ class ReadFreshnessSampler(
         val headsMap = read("read heads of ${ctx.context}/${group.store}") {
             group.log.heads((0 until partitions).toList())
         }
+        val headsAt = nanos()
+        val window = headsMap?.let {
+            val heads = LongArray(partitions) { partition -> it[partition] ?: 0L }
+            recordHeads(key, headsAt, heads)
+        }
         val checkpointsList = read("read checkpoints of ${ctx.context}/${group.store}") {
             checkpointsStore.list(checkpointGroup)
         }
-        val now = nanos()
-        if (headsMap == null || checkpointsList == null) {
-            groupSnapshots[key] = GroupSnapshot.unreadable(now)
+        if (window == null || checkpointsList == null) {
+            groupSnapshots[key] = GroupSnapshot.unreadable(nanos())
             return
         }
-
-        val heads = LongArray(partitions) { partition -> headsMap[partition] ?: 0L }
-        val (referenceHeads, hasFullWindow) = recordHeads(key, now, heads)
 
         val bySubscription = HashMap<String, MutableMap<Int, Long>>()
         checkpointsList.forEach { checkpoint ->
@@ -316,8 +319,9 @@ class ReadFreshnessSampler(
             sampledAt = nanos(),
             readable = true,
             partitions = partitions,
-            referenceHeads = referenceHeads,
-            hasFullWindow = hasFullWindow,
+            referenceHeads = window.referenceHeads,
+            proofHeads = window.proofHeads,
+            hasFullWindow = window.hasFullWindow,
             checkpoints = bySubscription,
             watchedSubscriptions = watched.keys.mapTo(HashSet()) { it.name },
             parkedReadable = parkedBySubscription != null,
@@ -333,11 +337,12 @@ class ReadFreshnessSampler(
             found.checkpoints to found.ledger
         }
 
-    private fun recordHeads(key: GroupKey, now: Long, heads: LongArray): Pair<LongArray, Boolean> {
+    private fun recordHeads(key: GroupKey, now: Long, heads: LongArray): HeadWindow {
         val deque = headHistory.computeIfAbsent(key) { ArrayDeque() }
         synchronized(deque) {
             deque.addLast(HeadSample(now, heads))
             val windowNanos = lagWindow.inWholeNanoseconds
+            val ttlNanos = sampleTtl.inWholeNanoseconds
             var referenceIndex = -1
             for (index in deque.indices) {
                 if (now - deque[index].at >= windowNanos) {
@@ -348,9 +353,13 @@ class ReadFreshnessSampler(
             }
             if (referenceIndex >= 0) {
                 repeat(referenceIndex) { deque.removeFirst() }
-                return deque.first().heads to true
+                val reference = deque.first()
+                val next = deque.getOrNull(1)
+                val gap = (now - reference.at > windowNanos + ttlNanos) ||
+                    (next != null && next.at - reference.at > ttlNanos)
+                return HeadWindow(reference.heads, if (gap) next?.heads else null, hasFullWindow = true)
             }
-            return deque.first().heads to false
+            return HeadWindow(deque.first().heads, proofHeads = null, hasFullWindow = false)
         }
     }
 
@@ -391,6 +400,11 @@ class ReadFreshnessSampler(
         val candidates = read("list parked subscriptions of ${ctx.context}/${group.store}") {
             ledger.parkedSubscriptions(watched.keys)
         } ?: return null
+        watched.keys.forEach { subscription ->
+            if (subscription !in candidates) {
+                failing.remove("check parked entries of ${subscription.context}/${subscription.name}")
+            }
+        }
         if (candidates.isEmpty()) return emptyMap()
         val parked = HashMap<String, Set<AggregateType>>()
         for (subscription in candidates) {
@@ -476,6 +490,8 @@ class ReadFreshnessSampler(
 
     private class HeadSample(val at: Long, val heads: LongArray)
 
+    private class HeadWindow(val referenceHeads: LongArray, val proofHeads: LongArray?, val hasFullWindow: Boolean)
+
     private class ParkedTypesResult(val readable: Boolean, val types: Set<AggregateType>)
 
     private class SampleStatus(val sampledAt: Long, val readable: Boolean)
@@ -485,6 +501,7 @@ class ReadFreshnessSampler(
         val readable: Boolean,
         val partitions: Int,
         val referenceHeads: LongArray,
+        val proofHeads: LongArray?,
         val hasFullWindow: Boolean,
         val checkpoints: Map<String, Map<Int, Long>>,
         val watchedSubscriptions: Set<String>,
@@ -497,6 +514,7 @@ class ReadFreshnessSampler(
                 readable = false,
                 partitions = 0,
                 referenceHeads = LongArray(0),
+                proofHeads = null,
                 hasFullWindow = false,
                 checkpoints = emptyMap(),
                 watchedSubscriptions = emptySet(),

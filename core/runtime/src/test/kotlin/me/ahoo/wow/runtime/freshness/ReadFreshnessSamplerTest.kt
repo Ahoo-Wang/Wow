@@ -44,7 +44,6 @@ import me.ahoo.wow.runtime.cluster.LIFECYCLE_BODIES
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
 import me.ahoo.wow.runtime.ledger.MaintenanceSkips
 import me.ahoo.wow.runtime.node.ContextBackends
-import me.ahoo.wow.runtime.node.LogGroupBackends
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.node.ServiceNodeOptions
 import me.ahoo.wow.runtime.snapshot.SnapshotOptions
@@ -57,17 +56,12 @@ import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.Partitioner
-import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
-import me.ahoo.wow.spi.snapshot.SnapshotStore
-import me.ahoo.wow.spi.snapshot.SnapshotTable
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -443,152 +437,6 @@ class ReadFreshnessSamplerTest {
             sampler.sample()
         }
 
-    @Test
-    fun `hung blocking store expires to UNKNOWN while healthy second group keeps sampling`(): Unit = runBlocking {
-        val logA = InMemoryEventLog(partitions = 1)
-        val blockA = AtomicBoolean(false)
-        val enteredBlock = CountDownLatch(1)
-        val releaseBlock = CountDownLatch(1)
-        val blockingLogA = object : EventLog by logA {
-            override suspend fun heads(partitions: Collection<Int>): Map<Int, Long?> {
-                if (blockA.get()) {
-                    enteredBlock.countDown()
-                    releaseBlock.await(10, TimeUnit.SECONDS)
-                }
-                return logA.heads(partitions)
-            }
-        }
-        val ledgerB = InMemoryFailureLedger()
-        val clockNanos = AtomicLong(0L)
-        val node = twoGroupNode(blockingLogA, InMemoryEventLog(partitions = 1), ledgerB)
-        val sampler = ReadFreshnessSampler(
-            node,
-            extraSubscriptions = { type -> if (type == cartType) listOf(CART_SINK) else listOf(SINK_SUB) },
-            interval = 20.milliseconds,
-            readTimeout = 10.milliseconds,
-            nanos = clockNanos::get,
-        )
-        try {
-            node.start(standby = true)
-            sampler.sample()
-            sampler.subscription(cartType, CART_SINK).assert().isEqualTo(FreshnessSignal.CURRENT)
-            sampler.subscription(orderType, SINK_SUB).assert().isEqualTo(FreshnessSignal.CURRENT)
-
-            // Block group A on a non-cancellable blocking call while starting isolated loops.
-            blockA.set(true)
-            sampler.start()
-            enteredBlock.await(5, TimeUnit.SECONDS).assert().isTrue()
-
-            // Advance clock past TTL (3 * 20ms + 10ms = 70ms): hung group A expires to UNKNOWN while still blocked!
-            clockNanos.addAndGet(100.milliseconds.inWholeNanoseconds)
-            sampler.subscription(cartType, CART_SINK).assert().isEqualTo(FreshnessSignal.UNKNOWN)
-
-            // Healthy group B continues sampling independently and observes a parked order immediately!
-            val parked = park(ledgerB, SINK_SUB, orderType.ref("t1", "o-hung"))
-            awaitSignal { sampler.subscription(orderType, SINK_SUB) == FreshnessSignal.HELD }
-            ledgerB.replace(parked, null)
-            awaitSignal { sampler.subscription(orderType, SINK_SUB) == FreshnessSignal.CURRENT }
-            // Group A is still hung -> still UNKNOWN.
-            sampler.subscription(cartType, CART_SINK).assert().isEqualTo(FreshnessSignal.UNKNOWN)
-        } finally {
-            releaseBlock.countDown()
-            sampler.close()
-            node.stop()
-        }
-    }
-
-    @Test
-    fun `standby node refreshes snapshot tables read-only and degrades to UNKNOWN when table read fails`(): Unit =
-        runBlocking {
-            val log = InMemoryEventLog(partitions = 1)
-            val checkpoints = InMemoryCheckpointStore()
-            val ledger = InMemoryFailureLedger()
-            val innerSnap = InMemorySnapshotStore()
-            val failTableRead = AtomicBoolean(false)
-            val snapStore = object : SnapshotStore by innerSnap {
-                override val rebuilds: SnapshotRebuildStore = object : SnapshotRebuildStore by innerSnap.rebuilds {
-                    override suspend fun table(type: AggregateType): SnapshotTable? {
-                        if (failTableRead.get()) throw StorageUnavailableException("table down")
-                        return innerSnap.rebuilds.table(type)
-                    }
-                }
-            }
-            val seq = append(log, cartType, "c-1", partitionHint = 0)
-            val targets = SnapshotTargets.single(snapStore, ContextBackends.DEFAULT_STORE)
-            val node = testNode(log, checkpoints, ledger, targets)
-            val sampler = ReadFreshnessSampler(node)
-            try {
-                node.start(standby = true)
-                sampler.sample()
-                sampler.snapshots(cartType).assert().isEqualTo(FreshnessSignal.REBUILDING)
-
-                // Simulate active node finishing backfill + seal + advancing checkpoint; standby refreshes -> CURRENT.
-                val current = checkNotNull(innerSnap.rebuilds.table(cartType))
-                innerSnap.rebuilds.replace(cartType, current, current.filled().finished()).assert().isTrue()
-                val group = CheckpointGroup.of(node.contexts.getValue(CONTEXT).group)
-                checkpoints.saveAll(group, listOf(Checkpoint.of(SystemSubscriptions.SNAPSHOT, seq.first, seq.second)))
-                sampler.sample()
-                sampler.snapshots(cartType).assert().isEqualTo(FreshnessSignal.CURRENT)
-
-                // Failing table read on standby degrades snapshots to UNKNOWN rather than serving stale CURRENT.
-                failTableRead.set(true)
-                sampler.sample()
-                sampler.snapshots(cartType).assert().isEqualTo(FreshnessSignal.UNKNOWN)
-            } finally {
-                node.stop()
-            }
-        }
-
-    private suspend fun awaitSignal(condition: () -> Boolean) {
-        val deadline = System.nanoTime() + 5.seconds.inWholeNanoseconds
-        while (System.nanoTime() < deadline) {
-            if (condition()) return
-            delay(15)
-        }
-        condition().assert().isTrue()
-    }
-
-    private fun twoGroupNode(logA: EventLog, logB: EventLog, ledgerB: FailureLedger): ServiceNode {
-        val cartModel = aggregate<CartState>(CONTEXT, "cart") {
-            initial { CartState() }
-            decide<OpenCart>(Creation.REQUIRED) { _, _ -> Decision.events(CartOpened()) }
-            evolve<CartOpened> { }
-        }
-        val orderModel = aggregate<OrderState>(CONTEXT, "order") {
-            initial { OrderState() }
-            decide<OpenOrder>(Creation.REQUIRED) { _, _ -> Decision.events(OrderOpened()) }
-            evolve<OrderOpened> { }
-        }
-        return ServiceNode(
-            service = "shop-service",
-            node = "n1",
-            address = "127.0.0.1:9090",
-            models = listOf(cartModel, orderModel),
-            manifest = shopManifest(),
-            backends = {
-                ContextBackends(
-                    log = logA,
-                    checkpoints = InMemoryCheckpointStore(),
-                    leases = InMemoryLeaseStore(),
-                    ledger = InMemoryFailureLedger(),
-                    snapshots = SnapshotTargets.single(InMemorySnapshotStore(), ContextBackends.DEFAULT_STORE),
-                    store = "store-a",
-                    groups = listOf(
-                        LogGroupBackends(
-                            store = "store-b",
-                            types = setOf(orderType),
-                            log = logB,
-                            checkpoints = InMemoryCheckpointStore(),
-                            ledger = ledgerB,
-                        ),
-                    ),
-                )
-            },
-            channel = LoopbackClusterChannel(),
-            options = ServiceNodeOptions(snapshots = SnapshotOptions(maintenanceInterval = 1.seconds)),
-        )
-    }
-
     private suspend fun assertTimeoutAndLedgerErrors(
         sampler: ReadFreshnessSampler,
         innerLedger: InMemoryFailureLedger,
@@ -761,7 +609,7 @@ class ReadFreshnessSamplerTest {
     class CartOpened
     class OrderOpened
 
-    private companion object {
+    internal companion object {
         const val CONTEXT = "shop"
         const val SINK_SUB = "wow.clickhouse-sink@2.order"
         const val CART_SINK = "wow.clickhouse-sink@2.cart"

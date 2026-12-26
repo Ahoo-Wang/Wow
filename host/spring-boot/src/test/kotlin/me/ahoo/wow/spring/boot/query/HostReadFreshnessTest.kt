@@ -27,6 +27,7 @@ import me.ahoo.wow.query.dataset.QueryDatasetLineage
 import me.ahoo.wow.query.dataset.QueryDatasetSource
 import me.ahoo.wow.query.dataset.QueryDatasetSources
 import me.ahoo.wow.query.dataset.QueryDatasets
+import me.ahoo.wow.query.dataset.RoutingDatasetBindings
 import me.ahoo.wow.query.freshness.ReadFreshnessSource
 import me.ahoo.wow.query.memory.InMemoryDatasetStorage
 import me.ahoo.wow.query.schema.QueryValueType
@@ -240,20 +241,23 @@ class HostReadFreshnessTest {
         fun testDatasetVisibility(): DatasetVisibility = DatasetVisibility { _, _ -> true }
 
         @Bean
-        fun testDatasetBindings(): QueryBindings<QueryDataset> = object : QueryBindings<QueryDataset>, QueryDatasetSources {
-            private val storage = InMemoryDatasetStorage()
+        fun testDatasetBindings(): QueryBindings<QueryDataset> {
+            val delegate = object : QueryBindings<QueryDataset>, QueryDatasetSources {
+                private val storage = InMemoryDatasetStorage()
 
-            override fun binding(key: QueryDataset): QueryBackendBinding<QueryBackend>? = storage.binding(key)
+                override fun binding(key: QueryDataset): QueryBackendBinding<QueryBackend>? = storage.binding(key)
 
-            override fun sourceOf(dataset: QueryDataset): QueryDatasetSource? = when (dataset.name) {
-                SINK_DATASET.name -> QueryDatasetSource.of(
-                    description = "bank__account__state_flat",
-                    aggregate = AggregateType(BANK, "account"),
-                    id = "id",
-                    tenant = "tenant_id",
-                )
-                else -> null
+                override fun sourceOf(dataset: QueryDataset): QueryDatasetSource? = when (dataset.name) {
+                    SINK_DATASET.name -> QueryDatasetSource.of(
+                        description = "bank__account__state_flat",
+                        aggregate = AggregateType(BANK, "account"),
+                        id = "id",
+                        tenant = "tenant_id",
+                    )
+                    else -> null
+                }
             }
+            return RoutingDatasetBindings.of(mapOf("clickhouse" to delegate))
         }
 
         @Bean

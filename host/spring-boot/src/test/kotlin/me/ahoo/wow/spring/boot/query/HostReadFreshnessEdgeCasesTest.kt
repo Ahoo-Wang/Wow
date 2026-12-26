@@ -152,6 +152,22 @@ class HostReadFreshnessEdgeCasesTest {
     }
 
     @Test
+    fun `custom application dataset QueryBindings fails closed to unknown even when ClickHouse sink is caught up`() {
+        val host = startHost(
+            "wow.stores.main.type" to "memory",
+            "wow.log.store" to "main",
+            sources = listOf(HostTestApp::class.java, CustomDatasetBindingsBeans::class.java),
+        )
+        host.use {
+            val sampler = host.context.getBean(ReadFreshnessSampler::class.java)
+            runBlocking { sampler.sample() }
+            // Unwrapped application QueryBindings<QueryDataset> (not RoutingDatasetBindings) must fail closed to
+            // unknown instead of falsely inheriting the ClickHouse sink's caught-up current status (F8).
+            assertDatasetFreshness(host, "custom_app_dataset", "unknown")
+        }
+    }
+
+    @Test
     fun `parked snapshot aggregate answers behind and recovers to current over HTTP`() {
         val host = startHost(
             "wow.stores.main.type" to "memory",
@@ -216,6 +232,8 @@ class HostReadFreshnessEdgeCasesTest {
     ) {
         val ctx = host.node.contexts.getValue(BANK)
         runBlocking {
+            // Deterministically record head=0 at t=0 before appending so the background loop never races the test.
+            sampler.sample()
             val ref = account.ref("default", "lag-account")
             val partition = Partitioner.partitionOf(ref, ctx.backends.log.partitions)
             val outcome = ctx.backends.log.append(
@@ -460,9 +478,9 @@ class HostReadFreshnessEdgeCasesTest {
     }
 
     @Configuration(proxyBeanMethods = false)
-    class LagDatasetBeans {
+    class CustomDatasetBindingsBeans {
         @Bean
-        fun datasets(): QueryDatasets = QueryDatasets(listOf(LAG_DATASET))
+        fun datasets(): QueryDatasets = QueryDatasets(listOf(CUSTOM_DATASET))
 
         @Bean
         fun datasetVisibility(): DatasetVisibility = DatasetVisibility { _, _ -> true }
@@ -471,17 +489,65 @@ class HostReadFreshnessEdgeCasesTest {
         fun datasetBindings(): QueryBindings<QueryDataset> = object : QueryBindings<QueryDataset>, QueryDatasetSources {
             private val storage = InMemoryDatasetStorage()
             override fun binding(key: QueryDataset): QueryBackendBinding<QueryBackend>? = storage.binding(key)
-            override fun sourceOf(dataset: QueryDataset): QueryDatasetSource? =
-                if (dataset.name == LAG_DATASET.name) {
-                    QueryDatasetSource.of(
-                        description = "bank__account__state_flat",
-                        aggregate = AggregateType(BANK, "account"),
-                        id = "id",
-                        tenant = "tenant_id",
-                    )
-                } else {
-                    null
+            override fun sourceOf(dataset: QueryDataset): QueryDatasetSource =
+                QueryDatasetSource.of(
+                    description = "custom_warehouse_account",
+                    aggregate = AggregateType(BANK, "account"),
+                    id = "id",
+                    tenant = "tenant_id",
+                )
+        }
+
+        @Bean
+        @Primary
+        fun sinkCheckpoints(): SinkCheckpoints = object : SinkCheckpoints {
+            override suspend fun hasAdvanced(type: AggregateType, processor: String): Boolean = false
+            override fun processorOf(type: AggregateType, sinkType: String): String? =
+                if (sinkType == "clickhouse" && type == AggregateType(BANK, "account")) "wow.clickhouse-sink@2" else null
+        }
+
+        companion object {
+            val CUSTOM_DATASET: QueryDataset = QueryDataset.of(AggregateType(BANK, "custom_app_dataset")) {
+                tenant("tenant_id")
+                identity("id")
+                lineage(QueryDatasetLineage.DECLARED)
+                storage(InMemoryDatasetStorage.binding("custom_app_dataset"))
+                listOf("id", "tenant_id").forEach { name ->
+                    field(name) {
+                        types(QueryValueType.STRING)
+                        nullable(false)
+                    }
                 }
+            }
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    class LagDatasetBeans {
+        @Bean
+        fun datasets(): QueryDatasets = QueryDatasets(listOf(LAG_DATASET))
+
+        @Bean
+        fun datasetVisibility(): DatasetVisibility = DatasetVisibility { _, _ -> true }
+
+        @Bean
+        fun datasetBindings(): QueryBindings<QueryDataset> {
+            val chDelegate = object : QueryBindings<QueryDataset>, QueryDatasetSources {
+                private val storage = InMemoryDatasetStorage()
+                override fun binding(key: QueryDataset): QueryBackendBinding<QueryBackend>? = storage.binding(key)
+                override fun sourceOf(dataset: QueryDataset): QueryDatasetSource? =
+                    if (dataset.name == LAG_DATASET.name) {
+                        QueryDatasetSource.of(
+                            description = "bank__account__state_flat",
+                            aggregate = AggregateType(BANK, "account"),
+                            id = "id",
+                            tenant = "tenant_id",
+                        )
+                    } else {
+                        null
+                    }
+            }
+            return RoutingDatasetBindings.of(mapOf("clickhouse" to chDelegate))
         }
 
         @Bean
