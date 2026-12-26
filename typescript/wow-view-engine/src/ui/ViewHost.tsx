@@ -97,8 +97,11 @@ export interface ViewHostProps {
    */
   entities?: readonly EntityBinding[];
   /**
-   * Custom table/card cell renderers keyed by field name, composed cleanly
-   * with entity chips and per-workbench `record.renderCell`.
+   * Custom table/card cell renderers keyed by field name across definitions,
+   * applied on every record surface under this host (workbench, dashboard
+   * record panel, and embed) and composed cleanly with entity chips and
+   * per-workbench `record.renderCell`. An object entry `{ render, text? }`
+   * also supplies the plain-text reading for CSV exports.
    */
   cellRenderers?: HostCellRenderers;
   /**

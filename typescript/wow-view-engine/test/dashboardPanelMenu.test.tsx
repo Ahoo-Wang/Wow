@@ -35,16 +35,19 @@ import {
   type DashboardPanel,
   type DashboardRuntime,
   type DashboardViewConfig,
+  type DataViewDefinition,
   type ViewInstance,
   type ViewScope,
   type ViewSource,
 } from '../src/index.js';
-import { DashboardWorkbench } from '../src/ui/index.js';
+import { memorySource } from '../src/testing/index.js';
+import { DashboardWorkbench, ViewHost } from '../src/ui/index.js';
 import {
   analysisConfig,
   dashboardConfig,
   ordersDefinition,
   overviewDefinition,
+  recordConfig,
   testSource,
   resourcesOf,
 } from './fixtures.js';
@@ -244,6 +247,101 @@ describe('导出数据… on a record panel (D22 运维)', () => {
     const off = open({ features: { export: false } });
     await waitFor(() => expect(screen.getByRole('table')).toBeTruthy());
     expect(await items(off.user, 'Pending')).toEqual(['Refresh this panel']);
+  });
+
+  it('uses ViewHost cellRenderers { render, text } on both panel screen cells and CSV export (#11319)', async () => {
+    const createObjectURL = stubObjectUrls();
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    const base = ordersDefinition();
+    const definition: DataViewDefinition = {
+      ...base,
+      fields: [
+        ...base.fields,
+        { name: 'reasons', label: 'Reasons', kind: 'array' },
+      ],
+    };
+    const panelView: ViewInstance = {
+      ...pending,
+      config: recordConfig({
+        table: { columns: [{ field: 'id' }, { field: 'reasons' }] },
+      }),
+    };
+    const board: ViewInstance = {
+      id: 'overview-1',
+      definitionId: 'overview',
+      title: 'Operations',
+      scope: 'shared',
+      revision: '1',
+      config: dashboardConfig({
+        panels: [panel({ title: 'Pending', instanceId: panelView.id })],
+      }),
+    };
+    const rows = [
+      {
+        id: 'o-1',
+        warehouse: 'CN',
+        status: 'PENDING',
+        amount: 10,
+        reasons: [{ summary: 'Approved by Alice' }],
+      },
+      {
+        id: 'o-2',
+        warehouse: 'US',
+        status: 'PENDING',
+        amount: 20,
+        reasons: [],
+      },
+    ];
+    const engine = new ViewEngine({
+      resources: [
+        { definition, source: memorySource(rows) },
+        { definition: overviewDefinition(), source: memorySource([]) },
+      ],
+      store: new MemoryViewStore({ instances: [panelView, board] }),
+    });
+    render(
+      <ViewHost
+        engine={engine}
+        cellRenderers={{
+          reasons: {
+            render: cell => {
+              const list = cell.value as Array<{ summary: string }>;
+              if (!Array.isArray(list) || list.length === 0) return null;
+              return (
+                <span data-slot="panel-custom-reasons">
+                  {list.map(item => item.summary).join('; ')}
+                </span>
+              );
+            },
+            text: value => {
+              const list = value as Array<{ summary: string }>;
+              if (!Array.isArray(list) || list.length === 0) return '';
+              return list.map(item => item.summary).join('; ');
+            },
+          },
+        }}
+      >
+        <DashboardWorkbench definitionId="overview" instanceId="overview-1" />
+      </ViewHost>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByText('Approved by Alice')).toBeTruthy(),
+    );
+    expect(screen.queryByText(/items?/i)).toBeNull();
+
+    await user.click(await menuButton('Pending'));
+    const menu = await screen.findByRole('menu');
+    await user.click(
+      within(menu).getByRole('menuitem', { name: 'Export data…' }),
+    );
+    const dialog = await screen.findByRole('dialog', { name: 'Export' });
+    await user.click(within(dialog).getByRole('button', { name: 'Export' }));
+    await waitFor(() => expect(createObjectURL).toHaveBeenCalledTimes(1));
+    const blob = createObjectURL.mock.calls[0][0];
+    expect(await blob.text()).toBe(
+      'Order,Reasons\r\no-1,Approved by Alice\r\no-2,\r\n',
+    );
   });
 });
 

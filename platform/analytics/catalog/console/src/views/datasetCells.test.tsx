@@ -11,8 +11,8 @@
  * limitations under the License.
  */
 
-import { screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DatasetApproval } from "@/generated/index.ts";
 import type { Locale } from "@/i18n.tsx";
 import {
@@ -165,5 +165,49 @@ describe("the optional state.requestReasons list column (#11294)", () => {
     expect(cardSpan.className).toContain("line-clamp-3");
     expect(cardSpan.className).toContain("whitespace-pre-wrap");
     expect(cardSpan.className).not.toContain("truncate");
+  });
+
+  async function exportCsvText(locale: Locale): Promise<string> {
+    const blobs: Blob[] = [];
+    const createObjectURL = vi.fn((blob: Blob) => {
+      blobs.push(blob);
+      return "blob:datasets";
+    });
+    const revokeObjectURL = vi.fn();
+    Object.assign(URL, { createObjectURL, revokeObjectURL });
+
+    await renderDatasetsWithReasonsColumn(locale);
+    const exportLabel = locale === "zh-CN" ? "导出" : "Export";
+    fireEvent.click(screen.getByRole("button", { name: exportLabel }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: exportLabel }));
+    await waitFor(() => expect(blobs).toHaveLength(1));
+    return await blobs[0].text();
+  }
+
+  it("exports localized English approval sentences in CSV instead of item counts (#11319)", async () => {
+    const csv = await exportCsvText("en");
+    const lines = csv.replace(/^\uFEFF/, "").split("\r\n");
+
+    expect(lines.slice(1, 5)).toEqual([
+      "shop.empty_reasons,Empty reasons,",
+      "shop.multiple_reasons,Multiple reasons,The join of m exempts row-level access policy (REFERENCE_ONLY) on shop.member. Every publication takes an approver (wow.analytics.catalog.require-publication-approval).",
+      "shop.null_reasons,,",
+      "shop.single_reason,Single reason,Column masked_phone computes from sensitive values (c.phone (display)).",
+    ]);
+    expect(csv).not.toMatch(/\d+\s+items?/i);
+  });
+
+  it("exports localized Chinese approval sentences in CSV instead of item counts (#11319)", async () => {
+    const csv = await exportCsvText("zh-CN");
+    const lines = csv.replace(/^\uFEFF/, "").split("\r\n");
+
+    expect(lines.slice(1, 5)).toEqual([
+      "shop.empty_reasons,Empty reasons,",
+      "shop.multiple_reasons,Multiple reasons,连接 m 豁免了 shop.member 的行级访问策略（REFERENCE_ONLY）。 此目录的每次发布都需要审批（wow.analytics.catalog.require-publication-approval）。",
+      "shop.null_reasons,,",
+      "shop.single_reason,Single reason,列 masked_phone 基于敏感值计算（c.phone (脱敏显示)）。",
+    ]);
+    expect(csv).not.toMatch(/\d+\s*项/);
   });
 });

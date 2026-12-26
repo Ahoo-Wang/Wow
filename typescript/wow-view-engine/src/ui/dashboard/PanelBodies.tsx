@@ -54,6 +54,7 @@ import { AnalysisEmpty } from '../analysis/EmptyResult.js';
 import { drawnResult, groupsLeftOut } from '../analysis/resultDrawn.js';
 import { RecordTable } from '../record/RecordTable.js';
 import { RecordKanban, recordResultLayout } from '../record/RecordKanban.js';
+import { useHostRenderCell } from '../record/hostCellRenderers.js';
 import { kanbanMove } from '../actions/kanbanMove.js';
 import { RecordPagination } from '../record/RecordPagination.js';
 import { useActionSurface } from '../actions/ActionSurface.js';
@@ -174,6 +175,7 @@ export function RecordPanel({
   const kanban = useRecordKanban(runtime);
   const layout = recordResultLayout(table, kanban, state?.result?.config);
   const messages = useViewMessages();
+  const renderCell = useHostRenderCell();
   // What an empty panel says: a queue narrowed by its view, the board or
   // the page is empty of what it asks for, not of records altogether.
   const emptyHint = emptyHintOf(useFilterEditor(runtime));
@@ -210,6 +212,7 @@ export function RecordPanel({
         <RecordKanban
           table={table}
           kanban={kanban}
+          renderCell={renderCell}
           emptyDescription={messages.label(emptyHint)}
           rowActions={surface.row}
           // A read-only board's panel moves nothing, as it acts on nothing.
@@ -222,6 +225,7 @@ export function RecordPanel({
       ) : (
         <RecordTable
           table={table}
+          renderCell={renderCell}
           selectable={bulk !== undefined}
           scrolls={false}
           holdEnd={false}

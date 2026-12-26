@@ -4721,7 +4721,10 @@ interface HierarchySpec {
 }
 
 // @public
-export type HostCellRenderers = Readonly<Record<string, (cell: RecordCell) => ReactNode>>;
+export type HostCellRenderers = Readonly<Record<string, ((cell: RecordCell) => ReactNode) | {
+    readonly render: (cell: RecordCell) => ReactNode;
+    readonly text?: (value: unknown, column: RecordColumnView, row: RecordData) => string | undefined;
+}>>;
 
 // @public
 export type HostColorMode = ColorMode | 'host';
