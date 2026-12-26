@@ -262,19 +262,13 @@ export function frozenSampleErrors(files, version) {
   if (!base) throw new Error(`not a version: ${version}`);
   return files.flatMap(({ filename, previous_filename, status }) => {
     if (status === 'added' || status === 'copied') return [];
-    const paths =
-      previous_filename && previous_filename !== filename
-        ? [previous_filename, filename]
-        : [filename];
-    for (const path of paths) {
-      const match = FROZEN_SAMPLE.exec(path);
-      if (!match) continue;
-      const release = parseVersion(match[1]);
-      if (compareVersions(base, release) >= 0) {
-        return `${path}: frozen sample under frozen/${match[1]}/ cannot be changed, renamed or removed once the base is ${match[1]} or later (base is ${version}).`;
-      }
-    }
-    return [];
+    const path =
+      status === 'renamed' ? (previous_filename ?? filename) : filename;
+    const match = FROZEN_SAMPLE.exec(path);
+    if (!match) return [];
+    const release = parseVersion(match[1]);
+    if (compareVersions(base, release) < 0) return [];
+    return `${path}: frozen sample under frozen/${match[1]}/ cannot be changed, renamed or removed once the base is ${match[1]} or later (base is ${version}).`;
   });
 }
 
@@ -309,7 +303,6 @@ function main() {
   );
   if (verdict === 'refused') refuse(message);
   if (verdict === 'lowered') print('warning', message);
-  frozenSampleErrors(files, version).forEach(refuse);
 
   const github = path =>
     JSON.parse(
@@ -330,6 +323,24 @@ function main() {
       );
     }
   };
+
+  if (
+    files.some(
+      ({ filename, previous_filename }) =>
+        FROZEN_SAMPLE.test(filename) ||
+        (previous_filename && FROZEN_SAMPLE.test(previous_filename)),
+    )
+  )
+    asking('base version', () => {
+      const { content } = github(
+        `contents/gradle.properties?ref=${encodeURIComponent(base.ref)}`,
+      );
+      const text = Buffer.from(content, 'base64').toString('utf8');
+      const match = /^version=(.*)$/m.exec(text);
+      if (!match)
+        throw new Error('base gradle.properties has no version property');
+      frozenSampleErrors(files, match[1].trim()).forEach(refuse);
+    });
 
   const unsaid = unsaidLimits(files, pr.body);
   const where = new Set(

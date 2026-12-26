@@ -17,6 +17,7 @@ import io.mockk.mockk
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.Causation
@@ -26,6 +27,8 @@ import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FunctionInfo
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.result.Hop
+import me.ahoo.wow.api.result.TransformedFrom
+import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.api.subscribe.CommandReceipt
 import me.ahoo.wow.api.subscribe.ExecutionId
 import me.ahoo.wow.runtime.cluster.ClusterCodec
@@ -119,12 +122,24 @@ class FrozenWireShapesGuardTest {
                 requestId = "req-3",
                 ref = REF,
                 body = linkedMapOf("amount" to 30),
+                expectedVersion = 3,
                 causation = CAUSATION,
                 operator = OPERATOR,
                 scope = Scope("u-42", "sp-1"),
                 headers = linkedMapOf("app_id" to "teller-app"),
+                caller = Caller.of(
+                    tenantId = "t1",
+                    scope = Scope(null, "sp-1"),
+                    subject = "alice",
+                    crossScope = true,
+                    attributes = linkedMapOf("role" to listOf("teller")),
+                    service = true,
+                    tenantLevel = true,
+                ),
+                assigned = true,
+                decidedAt = 1_760_950_800_123L,
             ),
-            replyTo = ReplyTo.of("bank", EXECUTION),
+            replyTo = ReplyTo.of("bank", EXECUTION, committed = true),
             actingTenant = "t1",
             target = TargetScope.of("t2", Scope("u-target", "sp-target")),
             relayed = true,
@@ -151,6 +166,13 @@ class FrozenWireShapesGuardTest {
                 function = FunctionInfo(FunctionKind.COMMAND, "bank", "account", "Withdraw"),
                 version = 4,
                 signalTime = 1_760_950_800_042L,
+            ).copyWith(
+                duplicate = true,
+                results = linkedMapOf("receipt" to "ok"),
+                derived = listOf("c-5"),
+                transformedFrom = TransformedFrom("bank.account.LegacyWithdraw", "legacy-1"),
+                chainEnded = true,
+                pending = listOf(Hop.snapshot("bank")),
             ),
             causation = CAUSATION,
             executionId = EXECUTION,
@@ -169,7 +191,12 @@ class FrozenWireShapesGuardTest {
             commandId = "c-4",
             commandType = "bank.account.Withdraw",
             ref = REF,
-            error = ErrorInfo("bank.account.insufficient-balance", "The balance is 20."),
+            error = ErrorInfo.of(
+                code = "bank.account.insufficient-balance",
+                message = "The balance is 20.",
+                violations = listOf(Violation.of("amount", "max", "Exceeds balance")),
+                extensions = linkedMapOf("balance" to 20),
+            ),
             causation = CAUSATION,
             executionId = EXECUTION,
             operator = OPERATOR,
@@ -188,17 +215,24 @@ class FrozenWireShapesGuardTest {
             commandType = "bank.account.Withdraw",
             commitTime = 1_760_950_800_000L,
             events = listOf(
-                StateEventPayload("bank.account.Withdrawn", 1, WowJson.mapper.readTree("""{"amount":30}""")),
+                StateEventPayload(
+                    "bank.account.Withdrawn",
+                    1,
+                    WowJson.mapper.readTree("""{"amount":30}"""),
+                    index = 2,
+                ),
             ),
             state = PublishedState(4, "43bfa906ccc015f9", WowJson.mapper.readTree("""{"balance":70}""")),
             scope = Scope("u-42", "sp-1"),
-            deleted = false,
+            deleted = true,
             access = linkedMapOf("region" to "eu", "tiers" to listOf("gold", "vip"), "empty" to null),
             causation = CAUSATION,
             headers = linkedMapOf("app_id" to "teller-app"),
             operator = OPERATOR,
             transport = Transport(wait = WAIT, trace = linkedMapOf("traceparent" to "00-se-01")),
+            imported = true,
             accessVersion = 4,
+            accessEpoch = 2,
         )
 
         fun sampleStateEventMessage(): TopicMessage = EnvelopeCodec.placed(sampleStateEventRecord(), partitions = 8)

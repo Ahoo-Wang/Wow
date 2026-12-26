@@ -38,7 +38,7 @@
         "body" : {
           "amount" : 30
         },
-        "expectedVersion" : null,
+        "expectedVersion" : 3,
         "scope" : {
           "ownerId" : "u-42",
           "spaceId" : "sp-1"
@@ -67,9 +67,22 @@
             "id" : "tr-9"
           },
           "version" : 1,
-          "committed" : false
+          "committed" : true
         },
-        "caller" : null,
+        "caller" : {
+          "tenantId" : "t1",
+          "scope" : {
+            "ownerId" : null,
+            "spaceId" : "sp-1"
+          },
+          "subject" : "alice",
+          "crossScope" : true,
+          "attributes" : {
+            "role" : [ "teller" ]
+          },
+          "service" : true,
+          "tenantLevel" : true
+        },
         "actingTenant" : "t1",
         "target" : {
           "tenantId" : "t2",
@@ -79,7 +92,8 @@
           }
         },
         "relayed" : true,
-        "assigned" : false
+        "assigned" : true,
+        "decidedAt" : 1760950800123
       },
       "transport" : {
         "wait" : {
@@ -152,14 +166,23 @@
           },
           "status" : "succeeded",
           "version" : 4,
-          "duplicate" : false,
+          "duplicate" : true,
           "error" : null,
-          "results" : { },
-          "derived" : [ ],
+          "results" : {
+            "receipt" : "ok"
+          },
+          "derived" : [ "c-5" ],
           "signalTime" : 1760950800042,
-          "transformedFrom" : null,
-          "chainEnded" : false,
-          "pending" : [ ]
+          "transformedFrom" : {
+            "command" : "bank.account.LegacyWithdraw",
+            "aggregateId" : "legacy-1"
+          },
+          "chainEnded" : true,
+          "pending" : [ {
+            "stage" : "handled",
+            "context" : "bank",
+            "subscription" : "wow.snapshot"
+          } ]
         },
         "causation" : {
           "correlationId" : "c-1",
@@ -238,8 +261,14 @@
         "error" : {
           "code" : "bank.account.insufficient-balance",
           "message" : "The balance is 20.",
-          "violations" : [ ],
-          "extensions" : { }
+          "violations" : [ {
+            "path" : "amount",
+            "code" : "max",
+            "message" : "Exceeds balance"
+          } ],
+          "extensions" : {
+            "balance" : 20
+          }
         },
         "causation" : {
           "correlationId" : "c-1",
@@ -308,7 +337,8 @@
           "revision" : 1,
           "body" : {
             "amount" : 30
-          }
+          },
+          "index" : 2
         } ],
         "state" : {
           "version" : 4,
@@ -321,14 +351,14 @@
           "ownerId" : "u-42",
           "spaceId" : "sp-1"
         },
-        "deleted" : false,
+        "deleted" : true,
         "access" : {
           "region" : "eu",
           "tiers" : [ "gold", "vip" ],
           "empty" : null
         },
         "accessVersion" : 4,
-        "accessEpoch" : 0,
+        "accessEpoch" : 2,
         "causation" : {
           "correlationId" : "c-1",
           "causationId" : "bank.transfer/t1/tr-9@1"
@@ -340,7 +370,8 @@
           "id" : "u-42",
           "tenantId" : "t1",
           "actedElsewhere" : true
-        }
+        },
+        "imported" : true
       },
       "transport" : {
         "wait" : {

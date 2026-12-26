@@ -422,6 +422,7 @@ function prSafety({
   fork = false,
   sizes = {},
   reads = {},
+  baseVersion,
 }) {
   const dir = mkdtempSync(join(tmpdir(), 'pr-safety-'));
   const pull = 'api repos/o/r/pulls/7';
@@ -449,6 +450,11 @@ function prSafety({
         { files },
       ]),
     ),
+    ...(baseVersion && {
+      'api repos/o/r/contents/gradle.properties?ref=release%2F10.x': {
+        content: Buffer.from(`version=${baseVersion}\n`).toString('base64'),
+      },
+    }),
     ...(sizes.fork && {
       [`api repos/o/r/compare/release%2F10.x...${sha}?per_page=1`]: {
         merge_base_commit: { sha: 'fork' },
@@ -682,7 +688,7 @@ test('frozen/<x.Y.0>/ samples cannot be changed, renamed or removed once base is
     [
       { filename: sample, previous_filename: renamedOut, status: 'renamed' },
       '10.0.0',
-      1,
+      0,
     ],
     [{ filename: sample, status: 'removed' }, '10.0.0-rc.32', 0],
     [{ filename: sample, status: 'removed' }, '10.0.0', 1],
@@ -706,15 +712,27 @@ test('frozen/<x.Y.0>/ samples cannot be changed, renamed or removed once base is
     );
   }
 
-  // Wired into pr-safety.sh -> pr-rules.mjs main(): a released 9.0.0 sample is refused on current base.
-  const old = {
-    ...filesOf({ 'core/runtime/src/test/resources/frozen/9.0.0/a.json': 2 })[0],
+  // Wired into pr-safety.sh -> pr-rules.mjs main(), reading live base.ref gradle.properties and failing closed.
+  const touched = {
+    ...filesOf({ [sample]: 2 })[0],
     status: 'modified',
   };
-  const refused = prSafety({ pages: [[old]], body: '' });
+  assert.equal(
+    prSafety({ pages: [[touched]], body: '', baseVersion: '10.0.0-rc.32' })
+      .status,
+    0,
+  );
+  const refused = prSafety({
+    pages: [[touched]],
+    body: '',
+    baseVersion: '10.0.0',
+  });
   assert.equal(refused.status, 1);
   assert.match(
     refused.commands.join(),
-    /^::error title=PR Safety::core\/runtime\/src\/test\/resources\/frozen\/9\.0\.0\/a\.json: frozen sample under frozen\/9\.0\.0\//,
+    /^::error title=PR Safety::core\/runtime\/src\/test\/resources\/frozen\/10\.0\.0\/runtime-wire\.json: frozen sample under frozen\/10\.0\.0\//,
   );
+  const missing = prSafety({ pages: [[touched]], body: '' });
+  assert.equal(missing.status, 1);
+  assert.match(missing.commands.join(), /^::error .*Re-run this check/);
 });
