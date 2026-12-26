@@ -15,9 +15,10 @@ package me.ahoo.wow.manifest.tools.schema
 
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.annotation.QueryIndex
-import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.Schema
 import me.ahoo.wow.manifest.SchemaDialect
 import me.ahoo.wow.manifest.SchemaDialect.Role
+import me.ahoo.wow.manifest.Schemas
 import me.ahoo.wow.spi.json.query.SnapshotFields
 import java.security.MessageDigest
 
@@ -140,23 +141,19 @@ internal object QueryIndexes {
         if (!key.startsWith(STATE_PREFIX)) return false
         val segments = key.removePrefix(STATE_PREFIX).split('.')
         if (segments.any { it.isEmpty() }) return false
-        return holds(defs[stateKey], segments, defs, 0)
+        return holds(Schemas(defs)[stateKey], segments, 0)
     }
 
     /** Whether [schema] holds the property path [segments]. */
-    private fun holds(schema: Any?, segments: List<String>, defs: Map<String, Any?>, depth: Int): Boolean {
-        if (schema !is Map<*, *> || depth > MAX_SCHEMA_DEPTH) return false
+    private fun holds(schema: Schema?, segments: List<String>, depth: Int): Boolean {
+        if (schema == null || depth > MAX_SCHEMA_DEPTH) return false
         if (segments.isEmpty()) return true
         val next = depth + 1
-        (schema["\$ref"] as? String)?.let { ref ->
-            if (holds(defs[Manifest.schemaKey(ref)], segments, defs, next)) return true
-        }
-        val property = (schema["properties"] as? Map<*, *>)?.get(segments.first())
-        if (property != null && holds(property, segments.drop(1), defs, next)) return true
-        if (holds(schema["items"], segments, defs, next)) return true
-        return AT_PATH.any { keyword ->
-            (schema[keyword] as? List<*>).orEmpty().any { holds(it, segments, defs, next) }
-        }
+        if (holds(schema.target, segments, next)) return true
+        val property = schema.properties[segments.first()]
+        if (property != null && holds(property, segments.drop(1), next)) return true
+        if (holds(schema.items, segments, next)) return true
+        return (schema.prefixItems + schema.parts + schema.alternatives).any { holds(it, segments, next) }
     }
 
     /**

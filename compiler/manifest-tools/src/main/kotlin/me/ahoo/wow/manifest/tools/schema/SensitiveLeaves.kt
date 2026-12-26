@@ -13,17 +13,15 @@
 
 package me.ahoo.wow.manifest.tools.schema
 
+import me.ahoo.wow.manifest.Additional
+import me.ahoo.wow.manifest.Schema
 import me.ahoo.wow.manifest.SchemaDialect
 import me.ahoo.wow.manifest.SchemaDialect.Role
+import me.ahoo.wow.manifest.Schemas
 import me.ahoo.wow.manifest.SensitiveSchemas
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.ANY_OF
-import me.ahoo.wow.manifest.tools.schema.SchemaShapes.BRANCHES
-import me.ahoo.wow.manifest.tools.schema.SchemaShapes.CONTAINED
-import me.ahoo.wow.manifest.tools.schema.SchemaShapes.NULL_SCHEMA
-import me.ahoo.wow.manifest.tools.schema.SchemaShapes.PREFIX_ITEMS
-import me.ahoo.wow.manifest.tools.schema.SchemaShapes.PROPERTIES
+import me.ahoo.wow.manifest.tools.schema.SchemaShapes.ONE_OF
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.REF
-import me.ahoo.wow.manifest.tools.schema.SchemaShapes.refKey
 
 /**
  * The places of a schema that hold a `@Sensitive` value (`x-wow-sensitive`), each by its path in the value the schema
@@ -42,90 +40,81 @@ import me.ahoo.wow.manifest.tools.schema.SchemaShapes.refKey
  * one, so a value moved from one position to another is reported though an older reader still masks it.
  */
 internal class SensitiveLeaves(private val defs: Map<String, Any?>) {
+    private val schemas = Schemas(defs)
+
     /** The places of the schema [ref] refers to. */
-    fun of(ref: String): Set<String> = buildSet { walk(mapOf(REF to ref), "", emptySet()) }
+    fun of(ref: String): Set<String> = buildSet { walk(schemas.of(mapOf(REF to ref)), "", emptySet()) }
 
     /**
      * The places of the properties of the schema [ref] refers to, each with whether it is write-only
      * ([SensitiveSchemas.writeOnly]), named as [of] names a sensitive one (#7711): what a reader of each side removes.
      * Below a write-only property nothing is a place: its value is never given.
      */
-    fun writeOnly(ref: String): Map<String, Boolean> = buildMap { properties(mapOf(REF to ref), "", emptySet()) }
+    fun writeOnly(ref: String): Map<String, Boolean> =
+        buildMap { properties(schemas.of(mapOf(REF to ref)), "", emptySet()) }
 
-    private fun MutableMap<String, Boolean>.properties(node: Any?, path: String, entered: Set<String>) {
-        val schema = node as? Map<*, *> ?: return
-        refKey(schema)?.let { key -> if (key !in entered) properties(defs[key], path, entered + key) }
-        (schema[PROPERTIES] as? Map<*, *>)?.forEach { (name, property) ->
-            val place = join(path, "$name")
-            val writeOnly = SensitiveSchemas.writeOnly(property, defs)
+    private fun MutableMap<String, Boolean>.properties(schema: Schema?, path: String, entered: Set<String>) {
+        if (schema == null) return
+        schema.refKey?.let { key -> if (key !in entered) properties(schemas[key], path, entered + key) }
+        schema.properties.forEach { (name, property) ->
+            val place = join(path, name)
+            val writeOnly = SensitiveSchemas.writeOnly(property.tree, defs)
             put(place, getOrDefault(place, false) || writeOnly)
             if (!writeOnly) properties(property, place, entered)
         }
-        CONTAINED.forEach { (keyword, mark) -> properties(schema[keyword], "$path$mark", entered) }
-        BRANCHES.forEach { keyword ->
-            val members = schema[keyword] as? List<*> ?: return@forEach
-            members.forEachIndexed { index, member ->
-                val at = when (keyword) {
-                    PREFIX_ITEMS -> "$path[$index]"
-                    in ALTERNATIVES -> alternativePlace(schema, keyword, path, member, index)
-                    else -> path
-                }
-                properties(member, at, entered)
-            }
-        }
+        properties(schema.items, "$path[]", entered)
+        (schema.additional as? Additional.Of)?.let { properties(it.schema, "$path{}", entered) }
+        schema.parts.forEach { properties(it, path, entered) }
+        propertiesAlternatives(schema.anyOf, ANY_OF, path, entered)
+        propertiesAlternatives(schema.oneOf, ONE_OF, path, entered)
+        schema.prefixItems.forEachIndexed { index, member -> properties(member, "$path[$index]", entered) }
     }
 
-    /** An alternative's place, as [alternatives] names it: a nullable value's one schema in place. */
-    private fun alternativePlace(schema: Map<*, *>, keyword: String, path: String, member: Any?, index: Int): String {
-        val alternatives = schema[keyword] as? List<*> ?: return path
-        val values = alternatives.filterNot { it == NULL_SCHEMA }
-        if (keyword == ANY_OF && values.size == 1 && alternatives.size == 2) return path
-        return join(path, "$keyword[${refKey(member) ?: index}]")
-    }
-
-    private fun MutableSet<String>.walk(node: Any?, path: String, entered: Set<String>) {
-        val schema = node as? Map<*, *> ?: return
-        if (schema.containsKey(QueryKeywords.SENSITIVE_KEYWORD)) {
-            add(path)
-            return
-        }
-        // Below a key no walk reads (#7691), marked so that no property's name, a query path segment, can spell it.
-        SensitiveSchemas.unread(schema, defs).forEach { key -> add("$path<$key>") }
-        refKey(schema)?.let { key -> if (key !in entered) walk(defs[key], path, entered + key) }
-        (schema[PROPERTIES] as? Map<*, *>)?.forEach { (name, property) -> walk(property, join(path, "$name"), entered) }
-        CONTAINED.forEach { (keyword, mark) -> walk(schema[keyword], "$path$mark", entered) }
-        BRANCHES.forEach { keyword -> branches(schema, keyword, path, entered) }
-    }
-
-    /**
-     * The places of the schemas [schema] lists under [keyword] ([BRANCHES]): an alternative's by its own name, a
-     * tuple's position by its index, and any other list's in place, as `allOf`'s members are.
-     */
-    private fun MutableSet<String>.branches(schema: Map<*, *>, keyword: String, path: String, entered: Set<String>) {
-        val members = schema[keyword] as? List<*> ?: return
-        if (keyword in ALTERNATIVES) {
-            alternatives(schema, keyword, path, entered)
-        } else {
-            members.forEachIndexed { index, member ->
-                walk(member, if (keyword == PREFIX_ITEMS) "$path[$index]" else path, entered)
-            }
-        }
-    }
-
-    private fun MutableSet<String>.alternatives(
-        schema: Map<*, *>,
+    private fun MutableMap<String, Boolean>.propertiesAlternatives(
+        alternatives: List<Schema>,
         keyword: String,
         path: String,
         entered: Set<String>,
     ) {
-        val alternatives = schema[keyword] as? List<*> ?: return
-        val values = alternatives.filterNot { it == NULL_SCHEMA }
+        val singleNullable = keyword == ANY_OF && alternatives.size == 2 &&
+            alternatives.count { !it.isNullAlternative } == 1
+        alternatives.forEachIndexed { index, member ->
+            val at = if (singleNullable) path else join(path, "$keyword[${member.refKey ?: index}]")
+            properties(member, at, entered)
+        }
+    }
+
+    private fun MutableSet<String>.walk(schema: Schema?, path: String, entered: Set<String>) {
+        if (schema == null) return
+        if (QueryKeywords.SENSITIVE_KEYWORD in schema.tree) {
+            add(path)
+            return
+        }
+        // Below a key no walk reads (#7691), marked so that no property's name, a query path segment, can spell it.
+        SensitiveSchemas.unread(schema.tree, defs).forEach { key -> add("$path<$key>") }
+        schema.refKey?.let { key -> if (key !in entered) walk(schemas[key], path, entered + key) }
+        schema.properties.forEach { (name, property) -> walk(property, join(path, name), entered) }
+        walk(schema.items, "$path[]", entered)
+        (schema.additional as? Additional.Of)?.let { walk(it.schema, "$path{}", entered) }
+        schema.parts.forEach { walk(it, path, entered) }
+        walkAlternatives(schema.anyOf, ANY_OF, path, entered)
+        walkAlternatives(schema.oneOf, ONE_OF, path, entered)
+        schema.prefixItems.forEachIndexed { index, member -> walk(member, "$path[$index]", entered) }
+    }
+
+    private fun MutableSet<String>.walkAlternatives(
+        alternatives: List<Schema>,
+        keyword: String,
+        path: String,
+        entered: Set<String>,
+    ) {
+        val values = alternatives.filterNot { it.isNullAlternative }
         if (keyword == ANY_OF && values.size == 1 && alternatives.size == 2) {
             walk(values.single(), path, entered)
             return
         }
         alternatives.forEachIndexed { index, alternative ->
-            walk(alternative, join(path, "$keyword[${refKey(alternative) ?: index}]"), entered)
+            walk(alternative, join(path, "$keyword[${alternative.refKey ?: index}]"), entered)
         }
     }
 

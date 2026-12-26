@@ -14,10 +14,12 @@
 package me.ahoo.wow.manifest.tools.schema
 
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.manifest.Additional
 import me.ahoo.wow.manifest.ContextManifest
-import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.Schema
 import me.ahoo.wow.manifest.SchemaDialect
 import me.ahoo.wow.manifest.SchemaDialect.Role
+import me.ahoo.wow.manifest.Schemas
 import me.ahoo.wow.manifest.SensitiveSchemas
 import me.ahoo.wow.manifest.tools.codegen.ManifestPayload
 import me.ahoo.wow.spi.access.AccessValues
@@ -53,10 +55,6 @@ import me.ahoo.wow.spi.json.query.SnapshotFields
  */
 internal object QueryAliasPlaces {
     private const val REF = "\$ref"
-    private const val PROPERTIES = "properties"
-    private const val ITEMS = "items"
-    private const val MAP_VALUES = "additionalProperties"
-    private const val DEPRECATED = "deprecated"
     private const val KEY = "{key}"
     internal val AT_PATH = SchemaDialect.keywords(Role.POSITION, Role.PART, Role.ALTERNATIVE)
     private const val EVENT_BODIES = "${EventStreamFields.EVENTS}.${EventFields.BODY}"
@@ -103,14 +101,16 @@ internal object QueryAliasPlaces {
         models(contexts).associate { it.label to it.system }
 
     /** Where the query models of [contexts] would refuse an alias, each by its payload and places. */
-    fun problems(contexts: List<ContextManifest>, defs: Map<String, Any?>): List<String> =
-        models(contexts).flatMap { model ->
+    fun problems(contexts: List<ContextManifest>, defs: Map<String, Any?>): List<String> {
+        val schemas = Schemas(defs)
+        return models(contexts).flatMap { model ->
             val aliases = Aliases(model.system, model.ignoredRoot)
             model.roots.forEach { root ->
-                Walk(defs, aliases, root.where).walk(mapOf(REF to root.ref), root.path)
+                Walk(schemas, aliases, root.where).walk(schemas.of(mapOf(REF to root.ref)), root.path)
             }
             aliases.problems().map { "${model.label}: $it" }
         }.distinct()
+    }
 
     /** The failure of [problems]: each place, what it failed, and the way out. */
     fun problem(problems: List<String>): String =
@@ -198,35 +198,35 @@ internal object QueryAliasPlaces {
         }
     }
 
-    /** A walk of one schema through [defs], each field and alias it meets told to [aliases], with [where]. */
-    private class Walk(private val defs: Map<String, Any?>, private val aliases: Aliases, private val where: String?) {
+    /** A walk of one schema through [schemas], each field and alias it meets told to [aliases], with [where]. */
+    private class Walk(private val schemas: Schemas, private val aliases: Aliases, private val where: String?) {
         private val walking = ArrayList<String>()
 
-        fun walk(node: Any?, path: String) {
-            val schema = node as? Map<*, *> ?: return
+        fun walk(schema: Schema?, path: String) {
+            if (schema == null) return
             aliases.field(path)
             (schema[QueryKeywords.ALIAS_KEYWORD] as? List<*>)?.forEach { alias ->
                 aliases.met(alias.toString(), path, where)
             }
-            if (schema[DEPRECATED] == true) {
+            if (schema.words.deprecated) {
                 aliases.deprecated(path, where)
             }
-            (schema[REF] as? String)?.takeIf(Manifest::isSchemaRef)?.let(Manifest::schemaKey)?.let { key ->
+            schema.refKey?.let { key ->
                 // Below a recursive reference the reader reads nothing.
                 if (key !in walking) {
                     walking += key
-                    walk(defs[key], path)
+                    walk(schemas[key], path)
                     walking.removeAt(walking.lastIndex)
                 }
             }
-            (schema[PROPERTIES] as? Map<*, *>)?.forEach { (name, property) ->
-                if (!SensitiveSchemas.writeOnly(property, defs) && QueryField.isSegment(name.toString())) {
+            schema.properties.forEach { (name, property) ->
+                if (!SensitiveSchemas.writeOnly(property.tree, schemas.defs) && QueryField.isSegment(name)) {
                     walk(property, "$path.$name")
                 }
             }
-            walk(schema[ITEMS], path)
-            walk(schema[MAP_VALUES], "$path.$KEY")
-            AT_PATH.forEach { branch -> (schema[branch] as? List<*>)?.forEach { walk(it, path) } }
+            walk(schema.items, path)
+            (schema.additional as? Additional.Of)?.let { walk(it.schema, "$path.$KEY") }
+            (schema.prefixItems + schema.parts + schema.alternatives).forEach { walk(it, path) }
         }
     }
 }

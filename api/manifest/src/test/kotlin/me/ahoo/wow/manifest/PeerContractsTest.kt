@@ -202,7 +202,7 @@ class PeerContractsTest {
     @Test
     fun `the classes of a context should be its commands' and events'`() {
         val contract = PeerContracts.contractOf(listOf(fragment()))
-        PeerContracts.classesOf(contract.contexts.single(), contract.defs).assert()
+        PeerContracts.classesOf(contract.contexts.single(), contract.schemas).assert()
             .containsExactly("sample.CreateCart", "sample.AddItem", "sample.CartCreated", "sample.ItemAdded")
     }
 
@@ -305,7 +305,7 @@ class PeerContractsTest {
             "secret" to "shop.Secret",
             published = listOf(PublishedManifest("secret", "t", includeState = false)),
         )
-        PeerContracts.viewsOf(context, defs, "shop.contract").assert()
+        PeerContracts.viewsOf(context, Schemas(defs), "shop.contract").assert()
             .isEqualTo(mapOf("order" to "shop.api.OrderView", "cart" to "shop.api.CartStateView"))
     }
 
@@ -325,7 +325,7 @@ class PeerContractsTest {
             "shop.api.orderCreated" to mapOf("type" to "object", CLASS_KEYWORD to "shop.api.orderCreated"),
             "Moved" to mapOf("type" to "object", CLASS_KEYWORD to "Moved"),
         )
-        PeerContracts.viewsOf(scattered, defs, "shop.contract").assert()
+        PeerContracts.viewsOf(scattered, Schemas(defs), "shop.contract").assert()
             .isEqualTo(mapOf("order" to "shop.contract.OrderStateView"))
         assertThrows<IllegalStateException> { PeerContracts.contractPackageOf(scattered, emptyMap()) }
             .message.assert().isEqualTo(
@@ -340,9 +340,11 @@ class PeerContractsTest {
         assertThrows<IllegalStateException> {
             PeerContracts.viewsOf(
                 shared,
-                mapOf(
-                    "shop.order" to fields + (CLASS_KEYWORD to "shop.OrderState"),
-                    "shop.copy" to fields + (CLASS_KEYWORD to "shop.OrderState"),
+                Schemas(
+                    mapOf(
+                        "shop.order" to fields + (CLASS_KEYWORD to "shop.OrderState"),
+                        "shop.copy" to fields + (CLASS_KEYWORD to "shop.OrderState"),
+                    ),
                 ),
                 "shop.contract",
             )
@@ -352,13 +354,15 @@ class PeerContractsTest {
         assertThrows<IllegalStateException> {
             PeerContracts.viewsOf(
                 clash,
-                mapOf(
-                    "shop.order" to fields + (CLASS_KEYWORD to "shop.a.OrderState"),
-                    "shop.other" to fields + (CLASS_KEYWORD to "shop.b.OrderState"),
-                    "shop.api.orderCreated" to mapOf("type" to "object", CLASS_KEYWORD to "shop.api.orderCreated"),
-                    "shop.api.otherCreated" to mapOf("type" to "object", CLASS_KEYWORD to "shop.api.otherCreated"),
+                Schemas(
+                    mapOf(
+                        "shop.order" to fields + (CLASS_KEYWORD to "shop.a.OrderState"),
+                        "shop.other" to fields + (CLASS_KEYWORD to "shop.b.OrderState"),
+                        "shop.api.orderCreated" to mapOf("type" to "object", CLASS_KEYWORD to "shop.api.orderCreated"),
+                        "shop.api.otherCreated" to mapOf("type" to "object", CLASS_KEYWORD to "shop.api.otherCreated"),
+                    ),
                 ),
-                "shop.contract"
+                "shop.contract",
             )
         }.message.assert().contains("would both be viewed as shop.api.OrderStateView")
     }
@@ -492,7 +496,7 @@ class PeerContractsTest {
             "shop.cart" to mapOf("type" to "object", "properties" to mapOf("id" to mapOf("type" to "string"))),
         )
         assertThrows<IllegalStateException> {
-            PeerContracts.viewsOf(noClass, defs, "sample")
+            PeerContracts.viewsOf(noClass, Schemas(defs), "sample")
         }.message.assert().contains("shop.cart", CLASS_KEYWORD)
     }
 
@@ -530,7 +534,7 @@ class PeerContractsTest {
             "directRef" to "shop.DirectRefState",
             "emptyRefAllOf" to "shop.EmptyRefAllOfState",
         )
-        PeerContracts.viewsOf(context, defs, "shop.contract").assert().isEqualTo(
+        PeerContracts.viewsOf(context, Schemas(defs), "shop.contract").assert().isEqualTo(
             mapOf(
                 "allOf" to "shop.contract.AllOfStateView",
                 "nestedAllOf" to "shop.contract.NestedAllOfStateView",
@@ -565,7 +569,7 @@ class PeerContractsTest {
             "missing" to "shop.MissingState",
             "cycle" to "shop.CycleA",
         )
-        PeerContracts.viewsOf(context, defs, "shop.contract").assert().isEmpty()
+        PeerContracts.viewsOf(context, Schemas(defs), "shop.contract").assert().isEmpty()
     }
 
     @Test

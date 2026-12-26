@@ -23,6 +23,7 @@ import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.EventManifest
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.Schemas
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.manifest.tools.codegen.ContractSources
@@ -587,6 +588,38 @@ class StateViewDefaultsTest {
         StateViewDefaults.hasDefault(null).assert().isFalse()
         StateViewDefaults.hasDefault("not-a-map").assert().isFalse()
         StateViewDefaults.hasDefault(mapOf("default" to "x")).assert().isTrue()
+    }
+
+    @Test
+    fun `resolves cyclic, missing, and nullable oneOf enum defaults`() {
+        val cycleDefs = Schemas(
+            mapOf(
+                "shop.Loop" to mapOf("\$ref" to Manifest.schemaRef("shop.Loop")),
+                "shop.Color" to mapOf("type" to "string", "enum" to listOf("RED", "BLUE")),
+            ),
+        )
+        val enumType = StateViewSources.Type("shop.Color", nullable = true)
+        StateViewDefaults.render(
+            mapOf("\$ref" to Manifest.schemaRef("shop.Loop"), "default" to "RED"),
+            enumType,
+            cycleDefs,
+            emptySet(),
+        ) { "\"$it\"" }.assert().isNull()
+        StateViewDefaults.render(
+            mapOf("\$ref" to Manifest.schemaRef("shop.Missing"), "default" to "RED"),
+            enumType,
+            cycleDefs,
+            emptySet(),
+        ) { "\"$it\"" }.assert().isNull()
+        StateViewDefaults.render(
+            mapOf(
+                "oneOf" to listOf(mapOf("type" to "null"), mapOf("\$ref" to Manifest.schemaRef("shop.Color"))),
+                "default" to "BLUE",
+            ),
+            enumType,
+            cycleDefs,
+            emptySet(),
+        ) { "\"$it\"" }.assert().isEqualTo("shop.Color.BLUE")
     }
 
     @OptIn(ExperimentalCompilerApi::class)

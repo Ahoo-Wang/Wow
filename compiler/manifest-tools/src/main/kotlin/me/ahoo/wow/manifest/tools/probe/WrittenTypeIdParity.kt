@@ -15,7 +15,7 @@ package me.ahoo.wow.manifest.tools.probe
 
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.SchemaDialect
-import me.ahoo.wow.manifest.schemaClassName
+import me.ahoo.wow.manifest.Schemas
 import me.ahoo.wow.manifest.tools.model.TypeIds
 import me.ahoo.wow.manifest.tools.model.WrittenModel
 import me.ahoo.wow.manifest.tools.model.WrittenModels
@@ -71,11 +71,12 @@ internal object WrittenTypeIdParity {
         defs: Map<String, Any?>,
         loadOrNull: (String) -> Class<*>?,
     ): Map<String, Class<*>> = buildMap {
+        val schemas = Schemas(defs)
         for (ref in refs) {
             if (!Manifest.isSchemaRef(ref)) continue
             val key = Manifest.schemaKey(ref)
             if (key in this) continue
-            val binary = schemaClassName(ref, defs) ?: continue
+            val binary = schemas.classNameOf(key) ?: continue
             loadOrNull(binary)?.let { put(key, it) }
         }
     }

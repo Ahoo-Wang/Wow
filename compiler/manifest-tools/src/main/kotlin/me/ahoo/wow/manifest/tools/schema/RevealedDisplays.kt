@@ -15,6 +15,7 @@ package me.ahoo.wow.manifest.tools.schema
 
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.SchemaWalk
+import me.ahoo.wow.manifest.Schemas
 import me.ahoo.wow.manifest.SensitiveSchemas
 
 /**
@@ -26,7 +27,6 @@ import me.ahoo.wow.manifest.SensitiveSchemas
  */
 internal object RevealedDisplays {
     private const val DISPLAY = "display"
-    private const val LEVEL = "level"
 
     /** A problem for each stream of [contract] declared to reveal its `DISPLAY` values that publishes none. */
     fun problems(contract: Manifest): List<String> = contract.contexts.flatMap { context ->
@@ -34,7 +34,7 @@ internal object RevealedDisplays {
             val aggregate = context.aggregates.firstOrNull { it.name == stream.aggregate } ?: return@mapNotNull null
             val refs = listOfNotNull(aggregate.state.schema.takeIf { stream.includeState }) +
                 aggregate.events.map { it.schema }
-            if (refs.any { holdsDisplay(it, contract.defs) }) {
+            if (refs.any { holdsDisplay(it, contract.schemas) }) {
                 null
             } else {
                 "${context.name}.${aggregate.name} declares @AggregateRoot(revealsDisplay = true), but its published " +
@@ -46,22 +46,20 @@ internal object RevealedDisplays {
     }
 
     /** Whether the schema [ref] points to marks a `DISPLAY` value in its subschemas or referenced definitions (#7798). */
-    private fun holdsDisplay(ref: String, defs: Map<String, Any?>): Boolean {
-        if (!Manifest.isSchemaRef(ref)) return false
-        val root = defs[Manifest.schemaKey(ref)] ?: return false
-        val visitedDefs = mutableSetOf<String>()
+    private fun holdsDisplay(ref: String, schemas: Schemas): Boolean {
+        val root = schemas.at(ref) ?: return false
+        val visitedDefs = mutableSetOf(Manifest.schemaKey(ref))
         fun visit(current: Any?): Boolean = when (current) {
             is Map<*, *> -> {
-                val sensitive = current[QueryKeywords.SENSITIVE_KEYWORD]
-                if (sensitive != null) {
-                    (sensitive as? Map<*, *>)?.get(LEVEL) == DISPLAY
+                val schema = schemas.of(current)
+                if (QueryKeywords.SENSITIVE_KEYWORD in schema.tree) {
+                    schema.wow.sensitive?.level == DISPLAY
                 } else {
-                    current.entries.any { (key, value) ->
-                        val name = key.toString()
+                    schema.tree.entries.any { (name, value) ->
                         if (name in SensitiveSchemas.REFERENCES) {
                             value is String && Manifest.isSchemaRef(value) &&
                                 Manifest.schemaKey(value).let { target ->
-                                    target in defs && visitedDefs.add(target) && visit(defs[target])
+                                    target in schemas && visitedDefs.add(target) && visit(schemas[target]?.tree)
                                 }
                         } else {
                             SchemaWalk.children(name, value).any(::visit)
@@ -72,6 +70,6 @@ internal object RevealedDisplays {
             is List<*> -> current.any(::visit)
             else -> false
         }
-        return visit(root)
+        return visit(root.tree)
     }
 }

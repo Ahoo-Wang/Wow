@@ -15,7 +15,7 @@ package me.ahoo.wow.manifest.tools.compat
 
 import me.ahoo.wow.manifest.EventManifest
 import me.ahoo.wow.manifest.Manifest
-import me.ahoo.wow.manifest.schemaClassName
+import me.ahoo.wow.manifest.Schemas
 import me.ahoo.wow.manifest.tools.Changes
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes
 import tools.jackson.core.JacksonException
@@ -164,7 +164,7 @@ internal fun Changes.floorRaised(
             "stream ${topics.joinToString(", ")} carries, raised from $was to $now: a consumer that takes this api " +
             "parks its records published at $from for good, as nothing on the event's class upgrades them. Write " +
             "the @Upgrade functions of ${current.name} from $from in the companion object of " +
-            "${schemaClassName(current.schema, schemas.currentDefs)?.replace('$', '.') ?: "the event's class"}, " +
+            "${Schemas(schemas.currentDefs).classNameAt(current.schema)?.replace('$', '.') ?: "the event's class"}, " +
             "in its api module, not in the domain module",
     )
 }

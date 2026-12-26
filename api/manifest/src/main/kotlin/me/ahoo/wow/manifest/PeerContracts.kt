@@ -168,17 +168,12 @@ object PeerContracts {
      * The `<State>View` of each state of [context] an api module generates, by aggregate name: the binary name
      * `<package>.<State>View`, its package the one the aggregate's command and event classes share, else the context's
      * [contractPackage] (`wow { contractPackage }` of its domain module), its name the state class's simple name
-     * followed by `View` (from its `x-wow-class` in [defs]). A state the contract withholds (its stream
+     * followed by `View` (from its `x-wow-class` in [schemas]). A state the contract withholds (its stream
      * published without it) has none, nor has a state of no field.
      *
      * @throws IllegalStateException when two aggregates share a state, or two states would have one view name: a
      *   view is of one aggregate.
      */
-    @InternalWowApi
-    fun viewsOf(context: ContextManifest, defs: Map<String, Any?>, contractPackage: String): Map<String, String> =
-        viewsOf(context, Schemas(defs), contractPackage)
-
-    /** Typed-schema overload of [viewsOf]. */
     @InternalWowApi
     fun viewsOf(context: ContextManifest, schemas: Schemas, contractPackage: String): Map<String, String> {
         val withheld = context.published.filterNot { it.includeState }.map { it.aggregate }.toSet()
@@ -257,13 +252,6 @@ object PeerContracts {
     ): List<String> = context.aggregates.flatMap { aggregate ->
         classesOf(aggregate, schemas)
     }.distinct()
-
-    /** The binary names (`x-wow-class` in [defs]) of the classes of [context]'s commands and events. */
-    @InternalWowApi
-    fun classesOf(
-        context: ContextManifest,
-        defs: Map<String, Any?>,
-    ): List<String> = classesOf(context, Schemas(defs))
 
     /**
      * The contract the api module [owner] carries: of the contexts of the domain modules' [contracts], those whose

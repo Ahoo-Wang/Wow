@@ -198,8 +198,8 @@ class CommandReferencesTest {
 
     @Test
     fun `a name should be itself, and a reference one Manifest decides its command`() {
-        val reserveDefs = mapOf(
-            "ordering.ReserveStock" to mapOf("type" to "object", CLASS_KEYWORD to "inventory.api.ReserveStock")
+        val reserveDefs = Schemas(
+            mapOf("ordering.ReserveStock" to mapOf("type" to "object", CLASS_KEYWORD to "inventory.api.ReserveStock"))
         )
         CommandReferences(emptyList(), sentByClass).wireNameOf("inventory.stock.Reserve").assert()
             .isEqualTo("inventory.stock.Reserve")
@@ -210,8 +210,8 @@ class CommandReferencesTest {
             sentByClass
         ).wireNameOf(ref("ordering.ReserveStock"), reserveDefs).assert().isNull()
         val (lifecycleName, lifecycleClass) = Lifecycle.COMMANDS.entries.first()
-        val lifecycleDefs = mapOf(
-            "ordering.Lifecycle" to mapOf("type" to "object", CLASS_KEYWORD to lifecycleClass.name)
+        val lifecycleDefs = Schemas(
+            mapOf("ordering.Lifecycle" to mapOf("type" to "object", CLASS_KEYWORD to lifecycleClass.name))
         )
         CommandReferences(emptyList(), sentByClass).wireNameOf(ref("ordering.Lifecycle"), lifecycleDefs).assert()
             .isEqualTo(lifecycleName)
@@ -220,7 +220,7 @@ class CommandReferencesTest {
     @Test
     fun `a system command should be named only by the set its caller gives`() {
         val (name, type) = Lifecycle.COMMANDS.entries.first()
-        val defs = mapOf("ordering.Lifecycle" to mapOf("type" to "object", CLASS_KEYWORD to type.name))
+        val defs = Schemas(mapOf("ordering.Lifecycle" to mapOf("type" to "object", CLASS_KEYWORD to type.name)))
         CommandReferences(emptyList(), emptyMap()).wireNameOf(ref("ordering.Lifecycle"), defs).assert().isNull()
         CommandReferences(emptyList(), mapOf(type.name to name)).wireNameOf(ref("ordering.Lifecycle"), defs).assert()
             .isEqualTo(name)

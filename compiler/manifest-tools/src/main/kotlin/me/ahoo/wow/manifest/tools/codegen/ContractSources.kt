@@ -20,6 +20,8 @@ import me.ahoo.wow.manifest.ErrorManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.PeerContracts
 import me.ahoo.wow.manifest.QueryFieldNames
+import me.ahoo.wow.manifest.Schema
+import me.ahoo.wow.manifest.Schemas
 import me.ahoo.wow.manifest.SensitiveSchemas
 import me.ahoo.wow.manifest.SubscriptionKind
 import me.ahoo.wow.manifest.tools.schema.KotlinNames
@@ -489,7 +491,6 @@ internal object ContractSources {
 internal object StateFields {
     private const val REF = "\$ref"
     private const val PROPERTIES = "properties"
-    private const val ITEMS = "items"
     private const val REQUIRED = "required"
     private const val ALL_OF = "allOf"
     private val OBJECT_KEYWORDS = setOf(PROPERTIES, ALL_OF, REQUIRED)
@@ -507,47 +508,47 @@ internal object StateFields {
         defs: Map<String, Any?>,
         typeOf: (schema: Any?, field: String) -> StateViewSources.Type? = { _, _ -> null },
     ): List<Field> {
+        val schemas = Schemas(defs)
         val fields = linkedMapOf<String, Field>()
-        Walk(defs, typeOf, fields).collect(mapOf(REF to state), QueryFieldNames.STATE, emptySet())
+        Walk(schemas, typeOf, fields).collect(schemas.of(mapOf(REF to state)), QueryFieldNames.STATE, emptySet())
         return fields.values.toList()
     }
 
     private class Walk(
-        val defs: Map<String, Any?>,
+        val schemas: Schemas,
         val typeOf: (Any?, String) -> StateViewSources.Type?,
         val fields: MutableMap<String, Field>,
     ) {
-        fun collect(schema: Any?, path: String, seen: Set<String>) {
-            val node = schema as? Map<*, *> ?: return
-            val ref = plainRef(node)
-            if (ref != null) {
-                val key = Manifest.schemaKey(ref)
-                if (key !in seen) {
-                    collect(defs[key], path, seen + key)
+        fun collect(schema: Schema?, path: String, seen: Set<String>) {
+            if (schema == null) return
+            val refKey = plainRefKey(schema)
+            if (refKey != null) {
+                if (refKey !in seen) {
+                    collect(schemas[refKey], path, seen + refKey)
                 }
                 return
             }
-            nullable(node)?.let { return collect(it, path, seen) }
-            node[ITEMS]?.let { return collect(it, path, seen) }
+            nullable(schema)?.let { return collect(it, path, seen) }
+            schema.items?.let { return collect(it, path, seen) }
             // An unwrapped member's or a `$ref`'d `allOf` part's properties are flat on this object (#7524, #9011).
-            val parts = SchemaShapes.partsWithSeen(node, defs, seen)
+            val parts = SchemaShapes.partsWithSeen(schema.tree, schemas.defs, seen)
             val required = parts.flatMap { (part, _) -> (part[REQUIRED] as? List<*>).orEmpty() }.toSet()
-            val writeOnly = writeOnlyNames(parts, defs)
-            parts.forEach { (part, partSeen) -> collectPart(part, path, required, writeOnly, partSeen) }
+            val writeOnly = writeOnlyNames(parts, schemas.defs)
+            parts.forEach { (part, partSeen) -> collectPart(schemas.of(part), path, required, writeOnly, partSeen) }
         }
 
         private fun collectPart(
-            part: Map<*, *>,
+            part: Schema,
             path: String,
             required: Set<Any?>,
             writeOnly: Set<String>,
             partSeen: Set<String>,
         ) {
-            (part[PROPERTIES] as? Map<*, *>).orEmpty().forEach { (name, property) ->
-                if (name !is String || !QueryFieldNames.isSegment(name) || name in writeOnly) return@forEach
+            part.properties.forEach { (name, property) ->
+                if (!QueryFieldNames.isSegment(name) || name in writeOnly) return@forEach
                 val child = "$path.$name"
                 // Nullable as the view's property is: when its schema accepts null or does not require it.
-                val type = typeOf(property, child)?.let { if (name in required) it.text else "${it.name}?" } ?: ANY
+                val type = typeOf(property.tree, child)?.let { if (name in required) it.text else "${it.name}?" } ?: ANY
                 val constant = QueryFieldNames.constantOf(child)
                 val existing = fields.putIfAbsent(constant, Field(child, type))
                 if (existing == null) {
@@ -561,8 +562,8 @@ internal object StateFields {
             }
         }
 
-        private fun plainRef(node: Map<*, *>): String? =
-            (node[REF] as? String)?.takeIf { OBJECT_KEYWORDS.none { keyword -> keyword in node } }
+        private fun plainRefKey(schema: Schema): String? =
+            schema.refKey?.takeIf { OBJECT_KEYWORDS.none { keyword -> keyword in schema.tree } }
     }
 
     /**
@@ -581,8 +582,7 @@ internal object StateFields {
             .toSet()
 
     /** The one schema of a nullable alternative (`anyOf`/`oneOf` of it and `null`); null for any other node. */
-    private fun nullable(node: Map<*, *>): Any? {
-        val alternatives = (node["anyOf"] ?: node["oneOf"]) as? List<*> ?: return null
-        return alternatives.filterNot { (it as? Map<*, *>)?.get("type") == "null" }.singleOrNull()
-    }
+    private fun nullable(schema: Schema): Schema? =
+        schema.anyOf.ifEmpty { schema.oneOf }.takeIf { it.isNotEmpty() }
+            ?.filterNot { it.isNullAlternative }?.singleOrNull()
 }

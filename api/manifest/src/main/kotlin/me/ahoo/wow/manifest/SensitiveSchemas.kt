@@ -116,7 +116,7 @@ object SensitiveSchemas {
      * `type`.
      */
     fun structures(schema: Map<*, *>): Set<String> =
-        EmptySchemas.of(schema).structures.mapTo(LinkedHashSet()) { it.keyword }
+        Schemas.EMPTY.of(schema).structures.mapTo(LinkedHashSet()) { it.keyword }
 
     /**
      * Whether a walk reads the key [key] of [schema] in the shape it holds there: one of [WALKED], `properties` (a
@@ -315,7 +315,7 @@ object SensitiveSchemas {
      * the mark's resolution and the build's walk of unions ask; a null reached by a `$ref` or an `allOf` is not told.
      */
     fun isNullAlternative(node: Any?): Boolean =
-        (node as? Map<*, *>)?.let { EmptySchemas.of(it).isNullAlternative } == true
+        (node as? Map<*, *>)?.let { Schemas.EMPTY.of(it).isNullAlternative } == true
 
     /** A property's write-only mark, resolved: [MIXED] when its alternatives disagree. */
     private enum class Mark { MARKED, UNMARKED, MIXED }
@@ -382,7 +382,7 @@ object SensitiveSchemas {
             "tuple that holds no value after its prefixItems, say so with items: false"
 
     /** Whether [schema], as an object, holds no name but those it declares ([Schema.closes]). */
-    fun closes(schema: Map<*, *>): Boolean = EmptySchemas.of(schema).closes
+    fun closes(schema: Map<*, *>): Boolean = Schemas.EMPTY.of(schema).closes
 
     /**
      * Where the [alternatives] of one value mask one path by two rules, said after the value's place (`mask code by
