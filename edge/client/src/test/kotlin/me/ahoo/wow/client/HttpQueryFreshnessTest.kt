@@ -49,6 +49,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.node.ObjectNode
+import java.net.http.HttpHeaders
 import kotlin.time.Duration.Companion.milliseconds
 
 /** HTTP query client & routed query API freshness observation (`Wow-Freshness` -> [FreshnessListener]). */
@@ -172,6 +173,65 @@ class HttpQueryFreshnessTest {
         }
 
     @Test
+    fun `HTTP stream should notify on empty stream, never notify on malformed first row, and cancel if listener throws`(): Unit =
+        runBlocking {
+            val seen = mutableListOf<ReadFreshness>()
+            peer.reply(
+                Reply(
+                    status = 200,
+                    headers = mapOf("Content-Type" to "text/event-stream", WowHeaders.FRESHNESS to "rebuilding"),
+                    chunks = listOf(completeEnd),
+                ),
+            )
+            client.queries.of(caller).observing { seen += it }
+                .snapshots(mailBox)
+                .stream(ListQuery(MatchAllFilter))
+                .toList().assert().isEmpty()
+            seen.assert().containsExactly(ReadFreshness.REBUILDING)
+
+            // Malformed first row fails before notifying.
+            val failedSeen = mutableListOf<ReadFreshness>()
+            peer.reply(
+                Reply(
+                    status = 200,
+                    headers = mapOf("Content-Type" to "text/event-stream", WowHeaders.FRESHNESS to "current"),
+                    chunks = listOf("event: row\nid: p-1\ndata: {not-json\n\n", completeEnd),
+                ),
+            )
+            assertThrows<WowProblemException> {
+                client.queries.of(caller).observing { failedSeen += it }
+                    .snapshots(mailBox)
+                    .stream(ListQuery(MatchAllFilter))
+                    .toList()
+            }
+            failedSeen.assert().isEmpty()
+
+            // Throwing listener propagates and aborts stream collection cleanly.
+            peer.reply(
+                Reply(
+                    status = 200,
+                    headers = mapOf("Content-Type" to "text/event-stream", WowHeaders.FRESHNESS to "current"),
+                    chunks = listOf(eventRow("b-1"), eventRow("b-2"), completeEnd),
+                ),
+            )
+            val boom = assertThrows<IllegalStateException> {
+                client.queries.of(caller).observing { error("stop stream") }
+                    .snapshots(mailBox)
+                    .stream(ListQuery(MatchAllFilter))
+                    .toList()
+            }
+            boom.message.assert().isEqualTo("stop stream")
+        }
+
+    @Test
+    fun `repeated Wow-Freshness headers should fail closed to UNKNOWN`() {
+        val headers = HttpHeaders.of(
+            mapOf(WowHeaders.FRESHNESS to listOf("current", "behind")),
+        ) { _, _ -> true }
+        freshnessOf(headers).assert().isEqualTo(ReadFreshness.UNKNOWN)
+    }
+
+    @Test
     fun `missing or unrecognized Wow-Freshness should fail closed to UNKNOWN, and composition should preserve order`(): Unit =
         runBlocking {
             val order = mutableListOf<String>()
@@ -263,6 +323,7 @@ class HttpQueryFreshnessTest {
             localObserved += firstArg<FreshnessListener>()
             localObservedQueries
         }
+        every { localObservedQueries.observing(any()) } returns localObservedQueries
         every { localObservedQueries.events(localOrder) } returns mockk()
 
         val localTrusted = mockk<TrustedQueries>()
@@ -278,6 +339,7 @@ class HttpQueryFreshnessTest {
             localObserved += firstArg<FreshnessListener>()
             localPinnedObserved
         }
+        every { localPinnedObserved.observing(any()) } returns localPinnedObserved
         every { localPinned.revealed() } returns localPinned
         every { localPinnedObserved.revealed() } returns localPinnedObserved
         every { localPinnedObserved.trusted() } returns localObservedTrusted
@@ -324,6 +386,16 @@ class HttpQueryFreshnessTest {
             peer.reply(jsonReply(mapOf("count" to 8, "exact" to true), "unknown"))
             tenantScoped.revealed().events(mailBox).count(CountQuery(MatchAllFilter)).count.assert().isEqualTo(8L)
             scoped.events(localOrder)
+
+            // Two-listener composition on Routed and TenantRouted peer paths preserves registration order.
+            val composed = mutableListOf<String>()
+            val a = FreshnessListener { composed += "a:${it.wire}" }
+            val b = FreshnessListener { composed += "b:${it.wire}" }
+            peer.reply(jsonReply(mapOf("count" to 9, "exact" to true), "behind"))
+            routed.of(caller).observing(a).observing(b).snapshots(mailBox).count(CountQuery(MatchAllFilter))
+            peer.reply(jsonReply(mapOf("count" to 10, "exact" to true), "rebuilding"))
+            routed.tenant("t1").observing(a).observing(b).snapshots(mailBox).count(CountQuery(MatchAllFilter))
+            composed.assert().containsExactly("a:behind", "b:behind", "a:rebuilding", "b:rebuilding")
 
             seen.assert().containsExactly(
                 ReadFreshness.BEHIND,

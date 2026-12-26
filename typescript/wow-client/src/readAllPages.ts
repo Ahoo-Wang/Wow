@@ -15,7 +15,7 @@ import type { FilterExpression } from './dsl/filter/types.js';
 import type { Projected } from './dsl/projection.js';
 import type { PagedList, PagedQuery } from './dsl/queryable.js';
 import type { FieldSort } from './dsl/sort.js';
-import type { QueryOptions } from './freshness.js';
+import type { QueryOptions, ReadFreshness } from './freshness.js';
 import type { Including } from './queries.js';
 
 const DEFAULT_PAGE_SIZE = 100;
@@ -59,6 +59,13 @@ export type AllPagesQuery<FIELDS extends string = string> = Omit<
 
 /** Options for {@link iterateAll} and {@link readAllPages}. */
 export interface ReadAllPagesOptions extends QueryOptions {
+  /**
+   * Called once per fetched page in page order with that page's parsed
+   * `Wow-Freshness` header (`'unknown'` when absent). Because pages are read
+   * one after another, callers aggregating freshness across the whole read
+   * should keep the worst value (`'rebuilding' > 'behind' > 'unknown' > 'current'`).
+   */
+  readonly onFreshness?: (freshness: ReadFreshness) => void;
   /**
    * Rows requested per page. Defaults to `100` (Wow's default maximum page
    * size). Must be a positive integer.

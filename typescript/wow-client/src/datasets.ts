@@ -20,7 +20,11 @@ import type { TextNumbers } from './exactJson.js';
 import { servicePath } from './datasetPath.js';
 import { marksNumberAt } from './numberPaths.js';
 import { WowProblemError } from './problem.js';
-import { type QueryOptions, withoutFreshness } from './freshness.js';
+import {
+  type QueryOptions,
+  type ReadFreshness,
+  withoutFreshness,
+} from './freshness.js';
 import {
   entityTag,
   pathSegment,
@@ -276,9 +280,19 @@ class DescribedQueryClient<R, FIELDS extends string> extends QueryModelClient<
     version?: string,
     options?: QueryOptions,
   ): Promise<DescriptorResult> {
+    let freshness: ReadFreshness | undefined;
+    const inner =
+      options?.onFreshness === undefined
+        ? options
+        : {
+            ...withoutFreshness(options),
+            onFreshness: (value: ReadFreshness) => {
+              freshness = value;
+            },
+          };
     let result: DescriptorResult;
     try {
-      result = await super.describe(version, options);
+      result = await super.describe(version, inner);
     } catch (error) {
       // Not served before any descriptor was read: read without marks, and
       // do not ask again. Once one was read, a failed re-read keeps its marks.
@@ -296,6 +310,9 @@ class DescribedQueryClient<R, FIELDS extends string> extends QueryModelClient<
         );
       }
       this.described = textNumbersFromDescriptor(result.descriptor);
+    }
+    if (freshness !== undefined) {
+      options?.onFreshness?.(freshness);
     }
     return result;
   }

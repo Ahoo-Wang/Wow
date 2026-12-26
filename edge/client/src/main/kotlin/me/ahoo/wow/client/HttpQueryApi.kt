@@ -234,21 +234,16 @@ internal class HttpQueryApi(
         override fun stream(query: ListQuery, after: String?): Flow<Positioned<R>> = flow {
             check(query)
             val stream = Streamed(query, after)
-            var reported = false
+            val freshness = StreamFreshnessReporter(scoped::report)
+            val emitting = freshness.collector(this)
             while (true) {
                 val asked = stream.asked()
                 val answer = transport.stream(request(KIND_LIST, asked, stream.headers()), Exchange.QUERY)
                 val events = when (answer) {
-                    is Answer.Ok -> {
-                        if (!reported) {
-                            reported = true
-                            scoped.report(answer.freshness)
-                        }
-                        answer.value
-                    }
+                    is Answer.Ok -> answer.value.also { freshness.recordOpening(answer.freshness) }
                     is Answer.Problem -> throw answer.problem.exception(what())
                 }
-                val stop = stream.read(events, this) ?: return@flow
+                val stop = stream.read(events, emitting) ?: return@flow freshness.completed()
                 delay(stream.delayAfter(stop))
             }
         }

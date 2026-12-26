@@ -14,6 +14,7 @@
 package me.ahoo.wow.client
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.FlowCollector
 import me.ahoo.wow.api.read.FreshnessListener
 import me.ahoo.wow.api.read.ReadFreshness
 import me.ahoo.wow.api.wire.WowHeaders
@@ -38,9 +39,41 @@ internal sealed interface StreamBody {
     class Whole(val body: ByteArray) : StreamBody
 }
 
-/** Parses `Wow-Freshness` from HTTP response [headers]; absent or unrecognized values answer [ReadFreshness.UNKNOWN]. */
+/**
+ * Parses `Wow-Freshness` from HTTP response [headers]; absent, repeated, or unrecognized values answer
+ * [ReadFreshness.UNKNOWN].
+ */
 internal fun freshnessOf(headers: HttpHeaders): ReadFreshness =
-    ReadFreshness.parse(headers.firstValue(WowHeaders.FRESHNESS).orElse(null))
+    ReadFreshness.parse(headers.allValues(WowHeaders.FRESHNESS).singleOrNull())
+
+/**
+ * Tracks opening-response freshness for a resumable HTTP stream and notifies [report] once strictly before the first
+ * emitted element or on clean empty completion (never on a failure before answering).
+ */
+internal class StreamFreshnessReporter(private val report: (ReadFreshness) -> Unit) {
+    private var opening: ReadFreshness? = null
+    private var reported = false
+
+    fun recordOpening(freshness: ReadFreshness) {
+        if (opening == null) opening = freshness
+    }
+
+    fun <T> collector(downstream: FlowCollector<T>): FlowCollector<T> = FlowCollector { item ->
+        notifyOnce()
+        downstream.emit(item)
+    }
+
+    fun completed() {
+        notifyOnce()
+    }
+
+    private fun notifyOnce() {
+        if (!reported) {
+            reported = true
+            report(checkNotNull(opening))
+        }
+    }
+}
 
 /** Composes [next] after this listener in registration order. */
 internal fun FreshnessListener?.andThen(next: FreshnessListener): FreshnessListener {

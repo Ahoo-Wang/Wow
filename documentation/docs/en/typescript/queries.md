@@ -213,6 +213,10 @@ Any read also accepts `wideNumbersAsText` (used by `@ahoo-wang/wow-ai-tools` and
 
 </details>
 
+## Observing read freshness
+
+Pass `onFreshness` in `QueryOptions` (or `StreamOptions`) on any `QueryModelClient` method (`list`, `paged`, `cursor`, `single` including 404 no-match, `count`, `aggregate`, `describe` including `304`, `stream`, `streamRows`) to observe the parsed `Wow-Freshness` header (`'current' | 'rebuilding' | 'behind' | 'unknown'`; missing or unrecognized values fail closed to `'unknown'`). Failed queries never call `onFreshness`, and `readAllPages` invokes it once per fetched page in page order. In `@ahoo-wang/wow-react`, `requestOptions` intentionally omits `onFreshness` so per-render closures do not destabilize hook run identity. For header definitions and browser CORS exposure (`Access-Control-Expose-Headers: Wow-Freshness`), see [HTTP Reference](../reference/http).
+
 ## When a query fails
 
 A rejected query rejects with a `WowProblemError`. 400 `wow.query.invalid` lists a violation per rule it broke: its `code` one of `QueryErrorCodes` (from `/dsl`), its `path`, and a `message`. That list only grows, so fall back to the problem's `detail` for a code you do not handle. 429 `wow.query.busy` means the store runs as many queries as it allows: `error.retryAfterMs` says when to try again. Every method takes the request options last, with the `signal` that cancels the query.

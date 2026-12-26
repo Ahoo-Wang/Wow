@@ -288,11 +288,12 @@ class InProcessQueryApi @InternalWowApi constructor(
         override suspend fun single(query: SingleQuery): R? {
             check(query)
             return observeQuery(listener) {
-                mapped(context) {
+                val raw = mapped(context) {
                     val caller = callerOf()
                     gatewayOf(caller).single(query, caller)
                 }
-            }?.let(row)
+                raw?.let(row)
+            }
         }
 
         override fun list(query: ListQuery): Flow<R> = flow {
@@ -304,12 +305,13 @@ class InProcessQueryApi @InternalWowApi constructor(
                 emitAll(gateway.list(query, caller).mapped(context).map(row).observeFlow(listener))
             } else {
                 // Read whole before its first row, so nobody acts on a part of a list taken for every match.
-                val read = observeQuery(listener) {
-                    mapped(context) { gateway.listResult(query.withDefaultLimit(default), caller) }.also {
+                val rows = observeQuery(listener) {
+                    val read = mapped(context) { gateway.listResult(query.withDefaultLimit(default), caller) }.also {
                         if (it.limited) throw problemOf(defaultSizeExceeded(default), context)
                     }
+                    read.list.map(row)
                 }
-                emitAll(read.list.asFlow().map(row))
+                emitAll(rows.asFlow())
             }
         }
 
@@ -336,23 +338,23 @@ class InProcessQueryApi @InternalWowApi constructor(
 
         override suspend fun paged(query: PagedQuery): PagedList<R> {
             check(query)
-            val page = observeQuery(listener) {
-                mapped(context) {
+            return observeQuery(listener) {
+                val page = mapped(context) {
                     val caller = callerOf()
                     gatewayOf(caller).paged(query, caller)
                 }
+                PagedList(page.total, page.list.map(row), page.exact)
             }
-            return PagedList(page.total, page.list.map(row), page.exact)
         }
 
         override suspend fun cursor(query: CursorQuery): CursorPage<R> {
             check(query)
             val caller = callerOf()
             val gateway = mapped(context) { gatewayOf(caller) }
-            val page = observeQuery(listener) {
-                mapped(context) { gateway.cursor(query.withCursorDefault(gateway, caller), caller) }
+            return observeQuery(listener) {
+                val page = mapped(context) { gateway.cursor(query.withCursorDefault(gateway, caller), caller) }
+                CursorPage(page.list.map(row), page.nextCursor)
             }
-            return CursorPage(page.list.map(row), page.nextCursor)
         }
 
         override suspend fun count(query: CountQuery): CountResult = observeQuery(listener) {

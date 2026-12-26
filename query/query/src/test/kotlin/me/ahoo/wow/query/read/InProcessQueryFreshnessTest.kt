@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.query.read
 
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -32,6 +34,7 @@ import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.PagedQuery
 import me.ahoo.wow.api.query.Pagination
+import me.ahoo.wow.api.query.Queryable
 import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.read.FreshnessSignal
@@ -48,7 +51,12 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.QueryManifest
 import me.ahoo.wow.manifest.QueryRoutes
 import me.ahoo.wow.manifest.StateManifest
+import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.admission.QueryBudget
+import me.ahoo.wow.query.backend.BackendPage
+import me.ahoo.wow.query.backend.GroupWindow
+import me.ahoo.wow.query.backend.PageWindow
+import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.backend.QueryBindings
 import me.ahoo.wow.query.backend.RebuildingTracker
@@ -92,8 +100,22 @@ class InProcessQueryFreshnessTest {
     }
 
     data class CartState(val items: Int = 0)
+    data class UnreadableRow(val missingRequired: Int)
     data class ItemAdded(val sku: String)
     data class SalesRow(val id: String = "", val tenantId: String = "", val total: Long = 0L)
+
+    private class FailingFlowBackend(private val delegate: QueryBackend) : QueryBackend by delegate {
+        override fun stream(query: AdmittedQuery<ListQuery>): Flow<ObjectNode> = flow {
+            error("backend list down")
+        }
+
+        override suspend fun page(query: AdmittedQuery<Queryable<*>>, window: PageWindow): BackendPage =
+            error("backend page down")
+
+        override fun aggregate(query: AdmittedQuery<AggregationQuery>, window: GroupWindow): Flow<ObjectNode> = flow {
+            error("backend aggregate down")
+        }
+    }
 
     private val cart = AggregateType("shop", "cart")
     private val salesName = DatasetName.of("shop", "sales")
@@ -149,6 +171,7 @@ class InProcessQueryFreshnessTest {
         freshness: ReadFreshnessSource,
         adapter: QueryStorageAdapter = InMemoryQueryStorageAdapter,
         defaultListSize: Int = InProcessQueryApi.DEFAULT_LIST_SIZE,
+        wrapBackend: (QueryBackend) -> QueryBackend = { it },
     ): InProcessQueryApi {
         val storage = InMemoryQueryStorage()
         listOf("c-1" to 1, "c-2" to 2).forEach { (id, items) ->
@@ -166,7 +189,9 @@ class InProcessQueryFreshnessTest {
                 ),
             )
         }
-        val snapshots = QueryBindings<AggregateType> { QueryBackendBinding(storage.binding(it).backend, adapter) }
+        val snapshots = QueryBindings<AggregateType> {
+            QueryBackendBinding(wrapBackend(storage.binding(it).backend), adapter)
+        }
         val streams = listOf(
             EventStreamRecord(
                 ref = cart.ref("acme", "c-1"),
@@ -315,21 +340,65 @@ class InProcessQueryFreshnessTest {
                 "2:current",
             )
 
-            // Targeted, Trusted (unbounded + revealed), TenantScoped (trusted + revealed).
-            val chained = mutableListOf<ReadFreshness>()
-            api.of(alice, TargetScope.of(tenantId = "acme")).observing { chained += it }
+            // Two-listener composition across Targeted, Trusted (unbounded + revealed), and TenantScoped (trusted + revealed).
+            val chained = mutableListOf<String>()
+            api.of(alice, TargetScope.of(tenantId = "acme"))
+                .observing { chained += "a:${it.wire}" }
+                .observing { chained += "b:${it.wire}" }
                 .snapshots(cart).count(CountQuery(MatchAllFilter))
-            api.trusted().observing { chained += it }
+            api.trusted()
+                .observing { chained += "a:${it.wire}" }
+                .observing { chained += "b:${it.wire}" }
                 .unbounded().revealed().snapshots(cart).count(CountQuery(MatchAllFilter))
-            val tenant = api.tenant("acme").observing { chained += it }
+            val tenant = api.tenant("acme")
+                .observing { chained += "a:${it.wire}" }
+                .observing { chained += "b:${it.wire}" }
             tenant.revealed().events(cart).count(CountQuery(MatchAllFilter))
             tenant.trusted().datasets<SalesRow>(salesName).count(CountQuery(MatchAllFilter))
             chained.assert().containsExactly(
-                ReadFreshness.BEHIND,
-                ReadFreshness.BEHIND,
-                ReadFreshness.REBUILDING,
-                ReadFreshness.CURRENT,
+                "a:behind",
+                "b:behind",
+                "a:behind",
+                "b:behind",
+                "a:rebuilding",
+                "b:rebuilding",
+                "a:current",
+                "b:current",
             )
+        }
+
+    @Test
+    fun `undecodable rows in single, default list, paged, and cursor should throw without notifying listener`(): Unit =
+        runBlocking {
+            val api = fixture(MutableFreshnessSource(snapshot = FreshnessSignal.CURRENT))
+            val seen = mutableListOf<ReadFreshness>()
+            val unreadable = api.of(alice).observing { seen += it }.snapshots(cart).dynamic<UnreadableRow>()
+
+            assertThrows<RuntimeException> { unreadable.single(SingleQuery(AggregateIdFilter("c-1"))) }
+            assertThrows<RuntimeException> { unreadable.list(ListQuery(MatchAllFilter)).toList() }
+            assertThrows<RuntimeException> {
+                unreadable.paged(PagedQuery(MatchAllFilter, pagination = Pagination.of(1, 10)))
+            }
+            assertThrows<RuntimeException> { unreadable.cursor(CursorQuery(MatchAllFilter)) }
+            seen.assert().isEmpty()
+        }
+
+    @Test
+    fun `backend failures before first emitted element in limited list, stream, and aggregate should not notify listener`(): Unit =
+        runBlocking {
+            val api = fixture(
+                MutableFreshnessSource(snapshot = FreshnessSignal.CURRENT),
+                wrapBackend = ::FailingFlowBackend,
+            )
+            val seen = mutableListOf<ReadFreshness>()
+            val carts = api.of(alice).observing { seen += it }.snapshots<CartState>()
+
+            assertThrows<WowProblemException> { carts.list(ListQuery(MatchAllFilter, limit = 10)).toList() }
+            assertThrows<WowProblemException> { carts.stream(ListQuery(MatchAllFilter)).toList() }
+            assertThrows<WowProblemException> {
+                carts.aggregate<ObjectNode>(AggregationQuery(metrics = listOf(AggregationMetric.Count("n")))).toList()
+            }
+            seen.assert().isEmpty()
         }
 
     @Test

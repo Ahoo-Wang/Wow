@@ -1916,6 +1916,7 @@ export function readAllPages<R, FIELDS extends string = string>(source: PagedSou
 export interface ReadAllPagesOptions extends QueryOptions {
     readonly maxItems?: number;
     readonly maxPages?: number;
+    readonly onFreshness?: (freshness: ReadFreshness) => void;
     readonly pageSize?: number;
     readonly tieBreaker?: string | false;
 }

@@ -284,6 +284,7 @@ export async function loadAssistantTools(
 - **敏感字段隐去：** 视图工具复用视图引擎的 `isWithheldField` 判定敏感字段并隐去其值（与看板禁用敏感泳道同一规则），而拦截按敏感字段筛选或排序由数据源负责（Wow 服务会拒绝不可比较字段；自定义非 Wow [`ViewSource`](../reference/typescript/wow-view-engine/engine#api-ViewSource) 实现必须自行拒绝机密字段比较）；`wow_query` 与 `wow_aggregate` 会在发出前直接拒绝在不可比较或不可聚合的敏感字段（含动态映射敏感模式，以及聚合过滤中 `sensitivity.aggregationFilterable` 不为 `true` 的字段）上筛选、排序或分组。
 - **字节预算内返回完整 JSON：** 只读工具内置输出预算（默认 24 KB，可通过 `maxOutputBytes` 调整），超限时主动收缩行数并标记 `outputTruncated: true`，避免宿主粗暴截断产生半截 JSON。
 - **缺的分组不当作 0：** 数据集不给出记录太少的分组时（描述符里的 `analysis.hidesGroups`），`view_inspect`、导出预览、`wow_aggregate` 与不进工作台的临时查询都附一条 `warnings`，说明缺的分组是不确知，模型不应把它报成 0。
+- **查询结果附带读取新鲜度：** `wow_query`（快照、事件流与数据集的集合/计数/单条模式，含 `single` 404 无匹配）与 `wow_aggregate` 会在 `data`/`rows` 旁返回从 `Wow-Freshness` 解析的 `freshness`（`'current' | 'rebuilding' | 'behind' | 'unknown'`），且只要不是 `'current'` 就附带一条 `warnings`（直接读取已提交状态的 `state`/`own_state`/`trace` 不含 `freshness`）。浏览器跨域部署时请在 CORS 中配置 `Access-Control-Expose-Headers: Wow-Freshness`（见 [HTTP 参考](../reference/http)）。
 - **结构化错误而非抛异常：** 参数或能力不合规时返回错误码、问题路径与可用字段提示，让模型下一轮自行修正，不破坏用户当前界面状态。
 
 ## 接下来读什么 {#where-to-go-next}

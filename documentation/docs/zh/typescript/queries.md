@@ -213,6 +213,10 @@ console.log(rows.list.length, rows.limited);
 
 </details>
 
+## 观测读取新鲜度 {#observing-read-freshness}
+
+在 `QueryModelClient` 任意查询方法（`list`、`paged`、`cursor`、含 404 无匹配的 `single`、`count`、`aggregate`、含 `304` 的 `describe`、`stream`、`streamRows`）的 `QueryOptions`（或 `StreamOptions`）中传入 `onFreshness`，即可观测解析后的 `Wow-Freshness` 响应头（`'current' | 'rebuilding' | 'behind' | 'unknown'`；缺失或未知值一律按安全默认回落为 `'unknown'`）。查询失败不会触发 `onFreshness`；`readAllPages` 会按页序每页回调一次。`@ahoo-wang/wow-react` 的 `requestOptions` 刻意排除了 `onFreshness`，避免每次渲染的新回调破坏 Hook 的请求身份稳定性。关于响应头定义及浏览器跨域暴露（`Access-Control-Expose-Headers: Wow-Freshness`），见 [HTTP 参考](../reference/http)。
+
 ## 查询失败时 {#when-a-query-fails}
 
 被拒绝的查询以 `WowProblemError` reject。400 `wow.query.invalid` 为它违反的每条规则列出一个 violation：它的 `code` 是 `QueryErrorCodes`（来自 `/dsl`）之一，以及它的 `path` 和一个 `message`。这份列表只会增加，所以对你不处理的错误码，退回到 problem 的 `detail`。429 `wow.query.busy` 表示存储正在运行它所允许的最多查询：`error.retryAfterMs` 说明何时再试。每个方法的最后一个参数都是请求选项，其中的 `signal` 用于取消查询。

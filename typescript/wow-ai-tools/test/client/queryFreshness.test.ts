@@ -48,6 +48,23 @@ function stubFreshnessServer(freshness: string | undefined) {
     if (req.method === 'GET' && req.url.endsWith('/query')) {
       return jsonResponse(TEST_DESCRIPTOR);
     }
+    if (req.method === 'GET' && req.url.includes('/state/trace')) {
+      return new Response(
+        JSON.stringify({
+          ref: {
+            type: { context: 'crm', name: 'customer' },
+            tenantId: 't1',
+            id: 'c1',
+          },
+          next: null,
+          commits: [],
+        }),
+        {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        },
+      );
+    }
     if (req.method === 'GET' && req.url.includes('/state')) {
       return new Response(
         JSON.stringify({ state: { name: 'Alice' }, version: 1 }),
@@ -205,6 +222,32 @@ describe('wow_query and wow_aggregate freshness reporting', () => {
         );
       }
 
+      const eventsOut = (await query.execute(
+        {
+          target: { kind: 'events', context: 'crm', name: 'customer' },
+          mode: 'list',
+        },
+        { signal },
+      )) as ToolJsonObject;
+      expect(eventsOut.ok).toBe(true);
+      expect(eventsOut.freshness).toBe(expectedFreshness);
+      expect(eventsOut.warnings).toEqual(
+        expect.arrayContaining([expect.stringMatching(expectedPattern)]),
+      );
+
+      const datasetOut = (await query.execute(
+        {
+          target: { kind: 'dataset', context: 'crm', name: 'orders_wide' },
+          mode: 'list',
+        },
+        { signal },
+      )) as ToolJsonObject;
+      expect(datasetOut.ok).toBe(true);
+      expect(datasetOut.freshness).toBe(expectedFreshness);
+      expect(datasetOut.warnings).toEqual(
+        expect.arrayContaining([expect.stringMatching(expectedPattern)]),
+      );
+
       const aggOut = (await aggregate.execute(
         {
           target,
@@ -240,12 +283,18 @@ describe('wow_query and wow_aggregate freshness reporting', () => {
       expect.arrayContaining([expect.stringMatching(/rebuilding/i)]),
     );
 
-    const stateOut = (await query.execute(
-      { target, mode: 'state', aggregateId: 'c1' },
-      { signal },
-    )) as ToolJsonObject;
-    expect(stateOut.ok).toBe(true);
-    expect(stateOut).not.toHaveProperty('freshness');
-    expect(stateOut.warnings).toBeUndefined();
+    for (const mode of ['state', 'own_state', 'trace'] as const) {
+      const stateOut = (await query.execute(
+        {
+          target,
+          mode,
+          ...(mode === 'own_state' ? {} : { aggregateId: 'c1' }),
+        },
+        { signal },
+      )) as ToolJsonObject;
+      expect(stateOut.ok, mode).toBe(true);
+      expect(stateOut, mode).not.toHaveProperty('freshness');
+      expect(stateOut.warnings, mode).toBeUndefined();
+    }
   });
 });

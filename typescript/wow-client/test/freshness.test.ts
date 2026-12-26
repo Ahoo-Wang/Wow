@@ -337,4 +337,55 @@ describe('QueryModelClient onFreshness', () => {
     );
     expect(onFreshness).not.toHaveBeenCalled();
   });
+
+  it('cancels the opened stream when onFreshness throws in streamRows', async () => {
+    let cancelled = false;
+    stubFetch(
+      () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            cancel() {
+              cancelled = true;
+            },
+          }),
+          {
+            status: 200,
+            headers: {
+              'Content-Type': 'text/event-stream',
+              [WowHeaders.FRESHNESS]: 'current',
+            },
+          },
+        ),
+    );
+
+    const queries = new SnapshotQueryClient<{ name: string }, 'state.name'>(
+      PRODUCT,
+      client(),
+    );
+    await expect(
+      queries.streamRows(ALL, {
+        onFreshness: () => {
+          throw new Error('observer boom');
+        },
+      }),
+    ).rejects.toThrow('observer boom');
+    await Promise.resolve();
+    expect(cancelled).toBe(true);
+  });
+
+  it('does not invoke onFreshness when DatasetClient.describe rejects a descriptor missing fields', async () => {
+    const onFreshness = vi.fn();
+    stubFetch(() =>
+      jsonWithFreshness({ model: 'catalog.sales', kind: 'dataset' }, 'current'),
+    );
+
+    const datasetClient = new DatasetClient(client()).dataset(
+      'catalog',
+      'sales',
+    );
+    await expect(
+      datasetClient.describe(undefined, { onFreshness }),
+    ).rejects.toThrow(WowProblemError);
+    expect(onFreshness).not.toHaveBeenCalled();
+  });
 });

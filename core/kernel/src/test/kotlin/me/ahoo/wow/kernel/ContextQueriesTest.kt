@@ -28,6 +28,7 @@ import me.ahoo.wow.api.read.EventQueries
 import me.ahoo.wow.api.read.FreshnessListener
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.Queries
+import me.ahoo.wow.api.read.ReadFreshness
 import me.ahoo.wow.api.read.SubscriptionQueries
 import me.ahoo.wow.api.read.TenantSnapshotQueries
 import me.ahoo.wow.api.read.TrustedQueries
@@ -116,19 +117,27 @@ class ContextQueriesTest {
     }
 
     @Test
-    fun `observing on fallback TenantQueries should attach the listener to queries and trusted`() {
+    fun `observing on fallback TenantQueries should attach and compose listeners on queries and trusted`() {
         val observedQueries = mockk<Queries>()
         val observedTrusted = mockk<TrustedQueries>()
-        val listener = FreshnessListener { }
-        every { tenantQueries.observing(listener) } returns observedQueries
-        every { trusted.observing(listener) } returns observedTrusted
+        val querySlot = slot<FreshnessListener>()
+        val trustedSlot = slot<FreshnessListener>()
+        every { tenantQueries.observing(capture(querySlot)) } returns observedQueries
+        every { trusted.observing(capture(trustedSlot)) } returns observedTrusted
+        every { observedQueries.snapshots(order) } returns snapshots
 
-        val observed = ContextQueries.of(api).of("acme").observing(listener)
+        val seen = mutableListOf<String>()
+        val first = FreshnessListener { seen += "first:${it.wire}" }
+        val second = FreshnessListener { seen += "second:${it.wire}" }
+
+        val observed = ContextQueries.of(api).of("acme").observing(first).observing(second)
         observed.tenantId.assert().isEqualTo("acme")
         observed.trusted().assert().isSameAs(observedTrusted)
-
-        every { observedQueries.snapshots(order) } returns snapshots
         observed.snapshots(order).assert().isSameAs(snapshots)
+
+        querySlot.captured.read(ReadFreshness.BEHIND)
+        trustedSlot.captured.read(ReadFreshness.REBUILDING)
+        seen.assert().containsExactly("first:behind", "second:behind", "first:rebuilding", "second:rebuilding")
     }
 
     @Test

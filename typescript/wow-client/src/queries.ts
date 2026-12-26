@@ -262,7 +262,12 @@ export class QueryModelClient<R, FIELDS extends string = string> {
       ...(options.signal === undefined ? {} : { signal: options.signal }),
       ...(limit === undefined ? {} : { limit }),
     });
-    options.onFreshness?.(readFreshnessOf(first.response));
+    try {
+      options.onFreshness?.(readFreshnessOf(first.response));
+    } catch (error) {
+      await stream.cancel(error).catch(() => undefined);
+      throw error;
+    }
     return stream;
   }
 
@@ -442,6 +447,11 @@ export class QueryModelClient<R, FIELDS extends string = string> {
     };
   }
 
+  /**
+   * Posts a query of `kind`, its answer's exact numbers `numbers`: each
+   * filter's operands on a field the records (marked `records`) hold as exact
+   * text are written as the numbers they spell (`bodyNumbers`).
+   */
   private post(
     kind: string,
     query: object,
