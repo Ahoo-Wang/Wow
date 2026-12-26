@@ -425,6 +425,12 @@ internal class Batching(
     }
 }
 
+private inline fun <T> BatchMembers.closing(block: () -> T): T = try {
+    block()
+} finally {
+    streams.forEach { it.attempt.close() }
+}
+
 /**
  * This member's command failed with [failure], the log having said that it wrote nothing of its stream: compensated,
  * and answered as [RequestCheck.failed] answers it, a duplicate when its request is committed ([lookups]); the
@@ -432,12 +438,6 @@ internal class Batching(
  * of a batch may fail with one instance (a store that could not be reached), so what a compensation meets joins it only
  * when the command is [alone] in its batch, and is logged otherwise: no command's answer carries another's.
  */
-private inline fun <T> BatchMembers.closing(block: () -> T): T = try {
-    block()
-} finally {
-    streams.forEach { it.attempt.close() }
-}
-
 private suspend fun BatchMember.failedWith(
     failure: Throwable,
     appending: Observation,

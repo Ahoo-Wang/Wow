@@ -120,8 +120,9 @@ class KernelLateHookTest {
                 SingleEnding(
                     "duplicate",
                     append = { base, s, t, _ ->
-                        base.append(s, t)
-                        AppendOutcome.AlreadyCommitted(s)
+                        val prior = s.copyWith(commandId = "prior-${s.commandId}")
+                        base.append(prior, t)
+                        AppendOutcome.AlreadyCommitted(prior)
                     },
                 ),
                 SingleEnding("rejected", append = { _, _, _, _ -> AppendOutcome.Rejected(IOException("refused")) }),
@@ -231,14 +232,18 @@ class KernelLateHookTest {
         cancelJob.join()
         cancelledScopes.single().let { assertAllLateClosed(it, "batch caller cancelled") }
 
-        // 3. Batch abandoned before append by a non-fatal error and by a fatal OOM on a later member.
+        // 3. Batch abandoned before append by cancellation (non-fatal) and by a fatal OOM on a later member.
         for (fatal in listOf(false, true)) {
             val abandonedScopes = CopyOnWriteArrayList<DecideScope>()
             val n = AtomicInteger()
             val abandonModel = modelWith(onPure = { _, cmd ->
                 abandonedScopes += this
                 if (n.incrementAndGet() == 2) {
-                    if (fatal) throw OutOfMemoryError("member2 fatal") else throw IllegalStateException("member2 fail")
+                    if (fatal) {
+                        throw OutOfMemoryError("member2 fatal")
+                    } else {
+                        throw CancellationException("member2 cancelled")
+                    }
                 }
                 Decision.events(Ran("p", cmd.delta))
             })
@@ -358,6 +363,35 @@ class KernelLateHookTest {
         scope.readsAfterAppend.assert().isFalse()
         runCatching { scope.afterAppend { } }.exceptionOrNull().assert().isInstanceOf(Misuse.State::class.java)
         scope.readsAfterAppend.assert().isFalse()
+
+        // Direct AttemptScope drains with null hook queues close atomically without any outer finally wrapper.
+        val model2 = modelWith()
+        val scopes = AttemptScopes(
+            ids = IdGenerators.DEFAULT,
+            clock = { 1L },
+            reservations = null,
+            log = InMemoryEventLog(),
+            options = KernelOptions(),
+            commandTypes = CommandTypes.NONE,
+            codec = EventCodec(),
+        )
+        val encode = scopes.encoder(model2)
+        val emptyAfter = scopes.open(
+            command(model2.type.ref("t", "null-after"), Run("a")),
+            CachedState(Counter(), version = 0),
+            wait = null,
+            encode = encode,
+        )
+        emptyAfter.afterAppend()
+        assertAllLateClosed(emptyAfter, "direct empty afterAppend")
+        val emptyComp = scopes.open(
+            command(model2.type.ref("t", "null-comp"), Run("b")),
+            CachedState(Counter(), version = 0),
+            wait = null,
+            encode = encode,
+        )
+        emptyComp.compensate()
+        assertAllLateClosed(emptyComp, "direct empty compensate")
     }
 
     @Test
