@@ -142,7 +142,7 @@ Saga 的 `@OnRejected` 处理函数接受、未派生任何命令的拒绝，会
 | `wow.timer.delay` 持续增长 | 定时器触发得晚了 | 节点的负载、定时器的存储 |
 | `wow.timer.overdue` 持续增长 | 到期的定时器没有发出：它们的存储拒绝认领、目标失败或不应答（包括正等待退避重试的定时器），或者到期的速度超过发送的速度。`wow.timer.delay` 只在定时器发出时记录，所以看不出这一点。只有过了 `wow.timers.expires-after` 的定时器不计。该指标覆盖节点能读到的定时器（节点重启或分区交接后，退避超过 `wow.timers.lookahead` 的重试会在临近前瞻窗口时进入指标）：若读取一直失败且手头没有已知逾期的定时器，则不输出序列，并由 `loops` 中的 `reads of <context>` 点名；没有负责任何分区定时器的节点也没有这个序列 | `/actuator/health/wow` 的 `loops`，它指出一直失败的是什么；定时器的存储；节点日志 |
 | `wow.subscription.offset.gaps` 大于 0 | 某个订阅跳过了数据，或停在已过保留期的数据上 | 主题的保留期 |
-| `wow.command.topic.mismatches` 在增加 | 节点运行期间，某个命令主题增加了分区或被删除：发到新增分区的命令没有任何节点读取。读取该主题的每个节点在每次分区刷新（30 秒）时计数一次，直到主题恢复 | 节点的 ERROR 日志，其中写明主题和两个分区数；在任何节点重启之前[恢复该主题](./kafka#recover-a-grown-command-topic) |
+| `wow.command.topic.mismatches` 在增加 | 节点运行期间，某个命令主题增加了分区或被删除：发到新增分区的命令没有任何节点读取。读取该主题的每个节点在每次分区刷新（30 秒）时计数一次，直到主题恢复 | 节点的 ERROR 日志，其中写明主题和两个分区数；在任何节点重启之前[恢复该主题](./kafka#recover-a-grown-command-topic)（节点运行期间重建主题会消除分区数不匹配，但节点重启后才会读取新主题） |
 | `wow.reservation.losses` 大于 0 | 某次提交预留的唯一键，现在由另一个聚合持有，或者没有人持有；它的聚合停放在 `wow.reservation` 下 | 错误日志，它指明键的命名空间与双方聚合；[如何了结](./troubleshooting#a-commit-lost-its-reserved-key) |
 | `wow.command.hook.failures` 大于 0 | 决定函数的 `onAppendFailure` 补偿（`wow.kind=compensation`）或 `afterAppend` 动作（`wow.kind=after-append`）抛出异常；每个动作只尝试一次 | WARN 日志（写明命令 ID、命令类型、聚合与原因）或失败命令的错误日志；对未撤销成功的外部动作做对账或清理 |
 | `wow.node.fatal.errors` 大于 0 | 某个节点内存耗尽，或遇到了 JVM 的其他致命错误，已交出它的分区，等待重启 | 它的 ERROR 日志；堆的大小（[Kubernetes](./kubernetes#memory)） |

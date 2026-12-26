@@ -84,17 +84,27 @@ internal object NodeTopics {
                 found = admin.partitions(names)
             }
         }
+        var hasGrownCommand = false
+        var hasOtherProblem = false
         val problems = requirements.mapNotNull { requirement ->
             val count = found[requirement.topic]
             when {
-                count == null -> "${requirement.topic} does not exist (${requirement.purpose})"
-                requirement.count == TopicRequirement.Count.EXACT && count != requirement.partitions ->
+                count == null -> {
+                    hasOtherProblem = true
+                    "${requirement.topic} does not exist (${requirement.purpose})"
+                }
+
+                requirement.count == TopicRequirement.Count.EXACT && count != requirement.partitions -> {
+                    if (count > requirement.partitions) hasGrownCommand = true else hasOtherProblem = true
                     "${requirement.topic} has $count partitions, not ${requirement.partitions} " +
                         "(${requirement.purpose})${autoCreateHint(count)}${grownHint(count, requirement.partitions)}"
+                }
 
-                requirement.count == TopicRequirement.Count.AT_LEAST && count < requirement.partitions ->
+                requirement.count == TopicRequirement.Count.AT_LEAST && count < requirement.partitions -> {
+                    hasOtherProblem = true
                     "${requirement.topic} has $count partitions, fewer than ${requirement.partitions} " +
                         "(${requirement.purpose})${autoCreateHint(count)}"
+                }
 
                 else -> null
             }
@@ -103,14 +113,28 @@ internal object NodeTopics {
             problems.isEmpty(),
             TOPIC_DDL,
             topics.ddl.name.lowercase(),
-            if (topics.ddl.creates) {
-                "A topic that exists is never altered: give it the partitions it needs by hand."
-            } else {
-                "Create them so, or let the node create the missing ones (topic DDL auto)."
-            },
+            prepareFix(topics.ddl.creates, hasGrownCommand, hasOtherProblem),
         ) {
             "The topics of node $node are not as it needs them (topic DDL ${topics.ddl.name.lowercase()}): " +
                 "${problems.joinToString("; ")}."
+        }
+    }
+
+    private fun prepareFix(creates: Boolean, hasGrownCommand: Boolean, hasOtherProblem: Boolean): String {
+        val generic = if (creates) {
+            "A topic that exists is never altered: give it the partitions it needs by hand."
+        } else {
+            "Create them so, or let the node create the missing ones (topic DDL auto)."
+        }
+        return when {
+            !hasGrownCommand -> generic
+            !hasOtherProblem ->
+                "Do not delete and recreate a grown command topic before exporting its extra partitions: " +
+                    "recover it as $RECOVERY says."
+
+            else ->
+                "For any grown command topic, do not delete and recreate it before exporting its extra partitions " +
+                    "(recover it as $RECOVERY says); for the others, ${generic.replaceFirstChar { it.lowercase() }}"
         }
     }
 

@@ -94,7 +94,7 @@ A command topic cannot grow. Once it has more partitions than the `N` of its con
 
 With `wow.kafka.command-intake.enabled` off and no type routed through the topic, a service takes only the ledger's commands, and starts at the end of a new topic. Skip step 5 there, and give the operators' actions in the export again.
 
-A command topic that no longer exists, or has fewer partitions than the log, raises the same signals. It was deleted, and the commands it still held went with it. Stop the senders, create it with `N` partitions or add those it lacks, restart the service's nodes, then the senders.
+A command topic that no longer exists, or has fewer partitions than the log, raises the same signals. It was deleted, and the commands it still held went with it. Stop the senders, create it with `N` partitions (or add those it lacks), restart the service's nodes, wait until `wow.commands` backlog is 0 and settle any parked entries so older forwarded commands finish before new ones arrive, then restart the senders.
 
 ### Publish rate
 

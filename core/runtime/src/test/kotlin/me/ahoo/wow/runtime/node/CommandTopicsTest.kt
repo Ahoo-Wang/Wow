@@ -46,6 +46,7 @@ import me.ahoo.wow.runtime.health.TopicsHealth
 import me.ahoo.wow.runtime.source.TopicSubscriptions
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.observation.CommandTopicMismatch
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
@@ -176,19 +177,37 @@ class CommandTopicsTest {
     @Test
     fun `the topic DDL's refusal of a command topic that grew says so too, of one with too few it does not`(): Unit =
         runTest {
-            suspend fun refusalOf(count: Int): String {
+            suspend fun refusalOf(
+                count: Int,
+                ddl: Ddl = Ddl.VALIDATE,
+                extra: List<TopicRequirement> = emptyList(),
+            ): WowConfigurationException {
                 val admin = InMemoryTopics(1).also { it.create(COMMANDS, count) }
-                val topics = SourceTopics(admin, PREFIX, admin, admin = admin, ddl = Ddl.VALIDATE)
+                val topics = SourceTopics(admin, PREFIX, admin, admin = admin, ddl = ddl)
                 val required = TopicRequirement(COMMANDS, PARTITIONS, TopicRequirement.Count.EXACT, "of stock")
-                return assertThrows<IllegalStateException> {
-                    NodeTopics.prepare("stock-1", topics, listOf(required))
-                }.message!!
+                return assertThrows<WowConfigurationException> {
+                    NodeTopics.prepare("stock-1", topics, listOf(required) + extra)
+                }
             }
-            refusalOf(8).assert().contains("$COMMANDS has 8 partitions, not 4", "a command topic cannot grow", RECOVERY)
-                .doesNotContain("num.partitions")
+            for (ddl in listOf(Ddl.AUTO, Ddl.VALIDATE)) {
+                val grown = refusalOf(8, ddl)
+                grown.message.assert()
+                    .contains("$COMMANDS has 8 partitions, not 4", "a command topic cannot grow", RECOVERY)
+                    .doesNotContain("num.partitions")
+                grown.fix.assert().contains("exporting its extra partitions", RECOVERY)
+                    .doesNotContain("by hand", "Create them so")
+            }
             // No log has six: the broker may have made it, and it is past the log all the same.
-            refusalOf(6).assert().contains("num.partitions", "a command topic cannot grow")
-            refusalOf(2).assert().contains("$COMMANDS has 2 partitions, not 4").doesNotContain("cannot grow")
+            refusalOf(6).message.assert().contains("num.partitions", "a command topic cannot grow")
+            // A grown command topic alongside another problem keeps recovery guidance and the other fix.
+            val otherState = TopicRequirement("wow.other.state", PARTITIONS, TopicRequirement.Count.AT_LEAST, "state")
+            val mixed = refusalOf(8, Ddl.VALIDATE, extra = listOf(otherState))
+            mixed.fix.assert().contains("exporting its extra partitions", RECOVERY, "for the others", "create them so")
+            val tooFewValidate = refusalOf(2, Ddl.VALIDATE)
+            tooFewValidate.message.assert().contains("$COMMANDS has 2 partitions, not 4").doesNotContain("cannot grow")
+            tooFewValidate.fix.assert().contains("Create them so").doesNotContain(RECOVERY)
+            val tooFewAuto = refusalOf(2, Ddl.AUTO)
+            tooFewAuto.fix.assert().contains("by hand").doesNotContain(RECOVERY)
         }
 
     @Test
@@ -235,7 +254,8 @@ class CommandTopicsTest {
                 source.count = null
                 repeat(2) { round() }
                 topic.mismatch.assert().isNull()
-                logged.at(Level.INFO).single().assert().contains("has the 4 partitions of its log again, after 8")
+                logged.at(Level.INFO).single().assert()
+                    .contains("has the 4 partitions of its log again, after 8", "reads it only after a restart")
                 mismatches.assert().hasSize(3)
 
                 // Grown again later, it is told again, and since then.

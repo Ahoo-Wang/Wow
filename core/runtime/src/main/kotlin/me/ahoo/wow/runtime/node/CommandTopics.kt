@@ -176,7 +176,8 @@ internal class CommandTopics(
         state.mismatch = null
         logger.info {
             "The command topic ${state.topic} of context ${state.context} has the ${state.expected} partitions of its " +
-                "log again, after ${mended.partitions}."
+                "log again, after ${mended.partitions}; if it was created again, this node reads it only after a " +
+                "restart."
         }
     }
 
