@@ -15,7 +15,11 @@ import {
   unreadLines,
   unsaidLimits,
 } from './pr-guards.mjs';
-import { readProjectVersion } from './project-version.mjs';
+import {
+  compareVersions,
+  parseVersion,
+  readProjectVersion,
+} from './project-version.mjs';
 
 // PR Safety holds on every pull request: the review line of its body
 // (CONTRIBUTING.md, "Who reviews"), and that it is of the code that merges; what the
@@ -246,6 +250,28 @@ export function sizeErrors(files, before, after) {
   });
 }
 
+const FROZEN_SAMPLE = /(?:^|\/)frozen\/(\d+\.\d+\.0)\//;
+
+/**
+ * An error for each file under `frozen/<x.Y.0>/` that a pull request changes,
+ * renames or removes once the base version is `x.Y.0` or later. A new file is
+ * always allowed; pre-releases before `x.Y.0` may still update `frozen/<x.Y.0>/`.
+ */
+export function frozenSampleErrors(files, version) {
+  const base = parseVersion(version);
+  if (!base) throw new Error(`not a version: ${version}`);
+  return files.flatMap(({ filename, previous_filename, status }) => {
+    if (status === 'added' || status === 'copied') return [];
+    const path =
+      status === 'renamed' ? (previous_filename ?? filename) : filename;
+    const match = FROZEN_SAMPLE.exec(path);
+    if (!match) return [];
+    const release = parseVersion(match[1]);
+    if (compareVersions(base, release) < 0) return [];
+    return `${path}: frozen sample under frozen/${match[1]}/ cannot be changed, renamed or removed once the base is ${match[1]} or later (base is ${version}).`;
+  });
+}
+
 function main() {
   const { pr, files } = JSON.parse(readFileSync(0, 'utf8'));
   const { base, head } = pr;
@@ -267,9 +293,10 @@ function main() {
   const bot =
     head.repo?.full_name === repository &&
     /^(renovate|dependabot)\//.test(head.ref);
+  const version = readProjectVersion();
   const { level, lines, verdict, message, commit } = review(
     { files, body: pr.body, bot },
-    readProjectVersion(),
+    version,
   );
   console.log(
     `Review: ${level}, with ${lines} changed lines of published main code: ${verdict}`,
@@ -296,6 +323,24 @@ function main() {
       );
     }
   };
+
+  if (
+    files.some(
+      ({ filename, previous_filename }) =>
+        FROZEN_SAMPLE.test(filename) ||
+        (previous_filename && FROZEN_SAMPLE.test(previous_filename)),
+    )
+  )
+    asking('base version', () => {
+      const { content } = github(
+        `contents/gradle.properties?ref=${encodeURIComponent(base.ref)}`,
+      );
+      const text = Buffer.from(content, 'base64').toString('utf8');
+      const match = /^version=(.*)$/m.exec(text);
+      if (!match)
+        throw new Error('base gradle.properties has no version property');
+      frozenSampleErrors(files, match[1].trim()).forEach(refuse);
+    });
 
   const unsaid = unsaidLimits(files, pr.body);
   const where = new Set(

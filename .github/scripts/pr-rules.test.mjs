@@ -15,7 +15,14 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { limitOf, LOWERED, PATHS, review, sizeErrors } from './pr-rules.mjs';
+import {
+  frozenSampleErrors,
+  limitOf,
+  LOWERED,
+  PATHS,
+  review,
+  sizeErrors,
+} from './pr-rules.mjs';
 import { readProjectVersion, ROOT } from './project-version.mjs';
 import { trackedFiles } from './repo-hygiene.mjs';
 import { permissionsOf, workflowJobs } from './test-support/workflow-jobs.mjs';
@@ -415,6 +422,7 @@ function prSafety({
   fork = false,
   sizes = {},
   reads = {},
+  baseVersion,
 }) {
   const dir = mkdtempSync(join(tmpdir(), 'pr-safety-'));
   const pull = 'api repos/o/r/pulls/7';
@@ -442,6 +450,11 @@ function prSafety({
         { files },
       ]),
     ),
+    ...(baseVersion && {
+      'api repos/o/r/contents/gradle.properties?ref=release%2F10.x': {
+        content: Buffer.from(`version=${baseVersion}\n`).toString('base64'),
+      },
+    }),
     ...(sizes.fork && {
       [`api repos/o/r/compare/release%2F10.x...${sha}?per_page=1`]: {
         merge_base_commit: { sha: 'fork' },
@@ -639,4 +652,87 @@ test('PR Safety refuses what the body does not say of a limit, a break and what 
     run([now], review_, { sha }).commands.join(),
     /^::error .*Re-run this check/,
   );
+});
+
+test('frozen/<x.Y.0>/ samples cannot be changed, renamed or removed once base is x.Y.0 or later', () => {
+  const sample =
+    'core/runtime/src/test/resources/frozen/10.0.0/runtime-wire.json';
+  const renamedInside =
+    'core/runtime/src/test/resources/frozen/10.0.0/other.json';
+  const renamedOut = 'core/runtime/src/test/resources/frozen/other.json';
+  const flatGolden = 'core/runtime/src/test/resources/frozen/runtime-wire.json';
+  const nextSample =
+    'core/runtime/src/test/resources/frozen/10.1.0/runtime-wire.json';
+
+  const rows = [
+    // Changed, renamed, removed under frozen/10.0.0/: allowed on 10.0.0-rc.32, refused on 10.0.0 & 10.1.0-alpha.1.
+    [{ filename: sample, status: 'modified' }, '10.0.0-rc.32', 0],
+    [{ filename: sample, status: 'modified' }, '10.0.0', 1],
+    [{ filename: sample, status: 'modified' }, '10.0.1', 1],
+    [{ filename: sample, status: 'modified' }, '10.1.0-alpha.1', 1],
+    [
+      { filename: renamedInside, previous_filename: sample, status: 'renamed' },
+      '10.0.0-rc.32',
+      0,
+    ],
+    [
+      { filename: renamedInside, previous_filename: sample, status: 'renamed' },
+      '10.0.0',
+      1,
+    ],
+    [
+      { filename: renamedOut, previous_filename: sample, status: 'renamed' },
+      '10.1.0-alpha.1',
+      1,
+    ],
+    [
+      { filename: sample, previous_filename: renamedOut, status: 'renamed' },
+      '10.0.0',
+      0,
+    ],
+    [{ filename: sample, status: 'removed' }, '10.0.0-rc.32', 0],
+    [{ filename: sample, status: 'removed' }, '10.0.0', 1],
+    [{ filename: sample, status: 'removed' }, '10.1.0-alpha.1', 1],
+    // A new file is always allowed, at any base version.
+    [{ filename: sample, status: 'added' }, '10.0.0-rc.32', 0],
+    [{ filename: sample, status: 'added' }, '10.0.0', 0],
+    [{ filename: sample, status: 'added' }, '10.1.0-alpha.1', 0],
+    // Next minor's directory stays mutable during its pre-release, then locks at 10.1.0.
+    [{ filename: nextSample, status: 'modified' }, '10.1.0-alpha.1', 0],
+    [{ filename: nextSample, status: 'modified' }, '10.1.0', 1],
+    // Flat golden files outside frozen/<x.Y.0>/ are unaffected.
+    [{ filename: flatGolden, status: 'modified' }, '10.0.0', 0],
+  ];
+  for (const [file, version, expected] of rows) {
+    const errors = frozenSampleErrors([file], version);
+    assert.equal(
+      errors.length,
+      expected,
+      `${file.status} ${file.filename} @ ${version}: ${errors}`,
+    );
+  }
+
+  // Wired into pr-safety.sh -> pr-rules.mjs main(), reading live base.ref gradle.properties and failing closed.
+  const touched = {
+    ...filesOf({ [sample]: 2 })[0],
+    status: 'modified',
+  };
+  assert.equal(
+    prSafety({ pages: [[touched]], body: '', baseVersion: '10.0.0-rc.32' })
+      .status,
+    0,
+  );
+  const refused = prSafety({
+    pages: [[touched]],
+    body: '',
+    baseVersion: '10.0.0',
+  });
+  assert.equal(refused.status, 1);
+  assert.match(
+    refused.commands.join(),
+    /^::error title=PR Safety::core\/runtime\/src\/test\/resources\/frozen\/10\.0\.0\/runtime-wire\.json: frozen sample under frozen\/10\.0\.0\//,
+  );
+  const missing = prSafety({ pages: [[touched]], body: '' });
+  assert.equal(missing.status, 1);
+  assert.match(missing.commands.join(), /^::error .*Re-run this check/);
 });

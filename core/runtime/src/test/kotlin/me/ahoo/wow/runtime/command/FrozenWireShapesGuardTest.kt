@@ -17,6 +17,7 @@ import io.mockk.mockk
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.Causation
@@ -26,6 +27,8 @@ import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FunctionInfo
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.result.Hop
+import me.ahoo.wow.api.result.TransformedFrom
+import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.api.subscribe.CommandReceipt
 import me.ahoo.wow.api.subscribe.ExecutionId
 import me.ahoo.wow.runtime.cluster.ClusterCodec
@@ -63,137 +66,8 @@ import kotlin.io.path.writeText
 class FrozenWireShapesGuardTest {
     @Test
     fun `topic names, command wire with TargetScope, committed receipt, access envelope, and transport should match golden`() {
-        val unprefixed = SourceTopics(source = mockk(relaxed = true))
-        val prefixed = SourceTopics(source = mockk(relaxed = true), prefix = "prod.")
-
-        val payload = linkedMapOf<String, Any?>(
-            "topic_names" to linkedMapOf(
-                "commands" to unprefixed.commandsOf("bank"),
-                "receipts" to unprefixed.receiptsOf("bank"),
-                "published" to unprefixed.topicOf("wow.bank.account"),
-                "prefixed_commands" to prefixed.commandsOf("bank"),
-                "prefixed_receipts" to prefixed.receiptsOf("bank"),
-                "prefixed_published" to prefixed.topicOf("wow.bank.account"),
-                "intake_subscription" to CommandIntake.NAME,
-                "intake_ledger" to CommandIntake.LEDGER_NAME,
-                "receipts_subscription" to Receipts.nameOf("bank"),
-            ),
-            "command_message" to describeMessage(sampleCommandMessage()),
-            "committed_receipt_message" to describeMessage(sampleCommittedReceiptMessage()),
-            "rejected_receipt_message" to describeMessage(sampleRejectedReceiptMessage()),
-            "state_event_with_access_message" to describeMessage(sampleStateEventMessage()),
-            "transport" to WowJson.mapper.readTree(TransportCodec.encode(sampleTransport())),
-        )
-        val rendered = WowJson.mapper.writerWithDefaultPrettyPrinter().writeValueAsString(payload) + "\n"
-        assertGolden(rendered, GOLDEN_DIR.resolve("runtime-wire.json"))
+        assertGolden(renderPayload(), GOLDEN_DIR.resolve("runtime-wire.json"))
     }
-
-    private fun sampleCommandMessage(): TopicMessage {
-        val commandWire = ClusterCodec.wire(
-            type = "bank.account.Withdraw",
-            command = Command(
-                id = "c-3",
-                requestId = "req-3",
-                ref = REF,
-                body = linkedMapOf("amount" to 30),
-                causation = CAUSATION,
-                operator = OPERATOR,
-                scope = Scope("u-42", "sp-1"),
-                headers = linkedMapOf("app_id" to "teller-app"),
-            ),
-            replyTo = ReplyTo.of("bank", EXECUTION),
-            actingTenant = "t1",
-            target = TargetScope.of("t2", Scope("u-target", "sp-target")),
-            relayed = true,
-        )
-        return CommandMessages.command(
-            wire = commandWire,
-            partition = 5,
-            wait = WAIT,
-            trace = linkedMapOf("traceparent" to "00-cmd-01"),
-        )
-    }
-
-    private fun sampleCommittedReceiptMessage(): TopicMessage {
-        val committedReceipt = CommandReceipt.Committed<Any>(
-            commandId = "c-3",
-            commandType = "bank.account.Withdraw",
-            ref = REF,
-            version = 4,
-            result = CommandResult.succeeded(
-                commandId = "c-3",
-                requestId = "req-3",
-                correlationId = "c-1",
-                ref = REF,
-                hop = Hop.committed("bank"),
-                function = FunctionInfo(FunctionKind.COMMAND, "bank", "account", "Withdraw"),
-                version = 4,
-                signalTime = 1_760_950_800_042L,
-            ),
-            causation = CAUSATION,
-            executionId = EXECUTION,
-            operator = OPERATOR,
-            scope = Scope("u-42", "sp-1"),
-            headers = linkedMapOf("app_id" to "teller-app"),
-        )
-        return CommandMessages.receipt(
-            committed = committedReceipt,
-            trace = linkedMapOf("traceparent" to "00-rcpt-01"),
-            wait = WAIT,
-        )
-    }
-
-    private fun sampleRejectedReceiptMessage(): TopicMessage {
-        val rejectedReceipt = CommandReceipt.Rejected<Any>(
-            commandId = "c-4",
-            commandType = "bank.account.Withdraw",
-            ref = REF,
-            error = ErrorInfo("bank.account.insufficient-balance", "The balance is 20."),
-            causation = CAUSATION,
-            executionId = EXECUTION,
-            operator = OPERATOR,
-            scope = Scope("u-42", "sp-1"),
-            headers = linkedMapOf("app_id" to "teller-app"),
-            version = 4,
-        )
-        return CommandMessages.receipt(rejectedReceipt)
-    }
-
-    private fun sampleStateEventMessage(): TopicMessage {
-        val stateRecord = StateEventRecord(
-            ref = REF,
-            version = 4,
-            commandId = "c-3",
-            requestId = "req-3",
-            commandType = "bank.account.Withdraw",
-            commitTime = 1_760_950_800_000L,
-            events = listOf(
-                StateEventPayload("bank.account.Withdrawn", 1, WowJson.mapper.readTree("""{"amount":30}""")),
-            ),
-            state = PublishedState(4, "43bfa906ccc015f9", WowJson.mapper.readTree("""{"balance":70}""")),
-            scope = Scope("u-42", "sp-1"),
-            deleted = false,
-            access = linkedMapOf("region" to "eu", "tiers" to listOf("gold", "vip"), "empty" to null),
-            causation = CAUSATION,
-            headers = linkedMapOf("app_id" to "teller-app"),
-            operator = OPERATOR,
-            transport = Transport(wait = WAIT, trace = linkedMapOf("traceparent" to "00-se-01")),
-            accessVersion = 4,
-        )
-        return EnvelopeCodec.placed(stateRecord, partitions = 8)
-    }
-
-    private fun sampleTransport(): Transport = Transport(
-        wait = WAIT,
-        trace = linkedMapOf("traceparent" to "00-tr-01"),
-    )
-
-    private fun describeMessage(message: TopicMessage): Map<String, Any?> = linkedMapOf(
-        "key" to message.key,
-        "partition" to message.partition,
-        "headers" to message.headers.toSortedMap(),
-        "value" to WowJson.mapper.readTree(message.value),
-    )
 
     private fun assertGolden(actual: String, file: Path) {
         if (UPDATE) {
@@ -208,7 +82,7 @@ class FrozenWireShapesGuardTest {
             .isEqualTo(file.readText())
     }
 
-    private companion object {
+    internal companion object {
         val ACCOUNT = AggregateType("bank", "account")
         val REF = ACCOUNT.ref("t1", "alice")
         val TRANSFER = AggregateType("bank", "transfer").ref("t1", "tr-9")
@@ -224,5 +98,167 @@ class FrozenWireShapesGuardTest {
         const val UPDATE_PROP = "wow-test.snapshot.update"
         val UPDATE = System.getProperty(UPDATE_PROP).equals("true", ignoreCase = true)
         val GOLDEN_DIR: Path = Path.of("src/test/resources/frozen")
+
+        fun sampleTopicNames(): Map<String, String> {
+            val unprefixed = SourceTopics(source = mockk(relaxed = true))
+            val prefixed = SourceTopics(source = mockk(relaxed = true), prefix = "prod.")
+            return linkedMapOf(
+                "commands" to unprefixed.commandsOf("bank"),
+                "receipts" to unprefixed.receiptsOf("bank"),
+                "published" to unprefixed.topicOf("wow.bank.account"),
+                "prefixed_commands" to prefixed.commandsOf("bank"),
+                "prefixed_receipts" to prefixed.receiptsOf("bank"),
+                "prefixed_published" to prefixed.topicOf("wow.bank.account"),
+                "intake_subscription" to CommandIntake.NAME,
+                "intake_ledger" to CommandIntake.LEDGER_NAME,
+                "receipts_subscription" to Receipts.nameOf("bank"),
+            )
+        }
+
+        fun sampleCommandWire() = ClusterCodec.wire(
+            type = "bank.account.Withdraw",
+            command = Command(
+                id = "c-3",
+                requestId = "req-3",
+                ref = REF,
+                body = linkedMapOf("amount" to 30),
+                expectedVersion = 3,
+                causation = CAUSATION,
+                operator = OPERATOR,
+                scope = Scope("u-42", "sp-1"),
+                headers = linkedMapOf("app_id" to "teller-app"),
+                caller = Caller.of(
+                    tenantId = "t1",
+                    scope = Scope(null, "sp-1"),
+                    subject = "alice",
+                    crossScope = true,
+                    attributes = linkedMapOf("role" to listOf("teller")),
+                    service = true,
+                    tenantLevel = true,
+                ),
+                assigned = true,
+                decidedAt = 1_760_950_800_123L,
+            ),
+            replyTo = ReplyTo.of("bank", EXECUTION, committed = true),
+            actingTenant = "t1",
+            target = TargetScope.of("t2", Scope("u-target", "sp-target")),
+            relayed = true,
+        )
+
+        fun sampleCommandMessage(): TopicMessage = CommandMessages.command(
+            wire = sampleCommandWire(),
+            partition = 5,
+            wait = WAIT,
+            trace = linkedMapOf("traceparent" to "00-cmd-01"),
+        )
+
+        fun sampleCommittedReceipt(): CommandReceipt.Committed<Any> = CommandReceipt.Committed(
+            commandId = "c-3",
+            commandType = "bank.account.Withdraw",
+            ref = REF,
+            version = 4,
+            result = CommandResult.succeeded(
+                commandId = "c-3",
+                requestId = "req-3",
+                correlationId = "c-1",
+                ref = REF,
+                hop = Hop.committed("bank"),
+                function = FunctionInfo(FunctionKind.COMMAND, "bank", "account", "Withdraw"),
+                version = 4,
+                signalTime = 1_760_950_800_042L,
+            ).copyWith(
+                duplicate = true,
+                results = linkedMapOf("receipt" to "ok"),
+                derived = listOf("c-5"),
+                transformedFrom = TransformedFrom("bank.account.LegacyWithdraw", "legacy-1"),
+                chainEnded = true,
+                pending = listOf(Hop.snapshot("bank")),
+            ),
+            causation = CAUSATION,
+            executionId = EXECUTION,
+            operator = OPERATOR,
+            scope = Scope("u-42", "sp-1"),
+            headers = linkedMapOf("app_id" to "teller-app"),
+        )
+
+        fun sampleCommittedReceiptMessage(): TopicMessage = CommandMessages.receipt(
+            committed = sampleCommittedReceipt(),
+            trace = linkedMapOf("traceparent" to "00-rcpt-01"),
+            wait = WAIT,
+        )
+
+        fun sampleRejectedReceipt(): CommandReceipt.Rejected<Any> = CommandReceipt.Rejected(
+            commandId = "c-4",
+            commandType = "bank.account.Withdraw",
+            ref = REF,
+            error = ErrorInfo.of(
+                code = "bank.account.insufficient-balance",
+                message = "The balance is 20.",
+                violations = listOf(Violation.of("amount", "max", "Exceeds balance")),
+                extensions = linkedMapOf("balance" to 20),
+            ),
+            causation = CAUSATION,
+            executionId = EXECUTION,
+            operator = OPERATOR,
+            scope = Scope("u-42", "sp-1"),
+            headers = linkedMapOf("app_id" to "teller-app"),
+            version = 4,
+        )
+
+        fun sampleRejectedReceiptMessage(): TopicMessage = CommandMessages.receipt(sampleRejectedReceipt())
+
+        fun sampleStateEventRecord(): StateEventRecord = StateEventRecord(
+            ref = REF,
+            version = 4,
+            commandId = "c-3",
+            requestId = "req-3",
+            commandType = "bank.account.Withdraw",
+            commitTime = 1_760_950_800_000L,
+            events = listOf(
+                StateEventPayload(
+                    "bank.account.Withdrawn",
+                    1,
+                    WowJson.mapper.readTree("""{"amount":30}"""),
+                    index = 2,
+                ),
+            ),
+            state = PublishedState(4, "43bfa906ccc015f9", WowJson.mapper.readTree("""{"balance":70}""")),
+            scope = Scope("u-42", "sp-1"),
+            deleted = true,
+            access = linkedMapOf("region" to "eu", "tiers" to listOf("gold", "vip"), "empty" to null),
+            causation = CAUSATION,
+            headers = linkedMapOf("app_id" to "teller-app"),
+            operator = OPERATOR,
+            transport = Transport(wait = WAIT, trace = linkedMapOf("traceparent" to "00-se-01")),
+            imported = true,
+            accessVersion = 4,
+            accessEpoch = 2,
+        )
+
+        fun sampleStateEventMessage(): TopicMessage = EnvelopeCodec.placed(sampleStateEventRecord(), partitions = 8)
+
+        fun sampleTransport(): Transport = Transport(
+            wait = WAIT,
+            trace = linkedMapOf("traceparent" to "00-tr-01"),
+        )
+
+        fun renderPayload(): String {
+            val payload = linkedMapOf<String, Any?>(
+                "topic_names" to sampleTopicNames(),
+                "command_message" to describeMessage(sampleCommandMessage()),
+                "committed_receipt_message" to describeMessage(sampleCommittedReceiptMessage()),
+                "rejected_receipt_message" to describeMessage(sampleRejectedReceiptMessage()),
+                "state_event_with_access_message" to describeMessage(sampleStateEventMessage()),
+                "transport" to WowJson.mapper.readTree(TransportCodec.encode(sampleTransport())),
+            )
+            return WowJson.mapper.writerWithDefaultPrettyPrinter().writeValueAsString(payload) + "\n"
+        }
+
+        private fun describeMessage(message: TopicMessage): Map<String, Any?> = linkedMapOf(
+            "key" to message.key,
+            "partition" to message.partition,
+            "headers" to message.headers.toSortedMap(),
+            "value" to WowJson.mapper.readTree(message.value),
+        )
     }
 }
