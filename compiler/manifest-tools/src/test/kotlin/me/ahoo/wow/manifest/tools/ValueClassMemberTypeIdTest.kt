@@ -655,14 +655,17 @@ class ValueClassMemberTypeIdTest {
     @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
     constructor(@get:JsonValue val v: BareText = BareText("d"))
 
-    /** Kotlin's own are compiled so as well. */
+    /** Kotlin's own are compiled so as well; `@JsonValue` returns nullable `Duration?` so it is boxed (#10531). */
     data class DefaultTime
     @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
-    constructor(@get:JsonValue val v: Duration = Duration.ZERO)
+    constructor(val v: Duration = Duration.ZERO) {
+        @JsonValue
+        fun json(): Duration? = v
+    }
 
-    data class TakesTime
+    data class TakesLong
     @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
-    constructor(@get:JsonValue val v: Duration)
+    constructor(@get:JsonValue val v: BareLong)
 
     /** Of no mode, it takes the one value too, as its class has a `@JsonValue` member. */
     data class DefaultOfNoMode @JsonCreator constructor(@get:JsonValue val v: Items = Items(emptyList()))
@@ -721,7 +724,7 @@ class ValueClassMemberTypeIdTest {
     data class OfDefaultText(val v: DefaultText)
     data class OfDefaultTexts(val v: List<DefaultText>)
     data class OfDefaultTime(val v: DefaultTime)
-    data class OfTakesTime(val v: TakesTime)
+    data class OfTakesLong(val v: TakesLong)
     data class OfSecondaryItems(val v: SecondaryItems)
     data class OfUnmarkedDefaultText(val v: UnmarkedDefaultText)
     data class OfDefaultItemsByFunction(val v: DefaultItemsByFunction)
@@ -751,7 +754,7 @@ class ValueClassMemberTypeIdTest {
             ),
             refusedUnseen(OfDefaultTime(DefaultTime(1.seconds)), Duration::class.java, DefaultTime::class.java),
             refusedUnseen(OfSecondaryItems(SecondaryItems("a", items)), Items::class.java, SecondaryItems::class.java),
-            kept(OfTakesTime(TakesTime(1.seconds)), TakesTime::class.java),
+            kept(OfTakesLong(TakesLong(BareLong(1L))), TakesLong::class.java),
             kept(OfUnmarkedDefaultText(UnmarkedDefaultText(BareText("a"))), UnmarkedDefaultText::class.java),
             kept(OfDefaultItemsByFunction(DefaultItemsByFunction(items)), DefaultItemsByFunction::class.java),
             kept(OfDefaultTextByFunction(DefaultTextByFunction(BareText("a"))), DefaultTextByFunction::class.java),

@@ -15,6 +15,7 @@ package me.ahoo.wow.manifest.tools.model
 
 import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.wow.api.query.annotation.Sensitive
+import tools.jackson.core.JsonParser
 import tools.jackson.databind.BeanDescription
 import tools.jackson.databind.BeanProperty
 import tools.jackson.databind.DeserializationContext
@@ -34,6 +35,7 @@ import tools.jackson.databind.introspect.AnnotatedMethod
 import tools.jackson.databind.introspect.AnnotatedParameter
 import tools.jackson.databind.introspect.BeanPropertyDefinition
 import tools.jackson.databind.json.JsonMapper
+import tools.jackson.databind.jsontype.TypeDeserializer
 import tools.jackson.databind.ser.BeanPropertyWriter
 import tools.jackson.databind.ser.std.StdConvertingSerializer
 import java.lang.reflect.Member
@@ -358,3 +360,43 @@ internal inline fun <T> attempt(block: () -> T): T? = try {
 } catch (refused: Exception) {
     null
 }
+
+/** Whether the deserializer [named] by an annotation reads a value with a type id itself, not by its subtype's own. */
+internal fun takesTypeId(named: Any?): Boolean {
+    val reader = named as? Class<*> ?: named?.javaClass ?: return false
+    val owner = attempt {
+        reader.getMethod(
+            "deserializeWithType",
+            JsonParser::class.java,
+            DeserializationContext::class.java,
+            TypeDeserializer::class.java,
+        ).declaringClass
+    }
+    return owner != null && !owner.name.startsWith("tools.jackson.")
+}
+
+/**
+ * Whether [node], a value of the property [member], is read by its type id though the property names a deserializer:
+ * Jackson asks that deserializer via `deserializeWithType`, which delegates back to the subtype's reader unless the
+ * deserializer overrides `deserializeWithType`.
+ */
+internal fun isReadByTypeId(
+    reading: DeserializationContext,
+    member: AnnotatedMember?,
+    node: Node,
+): Boolean = member != null && attempt {
+    val introspector = reading.annotationIntrospector
+    val own = introspector.findDeserializer(reading.config, member)
+    val content = introspector.findContentDeserializer(reading.config, member)
+    val held = when (node) {
+        is Node.Array -> node.element
+        is Node.Map -> node.value
+        is Node.Reference -> node.content
+        else -> null
+    }
+    when {
+        own != null -> (node as? Node.Union)?.typeId != null && !takesTypeId(own)
+        content != null -> (held as? Node.Union)?.typeId != null && !takesTypeId(content)
+        else -> false
+    }
+} == true

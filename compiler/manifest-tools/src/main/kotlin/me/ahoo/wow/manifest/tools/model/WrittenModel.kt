@@ -263,6 +263,7 @@ internal sealed interface WrittenNode {
         val contentNullHandling: NullHandling = NullHandling.SET,
         val backReference: Boolean = false,
         val readWhole: Boolean = false,
+        val readByTypeId: Boolean = false,
         val convertedFrom: JavaType? = null,
         val owner: Class<*>? = null,
         val accessor: AnnotatedMember? = null,
@@ -396,7 +397,8 @@ internal sealed interface WrittenNode {
      * (`@JsonDeserialize(as = …)`), which no type id names: the writer writes each value as its own class, which may
      * be another, so the branch says what the reader reads and needs, not what every value writes; [readType] the
      * concrete class the reader reads values of this union as (when `@JsonDeserialize(as = …)` applies, beside named
-     * subtypes or alone, #8096 item 2).
+     * subtypes or alone, #8096 item 2); [customReader] whether a custom deserializer overrides `deserializeWithType`
+     * for this union so Jackson's own type-id resolver does not dispatch it.
      */
     data class Union(
         override val type: JavaType,
@@ -405,6 +407,7 @@ internal sealed interface WrittenNode {
         val listed: List<Class<*>> = emptyList(),
         val readAs: Boolean = false,
         val readType: Class<*>? = null,
+        val customReader: Boolean = false,
     ) : WrittenNode
 
     /**
@@ -424,8 +427,17 @@ internal sealed interface WrittenNode {
     /** What a type id is, as `@JsonTypeInfo`'s `use` names the kinds; a deduced one is none written. */
     enum class TypeIdKind { NONE, CLASS, MINIMAL_CLASS, NAME, SIMPLE_NAME, DEDUCTION, CUSTOM }
 
-    /** A branch of a union: the type id it is written with ([name], null for none) and its [node]. */
-    data class Branch(val name: String?, val node: WrittenNode)
+    /**
+     * A branch of a union: the type id it is written with ([name], null for none), its [node], the class the reader's
+     * type-id resolver maps [name] back to ([readAs]), and whether the branch and its [readAs] target are both read by
+     * custom deserializers ([ownReader]).
+     */
+    data class Branch(
+        val name: String?,
+        val node: WrittenNode,
+        val readAs: Class<*>? = null,
+        val ownReader: Boolean = false,
+    )
 
     /** Jackson 3's tree (`JsonNode`), any JSON value. */
     data class Tree(override val type: JavaType) : WrittenNode

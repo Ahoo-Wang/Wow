@@ -14,32 +14,47 @@
 package me.ahoo.wow.manifest.tools.schema
 
 import me.ahoo.wow.manifest.tools.model.DescribedClass
+import me.ahoo.wow.manifest.tools.model.ValueClassJson
+import me.ahoo.wow.manifest.tools.model.ValueMember
+import me.ahoo.wow.manifest.tools.model.WrittenModel
 import me.ahoo.wow.manifest.tools.model.WrittenModels
+import me.ahoo.wow.manifest.tools.model.WrittenNode
 import me.ahoo.wow.manifest.tools.model.WrittenPlaces
+import me.ahoo.wow.manifest.tools.model.isValueClass
+import me.ahoo.wow.manifest.tools.probe.EnteredValues
+import me.ahoo.wow.manifest.tools.probe.WrappedValues
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.JavaType
+import tools.jackson.databind.annotation.JsonSerialize
+import tools.jackson.databind.introspect.AnnotatedMember
 import tools.jackson.databind.introspect.BeanPropertyDefinition
+import java.util.Collections
+import java.util.IdentityHashMap
 import kotlin.reflect.KClass
 import kotlin.reflect.KProperty
 import kotlin.reflect.KType
 import kotlin.reflect.full.memberProperties
 import kotlin.reflect.full.primaryConstructor
+import kotlin.time.Duration
 
 /**
- * The build's check of a value class over an unsigned Kotlin number (#7724). Such a property's JVM type is the signed
- * carrier of the unsigned number (an `Int` for a `UInt`), so Jackson never sees the unsigned type: Wow's JSON writes
- * `UInt.MAX_VALUE` held in `value class Count(val value: UInt)` as `-1`, the schema describes the signed carrier, and
- * the nullable form does not read back at all. The unsigned number itself is written and read as the unsigned number.
+ * The build's check of a value class over an unsigned Kotlin number (#7724), and of a `@JsonValue` member returning an
+ * unsigned Kotlin number or `kotlin.time.Duration` (directly or through a value class over one, #10531). Such a value
+ * class property's JVM type is the signed carrier of the unsigned number (an `Int` for a `UInt`), so Jackson never sees
+ * the unsigned type: Wow's JSON writes `UInt.MAX_VALUE` held in `value class Count(val value: UInt)` as `-1`, the
+ * schema describes the signed carrier, and the nullable form does not read back at all. Likewise, a non-null
+ * `@JsonValue` member returning `UInt`, `ULong`, `UShort`, `UByte`, or `kotlin.time.Duration` (or a value class over
+ * one, nullable or not) has a raw JVM carrier, so Jackson writes its raw JVM value (`UInt.MAX_VALUE` as `-1`, a
+ * duration as Kotlin's internal `Long`), which Wow's JSON refuses to read back as those types; a nullable `@JsonValue`
+ * member of the five types themselves (`UInt?`..`Duration?`) is boxed on the JVM and writes and reads properly.
  *
- * The generation refuses such a property ([problems]), nullable or not, on every class a command, an event, a state or
- * a response reaches, before any schema override is consulted, since an override would only describe what is written
- * wrongly. So it does one whose type holds such a value class as an element, a map's key or value or a type argument,
- * nested, a supertype's included (`List<Count>`, `Page<Count>`, `class Reserve : Paged<Count>`): each is written as its signed carrier too, which a reader outside Wow reads as that
- * number. A property counts when Jackson writes it or reads it (a write-only one, a creator's parameter), as both of
- * its descriptions have it; one it neither writes nor reads (`@JsonIgnore`) passes.
+ * The generation refuses such a property ([problems]), nullable or not, and such a `@JsonValue` member asked by Wow's
+ * JSON ([jsonValueProblems]), on every class a command, an event, a state or a response reaches, before any schema
+ * override is consulted, since an override would only describe what is written wrongly.
  */
 internal object UnsignedValueClasses {
     private val UNSIGNED: Set<KClass<*>> = setOf(UInt::class, ULong::class, UShort::class, UByte::class)
+    private val RAW_JSON_VALUE: Set<KClass<*>> = UNSIGNED + Duration::class
 
     /** The properties of the classes [roots] reach, as Wow's JSON writes them ([WrittenPlaces]), so typed. */
     fun problems(roots: Collection<Class<*>>, models: WrittenModels): List<String> = buildList {
@@ -51,10 +66,63 @@ internal object UnsignedValueClasses {
         roots.distinct().forEach(walk::walk)
     }.distinct()
 
-    /** Fails with [problem] when [problems] finds any of [roots]' properties so typed. */
+    /** The `@JsonValue` members Wow's JSON asks on what [roots] hold that write a raw JVM value. */
+    fun jsonValueProblems(roots: Collection<Class<*>>, models: WrittenModels): List<String> =
+        AskedMembers(models).also { roots.distinct().forEach(it::walk) }.found.toList()
+
+    private class AskedMembers(private val models: WrittenModels) {
+        val found = LinkedHashSet<String>()
+        private val objects = Collections.newSetFromMap(IdentityHashMap<WrittenNode.Object, Boolean>())
+        private val entered = EnteredValues()
+
+        fun walk(root: Class<*>) = models.of(root, StateJson.mapper, StateJson.mapper).let { walk(it, it.root, false) }
+
+        private fun walk(model: WrittenModel, node: WrittenNode, hasKeyUsing: Boolean) {
+            when (node) {
+                is WrittenNode.Bean -> walkObject(model, model.objectOf(node))
+                is WrittenNode.Array -> walk(model, node.element, false)
+                is WrittenNode.Map -> {
+                    if (!hasKeyUsing && !MapKeys.isKeyedByAuthor(node.key.type.rawClass)) {
+                        ask(node.key.type.rawClass)
+                    }
+                    walk(model, node.value, false)
+                }
+                is WrittenNode.Reference -> walk(model, node.content, false)
+                is WrittenNode.Union -> node.branches.forEach { walk(model, it.node, false) }
+                is WrittenNode.Declared -> walkDeclared(model, node)
+                is WrittenNode.Enum -> ask(node.type.rawClass)
+                is WrittenNode.Object, is WrittenNode.Unknown, is WrittenNode.Scalar, is WrittenNode.Tree -> Unit
+            }
+        }
+
+        private fun walkObject(model: WrittenModel, owner: WrittenNode.Object) {
+            if (!objects.add(owner)) return
+            owner.properties.forEach { property ->
+                walk(model, property.node, hasKeyUsing(property.accessor))
+            }
+            listOfNotNull(owner.anyGetterValue, owner.anySetterValue)
+                .mapNotNull { WrappedValues.entryOf(model, it) }.forEach { walk(model, it, false) }
+        }
+
+        private fun walkDeclared(model: WrittenModel, node: WrittenNode.Declared) {
+            if (!entered.enter(node)) return
+            if (node.by == WrittenNode.DeclaredBy.JSON_VALUE || node.by == WrittenNode.DeclaredBy.VALUE_FUNCTION) {
+                ask(node.type.rawClass)
+            }
+            WrappedValues.writtenIn(model, node)?.let { walk(model, it, false) }
+        }
+
+        private fun ask(type: Class<*>) {
+            rawJsonValueOf(type)?.let(found::add)
+        }
+    }
+
+    /** Fails with [problem] or [jsonValueProblem] when [roots] reach a refused unsigned value class or `@JsonValue`. */
     fun refuse(roots: Collection<Class<*>>, models: WrittenModels) {
         val found = problems(roots, models)
         check(found.isEmpty()) { problem(found) }
+        val jsonValues = jsonValueProblems(roots, models)
+        check(jsonValues.isEmpty()) { jsonValueProblem(jsonValues) }
     }
 
     /** The failure of [problems]: each property, why, and the ways out. */
@@ -64,6 +132,62 @@ internal object UnsignedValueClasses {
             "${problems.joinToString("; ")}. " +
             "Hold the unsigned number itself, or a value class over a Long or a String; no schema override lets it " +
             "through."
+
+    /** The failure of [jsonValueProblems]: each `@JsonValue` member, why, and the ways out. */
+    fun jsonValueProblem(problems: List<String>): String =
+        "Members marked @JsonValue whose type is an unsigned number or kotlin.time.Duration, which Jackson writes " +
+            "as their raw JVM value (UInt.MAX_VALUE as -1, a duration as Kotlin's internal Long) and Wow's JSON " +
+            "refuses to read back as those types: ${problems.joinToString("; ")}. " +
+            "Return one of the five types as nullable (for example UInt? or kotlin.time.Duration?, not a value " +
+            "class over one), a Long or a String, or hold the type directly without @JsonValue; no schema override " +
+            "lets it through."
+
+    private fun rawJsonValueOf(type: Class<*>, seen: MutableSet<Class<*>> = HashSet()): String? {
+        if (!seen.add(type) || hasOwnSerializer(type)) return null
+        val member = ValueMember.of(type)?.takeIf { it.byJsonValue } ?: return null
+        if (hasMemberOwnSerializer(member)) return null
+        val given = member.kotlinType ?: return null
+        val raw = rawIn(given) ?: given.arguments.firstNotNullOfOrNull { it.type?.let(::rawValueClassIn) }
+        if (raw != null) {
+            val kind = if (raw == Duration::class) "kotlin.time.Duration" else raw.simpleName
+            return "$member, whose @JsonValue returns $kind"
+        }
+        return member.rawType.takeIf { it.isEnum }?.let { rawJsonValueOf(it, seen) }
+    }
+
+    /** What Jackson writes raw of a value [type] gives: a value class gives what it holds, itself boxed or not. */
+    private fun rawIn(type: KType): KClass<*>? {
+        val given = type.classifier as? KClass<*> ?: return null
+        if (given in RAW_JSON_VALUE) return given.takeUnless { type.isMarkedNullable }
+        if (!given.java.isValueClass()) return null
+        return given.primaryConstructor?.parameters?.singleOrNull()?.type?.let(::rawIn)
+    }
+
+    /** A value class over one of [RAW_JSON_VALUE] inside [type] (itself or nested type arguments). */
+    private fun rawValueClassIn(type: KType): KClass<*>? {
+        val given = type.classifier as? KClass<*>
+        if (given != null && given !in RAW_JSON_VALUE && given.java.isValueClass()) {
+            given.primaryConstructor?.parameters?.singleOrNull()?.type?.let(::rawIn)?.let { return it }
+        }
+        return type.arguments.firstNotNullOfOrNull { it.type?.let(::rawValueClassIn) }
+    }
+
+    private fun hasMemberOwnSerializer(member: ValueMember): Boolean =
+        member.annotations.filterIsInstance<JsonSerialize>().any(ValueClassJson::isWriter)
+
+    private fun hasKeyUsing(member: AnnotatedMember?): Boolean = member != null &&
+        StateJson.mapper.serializationConfig().let { config ->
+            config.annotationIntrospector.findKeySerializer(config, member) != null
+        }
+
+    private fun hasOwnSerializer(type: Class<*>): Boolean {
+        val config = StateJson.mapper.serializationConfig()
+        val annotations = config.classIntrospectorInstance()
+            .introspectClassAnnotations(StateJson.mapper.typeFactory.constructType(type))
+        val introspector = config.annotationIntrospector
+        return introspector.findSerializer(config, annotations) != null ||
+            introspector.findSerializationConverter(config, annotations) != null
+    }
 
     /**
      * The properties of [type] Jackson writes or reads whose type holds a value class over an unsigned number: as the

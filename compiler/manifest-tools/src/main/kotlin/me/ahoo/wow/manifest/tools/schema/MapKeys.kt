@@ -135,7 +135,7 @@ internal object MapKeys {
         .any { it.keyUsing.java != ValueSerializer.None::class.java }
 
     /** Whether [type] says how it is written as a key: a `@JsonKey` member, or its class's key serializer. */
-    private fun isKeyedByAuthor(type: Class<*>): Boolean = keyMemberOf(type) != null || supertypesOf(type).any {
+    fun isKeyedByAuthor(type: Class<*>): Boolean = keyMemberOf(type) != null || supertypesOf(type).any {
         it.getAnnotation(JsonSerialize::class.java)?.keyUsing?.java.let { serializer ->
             serializer != null && serializer != ValueSerializer.None::class.java
         }

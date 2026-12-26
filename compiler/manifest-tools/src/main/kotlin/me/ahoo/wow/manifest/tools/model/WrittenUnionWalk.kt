@@ -89,7 +89,58 @@ internal class WrittenUnionWalk(private val scope: WalkScope, private val walk: 
             own,
             branches
         )
-        return Node.Union(type, typeId, branches, hierarchies.listedOf(type.rawClass, owner))
+        val readTypeDeser = typeDeserializerOf(type, readProperty, owner)
+        val resolvedBranches = branches.map { branch ->
+            val target = branch.name?.let { name ->
+                attempt { readTypeDeser?.typeIdResolver?.typeFromId(scope.reading, name)?.rawClass }
+            }
+            val branchReader = customReaderOf(branch.node.type)
+            val sameCustomReader = branchReader != null && target != null &&
+                branchReader == customReaderOf(writing.constructType(target))
+            branch.copy(readAs = target, ownReader = sameCustomReader)
+        }
+        return Node.Union(
+            type,
+            typeId,
+            resolvedBranches,
+            hierarchies.listedOf(type.rawClass, owner),
+            customReader = takesTypeId(type, readProperty, owner),
+        )
+    }
+
+    private fun typeDeserializerOf(
+        type: JavaType,
+        readProperty: BeanProperty?,
+        owner: BeanProperty?,
+    ) = attempt {
+        val config = scope.reading.config
+        val introspector = scope.reading.annotationIntrospector
+        val member = listOfNotNull(readProperty?.member, owner?.member)
+            .firstOrNull { introspector.findPolymorphicTypeInfo(config, it) != null }
+        when {
+            member == null -> scope.reading.findTypeDeserializer(type)
+            member.type.isContainerType || member.type.isReferenceType ->
+                scope.reading.findPropertyContentTypeDeserializer(member.type, member)
+            else -> scope.reading.findPropertyTypeDeserializer(type, member)
+        }
+    }
+
+    private fun takesTypeId(type: JavaType, readProperty: BeanProperty?, owner: BeanProperty?): Boolean = attempt {
+        val config = scope.reading.config
+        val introspector = scope.reading.annotationIntrospector
+        val annotated = config.classIntrospectorInstance().introspectClassAnnotations(type)
+        val own = listOfNotNull(readProperty?.member, owner?.member).firstNotNullOfOrNull { member ->
+            introspector.findDeserializer(config, member) ?: introspector.findContentDeserializer(config, member)
+        }
+        (own ?: introspector.findDeserializer(config, annotated))?.let(::takesTypeId) == true
+    } == true
+
+    private fun customReaderOf(type: JavaType): Any? = attempt {
+        val config = scope.reading.config
+        val introspector = scope.reading.annotationIntrospector
+        val annotated = config.classIntrospectorInstance().introspectClassAnnotations(type)
+        introspector.findDeserializer(config, annotated)
+            ?: introspector.findDeserializationConverter(config, annotated)
     }
 
     /** Whether [serializer] is the one the writer has of a value of [type] itself, none of a property's own. */

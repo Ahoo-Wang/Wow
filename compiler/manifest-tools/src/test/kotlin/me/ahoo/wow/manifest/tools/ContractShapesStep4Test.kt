@@ -27,6 +27,7 @@ import com.fasterxml.jackson.annotation.JsonManagedReference
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
+import com.fasterxml.jackson.annotation.JsonTypeName
 import com.fasterxml.jackson.annotation.JsonUnwrapped
 import com.fasterxml.jackson.annotation.JsonValue
 import com.fasterxml.jackson.annotation.JsonView
@@ -62,7 +63,10 @@ import tools.jackson.databind.annotation.JsonAppend
 import tools.jackson.databind.annotation.JsonDeserialize
 import tools.jackson.databind.annotation.JsonPOJOBuilder
 import tools.jackson.databind.annotation.JsonSerialize
+import tools.jackson.databind.deser.std.StdScalarDeserializer
 import tools.jackson.databind.json.JsonMapper
+import tools.jackson.databind.jsontype.TypeDeserializer
+import tools.jackson.databind.util.StdConverter
 
 // Fixtures for D504 Step 4 (#7850, #7959, #7862 item 7, #7812).
 
@@ -239,6 +243,333 @@ class S4ArrayBean(val a: String, val b: Int)
 
 class S4FreeShapeCommand(val anyValue: Any, val chars: CharSequence)
 
+// #10531: duplicate polymorphic subtype type ids (sealed + @JsonSubTypes + SIMPLE_NAME + custom reader exemptions).
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
+sealed interface S4DupSealedBase
+
+@JsonTypeName("card")
+data class S4DupSealedCardA(val last4: String) : S4DupSealedBase
+
+@JsonTypeName("card")
+data class S4DupSealedCardB(val number: String) : S4DupSealedBase
+
+data class S4HoldsDupSealed(val payment: S4DupSealedBase)
+
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
+@JsonSubTypes(
+    JsonSubTypes.Type(S4DupListedCardA::class, name = "card"),
+    JsonSubTypes.Type(S4DupListedCardB::class, name = "card"),
+)
+interface S4DupListedBase
+
+data class S4DupListedCardA(val last4: String) : S4DupListedBase
+
+data class S4DupListedCardB(val number: String) : S4DupListedBase
+
+data class S4HoldsDupListed(val payment: S4DupListedBase)
+
+@JsonTypeInfo(use = JsonTypeInfo.Id.SIMPLE_NAME, property = "type")
+sealed interface S4DupSimpleNameBase
+
+object S4SimpleOuterA {
+    data class SameName(val a: String) : S4DupSimpleNameBase
+}
+
+object S4SimpleOuterB {
+    data class SameName(val b: String) : S4DupSimpleNameBase
+}
+
+data class S4HoldsDupSimpleName(val payment: S4DupSimpleNameBase)
+
+interface S4PropListedBase
+
+data class S4PropListedA(val a: String) : S4PropListedBase
+
+data class S4PropListedB(val b: String) : S4PropListedBase
+
+data class S4HoldsPropDupListed(
+    @field:JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
+    @field:JsonSubTypes(
+        JsonSubTypes.Type(S4PropListedA::class, name = "same"),
+        JsonSubTypes.Type(S4PropListedB::class, name = "same"),
+    )
+    val payment: S4PropListedBase,
+)
+
+class S4CustomDupHolderDeserializer : ValueDeserializer<S4CustomDupHolder>() {
+    override fun deserialize(p: JsonParser, ctxt: DeserializationContext): S4CustomDupHolder {
+        p.skipChildren()
+        return S4CustomDupHolder(S4DupSealedCardA("4242"))
+    }
+}
+
+@JsonDeserialize(using = S4CustomDupHolderDeserializer::class)
+class S4CustomDupHolder(val payment: S4DupSealedBase)
+
+class S4CustomDupPropDeserializer : ValueDeserializer<S4DupSealedBase>() {
+    override fun deserialize(p: JsonParser, ctxt: DeserializationContext): S4DupSealedBase {
+        p.skipChildren()
+        return S4DupSealedCardA("4242")
+    }
+}
+
+data class S4CustomDupPropHolder(
+    @param:JsonDeserialize(using = S4CustomDupPropDeserializer::class)
+    val payment: S4DupSealedBase,
+)
+
+data class S4CustomDupContentPropHolder(
+    @param:JsonDeserialize(contentUsing = S4CustomDupPropDeserializer::class)
+    val payments: List<S4DupSealedBase>,
+)
+
+class S4CustomTypedDupPropDeserializer : ValueDeserializer<S4DupSealedBase>() {
+    override fun deserialize(p: JsonParser, ctxt: DeserializationContext): S4DupSealedBase {
+        p.skipChildren()
+        return S4DupSealedCardA("4242")
+    }
+
+    override fun deserializeWithType(
+        p: JsonParser,
+        ctxt: DeserializationContext,
+        typeDeserializer: TypeDeserializer,
+    ): Any = deserialize(p, ctxt)
+}
+
+data class S4CustomTypedDupPropHolder(
+    @param:JsonDeserialize(using = S4CustomTypedDupPropDeserializer::class)
+    val payment: S4DupSealedBase,
+)
+
+class S4CustomDupBaseDeserializer : ValueDeserializer<S4CustomDupBase>() {
+    override fun deserialize(p: JsonParser, ctxt: DeserializationContext): S4CustomDupBase {
+        p.skipChildren()
+        return S4CustomDupBaseA("4242")
+    }
+}
+
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
+@JsonDeserialize(using = S4CustomDupBaseDeserializer::class)
+sealed interface S4CustomDupBase
+
+@JsonTypeName("card")
+data class S4CustomDupBaseA(val last4: String) : S4CustomDupBase
+
+@JsonTypeName("card")
+data class S4CustomDupBaseB(val number: String) : S4CustomDupBase
+
+data class S4HoldsCustomDupBase(val payment: S4CustomDupBase)
+
+class S4ResetDupBaseDeserializer : ValueDeserializer<S4ResetDupBase>() {
+    override fun deserialize(p: JsonParser, ctxt: DeserializationContext): S4ResetDupBase {
+        p.skipChildren()
+        return S4ResetDupBaseA("4242")
+    }
+}
+
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
+@JsonDeserialize(using = S4ResetDupBaseDeserializer::class)
+sealed interface S4ResetDupBase
+
+@JsonTypeName("card")
+@JsonDeserialize
+data class S4ResetDupBaseA(val last4: String) : S4ResetDupBase
+
+@JsonTypeName("card")
+@JsonDeserialize
+data class S4ResetDupBaseB(val number: String) : S4ResetDupBase
+
+data class S4HoldsResetDupBase(val payment: S4ResetDupBase)
+
+class S4ResetBadValue(private val text: String) {
+    @JsonValue
+    fun json(): Map<String, String> = mapOf("t" to text)
+
+    companion object {
+        @JvmStatic
+        @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+        fun of(text: String): S4ResetBadValue = S4ResetBadValue(text)
+    }
+}
+
+class S4ResetBadBaseDeserializer : ValueDeserializer<S4ResetBadBase>() {
+    override fun deserialize(p: JsonParser, ctxt: DeserializationContext): S4ResetBadBase {
+        p.skipChildren()
+        return S4ResetBadSub(S4ResetBadValue("ok"))
+    }
+}
+
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
+@JsonDeserialize(using = S4ResetBadBaseDeserializer::class)
+sealed interface S4ResetBadBase
+
+@JsonTypeName("only")
+@JsonDeserialize
+data class S4ResetBadSub(val bad: S4ResetBadValue) : S4ResetBadBase
+
+data class S4HoldsResetBadBase(val value: S4ResetBadBase)
+
+class S4TypedDupBaseDeserializer : ValueDeserializer<S4TypedDupBase>() {
+    override fun deserialize(p: JsonParser, ctxt: DeserializationContext): S4TypedDupBase {
+        p.skipChildren()
+        return S4TypedDupBaseA("4242")
+    }
+
+    override fun deserializeWithType(
+        p: JsonParser,
+        ctxt: DeserializationContext,
+        typeDeserializer: TypeDeserializer,
+    ): Any = deserialize(p, ctxt)
+}
+
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
+@JsonDeserialize(using = S4TypedDupBaseDeserializer::class)
+sealed interface S4TypedDupBase
+
+@JsonTypeName("card")
+@JsonDeserialize
+data class S4TypedDupBaseA(val last4: String) : S4TypedDupBase
+
+@JsonTypeName("card")
+@JsonDeserialize
+data class S4TypedDupBaseB(val number: String) : S4TypedDupBase
+
+data class S4HoldsTypedDupBase(val payment: S4TypedDupBase)
+
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
+sealed interface S4IntermediateDupBase
+
+@JsonTypeName("card")
+sealed interface S4IntermediateDupCards : S4IntermediateDupBase
+
+@JsonTypeName("card")
+data class S4IntermediateDupCardA(val last4: String) : S4IntermediateDupCards
+
+data class S4IntermediateDupCash(val amount: Int) : S4IntermediateDupBase
+
+data class S4HoldsIntermediateDup(val payment: S4IntermediateDupBase)
+
+// R1-1: colliding subtypes with different custom readers, different converters, or base+override mismatch.
+class S4DiffCustomADes : ValueDeserializer<S4DiffCustomA>() {
+    override fun deserialize(p: JsonParser, ctxt: DeserializationContext): S4DiffCustomA {
+        p.skipChildren()
+        return S4DiffCustomA("a")
+    }
+}
+
+class S4DiffCustomBDes : ValueDeserializer<S4DiffCustomB>() {
+    override fun deserialize(p: JsonParser, ctxt: DeserializationContext): S4DiffCustomB {
+        p.skipChildren()
+        return S4DiffCustomB("b")
+    }
+}
+
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
+sealed interface S4DiffCustomBase
+
+@JsonTypeName("card")
+@JsonDeserialize(using = S4DiffCustomADes::class)
+data class S4DiffCustomA(val a: String) : S4DiffCustomBase
+
+@JsonTypeName("card")
+@JsonDeserialize(using = S4DiffCustomBDes::class)
+data class S4DiffCustomB(val b: String) : S4DiffCustomBase
+
+data class S4HoldsDiffCustom(val payment: S4DiffCustomBase)
+
+class S4DiffConvAIn : StdConverter<Map<String, Any?>, S4DiffConvA>() {
+    override fun convert(value: Map<String, Any?>): S4DiffConvA = S4DiffConvA("a")
+}
+
+class S4DiffConvBIn : StdConverter<Map<String, Any?>, S4DiffConvB>() {
+    override fun convert(value: Map<String, Any?>): S4DiffConvB = S4DiffConvB("b")
+}
+
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
+sealed interface S4DiffConvBase
+
+@JsonTypeName("card")
+@JsonDeserialize(converter = S4DiffConvAIn::class)
+data class S4DiffConvA(val a: String) : S4DiffConvBase
+
+@JsonTypeName("card")
+@JsonDeserialize(converter = S4DiffConvBIn::class)
+data class S4DiffConvB(val b: String) : S4DiffConvBase
+
+data class S4HoldsDiffConv(val payment: S4DiffConvBase)
+
+class S4MixedBaseDes : ValueDeserializer<S4MixedCustomBase>() {
+    override fun deserialize(p: JsonParser, ctxt: DeserializationContext): S4MixedCustomBase {
+        p.skipChildren()
+        return S4MixedInherit("a")
+    }
+}
+
+class S4MixedOverrideDes : ValueDeserializer<S4MixedOverride>() {
+    override fun deserialize(p: JsonParser, ctxt: DeserializationContext): S4MixedOverride {
+        p.skipChildren()
+        return S4MixedOverride("b")
+    }
+}
+
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
+@JsonDeserialize(using = S4MixedBaseDes::class)
+sealed interface S4MixedCustomBase
+
+@JsonTypeName("card")
+data class S4MixedInherit(val a: String) : S4MixedCustomBase
+
+@JsonTypeName("card")
+@JsonDeserialize(using = S4MixedOverrideDes::class)
+data class S4MixedOverride(val b: String) : S4MixedCustomBase
+
+data class S4HoldsMixedCustom(val payment: S4MixedCustomBase)
+
+// R1-2: property-level read converter over a container of the union vs from a different shape (Map).
+class S4IdentityPayListConverter : StdConverter<List<S4DupSealedBase>, List<S4DupSealedBase>>() {
+    override fun convert(value: List<S4DupSealedBase>): List<S4DupSealedBase> = value
+}
+
+data class S4HoldsConvertedPayList(
+    @param:JsonDeserialize(converter = S4IdentityPayListConverter::class)
+    val payments: List<S4DupSealedBase>,
+)
+
+class S4MapToPayConverter : StdConverter<Map<String, Any?>, S4DupSealedBase>() {
+    override fun convert(value: Map<String, Any?>): S4DupSealedBase = S4DupSealedCardA("4242")
+}
+
+data class S4HoldsConvertedPayFromMap(
+    @param:JsonDeserialize(converter = S4MapToPayConverter::class)
+    val payment: S4DupSealedBase,
+)
+
+// R1-5: StdScalarDeserializer subclass inherits Jackson's deserializeWithType (still dispatches by type id).
+class S4ScalarDupPropDeserializer : StdScalarDeserializer<S4DupSealedBase>(S4DupSealedBase::class.java) {
+    override fun deserialize(p: JsonParser, ctxt: DeserializationContext): S4DupSealedBase {
+        p.skipChildren()
+        return S4DupSealedCardA("4242")
+    }
+}
+
+data class S4ScalarDupPropHolder(
+    @param:JsonDeserialize(using = S4ScalarDupPropDeserializer::class)
+    val payment: S4DupSealedBase,
+)
+
+class S4ComputedDupSealed(val id: String) {
+    val payment: S4DupSealedBase get() = S4DupSealedCardA("4242")
+}
+
+@JsonTypeInfo(use = JsonTypeInfo.Id.DEDUCTION)
+sealed interface S4DeducedBase
+
+data class S4DeducedA(val a: String) : S4DeducedBase
+
+data class S4DeducedB(val b: Int) : S4DeducedBase
+
+data class S4HoldsDeduced(val value: S4DeducedBase)
+
 class ContractShapesStep4Test {
     private fun fragment(
         state: Class<*> = S4State::class.java,
@@ -354,6 +685,151 @@ class ContractShapesStep4Test {
         complete(response = S4UnpairedAnyGetterProp::class.java)
         complete(response = S4UnpairedAnyGetterComputed::class.java)
         complete(state = S4CustomReadAnyGetter::class.java, event = S4CustomReadAnyGetter::class.java)
+    }
+
+    @Test
+    fun `refuses duplicate polymorphic subtype type ids on states, events, and commands while exempting custom readers and responses`() {
+        val sealedOverrides = mapOf(S4DupSealedBase::class.java.name to """{"type":"object"}""")
+        listOf(
+            S4HoldsDupSealed::class.java to Pair(S4DupSealedCardA::class.java.name, S4DupSealedCardB::class.java.name),
+            S4HoldsDupListed::class.java to Pair(S4DupListedCardA::class.java.name, S4DupListedCardB::class.java.name),
+        ).forEach { (holder, subtypes) ->
+            listOf(
+                { complete(state = holder) },
+                { complete(event = holder) },
+                { complete(command = holder) },
+            ).forEach { run ->
+                assertThrows<IllegalStateException> { run() }.message.orEmpty().assert()
+                    .contains(subtypes.first, subtypes.second, "'card'", "give each subtype a name of its own")
+            }
+        }
+        // Schema overrides do not bypass duplicate subtype type id refusal.
+        assertThrows<IllegalStateException> {
+            complete(state = S4HoldsDupSealed::class.java, overrides = sealedOverrides)
+        }.message.orEmpty().assert().contains(S4DupSealedCardA::class.java.name, S4DupSealedCardB::class.java.name)
+
+        // Property-level @JsonSubTypes duplicate name is refused too.
+        assertThrows<IllegalStateException> { complete(command = S4HoldsPropDupListed::class.java) }
+            .message.orEmpty().assert()
+            .contains(S4PropListedA::class.java.name, S4PropListedB::class.java.name, "'same'")
+
+        // SIMPLE_NAME collision (with schemaOverride bypassing PolymorphicTypes's NAME/CLASS check).
+        val simpleOverride = mapOf(S4DupSimpleNameBase::class.java.name to """{"type":"object"}""")
+        assertThrows<IllegalStateException> {
+            complete(event = S4HoldsDupSimpleName::class.java, overrides = simpleOverride)
+        }.message.orEmpty().assert().contains(
+            S4SimpleOuterA.SameName::class.java.name,
+            S4SimpleOuterB.SameName::class.java.name,
+            "'SameName'",
+            "give each subtype a name of its own",
+        )
+
+        // Write-only service route responses are exempt.
+        complete(response = S4HoldsDupSealed::class.java)
+        complete(response = S4HoldsDupListed::class.java)
+    }
+
+    @Test
+    fun `refuses duplicate type ids under non-type-id custom readers, reset base readers, and intermediate sealed types`() {
+        // Property-level @JsonDeserialize(using/contentUsing) without deserializeWithType still dispatches by type id.
+        assertThrows<IllegalStateException> { complete(event = S4CustomDupPropHolder::class.java) }
+            .message.orEmpty().assert()
+            .contains(S4DupSealedCardA::class.java.name, S4DupSealedCardB::class.java.name, "'card'")
+        assertThrows<IllegalStateException> { complete(event = S4CustomDupContentPropHolder::class.java) }
+            .message.orEmpty().assert()
+            .contains(S4DupSealedCardA::class.java.name, S4DupSealedCardB::class.java.name, "'card'")
+
+        // Base custom reader reset on subtypes still checks duplicates and subtype round-trip rules.
+        assertThrows<IllegalStateException> { complete(event = S4HoldsResetDupBase::class.java) }
+            .message.orEmpty().assert()
+            .contains(S4ResetDupBaseA::class.java.name, S4ResetDupBaseB::class.java.name, "'card'")
+        assertThrows<IllegalStateException> {
+            complete(
+                event = S4HoldsResetBadBase::class.java,
+                overrides = mapOf(S4ResetBadValue::class.java.name to """{"type":"object"}"""),
+            )
+        }.message.orEmpty().assert().contains(S4ResetBadValue::class.java.name, "cannot read back")
+
+        // Intermediate sealed type sharing a type id with its leaf is refused too.
+        assertThrows<IllegalStateException> { complete(event = S4HoldsIntermediateDup::class.java) }
+            .message.orEmpty().assert().contains(
+                S4IntermediateDupCardA::class.java.name,
+                S4IntermediateDupCards::class.java.name,
+                "'card'",
+                "give each subtype a name of its own",
+            )
+    }
+
+    @Test
+    fun `refuses duplicate type ids across distinct subtype custom readers, container converters, and StdScalarDeserializer`() {
+        assertThrows<IllegalStateException> { complete(event = S4HoldsDiffCustom::class.java) }
+            .message.orEmpty().assert()
+            .contains(S4DiffCustomA::class.java.name, S4DiffCustomB::class.java.name, "'card'")
+        assertThrows<IllegalStateException> { complete(event = S4HoldsDiffConv::class.java) }
+            .message.orEmpty().assert()
+            .contains(S4DiffConvA::class.java.name, S4DiffConvB::class.java.name, "'card'")
+        assertThrows<IllegalStateException> { complete(event = S4HoldsMixedCustom::class.java) }
+            .message.orEmpty().assert()
+            .contains(S4MixedInherit::class.java.name, S4MixedOverride::class.java.name, "'card'")
+        assertThrows<IllegalStateException> { complete(event = S4HoldsConvertedPayList::class.java) }
+            .message.orEmpty().assert()
+            .contains(S4DupSealedCardA::class.java.name, S4DupSealedCardB::class.java.name, "'card'")
+        assertThrows<IllegalStateException> { complete(event = S4ScalarDupPropHolder::class.java) }
+            .message.orEmpty().assert()
+            .contains(S4DupSealedCardA::class.java.name, S4DupSealedCardB::class.java.name, "'card'")
+    }
+
+    @Test
+    fun `exempts custom readers, computed properties, route requests, and non-name type ids from duplicate subtype checks`() {
+        WrittenModelRefusals.requireSupported(
+            all = emptyList(),
+            statesAndEvents = emptyList(),
+            commands = emptyList(),
+            requests = listOf(S4HoldsDupSealed::class.java),
+            declared = emptySet(),
+            models = WrittenModels(),
+        )
+
+        // Enclosing custom reader, deserializeWithType reader (property or base), inherited base reader, and computed properties.
+        complete(
+            state = S4CustomDupHolder::class.java,
+            event = S4CustomDupHolder::class.java,
+            command = S4CustomDupHolder::class.java,
+        )
+        complete(
+            state = S4CustomTypedDupPropHolder::class.java,
+            event = S4CustomTypedDupPropHolder::class.java,
+            command = S4CustomTypedDupPropHolder::class.java,
+        )
+        complete(
+            state = S4HoldsCustomDupBase::class.java,
+            event = S4HoldsCustomDupBase::class.java,
+            command = S4HoldsCustomDupBase::class.java,
+        )
+        complete(
+            state = S4HoldsTypedDupBase::class.java,
+            event = S4HoldsTypedDupBase::class.java,
+            command = S4HoldsTypedDupBase::class.java,
+        )
+        complete(
+            state = S4ComputedDupSealed::class.java,
+            event = S4ComputedDupSealed::class.java,
+            command = S4ComputedDupSealed::class.java,
+        )
+        complete(
+            state = S4HoldsConvertedPayFromMap::class.java,
+            event = S4HoldsConvertedPayFromMap::class.java,
+            command = S4HoldsConvertedPayFromMap::class.java,
+        )
+
+        // Non-NAME/SIMPLE_NAME type ids (such as DEDUCTION, where branches have null names) are not refused as duplicates.
+        WrittenModelRefusals.requireSupported(
+            all = emptyList(),
+            statesAndEvents = listOf(S4HoldsDeduced::class.java),
+            commands = emptyList(),
+            declared = emptySet(),
+            models = WrittenModels(),
+        )
     }
 
     @Test
