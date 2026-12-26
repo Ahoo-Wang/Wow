@@ -13,8 +13,6 @@
 
 import { Query, find } from 'mingo';
 import {
-  AggregationExpressionType,
-  AggregationFunction,
   AggregationGroupScope,
   AggregationGroupType,
   AggregationMetricType,
@@ -40,14 +38,13 @@ import {
 } from './calendar.js';
 import { arithmetic, evaluated } from './expression.js';
 import { compares, criteria } from './filter.js';
+import { exactMetricAliases, metricOf, settleAverages } from './metrics.js';
 import { withinLimit } from './refusal.js';
 import {
   compareNumericValues,
   compareValues,
-  extremeField,
+  histogramBucket,
   instantOf,
-  orderInstantOf,
-  sumField,
   valueAt,
 } from './values.js';
 import type { RecordData } from '../model/record.js';
@@ -99,24 +96,35 @@ export function summarise(
   });
   const groups = new Map<string, { keys: unknown[]; units: RecordData[] }>();
   if (groupBy.length === 0) groups.set('[]', { keys: [], units: [] });
-  const denseAt = dense ? groupBy.indexOf(dense) : -1;
-  for (const unit of units)
-    for (const keys of combinations(keyers.map(keysOf => keysOf(unit)))) {
-      // Wow puts no record without a time into a dense histogram.
-      if (denseAt >= 0 && keys[denseAt] === null) continue;
+  const dateIndexes = groupBy.flatMap((group, index) =>
+    group.type === AggregationGroupType.DATE_HISTOGRAM ||
+    group.type === AggregationGroupType.DATE_PART
+      ? [index]
+      : [],
+  );
+  for (const unit of units) {
+    const keyed = keyers.map(keysOf => keysOf(unit));
+    // Wow puts no record without a time into a date-histogram or date-part group.
+    if (dateIndexes.some(index => keyed[index][0] === null)) continue;
+    for (const keys of combinations(keyed)) {
       const id = JSON.stringify(keys);
       let group = groups.get(id);
       if (!group) groups.set(id, (group = { keys, units: [] }));
       group.units.push(unit);
     }
+  }
   let rows = [...groups.values()].map(({ keys, units: members }) =>
-    rowOf(groupBy, keys, metrics, gates, members),
+    rowOf(groupBy, keys, metrics, gates, members, rootOf),
   );
-  if (dense) rows = filled(rows, dense, metrics);
+  if (dense) rows = filled(rows, dense, metrics, rootOf);
   rows = rows.map(row => withDerived(row, query.metrics));
   const exact = exactMetricAliases(query.metrics);
   if (query.having) rows = rows.filter(row => keeps(query.having!, row, exact));
-  return withinLimit(sorted(rows, query.sort ?? [], groupBy, exact), query);
+  const answer = withinLimit(
+    sorted(rows, query.sort ?? [], groupBy, exact),
+    query,
+  );
+  return settleAverages(answer, query.metrics);
 }
 
 /**
@@ -229,14 +237,14 @@ function singleKeyerOf(group: AggregationGroup): (unit: RecordData) => unknown {
   switch (group.type) {
     case AggregationGroupType.HISTOGRAM: {
       const { field, expression, interval } = group;
+      if (field !== undefined) {
+        return unit => histogramBucket(valueAt(unit, field), interval);
+      }
       return unit => {
-        const value =
-          field === undefined
-            ? evaluated(expression, unit)
-            : valueAt(unit, field);
-        return typeof value === 'number' && Number.isFinite(value)
-          ? Math.floor(value / interval) * interval
-          : null;
+        const value = evaluated(expression, unit);
+        if (value === null) return null;
+        const bucket = Math.floor(value / interval) * interval;
+        return Number.isFinite(bucket) ? (bucket === 0 ? 0 : bucket) : null;
       };
     }
     case AggregationGroupType.DATE_HISTOGRAM: {
@@ -267,6 +275,7 @@ function rowOf(
   metrics: readonly AggregationMetric[],
   gates: readonly (Query | undefined)[],
   members: readonly RecordData[],
+  rootOf: ReadonlyMap<RecordData, RecordData>,
 ): RecordData {
   const row: RecordData = {};
   groupBy.forEach((group, index) => (row[group.alias] = keys[index]));
@@ -275,170 +284,22 @@ function rowOf(
     row[metric.alias] = metricOf(
       metric,
       gate ? members.filter(unit => gate.test(unit)) : members,
+      rootOf,
     );
   });
   return row;
 }
 
 /**
- * One metric over the records that count toward it. Only finite numbers
- * contribute to a numeric one (`evaluated`); a metric nothing contributed to
- * answers null, a count 0.
- *
- * - `STDDEV` and `VARIANCE` are the population's, as `$stdDevPop`.
- * - `PERCENTILE` is exact: sorted values, the rank `(n − 1) · p / 100`, and
- *   linear interpolation between the two values either side of it. The
- *   service's is an estimate that lands between those same two values (the
- *   bounds its TCK holds each backend to).
- * - `DISTINCT_COUNT` counts the distinct values, null aside; an array field
- *   contributes each of its elements.
- * - `ANY` answers the greatest value, null aside, as `wow-mongo`'s `$max`.
- * - `FIRST` / `LAST` order by `orderBy`, or `lastEventTime` / `commitTime`
- *   when omitted; records need both value and time, keeping the first of a tie.
- */
-function metricOf(
-  metric: AggregationMetric,
-  members: readonly RecordData[],
-): unknown {
-  switch (metric.type) {
-    case AggregationMetricType.COUNT:
-      return members.length;
-    case AggregationMetricType.NUMERIC:
-    case AggregationMetricType.PERCENTILE: {
-      if (
-        metric.type === AggregationMetricType.NUMERIC &&
-        metric.expression.type === AggregationExpressionType.FIELD
-      ) {
-        if (
-          metric.function === AggregationFunction.MIN ||
-          metric.function === AggregationFunction.MAX
-        )
-          return extremeField(
-            members,
-            metric.expression.field,
-            metric.function === AggregationFunction.MAX,
-          );
-        if (metric.function === AggregationFunction.SUM)
-          return sumField(members, metric.expression.field);
-      }
-      const values = members
-        .map(unit => evaluated(metric.expression, unit))
-        .filter((value): value is number => value !== null);
-      if (values.length === 0) return null;
-      if (metric.type === AggregationMetricType.PERCENTILE)
-        return percentileOf(values, metric.percentile);
-      return numericOf(values, metric.function);
-    }
-    case AggregationMetricType.DISTINCT_COUNT: {
-      const { expression } = metric;
-      const seen = new Set<string>();
-      for (const unit of members) {
-        const value =
-          expression.type === AggregationExpressionType.FIELD
-            ? valueAt(unit, expression.field)
-            : evaluated(expression, unit);
-        for (const each of Array.isArray(value) ? value : [value])
-          if (each !== null && each !== undefined)
-            seen.add(JSON.stringify(each));
-      }
-      return seen.size;
-    }
-    case AggregationMetricType.ANY: {
-      let best: unknown = null;
-      for (const unit of members) {
-        const value = valueAt(unit, metric.field);
-        if (value === null || value === undefined) continue;
-        if (best === null || compareValues(value, best) > 0) best = value;
-      }
-      return best;
-    }
-    case AggregationMetricType.FIRST:
-    case AggregationMetricType.LAST: {
-      const first = metric.type === AggregationMetricType.FIRST;
-      let best: { at: number; value: unknown } | undefined;
-      for (const unit of members) {
-        const at = orderInstantOf(unit, metric.orderBy);
-        const value = valueAt(unit, metric.field);
-        if (at === null || value === null || value === undefined) continue;
-        if (!best || (first ? at < best.at : at > best.at))
-          best = { at, value };
-      }
-      return best ? best.value : null;
-    }
-    default:
-      throw new Error(
-        `The memory source does not compute ${(metric as { alias: string }).alias}.`,
-      );
-  }
-}
-
-/** Metrics computed in exact decimals/integers rather than doubles (#9136). */
-function exactMetricAliases(
-  metrics: readonly AggregationMetric[],
-): ReadonlySet<string> {
-  const exact = new Set<string>();
-  for (const metric of metrics) {
-    if (
-      metric.type === AggregationMetricType.COUNT ||
-      metric.type === AggregationMetricType.DISTINCT_COUNT ||
-      (metric.type === AggregationMetricType.NUMERIC &&
-        metric.expression.type === AggregationExpressionType.FIELD &&
-        (metric.function === AggregationFunction.SUM ||
-          metric.function === AggregationFunction.MIN ||
-          metric.function === AggregationFunction.MAX))
-    )
-      exact.add(metric.alias);
-  }
-  return exact;
-}
-
-function numericOf(values: number[], fn: AggregationFunction): number | null {
-  const sum = values.reduce((total, value) => total + value, 0);
-  const mean = sum / values.length;
-  let answer: number;
-  switch (fn) {
-    case AggregationFunction.SUM:
-      answer = sum;
-      break;
-    case AggregationFunction.AVG:
-      answer = mean;
-      break;
-    case AggregationFunction.MIN:
-      answer = Math.min(...values);
-      break;
-    case AggregationFunction.MAX:
-      answer = Math.max(...values);
-      break;
-    case AggregationFunction.STDDEV:
-    case AggregationFunction.VARIANCE: {
-      const variance =
-        values.reduce((total, value) => total + (value - mean) ** 2, 0) /
-        values.length;
-      answer =
-        fn === AggregationFunction.VARIANCE ? variance : Math.sqrt(variance);
-      break;
-    }
-    default:
-      throw new Error(`The memory source does not compute ${String(fn)}.`);
-  }
-  return Number.isFinite(answer) ? answer : null;
-}
-
-function percentileOf(values: number[], percentile: number): number {
-  const sorted = [...values].sort((left, right) => left - right);
-  const rank = ((sorted.length - 1) * percentile) / 100;
-  const below = Math.floor(rank);
-  const above = Math.min(below + 1, sorted.length - 1);
-  return sorted[below] + (rank - below) * (sorted[above] - sorted[below]);
-}
-
-/**
  * What each metric answers over no record at all: a count of 0, and null
  * for everything that has no value without one.
  */
-function emptyValues(metrics: readonly AggregationMetric[]): RecordData {
+function emptyValues(
+  metrics: readonly AggregationMetric[],
+  rootOf: ReadonlyMap<RecordData, RecordData>,
+): RecordData {
   return Object.fromEntries(
-    metrics.map(metric => [metric.alias, metricOf(metric, [])]),
+    metrics.map(metric => [metric.alias, metricOf(metric, [], rootOf)]),
   );
 }
 
@@ -452,6 +313,7 @@ function filled(
   rows: readonly RecordData[],
   group: DateHistogramAggregationGroup | DatePartAggregationGroup,
   metrics: readonly AggregationMetric[],
+  rootOf: ReadonlyMap<RecordData, RecordData>,
 ): RecordData[] {
   const byKey = new Map<unknown, RecordData>(
     rows.map(row => [row[group.alias], row]),
@@ -465,7 +327,8 @@ function filled(
     );
   } else keys = denseKeys([...byKey.keys()] as number[], group);
   return keys.map(
-    key => byKey.get(key) ?? { [group.alias]: key, ...emptyValues(metrics) },
+    key =>
+      byKey.get(key) ?? { [group.alias]: key, ...emptyValues(metrics, rootOf) },
   );
 }
 

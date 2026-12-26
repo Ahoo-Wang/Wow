@@ -27,6 +27,7 @@ import {
 import { hasDeletionScope } from '../model/deletionScope.js';
 import type { RecordData } from '../model/record.js';
 import { evaluated } from './expression.js';
+import { compareCodePoints, flattened, valuesAt } from './values.js';
 
 type Filter = FilterExpression | ElementFilterExpression;
 
@@ -128,16 +129,49 @@ export function criteria(filter: Filter): AnyObject {
       };
     case FilterOperator.EQ:
     case FilterOperator.NE:
-    case FilterOperator.GT:
-    case FilterOperator.GTE:
-    case FilterOperator.LT:
-    case FilterOperator.LTE:
       return {
         [filter.field]: { [`$${filter.op.toLowerCase()}`]: filter.value },
       };
+    case FilterOperator.GT:
+    case FilterOperator.GTE:
+    case FilterOperator.LT:
+    case FilterOperator.LTE: {
+      if (typeof filter.value === 'string') {
+        const { field, value } = filter;
+        const operator = filter.op as unknown as ComparisonOperator;
+        return {
+          $where: function (this: unknown) {
+            return flattened(valuesAt(this, field)).some(
+              candidate =>
+                typeof candidate === 'string' &&
+                compares(operator, compareCodePoints(candidate, value), 0),
+            );
+          },
+        };
+      }
+      return {
+        [filter.field]: { [`$${filter.op.toLowerCase()}`]: filter.value },
+      };
+    }
     // One value within both bounds: of an array one element meets both, where
     // MongoDB takes an element for each comparison.
     case FilterOperator.BETWEEN: {
+      if (
+        typeof filter.lowerBound === 'string' &&
+        typeof filter.upperBound === 'string'
+      ) {
+        const { field, lowerBound, upperBound } = filter;
+        return {
+          $where: function (this: unknown) {
+            return flattened(valuesAt(this, field)).some(
+              candidate =>
+                typeof candidate === 'string' &&
+                compareCodePoints(candidate, lowerBound) >= 0 &&
+                compareCodePoints(candidate, upperBound) <= 0,
+            );
+          },
+        };
+      }
       const within = { $gte: filter.lowerBound, $lte: filter.upperBound };
       return {
         $or: [
@@ -237,8 +271,21 @@ export function criteria(filter: Filter): AnyObject {
         ),
       };
     }
-    case FilterOperator.ELEMENT_MATCH:
-      return { [filter.field]: { $elemMatch: criteria(filter.predicate) } };
+    case FilterOperator.ELEMENT_MATCH: {
+      const { field } = filter;
+      const predicate = new Query(criteria(filter.predicate));
+      return {
+        $where: function (this: unknown) {
+          return flattened(valuesAt(this, field)).some(
+            element =>
+              element !== null &&
+              typeof element === 'object' &&
+              !Array.isArray(element) &&
+              predicate.test(element as AnyObject),
+          );
+        },
+      };
+    }
     default:
       throw new Error(
         `The memory source does not evaluate ${(filter as { op: string }).op}.`,

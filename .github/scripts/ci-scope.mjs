@@ -81,6 +81,10 @@ export const KOTLIN_TS_FIXTURES = new Map([
   ['typescript/wow-client/test/fixtures/problem-members.json', [':http']],
   ['typescript/wow-client/test/fixtures/dataset-descriptor.json', [':query']],
   [
+    'typescript/wow-view-engine/test/fixtures/memory-source-cases.json',
+    [':query'],
+  ],
+  [
     'typescript/wow-generator/test/fixtures/name-rules.json',
     [':api', ':manifest', ':manifest-tools'],
   ],
