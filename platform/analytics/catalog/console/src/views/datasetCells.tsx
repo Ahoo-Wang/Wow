@@ -23,18 +23,21 @@ import type { Locale } from "@/i18n.tsx";
  */
 export function datasetCellRenderers(locale: Locale): HostCellRenderers {
   return {
-    "state.requestReasons": (cell) => {
-      const text = requestReasonsText(cell.value, locale);
-      if (text === "") return null;
-      const surfaceClass =
-        cell.surface === "card"
-          ? "line-clamp-3 whitespace-pre-wrap"
-          : "block max-w-[var(--fve-record-text-max-w,24rem)] truncate";
-      return (
-        <span data-slot="cell-text" className={surfaceClass} title={text}>
-          {text}
-        </span>
-      );
+    "state.requestReasons": {
+      render: (cell) => {
+        const text = requestReasonsText(cell.value, locale);
+        if (text === "") return null;
+        const surfaceClass =
+          cell.surface === "card"
+            ? "line-clamp-3 whitespace-pre-wrap"
+            : "block max-w-[var(--fve-record-text-max-w,24rem)] truncate";
+        return (
+          <span data-slot="cell-text" className={surfaceClass} title={text}>
+            {text}
+          </span>
+        );
+      },
+      text: (value) => requestReasonsText(value, locale),
     },
   };
 }

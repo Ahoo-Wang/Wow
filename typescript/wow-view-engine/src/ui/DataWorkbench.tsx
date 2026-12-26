@@ -61,6 +61,7 @@ import type { DisplayContext } from '../runtime/reading/display.js';
 import { useSurfaceDisplay } from './kit/ViewSurface.js';
 import type { EntityBinding } from './workbench/entityBindings.js';
 import type { RecordCell } from './record/RecordTable.js';
+import { renderHostCell } from './record/hostCellRenderers.js';
 import type { ViewMessages } from './kit/messages.js';
 import { featuresOf, type WorkbenchFeatures } from './kit/features.js';
 import {
@@ -293,8 +294,9 @@ function useBoundRecord(
     const hostRenderCell: ((cell: RecordCell) => ReactNode) | undefined =
       hasCellRenderers || hasEntities
         ? cell => {
-            const custom = cellRenderers[cell.column.field];
-            if (custom) return custom(cell);
+            if (cellRenderers[cell.column.field]) {
+              return renderHostCell(cellRenderers, cell);
+            }
             if (
               hasEntities &&
               definition?.kind === 'data' &&
