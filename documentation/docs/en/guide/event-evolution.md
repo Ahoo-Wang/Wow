@@ -156,7 +156,7 @@ Deploy release **N** that stops *producing* the event while keeping its class an
 
 Whenever stored snapshots no longer match your state or sourcing logic (renamed/retyped fields, changed derivations, or new non-null / computed fields that queries filter on), bump `@AggregateRoot(stateRevision = n)`. Wow automatically rebuilds stored snapshots from the log in the background.
 
-Adding a truly nullable field with a `null` default needs no state revision (unrewritten snapshots read as `null`; cache misses replay from the log within the [replay bound](./reading-state#replaying-is-bounded)). For non-null defaults or computed properties, `checkWowManifest` tells you the exact `stateRevision` to bump so queries never miss old snapshots.
+Adding a truly nullable field with a `null` default needs no state revision (unrewritten snapshots read as `null`; cache misses replay from the log within the [replay bound](./reading-state#replaying-is-bounded)). For non-null defaults, computed properties, renamed state fields, and types narrowed from `null`, `checkWowManifest` (and `updateWowManifestBaseline` warnings) tells you the exact `stateRevision` to bump so queries never miss old snapshots.
 
 ## Test it
 

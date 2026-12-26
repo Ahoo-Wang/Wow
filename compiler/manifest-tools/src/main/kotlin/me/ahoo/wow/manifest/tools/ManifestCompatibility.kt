@@ -132,8 +132,8 @@ data class CompatibilityReport(val changes: List<ManifestChange>) {
  *   type widened or an enum value added breaks, whatever the revision, which only rebuilds or upgrades the service's
  *   own records. The state schema is the snapshot query's fields,
  *   so the same rules hold for it. A field renamed with its old path in `x-wow-alias` (`@QueryAlias`) breaks as one
- *   removed does: the stored and published JSON carries the new name, and the alias keeps only the queries that name
- *   the old path.
+ *   removed does: the stored and published JSON carries the new name, and unless `@AggregateRoot(stateRevision)` is
+ *   raised stored snapshots keep the old name until rewritten, so queries by either name miss them.
  * - A revision covers only the service's own storage, never a contract others read, and every aggregate's state and
  *   events have readers besides the service. A state schema that breaks breaks the state read's clients
  *   (`GET …/{id}/state`), the snapshot query's (its `state.*` fields) and the subscribers of the aggregate's published

@@ -337,7 +337,7 @@ private const val ASSUMED_FORMER = "taken for a name that"
 
 /** Whether [BaselineGate] warns of this change when it records it or fails a stale baseline, whatever kind it is. */
 internal val ManifestChange.isWarned: Boolean
-    get() = SNAPSHOTS_STAY in description || ASSUMED_FORMER in description ||
+    get() = namesRewrite || ASSUMED_FORMER in description ||
         DERIVED_NAME_CHANGED in description || TIMERS_LEAVE_OUT in description
 
 private const val LOST = "neither reads nor names as given up, so its value is lost without a word"

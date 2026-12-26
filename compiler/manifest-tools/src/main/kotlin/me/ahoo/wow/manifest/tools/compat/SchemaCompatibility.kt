@@ -29,7 +29,6 @@ import me.ahoo.wow.manifest.tools.schema.SchemaShapes.ENUM
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.FALSE
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.ITEMS
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.LOWER_BOUNDS
-import me.ahoo.wow.manifest.tools.schema.SchemaShapes.NULL
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.PREFIX_ITEMS
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.PROPERTIES
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.PROPERTY_NAMES
@@ -45,7 +44,6 @@ import me.ahoo.wow.manifest.tools.schema.SchemaShapes.isReadOnly
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.objectProperties
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.objectRequired
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.ownOrObjectTypes
-import me.ahoo.wow.manifest.tools.schema.SchemaShapes.refKey
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.refers
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.requireList
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.residualMembers
@@ -148,7 +146,8 @@ internal class SchemaCompatibility(
      * `x-wow-alias` keeps a removed one's path is that one renamed, which breaks whoever reads the JSON. With
      * [commandBody], it is a command's body, which a node of the release before reads during a rollout. With
      * [rewriteRevision], it is the state of stored snapshots that stay as they are, and that is the state revision that
-     * would have them written again: a property added whose value they then lack says so ([snapshotsStay]). With
+     * would have them written again: a property added, renamed or narrowed from `null` says so ([snapshotsStay],
+     * [snapshotsKeepName], [snapshotsKeepNull]). With
      * [event], it is an event's, whose records are stored at the revision both sides have, or a command's that timers
      * hold. With [scheduled], the command body is scheduled by the current Manifest, so each newly added non-computed
      * field carries [TIMERS_LEAVE_OUT] (#10339).
@@ -275,7 +274,7 @@ internal class SchemaCompatibility(
             if (old === FALSE || new === FALSE) {
                 compareFalse(path, old, new)
             } else {
-                compareResolved(path, old, new, queryPath)
+                compareResolved(path, old, new, queryPath, refusesNull(path, baseline, current))
             }
             event = around
             if (pair != null) comparing.remove(pair)
@@ -286,25 +285,26 @@ internal class SchemaCompatibility(
             old: Map<String, Any?>,
             new: Map<String, Any?>,
             queryPath: String?,
+            nullRefused: Boolean,
         ) {
             val legacyType = legacyScalarEnumType(path, old, new)
             val effectiveOld = if (legacyType != null) old + (TYPE to legacyType) else old
-            compareTypes(path, effectiveOld, new)
+            compareTypes(path, effectiveOld, new, nullRefused)
             compareParsed(path, effectiveOld, new)
             if (legacyType == null) compareNumbers(path, effectiveOld, new)
-            compareEnums(path, effectiveOld, new)
+            compareEnums(path, effectiveOld, new, nullRefused)
             compareProperties(path, effectiveOld, new, queryPath)
-            comparePrefixItems(path, effectiveOld, new)
+            comparePrefixItems(path, effectiveOld, new, queryPath)
             if (ITEMS in effectiveOld || ITEMS in new) {
-                compare("$path[]", effectiveOld[ITEMS] ?: true, new[ITEMS] ?: true, null)
+                compare("$path[]", effectiveOld[ITEMS] ?: true, new[ITEMS] ?: true, queryPath)
             }
             additionalPairOf(effectiveOld, new, baselineDefs, currentDefs, baselineSource, currentSource, path)
                 ?.let { (o, n) -> compare("$path{}", o, n, null) }
             compareKeys(path, effectiveOld, new)
             compareUniqueItems(path, effectiveOld, new)
-            ALTERNATIVES.forEach { compareAlternatives(path, effectiveOld, new, it) }
+            ALTERNATIVES.forEach { compareAlternatives(path, effectiveOld, new, it, queryPath, nullRefused) }
             compareMembers(path, effectiveOld, new, queryPath)
-            compareKeywords(path, effectiveOld, new)
+            compareKeywords(path, effectiveOld, new, nullRefused)
         }
 
         private fun compareFalse(path: String, old: Map<String, Any?>, new: Map<String, Any?>) {
@@ -318,18 +318,24 @@ internal class SchemaCompatibility(
             }
         }
 
-        private fun compareTypes(path: String, old: Map<String, Any?>, new: Map<String, Any?>) {
+        private fun compareTypes(path: String, old: Map<String, Any?>, new: Map<String, Any?>, nullRefused: Boolean) {
             val oldTypes = ownOrObjectTypes(old, baselineDefs, baselineSource, path)
             val newTypes = ownOrObjectTypes(new, currentDefs, currentSource, path)
             when {
                 oldTypes == newTypes -> Unit
                 newTypes == null -> widened(path, "type widened from ${oldTypes.orEmpty().sorted()} to any")
-                oldTypes == null -> narrowed(path, "type narrowed from any to ${newTypes.sorted()}")
+                oldTypes == null -> narrowed(
+                    path,
+                    keepingNull("type narrowed from any to ${newTypes.sorted()}", nullRefused),
+                )
                 oldTypes.any { !covers(newTypes, it) } ->
                     if (direction == SchemaDirection.OUTPUT && newTypes.any { !covers(oldTypes, it) }) {
                         breaking(path, "type changed from ${oldTypes.sorted()} to ${newTypes.sorted()}")
                     } else {
-                        narrowed(path, "type narrowed from ${oldTypes.sorted()} to ${newTypes.sorted()}")
+                        narrowed(
+                            path,
+                            keepingNull("type narrowed from ${oldTypes.sorted()} to ${newTypes.sorted()}", nullRefused),
+                        )
                     }
 
                 newTypes.any { !covers(oldTypes, it) } ->
@@ -337,18 +343,21 @@ internal class SchemaCompatibility(
             }
         }
 
-        private fun compareEnums(path: String, old: Map<String, Any?>, new: Map<String, Any?>) {
+        private fun compareEnums(path: String, old: Map<String, Any?>, new: Map<String, Any?>, nullRefused: Boolean) {
             val oldValues = requireList(old, ENUM, baselineSource, path)
             val newValues = requireList(new, ENUM, currentSource, path)
             when {
                 oldValues == null && newValues == null -> Unit
-                oldValues == null -> narrowed(path, "values restricted to the enum $newValues")
+                oldValues == null -> narrowed(
+                    path,
+                    keepingNull("values restricted to the enum $newValues", nullRefused),
+                )
                 newValues == null -> widened(path, "enum lifted")
                 else -> {
                     val newKeys = newValues.mapTo(HashSet(), ::enumValueKey)
                     val oldKeys = oldValues.mapTo(HashSet(), ::enumValueKey)
                     oldValues.filter { enumValueKey(it) !in newKeys }
-                        .forEach { narrowed(path, "enum value $it removed") }
+                        .forEach { narrowed(path, keepingNull("enum value $it removed", it == null && nullRefused)) }
                     newValues.filter { enumValueKey(it) !in oldKeys }
                         .forEach { widened(path, "enum value $it added") }
                 }
@@ -377,15 +386,15 @@ internal class SchemaCompatibility(
                 }
                 if (target != name) {
                     renamedTo += target
-                    // The alias is a query's: the stored and published JSON carries the new name alone.
-                    breaking(
-                        "$path.$name",
-                        "field renamed to $target (its query alias keeps queries by $fieldQueryPath, not the name the " +
-                            "JSON carries)",
-                    )
+                    renamed("$path.$name", target, fieldQueryPath)
                 }
                 val targetPath = "$path.$target"
-                if (target in newRequired && name !in oldRequired) narrowed(targetPath, "field made required")
+                if (target in newRequired && name !in oldRequired) {
+                    narrowed(
+                        targetPath,
+                        keepingNull("field made required", refusesNull(targetPath, schema, newProperties[target])),
+                    )
+                }
                 if (target !in newRequired && name in oldRequired) widened(targetPath, "field made optional")
                 // A property write-only on both sides is never given to a reader: below it, its readers compare nothing.
                 if (compareWriteOnly(targetPath, schema, newProperties[target])) return@forEach
@@ -395,6 +404,13 @@ internal class SchemaCompatibility(
             (newProperties.keys - oldProperties.keys - renamedTo - settled).forEach { name ->
                 added("$path.$name", newProperties[name], name in newRequired, unwrapped)
             }
+        }
+
+        /** A state property renamed with `@QueryAlias`: JSON carries [target], and snapshots stay behind unless rebuilt. */
+        private fun renamed(path: String, target: String, queryPath: String?) {
+            val base = "field renamed to $target (its query alias keeps queries by $queryPath, not the name the " +
+                "JSON carries)"
+            breaking(path, if (rewriteRevision != null) "$base: ${snapshotsKeepName(rewriteRevision)}" else base)
         }
 
         /**
@@ -467,27 +483,6 @@ internal class SchemaCompatibility(
             }
         }
 
-        /**
-         * Whether [schema], as written in the current definitions, accepts `null`: each keyword that limits a value's
-         * type does (its `$ref`'s definition, its `type`, `enum` and `const`, one alternative of `anyOf` / `oneOf`,
-         * every member of `allOf`); a schema that limits none takes any value. It is read as written, not [resolve]d:
-         * a nullable reference to an enumeration (`anyOf: [{"type": "null"}, {"$ref": …}]`) accepts `null`, which the
-         * enumeration's own values do not list. [seen] holds the definitions on the way, so a recursive one ends.
-         */
-        private fun admitsNull(path: String, schema: Any?, seen: Set<String> = emptySet()): Boolean {
-            val written = schema as? Map<*, *> ?: return schema != false
-            val key = refKey(written)
-            val type = written[TYPE]
-            return (key == null || key !in seen && admitsNull(path, currentDefs[key] ?: true, seen + key)) &&
-                (type == null || type == NULL || type is List<*> && NULL in type) &&
-                requireList(written, ENUM, currentSource, path)?.contains(null) != false &&
-                (CONST !in written || written[CONST] == null) &&
-                ALTERNATIVES.all {
-                    requireList(written, it, currentSource, path)?.any { member -> admitsNull(path, member, seen) } != false
-                } &&
-                requireList(written, ALL_OF, currentSource, path).orEmpty().all { admitsNull(path, it, seen) }
-        }
-
         /** The current property [name] became: itself, or the one whose `x-wow-alias` keeps its [queryPath]. */
         private fun target(
             name: String,
@@ -513,7 +508,12 @@ internal class SchemaCompatibility(
          * Tuple positions (`prefixItems`), compared position by position through `$ref`s as `items` is; beyond the
          * shorter prefix, a side's `items` schema (defaulting to `true`) governs the position.
          */
-        private fun comparePrefixItems(path: String, old: Map<String, Any?>, new: Map<String, Any?>) {
+        private fun comparePrefixItems(
+            path: String,
+            old: Map<String, Any?>,
+            new: Map<String, Any?>,
+            queryPath: String?,
+        ) {
             if (PREFIX_ITEMS !in old && PREFIX_ITEMS !in new) return
             val oldPrefix = requireList(old, PREFIX_ITEMS, baselineSource, path) ?: emptyList<Any?>()
             val newPrefix = requireList(new, PREFIX_ITEMS, currentSource, path) ?: emptyList<Any?>()
@@ -522,7 +522,7 @@ internal class SchemaCompatibility(
             for (index in 0 until maxOf(oldPrefix.size, newPrefix.size)) {
                 val oldPosition = if (index < oldPrefix.size) oldPrefix[index] else oldTail
                 val newPosition = if (index < newPrefix.size) newPrefix[index] else newTail
-                compare("$path[$index]", oldPosition, newPosition, null)
+                compare("$path[$index]", oldPosition, newPosition, queryPath)
             }
         }
 

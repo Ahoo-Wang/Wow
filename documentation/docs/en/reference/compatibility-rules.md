@@ -82,7 +82,7 @@ Also raise `@Revision` when adding a new enum constant or subtype that an older 
 
 ### Renaming commands, events, and state fields
 
-- **State field rename:** **breaking** even with `@QueryAlias` (the alias keeps query filters working, but snapshots and published streams emit the new name).
+- **State field rename:** **breaking** even with `@QueryAlias` (the alias maps query inputs to the canonical path, so raise `@AggregateRoot(stateRevision)` or stored snapshots keep the old name and queries by either name miss them; snapshots and published streams emit the new name).
 - **Event rename:** **breaking** even with `@Alias` (`@Alias` keeps the service's own log readable, but published streams, event queries, and state traces emit the new name). Ship the new contract to consumers first and rename in the next major — or keep the wire name with `@Name("OldName")`.
 - **Command rename:** keeping `@Alias` preserves wire compatibility (**additive**), but old HTTP route paths disappear (**breaking**).
 

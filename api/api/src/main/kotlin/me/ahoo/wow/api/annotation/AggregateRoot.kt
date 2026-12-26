@@ -67,9 +67,10 @@ import kotlin.reflect.KClass
  * added that the history must compute. The service then rebuilds the stored snapshots from the log in place, in the
  * background. Any other field added needs no new revision for the service to run, but a snapshot stays without it until
  * its aggregate commits again, or until a load past the cache replays the log in its place, which has that one snapshot
- * written again in the background; a query takes the field as null until then. The Manifest compatibility gate names each
- * that is never null or computed, with the revision to write; whether a nullable one should hold more than null there
- * is yours to say. The revision covers the service's own snapshots only:
+ * written again in the background; a query takes the field as null until then. The Manifest compatibility gate names
+ * each added never-null or computed field, each renamed state field, and each type narrowed from null at an unchanged
+ * revision, with the revision to write; whether a nullable added field should hold more than null there is yours to
+ * say. The revision covers the service's own snapshots only:
  * the state is also the snapshot query's fields and, unless the stream leaves it out, the payload of the published
  * stream, so the Manifest compatibility gate reports a field removed, retyped or made required, or a required one added
  * (a never-null property of the class body is one), as breaking whatever the revision, unless the aggregate has neither

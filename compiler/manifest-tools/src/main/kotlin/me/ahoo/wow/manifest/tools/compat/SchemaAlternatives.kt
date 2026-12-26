@@ -14,7 +14,6 @@
 package me.ahoo.wow.manifest.tools.compat
 
 import me.ahoo.wow.manifest.tools.ChangeKind
-import me.ahoo.wow.manifest.tools.ManifestChange
 import me.ahoo.wow.manifest.tools.SchemaDirection
 import me.ahoo.wow.manifest.tools.compat.SchemaCompatibility.Comparison
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes
@@ -107,16 +106,22 @@ private fun loneNonNullAlternative(
     return keyword to resolve(nonNull.single(), defs, source = source, path = path)
 }
 
+/** The description of a union alternative added in [compareAlternatives] / [compareProduced]. */
+internal const val ALTERNATIVE_ADDED = "alternative added"
+
 /**
  * `anyOf` / `oneOf`: each baseline alternative needs a current one that accepts it without a breaking change;
  * a current alternative that none of the baseline's matches is added. A schema without the keyword is a single
  * alternative accepting anything.
  */
+@Suppress("LongParameterList") // Path, both sides, union keyword, logical query path, and null-narrowing flag.
 internal fun Comparison.compareAlternatives(
     path: String,
     old: Map<String, Any?>,
     new: Map<String, Any?>,
     keyword: String,
+    queryPath: String?,
+    nullRefused: Boolean,
 ) {
     if (keyword !in old && keyword !in new) return
     val oldAlternatives = requireList(old, keyword, schemas.baselineSource, path) ?: listOf(true)
@@ -126,12 +131,15 @@ internal fun Comparison.compareAlternatives(
     // matched and its rollout breaks are reported at its index.
     val attempt = { at: String, old: Any?, new: Any? ->
         schemas.Comparison(direction, commandBody, comparing.toMutableSet(), rewriteRevision, event, scheduled)
-            .also { it.compare(at, old, new, null) }
+            .also { it.compare(at, old, new, queryPath) }
     }
     if (direction == SchemaDirection.OUTPUT) {
-        compareProduced("$path.$keyword", keyword == ONE_OF, oldAlternatives, newAlternatives) { at, old, new ->
-            attempt(at, old, new).changes.takeIf { changes -> changes.all { it.kind == ChangeKind.ADDITIVE } }
+        val paired = if (queryPath != null) {
+            sameSubtypes(keyword, old, oldAlternatives, new, newAlternatives)
+        } else {
+            null
         }
+        compareProduced("$path.$keyword", keyword == ONE_OF, oldAlternatives, newAlternatives, paired, attempt)
         return
     }
     // Before the pairing, so that a damaged alternative of the baseline is known as the baseline's.
@@ -145,15 +153,7 @@ internal fun Comparison.compareAlternatives(
         val own = attempts.getOrNull(now[index])
         val match = matching(attempts, own)
         if (match == null) {
-            // A stored value a current alternative still reads, a name it lost aside, reads (#8431).
-            val read = direction == SchemaDirection.STORED &&
-                attempts.any { tried -> tried.changes.none { it.kind == ChangeKind.UNREADABLE } }
-            val at = "$path.$keyword[$index]"
-            val description = "alternative no longer accepted"
-            if (read) breaking(at, description) else refused(at, description)
-            // What is warned of, as the fields it gained that the stored snapshots stay without, is named all the same (#10332).
-            changes += own?.changes.orEmpty().filter { it.isWarned && it !in changes }
-            rollouts += own?.rollouts.orEmpty().filter { it.isWarned && it !in rollouts }
+            unmatchedAlternative("$path.$keyword[$index]", oldAlternatives[index], attempts, own, nullRefused)
         } else {
             // Unchanged only when every old alternative it matched is.
             matched.merge(attempts.indexOf(match), match.unchanged, Boolean::and)
@@ -161,10 +161,28 @@ internal fun Comparison.compareAlternatives(
             rollouts += match.rollouts
         }
     }
-    (newAlternatives.indices - matched.keys).forEach { additive("$path.$keyword[$it]", "alternative added") }
+    (newAlternatives.indices - matched.keys).forEach { additive("$path.$keyword[$it]", ALTERNATIVE_ADDED) }
     if (keyword == ONE_OF) {
         compareExclusive(path, newAlternatives, newAlternatives.indices.filter { matched[it] != true })
     }
+}
+
+private fun Comparison.unmatchedAlternative(
+    at: String,
+    alternative: Any?,
+    attempts: List<Comparison>,
+    own: Comparison?,
+    nullRefused: Boolean,
+) {
+    // A stored value a current alternative still reads, a name it lost aside, reads (#8431).
+    val read = direction == SchemaDirection.STORED &&
+        attempts.any { tried -> tried.changes.none { it.kind == ChangeKind.UNREADABLE } }
+    val isNull = nullRefused && admitsNull(at, alternative, schemas.baselineDefs, schemas.baselineSource)
+    val description = keepingNull("alternative no longer accepted", isNull)
+    if (read) breaking(at, description) else refused(at, description)
+    // What is warned of, as the fields it gained or narrowed that stored snapshots stay behind on, is named too (#10332).
+    changes += own?.changes.orEmpty().filter { it.isWarned && it !in changes }
+    rollouts += own?.rollouts.orEmpty().filter { it.isWarned && it !in rollouts }
 }
 
 /**
@@ -191,44 +209,49 @@ private fun Comparison.sameSubtypes(
 /**
  * Which of [attempts], a baseline's alternative compared with each current one, accepts its values: an unchanged one
  * first, then the first that breaks nothing (of `[number, integer]`, `integer` is matched with `integer`, not with
- * `number`, which accepts it too, #6880), else its [own] ([sameSubtypes]), when its class breaks only by fields
- * that the stored snapshots stay without ([snapshotsStay]), or reads a stored value otherwise ([EventRead]): each
- * is named, breaking as it is, rather than the alternative reported as no longer accepted (#10332). Null for none.
+ * `number`, which accepts it too, #6880), else its [own] ([sameSubtypes]), when its class breaks only by changes
+ * naming the snapshot rewrite revision ([namesRewrite]), or reads a stored value otherwise ([EventRead]): each
+ * is named, breaking as it is, rather than the alternative reported as no longer accepted (#10332, #10798). Null for none.
  */
 private fun matching(attempts: List<Comparison>, own: Comparison?): Comparison? {
     val accepting = attempts.filter { tried -> tried.changes.all { it.kind == ChangeKind.ADDITIVE } }
     return accepting.firstOrNull { it.unchanged } ?: accepting.firstOrNull() ?: own?.takeIf { tried ->
         tried.changes.any { it.pinned } ||
-            tried.changes.all { it.kind == ChangeKind.ADDITIVE || SNAPSHOTS_STAY in it.description }
+            tried.changes.all { it.kind == ChangeKind.ADDITIVE || it.namesRewrite }
     }
 }
 
 /**
  * An output's alternatives at [path]: each value a current alternative produces needs an old alternative that
- * accepts it, an unchanged one taken first. Of a `oneOf` ([exclusive]) old clients refuse a value two old
+ * accepts it, an unchanged one taken first. When a state's subtype ([paired]) has no accepting old alternative,
+ * its paired baseline subtype's field-level changes are reported directly so sibling reader breaks are never hidden
+ * behind a whole-subtype `alternative added` (#10798). Of a `oneOf` ([exclusive]) old clients refuse a value two old
  * alternatives accept (#6285), so the current alternative also needs each other old one it may share a value
  * with ([overlap]) to be [taken] whole by another current alternative, which the current `oneOf` then gives
  * that shared value to instead: removing or narrowing an alternative another overlaps breaks.
  */
+@Suppress("LongParameterList") // Path, exclusivity, both alternative lists, subtype pairing, and comparison trial.
 private fun Comparison.compareProduced(
     path: String,
     exclusive: Boolean,
     oldAlternatives: List<*>,
     newAlternatives: List<*>,
-    trial: (String, Any?, Any?) -> List<ManifestChange>?,
+    paired: List<Int>?,
+    attempt: (String, Any?, Any?) -> Comparison,
 ) {
     val matched = mutableSetOf<Int>()
     newAlternatives.forEachIndexed { index, alternative ->
         val at = "$path[$index]"
-        val candidates = oldAlternatives.indices.mapNotNull { old ->
-            trial(at, oldAlternatives[old], alternative)?.let { old to it }
+        val tried = oldAlternatives.map { old -> attempt(at, old, alternative).changes }
+        val candidates = tried.indices.mapNotNull { old ->
+            tried[old].takeIf { found -> found.all { it.kind == ChangeKind.ADDITIVE } }?.let { old to it }
         }
         val match = candidates.firstOrNull { (_, found) -> found.isEmpty() } ?: candidates.firstOrNull()
-        if (match == null) {
-            breaking(at, "alternative added")
+        val (matchedOld, matchedChanges) = match ?: paired?.indexOf(index)?.takeIf { it >= 0 }
+            ?.let { it to tried[it] } ?: run {
+            breaking(at, ALTERNATIVE_ADDED)
             return@forEachIndexed
         }
-        val (matchedOld, matchedChanges) = match
         matched += matchedOld
         changes += matchedChanges
         if (!exclusive) return@forEachIndexed

@@ -37,7 +37,9 @@ package me.ahoo.wow.api.query.annotation
  *
  * An alias is a query's input alone. The stored snapshots, a query's answers and the published stream carry the
  * field's own name, so renaming a state field still breaks whoever reads that JSON, and the Manifest's compatibility
- * check reports the rename as breaking, alias or not.
+ * check reports the rename as breaking, alias or not. Raise `@AggregateRoot(stateRevision)` when renaming a state
+ * field: without a new revision, stored snapshots keep the old name until their aggregates commit again or are loaded
+ * past the cache, and admission maps the alias to the new path, so queries by either name miss unrewritten snapshots.
  *
  * ```kotlin
  * data class OrderState(

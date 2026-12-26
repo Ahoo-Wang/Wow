@@ -36,6 +36,10 @@ class StateFieldRenameCompatibilityTest {
         BASELINE.def("shop.CartState", schema("title" to STRING + ("x-wow-alias" to listOf("state.name"))))
     private val renamed =
         "field renamed to title (its query alias keeps queries by state.name, not the name the JSON carries)"
+    private val snapshotsKeepName =
+        "stored snapshots keep the old name until their aggregates commit again or are loaded past the cache, and a " +
+            "query by either name takes the field as null there: one by its value misses them; write " +
+            "@AggregateRoot(stateRevision = 2) to have them written again"
 
     private fun changes(baseline: Manifest, current: Manifest) =
         ManifestCompatibility.compare(baseline, current).changes.map { it.toString() }
@@ -88,8 +92,8 @@ class StateFieldRenameCompatibilityTest {
     @Test
     fun `a renamed state field should break the state's readers, whatever its revision`() {
         changes(named, titled).assert().containsExactlyInAnyOrder(
-            "BREAKING $CART.state.name: $renamed: the state read's clients and the snapshot query's clients and the " +
-                "subscribers of its published stream read the state, which a new state revision does not change",
+            "BREAKING $CART.state.name: $renamed: $snapshotsKeepName; the change stays breaking, as the state read's " +
+                "clients and the snapshot query's clients and the subscribers of its published stream read the state",
             "ADDITIVE $CART.state.title: query alias state.name added",
         )
         changes(named, titled.cart { it.copyWith(snapshot = SnapshotManifest(stateRevision = 2)) }).assert()
@@ -104,8 +108,8 @@ class StateFieldRenameCompatibilityTest {
     @Test
     fun `a renamed state field of an aggregate with no query model or stream should break the state read's clients`() {
         changes(named.withoutQueriesOrStream(), titled.withoutQueriesOrStream()).assert().containsExactlyInAnyOrder(
-            "BREAKING $CART.state.name: $renamed: the state read's clients read the state, which a new state " +
-                "revision does not change",
+            "BREAKING $CART.state.name: $renamed: $snapshotsKeepName; the change stays breaking, as the state read's " +
+                "clients read the state",
             "ADDITIVE $CART.state.title: query alias state.name added",
         )
         changes(
@@ -115,6 +119,19 @@ class StateFieldRenameCompatibilityTest {
             "ADDITIVE $CART.snapshot.stateRevision: state revision raised from 1 to 2",
             "BREAKING $CART.state.name: $renamed: snapshots are rebuilt at state revision 2, but the state read's " +
                 "clients read the state",
+            "ADDITIVE $CART.state.title: query alias state.name added",
+        )
+    }
+
+    @Test
+    fun `a renamed state field of an aggregate with snapshots off should name the readers alone`() {
+        val noSnapshots = SnapshotManifest(enabled = false)
+        changes(
+            named.cart { it.copyWith(snapshot = noSnapshots) },
+            titled.cart { it.copyWith(snapshot = noSnapshots) },
+        ).assert().containsExactlyInAnyOrder(
+            "BREAKING $CART.state.name: $renamed: the state read's clients and the snapshot query's clients and the " +
+                "subscribers of its published stream read the state, which a new state revision does not change",
             "ADDITIVE $CART.state.title: query alias state.name added",
         )
     }
