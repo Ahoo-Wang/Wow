@@ -89,11 +89,13 @@ public abstract class me/ahoo/wow/query/tck/DatasetAggregationCases : me/ahoo/wo
 	public final fun a sum and an average over an expression of a decimal column are doubles on every backend ()V
 	public final fun a tie at the cut edge keeps the groups in key order, and the running value there sums the kept rows ()V
 	public final fun date histograms key buckets by the local start of the unit ()V
+	public final fun date histograms on a repeated midnight key day and month buckets at the first midnight ()V
 	public final fun first and last pick among the records that hold a value ()V
 	public final fun groups count, sum, average, bound, distinct-count and pick the first and last records ()V
 	public final fun groups ordered by a metric of text come in the order a list gives the text, by code point ()V
 	public final fun groups without a sort refuse more than their limit, and come back whole within it ()V
 	public final fun having filters groups before the metric sort and limit ()V
+	public final fun negative zero and positive zero merge across terms, histogram and distinct count ()V
 	public final fun previous moves the range in the filter of the metric it reads ()V
 	public final fun previous reads the earlier period over the shifted range ()V
 	public final fun running windows follow their order within each partition, alike in the storage and in the core ()V

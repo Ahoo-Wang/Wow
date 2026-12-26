@@ -324,7 +324,7 @@ class ClickHouseSqlCompilerTest {
         grouped(AggregationGroup.Terms(NOTE, "g", missingKey = "none")).assert()
             .contains("ifNull(`note`, {p0:String}) AS __g0")
         grouped(AggregationGroup.Terms(alias = "g", expression = AggregationExpression.Field(QUANTITY))).assert()
-            .contains("toFloat64(`quantity`) AS __g0").doesNotContain("isNotNull(__g0)")
+            .contains("(toFloat64(`quantity`) + toFloat64(0)) AS __g0").doesNotContain("isNotNull(__g0)")
     }
 
     @Test
@@ -339,9 +339,12 @@ class ClickHouseSqlCompilerTest {
             .contains(
                 "toDecimal128(`quantity`, 2) - positiveModulo(toDecimal128(`quantity`, 2), toDecimal128('0.25', 2))"
             )
-        // A float column holds doubles, and is bucketed in them, guarding non-finite overflow into NULL (#9423).
+        // A float column holds doubles, and is bucketed in them, guarding non-finite overflow into NULL (#9423) and
+        // normalizing -0.0 to +0.0 (#11281).
         grouped(AggregationGroup.Histogram(RATE, "g", 0.5)).assert()
-            .contains("ifNotFinite(floor(toFloat64(`rate`) / toFloat64(0.5)) * toFloat64(0.5), NULL) AS __g0")
+            .contains(
+                "(ifNotFinite(floor(toFloat64(`rate`) / toFloat64(0.5)) * toFloat64(0.5), NULL) + toFloat64(0)) AS __g0",
+            )
         // A bucket no Decimal256 holds is refused before the store is asked.
         assertThrows<QuerySchemaValidationException> { grouped(AggregationGroup.Histogram(AMOUNT, "g", 1e75)) }
             .violation.assert().isInstanceOf(QueryViolation.StorageUnsupported::class.java)
@@ -429,7 +432,7 @@ class ClickHouseSqlCompilerTest {
             "varPopOrNull(`amount`) AS __m7",
             "uniqExact(`city`) AS __m8",
             "uniqExactIf(`city`, isNotNull(`paid_at`)) AS __m9",
-            "uniqExact(ifNotFinite((toFloat64(`quantity`) + toFloat64(0.0)), NULL)) AS __m10",
+            "uniqExact((ifNotFinite((toFloat64(`quantity`) + toFloat64(0.0)), NULL) + toFloat64(0))) AS __m10",
             "quantileTDigestOrNull(toFloat64(0.95))(toFloat64(`amount`)) AS __m11",
             "quantileTDigestIfOrNull(toFloat64(0.5))(toFloat64(`amount`), isNotNull(`paid_at`)) AS __m12",
             // ANY is a FIRST by the unique key; FIRST and LAST order a tie by it (#7899, #7933).
