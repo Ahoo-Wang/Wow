@@ -25,6 +25,7 @@ import me.ahoo.wow.manifest.tools.generate.GenerationInputs
 import me.ahoo.wow.manifest.tools.generate.ModelSchemaGenerator
 import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.probe.DashNamedProperties
+import me.ahoo.wow.manifest.tools.probe.InternalSerializedProperties
 import me.ahoo.wow.manifest.tools.probe.PassedOverNames
 import me.ahoo.wow.manifest.tools.probe.UnheldEventMembers
 import me.ahoo.wow.manifest.tools.probe.UnheldStateMembers
@@ -111,12 +112,14 @@ import tools.jackson.module.kotlin.KotlinModule
  * - A state, an event, a command or a service route's response with an unwrapped member of a prefix or a suffix whose
  *   type unwraps a member of its own fails the generation, naming each path to one ([NestedUnwrapping]): Wow's JSON
  *   writes the inner member's properties without the outer prefix and reads them with it.
+ * - A Kotlin `internal` property (or unbacked `internal set`) that Jackson writes or reads under its `$<module>`-mangled
+ *   JVM accessor name warns via [warn], naming the property, wire name, and ways out ([InternalSerializedProperties]).
  */
 internal class SchemaIntrospector(
     private val classLoader: ClassLoader,
     private val schemaOverrides: Map<String, String> = emptyMap(),
     private val models: WrittenModels,
-    /** Told what the build could not check and so did not refuse: a state's class no snapshot probe round-trips. */
+    /** Told build warnings: unprobed snapshot classes and module-mangled Kotlin `internal` properties. */
     private val warn: (String) -> Unit = {},
 ) {
     private val mapper: JsonMapper = JsonMapper.builder().addModule(KotlinModule.Builder().build()).build()
@@ -318,6 +321,8 @@ internal class SchemaIntrospector(
         // An event's member that Wow's JSON does not write and read back (#9188, #9839, #10001).
         val unheldEvents = UnheldEventMembers.problems(fragment, types, models, warnOnce)
         check(unheldEvents.isEmpty()) { UnheldEventMembers.problem(unheldEvents) }
+        // A Kotlin `internal` property written or read under its `$<module>`-mangled JVM name (#10571).
+        InternalSerializedProperties.warn(all, models, warnOnce)
         // A name that the Manifest says an event or a command reads, which Jackson passes over (#10338).
         PassedOverNames.refuse(fragment, types, models)
         val unknowable = PolymorphicTypes.problems(all, declaredOverrides, models)

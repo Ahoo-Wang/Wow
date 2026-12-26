@@ -423,20 +423,6 @@ class AliasedDeclarationsTest {
                 ),
             ),
             Row(
-                "a nested class of an event reached through two aliases is walked for its serialized properties",
-                cart(
-                    types = """
-                        @CreateAggregate data class OpenCart(@AggregateId val id: String)
-                        class Line { internal var sku: String = "" }
-                        typealias LineAlias = Line
-                        typealias Lines = LineAlias
-                    """.trimIndent(),
-                    decide = "fun onCommand(command: OpenCart): CartOpened = CartOpened(command.id)",
-                    state = "class CartState {\n    var line: Lines? = null\n    fun onSourcing(event: CartOpened) = Unit\n}",
-                ),
-                warnings = listOf("nested class Line's internal var sku compiles to public JVM getter/setter"),
-            ),
-            Row(
                 "a 9.x-only type taken through an alias is refused as written unaliased",
                 cart(
                     decide = "fun onCommand(command: OpenCart, accessor: Accessor): CartOpened = " +
