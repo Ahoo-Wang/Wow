@@ -176,9 +176,8 @@ export interface MountedSurfaceBase {
   /** Switches this workbench to `targetInstanceId`. */
   readonly switchView?: (
     targetInstanceId: string,
-    options?: { readonly forceDiscardDirty?: boolean },
   ) => Promise<SurfaceSwitchResult>;
-  /** Reports whether this surface currently holds unsaved draft work. */
+  /** Reports whether leaving this surface would lose unsaved draft work or an unsettled unknown write. */
   readonly unsavedWork?: () => boolean;
 }
 

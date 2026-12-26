@@ -129,7 +129,7 @@ function makeEngineWithBoardsAndOrders() {
 }
 
 describe('DashboardWorkbench tool registration bindings', () => {
-  it('covers listViews, switchView (not_found/dirty/forceDiscardDirty/success), openPanelInWorkbench (missing/saved/unsaved), and messages', async () => {
+  it('covers listViews, switchView (not_found/dirty/reverted/success), unsavedWork, openPanelInWorkbench (missing/saved/unsaved), and messages', async () => {
     const { engine } = makeEngineWithBoardsAndOrders();
     const registry = createViewToolRegistry();
     const onNavigate = vi.fn<(to: ViewNavigation) => void>();
@@ -199,12 +199,14 @@ describe('DashboardWorkbench tool registration bindings', () => {
     });
 
     // Make board dirty by editing a dashboard setting
+    expect(binding.unsavedWork?.()).toBe(false);
     act(() => {
       binding.runtime.edit({ refresh: { interval: 60 } });
     });
     expect(binding.runtime.getSnapshot().dirty).toBe(true);
+    expect(binding.unsavedWork?.()).toBe(true);
 
-    // switchView while dirty without forceDiscardDirty -> blocked
+    // switchView while dirty -> blocked
     const blocked = await binding.switchView?.('board-2');
     expect(blocked).toEqual({
       ok: false,
@@ -212,16 +214,15 @@ describe('DashboardWorkbench tool registration bindings', () => {
       message: 'Current dashboard has unsaved changes.',
     });
 
-    // switchView while dirty with forceDiscardDirty: true -> reverts and switches
-    let switchedDirty!: Awaited<
+    // Revert first, then switch without forcing
+    let switchedAfterRevert!: Awaited<
       ReturnType<NonNullable<DashboardSurfaceBinding['switchView']>>
     >;
     await act(async () => {
-      switchedDirty = (await binding.switchView?.('board-2', {
-        forceDiscardDirty: true,
-      }))!;
+      binding.runtime.revert();
+      switchedAfterRevert = (await binding.switchView?.('board-2'))!;
     });
-    expect(switchedDirty).toEqual({
+    expect(switchedAfterRevert).toEqual({
       ok: true,
       instanceId: 'board-2',
       title: 'Board Two',
@@ -397,7 +398,7 @@ describe('DataWorkbench and RecordParts tool registration bindings', () => {
       expect(getRecordBinding().unsavedWork?.()).toBe(false);
     });
 
-    // switchView: not_found, dirty blocked, dirty forced
+    // switchView: not_found, looked-only edit on a system view switches cleanly
     expect(await getRecordBinding().switchView?.('missing-view')).toEqual({
       ok: false,
       blockedBy: 'not_found',
@@ -408,23 +409,14 @@ describe('DataWorkbench and RecordParts tool registration bindings', () => {
       getRecordBinding().runtime.edit({ pageSize: 15 });
     });
     expect(getRecordBinding().runtime.getSnapshot().dirty).toBe(true);
+    expect(getRecordBinding().unsavedWork?.()).toBe(false);
 
-    expect(
-      await getRecordBinding().switchView?.('system:orders:by-wh'),
-    ).toEqual({
-      ok: false,
-      blockedBy: 'dirty',
-      message: 'Current view has unsaved changes.',
-    });
-
-    // Force-discard switch to analysis view
     let switchedToAnalysis!: Awaited<
       ReturnType<NonNullable<RecordSurfaceBinding['switchView']>>
     >;
     await act(async () => {
       switchedToAnalysis = (await getRecordBinding().switchView?.(
         'system:orders:by-wh',
-        { forceDiscardDirty: true },
       ))!;
     });
     expect(switchedToAnalysis).toEqual({

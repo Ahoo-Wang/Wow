@@ -27,7 +27,14 @@ import { useViewRuntime } from '../useViewRuntime.js';
 import { blocksNewIntent } from '../writes.js';
 import { hasIdOrigin, heldChain, type HeldView } from './heldView.js';
 import { useScopedLeaveGuard, type LeaveGuard } from './leaveGuard.js';
-import { abandonOwnAll, useLettingGo } from './ownOutcomes.js';
+import {
+  abandonAnsweredOwn,
+  abandonOwnAll,
+  useLettingGo,
+} from './ownOutcomes.js';
+
+/** Why leaving a view now would lose work, or `null` when nothing is lost. */
+export type LeaveBlockReason = 'unknown_write' | 'dirty' | null;
 
 /** What the workbench's whole-chain leave guard reads. */
 export interface WorkbenchLeaveInput {
@@ -38,6 +45,8 @@ export interface WorkbenchLeaveInput {
   state: ViewRuntimeState<ViewConfig> | null;
   /** The held chain, or `null` when a view opened by id is on top. */
   held: HeldView | null;
+  /** Live ref to the held chain, updated synchronously by `hold(...)`. */
+  heldRef: { readonly current: HeldView | null };
   /** The runtime opened by id, when one is open (top or chain origin). */
   byIdRuntime: AnyViewRuntime | null;
   /** The draft a handed saved view landed on, while untouched. */
@@ -51,6 +60,10 @@ export interface WorkbenchLeaveInput {
 /** The leave guard and the scoped ways through it. */
 export interface WorkbenchLeave {
   leave: LeaveGuard;
+  /** Applies the guard's whole rule to the live state (`unknown_write` before `dirty`). */
+  leaveReason(): LeaveBlockReason;
+  /** Lets go of answered own writes across the live chain before a direct switch. */
+  letGoAnswered(includeOrigin?: boolean): void;
   /** Leaves the whole chain, letting go of answered own writes first. */
   request(next: () => void): void;
   /** Leaves through the host's route without pre-settling answered writes. */
@@ -61,27 +74,78 @@ export interface WorkbenchLeave {
   requestUnderneath(next: () => void): void;
 }
 
-/** Whether a held view has edits beyond its opening draft or an unknown write. */
-function heldCostly(view: HeldView): boolean {
-  const snap = view.runtime.getSnapshot();
-  return !sameJson(snap.draft, view.draft) || blocksNewIntent(snap.write);
+/** Combines two leave reasons; `unknown_write` wins over `dirty`. */
+function stronger(a: LeaveBlockReason, b: LeaveBlockReason): LeaveBlockReason {
+  if (a === 'unknown_write' || b === 'unknown_write') return 'unknown_write';
+  return a ?? b;
 }
 
-/** Whether the view opened by id has edits worth asking about or an unknown write. */
-function byIdCostly(
+/** Whether a held view has an unknown write or edits beyond its opening draft. */
+function heldReason(view: HeldView): LeaveBlockReason {
+  const snap = view.runtime.getSnapshot();
+  if (blocksNewIntent(snap.write)) return 'unknown_write';
+  return sameJson(snap.draft, view.draft) ? null : 'dirty';
+}
+
+/** Whether the view opened by id has an unknown write or edits worth asking about. */
+function byIdReason(
   permissionsOf: (definitionId: string) => ViewPermissions,
   runtime: AnyViewRuntime | null,
   state: ViewRuntimeState<ViewConfig> | null,
   handedDraft: ViewConfig | null,
-): boolean {
-  if (!runtime || !state) return false;
-  if (blocksNewIntent(state.write)) return true;
-  if (!state.dirty || untouchedSince(state.draft, handedDraft)) return false;
+): LeaveBlockReason {
+  if (!runtime || !state) return null;
+  if (blocksNewIntent(state.write)) return 'unknown_write';
+  if (!state.dirty || untouchedSince(state.draft, handedDraft)) return null;
   const permissions = permissionsOf(runtime.definition.id);
   const canSave = state.saved
     ? instanceAbilities(state.saved, permissions).save === true
     : mayCreate(permissions, state.scope);
-  return canSave || !lookedOnly(state, runtime.definition);
+  return canSave || !lookedOnly(state, runtime.definition) ? 'dirty' : null;
+}
+
+/** All runtimes in the live chain being left. */
+function liveRuntimes(
+  currentHeld: HeldView | null,
+  byIdRuntime: AnyViewRuntime | null,
+): readonly (AnyViewRuntime | null)[] {
+  if (!currentHeld) return [byIdRuntime];
+  return [
+    ...heldChain(currentHeld).map(view => view.runtime),
+    ...(hasIdOrigin(currentHeld) && byIdRuntime ? [byIdRuntime] : []),
+  ];
+}
+
+/** Applies the guard's whole rule to the live state of the chain. */
+function chainReason(
+  permissionsOf: (definitionId: string) => ViewPermissions,
+  currentHeld: HeldView | null,
+  byIdRuntime: AnyViewRuntime | null,
+  handedDraft: ViewConfig | null,
+): LeaveBlockReason {
+  if (currentHeld) {
+    let reason: LeaveBlockReason = null;
+    for (const view of heldChain(currentHeld)) {
+      reason = stronger(reason, heldReason(view));
+      if (reason === 'unknown_write') return reason;
+    }
+    const origin = hasIdOrigin(currentHeld) ? byIdRuntime : null;
+    return stronger(
+      reason,
+      byIdReason(
+        permissionsOf,
+        origin,
+        origin?.getSnapshot() ?? null,
+        handedDraft,
+      ),
+    );
+  }
+  return byIdReason(
+    permissionsOf,
+    byIdRuntime,
+    byIdRuntime?.getSnapshot() ?? null,
+    handedDraft,
+  );
 }
 
 /**
@@ -114,6 +178,7 @@ export function useWorkbenchLeave({
   runtime,
   state,
   held,
+  heldRef,
   byIdRuntime,
   handedDraft,
   commands,
@@ -131,13 +196,7 @@ export function useWorkbenchLeave({
 
   const idOrigin = held !== null && hasIdOrigin(held) ? byIdRuntime : null;
   const allRuntimes = useMemo<readonly (AnyViewRuntime | null)[]>(
-    () =>
-      held
-        ? [
-            ...heldChain(held).map(view => view.runtime),
-            ...(idOrigin ? [idOrigin] : []),
-          ]
-        : [runtime],
+    () => liveRuntimes(held, idOrigin ?? runtime),
     [held, idOrigin, runtime],
   );
 
@@ -145,15 +204,15 @@ export function useWorkbenchLeave({
   // respects untouched hand-overs and look-ups on views the reader cannot save.
   const topBlocking = held
     ? state !== null &&
-      (!sameJson(state.draft, held.draft) || blocksNewIntent(state.write))
-    : byIdCostly(permissionsOf, byIdRuntime, byIdState, handedDraft);
+      (blocksNewIntent(state.write) || !sameJson(state.draft, held.draft))
+    : byIdReason(permissionsOf, byIdRuntime, byIdState, handedDraft) !== null;
 
   // Views underneath `held`: every ancestor held view plus the by-id origin.
   const underneathBlocking =
     held !== null &&
-    (underHeld.some(heldCostly) ||
+    (underHeld.some(view => heldReason(view) !== null) ||
       (idOrigin !== null &&
-        byIdCostly(permissionsOf, idOrigin, byIdState, handedDraft)));
+        byIdReason(permissionsOf, idOrigin, byIdState, handedDraft) !== null));
 
   const blocking = topBlocking || underneathBlocking;
   const abandonAll = useCallback(
@@ -163,6 +222,21 @@ export function useWorkbenchLeave({
   const abandonTop = useCallback(
     () => abandonOwnAll([runtime], sent, commands),
     [runtime, sent, commands],
+  );
+  const leaveReason = useCallback(
+    (): LeaveBlockReason =>
+      chainReason(permissionsOf, heldRef.current, byIdRuntime, handedDraft),
+    [permissionsOf, heldRef, byIdRuntime, handedDraft],
+  );
+  const letGoAnswered = useCallback(
+    (includeOrigin = true) => {
+      const currentHeld = heldRef.current;
+      const runtimes = includeOrigin
+        ? liveRuntimes(currentHeld, byIdRuntime)
+        : heldChain(currentHeld).map(view => view.runtime);
+      abandonAnsweredOwn(engine, runtimes, sent, commands);
+    },
+    [engine, heldRef, byIdRuntime, sent, commands],
   );
 
   const { leave, requestScoped } = useScopedLeaveGuard(blocking, {
@@ -211,5 +285,13 @@ export function useWorkbenchLeave({
     sent,
   });
 
-  return { leave, request, requestOff, requestTop, requestUnderneath };
+  return {
+    leave,
+    leaveReason,
+    letGoAnswered,
+    request,
+    requestOff,
+    requestTop,
+    requestUnderneath,
+  };
 }

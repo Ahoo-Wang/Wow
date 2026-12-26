@@ -24,6 +24,14 @@ export const UNSAVED_WORK_HINT =
   'The user has unsaved changes here. Ask the user to save or discard them in the interface, then try again.';
 
 /**
+ * What a refusal to leave over an unsettled unknown write tells the model:
+ * this is an unknown outcome (not a version conflict), so only retry or
+ * abandon can settle it.
+ */
+export const UNKNOWN_WRITE_HINT =
+  'A write on this view (or an underlying view in its drill chain) has an unknown outcome. Ask the user to retry or abandon it in the interface, or resolve it via view_manage(action: "resolve_conflict", conflictResolution: "retry" | "abandon") (passing writeId or going back first if the pending write is on an underlying view) before switching views.';
+
+/**
  * Whether leaving a registered surface would lose the user's work: by the
  * surface's own leave rule where it gives one, else a draft that differs
  * from its saved view. An embedded surface has no save and holds none. A
@@ -36,6 +44,22 @@ export function isSurfaceDirty(entry: SurfaceRegistrationEntry): boolean {
     return binding.unsavedWork
       ? binding.unsavedWork()
       : binding.runtime.getSnapshot().dirty;
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Whether a registered surface holds unsaved draft edits that reverting or
+ * resetting the draft would discard (ignoring unsettled writes, which a
+ * draft revert does not drop).
+ */
+export function hasDraftEdits(entry: SurfaceRegistrationEntry): boolean {
+  const { binding } = entry;
+  if (binding.surfaceRole === 'embed') return false;
+  try {
+    if (!binding.runtime.getSnapshot().dirty) return false;
+    return binding.unsavedWork ? binding.unsavedWork() : true;
   } catch {
     return true;
   }

@@ -47,7 +47,11 @@ import { isClosedKanbanEntry } from './inspectRecord.js';
 import { misplacedFilterRefusal } from './misplacedFilter.js';
 import { openedPanelRefusal } from './withheldBoard.js';
 import { switchedTitle } from './withheldTitles.js';
-import { leaveRefusal, UNSAVED_WORK_HINT } from './unsavedWork.js';
+import {
+  leaveRefusal,
+  UNKNOWN_WRITE_HINT,
+  UNSAVED_WORK_HINT,
+} from './unsavedWork.js';
 import {
   surfaceListingGaps,
   viewListingFields,
@@ -301,11 +305,14 @@ async function handleNavigationAction(
     const baseHint =
       switched.blockedBy === 'dirty'
         ? UNSAVED_WORK_HINT
-        : 'Inspect available saved views via view_inspect(include: ["views"]) and verify instanceId.';
+        : switched.blockedBy === 'unknown_write'
+          ? UNKNOWN_WRITE_HINT
+          : 'Inspect available saved views via view_inspect(include: ["views"]) and verify instanceId.';
     return toolError(
       switched.blockedBy === 'dirty' ? 'blocked_dirty' : 'refused',
       switched.message,
       {
+        ...(switched.blockedBy ? { blockedBy: switched.blockedBy } : {}),
         ...(gaps ? viewListingFields(gaps) : {}),
         hint: [baseHint, ...(gaps ? viewListingWarnings(gaps) : [])].join(' '),
       },

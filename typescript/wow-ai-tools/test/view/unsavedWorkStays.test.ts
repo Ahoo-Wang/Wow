@@ -72,20 +72,16 @@ async function recordSurface() {
     store: new MemoryViewStore(),
   });
   const runtime = (await engine.open('system:orders:all')) as RecordViewRuntime;
-  // A switch that discards the draft when, and only when, it is told to.
+  // A switch that refuses while the draft is dirty.
   const switchView = vi.fn(
-    (
-      instanceId: string,
-      options?: { readonly forceDiscardDirty?: boolean },
-    ): Promise<WorkbenchSwitchResult> => {
-      if (runtime.getSnapshot().dirty && options?.forceDiscardDirty !== true) {
+    (instanceId: string): Promise<WorkbenchSwitchResult> => {
+      if (runtime.getSnapshot().dirty) {
         return Promise.resolve({
           ok: false,
           blockedBy: 'dirty',
           message: 'Current view has unsaved changes.',
         });
       }
-      runtime.revert();
       return Promise.resolve({ ok: true, instanceId, title: instanceId });
     },
   );
@@ -420,6 +416,38 @@ describe('dashboard_control keeps the user’s unsaved dashboard', () => {
     const out = await run({ action: 'revert' });
     expect(out.ok).toBe(true);
     expect(out.dirty).toBe(false);
+  });
+
+  it('still allows draft revert/reset on a clean view when unsavedWork is true (e.g. an unknown write), while navigate still refuses', async () => {
+    const dash = await dashboardSurface();
+    dash.registry.updateSurface({
+      ...bindingOf(dash.registry, 'board'),
+      unsavedWork: () => true,
+    } as never);
+    const reverted = await dash.run({ action: 'revert' });
+    expect(reverted.ok).toBe(true);
+
+    const rec = await recordSurface();
+    const go = vi.fn();
+    rec.registry.setHostContext({
+      router: { location: { pathname: '/', search: '', state: null }, go },
+    });
+    rec.registry.updateSurface({
+      ...bindingOf(rec.registry, 'orders'),
+      unsavedWork: () => true,
+    } as never);
+    const reset = await rec.run('view_query', {
+      targetId: 'orders',
+      reset: true,
+    });
+    expect(reset.ok).toBe(true);
+    const nav = await rec.run('view_explore', {
+      targetId: 'orders',
+      action: 'navigate',
+      navigation: { path: '/other' },
+    });
+    expect(nav.code).toBe('blocked_dirty');
+    expect(go).not.toHaveBeenCalled();
   });
 });
 

@@ -553,7 +553,7 @@ function useDashboardWorkbenchToolRegistration({
       engine,
       runtime: board,
       ...(wording ? { textWords: wording } : {}),
-      ...surfaceViews(workbench, board, definitionId, 'dashboard'),
+      ...surfaceViews(workbench, definitionId, 'dashboard'),
       ...(openPanelInWorkbench ? { openPanelInWorkbench } : {}),
     };
   }, [

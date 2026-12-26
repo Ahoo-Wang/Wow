@@ -382,27 +382,11 @@ describe('#9667 #2: view_query never discards unsaved changes and emits query/sc
       store: new MemoryViewStore(),
     });
     const rt = (await engine.open('system:orders:all')) as RecordViewRuntime;
-    const switchView = vi
-      .fn()
-      .mockImplementation(
-        async (
-          instanceId: string,
-          opts?: { readonly forceDiscardDirty?: boolean },
-        ) => {
-          if (!opts?.forceDiscardDirty) {
-            return {
-              ok: false as const,
-              blockedBy: 'dirty' as const,
-              message: 'Unsaved draft changes.',
-            };
-          }
-          return {
-            ok: true as const,
-            instanceId,
-            title: 'Switched View',
-          };
-        },
-      );
+    const switchView = vi.fn().mockImplementation(async () => ({
+      ok: false as const,
+      blockedBy: 'dirty' as const,
+      message: 'Unsaved draft changes.',
+    }));
 
     const registry = createViewToolRegistry();
     registry.registerSurface({

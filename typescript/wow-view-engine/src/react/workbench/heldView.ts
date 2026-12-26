@@ -48,7 +48,7 @@ import type {
 import { withFilterMode } from '../../runtime/navigation.js';
 import { scopeHandedOn } from '../../runtime/scopeHold.js';
 import { useBoundedPermissions } from '../rolePresetContext.js';
-import type { WorkbenchOptions } from '../useWorkbench.js';
+import type { WorkbenchOptions } from './options.js';
 import { blankView } from './newView.js';
 
 /**

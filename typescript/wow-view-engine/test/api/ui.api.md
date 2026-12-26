@@ -5478,9 +5478,7 @@ interface MountedSurfaceBase {
     readonly engine: ViewEngine;
     readonly listViews?: () => readonly ViewInstanceSummary[];
     readonly surfaceRole: SurfaceHostRole;
-    readonly switchView?: (targetInstanceId: string, options?: {
-        readonly forceDiscardDirty?: boolean;
-    }) => Promise<SurfaceSwitchResult>;
+    readonly switchView?: (targetInstanceId: string) => Promise<SurfaceSwitchResult>;
     readonly targetId: string;
     readonly textWords?: Readonly<Record<string, string | undefined>>;
     readonly unsavedWork?: () => boolean;

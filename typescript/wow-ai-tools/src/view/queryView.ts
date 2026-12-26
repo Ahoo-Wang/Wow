@@ -34,7 +34,11 @@ import {
   toolError,
   toToolJsonObject,
 } from './text.js';
-import { isSurfaceDirty, UNSAVED_WORK_HINT } from './unsavedWork.js';
+import {
+  hasDraftEdits,
+  UNKNOWN_WRITE_HINT,
+  UNSAVED_WORK_HINT,
+} from './unsavedWork.js';
 import {
   resolveSurfaceOrError,
   waitFailureError,
@@ -323,7 +327,7 @@ export function createViewQueryTool(deps: QueryViewDeps): WowTool {
                   ? `Choose presetId from availableViewIds (${formatBoundedList(availableViewIds)}) or call view_inspect(include: ["views"]).`
                   : 'Call view_inspect(include: ["views"]) to list valid preset/saved view IDs before retrying.'
                 : switched.blockedBy === 'unknown_write'
-                  ? 'A write conflict is pending; resolve it via view_manage(action: "resolve_conflict") before switching views.'
+                  ? UNKNOWN_WRITE_HINT
                   : 'This surface refused switching to that presetId; call view_inspect(include: ["views"]) to inspect available views.';
           return toolError(code, switched.message, {
             blockedBy: switched.blockedBy,
@@ -362,7 +366,7 @@ export function createViewQueryTool(deps: QueryViewDeps): WowTool {
       }
 
       if (args.reset === true) {
-        if (isSurfaceDirty(entry)) {
+        if (hasDraftEdits(entry)) {
           return toolError(
             'blocked_dirty',
             'Resetting the view would discard its unsaved changes.',

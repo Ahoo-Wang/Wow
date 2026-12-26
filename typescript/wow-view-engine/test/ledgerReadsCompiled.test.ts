@@ -531,7 +531,7 @@ const LEDGER_SITES = [
   'react/pendingWrites.ts: unreached',
   'react/pendingWrites.ts: usePendingWrites',
   'react/useSaveCommands.ts: useOwnSaveCommands > abandon',
-  'react/workbench/ownOutcomes.ts: useLettingGo > request',
+  'react/workbench/ownOutcomes.ts: abandonAnsweredOwn',
   'react/writes.ts: letGo',
   'spi.ts: (module)',
   'ui/workbench/HeldWrite.tsx: HeldWrite > drawn',
