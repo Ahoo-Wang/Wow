@@ -34,9 +34,19 @@ import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spi.wait.WaitContext
 import java.time.Clock
+import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+
+/**
+ * Deadline (epoch millis) after which a command still queued behind a busy aggregate lane or not yet forwarded over
+ * the cluster channel is withdrawn rather than started (#11185), even without a [WaitContext] (and never shortened by
+ * an upstream [WaitContext.deadline], #7787; a command whose lane is free runs per `ExecutorTest`).
+ */
+internal class ExecutionDeadline(val at: Long) : AbstractCoroutineContextElement(Key) {
+    companion object Key : CoroutineContext.Key<ExecutionDeadline>
+}
 
 /**
  * Fast path for a local non-streamed wait whose only hop is COMMITTED, plus detached ACCEPTED execution and
@@ -53,7 +63,6 @@ internal class CommittedWaitFastPath(
     private val origin: Origin,
     private val executeHere: suspend (AggregateModel<*>, Command<*>, WaitContext?) -> Settlement,
     private val accepted: AcceptedCommands,
-    private val unsettled: UnsettledCommands,
 ) {
     /**
      * Fast path for a local non-streamed wait whose only hop is COMMITTED: no subscription ever signals it, so it
@@ -145,15 +154,14 @@ internal class CommittedWaitFastPath(
 
     /**
      * Executes [command] in [scope] and [context], detached from any waiter (for ACCEPTED-only plans), retrying
-     * transient failures and parking unrecovered ones as `skipOnly` entries via [accepted] (#10414). It is [unsettled]
-     * from before this returns, so before its sender is answered, until the last of them ended.
+     * transient failures and parking unrecovered ones as `skipOnly` entries via [accepted] (#10414).
      */
     fun launchDetached(
         model: AggregateModel<*>,
         command: Command<*>,
         scope: CoroutineScope,
         context: CoroutineContext,
-    ) = unsettled.launchRetrying(command, scope, context) {
+    ) = scope.launch(context) {
         accepted.run(model, command) { router.route(model, command, null) { executeHere(model, command, null) } }
     }
 
@@ -161,22 +169,8 @@ internal class CommittedWaitFastPath(
      * The settlement of [command], whose wait's deadline passed before its execution was handed off: FAILED with
      * [ResultCodes.WAIT_TIMEOUT] at COMMITTED, nothing committed, as that of a command withdrawn from its lane's queue.
      */
-    fun notStarted(model: AggregateModel<*>, command: Command<*>): Settlement {
-        logger.debug {
-            "Command ${command.id} on ${command.ref} was not started: its wait ended before its execution was " +
-                "handed off. It is withdrawn."
-        }
-        observer.observed(ObservedEvent.Refused(command.ref.type, ResultCodes.WAIT_TIMEOUT))
-        val function = commandFunction(model, command)
-        val hop = Hop.committed(command.ref.type.context)
-        return Settlement(
-            reachedResult(command, function, hop, clock.millis()).failed(
-                ResultCodes.WAIT_TIMEOUT,
-                "The wait timed out before command ${command.id} on ${command.ref} started; it was withdrawn, not " +
-                    "executed.",
-            ),
-        )
-    }
+    fun notStarted(model: AggregateModel<*>, command: Command<*>): Settlement =
+        notStartedSettlement(model, command, clock, observer)
 
     internal fun handleLateCommitted(command: Command<*>, late: Any) {
         when (late) {
@@ -320,3 +314,31 @@ internal fun Waiting.offer(settlement: Settlement, now: Long) {
 internal fun isWithdrawn(settlement: Settlement): Boolean =
     settlement.committed.status == CommandResult.Status.FAILED &&
         settlement.committed.error?.code == ResultCodes.WAIT_TIMEOUT
+
+/**
+ * The settlement of [command] whose wait's deadline passed before its execution was handed off: FAILED with
+ * [ResultCodes.WAIT_TIMEOUT] at COMMITTED, nothing committed, as that of a command withdrawn from its lane's queue.
+ */
+internal fun notStartedSettlement(
+    model: AggregateModel<*>,
+    command: Command<*>,
+    clock: Clock,
+    observer: Observer,
+): Settlement {
+    waitLogger.debug {
+        "Command ${command.id} on ${command.ref} was not started: its wait ended before its execution was " +
+            "handed off. It is withdrawn."
+    }
+    observer.observed(ObservedEvent.Refused(command.ref.type, ResultCodes.WAIT_TIMEOUT))
+    val function = commandFunction(model, command)
+    val hop = Hop.committed(command.ref.type.context)
+    return Settlement(
+        reachedResult(command, function, hop, clock.millis()).failed(
+            ResultCodes.WAIT_TIMEOUT,
+            "The wait timed out before command ${command.id} on ${command.ref} started; it was withdrawn, not " +
+                "executed.",
+        ),
+    )
+}
+
+private val waitLogger = KotlinLogging.logger(WaitCoordinator::class.java.name)

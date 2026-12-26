@@ -48,7 +48,6 @@ import me.ahoo.wow.spi.id.IdGenerators
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.wait.Origin
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.node.JsonNodeFactory
 
 /**
@@ -324,22 +323,19 @@ class AliasRenameRetryTest {
             CreationIds(IdGenerators.DEFAULT, CommittedRequests.of(reads)),
             validators = listOf(rejectAll),
         )
-        var refusedCalled = false
-        assertThrows<RetryCheckUnknownException> {
-            admission.admit(
-                release1,
-                Command("c-2", "r-svc", ref, PutItem("apple"), causation = Causation("root", "root")),
-                acting = TENANT,
-                coordinator = coordinator,
-            ) {
-                refusedCalled = true
-                throw IllegalStateException("refused: ${it.code}")
-            }
-        }
-        // Neither @OnRejected nor timer refusal ran!
-        refusedCalled.assert().isFalse()
+        val admitted = admission.admit(
+            release1,
+            Command("c-2", "r-svc", ref, PutItem("apple"), causation = Causation("root", "root")),
+            acting = TENANT,
+            coordinator = coordinator,
+        ) as AdmittedCommand.Run
+        val settled = coordinator.forward(release1, admitted.command, null)
+        // Neither @OnRejected nor timer refusal runs: undecidable command name yields Unknown in the lane.
+        settled.failed.assert().isTrue()
+        settled.rejection.assert().isNull()
+        settled.committed.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
 
-        // Form-refusal (unread wire) path on ServiceCommandAdmission also throws RetryCheckUnknownException.
+        // Form-refusal (unread wire) path on ServiceCommandAdmission also settles as Unknown in the lane.
         val wire = CommandWire(
             id = "c-3",
             requestId = "r-svc",
@@ -348,9 +344,16 @@ class AliasRenameRetryTest {
             body = JsonNodeFactory.instance.objectNode(),
             causation = Causation("root", "root"),
         )
-        assertThrows<RetryCheckUnknownException> {
-            admission.unreadRetryOf(release1, release1.commandType(PutItem::class.java), wire, coordinator)
-        }
+        val unread = admission.proveUnread(
+            release1,
+            release1.commandType(PutItem::class.java),
+            wire,
+            me.ahoo.wow.api.result.ErrorInfo(FrameworkCodes.COMMAND_MALFORMED, "malformed"),
+        ) as AdmittedCommand.Run
+        val unreadSettled = coordinator.forward(release1, unread.command, null)
+        unreadSettled.failed.assert().isTrue()
+        unreadSettled.rejection.assert().isNull()
+        unreadSettled.committed.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
     }
 
     @Test

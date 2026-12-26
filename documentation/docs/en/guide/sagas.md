@@ -192,7 +192,7 @@ Only command classes with an `@OnCommitted` handler request commit receipts (zer
 
 ## Handle a rejection {#handle-a-rejection}
 
-A rejected derived command is a business outcome, not a retryable crash. Handle it with `@OnRejected` taking `CommandReceipt.Rejected<C>` and return compensating commands:
+A proven rejection of a derived command (`COMMITTED`/`HANDLED`, or `wow.command.request-voided`) is a business outcome, not a retryable crash. Handle it with `@OnRejected` taking `CommandReceipt.Rejected<C>` and return compensating commands (unproven admission refusals at `ACCEPTED`, such as authorization denials or unlocatable targets, retry as `wow.command.unknown` and park instead of compensating):
 
 <!-- sample: examples/eshop/ordering/ordering-domain/src/main/kotlin/me/ahoo/wow/example/eshop/ordering/domain/order/OrderProcessSaga.kt#rejected -->
 
@@ -240,7 +240,7 @@ suspend fun onBasketCheckedOut(event: StateTypedEvent<BasketState, BasketChecked
 
 - Declare called commands in `@Sends(calls = [...])` (same-context and system commands must be derived, never called).
 - `context.call` sends over the peer's internal port ([Configure a peer](./calling-services#configure-a-peer-over-http)) with a deterministic request ID and waits for commit. Retries return the exact same created aggregate.
-- A business rejection throws `CommandRejectedException` (unhandled, it routes to `@OnRejected` or parks immediately). A transport or server failure throws `WowProblemException` and retries under the handler's budget ([Retry and Idempotency](../reference/retry-and-idempotency)).
+- A proven rejection (`COMMITTED`/`HANDLED`, or `wow.command.request-voided`) throws `CommandRejectedException` (unhandled, it routes to `@OnRejected` or parks immediately; note that an admission-refused id-less creation voids its request ID atomically, so if an unhandled one parks due to a defective validator, recover by skipping the parked event, or assign a deterministic aggregate ID whenever operator fix-and-retry after parking is needed). An unproven admission refusal (such as an authorization denial, a `CommandTransformer` `RejectedException` or post-transform validation refusal, or a sharded job refusal at `ACCEPTED`) or transport/server failure throws `WowProblemException` and retries under the handler's budget ([Retry and Idempotency](../reference/retry-and-idempotency)).
 
 ## Schedule a command {#schedule-a-command}
 

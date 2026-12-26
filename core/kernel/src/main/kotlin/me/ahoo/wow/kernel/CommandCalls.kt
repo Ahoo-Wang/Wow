@@ -19,6 +19,7 @@ import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.spi.config.peerContextKey
 
 /**
@@ -53,10 +54,11 @@ fun interface CommandCalls {
             status: Int = FAILED_STATUS,
             requestId: String? = null,
         ): WowProblemException = WowProblemException(
-            if (result?.status == CommandResult.Status.UNKNOWN) {
-                FrameworkCodes.COMMAND_UNKNOWN
-            } else {
-                result?.error?.code ?: FrameworkCodes.COMMAND_FAILED
+            when {
+                result?.status == CommandResult.Status.UNKNOWN -> FrameworkCodes.COMMAND_UNKNOWN
+                result?.status == CommandResult.Status.REJECTED && !result.isSettlingRejection() ->
+                    FrameworkCodes.COMMAND_UNKNOWN
+                else -> result?.error?.code ?: FrameworkCodes.COMMAND_FAILED
             },
             status,
             RetryAdvice.SAME_REQUEST,
@@ -80,3 +82,16 @@ fun interface CommandCalls {
         }
     }
 }
+
+/**
+ * Whether this rejected [CommandResult] settles its command for an internal caller: answered inside the aggregate's
+ * lane ([Stage.COMMITTED] or [Stage.HANDLED]), or [FrameworkCodes.COMMAND_REQUEST_VOIDED] at any hop. A rejection at
+ * [Stage.ACCEPTED] or [Stage.UNKNOWN] is unproven and never settles an earlier attempt (#11185, #11059).
+ */
+@InternalWowApi
+fun CommandResult.isSettlingRejection(): Boolean =
+    status == CommandResult.Status.REJECTED && (
+        hop.stage == Stage.COMMITTED ||
+            hop.stage == Stage.HANDLED ||
+            error?.code == FrameworkCodes.COMMAND_REQUEST_VOIDED
+        )

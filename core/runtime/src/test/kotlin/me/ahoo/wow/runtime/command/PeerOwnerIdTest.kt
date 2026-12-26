@@ -14,6 +14,7 @@
 package me.ahoo.wow.runtime.command
 
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateIdSource
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -26,6 +27,7 @@ import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.lifecycle.Lifecycle
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.kernel.AggregateModel
@@ -57,6 +59,7 @@ import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.wait.Origin
+import me.ahoo.wow.spi.wait.WaitContext
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CopyOnWriteArrayList
@@ -273,30 +276,51 @@ class PeerOwnerIdTest {
         }
 
     @Test
-    fun `a command the intake takes that names no basket and has no owner is rejected, not parked`(): Unit =
-        runBlocking {
-            val (stock, _) = started()
-            val unowned = Command("c-n", "r-c-n", BASKET.unassigned(TENANT), PutItem("apple"))
-            val replyTo = ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-n"), 1)
-            val lane = BASKET.ref(TENANT, "(none):r-c-n")
-            topics.send(
-                COMMANDS,
-                CommandMessages.command(
-                    ClusterCodec.wire("stock.basket.PutItem", unowned, replyTo),
-                    Partitioner.partitionOf(lane, PARTITIONS),
-                ),
-            )
-            val ledger = stockBackends.backends(STOCK).ledger
-            eventually { topics.messages(RECEIPTS).isNotEmpty() }
-            val rejected = CommandMessages.rejectedOf(EnvelopeCodec.decode(topics.messages(RECEIPTS).single().value))
-            rejected.commandId.assert().isEqualTo("c-n")
-            rejected.error.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
-            rejected.error.message.assert().isEqualTo("This caller has no owner; address the aggregate by its id.")
-            (ledger.parked(INTAKE, lane) != null).assert().isFalse()
-            decided.assert().isEmpty()
-            stock.gateway.execute(request(OpenBasket(), alice)).status.assert()
-                .isEqualTo(CommandResult.Status.SUCCEEDED)
-        }
+    fun `a command the intake takes that names no basket and has no owner is refused without replyTo, or parks with replyTo`():
+        Unit = runBlocking {
+        val (stock, _) = started()
+        val unowned = Command("c-n", "r-c-n", BASKET.unassigned(TENANT), PutItem("apple"))
+        val lane = BASKET.ref(TENANT, "(none):r-c-n")
+        val hops = listOf(Hop.committed(STOCK))
+        val waiting = stock.waits.register("w-n", hops, unowned.id)!!
+        val wait = WaitContext(
+            "w-n",
+            stock.context(STOCK).coordinator.origin,
+            hops,
+            System.currentTimeMillis() + 30_000
+        )
+        topics.send(
+            COMMANDS,
+            CommandMessages.command(
+                ClusterCodec.wire("stock.basket.PutItem", unowned),
+                Partitioner.partitionOf(lane, PARTITIONS),
+                wait,
+            ),
+        )
+        val ledger = stockBackends.backends(STOCK).ledger
+        val rejected = withTimeout(10.seconds) { waiting.results.receive() }
+        rejected.commandId.assert().isEqualTo("c-n")
+        rejected.status.assert().isEqualTo(CommandResult.Status.REJECTED)
+        rejected.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+        rejected.error!!.message.assert().isEqualTo("This caller has no owner; address the aggregate by its id.")
+        (ledger.parked(INTAKE, lane) != null).assert().isFalse()
+
+        val sagaUnowned = Command("c-n-saga", "r-c-n-saga", BASKET.unassigned(TENANT), PutItem("apple"))
+        val sagaLane = BASKET.ref(TENANT, "(none):r-c-n-saga")
+        val replyTo = ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-n"), 1)
+        topics.send(
+            COMMANDS,
+            CommandMessages.command(
+                ClusterCodec.wire("stock.basket.PutItem", sagaUnowned, replyTo),
+                Partitioner.partitionOf(sagaLane, PARTITIONS),
+            ),
+        )
+        eventually { ledger.parked(INTAKE, sagaLane) != null }
+        topics.messages(RECEIPTS).assert().isEmpty()
+        decided.assert().isEmpty()
+        stock.gateway.execute(request(OpenBasket(), alice)).status.assert()
+            .isEqualTo(CommandResult.Status.SUCCEEDED)
+    }
 
     @Test
     fun `the commands a saga derives to an owner's basket without its id keep one key, one partition (#10653)`(): Unit =

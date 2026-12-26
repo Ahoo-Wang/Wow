@@ -221,7 +221,7 @@ class Kernel(
 
     /** The type [command]'s execution is observed as: its model's name of it, or one made of its class's name. */
     private fun observedTypeOf(model: AggregateModel<*>, command: Command<*>): String =
-        model.findCommandType(command.body.javaClass)?.name
+        (command.body as? RefusedCommand)?.type ?: model.findCommandType(command.body.javaClass)?.name
             ?: "${model.type.context}.${model.type.name}.${command.body.javaClass.simpleName}"
 
     /**
@@ -352,11 +352,14 @@ class Kernel(
         appending: ((EventStreamRecord, CachedState) -> Unit)?,
         bound: DecideBound?,
     ): CommandOutcome {
+        val lease = currentCoroutineContext()[ExecutionLease]
+        (admitted.body as? RefusedCommand)?.let {
+            return checks.proveRefusal(model, admitted.narrowedTo(model), it, lease)
+        }
         val command = codec.settledCommand(admitted.narrowedTo(model))
         val decider = model.decider(command.body.javaClass)
             ?: return rejected(FrameworkCodes.COMMAND_UNHANDLED, "${model.type} does not handle ${command.body.javaClass.name}.")
         val commandType = model.commandType(command.body.javaClass)
-        val lease = currentCoroutineContext()[ExecutionLease]
         val requests = checks.of(model, decider, command, commandType, lease)
         command.schedule?.let { schedule -> slots.awaitSlot(command, schedule.due, requests)?.let { return it } }
         // A pure decision does no I/O, and nothing would end it: it is not bounded, and asks for no slot.

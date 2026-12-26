@@ -28,11 +28,13 @@ import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.CommandType
+import me.ahoo.wow.kernel.RefusedCommand
 import me.ahoo.wow.kernel.StartFrom
 import me.ahoo.wow.runtime.InFlightLimit
+import me.ahoo.wow.runtime.admission.AdmittedCommand
 import me.ahoo.wow.runtime.admission.AuthorizerFailedException
 import me.ahoo.wow.runtime.admission.ServiceCommandAdmission
-import me.ahoo.wow.runtime.admission.UnreadRetry
+import me.ahoo.wow.runtime.admission.UnprovenRefusalException
 import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.CommandWire
 import me.ahoo.wow.runtime.cluster.WireCommand
@@ -135,28 +137,22 @@ import kotlin.time.Duration.Companion.seconds
  *    A skip drops the receipt: the sender's saga never hears of the command.
  *
  * An aggregate type or command type the context does not know is the sender's mistake, or a contract the sender has
- * and this service does not yet: it is not this aggregate's failure, and parking it would hold its
- * later commands for an operator. Such a command is rejected as [FrameworkCodes.COMMAND_UNHANDLED], with its receipt
- * as in 2 (unless a server-owned command of an aggregate type served here already committed, #11059). So is a caller's
- * request a relaying node marked as one ([CommandWire.relayed]) for an internal command
- * (`@InternalCommand`), decided from its command type before anything else (#7676). A marked one is then held to the
- * service's platform roles (#7786), a command that carries a caller admitted by this node's tenant policy and reserved
- * targets, as its port admits that caller, and a marked one authorized by this node's authorizer
- * ([ServiceCommandAdmission.callerRefusalOf], #7676, #7739): a refusal of any is answered the same way, with
- * its own code and words, before the body is read. An authorizer that fails gives no answer
- * ([AuthorizerFailedException]), a technical failure as in 3: the command is retried, then parked, never settled. A
- * command whose body is not of its command type, a property the type does not have among them, is
- * rejected as [FrameworkCodes.COMMAND_MALFORMED], its violation naming the property, the same way (unless a server-owned
- * command already committed, #11059): the body is read as a
- * port reads one, but for a property the type lacks that holds `null`, which is absent ([ClusterCodec.command]), never
- * committed without what it gave. So is one whose fields the command or its caller refuse, a negative expected
- * version or a caller with a blank tenant among them, with that type's own message (#8089); one whose id is blank,
- * which no result or receipt can name, is settled with one WARN line and nothing answered. A command whose body the
- * node's validators (the gateway's) find violations in is rejected as
- * [FrameworkCodes.COMMAND_INVALID], listing them, the same way and before any aggregate decides it ([ServiceCommandAdmission]), as the
- * gateway refuses an admitted one, unless its request committed, or may commit still: that commit answers it, a duplicate (#10852, #11058). So is a command that names no aggregate and cannot be given one, as
- * [FrameworkCodes.COMMAND_MALFORMED] (again unless a server-owned command already committed, #11059): one that does not create its aggregate ("`<command type>` needs an aggregate
- * id.", as the gateway refuses its request), or one to an aggregate whose id is its owner's that has no owner.
+ * and this service does not yet: for a caller's request (relayed or carrying a caller), refusals stay at `ACCEPTED`
+ * and settle there; for a server-owned command (`!relayed && caller == null`, carrying `causation` or `replyTo`) of an
+ * aggregate type served here, the refusal is routed into the aggregate's lane via [RefusalProofs] (#11185, #11059),
+ * and any refusal left unproven at `ACCEPTED` on a server-owned record throws [UnprovenRefusalException] to retry and
+ * park rather than settling or sending a final rejection receipt. A caller's request a relaying node marked as one
+ * ([CommandWire.relayed]) for an internal command (`@InternalCommand`) is decided from its command type before
+ * anything else (#7676). A marked one is then held to the service's platform roles (#7786), a command that carries a
+ * caller admitted by this node's tenant policy and reserved targets, as its port admits that caller, and a marked one
+ * authorized by this node's authorizer ([ServiceCommandAdmission.callerRefusalOf], #7676, #7739). An authorizer that
+ * fails gives no answer ([AuthorizerFailedException]), a technical failure as in 3: the command is retried, then
+ * parked, never settled. A command whose body is not of its command type, or whose fields the command or its caller
+ * refuse (#8089), is refused as [FrameworkCodes.COMMAND_MALFORMED] (proven in the lane for server-owned records,
+ * #11185, #11059); one whose id is blank is settled with one WARN line and nothing answered. A command whose body the
+ * node's validators find violations in is refused as [FrameworkCodes.COMMAND_INVALID] (proven in the lane for
+ * server-owned records, or checked against committed requests for caller records, #10852, #11185). So is a command
+ * that names no aggregate and cannot be given one, as [FrameworkCodes.COMMAND_MALFORMED].
  *
  * A command the node refuses as busy is backpressure, not a failure: the intake
  * throws a [me.ahoo.wow.runtime.CommandBusyException], which its subscription retries after a backoff without
@@ -242,12 +238,34 @@ class CommandIntake internal constructor(
         }
         val relayed = admission.asItsCallers(model, received, wire.target, wire.actingTenant)
         // For the tenant its sender sent it for: without one, the tenant its ref names counts.
-        val command = admission.admit(model, relayed, wire.actingTenant, coordinator, lookUpForm = !wire.relayed) {
-            return refuse(wire, wait, at, it)
+        return dispatchAdmitted(
+            model,
+            wire,
+            wait,
+            at,
+            admission.admit(model, relayed, wire.actingTenant, coordinator, isServerOwn = wire.isServerOwn),
+        )
+    }
+
+    /** Runs or answers [admitted] produced by [ServiceCommandAdmission] for [wire]. */
+    private suspend fun dispatchAdmitted(
+        model: AggregateModel<*>,
+        wire: CommandWire,
+        wait: WaitContext?,
+        at: LogPosition?,
+        admitted: AdmittedCommand,
+    ): HandledEntry = when (admitted) {
+        is AdmittedCommand.Refused -> refuse(wire, wait, at, admitted.error)
+        is AdmittedCommand.Answered ->
+            settled(wire, admitted.command, coordinator.answered(model, admitted.command, wait, admitted.known), wait)
+
+        is AdmittedCommand.Run -> {
+            if (admitted.command.body !is RefusedCommand) {
+                awaitDue(admitted.command)
+            }
+            val settlement = limit.intakes.withPermit { coordinator.forward(model, admitted.command, wait) }
+            settled(wire, admitted.command, settlement, wait)
         }
-        awaitDue(command)
-        val settlement = limit.intakes.withPermit { coordinator.forward(model, command, wait) }
-        return settled(wire, command, settlement, wait)
     }
 
     /** Answers [settlement], how [command], [wire]'s, ended: its receipt is sent, or its technical failure thrown (3). */
@@ -260,7 +278,11 @@ class CommandIntake internal constructor(
         // A receipt carries the rest of the command's chain on, past its commit.
         val next = wait?.afterCommitted()?.takeIf { it.remaining.isNotEmpty() }
         settlement.rejection?.let { rejection ->
-            receipts.rejected(wire, rejection.toError(), next, settlement.committed.version, command.ref)
+            val error = settlement.committed.error ?: rejection.toError()
+            receipts.rejected(wire, error, next, settlement.committed.version, command.ref)
+            if (command.body is RefusedCommand && !settlement.committed.duplicate) {
+                observer.observed(ObservedEvent.Refused(wire.ref.type, error.code))
+            }
             return handledOf(settlement)
         }
         // A busy node is backpressure: the subscription retries without spending its budget.
@@ -273,9 +295,8 @@ class CommandIntake internal constructor(
     }
 
     /**
-     * Refuses [wire], which this node does not read as a command of [type] of [model] (null when it has none of the
-     * name), with [error], unless the server itself made it and its request committed: that commit then answers it, a
-     * duplicate, and nothing runs ([ServiceCommandAdmission.unreadRetryOf], #11059).
+     * Proves [error] for [wire], which this node does not read as a command of [type] of [model] (null when it has
+     * none of the name), routing server-owned records through the aggregate's lane (#11185, #11059).
      */
     private suspend fun unread(
         model: AggregateModel<*>,
@@ -284,13 +305,8 @@ class CommandIntake internal constructor(
         wait: WaitContext?,
         at: LogPosition?,
         error: ErrorInfo,
-    ): HandledEntry = when (val retry = admission.unreadRetryOf(model, type, wire, coordinator)) {
-        null -> refuse(wire, wait, at, error)
-        is UnreadRetry.Voided -> refuse(wire, wait, at, retry.error)
-        is UnreadRetry.Answered -> {
-            settled(wire, retry.command, coordinator.answered(model, retry.command, wait, retry.known), wait)
-        }
-    }
+    ): HandledEntry =
+        dispatchAdmitted(model, wire, wait, at, admission.proveUnread(model, type, wire, error, wire.isServerOwn))
 
     /**
      * [refuse]s [wire], of [type] of [model], when this node does not admit its caller
@@ -357,14 +373,11 @@ class CommandIntake internal constructor(
     private fun unhandled(message: String) = ErrorInfo(FrameworkCodes.COMMAND_UNHANDLED, message)
 
     /**
-     * Refuses [wire] with [error] before any aggregate decides it: the sender's rejection, not a failure of the
-     * aggregate it names, so the command is settled and that aggregate's later commands go on, once the checkpoint is
-     * stored past it. The node waiting on [wait], while the wait lasts, is signalled the rejection at the context's
-     * ACCEPTED, as the gateway answers its own refusals: it says nothing of an earlier attempt under the request id,
-     * looked up for the server's own commands alone (#10749, #11059). The receipt goes where [wire] says
-     * ([settleRefused]), with neither the rest of the wait chain nor a version, as a decide function's rejection has;
-     * the sender's saga takes it in its `@OnRejected` handler, or parks there without one. Nothing holds the refusal: a
-     * handling of [wire] again decides it again ([HandledEntry.UNRECORDED]).
+     * Refuses [wire] with [error] at `ACCEPTED` when it is not server-owned (e.g. a caller's or relayed request), a
+     * permanently voided request, or a record with a blank id or request id. For any other server-owned record
+     * (`!relayed && caller == null && (causation != null || replyTo != null)`), throws [UnprovenRefusalException] so
+     * the subscription retries and parks rather than sending a final rejection receipt or settling an unproven refusal
+     * (#11185, #11059).
      */
     private suspend fun refuse(
         wire: CommandWire,
@@ -372,11 +385,24 @@ class CommandIntake internal constructor(
         at: LogPosition?,
         error: ErrorInfo,
         cause: Throwable? = null,
-    ): HandledEntry = settleRefused(wire, at, error, cause) {
-        logger.warn { "Command ${wire.id} (${wire.type}) on ${wire.ref} is refused: ${error.code}." }
-        wait?.takeUnless { it.expiredAt(clock.millis()) }
-            ?.let { coordinator.signal(it, wire.refused(error, clock.millis())) }
-        receipts.rejected(wire, error, null)
+    ): HandledEntry {
+        // A server-owned refusal left at ACCEPTED is unproven: never send a final rejection receipt or settle it
+        // silently, except when its request is permanently voided (final at any hop), its id is blank, or its
+        // requestId is blank (no command with a blank requestId can ever commit). Caller/relayed refusals stay at
+        // ACCEPTED by design and settle here.
+        val unproven = error.code != FrameworkCodes.COMMAND_REQUEST_VOIDED &&
+            wire.id.isNotBlank() &&
+            wire.requestId.isNotBlank() &&
+            wire.isServerOwn
+        if (unproven) {
+            throw UnprovenRefusalException(error.code)
+        }
+        return settleRefused(wire, at, error, cause) {
+            logger.warn { "Command ${wire.id} (${wire.type}) on ${wire.ref} is refused: ${error.code}." }
+            wait?.takeUnless { it.expiredAt(clock.millis()) }
+                ?.let { coordinator.signal(it, wire.refused(error, clock.millis())) }
+            receipts.rejected(wire, error, null)
+        }
     }
 
     /**
@@ -477,6 +503,10 @@ class CommandIntake internal constructor(
         // Guard against Long subtraction overflow if `now` is negative and `due` is near Long.MAX_VALUE.
         delay(if (remaining < 0) maxScheduleWait else minOf(remaining.milliseconds, maxScheduleWait))
     }
+
+    /** Whether [this] command wire is server-owned (no caller, not relayed, derived or expecting a saga receipt). */
+    private val CommandWire.isServerOwn: Boolean
+        get() = !relayed && caller == null && (causation != null || replyTo != null)
 
     @InternalWowApi
     companion object {

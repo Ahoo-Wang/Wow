@@ -139,24 +139,35 @@ class CommandIntakeRefusalsTest : CommandIntakeFixtures() {
         }
 
     @Test
-    fun `a command that names no aggregate and creates none should be rejected as malformed, not parked`(): Unit =
-        runBlocking {
-            // #7494: a saga that left out its target's id, refused as the gateway refuses the same request. Before, the
-            // intake's assignment threw, and the lane was retried and parked; no receipt reached the sender.
-            val node = stockNode().also { it.start() }
-            val nameless = Command("c-n", "r-c-n", ITEM.unassigned(TENANT), DeleteAggregate())
-            val lane = ITEM.ref(TENANT, "(none):r-c-n")
-            val replyTo = ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-n"), 1)
-            val wire = ClusterCodec.wire(Lifecycle.DELETE_AGGREGATE, nameless, replyTo)
-            topics.send(COMMANDS, CommandMessages.command(wire, Partitioner.partitionOf(lane, PARTITIONS)))
-            eventually { topics.messages(RECEIPTS).isNotEmpty() }
-            val rejected = CommandMessages.rejectedOf(EnvelopeCodec.decode(topics.messages(RECEIPTS).single().value))
-            rejected.commandId.assert().isEqualTo("c-n")
-            rejected.error.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
-            rejected.error.message.assert().isEqualTo("${Lifecycle.DELETE_AGGREGATE} needs an aggregate id.")
-            eventually { checkpoint(node, lane) == 1L }
-            (stockBackends.backends(STOCK).ledger.parked(INTAKE, lane) != null).assert().isFalse()
-        }
+    fun `a command that names no aggregate and creates none should be refused without replyTo, or park with replyTo`():
+        Unit = runBlocking {
+        // #7494 + #11185: a non-creation naming no aggregate has no lane to prove whether an earlier attempt committed.
+        // Without replyTo (not server-owned), it is refused cleanly at ACCEPTED; with replyTo, it parks rather than
+        // sending an unproven final rejection receipt.
+        val node = stockNode().also { it.start() }
+        val nameless = Command("c-n", "r-c-n", ITEM.unassigned(TENANT), DeleteAggregate())
+        val lane = ITEM.ref(TENANT, "(none):r-c-n")
+        val hops = listOf(Hop.committed(STOCK))
+        val waiting = node.waits.register("w-n", hops, nameless.id)!!
+        val wait = WaitContext("w-n", node.context(STOCK).coordinator.origin, hops, System.currentTimeMillis() + 30_000)
+        val wire = ClusterCodec.wire(Lifecycle.DELETE_AGGREGATE, nameless)
+        topics.send(COMMANDS, CommandMessages.command(wire, Partitioner.partitionOf(lane, PARTITIONS), wait))
+        val told = withTimeout(10.seconds) { waiting.results.receive() }
+        told.status.assert().isEqualTo(CommandResult.Status.REJECTED)
+        told.hop.assert().isEqualTo(Hop.accepted(STOCK))
+        told.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+        told.error!!.message.assert().isEqualTo("${Lifecycle.DELETE_AGGREGATE} needs an aggregate id.")
+        eventually { checkpoint(node, lane) == 1L }
+        (stockBackends.backends(STOCK).ledger.parked(INTAKE, lane) != null).assert().isFalse()
+
+        val sagaNameless = Command("c-n-saga", "r-c-n-saga", ITEM.unassigned(TENANT), DeleteAggregate())
+        val sagaLane = ITEM.ref(TENANT, "(none):r-c-n-saga")
+        val replyTo = ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-n"), 1)
+        val sagaWire = ClusterCodec.wire(Lifecycle.DELETE_AGGREGATE, sagaNameless, replyTo)
+        topics.send(COMMANDS, CommandMessages.command(sagaWire, Partitioner.partitionOf(sagaLane, PARTITIONS)))
+        eventually { stockBackends.backends(STOCK).ledger.parked(INTAKE, sagaLane) != null }
+        topics.messages(RECEIPTS).assert().isEmpty()
+    }
 
     @Unaddressed
     class ClearItem
@@ -191,14 +202,21 @@ class CommandIntakeRefusalsTest : CommandIntakeFixtures() {
             val node = stockNode(models = listOf(model), manifest = manifest).also { it.start() }
             val unaddressed = Command("c-unaddr", "r-c-unaddr", ITEM.unassigned(TENANT), ClearItem())
             val lane = ITEM.ref(TENANT, "(none):r-c-unaddr")
-            val replyTo = ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-unaddr"), 1)
-            val wire = ClusterCodec.wire("stock.item.ClearItem", unaddressed, replyTo)
-            topics.send(COMMANDS, CommandMessages.command(wire, Partitioner.partitionOf(lane, PARTITIONS)))
-            eventually { topics.messages(RECEIPTS).isNotEmpty() }
-            val rejected = CommandMessages.rejectedOf(EnvelopeCodec.decode(topics.messages(RECEIPTS).single().value))
+            val hops = listOf(Hop.committed(STOCK))
+            val waiting = node.waits.register("w-unaddr", hops, unaddressed.id)!!
+            val wait = WaitContext(
+                "w-unaddr",
+                node.context(STOCK).coordinator.origin,
+                hops,
+                System.currentTimeMillis() + 30_000,
+            )
+            val wire = ClusterCodec.wire("stock.item.ClearItem", unaddressed)
+            topics.send(COMMANDS, CommandMessages.command(wire, Partitioner.partitionOf(lane, PARTITIONS), wait))
+            val rejected = withTimeout(10.seconds) { waiting.results.receive() }
             rejected.commandId.assert().isEqualTo("c-unaddr")
-            rejected.error.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
-            rejected.error.message.assert()
+            rejected.status.assert().isEqualTo(CommandResult.Status.REJECTED)
+            rejected.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+            rejected.error!!.message.assert()
                 .contains("stock.item.ClearItem needs an aggregate id")
                 .contains("HTTP port")
                 .contains("transformer")

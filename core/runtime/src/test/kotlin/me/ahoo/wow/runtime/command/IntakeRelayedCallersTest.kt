@@ -27,6 +27,8 @@ import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.result.Hop
+import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
@@ -41,16 +43,15 @@ import me.ahoo.wow.runtime.binding.SHOP_SERVICE
 import me.ahoo.wow.runtime.binding.cartModel
 import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.CommandWire
-import me.ahoo.wow.runtime.cluster.ReplyTo
 import me.ahoo.wow.runtime.node.SourceTopics
-import me.ahoo.wow.runtime.wait.LocalSignalSender
+import me.ahoo.wow.runtime.wait.SignalSender
 import me.ahoo.wow.runtime.wait.SubscriptionDirectory
 import me.ahoo.wow.runtime.wait.WaitCoordinator
 import me.ahoo.wow.runtime.wait.WaitOptions
 import me.ahoo.wow.runtime.wait.WaitRegistry
 import me.ahoo.wow.spi.tenant.TenantPolicy
-import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.wait.Origin
+import me.ahoo.wow.spi.wait.WaitContext
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.node.JsonNodeFactory
 import java.util.concurrent.CopyOnWriteArrayList
@@ -84,6 +85,13 @@ class IntakeRelayedCallersTest {
     private val added = CopyOnWriteArrayList<Command<*>>()
     private val topics = InMemoryTopics(1)
     private val sourceTopics = SourceTopics(topics, "", topics, intake = true)
+    private val signalled = CopyOnWriteArrayList<WaitSignal>()
+    private val waiting = WaitContext(
+        "w-1",
+        Origin("desk-service", "desk-1"),
+        listOf(Hop.committed(SHOP)),
+        System.currentTimeMillis() + 60_000,
+    )
 
     /** The cart's intake, of [tenants]. */
     private fun intake(tenants: TenantPolicy): CommandIntake {
@@ -92,7 +100,7 @@ class IntakeRelayedCallersTest {
             Executor(Kernel(log)),
             registry,
             SubscriptionDirectory.NONE,
-            LocalSignalSender("node-1", registry),
+            SignalSender { _, signal, _ -> signalled += signal },
             Origin(SHOP_SERVICE, "node-1"),
             WaitOptions(),
         )
@@ -164,15 +172,12 @@ class IntakeRelayedCallersTest {
     ) = ClusterCodec.wire(
         "shop.cart.AddItems",
         Command(id, id, ref, AddItems(listOf("apple")), scope = scope, operator = operator, caller = caller),
-        ReplyTo("desk", "DeskSaga.onAsked", ref.type.ref(ref.tenantId, "order-1"), 1),
         actingTenant = acting,
         target = target,
         relayed = marked,
     )
 
-    private fun refusals() = topics.messages(sourceTopics.receiptsOf("desk")).map {
-        CommandMessages.rejectedOf(EnvelopeCodec.decode(it.value)).error
-    }
+    private fun refusals() = signalled.mapNotNull { it.result.error }
 
     /**
      * A target this node reserves is the caller's to name, without reach, and the command it admits records the
@@ -190,7 +195,7 @@ class IntakeRelayedCallersTest {
             shared.operator!!.actedElsewhere.assert().isTrue()
             added.single().caller.assert().isEqualTo(alice.copyWith(scope = Scope("(shared)")))
             // A target the relaying node may reserve, this node does not: the caller, of no reach, may not name it.
-            intake.execute(relayed("c-2", alice, "acme", TargetScope.of(scope = Scope("(team)")), "acme"), null)
+            intake.execute(relayed("c-2", alice, "acme", TargetScope.of(scope = Scope("(team)")), "acme"), waiting)
             val refused = refusals().single()
             refused.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
             refused.message.assert().isEqualTo("The caller may not act in another scope.")
@@ -245,7 +250,7 @@ class IntakeRelayedCallersTest {
                         "request may not take it.",
                 ),
             )
-            cases.forEach { (tenants, wire, _) -> intake(tenants).execute(wire, null) }
+            cases.forEach { (tenants, wire, _) -> intake(tenants).execute(wire, waiting) }
             refusals().map { it.code to it.message }.assert().containsExactlyElementsOf(cases.map { it.third })
             listOf("acme", "other", Caller.PLATFORM_TENANT).forEach { tenant ->
                 log.read(CART.ref(tenant, "alice")).toList().assert().isEmpty()
@@ -258,7 +263,7 @@ class IntakeRelayedCallersTest {
         runBlocking {
             val reach = alice.copyWith(crossScope = true)
             intake(TenantPolicy.fixed(mapOf(CART to "acme")))
-                .execute(relayed("c-1", reach, "other", TargetScope.of("other", Scope.NONE), null), null)
+                .execute(relayed("c-1", reach, "other", TargetScope.of("other", Scope.NONE), null), waiting)
             refusals().single().let { it.code to it.message }.assert().isEqualTo(
                 FrameworkCodes.COMMAND_MALFORMED to "The tenant of shop.cart is fixed to acme; the request names other.",
             )
@@ -288,7 +293,6 @@ class IntakeRelayedCallersTest {
     private fun seal(id: String, caller: Caller?, relayed: Boolean) = ClusterCodec.wire(
         "shop.box.Seal",
         Command(id, id, box.ref("acme", "b-1"), Seal("audit"), caller = caller),
-        ReplyTo("desk", "DeskSaga.onAsked", box.ref("acme", "order-1"), 1),
         actingTenant = "acme",
         relayed = relayed,
     )
@@ -304,7 +308,7 @@ class IntakeRelayedCallersTest {
     fun `a relayed caller's request for an internal command is unhandled, and an unmarked record runs`(): Unit =
         runBlocking {
             val intake = intake(TenantPolicy.CALLERS)
-            intake.execute(seal("c-1", alice, relayed = true), null)
+            intake.execute(seal("c-1", alice, relayed = true), waiting)
             val refused = refusals().single()
             refused.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNHANDLED)
             refused.message.assert().isEqualTo("shop.box has no command type shop.box.Seal.")
@@ -323,7 +327,7 @@ class IntakeRelayedCallersTest {
     fun `a relayed caller's request for an internal command whose body does not read is unhandled, not malformed`(): Unit =
         runBlocking {
             val unreadable = seal("c-1", alice, relayed = true).copyWith(body = JsonNodeFactory.instance.objectNode())
-            intake(TenantPolicy.CALLERS).execute(unreadable, null)
+            intake(TenantPolicy.CALLERS).execute(unreadable, waiting)
             refusals().single().let { it.code to it.message }.assert()
                 .isEqualTo(FrameworkCodes.COMMAND_UNHANDLED to "shop.box has no command type shop.box.Seal.")
         }
@@ -332,7 +336,7 @@ class IntakeRelayedCallersTest {
     fun `a caller of another tenant is refused a type this node fixes to the platform tenant`(): Unit = runBlocking {
         val intake = intake(TenantPolicy.fixed(mapOf(CART to Caller.PLATFORM_TENANT)))
         // The relaying node, which does not know the fixed tenant, sent it for alice's own tenant.
-        intake.execute(relayed("c-1", alice, "acme", null, "acme"), null)
+        intake.execute(relayed("c-1", alice, "acme", null, "acme"), waiting)
         val refused = refusals().single()
         refused.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
         refused.message.assert().startsWith("A caller of tenant acme may not send a command into tenant (platform)")
@@ -361,7 +365,7 @@ class IntakeRelayedCallersTest {
             landed.operator!!.actedElsewhere.assert().isTrue()
             added.single().caller.assert().isEqualTo(ops.copyWith(scope = Scope.NONE))
             // alice of acme, named nothing: the backstop holds from her tenant, nothing newly trusted.
-            intake.execute(relayed("c-2", alice, "acme", null, "acme", marked = false), null)
+            intake.execute(relayed("c-2", alice, "acme", null, "acme", marked = false), waiting)
             refusals().single().code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
         }
 }

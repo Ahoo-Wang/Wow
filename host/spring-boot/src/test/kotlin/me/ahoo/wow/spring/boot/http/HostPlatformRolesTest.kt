@@ -22,16 +22,20 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.PlatformRoles
 import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.result.Hop
+import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.api.wire.DevelopmentHeaders
 import me.ahoo.wow.http.WowHttpOptions
 import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.runtime.cluster.ClusterCodec
-import me.ahoo.wow.runtime.cluster.ReplyTo
 import me.ahoo.wow.runtime.command.CommandMessages
 import me.ahoo.wow.runtime.node.SourceTopics
+import me.ahoo.wow.runtime.wait.SignalSender
 import me.ahoo.wow.spi.log.Partitioner
-import me.ahoo.wow.spi.transport.EnvelopeCodec
+import me.ahoo.wow.spi.wait.Origin
+import me.ahoo.wow.spi.wait.WaitContext
 import me.ahoo.wow.spring.boot.BANK
 import me.ahoo.wow.spring.boot.HostTestApp
 import me.ahoo.wow.spring.boot.OpenAccount
@@ -39,6 +43,7 @@ import me.ahoo.wow.spring.boot.startHost
 import org.junit.jupiter.api.Test
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -91,38 +96,54 @@ class HostPlatformRolesTest {
      * The same beans reach the node's command intake, every one of them: a caller's request another service relayed (a
      * record its relaying node marked) from a caller of another tenant holding a role of either bean is refused there
      * with the edge's code and words; the platform tenant's caller holding one opens the account.
-     *
-     * Each record asks for a rejection receipt (`replyTo`), which no relaying node writes for a caller's request (the
-     * caller's wait travels with the record instead): the receipt is only how this test reads the intake's refusal from
-     * outside the node.
      */
+    class RecordedSignals : SignalSender {
+        val signals = CopyOnWriteArrayList<WaitSignal>()
+        override suspend fun send(origin: Origin, signal: WaitSignal, deadline: Long) {
+            signals += signal
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    class SignalCapture {
+        @Bean
+        fun recordedSignals(): RecordedSignals = RecordedSignals()
+    }
+
     @Test
     fun `every PlatformRoles bean should reach the node's intake, which refuses a relayed caller of another tenant holding one`():
         Unit = runBlocking {
-        startHost(sources = listOf(HostTestApp::class.java, Declared::class.java)).use { host ->
+        startHost(
+            sources = listOf(HostTestApp::class.java, Declared::class.java, SignalCapture::class.java)
+        ).use { host ->
             val topics = host.context.getBean(InMemoryTopics::class.java)
             val names = host.context.getBean(SourceTopics::class.java)
-            topics.create(names.receiptsOf("desk"), 1)
+            val recorded = host.context.getBean(RecordedSignals::class.java)
+            val origin = Origin("desk-service", "desk-1")
+            val hops = listOf(Hop.committed(BANK))
             suspend fun relay(id: String, caller: Caller) {
                 val ref = AggregateType(BANK, "account").ref(caller.tenantId, id)
                 val command = Command(id, id, ref, OpenAccount("kim"), scope = Scope(id), caller = caller)
-                val reply = ReplyTo("desk", "DeskSaga.onOpened", AggregateType("desk", "desk").ref("acme", "d-1"), 1)
-                val wire = ClusterCodec.wire("bank.account.OpenAccount", command, reply, relayed = true)
+                val wire = ClusterCodec.wire("bank.account.OpenAccount", command, relayed = true)
+                val wait = WaitContext("w-$id", origin, hops, System.currentTimeMillis() + 30_000)
                 val partition = Partitioner.partitionOf(ref, topics.partitions(names.commandsOf(BANK)).size)
-                topics.send(names.commandsOf(BANK), CommandMessages.command(wire, partition))
+                topics.send(names.commandsOf(BANK), CommandMessages.command(wire, partition, wait))
             }
             // A role of the second bean, one only the first declares, and the platform tenant's caller.
             relay("a-1", Caller.of("acme", Scope("a-1"), "mallory", roles = listOf("store.system-writer")))
             relay("a-3", Caller.of("acme", Scope("a-3"), "mallory", roles = listOf("catalog.viewer")))
             relay("a-2", Caller.of(Caller.PLATFORM_TENANT, Scope("a-2"), "ops", roles = listOf("catalog.admin")))
             withTimeout(10.seconds) {
-                while (topics.messages(names.receiptsOf("desk")).size < 2 || "a-2" !in host.decided.ids) {
+                while (recorded.signals.count { it.result.status == CommandResult.Status.REJECTED } < 2 ||
+                    "a-2" !in host.decided.ids
+                ) {
                     delay(5)
                 }
             }
-            val refusals = topics.messages(names.receiptsOf("desk"))
-                .map { CommandMessages.rejectedOf(EnvelopeCodec.decode(it.value)) }
-                .associate { it.ref.id to (it.error.code to it.error.message) }
+            val refusals = recorded.signals
+                .map { it.result }
+                .filter { it.status == CommandResult.Status.REJECTED }
+                .associate { it.ref.id to (it.error!!.code to it.error!!.message) }
             fun refusal(role: String): Pair<String, String> {
                 val message = "The caller of tenant acme holds $role, a platform role, which counts only for a caller " +
                     "of tenant (platform)."

@@ -21,6 +21,7 @@ import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
+import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.Kernel
@@ -30,6 +31,7 @@ import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.admission.AdmissionReads
 import me.ahoo.wow.runtime.admission.CommittedRequests
 import me.ahoo.wow.runtime.admission.CreationIds
+import me.ahoo.wow.runtime.admission.UnprovenRefusalException
 import me.ahoo.wow.runtime.admission.admissionOf
 import me.ahoo.wow.runtime.wait.LocalSignalSender
 import me.ahoo.wow.runtime.wait.SubscriptionDirectory
@@ -54,7 +56,7 @@ class DerivedFormRetryTest {
     private val added = CopyOnWriteArrayList<Command<*>>()
     private val registry = WaitRegistry()
     private val coordinator = WaitCoordinator(
-        Executor(Kernel(log)),
+        Executor(Kernel(reads)),
         registry,
         SubscriptionDirectory.NONE,
         LocalSignalSender("node-1", registry),
@@ -88,8 +90,10 @@ class DerivedFormRetryTest {
             .error.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
         added.assert().hasSize(1)
         reads.unavailable = true
-        runCatching { fixed.execute(listOf(adding("other")), TENANT, null) }.exceptionOrNull()
-            .assert().isInstanceOf(StorageUnavailableException::class.java)
+        val failure = runCatching { fixed.execute(listOf(adding("other")), TENANT, null) }.exceptionOrNull()
+        failure.assert().isInstanceOf(WowProblemException::class.java)
+        (failure as WowProblemException).code.assert().isEqualTo(FrameworkCodes.STORAGE_UNAVAILABLE)
+        failure.cause.assert().isInstanceOf(StorageUnavailableException::class.java)
     }
 
     @Test
@@ -108,8 +112,11 @@ class DerivedFormRetryTest {
         again.rejected.assert().isEmpty()
         again.committed.single().result.duplicate.assert().isTrue()
         again.committed.single().result.ref.assert().isEqualTo(first.ref)
-        derived(later).execute(listOf(unaddressed.copyWith(id = "c-2", requestId = "c-2")), TENANT, null)
-            .rejected.single().error.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+        val unprovable = runCatching {
+            derived(later).execute(listOf(unaddressed.copyWith(id = "c-2", requestId = "c-2")), TENANT, null)
+        }.exceptionOrNull()
+        unprovable.assert().isInstanceOf(UnprovenRefusalException::class.java)
+        (unprovable as UnprovenRefusalException).code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
         reads.claims.assert().isEmpty()
     }
 
@@ -143,11 +150,15 @@ class DerivedFormRetryTest {
     fun `a command that carries a caller or has no causation has nothing looked up`(): Unit = runBlocking {
         val alice = Caller.of("other", subject = "alice")
         derived().execute(listOf(adding("other")), TENANT, null)
-        derived(tenants = fixedTo("one")).execute(listOf(adding("other", caller = alice)), TENANT, null)
-            .rejected.assert().hasSize(1)
+        reads.inPartition.clear()
+        reads.acrossType.clear()
+        runCatching {
+            derived(tenants = fixedTo("one")).execute(listOf(adding("other", caller = alice)), TENANT, null)
+        }.exceptionOrNull().assert().isInstanceOf(UnprovenRefusalException::class.java)
         val nonDerived = Command("c-1", "c-1", CART.ref("other", "alice"), AddItems(listOf("apple")))
-        derived(tenants = fixedTo("one")).execute(listOf(nonDerived), TENANT, null)
-            .rejected.assert().hasSize(1)
+        runCatching {
+            derived(tenants = fixedTo("one")).execute(listOf(nonDerived), TENANT, null)
+        }.exceptionOrNull().assert().isInstanceOf(UnprovenRefusalException::class.java)
         reads.lookups.assert().isEmpty()
     }
 

@@ -19,6 +19,7 @@ import me.ahoo.wow.api.decide.Rejection
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FunctionInfo
 import me.ahoo.wow.kernel.CommandOutcome
+import me.ahoo.wow.kernel.isSettlingRejection
 import me.ahoo.wow.runtime.CommandBusyException
 import me.ahoo.wow.spi.wait.WaitContext
 
@@ -57,18 +58,24 @@ data class Settlement(
     /** What made [committed] FAILED, when this node knows it: the handling's [cause], or an unknown append's. */
     val failure: Throwable? get() = cause ?: (outcome as? CommandOutcome.Unknown)?.cause
 
-    /** The rejection [committed] ends with, when it is REJECTED (a business outcome). */
+    /** The rejection [committed] ends with, when it is a settling REJECTED (a proven business outcome). */
     val rejection: Rejection?
-        get() = committed.error?.takeIf { committed.status == CommandResult.Status.REJECTED }
+        get() = committed.error?.takeIf { committed.isSettlingRejection() }
             ?.let { Rejection(it.code, it.message, it.extensions) }
 
+    /** Whether [committed] is an unproven REJECTED (before the lane, not `wow.command.request-voided`). */
+    internal val unprovenRejection: Boolean
+        get() = committed.status == CommandResult.Status.REJECTED && !committed.isSettlingRejection()
+
     /**
-     * Whether [committed] is FAILED or [CommandResult.Status.UNKNOWN]: a technical failure (such as contention, an
-     * unknown outcome or a busy lane), or a status from a newer owner this node does not know, which is never a
-     * success and never a business rejection.
+     * Whether [committed] is FAILED, [CommandResult.Status.UNKNOWN], or an unproven REJECTED: a technical failure or
+     * unproven admission refusal (or an unknown status from a newer owner), which is never a success and never a final
+     * business rejection.
      */
     val failed: Boolean
-        get() = committed.status == CommandResult.Status.FAILED || committed.status == CommandResult.Status.UNKNOWN
+        get() = committed.status == CommandResult.Status.FAILED ||
+            committed.status == CommandResult.Status.UNKNOWN ||
+            unprovenRejection
 }
 
 /**

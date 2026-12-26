@@ -36,9 +36,12 @@ import me.ahoo.wow.api.subscribe.ExecutionId
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.HandlingRejectedException
+import me.ahoo.wow.kernel.RefusedCommand
 import me.ahoo.wow.kernel.RetryCheckUnknownException
 import me.ahoo.wow.runtime.admission.AdmissionIdentity
+import me.ahoo.wow.runtime.admission.AdmittedCommand
 import me.ahoo.wow.runtime.admission.ServiceCommandAdmission
+import me.ahoo.wow.runtime.admission.UnprovenRefusalException
 import me.ahoo.wow.runtime.client.InProcessCommandClient
 import me.ahoo.wow.runtime.cluster.ReplyTo
 import me.ahoo.wow.runtime.command.CommandSender
@@ -70,9 +73,10 @@ import me.ahoo.wow.spi.wait.WaitContext
  *   saga's hop, signalled by the subscription with their ids, is complete once each of them reached the next hop; with
  *   none derived, it is complete at once.
  * - **Validation**: a command of its own context is checked by the node's validators ([admission]) before it runs, as the gateway
- *   checks an admitted one: one they find violations in is rejected as
- *   [FrameworkCodes.COMMAND_INVALID], listing them, and no aggregate
- *   decides it, unless an earlier execution of the same commit committed it, or may commit it still: then it is committed (#10852, #11058). One to another context is checked there, at the target's intake.
+ *   checks an admitted one: one they find violations in is routed into the aggregate's lane to prove
+ *   [FrameworkCodes.COMMAND_INVALID] at `COMMITTED` (or return an earlier commit, #11185); an id-less creation voids
+ *   its request id atomically, while an unlocatable command retries as unknown and parks.
+ *   One to another context is checked there, at the target's intake.
  * - **Rejections** are business outcomes: a rejected command does not stop the others. The result lists each one
  *   ([Executed.rejected]), in the order the saga derived them, and each goes to the saga's `@OnRejected` handler on its
  *   own ([SagaReceipts]), as the receipt of a rejection by another context does; nothing is retried for it.
@@ -239,36 +243,31 @@ internal class DerivedCommands(
         val model = models.getValue(derived.ref.type)
         val commandType = model.commandType(derived.body.javaClass).name
         val (command, settlement) = try {
-            admitAndForward(model, derived, acting, wait = null) { refused ->
-                val rejection = Rejection(refused.code, refused.message)
-                val status = CommandOutcomeStatus.REJECTED
-                return DetailedOutcome(
-                    TriggeredCommand(derived.id, commandType, derived.ref, status, error = refused),
-                    rejected = Rejected(derived, rejection, commandType, violations = refused.violations),
-                )
-            }
+            admitAndForward(model, derived, acting, wait = null)
         } catch (failure: Exception) {
             currentCoroutineContext().ensureActive()
             logger.warn(failure) { "Derived command ${derived.id} on ${derived.ref} was neither admitted nor refused." }
             return failed(derived, commandType, derived.ref, notAdmitted(derived, failure))
         }
+        val reported = reportedCommand(derived, command, settlement)
         if (settlement.failed) {
-            // What a newer owner's status says is not known, whatever error came with it (#10379).
+            // What a newer owner's status or an unproven ACCEPTED refusal says is unknown (#10379, #11185).
             val error = settlement.committed.error.takeIf { settlement.committed.status == CommandResult.Status.FAILED }
-                ?: ErrorInfo(FrameworkCodes.COMMAND_UNKNOWN, unknownStatusOf(command))
-            return failed(command, commandType, settlement.committed.ref, error)
+                ?: ErrorInfo(FrameworkCodes.COMMAND_UNKNOWN, unknownStatusOf(reported, settlement))
+            return failed(reported, commandType, settlement.committed.ref, error)
         }
         settlement.rejection?.let { rejection ->
+            val error = settlement.committed.error ?: rejection.toError()
             return DetailedOutcome(
                 TriggeredCommand(
-                    command.id,
+                    reported.id,
                     commandType,
                     settlement.committed.ref,
                     CommandOutcomeStatus.REJECTED,
                     version = settlement.committed.version,
-                    error = settlement.committed.error ?: rejection.toError(),
+                    error = error,
                 ),
-                rejected = Rejected(command, rejection, commandType, settlement.committed.version),
+                rejected = Rejected(reported, rejection, commandType, settlement.committed.version, error.violations),
             )
         }
         val status = when {
@@ -278,13 +277,13 @@ internal class DerivedCommands(
         }
         return DetailedOutcome(
             TriggeredCommand(
-                command.id,
+                reported.id,
                 commandType,
                 settlement.committed.ref,
                 status,
                 version = settlement.committed.version,
             ),
-            committed = Committed(command, commandType, settlement.committed),
+            committed = Committed(reported, commandType, settlement.committed),
         )
     }
 
@@ -327,31 +326,40 @@ internal class DerivedCommands(
      */
     private suspend fun executeHere(derived: Command<*>, acting: String, wait: WaitContext?): Outcome {
         val model = models.getValue(derived.ref.type)
-        val (command, settlement) = admitAndForward(model, derived, acting, wait) { refused ->
-            val type = model.commandType(derived.body.javaClass).name
-            val rejection = Rejection(refused.code, refused.message)
-            return Outcome(derived.id, rejected = Rejected(derived, rejection, type, violations = refused.violations))
-        }
-        failureOf(command, settlement)?.let { throw it }
-        val commandType = model.commandType(command.body.javaClass).name
+        val commandType = model.commandType(derived.body.javaClass).name
+        val (command, settlement) = admitAndForward(model, derived, acting, wait)
+        val reported = reportedCommand(derived, command, settlement)
+        failureOf(reported, settlement)?.let { throw it }
         settlement.rejection?.let { rejection ->
+            val violations = settlement.committed.error?.violations.orEmpty()
             return Outcome(
-                command.id,
-                rejected = Rejected(command, rejection, commandType, settlement.committed.version)
+                reported.id,
+                rejected = Rejected(reported, rejection, commandType, settlement.committed.version, violations),
             )
         }
-        return Outcome(command.id, committed = Committed(command, commandType, settlement.committed))
+        return Outcome(reported.id, committed = Committed(reported, commandType, settlement.committed))
     }
 
-    private suspend inline fun admitAndForward(
+    /** Preserves [derived]'s domain body class (for `@OnRejected`/`@OnCommitted` dispatch) when routed as [RefusedCommand]. */
+    private fun reportedCommand(derived: Command<*>, routed: Command<*>, settlement: Settlement): Command<*> =
+        if (routed.body is RefusedCommand) {
+            val target = settlement.committed.ref.takeIf { it.isAssigned } ?: routed.ref
+            derived.copyWith(ref = target)
+        } else {
+            routed
+        }
+
+    private suspend fun admitAndForward(
         model: AggregateModel<*>,
         derived: Command<*>,
         acting: String,
         wait: WaitContext?,
-        onRefused: (ErrorInfo) -> Nothing,
-    ): Pair<Command<*>, Settlement> {
-        val command = admission.admit(model, derived, acting, coordinator, onRefused = onRefused)
-        return command to coordinator.forward(model, command, wait)
+    ): Pair<Command<*>, Settlement> = when (val admitted = admission.admit(model, derived, acting, coordinator)) {
+        is AdmittedCommand.Run -> admitted.command to coordinator.forward(model, admitted.command, wait)
+        is AdmittedCommand.Answered ->
+            admitted.command to coordinator.answered(model, admitted.command, wait, admitted.known)
+
+        is AdmittedCommand.Refused -> throw UnprovenRefusalException(admitted.error.code)
     }
 
     /** What executing one command came to: its id, and its rejection or its commit of this context. */
@@ -391,11 +399,13 @@ internal class DerivedCommands(
         // A busy node is backpressure, which the subscription retries and throttles.
         settlement.busyOf(command)?.let { return it }
         val error = settlement.committed.error
-        val message = if (settlement.committed.status == CommandResult.Status.UNKNOWN) {
-            unknownStatusOf(command)
-        } else {
-            "The derived command ${command.id} on ${command.ref} failed: ${error?.code} ${error?.message}" +
-                settlement.cause?.let { " (${it.javaClass.name})" }.orEmpty()
+        val message = when {
+            settlement.committed.status == CommandResult.Status.UNKNOWN || settlement.unprovenRejection ->
+                unknownStatusOf(command, settlement)
+
+            else ->
+                "The derived command ${command.id} on ${command.ref} failed: ${error?.code} ${error?.message}" +
+                    settlement.cause?.let { " (${it.javaClass.name})" }.orEmpty()
         }
         // With its code, so the subscription tells backpressure (`wow.wait.timeout`) from an outage or a defect. Its
         // cause is named by its class alone: the message is a caller's answer, which a parked reason keeps, and the
@@ -403,9 +413,13 @@ internal class DerivedCommands(
         return InProcessCommandClient.problemOf(settlement.committed, message, settlement.failure)
     }
 
-    private fun unknownStatusOf(command: Command<*>): String =
+    private fun unknownStatusOf(command: Command<*>, settlement: Settlement): String = if (settlement.unprovenRejection) {
+        "The derived command ${command.id} on ${command.ref} was refused before its aggregate's lane " +
+            "(${settlement.committed.error?.code}): whether it committed is unknown."
+    } else {
         "The derived command ${command.id} on ${command.ref} ended with a status this node does not know: " +
             "whether it committed is unknown."
+    }
 
     /**
      * What [execute] did: the ids of the commands it [executed], every one, in the order they were derived; those that

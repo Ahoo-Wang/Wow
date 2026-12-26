@@ -139,9 +139,8 @@ import kotlin.time.Duration
  *    that may have been sent before is looked up in [committed] once its transformer answered: one that committed is
  *    answered by that commit, whatever its transformer makes of it now (#10876, [TransformedRetries]).
  * 6. Validate the [CommandCandidate] with [validators]: their violations, together, are [FrameworkCodes.COMMAND_INVALID].
- *    A request that may have been sent before, under the request id it names, is looked up in [committed] first: one that
- *    committed, which the kernel would answer as its duplicate, is no refused command but that commit's retry, and goes
- *    on to be answered by it (#10852, [RefusedRetries]); one still in flight goes on as it was admitted (#11058).
+ *    For an external request that may have been sent before, [committed] is looked up first (#10852, [RefusedRetries]).
+ *    For a service's own call, the refusal is proven inside the aggregate's lane ([RefusalProofs], #11185).
  * 7. Give a creation that names no aggregate its id: the id of the aggregate its request id already created in
  *    [committed], within the caller's scope, else a new one from [ids]' generator of the aggregate type, so a retry
  *    keeps it ([CreationIds]). Admission reads a store for a request here and in steps 5 and 6 alone, each at most once
@@ -151,13 +150,10 @@ import kotlin.time.Duration
  *    [default timeout][me.ahoo.wow.runtime.wait.WaitOptions.defaultTimeout] ([defaultWaitTimeout]) when it names none;
  *    its timeout capped by the coordinator's [maximum][me.ahoo.wow.runtime.wait.WaitOptions.maxTimeout].
  *
- * A service's own call (a saga's `context.call`) that its form refuses, in steps 1, 2 and 4, is looked up in [committed]
- * once it is authorized: one that committed is answered by that commit ([CallRetries], #11059). A caller's is not.
- *
- * The coordinator then checks the plan, routes the command and waits for it; deduplication by request id and the
- * check that an existing aggregate belongs to the command's scope are the kernel's.
- *
- * The transformers are checked when the gateway is built ([Transformations]).
+ * A service's own call (a saga's `context.call`) refused for its form in steps 1, 2 and 4 is proven in the aggregate's
+ * lane once authorized ([CallRetries], #11059, #11185); a caller's is refused at ACCEPTED with zero lookups.
+ * The coordinator then checks the plan, routes and waits; deduplication and scope checks are the kernel's.
+ * Transformers are checked on construction ([Transformations]).
  *
  * A refusal is a result at ACCEPTED, REJECTED with its code, and the only result the flow emits. Until the command
  * is built, it names the facts decided so far; its ref names the aggregate id [UNADDRESSED] when none was decided.
@@ -227,6 +223,7 @@ class CommandGateway @InternalWowApi constructor(
 
     private val creations = CreationIds(ids, committed)
     private val refusedRetries = RefusedRetries(creations)
+    private val refusalProofs = RefusalProofs(creations)
 
     /** How a body is read as its command type. */
     private val bodies = CommandBodies(mapper)
@@ -244,10 +241,10 @@ class CommandGateway @InternalWowApi constructor(
     private val transformations =
         Transformations(registry, transformers, tenants, this.authorizer, policies, transformedRetries)
 
-    /** What a service's own call refused for its form is, when its request was used before. */
-    private val callRetries = transformations.transformers.keys.let {
-        CallRetries(registry, it, tenants, this.authorizer, policies, committed, this.coordinators, transformedRetries)
-    }
+    private val callRetries = CallRetries(
+        registry, transformations.transformers.keys, tenants, this.authorizer, policies, committed,
+        this.coordinators, transformedRetries, refusalProofs, shardedJobs,
+    )
 
     /** Whether the node admits commands now, by its state; the node's lifecycle opens it once the node can join. */
     internal val gate = NodeGate(started)
@@ -515,23 +512,19 @@ class CommandGateway @InternalWowApi constructor(
      * FAILED with [FrameworkCodes.COMMAND_UNKNOWN]: nothing ran, so a retry with the same request id is safe.
      */
     private suspend fun admitting(request: ServerCommandRequest): Admission {
-        // A service's call keeps the id its saga derived; any other command gets a new one.
-        val facts = Facts(
-            request,
-            request.call?.takeIf { request.caller.service }?.commandId ?: ids.global.next(),
-            tenants,
-            clock,
-        )
+        val commandId = request.call?.takeIf { request.caller.service }?.commandId ?: ids.global.next()
+        val facts = Facts(request, commandId, tenants, clock)
         return try {
             val admission = admit(request, facts).let { callRetries.of(request, facts, it) ?: it }
-            // Admitted once the close stopped waiting for it (its plugins outlived the bound): refused as one after the
-            // close, so that nothing is launched on the cancelled scope nor sent, and no caller is told ACCEPTED.
             if (!detached.isActive && admission !is Admission.Refused) gate.closing(facts) else admission
         } catch (unavailable: StorageUnavailableException) {
             logger.warn(unavailable) { "Request ${facts.requestId} was not admitted: a store is unavailable." }
             facts.refuse(FrameworkCodes.STORAGE_UNAVAILABLE, STORAGE_UNAVAILABLE, CommandResult.Status.FAILED)
         } catch (unknown: RetryCheckUnknownException) {
             logger.warn(unknown) { "Request ${facts.requestId} committed, but its retry could not be decided." }
+            facts.refuse(FrameworkCodes.COMMAND_UNKNOWN, RETRY_UNKNOWN, CommandResult.Status.FAILED)
+        } catch (unproven: UnprovenRefusalException) {
+            logger.warn { "Request ${facts.requestId} refusal (${unproven.code}) could not be proven." }
             facts.refuse(FrameworkCodes.COMMAND_UNKNOWN, RETRY_UNKNOWN, CommandResult.Status.FAILED)
         }
     }
@@ -633,6 +626,7 @@ class CommandGateway @InternalWowApi constructor(
         // 5. The transformation.
         val headers = headersOf(request, origin)
         var command = Resolved(model, commandType, decoded.value, headers)
+        val operator = operatorOf(request, origin)
         if (transformer != null) {
             val asked = TransformerRequest(request, facts, commandType, decoded.value, headers, sender, origin)
             command = when (val transformed = transformations.transform(transformer, asked)) {
@@ -642,20 +636,21 @@ class CommandGateway @InternalWowApi constructor(
             }
         }
         // 6. Validation.
-        val operator = operatorOf(request, origin)
         val caller = callerOf(request, sender, facts.ref, scope)
-        val coordinator = coordinators.getValue(facts.ref.type.context)
-        val drafted = commandOf(request, facts, command, scope, operator, caller, coordinator.options)
+        val targetCoordinator = coordinators.getValue(facts.ref.type.context)
+        val drafted = commandOf(request, facts, command, scope, operator, caller, targetCoordinator.options)
         val job = command.model.type.name == ScheduleJobs.AGGREGATE && command.type.name != ScheduleJobs.TICK_JOB
         val sharded = if (job) shardedJobs.find(facts.ref.type.context, facts.ref.id) else null
         val violations = validators.violationsOf { candidateOf(command, facts.ref, scope, operator, caller) }
         if (violations.isNotEmpty()) {
             val invalid = "${command.type.name} is invalid."
             val refused = facts.refuse(FrameworkCodes.COMMAND_INVALID, invalid, violations = violations)
-            // A new request id was never used, a sharded job's request commits under its shards' ids alone, and a
-            // commit withheld from the caller is not told here either.
+            // Sharded jobs commit under per-shard refs/requestIds, never under the parent job ref (#11185).
             if (!facts.sentBefore || sharded != null || facts.withheld) return refused
-            return when (val retry = refusedRetries.of(command.model, drafted, coordinator)) {
+            if (request.derived && facts.transformedFrom == null) {
+                return refusalProofs.admitIfLocatable(command.model, command.type, drafted, refused, facts, call)
+            }
+            return when (val retry = refusedRetries.of(command.model, drafted, targetCoordinator)) {
                 null -> refused
                 is RefusedRetry.Voided -> facts.refuse(retry.error.code, retry.error.message)
                 is RefusedRetry.Admitted -> {
@@ -664,15 +659,9 @@ class CommandGateway @InternalWowApi constructor(
                 }
             }
         }
-        // Committed on an aggregate the caller may not hear of: neither told of it nor committed again on this one.
         if (facts.withheld) return facts.refuseWithheld()
         // 7. The command. Only now is a claim written, for the id of a creation that names none.
-        if (job && !ScheduleJobs.isJobName(facts.ref.id)) {
-            val unnamed = "A job command addresses a job by its name, not ${facts.ref.id}."
-            return facts.refuse(FrameworkCodes.SCHEDULE_JOB_INVALID, unnamed)
-        }
-        sharded?.let { ShardedJobs.problemOf(facts.ref, command.body, request.expectedVersion, it) }
-            ?.let { (code, message) -> return facts.refuse(code, message) }
+        refusalProofs.jobRefusal(job, sharded, request, command, drafted, facts, call)?.let { return it }
         val admitted = creations.assign(command.model, drafted)
             ?: return CreationIds.voided(facts.requestId).let { facts.refuse(it.code, it.message) }
         facts.ref = admitted.ref

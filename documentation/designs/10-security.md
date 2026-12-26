@@ -85,19 +85,11 @@ CoSec 区分自然人（`person`）与工作负载/API Key（`workload`）。`Ca
 
 ### 准入拒绝时不凭请求 ID 泄露提交
 
-请求 ID 可能猜得出，调用方也可能已够不到聚合。调用方被授权器、许可、平台角色或租户拒绝的，从不查，答复与没用过的一样；格式不对的，只查[服务自己发的](02-write-path.md#自己发的命令读不懂先查提交过没有)。[校验不过的](02-write-path.md#校验不过先查这个请求提交过没有)与[转换过的](02-write-path.md#转换换了结果先查这个输入提交过没有)，内核会当重复答才告诉；转换过的先问授权器。不准就照原来的拒绝答，有去处的至多准入答“不存在”，不提交。已作废答 `wow.command.request-voided`，判不出答 `wow.command.unknown`。
+请求 ID 可能猜得出，调用方也可能已够不到聚合。授权、许可、平台角色或租户拒绝（含 `context.call`）从不查，停在 `ACCEPTED`，与没用过的一样（Saga 按不明重试）；格式错只给[服务自己的进车道](02-write-path.md#准入的拒绝进了车道才算数)。外部[校验不过](02-write-path.md#校验不过先查这个请求提交过没有)与[转换过](02-write-path.md#转换换了结果先查这个输入提交过没有)的，内核会当重复答才告诉；转换过先问授权器。不准照原拒绝答。已作废答 `wow.command.request-voided`，判不出答 `wow.command.unknown`。
 
 - 没取：授权拒绝也查，会泄露提交；查到直接送内核，“不存在”与“无效”之差说出同一件事
-- 守住：`RefusedRetriesSecurityTest` `TransformedRetriesSecurityTest` `CallRetriesTest`
-- 来历：#10852 #10876 #11059
-
-### 结果未定的命令只认原发送方
-
-[节点记着的命令](02-write-path.md#结果未定的请求再发送当初准入的命令)只给它的原发送方：租户、请求 ID、命令类型、所点名的聚合、作用域、调用方、操作者与来源（causation）都相同才查得到。它们合起来就是键：别人用同一请求 ID 再发，既查不到，也挤不掉，答复与没用过的 ID 一字不差。同租户同作用域的匿名调用方彼此相等，分不开；提交之后也一样，没有访问策略时只比作用域。
-
-- 没取：只比作用域与调用方：调用方移到目标租户后，两个租户的同名主体相等，只有操作者不同；服务派生的命令没有调用方
-- 守住：`UnsettledRetriesSecurityTest`
-- 来历：#11058
+- 守住：`RefusedRetriesSecurityTest` `TransformedRetriesSecurityTest` `CallRetriesTest` `HopProvenRefusalsTest`
+- 来历：#10852 #10876 #11059 #11185
 
 ### 运维命令没有授权器认领，就一律拒绝
 

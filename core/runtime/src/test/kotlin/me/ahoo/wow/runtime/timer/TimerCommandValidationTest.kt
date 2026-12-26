@@ -17,6 +17,8 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.decide.Causation
+import me.ahoo.wow.api.problem.WowProblemException
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.kernel.Kernel
@@ -39,7 +41,6 @@ import me.ahoo.wow.runtime.wait.SubscriptionDirectory
 import me.ahoo.wow.runtime.wait.WaitCoordinator
 import me.ahoo.wow.runtime.wait.WaitOptions
 import me.ahoo.wow.runtime.wait.WaitRegistry
-import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.id.IdGenerators
 import me.ahoo.wow.spi.tenant.TenantPolicy
 import me.ahoo.wow.spi.timer.Timer
@@ -55,10 +56,11 @@ import org.junit.jupiter.api.assertThrows
  */
 class TimerCommandValidationTest {
     private val log = InMemoryEventLog()
+    private val reads = AdmissionReads(log)
     private val cart = cartModel()
     private val registry = WaitRegistry()
     private val coordinator = WaitCoordinator(
-        Executor(Kernel(log)),
+        Executor(Kernel(reads)),
         registry,
         SubscriptionDirectory.NONE,
         LocalSignalSender("node-1", registry),
@@ -76,8 +78,6 @@ class TimerCommandValidationTest {
         coordinator,
         admissionOf(validators = listOf(noPoison)),
     )
-
-    private val reads = AdmissionReads(log)
 
     /** Fires at the same carts, whose validators take the first addition to each and refuse the later ones. */
     private val later = ContextTimerFirer(
@@ -141,8 +141,8 @@ class TimerCommandValidationTest {
             reads.unavailable = true
 
             // Thrown: its runner sends it again, then parks it.
-            runCatching { later.fire(slot) }.exceptionOrNull()
-                .assert().isInstanceOf(StorageUnavailableException::class.java)
+            val thrown = assertThrows<WowProblemException> { later.fire(slot) }
+            thrown.code.assert().isEqualTo(FrameworkCodes.STORAGE_UNAVAILABLE)
 
             reads.unavailable = false
             later.fire(slot).assert().isEqualTo(TimerOutcomes.DUPLICATE)

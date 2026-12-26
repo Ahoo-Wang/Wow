@@ -27,6 +27,7 @@ import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.kernel.RefusedCommand
 import me.ahoo.wow.runtime.cluster.CommandRouter
 import me.ahoo.wow.runtime.health.asyncRecorded
 import me.ahoo.wow.spi.observation.ObservedEvent
@@ -89,28 +90,48 @@ internal class InheritedWaits(
         val function = known?.function ?: commandFunction(model, command)
         val context = command.ref.type.context
         val leading = wait.remaining.takeWhile { it.stage != Stage.HANDLED }
-        leading.firstOrNull { it.stage == Stage.ACCEPTED }?.let { accepted ->
-            signal(wait, reachedResult(command, function, accepted, clock.millis()))
-        }
-        // Signalling ACCEPTED suspends: if the wait ended while it was sent, execute without the wait on both held and
-        // forwarded partitions, as a command that arrived past its deadline does (#8945).
-        if (wait.deadline <= clock.millis()) {
-            return settle(model, command, null, known)
+        val refused = command.body is RefusedCommand
+        val acceptedHop = leading.firstOrNull { it.stage == Stage.ACCEPTED }
+        if (!refused && acceptedHop != null) {
+            signal(wait, reachedResult(command, function, acceptedHop, clock.millis()))
+            // Signalling ACCEPTED suspends: if the wait ended while it was sent, execute without the wait on both held
+            // and forwarded partitions, as a command that arrived past its deadline does (#8945).
+            if (wait.deadline <= clock.millis()) {
+                return settle(model, command, null, known)
+            }
         }
         val settlement = settle(model, command, wait, known)
-        if (settlement.failed) {
-            return settlement
+        if (!settlement.failed) {
+            signalSettled(command, function, wait, leading, acceptedHop, refused, settlement)
         }
-        val hop = leading.firstOrNull { it.stage == Stage.COMMITTED } ?: Hop.committed(context)
+        return settlement
+    }
+
+    /** Signals the settled outcome of [command] to [wait], prepending deferred ACCEPTED for a duplicate [RefusedCommand]. */
+    @Suppress("LongParameterList")
+    private suspend fun signalSettled(
+        command: Command<*>,
+        function: me.ahoo.wow.api.result.FunctionInfo,
+        wait: WaitContext,
+        leading: List<Hop>,
+        acceptedHop: Hop?,
+        refused: Boolean,
+        settlement: Settlement,
+    ) {
+        val hop = leading.firstOrNull { it.stage == Stage.COMMITTED } ?: Hop.committed(command.ref.type.context)
         // The owner's refusal of a body it does not read stays at ACCEPTED: it looked no request id up (#10749).
         val committed = settlement.committed.let { if (it.hop.stage == Stage.ACCEPTED) it else it.copyWith(hop = hop) }
+        val deferredAccepted = if (refused && acceptedHop != null && committed.status == CommandResult.Status.SUCCEEDED) {
+            reachedResult(command, function, acceptedHop, clock.millis())
+        } else {
+            null
+        }
         // A command that changed nothing, or a duplicate whose subscription is past it: no entry signals them. A
         // duplicate's goes before its commit, which ends its wait ([WaitState]); the waiting node buffers it until
         // then. They go together, so that across nodes the commit cannot overtake the hop (#7324).
-        val results =
+        val ordered =
             if (committed.duplicate) settlement.reached + committed else listOf(committed) + settlement.reached
-        signalAll(wait, results)
-        return settlement
+        signalAll(wait, listOfNotNull(deferredAccepted) + ordered)
     }
 
     /** Settles [command] by its [known] answer, else routes and executes it, with [wait]. */
@@ -145,27 +166,32 @@ internal class InheritedWaits(
         known: KnownAnswer? = null,
     ): CommandResult {
         val timeout = minOf(command.wait.timeout, options.maxTimeout)
+        val deadlineAt = clock.millis() + timeout.inWholeMilliseconds
         val deadline = CompletableDeferred<Unit>()
         val expiry = deadlines.schedule(timeout.inWholeMilliseconds) { deadline.complete(Unit) }
         val taken = AtomicBoolean()
-        val execution: Deferred<Settlement> = executions.asyncRecorded(currentCoroutineContext().traceContext) {
-            forwardReporting(model, command, wait, taken, known)
+        val callContext = currentCoroutineContext().traceContext + ExecutionDeadline(deadlineAt)
+        val execution: Deferred<Settlement> = executions.asyncRecorded(callContext) {
+            forwardReporting(model, command, wait, taken, deadline, deadlineAt, known)
         }
         try {
             val settlement = select {
                 execution.onAwait { it }
                 deadline.onAwait { null }
             } ?: if (taken.compareAndSet(false, true)) null else execution.await()
-            return settlement?.committed ?: reachedResult(
-                command,
-                known?.function ?: commandFunction(model, command),
-                Hop.accepted(command.ref.type.context),
-                clock.millis(),
-            ).failed(
-                ResultCodes.WAIT_TIMEOUT,
-                "The call timed out after $timeout, before the command's outcome was known. Retry it with the same " +
-                    "request id.",
-            ).also { observer.observed(ObservedEvent.WaitTimedOut(command.ref.type, Stage.ACCEPTED)) }
+            if (settlement == null || isWithdrawn(settlement)) {
+                return reachedResult(
+                    command,
+                    known?.function ?: commandFunction(model, command),
+                    Hop.accepted(command.ref.type.context),
+                    clock.millis(),
+                ).failed(
+                    ResultCodes.WAIT_TIMEOUT,
+                    "The call timed out after $timeout, before the command's outcome was known. Retry it with the " +
+                        "same request id.",
+                ).also { observer.observed(ObservedEvent.WaitTimedOut(command.ref.type, Stage.ACCEPTED)) }
+            }
+            return settlement.committed
         } catch (cancelled: CancellationException) {
             taken.set(true)
             throw cancelled
@@ -174,17 +200,24 @@ internal class InheritedWaits(
         }
     }
 
-    /** [forward]s [command]; logs its outcome when its caller has gone ([taken] already set). */
-    @Suppress("TooGenericExceptionCaught") // What the execution throws is the caller's, or logged once it has gone.
+    /** [forward]s [command]; withdraws if deadline passed before starting (#11185). */
+    // What the execution throws is the caller's, or logged once it has gone.
+    @Suppress("TooGenericExceptionCaught", "LongParameterList")
     private suspend fun forwardReporting(
         model: AggregateModel<*>,
         command: Command<*>,
         wait: WaitContext?,
         taken: AtomicBoolean,
+        deadline: CompletableDeferred<Unit>,
+        deadlineAt: Long,
         known: KnownAnswer?,
     ): Settlement {
         val settlement = try {
-            forward(model, command, wait, known)
+            if (known == null && (deadline.isCompleted || deadlineAt <= clock.millis())) {
+                notStartedSettlement(model, command, clock, observer)
+            } else {
+                forward(model, command, wait, known)
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Throwable) {

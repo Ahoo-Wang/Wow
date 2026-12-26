@@ -21,6 +21,7 @@ import me.ahoo.wow.api.subscribe.CommandReceipt
 import me.ahoo.wow.api.subscribe.ExecutionId
 import me.ahoo.wow.kernel.CommandCalls
 import me.ahoo.wow.kernel.CommandTypes
+import me.ahoo.wow.kernel.isSettlingRejection
 import me.ahoo.wow.spi.call.CommandCaller
 import me.ahoo.wow.spi.call.OutgoingCall
 import me.ahoo.wow.spi.wait.WaitContext
@@ -90,6 +91,15 @@ internal class SagaCalls(
                 "${command.ref}: depend on the api module of $context, whose jar carries its contract."
         }
         val result = client.call(OutgoingCall(type, command, wait, acting))
+        if (result.status == CommandResult.Status.REJECTED && !result.isSettlingRejection()) {
+            val code = result.error?.code
+            throw CommandCalls.failure(
+                "The call of ${command.id} on ${command.ref} was refused before its aggregate's lane ($code): " +
+                    "whether it committed is unknown.",
+                result = result,
+                requestId = command.requestId,
+            )
+        }
         if (result.status == CommandResult.Status.SUCCEEDED || result.status == CommandResult.Status.REJECTED) {
             answered += command.id
         }

@@ -21,6 +21,7 @@ import me.ahoo.wow.api.annotation.InternalCommand
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.PlatformRoles
 import me.ahoo.wow.api.caller.TargetScope
+import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
@@ -34,11 +35,22 @@ import me.ahoo.wow.runtime.admission.AdmissionIdentity.actingCaller
 import me.ahoo.wow.runtime.admission.AdmissionIdentity.unaddressed
 import me.ahoo.wow.runtime.cluster.CommandWire
 import me.ahoo.wow.runtime.health.NodeFatals
+import me.ahoo.wow.runtime.wait.KnownAnswer
 import me.ahoo.wow.runtime.wait.WaitCoordinator
-import me.ahoo.wow.spi.log.EventStreamRecord
-import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.tenant.TenantConflictException
 import me.ahoo.wow.spi.tenant.TenantPolicy
+
+/** The outcome of [ServiceCommandAdmission.admit] or [ServiceCommandAdmission.proveUnread]. */
+internal sealed interface AdmittedCommand {
+    /** Ready to forward through its aggregate's lane (either the command itself or a [me.ahoo.wow.kernel.RefusedCommand]). */
+    class Run(val command: Command<*>) : AdmittedCommand
+
+    /** Already settled without entering a lane (`!findable` id or already voided request). */
+    class Answered(val command: Command<*>, val known: KnownAnswer) : AdmittedCommand
+
+    /** Refused at `ACCEPTED` (only for non-server-owned records, such as relayed caller requests). */
+    class Refused(val error: ErrorInfo) : AdmittedCommand
+}
 
 /**
  * The admission of a command the service made itself, which no caller's request admitted: one a saga derived to an
@@ -59,8 +71,8 @@ import me.ahoo.wow.spi.tenant.TenantPolicy
  *    the gateway refuses a request naming them.
  * 3. The node's [validators] (the gateway's) check its body, sent to its aggregate in that tenant: one they find
  *    violations in is refused as [FrameworkCodes.COMMAND_INVALID], listing them ([invalid]), unless its request already
- *    committed: then it goes on, to be answered by that commit, never as refused ([RefusedRetries], #10852). So does
- *    one this node sent before whose outcome is not known, as it was admitted then (#11058).
+ *    committed: then it goes on, to be answered by that commit, never as refused ([RefusedRetries], #10852). For a
+ *    server-owned command, the refusal is routed into the aggregate's lane via [RefusalProofs] (#11185).
  * 4. One that names no aggregate whose id is its owner's, and has no owner, or whose owner is an id admission refuses,
  *    is refused as admission refuses its request; so is one that names no aggregate and does not create one, as
  *    [FrameworkCodes.COMMAND_MALFORMED], "`<command type>` needs an aggregate id.", the gateway's words
@@ -68,9 +80,10 @@ import me.ahoo.wow.spi.tenant.TenantPolicy
  * 5. It is sent in that tenant, and a creation that names no aggregate takes the id its request created, or a new
  *    one, from [creations].
  *
- * A server-owned command ([isTheServersOwn], carrying no caller) refused by 1, 2 or 4 is looked up in [creations]
- * first: one that committed goes on to be answered as its duplicate, as in 3 ([RefusedRetries.ofForm], #11059). So is
- * one whose command type or body the intake no longer reads ([unreadRetryOf]).
+ * A server-owned command ([isTheServersOwn], carrying no caller) refused by 1, 2, 3 or 4 — or whose command type or
+ * body the intake no longer reads ([proveUnread]) — is routed through [RefusalProofs] so the kernel proves the refusal
+ * in the aggregate's lane (or returns an earlier commit, #11185, #11059). An unlocatable command with no prior commit
+ * throws [UnprovenRefusalException] so the caller retries and parks instead of acting on an unproven refusal.
  *
  * All of it is one step ([admit]), whose refusal is answered by the caller before any aggregate decides the command, as
  * its path answers one: a saga's rejected command, a timer's rejected command, or the intake's rejection receipt.
@@ -108,6 +121,7 @@ internal class ServiceCommandAdmission(
     private val callPermits: CommandPermits = CommandPermits.ALLOW_ALL,
 ) {
     private val refusedRetries = RefusedRetries(creations)
+    private val refusalProofs = RefusalProofs(creations)
 
     /** Returns a copy for a context's command intake, checking service callers against [callPermits] for [service]. */
     fun withCallPermits(service: String, callPermits: CommandPermits): ServiceCommandAdmission =
@@ -123,87 +137,102 @@ internal class ServiceCommandAdmission(
         )
 
     /**
-     * [command], of [model], sent for the [acting] tenant (null when none is known), admitted (1 to 5): in its tenant and
-     * with its aggregate id, for [coordinator] to run. [onRefused] answers what is refused, by 1 to 4 or because the
-     * request of a creation that names no aggregate was voided ([CreationIds.voided]), as the caller's path answers it.
+     * Admits [command] of [model], sent for the [acting] tenant (null when none is known).
      *
-     * One the validators refuse whose request committed, or may commit still, is admitted all the same, to be answered
-     * by its commit ([RefusedRetries]); so is a server-owned command refused by 1, 2 or 4 when its request committed
-     * ([RefusedRetries.ofForm], unless [lookUpForm] is false, as for a relayed record). A store that cannot be read,
-     * for that or for an id, refuses nothing: its failure is thrown.
+     * For server-owned commands ([isTheServersOwn], with [proveInLane] true), every refusal (tenant, oversized id,
+     * validator, unaddressed) is routed through [RefusalProofs] so the kernel proves it inside the aggregate's lane
+     * ([AdmittedCommand.Run]) or settles an unfindable/already-voided request ([AdmittedCommand.Answered]), throwing
+     * [UnprovenRefusalException] if no lane can be located.
      *
-     * It suspends only for those reads: a command carrying a caller (or with [lookUpForm] false) refused by 1, 2 or 4
-     * is answered before its caller's first suspension. The intake has asked [callerRefusalOf] first, whose authorizer
-     * may have suspended.
+     * For non-server-owned commands (relayed caller requests on the command topic, or commands carrying a caller),
+     * form refusals stay at `ACCEPTED` ([AdmittedCommand.Refused]) with zero log lookups, and validator refusals check
+     * committed requests via [RefusedRetries.of] without disclosing other callers' commits.
      */
-    suspend inline fun <C : Any> admit(
+    suspend fun <C : Any> admit(
         model: AggregateModel<*>,
         command: Command<C>,
         acting: String?,
         coordinator: WaitCoordinator,
-        lookUpForm: Boolean = true,
-        onRefused: (ErrorInfo) -> Nothing,
-    ): Command<C> {
+        isServerOwn: Boolean = command.isTheServersOwn,
+    ): AdmittedCommand {
+        val own = isServerOwn
+        val type = model.commandType(command.body.javaClass)
+        val creation = model.decider(command.body.javaClass)?.creation ?: Creation.NONE
         malformed(command, acting)?.let { malformed ->
-            if (!lookUpForm) onRefused(malformed)
+            if (!own) return AdmittedCommand.Refused(malformed)
             val sent = command.copyWith(ref = targetOf(command, acting) ?: command.ref)
-            return refusedRetries.ofForm(model, sent, coordinator).orRefuse(malformed, onRefused)
+            return prove(model, type.name, sent, malformed, creation)
         }
         val ref = refOf(command, acting)
         val sent = if (ref === command.ref) command else command.copyWith(ref = ref)
         invalid(model, sent)?.let { invalid ->
-            return refusedRetries.of(model, sent, coordinator).orRefuse(invalid, onRefused)
+            if (own) return prove(model, type.name, sent, invalid, creation)
+            return when (val retry = refusedRetries.of(model, sent, coordinator)) {
+                null -> AdmittedCommand.Refused(invalid)
+                is RefusedRetry.Voided -> AdmittedCommand.Refused(retry.error)
+                is RefusedRetry.Admitted -> AdmittedCommand.Run(retry.command)
+            }
         }
-        // One that names none and cannot be given one (no owner to take it from, or no creation) is the sender's mistake.
-        unaddressed(model, sent)?.let {
-            if (!lookUpForm) onRefused(it)
-            return refusedRetries.ofForm(model, sent, coordinator).orRefuse(it, onRefused)
+        unaddressed(model, sent)?.let { unaddressed ->
+            if (!own) return AdmittedCommand.Refused(unaddressed)
+            return prove(model, type.name, sent, unaddressed, creation)
         }
-        return creations.assign(model, sent) ?: onRefused(CreationIds.voided(sent.requestId))
-    }
-
-    /** The command this retry admits, for its commit to answer; else refused with [refusal], or as a voided request. */
-    private inline fun <C : Any> RefusedRetry<C>?.orRefuse(
-        refusal: ErrorInfo,
-        onRefused: (ErrorInfo) -> Nothing,
-    ): Command<C> = when (this) {
-        null -> onRefused(refusal)
-        is RefusedRetry.Voided -> onRefused(error)
-        is RefusedRetry.Admitted -> command
+        val assigned = creations.assign(model, sent)
+        if (assigned == null) {
+            val voided = CreationIds.voided(sent.requestId)
+            val body = me.ahoo.wow.kernel.RefusedCommand(type.name, voided)
+            val wrapped = sent.asRefused(body = body)
+            val known = KnownAnswer(
+                me.ahoo.wow.kernel.CommandOutcome.Rejected(body.toRejection()),
+                RefusalProofs.commandFunctionOf(model.type, type.name),
+            )
+            return AdmittedCommand.Answered(wrapped, known)
+        }
+        return AdmittedCommand.Run(assigned)
     }
 
     /**
-     * What the command [wire] holds, of [type] of [model] (null when it has none of the name), is a retry of, though
-     * this node does not read it: its request's commit, or its void. Null when the refusal stands: its request is not
-     * used, is another command's, or [wire] is not the server's own ([isTheServersOwn]): one a relaying node marked, or
-     * one that carries a caller, is looked up nowhere (#11059). A lookup that fails is thrown ([findOrUnknown]).
+     * Proves [error] for an unread or unknown-type command [wire] of [model] (`type` null when the type is unknown):
+     * for server-owned records (`!wire.relayed && wire.caller == null && wire.causation != null`), routes through
+     * [RefusalProofs] so the kernel proves the refusal in the lane (or answers a prior commit); returns
+     * [AdmittedCommand.Refused] for non-server-owned records or blank ids.
      */
-    suspend fun unreadRetryOf(
+    suspend fun proveUnread(
         model: AggregateModel<*>,
         type: CommandType?,
         wire: CommandWire,
-        coordinator: WaitCoordinator,
-    ): UnreadRetry? {
-        val own = !wire.relayed && wire.caller == null && wire.causation != null
-        if (!own || wire.id.isBlank() || wire.requestId.isBlank()) return null
-        // Without what a command's build may refuse, headers and expected version, and what no answer reads.
+        error: ErrorInfo,
+        isServerOwn: Boolean = !wire.relayed && wire.caller == null && (wire.causation != null || wire.replyTo != null),
+    ): AdmittedCommand {
+        if (!isServerOwn || wire.id.isBlank() || wire.requestId.isBlank()) return AdmittedCommand.Refused(error)
         val unread = Command(
             id = wire.id,
             requestId = wire.requestId,
             ref = wire.ref,
             body = Unit,
             scope = wire.scope,
-            causation = wire.causation,
+            causation = wire.causation ?: Causation(wire.id, wire.id),
             operator = wire.operator,
             assigned = wire.assigned,
         )
-        val ref = model.keyRefOf(targetOf(unread, wire.actingTenant) ?: wire.ref, wire.scope)
-        if (!findable(ref, wire.requestId)) return null
-        return when (val held = findOrUnknown { creations.find(ref, wire.requestId) }) {
-            null -> null
-            RequestLookup.Voided -> UnreadRetry.Voided(CreationIds.voided(wire.requestId))
-            is EventStreamRecord ->
-                coordinator.unreadRetryOf(model, type?.name ?: wire.type, unread.copyWith(ref = ref), held)
+        val target = targetOf(unread, wire.actingTenant) ?: wire.ref
+        val creation = type?.let { model.decider(it.type)?.creation } ?: Creation.NONE
+        val idFromBody = type != null && model.idFromBody(type.type)
+        return prove(model, type?.name ?: wire.type, unread.copyWith(ref = target), error, creation, idFromBody)
+    }
+
+    private suspend fun prove(
+        model: AggregateModel<*>,
+        typeName: String,
+        command: Command<*>,
+        refusal: ErrorInfo,
+        creation: Creation,
+        idFromBody: Boolean = false,
+    ): AdmittedCommand {
+        val proof = refusalProofs.prove(model, typeName, command, refusal, creation, idFromBody)
+        return when (proof) {
+            is RefusalProof.Routed -> AdmittedCommand.Run(proof.command)
+            is RefusalProof.Known -> AdmittedCommand.Answered(proof.command, proof.known)
         }
     }
 

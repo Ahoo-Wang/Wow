@@ -78,6 +78,7 @@ class RefusedCommandWireTest {
         SignalSender { _, signal, _ -> signalled += signal },
         Origin(SHOP_SERVICE, "node-1"),
         WaitOptions(),
+        clock = clockOf { NOW },
     )
     private val topics = InMemoryTopics(1)
     private val sourceTopics = SourceTopics(topics, "", topics, intake = true)

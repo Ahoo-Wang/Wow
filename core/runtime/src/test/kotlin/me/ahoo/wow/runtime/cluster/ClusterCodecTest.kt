@@ -32,6 +32,7 @@ import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.api.result.WaitSignal
+import me.ahoo.wow.kernel.RefusedCommand
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.spi.json.WowEnums
 import me.ahoo.wow.spi.log.Transport
@@ -397,5 +398,38 @@ class ClusterCodecTest {
         channel.unbind("node-2:7070")
         runCatching { channel.forward("node-2:7070", request) }.exceptionOrNull()
             .assert().isInstanceOf(ClusterChannelException::class.java)
+    }
+
+    @Test
+    fun `a forwarded RefusedCommand round-trips with its type, violations and extensions, and rejects malformed wire`() {
+        val refusal = ErrorInfo(
+            code = FrameworkCodes.COMMAND_INVALID,
+            message = "bank.account.Deposit is invalid.",
+            violations = listOf(Violation.of("amount", "positive", "Must be positive.")),
+            extensions = mapOf("min" to 1),
+        )
+        val refused = Command(
+            id = "c-refused",
+            requestId = "r-refused",
+            ref = ref,
+            body = RefusedCommand("bank.account.Deposit", refusal),
+            causation = Causation("root", "bank.order/t1/o-1@1"),
+            assigned = true,
+        )
+        val wire = ClusterCodec.wireForForward(model, refused)
+        wire.type.assert().isEqualTo(RefusedCommand.WIRE_TYPE)
+        val treeWire = ClusterCodec.wire(model, refused)
+        treeWire.type.assert().isEqualTo(RefusedCommand.WIRE_TYPE)
+        treeWire.read().assert().isEqualTo(refused)
+        val decoded = ClusterCodec.decodeCommand(ClusterCodec.encode(ForwardCommand(command = wire, deadline = 500L)))
+        val restored = decoded.command.read()
+        restored.assert().isEqualTo(refused)
+        (restored.body as RefusedCommand).refusal.violations.assert().containsExactlyElementsOf(refusal.violations)
+
+        // Malformed RefusedCommand wire body is refused without leaking body values.
+        val badWire = wire.copyWith(body = ClusterCodec.mapper.readTree("""{"type":"secret-value"}"""))
+        val malformed = ClusterCodec.command(model, badWire) as WireCommand.Malformed
+        malformed.error.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+        malformed.error.message.assert().doesNotContain("secret-value")
     }
 }

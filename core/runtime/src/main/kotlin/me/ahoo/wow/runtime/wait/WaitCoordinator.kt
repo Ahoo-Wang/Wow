@@ -124,7 +124,7 @@ class WaitCoordinator(
     val options: WaitOptions = WaitOptions(),
     internal val clock: Clock = Clock.systemUTC(),
     private val waitIds: () -> String = GlobalIdGenerator.UUID_V7::next,
-    router: CommandRouter = CommandRouter.LOCAL,
+    private val router: CommandRouter = CommandRouter.LOCAL,
     private val executionContext: CoroutineContext = Dispatchers.Default,
     /** The topic router of the context's types configured for it; none by default. */
     private val topicRouter: TopicRouter? = null,
@@ -141,21 +141,17 @@ class WaitCoordinator(
     /** What this node answers for a command it runs itself. */
     private val local = LocalExecution(executor, directory, observer, clock) { origin }
 
-    /** The commands sent from here whose outcome is not known yet; every one goes through [routing]. */
-    internal val unsettled = UnsettledCommands(clock)
-    private val routing = unsettled.remembering(router)
-
     /** The sends of the commands a command topic takes, within their waits' deadlines. */
     private val relayed = RelayedSends(clock, executions, registry, options.maxRegistered, observer)
 
     /** The commands that inherit a wait instead of starting one, run in `executions`. */
     private val inherited =
-        InheritedWaits(routing, local, signals, directory, deadlines, options, clock, observer, executions)
+        InheritedWaits(router, local, signals, directory, deadlines, options, clock, observer, executions)
 
     /** Fast path for local COMMITTED-only waits and detached ACCEPTED executions. */
     private val committedFastPath = CommittedWaitFastPath(
         registry,
-        routing,
+        router,
         options,
         clock,
         observer,
@@ -164,7 +160,6 @@ class WaitCoordinator(
         origin,
         ::executeHere,
         accepted,
-        unsettled,
     )
 
     /** Wakes sleeping detached retries and ledger waits during node shutdown. */
@@ -541,7 +536,7 @@ class WaitCoordinator(
             } else if (wait.deadline <= clock.millis()) {
                 committedFastPath.notStarted(model, command)
             } else {
-                routing.route(model, command, wait) { executeHere(model, command, wait) }
+                router.route(model, command, wait) { executeHere(model, command, wait) }
             }
         } catch (cancelled: CancellationException) {
             throw cancelled

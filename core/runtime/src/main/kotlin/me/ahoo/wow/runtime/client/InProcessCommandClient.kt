@@ -30,6 +30,7 @@ import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.WaitPlan
+import me.ahoo.wow.kernel.isSettlingRejection
 import me.ahoo.wow.manifest.FrameworkErrors
 import me.ahoo.wow.runtime.admission.CommandBody
 import me.ahoo.wow.runtime.admission.CommandGateway
@@ -150,7 +151,9 @@ class InProcessCommandClient @InternalWowApi constructor(
 
         /** The problem of [result], a command that failed, said as [message], from [cause] when it is known. */
         internal fun problemOf(result: CommandResult, message: String, cause: Throwable? = null): WowProblemException {
-            if (result.status == CommandResult.Status.UNKNOWN) {
+            if (result.status == CommandResult.Status.UNKNOWN ||
+                (result.status == CommandResult.Status.REJECTED && !result.isSettlingRejection())
+            ) {
                 return FrameworkErrors.problemOf(FrameworkCodes.COMMAND_UNKNOWN, message, result, cause)
             }
             val code = checkNotNull(result.error) { "A result that did not succeed has an error." }.code

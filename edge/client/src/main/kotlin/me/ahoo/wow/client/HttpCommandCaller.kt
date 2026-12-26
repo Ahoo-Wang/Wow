@@ -23,6 +23,7 @@ import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.api.wire.CallWire
 import me.ahoo.wow.api.wire.WaitHeader
@@ -136,9 +137,17 @@ class HttpCommandCaller internal constructor(
     @Suppress("TooGenericExceptionCaught") // Whatever fails the exchange is a call that reached no result.
     override suspend fun call(call: OutgoingCall): CommandResult {
         val command = call.command
-        // As the target refuses such an id itself: a rejection, which the saga's @OnRejected takes.
+        // Never sent and cannot be sent: proven at COMMITTED so the saga's @OnRejected handles it.
         command.ref.id.takeIf { command.ref.isAssigned }?.let(HttpTransport::unsendable)?.let { refusal ->
-            return HttpTransport.refusedCommand(command.id, command.requestId, command.ref, call.name, refusal, clock())
+            return HttpTransport.refusedCommand(
+                command.id,
+                command.requestId,
+                command.ref,
+                call.name,
+                refusal,
+                clock(),
+                hop = Hop.committed(command.ref.type.context),
+            )
         }
         val answer = try {
             transport.exchange(requestOf(call), Exchange.CALL)

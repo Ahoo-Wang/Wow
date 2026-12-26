@@ -26,7 +26,9 @@ import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.kernel.CommandTypes
 import me.ahoo.wow.manifest.FrameworkErrors
+import me.ahoo.wow.runtime.admission.AdmittedCommand
 import me.ahoo.wow.runtime.admission.ServiceCommandAdmission
+import me.ahoo.wow.runtime.admission.UnprovenRefusalException
 import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.CommandWire
 import me.ahoo.wow.runtime.command.CommandSender
@@ -113,12 +115,13 @@ internal class ContextCommandTypes(
  * it goes to its target's type's fixed tenant unless it names another, which refuses it
  * ([me.ahoo.wow.api.result.FrameworkCodes.COMMAND_MALFORMED]); the node's command validators check it, as the gateway
  * checks an admitted one ([me.ahoo.wow.api.result.FrameworkCodes.COMMAND_INVALID]), and a slot fired again whose
- * command committed, or may commit still, is that commit's duplicate even when they refuse it by now (#10852, #11058); one to an aggregate whose id is
- * its owner's that names none takes its owner's, and is refused without one; one that names no aggregate and does not
- * create one is refused as the gateway refuses its request; and a creation that names no aggregate
+ * command committed, or may commit still, is proven in the aggregate's lane (#10852, #11185); one to an aggregate
+ * whose id is its owner's that names none takes its owner's, and is refused without one; one that names no aggregate
+ * and does not create one is refused as the gateway refuses its request; and a creation that names no aggregate
  * takes the id its request created, or a new one: its request id is the slot's, so every firing of one slot creates
- * one aggregate. A refused command is the timer's rejected command, logged with its error, and is never decided. One
- * to another context is checked there, at its intake.
+ * one aggregate. A proven refusal at `COMMITTED` is the timer's rejected command, logged with its error, and is never
+ * decided; an unproven refusal fails the firing as unknown so the runner retries and parks. One to another context is
+ * checked there, at its intake.
  *
  * Each firing is observed by [observer], its outcome the [TimerOutcomes] it answers: the command goes
  * on in the firing's trace.
@@ -164,8 +167,15 @@ internal class ContextTimerFirer(
         }
         // The tenant its target names counts unless it is the scheduling aggregate's.
         val acting = timer.owner.tenantId
-        val command = admission.admit(model, received, acting, coordinator) { return refusedResult(timer, wire, it) }
-        val settlement = coordinator.forward(model, command, null)
+        val (command, settlement) = when (
+            val admitted = admission.admit(model, received, acting, coordinator, isServerOwn = true)
+        ) {
+            is AdmittedCommand.Run -> admitted.command to coordinator.forward(model, admitted.command, null)
+            is AdmittedCommand.Answered ->
+                admitted.command to coordinator.answered(model, admitted.command, null, admitted.known)
+
+            is AdmittedCommand.Refused -> throw UnprovenRefusalException(admitted.error.code)
+        }
         return settledResult(timer, command, settlement)
     }
 
@@ -188,23 +198,6 @@ internal class ContextTimerFirer(
             // Sent for the aggregate that scheduled it: another context's intake decides its tenant from it.
             actingTenant = timer.owner.tenantId,
             decidedAt = effectiveNow,
-        )
-    }
-
-    private fun refusedResult(timer: Timer, wire: CommandWire, error: ErrorInfo): TimerFireResult {
-        logger.info {
-            "The timer ${timer.id} sent ${timer.commandType} to ${timer.target}, which was refused before any " +
-                "aggregate decided it: ${error.code}."
-        }
-        return TimerFireResult(
-            outcome = ObservedOutcome.REJECTED,
-            command = TriggeredCommand(
-                wire.id,
-                timer.commandType,
-                wire.ref,
-                CommandOutcomeStatus.REJECTED,
-                error = error,
-            ),
         )
     }
 
@@ -285,6 +278,14 @@ internal class ContextTimerFirer(
     )
 
     private fun failureOf(timer: Timer, settlement: Settlement): WowProblemException {
+        if (settlement.unprovenRejection) {
+            return FrameworkErrors.problemOf(
+                FrameworkCodes.COMMAND_UNKNOWN,
+                "The command of the timer ${timer.id} on ${timer.target} was refused before its aggregate's lane " +
+                    "(${settlement.committed.error?.code}): whether it committed is unknown.",
+                settlement.committed,
+            )
+        }
         if (settlement.committed.status == CommandResult.Status.UNKNOWN) {
             return FrameworkErrors.problemOf(
                 FrameworkCodes.COMMAND_UNKNOWN,
