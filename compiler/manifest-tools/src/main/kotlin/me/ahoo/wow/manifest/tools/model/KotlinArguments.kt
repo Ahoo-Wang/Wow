@@ -68,6 +68,12 @@ internal object KotlinArguments {
         }
     }
 
+    /** The Kotlin supertype matching [supertype] on [raw], preserving argument nullability; null when absent. */
+    fun supertypeOf(raw: Class<*>, supertype: Class<*>): KType? = reflected {
+        val target = supertype.kotlin.javaObjectType
+        raw.kotlin.allSupertypes.firstOrNull { (it.classifier as? KClass<*>)?.javaObjectType == target }
+    }
+
     /** The Kotlin type of a value of [type] where its class has no type parameter, whatever holds it; null for another. */
     fun plainOf(type: JavaType): KType? =
         if (type.rawClass.typeParameters.isEmpty()) reflected { type.rawClass.kotlin.starProjectedType } else null
@@ -168,25 +174,18 @@ internal object KotlinArguments {
     /**
      * Where the arguments of [kotlin] take null, each by its place among them (`.0`, `.0.1`); none for a type that has
      * none that does, or that is not known. The walk tells two uses of one [JavaType] apart by it, and only by it: what
-     * no nullable argument is given to stays the one object it was. With [includeAny] false, `Any?` positions are
-     * omitted so the positions match [me.ahoo.wow.manifest.tools.generate.SchemaType.nullableArguments].
+     * no nullable argument is given to stays the one object it was.
      */
-    fun nullableIn(kotlin: KType?, includeAny: Boolean = true): Set<String> =
-        if (kotlin == null) emptySet() else buildSet<String> { addNullable(kotlin, "", 1, includeAny, this) }
+    fun nullableIn(kotlin: KType?): Set<String> =
+        if (kotlin == null) emptySet() else buildSet<String> { addNullable(kotlin, "", 1, this) }
 
-    private fun addNullable(
-        type: KType,
-        place: String,
-        depth: Int,
-        includeAny: Boolean,
-        found: MutableSet<String>,
-    ) {
+    private fun addNullable(type: KType, place: String, depth: Int, found: MutableSet<String>) {
         if (depth > DEEPEST) return
         type.arguments.forEachIndexed { index, argument ->
             argument.type?.let { given ->
                 val at = "$place.$index"
-                if (KotlinMembers.takesNull(given) && (includeAny || given.classifier != Any::class)) found += at
-                addNullable(given, at, depth + 1, includeAny, found)
+                if (KotlinMembers.takesNull(given)) found += at
+                addNullable(given, at, depth + 1, found)
             }
         }
     }

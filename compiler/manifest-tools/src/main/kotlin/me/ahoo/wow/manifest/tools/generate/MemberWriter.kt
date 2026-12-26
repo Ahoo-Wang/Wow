@@ -15,6 +15,7 @@ package me.ahoo.wow.manifest.tools.generate
 
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import me.ahoo.wow.manifest.tools.model.DescribedMember
+import me.ahoo.wow.manifest.tools.model.KotlinMembers
 import me.ahoo.wow.manifest.tools.schema.MapKeys
 import me.ahoo.wow.manifest.tools.schema.PropertyIndex
 import tools.jackson.databind.node.ObjectNode
@@ -73,13 +74,18 @@ internal class MemberWriter(private val writer: SchemaWriter) {
     private fun optionsOf(held: ObjectMember, annotations: MemberAnnotations, declared: Boolean): List<SchemaType> {
         val type = held.type
         if (declared) return listOf(type)
-        val marked = SchemaTypes.marked(type, held.member.kotlinType)
-        writer.containers.referentOf(marked ?: type, whereOf(held))?.let { return listOf(it) }
-        if (writer.unions.isUnion(type.raw)) return listOf(type)
-        marked?.let { return listOf(it) }
+        val kotlinType = KotlinMembers.boundTypeOf(held.member.described, held.member.member) ?: held.member.kotlinType
+        val marked = SchemaTypes.marked(type, kotlinType)
+        val resolved = marked ?: type
+        writer.containers.referentOf(resolved, whereOf(held))?.let { return listOf(it) }
+        if (writer.unions.isUnion(type.raw)) return listOf(resolved)
         val listed = annotations.jackson(JsonSubTypes::class.java)
-        val subtypes = if (listed == null) writer.unions.subtypesOf(type) else writer.unions.subtypesOf(type, listed)
-        return subtypes.ifEmpty { listOf(type) }
+        val subtypes = if (listed == null) {
+            writer.unions.subtypesOf(resolved)
+        } else {
+            writer.unions.subtypesOf(resolved, listed)
+        }
+        return subtypes.ifEmpty { listOf(resolved) }
     }
 
     /** The argument of the `Optional` [declared] is whose annotations bound [value], its referent; null for none. */

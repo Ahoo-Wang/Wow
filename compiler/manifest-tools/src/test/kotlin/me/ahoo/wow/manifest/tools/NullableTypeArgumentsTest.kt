@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonUnwrapped
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.AggregateManifest
@@ -27,6 +28,7 @@ import me.ahoo.wow.manifest.tools.ValueClassPayloads.ANY_OBJECT
 import me.ahoo.wow.manifest.tools.ValueClassPayloads.outcomeOf
 import me.ahoo.wow.manifest.tools.ValueClassPayloads.readsBack
 import me.ahoo.wow.manifest.tools.ValueClassPayloads.requireReadBack
+import me.ahoo.wow.manifest.tools.generate.SchemaTypes
 import me.ahoo.wow.manifest.tools.model.WrittenModel
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import me.ahoo.wow.spi.json.StateJson
@@ -65,9 +67,57 @@ class NtBox<T>(val content: T)
 class NtNested(val box: NtBox<NtBase<NtHome?>>)
 
 /** One that hands on its own type parameter. */
-class NtPassing<U>(val held: NtBase<U>)
+open class NtPassing<U>(val held: NtBase<U>)
 
 class NtPassed(val passing: NtPassing<NtHome?>)
+
+class NtPassingNull<T>(val held: NtBase<T?>)
+
+class NtPassedDoubleNull(val passing: NtPassingNull<NtHome?>)
+
+class NtOffice(val office: String)
+
+class NtOfficeShown(val held: NtBase<NtOffice?>)
+
+class NtUnwrappedInner(val id: String, @get:JsonUnwrapped val inner: NtBase<NtHome?>)
+
+class NtGenericNullable<T>(val tag: T, @get:JsonUnwrapped val home: NtHome?)
+
+class NtUnwrappedGenericNullable(val id: String, @get:JsonUnwrapped val inner: NtGenericNullable<String?>)
+
+open class NtPage<T>(val held: NtBase<T>)
+
+open class NtMiddlePage<U>(held: NtBase<U>) : NtPage<U>(held)
+
+class NtHomePage(held: NtBase<NtHome?>) : NtPage<NtHome?>(held)
+
+class NtDeepHomePage(held: NtBase<NtHome?>) : NtMiddlePage<NtHome?>(held)
+
+open class NtGenericPage<T>(val held: NtGenericNullable<T>)
+
+class NtNullablePage(held: NtGenericNullable<String?>) : NtGenericPage<String?>(held)
+
+class NtHomes : ArrayList<NtBase<NtHome?>>()
+
+class NtHomeListHolder(val homes: NtHomes)
+
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "kind")
+sealed interface NtSealed<T>
+
+class NtSealedBranch<T>(val held: NtBase<T>) : NtSealed<T>
+
+class NtSealedOther<T>(val code: String) : NtSealed<T>
+
+class NtSealedResponse(val held: NtSealed<NtHome?>)
+
+class NtStarResponse(val held: NtGenericNullable<*>)
+
+@JvmInline
+value class NtCodes(val all: List<String?>)
+
+class NtCodesState(val codes: NtCodes)
+
+class NtDoubleBox(val box: NtBox<NtBox<NtBase<NtHome?>>>)
 
 @JvmInline
 value class NtWrapped(val held: NtBase<NtHome?>)
@@ -165,6 +215,8 @@ class NullableTypeArgumentsTest {
         assertRefused(NtOptional::class.java, ".held")
         assertRefused(NtNested::class.java, ".box.content")
         assertRefused(NtPassed::class.java, ".passing.held")
+        assertRefused(NtPassedDoubleNull::class.java, ".passing.held")
+        assertRefused(JavaNtPassingSub::class.java, ".held")
         assertRefused(NtInValueClass::class.java, ".wrapped")
         assertRefused(NtEntries::class.java, "{}")
     }
@@ -309,6 +361,118 @@ class NullableTypeArgumentsTest {
             .contains("${NtBase::class.java.name}#value")
     }
 
+    @Test
+    fun `response optionality holds through nested unwrapped members, supertypes, containers, sealed subtypes, and Java`() {
+        val unwrappedInner = completeRoute(response = NtUnwrappedInner::class.java)
+        requiredOf(SchemaIntrospectorFixtures.defOf(unwrappedInner, NtUnwrappedInner::class.java))
+            .assert().containsExactlyInAnyOrder("id", "sku")
+
+        val unwrappedGeneric = completeRoute(response = NtUnwrappedGenericNullable::class.java)
+        requiredOf(SchemaIntrospectorFixtures.defOf(unwrappedGeneric, NtUnwrappedGenericNullable::class.java))
+            .assert().containsExactlyInAnyOrder("id", "tag")
+
+        listOf(NtHomePage::class.java, NtDeepHomePage::class.java, JavaNtPassingSub::class.java).forEach { type ->
+            val manifest = completeRoute(response = type)
+            requiredOf(propertySchema(manifest, type, "held")).assert()
+                .describedAs(type.simpleName).containsExactly("sku")
+        }
+
+        val nullablePage = completeRoute(response = NtNullablePage::class.java)
+        requiredOf(propertySchema(nullablePage, NtNullablePage::class.java, "held")).assert().containsExactly("tag")
+
+        val doubleNull = completeRoute(response = NtPassedDoubleNull::class.java)
+        val doubleNullBase = resolved(doubleNull, propertySchema(doubleNull, NtPassedDoubleNull::class.java, "passing"))
+        requiredOf(resolved(doubleNull, (doubleNullBase["properties"] as Map<*, *>)["held"] as Map<*, *>))
+            .assert().containsExactly("sku")
+
+        val homes = completeRoute(response = NtHomeListHolder::class.java)
+        val homesProp = propertySchema(homes, NtHomeListHolder::class.java, "homes")
+        requiredOf(resolved(homes, homesProp["items"] as Map<*, *>)).assert().containsExactly("sku")
+
+        val sealed = completeRoute(response = NtSealedResponse::class.java)
+        val sealedBranches = (propertySchema(sealed, NtSealedResponse::class.java, "held")["anyOf"] as List<*>)
+            .filterIsInstance<Map<*, *>>()
+        val branch = sealedBranches.single { "held" in declaredOf(it, sealed) }
+        val branchHeld = resolved(sealed, propertyIn(branch, "held", sealed))
+        declaredOf(branchHeld).assert().containsExactlyInAnyOrder("sku", "street", "zip")
+        requiredOf(branchHeld).assert().containsExactly("sku")
+
+        val star = completeRoute(response = NtStarResponse::class.java)
+        val starHeld = propertySchema(star, NtStarResponse::class.java, "held")
+        declaredOf(starHeld).assert().containsExactlyInAnyOrder("tag", "street", "zip")
+        requiredOf(starHeld).assert().containsExactly("tag")
+    }
+
+    @Test
+    fun `response optionality isolates distinct bound arguments, covers container holders, and marks value-class items`() {
+        val distinct = completeRoute(request = NtOfficeShown::class.java, response = NtShown::class.java)
+        requiredOf(propertySchema(distinct, NtShown::class.java, "held")).assert().containsExactly("sku")
+        requiredOf(propertySchema(distinct, NtOfficeShown::class.java, "held")).assert()
+            .containsExactlyInAnyOrder("sku", "office")
+
+        val javaShared = completeRoute(response = JavaNtPassingSub::class.java, event = NtShownOk::class.java)
+        requiredOf(propertySchema(javaShared, JavaNtPassingSub::class.java, "held")).assert()
+            .containsExactlyInAnyOrder("sku", "street", "zip")
+
+        listOf(NtListed::class.java, NtArray::class.java).forEach { type ->
+            val manifest = completeRoute(response = type)
+            val item = resolved(manifest, propertySchema(manifest, type, "all")["items"] as Map<*, *>)
+            requiredOf(item).assert().describedAs(type.simpleName).containsExactly("sku")
+        }
+        val mapped = completeRoute(response = NtMapped::class.java)
+        val mappedProp = propertySchema(mapped, NtMapped::class.java, "all")
+        requiredOf(resolved(mapped, mappedProp["additionalProperties"] as Map<*, *>)).assert().containsExactly("sku")
+
+        val optional = completeRoute(response = NtOptional::class.java)
+        val optionalHeld = unwrapNullable(optional, propertySchema(optional, NtOptional::class.java, "held"))
+        requiredOf(optionalHeld).assert().containsExactly("sku")
+
+        val nested = completeRoute(response = NtNested::class.java)
+        val box = resolved(nested, propertySchema(nested, NtNested::class.java, "box"))
+        requiredOf(resolved(nested, (box["properties"] as Map<*, *>)["content"] as Map<*, *>))
+            .assert().containsExactly("sku")
+
+        val passed = completeRoute(response = NtPassed::class.java)
+        val passing = resolved(passed, propertySchema(passed, NtPassed::class.java, "passing"))
+        requiredOf(resolved(passed, (passing["properties"] as Map<*, *>)["held"] as Map<*, *>))
+            .assert().containsExactly("sku")
+
+        val codes = ValueClassPayloads.propertiesOf(NtCodesState::class.java)["codes"] as Map<*, *>
+        val items = codes["items"] as Map<*, *>
+        (items["type"] as List<*>).assert().containsExactlyInAnyOrder("string", "null")
+
+        val arrayField = NtArray::class.java.getDeclaredField("all")
+        val arrayJavaType = StateJson.mapper.typeFactory.constructType(arrayField.genericType)
+        SchemaTypes.fromJavaType(arrayJavaType, NtArray::all.returnType).component?.arguments?.singleOrNull()
+            ?.nullableValue?.raw.assert().isEqualTo(NtHome::class.java)
+        val doubleBox = completeRoute(response = NtDoubleBox::class.java)
+        val outer = resolved(doubleBox, propertySchema(doubleBox, NtDoubleBox::class.java, "box"))
+        val inner = resolved(doubleBox, (outer["properties"] as Map<*, *>)["content"] as Map<*, *>)
+        requiredOf(resolved(doubleBox, (inner["properties"] as Map<*, *>)["content"] as Map<*, *>))
+            .assert().containsExactly("sku")
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun propertyIn(schema: Map<*, *>, name: String, manifest: Manifest): Map<String, Any?> {
+        ((schema["properties"] as? Map<*, *>)?.get(name) as? Map<String, Any?>)?.let { return it }
+        (schema["allOf"] as? List<*>)?.filterIsInstance<Map<*, *>>()
+            ?.forEach { runCatching { return propertyIn(it, name, manifest) } }
+        val ref = schema["\$ref"] as? String ?: error("Property '$name' not found in $schema")
+        return propertyIn(manifest.defs.getValue(Manifest.schemaKey(ref)) as Map<*, *>, name, manifest)
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun resolved(manifest: Manifest, schema: Map<*, *>): Map<String, Any?> {
+        val ref = schema["\$ref"] as? String ?: return schema as Map<String, Any?>
+        return manifest.defs.getValue(Manifest.schemaKey(ref)) as Map<String, Any?>
+    }
+
+    private fun unwrapNullable(manifest: Manifest, schema: Map<*, *>): Map<String, Any?> {
+        val branches = (schema["anyOf"] as? List<*>)?.filterIsInstance<Map<*, *>>() ?: return resolved(manifest, schema)
+        val nonNull = branches.first { it["type"] != "null" }
+        return resolved(manifest, nonNull)
+    }
+
     private fun completeRoute(
         request: Class<*>? = null,
         response: Class<*>? = null,
@@ -339,14 +503,24 @@ class NullableTypeArgumentsTest {
         return manifest.defs.getValue(Manifest.schemaKey(ref)) as Map<String, Any?>
     }
 
-    private fun declaredOf(schema: Map<*, *>): Set<String> = buildSet {
+    private fun declaredOf(schema: Map<*, *>, manifest: Manifest? = null): Set<String> = buildSet {
         (schema["properties"] as? Map<*, *>)?.keys?.forEach { add("$it") }
-        (schema["allOf"] as? List<*>)?.filterIsInstance<Map<*, *>>()?.forEach { addAll(declaredOf(it)) }
+        (schema["allOf"] as? List<*>)?.filterIsInstance<Map<*, *>>()?.forEach { addAll(declaredOf(it, manifest)) }
+        if (manifest != null) {
+            (schema["\$ref"] as? String)?.let { ref ->
+                addAll(declaredOf(manifest.defs.getValue(Manifest.schemaKey(ref)) as Map<*, *>, manifest))
+            }
+        }
     }
 
-    private fun requiredOf(schema: Map<*, *>): Set<String> = buildSet {
+    private fun requiredOf(schema: Map<*, *>, manifest: Manifest? = null): Set<String> = buildSet {
         (schema["required"] as? List<*>)?.forEach { add("$it") }
-        (schema["allOf"] as? List<*>)?.filterIsInstance<Map<*, *>>()?.forEach { addAll(requiredOf(it)) }
+        (schema["allOf"] as? List<*>)?.filterIsInstance<Map<*, *>>()?.forEach { addAll(requiredOf(it, manifest)) }
+        if (manifest != null) {
+            (schema["\$ref"] as? String)?.let { ref ->
+                addAll(requiredOf(manifest.defs.getValue(Manifest.schemaKey(ref)) as Map<*, *>, manifest))
+            }
+        }
     }
 
     @Test

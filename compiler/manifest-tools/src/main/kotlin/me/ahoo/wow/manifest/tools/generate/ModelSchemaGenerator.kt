@@ -33,8 +33,9 @@ import tools.jackson.databind.node.ObjectNode
 /**
  * What a run writes schemas from, beside the classes: the walked [models] of what Wow's JSON writes and reads, the
  * schemas the module [declared], by class or property, the [states] whose properties may lead a query index, the
- * unwrapped properties a reader may find [leftOut] (`<class>#<property>`), of which a schema requires none, optional
- * [anyGetters] tracking, and [marks] recording untaken `WRITE_ONLY` annotations.
+ * unwrapped properties a reader may find [leftOut] ([LeftOutMember], keyed by instantiated [SchemaType] and property),
+ * of which a schema requires none, optional [anyGetters] tracking, and [marks] recording untaken `WRITE_ONLY`
+ * annotations.
  */
 internal class GenerationInputs(
     val models: WrittenModels,

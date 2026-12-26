@@ -14,17 +14,18 @@
 package me.ahoo.wow.manifest.tools.schema
 
 import com.fasterxml.jackson.annotation.JacksonAnnotationsInside
+import me.ahoo.wow.manifest.tools.generate.SchemaType
+import me.ahoo.wow.manifest.tools.generate.SchemaTypes
 import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.probe.ReachedObjects
 
 /**
- * Identifies an unwrapped [property] on an [owner] instantiation (distinguished by its [nullableArguments] positions)
- * whose value may be null on response-only classes and therefore must not mark its inlined properties required (#10409,
- * #10549).
+ * Identifies an unwrapped [property] on an instantiated [owner] ([SchemaType], carrying both bound type arguments and
+ * their nullability markers) whose value may be null on response-only classes and therefore must not mark its inlined
+ * properties required (#10409, #10549).
  */
 internal data class LeftOutMember(
-    val owner: Class<*>,
-    val nullableArguments: Set<String>,
+    val owner: SchemaType,
     val property: String,
 )
 
@@ -42,12 +43,13 @@ internal object UnwrappedMembers {
      */
     fun leftOutOf(responses: List<Class<*>>, others: List<Class<*>>, models: WrittenModels): Set<LeftOutMember> {
         val read = others.flatMap { ReachedObjects.writtenIn(models.of(it)) }
-            .mapTo(HashSet()) { it.type.rawClass to it.nullableArguments }
+            .mapTo(HashSet()) { SchemaTypes.fromJavaType(it.type, it.kotlinType) }
         return responses.flatMap { ReachedObjects.writtenIn(models.of(it)) }
-            .filter { (it.type.rawClass to it.nullableArguments) !in read }
             .flatMapTo(HashSet()) { owner ->
+                val schemaType = SchemaTypes.fromJavaType(owner.type, owner.kotlinType)
+                if (schemaType in read) return@flatMapTo emptyList()
                 owner.properties.filter { it.written && it.unwrapped?.mayHoldNull == true }
-                    .map { LeftOutMember(owner.type.rawClass, owner.nullableArguments, it.internalName) }
+                    .map { LeftOutMember(schemaType, it.internalName) }
             }
     }
 

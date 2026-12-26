@@ -51,7 +51,6 @@ internal class ObjectWriter(private val writer: SchemaWriter, private val member
         if (unwrapped.isEmpty()) return null
         val schema = writer.inlined(type, after = Stage.HELD_UNWRAPPED)
         val parts = schema.get(SchemaMerging.ALL_OF) as? ArrayNode ?: schema.putArray(SchemaMerging.ALL_OF)
-        val nullableArguments = type.nullableArguments()
         unwrapped.forEach { member ->
             val heldType = member.type.value
             check(!References.isReference(heldType)) {
@@ -66,7 +65,7 @@ internal class ObjectWriter(private val writer: SchemaWriter, private val member
                 )
             }
             val part = writer.inlined(heldType)
-            if (!idHeld && LeftOutMember(type.raw, nullableArguments, member.property) in writer.inputs.leftOut) {
+            if (!idHeld && LeftOutMember(type, member.property) in writer.inputs.leftOut) {
                 requireNothing(part)
             }
             rename(part, member.prefix, member.suffix, required = !idHeld)

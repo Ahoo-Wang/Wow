@@ -16,6 +16,7 @@ package me.ahoo.wow.manifest.tools.generate
 import com.fasterxml.jackson.annotation.JsonUnwrapped
 import me.ahoo.wow.manifest.tools.model.DescribedClass
 import me.ahoo.wow.manifest.tools.model.DescribedMember
+import me.ahoo.wow.manifest.tools.model.KotlinMembers
 import me.ahoo.wow.manifest.tools.model.OverriddenMembers
 import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.model.WrittenNode
@@ -131,9 +132,11 @@ internal class ObjectMembers(private val models: WrittenModels) {
         } else {
             null
         }
+        val rawType = SchemaTypes.memberType(type, member)
+        val resolvedType = SchemaTypes.marked(rawType, KotlinMembers.boundTypeOf(type.raw, member)) ?: rawType
         return UnwrappedMember(
             property,
-            SchemaTypes.memberType(type, member),
+            resolvedType,
             member,
             effective?.prefix ?: mark.prefix,
             effective?.suffix ?: mark.suffix,
