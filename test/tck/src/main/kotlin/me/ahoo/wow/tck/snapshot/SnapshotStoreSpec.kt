@@ -23,6 +23,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.spi.StorageRefusedException
+import me.ahoo.wow.spi.snapshot.SnapshotNewest
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.snapshot.SnapshotTag
@@ -627,4 +628,32 @@ abstract class SnapshotStoreSpec : SnapshotTableCases() {
         store.save(snapshot("marked-concurrent", CONCURRENT_VERSIONS).copyWith(epoch = 1))
             .assert().isEqualTo(SnapshotSaveOutcome.Refused)
     }
+
+    @Test
+    fun `newest returns the latest snapshot of a type by lastEventTime and version, or Unsupported`(): Unit =
+        runBlocking {
+            val store = createStore()
+            when (val empty = store.rebuild.newest(type)) {
+                is SnapshotNewest.Unsupported -> {
+                    store.save(snapshot("a", 1)).written.assert().isTrue()
+                    store.rebuild.newest(type).assert().isEqualTo(SnapshotNewest.Unsupported)
+                    return@runBlocking
+                }
+                is SnapshotNewest.None -> Unit
+                is SnapshotNewest.Found -> error("An empty snapshot table must not answer Found: $empty")
+            }
+
+            val other = AggregateType(context, "other")
+            val older = snapshot("older", 1).copyWith(lastEventTime = 1_700_000_000_100L)
+            val tiedLow = snapshot("tied-low", 2).copyWith(lastEventTime = 1_700_000_000_300L)
+            val tiedHigh = snapshot("tied-high", 5).copyWith(lastEventTime = 1_700_000_000_300L)
+            val otherNewer = snapshot("other-newest", 1, aggregate = other)
+                .copyWith(lastEventTime = 1_700_000_000_999L)
+            listOf(older, tiedLow, tiedHigh, otherNewer).forEach { store.save(it).written.assert().isTrue() }
+
+            val found = store.rebuild.newest(type)
+            found.assert().isInstanceOf(SnapshotNewest.Found::class.java)
+            (found as SnapshotNewest.Found).snapshot.assertSameAs(tiedHigh)
+            store.rebuild.newest(AggregateType(context, "missing")).assert().isEqualTo(SnapshotNewest.None)
+        }
 }

@@ -125,6 +125,7 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.spi.snapshot.ReadConsistency` | class | `wow-spi` |
 | `me.ahoo.wow.spi.snapshot.SnapshotFill` | class | `wow-spi` |
 | `me.ahoo.wow.spi.snapshot.SnapshotRebuildStore` | interface | `wow-spi` |
+| `me.ahoo.wow.spi.snapshot.SnapshotNewest` | interface | `wow-spi` |
 | `me.ahoo.wow.spi.snapshot.PendingSnapshot` | class | `wow-spi` |
 | `me.ahoo.wow.spi.snapshot.SnapshotTable` | class | `wow-spi` |
 | `me.ahoo.wow.spi.snapshot.SnapshotTag` | class | `wow-spi` |

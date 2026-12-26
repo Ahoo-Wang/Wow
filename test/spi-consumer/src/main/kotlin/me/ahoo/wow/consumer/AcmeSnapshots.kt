@@ -22,6 +22,7 @@ import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.snapshot.PendingSnapshot
+import me.ahoo.wow.spi.snapshot.SnapshotNewest
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
@@ -240,11 +241,27 @@ class AcmeSnapshotStore(private val queries: InMemoryQueryStorage) : SnapshotSto
             .toList()
     }
 
+    override suspend fun newest(type: AggregateType): SnapshotNewest {
+        if (tables[type]?.removed == true) {
+            return SnapshotNewest.None
+        }
+        val found = snapshots.values.asSequence()
+            .filter { it.snapshot.ref.type == type }
+            .maxWithOrNull(NEWEST_ORDER)
+            ?: return SnapshotNewest.None
+        return SnapshotNewest.Found.of(found.record())
+    }
+
     private companion object {
         val KEY_ORDER: Comparator<AggregateRef> = Comparator { left, right ->
             compareCodePoints(left.tenantId, right.tenantId).takeIf { it != 0 }
                 ?: compareCodePoints(left.id, right.id)
         }
+
+        val NEWEST_ORDER: Comparator<Stored> = compareBy<Stored>(
+            { it.snapshot.lastEventTime },
+            { it.snapshot.version },
+        ).thenComparator { left, right -> KEY_ORDER.compare(left.snapshot.ref, right.snapshot.ref) }
 
         fun staleOf(snapshot: SnapshotRecord): Int? = snapshot.version.takeIf { snapshot.incomplete }
 

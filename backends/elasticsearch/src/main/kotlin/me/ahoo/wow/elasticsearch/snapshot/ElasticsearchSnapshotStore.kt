@@ -35,12 +35,15 @@ import me.ahoo.wow.elasticsearch.ElasticsearchStoreProvider
 import me.ahoo.wow.elasticsearch.awaitElasticsearch
 import me.ahoo.wow.elasticsearch.query.requireComplete
 import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotDocuments.AGGREGATE_ID
+import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotDocuments.LAST_EVENT_TIME
 import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotDocuments.TENANT_ID
+import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotDocuments.VERSION
 import me.ahoo.wow.elasticsearch.whenShardReady
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.snapshot.PendingSnapshot
+import me.ahoo.wow.spi.snapshot.SnapshotNewest
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
@@ -483,8 +486,50 @@ class ElasticsearchSnapshotStore internal constructor(
         return written
     }
 
+    override suspend fun newest(type: AggregateType): SnapshotNewest {
+        require(type.context == context) { "$type is not in context $context." }
+        if (indexes.isRemoved(type.name)) {
+            return SnapshotNewest.None
+        }
+        val index = names.snapshots(context, type.name)
+        val request = SearchRequest.of { search ->
+            search.index(index)
+                .size(1)
+                .allowPartialSearchResults(false)
+                .trackTotalHits { it.enabled(false) }
+                .sort(descending(LAST_EVENT_TIME), descending(VERSION))
+        }
+        val response = try {
+            refreshForNewest(index)
+            whenShardReady { client.search(request, ObjectNode::class.java).awaitElasticsearch() }
+                .requireComplete(timeout = null)
+        } catch (failure: ElasticsearchException) {
+            if (ElasticsearchFailures.isIndexNotFound(failure)) {
+                return SnapshotNewest.None
+            }
+            throw failure
+        }
+        val source = response.hits().hits().firstOrNull()?.source() ?: return SnapshotNewest.None
+        val snapshot = ElasticsearchSnapshotDocuments.snapshot(type, source) ?: return SnapshotNewest.None
+        return SnapshotNewest.Found(snapshot)
+    }
+
+    /** Refreshes [index] before reading [newest]; ignores `403 FORBIDDEN` so read-only accounts still search. */
+    private suspend fun refreshForNewest(index: String) {
+        try {
+            whenShardReady { client.indices().refresh { it.index(index) }.awaitElasticsearch() }.requireComplete(index)
+        } catch (refused: ElasticsearchException) {
+            if (ElasticsearchFailures.hasStatus(refused, ElasticsearchFailures.FORBIDDEN)) return
+            throw refused
+        }
+    }
+
     private fun ascending(field: String): SortOptions = SortOptions.of {
         it.field { sort -> sort.field(field).order(SortOrder.Asc) }
+    }
+
+    private fun descending(field: String): SortOptions = SortOptions.of {
+        it.field { sort -> sort.field(field).order(SortOrder.Desc) }
     }
 
     private fun checkContext(ref: AggregateRef) {

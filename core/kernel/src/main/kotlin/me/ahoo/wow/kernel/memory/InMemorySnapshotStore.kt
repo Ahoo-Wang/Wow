@@ -17,6 +17,7 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.snapshot.PendingSnapshot
+import me.ahoo.wow.spi.snapshot.SnapshotNewest
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotSaveDecision
@@ -135,11 +136,27 @@ class InMemorySnapshotStore : SnapshotStore, SnapshotRebuildStore {
             .toList()
     }
 
+    override suspend fun newest(type: AggregateType): SnapshotNewest {
+        if (tables[type]?.removed == true) {
+            return SnapshotNewest.None
+        }
+        val found = snapshots.values.asSequence()
+            .filter { it.snapshot.ref.type == type }
+            .maxWithOrNull(NEWEST_ORDER)
+            ?: return SnapshotNewest.None
+        return SnapshotNewest.Found(found.record())
+    }
+
     private companion object {
         /** By tenant, then aggregate id, each by code point, as a database's binary collation orders them. */
         val KEY_ORDER: Comparator<AggregateRef> = Comparator { left, right ->
             compareCodePoints(left.tenantId, right.tenantId).takeIf { it != 0 } ?: compareCodePoints(left.id, right.id)
         }
+
+        val NEWEST_ORDER: Comparator<Stored> = compareBy<Stored>(
+            { it.snapshot.lastEventTime },
+            { it.snapshot.version },
+        ).thenComparator { left, right -> KEY_ORDER.compare(left.snapshot.ref, right.snapshot.ref) }
     }
 }
 

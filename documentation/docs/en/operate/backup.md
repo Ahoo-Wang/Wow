@@ -67,11 +67,29 @@ Follow this exact sequence when restoring a service's primary database:
    - Delete **only** those published state topics and create them again with the same number of partitions—**and no others**: the command topic holds commands that the intake reads again. The reading services follow the recreated topics by themselves ([Reading other contexts' streams](./kafka#reading-other-contexts-streams), *Recreated topics and incarnations*).
    - *What stays with the owners:* tell the owners of downstream contexts that read these streams: a downstream read model that holds a lost version refuses new commits at equal or lower versions until it is rebuilt; a saga sending the same command to the same target for a reused aggregate version carries the lost commit's request id and is answered as a repeat.
    - *The cost:* while the publisher's checkpoint stays intact, nothing publishes the earlier records again, so a read model rebuilt from the topic starts after the restore.
-5. **Start the nodes.** Subscriptions resume from restored checkpoints, timers fire, and parked aggregates remain visible in the failure ledger.
-6. **Rebuild external derived stores and clear local L2 caches.** Any external read model, search index, or warehouse that reflects commits absent from the restored log is ahead of the log — rebuild it per [Recover a read model](#recover-a-read-model). Clear the local L2 cache on every reader node (and any restored-service node that was already running when Redis keys were cleared) by restarting it or calling CoCache's local-clear endpoint ([After a restore](../guide/extensions/cocache#after-a-restore)).
+5. **Delete external read indices and raise their generations before starting nodes** (whenever the restore may have lost commits and snapshots or events live in Elasticsearch or ClickHouse).
+   - For any Elasticsearch snapshot store (primary or query copy) or Elasticsearch events index, delete its concrete index **and** raise its generation (`snapshot.generation`, `query.snapshot.generation`, or `sink.generation`). Raising the generation alone keeps the stale rows from the lost history, and nodes refuse to start again.
+6. **Start the nodes.** Subscriptions resume from restored checkpoints, timers fire, parked aggregates remain visible in the failure ledger, and any renewed external snapshot store or events index backfills cleanly from the restored log (`Wow-Rebuilding` is reported until caught up).
+7. **Rebuild any remaining external derived stores and clear local L2 caches.** Any external read model, separate PostgreSQL/MongoDB snapshot store, or warehouse that reflects commits absent from the restored log is ahead of the log — rebuild it per [Recover a read model](#recover-a-read-model). Clear the local L2 cache on every reader node (and any restored-service node that was already running when Redis keys were cleared) by restarting it or calling CoCache's local-clear endpoint ([After a restore](../guide/extensions/cocache#after-a-restore)).
 
 > [!WARNING]
 > **Cross-service impact of point-in-time loss:** Any commit after the backup point is lost even though callers received success and downstream contexts may already have consumed it from published streams. Always restore to the latest available point using continuous archiving (WAL / oplog PITR), and notify owners of downstream contexts that consume this service's streams.
+
+### When external read stores are ahead of the log {#when-external-read-stores-are-ahead-of-the-log}
+
+When the event log is restored to an earlier backup while an external read store still holds later or diverged commits, serving those rows would return a history the log no longer holds.
+
+Wow guards against this automatically at startup and standby activation for stores that can check their newest record without scanning a table:
+
+- **Elasticsearch snapshot stores** (primary or query copy): Wow reads the newest snapshot of each aggregate type by `last_event_time` and verifies that the event log holds a matching stream at that version. If it does not, the node refuses to start and logs an `ERROR` naming the store, the aggregate type, the offending stream, and **both steps**: delete the concrete index behind its alias **and** raise `snapshot.generation` (or `query.snapshot.generation` for a query copy).
+- **Elasticsearch events indices:** Wow reads the newest stream document by `commit_time` and verifies that the event log holds that stream (re-checked before the first write if Elasticsearch was unreachable at startup). If it does not, the node refuses to start (or refuses writes) naming the index, aggregate type, stream, deleting the concrete index, and raising `sink.generation`.
+- **Same-version mismatch during live writes:** If the snapshot subscription later encounters an existing snapshot at the same version whose metadata disagrees with the event log, it rewrites the snapshot in place from the log instead of passing over it.
+
+**Known limits (not checked automatically):**
+
+- **Separate PostgreSQL or MongoDB snapshot stores:** Not checked at startup because snapshot tables have no index on `last_event_time` and startup never scans a table. When a service keeps snapshots in a separate PostgreSQL or MongoDB database from its log, rebuild them manually after restoring the log.
+- **First-start and timestamp ordering limits:** The startup check inspects the single newest record by commit time. It catches a restore only before new commits after the restore outrank the lost commits by timestamp; commits declaring a custom `@OccurredAt` timestamp, equal commit times, or clock skew between nodes can cause a lost commit to sort below a surviving one and go undetected.
+- **State view caches in Redis (`wow-cocache`):** Only types in `wow.cocache.publish` are checked at startup; reader-only cached types are not checked automatically and must be cleared manually as step 3 states.
 
 ### When checkpoints are ahead of the log {#when-checkpoints-are-ahead-of-the-log}
 
