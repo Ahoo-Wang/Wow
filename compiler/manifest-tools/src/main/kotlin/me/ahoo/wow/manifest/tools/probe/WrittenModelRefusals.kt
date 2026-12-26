@@ -41,7 +41,9 @@ import me.ahoo.wow.manifest.tools.model.WrittenNode as Node
  *      requests (#9321), which skip the write-side round-trip rules (1–3);
  *   5. an unwrapped member that may be null, by its own type or by the type argument given to its class (#10549), and
  *      that Jackson's own readers read back ([UnwrappedWalk], #10409);
- *   6. a member marked unwrapped that is written in one place and read in another ([UnwrappedPlaces], #10530).
+ *   6. a member marked unwrapped that is written in one place and read in another ([UnwrappedPlaces], #10530);
+ *   7. two distinct polymorphic subtypes sharing one `NAME` or `SIMPLE_NAME` type id, unless read by a custom reader
+ *      (#10531).
  *
  * Each goes on to what is written in the place of a value ([WrappedValues]): what a value class, a `@JsonValue` class or
  * a converted value is written as; the round-trip ones ([RoundTripWalk], [UnwrappedWalk]) to an any-getter's entries as
@@ -196,7 +198,8 @@ internal object WrittenModelRefusals {
             "${problems.joinToString("; ")}. Change the type so its written JSON and reader agree (add @JsonValue " +
             "or a property-based creator, remove @JsonFormat(shape = OBJECT) from enums, pair @JsonAnyGetter with " +
             "@JsonAnySetter, add a KeyDeserializer via @JsonDeserialize(keyUsing = …) or a single-String creator " +
-            "for map keys, or make an inner class a nested one: Kotlin's without inner, Java's static)."
+            "for map keys, give each polymorphic subtype a type id of its own, or make an inner class a nested one: " +
+            "Kotlin's without inner, Java's static)."
 
     private fun unwrappedNullProblem(problems: List<String>): String =
         "Unwrapped members that may be null: ${problems.joinToString("; ")}. Jackson writes no name of a null one, " +

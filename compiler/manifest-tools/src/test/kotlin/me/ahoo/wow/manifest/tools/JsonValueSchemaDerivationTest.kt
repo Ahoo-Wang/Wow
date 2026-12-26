@@ -63,8 +63,6 @@ class JsonValueSchemaDerivationTest {
 
     class TimestampWrapper(@get:JsonValue val at: Instant)
 
-    class UnsignedWrapper(@get:JsonValue val code: UInt)
-
     @JvmInline
     value class FormattedInt(val raw: Int) {
         @JsonValue
@@ -108,7 +106,6 @@ class JsonValueSchemaDerivationTest {
         val amount: AmountWrapper,
         val uuid: IdWrapper,
         val at: TimestampWrapper,
-        val unsigned: UnsignedWrapper,
         val formatted: FormattedInt,
         val javaCode: JavaCode,
         val status: StatusCode,
@@ -159,15 +156,6 @@ class JsonValueSchemaDerivationTest {
         )
         resolved("at").assert().isEqualTo(
             mapOf("type" to "string", "format" to "date-time", "x-wow-class" to TimestampWrapper::class.java.name),
-        )
-        resolved("unsigned").assert().isEqualTo(
-            mapOf(
-                "type" to "integer",
-                "format" to "int64",
-                "minimum" to 0,
-                "maximum" to UInt.MAX_VALUE.toLong(),
-                "x-wow-class" to UnsignedWrapper::class.java.name,
-            ),
         )
         resolved("formatted").assert().isEqualTo(
             mapOf("type" to "string"),

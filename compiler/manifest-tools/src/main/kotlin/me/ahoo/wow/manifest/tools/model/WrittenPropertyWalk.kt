@@ -57,12 +57,14 @@ internal class WrittenPropertyWalk(private val scope: WalkScope, private val wal
         val read = settable?.let { readKindOf(it, owner.builder) }
             ?: if (unwrapping != null) reads.firstOrNull { it.internalName == internalName }?.let(::readKindOf) else null
         val mutator = settable?.member ?: mutatorOf(internalName, reads)
+        val node = writtenPropertyNode(written, settable, owner, names, own, kotlin)
         return Node.Property(
             name = written.name,
             internalName = internalName,
             declaring = member?.declaringClass,
             reading = settable?.member?.declaringClass,
-            node = writtenPropertyNode(written, settable, owner, names, own, kotlin),
+            node = node,
+            readByTypeId = isReadByTypeId(reading, mutator, node),
             written = true,
             read = read,
             required = settable?.isRequired == true,

@@ -49,13 +49,34 @@ internal class RoundTripWalk(private val checkWriteRoundTrip: Boolean = true) {
             is Node.Array -> walkNode(model, node.element, "$path[]", checkMapKeys, readBack, property)
             is Node.Map -> walkMap(model, node, path, checkMapKeys, readBack, property)
             is Node.Reference -> walkNode(model, node.content, path, checkMapKeys, readBack, property)
-            is Node.Union -> node.branches.forEach { branch ->
-                val leaf = branch.node.type.rawClass
-                val branchPath = if (leaf == node.type.rawClass || node.readAs) path else "$path<${leaf.simpleName}>"
-                walkNode(model, branch.node, branchPath, checkMapKeys, readBack, property)
-            }
+            is Node.Union -> walkUnion(model, node, path, checkMapKeys, readBack, property)
             is Node.Declared -> walkWrapped(model, node, path, checkMapKeys, readBack, property)
             is Node.Unknown, is Node.Scalar, is Node.Enum, is Node.Tree -> Unit
+        }
+    }
+
+    private fun walkUnion(
+        model: WrittenModel,
+        node: Node.Union,
+        path: String,
+        checkMapKeys: Boolean,
+        readBack: Boolean,
+        property: Node.Property?,
+    ) {
+        val compared = checkWriteRoundTrip && readBack && !node.customReader &&
+            property?.convertedFrom == null && node.typeId?.id in DUPLICATE_TYPE_ID_KINDS
+        if (compared) {
+            node.branches.filter { !it.ownReader }.forEach { branch ->
+                val written = branch.node.type.rawClass
+                val other = branch.readAs?.takeIf { it != written } ?: return@forEach
+                found += "$path (${node.type.rawClass.name}): subtypes ${written.name}, ${other.name} share type " +
+                    "id '${branch.name}'; give each subtype a name of its own"
+            }
+        }
+        node.branches.forEach { branch ->
+            val leaf = branch.node.type.rawClass
+            val branchPath = if (leaf == node.type.rawClass || node.readAs) path else "$path<${leaf.simpleName}>"
+            walkNode(model, branch.node, branchPath, checkMapKeys, readBack, property)
         }
     }
 
@@ -106,7 +127,7 @@ internal class RoundTripWalk(private val checkWriteRoundTrip: Boolean = true) {
         val checkKeys = firstVisit && owner.readerKind != Node.ReaderKind.CUSTOM
         for (property in owner.properties) {
             val propReadBack = ownerReadBack && property.read != null &&
-                (!property.readWhole || property.convertedFrom != null)
+                (!property.readWhole || property.convertedFrom != null || property.readByTypeId)
             walkNode(model, property.node, "$path.${property.name}", checkKeys, propReadBack, property)
         }
         WrappedValues.readBackEntryOf(model, owner)?.let {
@@ -134,4 +155,11 @@ internal class RoundTripWalk(private val checkWriteRoundTrip: Boolean = true) {
 
     /** Whether this is an inner class: a Kotlin `inner class`, a Java nested class that is not `static`. */
     private val Class<*>.isInner: Boolean get() = isMemberClass && !Modifier.isStatic(modifiers)
+
+    private companion object {
+        val DUPLICATE_TYPE_ID_KINDS: Set<Node.TypeIdKind> = setOf(
+            Node.TypeIdKind.NAME,
+            Node.TypeIdKind.SIMPLE_NAME,
+        )
+    }
 }
