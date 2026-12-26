@@ -693,6 +693,7 @@ class ScheduleOpsEdgeCasesTest {
             val unkRes = derived.executeDetailed(listOf(unknownRemote), acting = "t1")
             unkRes.commands.single().status.assert().isEqualTo(CommandOutcomeStatus.FAILED)
             unkRes.commands.single().commandType.assert().isEqualTo("other.widget.ReceiveStock")
+            unkRes.commands.single().error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_FAILED)
 
             val knownRemote = Command(
                 "c-rem",
@@ -702,7 +703,14 @@ class ScheduleOpsEdgeCasesTest {
             )
             val remRes = derived.executeDetailed(listOf(knownRemote), acting = "t1")
             remRes.commands.single().status.assert().isEqualTo(CommandOutcomeStatus.FAILED)
-            remRes.commands.single().error!!.message.assert().isEqualTo("Failed to send cross-context command.")
+            remRes.commands.single().error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
+            remRes.commands.single().error!!.message.assert().contains("unknown")
+
+            // A node without a command transport fails before any send: wow.command.failed (#10562).
+            val noTransport = DerivedCommands(ctx.models, ctx.coordinator, sender = null, admission = ctx.admission)
+                .executeDetailed(listOf(knownRemote), acting = "t1")
+            noTransport.commands.single().status.assert().isEqualTo(CommandOutcomeStatus.FAILED)
+            noTransport.commands.single().error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_FAILED)
 
             val mockCoordinator = mockk<WaitCoordinator>()
             val errlessRef = stockType.ref("t1", "errless")
