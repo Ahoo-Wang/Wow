@@ -120,21 +120,38 @@ class SchemaDialectTest {
         CsOpenObject::class.java,
         CsTree::class.java,
         QueryKeywordsTest.OrderState::class.java,
+        CsWords::class.java,
+        CsBounds::class.java,
+        CsComputed::class.java,
+        CsKeyed::class.java,
+        CsReading::class.java,
+        CsSearched::class.java,
+        CsDeclared::class.java,
+        CsMasked::class.java,
     )
 
     /** The fixtures whose write-only property a command's body carries and a state's snapshot does not (#9143). */
     private val commands = setOf(CsAccess::class.java)
 
-    /** The definitions the writer writes for [type]'s fragment, keyed as in `$defs`: a state's, or a command's. */
+    /** The fixtures whose reader-side restriction (`@JsonIncludeProperties`) belongs on an event (#9181). */
+    private val events = setOf(CsReading::class.java)
+
+    /** Declared overrides carrying dialect keywords no Java annotation emits today (`oneOf`, `examples`, `deprecated`, `multipleOf`). */
+    private val overrides = mapOf(
+        CsCustomSlot::class.java.name to
+            """{"oneOf":[{"type":"integer","format":"int32","multipleOf":5,"examples":[5,10],"deprecated":true},{"type":"string"}]}""",
+    )
+
+    /** The definitions the writer writes for [type]'s fragment, keyed as in `$defs`: a state's, command's, or event's. */
     private fun written(type: Class<*>): Map<String, Any?> {
-        val fragment = if (type in commands) {
-            SchemaIntrospectorFixtures.commandFragment(type)
-        } else {
-            QueryKeywordsTest.fragment(type)
+        val fragment = when (type) {
+            in commands -> SchemaIntrospectorFixtures.commandFragment(type)
+            in events -> SchemaIntrospectorFixtures.eventFragment(type)
+            else -> QueryKeywordsTest.fragment(type)
         }
-        return mapper.readValue(
-            mapper.writeValueAsString(SchemaIntrospector(javaClass.classLoader).complete(fragment).defs)
-        )
+        val activeOverrides = if (type == CsDeclared::class.java) overrides else emptyMap()
+        val defs = SchemaIntrospector(javaClass.classLoader, activeOverrides).complete(fragment).defs
+        return mapper.readValue(mapper.writeValueAsString(defs))
     }
 
     @TestFactory
@@ -189,26 +206,24 @@ class SchemaDialectTest {
         val KNOWN_FAILURES = listOf<String>()
 
         /**
-         * The dialect's keywords no golden fragment carries yet, so the closed dialect's shape of each is checked
-         * against the repository's Manifests at most. The list shortens as fixtures are added.
+         * The dialect's keywords no golden fragment carries yet. Kept empty (#10368) so any newly added dialect
+         * keyword fails until a golden fragment carries it.
          */
-        val UNCARRIED = listOf(
-            "oneOf",
-            "\$comment", "title", "description", "x-wow-enum-descriptions", "default", "examples", "deprecated", "readOnly",
-            "minLength", "minItems", "minProperties", "minimum", "exclusiveMinimum",
-            "maxLength", "maxItems", "maxProperties", "maximum", "exclusiveMaximum",
-            "multipleOf", "x-wow-json-alias", "x-wow-json-reader", "x-wow-text", "x-wow-index",
-        )
+        val UNCARRIED = emptyList<String>()
 
-        /** The keywords a schema carries, at any depth; the names of its properties are no keywords. */
+        private val CHILD_SHAPES = SchemaDialect.childShapes()
+
+        /** The schema keywords a schema carries at subschema positions only (never inside keyword values like `x-wow-temporal`). */
         fun keywordsIn(node: Any?): Set<String> = when (node) {
             is Map<*, *> -> node.flatMap { (key, value) ->
-                val inner = if (key == "properties" && value is Map<*, *>) {
-                    value.values.flatMap(::keywordsIn)
-                } else {
-                    keywordsIn(value)
+                val name = "$key"
+                val inner = when (CHILD_SHAPES[name]) {
+                    "one" -> keywordsIn(value)
+                    "list" -> (value as? List<*>).orEmpty().flatMap(::keywordsIn)
+                    "named" -> (value as? Map<*, *>).orEmpty().values.flatMap(::keywordsIn)
+                    else -> emptyList()
                 }
-                inner + "$key"
+                inner + name
             }.toSet()
 
             is List<*> -> node.flatMap(::keywordsIn).toSet()

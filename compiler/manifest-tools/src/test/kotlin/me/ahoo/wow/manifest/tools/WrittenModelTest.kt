@@ -704,6 +704,8 @@ class WrittenModelTest {
         CsBean::class.java, CsRename::class.java, CsIgnoral::class.java, CsInclusion::class.java, CsAccess::class.java,
         CsEnum::class.java, CsContainer::class.java, CsReference::class.java, CsSealedUnion::class.java,
         CsUnwrapped::class.java, CsOpenObject::class.java, CsTree::class.java,
+        CsWords::class.java, CsBounds::class.java, CsComputed::class.java, CsKeyed::class.java,
+        CsReading::class.java, CsSearched::class.java, CsDeclared::class.java, CsMasked::class.java,
     )
 
     /**

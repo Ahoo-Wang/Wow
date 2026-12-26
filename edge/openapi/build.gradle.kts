@@ -14,3 +14,14 @@ dependencies {
     testImplementation(project(":eshop-inventory-domain"))
     testImplementation(project(":eshop-payment-domain"))
 }
+
+val dialectGolden = rootProject.layout.projectDirectory.dir("compiler/manifest-tools/src/test/resources/dialect/golden")
+tasks.named<Test>("test") {
+    systemProperty(
+        "wow-test.manifest-tools.dialect-golden",
+        projectDir.toPath().relativize(dialectGolden.asFile.toPath()).toString(),
+    )
+    inputs.dir(dialectGolden)
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+        .withPropertyName("dialectGolden")
+}

@@ -16,6 +16,7 @@ dependencies {
 
 // The manifest-tools snapshots the Manifest fixtures copy, which ManifestFixturesTest holds them to.
 val manifestToolsSnapshots = rootProject.layout.projectDirectory.dir("compiler/manifest-tools/src/test/resources/query-keywords")
+val dialectGolden = rootProject.layout.projectDirectory.dir("compiler/manifest-tools/src/test/resources/dialect/golden")
 tasks.named<Test>("test") {
     systemProperty(
         "wow-test.manifest-tools.snapshots",
@@ -24,6 +25,13 @@ tasks.named<Test>("test") {
     inputs.dir(manifestToolsSnapshots)
         .withPathSensitivity(PathSensitivity.RELATIVE)
         .withPropertyName("manifestToolsSnapshots")
+    systemProperty(
+        "wow-test.manifest-tools.dialect-golden",
+        projectDir.toPath().relativize(dialectGolden.asFile.toPath()).toString(),
+    )
+    inputs.dir(dialectGolden)
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+        .withPropertyName("dialectGolden")
     // BackendHelperGuardrailTest counts the shared query helpers' uses in the backends' sources (#6984).
     inputs.files(
         listOf("postgres", "mongo", "elasticsearch").map {

@@ -156,10 +156,16 @@ class WriterShapesTest {
             val holds = SchemaKeyword.TagContent.entries.filter(keyword::supportsContentType)
             holds.takeIf { it.isNotEmpty() }?.let { keyword.forVersion(SchemaVersion.DRAFT_2020_12) to it.map { it.name } }
         }
-        val wow = SchemaDialect.WOW_KEYWORDS.map { it to listOf(SchemaKeyword.TagContent.NON_SCHEMA.name) }
-        // JSON Schema's own, which the library has no word for: what a map's key is ([MapKeys]).
-        val keys = SchemaShapes.PROPERTY_NAMES to listOf(SchemaKeyword.TagContent.SCHEMA.name)
-        val keywords = (library + wow + keys).groupBy({ it.first }, { it.second }).mapValues { (_, holds) ->
+        val dialect = SchemaDialect.childShapes().map { (keyword, shape) ->
+            val content = when (shape) {
+                "one" -> SchemaKeyword.TagContent.SCHEMA.name
+                "list" -> SchemaKeyword.TagContent.ARRAY_OF_SCHEMAS.name
+                "named" -> SchemaKeyword.TagContent.NAMED_SCHEMAS.name
+                else -> SchemaKeyword.TagContent.NON_SCHEMA.name
+            }
+            keyword to listOf(content)
+        }
+        val keywords = (library + dialect).groupBy({ it.first }, { it.second }).mapValues { (_, holds) ->
             holds.flatten().distinct().sorted()
         }.toSortedMap()
         keywords.keys.assert().contains(

@@ -1,0 +1,25 @@
+{
+  "shop.order" : {
+    "type" : "object",
+    "properties" : {
+      "label" : {
+        "type" : "string",
+        "title" : "Label",
+        "description" : "Short label for display.",
+        "default" : "ok"
+      },
+      "priority" : {
+        "type" : "string",
+        "enum" : [ "LOW", "HIGH" ],
+        "x-wow-enum-descriptions" : {
+          "LOW" : "Handled after standard items.",
+          "HIGH" : "Handled ahead of standard items."
+        },
+        "x-wow-class" : "me.ahoo.wow.manifest.tools.CsPriority"
+      }
+    },
+    "title" : "Described state",
+    "description" : "Carries title, description, enum descriptions and a default value.",
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.CsWords"
+  }
+}

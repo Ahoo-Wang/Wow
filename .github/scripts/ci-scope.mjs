@@ -94,6 +94,15 @@ export const KOTLIN_TS_FIXTURES = new Map([
     [':http'],
   ],
 ]);
+// Cross-module JVM test resource directories whose consumers do not depend on
+// the owning module in Gradle's project graph: changing any file under a prefix
+// must run every reading module's JVM check shard.
+export const CROSS_MODULE_TEST_INPUT_PREFIXES = [
+  [
+    'compiler/manifest-tools/src/test/resources/dialect/golden/',
+    [':manifest-tools', ':query', ':openapi', ':mongo'],
+  ],
+];
 // ci.yml's architecture job: `:architecture:test`, for a change no JVM
 // job runs but the design-ID rule reads (DesignIdRule.designIdScope in
 // test/architecture): every page of the user documentation and every README
@@ -371,7 +380,7 @@ const RULES = [
   // (test/probes/writerShapes.test.ts) and holds itself to the keywords it
   // can write (test/manifest/writerKeywords.test.ts), so a change reruns it.
   [
-    /^compiler\/manifest-tools\/src\/test\/resources\/(?:writer-shapes|query-keywords)\//,
+    /^compiler\/manifest-tools\/src\/test\/resources\/(?:writer-shapes|query-keywords|dialect)\//,
     [SDK],
   ],
   // Kotlin sources read directly by TypeScript contract tests:
@@ -532,7 +541,7 @@ const UNIT_RULES = [
     () => ['wow-generator'],
   ],
   [
-    /^compiler\/manifest-tools\/src\/test\/resources\/(?:writer-shapes|query-keywords)\//,
+    /^compiler\/manifest-tools\/src\/test\/resources\/(?:writer-shapes|query-keywords|dialect)\//,
     () => ['wow-generator'],
   ],
   [
@@ -843,6 +852,16 @@ export function jvmShards(paths, { fullShards = false } = {}) {
     const tsFixtureProjects = KOTLIN_TS_FIXTURES.get(path);
     if (tsFixtureProjects) {
       for (const proj of tsFixtureProjects) {
+        const checkShard = graph.checkShardOf.get(proj);
+        if (checkShard) selectedCheck.add(checkShard);
+      }
+      continue;
+    }
+    const crossModuleProjects = CROSS_MODULE_TEST_INPUT_PREFIXES.find(
+      ([prefix]) => path.startsWith(prefix),
+    )?.[1];
+    if (crossModuleProjects) {
+      for (const proj of crossModuleProjects) {
         const checkShard = graph.checkShardOf.get(proj);
         if (checkShard) selectedCheck.add(checkShard);
       }

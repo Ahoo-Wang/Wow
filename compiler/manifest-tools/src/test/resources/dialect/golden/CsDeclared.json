@@ -1,0 +1,21 @@
+{
+  "shop.order" : {
+    "type" : "object",
+    "properties" : {
+      "slot" : {
+        "oneOf" : [ {
+          "type" : "integer",
+          "format" : "int32",
+          "multipleOf" : 5,
+          "examples" : [ 5, 10 ],
+          "deprecated" : true
+        }, {
+          "type" : "string"
+        } ],
+        "x-wow-class" : "me.ahoo.wow.manifest.tools.CsCustomSlot"
+      }
+    },
+    "required" : [ "slot" ],
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.CsDeclared"
+  }
+}

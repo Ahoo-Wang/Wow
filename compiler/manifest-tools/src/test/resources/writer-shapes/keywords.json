@@ -1,5 +1,6 @@
 {
   "$anchor" : [ "NON_SCHEMA" ],
+  "$comment" : [ "NON_SCHEMA" ],
   "$defs" : [ "NAMED_SCHEMAS" ],
   "$id" : [ "NON_SCHEMA" ],
   "$ref" : [ "NON_SCHEMA" ],
@@ -11,9 +12,11 @@
   "default" : [ "NON_SCHEMA" ],
   "dependentRequired" : [ "NON_SCHEMA" ],
   "dependentSchemas" : [ "NAMED_SCHEMAS" ],
+  "deprecated" : [ "NON_SCHEMA" ],
   "description" : [ "NON_SCHEMA" ],
   "else" : [ "SCHEMA" ],
   "enum" : [ "NON_SCHEMA" ],
+  "examples" : [ "NON_SCHEMA" ],
   "exclusiveMaximum" : [ "NON_SCHEMA" ],
   "exclusiveMinimum" : [ "NON_SCHEMA" ],
   "format" : [ "NON_SCHEMA" ],

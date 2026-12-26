@@ -1,0 +1,20 @@
+{
+  "shop.order" : {
+    "type" : "object",
+    "properties" : {
+      "entries" : {
+        "type" : "object",
+        "additionalProperties" : {
+          "type" : "integer",
+          "format" : "int32"
+        },
+        "propertyNames" : {
+          "type" : "string",
+          "$comment" : "the text a key serializer of the property writes"
+        }
+      }
+    },
+    "required" : [ "entries" ],
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.CsKeyed"
+  }
+}

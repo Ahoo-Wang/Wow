@@ -1,0 +1,53 @@
+{
+  "shop.order" : {
+    "type" : "object",
+    "properties" : {
+      "aboveZero" : {
+        "type" : "integer",
+        "format" : "int32",
+        "exclusiveMinimum" : 0
+      },
+      "attrs" : {
+        "type" : "object",
+        "additionalProperties" : {
+          "type" : "string"
+        },
+        "propertyNames" : {
+          "type" : "string"
+        },
+        "minProperties" : 1,
+        "maxProperties" : 4
+      },
+      "belowZero" : {
+        "type" : "integer",
+        "format" : "int32",
+        "exclusiveMaximum" : 0
+      },
+      "code" : {
+        "type" : "string",
+        "minLength" : 1,
+        "maxLength" : 10
+      },
+      "count" : {
+        "type" : "integer",
+        "format" : "int32",
+        "minimum" : 1,
+        "maximum" : 100
+      },
+      "sku" : {
+        "type" : "string",
+        "pattern" : "^[A-Z]{2,8}$"
+      },
+      "tags" : {
+        "type" : "array",
+        "items" : {
+          "type" : "string"
+        },
+        "minItems" : 1,
+        "maxItems" : 5
+      }
+    },
+    "required" : [ "aboveZero", "attrs", "belowZero", "code", "count", "sku", "tags" ],
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.CsBounds"
+  }
+}

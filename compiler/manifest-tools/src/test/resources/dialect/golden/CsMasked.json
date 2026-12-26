@@ -1,0 +1,27 @@
+{
+  "shop.order" : {
+    "type" : "object",
+    "properties" : {
+      "note" : {
+        "type" : "string"
+      },
+      "opensAt" : {
+        "type" : "string",
+        "format" : "time",
+        "x-wow-class" : "java.time.LocalTime"
+      },
+      "pin" : {
+        "type" : "string",
+        "x-wow-sensitive" : {
+          "level" : "confidential"
+        },
+        "x-wow-mask" : {
+          "keepPrefix" : 0,
+          "keepSuffix" : 0
+        }
+      }
+    },
+    "required" : [ "note", "opensAt", "pin" ],
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.CsMasked"
+  }
+}

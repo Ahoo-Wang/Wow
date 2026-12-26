@@ -18,6 +18,17 @@ dependencies {
     integrationTestImplementation(project(":query-tck"))
 }
 
+val dialectGolden = rootProject.layout.projectDirectory.dir("compiler/manifest-tools/src/test/resources/dialect/golden")
+tasks.named<Test>("test") {
+    systemProperty(
+        "wow-test.manifest-tools.dialect-golden",
+        projectDir.toPath().relativize(dialectGolden.asFile.toPath()).toString(),
+    )
+    inputs.dir(dialectGolden)
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+        .withPropertyName("dialectGolden")
+}
+
 // Spike H1 (MongoDB) measures throughput only on demand: ./gradlew :mongo:integrationTest -Dwow-test.spike.h1=true
 tasks.named<Test>("integrationTest") {
     systemProperty("wow-test.spike.h1", providers.systemProperty("wow-test.spike.h1").orElse("false").get())
