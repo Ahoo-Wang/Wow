@@ -95,9 +95,9 @@ internal data class EventRead(
  * The names of [lost], the fields a stored body lost before the [baseline]'s schema, that a value read by [current] may
  * hold, by the path below [schemaPath] that the comparison reports their object at. None for what nothing ever read (a
  * computed property and what it holds, a type id), nor for what a value of any names holds, which reads it still unless
- * its class computes it, nor for the fields of a subtype removed whole, whose loss the comparison refused itself. A
- * baseline [untold] does not say that a computed property was no field before, so one is asked for by its own name for a
- * field recorded below it.
+ * its class computes it or reads it as a former name, nor for the fields of a subtype removed whole, whose loss the
+ * comparison refused itself. A baseline [untold] does not say that a computed property was no field before, so one is
+ * asked for by its own name for a field recorded below it.
  */
 internal fun SchemaCompatibility.recordedNames(
     schemaPath: String,
@@ -135,10 +135,10 @@ private fun LiveBody.asked(field: TombstoneAlternatives.Placed, holder: LiveBody
     if (untold) holder.computed.firstOrNull { name.isUnder(it) }?.let { return it }
     // A longer path than a name: a deeper object's field, one of an object that is gone, or a name with a dot.
     val first = name.substringBefore('.').substringBefore('[').substringBefore('{')
-    if (holder.open && first !in held) return null
+    if (holder.open && name !in held && first !in held) return null
     val inside = EventTombstones.join(holder.place.stored, first)
     val within = first != name && objects.any { it.place.stored.isUnder(inside) && it.isIn(holder) }
-    return (if (first in held) name else first).takeUnless { within }
+    return (if (name in held || first in held) name else first).takeUnless { within }
 }
 
 /**
