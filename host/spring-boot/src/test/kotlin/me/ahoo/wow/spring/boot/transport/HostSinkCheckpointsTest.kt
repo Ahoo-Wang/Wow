@@ -102,11 +102,21 @@ class HostSinkCheckpointsTest {
         defaultCheckpoints.saveAll(defaultCpGroup, listOf(Checkpoint("wow.clickhouse-sink@2.order", 1, 5L)))
         sinkCheckpoints.hasAdvanced(order, "wow.clickhouse-sink@2").assert().isTrue()
 
-        // Named log group uses LeaseGroup(service, "$context#$store").
-        val namedCpGroup = CheckpointGroup.of(LeaseGroup.of("svc", "shop#billing"))
+        // A named log group keeps its checkpoints in its own store, under the context alone: its store's name is not
+        // part of the key, so a renamed store still reads them (#11118). The default store's are not the group's.
+        val namedCpGroup = CheckpointGroup.of(LeaseGroup.of("svc", "shop"))
+        defaultCheckpoints.saveAll(defaultCpGroup, listOf(Checkpoint("wow.clickhouse-sink@2.invoice", 0, 7L)))
         sinkCheckpoints.hasAdvanced(invoice, "wow.clickhouse-sink@2").assert().isFalse()
         namedCheckpoints.saveAll(namedCpGroup, listOf(Checkpoint("wow.clickhouse-sink@2.invoice", 0, 3L)))
         sinkCheckpoints.hasAdvanced(invoice, "wow.clickhouse-sink@2").assert().isTrue()
+        val renamed = HostSinkCheckpoints(
+            providerOf(HostBackends("memory") { _, _ -> contextBackends.copyWith(groups = listOf(namedGroup.copyWith(store = "ledger"))) }
+                .also { it.factory.backends("shop") }),
+            providerOf(identity),
+            providerOf(providedSinks),
+            providerOf(properties),
+        )
+        renamed.hasAdvanced(invoice, "wow.clickhouse-sink@2").assert().isTrue()
 
         // processorOf and settingOf (trimmed value / null when blank, unset key, unset sink type, or unset aggregate).
         sinkCheckpoints.processorOf(order, "clickhouse").assert().isEqualTo("wow.clickhouse-sink@2")

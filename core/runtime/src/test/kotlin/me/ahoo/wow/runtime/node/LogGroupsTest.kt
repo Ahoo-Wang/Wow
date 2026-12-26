@@ -151,18 +151,17 @@ class LogGroupsTest {
             setOf(ORDER, ScheduleJobs.typeOf(CONTEXT), SnapshotRebuilds.typeOf(CONTEXT)),
             setOf(INVOICE),
         )
-        groups.last().subscriptions.group.assert().isEqualTo(
-            CheckpointGroup.of(LeaseGroup.of(SERVICE, "$CONTEXT#$INVOICE_STORE"))
-        )
+        // Each group keeps its checkpoints under its context alone, in its own store (#11118): the store's name is
+        // only shown.
+        val stored = CheckpointGroup.of(LeaseGroup.of(SERVICE, CONTEXT))
+        val shown = CheckpointGroup.of(LeaseGroup.of(SERVICE, "$CONTEXT#$INVOICE_STORE"))
+        groups.last().subscriptions.group.assert().isEqualTo(stored)
+        groups.last().subscriptions.shown().assert().isEqualTo(shown)
+        groups.first().subscriptions.shown().assert().isEqualTo(stored)
         groups.forEach { it.subscriptions.subscriptionIds.assert().contains(SubscriptionId.of(CONTEXT, PROJECTOR)) }
-        eventually {
-            invoices.checkpoints.loadCheckpoint(CheckpointGroup.of(LeaseGroup.of(SERVICE, "$CONTEXT#$INVOICE_STORE")), PROJECTOR, invoicePartition)?.position == 1L
-        }
-        default.checkpoints.loadCheckpoint(
-            CheckpointGroup.of(LeaseGroup.of(SERVICE, "$CONTEXT#$INVOICE_STORE")),
-            PROJECTOR,
-            invoicePartition
-        ).assert().isNull()
+        eventually { invoices.checkpoints.loadCheckpoint(stored, PROJECTOR, invoicePartition)?.position == 1L }
+        default.checkpoints.list(shown).assert().isEmpty()
+        invoices.checkpoints.list(shown).assert().isEmpty()
     }
 
     @Test
@@ -370,7 +369,7 @@ class LogGroupsTest {
         var closed: Boolean = false
     }
 
-    private companion object {
+    internal companion object {
         const val SERVICE = "grouped-service"
         const val CONTEXT = "sales"
         const val TENANT = "t"
