@@ -21,6 +21,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.runtime.admission.CommandBody
 import me.ahoo.wow.runtime.admission.ServerCommandRequest
@@ -514,7 +515,8 @@ class NodeMetricsTest {
                 metrics.sample()
                 gauge(WowMetrics.FAILING_PARTITIONS.name, *board).assert().containsExactly(0.0)
 
-                // Advance once so checkpoint saves, then end crash-life and block restart checkpoint loads.
+                // Advance once so checkpoint saves under life-1, then end crash-life and block restart checkpoint loads.
+                // Use WaitPlan.COMMITTED so the trigger commit never waits on wow.snapshot while partition 0 restarts.
                 suspend fun commit(id: String) {
                     val result = restartNode.gateway.execute(
                         ServerCommandRequest(
@@ -523,14 +525,16 @@ class NodeMetricsTest {
                             "PlaceOrder",
                             CommandBody.of("""{"quantity":1}"""),
                             aggregateId = id,
+                            wait = WaitPlan.COMMITTED,
                         ),
                     )
-                    result.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+                    result.status.assert().describedAs("commit($id): error=${result.error}")
+                        .isEqualTo(CommandResult.Status.SUCCEEDED)
                 }
+                val baseCheckpoints = single.backends(SALES).checkpoints
                 commit("first-1")
                 eventually {
-                    restartNode.context(SALES).logGroups.first().subscriptions.positions()
-                        .any { it.subscription == BOARD && it.watermark >= 1L }
+                    (baseCheckpoints.loadCheckpoint(group, BOARD, 0)?.position ?: 0L) >= 1L
                 }
                 currentLife.set("life-2")
                 failCheckpointLoads.set(true)
