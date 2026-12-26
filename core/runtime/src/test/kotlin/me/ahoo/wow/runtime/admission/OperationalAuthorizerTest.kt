@@ -82,6 +82,30 @@ class OperationalAuthorizerTest {
             .decidesOperational.assert().isFalse()
     }
 
+    @Test
+    fun `an authorizer is operational-only when all it decides are the operational commands`() {
+        val authenticated = CommandAuthorizer.operationalAuthenticated()
+        val tenant = CommandAuthorizer.operationalTenant()
+        val pair = CommandAuthorizer.allOf(listOf(operators, tenant))
+        listOf(
+            operators,
+            authenticated,
+            tenant,
+            pair,
+            CommandAuthorizer.allOf(listOf(pair, authenticated)),
+        ).forEach { CommandAuthorizer.isOperationalOnly(it).assert().describedAs("$it").isTrue() }
+
+        val custom = CommandAuthorizer { _, _ -> Authorization.Allowed }
+        listOf(
+            CommandAuthorizer.ALLOW_ALL,
+            CommandAuthorizer.allOf(emptyList()),
+            custom,
+            CommandAuthorizer.allOf(listOf(operators, custom)),
+            CommandAuthorizer.allOf(listOf(operators, CommandAuthorizer.ALLOW_ALL)),
+            CommandAuthorizer.allOf(listOf(pair, CommandAuthorizer.allOf(listOf(tenant, custom)))),
+        ).forEach { CommandAuthorizer.isOperationalOnly(it).assert().describedAs("$it").isFalse() }
+    }
+
     @OptIn(ExperimentalWowApi::class)
     @Test
     fun `operationalAuthenticated allows authenticated callers and denies anonymous callers on operational actions`():

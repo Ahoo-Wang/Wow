@@ -1,0 +1,3 @@
+# CoSec's starter runs only in the tests that ask for it (CoSecStarterSwitch).
+org.springframework.boot.autoconfigure.AutoConfigurationImportFilter=\
+me.ahoo.wow.spring.boot.CoSecStarterSwitch

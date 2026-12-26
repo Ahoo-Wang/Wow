@@ -19,11 +19,11 @@ Wow 不认证终端用户。登录、令牌、限流、CORS 与对外的 TLS 归
 
 | 从哪里进来 | 凭什么认调用方 | 谁授权 |
 |---|---|---|
-| 公开端口 | `CallerResolver`。服务身份，以及 `Wow-Service`、`Wow-Call`、`Wow-Reveal` 三个请求头，一律 403 | 上面的授权器，没配的那一种放行；只有运维命令相反 |
+| 公开端口 | `CallerResolver`。服务身份，以及 `Wow-Service`、`Wow-Call`、`Wow-Reveal` 三个请求头，一律 403 | 上面的授权器。没配的那一种放行，只有运维命令相反；所以开发用的节点与 CoSec 判权之外，每一种由谁判都要写明，否则不启动 |
 | 内部端口 | 请求在 `Wow-Service` 里自报的服务名，只算声明 | 转发只收同一服务的节点，等待信号收任何报了服务名的。调用与读先查 `wow.callers.<service>`，[没列就放行](#wowcallers-没列就放行只有系统命令要点名)；再问授权器，服务以自己身份来的只有名字，没有角色。替用户来的，公开端口会拒绝的这里也拒绝。只有[问访问策略](10-data-access.md#聚合的访问策略只由拥有它的服务定别处照规则判或去问它)的不查名单，它带着用户的完整身份 |
 | 命令主题 | 记录里写的；谁能写，由主题的 ACL 定 | 以别的服务身份来的，只查同一份 `wow.callers`，不问授权器。标明替用户转来的，`@InternalCommand` 当作没有这个命令，其余照本服务端口的规矩准入，再授权一次。自己的、Saga 与定时发出的不问授权器：引出它们的已经判过。别的服务的 Saga 发来的不带调用方，连 `wow.callers` 与访问策略也不查，只有 ACL 拦着。`wow.ledger.*` 只收写明来自 ops 上下文 Saga 的，运维是谁由 ops 服务判过 |
 
-- 公开端口上由谁授权，服务自己配（`CommandAuthorizer`、`ReadAuthorizer`、`ServiceRouteAuthorizer`）；谁能碰整个租户，由解析器说。两样都要写明，不靠默认，见[准则](principles.md)第五条。
+- 公开端口上的命令、读取与 `@ServiceRoute` 各由谁授权，服务要写明，有四种说法：本服务的授权器（`CommandAuthorizer`、`ReadAuthorizer`、`ServiceRouteAuthorizer`）；本服务入口上的 CoSec；CoSec 网关（`wow.cosec.mode: gateway` 或 `cosec.pipeline.mode: gateway`）；对所有人开放，或由别的网关判，就把该类型的 `ALLOW_ALL` 注册为 bean。缺一样就拒绝启动，开发用的节点除外；没有 `@ServiceRoute` 的服务不问第三样。只管运维命令的授权器不算说过命令；自己的 `ReadAuthorizer` 由查询面来问，查询面开着才算数。谁能碰整个租户，由解析器说。两样都不靠默认，见[准则](principles.md)第五条；守住：`HostPublicPortAuthorizationTest`。
 - 执行命令或 `@ServiceRoute` 的 `POST` 必须写明 JSON 类型，没有正文也一样，否则 415。浏览器跨站发请求，不先预检的只有简单类型与没写类型的，防跨站靠的就是这一道。
 - 这一道和三个请求头的 403，只管 Wow 自己的路由。应用另写的路由要自己防跨站；控制器里要了 `Caller` 参数，或过滤器与自定义路由向宿主的 `PublicCallers` 问调用方，身份才照公开端口的规矩查。宿主装上的数据集 BFF 与 `platform/console-relay` 共用 `RelayedRequests`（拦截内部 `Wow-` 头并为正常与拒绝应答均附安全头）与 `IdentityRelaying.believesIdentity`。
 

@@ -16,6 +16,9 @@ package me.ahoo.wow.test.server
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.example.quickstart.BankServer
 import me.ahoo.wow.http.caller.CallerResolver
+import me.ahoo.wow.query.policy.ReadAuthorizer
+import me.ahoo.wow.runtime.admission.CommandAuthorizer
+import me.ahoo.wow.runtime.admission.ServiceRouteAuthorizer
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spring.boot.config.DevelopmentMode
@@ -38,11 +41,23 @@ import java.time.ZoneOffset
 @EnableAutoConfiguration
 class EmptyApp
 
-/** An application anonymous on purpose: the resolver a test server outside development needs (decision D301). */
+/**
+ * An application anonymous on purpose, open to everyone: the resolver (decision D301) and the authorizers a test server
+ * outside development needs.
+ */
 @Configuration(proxyBeanMethods = false)
 class AnonymousCallers {
     @Bean
     fun anonymousCallerResolver(): CallerResolver = CallerResolver.ANONYMOUS
+
+    @Bean
+    fun openCommands(): CommandAuthorizer = CommandAuthorizer.ALLOW_ALL
+
+    @Bean
+    fun openReads(): ReadAuthorizer = ReadAuthorizer.ALLOW_ALL
+
+    @Bean
+    fun openServiceRoutes(): ServiceRouteAuthorizer = ServiceRouteAuthorizer.ALLOW_ALL
 }
 
 class WowServerTest {

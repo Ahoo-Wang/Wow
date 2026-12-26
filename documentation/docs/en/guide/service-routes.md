@@ -157,7 +157,7 @@ object Refusals {
 
 ## Who may call it
 
-The edge authenticates the caller, resolves `Wow-Scope`, and evaluates registered `ServiceRouteAuthorizer` beans (first refusal wins; with none registered, any authenticated caller is allowed). Public-port requests carrying `Wow-Call` return `403 wow.auth.forbidden`. Under CoSec, routes are authorized as `<context>:<route>` ([Where CoSec decides](../operate/security#where-cosec-decides)).
+The edge authenticates the caller, resolves `Wow-Scope`, and evaluates registered `ServiceRouteAuthorizer` beans (first refusal wins). Outside a development profile, and unless CoSec decides the requests, a service with a `@ServiceRoute` registers one or does not start: `ServiceRouteAuthorizer.ALLOW_ALL` where its routes are open to everyone or another gateway decides them ([Say who authorizes](../operate/security#say-who-authorizes)). A node with none asks nobody, so any authenticated caller is allowed. Public-port requests carrying `Wow-Call` return `403 wow.auth.forbidden`. Under CoSec, routes are authorized as `<context>:<route>` ([Where CoSec decides](../operate/security#where-cosec-decides)).
 
 ## What the Manifest says
 

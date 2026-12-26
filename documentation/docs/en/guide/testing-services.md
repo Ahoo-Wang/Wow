@@ -30,7 +30,7 @@ private val server = wowServer<OrderingServer>(
 )
 ```
 
-- The fixture binds both ports on the loopback interface at free ports. That states nothing of development: a test server runs as its profiles say, as a deployment does. In a development profile (`dev`, as above) and without a store bean, the node runs on the memory backend, which serves the snapshot and events queries from memory unless `wow.query.memory.enabled` is `false`. Without one, it refuses what a deployment refuses: no durable backend, no `CallerResolver`, topics in memory.
+- The fixture binds both ports on the loopback interface at free ports. That states nothing of development: a test server runs as its profiles say, as a deployment does. In a development profile (`dev`, as above) and without a store bean, the node runs on the memory backend, which serves the snapshot and events queries from memory unless `wow.query.memory.enabled` is `false`. Without one, it refuses what a deployment refuses: no durable backend, no `CallerResolver`, [nothing saying who authorizes](../operate/security#say-who-authorizes), topics in memory.
 - It shortens the timeouts a node waits on at its close (`wow.cluster.drain-timeout`, `wow.subscription.stop-timeout`), so the shutdown between test classes is quick, and sets `wow.wait.max-timeout` to 15 seconds (`TEST_PROPERTIES`), so a command waiting on a longer chain of sagas answers `wow.wait.timeout` after 15 seconds unless `properties` raises it; `properties` also add the test's own, here `wow.timers.poll-interval=200ms`, which fires scheduled commands promptly.
 - The application's own settings shorten what the test waits for: here the payment grace period, two seconds instead of thirty minutes.
 

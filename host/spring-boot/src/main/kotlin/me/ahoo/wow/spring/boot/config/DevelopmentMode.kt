@@ -23,8 +23,8 @@ import org.springframework.core.env.Environment
  * Whether the node runs for development: a profile of `wow.dev-profiles` (`dev`, `local` by default) is in
  * effect, and for no other reason. It is the one exemption the host's safeguards share, so a laptop starts as it is
  * and a deployment cannot: `wow.backend=auto` falls back to memory, `wow.transport=auto` keeps the topics in the JVM,
- * and the public port serves without a `CallerResolver` bean, taking its callers from request headers. [reason] says
- * why, null outside development.
+ * and the public port serves without a `CallerResolver` bean, taking its callers from request headers, and without a
+ * statement of who authorizes what it serves. [reason] says why, null outside development.
  *
  * An address states nothing: a node whose `wow.internal.host` or `wow.node.address` is a loopback address, without
  * such a profile, is a deployment and refuses what a deployment refuses. A loopback port is reachable from its

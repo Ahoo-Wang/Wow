@@ -76,10 +76,10 @@ inline fun <reified App : Any> wowServer(
  * (`dev`) its test states, never by its loopback ports. In development it keeps its data in memory without a durable
  * backend, takes its callers from the development headers without a `CallerResolver`, and keeps its topics in its JVM
  * (`wow.transport=auto` with no transport configured). Without such a profile it refuses what a deployment refuses: no
- * durable backend, no `CallerResolver`, topics in memory. The kit adds no profile of its own. [topics] are those
- * topics, given, when a test writes to them before the node starts (another context's published stream, say) or
- * servers share them: the node takes them in place of its own, with `wow.transport=memory`, which only a development
- * node may, and leaves them open when it closes.
+ * durable backend, no `CallerResolver`, nothing saying who authorizes the public port, topics in memory. The kit adds
+ * no profile of its own. [topics] are those topics, given, when a test writes to them before the node starts (another
+ * context's published stream, say) or servers share them: the node takes them in place of its own, with
+ * `wow.transport=memory`, which only a development node may, and leaves them open when it closes.
  *
  * ```kotlin
  * val topics = InMemoryTopics().apply { publishStateEvent(orderRef, OrderStockConfirmed, state = orderState) }

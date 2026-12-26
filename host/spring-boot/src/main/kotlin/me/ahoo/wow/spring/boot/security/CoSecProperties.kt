@@ -79,8 +79,9 @@ class CoSecProperties {
          * where CoSec decides itself. A request-less command gets no objection; a caller of a request that is not
          * the principal CoSec authenticated for it is denied. True where CoSec does not decide the requests in the
          * service (behind a CoSec gateway, or with CoSec off), the node refuses to start. Off, and without a
-         * `CommandAuthorizer` of the application's, the command gateway allows every command that passed its
-         * route: behind a CoSec gateway, authorization is the gateway's.
+         * `CommandAuthorizer` of the application's, the command gateway allows every command that passed its route,
+         * where such a node starts: where CoSec decides the requests, at the service's entrance or at a CoSec
+         * gateway, and in development.
          */
         var enabled: Boolean = false
     }

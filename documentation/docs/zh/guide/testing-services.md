@@ -30,7 +30,7 @@ private val server = wowServer<OrderingServer>(
 )
 ```
 
-- 测试夹具会将公开端口和内部端口都绑定到回环地址的空闲端口。这本身不代表开发模式——测试服务器与生产部署一样，严格按照激活的 profile 运行。在开发 profile（如上例中的 `dev`）下且未定义存储 Bean 时，节点会使用内存后端，并在内存中提供快照与事件查询（除非将 `wow.query.memory.enabled` 设为 `false`）。若未激活开发 profile，它同样会拒绝生产环境不允许的配置（缺少持久后端、缺少 `CallerResolver`、使用内存主题等）。
+- 测试夹具会将公开端口和内部端口都绑定到回环地址的空闲端口。这本身不代表开发模式——测试服务器与生产部署一样，严格按照激活的 profile 运行。在开发 profile（如上例中的 `dev`）下且未定义存储 Bean 时，节点会使用内存后端，并在内存中提供快照与事件查询（除非将 `wow.query.memory.enabled` 设为 `false`）。若未激活开发 profile，它同样会拒绝生产环境不允许的配置（缺少持久后端、缺少 `CallerResolver`、[未说明由谁授权](../operate/security#say-who-authorizes)、使用内存主题等）。
 - 它会缩短节点关闭时的等待超时（`wow.cluster.drain-timeout`、`wow.subscription.stop-timeout`）以加快测试类切换，并将 `wow.wait.max-timeout` 设为 15 秒（`TEST_PROPERTIES`）——因此等待较长 Saga 链的命令超过 15 秒会返回 `wow.wait.timeout`，必要时可在 `properties` 中调大。`properties` 也可覆盖测试专用配置，例如这里用 `wow.timers.poll-interval=200ms` 让定时命令迅速触发。
 - 同时可以缩短业务自身的等待时间，例如此处将支付宽限期从 30 分钟缩短为 2 秒。
 

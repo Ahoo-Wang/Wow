@@ -241,6 +241,8 @@ internal class NodePublicPort {
      * gives them; the service routes the modules' model providers bind, each handler's instance its
      * bean, every call asked of the application's [ServiceRouteAuthorizer]s, and the handlers' commands sent through
      * the node's [CommandClient]; a failure of the application's own answered by its [ProblemMapper]s in their order.
+     * They are built once the application has stated who authorizes them ([PublicPortAuthorization]), after their
+     * callers are known.
      */
     @Bean
     @InternalWowApi
@@ -249,13 +251,13 @@ internal class NodePublicPort {
         node: ServiceNode,
         reads: StateReads,
         callers: CallerResolver,
+        authorization: PublicPortAuthorization,
         options: WowHttpOptions,
         queries: ObjectProvider<HttpQueries>,
         masks: PayloadMasks,
         routes: RoutesScope,
         models: WowModels,
         dependencies: Dependencies,
-        routeAuthorizers: ObjectProvider<ServiceRouteAuthorizer>,
         commands: ObjectProvider<CommandClient>,
         queryApi: ObjectProvider<NodeQueryApi>,
         mappers: ObjectProvider<ProblemMapper>,
@@ -273,7 +275,7 @@ internal class NodePublicPort {
             routes.scope,
             ServiceRoutes(
                 handlers = models.providers.flatMap { it.routes(dependencies) },
-                authorizers = routeAuthorizers.orderedStream().toList(),
+                authorizers = authorization.routes,
                 commands = commands.getIfAvailable(),
                 queries = queryApi.getIfAvailable(),
             ),

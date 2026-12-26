@@ -133,6 +133,7 @@ Kubernetes 为名为 `wow-<分组>` 的 Service 给 pod 的变量不受检查（
 | --- | --- | --- |
 | `DataSource` 或 `MongoClient` | 在内存中运行，并发出警告 | 拒绝启动 |
 | `wow.internal.host` | 内部端口绑定 `127.0.0.1` | 内部端口绑定本机名字解析到的地址，拒绝公网地址 |
+| 公开端口的命令、读取或服务路由由谁授权的说明 | 没有授权器的那一类放行，Wow 的运维命令除外 | 拒绝启动，除非由 CoSec 决定请求（[说明由谁授权](./security#say-who-authorizes)） |
 
 所以笔记本上不需要数据库，而生产节点没有数据库就无法启动。`wow.ddl: validate` 防止生产节点建表（[PostgreSQL](./postgresql#manage-the-schema)）。
 

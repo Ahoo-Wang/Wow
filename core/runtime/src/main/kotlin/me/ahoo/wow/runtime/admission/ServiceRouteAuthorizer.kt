@@ -50,8 +50,10 @@ class RouteAction @InternalWowApi constructor(
 /**
  * Decides whether a caller may call a service route, after authentication and before its request is decoded. The
  * rule is the [CommandAuthorizer]'s: a node's authorizers are all asked ([allOf]), the first
- * [Authorization.Denied] is the answer, and there is no abstaining. With none registered, every authenticated caller
- * may call the context's routes.
+ * [Authorization.Denied] is the answer, and there is no abstaining. Outside development, unless CoSec decides the
+ * requests, a Wow Spring Boot service with a `@ServiceRoute` declares a ServiceRouteAuthorizer bean or does not
+ * start: [ALLOW_ALL] where its routes are open to everyone or another gateway decides them. A node without one asks
+ * nobody, so every authenticated caller may call the context's routes.
  */
 fun interface ServiceRouteAuthorizer {
     suspend fun authorize(caller: Caller, action: RouteAction): Authorization

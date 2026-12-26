@@ -157,7 +157,7 @@ object Refusals {
 
 ## 谁可以调用 {#who-may-call-it}
 
-边缘层先完成调用方认证与 `Wow-Scope` 解析，再依次调用已注册的 `ServiceRouteAuthorizer` Bean（首个拒绝生效；未注册时允许任意已认证调用方访问）。公开端口上携带 `Wow-Call` 的请求会被拒绝并返回 `403 wow.auth.forbidden`。在 CoSec 中，服务路由的资源名为 `<context>:<route>`（[CoSec 决策点](../operate/security#where-cosec-decides)）。
+边缘层先完成调用方认证与 `Wow-Scope` 解析，再依次调用已注册的 `ServiceRouteAuthorizer` Bean（首个拒绝生效）。开发 profile 之外，且请求不由 CoSec 决定时，带 `@ServiceRoute` 的服务要注册一个，否则不启动：路由对所有人开放、或由别的网关决定时，注册 `ServiceRouteAuthorizer.ALLOW_ALL`（[说明由谁授权](../operate/security#say-who-authorizes)）。没有注册的节点谁也不问，任意已认证调用方都能访问。公开端口上携带 `Wow-Call` 的请求会被拒绝并返回 `403 wow.auth.forbidden`。在 CoSec 中，服务路由的资源名为 `<context>:<route>`（[CoSec 决策点](../operate/security#where-cosec-decides)）。
 
 ## Manifest 怎样描述它 {#what-the-manifest-says}
 

@@ -133,6 +133,7 @@ A few defaults relax in a development profile, `dev` or `local` (`wow.dev-profil
 | --- | --- | --- |
 | A `DataSource` or `MongoClient` | Runs in memory, with a warning | Refuses to start |
 | `wow.internal.host` | The internal port binds `127.0.0.1` | The internal port binds the address this host's name resolves to, and refuses a public one |
+| A statement of who authorizes the public port's commands, reads or service routes | A kind without an authorizer is allowed, except Wow's operational commands | Refuses to start, unless CoSec decides the requests ([Say who authorizes](./security#say-who-authorizes)) |
 
 So a laptop needs no database, and a production node cannot start without one. `wow.ddl: validate` keeps a production node from creating tables ([PostgreSQL](./postgresql#manage-the-schema)).
 

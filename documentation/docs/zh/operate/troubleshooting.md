@@ -31,6 +31,7 @@ outline: deep
 | 启动日志提示 | 原因 | 处置方式 |
 | --- | --- | --- |
 | No durable backend（没有持久后端） | 非开发 profile 下未提供 `DataSource` 或 `MongoClient` Bean | 配置 `spring.datasource.url`（类路径含 HikariCP）或 `spring.mongodb.uri`，提供存储 Bean，或显式设置 `wow.backend: memory` |
+| Nothing says who authorizes … of the public port（未说明公开端口由谁授权） | 非开发 profile 下，请求不由 CoSec 决定，且日志点名的某一类没有自己的授权器 Bean | 注册日志点名的 Bean（端口对所有人开放或由其他网关决定时，用该类型的 `ALLOW_ALL`），或交给 CoSec 决定（[说明由谁授权](./security#say-who-authorizes)） |
 | The service's name is no name its nodes can state on the internal port | `wow.service`（或 `spring.application.name`）含非法字符（仅允许字母、数字、`.`、`_`、`-`）、非字母数字开头或超过 253 字符 | 重命名服务，确保所有节点及对端 `wow.callers` 一致 |
 | Subscription group … has no checkpoint, while this store holds those of group … under another service's name | 服务曾以另一个名字在这个存储上运行，检查点和停放的聚合都存在那个名字下 | 以旧名字启动：`wow.service`（没有时为 `spring.application.name`）和构建里的 `wow { service }` 都用它；新服务使用自己的存储（[配置服务](./configuration#what-must-match-across-nodes)） |
 | Unknown Wow configuration keys | `wow` 下存在拼错键（含任意大小写/环境变量形式 `Wow.…`、`wow_…`）、历史废弃键，或类路径缺少对应模块 | 修正键名、按日志链接迁移新键，或引入缺失模块（[配置服务](./configuration#keys-are-checked)） |

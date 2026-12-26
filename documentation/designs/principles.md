@@ -69,7 +69,7 @@
 
 ## 第五条　隔离
 
-- 〔由授权定〕公开端口上的命令、读取与自定义路由，各由谁授权，服务要说明：本服务的授权器、本服务入口上的 CoSec、网关，或对所有人开放。只管运维命令的授权器不算说过。缺一样就拒绝启动，开发配置除外。`wow.cosec.mode: gateway`，或 CoSec 已在本服务入口上裁决，三样都算说过。守 `OperationalAuthorizationTest`（只管运维命令）。缺▲ 每种路由各一例，四种声明与没说都试。
+- 〔由授权定〕公开端口上的命令、读取与自定义路由，各由谁授权，服务要说明：本服务的授权器、本服务入口上的 CoSec、网关，或对所有人开放。只管运维命令的授权器不算说过。缺一样就拒绝启动，开发配置除外。`wow.cosec.mode: gateway`，或 CoSec 已在本服务入口上裁决，三样都算说过。守 `OperationalAuthorizationTest`（只管运维命令）、`HostPublicPortAuthorizationTest`（每种路由，四种声明与没说）。
   解：内部端口由网络策略守（宪法的前提），调用名单是另加的防护，不列不算违反。
 - 〔认定的为准〕身份与应用名来自宿主配置的解析器，来源地址来自连接或宿主信任的代理；请求自己写的一律不信。生产环境没说身份从哪来，就拒绝启动。守 `HostCallerResolverRequiredTest` `PublicRouteParametersTest` `RequestFactsRoutesTest`。
   解：开发配置信任请求头里的身份，是宿主选的，只在写明的开发配置里成立。
