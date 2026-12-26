@@ -368,6 +368,24 @@ describe('query clients', () => {
     expectTypeOf(sort).toExtend<FieldSortDescriptor>();
   });
 
+  it('says that a dataset leaves out small groups, and says nothing where it leaves out none (#10806)', async () => {
+    const answers = [{ hidesGroups: true }, {}];
+    stubFetch(() =>
+      jsonResponse({ model: 'dataset', fields: [], analysis: answers.shift() }),
+    );
+    const sales = new DatasetClient(client()).dataset(
+      'eshop-ordering',
+      'sales',
+    );
+    const read = async () => {
+      const answer = await sales.describe();
+      return answer.notModified || answer.descriptor.analysis.hidesGroups;
+    };
+    expect(await read()).toBe(true);
+    expect(await read()).toBeUndefined();
+    expectTypeOf(read).returns.resolves.toEqualTypeOf<boolean | undefined>();
+  });
+
   it('answers a descriptor without an ETag', async () => {
     stubFetch(() => jsonResponse({ model: 'events' }));
     expect(await new EventQueryClient(PRODUCT, client()).describe()).toEqual({

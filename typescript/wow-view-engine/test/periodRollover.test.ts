@@ -45,6 +45,7 @@ import {
 import {
   AggregationDateUnit,
   AggregationGroupType,
+  FilterOperator,
 } from '@ahoo-wang/wow-client/dsl';
 
 /**
@@ -57,12 +58,12 @@ import {
  * along them.
  */
 
-const DAY: AnalysisGroup = {
+const DAY = {
   type: AggregationGroupType.DATE_HISTOGRAM,
   field: 'createdAt',
   alias: 'day',
   unit: AggregationDateUnit.DAY,
-};
+} satisfies AnalysisGroup;
 
 const day = (n: number) => Date.UTC(2026, 8, n);
 
@@ -136,17 +137,57 @@ describe('periodRollover', () => {
     expect(periodRollover(plain, [{ orders: 3 }], context)).toBeUndefined();
     expect(periodRollover(analysisConfig(), ROWS, context)).toBeUndefined();
   });
+
+  it('counts a day under way that the source may have hidden (#10806)', () => {
+    // The source was to fill the days in, and dropped today with the ones
+    // it hides: the card still ends in today, and so must be asked again.
+    const rows = ROWS.slice(1);
+    const hiding = { ...context, hidesGroups: true };
+    expect(periodRollover(lastWeek(), rows, hiding)).toBe(LEFT);
+    expect(periodRollover(lastWeek(), rows, context)).toBeUndefined();
+  });
+
+  it('counts it where the question has no date to start at either (#10806)', () => {
+    const rows = ROWS.slice(1);
+    const hiding = { ...context, hidesGroups: true };
+    expect(periodRollover(card(), rows, hiding)).toBe(LEFT);
+    expect(periodRollover(card(), [], hiding)).toBe(LEFT);
+    expect(periodRollover(card(), rows, context)).toBeUndefined();
+  });
 });
 
+/** The card over 「近 7 天」, its days filled in by the source. */
+function lastWeek(): AnalysisViewConfig {
+  return {
+    ...card(),
+    groups: [{ ...DAY, dense: true }],
+    filter: {
+      op: 'and',
+      children: [
+        {
+          field: 'createdAt',
+          operator: FilterOperator.BETWEEN,
+          value: { type: 'relative', amount: 7, unit: 'day' },
+        },
+      ],
+    },
+  };
+}
+
 /** A card opened in a data view, on a clock the test turns. */
-function openCard(config: AnalysisViewConfig = card()) {
+function openCard(
+  config: AnalysisViewConfig = card(),
+  answer: readonly RecordData[] = ROWS,
+  hidesGroups = false,
+) {
   const clock = testEnvironment();
   const aggregate = vi.fn(() =>
-    Promise.resolve({ rows: ROWS.map(row => ({ ...row })) }),
+    Promise.resolve({ rows: answer.map(row => ({ ...row })) }),
   );
+  const daily = dailyOrdersDefinition();
   const runtime = dataViewRuntime({
     id: 'card',
-    definition: dailyOrdersDefinition(),
+    definition: { ...daily, analysis: { ...daily.analysis!, hidesGroups } },
     config,
     title: 'Orders a day',
     scope: 'personal',
@@ -176,6 +217,20 @@ describe('a card asked again when its period ends', () => {
     expect(aggregate).toHaveBeenCalledTimes(2);
     runtime.dispose();
   });
+
+  it.each([
+    ['over a week', lastWeek()],
+    ['with no date to start at', card()],
+  ])(
+    'asks it again where the source may have hidden the day under way, %s',
+    async (_, config) => {
+      const { runtime } = openCard(config, ROWS.slice(1), true);
+      runtime.apply();
+      await nextTask();
+      expect(runtime.rolloverAt()).toBe(day(17));
+      runtime.dispose();
+    },
+  );
 
   it('waits while the page is hidden, and asks once it is shown', async () => {
     const { runtime, clock, aggregate } = openCard();

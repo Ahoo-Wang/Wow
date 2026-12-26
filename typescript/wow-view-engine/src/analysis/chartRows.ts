@@ -341,15 +341,18 @@ export function measuredRows(
  * it is 0 — rather than records the query left out, which nobody can put a
  * number on. `at` is the missing group's values by alias, as far as known.
  *
- * A row is left out by two things. `having` (「只保留」) drops groups by
- * their numbers, so under it nothing absent is known to be empty. The limit
- * cuts the rows at the end of the view's sort: a result shorter than the
- * limit is every group there is, and one that fills it may have lost rows —
- * but only past its last row in the sort's leading dimension, so a group
- * whose leading value comes before that row's, in the sort's own direction,
- * is still whole. Sorted by day, newest first, thirty days of a longer
- * history are thirty whole days, and a day between two of them with no row
- * is a day with no records.
+ * A row is left out by three things. `having` (「只保留」) drops groups by
+ * their numbers, so under it nothing absent is known to be empty. Nor is
+ * anything over a source that hides the groups of few records
+ * (`hidesGroups`, a dataset policy its descriptor tells): it leaves out a
+ * group it hides and one with no records alike (#10806). The limit cuts the
+ * rows at the end of the view's sort: a result shorter than the limit is
+ * every group there is, and one that fills it may have lost rows — but only
+ * past its last row in the sort's leading dimension, so a group whose
+ * leading value comes before that row's, in the sort's own direction, is
+ * still whole. Sorted by day, newest first, thirty days of a longer history
+ * are thirty whole days, and a day between two of them with no row is a day
+ * with no records.
  *
  * "Before" is the source's order. A leading value some row holds is before
  * the edge exactly when it is not the edge's: the rows came back in that
@@ -366,8 +369,9 @@ export function measuredRows(
 export function absenceReader(
   config: AnalysisViewConfig,
   rows: readonly RecordData[],
+  hidesGroups: boolean,
 ): (at: Readonly<Record<string, unknown>>) => boolean {
-  if (narrowsGroups(config)) return () => false;
+  if (hidesGroups || narrowsGroups(config)) return () => false;
   const limit = config.limit;
   if (Number.isInteger(limit) && rows.length < limit) return () => true;
   const sort = config.sort[0];

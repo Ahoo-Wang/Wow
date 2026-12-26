@@ -46,11 +46,10 @@ import {
 } from './currency.js';
 
 /**
- * Why a derived series cannot be computed over this result. Wow's
- * aggregation has no window functions, so a trend, a moving average and a
- * running total are computed here over the rows that came back — and over
- * rows that are not the whole time axis they are silently wrong. A wrong
- * running total is worse than none, so the kernel draws none and says why:
+ * Why a derived series cannot be computed over this result. A line the
+ * source did not compute (D87) is computed here over the rows that came
+ * back, and over rows that are not the whole axis it is silently wrong. A
+ * wrong line is worse than none, so the kernel draws none and says why:
  *
  * - `split`: a split draws a series per value, and a computed line over one
  *   of them in the foreground's dashes could not say which it follows.
@@ -58,12 +57,13 @@ import {
  *   a trend and a moving average.
  * - `not-sorted`: a running total or share along categories is a Pareto
  *   only in the order of the metric it follows (D38): the result must be
- *   sorted by that metric first; in any other order it is a sum in an order
- *   nobody chose.
+ *   sorted by that metric first, or it is a sum in an order nobody chose.
  * - `shares`: the chart is stacked to 100%, its axis a scale of shares; a
  *   running total of shares is nothing.
  * - `narrowed`: 「只保留」 dropped groups by their numbers.
  * - `cut-short`: the rows are the first N groups of more.
+ * - `hidden`: the source leaves out the groups of few records (#10806), and
+ *   a running total or share would lack what they hold.
  * - `holes`: the axis has a gap nobody can put a number on — a bucket the
  *   rows lack that is not known to be empty, or buckets the zone could not
  *   step (`CartesianData.timeline` absent).
@@ -72,9 +72,8 @@ import {
  *   running total, a share, a moving average, a trend over money whose
  *   currency each record holds, a yen day beside a dollar day — adds what
  *   does not add (`currenciesAcross`).
- * - `negative`: a running share over a metric with negative group values has
- *   a net whole, so Pareto shares pass 100% or turn negative and do not hold
- *   (#8122).
+ * - `negative`: a running share over negative group values has a net whole,
+ *   so its shares pass 100% or turn negative and do not hold (#8122).
  * - `too-few`: fewer measured points than the line needs (two for a trend,
  *   the window for a moving average).
  * - `unsupported`: an earlier period's value (D88) the source does not
@@ -87,6 +86,7 @@ export type DerivedGap =
   | 'shares'
   | 'narrowed'
   | 'cut-short'
+  | 'hidden'
   | 'holes'
   | 'not-additive'
   | 'negative'
@@ -139,10 +139,9 @@ function derivedKey(
 
 /**
  * Why `derived` cannot be drawn over `data`, or `undefined` when it can.
- * `cutShort` is whether the rows are the first groups of more
- * (`AnalysisProjection.truncated` or `atLimit`). The reasons are checked in the
- * order a reader fixes them: the chart's shape first, then the question,
- * then what came back.
+ * `cutShort` is whether the rows are the first groups of more (`truncated`
+ * or `atLimit`). The reasons are checked in the order a reader fixes them:
+ * the chart's shape first, then the question, then what came back.
  *
  * `server` is the line Wow computed over every group (D87), by x: neither
  * 「只保留」 nor a cut is a reason; a running line draws across missing
@@ -177,6 +176,7 @@ export function derivedGap(
   if (isPrevious(derived.kind)) return server ? undefined : 'unsupported';
   if (!server && narrowsGroups(config)) return 'narrowed';
   if (!server && cutShort) return 'cut-short';
+  if (!server && running && data.hidesGroups) return 'hidden';
   const values = data.points.map(point => point.values[derived.metric]);
   const unmeasured = values.some(value => typeof value !== 'number');
   const holes = server
@@ -496,7 +496,7 @@ export function deriveLines(
   const gaps: CartesianGap[] = [];
   const spec = config.chart.cartesian;
   if (!spec?.derived?.length) return { lines, gaps };
-  const absent = absenceReader(config, rows);
+  const absent = absenceReader(config, rows, data.hidesGroups === true);
   const empty = (at: unknown) => absent({ [spec.x]: at });
   for (const derived of spec.derived) {
     const window =

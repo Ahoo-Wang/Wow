@@ -13,7 +13,11 @@
 
 import type { AggregationGroupType } from '@ahoo-wang/wow-client/dsl';
 import { AGGREGATION_LIMITS } from '@ahoo-wang/wow-client/dsl';
-import { DATE_PART_DOMAINS, AggregationGroupTypes } from '../model/index.js';
+import {
+  AggregationGroupTypes,
+  DATE_PART_DOMAINS,
+  SortDirections,
+} from '../model/index.js';
 import type { AnalysisGroup, AnalysisViewConfig } from '../model/index.js';
 import { readInstant, type DateInstant } from '../filter/index.js';
 import {
@@ -163,6 +167,21 @@ export function forwardInTime<T>(
 }
 
 /**
+ * `config` with no group filled by the source (`dense`), as the answer of a
+ * source that hides the groups of few records reads: it leaves out the empty
+ * buckets it filled with the hidden ones, so the rows hold none, and its
+ * holes are the kernel's to place (`withoutHoles`), each not known (#10806).
+ */
+export function unfilled(config: AnalysisViewConfig): AnalysisViewConfig {
+  return {
+    ...config,
+    groups: config.groups.map(group =>
+      'dense' in group ? { ...group, dense: false } : group,
+    ),
+  };
+}
+
+/**
  * The most buckets a filled time axis runs to: as many as a `dense` query
  * could have answered. Past it the rows are left as they came rather than
  * padded into an axis no source would return.
@@ -193,10 +212,13 @@ const MAX_RUN = AGGREGATION_LIMITS.MAX_LIMIT;
  *
  * Given a `window` — the instants `[from, to)` the question was over — the
  * run reaches out to the buckets holding its two ends as well, so a quiet
- * first or last day is a day too. It is the caller's to pass one only when a
- * bucket the rows lack there is known to be empty. With a window one bucket,
- * or none, is an axis already; with none there is no key to write a hole
- * like, and a hole is the epoch milliseconds a Wow histogram answers with.
+ * first or last day is a day too. It is the caller's to pass one only when
+ * the question dropped no bucket there itself (`knownWindow`). With a window
+ * one bucket, or none, is an axis already; with none there is no key to
+ * write a hole like, and a hole is the epoch milliseconds a Wow histogram
+ * answers with. A window with no `from` says only where the run ends: it
+ * starts at the first bucket that came back, or, with none, is its last
+ * bucket alone.
  */
 export function withoutHoles<T>(
   items: readonly T[],
@@ -215,7 +237,8 @@ export function withoutHoles<T>(
     if (instant) timed.push({ item, key, instant });
     else untimed.push(item);
   }
-  const edges = window && window.to > window.from ? window : undefined;
+  const edges =
+    window && window.to > (window.from ?? -Infinity) ? window : undefined;
   if (!edges && timed.length < 2) return [...items];
 
   const sample = timed.length > 0 ? timed[0] : undefined;
@@ -230,9 +253,11 @@ export function withoutHoles<T>(
   // names the day the zone's clock shows, read at UTC.
   const onAxis = (ms: number) =>
     bucketStart(group.unit, wallClock ? wallClockAt(ms, cut) : ms, zone);
-  const ends = edges ? [onAxis(edges.from), onAxis(edges.to - 1)] : [];
-  const first = Math.min(...byMs.keys(), ...ends);
-  const last = Math.max(...byMs.keys(), ...ends);
+  const from = edges?.from === undefined ? [] : [onAxis(edges.from)];
+  const end = edges ? [onAxis(edges.to - 1)] : [];
+  const starts = [...byMs.keys(), ...from];
+  const first = Math.min(...(starts.length > 0 ? starts : end));
+  const last = Math.max(...starts, ...end);
 
   const run: number[] = [];
   for (let start = first; start <= last;) {
@@ -254,26 +279,49 @@ export function withoutHoles<T>(
   ];
 }
 
-/** Instants `[from, to)` in epoch milliseconds: what a question was over. */
+/**
+ * Instants `[from, to)` in epoch milliseconds: what a question was over.
+ * Without `from`, where it starts is not known.
+ */
 interface TimeWindow {
-  from: number;
+  from?: number;
   to: number;
 }
 
 /**
- * The window a time axis runs to, when every bucket of it the rows lack is
- * known to have had no records: what the conditions pin on the axis's field
- * — a view's own 「近 30 天」, or the window a board anchored it to, which
- * reaches it as a condition too — read at the moment the question was
- * asked, and never past that moment's bucket, since a day that has not come
- * yet had no records only so far.
+ * Whether the rows run latest first on the time axis `x` — the view sorted
+ * by it descending before anything else — so a limit cuts the earliest
+ * buckets off and never the latest. Any other order, cut short, may have
+ * left the latest out.
+ */
+export function latestFirst(config: AnalysisViewConfig, x: string): boolean {
+  const first = Array.isArray(config.sort) ? config.sort[0] : undefined;
+  return first?.alias === x && first.direction === SortDirections.DESC;
+}
+
+/**
+ * The window a time axis runs to, when no bucket of it was dropped by the
+ * question itself: what the conditions pin on the axis's field — a view's
+ * own 「近 30 天」, or the window a board anchored it to, which reaches it as
+ * a condition too — read at the moment the question was asked, and never
+ * past that moment's bucket, since a day that has not come yet had no
+ * records only so far.
  *
- * Known empty is the whole result's to say (D14, `absenceReader`): no
- * 「只保留」 to have dropped a bucket by its numbers, and fewer rows than the
- * limit, so none was cut off an end. Otherwise, or with no moment to read
- * the conditions at, or no lower bound to start from, there is no window,
- * and the axis runs between the buckets that came back. A trend card's
- * sparkline (D39) and a chart's time axis ask the same question here.
+ * The question drops one by 「只保留」, by its numbers, and by the limit,
+ * off an end (D14): under the first, or with as many rows as the limit, or
+ * with no moment to read the conditions at, or no lower bound to start
+ * from, there is no window, and the axis runs between the buckets that came
+ * back. A trend card's sparkline (D39) and a chart's time axis ask the same
+ * question here.
+ *
+ * What a bucket the rows lack there holds is `absenceReader`'s to say: a
+ * known 0, or, over a source that hides the groups of few records, nothing.
+ * That axis runs to the window all the same (#10806): were it to stop at
+ * the buckets that came back, a hidden last day would make the one before
+ * it read as the latest. Over such a source (`hidesGroups`) it therefore
+ * runs to the window's end wherever the limit cut no bucket off there: with
+ * no lower bound too, or with the earliest buckets cut off (`latestFirst`).
+ * Where it starts is then not known, and the window has no `from`.
  */
 export function knownWindow(
   axis: DateGroup,
@@ -281,13 +329,18 @@ export function knownWindow(
   rows: number,
   now: Date | undefined,
   timeZone: string,
+  hidesGroups = false,
 ): TimeWindow | undefined {
   if (!now || narrowsGroups(config)) return undefined;
-  if (!Number.isInteger(config.limit) || rows >= config.limit) return undefined;
-  const { from, to } = configWindow(config, axis.field, now, timeZone);
-  if (from === null) return undefined;
+  if (!Number.isInteger(config.limit)) return undefined;
+  const whole = rows < config.limit;
+  const window = configWindow(config, axis.field, now, timeZone);
   const asked = now.getTime() + 1;
-  return { from, to: to === null ? asked : Math.min(to, asked) };
+  const to = window.to === null ? asked : Math.min(window.to, asked);
+  if (whole && window.from !== null) return { from: window.from, to };
+  return hidesGroups && (whole || latestFirst(config, axis.alias))
+    ? { to }
+    : undefined;
 }
 
 /**
@@ -385,6 +438,7 @@ export function cutPeriodBuckets(
   rowCount: number,
   timeZone: string,
   now: Date | undefined,
+  hidesGroups = false,
 ): unknown[] {
   const group = timeGroup(config, alias);
   if (!group || !now) return [];
@@ -392,7 +446,14 @@ export function cutPeriodBuckets(
   if (window.from === null && window.to === null) return [];
   const same = (key: unknown) => key;
   const unique = forwardInTime([...new Set(keys)], same);
-  const known = knownWindow(group, config, rowCount, now, timeZone);
+  const known = knownWindow(
+    group,
+    config,
+    rowCount,
+    now,
+    timeZone,
+    hidesGroups,
+  );
   const stepped = withoutHoles(unique, same, group, timeZone, same, known);
   return stepped.filter(key => {
     const span = bucketSpan(group, key, timeZone, now, window);

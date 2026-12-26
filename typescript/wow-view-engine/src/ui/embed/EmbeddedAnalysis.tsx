@@ -31,6 +31,7 @@ import {
 } from '../analysis/DrillMenu.js';
 import { AnalysisEmpty } from '../analysis/EmptyResult.js';
 import { useHeaderSort } from '../analysis/headerSort.js';
+import { drawnResult, groupsLeftOut } from '../analysis/resultDrawn.js';
 import { AppliedBar } from '../filter/AppliedBar.js';
 import { Skeleton } from '../components/skeleton.js';
 import { QueryStrip } from '../kit/StatusStrip.js';
@@ -103,7 +104,8 @@ export function EmbeddedAnalysis({
   if (failed && !view)
     body = <QueryStrip error={error} stale={false} onRetry={retry} />;
   else if (!view) body = <Skeleton className="fve:h-24 fve:w-full" />;
-  else
+  else {
+    const drawn = drawnResult(view, analysis.layout, chartData);
     body = (
       <>
         <QueryStrip
@@ -124,14 +126,14 @@ export function EmbeddedAnalysis({
           data-stale={analysis.stale || undefined}
           className={cn('fve:flex fve:min-w-0 fve:flex-col', STALE)}
         >
-          {view.rows.length === 0 ? (
-            <AnalysisEmpty />
-          ) : analysis.layout === 'chart' && chartData ? (
+          {drawn.kind === 'empty' ? (
+            <AnalysisEmpty hidesGroups={view.hidesGroups} />
+          ) : drawn.kind === 'chart' ? (
             <AnalysisChart
-              data={chartData}
+              data={drawn.data}
               spec={chart}
               columns={view.schema ?? view.columns}
-              cutShort={view.truncated || view.atLimit !== undefined}
+              {...groupsLeftOut(view)}
               onPick={onPick}
               menuOpen={followUp !== null && pick !== null}
               pressHint={pressable}
@@ -157,6 +159,7 @@ export function EmbeddedAnalysis({
         )}
       </>
     );
+  }
 
   return (
     <>

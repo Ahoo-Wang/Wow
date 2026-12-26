@@ -211,6 +211,7 @@ interface AnalysisCapability {
     // (undocumented)
     having?: boolean;
     havingMetrics?: AnalysisMetric['type'][];
+    hidesGroups?: boolean;
     // (undocumented)
     limits?: AnalysisLimits;
     metricSort?: boolean;

@@ -194,6 +194,11 @@ export interface AnalysisInspectOutput extends ViewInspectBase {
     readonly truncated: boolean;
     readonly atLimit: number | null;
     readonly narrowed: boolean;
+    /**
+     * The source leaves groups of few records out: one missing here is not
+     * known to have none, so it is never to be told as 0.
+     */
+    readonly hidesGroups: boolean;
     readonly totals: ToolJsonObject | null;
     readonly overall: ToolJsonObject | null;
     readonly resultIssues: readonly ToolJsonObject[];

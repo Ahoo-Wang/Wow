@@ -69,8 +69,9 @@ interface BesideCompile {
  * currency companions or record counts asked beside it. A companion whose
  * three metrics would exceed either the remaining filter-node budget or
  * `maxMetrics` is omitted, and `currencyIssues` flags its metric unchecked. A
- * policy on small groups counts on its own beside every metric and is told by
- * no descriptor, so there it may be for the counts too (kernels.md).
+ * source that hides the groups of few records (`hidesGroups`) answers for
+ * none that way: it leaves the group out, and a count would only take the
+ * room its own counts need beside every metric (kernels.md).
  */
 export function askedBeside(
   definition: DataViewDefinition,
@@ -98,7 +99,7 @@ export function askedBeside(
     metrics.push(...compiled);
     money.add(companion.metric);
   }
-  if (capability?.count && answersForNone(groups)) {
+  if (capability?.count && !capability.hidesGroups && answersForNone(groups)) {
     for (const count of recordCounts(config).hidden) {
       const compiledCount = compile.compileMetric(count);
       const weight = metricNodes(compiledCount);

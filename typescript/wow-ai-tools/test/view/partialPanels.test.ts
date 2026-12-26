@@ -14,7 +14,7 @@
 /**
  * A board panel's `dataSummary` in `view_inspect` says in what it is not the
  * whole or the exact answer: a bound, a page, a cut, an estimate, a period
- * under way (#10679).
+ * under way (#10679), groups its source leaves out (#10806).
  */
 
 import {
@@ -42,6 +42,7 @@ import {
 } from '@ahoo-wang/wow-view-engine';
 import { expect, describe, it } from 'vitest';
 import type { ToolJsonObject } from '../../src/core/contract.js';
+import { GROUPS_HIDDEN } from '../../src/core/groupsHidden.js';
 import {
   createViewEngineTools,
   createViewToolRegistry,
@@ -57,6 +58,7 @@ import {
   testEnvironment,
   testSource,
 } from '../fixtures.js';
+import { describing } from './hidingFixture.js';
 
 const pii = { level: 'pii', comparable: true } as const;
 const JULY = '2026-07-01T00:00:00.000Z';
@@ -252,6 +254,7 @@ async function panelOf(
   return {
     summary: panel!.dataSummary as ToolJsonObject,
     detail: out.panelDetail as ToolJsonObject,
+    warnings: (out.warnings ?? []) as readonly string[],
   };
 }
 
@@ -434,13 +437,35 @@ describe('an analysis panel', () => {
     expect(summary).toMatchObject({ narrowed: true, approximate: ['p95'] });
   });
 
+  it.each([true, false])(
+    'says whether a group it lacks may have been left out: %s',
+    async hides => {
+      const { summary, detail, warnings } = await panelOf(analysisConfig(), {
+        ...answers(byWarehouse(2)),
+        ...describing(hides),
+      });
+      expect(summary).toMatchObject({ rowCount: 2, truncated: false });
+      expect(summary.hidesGroups).toBe(hides ? true : undefined);
+      expect(detail).toMatchObject({ result: { hidesGroups: hides } });
+      // Of the board, and of the panel alone.
+      for (const said of [warnings, detail.warnings ?? []])
+        expect(JSON.stringify(said).includes(GROUPS_HIDDEN)).toBe(hides);
+    },
+  );
+
   it('says nothing of what does not hold', async () => {
     const { summary } = await panelOf(
       byMonth('createdAt'),
       answers(MONTHS.slice(0, 1)),
     );
     expect(summary).toMatchObject({ truncated: false, atLimit: null });
-    for (const mark of ['narrowed', 'approximate', 'unfinished', 'cutPeriods'])
+    for (const mark of [
+      'narrowed',
+      'hidesGroups',
+      'approximate',
+      'unfinished',
+      'cutPeriods',
+    ])
       expect(summary).not.toHaveProperty(mark);
   });
 

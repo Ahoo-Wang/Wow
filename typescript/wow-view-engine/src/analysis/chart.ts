@@ -22,7 +22,7 @@ import type { MapData } from './map.js';
 import type { HierarchyData, SankeyData } from './hierarchy.js';
 import type { MetricCardData } from './metricCard.js';
 import type { ParallelData, RadarData } from './profiles.js';
-import { hostTimeZone } from './timeAxis.js';
+import { hostTimeZone, unfilled } from './timeAxis.js';
 import type { CalendarData, ThemeRiverData } from './timeCharts.js';
 import type { TreemapData } from './treemap.js';
 import type { WaterfallData } from './waterfall.js';
@@ -165,6 +165,13 @@ export interface ShapeContext {
    */
   cutShort?: boolean;
   /**
+   * The source leaves the groups of few records out of its answers
+   * (`AnalysisProjection.hidesGroups`): a group the rows lack is not known to
+   * have had no records (`absenceReader`), so nothing is drawn as 0 for it.
+   * Left out, it leaves none out.
+   */
+  hidesGroups?: boolean;
+  /**
    * The rows of the query grouped by a split chart's axis alone
    * (`AnalysisProjection.splitWhole`): what a split past the palette folds its
    * rest into 「其他」 against (D33 Q56). Left out, nothing is folded.
@@ -212,7 +219,7 @@ export function shapeChart(
   const chart = config.chart;
   const timeZone = context.timeZone ?? hostTimeZone();
   return familyRules(chart.type)?.shape(chart, {
-    config,
+    config: context.hidesGroups ? unfilled(config) : config,
     rows,
     totals,
     context,

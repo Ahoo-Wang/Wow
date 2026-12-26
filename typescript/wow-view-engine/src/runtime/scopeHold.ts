@@ -13,6 +13,7 @@
 
 import {
   listParam,
+  type DataViewDefinition,
   type FieldDefinition,
   type FilterTree,
   type Issue,
@@ -72,6 +73,32 @@ export function shouldRunAfterRenarrow(
     state.result === null &&
     state.query.requestId === undefined
   );
+}
+
+/**
+ * State patch applied when a newer descriptor says otherwise of hidden groups
+ * than the one an analysis was asked under (`AnalysisCapability.hidesGroups`,
+ * #10806): the answer on screen, or on its way, read each group it lacks by
+ * the old word — as 0 where it is not known — so it is dropped, and asked
+ * again as one never run is (`shouldRunAfterRenarrow`). `null` where the word
+ * stands, for a record view, and for an analysis nobody has asked yet.
+ */
+export function misreadGroups(
+  before: Pick<DataViewDefinition, 'analysis'>,
+  now: Pick<DataViewDefinition, 'analysis'>,
+  state: {
+    readonly applied: { readonly kind: string };
+    readonly result: unknown;
+    readonly query: Pick<ViewQueryState, 'status'>;
+  },
+): { result: null; query: ViewQueryState } | null {
+  const moved =
+    (before.analysis?.hidesGroups === true) !==
+    (now.analysis?.hidesGroups === true);
+  const answered = state.result !== null || state.query.status === 'loading';
+  return moved && answered && state.applied.kind === 'analysis'
+    ? { result: null, query: IDLE }
+    : null;
 }
 
 /**

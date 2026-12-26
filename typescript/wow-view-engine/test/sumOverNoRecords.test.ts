@@ -328,6 +328,8 @@ describe('a period the source fills', () => {
   it.each<[string, Partial<NonNullable<DataViewDefinition['analysis']>>]>([
     ['at the limit of its metrics', { limits: { maxMetrics: 2 } }],
     ['of a source that offers no count', { count: false }],
+    // Its answer holds no group of no records, so none is asked for (#10806).
+    ['of a source that hides small groups', { hidesGroups: true }],
   ])(
     'has no number where nobody can say it had no orders: %s',
     async (_where, analysis) => {

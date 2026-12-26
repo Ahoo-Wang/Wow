@@ -40,6 +40,7 @@ import {
   withoutHoles,
 } from './timeAxis.js';
 import { bucketReach } from './metricWindow.js';
+import type { ShapeContext } from './chart.js';
 import { deriveLines, type CartesianGap, type DerivedLine } from './derived.js';
 import {
   placeLines,
@@ -151,6 +152,13 @@ export interface CartesianData {
    * reading. Absent where every series has a colour of its own.
    */
   crowded?: true;
+  /**
+   * The source leaves out the groups of few records
+   * (`ShapeContext.hidesGroups`), so what the rows lack is not known: no
+   * value here is `filled`, and a running line, which adds up every group,
+   * is not drawn (`DerivedGap`, `hidden`). Absent where it leaves none out.
+   */
+  hidesGroups?: true;
 }
 
 /** Whether the metric `alias` names adds up, so a group of nothing is 0. */
@@ -166,15 +174,16 @@ function adds(config: AnalysisViewConfig, alias: string): boolean {
  * 「华东 has no 已取消」 is a count of zero, and left out it drew as no data,
  * a stacked area of lone dots floating at the stack's height — and nothing
  * otherwise: an average of no records is no number, and a combination the
- * limit or 「只保留」 cut is not known to be empty. A time x runs without
- * holes (`withoutHoles`), each hole filled by the same rule — and out to
- * the window its conditions pin on the axis's field, when the result is
- * whole (`knownWindow`, the trend card's rule): 「近 30 天」 with no records
- * on the first five is thirty days, the first five known zeros, not an axis
- * that starts on the sixth. A split fills each of its series there, one
- * combination at a time, as it does between the buckets. The spec's
- * `missing: 'gap'` fills every one of them with nothing instead; the holes
- * still stand on the axis, where their time is.
+ * limit or 「只保留」 cut, or the source may have hidden (`hidesGroups`), is
+ * not known to be empty. A time x runs without holes (`withoutHoles`), each
+ * hole filled by the same rule — and out to the window its conditions pin
+ * on the axis's field, when the question itself dropped none (`knownWindow`,
+ * the trend card's rule): 「近 30 天」 with no records on the first five is
+ * thirty days, the first five known zeros, not an axis that starts on the
+ * sixth. A split fills each of its series there, one combination at a time,
+ * as it does between the buckets. The spec's `missing: 'gap'` fills every
+ * one of them with nothing instead; the holes still stand on the axis,
+ * where their time is.
  */
 export function shapeCartesian(
   type: ChartType,
@@ -182,15 +191,12 @@ export function shapeCartesian(
   config: AnalysisViewConfig,
   rows: readonly RecordData[],
   timeZone: string,
-  cutShort = false,
-  splitWhole?: readonly RecordData[],
-  /** When the question was asked: the moment its conditions resolved at. */
-  now?: Date,
+  context: ShapeContext,
   /** The totals row, when it ran: what vouches for a line's currency. */
   whole?: RecordData,
-  /** `ANY`/`FIRST`/`LAST` metric aliases over `kind === 'number'` fields (#9152). */
-  numericMetrics?: readonly string[],
 ): CartesianData {
+  const { cutShort = false, splitWhole, now, numericMetrics } = context;
+  const hidesGroups = context.hidesGroups === true;
   const byX = new Map<unknown, Record<string, number | null>>();
   // A histogram the source filled itself (`dense`) answers an empty bucket
   // with counts 0 and value metrics null: a sum that read no records is a
@@ -230,7 +236,7 @@ export function shapeCartesian(
   }
 
   const series = [...seriesKeys].map(([key, entry]) => ({ key, ...entry }));
-  const absent = absenceReader(config, rows);
+  const absent = absenceReader(config, rows, hidesGroups);
   const additive = new Set(
     series.filter(entry => adds(config, entry.metric)).map(entry => entry.key),
   );
@@ -298,7 +304,7 @@ export function shapeCartesian(
       axis,
       timeZone,
       x => pointAt(x, {}),
-      knownWindow(axis, config, rows.length, now, timeZone),
+      knownWindow(axis, config, rows.length, now, timeZone, hidesGroups),
     );
   const shaped: CartesianData = {
     type: 'cartesian',
@@ -309,6 +315,7 @@ export function shapeCartesian(
       : {}),
     ...(cycle ? { cycle: true as const } : {}),
     series: splitOrder(config, spec, points, series),
+    ...(hidesGroups ? { hidesGroups: true as const } : {}),
   };
   // Past the palette, a split that may fold (`splitFoldable`: it adds up,
   // nothing kept by 「只保留」) folds its rest into 「其他」 where the axis's

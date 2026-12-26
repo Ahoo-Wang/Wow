@@ -29,6 +29,7 @@ import type {
 } from '@ahoo-wang/wow-view-engine';
 import type { ExportCsvColumn, SurfaceRegistrationEntry } from './types.js';
 import type { BudgetShrinkStep } from '../core/budget.js';
+import { GROUPS_HIDDEN } from '../core/groupsHidden.js';
 import { redactObjectFields } from './redact.js';
 import {
   exportFilename,
@@ -509,6 +510,7 @@ export async function buildCsvExport(
           'Analysis result is truncated at the group limit; narrow filters or adjust limit to export all groups.',
         ]
       : []),
+    ...(view.hidesGroups ? [GROUPS_HIDDEN] : []),
     ...(arePeriodsWithheld ? [PERIODS_WITHHELD] : []),
   ];
   return {

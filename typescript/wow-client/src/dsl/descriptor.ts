@@ -325,6 +325,13 @@ export interface AnalysisDescriptor {
    * fields only.
    */
   rootGroups?: boolean;
+  /**
+   * Whether a dataset's policy leaves the groups of few records out of this
+   * caller's answers, so that a group an answer lacks, or a bucket `dense`
+   * would fill, is not known to have no records. Absent when it leaves none
+   * out.
+   */
+  hidesGroups?: boolean;
 }
 
 /** A rule about combinations that no single capability shows. */

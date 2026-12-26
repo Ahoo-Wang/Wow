@@ -109,6 +109,7 @@ export interface ViewSource {
 | `any`／`distinctCount`／`percentile`                       | 同名布尔值，并且 `analysis.metrics` 列了对应的指标类型                                                                                                       |
 | `firstLast`                                                | `aggregate.firstLast`，并且 `analysis.metrics` 同时列了 `FIRST` 与 `LAST`；描述的 `analysis.firstLastOrderBy` 原样写进 `AnalysisCapability.firstLastOrderBy` |
 | `windows`（D87）                                           | 描述的 `analysis.windows` 原样写入；没有这一项（9.9 之前的服务端）或为空时不写，算出的线照旧在内核算                                                         |
+| `hidesGroups`（#10806）                                    | 描述的 `analysis.hidesGroups` 原样写入，为假或没有时去掉：它说的是答复，不是能力，定义写了也以源为准，不报发现                                               |
 | `count`                                                    | `analysis.metrics` 含 `COUNT`                                                                                                                                |
 | `expressions`                                              | `analysis.expressions`；参与运算的字段要 `expressionInput`                                                                                                   |
 | `dateDiffUnits`（不写即四种）                              | 与 `analysis.dateDiffUnits` 取交集；入口关掉昂贵查询时描述给空，两个时刻之差随之不可用                                                                       |
@@ -175,7 +176,8 @@ export interface ViewSource {
   3. 自动刷新的每个周期不单独重新验证，按第 1 条的 5 分钟节流。
 - **版本变了**：重新收窄，按 `(定义 id, 描述版本)` 记忆结果，并通知打开着的运行时。
   - 当前配置在新的生效定义下仍然成立：界面上的选项随之更新，结果不动；
-  - 不再成立：按 Q2 处置。
+  - 唯一的例外是 `hidesGroups` 变了（#10806）：分析已经问过时，屏上的答复与在途的那一次都是照旧说法读的（把不确知的组画成了 0，或反过来），于是一并丢掉、重新问一次；还没问过的、记录视图都不动（`misreadGroups`，见 test/hiddenGroupsRuntime.test.ts）；
+  - 不再成立：按 Q2 处置，也不为它再发查询。
 - **不持久化**：不写浏览器存储，也不经宿主的 `ViewStore`。描述取决于部署，不属于用户；页面重开时的一次 GET 已经足够便宜。
 - **取不到时**：分三种。
   - 源没有 `describe`：安静地按定义与 `FALLBACK_SOURCE_LIMITS` 运行；

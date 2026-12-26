@@ -45,7 +45,7 @@ import {
   type RecordData,
   type RecordSort,
 } from '../../model/index.js';
-import { AnalysisEmpty } from './EmptyResult.js';
+import { AnalysisEmpty, GroupsHidden } from './EmptyResult.js';
 import type { HeaderSorting } from './headerSort.js';
 import {
   analysisCellText,
@@ -53,7 +53,8 @@ import {
   isIdentifier,
   useHeldWidths,
 } from './tableColumns.js';
-import { useVirtualRows } from './virtualRows.js';
+import { tableIsEmpty } from './resultDrawn.js';
+import { allRows, useVirtualRows } from './virtualRows.js';
 import type { OnPick } from '../charts/family.js';
 import {
   Table,
@@ -227,7 +228,8 @@ export function AnalysisTable({
       ),
   }));
   const widths = useHeldWidths(titled);
-  if (view.rows.length === 0) return <AnalysisEmpty />;
+  if (tableIsEmpty(view))
+    return <AnalysisEmpty hidesGroups={view.hidesGroups} />;
 
   // What the totals hold that no row shows (`totals-hidden` below).
   const hidden = totalsHidden(view, messages, display.locale);
@@ -356,6 +358,7 @@ export function AnalysisTable({
           </TableRow>
         </TableHeader>
         <TableBody ref={body}>
+          {view.rows.length === 0 && <GroupsHidden span={columns.length + 1} />}
           {(segments ?? allRows(view.rows.length)).map(segment => {
             if (segment.kind === 'gap')
               return (
@@ -590,15 +593,6 @@ function cellOf(
   const cell = target instanceof Element ? target.closest('td, th') : null;
   if (!(cell instanceof HTMLTableCellElement)) return row;
   return cell.dataset.column === FILLER_COLUMN ? (row.cells[0] ?? cell) : cell;
-}
-
-/** Every row, as the body draws them when it is not drawn virtually. */
-function allRows(count: number) {
-  return Array.from({ length: count }, (_, index) => ({
-    kind: 'row' as const,
-    index,
-    key: index,
-  }));
 }
 
 /** An analysis sort in the record header's terms: an alias is its field. */

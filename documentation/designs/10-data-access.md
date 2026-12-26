@@ -56,8 +56,10 @@
 
 `minGroupCount = k > 1` 下，计数在 `0..k-1` 均答 `0` 且 `exact = false`，汇总里分组计数或任一指标的参与记录数低于 `k`（含 `0`）时隐藏该行。可能匹配 `0` 条的指标须单独成查，避免同组其它指标把它一并藏起。
 
-- 没取：放行指标计数为 `0` 的组或给 `0` 标 `exact = true`，会把无记录与少于 `k` 条区分开；只把单个指标置空，排序、`HAVING` 与派生指标仍会反映差异
-- 守住：`DatasetMinimumGroupTest` `KAnonymityTest`
+答复里缺的一组因此可能没有记录，也可能被藏起；`dense` 补出的空桶同样藏起。数据集的描述符对受此限制的调用方写 `analysis.hidesGroups: true`，别的不写；视图引擎据此把缺的组当作不确知，画成空缺，不画成 `0`。
+
+- 没取：放行指标计数为 `0` 的组或给 `0` 标 `exact = true`，会把无记录与少于 `k` 条区分开；只把单个指标置空，排序、`HAVING` 与派生指标仍会反映差异；在答复里标出藏了哪几组，等于说出它们有记录
+- 守住：`DatasetMinimumGroupTest` `KAnonymityTest` `hiddenGroups.test.ts` `hiddenGroupsUi.test.tsx`
 
 ### 敏感值在哪，只由 Manifest 的 schema 说
 

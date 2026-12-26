@@ -140,7 +140,9 @@ function withOmitted(omitted: number): { omitted?: number } {
  * out to the window its conditions pin when the result is whole
  * (`knownWindow`, as a cartesian axis); the cells of a bucket that had no
  * rows are empty, as every cell the query returned no row for is — a heatmap
- * draws "no group" as no cell, one combination at a time.
+ * draws "no group" as no cell, one combination at a time. Over a source that
+ * hides small groups (`hidesGroups`) it runs to now without a lower bound
+ * too, so a hidden latest day keeps its place.
  */
 export function shapeHeatmap(
   spec: NonNullable<AnalysisViewConfig['chart']['heatmap']>,
@@ -150,6 +152,7 @@ export function shapeHeatmap(
   now?: Date,
   valueOrder?: ShapeContext['valueOrder'],
   numericMetrics?: readonly string[],
+  hidesGroups?: boolean,
 ): HeatmapData {
   let xs: unknown[] = [];
   let ys: unknown[] = [];
@@ -175,7 +178,7 @@ export function shapeHeatmap(
   const down = timeGroup(config, spec.y);
   const same = (key: unknown) => key;
   const window = (axis: DateGroup) =>
-    knownWindow(axis, config, rows.length, now, timeZone);
+    knownWindow(axis, config, rows.length, now, timeZone, hidesGroups);
   if (across)
     xs = withoutHoles(
       forwardInTime(xs, same),

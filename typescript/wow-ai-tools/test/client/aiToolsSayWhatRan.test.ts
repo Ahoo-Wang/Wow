@@ -21,6 +21,7 @@ import {
   type QueryModelDescriptor,
 } from '@ahoo-wang/wow-client/dsl';
 import type { ToolJsonObject } from '../../src/core/contract.js';
+import { GROUPS_HIDDEN } from '../../src/core/groupsHidden.js';
 import { createWowClientTools } from '../../src/client/index.js';
 import { isSensitiveKey } from '../../src/core/sensitiveKey.js';
 import { REDACTED_VALUE, redactToolValue } from '../../src/client/redact.js';
@@ -187,6 +188,37 @@ describe('#9879 a key is sensitive by its whole words', () => {
     expect(out, JSON.stringify(out)).toMatchObject({ ok: true });
     expect((out.rows as ToolJsonObject[])[0].inputTokens).toBe(1200);
     expect(JSON.stringify(out.warnings ?? [])).not.toContain('redacted');
+  });
+});
+
+describe('#10806 an aggregation says that its source leaves small groups out', () => {
+  it.each([true, false])('where it does: %s', async hidesGroups => {
+    stubFetch(req => {
+      if (req.method === 'GET' && req.url.endsWith('/query'))
+        return jsonResponse({
+          ...TEST_DESCRIPTOR,
+          analysis: {
+            ...TEST_DESCRIPTOR.analysis,
+            ...(hidesGroups && { hidesGroups }),
+          },
+        });
+      if (req.method === 'POST' && req.url.endsWith('/query'))
+        return jsonResponse({ rows: [{ n: 7 }] });
+      return new Response(null, { status: 404 });
+    });
+    const agg = createWowClientTools({
+      services: { crm: { fetcher: testFetcher(), manifest: TEST_MANIFEST } },
+      defaultService: 'crm',
+    }).find(tool => tool.name === 'wow_aggregate')!;
+    const out = (await agg.execute(
+      {
+        target: { kind: 'snapshot', context: 'crm', name: 'customer' },
+        metrics: [{ type: AggregationMetricType.COUNT, alias: 'n' }],
+      },
+      CALL(),
+    )) as ToolJsonObject;
+    expect(out).toMatchObject({ ok: true, rowCount: 1 });
+    expect(JSON.stringify(out).includes(GROUPS_HIDDEN)).toBe(hidesGroups);
   });
 });
 

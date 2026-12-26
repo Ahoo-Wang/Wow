@@ -76,12 +76,18 @@ function show(
   config: Partial<AnalysisViewConfig>,
   from = source(),
   fields = ordersDefinition().analysis!.fields,
+  hidesGroups = false,
 ) {
   const engine = new ViewEngine({
     resources: resourcesOf(
       [
         ordersDefinition({
-          analysis: { ...ordersDefinition().analysis!, having: true, fields },
+          analysis: {
+            ...ordersDefinition().analysis!,
+            having: true,
+            fields,
+            hidesGroups,
+          },
         }),
       ],
       () => from,
@@ -149,6 +155,26 @@ describe('the totals row beside rows that leave some out', () => {
 
     expect(slot('totals-hidden')!.textContent).toBe(
       defaultMessages['label.analysis.totals-hidden.kept'],
+    );
+  });
+
+  it('says groups the source leaves out for their few records may be in it (#10806)', async () => {
+    const few = defaultMessages['label.analysis.totals-hidden.few'];
+    show({}, source(), undefined, true);
+    await waitFor(() => expect(slot('totals-row')).not.toBeNull());
+    expect(slot('totals-hidden')!.textContent).toBe(few);
+
+    // Beside what else is in it, each said in its own words.
+    cleanup();
+    show({ limit: 2 }, source(), undefined, true);
+    await waitFor(() => expect(slot('totals-row')).not.toBeNull());
+    expect(slot('totals-hidden')!.textContent).toBe(
+      [
+        formatMessage(defaultMessages, 'label.analysis.totals-hidden.cut', {
+          limit: '2',
+        }),
+        few,
+      ].join(' · '),
     );
   });
 

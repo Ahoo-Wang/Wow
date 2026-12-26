@@ -198,6 +198,7 @@ export interface AnalysisDescriptor {
     expressions: boolean;
     firstLastOrderBy?: string;
     having: HavingDescriptor;
+    hidesGroups?: boolean;
     metrics: (AggregationMetricType | (string & {}))[];
     rootGroups?: boolean;
     sort: AnalysisSortDescriptor;

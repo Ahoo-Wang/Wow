@@ -20,9 +20,7 @@ import type {
 import type { ViewRuntime } from '../../runtime/index.js';
 import type { OptionsTab } from '../../analysis/index.js';
 import { CURRENCY_ISSUE_CODES } from '../../analysis/currency.js';
-import { CUT_SHORT_CODES, drawnResultIssues } from '../../runtime/execute.js';
-import { CurrencyStrip } from '../analysis/CurrencyStrip.js';
-import { resultIssues } from '../../runtime/source.js';
+import { CUT_SHORT_CODES } from '../../runtime/execute.js';
 import {
   useAnalysisEditor,
   useAnalysisResult,
@@ -49,6 +47,7 @@ import {
   type Pick as Pressed,
 } from '../analysis/DrillMenu.js';
 import { useHeaderSort } from '../analysis/headerSort.js';
+import { drawnResult, groupsLeftOut } from '../analysis/resultDrawn.js';
 import { AnalysisEmpty } from '../analysis/EmptyResult.js';
 import {
   AnalysisSkeleton,
@@ -57,15 +56,14 @@ import {
 import { wayOutOf } from '../record/emptyWayOut.js';
 import { useAnnouncer, useSentence } from '../kit/Announcer.js';
 import { useAutoRunSwitch } from './autoRunSwitch.js';
-import { NoteStrip, WarningStrip } from '../kit/StatusStrip.js';
 import { featuresOf, type WorkbenchFeatures } from '../kit/features.js';
 import type { ViewMessages } from '../kit/messages.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
-import { formatNumber } from '../../runtime/reading/numbers.js';
 import { resultSlots } from '../kit/frames.js';
 import { STALE } from '../kit/stale.js';
 import { cn } from 'cn';
-import { useSurfaceDisplay } from '../kit/ViewSurface.js';
+import { AnalysisCaption } from './AnalysisCaption.js';
+import { AnalysisStrips } from './AnalysisStrips.js';
 import { NO_PARTS, type RenderParts } from './parts.js';
 import { SearchBox } from './SearchBox.js';
 import { useSearchBox } from '../../react/useSearchBox.js';
@@ -166,6 +164,7 @@ export function AnalysisParts({
   const image = useChartImageSlot();
   const { view, question, chart, chartData } = result;
   const layout = analysis.layout;
+  const drawn = view && drawnResult(view, layout, chartData);
   // The headers order the groups by the column pressed, and run (the
   // record table's header does the same). A sort needs a dimension — Wow
   // refuses one over an ungrouped aggregation, which is one row anyway.
@@ -242,18 +241,6 @@ export function AnalysisParts({
   const chartOnly =
     filter.unmarked.length > 0 &&
     filter.unmarked.every(found => found.path[0] === 'chart');
-
-  // The result's own sentences about the groups below its last row, drawn
-  // over the rows (below) and left out of the status line (`besideResult`),
-  // judged for the chart on screen (`drawnResultIssues`).
-  const cutShort = drawnResultIssues(state).filter(found =>
-    CUT_SHORT_CODES.includes(found.code),
-  );
-  // What the result says about its money, with the offer to group by the
-  // currency field (`CurrencyStrip`), drawn over the rows as well.
-  const money = resultIssues(state?.result?.data)
-    .filter(found => CURRENCY_ISSUE_CODES.includes(found.code))
-    .map(nameIssue);
 
   if (!runtime) return children(NO_PARTS);
   return children({
@@ -396,25 +383,21 @@ export function AnalysisParts({
           {/* A grouping nothing fell into is one sentence whichever layout is
               in force; a chart of no rows is a pair of empty axes, which reads
               as a drawing that failed rather than as a range that matched
-              nothing. */}
+              nothing. What says something without groups — a card, a table of
+              totals — stays (`drawnResult`). */}
           {/* Where the rows are cut short, the sentence that says so, just
               above them: it is about these rows, and in the status line it
               sat over the title bar's edge of the view, a screen away from
               the table it described (2026-09-23 audit). A ranking — sorted by
               a metric and cut at N on purpose — says nothing
               (`cutShortIssues`). */}
-          {view && view.rows.length > 0 && cutShort.length > 0 && (
-            <div data-slot="analysis-cut-short" className="fve:pb-2">
-              <WarningStrip issues={cutShort} />
-              <NoteStrip issues={cutShort} />
-            </div>
-          )}
-          {view && view.rows.length > 0 && money.length > 0 && (
-            <div data-slot="analysis-currency" className="fve:pb-2">
-              <CurrencyStrip issues={money} analysis={analysis} />
-            </div>
-          )}
-          {!view ? (
+          <AnalysisStrips
+            show={!!view && view.rows.length > 0}
+            state={state}
+            nameIssue={nameIssue}
+            analysis={analysis}
+          />
+          {!view || !drawn ? (
             // Before the first answer, its shape; after a first query that
             // failed, nothing — the failure is the query strip's to say, under
             // the toolbar and with its retry, exactly as it is for the record
@@ -422,16 +405,20 @@ export function AnalysisParts({
             firstLoad && (
               <AnalysisSkeleton layout={layout} columns={result.tableColumns} />
             )
-          ) : view.rows.length === 0 ? (
-            <AnalysisEmpty wayOut={empty.wayOut} onAction={empty.take} />
-          ) : layout === 'chart' && chartData ? (
+          ) : drawn.kind === 'empty' ? (
+            <AnalysisEmpty
+              wayOut={empty.wayOut}
+              onAction={empty.take}
+              hidesGroups={view.hidesGroups}
+            />
+          ) : drawn.kind === 'chart' ? (
             <ChartImageTarget.Provider value={image.slot}>
               <AnalysisChart
-                data={chartData}
+                data={drawn.data}
                 spec={chart}
                 columns={view.schema ?? view.columns}
                 onPick={onPick}
-                cutShort={view.truncated || view.atLimit !== undefined}
+                {...groupsLeftOut(view)}
                 menuOpen={followUp !== null && activePick !== null}
                 pressHint={result.pickable && !!followUps}
                 zoomGestures
@@ -525,58 +512,4 @@ function openChartOptions(
   )
     setRequestedTab({ tab: 'axes', token: (requestedTab?.token ?? 0) + 1 });
   setLevel('options');
-}
-
-/** The smallest time the footer says; anything under it is 「<0.01 秒」. */
-const MIN_SHOWN_SECONDS = 0.01;
-
-/**
- * The analysis result's footer: 「正在显示 12 组，耗时 0.38 秒」 — or, with no
- * dimension, only 「耗时 0.38 秒」. An ungrouped answer is one row that is
- * every record in the range; 「1 组」 counted a grouping nobody asked for,
- * and 「1 行」 would count what the reader can see at a glance. What is left
- * worth saying is how long it took.
- *
- * The time reads as a person reads a stopwatch: two decimals under a
- * second, where the difference between 0.04 and 0.38 is the difference a
- * reader notices, and one above it.
- */
-function AnalysisCaption({
-  rows,
-  elapsedMs,
-}: {
-  /** The groups on screen; `null` when nothing was grouped. */
-  rows: number | null;
-  elapsedMs: number | null;
-}) {
-  const messages = useViewMessages();
-  const { locale } = useSurfaceDisplay();
-  const seconds = (elapsedMs ?? 0) / 1000;
-  // Under a hundredth it rounds to 「0 秒」, which reads as nothing having
-  // been asked (the 2026-09-23 audit, P2-9): it is said as below the
-  // smallest step the footer shows.
-  const time =
-    seconds < MIN_SHOWN_SECONDS
-      ? `<${formatNumber(MIN_SHOWN_SECONDS, undefined, locale)}`
-      : formatNumber(
-          seconds,
-          { maximumFractionDigits: seconds < 1 ? 2 : 1 },
-          locale,
-        );
-  return (
-    <div
-      data-slot="analysis-caption"
-      // On the right, where the record view's pager is: the left of the
-      // row is where a reader starts the report, and this is its footnote
-      // (the user's 2026-09-23 review).
-      className="fve:text-muted-foreground fve:text-right fve:text-sm fve:tabular-nums"
-    >
-      {rows === null
-        ? messages.label('label.analysis.caption-whole', { seconds: time })
-        : messages.label('label.analysis.caption', {
-            count: rows,
-            seconds: time,
-          })}
-    </div>
-  );
 }

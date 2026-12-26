@@ -67,10 +67,19 @@ export interface AnalysisChartProps {
    */
   onPick?: OnPick;
   /**
-   * The rows are the first groups of more — the result says so beside the
-   * chart; a pie also says its shares are of the groups shown.
+   * The rows leave out groups the question found: the ones past its limit,
+   * or that may be past it, and the ones its own condition on the groups
+   * dropped. What the chart adds up over its rows — a donut's total, a
+   * share, a total bar — then says that it is of the groups shown.
    */
   cutShort?: boolean;
+  /**
+   * The source leaves out the groups of few records
+   * (`AnalysisProjection.hidesGroups`), so the rows may lack some: read as
+   * `cutShort` is, and a pie of no slices says that they may be left out
+   * rather than that no group matched.
+   */
+  hidesGroups?: boolean;
   /**
    * The group a dashboard panel's press set the board's filter to (D22 I):
    * a bar, a line's point or a slice stands out, the rest drawn faint.
@@ -116,7 +125,8 @@ export function AnalysisChart({
   className,
   columns,
   onPick,
-  cutShort,
+  cutShort = false,
+  hidesGroups = false,
   highlight,
   menuOpen = false,
   pressHint = false,
@@ -193,7 +203,7 @@ export function AnalysisChart({
     dateTicks,
     name: reading.name,
     onPick,
-    cutShort,
+    cutShort: cutShort || hidesGroups,
     columns,
     periodNotes,
     highlight,
@@ -214,6 +224,7 @@ export function AnalysisChart({
               data,
               props,
               messages.label('label.chart.themeRiver.negative'),
+              hidesGroups,
             )}
           </ChartImageTarget.Provider>
         </ChartPressHint.Provider>
@@ -263,6 +274,7 @@ function family(
   data: ChartData,
   props: Omit<Parameters<typeof Cartesian>[0], 'data'>,
   negativeRiverMessage: string,
+  hidesGroups: boolean,
 ) {
   // No slice is no pie: the library drew a grey ring, and the legend
   // its lead alone. A result of no groups says so wherever the pie is
@@ -278,7 +290,7 @@ function family(
         notAboveZero={data.notAboveZero ?? 0}
       />
     ) : (
-      <AnalysisEmpty />
+      <AnalysisEmpty hidesGroups={hidesGroups} />
     );
   // A theme river's bands cannot have negative width (#9940): refuse the
   // drawing and say why while keeping the reading table truthful.

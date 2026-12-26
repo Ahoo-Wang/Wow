@@ -31,10 +31,11 @@ export function resultRollover(
   if (draft.kind !== 'analysis' || result.config.kind !== 'analysis')
     return null;
   const askedAt = result.receivedAt - result.elapsedMs;
-  const left = periodRollover(
-    { ...result.config, chart: draft.chart },
-    result.data.view.rows,
-    { timeZone, now: new Date(askedAt) },
-  );
+  const { rows, hidesGroups } = result.data.view;
+  const left = periodRollover({ ...result.config, chart: draft.chart }, rows, {
+    timeZone,
+    now: new Date(askedAt),
+    hidesGroups,
+  });
   return left === undefined ? null : askedAt + left;
 }

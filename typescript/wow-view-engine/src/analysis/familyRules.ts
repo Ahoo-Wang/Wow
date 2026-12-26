@@ -222,11 +222,8 @@ export const FAMILY_RULES = Object.freeze({
           config,
           rows,
           timeZone,
-          context.cutShort,
-          context.splitWhole,
-          context.now,
+          context,
           totals,
-          context.numericMetrics,
         ),
         data =>
           unfinishedBucket(
@@ -272,6 +269,7 @@ export const FAMILY_RULES = Object.freeze({
         context.now,
         context.valueOrder,
         context.numericMetrics,
+        context.hidesGroups,
       ),
     validate: heatmapIssues,
     boundTo: UNBOUND,
@@ -300,7 +298,14 @@ export const FAMILY_RULES = Object.freeze({
       funnel: funnelSlots(chart.funnel, shape),
     }),
     shape: (chart, i) =>
-      chart.funnel && shapeFunnel(chart.funnel, i.config, i.rows, numOf(i)),
+      chart.funnel &&
+      shapeFunnel(
+        chart.funnel,
+        i.config,
+        i.rows,
+        numOf(i),
+        i.context.hidesGroups,
+      ),
     validate: funnelIssues,
     boundTo: chart =>
       chart.funnel?.stages.from === 'group'
@@ -323,6 +328,7 @@ export const FAMILY_RULES = Object.freeze({
         timeZone,
         now: context.now,
         cutShort: context.cutShort,
+        hidesGroups: context.hidesGroups,
         numericMetrics: context.numericMetrics,
       }),
     validate: cardIssues,
@@ -503,6 +509,7 @@ export const FAMILY_RULES = Object.freeze({
           timeZone,
           context.now,
           context.numericMetrics,
+          context.hidesGroups,
         ),
         data =>
           unfinishedBucket(

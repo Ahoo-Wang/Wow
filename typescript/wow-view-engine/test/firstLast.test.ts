@@ -468,6 +468,33 @@ describe('narrowing by the descriptor', () => {
     expect(older.definition.analysis).not.toHaveProperty('rootGroups');
   });
 
+  it('takes the source’s word on whether it hides small groups, whatever the definition says (#10806)', () => {
+    const narrowed = (says?: boolean, declares?: boolean) =>
+      narrowDefinition(
+        definition({
+          analysis: {
+            ...capability,
+            elements: undefined,
+            ...(declares === undefined ? {} : { hidesGroups: declares }),
+          },
+        }),
+        described(descriptor => {
+          if (says !== undefined) descriptor.analysis.hidesGroups = says;
+        }),
+        builtinFieldKindRegistry,
+      );
+    for (const declares of [undefined, true, false]) {
+      const hiding = narrowed(true, declares);
+      expect(hiding.definition.analysis?.hidesGroups).toBe(true);
+      // It takes nothing away, so there is nothing to find.
+      expect(hiding.findings).toEqual(narrowed(false, declares).findings);
+      for (const says of [undefined, false])
+        expect(narrowed(says, declares).definition.analysis).not.toHaveProperty(
+          'hidesGroups',
+        );
+    }
+  });
+
   it('takes them away where the model or the field reads no end', () => {
     const noMetric = narrowDefinition(
       noElements,

@@ -172,6 +172,7 @@ export function describeDataDefinition(
           metricSort: def.analysis.metricSort ?? true,
           dense: def.analysis.dense ?? true,
           rootGroups: def.analysis.rootGroups ?? false,
+          hidesGroups: def.analysis.hidesGroups ?? false,
           windows: def.analysis.windows ?? [],
           dateDiffUnits: def.analysis.dateDiffUnits ?? [],
           limits: def.analysis.limits ?? {},

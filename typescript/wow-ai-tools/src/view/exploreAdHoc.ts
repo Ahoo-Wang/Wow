@@ -12,6 +12,7 @@
  */
 
 import type { ToolJsonObject } from '../core/contract.js';
+import { GROUPS_HIDDEN } from '../core/groupsHidden.js';
 import type {
   AnalysisViewRuntime,
   DataViewConfig,
@@ -220,7 +221,7 @@ export async function handleOpenAdHoc(
     if (failure) return failure;
     const settled = outcome.state;
     const data = settled.result?.data;
-    const labelFields =
+    const labelFields: Record<string, unknown> =
       resolveLabels && config.kind === 'analysis' && data?.kind === 'analysis'
         ? await resolveAnalysisLabelFields(
             dataRuntime.definition,
@@ -252,6 +253,17 @@ export async function handleOpenAdHoc(
           }
         : {}),
       ...labelFields,
+      // Said here: this answer is open in no view that could be inspected.
+      ...(data?.kind === 'analysis' && data.view.hidesGroups
+        ? {
+            hidesGroups: true,
+            warnings: [
+              GROUPS_HIDDEN,
+              ...((labelFields.warnings as readonly string[] | undefined) ??
+                []),
+            ],
+          }
+        : {}),
     });
   } finally {
     engine.close(runtime);

@@ -132,8 +132,9 @@ export interface ThemeRiverData {
   /**
    * How many points were written in as 0 with no number to say so: no row
    * and nothing to say the group was empty — rows cut short, groups kept by
-   * 「只保留」 — or a row whose number nothing measured (#7900). A river
-   * cannot leave a hole, so the drawing says how many it guessed.
+   * 「只保留」, a source that hides small groups — or a row whose number
+   * nothing measured (#7900). A river cannot leave a hole, so the drawing
+   * says how many it guessed.
    */
   uncertain: number;
   /**
@@ -174,6 +175,7 @@ export function shapeThemeRiver(
   /** When the question was asked: the moment its conditions resolved at. */
   now?: Date,
   numericMetrics?: readonly string[],
+  hidesGroups = false,
 ): ThemeRiverData {
   const group = timeGroup(config, spec.x);
   const same = (key: unknown) => key;
@@ -186,7 +188,7 @@ export function shapeThemeRiver(
     same,
   );
   if (group) times = withoutHoles(times, same, group, timeZone, same);
-  const known = absenceReader(config, rows);
+  const known = absenceReader(config, rows, hidesGroups);
   // A bucket the metric's own dates miss is no known 0 (`bucketReach`).
   const outAt = bucketReach(config, { now, timeZone });
   const totals = new Map<string, { value: unknown; total: number }>();

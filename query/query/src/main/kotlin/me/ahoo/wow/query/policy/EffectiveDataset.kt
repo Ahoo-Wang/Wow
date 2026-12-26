@@ -226,6 +226,7 @@ class EffectiveDataset private constructor(
             analysis = descriptor.analysis.copy(
                 firstLastOrderBy = descriptor.analysis.firstLastOrderBy?.takeUnless { it.isHidden() },
                 windows = descriptor.analysis.windows.takeUnless { decision.hidesGroups }.orEmpty(),
+                hidesGroups = decision.hidesGroups,
             ),
             fields = descriptor.fields.mapNotNull { fieldUnder(it, it.path.isHidden()) }
                 .map { it.copy(semantic = it.semantic?.without(denied, it.path)) },

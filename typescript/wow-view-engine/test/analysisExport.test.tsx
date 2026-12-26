@@ -203,6 +203,29 @@ describe('analysisFile', () => {
     );
   });
 
+  it.each([
+    [
+      'en',
+      defaultMessages,
+      'Total · Every record in the range · May include groups with too few records',
+    ],
+    ['zh', zhCN, '合计 · 范围内全部记录 · 可能含记录太少而未给出的组'],
+  ])(
+    'says the totals may hold groups the source left out for their few records (#10806, %s)',
+    (_, words, total) => {
+      const orders = definition();
+      const view = projectAnalysis(
+        { ...orders, analysis: { ...orders.analysis!, hidesGroups: true } },
+        config(),
+        GROUPS.slice(0, 2),
+        { totals: [WHOLE] },
+      );
+      expect(analysisFile(view, formatters(words), {}).rows[2]?.[0]).toBe(
+        total,
+      );
+    },
+  );
+
   it('neutralizes a formula a group value reads as, never a negative figure', () => {
     // A warehouse code nobody named, read as the code itself, and sums below
     // zero read in their currency — 「-$12.00」 starts with a minus and is

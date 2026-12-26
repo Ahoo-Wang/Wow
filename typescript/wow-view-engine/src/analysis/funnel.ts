@@ -129,15 +129,18 @@ function stageAt(label: string, value: number | null): FunnelStage {
  * the group is known to have had no records (`absenceReader`) — an
  * ungrouped question over no record came back with no row at all, and its
  * count is 0 — and has no number otherwise, as a pivot fills its holes.
+ * Over a source that hides the groups of few records (`hidesGroups`) no row
+ * is known to be a 0, the one of an ungrouped question included.
  */
 export function shapeFunnel(
   spec: NonNullable<AnalysisViewConfig['chart']['funnel']>,
   config: AnalysisViewConfig,
   rows: readonly RecordData[],
   numericMetrics?: readonly string[],
+  hidesGroups = false,
 ): FunnelData {
   const read = rowReader(config, numericMetrics);
-  const absent = absenceReader(config, rows);
+  const absent = absenceReader(config, rows, hidesGroups);
   const missing = (metric: string, at: Record<string, unknown>) =>
     isAdditiveMetric(config.metrics.find(entry => entry.alias === metric)) &&
     absent(at)

@@ -128,6 +128,10 @@ export function narrowAnalysis(
   if (offered.rootGroups === true && capability.rootGroups !== false)
     next.rootGroups = true;
   else delete next.rootGroups;
+  // Whether it leaves out groups of few records is a fact of its answers,
+  // for this caller (#10806): the source's word, whatever a definition says.
+  if (offered.hidesGroups === true) next.hidesGroups = true;
+  else delete next.hidesGroups;
   next.limits = lowered(capability.limits, descriptor);
 
   if (!constructible(next)) {

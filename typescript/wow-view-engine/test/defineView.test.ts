@@ -777,6 +777,27 @@ describe('defineView', () => {
     expect(narrowed.analysis).not.toHaveProperty('rootGroups');
   });
 
+  it('keeps that the source hides small groups, for one that describes nothing at run time (#10806)', () => {
+    const over = (hidesGroups?: boolean) => {
+      const offered = descriptor();
+      if (hidesGroups !== undefined) offered.analysis.hidesGroups = hidesGroups;
+      return defineView(offered, {
+        id: 'orders',
+        source: 'orders',
+        title: 'Orders',
+        fields: { createdAt: 'Created' },
+      });
+    };
+    expect(over(true).analysis?.hidesGroups).toBe(true);
+    for (const none of [undefined, false])
+      expect(over(none).analysis).not.toHaveProperty('hidesGroups');
+    // A source that describes itself then has the last word.
+    expect(
+      narrowDefinition(over(true), descriptor(), builtinFieldKindRegistry)
+        .definition.analysis,
+    ).not.toHaveProperty('hidesGroups');
+  });
+
   it('is admitted with what it found, and its time field checked', () => {
     const definition = define({
       fields: { id: 'Order', gone: 'Gone', createdAt: 'Created' },
