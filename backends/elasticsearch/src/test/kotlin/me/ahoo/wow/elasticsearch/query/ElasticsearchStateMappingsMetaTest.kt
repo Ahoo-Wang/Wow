@@ -46,6 +46,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.QueryValueKind
+import me.ahoo.wow.api.read.FreshnessSignal
 import me.ahoo.wow.elasticsearch.ElasticsearchIndices
 import me.ahoo.wow.query.schema.LogicalQuerySchema
 import me.ahoo.wow.query.schema.QueryValueSchema
@@ -202,14 +203,17 @@ class ElasticsearchStateMappingsMetaTest {
                 """{"_meta":{"wow_index":"snapshot","wow_format":1,"wow_rewrite":{"fields":["state.name"]}},"properties":{"state":{"properties":{"name":{"type":"keyword"}}}}}"""
             val mappings = stateMappings(mockClient())
 
-            // Under validate (create = false): nothing mutated, no rewrite started, and not cached as managed.
+            // Under validate (create = false): nothing mutated, no rewrite started, and not cached as managed,
+            // while freshness reports rebuilding from the observed _meta.wow_rewrite (#10373).
             mappings.manage(INDEX, schema, create = false).created.assert().isEmpty()
             mappings.owes(INDEX).assert().isFalse()
+            mappings.freshness(INDEX).assert().isEqualTo(FreshnessSignal.REBUILDING)
             listOf(rewritesStarted.size, puts.size).assert().containsExactly(0, 0)
 
             // Under auto (create = true): resumes the persisted debt and starts the rewrite.
             mappings.manage(INDEX, schema, create = true).created.assert().isEmpty()
             mappings.owes(INDEX).assert().isTrue()
+            mappings.freshness(INDEX).assert().isEqualTo(FreshnessSignal.REBUILDING)
             rewritesStarted.size.assert().isEqualTo(1)
 
             // Unacknowledged clear fails and stays owed; once acknowledged, wow_rewrite is removed while layout keys stay.
@@ -273,13 +277,14 @@ class ElasticsearchStateMappingsMetaTest {
     @Test
     fun `existing mappings without debt cache when valid and report missing or invalid fields without caching`(): Unit =
         runBlocking {
-            // Missing field under validate (create = false): reported as missing, not cached.
+            // Missing field under validate (create = false): reported as missing, not cached, freshness stays null (#10373).
             currentMappingJson =
                 """{"_meta":{"wow_index":"snapshot","wow_format":1},"properties":{"state":{"type":"object","dynamic":false}}}"""
             val client = mockClient()
             val mappings = stateMappings(client)
             mappings.manage(INDEX, schema, create = false).missing.assert().containsExactly("state.name")
             mappings.owes(INDEX).assert().isFalse()
+            mappings.freshness(INDEX).assert().isNull()
 
             // Invalid field type under auto (create = true): reported as invalid, not cached.
             currentMappingJson =

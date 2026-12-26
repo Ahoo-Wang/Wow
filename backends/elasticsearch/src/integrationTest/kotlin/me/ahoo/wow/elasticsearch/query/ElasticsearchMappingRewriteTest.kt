@@ -36,6 +36,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.QueryValueKind
+import me.ahoo.wow.api.read.FreshnessSignal
+import me.ahoo.wow.api.read.ReadFreshness
 import me.ahoo.wow.elasticsearch.ElasticsearchFixture
 import me.ahoo.wow.elasticsearch.ElasticsearchIndices
 import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotIndex
@@ -397,6 +399,70 @@ class ElasticsearchMappingRewriteTest {
     fun `a rewrite skips documents that do not fit the new mapping and indexes all remaining documents (#8959)`():
         Unit = runBlocking {
         val client = ElasticsearchFixture.client
+        val indices = seedRefusedDocumentsIndex(client, REFUSED_TOTAL)
+        val logger = LoggerFactory.getLogger(ElasticsearchRewrites::class.java.packageName) as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        val mappings = mappings(client)
+        try {
+            mappings.manage(index, schema).created.assert().containsExactly("state.name")
+            mappings.waitUntilHeld()
+        } finally {
+            logger.detachAppender(appender)
+        }
+
+        // Every valid document — including those past the aborted first _update_by_query batch — is indexed.
+        found("first").assert().isEqualTo(1L)
+        found("middle").assert().isEqualTo((REFUSED_TOTAL - 4).toLong())
+        found("last").assert().isEqualTo(1L)
+
+        // Debt still stands in _meta.wow_rewrite (without a stale claim) and status is behind (#10373).
+        mappings.owes(index).assert().isTrue()
+        mappings.freshness(index)!!.freshness.assert().isEqualTo(ReadFreshness.BEHIND)
+        assertLayoutRewriteMeta(indices, RewriteMeta(listOf("state.name")))
+
+        val errors = appender.list.filter { it.level == Level.ERROR }.map { it.formattedMessage }
+        errors.single().assert()
+            .contains("[$index]", "[state.name]", "skipped 2 refused documents")
+            .contains("document [doc-0001]", "document [doc-1048]", "document_parsing_exception")
+
+        // After the refused documents are written again and a second store loads the schema, both debt and behind go.
+        write("doc-0001", "fixed-1")
+        write("doc-1048", "fixed-2")
+        client.indices().refresh { it.index(index) }.get()
+
+        val second = mappings(client)
+        second.manage(index, schema).created.assert().isEmpty()
+        second.owes(index).assert().isTrue()
+        second.followed()
+        second.owes(index).assert().isFalse()
+        second.freshness(index).assert().isNull()
+
+        assertLayoutRewriteMeta(indices, null)
+        found("fixed-1").assert().isEqualTo(1L)
+        found("fixed-2").assert().isEqualTo(1L)
+
+        // The first store clears behind on its next look once _meta.wow_rewrite is gone.
+        time += 10.seconds
+        mappings.follow(index)?.join()
+        mappings.owes(index).assert().isFalse()
+        mappings.freshness(index).assert().isNull()
+    }
+
+    private suspend fun ElasticsearchStateMappings.waitUntilHeld() {
+        repeat(MAX_LOOKS) {
+            if (freshness(index) == FreshnessSignal.HELD) return
+            time += 10.seconds
+            follow(index)?.join()
+            delay(LOOK_PAUSE)
+        }
+        freshness(index).assert().isEqualTo(FreshnessSignal.HELD)
+    }
+
+    private suspend fun seedRefusedDocumentsIndex(
+        client: ElasticsearchAsyncClient,
+        total: Int,
+    ): ElasticsearchIndices {
         val indices = ElasticsearchIndices(client)
         indices.ensure(
             index,
@@ -408,10 +474,8 @@ class ElasticsearchMappingRewriteTest {
         client.indices().putSettings {
             it.index(index).withJson(StringReader("""{"index":{"refresh_interval":"-1"}}"""))
         }.get()
-
         // Seed >1,000 documents (exceeding _update_by_query's 1,000-doc scroll batch) with two malformed docs whose
         // state.name is an object instead of a string: _update_by_query aborts at batch 1 and never reaches the tail.
-        val total = 1_050
         val nodes = JsonNodeFactory.instance
         val operations = (0 until total).map { i ->
             val id = "doc-%04d".format(i)
@@ -429,38 +493,18 @@ class ElasticsearchMappingRewriteTest {
         }
         client.bulk(BulkRequest.of { it.index(index).operations(operations).refresh(Refresh.False) }).get()
             .errors().assert().isFalse()
+        return indices
+    }
 
-        val logger = LoggerFactory.getLogger(ElasticsearchRewrites::class.java.packageName) as Logger
-        val appender = ListAppender<ILoggingEvent>().apply { start() }
-        logger.addAppender(appender)
-        try {
-            val mappings = mappings(client)
-            mappings.manage(index, schema).created.assert().containsExactly("state.name")
-            mappings.followed()
-        } finally {
-            logger.detachAppender(appender)
-        }
-
-        // Every valid document — including those past the aborted first _update_by_query batch — is indexed.
-        found("first").assert().isEqualTo(1L)
-        found("middle").assert().isEqualTo((total - 4).toLong())
-        found("last").assert().isEqualTo(1L)
-
-        // _meta.wow_rewrite is cleared while wow_index and wow_format remain intact.
-        val after = checkNotNull(indices.mapping(index))
+    private suspend fun assertLayoutRewriteMeta(indices: ElasticsearchIndices, expected: RewriteMeta?) {
+        val mapping = checkNotNull(indices.mapping(index))
         ElasticsearchIndices.checkLayout(
             index,
-            after,
+            mapping,
             ElasticsearchSnapshotIndex.KIND,
             ElasticsearchSnapshotIndex.FORMAT,
         )
-        ElasticsearchIndexMapping.from(index, after).owedRewrites.assert().isEmpty()
-
-        // One ERROR log names both refused documents to the operator.
-        val errors = appender.list.filter { it.level == Level.ERROR }.map { it.formattedMessage }
-        errors.single().assert()
-            .contains("[$index]", "[state.name]", "skipped 2 refused documents")
-            .contains("document [doc-0001]", "document [doc-1048]", "document_parsing_exception")
+        ElasticsearchIndexMapping.from(index, mapping).rewriteMeta.assert().isEqualTo(expected)
     }
 
     private suspend fun seedSnapshotIndexWithTwoFields(client: ElasticsearchAsyncClient): ElasticsearchIndices {
@@ -534,6 +578,7 @@ class ElasticsearchMappingRewriteTest {
         const val SUFFIX = 12
         const val MAX_LOOKS = 600
         const val LOST = 999_999_999
+        const val REFUSED_TOTAL = 1_050
         val LOOK_PAUSE = 50.milliseconds
     }
 }

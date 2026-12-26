@@ -35,6 +35,7 @@ import kotlinx.coroutines.future.await
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.read.FreshnessSignal
 import me.ahoo.wow.elasticsearch.ElasticsearchIndices
 import me.ahoo.wow.elasticsearch.query.schema.ElasticsearchQuerySchemaAdapterFixtures.logical
 import me.ahoo.wow.elasticsearch.query.schema.ElasticsearchQuerySchemaAdapterFixtures.objectValue
@@ -168,6 +169,8 @@ class ElasticsearchRewriteCoordinationTest {
         )
 
         val owes: Boolean get() = rewrites.owes(INDEX)
+
+        val freshness: FreshnessSignal? get() = rewrites.freshness(INDEX)
 
         /** Maps [field], as the load of a new release's schema does, and ends the look at the rewrite it owes. */
         suspend fun map(field: String) {
@@ -532,6 +535,127 @@ class ElasticsearchRewriteCoordinationTest {
         listOf(other.paged.get(), runs.size).assert().containsExactly(1, 2)
         store.rewrite().assert().isNull()
         other.owes.assert().isFalse()
+    }
+
+    @Test
+    fun `when one node skips refused documents in pages, live peers hold at behind without rerunning (#10373)`():
+        Unit = runBlocking {
+        val (first, second, third) = List(3) { Node() }
+        first.map(NAME)
+        second.load().join()
+        third.load().join()
+        ended("node:1", taskStatus(response = REFUSED_RESPONSE))
+
+        val refused = PagedRewriteResult(
+            updated = 5,
+            refusedCount = 1,
+            refusedSamples = listOf(RefusedDocument("8", 400, "mapper")),
+        )
+        first.pages = { onPage ->
+            check(onPage()) { "The claim of the pages was lost." }
+            // second looks while first holds the paged claim; third looks only after first releases it.
+            second.look()
+            refused
+        }
+        val errors = rewriteLogs(Level.ERROR) {
+            first.look()
+            second.look()
+            third.look()
+            repeat(3) { listOf(first, second, third).forEach { it.look() } }
+        }
+
+        // Only 1 task, 1 paged pass, and 1 ERROR across all 3 live peers; all 3 hold at HELD (behind).
+        errors.assert().hasSize(1)
+        listOf(runs.size, first.paged.get(), second.paged.get(), third.paged.get()).assert().containsExactly(1, 1, 0, 0)
+        listOf(first.freshness, second.freshness, third.freshness).assert()
+            .containsExactly(FreshnessSignal.HELD, FreshnessSignal.HELD, FreshnessSignal.HELD)
+        store.rewrite().assert().isEqualTo(RewriteMeta(listOf(NAME)))
+
+        // A fourth node starting later re-runs and settles once the refused document is fixed; all peers clear.
+        val fourth = Node()
+        fourth.load().join()
+        runs.size.assert().isEqualTo(2)
+        ended("node:2")
+        fourth.look()
+        store.rewrite().assert().isNull()
+        listOf(first, second, third).forEach { it.look() }
+        listOf(first.freshness, second.freshness, third.freshness, fourth.freshness).assert()
+            .containsExactly(null, null, null, null)
+    }
+
+    @Test
+    fun `two peers racing to claim refused pages run one paged pass and both hold at behind (#10373)`(): Unit =
+        runBlocking {
+            val (first, second) = List(2) { Node() }
+            first.map(NAME)
+            second.load().join()
+            ended("node:1", taskStatus(response = REFUSED_RESPONSE))
+
+            val firstClaimed = CompletableFuture<Unit>()
+            val secondClaimed = CompletableFuture<Unit>()
+            lateinit var firstLook: Job
+            first.whileClaimed = {
+                firstClaimed.complete(Unit)
+                secondClaimed.await()
+            }
+            second.beforePut = {
+                first.time += 10.seconds
+                firstLook = checkNotNull(first.rewrites.follow(INDEX))
+                firstClaimed.join()
+            }
+            second.whileClaimed = {
+                secondClaimed.complete(Unit)
+                firstLook.join()
+            }
+            second.pages = {
+                PagedRewriteResult(
+                    updated = 5,
+                    refusedCount = 1,
+                    refusedSamples = listOf(RefusedDocument("8", 400, "mapper")),
+                )
+            }
+            second.look()
+            first.look()
+
+            listOf(runs.size, first.paged.get(), second.paged.get()).assert().containsExactly(1, 0, 1)
+            listOf(first.freshness, second.freshness).assert()
+                .containsExactly(FreshnessSignal.HELD, FreshnessSignal.HELD)
+            store.rewrite().assert().isEqualTo(RewriteMeta(listOf(NAME)))
+        }
+
+    @Test
+    fun `late peer seeing a renewed paged claim, fast-completing claim race, and newly mapped field behave cleanly (#10373)`():
+        Unit = runBlocking {
+        // 1. Late peer that never saw the task observes a pager renewing its claim (<owner>:1 -> <owner>:2),
+        //    then holds at behind once the pager finishes with refused docs and releases its claim.
+        store.record(RewriteMeta(listOf(NAME), covers = listOf(NAME), claim = "pager:1"))
+        val late = Node()
+        late.load().join()
+        store.record(RewriteMeta(listOf(NAME), covers = listOf(NAME), claim = "pager:2"))
+        late.look()
+        store.record(RewriteMeta(listOf(NAME)))
+        late.look()
+        late.freshness.assert().isEqualTo(FreshnessSignal.HELD)
+        listOf(runs.size, late.paged.get()).assert().containsExactly(0, 0)
+
+        // 2. Peer whose claimWait ends AFTER another node already finished refused pages and released its claim.
+        store.record(RewriteMeta(listOf(NAME), covers = listOf(NAME), task = "node:99"))
+        ended("node:99", taskStatus(response = REFUSED_RESPONSE))
+        val racer = Node()
+        racer.whileClaimed = { store.record(RewriteMeta(listOf(NAME))) }
+        racer.load().join()
+        racer.freshness.assert().isEqualTo(FreshnessSignal.HELD)
+        racer.paged.get().assert().isEqualTo(0)
+
+        // 3. Peer following a refused task whose _meta gained a new field still runs for the new field.
+        store.record(RewriteMeta(listOf(NAME), covers = listOf(NAME), task = "node:100"))
+        val follower = Node()
+        follower.load().join()
+        ended("node:100", taskStatus(response = REFUSED_RESPONSE))
+        store.record(RewriteMeta(listOf(NAME, "state.extra")))
+        follower.look()
+        runs.assert().containsExactly(listOf(NAME, "state.extra"))
+        follower.freshness.assert().isEqualTo(FreshnessSignal.REBUILDING)
     }
 
     @Test

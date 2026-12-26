@@ -36,10 +36,12 @@ import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.Queryable
 import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.api.read.FreshnessSignal
 import me.ahoo.wow.elasticsearch.ElasticsearchFailures
 import me.ahoo.wow.elasticsearch.query.aggregation.ElasticsearchAggregationCompiler
 import me.ahoo.wow.elasticsearch.query.aggregation.ElasticsearchAggregationPager
 import me.ahoo.wow.query.admission.AdmittedQuery
+import me.ahoo.wow.query.backend.BackendFreshnessAware
 import me.ahoo.wow.query.backend.BackendPage
 import me.ahoo.wow.query.backend.CursorPosition
 import me.ahoo.wow.query.backend.CursorPositionCodec
@@ -92,15 +94,23 @@ internal class ElasticsearchQueryBackend(
      */
     private val before: () -> Unit = {},
     /**
+     * Current in-memory freshness signal for this index ([ElasticsearchStateMappings.freshness]):
+     * [FreshnessSignal.REBUILDING] while a rewrite is owed or observed, [FreshnessSignal.HELD] after a paged rewrite
+     * skipped refused documents, or `null` otherwise (#10373).
+     */
+    private val freshness: () -> FreshnessSignal? = { null },
+    /**
      * Asked when a read finds the index missing, before it is answered as empty: it throws the refusal of an index
      * that was removed, and returns for one that does not exist yet.
      */
     private val missed: suspend () -> Unit = {},
-) : QueryBackend {
+) : QueryBackend, BackendFreshnessAware {
     private val queryPager = ElasticsearchQueryPager(client, indexName, batchSize, keepAlive)
     private val aggregationPager = ElasticsearchAggregationPager(client, indexName, batchSize, keepAlive)
 
     override val cursorPositions: CursorPositionCodec = ElasticsearchCursorCodec
+
+    override fun freshnessSignal(): FreshnessSignal? = freshness()
 
     override fun stream(query: AdmittedQuery<ListQuery>): Flow<ObjectNode> = flow {
         val listQuery = query.query

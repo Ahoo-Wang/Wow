@@ -24,6 +24,7 @@ import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.Queryable
+import me.ahoo.wow.query.backend.BackendFreshnessAware
 import me.ahoo.wow.query.backend.BackendPage
 import me.ahoo.wow.query.backend.GroupWindow
 import me.ahoo.wow.query.backend.PageWindow
@@ -347,5 +348,12 @@ internal fun QueryBackend.under(bulkhead: QueryBulkhead?): QueryBackend =
 internal fun QueryBackend.unwrapRebuilding(): RebuildingAware? = when (this) {
     is RebuildingAware -> this
     is BulkheadQueryBackend -> delegate.unwrapRebuilding()
+    else -> null
+}
+
+/** Unwraps any [BulkheadQueryBackend] layer to inspect [BackendFreshnessAware] status. */
+internal fun QueryBackend.unwrapFreshness(): BackendFreshnessAware? = when (this) {
+    is BackendFreshnessAware -> this
+    is BulkheadQueryBackend -> delegate.unwrapFreshness()
     else -> null
 }
