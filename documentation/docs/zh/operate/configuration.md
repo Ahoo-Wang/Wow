@@ -109,7 +109,7 @@ Kubernetes 为名为 `wow-<分组>` 的 Service 给 pod 的变量不受检查（
 
 ## Wow 推导出的值 {#what-wow-derives}
 
-节点从它的环境推导出下面这些值，所以大多数服务一个都不用设置。每个键都会覆盖推导出的值：
+节点从它的环境推导出下面这些值，所以大多数服务一个都不用设置。列出的键会覆盖推导出的值：
 
 | 值 | 推导自 | 键 |
 | --- | --- | --- |
@@ -117,6 +117,7 @@ Kubernetes 为名为 `wow-<分组>` 的 Service 给 pod 的变量不受检查（
 | 节点 ID | 每次启动新生成一个 | `wow.node.id` |
 | 节点对外公布的地址，以及内部端口绑定的地址 | 开发 profile 中是 `127.0.0.1`；否则是本机名字解析到的地址，它是公网地址时拒绝启动 | `wow.node.address`、`wow.internal.host` |
 | 状态缓存 | 最大堆的十分之一，由节点的各上下文分摊 | `wow.state-cache.capacity` |
+| 在节点的 Sink 中等待写出的提交可占用的内存 | 最大堆的十分之一，由各个 Sink 平均分摊；每个写入目标为它写的每个聚合类型各有一个 Sink。大状态首次成批到来（同时至多 16 个），或单个状态大于份额时，Sink 会短暂超出它的份额 | 无：随堆的大小而定 |
 | 一个存储同时运行的查询数 | 它的连接池：与追加共用的连接池的四分之一（至少 2），如 MongoDB，或没有 `query-data-source` 的 PostgreSQL；查询自己的连接池（如 PostgreSQL 的 `query-data-source`）的全部；连接池不说明大小时为 16 | `wow.query.max-concurrent` |
 | 主题的分区、副本数和 `min.insync.replicas` | 日志的分区数；broker 的默认值 | `wow.log.partitions`、`wow.kafka.topics.*` |
 | 后端 | 应用的 `DataSource` 或 `MongoClient` | `wow.backend` |

@@ -36,14 +36,15 @@ import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.observation.observe
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.FailureClass
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.random.Random
 import kotlin.time.Duration
 
 /**
  * How a [SubscriptionWorker] handles one entry: its [subscription]'s handler attempted within its budget ([retry]), each
  * failure classified ([classification]), behind the partition's systemic [pause] and backpressure [throttle], which
- * the worker owns and hands over, and observed by [observer]. The worker runs it in the entry's lane; it holds no lock
- * and no state of its own.
+ * the worker owns and hands over, and, for a sink's, behind the room its records take ([ExternalSink.records]), and
+ * observed by [observer]. The worker runs it in the entry's lane; it holds no lock and no state of its own.
  */
 internal class EntryHandling(
     private val group: CheckpointGroup,
@@ -72,6 +73,9 @@ internal class EntryHandling(
      */
     val watch: AttemptWatch? = retry.timeout.takeIf { it.isFinite() }?.let { AttemptWatch(it) }
 
+    /** What bounds the bytes a sink's records hold, over all its partitions; null for any other subscription. */
+    private val records: RecordBudget? = subscription.externalSink?.records
+
     /**
      * Runs the handler with its subscription's retries ([retry]), each attempt recorded in [slot], its lane's; returns
      * what it did, or the last failure once the retries are spent. An attempt that outlasts the budget's timeout is
@@ -81,10 +85,12 @@ internal class EntryHandling(
      * It is observed in [observed], which it ends: one a run of the entry's lane started and did not finish
      * ([LaneRuns]), or its own.
      *
-     * [beforeFirstAttempt] is asked once, when the first attempt has passed the partition's pause and throttle and is
-     * about to run: a parked entry's retry is counted there, so one that waits at either and is given up by a stop
-     * counts for nothing. False: the handler does not run, and the result is a [LeaseLostException]. What it throws is
-     * thrown, neither the handler's failure nor the partition's.
+     * [beforeFirstAttempt] is asked once, when the first attempt has passed the partition's pause and throttle and, for
+     * a sink's, has the room its record takes, and is about to run: a parked entry's retry is counted there, so one
+     * that waits for any of them and is given up by a stop counts for nothing. The attempt holds all it passed while it
+     * is asked, outside the handler's timeout: what it calls bounds that itself, as the ledger does each of its calls.
+     * False: the handler does not run, and the result is a [LeaseLostException]. What it throws is thrown, neither the
+     * handler's failure nor the partition's.
      */
     suspend fun handle(
         sourced: SourcedEntry,
@@ -110,7 +116,8 @@ internal class EntryHandling(
 
     /**
      * Runs what the subscription does once a retry handled its aggregate's entries, [last] the last of them
-     * ([Subscription.afterRetry]), attempted as [last] is handled, and observed as no handling of it.
+     * ([Subscription.afterRetry]), attempted as [last] is handled, and observed as no handling of it. It builds no
+     * record, so for a sink's it neither waits for the room of one nor takes it.
      */
     suspend fun afterRetry(last: SourcedEntry, slot: AttemptSlot): Result<HandledEntry> {
         val work = subscription.afterRetry ?: return Result.success(HandledEntry.NOTHING)
@@ -132,15 +139,16 @@ internal class EntryHandling(
     /**
      * One attempt of a run of [first]'s aggregate's entries ([block]), as an attempt of one entry is made: behind the
      * partition's pause and throttle, within the budget's timeout, a run with entries done reported to both as a
-     * success. A fatal error or the lane's own cancellation is thrown; anything else [block] throws, a cancellation not
-     * the lane's or a stack overflow among them, is the run's failure, at its first entry. The failure is neither
-     * classified nor charged: the entry it ended at is handled alone next, which is.
+     * success; a sink's has room for its first record by then. A fatal error or the lane's own cancellation is thrown;
+     * anything else [block] throws, a cancellation not the lane's or a stack overflow among them, is the run's failure,
+     * at its first entry. The failure is neither classified nor charged: the entry it ended at is handled alone next,
+     * which is.
      */
     @Suppress("TooGenericExceptionCaught") // A failure of the run is its result, whatever it is.
     suspend fun attemptRun(first: SourcedEntry, slot: AttemptSlot, block: suspend () -> RunHandled): RunHandled {
-        val probing = if (pause.tryAdmitFast() && throttle.tryAcquireFast()) false else enter(first.stream.ref)
+        val entered = tryEnter() ?: enter(first.stream.ref)
         val handled = try {
-            timed(slot) { block() } ?: RunHandled(0, timeoutOf(first))
+            timed(slot, entered.grant) { block() } ?: RunHandled(0, timeoutOf(first))
         } catch (failure: Throwable) {
             if (NodeFatals.isFatal(failure)) {
                 throw failure
@@ -148,8 +156,7 @@ internal class EntryHandling(
             currentCoroutineContext().ensureActive()
             RunHandled(0, failure)
         } finally {
-            throttle.release()
-            pause.release(probing)
+            leave(entered)
         }
         if (handled.done > 0) {
             succeeded(first.stream.ref)
@@ -187,19 +194,20 @@ internal class EntryHandling(
         work: (suspend (AggregateRef) -> Unit)? = null,
     ): Result<HandledEntry> {
         val ref = sourced.stream.ref
+        val needsRoom = work == null
         var failures = 0
         var pushedBack = 0
         var unasked = beforeFirstAttempt
         while (true) {
-            val probing = if (pause.tryAdmitFast() && throttle.tryAcquireFast()) false else enter(ref)
+            val entered = tryEnter(needsRoom) ?: enter(ref, needsRoom)
             if (unasked != null) {
-                if (!mayStart(unasked, probing)) {
+                if (!mayStart(unasked, entered)) {
                     return Result.failure(LeaseLostException())
                 }
                 unasked = null
             }
             val failure = try {
-                val handled = attempt(sourced, slot, parkedRetry, work)
+                val handled = attempt(sourced, slot, entered.grant, parkedRetry, work)
                 succeeded(ref)
                 return Result.success(handled)
             } catch (rejected: HandlingRejectedException) {
@@ -215,14 +223,13 @@ internal class EntryHandling(
                 currentCoroutineContext().ensureActive()
                 failure
             } finally {
-                throttle.release()
-                pause.release(probing)
+                leave(entered)
             }
             if (running.stop.isCompleted) {
                 giveUp(ref)
             }
             val kind = classification.classify(failure, subscription.retry)
-            if (pause.failed(ref, kind, failure, probing)) {
+            if (pause.failed(ref, kind, failure, entered.probing)) {
                 continue
             }
             if (kind == FailureClass.BACKPRESSURE) {
@@ -249,12 +256,69 @@ internal class EntryHandling(
         }
     }
 
+    /** Enters an attempt that has nothing to wait for; null when it has, holding nothing ([enter]). */
+    private fun tryEnter(needsRoom: Boolean = true): Entered? {
+        if (!pause.tryAdmitFast() || !throttle.tryAcquireFast()) {
+            return null
+        }
+        if (records == null || !needsRoom) {
+            return PLAIN
+        }
+        val grant = records.tryEnter()
+        if (grant == null) {
+            throttle.release()
+            return null
+        }
+        return Entered(probing = false, grant)
+    }
+
     /**
-     * Passes the partition's pause and throttle before an attempt for [ref]: whether it holds the pause's probe. A wait
-     * there is an attempt not started, which a stop gives up at once ([giveUp]), holding nothing.
+     * Passes what an attempt for [ref] waits for, in this order: the partition's pause and throttle ([admitted]), then,
+     * for a sink's that builds records ([needsRoom]), the room they take. A wait there is an attempt not started: its
+     * handler's timeout does not run, it holds no room, and a stop gives it up at once ([giveUp]), holding nothing.
+     *
+     * A partition that paused while the attempt waited for room lets no attempt through but its probe: any other gives
+     * everything back and starts over, behind the pause.
+     */
+    @Suppress("TooGenericExceptionCaught") // Releases what it passed on cancellation or any failure before rethrowing.
+    private suspend fun enter(ref: AggregateRef, needsRoom: Boolean = true): Entered {
+        while (!running.stop.isCompleted) {
+            val admitted = if (admitted(ref)) PROBE else PLAIN
+            if (records == null || !needsRoom) {
+                return admitted
+            }
+            val grant = try {
+                records.enter(running.stop)
+            } catch (failure: Throwable) {
+                leave(admitted)
+                throw failure
+            }
+            if (grant == null) {
+                leave(admitted)
+                giveUp(ref)
+            }
+            val entered = Entered(admitted.probing, grant)
+            if (entered.probing || !paused) {
+                return entered
+            }
+            leave(entered)
+        }
+        giveUp(ref)
+    }
+
+    /** Gives back what an attempt [entered] with, in the reverse order, the longest waiters of each let in. */
+    private fun leave(entered: Entered) {
+        entered.grant?.close()
+        throttle.release()
+        pause.release(entered.probing)
+    }
+
+    /**
+     * Passes the partition's pause and throttle before an attempt for [ref]: whether it holds the pause's probe. A stop
+     * gives the wait up ([giveUp]), holding nothing.
      */
     @Suppress("TooGenericExceptionCaught") // Releases the pause probe on cancellation or any failure before rethrowing.
-    private suspend fun enter(ref: AggregateRef): Boolean {
+    private suspend fun admitted(ref: AggregateRef): Boolean {
         val probing = pause.admit(running.stop) ?: giveUp(ref)
         val acquired = try {
             throttle.acquire(running.stop)
@@ -270,18 +334,17 @@ internal class EntryHandling(
     }
 
     /**
-     * Asks [starts], the pause and the throttle passed ([enter]), whether the first attempt may run. When it may not,
-     * or the asking fails or is cancelled, both are given back, [probing] saying whether the pause's probe is held: no
-     * attempt was made, so the pause hears neither a failure nor a success.
+     * Asks [starts], the pause, the throttle and any record room passed ([enter]), whether the first attempt may run.
+     * When it may not, or the asking fails or is cancelled, everything [entered] holds is given back: no attempt was
+     * made, so the pause hears neither a failure nor a success.
      */
-    private suspend fun mayStart(starts: suspend () -> Boolean, probing: Boolean): Boolean {
+    private suspend fun mayStart(starts: suspend () -> Boolean, entered: Entered): Boolean {
         var may = false
         try {
             may = starts()
         } finally {
             if (!may) {
-                throttle.release()
-                pause.release(probing)
+                leave(entered)
             }
         }
         return may
@@ -322,20 +385,27 @@ internal class EntryHandling(
     private suspend fun attempt(
         sourced: SourcedEntry,
         slot: AttemptSlot,
+        grant: RecordBudget.Grant?,
         parkedRetry: Boolean,
         work: (suspend (AggregateRef) -> Unit)?,
-    ): HandledEntry = timed(slot) { decodeAndHandle(sourced, parkedRetry, work) } ?: throw timeoutOf(sourced)
+    ): HandledEntry = timed(slot, grant) { decodeAndHandle(sourced, parkedRetry, work) } ?: throw timeoutOf(sourced)
 
     /**
      * Runs [block] as one attempt recorded in [slot], in a scope of its own whether the budget has a timeout or not: a
-     * coroutine the handler launched on its context that fails fails the attempt, never the lane (#10761). Null once
-     * the [watch], which sweeps [slot], timed it out; that null is the attempt's end, never a reason to run [block]
-     * again. With no watch nothing times it out.
+     * coroutine the handler launched on its context that fails fails the attempt, never the lane (#10761). That scope
+     * holds [grant], where a sink finds what its records may take. Null once the [watch], which sweeps [slot], timed it
+     * out ([AttemptWatch.run]); that null is the attempt's end, never a reason to run [block] again. With no watch
+     * nothing times it out.
      */
-    private suspend inline fun <T : Any> timed(slot: AttemptSlot, crossinline block: suspend () -> T): T? {
-        val watch = watch ?: return AttemptWatch.watched(slot) { block() }
-        return watch.run(slot) { block() }
-    }
+    private suspend inline fun <T : Any> timed(
+        slot: AttemptSlot,
+        grant: RecordBudget.Grant?,
+        crossinline block: suspend () -> T,
+    ): T? = AttemptWatch.watched(
+        slot,
+        watch?.nanos ?: AttemptWatch.SYSTEM_NANOS,
+        grant ?: EmptyCoroutineContext,
+    ) { block() }
 
     private fun timeoutOf(sourced: SourcedEntry) =
         HandlerTimeoutException(subscription.name, sourced.stream.ref, sourced.stream.version, retry.timeout)
@@ -393,6 +463,16 @@ internal class EntryHandling(
         }
     }
 }
+
+/**
+ * What an attempt entered with, and gives back as it ends: a place under the partition's throttle, the pause's probe
+ * when [probing], and what its records may take ([grant]), for a sink's.
+ */
+private class Entered(val probing: Boolean, val grant: RecordBudget.Grant?)
+
+/** What an attempt that takes no record room enters with, as the pause's probe or not: shared, it allocates nothing. */
+private val PLAIN = Entered(probing = false, grant = null)
+private val PROBE = Entered(probing = true, grant = null)
 
 /** The worker's: its handlings are logged as they were. */
 private val logger = KotlinLogging.logger(SubscriptionWorker::class.java.name)

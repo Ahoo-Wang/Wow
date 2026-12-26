@@ -46,7 +46,7 @@ Tags are written as `name=value`; a tag without a value takes the value its name
 | --- | --- | --- | --- |
 | `wow.subscription.lag` | Timer | `wow.group`, `wow.incarnation`, `wow.subscription` | From a commit to a subscription handling it |
 | `wow.subscription.position` | Gauge | `wow.group`, `wow.incarnation`, `wow.subscription`, `wow.partition` | The position in its log or topic a subscription has handled up to |
-| `wow.subscription.backlog` | Gauge | `wow.group`, `wow.incarnation`, `wow.subscription`, `wow.partition` | The entries of the partition after that position |
+| `wow.subscription.backlog` | Gauge | `wow.group`, `wow.incarnation`, `wow.subscription`, `wow.partition` | The entries of the partition after that position. A sink's that grows with no partition paused, throttled or stalled may be waiting for room in its share of the heap, which more heap makes larger ([What Wow derives](../operate/configuration#what-wow-derives)) |
 | `wow.subscription.progress` | Gauge | `wow.group`, `wow.incarnation`, `wow.subscription`, `wow.partition` | That position over the partition's head, 0 to 1: a rebuild's progress |
 | `wow.subscription.stalled` | Gauge | `wow.group`, `wow.incarnation`, `wow.subscription`, `wow.partition` | Seconds the subscription's oldest attempt in the partition has run, once that is its stalled-after ([1 minute by default](./configuration#wow-subscription)) or longer, else 0 (an intake's or another context's topic's only while it is stalled): the partition's checkpoint waits for it |
 | `wow.subscription.parked.aggregates` | Gauge | `wow.group`, `wow.incarnation`, `wow.subscription` | The aggregates the subscription has parked now, counted up to `wow.node.max-parked` (10,000) |

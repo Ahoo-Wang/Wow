@@ -1,6 +1,6 @@
 # 04 订阅
 
-提交之后的事都由订阅来做：快照、投影、Saga、反应器、Sink。这里写它怎样读日志、失败了怎样、从哪里开始读、怎样抄到别处（§1～§4）；读别的上下文与发命令给它们（§5）、等待（§6）在[上下文之间与等待](04-contexts-and-waits.md)。处理函数怎么写，见文档站的[订阅](../docs/zh/concepts/subscriptions.md)。
+提交之后的事都由订阅来做：快照、投影、Saga、反应器、Sink。这里写读日志、失败、起点与抄到别处（§1～§4）；读别的上下文与发命令给它们（§5）、等待（§6）在[上下文之间与等待](04-contexts-and-waits.md)。处理函数的写法见文档站的[订阅](../docs/zh/concepts/subscriptions.md)。
 
 ## 1. 怎么跑
 
@@ -146,16 +146,18 @@
 
 ## 4. 抄到别处：Sink
 
-Sink 是内置订阅，读法、重试与停放同别的一样，只管写；写成才推检查点，重写按 `ref@version` 去重。`PreparableSink`（ClickHouse、ES）须 `prepare()` 成功才取条目与存 >0 检查点，失败停分区重试；启动前问 `startupRefusal()`，确知目标有误拒启（现仅 ES），读不到只警告。检查点 >0 后目标被删不重建，以 `SinkDestinationRemovedException` 停分区、查询答 409，直至调高 `sink.generation`。
+Sink 是内置订阅，只管写；写成才推检查点，重写按 `ref@version` 去重。`PreparableSink`（ClickHouse、ES）须 `prepare()` 成功才取条目与存 >0 检查点，失败停分区重试；启动前问 `startupRefusal()`，确知目标有误拒启（现仅 ES），读不到只警告。检查点 >0 后目标被删不重建，以 `SinkDestinationRemovedException` 停分区、查询答 409，直至调高 `sink.generation`。
 
 | Sink | 写什么 |
 |---|---|
-| Kafka，`wow.transport-sink.<聚合>` | 发布的流，给别的上下文与外部系统（§5）：事件先升到当前修订号，敏感值先遮罩（[数据权限与敏感值](10-data-access.md)） |
-| ClickHouse，`wow.clickhouse-sink@2.<聚合>` | 数仓与数据集的源；分成哪几张表，见 [ClickHouse 的表](08-clickhouse-tables.md) |
-| Elasticsearch，`wow.elasticsearch-sink.<聚合>` | 事件流的副本，供全文检索；日志从不放在那里 |
-| CoCache，`wow.cocache-sink.<聚合>` | 最新状态的缓存，供别的服务按 ID 读，写入前遮罩 |
+| Kafka，`wow.transport-sink.<聚合>` | 发布的流，给别的上下文与外部系统（§5）：事件先升到当前修订号，敏感值先遮罩（[10](10-data-access.md)） |
+| ClickHouse，`wow.clickhouse-sink@2.<聚合>` | 数仓与数据集的源；各表见 [08](08-clickhouse-tables.md) |
+| Elasticsearch，`wow.elasticsearch-sink.<聚合>` | 事件流的副本，供全文检索；从不存日志 |
+| CoCache，`wow.cocache-sink.<聚合>` | 最新状态的缓存，供别的服务按 ID 读，先遮罩 |
 
-数仓与检索存原值，读时才遮罩。第三方 `Sink` 收到的也是原值，写到外面须自己先遮。
+数仓与检索存原值，读时才遮；第三方 `Sink` 收到的也是，写到外面须先遮。
+
+待写的记录也限内存：节点的 Sink 平分堆的一成，满了先等再读状态，不占处理超时；单条再大也行。守 `SinkHeldBytesTest`。
 
 ### 写到的地方比日志活得久：它自己写明最后来自哪次提交
 

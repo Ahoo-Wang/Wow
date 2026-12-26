@@ -39,6 +39,7 @@ import me.ahoo.wow.runtime.contract.PeerEvents
 import me.ahoo.wow.runtime.log.PartitionAppendQueue
 import me.ahoo.wow.runtime.reservation.ReservationSubscription
 import me.ahoo.wow.runtime.schedule.JobExecutionGate
+import me.ahoo.wow.runtime.sink.SinkHeap
 import me.ahoo.wow.runtime.snapshot.SnapshotMaintenance
 import me.ahoo.wow.runtime.snapshot.SnapshotSubscription
 import me.ahoo.wow.runtime.state.SharedStateReader
@@ -150,6 +151,8 @@ class ContextNode internal constructor(
     val modelMembership: ModelMembership? = null,
     /** Monotonic cache of this context's access claim epochs per aggregate type. */
     val accessEpochs: ClaimEpochs<AggregateType> = ClaimEpochs(),
+    /** The heap the records of the node's sinks take together: each sink of the context has its budget from it. */
+    internal val sinkHeap: SinkHeap = SinkHeap(),
 ) {
     /**
      * The ids of the context's creation commands that name no aggregate: a saga's derived command, one

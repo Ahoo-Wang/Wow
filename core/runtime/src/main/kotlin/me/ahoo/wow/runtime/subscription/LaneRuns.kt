@@ -26,9 +26,10 @@ internal class RunEntry(val entry: SubscribedEntry, val context: CoroutineContex
 
 /**
  * What a run handler did with a run of one aggregate's entries: the first [done] of them are handled, durably; when
- * [failure] is not null, the next one failed with it and the rest were not tried.
+ * [failure] is not null, the next one failed with it and the rest were not tried. With [more], the run ended early for
+ * want of room ([RecordBudget]): none failed, and the rest are to run again, together.
  */
-internal class RunHandled(val done: Int, val failure: Throwable?)
+internal class RunHandled(val done: Int, val failure: Throwable?, val more: Boolean = false)
 
 /**
  * Runs a run of one aggregate's live entries, in version order, and answers how many are done. It returns once their
@@ -128,7 +129,9 @@ internal class LaneRuns<I, L : AttemptSlot>(
      * Runs [first] and the live entries queued behind it in its [lane], at most [Subscription.maxRun], as one run of
      * [runHandler]. The entries it answers done complete, each on its own, and are signalled; the rest go back in the
      * lane, behind any action an operator queued meanwhile, before the entry the run ended at is handled alone, retried
-     * and parked as any entry is. While the partition is paused, [first] is handled alone: that is the pause's probe.
+     * and parked as any entry is. A run that ended early for want of room ([RunHandled.more]) ended at no entry: all it
+     * left go back in the lane, and are its next run. While the partition is paused, [first] is handled alone: that is
+     * the pause's probe.
      *
      * Each entry's handling is observed once ([observed]): the entry the run ended at is handled alone in the
      * observation the run started for it, as a retry of it, and each entry after it goes on in its own when its lane
@@ -145,13 +148,14 @@ internal class LaneRuns<I, L : AttemptSlot>(
         val taken = withoutCopies(ops.take(first, lane, subscription.maxRun))
         val handed = taken.filterNot { it.skipped }
         val entries = decoded(handed)
-        val done = if (entries.isEmpty()) 0 else observed(handed, entries, lane, runHandler)
+        val answer = if (entries.isEmpty()) NONE_DONE else observed(handed, entries, lane, runHandler)
+        val next = handed.getOrNull(answer.done)
         // The entry the run ended at: one that failed, or the first that did not decode.
-        val failing = handed.getOrNull(done)
-        val at = failing?.let { taken.indexOf(it) } ?: taken.size
+        val failing = next.takeUnless { answer.more }
+        val at = next?.let { taken.indexOf(it) } ?: taken.size
         val settled = taken.subList(0, at)
         settled.forEach { if (it.skipped) ops.held(it.item)?.skipped() }
-        val rest = taken.subList(minOf(at + 1, taken.size), taken.size)
+        val rest = taken.subList(if (failing == null) at else at + 1, taken.size)
         if (!ops.settle(settled, true, lane, rest)) {
             rest.forEach { ops.held(it.item)?.abandoned() }
         }
@@ -200,14 +204,15 @@ internal class LaneRuns<I, L : AttemptSlot>(
 
     /**
      * Runs [entries], the first of [handed], as one attempt of [runHandler], each entry observed in its own trace;
-     * returns how many are done. An answer outside the contract is taken as what it can mean: at most every entry
-     * done, and an entry not done as the one the run ended at, whatever its failure.
+     * returns its answer. One outside the contract is taken as what it can mean: at most every entry done, and an entry
+     * not done as the one the run ended at, whatever its failure. Only a run that did an entry and left one can have
+     * ended early: one that did none would be handed the same entries for ever.
      *
      * The observation of each entry done ends with the run. That of each entry not done is kept with it ([LaneOps.hold])
      * and goes on with its next handling: the run's failure is an attempt of the entry it ended at, which is handled
-     * alone next, and the entries after it were not tried. An entry a run before did not finish goes on in the
-     * observation that run started ([LaneOps.held]). When the run throws (a fatal error, the lane's cancellation),
-     * every observation ends with it, as an entry's handled alone does.
+     * alone next, and the entries after it, like all those a run that ended early left, were not tried. An entry a run
+     * before did not finish goes on in the observation that run started ([LaneOps.held]). When the run throws (a fatal
+     * error, the lane's cancellation), every observation ends with it, as an entry's handled alone does.
      */
     @Suppress("TooGenericExceptionCaught") // Told to every observation of the run, then rethrown unchanged.
     private suspend fun observed(
@@ -215,7 +220,7 @@ internal class LaneRuns<I, L : AttemptSlot>(
         entries: List<SubscribedEntry>,
         lane: L,
         runHandler: RunHandler,
-    ): Int {
+    ): RunHandled {
         val observations = entries.indices.map { ops.held(handed[it].item) ?: handling.observation(handed[it].entry) }
         val answer = try {
             handling.attemptRun(handed.first().entry, lane) {
@@ -229,19 +234,27 @@ internal class LaneRuns<I, L : AttemptSlot>(
             throw failure
         }
         val done = answer.done.coerceIn(0, entries.size)
+        val more = answer.more && answer.failure == null && done in 1 until entries.size
         observations.forEachIndexed { index, observation ->
             if (index < done) observation.end() else ops.hold(handed[index].item, observation)
         }
         if (done < entries.size) {
             logger.debug {
+                val why = if (more) {
+                    "no room for its record): the next run begins with it."
+                } else {
+                    "${answer.failure ?: "answered without a failure"}): it is handled alone next."
+                }
                 "The run of ${subscription.name} ended at ${entries[done].ref}@${entries[done].version}, " +
-                    "$done of ${entries.size} done (${answer.failure ?: "answered without a failure"}): it is " +
-                    "handled alone next."
+                    "$done of ${entries.size} done ($why"
             }
         }
-        return done
+        return RunHandled(done, answer.failure, more)
     }
 }
+
+/** The answer of a run whose first entry did not decode: it was handed nothing. */
+private val NONE_DONE = RunHandled(0, null)
 
 /** The worker's: an operator filters a subscription's lines by it, as by those of an entry handled alone. */
 private val logger = KotlinLogging.logger(SubscriptionWorker::class.java.name)

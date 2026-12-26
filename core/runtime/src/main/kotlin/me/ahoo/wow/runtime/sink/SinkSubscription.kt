@@ -26,6 +26,7 @@ import me.ahoo.wow.runtime.state.SerializedState
 import me.ahoo.wow.runtime.state.SharedStateReader
 import me.ahoo.wow.runtime.subscription.EntryDecoder
 import me.ahoo.wow.runtime.subscription.ExternalSink
+import me.ahoo.wow.runtime.subscription.RecordBudget
 import me.ahoo.wow.runtime.subscription.RunEntry
 import me.ahoo.wow.runtime.subscription.RunHandled
 import me.ahoo.wow.runtime.subscription.SinkPreparation
@@ -94,9 +95,15 @@ import kotlin.coroutines.EmptyCoroutineContext
  *   most [Sink.maxBatch]; each entry's record is built in its own observation, and the runs of all lanes waiting
  *   together, of every partition, are written with one [Sink.write] ([SinkWrites], one per sink, one write in flight
  *   by default, or [TopicSink.writesInFlight] and [TopicSink.catchUpWritesInFlight] for a [TopicSink]),
- *   no sooner than [Sink.minWriteInterval] after the previous one started unless [Sink.maxBatch] records wait.
- *   A run answers how many of its entries are done: those whose records are durable,
- *   and those that have none. A sink of [Sink.maxBatch] 1 is handed one record a call, its entries handled one by one.
+ *   no sooner than [Sink.minWriteInterval] after the previous one started unless [Sink.maxBatch] records wait, or
+ *   the records built leave no room in the [budget] for another. A run answers how many of its entries are done: those
+ *   whose records are durable, and those that have none. A sink of [Sink.maxBatch] 1 is handed one record a call, its
+ *   entries handled one by one.
+ * - **Bounded in bytes**: with [budget], the records of every partition, those of parked entries retried among them,
+ *   share one bound from before each is built until it is written (#10807). Each is weighed as it is built; a run with
+ *   no room for its next record writes those it has and ends early ([RunHandled.more]); and a paced write starts early
+ *   once the records built leave no room for another ([RecordBudget.pressured]). What the sink makes of the records to
+ *   write them is not counted.
  * - **History**: with [history], of a [me.ahoo.wow.spi.sink.MarkingSink], the sink's destination names each commit
  *   before its record is written ([SinkHistory.before]), and never one the sink writes nothing of.
  */
@@ -116,6 +123,8 @@ internal class SinkSubscription(
     afterRetry: (suspend (AggregateRef) -> Unit)? = null,
     /** This node's current access claim epoch for [type], used when this sink derives access itself. */
     private val accessEpochOf: (AggregateType) -> Int = { 0 },
+    /** What bounds the bytes the records hold ([SinkHeap]); null for no bound. */
+    budget: RecordBudget? = null,
 ) {
     private val model: AggregateModel<*> = reader.modelOf(type)
     private val codec = reader.codec
@@ -141,12 +150,20 @@ internal class SinkSubscription(
     private val writes: SinkWrites? = if (sink.maxBatch > 1) {
         val committers = if (sink is TopicSink) sink.writesInFlight else 1
         val catchUp = if (sink is TopicSink) sink.catchUpWritesInFlight else 1
-        SinkWrites(sink, sink.maxBatch, sink.minWriteInterval, committers = committers, catchUp = catchUp)
+        SinkWrites(
+            sink,
+            sink.maxBatch,
+            sink.minWriteInterval,
+            committers = committers,
+            catchUp = catchUp,
+            budget = budget,
+        )
     } else {
         null
     }
 
-    private val externalSink: ExternalSink = ExternalSink(history, (sink as? PreparableSink)?.let(::SinkPreparation))
+    private val externalSink: ExternalSink =
+        ExternalSink(history, (sink as? PreparableSink)?.let(::SinkPreparation), budget)
 
     /** The subscription to register: of [type]'s streams only, every event of them. */
     val subscription: Subscription = if (writes == null) {
@@ -185,17 +202,26 @@ internal class SinkSubscription(
 
     /**
      * Writes [run]'s records, each built in its entry's observation, with the runs waiting in its lane; how many of its
-     * entries are done. An entry whose record cannot be built fails there, after the records before it are written.
+     * entries are done. An entry whose record cannot be built fails there, after the records before it are written. The
+     * run ends early at an entry its attempt's grant has no room for, beside the records before it, once those are
+     * written; its first entry has the room the attempt entered with.
      */
     @Suppress("TooGenericExceptionCaught") // A record that cannot be built is its entry's failure.
     private suspend fun writeRun(run: List<RunEntry>): RunHandled {
+        val grant = currentCoroutineContext()[RecordBudget.Grant]
         val records = ArrayList<StateEventRecord>(run.size)
         // The run's index of the entry each record is of.
         val owners = IntArray(run.size)
         var ownerCount = 0
         var built = run.size
         var unbuilt: Throwable? = null
+        var more = false
         for (index in run.indices) {
+            if (index > 0 && grant?.next() == false) {
+                built = index
+                more = true
+                break
+            }
             val item = run[index]
             val record = try {
                 if (item.context === EmptyCoroutineContext) {
@@ -206,6 +232,7 @@ internal class SinkSubscription(
             } catch (failure: Throwable) {
                 Fatals.fatalIn(failure)?.let { throw it }
                 currentCoroutineContext().ensureActive()
+                grant?.built(0L)
                 built = index
                 unbuilt = failure
                 break
@@ -215,8 +242,8 @@ internal class SinkSubscription(
                 owners[ownerCount++] = index
             }
         }
-        val written = checkNotNull(writes) { "A sink of maxBatch 1 runs no run." }.write(records)
-        val failure = written.failure ?: return RunHandled(built, unbuilt)
+        val written = checkNotNull(writes) { "A sink of maxBatch 1 runs no run." }.write(records, grant)
+        val failure = written.failure ?: return RunHandled(built, unbuilt, more)
         Fatals.fatalIn(failure)?.let { throw it }
         return RunHandled(owners[written.done], failure)
     }
@@ -224,12 +251,15 @@ internal class SinkSubscription(
     /**
      * The record of [entry], its events at their current names and revisions without those the model retired, one that
      * followed a retired event with its stored position. When every event of the stream is retired: a record that holds
-     * none for a sink of [everyCommit], else null: nothing is written, and the sink moves past it.
+     * none for a sink of [everyCommit], else null: nothing is written, and the sink moves past it. The grant of the
+     * attempt that builds it, if any, is told what it weighs.
      */
     internal suspend fun recordOf(entry: SubscribedEntry): StateEventRecord? {
+        val grant = currentCoroutineContext()[RecordBudget.Grant]
         val stream = entry.stream
         val positions = codec.positionsOf(model, stream.events)
         if ((positions?.isEmpty() ?: stream.events.isEmpty()) && !everyCommit) {
+            grant?.built(0L)
             return null
         }
         val view = entry.state()
@@ -244,6 +274,9 @@ internal class SinkSubscription(
         }
         val accessVersion = if (hasCurrentAccess) stream.accessVersion else stream.version
         val accessEpoch = if (hasCurrentAccess) stream.accessEpoch else accessEpochOf(type)
+        val payloads = payloadsOf(stream.events, positions, entry.imported, view.hasLocalEvents(stream.events))
+        val state = if (includeState) stateOf(view) else null
+        grant?.built(weightOf(view, state, stream.events, positions, payloads))
         return StateEventRecord(
             ref = stream.ref,
             version = stream.version,
@@ -251,8 +284,8 @@ internal class SinkSubscription(
             requestId = stream.requestId,
             commandType = stream.commandType,
             commitTime = stream.commitTime,
-            events = payloadsOf(stream.events, positions, entry.imported, view.hasLocalEvents(stream.events)),
-            state = if (includeState) stateOf(view) else null,
+            events = payloads,
+            state = state,
             scope = stream.scope,
             deleted = view.deleted,
             access = access,
@@ -265,6 +298,33 @@ internal class SinkSubscription(
             accessEpoch = accessEpoch,
         )
     }
+
+    /**
+     * What the record of [stored] events at [positions] (all when null), whose [payloads] it holds, and of [view],
+     * whose [state] it holds, takes in memory: an estimate by the lengths of the texts at hand, so nothing is
+     * serialized or copied for it.
+     */
+    private fun weightOf(
+        view: SerializedState,
+        state: PublishedState?,
+        stored: List<EventRecord>,
+        positions: List<Int>?,
+        payloads: List<StateEventPayload>,
+    ): Long {
+        var weight = RECORD_BYTES
+        if (state != null) {
+            weight += weightOf(view.state, state.stateText)
+        }
+        for (index in payloads.indices) {
+            val source = stored[positions?.get(index) ?: index]
+            weight += weightOf(source.body, payloads[index].bodyText)
+        }
+        return weight
+    }
+
+    /** What a value held as [text] weighs, or, as a tree, null, by the [source] text it was parsed from. */
+    private fun weightOf(source: String, text: String?): Long =
+        if (text != null) text.length * TEXT_BYTES else source.length * TREE_BYTES
 
     /** The payloads of the [stored] events at [positions], those the model keeps; of all of them when null. */
     private fun payloadsOf(
@@ -395,5 +455,17 @@ internal class SinkSubscription(
         val CLIENT_FACTS: Set<String> = RequestFacts.STANDARD - RequestFacts.PROPAGATED
 
         val TREE_READER: ObjectReader = WowJson.mapper.reader()
+
+        /** What a record weighs beside its state and its events' bodies: its facts, headers and transport. */
+        const val RECORD_BYTES = 1_024L
+
+        /** What a character of a value held as text weighs, as in a shared view; ASCII text takes half of it. */
+        const val TEXT_BYTES = 2L
+
+        /**
+         * What a character of the text a tree was parsed from weighs in the tree. Measured with Jackson 3.2: 6.3 to 6.5
+         * for the objects of an order and its lines, 1 to 2 for long texts, 12 to 14 for arrays of small values.
+         */
+        const val TREE_BYTES = 8L
     }
 }

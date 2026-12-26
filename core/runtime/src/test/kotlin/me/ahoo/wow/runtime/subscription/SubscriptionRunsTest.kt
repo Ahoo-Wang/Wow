@@ -528,6 +528,53 @@ class SubscriptionRunsTest {
         }
 
     @Test
+    fun `a run that ends early for want of room is followed by a run of the rest, none of them handled alone`(): Unit =
+        runBlocking {
+            answers["x"] = { entries -> RunHandled(minOf(2, entries.size), null, more = entries.size > 2) }
+            val runtime = runtime()
+            val lines = runLines {
+                val sequences = holdX(runtime, more = 5)
+                releaseX()
+                eventually { watermark(runtime) == sequences.last() }
+            }
+            alone.assert().isEmpty()
+            runs.assert().containsExactly(
+                listOf("x@1"),
+                listOf("x@2", "x@3", "x@4", "x@5", "x@6"),
+                listOf("x@4", "x@5", "x@6"),
+                listOf("x@6"),
+            )
+            lines.assert().hasSize(2)
+            lines[0].assert().contains("x@4", "2 of 5 done", "no room for its record", "the next run begins with it")
+            lines[1].assert().contains("x@6", "2 of 3 done").doesNotContain("handled alone")
+            // Each is observed once, in the observation its first run started, and the end of a run fails none.
+            val once = (1..6).map { "x@$it" }
+            observer.opened.assert().isEqualTo(once)
+            observer.ended.assert().isEqualTo(once)
+            observer.failed.assert().isEmpty()
+        }
+
+    @Test
+    fun `a run that did nothing, or failed, is taken as ended at its next entry, for want of room or not`(): Unit =
+        runBlocking {
+            // Nothing done: the same entries would be handed over for ever. A failure is its entry's, not the room's.
+            answers["x"] = { RunHandled(0, null, more = true) }
+            answers["y"] = { RunHandled(0, IllegalStateException("y@1 is broken in a run"), more = true) }
+            val runtime = runtime()
+            val lines = runLines {
+                val sequences = holdX(runtime, more = 2)
+                releaseX()
+                eventually { watermark(runtime) == sequences.last() }
+                val y = appender.append("y")
+                eventually { watermark(runtime) == y }
+            }
+            alone.assert().containsExactly("x@1", "x@2", "x@3", "y@1")
+            runs.assert().containsExactly(listOf("x@1"), listOf("x@2", "x@3"), listOf("x@3"), listOf("y@1"))
+            lines.assert().hasSize(4).allMatch { "handled alone next" in it }
+            (ledger.parked(id, cart("x")) ?: ledger.parked(id, cart("y"))).assert().isNull()
+        }
+
+    @Test
     fun `an entry that does not decode ends the run before it, and its handling alone parks it`(): Unit = runBlocking {
         val decoder = EntryDecoder { stream, position, transport ->
             check(key(stream) != "x@3") { "x@3 does not decode." }

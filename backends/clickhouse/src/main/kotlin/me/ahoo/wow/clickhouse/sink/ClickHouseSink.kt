@@ -50,12 +50,14 @@ import kotlin.time.Duration.Companion.minutes
  *   [maxBatchBytes] per aggregate type, run one insert at a time per sink, and return once ClickHouse has acknowledged
  *   their records.
  * - **Paced** ([minWriteInterval], [insertInterval]): an insert starts no sooner than [insertInterval] after the
- *   previous one started, unless [batchSize] records are waiting, and the commits arriving meanwhile join it. Each
+ *   previous one started, unless [batchSize] records are waiting, or those built leave no room for another in the
+ *   memory the Sink's records may take ([Sink.minWriteInterval]), and the commits arriving meanwhile join it. Each
  *   insert makes a part in each table it reaches (the base table and the two views' tables, per month touched), so
  *   one insert per commit or per few would have ClickHouse make and merge thousands of parts a minute: unpaced, the
  *   inserts took 7 ms under the rc drill's load, 3,250 a minute of a few rows each, which a 2Gi ClickHouse refused
- *   (#6494). Paced, a node inserts at most once per interval per aggregate type under load; an idle sink inserts at
- *   once, and a backlog, in full batches, at full speed.
+ *   (#6494). Paced, a node inserts at most once per interval per aggregate type under load, as long as an interval's
+ *   commits fit that memory; an idle sink inserts at once, and a backlog, in batches that are full or fill it, at
+ *   full speed.
  * - **Idempotent by `ref@version`**: each insert carries a deduplication token, the record's id for a
  *   batch of one, else a digest of the batch's ids, so a retry of the same batch within the tables' deduplication
  *   window is dropped at once, the views' included. Paced, that window of 1,000 inserts covers about five minutes of

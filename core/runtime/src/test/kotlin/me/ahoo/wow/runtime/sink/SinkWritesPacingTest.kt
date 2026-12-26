@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.runtime.sink
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
@@ -20,11 +21,13 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.runtime.source.orderRecord
+import me.ahoo.wow.runtime.subscription.RecordBudget
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.sink.Sink
 import me.ahoo.wow.spi.state.StateEventRecord
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -92,6 +95,89 @@ class SinkWritesPacingTest {
         ).awaitAll().forEach { it.done.assert().isEqualTo(2) }
         sink.writes.map { it.first }.assert().containsExactly(0L, 100L)
         sink.writes.last().second.assert().containsExactly("b@1", "b@2", "c@1", "c@2")
+    }
+
+    /** Room for sixteen records of 100 bytes, each a slot; a full batch, a thousand records, never comes together. */
+    private val budget = RecordBudget { 1_600 }
+
+    private fun TestScope.bounded(sink: Sink) =
+        SinkWrites(sink, 1000, INTERVAL, testScheduler.timeSource, budget = budget)
+
+    /** What a lane does with a commit of [id]: waits for room, is [building] its record of [weight], and writes it. */
+    private suspend fun SinkWrites.commit(id: String, weight: Long = 100, building: Duration = Duration.ZERO) {
+        budget.enter(CompletableDeferred())!!.use { grant ->
+            delay(building)
+            grant.built(weight)
+            write(listOf(orderRecord(id, 1)), grant).done.assert().isEqualTo(1)
+        }
+    }
+
+    @Test
+    fun `a paced write waits for its interval while there is room for a record, however much of it is taken`() =
+        runTest {
+            val sink = Timed(this)
+            val writes = bounded(sink)
+            writes.commit("a")
+            delay(100.milliseconds)
+            // Fifteen take 1,500 of the 1,600 bytes, far more than half, and one more fits: nothing starts early.
+            val waiting = List(15) { async { writes.commit("b$it") } }
+            delay(800.milliseconds)
+            budget.heldBytes.assert().isEqualTo(1_500)
+            sink.writes.assert().hasSize(1)
+            waiting.awaitAll()
+            sink.writes.map { it.first to it.second.size }.assert().containsExactly(0L to 1, 1000L to 15)
+            budget.heldBytes.assert().isEqualTo(0)
+        }
+
+    @Test
+    fun `a paced write starts at once when its records leave no room for more, and the next waits again`() = runTest {
+        val sink = Timed(this)
+        val writes = bounded(sink)
+        writes.commit("a")
+        delay(100.milliseconds)
+        val waiting = List(15) { async { writes.commit("b$it") } }
+        delay(50.milliseconds)
+        sink.writes.assert().hasSize(1)
+        // The sixteenth takes the last room, and the next one waits for some: written at 150 ms, not at 1,000. That one
+        // is alone then, with room for others beside it, so it waits for them, an interval from that write.
+        val last = List(2) { async { writes.commit("c$it") } }
+        (waiting + last).awaitAll()
+        sink.writes.map { it.first to it.second.size }.assert().containsExactly(0L to 1, 150L to 16, 1150L to 1)
+        sink.writes[1].second.last().assert().isEqualTo("c0@1")
+    }
+
+    @Test
+    fun `small records being built at once start no write early, though they take every slot`() = runTest {
+        val sink = Timed(this)
+        val writes = bounded(sink)
+        writes.commit("a")
+        delay(100.milliseconds)
+        // Twenty at once, as a catch-up reads them, whose states take a while to read: one is built each 10 ms.
+        val waiting = List(20) { async { writes.commit("b$it", weight = 10, building = 10.milliseconds * (it + 1)) } }
+        delay(15.milliseconds)
+        writes.waiting.assert().isEqualTo(1)
+        budget.waiters.assert().isEqualTo(4)
+        // A write now would carry one record of ten bytes, and one after it the next: the interval is for that.
+        sink.writes.assert().hasSize(1)
+        waiting.awaitAll()
+        sink.writes.map { it.first to it.second.size }.assert().containsExactly(0L to 1, 1000L to 20)
+    }
+
+    @Test
+    fun `an attempt that finds no room starts the write that waits, though no record comes to join it`() = runTest {
+        val sink = Timed(this)
+        val writes = bounded(sink)
+        writes.commit("a")
+        delay(100.milliseconds)
+        val waiting = List(9) { async { writes.commit("b$it") } }
+        delay(50.milliseconds)
+        // A record written alone, as a retry's is, was heavy: the next is taken to be, and does not fit beside nine.
+        budget.tryEnter()!!.use { it.built(800) }
+        delay(50.milliseconds)
+        sink.writes.assert().hasSize(1)
+        writes.commit("c")
+        waiting.awaitAll()
+        sink.writes.map { it.first to it.second.size }.assert().containsExactly(0L to 1, 200L to 9, 1200L to 1)
     }
 
     @Test

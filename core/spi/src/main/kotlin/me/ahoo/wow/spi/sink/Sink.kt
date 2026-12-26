@@ -36,7 +36,7 @@ import kotlin.time.Duration
  * - **Batches** ([maxBatch]): a sink that takes more than one record at once is handed the records of every
  *   aggregate's commits waiting together, at most [maxBatch]; one that does not say is handed one record a call.
  * - **Paced** ([minWriteInterval]): a batching sink may ask for its writes to start no closer together than an
- *   interval; the records arriving meanwhile join the next write.
+ *   interval, while there is room for more records; those arriving meanwhile join the next write.
  * - **Raw records**: [write] receives raw committed [StateEventRecord]s (`@Sensitive` and write-only values unmasked),
  *   as a store of the owner's; unlike the transport sink for published streams, a third-party sink writing to an
  *   outside destination publishes raw values unless it masks or strips them itself.
@@ -57,10 +57,12 @@ fun interface Sink {
 
     /**
      * The least time between the starts of two [write]s, zero by default: a sink's next write starts no sooner than
-     * this after its previous one started, unless [maxBatch] records are waiting, and the records arriving meanwhile
-     * join it. An idle sink writes at once; under load, one write per interval carries everything that arrived, each
-     * record at most one interval late; a backlog, whose batches are full, drains at the sink's full speed. A store
-     * that takes few large writes better than many small ones sets it (a warehouse's insert, each a part per table).
+     * this after its previous one started, unless [maxBatch] records are waiting, or the records built leave no room
+     * for another in the memory the sink's records may take (its share of a tenth of the node's heap), and the records
+     * arriving meanwhile join it. An idle sink writes at once; under load, one write per interval carries everything
+     * that arrived, each record at most one interval late, as long as an interval's records fit that memory; a
+     * backlog, whose batches are full or fill it, drains at the sink's full speed. A store that takes few large writes
+     * better than many small ones sets it (a warehouse's insert, each a part per table).
      *
      * Taken only with [maxBatch] above 1. A run of the sink's subscription waits within its handler's timeout, so the
      * node refuses to start a sink whose interval is more than half that timeout.

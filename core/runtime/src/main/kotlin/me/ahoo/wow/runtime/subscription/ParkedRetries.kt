@@ -63,7 +63,8 @@ import java.util.concurrent.ConcurrentHashMap
  * retry permit is free is left as read, neither leased nor its request taken, so no lease or claim runs out while it
  * waits; the next scan starts it once one is. So is one of a paused partition, until the partition runs again; its
  * worker is told that it is parked when it has no next attempt yet. The handler's attempts of both, live or retried,
- * stay under the one [PartitionThrottle], the bound on what runs in the handler at once.
+ * stay under the one [PartitionThrottle], the bound on what runs in the handler at once, and the records of both, for a
+ * sink's subscription, under its one [RecordBudget], the bound on the memory they hold.
  *
  * An entry whose aggregate has events before it still to be handled ([SubscriptionWorker.hasHandledTo]: an import from
  * 9.x, or a restart below it, whose backlog comes first) is left as read as well, its retry asked for or due: the first
@@ -75,12 +76,12 @@ import java.util.concurrent.ConcurrentHashMap
  * repark made since the read: those clear the entry's schedule, so the next scan reads it again. The next owner starts
  * the next retry once its backoff and the last one's claim TTL have passed.
  *
- * **What counts as a retry (#10767).** One whose handler started, the partition's pause and throttle passed; and one
- * that found a gap, an entry it cannot read, or its source without its entries any more, even when a stop cancels it
- * then. One that failed to read its entries, or that a stop cancelled before, a wait for a paused or throttled
- * partition included, spends none: the entry is due again when its lease ends. A count whose answer is lost is asked
- * once more, so a retry that was counted runs its handler ([ParkWrites.countRetry]). One entry is run at most once at a
- * time on a node.
+ * **What counts as a retry (#10767).** One whose handler started, the partition's pause and throttle passed and, for a
+ * sink's subscription, room for its record had; and one that found a gap, an entry it cannot read, or its source
+ * without its entries any more, even when a stop cancels it then. One that failed to read its entries, or that a stop
+ * cancelled before, a wait for a paused or throttled partition or for record room included, spends none: the entry is
+ * due again when its lease ends. A count whose answer is lost is asked once more, so a retry that was counted runs its
+ * handler ([ParkWrites.countRetry]). One entry is run at most once at a time on a node.
  */
 internal class ParkedRetries(
     /** The group its notices name, read at each: the runtime's as it is shown ([SubscriptionRuntime.shown]). */

@@ -25,6 +25,7 @@ import me.ahoo.wow.runtime.command.CommandSender
 import me.ahoo.wow.runtime.contract.ContractDirectory
 import me.ahoo.wow.runtime.contract.PeerEvents
 import me.ahoo.wow.runtime.health.NodeFatals
+import me.ahoo.wow.runtime.sink.SinkHeap
 import me.ahoo.wow.runtime.state.ReplayGate
 import me.ahoo.wow.runtime.state.SharedStates
 import me.ahoo.wow.runtime.subscription.ParkedNotifier
@@ -99,6 +100,9 @@ internal class NodeWiring(
 
     /** Node-wide permits for background instant-start searches, separate from [catchUps] so searches never starve them. */
     val startSearches: Semaphore? = options.subscription.maxCatchUps.takeIf { it > 0 }?.let { Semaphore(it) }
+
+    /** The heap the records of the node's sinks take together, of every context. */
+    val sinkHeap: SinkHeap = SinkHeap()
 
     /** The contexts of the types the topic router takes: each takes the commands of its topic. */
     private val topicRoutedContexts: Set<String> = options.topicRouted.mapTo(LinkedHashSet()) { it.context }
