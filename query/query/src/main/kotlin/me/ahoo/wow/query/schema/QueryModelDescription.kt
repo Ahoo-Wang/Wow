@@ -277,14 +277,15 @@ private class QueryModelDescription(private val schema: QueryModelSchema, privat
      * Describes a dynamic pattern by resolving a probe key through [QueryModelSchema.field], exactly as admission
      * resolves a concrete key, so an array pattern and its items yield one entry. The operators, the sort and the
      * aggregation are the probe's compiled record, so the key's sensitivity and element scopes decide them as they
-     * decide a concrete key's.
+     * decide a concrete key's. A pattern is kept as [field] keeps a field: one a query can read but not filter, sort or
+     * aggregate has no operators, and its types still tell a client which of the numbers it reads need every digit.
      */
     private fun dynamic(path: QueryPathTemplate): DynamicFieldDescriptor? {
         val exclusions = schema.definition.keyExclusions(path)
         val excluded = exclusions.values.flatten().toSet()
         val probe = generateSequence(PROBE_KEY) { "_$it" }.first { it !in excluded }
         val field = schema.field(path.field(List(path.keyCount) { probe })) ?: return null
-        if (field.capabilities.isEmpty()) return null
+        if (field.capabilities.isEmpty() && field.projectionField == null) return null
         val value = field.value
         val effective = field.effective
         val excludedKeys = List(path.keyCount) { slot -> exclusions[slot].orEmpty().sorted() }
