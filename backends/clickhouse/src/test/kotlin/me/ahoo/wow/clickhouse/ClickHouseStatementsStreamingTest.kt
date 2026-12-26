@@ -147,7 +147,7 @@ class ClickHouseStatementsStreamingTest {
                 val statements = ClientStatements(client)
                 val ref = AggregateType("shop", "order").ref("t1", "o1")
                 val failure = assertThrows<StorageBusyException> {
-                    runBlocking { statements.stateRows("default", "shop__order__state", listOf(ref)) }
+                    runBlocking { statements.stateRows("default", "shop__order__state", listOf(ref)) { true } }
                 }
                 ClickHouseFailures.codeOf(failure).assert().isEqualTo(202)
             }

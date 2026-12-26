@@ -43,36 +43,63 @@ internal object ClickHouseAccessStamps {
     }
 
     /**
-     * Selects the rows from [rows] that need their `access` updated according to [stamps], returning each updated row's
-     * serialized `JSONEachRow` line (including trailing `\n`). Rows absent from [rows], newer than `asOf`, outside
-     * `[from, until)`, whose `(access_as_of, access_as_of_epoch)` pair is strictly greater than `(stamp.asOf,
-     * stamp.epoch)`, or whose pair equals it with equivalent attributes are skipped. A stamp with a strictly higher
-     * `(asOf, epoch)` is always written even when the attributes match so the stored epoch rises.
+     * One group of rows a walk inserts together: [take] is handed each `_state` row read for it, and stamps the row by
+     * its aggregate's [stamps]. A row that needs its stamp is kept as the bytes to insert and its tree is let go; a
+     * non-empty group refuses a row that would push it past [maxBytes] (leaving that aggregate unread for the next
+     * group) so the group fits in one insert, while an empty group always accepts one row so an oversized state still
+     * makes progress.
      */
-    fun prepareUpdates(
-        type: AggregateType,
-        rows: List<ObjectNode>,
-        stamps: List<AccessStamp>,
-    ): List<StampedRow> {
-        if (rows.isEmpty() || stamps.isEmpty()) {
-            return emptyList()
+    internal class StampGroup(
+        private val type: AggregateType,
+        private val stamps: Map<AggregateRef, List<AccessStamp>>,
+        private val maxBytes: Int,
+    ) {
+        /** Total encoded bytes currently queued in [rows]. */
+        var bytes: Long = 0L
+            private set
+
+        /** The rows to insert, in the order they were read. */
+        val rows: MutableList<StampedRow> = ArrayList()
+
+        /** The aggregates whose row was accepted: the row is among [rows], or needs no stamp. */
+        val read: MutableSet<AggregateRef> = HashSet()
+
+        /** Takes [row], changing it in place when it needs its stamp; returns whether there is room for another. */
+        fun take(row: ObjectNode): Boolean {
+            val ref = refOf(type, row) ?: return true
+            val stampedRow = stamped(ref, row, stamps[ref].orEmpty())
+            if (stampedRow == null) {
+                read += ref
+                return true
+            }
+            if (rows.isNotEmpty() && bytes + stampedRow.bytes.size > maxBytes) {
+                return false
+            }
+            read += ref
+            rows += stampedRow
+            bytes += stampedRow.bytes.size
+            return bytes < maxBytes
         }
-        val byRef = stamps.groupBy { it.ref }
-        return rows.mapNotNull { row -> prepareRow(type, row, byRef) }
     }
 
-    private fun prepareRow(
-        type: AggregateType,
-        row: ObjectNode,
-        byRef: Map<AggregateRef, List<AccessStamp>>,
-    ): StampedRow? {
+    private fun refOf(type: AggregateType, row: ObjectNode): AggregateRef? {
         val tenantId = row.get("tenant_id")?.stringValue() ?: return null
         val aggregateId = row.get("aggregate_id")?.stringValue() ?: return null
+        return type.ref(tenantId, aggregateId)
+    }
+
+    /**
+     * Updates the `access` of [row], the row of [ref], in place as [stamps] says and returns its `JSONEachRow` line
+     * (including trailing `\n`). Null when the row needs no stamp: it is newer than `asOf`, outside `[from, until)`,
+     * its `(access_as_of, access_as_of_epoch)` pair is strictly greater than `(stamp.asOf, stamp.epoch)`, or the pair
+     * equals it with equivalent attributes. A stamp with a strictly higher `(asOf, epoch)` is always written even when
+     * the attributes match so the stored epoch rises.
+     */
+    private fun stamped(ref: AggregateRef, row: ObjectNode, stamps: List<AccessStamp>): StampedRow? {
         val version = row.get("version")?.intValue() ?: return null
-        val ref = type.ref(tenantId, aggregateId)
         val stampedAsOf = row.get(AS_OF)?.intValue() ?: 0
         val stampedEpoch = row.get(AS_OF_EPOCH)?.intValue() ?: 0
-        val winner = byRef[ref]?.let { winningStamp(it, version) } ?: return null
+        val winner = winningStamp(stamps, version) ?: return null
         val order = comparePair(winner.asOf, winner.epoch, stampedAsOf, stampedEpoch)
         if (order < 0) {
             return null
@@ -82,16 +109,14 @@ internal object ClickHouseAccessStamps {
         if (order == 0 && sameAccess(currentAccess, newAccess, winner.access)) {
             return null
         }
-        val updated = row.deepCopy().apply {
-            put("access", newAccess)
-            put(AS_OF, winner.asOf)
-            put(AS_OF_EPOCH, winner.epoch)
-        }
-        val json = WowJson.mapper.writeValueAsBytes(updated)
+        row.put("access", newAccess)
+        row.put(AS_OF, winner.asOf)
+        row.put(AS_OF_EPOCH, winner.epoch)
+        val json = WowJson.mapper.writeValueAsBytes(row)
         val line = ByteArray(json.size + 1)
         json.copyInto(line)
         line[json.size] = '\n'.code.toByte()
-        val id = updated.get("id")?.stringValue() ?: "$ref@$version"
+        val id = row.get("id")?.stringValue() ?: "$ref@$version"
         return StampedRow(id, newAccess, line)
     }
 

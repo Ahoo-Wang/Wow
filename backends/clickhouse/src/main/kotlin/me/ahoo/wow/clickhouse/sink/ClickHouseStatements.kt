@@ -71,10 +71,17 @@ internal interface ClickHouseStatements {
     suspend fun snapshot(database: String, names: Collection<String>): TableMetadataSnapshot
 
     /**
-     * Reads the current `FINAL` state rows of [refs] from [database]'s `_state` table [name], projecting
-     * [ClickHouseSinkSchema.STATE_COLUMNS] as `JSONEachRow` objects; refs absent from the table are omitted.
+     * Hands [take] the current `FINAL` state rows of [refs] in [database]'s `_state` table [name] as they arrive, one
+     * at a time and in no order, until it answers false; returns whether it took them all. Each row is
+     * [ClickHouseSinkSchema.STATE_COLUMNS] as a `JSONEachRow` object, [take]'s to change; a ref the table does not hold
+     * has none. The read is over, its connection given back, when this returns.
      */
-    suspend fun stateRows(database: String, name: String, refs: Collection<AggregateRef>): List<ObjectNode>
+    suspend fun stateRows(
+        database: String,
+        name: String,
+        refs: Collection<AggregateRef>,
+        take: (ObjectNode) -> Boolean,
+    ): Boolean
 
     /**
      * Reads the most recent `wow_catalog` row per table written by `currentUser()` in [database] for [tables], used
@@ -220,16 +227,20 @@ internal class ClientStatements(
         }
     }
 
-    override suspend fun stateRows(database: String, name: String, refs: Collection<AggregateRef>): List<ObjectNode> {
-        if (refs.isEmpty()) {
-            return emptyList()
-        }
-        val rows = ArrayList<ObjectNode>(refs.size)
-        refs.chunked(STATE_READ_BATCH).forEach { chunk ->
-            val (sql, params) = stateRowsQuery(database, name, chunk)
-            rows += ClickHouseJsonRows.list(client, sql, params, STATE_QUERY_SETTINGS, dispatcher)
-        }
-        return rows
+    /**
+     * Reads current `_state` rows (`FINAL`, one row per aggregate under the documented `sipHash64` sharding key) for
+     * [refs] in chunks of [ClientStatements.STATE_READ_BATCH], handing each row to [take] until it returns false.
+     * Returns whether all rows were read; closing a cut-short statement still drains the remainder of that chunk's HTTP
+     * response on the client connection, so callers that cut early should adapt [refs] size.
+     */
+    override suspend fun stateRows(
+        database: String,
+        name: String,
+        refs: Collection<AggregateRef>,
+        take: (ObjectNode) -> Boolean,
+    ): Boolean = refs.chunked(STATE_READ_BATCH).all { chunk ->
+        val (sql, params) = stateRowsQuery(database, name, chunk)
+        ClickHouseJsonRows.each(client, sql, params, STATE_QUERY_SETTINGS, dispatcher, take)
     }
 
     override suspend fun snapshot(database: String, names: Collection<String>): TableMetadataSnapshot {

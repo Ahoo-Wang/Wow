@@ -257,9 +257,10 @@ class ClickHouseSinkDistributedRemovedTest {
                     database: String,
                     name: String,
                     refs: Collection<AggregateRef>,
-                ): List<ObjectNode> {
+                    take: (ObjectNode) -> Boolean,
+                ): Boolean {
                     failStateRows.get()?.let { throw it }
-                    return emptyList()
+                    return true
                 }
                 override suspend fun catalogFreshness(
                     database: String,

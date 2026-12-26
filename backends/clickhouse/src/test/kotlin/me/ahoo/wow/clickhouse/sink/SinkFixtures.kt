@@ -157,9 +157,14 @@ internal class RecordingStatements : ClickHouseStatements {
         stateTable.computeIfAbsent("$database.$name") { LinkedHashMap() }[key] = row.deepCopy()
     }
 
-    override suspend fun stateRows(database: String, name: String, refs: Collection<AggregateRef>): List<ObjectNode> {
-        val table = stateTable["$database.$name"] ?: return emptyList()
-        return refs.mapNotNull { ref -> table[ref.tenantId to ref.id]?.deepCopy() }
+    override suspend fun stateRows(
+        database: String,
+        name: String,
+        refs: Collection<AggregateRef>,
+        take: (ObjectNode) -> Boolean,
+    ): Boolean {
+        val table = stateTable["$database.$name"].orEmpty()
+        return refs.asSequence().mapNotNull { ref -> table[ref.tenantId to ref.id]?.deepCopy() }.all(take)
     }
 
     override suspend fun catalogFreshness(database: String, tables: Collection<String>): List<CatalogRowFreshness> =

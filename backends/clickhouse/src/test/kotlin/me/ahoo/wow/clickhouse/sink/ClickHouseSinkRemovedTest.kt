@@ -261,9 +261,10 @@ class ClickHouseSinkRemovedTest {
                         database: String,
                         name: String,
                         refs: Collection<AggregateRef>,
-                    ): List<ObjectNode> {
+                        take: (ObjectNode) -> Boolean,
+                    ): Boolean {
                         failStateRows.get()?.let { throw it }
-                        return base.stateRows(database, name, refs)
+                        return base.stateRows(database, name, refs, take)
                     }
                 }
                 val sink = ClickHouseSinks(
@@ -372,9 +373,10 @@ class ClickHouseSinkRemovedTest {
                         database: String,
                         name: String,
                         refs: Collection<AggregateRef>,
-                    ): List<ObjectNode> {
+                        take: (ObjectNode) -> Boolean,
+                    ): Boolean {
                         failStateRows.get()?.let { throw it }
-                        return base.stateRows(database, name, refs)
+                        return base.stateRows(database, name, refs, take)
                     }
                 }
                 val sink = ClickHouseSinks(

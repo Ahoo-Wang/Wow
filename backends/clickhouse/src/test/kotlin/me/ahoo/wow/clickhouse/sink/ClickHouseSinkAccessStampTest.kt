@@ -13,8 +13,12 @@
 
 package me.ahoo.wow.clickhouse.sink
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.clickhouse.sink.SinkFixtures.ORDER
 import me.ahoo.wow.clickhouse.sink.SinkFixtures.recordOf
@@ -32,6 +36,7 @@ import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.node.ObjectNode
+import java.io.OutputStream
 import kotlin.time.Duration.Companion.hours
 
 class ClickHouseSinkAccessStampTest {
@@ -282,6 +287,217 @@ class ClickHouseSinkAccessStampTest {
         statements.inserts.map { it.second.trimEnd().lines().size }.assert().containsExactly(2, 1, 1)
     }
 
+    /** Records, in order, how many `_state` rows each read asked for and handed over, and each insert wrote (#10807). */
+    private class SteppedStatements(private val base: RecordingStatements) : ClickHouseStatements by base {
+        val steps = mutableListOf<String>()
+        val askedSizes = mutableListOf<Int>()
+
+        /** Which insert into `_state`, counted from 1, fails; none when 0. */
+        var failingInsert = 0
+        private var inserts = 0
+
+        override suspend fun stateRows(
+            database: String,
+            name: String,
+            refs: Collection<AggregateRef>,
+            take: (ObjectNode) -> Boolean,
+        ): Boolean {
+            check(steps.size < MAX_STEPS) { "The stamps go on without end: ${steps.takeLast(4)}" }
+            askedSizes += refs.size
+            var handed = 0
+            val tookAll = base.stateRows(database, name, refs) { row ->
+                handed++
+                take(row)
+            }
+            steps += "read $handed"
+            return tookAll
+        }
+
+        override suspend fun insert(table: String, token: String, write: (OutputStream) -> Unit) {
+            if (table != STATE_TABLE) {
+                base.insert(table, token, write)
+                return
+            }
+            inserts++
+            if (inserts == failingInsert) {
+                throw StorageUnavailableException("clickhouse down")
+            }
+            base.insert(table, token, write)
+            steps += "insert ${base.inserts.last().second.trimEnd().lines().size}"
+        }
+    }
+
+    private val stepped = SteppedStatements(statements)
+
+    private fun steppedSink(maxBatchBytes: Int): ClickHouseSink = ClickHouseSinks(
+        stepped,
+        SinkFixtures.MANIFEST,
+        ClickHouseSinkOptions(ddl = Ddl.NONE, maxBatchBytes = maxBatchBytes),
+    ).sinkOf("shop", "order")
+
+    private fun smallRowOf(
+        id: String,
+        note: String = "s",
+        access: Map<String, Any?> = SALES,
+        accessEpoch: Int = 0,
+    ): ObjectNode = stateRowOf(
+        id = id,
+        access = access,
+        state = """{"status":"CREATED","note":"$note","quantity":1}""",
+        accessEpoch = accessEpoch,
+    )
+
+    private fun seed(row: ObjectNode) = statements.seedState("default", "shop__order__state", row)
+
+    private fun legalStampsOf(ids: List<String>): List<AccessStamp> = ids.map { stampOf(it, LEGAL, asOf = 1) }
+
+    /** The bytes one row of [smallRowOf] is inserted as once stamped, its line's end included: the same for each of [TEN]. */
+    private val stampedBytes: Int =
+        WowJson.mapper.writeValueAsBytes(smallRowOf("o-0", access = LEGAL, accessEpoch = 1)).size + 1
+
+    private fun stampedIds(): List<String> = statements.stateTable.getValue("default.shop__order__state").values
+        .filter { it.get("access_as_of_epoch").intValue() == 1 }
+        .map { it.get("aggregate_id").stringValue() }
+
+    @Test
+    fun `stampAll should read no more rows than maxBatchBytes hold and adapt ask size to avoid repeated over-reads`(): Unit =
+        runTest {
+            TEN.forEach { seed(smallRowOf(it)) }
+            steppedSink(stampedBytes * 3).stampAll(legalStampsOf(TEN)).assert().isEqualTo(10)
+            stepped.steps.assert().containsExactly(
+                "read 3",
+                "insert 3",
+                "read 3",
+                "insert 3",
+                "read 3",
+                "insert 3",
+                "read 1",
+                "insert 1",
+            )
+            // After the first cut at 3, subsequent reads ask for 3 (not 7, 4, 1 = 22 total).
+            stepped.askedSizes.assert().containsExactly(10, 3, 3, 1)
+            stampedIds().assert().containsExactlyElementsOf(TEN)
+        }
+
+    @Test
+    fun `stampAll should keep a small-state 100-row page in one insert and never spill an exact-fit boundary row`(): Unit =
+        runTest {
+            val hundred = (0 until 100).map { "s-$it" }
+            hundred.forEach { seed(smallRowOf(it)) }
+            steppedSink(maxBatchBytes = 16 * 1024 * 1024).stampAll(legalStampsOf(hundred)).assert().isEqualTo(100)
+            stepped.steps.assert().containsExactly("read 100", "insert 100")
+            stepped.askedSizes.assert().containsExactly(100)
+
+            // Exact-fit cutoff: 2.5-row budget accepts 2 rows (refusing the 3rd without spilling a 1-row insert)
+            // and shrinks ask size to 2 so later groups read exactly 2 refs at a time.
+            stepped.steps.clear()
+            stepped.askedSizes.clear()
+            TEN.forEach { seed(smallRowOf(it)) }
+            steppedSink(stampedBytes * 2 + stampedBytes / 2).stampAll(legalStampsOf(TEN)).assert().isEqualTo(10)
+            stepped.steps.assert().containsExactly(
+                "read 3",
+                "insert 2",
+                "read 2",
+                "insert 2",
+                "read 2",
+                "insert 2",
+                "read 2",
+                "insert 2",
+                "read 2",
+                "insert 2",
+            )
+            stepped.askedSizes.assert().containsExactly(10, 2, 2, 2, 2)
+        }
+
+    @Test
+    fun `stampAll should insert a row larger than maxBatchBytes alone and stamp the rest`(): Unit = runTest {
+        TEN.forEach { seed(smallRowOf(it, note = if (it == "o-1") "w".repeat(stampedBytes * 4) else "s")) }
+        steppedSink(stampedBytes * 3).stampAll(legalStampsOf(TEN)).assert().isEqualTo(10)
+        // Group 1 accepts o-0, refuses oversized o-1 (so no spillover insert); group 2 asks 1 and inserts o-1 alone;
+        // group 3 asks 1 (o-2, < half budget) and doubles ask back to 2 for the remaining small rows.
+        stepped.steps.assert().containsExactly(
+            "read 2",
+            "insert 1",
+            "read 1",
+            "insert 1",
+            "read 1",
+            "insert 1",
+            "read 2",
+            "insert 2",
+            "read 2",
+            "insert 2",
+            "read 2",
+            "insert 2",
+            "read 1",
+            "insert 1",
+        )
+        stepped.askedSizes.assert().containsExactly(10, 1, 1, 2, 2, 2, 1)
+        stampedIds().assert().containsExactlyElementsOf(TEN)
+    }
+
+    @Test
+    fun `stampAll should stamp one row at a time when each is larger than maxBatchBytes`(): Unit = runTest {
+        val ids = TEN.take(3)
+        ids.forEach { seed(smallRowOf(it)) }
+        steppedSink(maxBatchBytes = 1).stampAll(legalStampsOf(ids)).assert().isEqualTo(3)
+        stepped.steps.assert().containsExactly("read 1", "insert 1", "read 1", "insert 1", "read 1", "insert 1")
+        stampedIds().assert().containsExactlyElementsOf(ids)
+    }
+
+    @Test
+    fun `stampAll should leave the rows from a failed insert on to a retry, which passes over those before`(): Unit =
+        runTest {
+            TEN.forEach { seed(smallRowOf(it)) }
+            val sink = steppedSink(stampedBytes * 3)
+            stepped.failingInsert = 2
+            assertThrows<StorageUnavailableException> { sink.stampAll(legalStampsOf(TEN)) }
+            stampedIds().assert().containsExactly("o-0", "o-1", "o-2")
+
+            stepped.steps.clear()
+            sink.stampAll(legalStampsOf(TEN)).assert().isEqualTo(7)
+            // The three stamped already weigh nothing, so the first read goes past them.
+            stepped.steps.assert().containsExactly("read 6", "insert 3", "read 3", "insert 3", "read 1", "insert 1")
+            stampedIds().assert().containsExactlyElementsOf(TEN)
+        }
+
+    @Test
+    fun `stampAll should read rows that are stamped already to the end and insert none`(): Unit = runTest {
+        TEN.forEach { seed(smallRowOf(it, access = LEGAL, accessEpoch = 1)) }
+        steppedSink(maxBatchBytes = 1).stampAll(legalStampsOf(TEN)).assert().isEqualTo(0)
+        stepped.steps.assert().containsExactly("read 10")
+    }
+
+    @Test
+    fun `stampAll should end for aggregates without a row, alone or left over by a read cut short`(): Unit = runTest {
+        val missing = (0..ClientStatements.STATE_READ_BATCH).map { "missing-$it" }
+        val sink = steppedSink(maxBatchBytes = 1)
+        sink.stampAll(legalStampsOf(missing)).assert().isEqualTo(0)
+        stepped.steps.assert().containsExactly("read 0")
+
+        stepped.steps.clear()
+        seed(smallRowOf("o-0"))
+        sink.stampAll(legalStampsOf(missing.take(2) + "o-0")).assert().isEqualTo(1)
+        stepped.steps.assert().containsExactly("read 1", "insert 1", "read 0", "read 0")
+    }
+
+    @Test
+    fun `a write that waits should insert between two groups of stampAll`(): Unit = runTest {
+        TEN.forEach { seed(smallRowOf(it)) }
+        val sink = steppedSink(stampedBytes * 5)
+        sink.prepare()
+        val gate = CompletableDeferred<Unit>()
+        statements.gate = gate
+        val stamped = async { sink.stampAll(legalStampsOf(TEN)) }
+        statements.waiting.await()
+        val writing = launch { sink.write(listOf(recordOf(id = "live"))) }
+        testScheduler.runCurrent()
+        gate.complete(Unit)
+        stamped.await().assert().isEqualTo(10)
+        writing.join()
+        statements.inserts.map { it.first }.assert()
+            .containsExactly(STATE_TABLE, "`default`.`shop__order__state_events`", STATE_TABLE)
+    }
+
     @Test
     fun `stampAll runs prepare under auto DDL and resets checkedAt on non-transient insert failure`(): Unit = runTest {
         val manifest = Manifest(
@@ -386,42 +602,49 @@ class ClickHouseSinkAccessStampTest {
             .containsEntry("t1", "t-2").containsEntry("a1", "o-2")
     }
 
+    private fun groupOf(vararg stamps: AccessStamp) =
+        ClickHouseAccessStamps.StampGroup(ORDER, stamps.groupBy { it.ref }, maxBytes = Int.MAX_VALUE)
+
     @Test
-    fun `prepareUpdates handles empty inputs, incomplete rows, descending asOf, and malformed existing access`(): Unit =
-        runTest {
-            val ref = ORDER.ref("tenant-1", "o-1")
-            val access = mapOf("owner" to "owner-1", "department" to "legal")
-            val stamp = AccessStamp(ref, access, asOf = 2, epoch = 1, from = 1, until = 3)
-            ClickHouseAccessStamps.prepareUpdates(ORDER, emptyList(), listOf(stamp)).assert().isEmpty()
-            ClickHouseAccessStamps.prepareUpdates(ORDER, listOf(stateRowOf(id = "o-1")), emptyList()).assert().isEmpty()
+    fun `a group passes over incomplete and unrelated rows, and stamps over malformed access by the highest asOf`() {
+        val ref = ORDER.ref("tenant-1", "o-1")
+        val group = groupOf(
+            AccessStamp(ref, mapOf("department" to "newer"), asOf = 5, epoch = 1, from = 1, until = 6),
+            AccessStamp(ref, mapOf("department" to "older"), asOf = 2, epoch = 2, from = 1, until = 3),
+        )
+        group.take(stateRowOf(id = "o-1").apply { remove("tenant_id") }).assert().isTrue()
+        group.take(stateRowOf(id = "o-1").apply { remove("aggregate_id") }).assert().isTrue()
+        // A row that does not say whose it is leaves its aggregate unread.
+        group.read.assert().isEmpty()
+        group.take(stateRowOf(id = "o-1").apply { remove("version") }).assert().isTrue()
+        group.take(stateRowOf(id = "unrelated")).assert().isTrue()
+        group.rows.assert().isEmpty()
 
-            val missingTenant = stateRowOf(id = "o-1").apply { remove("tenant_id") }
-            val missingAgg = stateRowOf(id = "o-1").apply { remove("aggregate_id") }
-            val missingVersion = stateRowOf(id = "o-1").apply { remove("version") }
-            val unrelatedRef = stateRowOf(id = "unrelated")
-            val missingIdAndMalformedAccess = stateRowOf(id = "o-1", version = 2).apply {
-                remove("id")
-                put("access", "{not-json")
-            }
-            val updates = ClickHouseAccessStamps.prepareUpdates(
-                ORDER,
-                listOf(missingTenant, missingAgg, missingVersion, unrelatedRef, missingIdAndMalformedAccess),
-                listOf(
-                    AccessStamp(ref, mapOf("department" to "newer"), asOf = 5, epoch = 1, from = 1, until = 6),
-                    AccessStamp(ref, mapOf("department" to "older"), asOf = 2, epoch = 2, from = 1, until = 3),
-                ),
-            )
-            updates.size.assert().isEqualTo(1)
-            updates.single().id.assert().isEqualTo("$ref@2")
-            updates.single().access.assert().isEqualTo(AccessValues.text(mapOf("department" to "newer")))
-
-            // Equal (asOf, epoch) with differing attributes still writes (same-pair overwrite contract).
-            val samePairDiff = ClickHouseAccessStamps.prepareUpdates(
-                ORDER,
-                listOf(stateRowOf(id = "o-1", version = 2, access = mapOf("department" to "old"), accessEpoch = 3)),
-                listOf(AccessStamp(ref, mapOf("department" to "new"), asOf = 2, epoch = 3, from = 1, until = 3)),
-            )
-            samePairDiff.size.assert().isEqualTo(1)
-            samePairDiff.single().access.assert().isEqualTo(AccessValues.text(mapOf("department" to "new")))
+        val malformedAccess = stateRowOf(id = "o-1", version = 2).apply {
+            remove("id")
+            put("access", "{not-json")
         }
+        group.take(malformedAccess).assert().isTrue()
+        group.rows.single().id.assert().isEqualTo("$ref@2")
+        group.rows.single().access.assert().isEqualTo(AccessValues.text(mapOf("department" to "newer")))
+        group.read.assert().containsExactlyInAnyOrder(ref, ORDER.ref("tenant-1", "unrelated"))
+    }
+
+    @Test
+    fun `a stamp of the row's own (asOf, epoch) with other attributes is written`() {
+        val ref = ORDER.ref("tenant-1", "o-1")
+        val group = groupOf(
+            AccessStamp(ref, mapOf("department" to "new"), asOf = 2, epoch = 3, from = 1, until = 3),
+        )
+        group.take(stateRowOf(id = "o-1", version = 2, access = mapOf("department" to "old"), accessEpoch = 3))
+        group.rows.single().access.assert().isEqualTo(AccessValues.text(mapOf("department" to "new")))
+    }
+
+    private companion object {
+        const val STATE_TABLE = "`default`.`shop__order__state`"
+        const val MAX_STEPS = 100
+        val TEN: List<String> = (0..9).map { "o-$it" }
+        val SALES: Map<String, Any?> = mapOf("owner" to "owner-1", "space" to null, "department" to "sales")
+        val LEGAL: Map<String, Any?> = mapOf("owner" to "owner-1", "space" to null, "department" to "legal")
+    }
 }

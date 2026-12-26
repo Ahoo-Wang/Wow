@@ -16,6 +16,7 @@ package me.ahoo.wow.clickhouse
 import com.clickhouse.client.api.Client
 import com.clickhouse.data.ClickHouseFormat
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.ensureActive
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.VirtualThreads
 import me.ahoo.wow.spi.json.WowJson
@@ -65,17 +66,39 @@ object ClickHouseJsonRows {
     /** Lazy `JSONCompactEachRow*` sequence holding one line at a time; [body] stays the caller's to close. */
     fun arrays(body: InputStream): Sequence<ArrayNode> = readRows(body, '[', ']', ArrayNode::class.java)
 
-    /** Materialized `JSONEachRow` read for bounded results (metadata, catalog rows, a stamp's chunk). */
+    /** Materialized `JSONEachRow` read for bounded results (metadata, catalog rows). */
     suspend fun list(
         client: Client,
         sql: String,
         parameters: Map<String, Any> = emptyMap(),
         settings: Map<String, String>,
         dispatcher: CoroutineDispatcher = VirtualThreads.dispatcher,
-    ): List<ObjectNode> = dispatcher.clickhouse {
+    ): List<ObjectNode> {
+        val rows = ArrayList<ObjectNode>()
+        each(client, sql, parameters, settings, dispatcher) { rows.add(it) }
+        return rows
+    }
+
+    /**
+     * Hands [take] the rows of a `JSONEachRow` read one at a time as they arrive, until it answers false; returns
+     * whether it took them all. The response is closed when this returns or throws, however much of it was read, which
+     * gives its connection back; note that closing a half-read HTTP response still reads and discards the rest of that
+     * response body so the pooled connection can be reused, so callers that stop early should bound each query's size.
+     */
+    internal suspend fun each(
+        client: Client,
+        sql: String,
+        parameters: Map<String, Any>,
+        settings: Map<String, String>,
+        dispatcher: CoroutineDispatcher,
+        take: (ObjectNode) -> Boolean,
+    ): Boolean = dispatcher.clickhouse {
         val querySettings = ClickHouseMetadata.querySettings(ClickHouseFormat.JSONEachRow, settings + SETTINGS)
         client.query(sql, parameters, querySettings).awaitResponse().use { response ->
-            objects(response.inputStream).toList()
+            objects(response.inputStream).all { row ->
+                ensureActive()
+                take(row)
+            }
         }
     }
 
