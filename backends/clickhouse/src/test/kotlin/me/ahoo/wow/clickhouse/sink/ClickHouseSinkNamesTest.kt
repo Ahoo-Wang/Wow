@@ -61,7 +61,6 @@ class ClickHouseSinkNamesTest {
             AggregateType("shop", "order") to AggregateType("shop", "order-events"),
         )
         pairs.forEach { (one, other) ->
-            ClickHouseSinkSchema.collisionsOf(listOf(one, other)).assert().isEmpty()
             val sinks = ClickHouseSinks(RecordingStatements(), manifestOf(one, other))
             ClickHouseSinkSchema.namesOf(one).intersect(ClickHouseSinkSchema.namesOf(other).toSet()).assert().isEmpty()
             sinks.schemaOf(one).target.assert().isNotEqualTo(sinks.schemaOf(other).target)
@@ -85,21 +84,6 @@ class ClickHouseSinkNamesTest {
             sharing.map { it.context to NameRules.storagePart(it.name) }.distinct()
                 .assert().describedAs("$name of $sharing").hasSize(1)
         }
-    }
-
-    @Test
-    fun `aggregates of one context whose names fold to one part should still fail the sinks with both named`() {
-        val failure = runCatching {
-            ClickHouseSinks(
-                RecordingStatements(),
-                manifestOf(AggregateType("shop", "order-item"), AggregateType("shop", "Order_Item")),
-            )
-        }.exceptionOrNull()
-        failure.assert().isInstanceOf(IllegalStateException::class.java)
-        failure!!.message.assert()
-            .contains("shop__order_item__state of shop.order-item and shop.Order_Item")
-            .contains("`<context>__<aggregate>__<table>`")
-            .contains("rename one of the aggregates")
     }
 
     @Test

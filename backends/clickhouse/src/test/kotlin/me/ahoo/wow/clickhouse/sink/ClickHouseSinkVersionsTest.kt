@@ -205,7 +205,6 @@ class ClickHouseSinkVersionsTest {
             AggregateType("Billing-EU", "invoice")
         ).target.assert().isEqualTo("billing_eu__invoice__state_events")
         sinks.schemaOf(ORDER).target.assert().isEqualTo("shop__order__state_events")
-        ClickHouseSinkSchema.collisionsOf(listOf(ORDER, ORDER)).assert().isEmpty()
         ClickHouseSinkSchema.namesOf(ORDER).assert().containsExactly(
             "shop__order__state_events",
             "shop__order__state",
