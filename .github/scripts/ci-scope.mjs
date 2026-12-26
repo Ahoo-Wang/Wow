@@ -84,6 +84,10 @@ export const KOTLIN_TS_FIXTURES = new Map([
     'typescript/wow-generator/test/fixtures/name-rules.json',
     [':api', ':manifest', ':manifest-tools'],
   ],
+  [
+    'typescript/wow-generator/test/fixtures/wait-hops.json',
+    [':manifest-tools'],
+  ],
   ['typescript/wow-generator/test/fixtures/shape-matrix.json', [':http']],
   [
     'typescript/wow-ai-tools/test/fixtures/manifest-definitions.json',

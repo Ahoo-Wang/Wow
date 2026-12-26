@@ -1,0 +1,114 @@
+{
+  "cases": [
+    {
+      "name": "plain event subscription",
+      "subscriptions": [
+        {
+          "name": "OrderProjection.onOrderSubmitted",
+          "kind": "projection",
+          "events": ["shop.order.OrderSubmitted"]
+        }
+      ],
+      "hops": ["OrderProjection.onOrderSubmitted"]
+    },
+    {
+      "name": "shared ordered saga subscription with member handlers",
+      "subscriptions": [
+        {
+          "name": "OrderProcessSaga.stock",
+          "kind": "saga",
+          "events": ["shop.order.OrderSubmitted", "shop.order.OrderCancelled"],
+          "handlers": [
+            {
+              "name": "OrderProcessSaga.onOrderSubmitted",
+              "events": ["shop.order.OrderSubmitted"]
+            },
+            {
+              "name": "OrderProcessSaga.onOrderCancelled",
+              "events": ["shop.order.OrderCancelled"]
+            }
+          ]
+        }
+      ],
+      "hops": [
+        "OrderProcessSaga.onOrderCancelled",
+        "OrderProcessSaga.onOrderSubmitted",
+        "OrderProcessSaga.stock"
+      ]
+    },
+    {
+      "name": "@OnRejected handler alone is not a wait hop",
+      "subscriptions": [
+        {
+          "name": "OrderProcessSaga.onReserveRejected",
+          "kind": "saga",
+          "events": [],
+          "rejected": ["inventory.stock.ReserveStock"]
+        }
+      ],
+      "hops": []
+    },
+    {
+      "name": "@OnCommitted handler alone is a wait hop",
+      "subscriptions": [
+        {
+          "name": "OrderProcessSaga.onReserveCommitted",
+          "kind": "saga",
+          "events": [],
+          "committed": ["inventory.stock.ReserveStock"]
+        }
+      ],
+      "hops": ["OrderProcessSaga.onReserveCommitted"]
+    },
+    {
+      "name": "handler of both @OnRejected and @OnCommitted is a wait hop",
+      "subscriptions": [
+        {
+          "name": "OrderProcessSaga.onReserveReceipt",
+          "kind": "saga",
+          "events": [],
+          "rejected": ["inventory.stock.ReserveStock"],
+          "committed": ["inventory.stock.ReserveStock"]
+        }
+      ],
+      "hops": ["OrderProcessSaga.onReserveReceipt"]
+    },
+    {
+      "name": "mixed context with plain, shared, and @OnRejected-only subscriptions",
+      "subscriptions": [
+        {
+          "name": "OrderProjection.onOrderSubmitted",
+          "kind": "projection",
+          "events": ["shop.order.OrderSubmitted"]
+        },
+        {
+          "name": "OrderProcessSaga.stock",
+          "kind": "saga",
+          "events": ["shop.order.OrderSubmitted", "shop.order.OrderCancelled"],
+          "handlers": [
+            {
+              "name": "OrderProcessSaga.onOrderSubmitted",
+              "events": ["shop.order.OrderSubmitted"]
+            },
+            {
+              "name": "OrderProcessSaga.onOrderCancelled",
+              "events": ["shop.order.OrderCancelled"]
+            }
+          ]
+        },
+        {
+          "name": "OrderProcessSaga.onReserveRejected",
+          "kind": "saga",
+          "events": [],
+          "rejected": ["inventory.stock.ReserveStock"]
+        }
+      ],
+      "hops": [
+        "OrderProcessSaga.onOrderCancelled",
+        "OrderProcessSaga.onOrderSubmitted",
+        "OrderProcessSaga.stock",
+        "OrderProjection.onOrderSubmitted"
+      ]
+    }
+  ]
+}

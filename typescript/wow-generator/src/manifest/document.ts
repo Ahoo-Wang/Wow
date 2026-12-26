@@ -169,7 +169,19 @@ export function validateManifest(
       (subscription, at) => {
         if (!isObject(subscription) || typeof subscription.name !== 'string') {
           problems.push(`${name}.subscriptions[${at}] has no name`);
+          return;
         }
+        listOf(
+          subscription.handlers,
+          `${name}.subscriptions[${at}].handlers`,
+          problems,
+        ).forEach((handler, member) => {
+          if (!isObject(handler) || typeof handler.name !== 'string') {
+            problems.push(
+              `${name}.subscriptions[${at}].handlers[${member}] has no name`,
+            );
+          }
+        });
       },
     );
     listOf(context.routes, `${name}.routes`, problems).forEach((route, at) =>
