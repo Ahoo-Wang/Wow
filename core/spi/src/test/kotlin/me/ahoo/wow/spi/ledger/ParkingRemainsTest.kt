@@ -53,6 +53,13 @@ class ParkingRemainsTest {
         valueSemantics(mark, ReceiptMark(4, 41, null), ReceiptMark.of(4, 41, "topic-1"))
         valueSemantics(pending, AwaitedReceipts(3, 2, true, setOf("c-1")), answered)
         pending.copyWith(commands = emptySet(), receipt = mark).assert().isEqualTo(answered)
+        valueSemantics(
+            AwaitedReceipts.of(1, 0, false, emptySet(), skippedVersions = setOf(1, 3)),
+            AwaitedReceipts(1, 0, false, emptySet(), null, setOf(3, 1)),
+            AwaitedReceipts.of(1, 0, false, emptySet(), skippedVersions = setOf(1)),
+            sameText = false,
+        )
+        pending.skippedVersions.assert().isEmpty()
     }
 
     @Test
@@ -66,6 +73,7 @@ class ParkingRemainsTest {
         assertThrownBy<IllegalArgumentException> { AwaitedReceipts.of(1, -1, true, setOf("c-1")) }
         assertThrownBy<IllegalArgumentException> { AwaitedReceipts.of(1, 0, true, setOf(" ")) }
         assertThrownBy<IllegalArgumentException> { AwaitedReceipts.of(1, 0, true, emptySet()) }
+        assertThrownBy<IllegalArgumentException> { AwaitedReceipts.of(1, 0, true, setOf("c-1"), mark, setOf(1, 0)) }
     }
 
     @Test
@@ -183,23 +191,66 @@ class ParkingRemainsTest {
 
     @Test
     fun `a skip keeps the last receipt answered, and what another execution awaits while one may still come`() {
-        // Its own commands are awaited no more: it is not retried.
-        val own = entry().copyWith(awaited = pending)
-        own.skippedTo(range, expiresAt = 900).assert()
-            .isEqualTo(marker().copyWith(nextAttemptAt = 900, revision = 1))
-        own.copyWith(awaited = pending.copyWith(receipt = mark)).skippedTo(range, expiresAt = 900).assert()
-            .isEqualTo(marker().copyWith(awaited = answered, nextAttemptAt = 900, revision = 1))
+        fun skipped(awaited: AwaitedReceipts?) = entry().copyWith(awaited = awaited).skippedTo(range, expiresAt = 900)
+        fun left(awaited: AwaitedReceipts) =
+            marker().copyWith(awaited = awaited, nextAttemptAt = 900, revision = 1)
+        val versions = setOf(3)
+
+        // Its own commands are awaited no more: it is not retried. One may still be rejected.
+        skipped(null).assert()
+            .isEqualTo(left(AwaitedReceipts.of(3, 0, false, emptySet(), skippedVersions = versions)))
+        skipped(pending).assert()
+            .isEqualTo(left(pending.copyWith(commands = emptySet(), skippedVersions = versions)))
+        skipped(pending.copyWith(receipt = mark)).assert()
+            .isEqualTo(left(answered.copyWith(skippedVersions = versions)))
 
         val earlier = AwaitedReceipts.of(1, 2, true, setOf("a-1"), mark)
         val later = AwaitedReceipts.of(8, 1, true, setOf("h-1"))
         listOf(earlier, later).forEach { other ->
-            entry().copyWith(awaited = other).skippedTo(range, expiresAt = 900).assert()
-                .isEqualTo(marker().copyWith(awaited = other, nextAttemptAt = 900, revision = 1))
+            skipped(other).assert().isEqualTo(left(other.copyWith(skippedVersions = versions)))
         }
         // With no time to wait until, nothing is awaited: the entry goes with what was skipped.
-        entry().copyWith(awaited = earlier).skippedTo(range).awaited.assert()
-            .isEqualTo(earlier.copyWith(commands = emptySet()))
-        entry().copyWith(awaited = later).skippedTo(range).awaited.assert().isNull()
+        listOf(null, earlier, later).forEach { other ->
+            entry().copyWith(awaited = other).skippedTo(range).awaited.assert().isNull()
+        }
+    }
+
+    @Test
+    fun `a version skipped stays so while the entry changes, and goes with the range skipped`() {
+        val first = entry(fromVersion = 1).skippedTo(SkippedRange.of(1, 4), expiresAt = 900)
+        val versions = setOf(1, 3)
+        val second = first.takenOverWith(entry(parkingId = "park-2")).skippedTo(range, expiresAt = 1_000)
+        second.awaited.assert().isEqualTo(AwaitedReceipts.of(1, 0, false, emptySet(), skippedVersions = versions))
+        second.skipped.assert().isEqualTo(SkippedRange.of(1, 9))
+
+        val parked = second.takenOverWith(entry(fromVersion = 10, parkingId = "park-3"))
+        val awaiting = parked.awaiting(10, 1, true, setOf("c-1", "c-2"))!!
+        val awaited = AwaitedReceipts.of(10, 1, true, setOf("c-1", "c-2"), skippedVersions = versions)
+        awaiting.awaited.assert().isEqualTo(awaited)
+        val settledAll = awaited.copyWith(commands = emptySet())
+        // Whichever of the receipts and the hand-over comes first.
+        awaiting.settled("c-1")!!.settled("c-2")!!.let {
+            it.awaited.assert().isEqualTo(settledAll)
+            it.handedOver(expiresAt = 1_100, skippedUntil = 1_050)!!.let { left ->
+                left.awaited.assert().isEqualTo(settledAll)
+                left.nextAttemptAt.assert().isEqualTo(1_050L)
+            }
+        }
+        awaiting.handedOver(expiresAt = 1_100, skippedUntil = 1_050)!!.let {
+            it.awaited.assert().isEqualTo(awaited)
+            it.nextAttemptAt.assert().isEqualTo(1_100L)
+            it.settled("c-1")!!.settled("c-2")!!.let { left ->
+                left.awaited.assert().isEqualTo(settledAll)
+                left.nextAttemptAt.assert().isEqualTo(1_100L)
+                left.withoutSkipped().assert().isNull()
+                left.withoutAwaited()!!.awaited.assert().isNull()
+            }
+            it.withoutSkipped()!!.awaited.assert().isEqualTo(awaited.copyWith(skippedVersions = emptySet()))
+        }
+        parked.withoutSkipped()!!.awaited.assert().isNull()
+        parked.copyWith(awaited = settledAll.copyWith(receipt = mark)).withoutSkipped()!!.awaited.assert()
+            .isEqualTo(AwaitedReceipts.of(10, 1, true, emptySet(), mark))
+        second.withoutSkipped().assert().isNull()
     }
 
     @Test
@@ -228,9 +279,9 @@ class ParkingRemainsTest {
         requested.copyWith(awaited = pending).handedOver(expiresAt = 900).assert()
             .isEqualTo(waiting().copyWith(revision = 4))
         requested.copyWith(skipped = range).handedOver(expiresAt = 900).assert().isEqualTo(marker())
-        // A mark alone is not awaited: the entry has no time to wait until.
+        // A mark alone is not awaited: the entry keeps it beside what was skipped, with no time to wait until.
         requested.copyWith(skipped = range, awaited = answered).handedOver(expiresAt = 900).assert()
-            .isEqualTo(marker())
+            .isEqualTo(marker().copyWith(awaited = answered))
         requested.copyWith(skipped = range, awaited = pending).handedOver(expiresAt = 900).assert()
             .isEqualTo(marker().copyWith(awaited = pending, nextAttemptAt = 900))
 
@@ -336,10 +387,45 @@ class ParkingRemainsTest {
         )
     }
 
-    private fun valueSemantics(value: Any, same: Any, other: Any) {
+    @Test
+    fun `an entry adopted brings the versions it skipped with their range, and hides no command awaited`() {
+        fun skipping(version: Int) =
+            AwaitedReceipts.of(version, 0, false, emptySet(), skippedVersions = setOf(version))
+        val here = marker(SkippedRange.of(1, 2)).copyWith(awaited = skipping(1), nextAttemptAt = 800)
+        val there = marker(SkippedRange.of(5, 9)).copyWith(awaited = skipping(5), nextAttemptAt = 900)
+        here.adoptedWith(there).assert().isEqualTo(
+            here.copyWith(
+                skipped = SkippedRange.of(1, 9),
+                awaited = skipping(1).copyWith(skippedVersions = setOf(1, 5)),
+                nextAttemptAt = 900,
+                revision = 5,
+            ),
+        )
+        here.adoptedWith(here.copyWith(revision = 0)).assert().isNull()
+
+        // What one skipped does not stand in the way of what the other awaits, whichever is adopted.
+        val awaiting = pending.copyWith(receipt = mark)
+        val both = awaiting.copyWith(skippedVersions = setOf(1))
+        here.adoptedWith(waiting(awaiting)).assert()
+            .isEqualTo(here.copyWith(awaited = both, nextAttemptAt = 900, revision = 5))
+        waiting(awaiting).adoptedWith(here)!!.awaited.assert().isEqualTo(both)
+        here.adoptedWith(entry().copyWith(awaited = awaiting))!!.awaited.assert().isEqualTo(both)
+        entry(fromVersion = 8).copyWith(awaited = skipping(1), skipped = SkippedRange.of(1, 2))
+            .adoptedWith(entry(parkingId = "park-2").copyWith(awaited = awaiting))!!.awaited.assert().isEqualTo(both)
+
+        // Of another partition or incarnation, neither the range nor a version counts.
+        listOf(there.copyWith(partition = 1), there.copyWith(fromIncarnation = "topic-2")).forEach { elsewhere ->
+            entry().withRemainsOf(elsewhere).assert().isNull()
+            here.withRemainsOf(elsewhere).assert().isNull()
+        }
+    }
+
+    /** [sameText] is false for a set in another order: equal, though it reads otherwise. */
+    private fun valueSemantics(value: Any, same: Any, other: Any, sameText: Boolean = true) {
         (value == same).assert().isTrue()
         value.hashCode().assert().isEqualTo(same.hashCode())
         (value == other).assert().isFalse()
-        value.toString().assert().startsWith("${value.javaClass.simpleName}(").isEqualTo(same.toString())
+        value.toString().assert().startsWith("${value.javaClass.simpleName}(")
+        if (sameText) value.toString().assert().isEqualTo(same.toString())
     }
 }

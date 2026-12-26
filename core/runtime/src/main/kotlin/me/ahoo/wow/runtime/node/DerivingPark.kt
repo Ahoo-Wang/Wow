@@ -41,7 +41,6 @@ import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.ledger.Parking
 import me.ahoo.wow.spi.ledger.ReceiptMark
-import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.redacted
 import me.ahoo.wow.spi.subscription.Member
@@ -68,7 +67,8 @@ import kotlin.time.Duration.Companion.seconds
  * the parking it ran from by its token, then leaves it parked (#8834); on this node the park waits for that retry to
  * end first. A copy of a rejection it answered, read again where the entry says one was answered or before it
  * ([ReceiptMark]), changes nothing. An entry that can only be skipped is left as it is: no retry of it runs. So is one
- * that says an operator skipped the execution, whichever of its commands is rejected later: it is not handled again.
+ * that says an operator skipped the parking from this very version, whichever of its commands is rejected later: it is
+ * not handled again. An execution handled before that parking, or between two skips, parks as any other.
  *
  * Returns false when the deriving subscription cannot be parked here (its handler is gone, its filter no longer covers
  * the source aggregate, or its source is not one of [context]'s logs), leaving the receipt to park under
@@ -85,15 +85,11 @@ internal class DerivingPark(
     /** How often the ledger is asked before the receipt's handling fails ([asked]). */
     private val asking: RetryPolicy = ASKING,
 ) {
-    /**
-     * The live log saga [subscription] whose execution derived a command, in the [partition] of its source aggregate,
-     * which it reads from [log].
-     */
+    /** The live log saga [subscription] whose execution derived a command, in its source aggregate's [partition]. */
     private class Deriving(
         val runtime: SubscriptionRuntime,
         val subscription: SubscriptionId,
         val partition: Int,
-        val log: EventLog,
     )
 
     /** The saga subscription of [context]'s own logs that made [execution], null when none does here any more. */
@@ -108,7 +104,6 @@ internal class DerivingPark(
             runtime,
             SubscriptionId(context.context, name),
             Partitioner.partitionOf(execution.ref, group.log.partitions),
-            group.log,
         )
     }
 
@@ -164,7 +159,10 @@ internal class DerivingPark(
         return true
     }
 
-    /** The ledger's entry [held] did not change for [rejected], read at [mark]: a copy of one answered, or skipped. */
+    /**
+     * The ledger's entry [held] did not change for [rejected], read at [mark]: a copy of one answered, of an execution
+     * skipped, or beside a parking that can only be skipped, which an operator sees as it is.
+     */
     private suspend fun leftAsItIs(
         deriving: Deriving,
         rejected: CommandReceipt.Rejected<*>,
@@ -177,10 +175,8 @@ internal class DerivingPark(
             if (held.parked && answered == mark) holdBack(deriving, held.ref)
             return
         }
-        // A parking that can only be skipped is left as it is for that: an operator sees it.
-        if (held.parked && held.skipOnly) return
         val version = rejected.executionId.version
-        if (held.skipped?.let { version >= it.from } == true) {
+        if (version in held.awaited?.skippedVersions.orEmpty()) {
             logger.warn {
                 "Subscription ${held.subscription} does not park ${held.ref} from version $version after a rejection " +
                     "from ${rejected.ref}: an operator skipped that version, which is not handled again."
@@ -215,10 +211,7 @@ internal class DerivingPark(
                     recoverable = Recoverable.UNKNOWN,
                     parkingId = id,
                 )
-                // Read only where the ledger skipped something of the aggregate from that version or before it.
-                entries.takeOverRejection(entry, mark) {
-                    deriving.log.positionOf(execution.ref, execution.version)?.sequence
-                }
+                entries.takeOverRejection(entry, mark)
             }
         }
         val after = (outcome as? Parking.Changed)?.after ?: return outcome

@@ -235,17 +235,20 @@ public final class me/ahoo/wow/spi/ledger/AwaitedReceipts {
 	public final fun getCommands ()Ljava/util/Set;
 	public final fun getReceipt ()Lme/ahoo/wow/spi/ledger/ReceiptMark;
 	public final fun getRetries ()I
+	public final fun getSkippedVersions ()Ljava/util/Set;
 	public final fun getVersion ()I
 	public fun hashCode ()I
 	public static final fun of (IIZLjava/util/Set;)Lme/ahoo/wow/spi/ledger/AwaitedReceipts;
 	public static final fun of (IIZLjava/util/Set;Lme/ahoo/wow/spi/ledger/ReceiptMark;)Lme/ahoo/wow/spi/ledger/AwaitedReceipts;
+	public static final fun of (IIZLjava/util/Set;Lme/ahoo/wow/spi/ledger/ReceiptMark;Ljava/util/Set;)Lme/ahoo/wow/spi/ledger/AwaitedReceipts;
 	public fun toString ()Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/spi/ledger/AwaitedReceipts$Companion {
 	public final fun of (IIZLjava/util/Set;)Lme/ahoo/wow/spi/ledger/AwaitedReceipts;
 	public final fun of (IIZLjava/util/Set;Lme/ahoo/wow/spi/ledger/ReceiptMark;)Lme/ahoo/wow/spi/ledger/AwaitedReceipts;
-	public static synthetic fun of$default (Lme/ahoo/wow/spi/ledger/AwaitedReceipts$Companion;IIZLjava/util/Set;Lme/ahoo/wow/spi/ledger/ReceiptMark;ILjava/lang/Object;)Lme/ahoo/wow/spi/ledger/AwaitedReceipts;
+	public final fun of (IIZLjava/util/Set;Lme/ahoo/wow/spi/ledger/ReceiptMark;Ljava/util/Set;)Lme/ahoo/wow/spi/ledger/AwaitedReceipts;
+	public static synthetic fun of$default (Lme/ahoo/wow/spi/ledger/AwaitedReceipts$Companion;IIZLjava/util/Set;Lme/ahoo/wow/spi/ledger/ReceiptMark;Ljava/util/Set;ILjava/lang/Object;)Lme/ahoo/wow/spi/ledger/AwaitedReceipts;
 }
 
 public final class me/ahoo/wow/spi/ledger/DueCursor {

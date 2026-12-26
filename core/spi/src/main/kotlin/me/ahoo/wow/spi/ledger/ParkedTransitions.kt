@@ -171,7 +171,7 @@ private fun ParkedAggregate.adoptEarlier(entry: ParkedAggregate): ParkedAggregat
     val takeRecoverable = entry.hasRecoverable()
     return copyWith(
         skipped = entry.skipped?.mergedWith(skippedAt(entry)) ?: skippedAt(entry),
-        awaited = awaited ?: entry.awaited,
+        awaited = awaitedWith(entry, place = entry),
         heldThrough = furthest(heldAt(entry), entry.heldThrough),
         parkingId = entry.parkingId,
         partition = entry.partition,

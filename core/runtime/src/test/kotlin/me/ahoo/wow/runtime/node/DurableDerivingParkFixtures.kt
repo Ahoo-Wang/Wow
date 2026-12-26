@@ -240,9 +240,9 @@ internal abstract class DurableDerivingParkFixtures : CommandIntakeFixtures() {
         return checkNotNull(row())
     }
 
-    /** Has stock decide no reservation of the order any more until the gate opens. */
-    protected fun closeGate(): CompletableDeferred<Unit> =
-        CompletableDeferred<Unit>().also { stock.gates[order.id] = it }
+    /** Has stock decide no reservation of [item], the order's by default, any more until the gate opens. */
+    protected fun closeGate(item: String = order.id): CompletableDeferred<Unit> =
+        CompletableDeferred<Unit>().also { stock.gates[item] = it }
 
     /** Runs the retry due next to its end, while stock's gate is closed; returns what remains of the parking. */
     protected suspend fun handedOver(): ParkedAggregate {

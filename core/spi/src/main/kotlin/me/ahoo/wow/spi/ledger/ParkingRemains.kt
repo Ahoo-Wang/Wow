@@ -51,14 +51,13 @@ class SkippedRange @InternalWowApi constructor(
 
     /**
      * The range of this one and [other]. What lies between the two was handled, since an aggregate's entries are
-     * handled in order: only a copy of it could still come, and passing over a copy loses nothing. In two cases more
-     * than a copy comes:
+     * handled in order: only a copy of it could still come, by a restart or a retry from below, and passing over a copy
+     * loses nothing. In one case more than a copy comes: a snapshot that another durable commit covers is written with
+     * `synchronous_commit = off`. One written between two skips is lost if the database crashes before the checkpoint
+     * is stored, and its entry is then passed over: the snapshot stays behind until the aggregate's next commit
+     * overwrites it.
      *
-     * - A snapshot that another durable commit covers is written with `synchronous_commit = off`. One written between two
-     *   skips is lost if the database crashes before the checkpoint is stored, and its entry is then passed over: the
-     *   snapshot stays behind until the aggregate's next commit overwrites it.
-     * - A command that an execution between the two sent to another context may be rejected only after the second skip.
-     *   Nothing tells that execution from one skipped, so the rejection parks nothing ([rejectedAt]).
+     * So the range does not say which executions were skipped: [AwaitedReceipts.skippedVersions] does.
      */
     @InternalWowApi
     fun mergedWith(other: SkippedRange?): SkippedRange =
@@ -118,8 +117,15 @@ class ReceiptMark @InternalWowApi constructor(
  * retries, so its rejection exhausts none.
  *
  * [receipt] is the last rejection answered by parking the aggregate, null when there was none: one read again at it or
- * before it changes nothing. It outlives the commands while the aggregate is parked, so [commands] is empty only when
- * there is one.
+ * before it changes nothing. It outlives the commands while the aggregate is parked, or something of it is kept as
+ * skipped.
+ *
+ * [skippedVersions] are the versions an operator skipped a parking from, whichever execution is awaited: a command that
+ * one of them sent before may still be rejected, which parks nothing. They are not all that [SkippedRange] passes over:
+ * an entry held back behind the parking sent nothing, unless it was handled before the parking was made, and one
+ * between two skips was handled. The rejection of what such an execution sent parks the aggregate as any other.
+ *
+ * [commands] is empty only when there is a receipt or a version skipped: no execution is awaited then.
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow. Within the same `wow_format`, a new
  * persisted field must be optional or defaulted and tolerate being overwritten when an older node replaces what is
@@ -133,36 +139,47 @@ class AwaitedReceipts @InternalWowApi constructor(
     val automatic: Boolean,
     val commands: Set<String>,
     val receipt: ReceiptMark? = null,
+    val skippedVersions: Set<Int> = emptySet(),
 ) {
     init {
         require(version >= 1) { "An event stream's version starts at 1." }
         require(retries >= 0) { "The retries of an execution are never negative." }
         require(commands.none { it.isBlank() }) { "A command id is never blank." }
-        require(commands.isNotEmpty() || receipt != null) {
-            "What is awaited names a command without a receipt, the last receipt answered, or both."
+        require(skippedVersions.all { it >= 1 }) { "A skipped version starts at 1." }
+        require(commands.isNotEmpty() || receipt != null || skippedVersions.isNotEmpty()) {
+            "What is awaited names a command without a receipt, the last receipt answered, or a version skipped."
         }
     }
 
     /** This AwaitedReceipts with the given fields replaced: Wow's own copy, left out of the ABI. */
     @InternalWowApi
+    @Suppress("LongParameterList")
     fun copyWith(
         version: Int = this.version,
         retries: Int = this.retries,
         automatic: Boolean = this.automatic,
         commands: Set<String> = this.commands,
         receipt: ReceiptMark? = this.receipt,
-    ): AwaitedReceipts = AwaitedReceipts(version, retries, automatic, commands, receipt)
+        skippedVersions: Set<Int> = this.skippedVersions,
+    ): AwaitedReceipts = AwaitedReceipts(version, retries, automatic, commands, receipt, skippedVersions)
+
+    /** This with no version skipped, for an entry that keeps nothing as skipped; null when nothing else is in it. */
+    @InternalWowApi
+    fun withoutSkippedVersions(): AwaitedReceipts? =
+        if (commands.isEmpty() && receipt == null) null else copyWith(skippedVersions = emptySet())
 
     companion object {
         /** An AwaitedReceipts of the given fields; parameters added later come last, with a default. */
         @JvmStatic
         @JvmOverloads
+        @Suppress("LongParameterList")
         fun of(
             version: Int,
             retries: Int,
             automatic: Boolean,
             commands: Set<String>,
             receipt: ReceiptMark? = null,
-        ): AwaitedReceipts = AwaitedReceipts(version, retries, automatic, commands, receipt)
+            skippedVersions: Set<Int> = emptySet(),
+        ): AwaitedReceipts = AwaitedReceipts(version, retries, automatic, commands, receipt, skippedVersions)
     }
 }

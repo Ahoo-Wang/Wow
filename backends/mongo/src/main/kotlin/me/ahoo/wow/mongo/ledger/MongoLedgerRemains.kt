@@ -37,7 +37,10 @@ internal object MongoLedgerRemains {
     private const val FROM = "from"
     private const val THROUGH = "through"
 
-    /** What is awaited: an execution's version and retries, the commands without a receipt, the last one answered. */
+    /**
+     * What is awaited: an execution's version and retries, the commands without a receipt, the last one answered, left
+     * out when there is none, and the versions an operator skipped, left out when there are none.
+     */
     const val AWAITED = "awaited"
     private const val VERSION = "version"
     private const val RETRIES = "retries"
@@ -47,6 +50,7 @@ internal object MongoLedgerRemains {
     private const val PARTITION = "partition"
     private const val POSITION = "position"
     private const val INCARNATION = "incarnation"
+    private const val SKIPPED_VERSIONS = "skippedVersions"
 
     /** The last sequence held back behind the parking, a long. */
     const val HELD_THROUGH = "held_through"
@@ -84,6 +88,7 @@ internal object MongoLedgerRemains {
             automatic = it.getBoolean(AUTOMATIC),
             commands = it.getList(COMMANDS, String::class.java).toSet(),
             receipt = it.get(RECEIPT, Document::class.java)?.let(::markOf),
+            skippedVersions = it.getList(SKIPPED_VERSIONS, Int::class.javaObjectType).orEmpty().toSet(),
         )
     }
 
@@ -93,13 +98,14 @@ internal object MongoLedgerRemains {
     private fun documentOf(skipped: SkippedRange): Document =
         Document(FROM, skipped.from).append(THROUGH, skipped.through)
 
-    /** [awaited] as a document: its commands in order, so equal values are equal documents. */
+    /** [awaited] as a document: its commands and versions in order, so equal values are equal documents. */
     private fun documentOf(awaited: AwaitedReceipts): Document {
         val document = Document(VERSION, awaited.version)
             .append(RETRIES, awaited.retries)
             .append(AUTOMATIC, awaited.automatic)
             .append(COMMANDS, awaited.commands.sorted())
         awaited.receipt?.let { document.append(RECEIPT, documentOf(it)) }
+        if (awaited.skippedVersions.isNotEmpty()) document.append(SKIPPED_VERSIONS, awaited.skippedVersions.sorted())
         return document
     }
 

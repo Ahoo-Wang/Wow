@@ -178,6 +178,15 @@ class PostgresFrozenShapeGuardTest {
                 receipt = ReceiptMark(partition = 4, position = 41, incarnation = "topic-1"),
             ),
         ),
+        "skipped" to PostgresAwaitedReceipts.textOf(
+            AwaitedReceipts(
+                version = 1,
+                retries = 0,
+                automatic = false,
+                commands = emptySet(),
+                skippedVersions = linkedSetOf(3, 1),
+            ),
+        ),
     )
 
     private fun sampleLimitedIdentifiers(): Map<String, Any?> {

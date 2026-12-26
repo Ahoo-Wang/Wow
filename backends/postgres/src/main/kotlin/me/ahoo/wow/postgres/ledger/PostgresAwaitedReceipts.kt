@@ -20,9 +20,10 @@ import tools.jackson.databind.JsonNode
 
 /**
  * The failure ledger's `awaited` column: what an entry awaits as one JSON object, `{"version": 3, "retries": 2,
- * "automatic": true, "commands": ["c-1"], "receipt": {"partition": 0, "position": 41, "incarnation": "…"}}`. The
- * commands are in order, so equal values are equal texts; `receipt` is left out when none was answered, and its
- * `incarnation` when its source tells none. A member this version does not know is passed over.
+ * "automatic": true, "commands": ["c-1"], "receipt": {"partition": 0, "position": 41, "incarnation": "…"},
+ * "skippedVersions": [1, 2]}`. The commands and the versions are in order, so equal values are equal texts; `receipt`
+ * is left out when none was answered, its `incarnation` when its source tells none, and `skippedVersions` when an
+ * operator skipped none. A member this version does not know is passed over.
  */
 internal object PostgresAwaitedReceipts {
     fun textOf(awaited: AwaitedReceipts): String {
@@ -38,6 +39,10 @@ internal object PostgresAwaitedReceipts {
                 .put(POSITION, mark.position)
             mark.incarnation?.let { receipt.put(INCARNATION, it) }
         }
+        if (awaited.skippedVersions.isNotEmpty()) {
+            val versions = node.putArray(SKIPPED_VERSIONS)
+            awaited.skippedVersions.sorted().forEach { versions.add(it) }
+        }
         return WowJson.mapper.writeValueAsString(node)
     }
 
@@ -50,8 +55,12 @@ internal object PostgresAwaitedReceipts {
             automatic = node.get(AUTOMATIC).asBoolean(),
             commands = (0 until commands.size()).mapTo(LinkedHashSet()) { commands.get(it).asString() },
             receipt = node.get(RECEIPT)?.let(::markOf),
+            skippedVersions = node.get(SKIPPED_VERSIONS)?.let(::versionsOf).orEmpty(),
         )
     }
+
+    private fun versionsOf(node: JsonNode): Set<Int> =
+        (0 until node.size()).mapTo(LinkedHashSet()) { node.get(it).asInt() }
 
     private fun markOf(node: JsonNode): ReceiptMark = ReceiptMark(
         partition = node.get(PARTITION).asInt(),
@@ -67,4 +76,5 @@ internal object PostgresAwaitedReceipts {
     private const val PARTITION = "partition"
     private const val POSITION = "position"
     private const val INCARNATION = "incarnation"
+    private const val SKIPPED_VERSIONS = "skippedVersions"
 }

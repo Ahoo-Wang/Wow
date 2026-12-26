@@ -16,6 +16,7 @@ package me.ahoo.wow.runtime.node
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.command.AVAILABLE
 import me.ahoo.wow.runtime.command.CancelOrder
 import me.ahoo.wow.runtime.command.ConfirmOrder
@@ -31,8 +32,9 @@ import kotlin.time.Duration.Companion.minutes
 /**
  * Interaction between operator skips and cross-context rejection parking ([DerivingPark],
  * [me.ahoo.wow.runtime.subscription.ParkedSkipRun], [me.ahoo.wow.spi.ledger.RemainsTransitionsKt]): seven-day retention
- * on log sagas, absorbing duplicate and sibling rejections of a skipped execution, and preserving an earlier version's
- * awaited retry budget across a later version's skip.
+ * on log sagas, absorbing duplicate and sibling rejections of a skipped execution, preserving an earlier version's
+ * awaited retry budget across a later version's skip, and parking a rejected version that was handled though it lies
+ * in the range skipped.
  */
 internal class DurableDerivingParkSkipTest : DurableDerivingParkFixtures() {
     @Test
@@ -102,7 +104,8 @@ internal class DurableDerivingParkSkipTest : DurableDerivingParkFixtures() {
         sales.parked.retry(SAGA, order).assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
         row()!!.let {
             it.parked.assert().isFalse()
-            it.awaited.assert().isNull()
+            it.awaited!!.commands.assert().isEmpty()
+            it.awaited!!.skippedVersions.assert().isEqualTo(setOf(2))
             it.nextAttemptAt.assert().isEqualTo(inSevenDays())
         }
         sales.storedPast(version = 3)
@@ -128,15 +131,24 @@ internal class DurableDerivingParkSkipTest : DurableDerivingParkFixtures() {
         remains.awaited!!.let {
             it.commands.assert().isEmpty()
             it.receipt.assert().isEqualTo(mark)
+            it.skippedVersions.assert().isEqualTo(setOf(1))
         }
         val commandId = sent().single().id
-        // By the mark alone, on a node whose log does not hold the order.
-        elsewhere.parkRejectionOf(commandId, mark).assert().isTrue()
-        row().assert().isEqualTo(remains)
-        // Written to the topic twice, it comes past the mark: the execution was skipped all the same.
-        val copy = ReceiptMark(mark.partition, mark.position + 1, mark.incarnation)
-        sales.derivingPark().parkRejectionOf(commandId, copy).assert().isTrue()
-        row().assert().isEqualTo(remains)
+        LoggedEvents.of<DerivingPark>().use { logged ->
+            fun saysSkipped() = logged.messages.count { "an operator skipped that version" in it }
+            // Told by the mark, it says nothing.
+            elsewhere.parkRejectionOf(commandId, mark).assert().isTrue()
+            row().assert().isEqualTo(remains)
+            saysSkipped().assert().isEqualTo(0)
+            // Written to the topic twice, it comes past the mark: the execution was skipped all the same, as a node
+            // whose log does not hold the order tells too.
+            listOf(sales.derivingPark(), elsewhere).forEach { park ->
+                val copy = ReceiptMark(mark.partition, mark.position + 1, mark.incarnation)
+                park.parkRejectionOf(commandId, copy).assert().isTrue()
+                row().assert().isEqualTo(remains)
+            }
+            saysSkipped().assert().isEqualTo(2)
+        }
 
         clock.advance(1.minutes)
         scanned()
@@ -195,7 +207,7 @@ internal class DurableDerivingParkSkipTest : DurableDerivingParkFixtures() {
             val range = SkippedRange.of(2, sequenceOf(2))
             sales.skipOrder().let {
                 it.skipped.assert().isEqualTo(range)
-                it.awaited.assert().isEqualTo(awaited)
+                it.awaited.assert().isEqualTo(awaited.copyWith(skippedVersions = setOf(2)))
                 it.nextAttemptAt.assert().isEqualTo(inSevenDays())
             }
             failing.clear()
@@ -212,4 +224,127 @@ internal class DurableDerivingParkSkipTest : DurableDerivingParkFixtures() {
             retriedAndSettled()
             handled.assert().containsExactly(1)
         }
+
+    @Test
+    fun `(18) a version handled between two skips should go on with the retries it made once rejected again`(): Unit =
+        runBlocking {
+            stockNode().start()
+            val sales = startedSales()
+            sales.firstSkipped()
+            // The second is handled, and what it sent is rejected: it parks beside what was skipped.
+            stock.available = 0
+            sales.commit("confirm-2", ConfirmOrder())
+            eventually { row()?.let { it.parked && it.nextAttemptAt != null } == true }
+            row()!!.fromVersion.assert().isEqualTo(2)
+            val gate = closeGate(CONFIRMED_ITEM)
+            val awaited = checkNotNull(handedOver().awaited)
+            awaited.version.assert().isEqualTo(2)
+            awaited.retries.assert().isEqualTo(1)
+            awaited.commands.assert().hasSize(1)
+            awaited.skippedVersions.assert().isEqualTo(setOf(1))
+
+            failing += 3
+            sales.commit("confirm-3", ConfirmOrder())
+            eventually { row()?.parked == true }
+            row()!!.fromVersion.assert().isEqualTo(3)
+            val range = SkippedRange.of(1, sequenceOf(3))
+            sales.skipOrder().let {
+                it.skipped.assert().isEqualTo(range)
+                it.awaited.assert().isEqualTo(awaited.copyWith(skippedVersions = setOf(1, 3)))
+                it.nextAttemptAt.assert().isEqualTo(inSevenDays())
+            }
+
+            secondParksAndIsRetried(gate, range, skippedVersions = setOf(1, 3), retries = 1)
+        }
+
+    @Test
+    fun `(19) a version handled before the parking skipped was made should park once it is rejected`(): Unit =
+        runBlocking {
+            stock.available = 0
+            val first = closeGate()
+            val second = closeGate(CONFIRMED_ITEM)
+            stockNode().start()
+            val sales = startedSales()
+            sales.place(order.id, 1)
+            sales.commit("confirm-2", ConfirmOrder())
+            eventually { handled.size == 2 }
+
+            first.complete(Unit)
+            // Scheduled once its worker is told of it: the third is held back behind it.
+            eventually { row()?.let { it.parked && it.nextAttemptAt != null } == true }
+            row()!!.fromVersion.assert().isEqualTo(1)
+            sales.commit("confirm-3", ConfirmOrder())
+            val range = SkippedRange.of(1, sequenceOf(3))
+            eventually { row()?.heldThrough == range.through }
+            sales.skipOrder().let {
+                it.skipped.assert().isEqualTo(range)
+                it.awaited!!.skippedVersions.assert().isEqualTo(setOf(1))
+            }
+            handled.assert().containsExactly(1, 2)
+
+            // The skip discarded the third, held back, and the first: the second was handled, and still is to be.
+            secondParksAndIsRetried(second, range, skippedVersions = setOf(1), retries = 0)
+        }
+
+    @Test
+    fun `(20) a first attempt between two skips should park once it is rejected after the second`(): Unit =
+        runBlocking {
+            stockNode().start()
+            val sales = startedSales()
+            sales.firstSkipped()
+            stock.available = 0
+            val gate = closeGate(CONFIRMED_ITEM)
+            failing += 3
+            sales.commit("confirm-2", ConfirmOrder())
+            sales.commit("confirm-3", ConfirmOrder())
+            eventually { row()?.parked == true }
+            row()!!.fromVersion.assert().isEqualTo(3)
+            val range = SkippedRange.of(1, sequenceOf(3))
+            sales.skipOrder().skipped.assert().isEqualTo(range)
+
+            secondParksAndIsRetried(gate, range, skippedVersions = setOf(1, 3), retries = 0)
+        }
+
+    /** Places the order, whose handling fails, and skips that. */
+    private suspend fun ServiceNode.firstSkipped() {
+        failing += 1
+        place(order.id, 1)
+        eventually { row()?.parked == true }
+        skipOrder().let {
+            it.skipped.assert().isEqualTo(SkippedRange.of(1, sequenceOf(1)))
+            it.awaited!!.skippedVersions.assert().isEqualTo(setOf(1))
+        }
+        failing.clear()
+    }
+
+    /**
+     * Opens [gate], behind which stock rejects what the order's second version sent, though that version lies in the
+     * [range] skipped: it parks the order with its [retries], and its retry handles it alone.
+     */
+    private suspend fun secondParksAndIsRetried(
+        gate: CompletableDeferred<Unit>,
+        range: SkippedRange,
+        skippedVersions: Set<Int>,
+        retries: Int,
+    ) {
+        failing.clear()
+        handled.clear()
+        gate.complete(Unit)
+        eventually { row()?.parked == true }
+        row()!!.let {
+            it.fromVersion.assert().isEqualTo(2)
+            it.retries.assert().isEqualTo(retries)
+            it.skipped.assert().isEqualTo(range)
+            it.awaited!!.skippedVersions.assert().isEqualTo(skippedVersions)
+        }
+
+        stock.available = AVAILABLE
+        retriedAndSettled()
+        handled.assert().containsExactly(2)
+        committedOf(CONFIRMED_ITEM).assert().isEqualTo(1)
+        row()!!.let {
+            it.skipped.assert().isEqualTo(range)
+            it.awaited!!.skippedVersions.assert().isEqualTo(skippedVersions)
+        }
+    }
 }

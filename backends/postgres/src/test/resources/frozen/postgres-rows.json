@@ -125,7 +125,8 @@
   },
   "failure_ledger_awaited" : {
     "pending" : "{\"version\":3,\"retries\":2,\"automatic\":true,\"commands\":[\"cmd-1\",\"cmd-2\"]}",
-    "answered" : "{\"version\":3,\"retries\":2,\"automatic\":true,\"commands\":[],\"receipt\":{\"partition\":4,\"position\":41,\"incarnation\":\"topic-1\"}}"
+    "answered" : "{\"version\":3,\"retries\":2,\"automatic\":true,\"commands\":[],\"receipt\":{\"partition\":4,\"position\":41,\"incarnation\":\"topic-1\"}}",
+    "skipped" : "{\"version\":1,\"retries\":0,\"automatic\":false,\"commands\":[],\"skippedVersions\":[1,3]}"
   },
   "wire_enum_values" : {
     "timer_status" : {

@@ -119,7 +119,7 @@ class ParkedAggregatesRemainsTest {
                 entry.copyWith(
                     parked = false,
                     skipped = SkippedRange.of(3, 12),
-                    awaited = answered.copyWith(commands = emptySet()),
+                    awaited = answered.copyWith(commands = emptySet(), skippedVersions = setOf(3)),
                     nextAttemptAt = 900,
                     revision = 1,
                 ),
@@ -230,51 +230,34 @@ class ParkedAggregatesRemainsTest {
     }
 
     @Test
-    fun `a rejection of a skipped execution parks nothing, one from before or after it does`(): Unit = runBlocking {
-        val kept = marker.copyWith(nextAttemptAt = 900)
-        var asked = 0
-        suspend fun reject(ledger: ScriptedLedger, version: Int, sequence: Long?): Parking {
-            val rejection = entry.copyWith(parkingId = "rejected", fromVersion = version, failedAt = 200)
-            return ParkedAggregates(ledger).takeOverRejection(rejection, receipt) {
-                asked++
-                sequence
+    fun `a rejection of a skipped execution parks nothing, that of any other does, in the range skipped too`(): Unit =
+        runBlocking {
+            suspend fun reject(ledger: ScriptedLedger, version: Int): Parking {
+                val rejection = entry.copyWith(parkingId = "rejected", fromVersion = version, failedAt = 200)
+                return ParkedAggregates(ledger).takeOverRejection(rejection, receipt)
+            }
+
+            val ledger = ScriptedLedger(stored = entry)
+            val entries = ParkedAggregates(ledger)
+            entries.skipTo(entry.token, expiresAt = 900) { range }.changed.assert().isTrue()
+            val later = entry.copyWith(parkingId = "park-5", fromVersion = 5)
+            entries.park(later).changed.assert().isTrue()
+            val kept = entries.skipTo(later.token, expiresAt = 1_000) { SkippedRange.of(5, 12) }.afterOrNull!!
+            kept.skipped.assert().isEqualTo(SkippedRange.of(3, 12))
+            kept.awaited!!.skippedVersions.assert().isEqualTo(setOf(3, 5))
+
+            listOf(3, 5).forEach { version ->
+                reject(ledger, version).assert().isEqualTo(Parking.Refused(kept))
+                ledger.stored.assert().isEqualTo(kept)
+            }
+            // Version 4 was handled between the two; the others lie before and after them.
+            listOf(4, 2, 12).forEach { version ->
+                val parked = reject(ScriptedLedger(stored = kept), version).afterOrNull!!
+                parked.fromVersion.assert().isEqualTo(version)
+                parked.skipped.assert().isEqualTo(kept.skipped)
+                parked.awaited!!.skippedVersions.assert().isEqualTo(setOf(3, 5))
             }
         }
-        val skipped = ScriptedLedger(stored = kept)
-        reject(skipped, version = 4, sequence = 5).assert().isEqualTo(Parking.Refused(kept))
-        skipped.stored.assert().isEqualTo(kept)
-        asked.assert().isEqualTo(1)
-
-        // It came after the skip, or where it lies is not known.
-        listOf(12 to 10L, 4 to null).forEach { (version, sequence) ->
-            val parked = reject(ScriptedLedger(stored = kept), version, sequence).afterOrNull!!
-            parked.fromVersion.assert().isEqualTo(version)
-            parked.skipped.assert().isEqualTo(range)
-        }
-        asked.assert().isEqualTo(3)
-
-        // Nobody asks where an execution lies that nothing was skipped before.
-        reject(ScriptedLedger(stored = kept), version = 2, sequence = 1).afterOrNull!!.skipped.assert().isEqualTo(range)
-        reject(ScriptedLedger(stored = waiting), version = 4, sequence = 5).changed.assert().isTrue()
-        reject(ScriptedLedger(), version = 4, sequence = 5).changed.assert().isTrue()
-        asked.assert().isEqualTo(3)
-    }
-
-    @Test
-    fun `where an execution lies is asked once, however often the write is lost to another`(): Unit = runBlocking {
-        var lost = 0
-        val ledger = ScriptedLedger(stored = marker)
-        ledger.onReplace = { before, _ -> if (before != null && ++lost <= 3) false else null }
-        var asked = 0
-        val later = entry.copyWith(parkingId = "rejected", fromVersion = 12)
-        val parked = ParkedAggregates(ledger).takeOverRejection(later, receipt) {
-            asked++
-            10L
-        }
-        parked.changed.assert().isTrue()
-        lost.assert().isEqualTo(4)
-        asked.assert().isEqualTo(1)
-    }
 
     @Test
     fun `a skip of a later execution leaves an earlier one the retries it spent`(): Unit = runBlocking {
@@ -283,12 +266,11 @@ class ParkedAggregatesRemainsTest {
         val failed = entry.copyWith(parkingId = "park-5", fromVersion = 5)
         entries.park(failed).changed.assert().isTrue()
         val skipped = entries.skipTo(failed.token, expiresAt = 1_000) { SkippedRange.of(5, 20) }.afterOrNull!!
-        skipped.awaited.assert().isEqualTo(pending)
+        skipped.awaited.assert().isEqualTo(pending.copyWith(skippedVersions = setOf(5)))
         skipped.nextAttemptAt.assert().isEqualTo(1_000L)
 
         val rejection = entry.copyWith(parkingId = "rejected", failedAt = 200)
-        val parked = entries.takeOverRejection(rejection, receipt) { error("It is not among those skipped.") }
-        parked.afterOrNull!!.let {
+        entries.takeOverRejection(rejection, receipt).afterOrNull!!.let {
             it.fromVersion.assert().isEqualTo(3)
             it.retries.assert().isEqualTo(pending.retries)
             it.skipped.assert().isEqualTo(SkippedRange.of(5, 20))

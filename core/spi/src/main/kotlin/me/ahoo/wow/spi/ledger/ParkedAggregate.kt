@@ -123,7 +123,10 @@ class ParkedAggregate @InternalWowApi constructor(
     val parked: Boolean = true,
     /** What an operator skipped of the aggregate in [partition], of the topic's [fromIncarnation]. */
     val skipped: SkippedRange? = null,
-    /** What is awaited of the commands a retry of the aggregate sent to other contexts. */
+    /**
+     * What is awaited of the commands a retry of the aggregate sent to other contexts, and what tells a rejection that
+     * parks nothing: the last one answered, and the versions an operator skipped.
+     */
     val awaited: AwaitedReceipts? = null,
     /**
      * The highest sequence this parking holds back in its [partition], of the topic's [fromIncarnation]; null when the

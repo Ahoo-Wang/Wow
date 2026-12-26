@@ -689,6 +689,7 @@ class MongoFrozenShapeGuardTest {
             automatic = true,
             commands = linkedSetOf("cmd-2", "cmd-1"),
             receipt = ReceiptMark(partition = 4, position = 41, incarnation = "topic-1"),
+            skippedVersions = linkedSetOf(9, 7),
         ),
         heldThrough = 130,
     )

@@ -46,9 +46,19 @@ class PostgresFailureLedgerRemainsTest {
             pending,
             AwaitedReceipts.of(3, 0, false, emptySet(), ReceiptMark.of(4, 41)),
             AwaitedReceipts.of(9, 1, false, setOf("c-1"), ReceiptMark.of(0, Long.MAX_VALUE, "topic-1")),
+            AwaitedReceipts.of(1, 0, false, emptySet(), receipt = null, skippedVersions = setOf(1, 3)),
+            AwaitedReceipts.of(2, 1, true, setOf("c-1"), ReceiptMark.of(4, 41), setOf(Int.MAX_VALUE)),
         ).forEach { awaited ->
             PostgresAwaitedReceipts.awaitedOf(PostgresAwaitedReceipts.textOf(awaited)).assert().isEqualTo(awaited)
         }
+    }
+
+    @Test
+    fun `the versions skipped are written in order, and left out when there are none`() {
+        PostgresAwaitedReceipts.textOf(pending).assert()
+            .isEqualTo("""{"version":3,"retries":2,"automatic":true,"commands":["c-1"]}""")
+        PostgresAwaitedReceipts.textOf(pending.copyWith(skippedVersions = linkedSetOf(3, 1))).assert()
+            .isEqualTo("""{"version":3,"retries":2,"automatic":true,"commands":["c-1"],"skippedVersions":[1,3]}""")
     }
 
     @Test

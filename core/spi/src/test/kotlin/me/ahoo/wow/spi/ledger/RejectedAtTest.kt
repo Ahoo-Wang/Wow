@@ -144,24 +144,85 @@ class RejectedAtTest {
         )
     }
 
-    @Test
-    fun `a rejection of an execution an operator skipped changes nothing, and one before or after it parks`() {
-        // What was skipped is from version 7 on, up to the sequence 30.
-        val remains = handedOver(version = 2)
-        fun at(version: Int) = entry(fromVersion = version, parkingId = "rejected", failedAt = 200)
-        remains.rejectedAt(at(7), receipt, entrySequence = 8).assert().isNull()
-        remains.rejectedAt(at(9), receipt, entrySequence = 30).assert().isNull()
-        // Beside a parking of what came later, too.
-        remains.takenOverWith(entry(fromVersion = 40, parkingId = "park-40"))
-            .rejectedAt(at(9), receipt, entrySequence = 30).assert().isNull()
+    /** The parking a rejection of [version]'s command makes. */
+    private fun rejectionOf(version: Int) = entry(fromVersion = version, parkingId = "rejected", failedAt = 200)
 
-        listOf(12 to 31L, 6 to 7L, 9 to null).forEach { (version, sequence) ->
-            val parked = remains.rejectedAt(at(version), receipt, sequence)!!
-            parked.fromVersion.assert().isEqualTo(version)
-            parked.skipped.assert().isEqualTo(remains.skipped)
+    /** Versions 1 and 3 skipped apart, as one range up to the sequence 30, and nothing awaited. */
+    private val twoSkips = entry(fromVersion = 1)
+        .skippedTo(SkippedRange.of(1, 10), expiresAt = 900)
+        .takenOverWith(entry(fromVersion = 3, parkingId = "park-3"))
+        .skippedTo(SkippedRange.of(3, 30), expiresAt = 1_000)
+
+    @Test
+    fun `a rejection of an execution an operator skipped changes nothing, and any other in the range parks`() {
+        twoSkips.skipped.assert().isEqualTo(SkippedRange.of(1, 30))
+        listOf(1, 3).forEach { version ->
+            twoSkips.rejectedAt(rejectionOf(version), receipt).assert().isNull()
+            twoSkips.rejectedAt(rejectionOf(version), null).assert().isNull()
+            // Beside a parking of what came later, too.
+            twoSkips.takenOverWith(entry(fromVersion = 40, parkingId = "park-40"))
+                .rejectedAt(rejectionOf(version), receipt).assert().isNull()
         }
-        // In another partition the range names other entries.
-        remains.rejectedAt(at(9).copyWith(partition = 1), receipt, entrySequence = 30)!!.skipped.assert().isNull()
+
+        // Handled between the two skips, before the second one's parking was made, or after both.
+        listOf(2, 9, 40).forEach { version ->
+            twoSkips.rejectedAt(rejectionOf(version), receipt).assert().isEqualTo(
+                rejectionOf(version).copyWith(
+                    revision = twoSkips.revision + 1,
+                    skipped = SkippedRange.of(1, 30),
+                    // Nothing is awaited of version 1 any more, so it does not stand for the execution rejected.
+                    awaited = AwaitedReceipts.of(version, 0, false, emptySet(), receipt, setOf(1, 3)),
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun `a version handled between two skips goes on with the retries it spent once it is rejected again`() {
+        // Version 1 is skipped; version 2 is rejected, retried once with an operator's settings, and handed over.
+        val retried = entry(fromVersion = 1).skippedTo(SkippedRange.of(1, 10), expiresAt = 900)
+            .rejectedAt(rejectionOf(2), receipt)!!
+            .copyWith(retrySpec = spec, recoverable = Recoverable.RECOVERABLE)
+            .awaiting(2, 1, true, setOf("c-2"))!!
+            .handedOver(expiresAt = 950)!!
+        val pending = AwaitedReceipts.of(2, 1, true, setOf("c-2"), receipt, setOf(1))
+        retried.awaited.assert().isEqualTo(pending)
+
+        // Version 3 fails and is skipped: version 2 is still awaited, with the retry it spent.
+        val skipped = retried.takenOverWith(entry(fromVersion = 3, parkingId = "park-3"))
+            .skippedTo(SkippedRange.of(3, 30), expiresAt = 1_000)
+        skipped.awaited.assert().isEqualTo(pending.copyWith(skippedVersions = setOf(1, 3)))
+
+        val next = ReceiptMark.of(2, 11, "topic-1")
+        val parked = skipped.rejectedAt(rejectionOf(2).copyWith(parkingId = "again"), next)!!
+        parked.let {
+            it.parked.assert().isTrue()
+            it.fromVersion.assert().isEqualTo(2)
+            it.retries.assert().isEqualTo(1)
+            it.skipped.assert().isEqualTo(SkippedRange.of(1, 30))
+            it.awaited.assert().isEqualTo(AwaitedReceipts.of(2, 1, true, emptySet(), next, setOf(1, 3)))
+        }
+        // What was skipped stays so beside that parking, and when it is skipped in its turn.
+        listOf(1, 3).forEach { parked.rejectedAt(rejectionOf(it), null).assert().isNull() }
+        val third = parked.skippedTo(SkippedRange.of(2, 20), expiresAt = 1_100)
+        third.awaited.assert().isEqualTo(AwaitedReceipts.of(2, 1, true, emptySet(), next, setOf(1, 2, 3)))
+        third.rejectedAt(rejectionOf(2), ReceiptMark.of(2, 12, "topic-1")).assert().isNull()
+    }
+
+    @Test
+    fun `an execution awaited no more leaves no settings to a rejection of it, and one awaited does`() {
+        // An operator's retry sent the command, so the execution spent none of its retries.
+        val awaited = AwaitedReceipts.of(3, 0, false, setOf("c-1"))
+        val held = handedOver().copyWith(awaited = awaited)
+        held.rejectedAt(rejection, receipt)!!.retrySpec.assert().isEqualTo(spec)
+
+        val settled = held.copyWith(awaited = awaited.copyWith(skippedVersions = setOf(7))).settled("c-1")!!
+        settled.awaited.assert().isEqualTo(AwaitedReceipts.of(3, 0, false, emptySet(), skippedVersions = setOf(7)))
+        settled.rejectedAt(rejection, receipt)!!.let {
+            it.retrySpec.assert().isNull()
+            it.recoverable.assert().isEqualTo(Recoverable.UNKNOWN)
+            it.awaited.assert().isEqualTo(AwaitedReceipts.of(3, 0, false, emptySet(), receipt, setOf(7)))
+        }
     }
 
     @Test

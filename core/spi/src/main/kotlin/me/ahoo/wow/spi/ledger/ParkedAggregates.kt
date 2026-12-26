@@ -122,27 +122,12 @@ class ParkedAggregates(private val ledger: FailureLedger) {
      * ([rejectedAt]). Pass [entry] with no retry spent: an execution that was awaited brings the retries it spent.
      *
      * [Parking.Refused] says that nothing had to change. When the entry held remembers this very [receipt], an earlier
-     * try of the caller landed though its answer was lost, or it is a copy of the last one answered.
-     *
-     * [sequenceOf] reads where the execution's stream lies in its partition, by which a rejection of one an operator
-     * skipped is told, and changes nothing. It is asked at most once, and only when the entry there skipped something
-     * from that version or an earlier one: a park of an aggregate without an entry never waits for it.
+     * try of the caller landed though its answer was lost, or it is a copy of the last one answered. When it names
+     * [entry]'s version as skipped ([AwaitedReceipts.skippedVersions]), an operator skipped that execution.
      */
-    suspend fun takeOverRejection(
-        entry: ParkedAggregate,
-        receipt: ReceiptMark?,
-        sequenceOf: (suspend () -> Long?)? = null,
-    ): Parking {
+    suspend fun takeOverRejection(entry: ParkedAggregate, receipt: ReceiptMark?): Parking {
         requireParked(entry)
-        var asked = false
-        var sequence: Long? = null
-        return insertOr(entry.asRejected(receipt)) { current ->
-            if (!asked && current.skippedAt(entry)?.let { entry.fromVersion >= it.from } == true) {
-                sequence = sequenceOf?.invoke()
-                asked = true
-            }
-            current.rejectedAt(entry, receipt, sequence)
-        }
+        return insertOr(entry.asRejected(receipt)) { current -> current.rejectedAt(entry, receipt) }
     }
 
     /**
@@ -341,7 +326,7 @@ class ParkedAggregates(private val ledger: FailureLedger) {
     /** Inserts [initial] when there is no entry, or stores what [merge] makes of the one there; null refuses. */
     private suspend fun insertOr(
         initial: ParkedAggregate,
-        merge: suspend (ParkedAggregate) -> ParkedAggregate?,
+        merge: (ParkedAggregate) -> ParkedAggregate?,
     ): Parking {
         if (ledger.replace(null, initial)) {
             return Parking.Changed(null, initial)

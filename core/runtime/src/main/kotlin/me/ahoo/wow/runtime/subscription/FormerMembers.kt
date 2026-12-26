@@ -145,15 +145,20 @@ internal class FormerMemberEntries(
  * context would go on showing it resolved while it stands (#11187). One never retried waits its first backoff from
  * now.
  *
- * What an operator skipped of the aggregate for the member stays behind: [subscription] handles for every member, and
- * starts from the lowest of their checkpoints, so passing over it would drop what another member has not handled. The
- * member may handle it again then, as it did each time it started below it before the range was kept.
+ * What an operator skipped of the aggregate for the member stays behind, the versions as well as the range, and so does
+ * how far the member held it back: [subscription] handles for every member, and starts from the lowest of their
+ * checkpoints. Passing over what was skipped would drop what another member has not handled, and so would a skip of the
+ * parking taken over, which discards through [ParkedAggregate.heldThrough], before [subscription] has read as far: it
+ * tells the ledger itself of what it holds back. The member may handle what it skipped again then, as it did each time
+ * it started below it before the range was kept.
  */
 internal fun ParkedAggregate.takenOverBy(subscription: SubscriptionId, clock: Clock): ParkedAggregate = copyWith(
     subscription = subscription,
     parkingId = GlobalIdGenerator.UUID_V7.next(),
     failedAt = maxOf(clock.millis(), failedAt + 1),
     skipped = null,
+    heldThrough = null,
+    awaited = awaited?.withoutSkippedVersions(),
 )
 
 /** Whether [this] carries any operator state that could conflict with a standing shared entry on adoption. */

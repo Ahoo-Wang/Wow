@@ -60,6 +60,8 @@ class MongoLedgerRemainsTest {
             pending,
             AwaitedReceipts.of(3, 0, false, emptySet(), ReceiptMark.of(4, 41)),
             AwaitedReceipts.of(9, 1, false, setOf("c-1"), ReceiptMark.of(0, Long.MAX_VALUE, "topic-1")),
+            AwaitedReceipts.of(1, 0, false, emptySet(), receipt = null, skippedVersions = setOf(1, 3)),
+            AwaitedReceipts.of(2, 1, true, setOf("c-1"), ReceiptMark.of(4, 41), setOf(Int.MAX_VALUE)),
         ).forEach { awaited ->
             val document = inserted(entry.copyWith(parked = false, skipped = skipped, awaited = awaited))
             document.getBoolean(MongoLedgerRemains.PARKED).assert().isFalse()
@@ -75,6 +77,15 @@ class MongoLedgerRemainsTest {
         awaited.getList("commands", String::class.java).assert().containsExactly("c-1", "c-2")
         awaited.append("later", 1)
         MongoLedgerRemains.awaitedOf(document).assert().isEqualTo(pending)
+    }
+
+    @Test
+    fun `the versions skipped are stored in order, and left out when there are none`() {
+        fun stored(awaited: AwaitedReceipts): Document =
+            inserted(entry.copyWith(awaited = awaited)).get(MongoLedgerRemains.AWAITED, Document::class.java)
+        stored(pending).containsKey("skippedVersions").assert().isFalse()
+        stored(pending.copyWith(skippedVersions = linkedSetOf(3, 1)))
+            .getList("skippedVersions", Int::class.javaObjectType).assert().containsExactly(1, 3)
     }
 
     @Test

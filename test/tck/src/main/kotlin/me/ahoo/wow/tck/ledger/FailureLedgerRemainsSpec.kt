@@ -39,9 +39,9 @@ import java.util.UUID
 
 /**
  * What an entry of a [FailureLedger] keeps besides its parking, and once that ended ([ParkedAggregate.parked] is
- * false): what an operator skipped, and what is awaited of the commands a retry sent. It is stored and read back
- * whole, whoever looks after a partition finds it, whoever asks what is parked does not, and the aggregate's next
- * failure takes it over. [FailureLedgerParkingSpec] runs it: a backend's test extends that one.
+ * false): what an operator skipped, the range and the versions, and what is awaited of the commands a retry sent. It is
+ * stored and read back whole, whoever looks after a partition finds it, whoever asks what is parked does not, and the
+ * aggregate's next failure takes it over. [FailureLedgerParkingSpec] runs it: a backend's test extends that one.
  */
 @WowSpi
 abstract class FailureLedgerRemainsSpec {
@@ -91,6 +91,8 @@ abstract class FailureLedgerRemainsSpec {
             receipt = ReceiptMark.of(7, Long.MAX_VALUE),
         )
         val answered = AwaitedReceipts.of(3, 2, true, emptySet(), ReceiptMark.of(0, 0, INCARNATION))
+        // Versions skipped, and neither a command nor a receipt.
+        val versions = AwaitedReceipts.of(1, 0, false, emptySet(), receipt = null, skippedVersions = setOf(1, 3))
         listOf(
             marker(),
             waiting(),
@@ -100,6 +102,8 @@ abstract class FailureLedgerRemainsSpec {
             entry().copyWith(skipped = RANGE, awaited = extremes, nextAttemptAt = EXPIRES),
             entry().copyWith(heldThrough = 0L),
             entry().copyWith(skipped = RANGE, awaited = answered, heldThrough = Long.MAX_VALUE),
+            marker().copyWith(awaited = versions, nextAttemptAt = EXPIRES),
+            entry().copyWith(skipped = RANGE, awaited = extremes.copyWith(skippedVersions = setOf(Int.MAX_VALUE, 1))),
         ).forEach { stored ->
             ledger.replace(null, stored).assert().isTrue()
             row().assert().isEqualTo(stored)
@@ -241,9 +245,11 @@ abstract class FailureLedgerRemainsSpec {
             entries.awaitCommands(parked.token, 2, 1, true, setOf("c-1")).changed.assert().isTrue()
             // What another execution awaits is kept with it.
             val both = entries.skipTo(parked.token, expiresAt = EXPIRES) { RANGE }.afterOrNull!!
-            both.awaited!!.commands.assert().containsExactly("c-1")
+            both.awaited.assert().isEqualTo(AwaitedReceipts.of(2, 1, true, setOf("c-1"), skippedVersions = setOf(3)))
             val skipped = entries.settleCommand(subscription, ref, "c-1").afterOrNull!!
-            skipped.assert().isEqualTo(both.copyWith(awaited = null, revision = 3))
+            // Which version was skipped is kept as long as the range is.
+            val left = AwaitedReceipts.of(2, 1, true, emptySet(), skippedVersions = setOf(3))
+            skipped.assert().isEqualTo(both.copyWith(awaited = left, revision = 3))
             row().assert().isEqualTo(skipped)
 
             due(EXPIRES - 1).assert().isEmpty()
@@ -321,6 +327,30 @@ abstract class FailureLedgerRemainsSpec {
             entries.takeOverRejection(entry(), receipt).assert().isEqualTo(Parking.Refused(parked))
             entries.takeOverRejection(entry(), ReceiptMark.of(2, 11, INCARNATION)).changed.assert().isTrue()
             row()!!.parkingId.assert().isNotEqualTo(rejection.parkingId)
+        }
+
+    @Test
+    fun `a rejection of a version skipped changes nothing, and that of one handled between two skips parks`(): Unit =
+        runBlocking {
+            val first = entry(fromVersion = 1)
+            entries.park(first)
+            entries.skipTo(first.token, expiresAt = EXPIRES) { SkippedRange.of(1, 4) }.changed.assert().isTrue()
+            val second = entry(fromVersion = 3)
+            entries.park(second)
+            val skipped = entries.skipTo(second.token, expiresAt = EXPIRES) { SkippedRange.of(3, 9) }.afterOrNull!!
+            skipped.skipped.assert().isEqualTo(SkippedRange.of(1, 9))
+            row()!!.awaited!!.skippedVersions.assert().isEqualTo(setOf(1, 3))
+
+            listOf(1, 3).forEachIndexed { index, version ->
+                entries.takeOverRejection(entry(fromVersion = version), ReceiptMark.of(2, index.toLong(), INCARNATION))
+                    .assert().isEqualTo(Parking.Refused(skipped))
+            }
+            val parked = entries.takeOverRejection(entry(fromVersion = 2), ReceiptMark.of(2, 10, INCARNATION))
+                .afterOrNull!!
+            ledger.parked(subscription, ref).assert().isEqualTo(parked)
+            parked.fromVersion.assert().isEqualTo(2)
+            parked.skipped.assert().isEqualTo(SkippedRange.of(1, 9))
+            parked.awaited!!.skippedVersions.assert().isEqualTo(setOf(1, 3))
         }
 
     @Test

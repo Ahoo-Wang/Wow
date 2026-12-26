@@ -692,7 +692,12 @@
               "$numberLong" : "41"
             },
             "incarnation" : "topic-1"
-          }
+          },
+          "skippedVersions" : [ {
+            "$numberInt" : "7"
+          }, {
+            "$numberInt" : "9"
+          } ]
         },
         "held_through" : {
           "$numberLong" : "130"
