@@ -216,8 +216,12 @@ internal class ClickHouseFilterCompiler(
     ): String {
         val numeric = column.exactScale != null
         // A number the column does not hold is none of its own.
-        val terms = values.mapNotNull {
-            if (numeric) exact(column, ComparisonOperator.EQ, it, field) else bind(column, it, field)
+        val terms = if (column.family == ClickHouseTypeFamily.FLOAT) {
+            values.flatMap { floatInTerms(column, it, field) }
+        } else {
+            values.mapNotNull {
+                if (numeric) exact(column, ComparisonOperator.EQ, it, field) else bind(column, it, field)
+            }
         }
         if (terms.isEmpty()) {
             val operator = if (negated) ComparisonOperator.NE else ComparisonOperator.EQ
@@ -335,18 +339,40 @@ internal class ClickHouseFilterCompiler(
      * (#7070), and so is a subnormal double, which a `Distributed` table sends its shards as a literal they do not read
      * (#7009).
      */
-    private fun float(operand: Any, column: TypedColumn, field: QueryField<*>): String {
+    private fun float(operand: Any, column: TypedColumn, field: QueryField<*>): String =
+        if (column.baseType == "Float32") {
+            bindFloat32(DatasetFloatPlan.coerceFloat32(operand, field))
+        } else {
+            bindFloat64(coerceFloat64(operand, field))
+        }
+
+    /**
+     * ClickHouse evaluates `IN` / `NOT IN` by raw float bits, so a zero operand binds both `+0.0` and `-0.0` while
+     * keeping the column expression bare for key indexes (#11281).
+     */
+    private fun floatInTerms(column: TypedColumn, value: Any?, field: QueryField<*>): List<String> {
+        val operand = scalar(value, field)
         if (column.baseType == "Float32") {
             val single = DatasetFloatPlan.coerceFloat32(operand, field)
-            return "reinterpretAsFloat32(${parameters.bind(single.toRawBits().toUInt().toString(), "UInt32")})"
+            return if (single == 0.0f) listOf(bindFloat32(0.0f), bindFloat32(-0.0f)) else listOf(bindFloat32(single))
         }
+        val nearest = coerceFloat64(operand, field)
+        return if (nearest == 0.0) listOf(bindFloat64(0.0), bindFloat64(-0.0)) else listOf(bindFloat64(nearest))
+    }
+
+    private fun coerceFloat64(operand: Any, field: QueryField<*>): Double {
         // A cursor position past a long is its text.
         val exact = toBigDecimalOrNull(operand) ?: operand.toString().toBigDecimalOrNull()
-        val nearest = exact?.toDouble()?.takeIf {
+        return exact?.toDouble()?.takeIf {
             it.isFinite() && (exact.signum() == 0 || abs(it) >= java.lang.Double.MIN_NORMAL)
         } ?: throw QueryViolation.StorageUnsupported("a numeric operand beyond the column's range", field).rejection()
-        return "reinterpretAsFloat64(${parameters.bind(nearest.toRawBits().toULong().toString(), "UInt64")})"
     }
+
+    private fun bindFloat32(value: Float): String =
+        "reinterpretAsFloat32(${parameters.bind(value.toRawBits().toUInt().toString(), "UInt32")})"
+
+    private fun bindFloat64(value: Double): String =
+        "reinterpretAsFloat64(${parameters.bind(value.toRawBits().toULong().toString(), "UInt64")})"
 
     private fun instant(operand: Any, column: TypedColumn, field: QueryField<*>): String = when (operand) {
         is Number -> "fromUnixTimestamp64Milli(${parameters.bind(operand.toLong().toString(), "Int64")}, 'UTC')"
