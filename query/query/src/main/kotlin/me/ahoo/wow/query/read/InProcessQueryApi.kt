@@ -56,7 +56,6 @@ import me.ahoo.wow.manifest.FrameworkErrors
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.QueryGateway
-import me.ahoo.wow.query.QueryScope
 import me.ahoo.wow.query.admission.QueryTargets
 import me.ahoo.wow.query.admission.withDefaultLimit
 import me.ahoo.wow.query.admission.withDefaultSize
@@ -219,7 +218,7 @@ class InProcessQueryApi @InternalWowApi constructor(
     private inner class TenantScoped(override val tenantId: String, revealsDisplay: Boolean = false) :
         Scoped(
             QueryCaller(entry = QueryEntry.IN_PROCESS, revealsDisplay = revealsDisplay)
-                .withScope(QueryScope(authenticated = TenantIdFilter(tenantId))),
+                .withScope(TenantIdFilter(tenantId)),
             tenantId,
         ),
         SubscriptionQueries {

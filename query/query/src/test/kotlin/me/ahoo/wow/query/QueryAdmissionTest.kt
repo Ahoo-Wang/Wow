@@ -179,7 +179,7 @@ class QueryAdmissionTest {
             .admitBlocking(
                 QueryOperation.LIST,
                 ListQuery(note, limit = 10) as ListQuery,
-                http.withScope(QueryScope(TenantIdFilter("t1"))),
+                http.withScope(TenantIdFilter("t1")),
                 trail = trail,
             )
         seen.assert().containsExactly(
@@ -375,7 +375,7 @@ class QueryAdmissionTest {
     }
 
     @Test
-    fun `a route selection is appended at step 2, hidden from filters and not caller scope`() {
+    fun `caller scope is appended at step 2, hidden from filters and seen by policies`() {
         val seen = mutableListOf<FilterExpression>()
         val replacing = object : QueryFilter {
             override suspend fun <Q : RewritableFilter<Q>> prepare(context: QueryContext<Q>): Q {
@@ -388,52 +388,45 @@ class QueryAdmissionTest {
             policies += (context.query as ListQuery).filter
             MatchAllFilter
         }
-        val selection = EqualFilter(QueryField("aggregateId"), "a1")
-        val caller = QueryCaller.IN_PROCESS.withScope(QueryScope(TenantIdFilter("t1"))).withSelection(selection)
+        val caller = QueryCaller.IN_PROCESS.withScope(TenantIdFilter("t1"))
         val trail = QueryAuditTrail(aggregateType, QueryType.LIST, Unit, caller)
         val admitted = QueryAdmission(aggregateType, listOf(replacing), listOf(policy))
             .admitBlocking(QueryOperation.LIST, ListQuery(note, limit = 10) as ListQuery, caller, trail = trail)
         seen.assert().containsExactly(note)
-        policies.single().assert().isEqualTo(AndFilter(listOf(TenantIdFilter("t1"), selection)))
+        policies.single().assert().isEqualTo(TenantIdFilter("t1"))
         (admitted.query.filter as AndFilter).operands.assert().containsExactly(
             TenantIdFilter("t1"),
-            selection,
             DeletionFilter(DeletionState.ACTIVE),
         )
-        // A policy that restricts nothing is not audited, and the selection is not a scope field.
+        // A policy that restricts nothing is not audited, while the caller's scope is.
         val audit = trail.audit(QueryAudit.Outcome.COMPLETE)
         audit.policies.assert().isEmpty()
         audit.scopeFields.assert().containsExactly("tenantId")
-        caller.scope.filter.assert().isEqualTo(TenantIdFilter("t1"))
-        caller.inProcess().selection.assert().isEqualTo(MatchAllFilter)
+        caller.scope.assert().isEqualTo(TenantIdFilter("t1"))
+        caller.inProcess().scope.assert().isEqualTo(MatchAllFilter)
     }
 
     @Test
-    fun `a route selection is not budgeted, since the caller did not write it`() {
-        val selection = AndFilter((1..5).map { EqualFilter(QueryField("aggregateId"), "a$it") })
+    fun `caller scope is budgeted against the entry filter limit`() {
+        val largeScope = AndFilter((1..5).map { EqualFilter(QueryField("aggregateId"), "a$it") })
         val policy = QueryEntryPolicy(http = QueryBudget(QueryBudget.HTTP_LABEL, maxFilterNodes = 3))
-        val caller = http.withScope(QueryScope(TenantIdFilter("t1"))).withSelection(selection)
-        QueryAdmission(aggregateType, entryPolicy = policy)
-            .admitBlocking(QueryOperation.SINGLE, SingleQuery(MatchAllFilter) as SingleQuery, caller)
-            .query.filter.assert().isInstanceOf(AndFilter::class.java)
-        // The caller's scope is budgeted.
         assertThrows<QueryRequestException> {
             QueryAdmission(aggregateType, entryPolicy = policy).admitBlocking(
                 QueryOperation.SINGLE,
                 SingleQuery(MatchAllFilter) as SingleQuery,
-                http.withScope(QueryScope(selection)),
+                http.withScope(largeScope),
             )
         }.code.assert().isEqualTo(QueryErrorCodes.FILTER_TOO_LARGE)
     }
 
     @Test
-    fun `a route selection counts as a deletion scope only when it states one`() {
+    fun `caller scope counts as a deletion scope only when it states one`() {
         val tracing = DeletionFilter(DeletionState.ALL)
         QueryAdmission(aggregateType)
             .admitBlocking(
                 QueryOperation.COUNT,
                 CountQuery(MatchAllFilter) as CountQuery,
-                QueryCaller.IN_PROCESS.withSelection(tracing),
+                QueryCaller.IN_PROCESS.withScope(tracing),
             )
             .query.filter.assert().isEqualTo(tracing)
     }

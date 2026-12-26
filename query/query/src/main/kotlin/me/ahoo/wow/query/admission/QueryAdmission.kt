@@ -77,15 +77,14 @@ import kotlin.time.toJavaDuration
  *    ([ReadAuthorizer], before anything of the query is judged or the schema loads), and the submitted query plus the
  *    caller's scope fit the entry's budget;
  * 1. the [QueryFilter]s rewrite the query, in order;
- * 2. the caller's [scope][QueryCaller.scope], the route's [selection][QueryCaller.selection] (an operation constraint,
- *    such as the aggregate id of a load route, not caller scope) and every [QueryPolicy] restriction are appended,
- *    after all rewrites, so no filter can see the selection or remove any of them;
+ * 2. the caller's [scope][QueryCaller.scope] and every [QueryPolicy] restriction are appended,
+ *    after all rewrites, so no filter can see or remove any of them;
  * 3. the model's [default scope][QueryModelProfile.defaultScope] is appended, judged on the query steps 1 and 2
  *    produced: a snapshot query already carrying any deletion scope, a policy's included, keeps it;
  * 4. to 6. the [operation][QueryOperation] finishes the query (a cursor's unique tie-breaker sort, a count's limit),
  *    then it is validated, normalized and resolved ([Trusted]).
  *
- * The caller's entry, scope and route selection come from the explicit [QueryCaller]. The admitted
+ * The caller's entry and scope come from the explicit [QueryCaller]. The admitted
  * query carries the execution timeout the entry's budget gives. Every rejection is thrown.
  *
  * [admitRecord] runs step 0 (without a budget), 2 and 3 for a record read without a backend query (a state point read).
@@ -158,8 +157,7 @@ class QueryAdmission @InternalWowApi constructor(
             ReadAction(aggregateType, model, operation.queryType, entry, caller.vouched)
         }
         val budget = entryPolicy.budget(entry)
-        // The route selection is an operation constraint the caller did not write, so only the caller's scope counts.
-        budget?.let { operation.budget(it, query, caller.scope.filter) }
+        budget?.let { operation.budget(it, query, caller.scope) }
         val model = schema()
         trail?.schema(model)
         fun context(current: Q) = QueryContext(current, aggregateType, model, operation.queryType, entry)
@@ -269,7 +267,7 @@ class QueryAdmission @InternalWowApi constructor(
         filters.fold(query) { current, filter -> filter.prepare(context(current)) }
 
     /**
-     * Step 2: the caller's scope and the route selection, then every policy's restriction of the scoped query,
+     * Step 2: the caller's scope, then every policy's restriction of the scoped query,
      * appended. Each condition admission appends is recorded in [appended], so validation treats it as trusted.
      */
     private suspend fun <Q : RewritableFilter<Q>> restrict(
@@ -279,9 +277,8 @@ class QueryAdmission @InternalWowApi constructor(
         trail: QueryAuditTrail?,
         appended: MutableList<FilterExpression>,
     ): Q {
-        val callerScope = caller.scope.filter.also(appended::add)
-        val selection = caller.selection.also(appended::add)
-        val scoped = query.restrict(callerScope).restrict(selection)
+        val callerScope = caller.scope.also(appended::add)
+        val scoped = query.restrict(callerScope)
         if (policies.isEmpty()) {
             return scoped
         }

@@ -17,10 +17,8 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.CrossTenant
-import me.ahoo.wow.api.query.IdFilter
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.OwnerIdFilter
-import me.ahoo.wow.api.query.SpaceIdFilter
 import me.ahoo.wow.api.query.TenantIdFilter
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -31,35 +29,14 @@ class QueryCallerTest {
         val original = QueryCaller(Caller(subject = "alice"))
         val tenant = TenantIdFilter("tenant")
         val owner = OwnerIdFilter("owner")
-        val scoped = original.withScope(QueryScope(declared = tenant))
-            .withScope(QueryScope(declared = owner))
-            .withScope(QueryScope.NONE)
+        val scoped = original.withScope(tenant)
+            .withScope(owner)
+            .withScope(MatchAllFilter)
 
-        original.scope.filter.assert().isSameAs(MatchAllFilter)
-        scoped.scope.filter.assert().isEqualTo(AndFilter(listOf(tenant, owner)))
+        original.scope.assert().isSameAs(MatchAllFilter)
+        scoped.scope.assert().isEqualTo(AndFilter(listOf(tenant, owner)))
+        scoped.withScope(MatchAllFilter).assert().isSameAs(scoped)
         scoped.subject.assert().isEqualTo("alice")
-    }
-
-    @Test
-    fun `the scope keeps its authenticated and declared halves apart`() {
-        val tenant = TenantIdFilter("tenant")
-        val owner = OwnerIdFilter("owner")
-        val space = SpaceIdFilter("space")
-        val scope = QueryScope(authenticated = tenant).append(QueryScope(declared = owner))
-            .append(QueryScope(authenticated = space))
-
-        scope.authenticated.assert().isEqualTo(AndFilter(listOf(tenant, space)))
-        scope.declared.assert().isEqualTo(owner)
-        scope.filter.assert().isEqualTo(AndFilter(listOf(AndFilter(listOf(tenant, space)), owner)))
-        // A match-all half adds no node.
-        QueryScope(authenticated = tenant).filter.assert().isSameAs(tenant)
-        QueryScope(declared = owner).filter.assert().isSameAs(owner)
-        QueryScope.NONE.filter.assert().isSameAs(MatchAllFilter)
-        QueryScope.NONE.append(QueryScope.NONE).assert().isEqualTo(QueryScope.NONE)
-        QueryScopeProvenance.entries.assert().containsExactly(
-            QueryScopeProvenance.AUTHENTICATED,
-            QueryScopeProvenance.DECLARED,
-        )
     }
 
     @Test
@@ -67,31 +44,20 @@ class QueryCallerTest {
         val http = QueryCaller(
             Caller(subject = "alice", attributes = mapOf("dept" to listOf("eng"))),
             entry = QueryEntry.HTTP,
-        ).withScope(QueryScope(declared = TenantIdFilter("tenant"))).withSelection(IdFilter("a1"))
+        ).withScope(TenantIdFilter("tenant"))
         QueryCaller().entry.assert().isEqualTo(QueryEntry.IN_PROCESS)
         QueryCaller.IN_PROCESS.entry.assert().isEqualTo(QueryEntry.IN_PROCESS)
-        QueryCaller.IN_PROCESS.scope.assert().isEqualTo(QueryScope.NONE)
+        QueryCaller.IN_PROCESS.scope.assert().isSameAs(MatchAllFilter)
         http.entry.assert().isEqualTo(QueryEntry.HTTP)
 
         val nested = http.inProcess()
         nested.entry.assert().isEqualTo(QueryEntry.IN_PROCESS)
-        nested.scope.filter.assert().isSameAs(MatchAllFilter)
-        nested.selection.assert().isSameAs(MatchAllFilter)
+        nested.scope.assert().isSameAs(MatchAllFilter)
         nested.caller.assert().isNull()
         nested.subject.assert().isNull()
         nested.attributes.assert().isEmpty()
         http.subject.assert().isEqualTo("alice")
         http.tenantId.assert().isEqualTo(Caller.DEFAULT_TENANT)
-    }
-
-    @Test
-    fun `a route selection accumulates apart from the scope`() {
-        val caller = QueryCaller.IN_PROCESS.withSelection(IdFilter("a1"))
-        caller.selection.assert().isEqualTo(IdFilter("a1"))
-        caller.scope.filter.assert().isSameAs(MatchAllFilter)
-        caller.withSelection(MatchAllFilter).assert().isSameAs(caller)
-        caller.withSelection(OwnerIdFilter("o1")).selection
-            .assert().isEqualTo(AndFilter(listOf(IdFilter("a1"), OwnerIdFilter("o1"))))
     }
 
     @Test
@@ -132,13 +98,12 @@ class QueryCallerTest {
     }
 
     @Test
-    fun `a caller a calling service vouches for should keep it through its scope and selection, and compare by it`() {
+    fun `a caller a calling service vouches for should keep it through its scope, and compare by it`() {
         // #7729: a peer's read for a caller's request; trusted code, with no caller, is vouched for by nobody.
         val alice = QueryCaller.of(Caller(tenantId = "t1", subject = "alice"), QueryEntry.HTTP)
         val vouched = alice.copy(vouched = true)
         alice.vouched.assert().isFalse()
-        vouched.withScope(QueryScope(authenticated = TenantIdFilter("t1"))).vouched.assert().isTrue()
-        vouched.withSelection(IdFilter("a1")).vouched.assert().isTrue()
+        vouched.withScope(TenantIdFilter("t1")).vouched.assert().isTrue()
         vouched.inProcess().assert().isSameAs(QueryCaller.IN_PROCESS)
         vouched.assert().isNotEqualTo(alice)
         vouched.hashCode().assert().isNotEqualTo(alice.hashCode())
@@ -148,10 +113,9 @@ class QueryCallerTest {
     }
 
     @Test
-    fun `a revealing caller should keep it through its scope, selection and entry, and a nested lookup drop it`() {
+    fun `a revealing caller should keep it through its scope and entry, and a nested lookup drop it`() {
         val revealing = QueryCaller.IN_PROCESS.copy(revealsDisplay = true)
-        revealing.withScope(QueryScope(authenticated = TenantIdFilter("t1"))).revealsDisplay.assert().isTrue()
-        revealing.withSelection(IdFilter("a1")).revealsDisplay.assert().isTrue()
+        revealing.withScope(TenantIdFilter("t1")).revealsDisplay.assert().isTrue()
         revealing.copy(entry = QueryEntry.UNBOUNDED).revealsDisplay.assert().isTrue()
         revealing.inProcess().assert().isSameAs(QueryCaller.IN_PROCESS)
         revealing.inProcess().revealsDisplay.assert().isFalse()

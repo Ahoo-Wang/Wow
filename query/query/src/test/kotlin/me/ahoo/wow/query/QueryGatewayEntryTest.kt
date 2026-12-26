@@ -20,7 +20,6 @@ import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.caller.Caller
-import me.ahoo.wow.api.query.AggregateIdFilter
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.CountQuery
@@ -83,24 +82,21 @@ class QueryGatewayEntryTest {
     }
 
     @Test
-    fun `an in-process caller drops the inherited scope, selection and entry`() {
+    fun `an in-process caller drops the inherited scope and entry`() {
         val http = QueryCaller(
             Caller(subject = "user", attributes = mapOf("region" to listOf("east"))),
             entry = QueryEntry.HTTP,
-            scope = QueryScope(authenticated = TenantIdFilter("tenant")),
-        ).withSelection(AggregateIdFilter("aggregate"))
+            scope = TenantIdFilter("tenant"),
+        )
         val nested = http.inProcess()
         nested.entry.assert().isEqualTo(QueryEntry.IN_PROCESS)
-        nested.scope.assert().isEqualTo(QueryScope.NONE)
-        nested.selection.assert().isEqualTo(MatchAllFilter)
+        nested.scope.assert().isEqualTo(MatchAllFilter)
         nested.assert().isSameAs(QueryCaller.IN_PROCESS)
-        http.withSelection(MatchAllFilter).assert().isSameAs(http)
-        http.withScope(QueryScope(declared = OwnerIdFilter("owner"))).scope.declared.assert()
-            .isEqualTo(OwnerIdFilter("owner"))
-        val scope = QueryScope(TenantIdFilter("tenant"), OwnerIdFilter("owner"))
-        QueryCaller.IN_PROCESS.withScope(scope).scope.assert().isEqualTo(scope)
-        QueryScope(TenantIdFilter("tenant"), OwnerIdFilter("owner")).filter.assert()
+        http.withScope(MatchAllFilter).assert().isSameAs(http)
+        http.withScope(OwnerIdFilter("owner")).scope.assert()
             .isEqualTo(TenantIdFilter("tenant").appendFilter(OwnerIdFilter("owner")))
+        QueryCaller.IN_PROCESS.withScope(TenantIdFilter("tenant")).scope.assert()
+            .isEqualTo(TenantIdFilter("tenant"))
     }
 
     @Test
@@ -116,7 +112,7 @@ class QueryGatewayEntryTest {
                 provider = provider,
                 entryPolicy = QueryEntryPolicy(http = QueryBudget(QueryBudget.HTTP_LABEL, maxFilterValues = 1)),
             )
-            val scope = QueryScope(declared = IdsFilter(listOf("first", "second")))
+            val scope = IdsFilter(listOf("first", "second"))
             assertThrows<QueryRequestException> {
                 gateway.single(SingleQuery(MatchAllFilter), QueryCaller(entry = QueryEntry.HTTP, scope = scope))
             }.message.assert().isEqualTo("HTTP query filter values[2] must not exceed 1.")

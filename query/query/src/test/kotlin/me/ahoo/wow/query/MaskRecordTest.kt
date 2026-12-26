@@ -17,6 +17,7 @@ import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.EqualFilter
+import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.IdFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
@@ -71,14 +72,14 @@ class MaskRecordTest {
                 ),
             ),
         )
-        val scope = QueryScope(declared = EqualFilter(QueryField("state.title"), "n"))
+        val scope = EqualFilter(QueryField("state.title"), "n")
         admitted(schema, scope)!!["state"].run {
             this["name"].stringValue().assert().isEqualTo("*")
             this["secret"].stringValue().assert().isEqualTo("abc")
         }
     }
 
-    private fun admitted(schema: QueryModelSchema, scope: QueryScope): ObjectNode? {
+    private fun admitted(schema: QueryModelSchema, scope: FilterExpression): ObjectNode? {
         var admitted: ObjectNode? = null
         runTest {
             admitted = QueryAdmission(AggregateType("record", "mask"))

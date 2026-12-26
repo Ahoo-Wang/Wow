@@ -8,8 +8,7 @@ public final class me/ahoo/wow/query/QueryCaller {
 	public final fun getEntry ()Lme/ahoo/wow/query/QueryEntry;
 	public final fun getPrincipal ()Lme/ahoo/wow/api/aggregate/Scope;
 	public final fun getRevealsDisplay ()Z
-	public final fun getScope ()Lme/ahoo/wow/query/QueryScope;
-	public final fun getSelection ()Lme/ahoo/wow/api/query/FilterExpression;
+	public final fun getScope ()Lme/ahoo/wow/api/query/FilterExpression;
 	public final fun getSubject ()Ljava/lang/String;
 	public final fun getTargetScope ()Lme/ahoo/wow/api/caller/TargetScope;
 	public final fun getTenantId ()Ljava/lang/String;
@@ -19,8 +18,7 @@ public final class me/ahoo/wow/query/QueryCaller {
 	public static final fun of (Lme/ahoo/wow/api/caller/Caller;)Lme/ahoo/wow/query/QueryCaller;
 	public static final fun of (Lme/ahoo/wow/api/caller/Caller;Lme/ahoo/wow/query/QueryEntry;)Lme/ahoo/wow/query/QueryCaller;
 	public fun toString ()Ljava/lang/String;
-	public final fun withScope (Lme/ahoo/wow/query/QueryScope;)Lme/ahoo/wow/query/QueryCaller;
-	public final fun withSelection (Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/query/QueryCaller;
+	public final fun withScope (Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/query/QueryCaller;
 }
 
 public final class me/ahoo/wow/query/QueryCaller$Companion {
@@ -36,28 +34,6 @@ public final class me/ahoo/wow/query/QueryEntry : java/lang/Enum {
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Lme/ahoo/wow/query/QueryEntry;
 	public static fun values ()[Lme/ahoo/wow/query/QueryEntry;
-}
-
-public final class me/ahoo/wow/query/QueryScope {
-	public static final field Companion Lme/ahoo/wow/query/QueryScope$Companion;
-	public final fun append (Lme/ahoo/wow/query/QueryScope;)Lme/ahoo/wow/query/QueryScope;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getAuthenticated ()Lme/ahoo/wow/api/query/FilterExpression;
-	public final fun getDeclared ()Lme/ahoo/wow/api/query/FilterExpression;
-	public final fun getFilter ()Lme/ahoo/wow/api/query/FilterExpression;
-	public fun hashCode ()I
-	public static final fun of ()Lme/ahoo/wow/query/QueryScope;
-	public static final fun of (Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/query/QueryScope;
-	public static final fun of (Lme/ahoo/wow/api/query/FilterExpression;Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/query/QueryScope;
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class me/ahoo/wow/query/QueryScope$Companion {
-	public final fun getNONE ()Lme/ahoo/wow/query/QueryScope;
-	public final fun of ()Lme/ahoo/wow/query/QueryScope;
-	public final fun of (Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/query/QueryScope;
-	public final fun of (Lme/ahoo/wow/api/query/FilterExpression;Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/query/QueryScope;
-	public static synthetic fun of$default (Lme/ahoo/wow/query/QueryScope$Companion;Lme/ahoo/wow/api/query/FilterExpression;Lme/ahoo/wow/api/query/FilterExpression;ILjava/lang/Object;)Lme/ahoo/wow/query/QueryScope;
 }
 
 public final class me/ahoo/wow/query/admission/AdmittedQuery {
@@ -908,13 +884,6 @@ public abstract interface class me/ahoo/wow/query/observe/QueryObserver {
 
 public final class me/ahoo/wow/query/observe/QueryObserver$Companion {
 	public final fun of (Ljava/util/List;)Lme/ahoo/wow/query/observe/QueryObserver;
-}
-
-public final class me/ahoo/wow/query/policy/AccessRuleEvaluator {
-	public static final field INSTANCE Lme/ahoo/wow/query/policy/AccessRuleEvaluator;
-	public static final fun evaluate (Lme/ahoo/wow/api/access/AccessRule;Lme/ahoo/wow/api/caller/Caller;)Lme/ahoo/wow/api/access/AccessPredicate;
-	public static final fun evaluate (Lme/ahoo/wow/api/access/AccessRule;Lme/ahoo/wow/api/caller/Caller;Lme/ahoo/wow/api/aggregate/Ownership;)Lme/ahoo/wow/api/access/AccessPredicate;
-	public static synthetic fun evaluate$default (Lme/ahoo/wow/api/access/AccessRule;Lme/ahoo/wow/api/caller/Caller;Lme/ahoo/wow/api/aggregate/Ownership;ILjava/lang/Object;)Lme/ahoo/wow/api/access/AccessPredicate;
 }
 
 public final class me/ahoo/wow/query/policy/AccessRuleJson {

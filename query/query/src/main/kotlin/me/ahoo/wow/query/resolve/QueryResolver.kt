@@ -106,7 +106,7 @@ import java.util.IdentityHashMap
  * by construction, so the registration is keyed by identity: two equal conditions in different element scopes, or
  * one [QueryField] a caller reused, become distinct keys.
  *
- * Conditions in [trustedFilters] were appended by admission itself (caller scope, route selection, policies and model
+ * Conditions in [trustedFilters] were appended by admission itself (caller scope, policies and model
  * default). Resolved separately from the client's filter so post-admission transforms rewrite only the client's part,
  * they skip the gates that protect a field from callers: a policy may compare a field callers cannot.
  *

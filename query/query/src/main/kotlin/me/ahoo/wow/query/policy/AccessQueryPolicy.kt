@@ -18,6 +18,7 @@ import me.ahoo.wow.api.access.AccessAttribute
 import me.ahoo.wow.api.access.AccessPolicy
 import me.ahoo.wow.api.access.AccessPredicate
 import me.ahoo.wow.api.access.ScopeAccess
+import me.ahoo.wow.api.access.evaluateAccessRule
 import me.ahoo.wow.api.access.resolveAccessPolicies
 import me.ahoo.wow.api.access.ungovernedAccess
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -129,7 +130,7 @@ class AccessPolicies private constructor(
      */
     internal fun readOf(source: QueryDatasetAccessSource, caller: Caller): AccessPredicate? =
         of(source.aggregate)?.read(caller, ownershipOf(source.aggregate))
-            ?: source.accessRule?.let { AccessRuleEvaluator.evaluate(it, caller, source.ownership) }
+            ?: source.accessRule?.let { evaluateAccessRule(it, caller, source.ownership) }
 
     /**
      * What a reserved target of another tenant opens of each type ([OwnerRestrictions], #8499), by these policies:

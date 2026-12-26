@@ -27,15 +27,29 @@ import me.ahoo.wow.api.access.AccessRule
 import me.ahoo.wow.api.access.AccessValue
 import me.ahoo.wow.api.access.AccessValueType
 import me.ahoo.wow.api.access.accessPolicy
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.MatchNoneFilter
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.query.dataset.QueryDatasetAccessSource
 import org.junit.jupiter.api.Test
 
-/** Pure 0-RPC [AccessRuleEvaluator]: fail-closed semantics and 1:1 equivalence with local [AccessPolicy] execution. */
-class AccessRuleEvaluatorTest {
+/** Pure 0-RPC [AccessPolicies.readOf] IR evaluation: fail-closed semantics and 1:1 equivalence with [AccessPolicy]. */
+class AccessPoliciesReadOfTest {
+    private fun source(rule: AccessRule?, ownership: Ownership = Ownership.OWNER): QueryDatasetAccessSource =
+        QueryDatasetAccessSource(
+            alias = "doc",
+            aggregate = AggregateType("doc", "document"),
+            accessColumnPrefix = "doc_",
+            rawAccessColumn = "doc_access",
+            accessRule = rule,
+            ownership = ownership,
+        )
+
+    private fun evaluate(rule: AccessRule, caller: Caller, ownership: Ownership = Ownership.OWNER) =
+        checkNotNull(AccessPolicies.NONE.readOf(source(rule, ownership), caller))
     enum class Level { LOW, HIGH }
 
     class DocumentState
@@ -147,7 +161,7 @@ class AccessRuleEvaluatorTest {
             callers.forEach { caller ->
                 Ownership.entries.forEach { ownership ->
                     val localRead = policy.read(caller, ownership)
-                    val irRead = AccessRuleEvaluator.evaluate(readParsed, caller, ownership)
+                    val irRead = evaluate(readParsed, caller, ownership)
                     irRead.assert().describedAs("$label read caller=$caller ownership=$ownership").isEqualTo(localRead)
 
                     val localWrite = policy.write(caller, ownership)
@@ -156,6 +170,7 @@ class AccessRuleEvaluatorTest {
                 }
             }
         }
+        AccessPolicies.NONE.readOf(source(null), richCaller).assert().isNull()
     }
 
     @Test
@@ -165,7 +180,7 @@ class AccessRuleEvaluatorTest {
         }
         val parsed = AccessRuleJson.fromJson(AccessRuleJson.toCanonicalJson(policy.readRule!!))
         val localPredicate = policy.read(richCaller, Ownership.OWNER)
-        val irPredicate = AccessRuleEvaluator.evaluate(parsed, richCaller)
+        val irPredicate = evaluate(parsed, richCaller)
 
         val fieldOf: (AccessAttribute<*, *>) -> QueryField<*> = { QueryField("access.${it.name}") }
         AccessFilters.compile(irPredicate, fieldOf).assert()
@@ -180,17 +195,17 @@ class AccessRuleEvaluatorTest {
             AccessOperator.EQUAL,
             AccessValue.CallerClaim("missing"),
         )
-        AccessRuleEvaluator.evaluate(missingClaim, Caller.ANONYMOUS).assert().isEqualTo(Unknown)
+        evaluate(missingClaim, Caller.ANONYMOUS).assert().isEqualTo(Unknown)
 
         val negatedMissing = AccessRule.Not(missingClaim)
-        val predicate = AccessRuleEvaluator.evaluate(negatedMissing, Caller.ANONYMOUS)
+        val predicate = evaluate(negatedMissing, Caller.ANONYMOUS)
         predicate.assert().isEqualTo(Not(Unknown))
         predicate.allows { "sales" }.assert().isFalse()
         AccessFilters.compile(predicate) { QueryField("access.${it.name}") }.assert().isEqualTo(MatchNoneFilter)
 
         val missingRole = AccessRule.HasRole("admin")
-        AccessRuleEvaluator.evaluate(missingRole, Caller.ANONYMOUS).assert().isEqualTo(Denied)
-        AccessRuleEvaluator.evaluate(AccessRule.HasRole("auditor"), richCaller).assert().isEqualTo(Allowed)
+        evaluate(missingRole, Caller.ANONYMOUS).assert().isEqualTo(Denied)
+        evaluate(AccessRule.HasRole("auditor"), richCaller).assert().isEqualTo(Allowed)
     }
 
     @Test
@@ -217,21 +232,21 @@ class AccessRuleEvaluatorTest {
         val validCaller = Caller.of(
             attributes = mapOf("tier" to listOf("3"), "score" to listOf("42"), "pub" to listOf("true"))
         )
-        AccessRuleEvaluator.evaluate(intRule, validCaller).assert().isEqualTo(
+        evaluate(intRule, validCaller).assert().isEqualTo(
             Comparison(
                 AccessAttribute.single<Any, Int>("tier", Int::class.javaObjectType),
                 AccessOperator.EQUAL,
                 listOf(3)
             ),
         )
-        AccessRuleEvaluator.evaluate(longRule, validCaller).assert().isEqualTo(
+        evaluate(longRule, validCaller).assert().isEqualTo(
             Comparison(
                 AccessAttribute.single<Any, Long>("score", Long::class.javaObjectType),
                 AccessOperator.EQUAL,
                 listOf(42L)
             ),
         )
-        AccessRuleEvaluator.evaluate(boolRule, validCaller).assert().isEqualTo(
+        evaluate(boolRule, validCaller).assert().isEqualTo(
             Comparison(
                 AccessAttribute.single<Any, Boolean>("isPublic", Boolean::class.javaObjectType),
                 AccessOperator.EQUAL,
@@ -246,8 +261,8 @@ class AccessRuleEvaluatorTest {
                 "pub" to listOf("yes")
             )
         )
-        AccessRuleEvaluator.evaluate(intRule, invalidCaller).assert().isEqualTo(Unknown)
-        AccessRuleEvaluator.evaluate(longRule, invalidCaller).assert().isEqualTo(Unknown)
-        AccessRuleEvaluator.evaluate(boolRule, invalidCaller).assert().isEqualTo(Unknown)
+        evaluate(intRule, invalidCaller).assert().isEqualTo(Unknown)
+        evaluate(longRule, invalidCaller).assert().isEqualTo(Unknown)
+        evaluate(boolRule, invalidCaller).assert().isEqualTo(Unknown)
     }
 }

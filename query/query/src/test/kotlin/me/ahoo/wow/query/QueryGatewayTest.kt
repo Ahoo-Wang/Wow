@@ -78,7 +78,7 @@ class QueryGatewayTest {
             val backend = GatewayBackend()
             gateway(backend, filters = listOf(filter), policies = listOf(policy)).single(
                 SingleQuery(TenantIdFilter("user-input")),
-                QueryCaller(Caller(subject = "trusted"), scope = QueryScope(authenticated = TenantIdFilter("tenant"))),
+                QueryCaller(Caller(subject = "trusted"), scope = TenantIdFilter("tenant")),
             )
             // Admission normalizes: the backend receives the conjunction flattened.
             backend.filters.single().assert().isEqualTo(
@@ -121,7 +121,7 @@ class QueryGatewayTest {
             }
             val query = SingleQuery(TenantIdFilter("user-input"))
             gateway(backend, policies = policies)
-                .single(query, QueryCaller(scope = QueryScope(declared = TenantIdFilter("trusted-scope"))))
+                .single(query, QueryCaller(scope = TenantIdFilter("trusted-scope")))
 
             contexts.assert().hasSize(2)
             contexts[0].assert().isSameAs(contexts[1])

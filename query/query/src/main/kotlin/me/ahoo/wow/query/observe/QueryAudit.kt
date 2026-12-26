@@ -214,7 +214,7 @@ internal class QueryAuditTrail(
             model = schema?.model,
             modelVersion = schema?.version,
             fingerprinter = { fingerprintOf(queryType, query) },
-            scopeFields = scopeFieldsOf(caller.scope.filter, schema?.profile),
+            scopeFields = scopeFieldsOf(caller.scope, schema?.profile),
             policies = synchronized(policies) { policies.toList() },
             rows = rows,
             maskedFields = masked - revealed.toSet(),

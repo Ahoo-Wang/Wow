@@ -27,6 +27,7 @@ import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.GreaterThanFilter
 import me.ahoo.wow.api.query.IdFilter
 import me.ahoo.wow.api.query.InFilter
+import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.OwnerIdFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.SearchFilter
@@ -146,7 +147,7 @@ class RecordAdmissionTest {
         record: ObjectNode,
         schema: QueryModelSchema = this.schema,
         selection: FilterExpression = IdFilter("a1"),
-        scope: QueryScope = QueryScope.NONE,
+        scope: FilterExpression = MatchAllFilter,
     ): Boolean {
         var admitted: ObjectNode? = null
         runTest {
@@ -165,8 +166,8 @@ class RecordAdmissionTest {
         val schema = boundSchemaFixture(snapshotFixture(objectFixture("name" to scalarFixture())))
         val open = QueryAdmission(aggregateType)
         admits(open, record()).assert().isTrue()
-        admits(open, record(), scope = QueryScope(authenticated = TenantIdFilter("t1"))).assert().isTrue()
-        admits(open, record(), scope = QueryScope(declared = OwnerIdFilter("other"))).assert().isFalse()
+        admits(open, record(), scope = TenantIdFilter("t1")).assert().isTrue()
+        admits(open, record(), scope = OwnerIdFilter("other")).assert().isFalse()
         admits(open, record(), selection = IdFilter("a2")).assert().isFalse()
 
         val restricted = QueryAdmission(aggregateType, policies = listOf(policy(OwnerIdFilter("o1"))))
@@ -207,7 +208,7 @@ class RecordAdmissionTest {
             ),
         )
         val admission = QueryAdmission(aggregateType)
-        val scope = QueryScope(declared = EqualFilter(QueryField("state.title"), "n"))
+        val scope = EqualFilter(QueryField("state.title"), "n")
         admits(admission, record(), schema, scope = scope).assert().isTrue()
     }
 }

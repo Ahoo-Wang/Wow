@@ -30,7 +30,6 @@ import me.ahoo.wow.api.query.annotation.SensitivityLevel.CONFIDENTIAL
 import me.ahoo.wow.api.query.annotation.SensitivityLevel.DISPLAY
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.QueryCaller
-import me.ahoo.wow.query.QueryScope
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.admission.QueryOperation
@@ -303,9 +302,8 @@ class DatasetSensitiveIdentityTest {
     }
 
     @Test
-    fun `admission's own selection and scope on protected system fields should still pass`() = runTest {
-        val caller = QueryCaller.IN_PROCESS.withSelection(IdFilter("o-1"))
-            .withScope(QueryScope.of(authenticated = OwnerIdFilter("u-1")))
+    fun `admission's own scope on protected system fields should still pass`() = runTest {
+        val caller = QueryCaller.IN_PROCESS.withScope(IdFilter("o-1")).withScope(OwnerIdFilter("u-1"))
         val filter = admit(CountQuery(MatchAllFilter), caller).query.filter
         (filter as AndFilter).operands.map { it::class }.assert()
             .containsExactlyInAnyOrder(IdFilter::class, OwnerIdFilter::class)
