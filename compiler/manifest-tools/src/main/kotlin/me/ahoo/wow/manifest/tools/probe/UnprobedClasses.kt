@@ -16,6 +16,7 @@ package me.ahoo.wow.manifest.tools.probe
 import me.ahoo.wow.manifest.tools.model.attempt
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.JavaType
+import java.lang.reflect.Modifier
 import kotlin.reflect.full.primaryConstructor
 
 /**
@@ -42,7 +43,7 @@ internal object UnprobedClasses {
         }
     }
 
-    private fun summary(failure: Exception): String =
+    internal fun summary(failure: Exception): String =
         "${failure.javaClass.simpleName}: ${failure.message.orEmpty().lineSequence().first()}"
 
     /** The warning of [type], which the probes could not round-trip for [reason]. */
@@ -51,11 +52,19 @@ internal object UnprobedClasses {
             "snapshot or the event log holds each of its members' values (a member Jackson does not see, one @JsonInclude leaves out " +
             "for some values, one @JsonSetter(nulls) skips) went only as far as the build can tell without one."
 
-    private fun unbuiltReason(type: JavaType): String {
+    internal fun unbuiltReason(type: JavaType): String {
         val raw = type.rawClass
-        if (!raw.isAnnotationPresent(Metadata::class.java)) {
-            return "it has no constructor the build can call without arguments, and Wow's JSON reads none from {}"
+        return when {
+            raw.isInterface -> "it is an interface"
+            Modifier.isAbstract(raw.modifiers) -> "it is an abstract class"
+            raw.isEnum -> "it has no constants"
+            !raw.isAnnotationPresent(Metadata::class.java) ->
+                "it has no constructor the build can call without arguments, and Wow's JSON reads none from {}"
+            else -> unbuiltKotlinReason(type, raw)
         }
+    }
+
+    private fun unbuiltKotlinReason(type: JavaType, raw: Class<*>): String {
         val constructor = attempt { raw.kotlin.primaryConstructor }
             ?: return "it has no primary constructor, and Wow's JSON reads none from {}"
         val unsampled = constructor.parameters.firstOrNull { parameter ->

@@ -88,10 +88,16 @@ internal object UnheldEventMembers {
         val model = models.of(event, StateJson.mapper, StateJson.mapper)
         val writing = StateJson.mapper._serializationContext()
         val reading = StateJson.mapper._deserializationContext()
-        return ReachedObjects.readBackIn(model).filter { it.readsProperties && !isPlatform(it.type.rawClass) }
-            .flatMap { owner -> Judged(writing, reading, owner).unheld() }
+        val told = HashSet<String>()
+        val warnOnce = { warning: String -> if (told.add(warning)) warn(warning) }
+        val probed = LinkedHashSet<JavaType>()
+        val own = ReachedObjects.readBackIn(model)
+            .filter { (it.readsProperties || it.readerKind == Node.ReaderKind.CUSTOM) && !isPlatform(it.type.rawClass) }
+            .flatMap { owner -> Judged(writing, reading, owner) { probed += owner.type }.unheld() }
             .map { (type, name, why) -> Found(label, type, name, why) }
-            .plus(UnheldStateMembers.unheldOf(label, model, partly = true, warn))
+        probed.forEach { type -> UnprobedClasses.reasonOf(type)?.let { warnOnce(UnprobedClasses.warning(type, it)) } }
+        return own
+            .plus(UnheldStateMembers.unheldOf(label, model, partly = true, warnOnce))
             .distinctBy { it.type to it.name }
     }
 
@@ -111,6 +117,7 @@ internal object UnheldEventMembers {
         writing: SerializationContext,
         private val reading: DeserializationContext,
         val owner: Node.Object,
+        private val onProbed: () -> Unit,
     ) {
         private val type = owner.type
         private val writes = writing.introspectBeanDescription(type)
@@ -134,12 +141,63 @@ internal object UnheldEventMembers {
         private val readsAny = owner.open?.anyGetter != null && owner.anySetter != null ||
             isBridging(writes, reads, written, read, members) || isReadByBuilder(reading, reads)
 
-        fun unheld(): List<Triple<Class<*>, String, Why>> = members.mapNotNull { member ->
+        fun unheld(): List<Triple<Class<*>, String, Why>> = if (owner.readerKind == Node.ReaderKind.CUSTOM) {
+            unheldCustom()
+        } else {
+            members.mapNotNull { member ->
+                val ownDefinitions = definitions.filter { definition ->
+                    membersOf(definition).any { it.member in member.accessors }
+                }
+                val names = internalNamesOf(member, members, ownDefinitions)
+                whyUnheld(member, ownDefinitions, names)?.let { Triple(member.declaring, member.name, it) }
+            }
+        }
+
+        private fun unheldCustom(): List<Triple<Class<*>, String, Why>> = members.mapNotNull { member ->
+            val read = member.read ?: return@mapNotNull null
+            if (member.snapshotSlot != null) return@mapNotNull null
+            onProbed()
+            val roundTrip = StateSnapshotProbe.roundTripsGiven(
+                type,
+                member.name,
+                read,
+                matchByEffect = member.declaring != type.rawClass,
+            )
+            if (roundTrip != false) return@mapNotNull null
             val ownDefinitions = definitions.filter { definition ->
                 membersOf(definition).any { it.member in member.accessors }
             }
             val names = internalNamesOf(member, members, ownDefinitions)
-            whyUnheld(member, ownDefinitions, names)?.let { Triple(member.declaring, member.name, it) }
+            Triple(member.declaring, member.name, customLostWhy(member, ownDefinitions, names))
+        }
+
+        private fun customLostWhy(
+            member: Carried,
+            ownDefinitions: List<BeanPropertyDefinition>,
+            names: Set<String>,
+        ): Why {
+            val ignoredType = UnheldStateMembers.isIgnoredType(reading, member.valueType)
+            val excluded = includedNames != null &&
+                member.name !in includedNames &&
+                names.none { it in includedNames } &&
+                ownDefinitions.none { it.name in includedNames }
+            val isWritten = names.any { it in written }
+            val explicitlyIgnored = isExplicitlyIgnored(
+                member = member,
+                ownDefinitions = ownDefinitions,
+                names = names,
+                marked = marked,
+                accessMarks = accessMarks,
+                memberIgnoredNames = reads.ignoredPropertyNames,
+                classIgnoredNames = classIgnoredNames,
+            )
+            return UnheldStateMembers.whyRoundTripLost(
+                ignoredType = ignoredType,
+                excluded = excluded,
+                isWritten = isWritten,
+                explicitlyIgnored = explicitlyIgnored,
+                transientField = member.transientField,
+            )
         }
 
         private fun whyUnheld(member: Carried, ownDefinitions: List<BeanPropertyDefinition>, names: Set<String>): Why? {
@@ -164,11 +222,15 @@ internal object UnheldEventMembers {
             }
         }
 
-        private fun resolveWithBridge(member: Carried, why: Why): Why? =
-            if (!readsAny || isLostGiven(type, member)) why else partialWhy(member, heldProperties, bridged = true)
+        private fun resolveWithBridge(member: Carried, why: Why): Why? {
+            if (!readsAny) return why
+            onProbed()
+            return if (isLostGiven(type, member)) why else partialWhy(member, heldProperties, bridged = true)
+        }
 
         private fun partialWhy(member: Carried, properties: List<Node.Property>, bridged: Boolean): Why? {
             if (properties.none(PartialHolds::isPartiallyHeld)) return null
+            onProbed()
             return PartialHolds.whyLost(member.roundTripSlot(), properties, bridged)
         }
 

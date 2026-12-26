@@ -40,8 +40,16 @@ open class Ref<T>(value: T?) : AtomicReference<T>(value)
 /** A reference that fixes its referent, a scalar. */
 class TextRef(value: String?) : AtomicReference<String>(value)
 
+class CardRefDeserializer : tools.jackson.databind.ValueDeserializer<CardRef>() {
+    override fun deserialize(
+        p: tools.jackson.core.JsonParser,
+        ctxt: tools.jackson.databind.DeserializationContext,
+    ): CardRef = CardRef(ctxt.readValue(p, ExtraCard::class.java))
+}
+
 /** A reference that fixes its referent, a card. */
-class CardRef(value: ExtraCard?) : AtomicReference<ExtraCard>(value)
+@tools.jackson.databind.annotation.JsonDeserialize(using = CardRefDeserializer::class)
+class CardRef(value: ExtraCard? = null) : AtomicReference<ExtraCard>(value)
 
 /** A reference that fixes its referent, a list of cards. */
 class CardsRef(value: List<ExtraCard>?) : AtomicReference<List<ExtraCard>>(value)
@@ -52,8 +60,16 @@ class CardMapRef(value: Map<String, ExtraCard>?) : AtomicReference<Map<String, E
 /** A reference whose type parameter is the element of its referent, a list. */
 class ListOf<T>(value: List<T>?) : AtomicReference<List<T>>(value)
 
+class CardTaggedDeserializer : tools.jackson.databind.ValueDeserializer<CardTagged<*>>() {
+    override fun deserialize(
+        p: tools.jackson.core.JsonParser,
+        ctxt: tools.jackson.databind.DeserializationContext,
+    ): CardTagged<Any> = CardTagged(ctxt.readValue(p, ExtraCard::class.java))
+}
+
 /** A reference with a type parameter of its own that is not its referent, a card. */
-class CardTagged<L>(value: ExtraCard?) : AtomicReference<ExtraCard>(value)
+@tools.jackson.databind.annotation.JsonDeserialize(using = CardTaggedDeserializer::class)
+class CardTagged<L>(value: ExtraCard? = null) : AtomicReference<ExtraCard>(value)
 
 /** A reference with a type parameter of its own that is not its referent, a sensitive value type. */
 class IbanTagged<L>(value: ExtraIban?) : AtomicReference<ExtraIban>(value)

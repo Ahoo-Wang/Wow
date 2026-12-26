@@ -19,6 +19,11 @@ import com.fasterxml.jackson.annotation.JsonIdentityReference
 import com.fasterxml.jackson.annotation.ObjectIdGenerators
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
+import me.ahoo.wow.manifest.ContextManifest
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.Manifest.Companion.schemaRef
+import me.ahoo.wow.manifest.RouteManifest
+import me.ahoo.wow.manifest.ServiceRouteManifest
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import me.ahoo.wow.spi.json.StateJson
@@ -183,13 +188,37 @@ class IdentityReferenceSchemasTest {
         val intSchema = """{"type":"integer","format":"int32"}"""
         val objSchema = """{"type":"object","properties":{"id":{"type":"integer","format":"int32"}}}"""
 
+        // A write-only response with a declared property override stands; a state whose alwaysAsId property cannot
+        // read back is refused even with a declared override (#10389).
+        val responseFragment = Manifest(
+            contexts = listOf(
+                ContextManifest(
+                    "shop",
+                    routes = listOf(
+                        ServiceRouteManifest(
+                            name = "show",
+                            route = RouteManifest("GET", "/show"),
+                            response = mapOf("\$ref" to schemaRef(ReferencedState::class.java.name)),
+                        ),
+                    ),
+                ),
+            ),
+        )
         val propCompleted = SchemaIntrospector(javaClass.classLoader, mapOf(propertyKey to intSchema))
-            .complete(stateFragment(ReferencedState::class.java))
+            .complete(responseFragment)
         val propSchema = SchemaIntrospectorFixtures.defOf(
             propCompleted,
             ReferencedState::class.java
         )["properties"] as Map<*, *>
         (propSchema["customer"] as Map<*, *>)["type"].assert().isEqualTo("integer")
+
+        assertThrownBy<IllegalStateException> {
+            SchemaIntrospector(javaClass.classLoader, mapOf(propertyKey to intSchema))
+                .complete(stateFragment(ReferencedState::class.java))
+        }.message().contains(
+            "Declared types whose JSON Wow's JSON cannot write and read back",
+            ReferencedState::class.java.name,
+        )
 
         val classCompleted = SchemaIntrospector(javaClass.classLoader, mapOf(classKey to objSchema))
             .complete(stateFragment(TouchCustomer::class.java))

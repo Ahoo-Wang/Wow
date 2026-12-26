@@ -219,7 +219,12 @@ class SgStringConverter : StdConverter<SgConvertedFinal, String>() {
     override fun convert(value: SgConvertedFinal): String = value.raw
 }
 
+class SgFromStringConverter : StdConverter<String, SgConvertedFinal>() {
+    override fun convert(value: String): SgConvertedFinal = SgConvertedFinal(value)
+}
+
 @JsonSerialize(converter = SgStringConverter::class)
+@JsonDeserialize(converter = SgFromStringConverter::class)
 data class SgConvertedFinal(val raw: String)
 
 class SgPropTypeInfoNoneInterface(val id: String) {
@@ -238,11 +243,10 @@ class SgPropTypeInfoNameAbstract(val id: String) {
     val card: SgUntypedAbstract get() = error("unused")
 }
 
-class SgPropTypeInfoNameConverted(
-    val id: String,
-    @field:JsonTypeInfo(use = JsonTypeInfo.Id.NAME)
-    val card: SgConvertedFinal,
-)
+class SgPropTypeInfoNameConverted(val id: String) {
+    @get:JsonTypeInfo(use = JsonTypeInfo.Id.NAME)
+    val card: SgConvertedFinal get() = SgConvertedFinal("a")
+}
 
 class SgPropTypeInfoNoneConverted(
     val id: String,

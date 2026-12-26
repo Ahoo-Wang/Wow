@@ -141,8 +141,20 @@ internal class SchemaIntrospector(
             .filter(Manifest::isSchemaRef).mapNotNull { types[Manifest.schemaKey(it)] }
         val requests = fragment.contexts.flatMap { it.routes }.mapNotNull { it.request }.flatMap(Manifest::refsOf)
             .filter(Manifest::isSchemaRef).mapNotNull { types[Manifest.schemaKey(it)] }
+        val told = HashSet<String>()
+        val warnOnce = { warning: String -> if (told.add(warning)) warn(warning) }
         // Refuse unsupported contract shapes, verify query/unwrapping/value-class/read rules before generating schemas.
-        verifyContractTypes(fragment, types, states, events, commands, responses, requests, declaredOverrides.keys)
+        verifyContractTypes(
+            fragment,
+            types,
+            states,
+            events,
+            commands,
+            responses,
+            requests,
+            declaredOverrides.keys,
+            warnOnce,
+        )
         val declared = DeclaredSchemas(declaredOverrides)
         val anyGetters = AnyGetterValues(declared)
         val marks = WriteOnlyMarks()
@@ -166,6 +178,7 @@ internal class SchemaIntrospector(
             requests = requests,
             declared = declaredOverrides.keys,
             models = models,
+            warn = warnOnce,
         )
         // An any-setter whose value type the Manifest does not describe, so a lost field or precision loss would go
         // unseen (#11115). Runs after structural round-trip checks so broken shapes keep their own error message.
@@ -297,6 +310,7 @@ internal class SchemaIntrospector(
         responses: List<Class<*>>,
         requests: List<Class<*>>,
         declaredOverrides: Set<String>,
+        warnOnce: (String) -> Unit,
     ) {
         val all = types.values + states
         val payloads = states + events + commands + responses
@@ -317,9 +331,6 @@ internal class SchemaIntrospector(
         check(uncarried.isEmpty()) { CommandBodyProperties.problem(uncarried) }
         val unwritten = UnwrittenReads.problems(fragment, types, models)
         check(unwritten.isEmpty()) { UnwrittenReads.problem(unwritten) }
-        // A class a state and an event both hold is told once.
-        val told = HashSet<String>()
-        val warnOnce = { warning: String -> if (told.add(warning)) warn(warning) }
         // A state's member a sourcing function can assign that Wow's JSON does not write and read back (#9181).
         val unheld = UnheldStateMembers.problems(fragment, types, models, warnOnce)
         check(unheld.isEmpty()) { UnheldStateMembers.problem(unheld) }

@@ -80,6 +80,14 @@ class UnreadableValueTypesTest {
 
     data class CrateIgnored(val note: String, @JsonIgnore val onArm: () -> Unit = {})
 
+    interface Payment {
+        val amount: Long
+    }
+
+    data class CratePayment(val id: String, val payment: Payment)
+
+    data class CratePaymentList(val id: String, val payments: List<Payment>)
+
     data class CrateSupplied(val note: String, val supply: Supplier<String> = Supplier { "" })
 
     data class PairOfFn(val id: String, val pair: Pair<String, () -> Unit> = "a" to {})
@@ -194,20 +202,29 @@ class UnreadableValueTypesTest {
     }
 
     @Test
-    fun `declared schema overrides for the property, value type, or owner bypass unreadable value refusal`() {
+    fun `declared schema overrides never bypass unreadable value refusal on states, events, or commands, only write-only responses`() {
         val objSchema = """{"type":"object"}"""
-        complete(
-            command = CrateArmed::class.java,
-            overrides = mapOf("${CrateArmed::class.java.name}#onArm" to objSchema),
-        ).defs.assert().isNotEmpty()
-        complete(
-            command = CrateArmed::class.java,
-            overrides = mapOf(Function0::class.java.name to objSchema),
-        ).defs.assert().isNotEmpty()
-        complete(
-            command = CrateHolder::class.java,
-            overrides = mapOf(CrateArmed::class.java.name to objSchema),
-        ).defs.assert().isNotEmpty()
+        val functionCases = listOf(
+            "property override" to Triple(CrateArmed::class.java, mapOf("${CrateArmed::class.java.name}#onArm" to objSchema), Function0::class.java.name),
+            "value type override" to Triple(CrateArmed::class.java, mapOf(Function0::class.java.name to objSchema), Function0::class.java.name),
+            "owner override" to Triple(CrateHolder::class.java, mapOf(CrateArmed::class.java.name to objSchema), Function0::class.java.name),
+            "interface property override" to Triple(CratePayment::class.java, mapOf(Payment::class.java.name to objSchema), Payment::class.java.name),
+            "interface list override" to Triple(CratePaymentList::class.java, mapOf(Payment::class.java.name to objSchema), Payment::class.java.name),
+        )
+        functionCases.forEach { (label, spec) ->
+            val (type, overrides, unreadable) = spec
+            mapOf(
+                "state ($label)" to { complete(state = type, overrides = overrides) },
+                "event ($label)" to { complete(event = type, overrides = overrides) },
+                "command ($label)" to { complete(command = type, overrides = overrides) },
+            ).forEach { (caseLabel, run) ->
+                assertThrows<IllegalStateException>(caseLabel) { run() }.message.assert()
+                    .describedAs(caseLabel)
+                    .contains("Payloads whose classes read a value Wow's JSON has no reader for", unreadable)
+            }
+            // Write-only service route responses are never read back by Wow's JSON, so a declared schema still stands.
+            complete(response = type, overrides = overrides).defs.assert().describedAs("response ($label)").isNotEmpty()
+        }
     }
 
     @Test

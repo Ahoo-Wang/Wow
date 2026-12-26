@@ -144,8 +144,15 @@ internal object UnheldStateMembers {
         val reading = StateJson.mapper._deserializationContext()
         // The classes whose members a probe was asked of: told to [warn] where it could not round-trip one.
         val probed = LinkedHashSet<JavaType>()
-        val found = ReachedObjects.readBackIn(model).filter { it.readsProperties && !isPlatform(it.type.rawClass) }
-            .flatMap { owner -> unheld(writing, reading, owner, partly) { probed += owner.type } }
+        val found = ReachedObjects.readBackIn(model)
+            .filter { (it.readsProperties || it.readerKind == Node.ReaderKind.CUSTOM) && !isPlatform(it.type.rawClass) }
+            .flatMap { owner ->
+                if (owner.readsProperties) {
+                    unheld(writing, reading, owner, partly) { probed += owner.type }
+                } else {
+                    unheldCustom(writing, reading, owner) { probed += owner.type }
+                }
+            }
         probed.forEach { type -> UnprobedClasses.reasonOf(type)?.let { warn(UnprobedClasses.warning(type, it)) } }
         return found
             .map { (member, why) ->
@@ -239,6 +246,47 @@ internal object UnheldStateMembers {
         }
     }
 
+    /**
+     * Probes assignable members of an object whose reader is a custom deserializer or converter ([Node.ReaderKind.CUSTOM],
+     * #10389): refuses any member whose value is lost across a snapshot round trip, and triggers [onProbed] so an
+     * uninstantiable class is warned of.
+     */
+    private fun unheldCustom(
+        writing: SerializationContext,
+        reading: DeserializationContext,
+        owner: Node.Object,
+        onProbed: () -> Unit,
+    ): List<Pair<Assignable, Why>> {
+        val type = owner.type
+        val members = AssignableMembers.of(type)
+        if (members.isEmpty()) return emptyList()
+        val writes = writing.introspectBeanDescription(type)
+        val reads = reading.introspectBeanDescription(type)
+        val written = owner.properties.filter { it.written }.mapTo(HashSet()) { it.internalName }
+        val classIgnoredNames = attempt {
+            reading.config.getDefaultPropertyIgnorals(type.rawClass, reads.classInfo).ignored
+        }.orEmpty()
+        val includedNames = attempt {
+            reading.config.getDefaultPropertyInclusions(type.rawClass, reads.classInfo).included
+        }
+        val marked = ignoreMarked(reading, reads, writes)
+        val accessMarked = accessMarked(reading, reads, writes)
+        return members.mapNotNull { member ->
+            onProbed()
+            val roundTrip = member.snapshotSlot?.let(StateSnapshotProbe::roundTrips)
+            if (roundTrip != false) return@mapNotNull null
+            val definitionNames = definitionNamesOf(member, writes, reads)
+            val names = internalNamesOf(member, members, definitionNames)
+            val explicitlyIgnored = member.accessors.any { it in marked || it in accessMarked } ||
+                definitionNames.any { it in reads.ignoredPropertyNames } ||
+                names.any { it in classIgnoredNames }
+            val isWritten = names.any { it in written }
+            val excluded = includedNames != null && member.name !in includedNames && names.none { it in includedNames }
+            val ignoredType = isIgnoredType(reading, member.valueType)
+            member to whyRoundTripLost(ignoredType, excluded, isWritten, explicitlyIgnored, member.transientField)
+        }
+    }
+
     private fun heldPartialWhy(
         member: Assignable,
         heldProperties: List<Node.Property>,
@@ -323,7 +371,7 @@ internal object UnheldStateMembers {
         return why?.let { member to it }
     }
 
-    private fun whyRoundTripLost(
+    internal fun whyRoundTripLost(
         ignoredType: Boolean,
         excluded: Boolean,
         isWritten: Boolean,

@@ -378,7 +378,14 @@ class QueryPathShapesTest {
             Row(
                 "ValueWriterState",
                 """
-                class ValueMoney(val cents: Long) { @JsonValue fun text(): String = cents.toString() }
+                class ValueMoney(val cents: Long) {
+                    @JsonValue fun text(): String = cents.toString()
+                    companion object {
+                        @JvmStatic
+                        @JsonCreator
+                        fun of(text: String): ValueMoney = ValueMoney(text.toLong())
+                    }
+                }
                 class ValueWriterState(val id: String) { var money: ValueMoney = ValueMoney(1); ON_SOURCING }
                 """,
                 listOf("state.id", "state.money"),
@@ -884,6 +891,7 @@ class QueryPathShapesTest {
             Row(
                 "DeclaredSchemaState",
                 """
+                @tools.jackson.databind.annotation.JsonDeserialize(`as` = DeclaredLabel::class)
                 interface DeclaredKeyed { val code: String }
                 data class DeclaredLabel(override val code: String, val more: Int) : DeclaredKeyed
                 class DeclaredSchemaState(val id: String) { var keyed: DeclaredKeyed? = null; ON_SOURCING }

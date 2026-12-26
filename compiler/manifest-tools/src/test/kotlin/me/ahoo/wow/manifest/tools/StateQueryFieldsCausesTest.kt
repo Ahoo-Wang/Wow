@@ -78,12 +78,20 @@ class CausesOuter {
 }
 
 // A bean that a property's own serializer writes as a string.
+@tools.jackson.databind.annotation.JsonDeserialize(using = CausesSpotDeserializer::class)
 class CausesSpot(val x: String)
 
 class CausesSpotSerializer : ValueSerializer<CausesSpot>() {
     override fun serialize(value: CausesSpot, gen: JsonGenerator, ctxt: SerializationContext) {
         gen.writeString(value.x)
     }
+}
+
+class CausesSpotDeserializer : tools.jackson.databind.ValueDeserializer<CausesSpot>() {
+    override fun deserialize(
+        p: tools.jackson.core.JsonParser,
+        ctxt: tools.jackson.databind.DeserializationContext,
+    ): CausesSpot = CausesSpot(p.valueAsString)
 }
 
 // A class whose properties Jackson writes among its owner's.
@@ -119,11 +127,13 @@ class CausesState(val id: String) {
     var code: CausesOuter.Code = CausesOuter.Code("c")
 
     @get:JsonSerialize(using = CausesSpotSerializer::class)
+    @set:tools.jackson.databind.annotation.JsonDeserialize(using = CausesSpotDeserializer::class)
     var spot: CausesSpot = CausesSpot("s")
 
     // Written through its field, the name the remedy keys the property by.
     @JvmField
     @field:JsonSerialize(using = CausesSpotSerializer::class)
+    @field:tools.jackson.databind.annotation.JsonDeserialize(using = CausesSpotDeserializer::class)
     var pinned: CausesSpot = CausesSpot("p")
 
     @JsonUnwrapped
@@ -132,9 +142,11 @@ class CausesState(val id: String) {
     // Declared names a property query leaf keys them by, which no bean name gives.
     @Suppress("VariableNaming")
     @get:JsonSerialize(using = CausesSpotSerializer::class)
+    @set:tools.jackson.databind.annotation.JsonDeserialize(using = CausesSpotDeserializer::class)
     var URL: CausesSpot = CausesSpot("u")
 
     @get:JsonSerialize(using = CausesSpotSerializer::class)
+    @set:tools.jackson.databind.annotation.JsonDeserialize(using = CausesSpotDeserializer::class)
     var isPrimary: CausesSpot = CausesSpot("i")
 
     var kid: CausesKid = CausesKid()

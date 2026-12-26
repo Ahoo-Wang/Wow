@@ -31,8 +31,11 @@ import me.ahoo.wow.manifest.tools.model.WrittenNode as Node
 // What a bean's reader reads, as the walk of what is written and read asks it ([WrittenModelWalk]): its kind, what it
 // sets, how it handles a null, and the ignorals and inclusions its holder declares.
 
+/** Whether Jackson has no deserializer for a value, or only its placeholder [AbstractDeserializer]. */
+internal fun isUnreadable(raw: ValueDeserializer<*>?): Boolean = raw == null || raw is AbstractDeserializer
+
 internal fun readerKindOf(raw: ValueDeserializer<*>?, bean: BeanDeserializerBase?): Node.ReaderKind = when {
-    raw == null || raw is AbstractDeserializer -> Node.ReaderKind.UNREADABLE
+    isUnreadable(raw) -> Node.ReaderKind.UNREADABLE
     bean == null -> Node.ReaderKind.CUSTOM
     readsProperties(bean) -> Node.ReaderKind.PROPERTIES
     else -> Node.ReaderKind.DELEGATING

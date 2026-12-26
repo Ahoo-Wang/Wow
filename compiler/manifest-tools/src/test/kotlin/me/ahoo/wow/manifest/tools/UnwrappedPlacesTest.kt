@@ -252,7 +252,6 @@ class UnwrappedPlacesTest {
             kept(UpHoldsHeard("s", UpHeard("t")), UpHoldsHeard("s", null)),
             kept(UpOwnBoth("s", home), UpOwnBoth("s", null), declared = listOf(UpOwnBoth::class.java)),
             kept(UpReadAs("s", UpNamed("n")), declared = listOf(UpName::class.java, UpReadAs::class.java)),
-            kept(UpHoldsKind("s", null), declared = listOf(UpHoldsKind::class.java)),
             kept(UpConvertedFrom("i", UpStreet("a", "b"))),
         )
 

@@ -100,13 +100,13 @@ class HolderShapesTest {
             stops = true
         ),
         Shape("a type id of use NONE", HsUntyped::class.java, { HsUntypedCard("h", SENSITIVE) }, stops = true),
-        // What the rule does not stop: a declared schema, a type id that names the classes held, an open class.
+        // What the rule does not stop: a declared schema with a reader, a type id that names the classes held, an open class.
         Shape(
-            "an interface, its schema declared",
-            HsCardish::class.java,
-            { HsCard("h", SENSITIVE) },
+            "an interface with a reader, its schema declared",
+            HsRead::class.java,
+            { HsReadCard("h", SENSITIVE) },
             stops = false,
-            declared = mapOf(HsCardish::class.java.name to CARD_SCHEMA),
+            declared = mapOf(HsRead::class.java.name to CARD_SCHEMA),
         ),
         Shape(
             "an interface of a type id and its subtypes",
@@ -190,9 +190,9 @@ class HolderShapesTest {
             "Wow's JSON writes a value held as $cardish, an interface with no type id, as the class of the value, by " +
                 "that class's own properties, which HsCardish's do not say, so its schema would not be what is " +
                 "written: declare it in wow { schemaOverrides.put(\"$cardish\", \"<JSON Schema>\") }, the schema of " +
-                "every class it holds, each @Sensitive value marked (x-wow-sensitive), give it a type id " +
-                "(@JsonTypeInfo) and the classes it holds (@JsonSubTypes, or a sealed type's subclasses), or hold a " +
-                "concrete class.",
+                "every class it holds, each @Sensitive value marked (x-wow-sensitive), and give it a reader, give it " +
+                "a type id (@JsonTypeInfo) and the classes it holds (@JsonSubTypes, or a sealed type's subclasses), " +
+                "or hold a concrete class.",
         )
         refusal(HsBaseProperty::class.java).assert().contains("${HsBase::class.java.name}, an abstract class with no")
         refusal(HsSealedProperty::class.java).assert().contains("${HsSealed::class.java.name}, a sealed type with no")
@@ -216,11 +216,14 @@ class HolderShapesTest {
 
     @Test
     fun `a property's declared schema stands, a property's key serializer is the author's word, the platform's types stay`() {
-        val declared = mapOf("${HsCardishProperty::class.java.name}#v" to CARD_SCHEMA)
+        val declared = mapOf("${HsReadProperty::class.java.name}#v" to CARD_SCHEMA)
         described(
-            outcomeOf(HsCardishProperty::class.java, Payload.STATE, declared),
-            HsCardishProperty("s", HsCard("h", SENSITIVE))
+            outcomeOf(HsReadProperty::class.java, Payload.STATE, declared),
+            HsReadProperty("s", HsReadCard("h", SENSITIVE))
         )
+        // Without a reader, even a declared property schema stops on a state (#10389).
+        refusal(HsCardishProperty::class.java, mapOf("${HsCardishProperty::class.java.name}#v" to CARD_SCHEMA))
+            .assert().contains("has no reader for", HsCardish::class.java.name)
         described(
             outcomeOf(HkUsingProperty::class.java, Payload.STATE, emptyMap()),
             HkUsingProperty("s", mapOf(HsCard("h", SENSITIVE) to "x")),

@@ -176,10 +176,8 @@ class S4PairedAnyGetter(val id: String) {
 }
 
 class S4CustomAnyGetterDeserializer : ValueDeserializer<S4CustomReadAnyGetter>() {
-    override fun deserialize(p: JsonParser, ctxt: DeserializationContext): S4CustomReadAnyGetter {
-        p.skipChildren()
-        return S4CustomReadAnyGetter("ok")
-    }
+    override fun deserialize(p: JsonParser, ctxt: DeserializationContext): S4CustomReadAnyGetter =
+        S4CustomReadAnyGetter(ctxt.readTree(p).path("id").asString("ok"))
 }
 
 @JsonDeserialize(using = S4CustomAnyGetterDeserializer::class)

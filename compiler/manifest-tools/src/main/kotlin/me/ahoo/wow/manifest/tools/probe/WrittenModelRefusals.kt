@@ -97,6 +97,7 @@ internal object WrittenModelRefusals {
         models: WrittenModels,
         responses: Collection<Class<*>> = emptyList(),
         requests: Collection<Class<*>> = emptyList(),
+        warn: (String) -> Unit = {},
     ) {
         val problems = all.distinct().flatMap { root ->
             ShapeWalk(declared, earlyOnly = false).also {
@@ -119,11 +120,17 @@ internal object WrittenModelRefusals {
         check(roundTripProblems.isEmpty()) { roundTripProblem(roundTripProblems) }
 
         val unreadableProblems = buildList {
-            (statesAndEvents + responses).distinct().forEach { root ->
-                addAll(unreadableOf(root, StateJson.mapper, declared, models))
+            statesAndEvents.distinct().forEach { root ->
+                addAll(unreadableOf(root, StateJson.mapper, emptySet(), models, checkRoot = true))
             }
-            (commands + requests).distinct().forEach { root ->
-                addAll(unreadableOf(root, WowJson.mapper, declared, models))
+            responses.distinct().forEach { root ->
+                addAll(unreadableOf(root, StateJson.mapper, declared, models, checkRoot = false))
+            }
+            commands.distinct().forEach { root ->
+                addAll(unreadableOf(root, WowJson.mapper, emptySet(), models, checkRoot = true))
+            }
+            requests.distinct().forEach { root ->
+                addAll(unreadableOf(root, WowJson.mapper, declared, models, checkRoot = false))
             }
         }.distinct()
         check(unreadableProblems.isEmpty()) { unreadableProblem(unreadableProblems) }
@@ -141,6 +148,8 @@ internal object WrittenModelRefusals {
             unreadableRootOf(root, WowJson.mapper, declared, models)
         }
         check(unreadableRequestRoots.isEmpty()) { unreadableProblem(unreadableRequestRoots) }
+
+        DeclaredTypeProbe.requireRoundTrips(statesAndEvents, commands, declared, models, warn)
     }
 
     private fun unreadableRootOf(
@@ -164,7 +173,8 @@ internal object WrittenModelRefusals {
         reader: JsonMapper,
         declared: Set<String>,
         models: WrittenModels,
-    ): List<String> = UnreadableWalk(declared)
+        checkRoot: Boolean,
+    ): List<String> = UnreadableWalk(declared, checkRoot)
         .also { it.walk(models.of(root, StateJson.mapper, reader), root.name) }
         .found
 
@@ -316,12 +326,15 @@ internal object WrittenModelRefusals {
      * `AbstractDeserializer` (for example a Kotlin function type, #9178), directly or inside a readable container, a
      * reference or a value written in the place of another ([WrappedValues]).
      */
-    private class UnreadableWalk(private val declared: Set<String>) {
+    private class UnreadableWalk(
+        private val declared: Set<String>,
+        private val checkRoot: Boolean,
+    ) {
         val found = mutableListOf<String>()
         private val seenObjects = Collections.newSetFromMap(IdentityHashMap<Node.Object, Boolean>())
         private val wrapped = EnteredValues()
 
-        fun walk(model: WrittenModel, path: String) = walkNode(model, model.root, path, inReadable = false, null)
+        fun walk(model: WrittenModel, path: String) = walkNode(model, model.root, path, inReadable = checkRoot, null)
 
         private fun walkNode(
             model: WrittenModel,
@@ -337,14 +350,30 @@ internal object WrittenModelRefusals {
                 is Node.Array -> walkNode(model, node.element, "$path[]", inReadable, property)
                 is Node.Map -> walkNode(model, node.value, "$path{}", inReadable, property)
                 is Node.Reference -> walkNode(model, node.content, path, inReadable, property)
-                is Node.Union -> node.branches.forEach { branch ->
-                    val leaf = branch.node.type.rawClass
-                    val branchPath = if (leaf == node.type.rawClass || node.readAs) path else "$path<${leaf.simpleName}>"
-                    walkNode(model, branch.node, branchPath, inReadable = false, property)
-                }
+                is Node.Union -> walkUnion(model, node, path, property)
                 is Node.Declared -> walkWrapped(model, node, path, inReadable, property)
-                is Node.Unknown, is Node.Scalar, is Node.Enum, is Node.Tree -> Unit
+                is Node.Unknown -> recordUnreadableUnknown(node, path, inReadable, property)
+                is Node.Scalar, is Node.Enum, is Node.Tree -> Unit
             }
+        }
+
+        private fun walkUnion(model: WrittenModel, node: Node.Union, path: String, property: Node.Property?) {
+            node.branches.forEach { branch ->
+                val leaf = branch.node.type.rawClass
+                val branchPath = if (leaf == node.type.rawClass || node.readAs) path else "$path<${leaf.simpleName}>"
+                walkNode(model, branch.node, branchPath, inReadable = false, property)
+            }
+        }
+
+        private fun recordUnreadableUnknown(
+            node: Node.Unknown,
+            path: String,
+            inReadable: Boolean,
+            property: Node.Property?,
+        ) {
+            if (!inReadable || !node.unreadable || property?.readWhole == true) return
+            val raw = node.type.rawClass
+            found += "$path (${raw.name}): Wow's JSON has no reader for ${raw.name}"
         }
 
         private fun walkObject(model: WrittenModel, owner: Node.Object, path: String, inReadable: Boolean) {
@@ -382,7 +411,13 @@ internal object WrittenModelRefusals {
             inReadable: Boolean,
             property: Node.Property?,
         ) {
-            if (WrappedValues.isDeclared(model, node, declared) || !wrapped.enter(node, inReadable)) return
+            if (WrappedValues.isDeclared(model, node, declared)) return
+            if (inReadable && node.unreadable && property?.readWhole != true) {
+                val raw = node.type.rawClass
+                found += "$path (${raw.name}): Wow's JSON has no reader for ${raw.name}"
+                return
+            }
+            if (!wrapped.enter(node, inReadable)) return
             if (!WrappedValues.isReadBack(node, property)) return
             WrappedValues.writtenIn(model, node)?.let { walkNode(model, it, path, inReadable, null) }
         }

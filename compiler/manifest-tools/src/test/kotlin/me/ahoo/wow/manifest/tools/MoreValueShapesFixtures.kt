@@ -90,7 +90,16 @@ value class VsRawValued(val raw: String) {
 }
 
 /** An enumeration whose `@JsonValue` returns a card. */
-enum class VsCardKind(@get:JsonValue val card: ExtraCard) { ONE(ExtraCard("h", SENSITIVE)) }
+enum class VsCardKind(@get:JsonValue val card: ExtraCard) {
+    ONE(ExtraCard("h", SENSITIVE)),
+    ;
+
+    companion object {
+        @JvmStatic
+        @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+        fun of(card: ExtraCard): VsCardKind = entries.firstOrNull { it.card == card } ?: ONE
+    }
+}
 
 /** An enumeration whose `@JsonValue` returns a string: written as the string. */
 enum class VsWordKind(@get:JsonValue val word: String) { ONE("one") }

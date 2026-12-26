@@ -152,7 +152,7 @@ class JacksonTreeSchemasTest {
         }.message.assert().isEqualTo(
             "Jackson does not write ${Code::class.java.name} as an object (a custom serializer or @JsonValue), so " +
                 "its schema cannot be introspected: declare it in wow { schemaOverrides.put(" +
-                "\"${Code::class.java.name}\", \"<JSON Schema>\") }.",
+                "\"${Code::class.java.name}\", \"<JSON Schema>\") } and give it a reader.",
         )
     }
 }

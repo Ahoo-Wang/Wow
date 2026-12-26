@@ -244,7 +244,18 @@ class ValueClassTypeIdParityTest {
         }
     }
 
+    class CustomCardDeserializer : tools.jackson.databind.ValueDeserializer<CustomSerializedHolder>() {
+        override fun deserialize(
+            p: tools.jackson.core.JsonParser,
+            ctxt: tools.jackson.databind.DeserializationContext,
+        ): CustomSerializedHolder {
+            p.valueAsString
+            return CustomSerializedHolder(BadBean(BadCard("a")))
+        }
+    }
+
     @JsonSerialize(using = CustomCardSerializer::class)
+    @tools.jackson.databind.annotation.JsonDeserialize(using = CustomCardDeserializer::class)
     @JvmInline
     value class CustomSerializedHolder(val bad: BadBean)
 

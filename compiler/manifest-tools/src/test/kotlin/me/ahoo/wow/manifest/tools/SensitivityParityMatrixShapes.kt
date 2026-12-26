@@ -678,7 +678,14 @@ private val PARITY_KOTLIN_TYPES = SourceFile.kotlin(
         @JsonValue
         fun phone(): SecretPhone = SecretPhone("1")
     }
-    enum class NestedJsonValueEnum(@get:JsonValue val nested: GetterJsonValueEnum) { TOP(GetterJsonValueEnum.TOP) }
+    enum class NestedJsonValueEnum(@get:JsonValue val nested: GetterJsonValueEnum) {
+        TOP(GetterJsonValueEnum.TOP);
+        companion object {
+            @JvmStatic
+            @com.fasterxml.jackson.annotation.JsonCreator
+            fun of(code: String): NestedJsonValueEnum = entries.first { it.nested.code == code }
+        }
+    }
     @JvmInline value class WrappedSecretEnum(val grade: GetterJsonValueEnum)
 
     typealias PhoneAlias = SecretPhone

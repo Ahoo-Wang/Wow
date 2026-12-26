@@ -16,6 +16,7 @@ package me.ahoo.wow.manifest.tools.probe
 import me.ahoo.wow.manifest.tools.model.WrittenHierarchies
 import me.ahoo.wow.manifest.tools.model.WrittenShapes
 import me.ahoo.wow.manifest.tools.model.attempt
+import me.ahoo.wow.manifest.tools.model.isValueClass
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.JavaType
 import tools.jackson.databind.type.TypeBindings
@@ -470,7 +471,7 @@ internal object StateSnapshotProbe {
         if (depth > MAX_DEPTH) return null
         val raw = type.rawClass
         if (raw.isInterface || Modifier.isAbstract(raw.modifiers) || raw.isEnum) return null
-        val created = attempt { StateJson.mapper.readerFor(type).readValue<Any>("{}") }
+        val created = (if (raw.isValueClass()) null else attempt { StateJson.mapper.readerFor(type).readValue<Any>("{}") })
             ?: instantiateKotlin(type, depth)
             ?: instantiateJava(raw)
             ?: return null

@@ -452,7 +452,8 @@ internal sealed interface WrittenNode {
      * its place: what the `@JsonValue` member gives, what a value class holds, or what the converter gives; null for a
      * serializer or a deserializer of its own, which tells of none. [by] says who writes it. [canReadObject] is false
      * when Jackson's deserializer for [type] is a bean deserializer whose `ValueInstantiator` has none of a delegate,
-     * properties, or default creator and therefore cannot read a JSON object back.
+     * properties, or default creator and therefore cannot read a JSON object back. [unreadable] is true when the
+     * reader has no deserializer for [type] or only its placeholder `AbstractDeserializer`.
      */
     data class Declared(
         override val type: JavaType,
@@ -463,6 +464,7 @@ internal sealed interface WrittenNode {
         val written: Later? = null,
         val by: DeclaredBy = DeclaredBy.OWN,
         val canReadObject: Boolean = true,
+        val unreadable: Boolean = false,
     ) : WrittenNode
 
     /**
@@ -473,8 +475,16 @@ internal sealed interface WrittenNode {
      */
     enum class DeclaredBy { JSON_VALUE, VALUE_CLASS, VALUE_FUNCTION, CONVERTER, OWN }
 
-    /** A value written by a [serializer] no row classes, or one that cannot be read, [reason] saying which. */
-    data class Unknown(override val type: JavaType, val serializer: String, val reason: String) : WrittenNode {
+    /**
+     * A value written by a [serializer] no row classes, or one that cannot be read, [reason] saying which; [unreadable]
+     * is true when the reader has no deserializer for [type] or only its placeholder `AbstractDeserializer`.
+     */
+    data class Unknown(
+        override val type: JavaType,
+        val serializer: String,
+        val reason: String,
+        val unreadable: Boolean = false,
+    ) : WrittenNode {
         /** Whether it is of a type that Jackson would build ever deeper types of ([GrowingTypes]). */
         val isGrowing: Boolean get() = reason == GROWING
 
