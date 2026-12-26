@@ -92,8 +92,10 @@ async function harness(
   const engine = new ViewEngine({
     resources: resourcesOf([ordersDefinition(), overviewDefinition()], () =>
       testSource({
-        aggregate: () =>
-          Promise.resolve({ rows: [{ warehouse: 'CN', orders: 2 }] }),
+        aggregate: (_query, options) => {
+          options?.onFreshness?.('current');
+          return Promise.resolve({ rows: [{ warehouse: 'CN', orders: 2 }] });
+        },
       }),
     ),
     store,

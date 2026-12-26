@@ -14,8 +14,8 @@
       "reason": "Tightened 2026-12-20 to 10,200 B (~20% over measured) for the lightweight view tool registry and React hooks."
     },
     "./view": {
-      "gzip": 196000,
-      "reason": "Tightened 2026-12-20 to 196,000 B (~20% over measured) after ProjectedViewSnapshot, withholding boundary unification, and ConfirmedTool consolidation."
+      "gzip": 226000,
+      "reason": "Raised to 226,000 B (~15% over measured 196,126 B) after adding read freshness collection across views and uniform panel freshness lifting (#10343)."
     }
   }
 }

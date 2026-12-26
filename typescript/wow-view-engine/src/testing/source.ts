@@ -110,7 +110,7 @@ export function memorySource(
   const clock = options.now;
   const units = options.timeUnits;
   return {
-    paged: asked =>
+    paged: (asked, callOptions) =>
       settled(() => {
         checkPagedBudget(asked);
         const query = atNow(asked, clock, units);
@@ -120,28 +120,37 @@ export function memorySource(
         const list = matched.slice(start, start + size).map(projected(query));
         // A total of `none` is none, as the service answers it; any other
         // the memory counts whole, so it is always exact.
-        return query.total === 'none'
-          ? { total: null, exact: false, list }
-          : { total: matched.length, exact: true, list };
+        const result =
+          query.total === 'none'
+            ? { total: null, exact: false, list }
+            : { total: matched.length, exact: true, list };
+        callOptions?.onFreshness?.('current');
+        return result;
       }),
-    cursor: asked =>
+    cursor: (asked, callOptions) =>
       settled(() => {
         checkCursorBudget(asked);
         const query = atNow(asked, clock, units);
         const matched = matchedIn(table, query.filter, query.sort);
         const start = cursorStart(query.cursor);
         const end = start + (query.size ?? matched.length);
-        return {
+        const result = {
           list: matched.slice(start, end).map(projected(query)),
           nextCursor: end < matched.length ? String(end) : null,
         };
+        callOptions?.onFreshness?.('current');
+        return result;
       }),
-    aggregate: asked =>
+    aggregate: (asked, callOptions) =>
       settled(() => {
         checkAggregationBudget(asked);
         // Keyed by the moment asked about, not by the words 「晚于现在」.
         const query = atNow(asked, clock, units);
-        if (!options.remember) return { rows: aggregateOver(table, query) };
+        if (!options.remember) {
+          const result = { rows: aggregateOver(table, query) };
+          callOptions?.onFreshness?.('current');
+          return result;
+        }
         const key = JSON.stringify(query);
         let answer = answers.get(key);
         if (!answer) {
@@ -149,7 +158,9 @@ export function memorySource(
           if (answers.size >= MEMO_LIMIT) answers.clear();
           answers.set(key, answer);
         }
-        return { rows: structuredClone(answer) };
+        const result = { rows: structuredClone(answer) };
+        callOptions?.onFreshness?.('current');
+        return result;
       }),
   };
 }

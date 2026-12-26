@@ -1566,6 +1566,9 @@ interface RadarSpec {
 }
 
 // @public
+type ReadFreshness = 'current' | 'rebuilding' | 'behind' | 'unknown';
+
+// @public
 interface RecordAction {
     available?(row: RecordRow, context: ActionContext): Availability;
     changesAt?(row: RecordRow, context: ActionContext): Date | null | undefined;
@@ -1813,6 +1816,7 @@ type SortDirectionName = SortDirection;
 
 // @public
 interface SourceOptions {
+    readonly onFreshness?: (freshness: ReadFreshness) => void;
     readonly signal?: AbortSignal;
 }
 

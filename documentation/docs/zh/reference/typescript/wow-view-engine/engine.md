@@ -84,7 +84,7 @@ export interface ViewResource {
 
 `ViewSource` 是一条 Wow 查询路由的读取，用 wow-client 自己的形状，所以任何 `QueryModelClient`（生成的 `…SnapshotQueryClient`、数据集的 `DatasetClient.dataset(…)`）原样就是来源，不用适配；别的后端或测试可以手写一个（测试用 [`/testing` 的 `memorySource`](./testing#api-memorySource)）。
 
-- 每次读取都带 `options.signal`（`SourceOptions`，即 `{ readonly signal?: AbortSignal }`）：有更新的读取取代这一个、或发起它的视图被释放时，它被 abort。手写的来源把它转给自己的请求。
+- 每次读取都带 `SourceOptions`（`{ readonly signal?: AbortSignal; readonly onFreshness?: (freshness: ReadFreshness) => void }`）。有更新的读取取代这一个、或发起它的视图被释放时，`options.signal` 会被 abort，手写的来源应把它转给自己的请求。`options.onFreshness` 报告本次查询结果的新鲜度（`current`、`rebuilding`、`behind` 或 `unknown`）：Wow 查询客户端从 `Wow-Freshness` 响应头回调它，`/testing` 的 `memorySource` 报告 `current`，没有调用它的来源会按 `unknown` 处理。引擎把一次视图执行的所有查询（分页、汇总、总计、拆分补查、看板各栏与计数）按优先级（`behind > rebuilding > unknown > current`）合并，只要结果不是 `current`，就在结果 `issues` 中带出对应的 `runtime.freshness.*` 告警。
 - 行是 `object`：客户端的记录类型是接口，引擎经字段的路径与类型读每个值，而不是信任行类型。
 - `describe` 可选：来源的能力描述。引擎在第一个视图运行前读一次，按它收窄每份定义、取它的限额，之后按自己的节奏复查；带着已有版本问时，没变就答 `notModified`。wow-client 查询客户端自己的 `describe` 就是它。不提供时，视图只凭定义和缺省限额运行。
 - `readsNumberExactly` 可选：来源是否精确读取该字段的数值；wow-client 的查询客户端回答它，外层包装像转发 `describe` 一样转发它。

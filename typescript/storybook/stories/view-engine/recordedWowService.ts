@@ -126,7 +126,9 @@ export function installRecordedWowService(
     return Response.json(answer, {
       status,
       headers:
-        status === 200 ? {} : { 'Content-Type': 'application/problem+json' },
+        status === 200
+          ? { 'Wow-Freshness': 'current' }
+          : { 'Content-Type': 'application/problem+json' },
     });
   };
   return () => {

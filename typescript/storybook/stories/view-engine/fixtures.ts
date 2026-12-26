@@ -782,9 +782,9 @@ function behavingSource(
   };
 
   return {
-    paged: query => answer(() => source.paged(query)),
-    cursor: query => answer(() => source.cursor(query)),
-    aggregate: async query => {
+    paged: (query, options) => answer(() => source.paged(query, options)),
+    cursor: (query, options) => answer(() => source.cursor(query, options)),
+    aggregate: async (query, options) => {
       aggregateCalls.current += 1;
       if (behaviour === 'no-aggregate') return refuseAggregate();
       const held = aggregateGate;
@@ -792,7 +792,7 @@ function behavingSource(
         held.notify();
         await held.promise;
       }
-      return answer(() => source.aggregate(query));
+      return answer(() => source.aggregate(query, options));
     },
   };
 }
@@ -828,13 +828,14 @@ export function storyExportSource(
   const source = storySource('data');
   return {
     ...source,
-    paged: async query => {
-      if (query.pagination?.size !== exportPageSize) return source.paged(query);
+    paged: async (query, options) => {
+      if (query.pagination?.size !== exportPageSize)
+        return source.paged(query, options);
       if (behaviour === 'failing')
         throw new ViewStoreError('UNAVAILABLE', '仓储服务暂时不可用');
       // Long enough to read the bar, short enough that nobody waits for it.
-      await delay(1_200);
-      return source.paged(query);
+      await delay(1_200, options?.signal);
+      return source.paged(query, options);
     },
   };
 }

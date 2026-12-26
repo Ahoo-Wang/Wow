@@ -689,7 +689,10 @@ describe('what is said is about what is drawn', () => {
       row({ day: D1, shop: 'B', region: 'East' }, 'JPY', 2000),
     ];
     const source = testSource({
-      aggregate: vi.fn(() => Promise.resolve({ rows: rows })),
+      aggregate: vi.fn((_query, options) => {
+        options?.onFreshness?.('current');
+        return Promise.resolve({ rows: rows });
+      }),
     });
     const engine = new ViewEngine({
       resources: resourcesOf([definition()], () => source),
@@ -819,7 +822,10 @@ describe('what is said is about what is drawn', () => {
   it('says a rest it could not have only once the chart that folds it is drawn', async () => {
     const aggregate = vi
       .fn()
-      .mockResolvedValueOnce({ rows: SHOPS })
+      .mockImplementationOnce((_query, options) => {
+        options?.onFreshness?.('current');
+        return Promise.resolve({ rows: SHOPS });
+      })
       .mockRejectedValueOnce(new Error('rest refused'));
     const { runtime } = await opened(STACK, aggregate);
     const codes = () =>
@@ -1024,7 +1030,10 @@ describe('the result in its table', () => {
 
   it('is not said again where the draft’s own validation refuses the shape', async () => {
     const source = testSource({
-      aggregate: vi.fn(() => Promise.resolve({ rows: ROWS })),
+      aggregate: vi.fn((_query, options) => {
+        options?.onFreshness?.('current');
+        return Promise.resolve({ rows: ROWS });
+      }),
     });
     const engine = new ViewEngine({
       resources: resourcesOf([definition()], () => source),
@@ -1070,7 +1079,10 @@ describe('the result in its table', () => {
       row({ day: D1, shop: 'B' }, 'JPY', 2000),
     ];
     const source = testSource({
-      aggregate: vi.fn(() => Promise.resolve({ rows: rows })),
+      aggregate: vi.fn((_query, options) => {
+        options?.onFreshness?.('current');
+        return Promise.resolve({ rows: rows });
+      }),
     });
     const engine = new ViewEngine({
       resources: resourcesOf([definition()], () => source),
@@ -1140,7 +1152,10 @@ describe('the result in its table', () => {
       row({ day: D1, shop: 'B' }, 'USD', 20),
     ];
     const source = testSource({
-      aggregate: vi.fn(() => Promise.resolve({ rows: rows })),
+      aggregate: vi.fn((_query, options) => {
+        options?.onFreshness?.('current');
+        return Promise.resolve({ rows: rows });
+      }),
     });
     const engine = new ViewEngine({
       resources: resourcesOf([definition()], () => source),
@@ -1185,7 +1200,10 @@ describe('the result in its table', () => {
 
   it('is a warning about the rows: the view still runs and still saves', async () => {
     const source = testSource({
-      aggregate: vi.fn(() => Promise.resolve({ rows: ROWS })),
+      aggregate: vi.fn((_query, options) => {
+        options?.onFreshness?.('current');
+        return Promise.resolve({ rows: ROWS });
+      }),
     });
     const store = new MemoryViewStore({
       instances: [
@@ -1238,7 +1256,10 @@ describe('the result in its table', () => {
 
   it('draws the table in the pie’s place, each row in its own currency, and says why', async () => {
     const source = testSource({
-      aggregate: vi.fn(() => Promise.resolve({ rows: ROWS })),
+      aggregate: vi.fn((_query, options) => {
+        options?.onFreshness?.('current');
+        return Promise.resolve({ rows: ROWS });
+      }),
     });
     const engine = new ViewEngine({
       resources: resourcesOf([definition()], () => source),

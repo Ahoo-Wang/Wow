@@ -524,6 +524,9 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | Code | Default wording |
 |---|---|
 | `runtime.dataset.unavailable` | This dataset is currently updating or initializing. Please try again in a moment. |
+| `runtime.freshness.behind` | This data is behind recent changes and may not show the latest updates. |
+| `runtime.freshness.rebuilding` | This data is rebuilding; results may be incomplete or out of date until it finishes. |
+| `runtime.freshness.unknown` | Freshness of this data could not be confirmed; results may not be up to date. |
 | `runtime.kanban.counts-unavailable` | The lane counts could not be fetched, so each lane shows only the cards loaded. |
 | `runtime.kanban.lanes-folded` | {count} lanes are folded away, and their records are not shown. |
 | `runtime.kind.not-declared` | {definition} does not offer a {kind} view. |

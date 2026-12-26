@@ -33,6 +33,11 @@ import type {
   RecordViewConfig,
 } from '../model/index.js';
 import { isCalledOff } from './failure/failures.js';
+import {
+  FreshnessCollector,
+  freshnessFromIssues,
+  replaceFreshnessIssue,
+} from './freshness.js';
 import type { ProjectedView } from './source.js';
 import type { KernelContext } from './execute.js';
 
@@ -73,16 +78,29 @@ export async function executeKanban(
 ): Promise<ProjectedView> {
   const { definition, kinds, source } = context;
   const counts = compileKanbanCounts(definition, config, kinds, filterContext);
+  const freshness = new FreshnessCollector();
+  const countsRead = counts ? freshness.prepare(controller.signal) : null;
   const [pages, rows] = await Promise.all([
     Promise.all(
       kanbanLanes(definition, config).map(lane =>
-        lanePage(context, config, lane, null, filterContext, controller),
+        lanePage(
+          context,
+          config,
+          lane,
+          null,
+          filterContext,
+          controller,
+          freshness,
+        ),
       ),
     ),
-    counts
+    counts && countsRead
       ? source
-          .aggregate(counts, { signal: controller.signal })
-          .then(answer => answer.rows)
+          .aggregate(counts, countsRead.options)
+          .then(answer => {
+            countsRead.settle();
+            return answer.rows;
+          })
           .catch(async (error: unknown) => {
             if (!isCalledOff(error, controller.signal))
               await context.queryFailed('kanban', error);
@@ -112,6 +130,7 @@ export async function executeKanban(
         'note',
       ),
     );
+  issues.push(...freshness.issues());
   return { kind: 'record', view, summaries: null, issues };
 }
 
@@ -138,6 +157,7 @@ export async function executeLanePage(
   const lane = kanbanLanes(definition, config).find(found => found.id === id);
   if (!held?.next || !lane)
     return { kind: 'record', view, summaries: null, issues };
+  const freshness = new FreshnessCollector(freshnessFromIssues(issues));
   const next = await lanePage(
     context,
     config,
@@ -145,6 +165,7 @@ export async function executeLanePage(
     held.next,
     filterContext,
     controller,
+    freshness,
   );
   const appended = appendLane(
     definition,
@@ -160,7 +181,7 @@ export async function executeLanePage(
     kind: 'record',
     view: appended,
     summaries: null,
-    issues,
+    issues: replaceFreshnessIssue(issues, freshness.issues()),
   };
 }
 
@@ -171,6 +192,7 @@ async function lanePage(
   page: RecordPageTarget | null,
   filterContext: FilterCompileContext,
   controller: AbortController,
+  freshness: FreshnessCollector,
 ): Promise<LanePage> {
   const { definition, kinds, source } = context;
   const paging = definition.record?.paging ?? 'paged';
@@ -180,9 +202,11 @@ async function lanePage(
     laneConfig(definition, config, lane),
     { kinds, context: filterContext, page: target },
   );
+  const read = freshness.prepare(controller.signal);
   const answer: PagedList<RecordData> | CursorPage<RecordData> =
     'cursor' in target
-      ? await source.cursor(query, { signal: controller.signal })
-      : await source.paged(query, { signal: controller.signal });
+      ? await source.cursor(query, read.options)
+      : await source.paged(query, read.options);
+  read.settle();
   return { lane, page: answer, index: 'index' in target ? target.index : 1 };
 }

@@ -575,6 +575,7 @@ export type {
   ProjectedBase,
   ProjectedRecord,
   ProjectedView,
+  ReadFreshness,
   SourceOptions,
   ViewSource,
 } from './runtime/source.js';

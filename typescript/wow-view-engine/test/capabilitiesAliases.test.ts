@@ -260,7 +260,7 @@ describe('a field the definition names by an alias', () => {
           { field: 'id', direction: SortDirection.DESC },
         ],
       }),
-      { signal: expect.any(AbortSignal) },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
   });
 
@@ -1187,7 +1187,7 @@ describe('renamed fields across every config and definition member (#10666)', ()
           values: ['open'],
         }),
       }),
-      { signal: expect.any(AbortSignal) },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
 
     paged.mockClear();
@@ -1204,7 +1204,7 @@ describe('renamed fields across every config and definition member (#10666)', ()
           predicate: { field: 'sku', op: FilterOperator.EQ, value: 'SKU-1' },
         },
       }),
-      { signal: expect.any(AbortSignal) },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
   });
 

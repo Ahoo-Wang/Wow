@@ -230,7 +230,7 @@ describe('DataViewRuntime execution', () => {
     expect(recordData(runtime).view.rows).toHaveLength(2);
     expect(source.paged).toHaveBeenCalledWith(
       expect.objectContaining({ pagination: { index: 1, size: 20 } }),
-      { signal: expect.any(AbortSignal) },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
   });
 
@@ -245,7 +245,7 @@ describe('DataViewRuntime execution', () => {
 
     expect(source.cursor).toHaveBeenCalledWith(
       expect.objectContaining({ cursor: null }),
-      { signal: expect.any(AbortSignal) },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
     expect(recordData(runtime).view.paging).toEqual({
       mode: 'cursor',
@@ -448,7 +448,7 @@ describe('DataViewRuntime paging and selection', () => {
 
     expect(source.paged).toHaveBeenLastCalledWith(
       expect.objectContaining({ pagination: { index: 3, size: 20 } }),
-      { signal: expect.any(AbortSignal) },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
     expect(runtime.getSnapshot().selection).toEqual([]);
     expect(recordData(runtime).view.paging).toMatchObject({
@@ -578,7 +578,7 @@ describe('DataViewRuntime paging and selection', () => {
 
     expect(paged).toHaveBeenLastCalledWith(
       expect.objectContaining({ pagination: { index: 3, size: 20 } }),
-      { signal: expect.any(AbortSignal) },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
   });
 
@@ -601,7 +601,7 @@ describe('DataViewRuntime paging and selection', () => {
 
     expect(paged).toHaveBeenLastCalledWith(
       expect.objectContaining({ pagination: { index: 2, size: 20 } }),
-      { signal: expect.any(AbortSignal) },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
     const { result, query } = runtime.getSnapshot();
     expect(query.status).toBe('success');

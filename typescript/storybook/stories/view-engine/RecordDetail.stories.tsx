@@ -61,10 +61,10 @@ function detailSource(
   let failed = false;
   return {
     ...source,
-    paged: async query => {
-      if (query.pagination?.size !== 1) return source.paged(query);
+    paged: async (query, options) => {
+      if (query.pagination?.size !== 1) return source.paged(query, options);
       if (withEvents) {
-        const answer = await source.paged(query);
+        const answer = await source.paged(query, options);
         return {
           ...answer,
           list: answer.list.map(row => withHistory(row as RecordData)),
@@ -81,7 +81,7 @@ function detailSource(
         failed = true;
         throw new Error('连接被重置');
       }
-      return source.paged(query);
+      return source.paged(query, options);
     },
   };
 }

@@ -198,11 +198,12 @@ export function salesSource(rows: LongTableRows): ViewSource {
   return {
     paged: refuse,
     cursor: refuse,
-    aggregate: async query => {
+    aggregate: async (query, options) => {
       const groups = (query.groupBy ?? []).map(group => group.alias);
       if (groups.length === 0) {
         const orders = all.reduce((sum, row) => sum + Number(row.orders), 0);
         const amount = all.reduce((sum, row) => sum + Number(row.amount), 0);
+        options?.onFreshness?.('current');
         return { rows: [{ orders, amount, average: amount / orders }] };
       }
       if (groups.join() !== 'customer,region') return refuse();
@@ -219,6 +220,7 @@ export function salesSource(rows: LongTableRows): ViewSource {
           }
           return 0;
         });
+      options?.onFreshness?.('current');
       return { rows: sorted.slice(0, query.limit ?? sorted.length) };
     },
   };

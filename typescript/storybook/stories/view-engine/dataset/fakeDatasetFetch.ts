@@ -89,6 +89,7 @@ function jsonResponse(
     status,
     headers: {
       'Content-Type': 'application/json',
+      ...(status === 200 ? { 'Wow-Freshness': 'current' } : {}),
       ...headers,
     },
   });

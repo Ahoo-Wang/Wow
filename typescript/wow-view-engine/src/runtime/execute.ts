@@ -14,10 +14,7 @@
 import type { CursorQuery, PagedQuery } from '@ahoo-wang/wow-client/dsl';
 import {
   FIRST_PAGE,
-  OTHER_LANE_ID,
   compileRecord,
-  kanbanLanes,
-  laneConfig,
   compileSummaries,
   projectRecord,
   projectSummaries,
@@ -66,6 +63,11 @@ import {
   type QueryReadOperation,
 } from './failure/failures.js';
 import {
+  FreshnessCollector,
+  pageFreshnessOf,
+  rememberPageFreshness,
+} from './freshness.js';
+import {
   resultIssues,
   type ProjectedView,
   type RecordSource,
@@ -73,11 +75,7 @@ import {
 import { sourceReason } from './failure/sourceReason.js';
 import { deprecatedUses } from './deprecated.js';
 import { executeKanban } from './kanban.js';
-import {
-  aggregationWeight,
-  queryWeight,
-  type QueryWeight,
-} from '../filter/queryWeight.js';
+import { weightIssues } from './admissionWeight.js';
 
 /** Everything an execution needs besides the config itself. @experimental */
 export interface KernelContext {
@@ -118,70 +116,6 @@ export function validateDataConfig(
         ...deprecatedUses(definition.fields, config),
       ];
 }
-
-/**
- * The compiled query weighed as the source's guard weighs it (capabilities.md
- * 4.5, C3): over `maxQueryFilterNodes` nodes, or a node over
- * `maxFilterValues` values, and the source refuses it, so it is refused
- * here first and never sent. Relative times compile to the same shape
- * whenever they are resolved, so any moment will do.
- */
-function weightIssues(
-  context: Pick<KernelContext, 'definition' | 'kinds' | 'limits'>,
-  config: DataViewConfig,
-): Issue[] {
-  const { definition, kinds, limits } = context;
-  const at: FilterCompileContext = { now: WEIGHED_AT, timeZone: 'UTC' };
-  let weight: QueryWeight;
-  try {
-    weight =
-      config.kind === 'record'
-        ? recordWeight(definition, config, kinds, at)
-        : aggregationWeight(
-            compileAnalysis(definition, config, { kinds, context: at, limits }),
-          );
-  } catch {
-    // A compiler that throws on an admitted config is a defect the query
-    // itself will report; the weight has nothing to add to it.
-    return [];
-  }
-  const issues: Issue[] = [];
-  if (weight.nodes > limits.maxQueryFilterNodes)
-    issues.push(
-      issue('runtime.query.too-many-nodes', ['filter'], {
-        count: weight.nodes,
-        max: limits.maxQueryFilterNodes,
-      }),
-    );
-  if (weight.values > limits.maxFilterValues)
-    issues.push(
-      issue('runtime.query.too-many-values', ['filter'], {
-        count: weight.values,
-        max: limits.maxFilterValues,
-      }),
-    );
-  return issues;
-}
-
-function recordWeight(
-  definition: DataViewDefinition,
-  config: RecordViewConfig,
-  kinds: FieldKindRegistry,
-  at: FilterCompileContext,
-): QueryWeight {
-  const page = firstPageOf(definition);
-  if (!page) return { nodes: 0, values: 0 };
-  // A kanban's heaviest question is its「其他」lane, whose `NOT_IN` carries
-  // every option (D83); its counts ask the same tree with the shown ones.
-  const other = kanbanLanes(definition, config).find(
-    lane => lane.id === OTHER_LANE_ID,
-  );
-  const asked = other ? laneConfig(definition, config, other) : config;
-  const query = compileRecord(definition, asked, { kinds, context: at, page });
-  return queryWeight([query.filter]);
-}
-
-const WEIGHED_AT = new Date(0);
 
 /** The first page of the definition's paging mode. */
 export function firstPageOf(
@@ -233,35 +167,45 @@ async function executeRecord(
   });
   const totals = compileSummaries(definition, config, kinds, filterContext);
 
+  const freshness = new FreshnessCollector();
+  const pageRead = freshness.prepare(controller.signal);
+  const summaryRead = totals ? freshness.prepare(controller.signal) : null;
+
   const [result, rows] = await Promise.all([
     'cursor' in target
-      ? source.cursor(query as CursorQuery, { signal: controller.signal })
-      : source.paged(query as PagedQuery, { signal: controller.signal }),
+      ? source.cursor(query as CursorQuery, pageRead.options)
+      : source.paged(query as PagedQuery, pageRead.options),
     // A failed summary query costs the summary row's scope, never the page
     // itself — and the downgrade is reported rather than absorbed, below.
-    totals
+    totals && summaryRead
       ? attempt(
           context,
           'summaries',
           controller,
-          source
-            .aggregate(totals, { signal: controller.signal })
-            .then(answer => answer.rows),
+          source.aggregate(totals, summaryRead.options).then(answer => {
+            summaryRead.settle();
+            return answer.rows;
+          }),
         )
       : null,
   ]);
+  const pageLevel = pageRead.settle();
 
   const index = 'index' in target ? target.index : 1;
   const view = projectRecord(definition, config, result, {
     pageIndex: index,
     limits: context.limits,
   });
+  rememberPageFreshness(view, pageLevel);
   const summaries = summaryRow(context, config, result.list, rows);
   return {
     kind: 'record',
     view,
     summaries,
-    issues: summaries?.over === 'page' ? [summaryDowngraded()] : [],
+    issues: [
+      ...(summaries?.over === 'page' ? [summaryDowngraded()] : []),
+      ...freshness.issues(),
+    ],
   };
 }
 
@@ -287,16 +231,20 @@ export async function executeSummaries(
   };
   const { definition, kinds, source } = context;
   const totals = compileSummaries(definition, config, kinds, filterContext);
-  const rows = totals
-    ? await attempt(
-        context,
-        'summaries',
-        controller,
-        source
-          .aggregate(totals, { signal: controller.signal })
-          .then(answer => answer.rows),
-      )
-    : null;
+  const freshness = new FreshnessCollector(pageFreshnessOf(view));
+  const summaryRead = totals ? freshness.prepare(controller.signal) : null;
+  const rows =
+    totals && summaryRead
+      ? await attempt(
+          context,
+          'summaries',
+          controller,
+          source.aggregate(totals, summaryRead.options).then(answer => {
+            summaryRead.settle();
+            return answer.rows;
+          }),
+        )
+      : null;
   const summaries = summaryRow(
     context,
     config,
@@ -307,7 +255,10 @@ export async function executeSummaries(
     kind: 'record',
     view,
     summaries,
-    issues: summaries?.over === 'page' ? [summaryDowngraded()] : [],
+    issues: [
+      ...(summaries?.over === 'page' ? [summaryDowngraded()] : []),
+      ...freshness.issues(),
+    ],
   };
 }
 
@@ -385,19 +336,25 @@ async function executeAnalysis(
   const query = compileAnalysis(definition, config, asked);
   const totalsQuery = compileAnalysisTotals(definition, config, asked);
 
+  const freshness = new FreshnessCollector();
+  const mainRead = freshness.prepare(controller.signal);
+  const totalsRead = totalsQuery ? freshness.prepare(controller.signal) : null;
+
   const [answer, totals] = await Promise.all([
-    source.aggregate(query, { signal: controller.signal }),
-    totalsQuery
+    source.aggregate(query, mainRead.options),
+    totalsQuery && totalsRead
       ? attempt(
           context,
           'totals',
           controller,
-          source
-            .aggregate(totalsQuery, { signal: controller.signal })
-            .then(result => result.rows),
+          source.aggregate(totalsQuery, totalsRead.options).then(result => {
+            totalsRead.settle();
+            return result.rows;
+          }),
         )
       : null,
   ]);
+  mainRead.settle();
   const rows = answer.rows;
 
   const projected = projectAnalysis(definition, config, rows, {
@@ -417,28 +374,34 @@ async function executeAnalysis(
   // rows' currencies refuse still asks: a chart edit that lifts the refusal
   // (the stack turned off) draws the split at once, and needs its rest.
   const unfit = chartAsTable(definition, config);
-  const whole =
+  const wholeRead =
     !unfit && foldsSplit(config, projected.rows)
-      ? await source
-          .aggregate(
-            compileAnalysis(
-              definition,
-              splitWholeConfig(definition, config, limits),
-              { kinds, context: filterContext, limits },
-            ),
-            { signal: controller.signal },
-          )
-          .then(
-            result => ({ rows: result.rows }),
-            async (error: unknown) => {
-              // The host is told what failed, as `attempt` tells it, unless
-              // the request it rode with was called off.
-              if (!isCalledOff(error, controller.signal))
-                await context.queryFailed('split', error);
-              return { reason: await sourceReason(error) };
-            },
-          )
+      ? freshness.prepare(controller.signal)
       : null;
+  const whole = wholeRead
+    ? await source
+        .aggregate(
+          compileAnalysis(
+            definition,
+            splitWholeConfig(definition, config, limits),
+            { kinds, context: filterContext, limits },
+          ),
+          wholeRead.options,
+        )
+        .then(
+          result => {
+            wholeRead.settle();
+            return { rows: result.rows };
+          },
+          async (error: unknown) => {
+            // The host is told what failed, as `attempt` tells it, unless
+            // the request it rode with was called off.
+            if (!isCalledOff(error, controller.signal))
+              await context.queryFailed('split', error);
+            return { reason: await sourceReason(error) };
+          },
+        )
+    : null;
   const view =
     whole && 'rows' in whole
       ? projectAnalysis(definition, config, rows, {
@@ -468,6 +431,7 @@ async function executeAnalysis(
       ]),
       ...howDrawn(config, view, unfit),
       ...outOfReachIssues(config, filterContext),
+      ...freshness.issues(),
     ],
   };
 }

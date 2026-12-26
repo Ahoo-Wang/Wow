@@ -295,6 +295,7 @@ Every name `@ahoo-wang/wow-view-engine` exports, with its kind and the first sen
 | `QueryStatus` | type | Where a view's query stands. | — |
 | `RadarData` | interface | What a radar chart draws: one profile per item across its metrics. | — |
 | `RadarSpec` | interface | A radar: several metrics per group as one closed shape, an axis per metric each on its own scale — the outline of each group against the others. | — |
+| `ReadFreshness` | type | How fresh a read answer is, in the same wire vocabulary as `@ahoo-wang/wow-client`'s `ReadFreshness`. | — |
 | `ReadOptions` | interface | What every read of a store takes: the signal that cancels it. | — |
 | `RecordAction` | interface | One declared command on a record. | [Host Wiring](./host#api-actions) |
 | `RecordActions` | type | A binding's declared actions, as `actions()` hands them back. | — |
@@ -352,7 +353,7 @@ Every name `@ahoo-wang/wow-view-engine` exports, with its kind and the first sen
 | `SizedPanel` | type | A dashboard panel whose layout gives only its size, for `inRows`. | — |
 | `SnapshotSourceOptions` | interface | Options for `snapshotSource`. | — |
 | `SortDirectionName` | type | Sort direction as stored in a config: Wow's `SortDirection` values. | — |
-| `SourceOptions` | interface | What every read of a source takes: the signal that cancels it. | — |
+| `SourceOptions` | interface | What every read of a source takes: the signal that cancels it, and an optional callback that reports how fresh the answer is. | — |
 | `SourceScope` | type | A mandatory filter injected into every query of a `scopedSource`, either static or evaluated per call. | — |
 | `StoreOperation` | type | A `ViewStore` method, as the engine called it. | — |
 | `StoredDatasetWording` | interface | A dataset's wording as stored, and the revision a write expects. | — |

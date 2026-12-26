@@ -524,6 +524,9 @@ export type IssuePath = (string | number)[];
 | 代码 | 默认措辞 |
 |---|---|
 | `runtime.dataset.unavailable` | 数据正在同步或初始化中，请稍后重试。 |
+| `runtime.freshness.behind` | 这份数据落后于最新变更，可能还没反映最近的更新。 |
+| `runtime.freshness.rebuilding` | 这份数据正在重建中，完成前结果可能不完整或不是最新的。 |
+| `runtime.freshness.unknown` | 无法确认这份数据是否最新，结果可能落后于当前状态。 |
 | `runtime.kanban.counts-unavailable` | 各栏的条数没取到，栏头只写已载入的张数。 |
 | `runtime.kanban.lanes-folded` | 收起了 {count} 栏，其中的记录没有显示。 |
 | `runtime.kind.not-declared` | {definition} 不提供 {kind} 视图。 |

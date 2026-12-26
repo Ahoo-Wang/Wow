@@ -93,13 +93,17 @@ describe('DataWorkbench export', () => {
     return {
       held,
       source: testSource({
-        paged: vi.fn(() => {
+        paged: vi.fn((_query, options) => {
           if (!opened) {
             opened = true;
+            options?.onFreshness?.('current');
             return Promise.resolve(answer);
           }
           return new Promise<PagedList<RecordData>>(resolve =>
-            held.push(() => resolve(answer)),
+            held.push(() => {
+              options?.onFreshness?.('current');
+              resolve(answer);
+            }),
           );
         }),
       }),

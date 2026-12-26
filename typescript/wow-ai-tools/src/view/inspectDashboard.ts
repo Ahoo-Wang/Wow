@@ -62,6 +62,46 @@ const MAX_PANEL_ANALYSIS_ROWS = 5;
 const MAX_PANEL_RECORD_ROWS = 3;
 const MAX_PANEL_LANES = 6;
 
+const FRESHNESS_ISSUE_CODES: ReadonlySet<string> = new Set([
+  'runtime.freshness.behind',
+  'runtime.freshness.rebuilding',
+  'runtime.freshness.unknown',
+]);
+
+/**
+ * When every ready view panel on a multi-panel dashboard carries the exact
+ * same freshness warning, lift it once to board-level `issues` instead of
+ * repeating ~88 bytes per panel across up to 24 panels.
+ */
+function uniformPanelFreshnessCode(
+  snap: ReturnType<DashboardSurfaceBinding['runtime']['getSnapshot']>,
+): string | null {
+  let readyCount = 0;
+  let shared: string | null = null;
+  for (const panelState of snap.panels) {
+    if (panelState.panel.kind !== 'view') continue;
+    if (panelState.waiting || !panelState.runtime) continue;
+    const childSnap = panelState.runtime.getSnapshot();
+    if (
+      panelState.issues.some(found => found.severity === 'error') ||
+      childSnap.query.status !== 'success'
+    ) {
+      continue;
+    }
+    readyCount += 1;
+    const code =
+      panelState.issues.find(found => FRESHNESS_ISSUE_CODES.has(found.code))
+        ?.code ?? null;
+    if (code === null) return null;
+    if (shared === null) {
+      shared = code;
+    } else if (shared !== code) {
+      return null;
+    }
+  }
+  return readyCount >= 2 ? shared : null;
+}
+
 export interface BuildDashboardInspectOptions {
   readonly base: ViewInspectBase;
   readonly binding: DashboardSurfaceBinding;
@@ -397,6 +437,9 @@ export function buildDashboardInspect({
   const fixedScopeSummary = [...projected.fixedScopeSummary];
 
   const includeData = include.has('data');
+  const sharedFreshness = include.has('panels')
+    ? uniformPanelFreshnessCode(snap)
+    : null;
   const panels = include.has('panels')
     ? snap.panels.map(panelState => {
         const panel = panelState.panel;
@@ -437,7 +480,13 @@ export function buildDashboardInspect({
         const panelIssues =
           !panelState.runtime && status === 'loading'
             ? []
-            : summarizeIssues(panelState.issues);
+            : summarizeIssues(
+                sharedFreshness && status === 'ready'
+                  ? panelState.issues.filter(
+                      found => found.code !== sharedFreshness,
+                    )
+                  : panelState.issues,
+              );
         const mode = 'owned' in panel && panel.owned ? 'owned' : 'saved';
         const definitionId =
           'owned' in panel && panel.owned
@@ -500,7 +549,15 @@ export function buildDashboardInspect({
       })
     : undefined;
 
-  const issues = summarizeIssues(boardFindings(snap));
+  const boardIssues = summarizeIssues(boardFindings(snap));
+  const issues =
+    sharedFreshness &&
+    !boardIssues.some(found => found.code === sharedFreshness)
+      ? [
+          ...boardIssues,
+          { severity: 'warning', code: sharedFreshness, path: '' },
+        ]
+      : boardIssues;
 
   const panelDetail = panelId
     ? buildDashboardPanelDetail(
