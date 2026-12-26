@@ -40,6 +40,19 @@ dependencies {
     testImplementation(libs.json.schema.validator)
     // The shape matrix's build column (#7613): what the build accepts is what the start and every read take.
     testImplementation(project(":manifest-tools"))
+    // GeneratedCorpusTest compiles the fixtures it generates (#10368).
+    testImplementation(libs.kotlin.compile.testing)
+}
+
+// The compile-testing harness (kctfork) brings the KSP it was built against; every KSP artifact is the catalog's, as in
+// the compiler's tests, so the test class path holds one release of it.
+configurations.configureEach {
+    resolutionStrategy.eachDependency {
+        if (requested.group == "com.google.devtools.ksp") {
+            useVersion(libs.versions.ksp.get())
+            because("KSP's artifacts are one release")
+        }
+    }
 }
 
 // DocumentedQueriesTest reads the query examples of the user documentation, the skills and the READMEs: declare them
