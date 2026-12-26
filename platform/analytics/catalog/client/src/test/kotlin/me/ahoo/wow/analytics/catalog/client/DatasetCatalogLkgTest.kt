@@ -21,8 +21,8 @@ import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.dataset.QueryDatasets
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -104,7 +104,7 @@ class DatasetCatalogLkgTest {
                     client = failingClient,
                 )
                 cold.initialSync()
-                coldDatasets[AggregateType("shop", "orders")].assert().describedAs(label).isNull()
+                coldDatasets[DatasetName.of("shop", "orders")].assert().describedAs(label).isNull()
                 val health = datasetCatalogHealth(cold)
                 health.status.assert().describedAs(label).isEqualTo(Status.DOWN)
                 health.details["servingLkg"].assert().describedAs(label).isEqualTo(false)
@@ -119,7 +119,7 @@ class DatasetCatalogLkgTest {
                 client = failingClient,
             )
             same.initialSync()
-            sameDatasets[AggregateType("shop", "orders")].assert().isNotNull()
+            sameDatasets[DatasetName.of("shop", "orders")].assert().isNotNull()
             val sameHealth = datasetCatalogHealth(same)
             sameHealth.status.assert().isEqualTo(Status("DEGRADED"))
             sameHealth.details["servingLkg"].assert().isEqualTo(true)
@@ -188,7 +188,7 @@ class DatasetCatalogLkgTest {
                 client = failingClient,
             )
             renamed.initialSync()
-            renamedDatasets[AggregateType("shop", "orders")].assert().isNull()
+            renamedDatasets[DatasetName.of("shop", "orders")].assert().isNull()
             val health = datasetCatalogHealth(renamed)
             health.status.assert().isEqualTo(Status.DOWN)
             health.details["servingLkg"].assert().isEqualTo(false)
@@ -217,6 +217,45 @@ class DatasetCatalogLkgTest {
             val event = warns.single()
             event.formattedMessage.assert().doesNotContain(marker).contains("line 1, column ")
             event.throwableProxy.assert().isNull()
+        } finally {
+            logger.detachAppender(appender)
+        }
+    }
+
+    @Test
+    fun `cold start skips LKG snapshot entries with invalid dataset names and serves valid ones`(
+        @TempDir tempDir: Path,
+    ): Unit = runBlocking {
+        val options = canaryOptions(tempDir.resolve("catalog-lkg.json"))
+        val lkgFile = DatasetCatalogLkgStore.pathFor(options.lkgPath!!, options)
+        val valid = canaryFeed().datasets.single()
+        val invalid = valid.copy(name = "shop.1bad", context = "shop", dataset = "1bad")
+        DatasetCatalogLkgStore(lkgFile).save(
+            LkgSnapshot(
+                channel = options.channel,
+                cursor = 42L,
+                savedAt = savedAt,
+                datasets = listOf(invalid, valid),
+            ),
+        )
+        val logger = LoggerFactory.getLogger(DatasetCatalogSubscriber::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        try {
+            val coldDatasets = QueryDatasets()
+            val cold = DatasetCatalogSubscriber(
+                coldDatasets,
+                options,
+                launch = testCatalogLaunch,
+                client = failingClient,
+            )
+            cold.initialSync()
+            cold.servingLkg.assert().isTrue()
+            cold.appliedCount.assert().isEqualTo(1)
+            coldDatasets[DatasetName.of("shop", "orders")].assert().isNotNull()
+            appender.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
+                .any { "no valid dataset" in it && "1bad" !in it }
+                .assert().isTrue()
         } finally {
             logger.detachAppender(appender)
         }

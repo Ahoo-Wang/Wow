@@ -17,8 +17,8 @@ package me.ahoo.wow.analytics.catalog.client
 
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
 import org.junit.jupiter.api.Test
@@ -27,7 +27,7 @@ import java.util.concurrent.atomic.AtomicReference
 /** Pins the wire contract for minimal `RETIRED` withdrawal tombstones on [DatasetCatalogSubscriber]. */
 class DatasetCatalogWithdrawalTest {
     private fun fileDataset(name: String, title: String = "From File"): QueryDataset =
-        QueryDataset.of(AggregateType("shop", name)) {
+        QueryDataset.of(DatasetName.of("shop", name)) {
             tenant("tenant_id")
             title(title)
             field("tenant_id") {}
@@ -68,8 +68,8 @@ class DatasetCatalogWithdrawalTest {
                 )
                 val subscriber = DatasetCatalogSubscriber(datasets, options, launch = testCatalogLaunch)
                 subscriber.sync().assert().isEqualTo(2)
-                datasets[AggregateType("shop", "orders")]!!.title.assert().isEqualTo("Orders v1")
-                datasets[AggregateType("shop", "catalog_only")].assert().isNotNull()
+                datasets[DatasetName.of("shop", "orders")]!!.title.assert().isEqualTo("Orders v1")
+                datasets[DatasetName.of("shop", "catalog_only")].assert().isNotNull()
 
                 val withdrawalFeed = feedJson(
                     2000L,
@@ -78,8 +78,8 @@ class DatasetCatalogWithdrawalTest {
                 )
                 responseBody.set(withdrawalFeed)
                 subscriber.sync().assert().isEqualTo(2)
-                datasets[AggregateType("shop", "orders")]!!.title.assert().isEqualTo("From File")
-                datasets[AggregateType("shop", "catalog_only")].assert().isNull()
+                datasets[DatasetName.of("shop", "orders")]!!.title.assert().isEqualTo("From File")
+                datasets[DatasetName.of("shop", "catalog_only")].assert().isNull()
             }
         }
 }

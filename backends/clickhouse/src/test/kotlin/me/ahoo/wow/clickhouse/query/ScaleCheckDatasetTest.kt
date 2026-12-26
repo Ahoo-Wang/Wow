@@ -15,12 +15,12 @@ package me.ahoo.wow.clickhouse.query
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.clickhouse.sink.SinkFixtures
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.StateManifest
-import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetFiles
 import me.ahoo.wow.query.engine.QueryEngine
 import me.ahoo.wow.query.memory.InMemoryDatasetStorage
@@ -49,7 +49,7 @@ class ScaleCheckDatasetTest {
         val file = Path.of(checkNotNull(System.getProperty(PROPERTY)) { "The build sets $PROPERTY." })
         // Where measure.sh copies it: the node's dataset directory.
         Files.copy(file, config.resolve("wow").resolve("dataset").createDirectories().resolve(file.fileName))
-        val name = QueryDataset.nameOf(file.nameWithoutExtension)
+        val name = DatasetName.parse(file.nameWithoutExtension)
         val datasets = QueryDatasetFiles(config).loadAll(listOf(name))
         // A node of the benchmark's account, as the dataset is bound to it. Its table is read in memory, and what the
         // table holds is told by the ClickHouse dataset backend's sources, which know the account's Sink tables and

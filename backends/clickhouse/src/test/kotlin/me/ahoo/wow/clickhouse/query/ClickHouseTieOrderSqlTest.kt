@@ -14,10 +14,10 @@
 package me.ahoo.wow.clickhouse.query
 
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.clickhouse.ClickHouseColumn
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.GroupWindow
@@ -106,7 +106,7 @@ class ClickHouseTieOrderSqlTest {
         )
 
         fun dataset(identity: Boolean, rankType: QueryValueType): QueryDataset =
-            QueryDataset.of(AggregateType("bi", "ranks")) {
+            QueryDataset.of(DatasetName.of("bi", "ranks")) {
                 tenant("tenant_id")
                 if (identity) identity("id")
                 storage(WowJson.mapper.createObjectNode().put("table", "bi.ranks"))

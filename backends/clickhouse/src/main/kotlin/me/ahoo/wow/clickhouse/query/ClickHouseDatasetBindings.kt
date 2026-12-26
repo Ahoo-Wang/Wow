@@ -109,7 +109,7 @@ class ClickHouseDatasetBindings @InternalWowApi constructor(
             onBeforeRead = ::checkServerVersionOnce,
         )
         val relations = ClickHouseDatasetRelations(
-            dataset = key.name,
+            dataset = key.datasetName,
             ttl = options.metadataTtl,
             isSinkRemoved = isSinkRemoved,
             load = reader::read,

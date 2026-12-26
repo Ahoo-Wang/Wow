@@ -17,8 +17,8 @@ package me.ahoo.wow.analytics.catalog.client
 
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetChange
 import me.ahoo.wow.query.dataset.QueryDatasetListener
@@ -39,7 +39,7 @@ import java.time.ZoneOffset
  */
 class DatasetCatalogProtectionTest {
     private fun fileDataset(name: String, title: String = "From File"): QueryDataset =
-        QueryDataset.of(AggregateType("shop", name)) {
+        QueryDataset.of(DatasetName.of("shop", name)) {
             tenant("tenant_id")
             title(title)
             field("tenant_id") {}
@@ -71,7 +71,7 @@ class DatasetCatalogProtectionTest {
         ),
     )
 
-    private val orders = AggregateType("shop", "orders")
+    private val orders = DatasetName.of("shop", "orders")
 
     private fun following(
         datasets: QueryDatasets,
@@ -331,10 +331,10 @@ class DatasetCatalogProtectionTest {
         @TempDir tempDir: Path,
     ): Unit = runBlocking {
         val lkg = tempDir.resolve("lkg.json")
-        val unknownFieldName = AggregateType("shop", "with_props")
-        val unknownSensitiveName = AggregateType("shop", "with_strategy")
-        val collisionFieldName = AggregateType("shop", "with_collision")
-        val metricFilterName = AggregateType("shop", "with_metric_filter")
+        val unknownFieldName = DatasetName.of("shop", "with_props")
+        val unknownSensitiveName = DatasetName.of("shop", "with_strategy")
+        val collisionFieldName = DatasetName.of("shop", "with_collision")
+        val metricFilterName = DatasetName.of("shop", "with_metric_filter")
         fun doc(dataset: String, fields: String, metrics: String = "[]") = """
             {"name":"shop.$dataset","context":"shop","dataset":"$dataset","scope":{"tenant":"tenant_id"},
              "storage":{"backend":"clickhouse","table":"wow_datasets.$dataset"},

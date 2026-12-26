@@ -15,9 +15,9 @@ package me.ahoo.wow.clickhouse.query
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
@@ -72,7 +72,7 @@ class ClickHouseWriteOnlyDatasetTest {
     }
 
     private fun dataset(vararg fields: Pair<String, QueryValueType>): QueryDataset =
-        QueryDataset.of(AggregateType("crm", "vault_rows")) {
+        QueryDataset.of(DatasetName.of("crm", "vault_rows")) {
             tenant("tenant_id")
             identity("aggregate_id")
             storage(WowJson.mapper.createObjectNode().put("table", "$database.$table"))

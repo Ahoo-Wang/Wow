@@ -31,6 +31,7 @@ import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.Projection
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.backend.QueryBackendStorages
 import me.ahoo.wow.query.dataset.DatasetAccessSourceRole
@@ -132,7 +133,7 @@ class ClickHouseMaskedNonFiniteAccessTest {
         )
     }
 
-    private fun maskedDataset(): QueryDataset = QueryDataset.of(AggregateType("analytics", "ch_mask_nan")) {
+    private fun maskedDataset(): QueryDataset = QueryDataset.of(DatasetName.of("analytics", "ch_mask_nan")) {
         tenant("tenant_id")
         identity("order_id")
         lineage(QueryDatasetLineage.NONE)

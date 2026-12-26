@@ -14,8 +14,8 @@
 package me.ahoo.wow.clickhouse.query
 
 import kotlinx.coroutines.runBlocking
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.QueryValueKind
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.clickhouse.ClickHouseColumn
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
@@ -57,7 +57,7 @@ internal object ClickHouseQueryFixtures {
         ),
     )
 
-    val DATASET: QueryDataset = QueryDataset.of(AggregateType("bi", "orders")) {
+    val DATASET: QueryDataset = QueryDataset.of(DatasetName.of("bi", "orders")) {
         tenant("tenant_id")
         owner("owner_id")
         space("space_id")
@@ -117,7 +117,7 @@ internal object ClickHouseQueryFixtures {
         clock: () -> Long = System::nanoTime,
         isSinkRemoved: suspend () -> Boolean = { false },
         load: suspend () -> ClickHouseDatasetRelation = { ClickHouseDatasetRelation(TABLE) },
-    ): ClickHouseDatasetRelations = ClickHouseDatasetRelations(dataset.name, ttl, clock, isSinkRemoved, load)
+    ): ClickHouseDatasetRelations = ClickHouseDatasetRelations(dataset.datasetName, ttl, clock, isSinkRemoved, load)
 
     fun adapter(
         dataset: QueryDataset = DATASET,

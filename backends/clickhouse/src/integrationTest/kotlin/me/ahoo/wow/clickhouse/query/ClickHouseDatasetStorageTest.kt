@@ -19,7 +19,6 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.CursorQuery
 import me.ahoo.wow.api.query.EqualFilter
@@ -32,6 +31,7 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.TotalMode
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.cursor
 import me.ahoo.wow.query.backend.list
@@ -253,7 +253,7 @@ class ClickHouseDatasetStorageTest {
             .field(QueryField("amount")).assert().isNotNull()
         assertThrows<QuerySchemaException> {
             schema(
-                QueryDataset.of(AggregateType("tck", "declared")) {
+                QueryDataset.of(DatasetName.of("tck", "declared")) {
                     tenant("note")
                     field("note") { types(QueryValueType.STRING) }
                     storage(storage("declared", "NONE"))
@@ -497,7 +497,7 @@ class ClickHouseDatasetStorageTest {
         deduplicate: String,
         name: String,
         block: QueryDatasetBuilder.() -> Unit,
-    ): QueryDataset = QueryDataset.of(AggregateType("tck", name)) {
+    ): QueryDataset = QueryDataset.of(DatasetName.of("tck", name)) {
         tenant("tenant_id")
         identity("id")
         field("id") {

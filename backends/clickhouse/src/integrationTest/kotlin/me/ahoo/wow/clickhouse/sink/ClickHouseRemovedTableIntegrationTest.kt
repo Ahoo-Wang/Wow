@@ -31,6 +31,7 @@ import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.clickhouse.query.ClickHouseDatasetBindings
 import me.ahoo.wow.clickhouse.query.ClickHouseDatasetOptions
 import me.ahoo.wow.clickhouse.query.ClickHouseDatasetSources
@@ -106,7 +107,7 @@ class ClickHouseRemovedTableIntegrationTest {
     }
 
     private fun datasetFor(table: String, deduplicate: String? = null): QueryDataset =
-        QueryDataset.of(AggregateType("shop", "ds_$table")) {
+        QueryDataset.of(DatasetName.of("shop", "ds_$table")) {
             tenant("tenant_id")
             identity("aggregate_id")
             storage(
@@ -408,7 +409,7 @@ class ClickHouseRemovedTableIntegrationTest {
         defs = SinkFixtures.MANIFEST.defs,
     )
 
-    private fun boundOrdersFlatDataset(): QueryDataset = QueryDataset.of(AggregateType("shop", "orders_bound_flat")) {
+    private fun boundOrdersFlatDataset(): QueryDataset = QueryDataset.of(DatasetName.of("shop", "orders_bound_flat")) {
         tenant("tenant_id")
         identity("aggregate_id")
         access("shop.order", "aggregate_id")

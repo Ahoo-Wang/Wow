@@ -19,6 +19,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.query.dataset.DatasetAccessSourceRole
 import me.ahoo.wow.query.dataset.DatasetJoinAccessMode
@@ -90,7 +91,7 @@ object PublicationCodec {
      * A dataset of [name] that answers every query with [reason], holding [storage] and nothing else. It declares a
      * tenant, an owner and a space, so whoever could see the dataset is told it is unavailable, not that there is none.
      */
-    fun unavailable(name: AggregateType, storage: PublicationStorage, reason: String): QueryDataset =
+    fun unavailable(name: DatasetName, storage: PublicationStorage, reason: String): QueryDataset =
         QueryDataset.of(name) {
             storage(storageNodeOf(storage))
             lineage(QueryDatasetLineage.DECLARED)
@@ -103,7 +104,7 @@ object PublicationCodec {
     private fun datasetOf(publication: Publication): DecodedPublication.Servable {
         // Why each KPI left out was, by its place in the publication.
         val skipped = sortedMapOf<Int, String>()
-        val candidate = QueryDataset.of(publication.aggregateType) {
+        val candidate = QueryDataset.of(publication.datasetName) {
             declareScope(publication.scope)
             publication.identity?.takeIf(String::isNotBlank)?.let(::identity)
             publication.eventTime?.takeIf(String::isNotBlank)?.let(::eventTime)
@@ -212,5 +213,12 @@ object PublicationCodec {
             ?: DatasetJoinAccessMode.RESTRICT
 }
 
+/** Parses [context] and [dataset] into a [DatasetName], or `null` when either is not a valid dataset name segment. */
+internal fun datasetNameOrNull(context: String, dataset: String): DatasetName? = try {
+    DatasetName.of(context, dataset)
+} catch (_: IllegalArgumentException) {
+    null
+}
+
 /** The name queries read [this] publication's dataset by. Not a member, so it is no part of the wire. */
-internal val Publication.aggregateType: AggregateType get() = AggregateType(context, dataset)
+internal val Publication.datasetName: DatasetName get() = DatasetName.of(context, dataset)

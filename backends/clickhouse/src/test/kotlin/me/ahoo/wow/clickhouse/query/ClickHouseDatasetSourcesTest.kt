@@ -18,6 +18,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.api.query.annotation.SensitivityLevel.DISPLAY
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.clickhouse.sink.CatalogFixtures
 import me.ahoo.wow.clickhouse.sink.ClickHouseSinkSchema
 import me.ahoo.wow.manifest.AccessAttributeManifest
@@ -49,7 +50,7 @@ import org.junit.jupiter.api.assertThrows
 class ClickHouseDatasetSourcesTest {
     private val sources = ClickHouseDatasetSources(CatalogFixtures.MANIFEST, DATABASE)
 
-    private fun over(table: String): QueryDataset = QueryDataset.of(AggregateType("crm", "rows")) {
+    private fun over(table: String): QueryDataset = QueryDataset.of(DatasetName.of("crm", "rows")) {
         tenant("tenant_id")
         storage(WowJson.mapper.createObjectNode().put("table", table))
         field("tenant_id") {}
@@ -215,7 +216,7 @@ class ClickHouseDatasetSourcesTest {
 
     @Test
     fun `an engine over the Sink's tables should refuse a dataset file one of them contradicts`() {
-        val tenantless = QueryDataset.of(AggregateType("crm", "rows")) {
+        val tenantless = QueryDataset.of(DatasetName.of("crm", "rows")) {
             tenantless()
             identity("id")
             storage(WowJson.mapper.createObjectNode().put("table", "crm__member__state_flat"))

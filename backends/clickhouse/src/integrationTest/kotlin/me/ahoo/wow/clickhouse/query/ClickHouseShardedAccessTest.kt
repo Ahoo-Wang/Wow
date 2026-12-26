@@ -35,6 +35,7 @@ import me.ahoo.wow.api.query.Pagination
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.TotalMode
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.clickhouse.sink.AccessColumns
 import me.ahoo.wow.clickhouse.sink.AggregateSinkOptions
 import me.ahoo.wow.clickhouse.sink.ClickHouseRows
@@ -412,7 +413,7 @@ class ClickHouseShardedAccessTest {
         table: String,
         deduplicate: String? = null,
         tenantless: Boolean = false,
-    ): QueryDataset = QueryDataset.of(AggregateType("bi", name)) {
+    ): QueryDataset = QueryDataset.of(DatasetName.of("bi", name)) {
         if (tenantless) tenantless() else tenant("tenant_id")
         identity("id")
         access("bi.document", "id")

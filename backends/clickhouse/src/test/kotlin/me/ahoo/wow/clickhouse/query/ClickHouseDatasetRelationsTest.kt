@@ -40,6 +40,7 @@ import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.clickhouse.ClickHouseColumn
 import me.ahoo.wow.clickhouse.ClickHouseFailures
 import me.ahoo.wow.clickhouse.ObjectLookup
@@ -83,7 +84,7 @@ class ClickHouseDatasetRelationsTest {
 
     private fun dataset(
         table: String = "bi.orders",
-        name: AggregateType = AggregateType("bi", "orders"),
+        name: DatasetName = DatasetName.of("bi", "orders"),
         bindAccess: Boolean = false,
     ): QueryDataset = QueryDataset.of(name) {
         tenant("tenant_id")
@@ -105,7 +106,7 @@ class ClickHouseDatasetRelationsTest {
         var loads = 0
         val gate = CompletableDeferred<Unit>()
         val relation = ClickHouseDatasetRelation(plainTable)
-        val relations = ClickHouseDatasetRelations(AggregateType("bi", "orders"), ttl, { 0L }) {
+        val relations = ClickHouseDatasetRelations(DatasetName.of("bi", "orders"), ttl, { 0L }) {
             loads++
             gate.await()
             relation
@@ -124,7 +125,7 @@ class ClickHouseDatasetRelationsTest {
         var loads = 0
         var gate: CompletableDeferred<Unit>? = null
         val relation = ClickHouseDatasetRelation(plainTable)
-        val relations = ClickHouseDatasetRelations(AggregateType("bi", "orders"), ttl, { now }) {
+        val relations = ClickHouseDatasetRelations(DatasetName.of("bi", "orders"), ttl, { now }) {
             loads++
             gate?.await()
             relation
@@ -144,7 +145,7 @@ class ClickHouseDatasetRelationsTest {
         var loads = 0
         val gate = CompletableDeferred<Unit>()
         val relation = ClickHouseDatasetRelation(plainTable)
-        val relations = ClickHouseDatasetRelations(AggregateType("bi", "orders"), ttl, { 0L }) {
+        val relations = ClickHouseDatasetRelations(DatasetName.of("bi", "orders"), ttl, { 0L }) {
             loads++
             gate.await()
             check(loads > 1) { "The first load fails." }
@@ -164,7 +165,7 @@ class ClickHouseDatasetRelationsTest {
         var loads = 0
         val gate = CompletableDeferred<Unit>()
         val relation = ClickHouseDatasetRelation(plainTable)
-        val relations = ClickHouseDatasetRelations(AggregateType("bi", "orders"), ttl, { 0L }) {
+        val relations = ClickHouseDatasetRelations(DatasetName.of("bi", "orders"), ttl, { 0L }) {
             loads++
             gate.await()
             relation
@@ -185,7 +186,7 @@ class ClickHouseDatasetRelationsTest {
         var loads = 0
         val gate = CompletableDeferred<Unit>()
         val relation = ClickHouseDatasetRelation(plainTable)
-        val relations = ClickHouseDatasetRelations(AggregateType("bi", "orders"), ttl, { 0L }) {
+        val relations = ClickHouseDatasetRelations(DatasetName.of("bi", "orders"), ttl, { 0L }) {
             loads++
             gate.await()
             relation
@@ -218,7 +219,7 @@ class ClickHouseDatasetRelationsTest {
             guard = ClickHouseSinkTableGuard(executor, null),
             access = access,
         )
-        val relations = ClickHouseDatasetRelations(ds.name, ttl, { now }, load = reader::read)
+        val relations = ClickHouseDatasetRelations(ds.datasetName, ttl, { now }, load = reader::read)
 
         repeat(5) {
             val rel = relations.get()
@@ -291,7 +292,7 @@ class ClickHouseDatasetRelationsTest {
     fun `497 classification logs inner target then hidden then dataset table and attaches cause when unparsed`(): Unit =
         runBlocking {
             val loads = AtomicInteger(0)
-            val dsName = AggregateType("bi", "invoker_497_test")
+            val dsName = DatasetName.of("bi", "invoker_497_test")
             val relations = ClickHouseDatasetRelations(dsName, ttl) {
                 loads.incrementAndGet()
                 ClickHouseDatasetRelation(viewTable, backing = StateRead.Hidden("bi", "hidden_state"))
@@ -364,7 +365,7 @@ class ClickHouseDatasetRelationsTest {
             for (error in listOf(err60, err81)) {
                 for (indirect in listOf(catalogView, mvTable, distTable)) {
                     val rel = ClickHouseDatasetRelation(indirect)
-                    val relations = ClickHouseDatasetRelations(AggregateType("analytics", "indirect_ds"), ttl) { rel }
+                    val relations = ClickHouseDatasetRelations(DatasetName.of("analytics", "indirect_ds"), ttl) { rel }
                     val classified = relations.classify(error, rel) as QueryDatasetUnavailableException
                     classified.message.assert()
                         .contains("source table or database")
@@ -372,19 +373,19 @@ class ClickHouseDatasetRelationsTest {
                 }
 
                 val plainRel = ClickHouseDatasetRelation(plainTable)
-                val plainRelations = ClickHouseDatasetRelations(AggregateType("bi", "plain_60"), ttl) { plainRel }
+                val plainRelations = ClickHouseDatasetRelations(DatasetName.of("bi", "plain_60"), ttl) { plainRel }
                 plainRelations.classify(error, plainRel).assert().isSameAs(error)
             }
 
             val rel = ClickHouseDatasetRelation(catalogView)
-            val cancelRelations = ClickHouseDatasetRelations(AggregateType("bi", "cancel"), ttl) { rel }
+            val cancelRelations = ClickHouseDatasetRelations(DatasetName.of("bi", "cancel"), ttl) { rel }
             assertThrows<CancellationException> {
                 cancelRelations.classify(CancellationException("cancelled"), rel)
             }
 
             val loads = AtomicInteger(0)
             val other = IllegalStateException("unrelated")
-            val otherRelations = ClickHouseDatasetRelations(AggregateType("bi", "other"), ttl) {
+            val otherRelations = ClickHouseDatasetRelations(DatasetName.of("bi", "other"), ttl) {
                 loads.incrementAndGet()
                 rel
             }
@@ -399,12 +400,15 @@ class ClickHouseDatasetRelationsTest {
             val err60 = ServerException(ClickHouseFailures.UNKNOWN_TABLE_CODE, "Table does not exist", 404, "q-60")
             val rel = ClickHouseDatasetRelation(viewTable)
 
-            val missingRelations = ClickHouseDatasetRelations(AggregateType("bi", "gone"), ttl) {
+            val missingRelations = ClickHouseDatasetRelations(DatasetName.of("bi", "gone"), ttl) {
                 throw ClickHouseTableMissingException("bi", "gone")
             }
             missingRelations.classify(err60, rel).assert().isInstanceOf(QuerySchemaUnavailableException::class.java)
 
-            val missingSourceRelations = ClickHouseDatasetRelations(AggregateType("analytics", "missing_source"), ttl) {
+            val missingSourceRelations = ClickHouseDatasetRelations(
+                DatasetName.of("analytics", "missing_source"),
+                ttl
+            ) {
                 throw QueryDatasetUnavailableException.sourceTableMissing(
                     AggregateType("analytics", "missing_source"),
                     "bi",
@@ -417,7 +421,7 @@ class ClickHouseDatasetRelationsTest {
                 .contains("source table or database")
                 .doesNotContain("bi", "shop__order__state_flat", "shop__order__state")
 
-            val validationRelations = ClickHouseDatasetRelations(AggregateType("bi", "bad_final"), ttl) {
+            val validationRelations = ClickHouseDatasetRelations(DatasetName.of("bi", "bad_final"), ttl) {
                 throw QuerySchemaValidationException("backing table uses MergeTree")
             }
             validationRelations.classify(err60, rel).assert().isInstanceOf(QuerySchemaValidationException::class.java)
@@ -427,7 +431,7 @@ class ClickHouseDatasetRelationsTest {
                 access = StateRead.Hidden("bi", "shop__order__state", confirmedPresent = true),
             )
             val confirmedHiddenRelations = ClickHouseDatasetRelations(
-                AggregateType("bi", "confirmed_hidden"),
+                DatasetName.of("bi", "confirmed_hidden"),
                 ttl,
                 isSinkRemoved = { true },
             ) { confirmedHiddenRel }
@@ -442,7 +446,7 @@ class ClickHouseDatasetRelationsTest {
                 access = StateRead.Hidden("bi", "shop__order__state", confirmedPresent = false),
             )
             val removedHidden = ClickHouseDatasetRelations(
-                AggregateType("bi", "unconfirmed_removed"),
+                DatasetName.of("bi", "unconfirmed_removed"),
                 ttl,
                 isSinkRemoved = { true },
             ) { unconfirmedHiddenRel }
@@ -450,7 +454,7 @@ class ClickHouseDatasetRelationsTest {
                 .message.assert().contains("were removed")
 
             val unreadableHidden = ClickHouseDatasetRelations(
-                AggregateType("bi", "unconfirmed_unreadable"),
+                DatasetName.of("bi", "unconfirmed_unreadable"),
                 ttl,
                 isSinkRemoved = { false },
             ) { unconfirmedHiddenRel }
@@ -472,7 +476,7 @@ class ClickHouseDatasetRelationsTest {
                     CompletableFuture.completedFuture(response)
                 }
             }
-            val relations = ClickHouseDatasetRelations(ds.name, ttl) { ClickHouseDatasetRelation(plainTable) }
+            val relations = ClickHouseDatasetRelations(ds.datasetName, ttl) { ClickHouseDatasetRelation(plainTable) }
             val backend = ClickHouseDatasetQueryBackend(ds, storage, ClickHouseExecutor(client), relations)
             val schema = ClickHouseQueryFixtures.schema(
                 ClickHouseQuerySchemaAdapter(ds, storage, relations),

@@ -16,12 +16,12 @@
 package me.ahoo.wow.analytics.catalog.client
 
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.annotation.SensitivityLevel.CONFIDENTIAL
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.dataset.DatasetVisibility
@@ -136,8 +136,8 @@ class PublicationCodecRefusalTest {
     @Test
     fun `the unavailable dataset of a publication should hold its name and its storage alone`() {
         val publication = descriptor().copy(title = "Orders")
-        val dataset = PublicationCodec.unavailable(publication.aggregateType, publication.storage, "why")
-        dataset.name.toString().assert().isEqualTo("analytics.orders")
+        val dataset = PublicationCodec.unavailable(publication.datasetName, publication.storage, "why")
+        dataset.datasetName.toString().assert().isEqualTo("analytics.orders")
         // Every caller sees it, whoever its publication's scope would show it to.
         dataset.title.assert().isNull()
         dataset.unavailable.assert().isEqualTo("why")
@@ -230,7 +230,7 @@ class PublicationCodecRefusalTest {
     @Test
     fun `a dataset file and a publication declare the same mask`() {
         fun fileRule(sensitive: String) = QueryDataset.parse(
-            AggregateType("hr", "payroll"),
+            DatasetName.of("hr", "payroll"),
             """
             {
               "identity":"id","scope":{"tenant":"tenant_id"},"storage":{"table":"t"},"lineage":"none",

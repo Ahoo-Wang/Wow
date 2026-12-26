@@ -14,7 +14,7 @@
 package me.ahoo.wow.clickhouse.query
 
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
@@ -65,7 +65,7 @@ class ScheduledCommandLineageTest {
 
     /** A `lineage: source` dataset over [table], its document [column] among its fields. */
     private fun over(table: String, column: String): QueryDataset =
-        QueryDataset.of(AggregateType("shop", table.removePrefix("shop__").replace("__", "_"))) {
+        QueryDataset.of(DatasetName.of("shop", table.removePrefix("shop__").replace("__", "_"))) {
             tenant("tenant_id")
             identity("id")
             storage(InMemoryDatasetStorage.binding(table))

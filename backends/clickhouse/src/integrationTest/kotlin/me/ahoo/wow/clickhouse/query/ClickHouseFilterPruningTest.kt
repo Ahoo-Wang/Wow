@@ -15,7 +15,6 @@ package me.ahoo.wow.clickhouse.query
 
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.FilterExpression
@@ -23,6 +22,7 @@ import me.ahoo.wow.api.query.IdFilter
 import me.ahoo.wow.api.query.InFilter
 import me.ahoo.wow.api.query.LessThanFilter
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.clickhouse.ObjectLookup
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.dataset.QueryDataset
@@ -61,7 +61,7 @@ class ClickHouseFilterPruningTest {
         ClickHouseContainers.execute(
             "INSERT INTO $database.$table SELECT toString(number), $values, 't1' FROM numbers(10000)",
         )
-        val dataset = QueryDataset.of(AggregateType("pruning", table)) {
+        val dataset = QueryDataset.of(DatasetName.of("pruning", table)) {
             tenant("tenant_id")
             identity(if (keyed) "k" else "id")
             storage(WowJson.mapper.createObjectNode().put("table", "$database.$table"))

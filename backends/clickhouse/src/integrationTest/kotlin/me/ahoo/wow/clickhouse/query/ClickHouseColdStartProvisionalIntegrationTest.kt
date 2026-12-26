@@ -16,11 +16,11 @@ package me.ahoo.wow.clickhouse.query
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.CountResult
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.clickhouse.sink.ClickHouseSinkOptions
 import me.ahoo.wow.clickhouse.sink.ClickHouseSinks
 import me.ahoo.wow.clickhouse.sink.ClientStatements
@@ -55,7 +55,7 @@ class ClickHouseColdStartProvisionalIntegrationTest {
     @Test
     fun `known Sink flat view should be provisional and empty on cold start until the Sink creates it`(): Unit =
         runBlocking {
-            val dataset = QueryDataset.of(AggregateType("shop", "order_flat")) {
+            val dataset = QueryDataset.of(DatasetName.of("shop", "order_flat")) {
                 tenant("tenant_id")
                 identity("aggregate_id")
                 eventTime("commit_time")
@@ -152,7 +152,7 @@ class ClickHouseColdStartProvisionalIntegrationTest {
             liveCount.rebuilding.assert().isFalse()
         }
 
-    private fun orderFlatDataset(): QueryDataset = QueryDataset.of(AggregateType("shop", "order_flat")) {
+    private fun orderFlatDataset(): QueryDataset = QueryDataset.of(DatasetName.of("shop", "order_flat")) {
         tenant("tenant_id")
         identity("aggregate_id")
         eventTime("commit_time")

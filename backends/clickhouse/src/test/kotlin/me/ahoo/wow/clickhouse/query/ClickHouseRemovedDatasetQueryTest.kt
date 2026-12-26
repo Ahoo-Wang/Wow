@@ -32,6 +32,7 @@ import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.PagedQuery
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.TotalMode
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.clickhouse.ClickHouseColumn
 import me.ahoo.wow.clickhouse.ClickHouseFailures
 import me.ahoo.wow.clickhouse.sink.CatalogFixtures
@@ -135,7 +136,7 @@ class ClickHouseRemovedDatasetQueryTest {
     private fun memberFlatDataset(
         table: String = "crm__member__state_flat",
         extra: QueryDatasetBuilder.() -> Unit = {},
-    ): QueryDataset = QueryDataset.of(AggregateType("crm", "member_flat")) {
+    ): QueryDataset = QueryDataset.of(DatasetName.of("crm", "member_flat")) {
         tenant("tenant_id")
         identity("aggregate_id")
         storage(WowJson.mapper.createObjectNode().put("table", table))

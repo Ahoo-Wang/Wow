@@ -15,6 +15,7 @@ package me.ahoo.wow.clickhouse.sink
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.clickhouse.query.ClickHouseDatasetSources
 import me.ahoo.wow.manifest.AccessAttributeManifest
 import me.ahoo.wow.manifest.Manifest
@@ -72,7 +73,7 @@ class FlatColumnSpellingsTest {
 
     private fun sourceOf(manifest: Manifest, table: String): Map<String, QueryDatasetSource.Column> = checkNotNull(
         ClickHouseDatasetSources(manifest, DATABASE).sourceOf(
-            QueryDataset.of(StateSpellings.WALLET) {
+            QueryDataset.of(DatasetName.of(StateSpellings.WALLET.context, StateSpellings.WALLET.name)) {
                 tenant("tenant_id")
                 storage(WowJson.mapper.createObjectNode().put("table", table))
                 field("tenant_id") {}

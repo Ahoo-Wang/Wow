@@ -25,6 +25,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.clickhouse.ClickHouseColumn
 import me.ahoo.wow.clickhouse.ObjectLookup
 import me.ahoo.wow.clickhouse.sink.ClickHouseSinks
@@ -65,7 +66,7 @@ class ClickHouseColdStartToctouTest {
 
     private fun dataset(
         table: String,
-        name: AggregateType = AggregateType("analytics", "orders"),
+        name: DatasetName = DatasetName.of("analytics", "orders"),
         bindAccess: Boolean = false,
     ): QueryDataset = QueryDataset.of(name) {
         tenant("tenant_id")
@@ -157,7 +158,7 @@ class ClickHouseColdStartToctouTest {
     @Test
     fun `checkRebuilding and readDatasetTable heal cold-start TOCTOU race across checkpoint advance while still refusing genuinely deleted table`() =
         runTest {
-            val ds = dataset(table = "bi.shop__order__state_flat", name = AggregateType("eshop-ordering", "sales"))
+            val ds = dataset(table = "bi.shop__order__state_flat", name = DatasetName.of("eshop-ordering", "sales"))
             val storage = ClickHouseDatasetStorage.of(ds, "bi")
             val flatPresent = AtomicBoolean(false)
             val backingPresent = AtomicBoolean(false)
@@ -184,7 +185,7 @@ class ClickHouseColdStartToctouTest {
             val coldStart = ColdStartStatus(viewTable, shopOrder, AggregateLogPresence { true })
             val guard = ClickHouseSinkTableGuard(executor, gatedCheckpoints(sinkCommittedCheckpoint, advanced))
             val reader = ClickHouseRelationReader(ds, storage, executor, guard, lineage = lineage)
-            val relations = ClickHouseDatasetRelations(ds.name, Duration.ZERO, load = reader::read)
+            val relations = ClickHouseDatasetRelations(ds.datasetName, Duration.ZERO, load = reader::read)
             val backend = ClickHouseDatasetQueryBackend(ds, storage, executor, relations, coldStart = coldStart)
 
             val check = async { backend.checkRebuilding() }
@@ -279,7 +280,7 @@ class ClickHouseColdStartToctouTest {
     @Test
     fun `checkBackingTables heals cold-start TOCTOU race across checkpoint advance while still refusing genuinely deleted backing tables`() =
         runTest {
-            val datasetName = AggregateType("eshop-ordering", "sales")
+            val datasetName = DatasetName.of("eshop-ordering", "sales")
             val mvPresent = AtomicBoolean(false)
             val advanced = AtomicBoolean(false)
             val mvProbes = AtomicInteger(0)
@@ -334,7 +335,7 @@ class ClickHouseColdStartToctouTest {
     @Test
     fun `checkRebuilding through real ClickHouseExecutor heals cold-start view creation between system tables empty and EXISTS TABLE 1`(): Unit =
         runBlocking {
-            val ds = dataset(table = "bi.shop__order__state_flat", name = AggregateType("eshop-ordering", "sales"))
+            val ds = dataset(table = "bi.shop__order__state_flat", name = DatasetName.of("eshop-ordering", "sales"))
             val storage = ClickHouseDatasetStorage.of(ds, "bi")
             val flatPresent = AtomicBoolean(false)
             val flatSystemTablesQueries = AtomicInteger(0)
@@ -352,7 +353,7 @@ class ClickHouseColdStartToctouTest {
             val coldStart = ColdStartStatus(viewTable, shopOrder, AggregateLogPresence { true })
             val guard = ClickHouseSinkTableGuard(executor, checkpoints(advanced = false, checks = checkpointChecks))
             val reader = ClickHouseRelationReader(ds, storage, executor, guard, lineage = lineage)
-            val relations = ClickHouseDatasetRelations(ds.name, Duration.ZERO, load = reader::read)
+            val relations = ClickHouseDatasetRelations(ds.datasetName, Duration.ZERO, load = reader::read)
             val backend = ClickHouseDatasetQueryBackend(ds, storage, executor, relations, coldStart = coldStart)
 
             val check = async { backend.checkRebuilding() }

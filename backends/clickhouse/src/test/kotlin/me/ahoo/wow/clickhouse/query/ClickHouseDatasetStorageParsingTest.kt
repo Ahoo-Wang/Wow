@@ -17,11 +17,11 @@ import com.clickhouse.client.api.Client
 import com.clickhouse.client.api.ServerException
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.FilterOperator
 import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.clickhouse.ClickHouseColumn
 import me.ahoo.wow.clickhouse.ClickHouseSql
 import me.ahoo.wow.clickhouse.ClickHouseStreamException
@@ -246,7 +246,7 @@ class ClickHouseDatasetStorageParsingTest {
             },
         )
         invalid.forEach { (message, block) ->
-            val dataset = QueryDataset.of(DATASET.name) {
+            val dataset = QueryDataset.of(DATASET.datasetName) {
                 tenant("tenant_id")
                 field("tenant_id") {
                     types(QueryValueType.STRING)
@@ -257,7 +257,7 @@ class ClickHouseDatasetStorageParsingTest {
             assertThrows<QuerySchemaValidationException>(message) { ClickHouseQueryFixtures.schema(dataset) }
                 .message.assert().contains(message)
         }
-        val nullableTenant = QueryDataset.of(DATASET.name) {
+        val nullableTenant = QueryDataset.of(DATASET.datasetName) {
             tenant("note")
             field("note") { types(QueryValueType.STRING) }
         }
@@ -323,7 +323,7 @@ class ClickHouseDatasetStorageParsingTest {
     fun `the metadata should be read again only once its time to live has passed`() = runBlocking {
         var now = 0L
         var reads = 0
-        val relations = ClickHouseDatasetRelations(DATASET.name, Duration.ofNanos(10), { now }) {
+        val relations = ClickHouseDatasetRelations(DATASET.datasetName, Duration.ofNanos(10), { now }) {
             reads++
             ClickHouseDatasetRelation(TABLE)
         }
@@ -345,7 +345,7 @@ class ClickHouseDatasetStorageParsingTest {
         Client.Builder().addEndpoint("http://localhost:1").setUsername("default").setPassword("").build(),
     )
 
-    private fun dataset(storage: String) = QueryDataset.of(AggregateType("tck", "orders")) {
+    private fun dataset(storage: String) = QueryDataset.of(DatasetName.of("tck", "orders")) {
         tenant("tenant_id")
         field("tenant_id") { types(QueryValueType.STRING) }
         storage(WowJson.mapper.readTree(storage) as tools.jackson.databind.node.ObjectNode)

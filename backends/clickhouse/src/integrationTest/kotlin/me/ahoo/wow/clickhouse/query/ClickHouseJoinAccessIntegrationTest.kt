@@ -36,6 +36,7 @@ import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.NotEqualFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.clickhouse.sink.AccessColumns
 import me.ahoo.wow.clickhouse.sink.AggregateSinkOptions
@@ -358,7 +359,7 @@ class ClickHouseJoinAccessIntegrationTest {
         )
 
     private fun leftMaskDataset(name: String = "left_mask", withRightRule: Boolean = true) =
-        QueryDataset.of(AggregateType("bi", name)) {
+        QueryDataset.of(DatasetName.of("bi", name)) {
             tenant("tenant_id")
             identity("order_id")
             lineage(QueryDatasetLineage.DECLARED)
@@ -394,7 +395,7 @@ class ClickHouseJoinAccessIntegrationTest {
         }
 
     private fun leftRestrictDataset(name: String, allowUnmatched: Boolean, withRightRule: Boolean = true) =
-        QueryDataset.of(AggregateType("bi", name)) {
+        QueryDataset.of(DatasetName.of("bi", name)) {
             tenant("tenant_id")
             identity("order_id")
             lineage(QueryDatasetLineage.DECLARED)
@@ -492,7 +493,7 @@ class ClickHouseJoinAccessIntegrationTest {
             // A governed primary source that grants every order: the aggregate's policy alone leaves the finance one out.
             "bound_both" to sources.map { if (it.role == DatasetAccessSourceRole.PRIMARY) grantingPrimary() else it },
         ).forEach { (name, declared) ->
-            val dataset = QueryDataset.of(AggregateType("bi", name)) {
+            val dataset = QueryDataset.of(DatasetName.of("bi", name)) {
                 tenant("tenant_id")
                 access("shop.order", "order_id")
                 identity("order_id")
@@ -579,7 +580,7 @@ class ClickHouseJoinAccessIntegrationTest {
 
     @Test
     fun `INNER JOIN enforces Policy A AND Policy B`(): Unit = runBlocking {
-        val innerDataset = QueryDataset.of(AggregateType("bi", "inner_orders")) {
+        val innerDataset = QueryDataset.of(DatasetName.of("bi", "inner_orders")) {
             tenant("tenant_id")
             identity("order_id")
             lineage(QueryDatasetLineage.DECLARED)
@@ -663,7 +664,7 @@ private fun stateFlatDataset(
     db: String,
     name: String,
     maskedSource: AggregateType? = null,
-): QueryDataset = QueryDataset.of(AggregateType("bi", name)) {
+): QueryDataset = QueryDataset.of(DatasetName.of("bi", name)) {
     tenant("tenant_id")
     identity("aggregate_id")
     lineage(QueryDatasetLineage.DECLARED)

@@ -29,7 +29,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.clickhouse.query.ClickHouseDatasetBindings
 import me.ahoo.wow.clickhouse.query.ClickHouseExecutor
 import me.ahoo.wow.clickhouse.sink.ClickHouseSinkOptions
@@ -214,7 +214,7 @@ class ClickHouseServerVersionTest {
         }
 
         val bindings = ClickHouseDatasetBindings(queryClient)
-        fun simpleDataset(name: String): QueryDataset = QueryDataset.of(AggregateType("shop", name)) {
+        fun simpleDataset(name: String): QueryDataset = QueryDataset.of(DatasetName.of("shop", name)) {
             tenant("tenant_id")
             identity("id")
             storage(WowJson.mapper.createObjectNode().put("table", name))
