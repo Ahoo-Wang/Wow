@@ -94,12 +94,22 @@ class JavaRecordAccessorKeywordsTest {
     }
 
     @Test
-    fun `Java record with @JsonValue and @Sensitive on its component is accepted without stray-annotation refusal`() {
+    fun `Java record with @JsonValue and @Sensitive on its component or interface accessor is preserved`() {
         val properties = propertiesOf(JavaRecordAccessorFixtures.HolderOfJsonValueRecord::class.java)
         properties.getValue("iban")["x-wow-sensitive"].assert().isEqualTo(mapOf("level" to "display"))
         properties.getValue("iban")["x-wow-mask"].assert().isEqualTo(defaultMask)
         properties.getValue("custom")["x-wow-sensitive"].assert().isEqualTo(mapOf("level" to "confidential"))
         properties.getValue("custom")["x-wow-mask"].assert().isEqualTo(defaultMask)
+        properties.getValue("inheritedValue")["x-wow-sensitive"].assert().isEqualTo(mapOf("level" to "confidential"))
+        properties.getValue("inheritedValue")["x-wow-mask"].assert().isEqualTo(defaultMask)
+    }
+
+    @Test
+    fun `Java record with differing semantic annotations on component and explicit accessor is refused`() {
+        val error = assertThrows<IllegalStateException> {
+            propertiesOf(JavaRecordAccessorFixtures.ConflictingTemporalRecord::class.java)
+        }
+        error.message.orEmpty().assert().contains("A field has one semantic type")
     }
 
     @Test
@@ -107,7 +117,8 @@ class JavaRecordAccessorKeywordsTest {
         val error = assertThrows<IllegalStateException> {
             propertiesOf(JavaRecordAccessorFixtures.MapKeyedBySensitiveRecord::class.java)
         }
-        error.message.orEmpty().assert().contains("keys a map by")
+        error.message.orEmpty().assert().contains("whose @JsonKey member")
+        error.message.orEmpty().assert().contains("is sensitive")
     }
 
     private fun schemaOf(type: Class<*>): Map<String, Any?> {

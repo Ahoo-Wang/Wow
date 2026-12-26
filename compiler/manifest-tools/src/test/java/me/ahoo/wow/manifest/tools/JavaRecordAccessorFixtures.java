@@ -176,7 +176,23 @@ public final class JavaRecordAccessorFixtures {
     public record SensitiveJsonValueRecord(@JsonValue @Sensitive(level = SensitivityLevel.DISPLAY) String value) {
     }
 
-    public record HolderOfJsonValueRecord(SensitiveJsonValueRecord iban, CustomMethodJsonValueRecord custom) {
+    public interface SensitiveValueContract {
+        @Sensitive(level = SensitivityLevel.CONFIDENTIAL)
+        String value();
+    }
+
+    public record ExplicitAccessorJsonValueRecord(@JsonValue String value) implements SensitiveValueContract {
+        @Override
+        public String value() {
+            return value;
+        }
+    }
+
+    public record HolderOfJsonValueRecord(
+        SensitiveJsonValueRecord iban,
+        CustomMethodJsonValueRecord custom,
+        ExplicitAccessorJsonValueRecord inheritedValue
+    ) {
     }
 
     public record CustomMethodJsonValueRecord(String raw) {
@@ -184,6 +200,14 @@ public final class JavaRecordAccessorFixtures {
         @Sensitive(level = SensitivityLevel.CONFIDENTIAL)
         public String encoded() {
             return raw;
+        }
+    }
+
+    public record ConflictingTemporalRecord(@QueryTemporal(unit = TimeUnit.SECONDS) long createdAt) {
+        @Override
+        @QueryTemporal(unit = TimeUnit.MILLISECONDS)
+        public long createdAt() {
+            return createdAt;
         }
     }
 

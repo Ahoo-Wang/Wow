@@ -125,8 +125,10 @@ internal class ValueMember private constructor(
             val written = writtenMemberOf(type) ?: return null
             val owner = written.declaringClass
             val property = owner.kotlinProperties().firstOrNull { it.javaGetter == written || it.javaField == written }
-            val getter = written as? Method ?: property?.javaGetter
             val recordElements = KotlinMembers.recordComponentElementsOf(written)
+            val getter = written as? Method
+                ?: property?.javaGetter
+                ?: recordElements.filterIsInstance<Method>().firstOrNull()
             val field = property?.javaField ?: written as? Field ?: recordElements.filterIsInstance<Field>().firstOrNull()
             return ValueMember(
                 type = type,
@@ -136,8 +138,9 @@ internal class ValueMember private constructor(
                     listOfNotNull(written as AnnotatedElement, property?.javaField, property?.javaGetter) +
                         recordElements
                     ).distinct(),
-                overridden = getter?.let { OverriddenMembers.of(owner, it, field?.name, property?.name ?: it.name) }
-                    .orEmpty(),
+                overridden = getter?.let {
+                    OverriddenMembers.of(owner, it, field?.name, property?.name ?: field?.name ?: it.name)
+                }.orEmpty(),
                 kotlinType = property?.returnType ?: written.kotlinFunctionReturnType(owner),
                 javaType = (written as? Method)?.genericReturnType ?: (written as Field).genericType,
                 byJsonValue = true,
