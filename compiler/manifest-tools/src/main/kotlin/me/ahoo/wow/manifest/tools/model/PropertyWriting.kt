@@ -23,14 +23,12 @@ import tools.jackson.databind.JavaType
 import tools.jackson.databind.MapperFeature
 import tools.jackson.databind.ObjectMapper
 import tools.jackson.databind.SerializationContext
-import tools.jackson.databind.ValueDeserializer
 import tools.jackson.databind.ValueSerializer
 import tools.jackson.databind.annotation.JsonSerialize
 import tools.jackson.databind.deser.CreatorProperty
 import tools.jackson.databind.deser.SettableBeanProperty
 import tools.jackson.databind.deser.impl.MethodProperty
 import tools.jackson.databind.deser.impl.SetterlessProperty
-import tools.jackson.databind.deser.std.StdDeserializer
 import tools.jackson.databind.introspect.AnnotatedField
 import tools.jackson.databind.introspect.AnnotatedMember
 import tools.jackson.databind.introspect.AnnotatedMethod
@@ -374,7 +372,7 @@ internal fun takesTypeId(named: Any?): Boolean {
             TypeDeserializer::class.java,
         ).declaringClass
     }
-    return owner != ValueDeserializer::class.java && owner != StdDeserializer::class.java
+    return owner != null && !owner.name.startsWith("tools.jackson.")
 }
 
 /**

@@ -17,6 +17,7 @@ import com.fasterxml.jackson.annotation.JsonAnyGetter
 import com.fasterxml.jackson.annotation.JsonAnySetter
 import com.fasterxml.jackson.annotation.JsonCreator
 import com.fasterxml.jackson.annotation.JsonIgnore
+import com.fasterxml.jackson.annotation.JsonKey
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonValue
 import me.ahoo.test.asserts.assert
@@ -40,6 +41,7 @@ import tools.jackson.core.JacksonException
 import tools.jackson.core.JsonGenerator
 import tools.jackson.core.JsonParser
 import tools.jackson.databind.DeserializationContext
+import tools.jackson.databind.KeyDeserializer
 import tools.jackson.databind.SerializationContext
 import tools.jackson.databind.ValueDeserializer
 import tools.jackson.databind.ValueSerializer
@@ -169,6 +171,89 @@ class UnsignedValueClassesTest {
     enum class JsonValueEnumUInt(@get:JsonValue val code: UInt) {
         MAX(UInt.MAX_VALUE),
     }
+
+    enum class JsonValueChainedEnum(@get:JsonValue val inner: JsonValueEnumUInt) {
+        OUTER(JsonValueEnumUInt.MAX),
+    }
+
+    class JsonValueTimeoutsList(private val n: Int) {
+        @JsonValue
+        fun json(): List<Timeout> = listOf(Timeout(n.seconds))
+    }
+
+    class JsonValueBoxedUIntList(private val n: UInt) {
+        @JsonValue
+        fun json(): List<UInt> = listOf(n)
+
+        companion object {
+            @JvmStatic
+            @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+            fun of(values: List<UInt>): JsonValueBoxedUIntList = JsonValueBoxedUIntList(values.first())
+        }
+    }
+
+    class JsonValueBoxedDurationMap(private val span: Duration) {
+        @JsonValue
+        fun json(): Map<String, Duration> = mapOf("d" to span)
+
+        companion object {
+            @JvmStatic
+            @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+            fun of(values: Map<String, Duration>): JsonValueBoxedDurationMap =
+                JsonValueBoxedDurationMap(values.getValue("d"))
+        }
+    }
+
+    class JsonKeyedUInt(@get:JsonValue val code: UInt) {
+        @JsonKey
+        fun key(): String = code.toString()
+
+        companion object {
+            @JvmStatic
+            @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+            fun of(text: String): JsonKeyedUInt = JsonKeyedUInt(text.toUInt())
+        }
+    }
+
+    class CustomUIntKeySerializer : ValueSerializer<JsonValueUInt>() {
+        override fun serialize(value: JsonValueUInt, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeName(value.code.toString())
+        }
+    }
+
+    class CustomUIntKeyDeserializer : KeyDeserializer() {
+        override fun deserializeKey(key: String, ctxt: DeserializationContext): Any = JsonValueUInt(key.toUInt())
+    }
+
+    data class HoldsJsonKeyedUIntMap(val items: Map<JsonKeyedUInt, String>)
+
+    data class HoldsKeyUsingUIntMap(
+        @get:JsonSerialize(keyUsing = CustomUIntKeySerializer::class)
+        @param:JsonDeserialize(keyUsing = CustomUIntKeyDeserializer::class)
+        val items: Map<JsonValueUInt, String>,
+    )
+
+    class MemberCustomSerializedUInt(
+        @get:JsonValue
+        @get:JsonSerialize(using = ToStringSerializer::class)
+        val code: UInt,
+    ) {
+        companion object {
+            @JvmStatic
+            @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+            fun of(text: String): MemberCustomSerializedUInt = MemberCustomSerializedUInt(text.toUInt())
+        }
+    }
+
+    data class HoldsMemberCustomSerializedUInt(val code: MemberCustomSerializedUInt)
+
+    data class HoldsJsonValueChainedEnum(val code: JsonValueChainedEnum)
+
+    data class HoldsJsonValueTimeoutsList(val v: JsonValueTimeoutsList)
+
+    data class HoldsJsonValueBoxedUIntList(val v: JsonValueBoxedUIntList)
+
+    data class HoldsJsonValueBoxedDurationMap(val v: JsonValueBoxedDurationMap)
 
     @JvmInline
     value class JsonValueFunUInt(val raw: Int) {
@@ -546,6 +631,7 @@ class UnsignedValueClassesTest {
         mapper.writeValueAsString(JsonValueMethodUInt(UInt.MAX_VALUE)).assert().isEqualTo("-1")
         mapper.writeValueAsString(JsonValueMethodDuration(5.seconds)).assert().isEqualTo(rawDuration)
         mapper.writeValueAsString(JsonValueEnumUInt.MAX).assert().isEqualTo("-1")
+        mapper.writeValueAsString(JsonValueChainedEnum.OUTER).assert().isEqualTo("-1")
         mapper.writeValueAsString(JsonValueWrappedUnits(Units(UInt.MAX_VALUE))).assert().isEqualTo("-1")
         mapper.writeValueAsString(JsonValueMaybeUnits(-1)).assert().isEqualTo("-1")
         mapper.writeValueAsString(JsonValueMaybeTimeout(5)).assert().isEqualTo(rawDuration)
@@ -601,6 +687,8 @@ class UnsignedValueClassesTest {
             HoldsJsonValueMethod::class.java to "${JsonValueMethodUInt::class.java.name}.raw()",
             HoldsJsonValueMethodDuration::class.java to "${JsonValueMethodDuration::class.java.name}.raw()",
             HoldsJsonValueEnum::class.java to "${JsonValueEnumUInt::class.java.name}.code",
+            HoldsJsonValueChainedEnum::class.java to "${JsonValueEnumUInt::class.java.name}.code",
+            HoldsJsonValueTimeoutsList::class.java to "${JsonValueTimeoutsList::class.java.name}.json()",
             HoldsJsonValueFunUInt::class.java to "${JsonValueFunUInt::class.java.name}.code()",
             HoldsJsonValueFunDuration::class.java to "${JsonValueFunDuration::class.java.name}.span()",
             HoldsJsonValueWrappedUnits::class.java to "${JsonValueWrappedUnits::class.java.name}.units",
@@ -642,6 +730,20 @@ class UnsignedValueClassesTest {
             HoldsOuterOverFunUInt::class.java to emptyMap(),
             HoldsPropCustomSerializedJv::class.java to
                 mapOf("${HoldsPropCustomSerializedJv::class.java.name}#code" to """{"type":"string"}"""),
+            HoldsMemberCustomSerializedUInt::class.java to
+                mapOf(MemberCustomSerializedUInt::class.java.name to """{"type":"string"}"""),
+            HoldsJsonKeyedUIntMap::class.java to emptyMap(),
+            HoldsKeyUsingUIntMap::class.java to emptyMap(),
+            HoldsJsonValueBoxedUIntList::class.java to
+                mapOf(
+                    JsonValueBoxedUIntList::class.java.name to
+                        """{"type":"array","items":{"type":"integer","format":"int64"}}""",
+                ),
+            HoldsJsonValueBoxedDurationMap::class.java to
+                mapOf(
+                    JsonValueBoxedDurationMap::class.java.name to
+                        """{"type":"object","additionalProperties":{"type":"string","format":"duration"}}""",
+                ),
             HoldsJsonValueCustomSerialized::class.java to
                 mapOf(JsonValueCustomSerialized::class.java.name to """{"type":"string"}"""),
             HoldsJsonValueBoxUInt::class.java to

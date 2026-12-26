@@ -94,9 +94,10 @@ internal class WrittenUnionWalk(private val scope: WalkScope, private val walk: 
             val target = branch.name?.let { name ->
                 attempt { readTypeDeser?.typeIdResolver?.typeFromId(scope.reading, name)?.rawClass }
             }
-            val bothCustom = hasCustomReader(branch.node.type) &&
-                (target == null || hasCustomReader(writing.constructType(target)))
-            branch.copy(readAs = target, ownReader = bothCustom)
+            val branchReader = customReaderOf(branch.node.type)
+            val sameCustomReader = branchReader != null && target != null &&
+                branchReader == customReaderOf(writing.constructType(target))
+            branch.copy(readAs = target, ownReader = sameCustomReader)
         }
         return Node.Union(
             type,
@@ -134,13 +135,13 @@ internal class WrittenUnionWalk(private val scope: WalkScope, private val walk: 
         (own ?: introspector.findDeserializer(config, annotated))?.let(::takesTypeId) == true
     } == true
 
-    private fun hasCustomReader(type: JavaType): Boolean = attempt {
+    private fun customReaderOf(type: JavaType): Any? = attempt {
         val config = scope.reading.config
         val introspector = scope.reading.annotationIntrospector
         val annotated = config.classIntrospectorInstance().introspectClassAnnotations(type)
-        introspector.findDeserializer(config, annotated) != null ||
-            introspector.findDeserializationConverter(config, annotated) != null
-    } == true
+        introspector.findDeserializer(config, annotated)
+            ?: introspector.findDeserializationConverter(config, annotated)
+    }
 
     /** Whether [serializer] is the one the writer has of a value of [type] itself, none of a property's own. */
     fun isPlain(serializer: ValueSerializer<*>, type: JavaType): Boolean =

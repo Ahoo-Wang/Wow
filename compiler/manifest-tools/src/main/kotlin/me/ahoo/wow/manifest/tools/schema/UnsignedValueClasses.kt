@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest.tools.schema
 
 import me.ahoo.wow.manifest.tools.model.DescribedClass
+import me.ahoo.wow.manifest.tools.model.ValueClassJson
 import me.ahoo.wow.manifest.tools.model.ValueMember
 import me.ahoo.wow.manifest.tools.model.WrittenModel
 import me.ahoo.wow.manifest.tools.model.WrittenModels
@@ -24,6 +25,8 @@ import me.ahoo.wow.manifest.tools.probe.EnteredValues
 import me.ahoo.wow.manifest.tools.probe.WrappedValues
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.JavaType
+import tools.jackson.databind.annotation.JsonSerialize
+import tools.jackson.databind.introspect.AnnotatedMember
 import tools.jackson.databind.introspect.BeanPropertyDefinition
 import java.util.Collections
 import java.util.IdentityHashMap
@@ -72,18 +75,20 @@ internal object UnsignedValueClasses {
         private val objects = Collections.newSetFromMap(IdentityHashMap<WrittenNode.Object, Boolean>())
         private val entered = EnteredValues()
 
-        fun walk(root: Class<*>) = models.of(root, StateJson.mapper, StateJson.mapper).let { walk(it, it.root) }
+        fun walk(root: Class<*>) = models.of(root, StateJson.mapper, StateJson.mapper).let { walk(it, it.root, false) }
 
-        private fun walk(model: WrittenModel, node: WrittenNode) {
+        private fun walk(model: WrittenModel, node: WrittenNode, hasKeyUsing: Boolean) {
             when (node) {
                 is WrittenNode.Bean -> walkObject(model, model.objectOf(node))
-                is WrittenNode.Array -> walk(model, node.element)
+                is WrittenNode.Array -> walk(model, node.element, false)
                 is WrittenNode.Map -> {
-                    ask(node.key.type.rawClass)
-                    walk(model, node.value)
+                    if (!hasKeyUsing && !MapKeys.isKeyedByAuthor(node.key.type.rawClass)) {
+                        ask(node.key.type.rawClass)
+                    }
+                    walk(model, node.value, false)
                 }
-                is WrittenNode.Reference -> walk(model, node.content)
-                is WrittenNode.Union -> node.branches.forEach { walk(model, it.node) }
+                is WrittenNode.Reference -> walk(model, node.content, false)
+                is WrittenNode.Union -> node.branches.forEach { walk(model, it.node, false) }
                 is WrittenNode.Declared -> walkDeclared(model, node)
                 is WrittenNode.Enum -> ask(node.type.rawClass)
                 is WrittenNode.Object, is WrittenNode.Unknown, is WrittenNode.Scalar, is WrittenNode.Tree -> Unit
@@ -92,9 +97,11 @@ internal object UnsignedValueClasses {
 
         private fun walkObject(model: WrittenModel, owner: WrittenNode.Object) {
             if (!objects.add(owner)) return
-            owner.properties.forEach { walk(model, it.node) }
+            owner.properties.forEach { property ->
+                walk(model, property.node, hasKeyUsing(property.accessor))
+            }
             listOfNotNull(owner.anyGetterValue, owner.anySetterValue)
-                .mapNotNull { WrappedValues.entryOf(model, it) }.forEach { walk(model, it) }
+                .mapNotNull { WrappedValues.entryOf(model, it) }.forEach { walk(model, it, false) }
         }
 
         private fun walkDeclared(model: WrittenModel, node: WrittenNode.Declared) {
@@ -102,7 +109,7 @@ internal object UnsignedValueClasses {
             if (node.by == WrittenNode.DeclaredBy.JSON_VALUE || node.by == WrittenNode.DeclaredBy.VALUE_FUNCTION) {
                 ask(node.type.rawClass)
             }
-            WrappedValues.writtenIn(model, node)?.let { walk(model, it) }
+            WrappedValues.writtenIn(model, node)?.let { walk(model, it, false) }
         }
 
         private fun ask(type: Class<*>) {
@@ -135,13 +142,17 @@ internal object UnsignedValueClasses {
             "class over one), a Long or a String, or hold the type directly without @JsonValue; no schema override " +
             "lets it through."
 
-    private fun rawJsonValueOf(type: Class<*>): String? {
-        if (hasOwnSerializer(type)) return null
+    private fun rawJsonValueOf(type: Class<*>, seen: MutableSet<Class<*>> = HashSet()): String? {
+        if (!seen.add(type) || hasOwnSerializer(type)) return null
         val member = ValueMember.of(type)?.takeIf { it.byJsonValue } ?: return null
+        if (hasMemberOwnSerializer(member)) return null
         val given = member.kotlinType ?: return null
-        val raw = rawIn(given) ?: given.arguments.firstNotNullOfOrNull { it.type?.let(::unsignedIn) } ?: return null
-        val kind = if (raw == Duration::class) "kotlin.time.Duration" else raw.simpleName
-        return "$member, whose @JsonValue returns $kind"
+        val raw = rawIn(given) ?: given.arguments.firstNotNullOfOrNull { it.type?.let(::rawValueClassIn) }
+        if (raw != null) {
+            val kind = if (raw == Duration::class) "kotlin.time.Duration" else raw.simpleName
+            return "$member, whose @JsonValue returns $kind"
+        }
+        return member.rawType.takeIf { it.isEnum }?.let { rawJsonValueOf(it, seen) }
     }
 
     /** What Jackson writes raw of a value [type] gives: a value class gives what it holds, itself boxed or not. */
@@ -151,6 +162,23 @@ internal object UnsignedValueClasses {
         if (!given.java.isValueClass()) return null
         return given.primaryConstructor?.parameters?.singleOrNull()?.type?.let(::rawIn)
     }
+
+    /** A value class over one of [RAW_JSON_VALUE] inside [type] (itself or nested type arguments). */
+    private fun rawValueClassIn(type: KType): KClass<*>? {
+        val given = type.classifier as? KClass<*>
+        if (given != null && given !in RAW_JSON_VALUE && given.java.isValueClass()) {
+            given.primaryConstructor?.parameters?.singleOrNull()?.type?.let(::rawIn)?.let { return it }
+        }
+        return type.arguments.firstNotNullOfOrNull { it.type?.let(::rawValueClassIn) }
+    }
+
+    private fun hasMemberOwnSerializer(member: ValueMember): Boolean =
+        member.annotations.filterIsInstance<JsonSerialize>().any(ValueClassJson::isWriter)
+
+    private fun hasKeyUsing(member: AnnotatedMember?): Boolean = member != null &&
+        StateJson.mapper.serializationConfig().let { config ->
+            config.annotationIntrospector.findKeySerializer(config, member) != null
+        }
 
     private fun hasOwnSerializer(type: Class<*>): Boolean {
         val config = StateJson.mapper.serializationConfig()

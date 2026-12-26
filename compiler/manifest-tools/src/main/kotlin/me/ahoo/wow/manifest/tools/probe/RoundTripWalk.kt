@@ -64,7 +64,7 @@ internal class RoundTripWalk(private val checkWriteRoundTrip: Boolean = true) {
         property: Node.Property?,
     ) {
         val compared = checkWriteRoundTrip && readBack && !node.customReader &&
-            property?.convertedFrom == null && node.typeId?.id in DUPLICATE_TYPE_ID_KINDS
+            readsUnion(property, node.type.rawClass) && node.typeId?.id in DUPLICATE_TYPE_ID_KINDS
         if (compared) {
             node.branches.filter { !it.ownReader }.forEach { branch ->
                 val written = branch.node.type.rawClass
@@ -77,6 +77,15 @@ internal class RoundTripWalk(private val checkWriteRoundTrip: Boolean = true) {
             val leaf = branch.node.type.rawClass
             val branchPath = if (leaf == node.type.rawClass || node.readAs) path else "$path<${leaf.simpleName}>"
             walkNode(model, branch.node, branchPath, checkMapKeys, readBack, property)
+        }
+    }
+
+    /** Whether [property]'s reader reads [target] itself (no converter, or a converter whose input carries [target]). */
+    private fun readsUnion(property: Node.Property?, target: Class<*>): Boolean {
+        val from = property?.convertedFrom ?: return true
+        return generateSequence(from) { it.contentType ?: it.referencedType }.any {
+            it.rawClass != Any::class.java &&
+                (it.rawClass.isAssignableFrom(target) || target.isAssignableFrom(it.rawClass))
         }
     }
 
