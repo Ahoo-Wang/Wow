@@ -67,6 +67,7 @@ import me.ahoo.wow.query.dataset.QueryDatasetListener
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.slf4j.LoggerFactory
 import java.time.Clock
 import java.time.Duration
@@ -573,6 +574,55 @@ class DatasetPublicationWatcherTest {
             datasets[good]!!.unavailable.assert().isNull()
             datasets[good]!!.storage["table"].asString().assert().isEqualTo("wow_datasets.ds_shop_healthy_v1")
             watcher.refused.keys.assert().containsExactly(bad)
+        }
+
+    @Test
+    fun `wrapped fatal JVM error from dataset listener escapes put, withhold, and remove during sync`(): Unit =
+        runBlocking {
+            var failOn: String? = "put"
+            datasets.listen(
+                object : QueryDatasetListener {
+                    override fun validate(change: QueryDatasetChange) {
+                        when (failOn) {
+                            "put" -> if (change !is QueryDatasetChange.Removed && change.dataset.unavailable == null) {
+                                throw IllegalStateException("wrapped", OutOfMemoryError("put-oom"))
+                            }
+                            "withhold" -> if (change !is QueryDatasetChange.Removed && change.dataset.unavailable != null) {
+                                throw IllegalStateException("wrapped", OutOfMemoryError("withhold-oom"))
+                            }
+                            "remove" -> if (change is QueryDatasetChange.Removed) {
+                                throw IllegalStateException("wrapped", OutOfMemoryError("remove-oom"))
+                            }
+                        }
+                    }
+
+                    override fun apply(change: QueryDatasetChange) = Unit
+                },
+            )
+            rows = listOf(row("orders", 1, at = now))
+            assertThrows<OutOfMemoryError> { watcher.sync() }.message.assert().isEqualTo("put-oom")
+
+            failOn = null
+            watcher.sync().assert().isEqualTo(1)
+
+            failOn = "withhold"
+            now += 1_000
+            val unreadableAccess = listOf(
+                PublishedDatasetAccessSource(
+                    alias = "o",
+                    context = "shop",
+                    aggregate = "order",
+                    policyMode = "declarative",
+                    policyRule = "{}",
+                ),
+            )
+            rows = listOf(row("orders", 2, at = now, accessSources = unreadableAccess))
+            assertThrows<OutOfMemoryError> { watcher.sync() }.message.assert().isEqualTo("withhold-oom")
+
+            failOn = "remove"
+            now += 1_000
+            rows = listOf(row("orders", 2, at = now, retired = true))
+            assertThrows<OutOfMemoryError> { watcher.sync() }.message.assert().isEqualTo("remove-oom")
         }
 
     @Test

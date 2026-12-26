@@ -19,7 +19,9 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.withContext
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
@@ -228,6 +230,7 @@ class DatasetPublicationWatcher(
             when (val decoded = PublicationCodec.decode(built)) {
                 is DecodedPublication.Servable -> decoded.dataset
                 is DecodedPublication.Withheld -> {
+                    rethrowIfFatal(decoded.cause)
                     recordRefused(name, target.version, decoded.reason, decoded.cause)
                     return withhold(name, built, target, revision, decoded.protection)
                 }
@@ -368,12 +371,11 @@ class DatasetPublicationWatcher(
             withContext(Dispatchers.IO) {
                 try {
                     sync()
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
                 } catch (
                     @Suppress("TooGenericExceptionCaught") // Any failure of a read is tried again at the next.
                     failure: Exception,
                 ) {
+                    currentCoroutineContext().ensureActive()
                     rethrowIfFatal(failure)
                     logger.warn(failure) { "The datasets' publications could not be read; tried again in $interval." }
                 }

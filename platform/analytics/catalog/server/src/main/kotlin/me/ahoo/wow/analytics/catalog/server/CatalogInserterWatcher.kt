@@ -20,12 +20,13 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.clickhouse.ClickHouseFailures
-import me.ahoo.wow.clickhouse.ClickHouseJsonRows
 import me.ahoo.wow.clickhouse.sink.ClickHouseCatalog
 import me.ahoo.wow.clickhouse.sink.ClickHouseCatalogProtocol
 import me.ahoo.wow.spi.Fatals
@@ -45,13 +46,27 @@ import java.time.Duration
  * nothing to check.
  */
 @OptIn(InternalWowApi::class)
-class CatalogInserterWatcher(
-    private val client: Client,
+class CatalogInserterWatcher internal constructor(
     private val databases: List<String>,
     private val trusted: Set<String>,
     private val launch: (loop: String, round: suspend () -> Boolean) -> Job,
-    private val interval: Duration = DEFAULT_INTERVAL,
+    private val interval: Duration,
+    private val readRows: suspend (sql: String, parameters: Map<String, Any>) -> List<JsonNode>,
 ) : SmartLifecycle {
+    constructor(
+        client: Client,
+        databases: List<String>,
+        trusted: Set<String>,
+        launch: (loop: String, round: suspend () -> Boolean) -> Job,
+        interval: Duration = DEFAULT_INTERVAL,
+    ) : this(
+        databases = databases,
+        trusted = trusted,
+        launch = launch,
+        interval = interval,
+        readRows = { sql, params -> ClickHouseDatasetWarehouse.readJsonRows(client, sql, params) },
+    )
+
     /** Health state of the insert-grants watcher, read concurrently by Actuator without querying ClickHouse. */
     data class HealthSnapshot(
         /** Whether `system.grants` and `system.role_grants` could be read, or null when grants were not read yet. */
@@ -256,7 +271,7 @@ class CatalogInserterWatcher(
 
     private suspend fun rows(sql: String, parameters: Map<String, Any> = emptyMap()): List<JsonNode> =
         // A profile that cut the list short would leave an account out.
-        ClickHouseJsonRows.list(client, sql, parameters, ClickHouseCatalogProtocol.READ_SETTINGS)
+        readRows(sql, parameters)
 
     /** The text of [field], null when the row has none. */
     private fun JsonNode.name(field: String): String? = get(field)?.takeUnless { it.isNull }?.asString()
@@ -265,7 +280,17 @@ class CatalogInserterWatcher(
     override fun start() {
         if (isRunning) return
         job = launch(WORKER) {
-            withContext(Dispatchers.IO) { look() }
+            withContext(Dispatchers.IO) {
+                try {
+                    look()
+                } catch (cancelled: CancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    logger.warn {
+                        "The catalog inserter check was cancelled before finishing " +
+                            "(${cancelled.javaClass.simpleName}); it looks again in $interval."
+                    }
+                }
+            }
             delay(interval.toMillis())
             true
         }

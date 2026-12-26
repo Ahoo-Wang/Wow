@@ -20,11 +20,13 @@ import com.clickhouse.client.api.query.QueryResponse
 import com.clickhouse.client.api.query.QuerySettings
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetState
 import me.ahoo.wow.analytics.catalog.domain.warehouse.DatabaseWatchSnapshot
@@ -45,10 +47,12 @@ import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.ContinuationInterceptor
+import kotlin.time.Duration.Companion.seconds
 
 /** Worker-liveness, IO-dispatcher, fatal-propagation, and start idempotency tests for the catalog server loops. */
 class CatalogWorkerLoopsTest {
@@ -102,29 +106,26 @@ class CatalogWorkerLoopsTest {
         }
 
     @Test
-    fun `CatalogInserterWatcher round runs off Default dispatcher and a LinkageError marks liveness DOWN naming the loop`(): Unit =
+    fun `CatalogInserterWatcher round runs on Dispatchers IO and a LinkageError marks liveness DOWN naming the loop`(): Unit =
         runBlocking {
             startQuietCatalog().use { catalogNode ->
                 val node = catalogNode.context.getBean(ServiceNode::class.java)
                 val health = catalogNode.context.getBean(NodeHealth::class.java)
-                val ranOnVirtualThread = AtomicBoolean(false)
-                val client = mockk<Client> {
-                    every { query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } answers {
-                        ranOnVirtualThread.set(Thread.currentThread().isVirtual)
-                        throw LinkageError("catalog inserter linkage")
-                    }
-                }
+                val dispatcher = AtomicReference<ContinuationInterceptor?>()
                 val watcher = CatalogInserterWatcher(
-                    client = client,
                     databases = listOf("db"),
                     trusted = setOf("sink"),
                     launch = node::launchWorker,
                     interval = Duration.ofMillis(10),
+                    readRows = { _, _ ->
+                        dispatcher.set(currentCoroutineContext()[ContinuationInterceptor])
+                        throw LinkageError("catalog inserter linkage")
+                    },
                 )
                 watcher.start()
                 try {
                     awaitLivenessDown(health)
-                    ranOnVirtualThread.get().assert().isTrue()
+                    dispatcher.get().assert().isEqualTo(Dispatchers.IO)
                     val liveness = health.liveness()
                     liveness.status.assert().isEqualTo(HealthStatus.DOWN)
                     @Suppress("UNCHECKED_CAST")
@@ -392,4 +393,188 @@ class CatalogWorkerLoopsTest {
         every { ifAvailable } returns value
         every { ifUnique } returns value
     }
+
+    @Test
+    fun `blocking ClickHouse query in CatalogWatcher interrupts promptly when watcher and node stop`(): Unit =
+        runBlocking {
+            val entered = CountDownLatch(1)
+            val interrupted = CountDownLatch(1)
+            val blockingClient = mockk<Client> {
+                every { query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } answers {
+                    entered.countDown()
+                    try {
+                        CountDownLatch(1).await()
+                    } catch (e: InterruptedException) {
+                        interrupted.countDown()
+                        throw e
+                    }
+                    CompletableFuture()
+                }
+            }
+            val catalogNode = startQuietCatalog()
+            val node = catalogNode.context.getBean(ServiceNode::class.java)
+            val watcher = CatalogWatcher(
+                catalog = ClickHouseWarehouseCatalog(blockingClient, "ch", listOf("db")),
+                commands = { mockk<CommandClient>() },
+                interval = Duration.ofSeconds(30),
+                sources = CatalogSources { _, _ -> emptySet() },
+                launch = node::launchWorker,
+            )
+            watcher.start()
+            entered.await(5, TimeUnit.SECONDS).assert().isTrue()
+            withTimeout(5.seconds) {
+                watcher.stop()
+                catalogNode.close()
+            }
+            interrupted.await(2, TimeUnit.SECONDS).assert().isTrue()
+        }
+
+    @Test
+    fun `blocking ClickHouse query in CatalogInserterWatcher interrupts promptly when watcher and node stop`(): Unit =
+        runBlocking {
+            val entered = CountDownLatch(1)
+            val interrupted = CountDownLatch(1)
+            val blockingClient = mockk<Client> {
+                every { query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } answers {
+                    entered.countDown()
+                    try {
+                        CountDownLatch(1).await()
+                    } catch (e: InterruptedException) {
+                        interrupted.countDown()
+                        throw e
+                    }
+                    CompletableFuture()
+                }
+            }
+            val catalogNode = startQuietCatalog()
+            val node = catalogNode.context.getBean(ServiceNode::class.java)
+            val watcher = CatalogInserterWatcher(
+                client = blockingClient,
+                databases = listOf("db"),
+                trusted = setOf("sink"),
+                launch = node::launchWorker,
+                interval = Duration.ofSeconds(30),
+            )
+            watcher.start()
+            entered.await(5, TimeUnit.SECONDS).assert().isTrue()
+            withTimeout(5.seconds) {
+                watcher.stop()
+                catalogNode.close()
+            }
+            interrupted.await(2, TimeUnit.SECONDS).assert().isTrue()
+        }
+
+    @Test
+    fun `wrapped fatal JVM error escapes ClickHouseWarehouseCatalog batched watch scan without falling back`(): Unit =
+        runBlocking {
+            val calls = AtomicInteger(0)
+            val client = mockk<Client> {
+                every { query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } answers {
+                    calls.incrementAndGet()
+                    CompletableFuture.failedFuture(IOException("wrapped", OutOfMemoryError("scan-watch-oom")))
+                }
+            }
+            val warehouse = ClickHouseWarehouseCatalog(client, "ch", listOf("db1", "db2"))
+            assertThrows<OutOfMemoryError> {
+                warehouse.watchSnapshot()
+            }.message.assert().isEqualTo("scan-watch-oom")
+            calls.get().assert().isEqualTo(1)
+        }
+
+    @Test
+    fun `readJsonRows stops on mid-stream interruption and unwraps CompletionException`(): Unit = runBlocking {
+        val interruptingBody = object : java.io.InputStream() {
+            private val bytes = """{"database":"a"}""" + "\n" + """{"database":"b"}""" + "\n"
+            private var pos = 0
+
+            override fun read(): Int {
+                if (pos >= bytes.length) return -1
+                if (pos == bytes.indexOf('\n') + 1) {
+                    Thread.currentThread().interrupt()
+                }
+                return bytes[pos++].code
+            }
+        }
+        val interruptingClient = mockk<Client> {
+            every { query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } returns
+                CompletableFuture.completedFuture(
+                    mockk<QueryResponse>(relaxed = true) {
+                        every { inputStream } returns interruptingBody
+                    },
+                )
+        }
+        assertThrows<CancellationException> {
+            ClickHouseDatasetWarehouse.readJsonRows(interruptingClient, "SELECT 1", emptyMap())
+        }
+
+        val wrappedClient = mockk<Client> {
+            every { query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } returns
+                CompletableFuture.failedFuture(
+                    java.util.concurrent.CompletionException(IllegalStateException("unwrapped-boom")),
+                )
+        }
+        assertThrows<IllegalStateException> {
+            ClickHouseDatasetWarehouse.readJsonRows(wrappedClient, "SELECT 1", emptyMap())
+        }.message.assert().isEqualTo("unwrapped-boom")
+    }
+
+    @Test
+    fun `foreign CancellationException in each catalog server loop retries without marking liveness DOWN`(): Unit =
+        runBlocking {
+            startQuietCatalog().use { catalogNode ->
+                val node = catalogNode.context.getBean(ServiceNode::class.java)
+                val health = catalogNode.context.getBean(NodeHealth::class.java)
+                val attempts = List(3) { AtomicInteger(0) }
+                val loops = listOf(
+                    CatalogWatcher(
+                        object : WarehouseCatalog by WarehouseCatalog.NONE {
+                            override val databases: List<String> = listOf("db")
+                            override suspend fun watchSnapshot(): Map<String, DatabaseWatchSnapshot> {
+                                if (attempts[0].incrementAndGet() == 1) throw CancellationException("foreign")
+                                return emptyMap()
+                            }
+                        },
+                        { mockk<CommandClient>() },
+                        Duration.ofMillis(10),
+                        CatalogSources { _, _ -> emptySet() },
+                        node::launchWorker,
+                    ),
+                    CatalogInserterWatcher(
+                        listOf("db"),
+                        setOf("sink"),
+                        node::launchWorker,
+                        Duration.ofMillis(10),
+                    ) { _, _ ->
+                        if (attempts[1].incrementAndGet() == 1) throw CancellationException("foreign")
+                        emptyList()
+                    },
+                    DatasetPublicationWatcher(
+                        {
+                            mockk<NodeQueryApi> {
+                                every { trusted().unbounded().snapshots(DatasetState::class.java).list(any()) } answers {
+                                    flow {
+                                        if (attempts[2].incrementAndGet() == 1) throw CancellationException("foreign")
+                                    }
+                                }
+                            }
+                        },
+                        QueryDatasets(),
+                        Duration.ofMillis(10),
+                        Duration.ofMinutes(5),
+                        node::launchWorker,
+                    ),
+                )
+                loops.forEach { it.start() }
+                try {
+                    val deadline = System.currentTimeMillis() + 5_000L
+                    while (attempts.any { it.get() < 2 } && System.currentTimeMillis() < deadline) {
+                        delay(10)
+                    }
+                    attempts.forEach { it.get().assert().isGreaterThanOrEqualTo(2) }
+                    health.liveness().status.assert().isEqualTo(HealthStatus.UP)
+                } finally {
+                    loops.forEach { it.stop() }
+                }
+            }
+        }
 }

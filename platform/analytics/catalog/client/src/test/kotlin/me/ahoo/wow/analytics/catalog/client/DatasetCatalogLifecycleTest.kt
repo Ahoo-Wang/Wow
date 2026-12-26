@@ -15,6 +15,7 @@
 
 package me.ahoo.wow.analytics.catalog.client
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -166,6 +167,38 @@ class DatasetCatalogLifecycleTest {
                         delay(10)
                     }
                     health.liveness().status.assert().isEqualTo(HealthStatus.DOWN)
+                } finally {
+                    subscriber.stop()
+                }
+            }
+        }
+
+    @Test
+    fun `foreign CancellationException in a catalog poll round retries without marking liveness DOWN`(): Unit =
+        runBlocking {
+            startHost().use { host ->
+                val health = host.context.getBean(NodeHealth::class.java)
+                val attempts = AtomicInteger(0)
+                val subscriber = DatasetCatalogSubscriber(
+                    QueryDatasets(),
+                    DatasetCatalogOptions(endpoint = "http://catalog", pollInterval = Duration.ofMillis(10)),
+                    launch = host.node::launchWorker,
+                    client = CatalogFeedClient {
+                        when (attempts.incrementAndGet()) {
+                            1 -> CatalogFeedReading.Read(PublicationFeed(cursor = 1L))
+                            2 -> throw CancellationException("downstream timeout")
+                            else -> CatalogFeedReading.Read(PublicationFeed(cursor = 2L))
+                        }
+                    },
+                )
+                subscriber.start()
+                try {
+                    val deadline = System.currentTimeMillis() + 5_000L
+                    while (attempts.get() < 3 && System.currentTimeMillis() < deadline) {
+                        delay(10)
+                    }
+                    attempts.get().assert().isGreaterThanOrEqualTo(3)
+                    health.liveness().status.assert().isEqualTo(HealthStatus.UP)
                 } finally {
                     subscriber.stop()
                 }

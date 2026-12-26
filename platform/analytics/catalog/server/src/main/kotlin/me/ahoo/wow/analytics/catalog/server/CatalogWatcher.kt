@@ -19,7 +19,9 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
 import me.ahoo.wow.analytics.catalog.api.source.SyncSource
@@ -322,12 +324,11 @@ class CatalogWatcher(
             withContext(Dispatchers.IO) {
                 try {
                     look()
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
                 } catch (
                     @Suppress("TooGenericExceptionCaught") // Any failure of a look is tried again at the next.
                     failure: Exception,
                 ) {
+                    currentCoroutineContext().ensureActive()
                     rethrowIfFatal(failure)
                     logger.warn(failure) { "The catalog could not look at the warehouse; it tries again in $interval." }
                 }
