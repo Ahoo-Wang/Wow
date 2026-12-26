@@ -24,6 +24,7 @@ import me.ahoo.wow.runtime.snapshot.SnapshotMaintenance
 import me.ahoo.wow.spi.snapshot.SnapshotTable
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.nanoseconds
 
 /**
@@ -134,13 +135,14 @@ internal class SnapshotShapeFreshness(
         val failures = (existing?.failures ?: 0) + 1
         val slowThreshold = minOf(retryInterval.inWholeNanoseconds, readTimeout.inWholeNanoseconds / 2)
         val slow = elapsedNanos >= slowThreshold
+        val cap = if (slow) checkInterval else minOf(QUICK_RETRY_CAP, checkInterval)
         val base = if (slow) {
             val slowBase = maxOf(elapsedNanos.nanoseconds * SLOW_BACKOFF_FACTOR, retryInterval * SLOW_BACKOFF_FACTOR)
-            minOf(slowBase, checkInterval)
+            minOf(slowBase, cap)
         } else {
-            minOf(retryInterval, checkInterval)
+            minOf(retryInterval, cap)
         }
-        val backoff = scaleBackoff(base, failures - 1)
+        val backoff = scaleBackoff(base, failures - 1, cap)
         return ShapeSample(
             sampledAt = now,
             nextCheckAt = now + backoff.inWholeNanoseconds,
@@ -151,11 +153,11 @@ internal class SnapshotShapeFreshness(
         )
     }
 
-    private fun scaleBackoff(base: Duration, doublings: Int): Duration {
+    private fun scaleBackoff(base: Duration, doublings: Int, cap: Duration): Duration {
         var delay = base
         repeat(minOf(doublings, MAX_BACKOFF_DOUBLINGS)) {
-            if (delay >= checkInterval) return checkInterval
-            delay = minOf(delay * 2, checkInterval)
+            if (delay >= cap) return cap
+            delay = minOf(delay * 2, cap)
         }
         return delay
     }
@@ -202,5 +204,6 @@ internal class SnapshotShapeFreshness(
     private companion object {
         const val SLOW_BACKOFF_FACTOR = 4
         const val MAX_BACKOFF_DOUBLINGS = 10
+        val QUICK_RETRY_CAP: Duration = 5.minutes
     }
 }

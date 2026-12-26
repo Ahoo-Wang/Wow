@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.postgres.snapshot
 
+import com.zaxxer.hikari.HikariConfig
+import com.zaxxer.hikari.HikariDataSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -35,6 +37,7 @@ import me.ahoo.wow.spi.snapshot.SnapshotTable
 import me.ahoo.wow.spi.store.CoveredSnapshots
 import me.ahoo.wow.spi.store.StoreCallMarks
 import me.ahoo.wow.spi.store.StoreConfig
+import me.ahoo.wow.tck.containers.WowContainers
 import me.ahoo.wow.tck.snapshot.SnapshotStoreSpec
 import org.junit.jupiter.api.Test
 import java.lang.reflect.InvocationTargetException
@@ -490,6 +493,7 @@ class PostgresSnapshotStoreTest : SnapshotStoreSpec() {
         val store = createStore(context) as PostgresSnapshotStore
         val unmade = AggregateType(context, "unmade_outdated")
         store.rebuilds.outdated(unmade, "0123456789abcdef").assert().isFalse()
+        assertOutdatedWithStrictRollback(context, unmade)
         PostgresFixture.dataSource.connection.use { conn ->
             me.ahoo.wow.postgres.PostgresFormat.finds(conn, PostgresSnapshotTables(context, unmade.name).snapshot)
                 .assert().isFalse()
@@ -529,6 +533,22 @@ class PostgresSnapshotStoreTest : SnapshotStoreSpec() {
             PostgresFixture.dataSource.connection.use { conn ->
                 conn.createStatement().use { it.execute("DROP VIEW IF EXISTS $slowTable") }
             }
+        }
+    }
+
+    private suspend fun assertOutdatedWithStrictRollback(context: String, unmade: AggregateType) {
+        val pg = WowContainers.postgres
+        HikariDataSource(
+            HikariConfig().apply {
+                jdbcUrl = pg.jdbcUrl
+                username = pg.username
+                password = pg.password
+                maximumPoolSize = 1
+                addDataSourceProperty("raiseExceptionOnSilentRollback", "true")
+            },
+        ).use { strictPool ->
+            PostgresSnapshotStore(strictPool, context, ddl = Ddl.AUTO)
+                .rebuilds.outdated(unmade, "0123456789abcdef").assert().isFalse()
         }
     }
 

@@ -601,26 +601,25 @@ class PostgresSnapshotStore(
         }
         dataSource.connection.use { connection ->
             withOutdatedTimeout(connection) {
-                inReadTransaction(connection, statementMillis = OUTDATED_SERVER_TIMEOUT_MS) { bound ->
-                    val tables = PostgresSnapshotTables(context, type.name)
-                    if (PostgresFormat.finds(bound, PostgresSnapshotTables.TABLES) &&
-                        tables.recorded(bound)?.removed == true
-                    ) {
-                        removed.found(type.name)
-                        return@inReadTransaction false
-                    }
-                    try {
+                try {
+                    inReadTransaction(connection, statementMillis = OUTDATED_SERVER_TIMEOUT_MS) { bound ->
+                        val tables = PostgresSnapshotTables(context, type.name)
+                        if (PostgresFormat.finds(bound, PostgresSnapshotTables.TABLES) &&
+                            tables.recorded(bound)?.removed == true
+                        ) {
+                            removed.found(type.name)
+                            return@inReadTransaction false
+                        }
+                        if (!PostgresFormat.finds(bound, tables.snapshot)) {
+                            return@inReadTransaction false
+                        }
                         bound.prepareStatement(tables.outdated).use { query ->
                             query.setString(1, fingerprint)
                             query.executeQuery().use { rows -> rows.next() }
                         }
-                    } catch (failure: SQLException) {
-                        if (failure.sqlState == UNDEFINED_TABLE) {
-                            false
-                        } else {
-                            throw failure
-                        }
                     }
+                } catch (failure: SQLException) {
+                    if (failure.sqlState == UNDEFINED_TABLE) false else throw failure
                 }
             }
         }

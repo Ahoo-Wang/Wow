@@ -45,7 +45,7 @@ object ElasticsearchTimeouts {
  * The transport of a store's client over [restClient]: each request bounded by [timeout] ([BoundedHttpClient]), the
  * rest as `Rest5ClientTransport`'s.
  */
-internal class BoundedTransport(restClient: Rest5Client, mapper: JsonpMapper, timeout: Duration) :
+internal class BoundedTransport(restClient: Rest5Client, mapper: JsonpMapper, internal val timeout: Duration) :
     ElasticsearchTransportBase(BoundedHttpClient(Rest5ClientHttpClient(restClient), timeout), null, mapper)
 
 /**

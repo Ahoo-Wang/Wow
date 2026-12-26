@@ -53,6 +53,7 @@ import me.ahoo.wow.spi.snapshot.SnapshotTable
 import me.ahoo.wow.spi.snapshot.SnapshotTag
 import tools.jackson.databind.node.ObjectNode
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 
 /**
  * The [SnapshotStore] of one bounded context on Elasticsearch (documentation/designs/03-log-and-snapshot.md §3).
@@ -90,8 +91,10 @@ class ElasticsearchSnapshotStore internal constructor(
     private val store: String = ElasticsearchStoreProvider.TYPE,
     /** The target UTF-8 byte ceiling of one `_bulk` request; a single larger snapshot runs alone (#10754). */
     private val maxBulkBytes: Int = ElasticsearchBulk.DEFAULT_MAX_BYTES,
-    /** Store operation timeout; [outdated] sets a server-side search timeout slightly below this bound. */
+    /** Store operation timeout; [outdated] uses at least [OUTDATED_CLIENT_TIMEOUT] via [outdatedClient]. */
     private val operationTimeout: Duration = ElasticsearchTimeouts.OPERATION,
+    /** Client used for [outdated] background scans, bounded at [OUTDATED_CLIENT_TIMEOUT] or [operationTimeout]. */
+    private val outdatedClient: ElasticsearchAsyncClient = client,
 ) : SnapshotStore, SnapshotRebuildStore {
     init {
         require(maxBulkBytes >= 1) { "maxBulkBytes must be at least 1, was $maxBulkBytes." }
@@ -494,11 +497,14 @@ class ElasticsearchSnapshotStore internal constructor(
         if (isRemovedPersisted(type.name, index)) {
             return false
         }
-        val serverTimeoutMs = maxOf(1_000L, operationTimeout.inWholeMilliseconds - OUTDATED_TIMEOUT_MARGIN_MS)
+        val serverTimeoutMs = maxOf(
+            OUTDATED_SERVER_TIMEOUT_MS,
+            operationTimeout.inWholeMilliseconds - OUTDATED_TIMEOUT_MARGIN_MS,
+        )
         val request = ElasticsearchSnapshotDecisions.outdatedSearch(index, fingerprint, serverTimeoutMs)
         val response = try {
             refreshForNewest(index)
-            whenShardReady { client.search(request, ObjectNode::class.java).awaitElasticsearch() }
+            whenShardReady { outdatedClient.search(request, ObjectNode::class.java).awaitElasticsearch() }
         } catch (failure: ElasticsearchException) {
             if (ElasticsearchFailures.isIndexNotFound(failure)) {
                 return false
@@ -556,6 +562,10 @@ class ElasticsearchSnapshotStore internal constructor(
         /** How many times a write is decided again before the store gives up: each retry means another write landed. */
         const val MAX_ATTEMPTS = 128
 
+        /** Client timeout bound for background [outdated] shape scans (matching PG and MongoDB's 2 minutes). */
+        val OUTDATED_CLIENT_TIMEOUT: Duration = 2.minutes
+
+        private const val OUTDATED_SERVER_TIMEOUT_MS = 115_000L
         private const val OUTDATED_TIMEOUT_MARGIN_MS = 2_000L
     }
 }

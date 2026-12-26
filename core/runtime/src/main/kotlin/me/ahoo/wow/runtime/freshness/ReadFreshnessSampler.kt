@@ -103,7 +103,9 @@ class ReadFreshnessSampler(
         readTimeout = shapeReadTimeout,
         nanos = nanos,
         isStopped = ::isStopped,
-        read = { action, timeout, block -> read(action, timeout, block) },
+        read = { action, timeout, block ->
+            read(action, timeout, retry = "backs off up to $shapeCheckInterval", block = block)
+        },
     )
 
     @Volatile
@@ -485,6 +487,7 @@ class ReadFreshnessSampler(
     private suspend fun <T : Any> read(
         action: String,
         timeout: Duration = readTimeout,
+        retry: String? = null,
         block: suspend () -> T,
     ): T? {
         val answer = try {
@@ -492,11 +495,11 @@ class ReadFreshnessSampler(
         } catch (failure: Exception) {
             currentCoroutineContext().ensureActive()
             Fatals.fatalIn(failure)?.let { throw it }
-            failed(action, timeout, failure)
+            failed(action, timeout, retry, failure)
             return null
         }
         if (answer == null) {
-            failed(action, timeout, null)
+            failed(action, timeout, retry, null)
             return null
         }
         failing.remove(action)?.let { since ->
@@ -505,14 +508,16 @@ class ReadFreshnessSampler(
         return answer
     }
 
-    private fun failed(action: String, timeout: Duration, failure: Exception?) {
+    private fun failed(action: String, timeout: Duration, retry: String?, failure: Exception?) {
         val what = if (failure == null) "takes longer than $timeout to $action" else "fails to $action"
+        val again = retry ?: "tries again every $interval"
         if (failing.putIfAbsent(action, nanos()) != null) {
-            logger.debug(failure?.redacted()) { "Node ${node.node} $what again; sampling again in $interval." }
+            val detail = retry ?: "sampling again in $interval"
+            logger.debug(failure?.redacted()) { "Node ${node.node} $what again; $detail." }
             return
         }
         logger.warn(failure?.redacted()) {
-            "Node ${node.node} $what, and tries again every $interval; affected query models answer " +
+            "Node ${node.node} $what, and $again; affected query models answer " +
                 "Wow-Freshness: unknown until the read succeeds."
         }
     }

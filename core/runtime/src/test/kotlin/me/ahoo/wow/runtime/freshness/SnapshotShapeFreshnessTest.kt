@@ -489,11 +489,16 @@ class SnapshotShapeFreshnessTest {
             sampler.sample()
             calls.get().assert().isEqualTo(2)
 
-            // Past 20s backoff, recovery succeeds -> LAGGING.
-            mode.set(2)
+            // Repeated quick failures cap at 5m rather than 1h so recovery after an outage is prompt.
             clock.addAndGet(10.seconds.inWholeNanoseconds)
+            repeat(8) {
+                sampler.sample()
+                clock.addAndGet(5.minutes.inWholeNanoseconds)
+            }
+            val beforeRecovery = calls.get()
+            mode.set(2)
             sampler.sample()
-            calls.get().assert().isEqualTo(3)
+            calls.get().assert().isEqualTo(beforeRecovery + 1)
             sampler.snapshots(itemType).assert().isEqualTo(FreshnessSignal.LAGGING)
         } finally {
             node.stop()
