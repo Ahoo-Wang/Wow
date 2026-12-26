@@ -366,8 +366,55 @@ class EnvelopeCodecTest {
         tree(String(EnvelopeCodec.message(retired).value))["payload"]["events"].size().assert().isZero()
     }
 
+    /** [record] with one event per entry of [indexes], at that stored position. */
+    private fun recordAt(indexes: List<Int?>) = record().copyWith(
+        events = indexes.map { StateEventPayload("shop.order.Paid", 2, tree("""{"amount":2.50}"""), it) },
+    )
+
+    @Test
+    fun `stored positions should travel with their events through the wire`() {
+        listOf(listOf(null, 2), listOf(1, 3), listOf(0, 1)).forEach { indexes ->
+            val record = recordAt(indexes)
+            val message = EnvelopeCodec.message(record)
+            String(message.value).assert()
+                .isEqualTo(String(EnvelopeCodec.encode(EnvelopeCodec.stateEvent(record))))
+            val read = EnvelopeCodec.stateEventOf(message.value)
+            read.assert().isEqualTo(record)
+            read.events.map { it.index }.assert().isEqualTo(indexes)
+        }
+    }
+
+    @Test
+    fun `a record should give the stored positions only when an event is not at its place`() {
+        recordAt(listOf(null, null)).storedPositions().assert().isNull()
+        recordAt(listOf(0, 1)).storedPositions().assert().isNull()
+        recordAt(listOf(null, 2)).storedPositions().assert().isEqualTo(listOf(0, 2))
+        recordAt(listOf(1, 3)).storedPositions().assert().isEqualTo(listOf(1, 3))
+    }
+
+    @Test
+    fun `stored positions that do not rise strictly should be refused, made or read`() {
+        listOf(
+            listOf(1, 1),
+            listOf(2, 1),
+            listOf(null, 0),
+            listOf(2, null),
+            listOf(Int.MAX_VALUE, Int.MAX_VALUE),
+        ).forEach { indexes ->
+            assertThrows<IllegalArgumentException> { recordAt(indexes) }
+        }
+        val written = EnvelopeCodec.stateEvent(recordAt(listOf(1, 3)))
+        val payload = (written.payload as ObjectNode).deepCopy().apply {
+            (get("events").get(1) as ObjectNode).put("index", 1)
+        }
+        assertThrows<IllegalArgumentException> {
+            EnvelopeCodec.stateEventOf(Envelope(written.kind, written.id, written.type, payload))
+        }
+    }
+
     @Test
     fun `a record should hold a consistent commit`() {
+        assertThrows<IllegalArgumentException> { StateEventPayload("e", 1, tree("{}"), -1) }
         assertThrows<IllegalArgumentException> { record(state = PublishedState(3, "f1", tree("{}"))) }
         assertThrows<IllegalArgumentException> { record().copyWith(version = 0) }
         assertThrows<IllegalArgumentException> { record().copyWith(commandId = " ") }

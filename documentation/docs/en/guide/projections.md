@@ -97,7 +97,7 @@ class ShipmentNotifier(private val notifications: BuyerNotifications) {
 
 `context.invocationKey` stays identical every time the same handler processes the same commit—pass it to the external system as an idempotency key so a retried delivery sends the notification once:
 
-- **Format:** `executionId` (`context.subscription:ref@version`, where the subscription's context holds no dot and `ref` is `context.aggregate/tenant/id`) for a whole-stream handler, or `executionId:position` for a single-event handler (where `position` is the event's 0-based stored position in the commit, counting earlier retired events on own-context logs and equal to `eventIndex` when none were retired).
+- **Format:** `executionId` (`context.subscription:ref@version`, where the subscription's context holds no dot and `ref` is `context.aggregate/tenant/id`) for a whole-stream handler, or `executionId:position` for a single-event handler (where `position` is the event's 0-based stored position in the commit, counting earlier retired events and equal to `eventIndex` when none were retired).
 - **Collision-free escaping:** `%` and `:` in the subscription name, and `%` and `/` in the tenant or id, are percent-escaped (`%25`, `%3A`, `%2F`) so no two executions share a key; names without those characters stay verbatim.
 - **Retry budget:** `@Retry` configures the reactor's own backoff, timeout, and unrecoverable exceptions; see [Failures and Retries](./failures) and [Retry and Idempotency](../reference/retry-and-idempotency).
 

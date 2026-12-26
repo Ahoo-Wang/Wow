@@ -103,6 +103,29 @@ class KafkaFrozenWireGuardTest {
         assertGolden(rendered, GOLDEN_DIR.resolve("kafka-wire.json"))
     }
 
+    /** #11093: an event a retired one precedes carries its stored position; the golden records above carry none. */
+    @Test
+    fun `a state event record carrying a stored position should round-trip with index after the body`() {
+        val mockProducer = MockProducer(true, null, StringSerializer(), ByteArraySerializer())
+        val topicProducer = KafkaTopicProducer(mockProducer, dispatcher = Dispatchers.Unconfined)
+        val ref = AggregateType("shop", "order").ref("t1", "ord-1")
+        val body = WowJson.mapper.readTree("""{"amount":19.50}""")
+        val record = sampleStateRecord(ref, sampleWait())
+            .copyWith(events = listOf(StateEventPayload("shop.order.Paid", 1, body, 1)))
+        val message = EnvelopeCodec.placed(record, partitions = 8)
+
+        runBlocking { topicProducer.send("wow.shop.order", message) }
+
+        val sent = mockProducer.history().single()
+        assertRoundTrip(sent, message.headers, message.value)
+        val event = WowJson.mapper.readTree(sent.value())["payload"]["events"][0]
+        event.properties().map { it.key }.assert().containsExactly("name", "revision", "body", "index")
+        event["index"].intValue().assert().isEqualTo(1)
+        val decoded = EnvelopeCodec.stateEventOf(sent.value())
+        decoded.events.assert().isEqualTo(record.events)
+        decoded.storedPositions().assert().isEqualTo(listOf(1))
+    }
+
     private fun sampleWait(): WaitContext = WaitContext(
         waitId = "w-7",
         origin = Origin("shop-service", "shop-1"),

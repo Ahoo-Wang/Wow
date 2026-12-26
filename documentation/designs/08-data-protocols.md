@@ -66,7 +66,7 @@
 
 ## 5. 状态事件
 
-`StateEventRecord` 是提交加提交后状态，订阅与发布皆以此为单位；线上 JSON 中 `accessEpoch` 紧随 `accessVersion`（缺省 `0`）。它位于 `wow-spi`，后端不依赖运行时；状态提交时序列化一次，Kafka 与 ClickHouse 照文本写出，用得着树的才解析。
+`StateEventRecord` 是提交加提交后状态，订阅与发布皆以此为单位；线上 JSON 中 `accessEpoch` 紧随 `accessVersion`（缺省 `0`）。它位于 `wow-spi`，后端不依赖运行时；状态提交时序列化一次，Kafka 与 ClickHouse 照文本写出，用得着树的才解析。事件的存储位置不等于它在 `events` 里的次序时（同一提交里前面的事件已退役）多带 `index`（从 0 起），别的上下文据此派生的请求 ID 与退役前一致。
 
 ### 发布的是提交连同提交后的状态
 

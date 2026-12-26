@@ -22,6 +22,7 @@ import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.tck.ExactJson
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.DatabindException
+import tools.jackson.databind.exc.MismatchedInputException
 import java.math.BigDecimal
 import java.math.BigInteger
 
@@ -190,6 +191,43 @@ class StateEventJsonTest {
             )
         }
         assertThrownBy<DatabindException> { WowJson.mapper.readValue("[]", PublishedState::class.java) }
+    }
+
+    @Test
+    fun `an event's stored position should be written after its body, and left out when it has none`() {
+        val body = """{"amount":2.50}"""
+        val tree = WowJson.mapper.readTree(body)
+        val unmoved = """{"name":"shop.order.Placed","revision":1,"body":{"amount":2.50}}"""
+        val moved = """{"name":"shop.order.Placed","revision":1,"body":{"amount":2.50},"index":3}"""
+        WowJson.mapper.writeValueAsString(StateEventPayload("shop.order.Placed", 1, tree))
+            .assert().isEqualTo(unmoved)
+        WowJson.mapper.writeValueAsString(StateEventPayload("shop.order.Placed", 1, tree, 3))
+            .assert().isEqualTo(moved)
+        WowJson.mapper.writeValueAsString(StateEventPayload.ofText("shop.order.Placed", 1, body, 3))
+            .assert().isEqualTo(moved)
+        WowJson.mapper.readValue(moved, StateEventPayload::class.java)
+            .assert().isEqualTo(StateEventPayload("shop.order.Placed", 1, tree, 3))
+    }
+
+    @Test
+    fun `read, a stored position should be an integer from 0, absent or null for none`() {
+        fun read(index: String) = WowJson.mapper.readValue(
+            """{"name":"shop.order.Placed","revision":1,"body":{},"index":$index}""",
+            StateEventPayload::class.java,
+        )
+        read("null").index.assert().isNull()
+        listOf(0, 3, Int.MAX_VALUE).forEach { read("$it").index.assert().isEqualTo(it) }
+        listOf("-1", "\"1\"", "1.5", "1.0", "true", "999999999999", "{}", "[]").forEach { index ->
+            assertThrownBy<MismatchedInputException> { read(index) }.message().contains("index")
+        }
+    }
+
+    @Test
+    fun `a token buffer should keep an event's stored position`() {
+        val payload = StateEventPayload.ofText("shop.order.Placed", 1, """{"amount":1}""", 2)
+        WowJson.mapper.valueToTree<tools.jackson.databind.JsonNode>(payload).get("index").intValue()
+            .assert().isEqualTo(2)
+        WowJson.mapper.convertValue(payload, StateEventPayload::class.java).assert().isEqualTo(payload)
     }
 
     private companion object {

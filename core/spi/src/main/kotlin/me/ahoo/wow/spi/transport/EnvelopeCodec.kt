@@ -47,7 +47,8 @@ import tools.jackson.databind.JsonNode
  *   accessVersion, accessEpoch, causation, headers, operator, imported}` (`imported` only when true; `access` in its stored form,
  *   [AccessValues], or null when not stamped; `accessVersion` the version it is of, null with it; `accessEpoch` the
  *   claim epoch it is of, 0 when unclaimed) with each event
- *   `{name, revision, body}` and the state `{version, schemaFingerprint, state}` or null.
+ *   `{name, revision, body}`, and `index`, its stored position in the commit, only when an earlier event of the commit
+ *   was retired, and the state `{version, schemaFingerprint, state}` or null.
  * - **Adjacent-minor topic writer rules**:
  *   - Every Kafka record produced by Wow must carry the `wow-format` and `wow-kind` headers ([EnvelopeHeaders]) and a
  *     valid, parseable [AggregateRef] message key so older minors can recognize an undecodable or newer-format record

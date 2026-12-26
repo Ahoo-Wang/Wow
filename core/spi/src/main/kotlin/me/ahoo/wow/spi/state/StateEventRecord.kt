@@ -28,7 +28,8 @@ import tools.jackson.databind.JsonNode
 /**
  * One event of a [StateEventRecord]: its type [name] (`context.aggregate.Event`) and the [body] as a JSON tree,
  * both of the current [revision] of its schema: a stored event of an older revision is upgraded before it is
- * published, and one stored under a former name is published under the current one.
+ * published, and one stored under a former name is published under the current one. An event the model retired is not
+ * published, so one that followed it in its commit carries its stored position ([index]).
  *
  * A sink makes one from the body's JSON text, the codec's own, which it holds already ([ofText]): the tree is then
  * parsed on its first read, once, and a writer of the record writes the text as it is ([bodyText]).
@@ -42,9 +43,12 @@ class StateEventPayload private constructor(
     @Volatile private var tree: JsonNode?,
     /** The body as the JSON text it was made from; null when it was made from a tree. */
     @property:InternalWowApi val bodyText: String?,
+    /** Its 0-based position in the stored commit; null when that is its place in the record's events. */
+    val index: Int?,
 ) {
     @InternalWowApi
-    constructor(name: String, revision: Int, body: JsonNode) : this(name, revision, body, null)
+    constructor(name: String, revision: Int, body: JsonNode, index: Int? = null) :
+        this(name, revision, body, null, index)
 
     /** The body as a JSON tree, numbers exact: the one it was made from, or its text parsed on first read, once. */
     val body: JsonNode
@@ -53,6 +57,7 @@ class StateEventPayload private constructor(
     init {
         require(name.isNotBlank()) { "An event needs a name." }
         require(revision >= 1) { "An event revision starts at 1." }
+        require(index == null || index >= 0) { "An event's stored position starts at 0." }
     }
 
     override fun equals(other: Any?): Boolean =
@@ -61,15 +66,21 @@ class StateEventPayload private constructor(
     override fun hashCode(): Int = valueFields().hashCode()
 
     /** The event, never its body: a payload printed in a log or an exception holds no value of it. */
-    override fun toString(): String = "StateEventPayload(name=$name, revision=$revision)"
+    override fun toString(): String =
+        if (index == null) {
+            "StateEventPayload(name=$name, revision=$revision)"
+        } else {
+            "StateEventPayload(name=$name, revision=$revision, index=$index)"
+        }
 
-    private fun valueFields(): List<Any?> = listOf(name, revision, body)
+    private fun valueFields(): List<Any?> = listOf(name, revision, body, index)
 
     companion object {
         /** A StateEventPayload of the given fields; parameters added later come last, with a default. */
         @JvmStatic
-        fun of(name: String, revision: Int, body: JsonNode): StateEventPayload =
-            StateEventPayload(name, revision, body)
+        @JvmOverloads
+        fun of(name: String, revision: Int, body: JsonNode, index: Int? = null): StateEventPayload =
+            StateEventPayload(name, revision, body, index)
 
         /**
          * A StateEventPayload of the body's JSON [text], the codec's own: a writer of the record writes it as it is,
@@ -77,8 +88,8 @@ class StateEventPayload private constructor(
          */
         @InternalWowApi
         @JvmStatic
-        fun ofText(name: String, revision: Int, text: String): StateEventPayload =
-            StateEventPayload(name, revision, null, text)
+        fun ofText(name: String, revision: Int, text: String, index: Int? = null): StateEventPayload =
+            StateEventPayload(name, revision, null, text, index)
     }
 }
 
@@ -92,7 +103,8 @@ class StateEventPayload private constructor(
  * - [commandId], [requestId], [commandType], [commitTime], [scope], [causation], [headers] and [operator] are the
  *   stream's facts; [events] are its events at their current revision, none when the model retired every event of
  *   the commit: the transport sink publishes every commit, so an aggregate's versions on its state topic are
- *   contiguous from its first record.
+ *   contiguous from its first record. Their stored positions in the commit ([StateEventPayload.index], else their
+ *   place in the list) rise strictly.
  * - [state] is the aggregate's state after the stream; null when the sink is given the stream without it and does
  *   not ask for it (the warehouse's does): the aggregate type is published so (`PublishedManifest.includeState`), or
  *   the sink writes a store's event search, which takes the events alone however the type is published. [deleted] is
@@ -142,6 +154,14 @@ class StateEventRecord @InternalWowApi constructor(
         require(state == null || state.version == version) {
             "The state of $ref@$version is of version ${state?.version}."
         }
+        var previous = -1
+        for (at in events.indices) {
+            val position = events[at].index ?: at
+            require(position > previous) {
+                "Event $at of $ref@$version is at stored position $position, not after $previous."
+            }
+            previous = position
+        }
     }
 
     /** The identity of the commit, `ref@version`: what a reader deduplicates by. */
@@ -153,6 +173,15 @@ class StateEventRecord @InternalWowApi constructor(
      */
     val writtenAt: Long
         get() = headers[EventStreamRecord.WRITTEN_AT]?.toLongOrNull() ?: commitTime
+
+    /** The stored position of each of [events]; null when each is at its place in the list. */
+    @InternalWowApi
+    fun storedPositions(): List<Int>? =
+        if (events.indices.none { (events[it].index ?: it) != it }) {
+            null
+        } else {
+            List(events.size) { at -> events[at].index ?: at }
+        }
 
     /** This StateEventRecord with the given fields replaced: Wow's own copy, left out of the ABI. */
     @InternalWowApi

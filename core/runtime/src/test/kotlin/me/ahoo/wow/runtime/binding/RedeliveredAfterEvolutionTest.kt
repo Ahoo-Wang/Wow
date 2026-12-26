@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.runtime.binding
 
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
@@ -24,6 +25,7 @@ import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.api.subscribe.CommandReceipt
@@ -39,26 +41,40 @@ import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.kernel.memory.InMemoryReservationStore
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
+import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.EventManifest
+import me.ahoo.wow.manifest.FunctionManifest
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.PublishedManifest
 import me.ahoo.wow.manifest.RouteManifest
 import me.ahoo.wow.manifest.ServiceInfo
 import me.ahoo.wow.manifest.StateManifest
+import me.ahoo.wow.manifest.SubscriptionKind
+import me.ahoo.wow.manifest.SubscriptionManifest
+import me.ahoo.wow.manifest.SubscriptionSource
+import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.runtime.admission.CommandBody
 import me.ahoo.wow.runtime.admission.ServerCommandRequest
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
+import me.ahoo.wow.runtime.command.peer
 import me.ahoo.wow.runtime.contract.ContractDirectory
 import me.ahoo.wow.runtime.node.BackendFactory
 import me.ahoo.wow.runtime.node.ContextBackends
 import me.ahoo.wow.runtime.node.InMemoryBackends
 import me.ahoo.wow.runtime.node.ServiceNode
+import me.ahoo.wow.runtime.node.SourceTopics
 import me.ahoo.wow.runtime.node.fastNodeOptions
+import me.ahoo.wow.runtime.sink.PublishedSinks
+import me.ahoo.wow.runtime.sink.UNMASKED
 import me.ahoo.wow.runtime.snapshot.SnapshotTargets
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.timer.ContextCommandTypes
+import me.ahoo.wow.spi.transport.EnvelopeCodec
+import me.ahoo.wow.spi.transport.ReadPosition
+import me.ahoo.wow.spi.transport.SourceMessage
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CopyOnWriteArrayList
@@ -86,10 +102,14 @@ class RedeliveredAfterEvolutionTest {
 
     private var activeNode: ServiceNode? = null
 
+    /** The nodes of the two services of a redelivery across contexts. */
+    private val serviceNodes = CopyOnWriteArrayList<ServiceNode>()
+
     @AfterEach
     fun stop(): Unit = runBlocking {
         activeNode?.stop()
         activeNode = null
+        serviceNodes.forEach { it.stop() }
     }
 
     private fun orderModel(retireOld: Boolean): AggregateModel<OrderState> = aggregate(SHOP, "order") {
@@ -107,8 +127,12 @@ class RedeliveredAfterEvolutionTest {
         evolve<OtherEvent> { }
     }
 
-    private fun cartModel(renamed: Boolean, decided: CopyOnWriteArrayList<String>): AggregateModel<CartState> =
-        aggregate(SHOP, "cart") {
+    private fun cartModel(
+        renamed: Boolean,
+        decided: CopyOnWriteArrayList<String>,
+        context: String = SHOP,
+    ): AggregateModel<CartState> =
+        aggregate(context, "cart") {
             initial { CartState(it.id) }
             lifecycle()
             if (renamed) {
@@ -116,7 +140,7 @@ class RedeliveredAfterEvolutionTest {
                     decided += cmd.note
                     Decision.events(CartUpdated(cmd.note))
                 }
-                alias<NewCommand>("$SHOP.cart.OldCommand")
+                alias<NewCommand>("$context.cart.OldCommand")
             } else {
                 decide<OldCommand>(Creation.ALLOWED) { _, cmd ->
                     decided += cmd.note
@@ -190,6 +214,8 @@ class RedeliveredAfterEvolutionTest {
         renamed: Boolean,
         commits: CopyOnWriteArrayList<CommandReceipt.Committed<*>>,
         invocationKeys: CopyOnWriteArrayList<String>,
+        cart: AggregateType = CART,
+        aggregates: List<String> = emptyList(),
     ): ProcessorBinding<*> {
         val cmdClass = if (renamed) NewCommand::class.java else OldCommand::class.java
         val onCommitted = CommittedBinding.of<Any>("OrderSaga", "onUpdated", null) { receipt, _ ->
@@ -204,11 +230,12 @@ class RedeliveredAfterEvolutionTest {
             commits = listOf(onCommitted),
             derives = listOf(cmdClass),
             eventType = KeptEvent::class.java,
+            aggregates = aggregates,
         ) { event, context ->
             eachEvent(event, KeptEvent::class.java, context) { typed, ctx ->
                 invocationKeys += ctx.invocationKey
                 val body: Any = if (renamed) NewCommand(typed.event.note) else OldCommand(typed.event.note)
-                CommandRequest.to(CART.ref(event.ref.tenantId, "c-1"), body)
+                CommandRequest.to(cart.ref(event.ref.tenantId, "c-1"), body)
             }
         }
     }
@@ -217,6 +244,8 @@ class RedeliveredAfterEvolutionTest {
         renamed: Boolean,
         commits: CopyOnWriteArrayList<CommandReceipt.Committed<*>>,
         invocationKeys: CopyOnWriteArrayList<String>,
+        cart: AggregateType = CART,
+        aggregates: List<String> = emptyList(),
     ): ProcessorBinding<*> {
         val cmdClass = if (renamed) NewCommand::class.java else OldCommand::class.java
         val onCommitted = CommittedBinding.of<Any>("OrderSaga", "onUpdated", null) { receipt, _ ->
@@ -231,7 +260,7 @@ class RedeliveredAfterEvolutionTest {
         ) { typed, ctx ->
             invocationKeys += ctx.invocationKey
             val body: Any = if (renamed) NewCommand(typed.event.note) else OldCommand(typed.event.note)
-            listOf(CommandRequest.to(CART.ref(typed.ref.tenantId, "c-1"), body))
+            listOf(CommandRequest.to(cart.ref(typed.ref.tenantId, "c-1"), body))
         }
         val otherMember = SagaMemberBinding.of<OrderState, OtherEvent>(
             "OrderSaga",
@@ -244,6 +273,7 @@ class RedeliveredAfterEvolutionTest {
             OrderState::class.java,
             members = listOf(member, otherMember),
             startFrom = StartFrom.BEGINNING,
+            aggregates = aggregates,
             commits = listOf(onCommitted),
         )
     }
@@ -270,7 +300,7 @@ class RedeliveredAfterEvolutionTest {
         it.start()
     }
 
-    private fun redeliveryBackends(store: ContextBackends): BackendFactory {
+    private fun redeliveryBackends(store: ContextBackends, name: String = SHOP): BackendFactory {
         val fresh = ContextBackends(
             log = store.log,
             checkpoints = InMemoryCheckpointStore(),
@@ -280,7 +310,7 @@ class RedeliveredAfterEvolutionTest {
             reservations = InMemoryReservationStore(),
         )
         return BackendFactory { context ->
-            require(context == SHOP) { "Unexpected context $context" }
+            require(context == name) { "Unexpected context $context" }
             fresh
         }
     }
@@ -338,6 +368,177 @@ class RedeliveredAfterEvolutionTest {
         node2.stop()
         activeNode = null
     }
+
+    /** The shop's Manifest with its orders published. */
+    private fun publishingManifest(retired: Boolean): Manifest =
+        manifest(renamed = false, retired = retired).let { manifest ->
+            manifest.copyWith(
+                contexts = manifest.contexts.map {
+                    it.copyWith(published = listOf(PublishedManifest("order", ORDER_STATE)))
+                },
+            )
+        }
+
+    /** The billing service's Manifest: its carts, and its saga [subscription] of the shop's published orders. */
+    private fun billingManifest(subscription: String): Manifest = Manifest(
+        service = ServiceInfo(BILLING_SERVICE),
+        contexts = listOf(
+            ContextManifest(
+                name = BILLING,
+                aggregates = listOf(
+                    AggregateManifest(
+                        name = "cart",
+                        state = StateManifest("#/\$defs/CartState"),
+                        commands = listOf(
+                            CommandManifest(
+                                name = "OldCommand",
+                                schema = "#/\$defs/OldCommand",
+                                creation = Creation.ALLOWED,
+                                routes = listOf(RouteManifest("POST", "/carts/{id}")),
+                            ),
+                        ),
+                        events = listOf(EventManifest("CartUpdated", schema = "#/\$defs/CartUpdated")),
+                    ),
+                ),
+                subscriptions = listOf(
+                    SubscriptionManifest(
+                        name = subscription,
+                        kind = SubscriptionKind.SAGA,
+                        source = SubscriptionSource(SHOP, listOf("order")),
+                        function = FunctionManifest(
+                            FunctionKind.SAGA,
+                            BILLING,
+                            subscription.substringBefore('.'),
+                            subscription.substringAfter('.'),
+                        ),
+                        derives = listOf("$BILLING.cart.OldCommand"),
+                    ),
+                ),
+            ),
+        ),
+        defs = defsOf("OldCommand", OldCommand::class.java)
+            .filterKeys { it in setOf("CartState", "OldCommand", "CartUpdated") },
+    )
+
+    /** The shop's node of [release], which publishes its orders to the topics of the prefix `r<release>.`. */
+    private suspend fun startShop(
+        release: Int,
+        retired: Boolean,
+        backends: BackendFactory,
+        topics: InMemoryTopics,
+    ): ServiceNode {
+        val manifest = publishingManifest(retired)
+        return ServiceNode(
+            SERVICE,
+            "shop-$release",
+            "shop-$release.internal:9090",
+            listOf(orderModel(retireOld = retired), cartModel(renamed = false, decided = CopyOnWriteArrayList())),
+            manifest,
+            backends,
+            LoopbackClusterChannel(),
+            options = fastNodeOptions(),
+            subscriptions = PublishedSinks.topics(manifest, topics, UNMASKED, 1, "r$release.").factory,
+        ).also {
+            serviceNodes += it
+            it.start()
+        }
+    }
+
+    /** The billing node of [release], whose [saga] reads the shop's orders from the topic of the prefix `r<release>.`. */
+    private suspend fun startBilling(
+        release: Int,
+        retired: Boolean,
+        backends: BackendFactory,
+        topics: InMemoryTopics,
+        decided: CopyOnWriteArrayList<String>,
+        saga: ProcessorBinding<*>,
+    ): ServiceNode {
+        val manifest = billingManifest(saga.name)
+        return ServiceNode(
+            BILLING_SERVICE,
+            "billing-$release",
+            "billing-$release.internal:9090",
+            listOf(cartModel(renamed = false, decided = decided, context = BILLING)),
+            manifest,
+            backends,
+            LoopbackClusterChannel(),
+            options = fastNodeOptions(),
+            subscriptions = SubscriptionBindings(mapOf(BILLING to listOf(saga))),
+            contracts = ContractDirectory(manifest, listOf(peer(publishingManifest(retired)))),
+            topics = SourceTopics(topics, "r$release."),
+        ).also {
+            serviceNodes += it
+            it.start()
+        }
+    }
+
+    /**
+     * #11093: the shop publishes one commit of OldEvent and KeptEvent in release 1, and again in release 2, which
+     * retired OldEvent; the billing saga of the published stream derives the same command both times.
+     */
+    private suspend fun verifyRedeliveryAcrossContexts(shared: Boolean) {
+        val topics = InMemoryTopics(1).also {
+            it.create("r1.$ORDER_STATE", 1)
+            it.create("r2.$ORDER_STATE", 1)
+        }
+        val shop = InMemoryBackends(partitions = 1)
+        val billing = InMemoryBackends(partitions = 1)
+        val decided = CopyOnWriteArrayList<String>()
+        val commitsV1 = CopyOnWriteArrayList<CommandReceipt.Committed<*>>()
+        val commitsV2 = CopyOnWriteArrayList<CommandReceipt.Committed<*>>()
+        val keysV1 = CopyOnWriteArrayList<String>()
+        val keysV2 = CopyOnWriteArrayList<String>()
+        val cart = AggregateType(BILLING, "cart")
+        val source = listOf("$SHOP.order")
+        fun saga(commits: CopyOnWriteArrayList<CommandReceipt.Committed<*>>, keys: CopyOnWriteArrayList<String>) =
+            if (shared) {
+                sharedSaga(false, commits, keys, cart, source)
+            } else {
+                perEventSaga(false, commits, keys, cart, source)
+            }
+        suspend fun publishedIndexes(release: Int): List<Int?> {
+            val message = topics.read("r$release.$ORDER_STATE", 0, ReadPosition.First.of()).first() as SourceMessage
+            return EnvelopeCodec.stateEventOf(message.value).events.map { it.index }
+        }
+
+        val shopV1 = startShop(1, retired = false, shop, topics)
+        val placed = shopV1.gateway.send(
+            ServerCommandRequest(
+                context = SHOP,
+                aggregate = "order",
+                command = "Place",
+                body = CommandBody.of("""{"note":"v1"}"""),
+                caller = Caller(TENANT, Scope(ownerId = "bob")),
+                aggregateId = "o-1",
+                wait = WaitPlan(listOf(Hop.committed(SHOP))),
+            ),
+        ).toList()
+        placed.last().status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+        startBilling(1, retired = false, billing, topics, decided, saga(commitsV1, keysV1))
+        eventually { commitsV1.size == 1 }
+        commitsV1.single().result.duplicate.assert().isFalse()
+        publishedIndexes(1).assert().containsExactly(null, null)
+        serviceNodes.forEach { it.stop() }
+
+        val billed = billing.opened.getValue(BILLING)
+        startShop(2, retired = true, redeliveryBackends(shop.opened.getValue(SHOP)), topics)
+        startBilling(2, retired = true, redeliveryBackends(billed, BILLING), topics, decided, saga(commitsV2, keysV2))
+        eventually { commitsV2.size == 1 }
+        publishedIndexes(2).assert().containsExactly(1)
+        commitsV2.single().commandId.assert().isEqualTo(commitsV1.single().commandId)
+        commitsV2.single().result.duplicate.assert().isTrue()
+        keysV2.assert().isEqualTo(keysV1)
+        billed.log.read(cart.ref(TENANT, "c-1"), 1).toList().assert().hasSize(1)
+        decided.assert().containsExactly("v1")
+    }
+
+    @Test
+    fun `a saga of each published event derives the same request id after the publisher retires an earlier one`(): Unit =
+        runBlocking { verifyRedeliveryAcrossContexts(shared = false) }
+
+    @Test
+    fun `a shared saga of a published stream derives the same request id after the publisher retires an earlier event`():
+        Unit = runBlocking { verifyRedeliveryAcrossContexts(shared = true) }
 
     @Test
     fun `renaming command with @Alias and retiring an earlier event derives the same request id and answers duplicate`():
@@ -405,6 +606,9 @@ class RedeliveredAfterEvolutionTest {
         const val TENANT = "t"
         const val SAGA = "OrderSaga.onKept"
         const val SHARED_SUB = "order-flow"
+        const val BILLING = "billing"
+        const val BILLING_SERVICE = "billing-service"
+        const val ORDER_STATE = "wow.shop.order.state"
         val ORDER = AggregateType(SHOP, "order")
         val CART = AggregateType(SHOP, "cart")
     }

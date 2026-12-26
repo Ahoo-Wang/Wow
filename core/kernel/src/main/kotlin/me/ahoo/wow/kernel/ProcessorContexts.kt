@@ -175,7 +175,7 @@ class ExecutionSagaContext @InternalWowApi constructor(
          * - [requestId], the business key the request gives ([CommandRequest.requestId]), or `null` for the only
          *   command of its type to its target;
          * - [eventIndex], for a command of a handler of each event, the 0-based stored position in the commit of the
-         *   event its call was for (counting earlier retired events on own-context logs; equal to
+         *   event its call was for (counting earlier retired events, from the log or a published stream; equal to
          *   [me.ahoo.wow.api.subscribe.StateTypedEvent.eventIndex] when none were retired); `null` for a handler of
          *   the whole stream, a receipt's or a job's. Never negative.
          */

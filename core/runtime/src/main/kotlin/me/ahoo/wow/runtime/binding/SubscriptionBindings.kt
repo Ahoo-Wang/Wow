@@ -560,7 +560,6 @@ class SubscriptionBindings(private val processors: Map<String, List<ProcessorBin
                 "${record.id} carries no state, but ${handler.name} takes a state that is not nullable."
             }
             val type = handler.stateType
-            // Decoded on the handler's first read of it.
             return StateEvent.deferred(
                 ref = record.ref,
                 version = record.version,
@@ -573,6 +572,7 @@ class SubscriptionBindings(private val processors: Map<String, List<ProcessorBin
                 causation = record.causation,
                 headers = record.headers,
                 operator = record.operator,
+                positions = record.storedPositions(),
             ) { view?.let { if (type == null) it.state else context.codec.decodeTree(it.state, type) } }
         }
 
