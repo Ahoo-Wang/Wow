@@ -537,11 +537,11 @@ class ElasticsearchEventSink internal constructor(
         }
     }
 
-    /** An index that differs, or one `validate` finds missing that no checkpoint says was removed ([prepare]). */
+    /** An index that differs, is ahead of a restored log, or is missing under `validate` ([prepare]). */
     override suspend fun startupRefusal(): String? = try {
         val (kind, format) = ElasticsearchEventIndex.KIND to ElasticsearchEventIndex.FORMAT
-        indices.inspect(index, kind, format, ElasticsearchEventIndex.DEFINITION, ddl, ::hasAdvanced)
-        null
+        val ensured = indices.inspect(index, kind, format, ElasticsearchEventIndex.DEFINITION, ddl, ::hasAdvanced)
+        ElasticsearchEventSinkRestoreCheck.refusal(ensured, client, index, type, sinkCheckpoints)
     } catch (refused: ElasticsearchIndexRefusedException) {
         refused.message
     }

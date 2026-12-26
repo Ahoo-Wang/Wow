@@ -38,6 +38,7 @@ import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotStore
+import java.util.concurrent.atomic.LongAdder
 
 /**
  * The built-in `wow.snapshot` subscription of one bounded [context]: keeps the latest
@@ -129,6 +130,10 @@ class SnapshotSubscription(
 ) {
     private val models: Map<AggregateType, AggregateModel<*>> = models.associateBy { it.type }
     private val written = LruMap<AggregateRef, Written>(capacity)
+    private val rewrittenMismatches = LongAdder()
+
+    /** Cumulative count of same-version snapshots rewritten in place after disagreeing with the event log. */
+    val mismatchRewrites: Long get() = rewrittenMismatches.sum()
 
     /** The batched writes of every partition. */
     // The override, when set, fixes the count steady and behind alike. Else the store's two, a catch-up count under its
@@ -220,18 +225,36 @@ class SnapshotSubscription(
         // The view knows the first stream when the kernel loaded the aggregate: no store read.
         val known = if (version == 1) FirstCommit.of(stream) else held?.first ?: view?.first
         if (view != null && known != null) {
-            save(snapshotOf(model, stream, view, known), partition, entry.retried, generation)
+            save(snapshotOf(model, stream, view, known), stream, partition, entry.retried, generation)
             return
         }
         val stored = loads.load(ref)
         // A retried entry is saved even then: the row it reads may not be durable, and nothing covers it.
         if (stored != null && stored.version >= version && !entry.retried) {
-            passStored(ref, stream, stored, known, generation)
+            handleStored(model, entry, stored, known, generation)
             return
         }
         val state = entry.state(stored)
         val first = known ?: state.first ?: firstOf(ref)
-        save(snapshotOf(model, stream, state, first), partition, entry.retried, generation)
+        save(snapshotOf(model, stream, state, first), stream, partition, entry.retried, generation, stored)
+    }
+
+    private suspend fun handleStored(
+        model: AggregateModel<*>,
+        entry: SubscribedEntry,
+        stored: SnapshotRecord,
+        known: FirstCommit?,
+        generation: Long,
+    ) {
+        val stream = entry.stream
+        val ref = stream.ref
+        if (stored.version == stream.version && !kernel.snapshotMatches(stored, stream)) {
+            val state = entry.state(stored)
+            val first = known ?: state.first ?: firstOf(ref)
+            rewriteMismatch(snapshotOf(model, stream, state, first), stream, stored, generation)
+            return
+        }
+        passStored(ref, stream, stored, known, generation)
     }
 
     private suspend fun passStored(
@@ -280,11 +303,129 @@ class SnapshotSubscription(
 
     /**
      * Saves [snapshot] with the saves waiting, of any partition, or [alone] and durably: written or not, the store then
-     * holds its version or a later one (a version-guarded save).
+     * holds its version or a later one (a version-guarded save). When the store itself refuses the save (never when
+     * coalesced into a higher version of the same batch), checks whether the stored row is a same-version mismatch from
+     * a lost history and rewrites it in place from the log.
      */
-    private suspend fun save(snapshot: SnapshotRecord, partition: Int?, alone: Boolean, generation: Long) {
-        writes.save(snapshot, partition, alone)
+    private suspend fun save(
+        snapshot: SnapshotRecord,
+        stream: EventStreamRecord,
+        partition: Int?,
+        alone: Boolean,
+        generation: Long,
+        loadedStored: SnapshotRecord? = null,
+    ) {
+        val outcome = writes.saveOutcome(snapshot, partition, alone)
+        if (outcome == SnapshotWriteOutcome.REFUSED &&
+            (loadedStored == null || loadedStored.version <= snapshot.version)
+        ) {
+            val stored = loads.load(snapshot.ref)
+            if (stored != null && stored.version == snapshot.version && !kernel.snapshotMatches(stored, stream)) {
+                rewriteMismatch(snapshot, stream, stored, generation)
+                return
+            }
+        }
         remember(snapshot.ref, FirstCommit.of(snapshot), snapshot.version, generation)
+    }
+
+    /**
+     * Rewrites a same-version snapshot whose stored row disagrees with [stream] via tag compare-and-set. Respects live
+     * model membership and the table claim epoch: if another node holds a higher claim epoch, marks the row stale and
+     * the table rebuilding instead of forging a higher epoch.
+     */
+    private suspend fun rewriteMismatch(
+        snapshot: SnapshotRecord,
+        stream: EventStreamRecord,
+        initialStored: SnapshotRecord,
+        generation: Long,
+    ) {
+        val ref = snapshot.ref
+        var current = initialStored
+        repeat(MAX_MISMATCH_REWRITES) {
+            requireMembership(
+                "Model membership is not held; deferring snapshot mismatch rewrite until a heartbeat succeeds.",
+            )
+            val ownEpoch = epochOf?.invoke(ref.type)
+            if (ownEpoch != null && ownEpoch < current.tag.epoch) {
+                markHigherEpochMismatch(snapshot, current, ownEpoch, generation)
+                return
+            }
+            val candidate = snapshot.copyWith(epoch = ownEpoch ?: current.tag.epoch)
+            if (store.rebuilds.rewrite(candidate, current.tag)) {
+                if (candidate.incomplete || ownEpoch == null || ownEpoch == 0) {
+                    SnapshotTableMarks.markTable(store.rebuilds, ref.type)
+                }
+                requireMembership(
+                    "Model membership lapsed during snapshot mismatch rewrite; refusing checkpoint advancement.",
+                )
+                rewrittenMismatches.increment()
+                logger.warn {
+                    "The snapshot of $ref at version ${snapshot.version} does not match its log; rewrote it in place."
+                }
+                remember(ref, FirstCommit.of(snapshot), snapshot.version, generation)
+                return
+            }
+            current = nextMismatchTarget(snapshot, stream, ownEpoch, generation) ?: return
+        }
+        throw StorageUnavailableException(
+            "Could not rewrite mismatched snapshot of $ref at version ${snapshot.version} after " +
+                "$MAX_MISMATCH_REWRITES attempts.",
+        )
+    }
+
+    private suspend fun markHigherEpochMismatch(
+        snapshot: SnapshotRecord,
+        current: SnapshotRecord,
+        ownEpoch: Int,
+        generation: Long,
+    ) {
+        val ref = snapshot.ref
+        logger.warn {
+            "The snapshot of $ref at version ${snapshot.version} does not match its log, and its claim epoch " +
+                "(${current.tag.epoch}) is above this node's ($ownEpoch); marking it stale for rebuild."
+        }
+        if (store.rebuilds.markStale(ref)) {
+            SnapshotTableMarks.markTable(store.rebuilds, ref.type)
+        }
+        requireMembership(
+            "Model membership lapsed while marking mismatched snapshot stale; refusing checkpoint advancement.",
+        )
+        remember(ref, FirstCommit.of(snapshot), snapshot.version, generation)
+    }
+
+    private suspend fun nextMismatchTarget(
+        snapshot: SnapshotRecord,
+        stream: EventStreamRecord,
+        ownEpoch: Int?,
+        generation: Long,
+    ): SnapshotRecord? {
+        val ref = snapshot.ref
+        val reloaded = loads.load(ref)
+        return when {
+            reloaded == null -> {
+                remember(ref, FirstCommit.of(snapshot), snapshot.version, generation)
+                null
+            }
+            reloaded.version > snapshot.version -> {
+                remember(ref, null, reloaded.version, generation)
+                null
+            }
+            reloaded.version == snapshot.version && kernel.snapshotMatches(reloaded, stream) -> {
+                writes.tableMarks.passing(reloaded, ownEpoch ?: 0)
+                remember(ref, FirstCommit.of(reloaded), reloaded.version, generation)
+                null
+            }
+            reloaded.version == snapshot.version -> reloaded
+            else -> throw StorageUnavailableException(
+                "Snapshot of $ref moved from version ${snapshot.version} to ${reloaded.version} during mismatch rewrite.",
+            )
+        }
+    }
+
+    private fun requireMembership(message: String) {
+        if (!membershipHeld()) {
+            throw StorageUnavailableException(message)
+        }
     }
 
     /**
@@ -302,19 +443,9 @@ class SnapshotSubscription(
     /** What this subscription remembers for [entry]: nothing for a retried one, which is written whatever was. */
     private fun heldFor(entry: SubscribedEntry): Written? = if (entry.retried) null else written[entry.ref]
 
-    /** What [stored] keeps of the first stream, when it is [stream]'s own state; null when not, never unverified. */
-    private fun firstOf(stored: SnapshotRecord, stream: EventStreamRecord): FirstCommit? {
-        if (stored.version != stream.version) {
-            return null
-        }
-        if (kernel.snapshotMatches(stored, stream)) {
-            return FirstCommit.of(stored)
-        }
-        logger.warn {
-            "The snapshot of ${stream.ref} at version ${stream.version} does not match its log; skipping stale snapshot."
-        }
-        return null
-    }
+    /** What [stored] keeps of the first stream, when it is [stream]'s own verified state; null when at a later version. */
+    private fun firstOf(stored: SnapshotRecord, stream: EventStreamRecord): FirstCommit? =
+        if (stored.version == stream.version) FirstCommit.of(stored) else null
 
     /** What the snapshot keeps of [ref]'s first stream, read from the log. */
     private suspend fun firstOf(ref: AggregateRef): FirstCommit {
@@ -324,6 +455,7 @@ class SnapshotSubscription(
     }
 
     internal companion object {
+        private const val MAX_MISMATCH_REWRITES = 3
         private val logger = KotlinLogging.logger {}
         private val OWN = setOf(SystemSubscriptions.SNAPSHOT)
         private val QUERIED = setOf(SystemSubscriptions.QUERYABLE)

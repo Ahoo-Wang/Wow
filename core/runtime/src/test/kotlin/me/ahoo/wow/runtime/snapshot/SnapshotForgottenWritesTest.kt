@@ -114,9 +114,9 @@ class SnapshotForgottenWritesTest : SnapshotSubscriptionFixtures() {
         val first = entries(1).single()
         acrossAStop(stops = true) { written.subscription.handle(first) }
         calls.calls.assert().containsExactly("load", "saveAll [1]")
-        // Not remembered: offered to the store again, its view still there.
+        // Not remembered: offered to the store again (refused, then loaded once to verify no same-version mismatch).
         written.subscription.handle(first)
-        calls.calls.assert().containsExactly("load", "saveAll [1]", "saveAll [1]")
+        calls.calls.assert().containsExactly("load", "saveAll [1]", "saveAll [1]", "load")
     }
 
     @Test
@@ -148,9 +148,9 @@ class SnapshotForgottenWritesTest : SnapshotSubscriptionFixtures() {
         val (first, second) = entries(2)
         written.subscription.handle(first)
         calls.calls.clear()
-        // The very version it wrote last.
+        // The very version it wrote last: refused save loads once to verify the stored snapshot matches the log.
         written.subscription.handle(first.copy(retried = true))
-        calls.calls.assert().containsExactly("save 1")
+        calls.calls.assert().containsExactly("save 1", "load")
         written.subscription.handle(second)
         calls.calls.clear()
         // One the store holds a later version than: read there, and offered all the same.

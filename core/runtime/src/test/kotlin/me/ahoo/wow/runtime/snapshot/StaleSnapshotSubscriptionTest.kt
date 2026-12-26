@@ -13,20 +13,35 @@
 
 package me.ahoo.wow.runtime.snapshot
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.subscribe.SystemSubscriptions
+import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
+import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
 import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.subscription.testGroup
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.snapshot.SnapshotFill
+import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
+import me.ahoo.wow.spi.snapshot.SnapshotRecord
+import me.ahoo.wow.spi.snapshot.SnapshotStore
+import me.ahoo.wow.spi.snapshot.SnapshotTable
+import me.ahoo.wow.spi.snapshot.SnapshotTag
 import me.ahoo.wow.spi.subscription.Checkpoint
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Stale snapshot verification in [SnapshotSubscription] (#8771): rebuilding a stream without a view must neither adopt
@@ -108,8 +123,14 @@ class StaleSnapshotSubscriptionTest : SnapshotSubscriptionFixtures() {
             committedElsewhere(3)
             val third = log.read(ref("a"), 3, 3).toList().single()
             eventually { runtime.hasHandled(SystemSubscriptions.SNAPSHOT, third) }
-            // Stream 3 met the stale snapshot at the same version and warned rather than adopting its FirstCommit.
+            // Stream 3 met the stale snapshot at the same version, warned, and rewrote it in place from the log.
             logged.messages.any { "does not match its log" in it }.assert().isTrue()
+            val rewritten = store.load(ref("a"))!!
+            rewritten.version.assert().isEqualTo(3)
+            rewritten.state.assert().isEqualTo("""{"total":3}""")
+            rewritten.firstEventTime.assert().isEqualTo(firstStream.commitTime)
+            rewritten.firstOperator.assert().isEqualTo(ALICE)
+            snapshots.mismatchRewrites.assert().isEqualTo(1L)
 
             committedElsewhere(4)
             awaitSnapshot(4)
@@ -243,5 +264,372 @@ class StaleSnapshotSubscriptionTest : SnapshotSubscriptionFixtures() {
             written.state.assert().isEqualTo("""{"total":4}""")
             written.firstEventTime.assert().isEqualTo(firstStream.commitTime)
             written.firstOperator.assert().isEqualTo(ALICE)
+        }
+
+    @Test
+    fun `a local command with a held view rewrites a same-version stale snapshot when save is refused`(): Unit =
+        runBlocking {
+            runtime.start(setOf(0))
+            committedHere()
+            val firstStream = log.read(ref("a"), 1, 1).toList().single()
+            // Wait until the subscription holds v2, then plant a stale v3 snapshot from a lost history.
+            awaitSnapshot(2)
+            store.save(
+                codec.snapshotOf(
+                    counter,
+                    ref("a"),
+                    Counter().apply { total = 300 },
+                    3,
+                    Scope.NONE,
+                    firstEventTime = now - 9_000L,
+                    lastEventTime = now - 3_000L,
+                    operator = lostCreator,
+                    firstOperator = lostCreator,
+                ),
+            ).written.assert().isTrue()
+
+            // Local command executes on this node, populating snapshots.views with v3 so SnapshotSubscription takes
+            // the fast view-hit save path (no pre-save load) and meets a version-guard refusal.
+            coordinator.execute(counter, add("a").copyWith(operator = ALICE)).status
+                .assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+            val third = log.read(ref("a"), 3, 3).toList().single()
+            eventually { runtime.hasHandled(SystemSubscriptions.SNAPSHOT, third) }
+
+            val rewritten = store.load(ref("a"))!!
+            rewritten.version.assert().isEqualTo(3)
+            rewritten.state.assert().isEqualTo("""{"total":3}""")
+            rewritten.firstEventTime.assert().isEqualTo(firstStream.commitTime)
+            rewritten.firstOperator.assert().isEqualTo(ALICE)
+            snapshots.mismatchRewrites.assert().isEqualTo(1L)
+        }
+
+    @Test
+    fun `coalesced writes return COALESCED without triggering extra snapshot store loads`(): Unit = runBlocking {
+        val backing = InMemorySnapshotStore()
+        val firstStarted = CompletableDeferred<Unit>()
+        val releaseFirst = CompletableDeferred<Unit>()
+        val loadCount = AtomicInteger(0)
+        val gatedStore = object : SnapshotStore by backing {
+            override suspend fun saveAll(snapshots: List<SnapshotRecord>) =
+                backing.saveAll(snapshots).also {
+                    if (snapshots.any { it.ref == ref("blocker") }) {
+                        firstStarted.complete(Unit)
+                        releaseFirst.await()
+                    }
+                }
+
+            override suspend fun load(ref: AggregateRef): SnapshotRecord? {
+                loadCount.incrementAndGet()
+                return backing.load(ref)
+            }
+
+            override suspend fun loadAll(refs: Collection<AggregateRef>): Map<AggregateRef, SnapshotRecord> {
+                loadCount.addAndGet(refs.size)
+                return backing.loadAll(refs)
+            }
+        }
+        val writes = SnapshotWrites(gatedStore, maxBatch = 8, committers = 1)
+        val blocker = async {
+            writes.saveOutcome(
+                codec.snapshotOf(counter, ref("blocker"), Counter(), 1, Scope.NONE, now, now),
+            )
+        }
+        firstStarted.await()
+        // Queue v1 and v2 of the same aggregate while the single committer is busy so v1 coalesces into v2.
+        val v1 = async {
+            writes.saveOutcome(
+                codec.snapshotOf(counter, ref("a"), Counter().apply { total = 1 }, 1, Scope.NONE, now, now),
+                partition = 0,
+            )
+        }
+        val v2 = async {
+            writes.saveOutcome(
+                codec.snapshotOf(counter, ref("a"), Counter().apply { total = 2 }, 2, Scope.NONE, now, now),
+                partition = 0,
+            )
+        }
+        eventually { writes.waiting == 2 }
+        releaseFirst.complete(Unit)
+
+        blocker.await().assert().isEqualTo(SnapshotWriteOutcome.WRITTEN)
+        v1.await().assert().isEqualTo(SnapshotWriteOutcome.COALESCED)
+        v2.await().assert().isEqualTo(SnapshotWriteOutcome.WRITTEN)
+        loadCount.get().assert().isEqualTo(0)
+    }
+
+    @Test
+    fun `a same-version mismatch under a higher claim epoch marks the row stale instead of forging epoch`(): Unit =
+        runBlocking {
+            val backing = InMemorySnapshotStore()
+            backing.rebuilds.replace(
+                counter.type,
+                null,
+                SnapshotTable.of(revision = 1, epoch = 2, fill = SnapshotFill.SUBSCRIPTION),
+            ).assert().isTrue()
+            val held = AtomicBoolean(true)
+            val fenced = SnapshotSubscription(
+                "shop",
+                listOf(counter),
+                backing,
+                Kernel(log, codec, snapshots = backing),
+                log,
+                codec,
+                epochOf = { 1 },
+                membershipHeld = { held.get() },
+            )
+            // Seed v1..v3 in log and plant a stale v3 at claim epoch 2 (> node's epoch 1).
+            committedElsewhere(1)
+            committedElsewhere(2)
+            committedElsewhere(3)
+            backing.save(
+                codec.snapshotOf(
+                    counter,
+                    ref("a"),
+                    Counter().apply { total = 300 },
+                    3,
+                    Scope.NONE,
+                    firstEventTime = now - 9_000L,
+                    lastEventTime = now - 3_000L,
+                    operator = lostCreator,
+                    firstOperator = lostCreator,
+                ).copyWith(epoch = 2),
+            ).written.assert().isTrue()
+
+            val subRuntime = runtime(
+                InMemoryCheckpointStore().also {
+                    it.saveAll(testGroup("shop"), listOf(Checkpoint.of(SystemSubscriptions.SNAPSHOT, 0, 2)))
+                },
+                fenced,
+            )
+            subRuntime.start(setOf(0))
+            val third = log.read(ref("a"), 3, 3).toList().single()
+            eventually { subRuntime.hasHandled(SystemSubscriptions.SNAPSHOT, third) }
+
+            val stored = backing.load(ref("a"))!!
+            stored.epoch.assert().isEqualTo(2)
+            stored.staleVersion.assert().isEqualTo(3)
+            backing.rebuilds.table(counter.type)!!.rebuilding.assert().isTrue()
+            fenced.mismatchRewrites.assert().isEqualTo(0L)
+        }
+
+    private fun staleV1() = codec.snapshotOf(
+        counter,
+        ref("a"),
+        Counter().apply { total = 99 },
+        1,
+        Scope.NONE,
+        firstEventTime = now - 9_000L,
+        lastEventTime = now - 3_000L,
+        operator = lostCreator,
+        firstOperator = lostCreator,
+    )
+
+    @Test
+    fun `a concurrent matching rewrite or membership loss during mismatch rewrite ends cleanly`(): Unit = runBlocking {
+        committedElsewhere(1)
+        val stream1 = log.read(ref("a"), 1, 1).toList().single()
+        val stale1 = staleV1()
+
+        val backing = InMemorySnapshotStore()
+        backing.save(stale1).written.assert().isTrue()
+        val racingStore = object : SnapshotStore by backing {
+            override val rebuilds: SnapshotRebuildStore = object : SnapshotRebuildStore by backing.rebuilds {
+                override suspend fun rewrite(snapshot: SnapshotRecord, before: SnapshotTag): Boolean {
+                    backing.rebuilds.rewrite(snapshot, before)
+                    return false
+                }
+            }
+        }
+        val sub = SnapshotSubscription(
+            "shop",
+            listOf(counter),
+            racingStore,
+            Kernel(log, codec, snapshots = racingStore),
+            log,
+            codec,
+        )
+        val subRuntime = runtime(InMemoryCheckpointStore(), sub)
+        subRuntime.start(setOf(0))
+        eventually { subRuntime.hasHandled(SystemSubscriptions.SNAPSHOT, stream1) }
+        backing.load(ref("a"))!!.state.assert().isEqualTo("""{"total":1}""")
+        sub.mismatchRewrites.assert().isEqualTo(0L)
+        subRuntime.stop()
+
+        val membership = AtomicBoolean(false)
+        val membershipChecks = AtomicInteger(0)
+        val backing2 = InMemorySnapshotStore()
+        backing2.save(stale1).written.assert().isTrue()
+        val sub2 = SnapshotSubscription(
+            "shop",
+            listOf(counter),
+            backing2,
+            Kernel(log, codec, snapshots = backing2),
+            log,
+            codec,
+            membershipHeld = {
+                membershipChecks.incrementAndGet()
+                membership.get()
+            },
+        )
+        val subRuntime2 = runtime(InMemoryCheckpointStore(), sub2)
+        subRuntime2.start(setOf(0))
+        eventually { membershipChecks.get() >= 1 }
+        backing2.load(ref("a"))!!.state.assert().isEqualTo("""{"total":99}""")
+        membership.set(true)
+        eventually { subRuntime2.hasHandled(SystemSubscriptions.SNAPSHOT, stream1) }
+        backing2.load(ref("a"))!!.state.assert().isEqualTo("""{"total":1}""")
+        sub2.mismatchRewrites.assert().isEqualTo(1L)
+        subRuntime2.stop()
+    }
+
+    @Test
+    fun `a concurrent higher version or removed table during mismatch rewrite ends cleanly`(): Unit = runBlocking {
+        committedElsewhere(1)
+        val stream1 = log.read(ref("a"), 1, 1).toList().single()
+        val stale1 = staleV1()
+
+        val backing3 = InMemorySnapshotStore()
+        backing3.save(stale1).written.assert().isTrue()
+        val advancingStore = object : SnapshotStore by backing3 {
+            override val rebuilds: SnapshotRebuildStore = object : SnapshotRebuildStore by backing3.rebuilds {
+                override suspend fun rewrite(snapshot: SnapshotRecord, before: SnapshotTag): Boolean {
+                    backing3.save(snapshot.copyWith(version = 2))
+                    return false
+                }
+            }
+        }
+        val sub3 = SnapshotSubscription(
+            "shop",
+            listOf(counter),
+            advancingStore,
+            Kernel(log, codec, snapshots = advancingStore),
+            log,
+            codec,
+        )
+        val subRuntime3 = runtime(InMemoryCheckpointStore(), sub3)
+        subRuntime3.start(setOf(0))
+        eventually { subRuntime3.hasHandled(SystemSubscriptions.SNAPSHOT, stream1) }
+        backing3.load(ref("a"))!!.version.assert().isEqualTo(2)
+        subRuntime3.stop()
+
+        val backing4 = InMemorySnapshotStore()
+        backing4.save(stale1).written.assert().isTrue()
+        val removed = AtomicBoolean(false)
+        val removingStore = object : SnapshotStore by backing4 {
+            override suspend fun load(ref: AggregateRef): SnapshotRecord? =
+                if (removed.get()) null else backing4.load(ref)
+
+            override suspend fun loadAll(refs: Collection<AggregateRef>): Map<AggregateRef, SnapshotRecord> =
+                if (removed.get()) emptyMap() else backing4.loadAll(refs)
+
+            override val rebuilds: SnapshotRebuildStore = object : SnapshotRebuildStore by backing4.rebuilds {
+                override suspend fun rewrite(snapshot: SnapshotRecord, before: SnapshotTag): Boolean {
+                    removed.set(true)
+                    return false
+                }
+            }
+        }
+        val sub4 = SnapshotSubscription(
+            "shop",
+            listOf(counter),
+            removingStore,
+            Kernel(log, codec, snapshots = removingStore),
+            log,
+            codec,
+        )
+        val subRuntime4 = runtime(InMemoryCheckpointStore(), sub4)
+        subRuntime4.start(setOf(0))
+        eventually { subRuntime4.hasHandled(SystemSubscriptions.SNAPSHOT, stream1) }
+        sub4.mismatchRewrites.assert().isEqualTo(0L)
+        subRuntime4.stop()
+    }
+
+    @Test
+    fun `a concurrent tag update during mismatch rewrite retries and succeeds on the reloaded tag`(): Unit =
+        runBlocking {
+            committedElsewhere(1)
+            val stream1 = log.read(ref("a"), 1, 1).toList().single()
+            val backing = InMemorySnapshotStore()
+            backing.save(staleV1()).written.assert().isTrue()
+            val attempts = AtomicInteger(0)
+            val tagRacingStore = object : SnapshotStore by backing {
+                override val rebuilds: SnapshotRebuildStore = object : SnapshotRebuildStore by backing.rebuilds {
+                    override suspend fun rewrite(snapshot: SnapshotRecord, before: SnapshotTag): Boolean {
+                        if (attempts.incrementAndGet() == 1) {
+                            backing.rebuilds.markStale(snapshot.ref)
+                            return false
+                        }
+                        return backing.rebuilds.rewrite(snapshot, before)
+                    }
+                }
+            }
+            val sub = SnapshotSubscription(
+                "shop",
+                listOf(counter),
+                tagRacingStore,
+                Kernel(log, codec, snapshots = tagRacingStore),
+                log,
+                codec,
+            )
+            val subRuntime = runtime(InMemoryCheckpointStore(), sub)
+            subRuntime.start(setOf(0))
+            eventually { subRuntime.hasHandled(SystemSubscriptions.SNAPSHOT, stream1) }
+            attempts.get().assert().isEqualTo(2)
+            backing.load(ref("a"))!!.state.assert().isEqualTo("""{"total":1}""")
+            sub.mismatchRewrites.assert().isEqualTo(1L)
+            subRuntime.stop()
+        }
+
+    @Test
+    fun `same-version mismatch rewrite stamps own epoch and fails with StorageUnavailableException after retries`(): Unit =
+        runBlocking {
+            committedElsewhere(1)
+            val stream1 = log.read(ref("a"), 1, 1).toList().single()
+
+            // Own epoch matches stored epoch: rewrites at epoch 1 without marking the table rebuilding.
+            val backing = InMemorySnapshotStore()
+            backing.rebuilds.replace(
+                counter.type,
+                null,
+                SnapshotTable.of(revision = 1, epoch = 1, fill = SnapshotFill.SUBSCRIPTION),
+            ).assert().isTrue()
+            backing.save(staleV1().copyWith(epoch = 1)).written.assert().isTrue()
+            val sub = SnapshotSubscription(
+                "shop",
+                listOf(counter),
+                backing,
+                Kernel(log, codec, snapshots = backing),
+                log,
+                codec,
+                epochOf = { 1 },
+            )
+            val entry = sub.subscription.decoder.decode(stream1, null, null)
+            sub.subscription.handle(entry)
+            backing.load(ref("a"))!!.let {
+                it.state.assert().isEqualTo("""{"total":1}""")
+                it.epoch.assert().isEqualTo(1)
+            }
+            backing.rebuilds.table(counter.type)!!.rebuilding.assert().isFalse()
+            sub.mismatchRewrites.assert().isEqualTo(1L)
+
+            // Always-refusing CAS exhausts MAX_MISMATCH_REWRITES and throws StorageUnavailableException.
+            val stuck = InMemorySnapshotStore()
+            stuck.save(staleV1()).written.assert().isTrue()
+            val alwaysRefuse = object : SnapshotStore by stuck {
+                override val rebuilds: SnapshotRebuildStore = object : SnapshotRebuildStore by stuck.rebuilds {
+                    override suspend fun rewrite(snapshot: SnapshotRecord, before: SnapshotTag): Boolean = false
+                }
+            }
+            val stuckSub = SnapshotSubscription(
+                "shop",
+                listOf(counter),
+                alwaysRefuse,
+                Kernel(log, codec, snapshots = alwaysRefuse),
+                log,
+                codec,
+            )
+            assertThrows<StorageUnavailableException> {
+                stuckSub.subscription.handle(stuckSub.subscription.decoder.decode(stream1, null, null))
+            }
         }
 }
