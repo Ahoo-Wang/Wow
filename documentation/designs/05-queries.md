@@ -15,7 +15,7 @@
 - **计数有缓存**：快照订阅的检查点没动就照用，所以别的节点刚写的，最多晚 30 秒才数到；分页的总数默认不走它，免得与同页的行对不上。
 - **一套 Kotlin 接口**：进程内与读别的服务都用 `QueryApi`，先说替哪个调用方读，看见的与公开端口一样。订阅与 Saga 的处理函数没有调用方，拿到的是 `SubscriptionQueries`：受信，只钉在那次提交的租户上。查询的写法与准入都是同一套；受信的读见[数据权限与敏感值](10-data-access.md)。
 - **系统键与游标位置校验**：数据集的 `tenant`/`owner`/`space`/`access.id` 作用域键仅接受非时间字符串或整数，整数系统过滤按规范 ASCII 整数文本（`0|-?[1-9][0-9]*`）匹配，非规范文本不命中任何行；游标解码按各排序键的 `CursorKey` 校验标量种类、数值位数与已证非空约束，失配位置一律拒绝为 `400 invalid-cursor`。
-- [准则](principles.md)第八条要求近似、截断与落后都判得出。今天还差两处：Elasticsearch 把小数按双精度合计，描述符不说（#10333）；落后只在重建中的快照以及冷启动尚缺数仓表而日志已有提交的数据集上由 `Wow-Rebuilding` 说明，客户端也不读（#10343）。
+- [准则](principles.md)第八条要求近似、截断与落后都判得出。描述符的 `analysis.rounding` 按字段与函数声明有限精度聚合（Elasticsearch 的 `double` 含小数与非 32 位整数、ClickHouse 的 `avg` 与浮点列、PostgreSQL 的浮点列，以及 MongoDB 的 `decimal128` 34 位 `sum`/`avg`），`constraints` 声明 `overlong-keyword-skipped` 与 `computed-overflow-omitted`，浮点数据集列的 `exactNumber` 为 `false`，且共享契约双向守住声明与实测（#10333、#10354）。今天还差一处：落后只在重建中的快照以及冷启动尚缺数仓表而日志已有提交的数据集上由 `Wow-Rebuilding` 说明，客户端也不读（#10343）。
 
 ### `events` 查询的一条记录是一次提交，不是一个事件
 

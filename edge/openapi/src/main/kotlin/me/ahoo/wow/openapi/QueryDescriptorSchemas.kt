@@ -49,6 +49,7 @@ internal object QueryDescriptorSchemas {
     private const val ANALYSIS_DESCRIPTOR = "wow.AnalysisDescriptor"
     private const val HAVING_DESCRIPTOR = "wow.HavingDescriptor"
     private const val ANALYSIS_SORT_DESCRIPTOR = "wow.AnalysisSortDescriptor"
+    private const val NUMERIC_ROUNDING_DESCRIPTOR = "wow.NumericRoundingDescriptor"
     private const val FIELD_DESCRIPTOR = "wow.FieldDescriptor"
     private const val ENUM_VALUE_DESCRIPTOR = "wow.EnumValueDescriptor"
     private const val SENSITIVITY_DESCRIPTOR = "wow.SensitivityDescriptor"
@@ -123,8 +124,13 @@ internal object QueryDescriptorSchemas {
         "parallel-array-sort",
         "null-or-empty-as-missing",
         "array-equality",
+        "overlong-keyword-skipped",
+        "computed-overflow-omitted",
         "aggregate-required",
     )
+
+    // No wire enum in :manifest / :query-api (NumericArithmetic lives in :query).
+    private val NUMERIC_ARITHMETICS = listOf("double", "decimal128")
 
     // No wire enum in :manifest / :query-api (QuerySemanticType sealed hierarchy lives in :query).
     private val SEMANTIC_TYPES = listOf(
@@ -148,6 +154,7 @@ internal object QueryDescriptorSchemas {
         ANALYSIS_DESCRIPTOR to analysisDescriptor(),
         HAVING_DESCRIPTOR to havingDescriptor(),
         ANALYSIS_SORT_DESCRIPTOR to analysisSortDescriptor(),
+        NUMERIC_ROUNDING_DESCRIPTOR to numericRoundingDescriptor(),
         FIELD_DESCRIPTOR to fieldDescriptor(),
         ENUM_VALUE_DESCRIPTOR to enumValueDescriptor(),
         SENSITIVITY_DESCRIPTOR to sensitivityDescriptor(),
@@ -286,6 +293,7 @@ internal object QueryDescriptorSchemas {
                 description = "`true` when a dataset policy leaves groups of few records out of this caller's " +
                     "answers, so a missing group is not known to have no records; omitted when it leaves none out.",
             ),
+            "rounding" to array(schemaRef(NUMERIC_ROUNDING_DESCRIPTOR)),
         ),
         listOf(
             "metrics",
@@ -311,6 +319,22 @@ internal object QueryDescriptorSchemas {
     private fun analysisSortDescriptor(): Map<String, Any?> = objectSchema(
         linkedMapOf("groups" to BOOLEAN, "metrics" to BOOLEAN),
         listOf("groups", "metrics"),
+    )
+
+    private fun numericRoundingDescriptor(): Map<String, Any?> = objectSchema(
+        linkedMapOf(
+            "arithmetic" to open(
+                NUMERIC_ARITHMETICS,
+                "The finite-precision arithmetic used to compute the listed metrics.",
+            ),
+            "functions" to array(open(AGGREGATION_FUNCTIONS, "A plain-field numeric aggregation function.")),
+            "fields" to array(STRING),
+        ),
+        listOf("arithmetic", "functions", "fields"),
+        "Plain-field numeric aggregations computed in finite-precision arithmetic whose results can differ from " +
+            "exact arithmetic over stored values; `having` comparisons on listed metrics use the same arithmetic. " +
+            "`variance`, `stddev`, `percentile`, computed expressions, and derived metrics compute in doubles on " +
+            "every backend and are not listed.",
     )
 
     private fun fieldDescriptor(): Map<String, Any?> = objectSchema(

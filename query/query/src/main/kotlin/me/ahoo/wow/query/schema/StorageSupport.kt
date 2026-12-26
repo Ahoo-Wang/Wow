@@ -200,6 +200,13 @@ class StorageSupport @InternalWowApi constructor(
      * declares both is read under both, so each has to be native.
      */
     val datasetSources: SupportMode = datasetAccess,
+    /**
+     * Whether a computed expression (`expression` filter, expression group, expression metric, or a derived metric
+     * without a window) whose value exceeds the finite range of a double is omitted as "no value" rather than refusing
+     * the query (`wow.query.out-of-range`). `false` by default so a storage that omits must state it. A derived metric
+     * that reads a window turns non-finite values into `null` on every backend.
+     */
+    val omitsComputedOverflow: Boolean = false,
 ) {
     init {
         require(parallelArraySort != SupportMode.RESIDUAL) { "Parallel array sort has no residual implementation." }
@@ -237,6 +244,7 @@ class StorageSupport @InternalWowApi constructor(
             datasetAccess: SupportMode = SupportMode.NONE,
             nullElementSort: SupportMode = SupportMode.NATIVE,
             datasetSources: SupportMode = datasetAccess,
+            omitsComputedOverflow: Boolean = false,
         ): StorageSupport = StorageSupport(
             paging,
             aggregation,
@@ -246,6 +254,7 @@ class StorageSupport @InternalWowApi constructor(
             datasetAccess,
             nullElementSort,
             datasetSources,
+            omitsComputedOverflow,
         )
     }
 }

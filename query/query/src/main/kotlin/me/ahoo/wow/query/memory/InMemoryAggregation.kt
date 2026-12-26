@@ -36,7 +36,6 @@ import me.ahoo.wow.query.error.QueryExecutionException
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
 import java.math.BigDecimal
-import java.math.MathContext.DECIMAL128
 import java.math.RoundingMode
 import java.time.Instant
 import java.time.ZoneId
@@ -234,10 +233,9 @@ internal class InMemoryAggregation(
     }
 
     /**
-     * The SUM, AVG, MIN or MAX of a plain field, in its stored decimals, as PostgreSQL's `numeric`, MongoDB's
-     * `Decimal128` and ClickHouse's `Decimal` columns (`SUM`, `MIN`, `MAX`) compute it: 0.1 + 0.2 is 0.3. An average
-     * divides to 34 significant digits (`Decimal128`'s, matching MongoDB; PostgreSQL's compiler widens plain-field
-     * `AVG` division to at least 34 fractional digits instead of PostgreSQL's default `select_div_scale`). Null for any
+     * The SUM, AVG, MIN or MAX of a plain field, in its stored decimals, as PostgreSQL's `numeric` computes it:
+     * 0.1 + 0.2 is 0.3. An average keeps full integer precision and divides with at least 34 fractional digits
+     * (matching PostgreSQL's `exactAverage` widening instead of capping total significant digits at 34). Null for any
      * other metric, which [numeric] computes in doubles, as a computed value is.
      */
     private fun exact(metric: AggregationMetric.Numeric, members: List<RecordScope>): JsonNode? {
@@ -254,11 +252,22 @@ internal class InMemoryAggregation(
         if (values.isEmpty()) return nodes.nullNode()
         val result = when (metric.function) {
             AggregationFunction.SUM -> values.reduce(BigDecimal::add)
-            AggregationFunction.AVG -> values.reduce(BigDecimal::add).divide(BigDecimal(values.size), DECIMAL128)
+            AggregationFunction.AVG -> exactAverage(values.reduce(BigDecimal::add), values.size)
             AggregationFunction.MIN -> values.minWith(Comparator.naturalOrder())
             else -> values.maxWith(Comparator.naturalOrder())
         }
         return nodes.numberNode(result)
+    }
+
+    private fun exactAverage(sum: BigDecimal, count: Int): BigDecimal {
+        val scale = maxOf(sum.scale(), 0) + EXACT_AVERAGE_FRACTIONAL_DIGITS
+        val quotient = sum.divide(BigDecimal.valueOf(count.toLong()), scale, RoundingMode.HALF_EVEN)
+            .stripTrailingZeros()
+        return when {
+            quotient.compareTo(BigDecimal.ZERO) == 0 -> BigDecimal.ZERO
+            quotient.scale() < 0 -> quotient.setScale(0)
+            else -> quotient
+        }
     }
 
     private fun numeric(alias: String, function: AggregationFunction, values: List<Double>): JsonNode {
@@ -393,6 +402,7 @@ internal class InMemoryAggregation(
 
     private companion object {
         const val PERCENT = 100.0
+        const val EXACT_AVERAGE_FRACTIONAL_DIGITS = 34
 
         /** The metrics of a plain field computed in its stored decimals ([exact]). */
         val EXACT = setOf(

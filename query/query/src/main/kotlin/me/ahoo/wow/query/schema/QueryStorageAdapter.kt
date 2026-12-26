@@ -120,7 +120,11 @@ class QueryStorageFacts @InternalWowApi constructor(
                 else -> true
             }
         }
-        return if (admitted.size == bindings.size) this else QueryValueBindings(admitted, projectionPath, responsePath)
+        return if (admitted.size == bindings.size) {
+            this
+        } else {
+            QueryValueBindings(admitted, projectionPath, responsePath, rounding, floating, skipsOverlong)
+        }
     }
 
     /**

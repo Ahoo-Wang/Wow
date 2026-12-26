@@ -23,6 +23,12 @@ import me.ahoo.wow.query.backend.GroupWindow
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
+import me.ahoo.wow.query.schema.LogicalQuerySchema
+import me.ahoo.wow.query.schema.QueryPathSegment
+import me.ahoo.wow.query.schema.QueryPathTemplate
+import me.ahoo.wow.query.schema.QueryStorageAdapter
+import me.ahoo.wow.query.schema.QueryStorageFacts
+import me.ahoo.wow.query.schema.QueryValueBindings
 import me.ahoo.wow.query.tck.SnapshotMatrixCases.Companion.ELEMENT_RECORD_KEY_UNORDERED
 import me.ahoo.wow.query.tck.SnapshotMatrixCases.Companion.OVERLONG_KEYWORD_SKIPPED
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -41,6 +47,7 @@ class SnapshotMatrixSemanticDivergencesTest {
         divergences: Set<String> = emptySet(),
         transformSnapshot: (SnapshotRecord) -> SnapshotRecord = { it },
         wrapBackend: (QueryBackend) -> QueryBackend = { it },
+        skipsOverlongName: Boolean = false,
     ): SnapshotMatrixCases = object : SnapshotMatrixCases() {
         private val storage = InMemoryQueryStorage()
 
@@ -53,7 +60,41 @@ class SnapshotMatrixSemanticDivergencesTest {
         }
 
         override fun binding(type: AggregateType): QueryBackendBinding<QueryBackend> =
-            storage.binding(type).let { QueryBackendBinding(wrapBackend(it.backend), it.storage) }
+            storage.binding(type).let { base ->
+                val adapter = if (skipsOverlongName) markOverlongName(base.storage) else base.storage
+                QueryBackendBinding(wrapBackend(base.backend), adapter)
+            }
+    }
+
+    private fun markOverlongName(delegate: QueryStorageAdapter): QueryStorageAdapter = object : QueryStorageAdapter {
+        private val namePath = QueryPathTemplate.of(
+            QueryPathSegment.Property("state"),
+            QueryPathSegment.Property("name"),
+        )
+
+        override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts {
+            val base = delegate.facts(logicalSchema)
+            val updated = base.bindings.mapValues { (path, value) ->
+                if (path == namePath) {
+                    QueryValueBindings.of(
+                        value.bindings,
+                        value.projectionPath,
+                        value.responsePath,
+                        skipsOverlong = true,
+                    )
+                } else {
+                    value
+                }
+            }
+            return QueryStorageFacts(
+                bindings = updated,
+                capabilities = base.capabilities,
+                fullProjectionAvailable = base.fullProjectionAvailable,
+                approximateMetrics = base.approximateMetrics,
+                storage = base.storage,
+                provisional = base.provisional,
+            )
+        }
     }
 
     /** Simulates a nested-document store that cannot order element ties by the enclosing record's key (#8007). */
@@ -124,11 +165,23 @@ class SnapshotMatrixSemanticDivergencesTest {
         val skippedDeclared = harness(
             divergences = setOf(OVERLONG_KEYWORD_SKIPPED),
             transformSnapshot = ::skipOverlongName,
+            skipsOverlongName = true,
         )
         skippedDeclared.`matrix - ANY, FIRST and LAST over a string past Elasticsearch's keyword limit`()
 
+        // Declaring OVERLONG_KEYWORD_SKIPPED without schema skipsOverlong fails the schema check.
+        val missingSchemaFact = harness(
+            divergences = setOf(OVERLONG_KEYWORD_SKIPPED),
+            transformSnapshot = ::skipOverlongName,
+        )
+        val missingFactFailure = runCatching {
+            missingSchemaFact.`matrix - ANY, FIRST and LAST over a string past Elasticsearch's keyword limit`()
+        }.exceptionOrNull()
+        (missingFactFailure is AssertionError).assert().describedAs("$missingFactFailure").isTrue()
+        missingFactFailure!!.message.assert().contains("skipsOverlong must match OVERLONG_KEYWORD_SKIPPED")
+
         // Declaring OVERLONG_KEYWORD_SKIPPED still asserts the skipped answer rather than skipping the cell.
-        val unskippedButDeclared = harness(divergences = setOf(OVERLONG_KEYWORD_SKIPPED))
+        val unskippedButDeclared = harness(divergences = setOf(OVERLONG_KEYWORD_SKIPPED), skipsOverlongName = true)
         val declaredMismatch = runCatching {
             unskippedButDeclared.`matrix - ANY, FIRST and LAST over a string past Elasticsearch's keyword limit`()
         }.exceptionOrNull()

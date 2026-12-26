@@ -23,6 +23,7 @@ import me.ahoo.wow.elasticsearch.query.schema.ElasticsearchQuerySchemaAdapterFix
 import me.ahoo.wow.elasticsearch.query.schema.ElasticsearchQuerySchemaAdapterFixtures.path
 import me.ahoo.wow.elasticsearch.query.schema.ElasticsearchQuerySchemaAdapterFixtures.prose
 import me.ahoo.wow.elasticsearch.query.schema.ElasticsearchQuerySchemaAdapterFixtures.scalar
+import me.ahoo.wow.query.schema.IntegerWidth
 import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QueryValueSchema
 import me.ahoo.wow.query.schema.QueryValueType
@@ -62,7 +63,11 @@ class ElasticsearchKeywordCapabilitiesTest {
     fun `an integer that may be past a Long keeps its presence alone, whatever number field maps it`() {
         // The index leaves 2^63 out of a `long` without an error (ignore_malformed): a range, a sort or a sum would miss
         // its record, and a match by its value would find none.
-        val big = QueryValueSchema(QueryValueKind.SCALAR, valueTypes = setOf(QueryValueType.INTEGER), bigInteger = true)
+        val big = QueryValueSchema(
+            QueryValueKind.SCALAR,
+            valueTypes = setOf(QueryValueType.INTEGER),
+            integerWidth = IntegerWidth.UNBOUNDED,
+        )
         val logical = logical("supply" to big, "supplies" to QueryValueSchema(QueryValueKind.ARRAY, items = big))
         listOf(
             TypeMapping.of {

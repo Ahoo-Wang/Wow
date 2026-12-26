@@ -13,20 +13,41 @@
 
 package me.ahoo.wow.query.tck
 
+import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.query.AggregationFunction
+import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.QueryValueKind
+import me.ahoo.wow.query.dataset.DatasetColumnSpec
+import me.ahoo.wow.query.dataset.DatasetSchemaBinding
+import me.ahoo.wow.query.dataset.QueryDataset
+import me.ahoo.wow.query.memory.InMemoryQueryStorage
+import me.ahoo.wow.query.schema.BeanQuerySchemaSource
+import me.ahoo.wow.query.schema.DefaultQueryModelSchemaProvider
+import me.ahoo.wow.query.schema.LogicalQuerySchema
+import me.ahoo.wow.query.schema.NumericArithmetic
+import me.ahoo.wow.query.schema.QueryCapability
+import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryPathSegment
+import me.ahoo.wow.query.schema.QuerySchemaContext
+import me.ahoo.wow.query.schema.QuerySchemaRegistration
+import me.ahoo.wow.query.schema.QueryValueSchema
+import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.tck.SnapshotAggregationCases.Companion.EXACT_PLAIN_AGGREGATE
 import me.ahoo.wow.query.tck.SnapshotAggregationCases.Companion.OUT_OF_RANGE_REFUSED
 import me.ahoo.wow.query.tck.SnapshotAggregationCases.Companion.SUBNORMAL_REFUSED
+import me.ahoo.wow.spi.json.query.SnapshotFields
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.nio.file.Path
 
 /**
- * The query language reference's table of how each backend computes a plain field's aggregation
- * (`reference/query-language.md`, Search and expressions, English and Chinese), against what each backend's contract
- * subclass lists in its `semanticDivergences`: a backend in the row's "in doubles" cell lists its case, one in its "in
- * the stored decimals" cell does not, and the contract holds each to that answer (#6969). A computed value is a double
- * on every backend (#6997), so it has no row. A backend is every subclass of
- * [QueryBackendSpec] and [DatasetQueryBackendSpec] in the repository but the third-party store's.
+ * Guards the query language reference's numeric precision and `analysis.rounding` tables
+ * (`reference/query-language.md`, Search and expressions, English and Chinese) against each backend's contract
+ * subclasses, compiled schemas, and rounding declarations (#6969, #10333, #10354).
  */
 class BackendNumbersReferenceTest {
     private val root = File(requireNotNull(System.getProperty(ROOT)) { "System property $ROOT is not set." })
@@ -42,24 +63,79 @@ class BackendNumbersReferenceTest {
     }
 
     @Test
-    fun `the row's backends in doubles should be the ones that list its case, in English and in Chinese`() {
+    fun `the precision table agrees with analysis rounding and EXACT_PLAIN_AGGREGATE in English and Chinese`() {
         val listed = BACKENDS.mapValues { (backend, files) ->
             val lists = files.map { divergencesOf(File(root, it).readText()) }
             lists.distinct().assert().describedAs("the cases $backend's subclasses list").hasSize(1)
             lists.first()
         }
+        val expectedInDoubles = listed.filterValues { EXACT_PLAIN_AGGREGATE in it }.keys
         PAGES.forEach { (page, names) ->
-            val rows = File(root, page).readLines().filter { it.startsWith("| ") }
+            val file = File(root, page)
+            val rounding = ReferenceRoundingTable.parse(file)
+            val decimalsSumDoubles = rounding.filterValues { kinds ->
+                kinds[RoundingFieldKind.DECIMAL]?.get(AggregationFunction.SUM) == NumericArithmetic.DOUBLE
+            }.keys.mapTo(linkedSetOf()) { BACKEND_DISPLAY.getValue(it) }
+            decimalsSumDoubles.assert()
+                .describedAs("$page: backends whose decimal sum is double must match EXACT_PLAIN_AGGREGATE")
+                .isEqualTo(expectedInDoubles)
+
+            val anyDoubleBackends = rounding.filterValues { kinds ->
+                kinds.values.any { functions -> NumericArithmetic.DOUBLE in functions.values }
+            }.keys.mapTo(linkedSetOf()) { BACKEND_DISPLAY.getValue(it) }
+
+            val rows = file.readLines().filter { it.startsWith("| ") }
                 .map { line -> line.trim('|').split(" | ").map(String::trim) }
-            ROWS.forEach { (marker, case) ->
-                val row = rows.singleOrNull { it.first().startsWith(marker.of(page)) }
-                row.assert().describedAs("$page: the row of $case").isNotNull()
-                val (exact, doubles) = row!!.drop(1).map { cell -> backendsOf(cell, names) }
-                val inDoubles = listed.filterValues { case in it }.keys
-                doubles.assert().describedAs("$page, $case: in doubles").isEqualTo(inDoubles)
-                exact.assert().describedAs("$page, $case: in the stored decimals").isEqualTo(BACKENDS.keys - inDoubles)
-            }
+            val row = rows.singleOrNull { it.first().startsWith(PLAIN_ROW.of(page)) }
+            row.assert().describedAs("$page: the plain-field precision row").isNotNull()
+            val (exact, doubles) = row!!.drop(1).map { cell -> backendsOf(cell, names) }
+            doubles.assert().describedAs("$page: in doubles").isEqualTo(anyDoubleBackends)
+            exact.assert().describedAs("$page: in the stored decimals").isEqualTo(BACKENDS.keys)
         }
+    }
+
+    @Test
+    fun `EN and ZH analysis rounding tables agree and match compiled schemas and backend adapters`() {
+        val en = ReferenceRoundingTable.parse(File(root, ReferenceRoundingTable.EN_PAGE))
+        val zh = ReferenceRoundingTable.parse(File(root, ReferenceRoundingTable.ZH_PAGE))
+        zh.assert().describedAs("Chinese analysis.rounding table must match English").isEqualTo(en)
+        en.keys.assert().isEqualTo(ReferenceRoundingTable.WOW_BACKENDS)
+
+        assertInMemoryCompiledSchema(en.getValue("memory"))
+        assertPostgresDatasetBinding(en.getValue("postgres"))
+
+        val mongoSource = File(root, MONGO_ADAPTER).readText()
+        val mongoExpected = parseAdapterMap(mongoSource, MONGO_ADAPTER, "DECIMAL128_ROUNDING")
+        mongoSource.assert().describedAs("$MONGO_ADAPTER must include bigInteger in usesDecimal128Arithmetic")
+            .contains("scalar.bigInteger")
+        en.getValue("mongo").assert().isEqualTo(
+            mapOf(
+                RoundingFieldKind.DECIMAL to mongoExpected,
+                RoundingFieldKind.UNBOUNDED_INTEGER to mongoExpected,
+            ),
+        )
+
+        val esSource = File(root, ES_ADAPTER).readText()
+        val esExpected = parseAdapterMap(esSource, ES_ADAPTER, "DOUBLE_PLAIN_ROUNDING")
+        en.getValue("elasticsearch").assert().isEqualTo(
+            mapOf(
+                RoundingFieldKind.DECIMAL to esExpected,
+                RoundingFieldKind.WIDE_INTEGER to esExpected,
+                RoundingFieldKind.UNBOUNDED_INTEGER to esExpected,
+            ),
+        )
+
+        val chSource = File(root, CH_ADAPTER).readText()
+        val chFloat = parseAdapterMap(chSource, CH_ADAPTER, "FLOAT_ROUNDING")
+        val chAvg = parseAdapterMap(chSource, CH_ADAPTER, "AVG_DOUBLE_ROUNDING")
+        en.getValue("clickhouse").assert().isEqualTo(
+            mapOf(
+                RoundingFieldKind.FLOAT to chFloat,
+                RoundingFieldKind.DECIMAL to chAvg,
+                RoundingFieldKind.WIDE_INTEGER to chAvg,
+                RoundingFieldKind.UNBOUNDED_INTEGER to chAvg,
+            ),
+        )
     }
 
     @Test
@@ -69,9 +145,42 @@ class BackendNumbersReferenceTest {
         }.keys
         refusing.assert().containsExactly("PostgreSQL")
         PAGES.keys.forEach { page ->
-            File(root, page).readLines().filter { "`wow.query.out-of-range`" in it }.assert().describedAs(page)
-                .hasSize(1).allMatch { line -> refusing.all { it in line } }
+            val lines = File(root, page).readLines()
+            lines.filter { "`wow.query.out-of-range`" in it }.assert().describedAs(page)
+                .hasSize(1).allMatch { line ->
+                    refusing.all { it in line } && "`computed-overflow-omitted`" in line
+                }
         }
+    }
+
+    @Test
+    fun `ReferenceRoundingTable rejects malformed tables and ignores external backends`(@TempDir dir: Path) {
+        val cases = listOf(
+            "no-header.md" to "no table here",
+            "empty-table.md" to "| Backend | Arithmetic | Functions | Fields |\n| --- | --- | --- | --- |\n",
+            "bad-cols.md" to "| Backend | Arithmetic | Functions | Fields |\n| --- | --- | --- | --- |\n| memory | — |\n",
+            "bad-backend.md" to
+                "| Backend | Arithmetic | Functions | Fields |\n| --- | --- | --- | --- |\n| Oracle | — | — | None |\n",
+            "bad-fields.md" to
+                "| Backend | Arithmetic | Functions | Fields |\n| --- | --- | --- | --- |\n| memory | — | — | Weird |\n",
+            "bad-none.md" to
+                "| Backend | Arithmetic | Functions | Fields |\n| --- | --- | --- | --- |\n" +
+                "| memory | — | `sum` | None |\n",
+            "bad-arith.md" to
+                "| Backend | Arithmetic | Functions | Fields |\n| --- | --- | --- | --- |\n" +
+                "| MongoDB | `float16` | `sum` | Decimals and unbounded integers |\n",
+            "bad-fn.md" to
+                "| Backend | Arithmetic | Functions | Fields |\n| --- | --- | --- | --- |\n" +
+                "| MongoDB | `decimal128` | `stddev` | Decimals and unbounded integers |\n",
+            "empty-fn.md" to
+                "| Backend | Arithmetic | Functions | Fields |\n| --- | --- | --- | --- |\n" +
+                "| MongoDB | `decimal128` | , | Decimals and unbounded integers |\n",
+        )
+        cases.forEach { (name, content) ->
+            val file = dir.resolve(name).toFile().apply { writeText(content) }
+            assertThrows<RuntimeException> { ReferenceRoundingTable.parse(file) }
+        }
+        ReferenceRoundingTable.assertMatchesReference("custom-backend", RoundingFieldKind.DECIMAL, emptyMap())
     }
 
     @Test
@@ -86,6 +195,97 @@ class BackendNumbersReferenceTest {
         }
     }
 
+    private fun assertInMemoryCompiledSchema(
+        table: Map<RoundingFieldKind, Map<AggregationFunction, NumericArithmetic>>,
+    ) {
+        val type = AggregateType("tck", "order")
+        val context = QuerySchemaContext(type, QueryModel.SNAPSHOT)
+        val schema = runBlocking {
+            DefaultQueryModelSchemaProvider(
+                context,
+                listOf(BeanQuerySchemaSource(listOf(QuerySchemaRegistration(context, QueryBackendSpec.DECLARATION)))),
+                InMemoryQueryStorage().binding(type).storage,
+            ).schema()
+        }
+        schema.field(QueryField("state.amount"))?.rounding.orEmpty().assert()
+            .isEqualTo(table[RoundingFieldKind.DECIMAL].orEmpty())
+        schema.field(QueryField("state.quantity"))?.rounding.orEmpty().assert()
+            .isEqualTo(table[RoundingFieldKind.WIDE_INTEGER].orEmpty())
+        schema.field(QueryField(SnapshotFields.VERSION))?.rounding.orEmpty().assert()
+            .isEqualTo(table[RoundingFieldKind.INT32].orEmpty())
+    }
+
+    private fun assertPostgresDatasetBinding(
+        table: Map<RoundingFieldKind, Map<AggregationFunction, NumericArithmetic>>,
+    ) {
+        val dataset = QueryDataset.of(AggregateType("tck", "pg_numbers")) {
+            tenant("tenant_id")
+            identity("id")
+            field("id") { types(QueryValueType.STRING) }
+            field("tenant_id") { types(QueryValueType.STRING) }
+            field("amount") { types(QueryValueType.DECIMAL) }
+            field("quantity") { types(QueryValueType.INTEGER) }
+            field("score") { types(QueryValueType.DECIMAL) }
+        }
+        val logical = LogicalQuerySchema(
+            QueryValueSchema(
+                QueryValueKind.OBJECT,
+                properties = linkedMapOf(
+                    "id" to QueryValueSchema(QueryValueKind.SCALAR, valueTypes = setOf(QueryValueType.STRING)),
+                    "tenant_id" to QueryValueSchema(QueryValueKind.SCALAR, valueTypes = setOf(QueryValueType.STRING)),
+                    "amount" to QueryValueSchema(QueryValueKind.SCALAR, valueTypes = setOf(QueryValueType.DECIMAL)),
+                    "quantity" to QueryValueSchema(QueryValueKind.SCALAR, valueTypes = setOf(QueryValueType.INTEGER)),
+                    "score" to QueryValueSchema(QueryValueKind.SCALAR, valueTypes = setOf(QueryValueType.DECIMAL)),
+                ),
+            ),
+        )
+        val caps = setOf(QueryCapability.EXACT_MATCH, QueryCapability.AGGREGATE_NUMERIC)
+        val columns = mapOf(
+            "id" to column("id", "text", "TEXT", QueryValueType.STRING, setOf(QueryCapability.EXACT_MATCH)),
+            "tenant_id" to column("tenant_id", "text", "TEXT", QueryValueType.STRING, setOf(QueryCapability.EXACT_MATCH)),
+            "amount" to column("amount", "numeric", "DECIMAL", QueryValueType.DECIMAL, caps),
+            "quantity" to column("quantity", "bigint", "INTEGER", QueryValueType.INTEGER, caps),
+            "score" to column("score", "double precision", "FLOAT", QueryValueType.DECIMAL, caps),
+        )
+        val bound = DatasetSchemaBinding.bind(dataset, logical, "pg_numbers", columns::get)
+        fun roundingOf(name: String) = bound.entries.single {
+            (it.key.segments.single() as QueryPathSegment.Property).name == name
+        }.value.rounding
+        roundingOf("amount").assert().isEqualTo(table[RoundingFieldKind.DECIMAL].orEmpty())
+        roundingOf("quantity").assert().isEqualTo(table[RoundingFieldKind.WIDE_INTEGER].orEmpty())
+        roundingOf("score").assert().isEqualTo(table[RoundingFieldKind.FLOAT].orEmpty())
+    }
+
+    private fun column(
+        name: String,
+        typeName: String,
+        storageType: String,
+        scalar: QueryValueType,
+        capabilities: Set<QueryCapability>,
+    ) = DatasetColumnSpec(
+        name = name,
+        typeName = typeName,
+        storageType = storageType,
+        scalarValueType = scalar,
+        array = false,
+        supported = true,
+        temporal = false,
+        declaredNullable = false,
+        capabilities = capabilities,
+    )
+
+    private fun parseAdapterMap(
+        source: String,
+        relativePath: String,
+        constantName: String,
+    ): Map<AggregationFunction, NumericArithmetic> {
+        val match = Regex("""$constantName\b[^{=]*=\s*mapOf\(([^)]+)\)""").find(source)
+        match.assert().describedAs("$relativePath: $constantName").isNotNull()
+        return ENTRY_PATTERN.findAll(match!!.groupValues[1]).associate { entry ->
+            AggregationFunction.valueOf(entry.groupValues[1]) to NumericArithmetic.valueOf(entry.groupValues[2])
+        }
+    }
+
     /** A row, by the start of its first cell on each page. */
     private class Marker(val en: String, val zh: String) {
         fun of(page: String): String = if ("/zh/" in page) zh else en
@@ -93,6 +293,13 @@ class BackendNumbersReferenceTest {
 
     private companion object {
         const val ROOT = "wow-test.repository.root"
+        const val MONGO_ADAPTER = "backends/mongo/src/main/kotlin/me/ahoo/wow/mongo/query/MongoQuerySchemaAdapter.kt"
+        const val ES_ADAPTER =
+            "backends/elasticsearch/src/main/kotlin/me/ahoo/wow/elasticsearch/query/schema/ElasticsearchValueFacts.kt"
+        const val CH_ADAPTER =
+            "backends/clickhouse/src/main/kotlin/me/ahoo/wow/clickhouse/query/ClickHouseQuerySchemaAdapter.kt"
+
+        val ENTRY_PATTERN = Regex("""AggregationFunction\.(\w+)\s+to\s+NumericArithmetic\.(\w+)""")
 
         /** The modules whose tests hold a query backend's contract subclass. */
         val MODULES = listOf(
@@ -131,15 +338,21 @@ class BackendNumbersReferenceTest {
             ),
         )
 
-        /** The pages, and the name each gives a backend that is not its own. */
-        val PAGES: Map<String, Map<String, String>> = mapOf(
-            "documentation/docs/en/reference/query-language.md" to emptyMap(),
-            "documentation/docs/zh/reference/query-language.md" to mapOf("内存" to "memory"),
+        val BACKEND_DISPLAY: Map<String, String> = mapOf(
+            "memory" to "memory",
+            "postgres" to "PostgreSQL",
+            "mongo" to "MongoDB",
+            "elasticsearch" to "Elasticsearch",
+            "clickhouse" to "ClickHouse",
         )
 
-        val ROWS: Map<Marker, String> = mapOf(
-            Marker("A plain field's", "普通字段的") to EXACT_PLAIN_AGGREGATE,
+        /** The pages, and the name each gives a backend that is not its own. */
+        val PAGES: Map<String, Map<String, String>> = mapOf(
+            ReferenceRoundingTable.EN_PAGE to emptyMap(),
+            ReferenceRoundingTable.ZH_PAGE to mapOf("内存" to "memory"),
         )
+
+        val PLAIN_ROW = Marker("A plain field's", "普通字段的")
 
         /** The cases of the table, by the constant a subclass names each with. */
         val CASES = mapOf(
@@ -167,7 +380,33 @@ class BackendNumbersReferenceTest {
 
         /** The backends a cell names, each by the name [BACKENDS] knows it by; a parenthesis qualifies one. */
         fun backendsOf(cell: String, names: Map<String, String>): Set<String> =
-            cell.split(", ", "、").map { it.substringBefore(" (").substringBefore("（").trim() }
+            splitTopLevel(cell).map { it.substringBefore(" (").substringBefore("（").trim() }
                 .filter(String::isNotEmpty).map { names[it] ?: it }.toSet()
+
+        /** Splits on `, ` / `、` outside parentheses so parenthetical notes like `(sum, min and max)` stay intact. */
+        fun splitTopLevel(cell: String): List<String> {
+            val parts = mutableListOf<String>()
+            var depth = 0
+            var start = 0
+            var index = 0
+            while (index < cell.length) {
+                when (cell[index]) {
+                    '(', '（' -> depth++
+                    ')', '）' -> depth--
+                    '、' -> if (depth == 0) {
+                        parts += cell.substring(start, index)
+                        start = index + 1
+                    }
+                    ',' -> if (depth == 0 && index + 1 < cell.length && cell[index + 1] == ' ') {
+                        parts += cell.substring(start, index)
+                        start = index + 2
+                        index++
+                    }
+                }
+                index++
+            }
+            parts += cell.substring(start)
+            return parts
+        }
     }
 }

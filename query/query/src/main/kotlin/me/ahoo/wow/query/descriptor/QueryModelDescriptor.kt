@@ -232,6 +232,27 @@ data class AnalysisDescriptor(
      */
     @get:JsonInclude(JsonInclude.Include.NON_DEFAULT)
     val hidesGroups: Boolean = false,
+    /**
+     * Plain-field numeric aggregations (`sum`, `avg`, `min`, `max`) that this backend computes in a finite-precision
+     * arithmetic (`double` or `decimal128`) whose result can differ from exact arithmetic over the stored values, and
+     * whose `having` comparisons run in the same arithmetic. Absent when every plain-field metric is exact.
+     *
+     * `variance`, `stddev`, `percentile`, computed expressions, and derived metrics are computed in doubles on every
+     * backend and are not listed here.
+     */
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val rounding: List<NumericRoundingDescriptor>? = null,
+)
+
+/**
+ * One group of fields and plain-field numeric aggregation functions computed in finite-precision [arithmetic]
+ * (`"double"` or `"decimal128"`): a `having` comparison on a listed metric runs in the same arithmetic.
+ */
+@InternalWowApi
+data class NumericRoundingDescriptor(
+    val arithmetic: String,
+    val functions: List<String>,
+    val fields: List<String>,
 )
 
 @InternalWowApi
@@ -421,5 +442,19 @@ data class ConstraintDescriptor(
 
         /** `EQ` and `NE` accept only a scalar operand: the storage cannot compare a whole array. */
         const val ARRAY_EQUALITY = "array-equality"
+
+        /**
+         * On [fields], the storage index leaves out string values past its keyword length limit (such as Elasticsearch's
+         * 8,191-character `ignore_above`), so filters, sorts, and terms groups do not see overlong values.
+         */
+        const val OVERLONG_KEYWORD_SKIPPED = "overlong-keyword-skipped"
+
+        /**
+         * Model-wide, without `fields`: a computed expression (`expression` filter, expression group, expression
+         * metric, or a derived metric without a window) whose value exceeds the finite range of a double is omitted as
+         * "no value" rather than refusing the query (`wow.query.out-of-range`). A derived metric that reads a window
+         * turns non-finite values into `null` on every backend.
+         */
+        const val COMPUTED_OVERFLOW_OMITTED = "computed-overflow-omitted"
     }
 }

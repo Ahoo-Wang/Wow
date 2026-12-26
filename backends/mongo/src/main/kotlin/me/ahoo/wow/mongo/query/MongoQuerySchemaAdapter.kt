@@ -18,6 +18,7 @@ import com.mongodb.client.MongoDatabase
 import com.mongodb.client.model.Filters
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withTimeoutOrNull
+import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.WindowFunction
 import me.ahoo.wow.mongo.MongoFailures
@@ -25,6 +26,7 @@ import me.ahoo.wow.mongo.MongoTimeouts
 import me.ahoo.wow.mongo.mongoRead
 import me.ahoo.wow.query.schema.AggregationSupport
 import me.ahoo.wow.query.schema.LogicalQuerySchema
+import me.ahoo.wow.query.schema.NumericArithmetic
 import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QueryFieldBindingTemplate
 import me.ahoo.wow.query.schema.QueryPathSegment
@@ -37,9 +39,11 @@ import me.ahoo.wow.query.schema.QueryStorageFamilyRules
 import me.ahoo.wow.query.schema.QueryStorageType
 import me.ahoo.wow.query.schema.QueryValueBindings
 import me.ahoo.wow.query.schema.QueryValueSchema
+import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.schema.StorageSupport
 import me.ahoo.wow.query.schema.SupportMode
 import me.ahoo.wow.query.schema.Temporal
+import me.ahoo.wow.query.schema.operationValues
 import me.ahoo.wow.query.schema.storageFamilies
 import me.ahoo.wow.spi.StorageUnavailableException
 import org.bson.Document
@@ -105,6 +109,7 @@ internal class MongoQuerySchemaAdapter internal constructor(
                 ),
             ),
             parallelArraySort = SupportMode.NONE,
+            omitsComputedOverflow = true,
         )
 
         /**
@@ -181,16 +186,18 @@ internal class MongoQuerySchemaAdapter internal constructor(
                 // A validator may declare an array the logical model does not know of (the Catalog rules out logical ones).
                 val nativeArrayAncestor = nativeArrays.any { it.isPhysicalAncestorOf(physical) }
                 val types = storage?.types?.takeIf { it.isNotEmpty() }
+                val capabilityBindings = FIELD_CAPABILITIES.filter { capability ->
+                    value.supports(capability, physical, storageSchemas) &&
+                        (capability != QueryCapability.CURSOR_SORT || !nativeArrayAncestor)
+                }.associateWith { capability ->
+                    val sorts = capability == QueryCapability.SORT || capability == QueryCapability.CURSOR_SORT
+                    QueryFieldBindingTemplate(physical, types, indexed = if (sorts) path in leads else null)
+                }
                 QueryValueBindings(
-                    bindings = FIELD_CAPABILITIES.filter { capability ->
-                        value.supports(capability, physical, storageSchemas) &&
-                            (capability != QueryCapability.CURSOR_SORT || !nativeArrayAncestor)
-                    }.associateWith { capability ->
-                        val sorts = capability == QueryCapability.SORT || capability == QueryCapability.CURSOR_SORT
-                        QueryFieldBindingTemplate(physical, types, indexed = if (sorts) path in leads else null)
-                    },
+                    bindings = capabilityBindings,
                     projectionPath = physical,
                     responsePath = path,
+                    rounding = roundingFor(value, capabilityBindings),
                 )
             }
             return QueryStorageFacts(
@@ -206,6 +213,16 @@ internal class MongoQuerySchemaAdapter internal constructor(
                 provisional = provisional,
             )
         }
+
+        private fun roundingFor(
+            value: QueryValueSchema,
+            bindings: Map<QueryCapability, QueryFieldBindingTemplate>,
+        ): Map<AggregationFunction, NumericArithmetic> =
+            if (QueryCapability.AGGREGATE_NUMERIC in bindings && value.usesDecimal128Arithmetic()) {
+                DECIMAL128_ROUNDING
+            } else {
+                emptyMap()
+            }
 
         private fun QueryPathTemplate.specialize(prefix: QueryPathTemplate): QueryPathTemplate? {
             if (prefix.segments.size > segments.size) return null
@@ -368,6 +385,21 @@ internal class MongoQuerySchemaAdapter internal constructor(
             return all { physical -> requirements.any { physical.value in it } } &&
                 requirements.all { expected -> any { physical -> physical.value in expected } }
         }
+
+        /**
+         * MongoDB `$sum` and `$avg` over BSON `Decimal128` (decimals and unbounded integers) accumulate in 34-digit
+         * IEEE-754 decimal128, rounding sums/averages that exceed 34 significant digits.
+         */
+        private fun QueryValueSchema.usesDecimal128Arithmetic(): Boolean =
+            operationValues().any { scalar ->
+                scalar.kind == QueryValueKind.SCALAR &&
+                    (QueryValueType.DECIMAL in scalar.valueTypes || scalar.bigInteger)
+            }
+
+        private val DECIMAL128_ROUNDING: Map<AggregationFunction, NumericArithmetic> = mapOf(
+            AggregationFunction.SUM to NumericArithmetic.DECIMAL128,
+            AggregationFunction.AVG to NumericArithmetic.DECIMAL128,
+        )
 
         private val FIELD_CAPABILITIES = setOf(
             QueryCapability.PRESENCE, QueryCapability.EXACT_MATCH, QueryCapability.LITERAL_MATCH,

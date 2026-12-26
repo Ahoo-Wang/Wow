@@ -35,6 +35,7 @@ import me.ahoo.wow.query.descriptor.ConstraintDescriptor
 import me.ahoo.wow.query.descriptor.FieldDescriptor
 import me.ahoo.wow.query.descriptor.FieldFilterDescriptor
 import me.ahoo.wow.query.descriptor.FieldSortDescriptor
+import me.ahoo.wow.query.descriptor.NumericRoundingDescriptor
 import me.ahoo.wow.query.descriptor.QueryModelDescriptor
 import me.ahoo.wow.query.descriptor.RecordDescriptor
 import me.ahoo.wow.query.descriptor.SearchDescriptor
@@ -229,6 +230,7 @@ class EffectiveDataset private constructor(
                 firstLastOrderBy = descriptor.analysis.firstLastOrderBy?.takeUnless { it.isHidden() },
                 windows = descriptor.analysis.windows.takeUnless { decision.hidesGroups }.orEmpty(),
                 hidesGroups = decision.hidesGroups,
+                rounding = filterRounding(descriptor.analysis.rounding),
             ),
             fields = descriptor.fields.mapNotNull { fieldUnder(it, it.path.isHidden()) }
                 .map { it.copy(semantic = it.semantic?.without(denied, it.path)) },
@@ -237,15 +239,39 @@ class EffectiveDataset private constructor(
             // A field under a dynamic key has no masked form of its own: one of a protected column is left out.
             dynamic = descriptor.dynamic.filterNot { it.pattern.isHidden() }
                 .map { it.copy(semantic = it.semantic?.without(denied, it.pattern)) },
-            constraints = descriptor.constraints.filterNot {
-                it.type == ConstraintDescriptor.CURSOR_UNIQUE_SORT && PagingMode.CURSOR !in record.paging
-            }.map { constraint -> constraint.copy(fields = constraint.fields?.filterNot { it in denied }) },
+            constraints = filterConstraints(descriptor.constraints, PagingMode.CURSOR in record.paging),
             metrics = descriptor.metrics?.let(::metricsUnder),
             access = descriptor.access?.let { access ->
                 access.copy(maskedColumns = access.maskedColumns?.filterNot { it in denied })
             },
         )
         return updated.copy(version = versionOf(updated, policyFingerprint(verdicts, decision)))
+    }
+
+    private fun isHiddenPath(path: String): Boolean = matchesProtected(path, nonComparable) != null
+
+    private fun filterRounding(
+        rounding: List<NumericRoundingDescriptor>?,
+    ): List<NumericRoundingDescriptor>? = rounding?.mapNotNull { entry ->
+        entry.fields.filterNot(::isHiddenPath).takeIf { it.isNotEmpty() }?.let { entry.copy(fields = it) }
+    }?.takeIf { it.isNotEmpty() }
+
+    private fun filterConstraints(
+        constraints: List<ConstraintDescriptor>,
+        hasCursor: Boolean,
+    ): List<ConstraintDescriptor> = constraints.filterNot {
+        it.type == ConstraintDescriptor.CURSOR_UNIQUE_SORT && !hasCursor
+    }.mapNotNull { constraint ->
+        val visible = if (constraint.type == ConstraintDescriptor.OVERLONG_KEYWORD_SKIPPED) {
+            constraint.fields?.filterNot(::isHiddenPath)
+        } else {
+            constraint.fields?.filterNot { it in denied }
+        }
+        if (constraint.type == ConstraintDescriptor.OVERLONG_KEYWORD_SKIPPED && visible.isNullOrEmpty()) {
+            null
+        } else {
+            constraint.copy(fields = visible)
+        }
     }
 
     /**

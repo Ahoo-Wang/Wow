@@ -5563,6 +5563,12 @@
           "hidesGroups" : {
             "type" : "boolean",
             "description" : "`true` when a dataset policy leaves groups of few records out of this caller's answers, so a missing group is not known to have no records; omitted when it leaves none out."
+          },
+          "rounding" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/wow.NumericRoundingDescriptor"
+            }
           }
         },
         "required" : [ "metrics", "approximate", "expressions", "having", "sort", "dense", "dateUnits", "dateParts", "dateDiffUnits", "windows", "rootGroups" ]
@@ -5592,6 +5598,32 @@
           }
         },
         "required" : [ "groups", "metrics" ]
+      },
+      "wow.NumericRoundingDescriptor" : {
+        "type" : "object",
+        "description" : "Plain-field numeric aggregations computed in finite-precision arithmetic whose results can differ from exact arithmetic over stored values; `having` comparisons on listed metrics use the same arithmetic. `variance`, `stddev`, `percentile`, computed expressions, and derived metrics compute in doubles on every backend and are not listed.",
+        "properties" : {
+          "arithmetic" : {
+            "type" : "string",
+            "description" : "The finite-precision arithmetic used to compute the listed metrics. Known values: `double`, `decimal128`. A later minor may add a value, which a client reads leniently, as one it does not know.",
+            "examples" : [ "double", "decimal128" ]
+          },
+          "functions" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string",
+              "description" : "A plain-field numeric aggregation function. Known values: `sum`, `avg`, `min`, `max`, `stddev`, `variance`. A later minor may add a value, which a client reads leniently, as one it does not know.",
+              "examples" : [ "sum", "avg", "min", "max", "stddev", "variance" ]
+            }
+          },
+          "fields" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          }
+        },
+        "required" : [ "arithmetic", "functions", "fields" ]
       },
       "wow.FieldDescriptor" : {
         "type" : "object",
@@ -5855,8 +5887,8 @@
         "properties" : {
           "type" : {
             "type" : "string",
-            "description" : "The combination rule. Known values: `cursor-unique-sort`, `count-requires-filter`, `starts-with-requires-prefix`, `parallel-array-sort`, `null-or-empty-as-missing`, `array-equality`, `aggregate-required`. A later minor may add a value, which a client reads leniently, as one it does not know.",
-            "examples" : [ "cursor-unique-sort", "count-requires-filter", "starts-with-requires-prefix", "parallel-array-sort", "null-or-empty-as-missing", "array-equality", "aggregate-required" ]
+            "description" : "The combination rule. Known values: `cursor-unique-sort`, `count-requires-filter`, `starts-with-requires-prefix`, `parallel-array-sort`, `null-or-empty-as-missing`, `array-equality`, `overlong-keyword-skipped`, `computed-overflow-omitted`, `aggregate-required`. A later minor may add a value, which a client reads leniently, as one it does not know.",
+            "examples" : [ "cursor-unique-sort", "count-requires-filter", "starts-with-requires-prefix", "parallel-array-sort", "null-or-empty-as-missing", "array-equality", "overlong-keyword-skipped", "computed-overflow-omitted", "aggregate-required" ]
           },
           "appended" : {
             "type" : "string"

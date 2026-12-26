@@ -433,12 +433,14 @@ internal class InMemoryStorageAdapter(
                 topN = SupportMode.RESIDUAL,
                 denseFill = SupportMode.RESIDUAL,
             ),
+            omitsComputedOverflow = true,
         )
 
         /** [SUPPORT], with no sort by two independent arrays, which PostgreSQL and MongoDB both refuse. */
         val REFERENCE_SUPPORT: StorageSupport = StorageSupport.of(
             aggregation = SUPPORT.aggregation,
             parallelArraySort = SupportMode.NONE,
+            omitsComputedOverflow = true,
         )
 
         /** [SUPPORT], and the access restriction of a dataset, both of an aggregate it is bound to and of its sources. */
@@ -446,6 +448,7 @@ internal class InMemoryStorageAdapter(
             aggregation = SUPPORT.aggregation,
             datasetAccess = SupportMode.NATIVE,
             datasetSources = SupportMode.NATIVE,
+            omitsComputedOverflow = true,
         )
     }
 }

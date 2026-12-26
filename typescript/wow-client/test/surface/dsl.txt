@@ -101,8 +101,11 @@ type  MetadataValuesFilter
 type  ModelField
 type  NowFilter
 type  NumericAggregationMetric
+type  NumericArithmetic
+value NumericArithmetics
 type  NumericDecimal
 type  NumericMoney
+type  NumericRoundingDescriptor
 type  PagedList
 type  PagedQuery
 type  Pagination

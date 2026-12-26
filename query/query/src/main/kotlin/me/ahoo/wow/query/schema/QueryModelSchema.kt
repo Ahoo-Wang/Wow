@@ -15,6 +15,7 @@ package me.ahoo.wow.query.schema
 
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
@@ -421,6 +422,7 @@ class QueryModelSchema(
             capability to QueryFieldBinding(first.physicalField, types, first.physicalScope, indexed)
         }.toMap()
         val scopes = matches.map { it.elementAncestors.map { ancestor -> ancestor.field(emptyList()) } }.distinct()
+        val natives = locations.mapNotNull { it?.first }
         return QueryFieldSchema(
             schema = this,
             logicalField = field,
@@ -431,6 +433,9 @@ class QueryModelSchema(
                 .distinct().singleOrNull(),
             responseField = locations.map { it?.let { (native, keys) -> native.responsePath?.field(keys) } }
                 .distinct().singleOrNull(),
+            rounding = if (stored) mergeRounding(natives) else emptyMap(),
+            floating = natives.any { it.floating },
+            skipsOverlong = stored && natives.any { it.skipsOverlong },
         )
     }
 
@@ -458,9 +463,21 @@ class QueryModelSchema(
             bindings,
             native?.projectionPath?.field(keys),
             native?.responsePath?.field(keys),
+            if (stored) native?.rounding.orEmpty() else emptyMap(),
+            native?.floating == true,
+            stored && native?.skipsOverlong == true,
         )
     }
 }
+
+private fun mergeRounding(natives: List<QueryValueBindings>): Map<AggregationFunction, NumericArithmetic> =
+    buildMap {
+        natives.forEach { native ->
+            native.rounding.forEach { (fn, arithmetic) ->
+                merge(fn, arithmetic, ::coarserArithmetic)
+            }
+        }
+    }
 
 /**
  * One resolved field of a [QueryModelSchema] with its capability facts. Facts that depend only on the field and its
@@ -475,9 +492,13 @@ class QueryFieldSchema internal constructor(
     bindings: Map<QueryCapability, QueryFieldBinding>,
     val projectionField: QueryField<*>?,
     val responseField: QueryField<*>?,
+    rounding: Map<AggregationFunction, NumericArithmetic> = emptyMap(),
+    val floating: Boolean = false,
+    val skipsOverlong: Boolean = false,
 ) {
     val elementAncestors: List<QueryField<*>>? = elementAncestors?.let { java.util.List.copyOf(it) }
     val bindings: Map<QueryCapability, QueryFieldBinding> = Collections.unmodifiableMap(LinkedHashMap(bindings))
+    val rounding: Map<AggregationFunction, NumericArithmetic> = Collections.unmodifiableMap(LinkedHashMap(rounding))
     val capabilities: Set<QueryCapability>
         get() = bindings.keys
 

@@ -250,6 +250,7 @@ API 只是升级要保持兼容的三样东西之一。在同一个主版本内�
 | `me.ahoo.wow.query.resolve.ResolvedField` | class | `wow-query` |
 | `me.ahoo.wow.query.schema.MaskRule` | class | `wow-query` |
 | `me.ahoo.wow.query.schema.QuerySensitivityPolicy` | class | `wow-query` |
+| `me.ahoo.wow.query.schema.NumericArithmetic` | class | `wow-query` |
 | `me.ahoo.wow.query.schema.QueryStorageType` | class | `wow-query` |
 | `me.ahoo.wow.query.schema.LogicalQuerySchema` | class | `wow-query` |
 | `me.ahoo.wow.query.schema.QueryPathSegment` | interface | `wow-query` |

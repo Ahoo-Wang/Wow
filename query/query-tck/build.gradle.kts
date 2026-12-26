@@ -20,7 +20,14 @@ tasks.named<Test>("test") {
     inputs.files(
         rootProject.fileTree("documentation/docs") { include("*/reference/query-language.md") },
         rootProject.fileTree("query/query/src/test/kotlin") { include("**/*QueryBackendTest.kt") },
-        rootProject.fileTree("backends") { include("*/src/integrationTest/kotlin/**/*QueryBackendTest.kt") },
+        rootProject.fileTree("backends") {
+            include(
+                "*/src/integrationTest/kotlin/**/*QueryBackendTest.kt",
+                "mongo/src/main/kotlin/**/MongoQuerySchemaAdapter.kt",
+                "elasticsearch/src/main/kotlin/**/ElasticsearchValueFacts.kt",
+                "clickhouse/src/main/kotlin/**/ClickHouseQuerySchemaAdapter.kt",
+            )
+        },
     ).withPropertyName("backendNumbers").withPathSensitivity(PathSensitivity.RELATIVE).ignoreEmptyDirectories()
     systemProperty("wow-test.repository.root", root.path)
 }

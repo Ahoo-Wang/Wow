@@ -1,6 +1,6 @@
 {
   "model" : "dataset",
-  "version" : "sha256:f8ba4cf3afb82736896d261db9d7fed12cbaee6df507fb44a66a972c14f1886e",
+  "version" : "sha256:a92874aa4744cfcd287c6402203bc0cb371ef5dabfe6079e03f71e1d105ceee5",
   "timeZone" : "Z",
   "record" : {
     "identity" : "id",
@@ -234,6 +234,8 @@
     "excludedKeys" : [ [ "count" ] ]
   } ],
   "constraints" : [ {
+    "type" : "computed-overflow-omitted"
+  }, {
     "type" : "cursor-unique-sort",
     "appended" : "id",
     "fields" : [ "tenant", "id" ]

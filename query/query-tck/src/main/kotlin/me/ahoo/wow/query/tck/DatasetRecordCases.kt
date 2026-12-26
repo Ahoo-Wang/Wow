@@ -384,6 +384,9 @@ abstract class DatasetRecordCases internal constructor() : DatasetQueryFixtures(
         fun positive(factor: Double) = AndFilter(
             listOf(EqualFilter(TENANT_COLUMN, "t1"), ExpressionFilter(times(factor), ComparisonOperator.GT, 0.0)),
         )
+        orders.schema.storage.omitsComputedOverflow.assert()
+            .describedAs("storage.omitsComputedOverflow must match OUT_OF_RANGE_REFUSED absence")
+            .isEqualTo(OUT_OF_RANGE_REFUSED !in semanticDivergences)
         orders.count(positive(1e300)).assert().isEqualTo(5L)
         if (OUT_OF_RANGE_REFUSED in semanticDivergences) {
             val refused = runCatching { orders.count(positive(Double.MAX_VALUE)) }.exceptionOrNull()

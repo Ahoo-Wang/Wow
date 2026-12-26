@@ -249,7 +249,12 @@ internal fun String.payloadField() = QueryField(this) to QueryFieldDeclaration(
 
 internal fun String.stringField(nullable: Boolean = false) = field(QueryValueType.STRING, nullable = nullable)
 
-internal fun String.integerField() = field(QueryValueType.INTEGER)
+internal fun String.integerField() = QueryField(this) to QueryFieldDeclaration(
+    valueTypes = DeclarationValue.Set(setOf(QueryValueType.INTEGER)),
+    nullable = DeclarationValue.Set(false),
+    required = DeclarationValue.Set(true),
+    integerWidth = IntegerWidth.INT32,
+)
 
 private fun String.booleanField() = field(QueryValueType.BOOLEAN)
 

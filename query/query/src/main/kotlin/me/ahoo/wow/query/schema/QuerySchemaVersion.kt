@@ -41,7 +41,11 @@ internal fun queryModelSchemaVersion(schema: QueryModelSchema): String {
                     .append('/').append(binding.indexed).append(';')
             }
             append("projection=").append(native.projectionPath?.segments)
-            append(";response=").append(native.responsePath?.segments).append('\n')
+            append(";response=").append(native.responsePath?.segments)
+            if (native.rounding.isNotEmpty()) append(";rounding=").append(native.rounding)
+            if (native.floating) append(";floating")
+            if (native.skipsOverlong) append(";skipsOverlong")
+            append('\n')
         }
     }
     val digest = MessageDigest.getInstance("SHA-256").digest(rendering.toByteArray(Charsets.UTF_8))
@@ -57,7 +61,7 @@ private fun StringBuilder.render(value: QueryValueSchema) {
     append(",v=").append(value.variant).append(",a=").append(value.aliases).append(",dep=").append(value.deprecated)
     append(",txt=").append(value.text).append(",dn=").append(value.declaredNames?.sorted())
     append(",rm=").append(value.removedNames.sorted())
-    if (value.bigInteger) append(",big")
+    value.integerWidth?.let { append(",iw=").append(it) }
     value.properties.forEach { (name, child) ->
         append(",p:").append(name).append('=')
         render(child)

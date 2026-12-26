@@ -15,7 +15,7 @@ Files from the user's project, shown inline:
 ```json
 {
   "model" : "snapshot",
-  "version" : "sha256:0610b57ca912ed6d3548893b079766806b3f020d7a55a4332021bdfafd3d45fd",
+  "version" : "sha256:faf6c8128299cf5a9f8997209d565ca2cf232bf12d62b8052e1d7e72c3a1df64",
   "timeZone" : "Z",
   "record" : {
     "identity" : "aggregateId",
@@ -61,7 +61,12 @@ Files from the user's project, shown inline:
     "dateDiffUnits" : [ "second", "minute", "hour", "day" ],
     "firstLastOrderBy" : "lastEventTime",
     "windows" : [ "total", "running", "previous", "rank" ],
-    "rootGroups" : true
+    "rootGroups" : true,
+    "rounding" : [ {
+      "arithmetic" : "double",
+      "functions" : [ "sum", "avg", "min", "max" ],
+      "fields" : [ "firstEventTime", "lastEventTime", "state.createdAt", "state.paidAmount", "state.paidAt" ]
+    } ]
   },
   "fields" : [ {
     "path" : "access",
@@ -1073,6 +1078,8 @@ Files from the user's project, shown inline:
   }, {
     "type" : "array-equality"
   }, {
+    "type" : "computed-overflow-omitted"
+  }, {
     "type" : "cursor-unique-sort",
     "appended" : "aggregateId",
     "fields" : [ "tenantId", "aggregateId" ]
@@ -1085,7 +1092,7 @@ Files from the user's project, shown inline:
 ```json
 {
   "model" : "snapshot",
-  "version" : "sha256:062bc6ef743c8ab7fa6815c9c4c7900117e3f2cf57c2df90c40a4622b68be5e9",
+  "version" : "sha256:2a69e1f824c8bbcb7eb5837f8d92ca347a44caf33001a2411079af36a64efc7e",
   "timeZone" : "Z",
   "record" : {
     "identity" : "aggregateId",
@@ -1131,7 +1138,12 @@ Files from the user's project, shown inline:
     "dateDiffUnits" : [ "second", "minute", "hour", "day" ],
     "firstLastOrderBy" : "lastEventTime",
     "windows" : [ "total", "running", "previous", "rank" ],
-    "rootGroups" : true
+    "rootGroups" : true,
+    "rounding" : [ {
+      "arithmetic" : "double",
+      "functions" : [ "sum", "avg", "min", "max" ],
+      "fields" : [ "firstEventTime", "lastEventTime", "state.createdAt", "state.paidAmount", "state.paidAt" ]
+    } ]
   },
   "fields" : [ {
     "path" : "access",
@@ -2160,6 +2172,8 @@ Files from the user's project, shown inline:
     "fields" : [ "firstOperator", "operator", "ownerId", "spaceId", "state.buyer.level", "state.buyer.nick", "state.buyer.tier", "state.channel", "state.items.qty", "state.items.sku", "state.items.title", "state.oldStatus", "state.paidAmount", "state.paidAt" ]
   }, {
     "type" : "array-equality"
+  }, {
+    "type" : "computed-overflow-omitted"
   }, {
     "type" : "cursor-unique-sort",
     "appended" : "aggregateId",

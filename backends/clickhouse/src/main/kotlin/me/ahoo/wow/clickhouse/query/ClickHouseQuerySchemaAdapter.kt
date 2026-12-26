@@ -14,6 +14,7 @@
 package me.ahoo.wow.clickhouse.query
 
 import kotlinx.coroutines.CancellationException
+import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.query.dataset.DatasetColumnSpec
 import me.ahoo.wow.query.dataset.DatasetSchemaBinding
@@ -22,6 +23,7 @@ import me.ahoo.wow.query.error.QueryDatasetUnavailableException
 import me.ahoo.wow.query.schema.AbsentValues
 import me.ahoo.wow.query.schema.AggregationSupport
 import me.ahoo.wow.query.schema.LogicalQuerySchema
+import me.ahoo.wow.query.schema.NumericArithmetic
 import me.ahoo.wow.query.schema.PagingSupport
 import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QuerySchemaException
@@ -140,7 +142,16 @@ internal class ClickHouseQuerySchemaAdapter(
         temporal = temporal,
         declaredNullable = nullable,
         capabilities = capabilities(),
+        rounding = when {
+            family == ClickHouseTypeFamily.FLOAT -> FLOAT_ROUNDING
+            family == ClickHouseTypeFamily.DECIMAL ||
+                family == ClickHouseTypeFamily.INTEGER && integerBits() > INT32_BITS -> AVG_DOUBLE_ROUNDING
+            else -> emptyMap()
+        },
     )
+
+    private fun TypedColumn.integerBits(): Int =
+        baseType.removePrefix("U").removePrefix("Int").toIntOrNull() ?: 0
 
     private fun invalid(message: String): QuerySchemaValidationException =
         QuerySchemaValidationException("Dataset [${dataset.name}] $message.")
@@ -167,6 +178,16 @@ internal class ClickHouseQuerySchemaAdapter(
             absentValues = AbsentValues.AS_MISSING,
             arrayEquality = SupportMode.NONE,
             datasetAccess = SupportMode.NATIVE,
+            omitsComputedOverflow = true,
+        )
+
+        private const val INT32_BITS = 32
+        private val FLOAT_ROUNDING: Map<AggregationFunction, NumericArithmetic> = mapOf(
+            AggregationFunction.SUM to NumericArithmetic.DOUBLE,
+            AggregationFunction.AVG to NumericArithmetic.DOUBLE,
+        )
+        private val AVG_DOUBLE_ROUNDING: Map<AggregationFunction, NumericArithmetic> = mapOf(
+            AggregationFunction.AVG to NumericArithmetic.DOUBLE,
         )
 
         /** Default [StorageSupport] with [ClickHouseDatasetOptions.DEFAULT_MAX_OFFSET_WINDOW]. */

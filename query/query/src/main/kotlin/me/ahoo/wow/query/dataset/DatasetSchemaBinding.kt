@@ -14,9 +14,11 @@
 package me.ahoo.wow.query.dataset
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.query.schema.LogicalQuerySchema
+import me.ahoo.wow.query.schema.NumericArithmetic
 import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QueryFieldBindingTemplate
 import me.ahoo.wow.query.schema.QueryPathSegment
@@ -45,7 +47,19 @@ class DatasetColumnSpec(
     /** Whether the store's catalog declares the column nullable (refusing non-null declarations and keys). */
     val declaredNullable: Boolean,
     val capabilities: Set<QueryCapability>,
-)
+    /** Whether the stored column is itself a binary floating-point type (`FLOAT`/`Float32`/`Float64`). */
+    val floating: Boolean = storageType == FLOAT_STORAGE_TYPE,
+    /** Plain-field numeric aggregations whose storage arithmetic rounds over this column's stored values. */
+    val rounding: Map<AggregationFunction, NumericArithmetic> = if (floating) FLOAT_ROUNDING else emptyMap(),
+) {
+    private companion object {
+        const val FLOAT_STORAGE_TYPE = "FLOAT"
+        val FLOAT_ROUNDING: Map<AggregationFunction, NumericArithmetic> = mapOf(
+            AggregationFunction.SUM to NumericArithmetic.DOUBLE,
+            AggregationFunction.AVG to NumericArithmetic.DOUBLE,
+        )
+    }
+}
 
 /**
  * Shared flat-column schema binder for SQL dataset backends (PostgreSQL and ClickHouse).
@@ -111,7 +125,13 @@ object DatasetSchemaBinding {
             } else {
                 column.capabilities
             }
-            QueryValueBindings(capabilities.associateWith { native }, path, path)
+            QueryValueBindings(
+                bindings = capabilities.associateWith { native },
+                projectionPath = path,
+                responsePath = path,
+                rounding = column.rounding,
+                floating = column.floating,
+            )
         }
     }
 

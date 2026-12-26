@@ -137,6 +137,7 @@ object AcmeStorageAdapter : QueryStorageAdapter {
                     topN = SupportMode.RESIDUAL,
                     denseFill = SupportMode.RESIDUAL,
                 ),
+                omitsComputedOverflow = true,
             ),
         )
     }
