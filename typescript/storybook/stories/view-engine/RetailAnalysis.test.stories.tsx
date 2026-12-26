@@ -13,11 +13,34 @@
 
 import type { StoryObj } from '@storybook/react-vite';
 import { expect, userEvent, waitFor, within } from 'storybook/test';
-import { formatMessage, zhCN } from '@ahoo-wang/wow-view-engine/ui';
+import {
+  AggregationGroupType,
+  AggregationMetricType,
+  FilterOperator,
+  type FilterExpression,
+} from '@ahoo-wang/wow-client/dsl';
+import type { ViewSource } from '@ahoo-wang/wow-view-engine';
+import {
+  DataWorkbench,
+  formatMessage,
+  zhCN,
+} from '@ahoo-wang/wow-view-engine/ui';
 import displayMeta, {
   MemberAnalysis as DisplayMemberAnalysis,
   OrderAnalysis as DisplayOrderAnalysis,
 } from './RetailAnalysis.stories.js';
+import { StoryEngine } from './StoryEngine.js';
+import { HOST_LANGUAGE } from './fixtures.js';
+import {
+  RETAIL_SOURCES,
+  createRetailEngine,
+  retailSource,
+} from './retail/source.js';
+import {
+  ANALYSIS_VIEWS,
+  BATH_TOWEL_TITLE,
+  retailOrderAnalysisDefinition,
+} from './retail/views.js';
 import {
   brushAcross,
   chartsDrawn,
@@ -30,7 +53,6 @@ import {
 import { findDataTable, readColumn, readHeaders } from './readTable.js';
 import { ANALYSIS_GOLDEN } from './retail/goldens.js';
 import { showViewList } from './recordWorkbenchTest.js';
-import { BATH_TOWEL_TITLE } from './retail/views.js';
 import { underMedia } from './media.js';
 import { matchScreenshot } from './screenshot.js';
 
@@ -532,14 +554,86 @@ export const HeatmapLogReads: Story = {
 };
 
 /**
- * 按日期字段细分时，没有这个日期的记录（未付款的单）那一组叫「（空）」，
- * 排在最后——图上、读屏表里、表格里都一样；摘要句的「从…到…」不以它结尾
- * （第二轮审查 R2-P1-4：横轴空白、表格首格空白、「从 2024年 Q3 到 ，」、
- * 表格排第二而图上排最后）。
+ * Wow's query service — and therefore `memorySource` (#10459) — omits records
+ * without a date from `DATE_HISTOGRAM` groups, whereas a custom `ViewSource`
+ * may still emit a `null`-keyed bucket for undated records. Wrapping the
+ * retail order source with that bucket keeps R2-P1-4 exercised end-to-end in
+ * the workbench without weakening `memorySource`'s parity with the service.
+ */
+function withUndatedDateBucket(base: ViewSource): ViewSource {
+  return {
+    paged: (query, options) => base.paged(query, options),
+    cursor: (query, options) => base.cursor(query, options),
+    describe: base.describe?.bind(base),
+    readsNumberExactly: base.readsNumberExactly?.bind(base),
+    async aggregate(query, options) {
+      const result = await base.aggregate(query, options);
+      const group = query.groupBy?.length === 1 ? query.groupBy[0] : undefined;
+      if (group?.type !== AggregationGroupType.DATE_HISTOGRAM) return result;
+      const missing: FilterExpression = {
+        op: FilterOperator.IS_NULL,
+        field: group.field,
+      };
+      const filter: FilterExpression = query.filter
+        ? { op: FilterOperator.AND, operands: [query.filter, missing] }
+        : missing;
+      const countAlias = '__undated_count';
+      const summary = await base.aggregate(
+        {
+          ...query,
+          filter,
+          groupBy: [],
+          sort: [],
+          having: undefined,
+          limit: undefined,
+          metrics: [
+            ...query.metrics,
+            { alias: countAlias, type: AggregationMetricType.COUNT },
+          ],
+        },
+        options,
+      );
+      const row = summary.rows[0] as Record<string, unknown> | undefined;
+      if (!row || Number(row[countAlias] ?? 0) === 0) return result;
+      const metrics: Record<string, unknown> = { ...row };
+      delete metrics[countAlias];
+      return { rows: [...result.rows, { ...metrics, [group.alias]: null }] };
+    },
+  };
+}
+
+/**
+ * 按日期字段细分时，若数据源为没有这个日期的记录（未付款的单）返回空键桶，
+ * 那一组叫「（空）」、排在最后——图上、读屏表里、表格里都一样；摘要句的
+ * 「从…到…」不以它结尾（第二轮审查 R2-P1-4：横轴空白、表格首格空白、
+ * 「从 2024年 Q3 到 ，」、表格排第二而图上排最后）。
  */
 export const SplitByADateNamesTheUndated: Story = {
   ...DisplayOrderAnalysis,
   name: '按日期细分时没有日期的一组叫（空）、排最后（R2-P1-4）',
+  render: () => (
+    <StoryEngine
+      create={() =>
+        createRetailEngine(
+          [retailOrderAnalysisDefinition],
+          ANALYSIS_VIEWS,
+          {},
+          key =>
+            key === RETAIL_SOURCES.orders
+              ? withUndatedDateBucket(retailSource(key))
+              : retailSource(key),
+        )
+      }
+    >
+      {engine => (
+        <DataWorkbench
+          engine={engine}
+          definitionId={retailOrderAnalysisDefinition.id}
+          {...HOST_LANGUAGE}
+        />
+      )}
+    </StoryEngine>
+  ),
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     const frame = await openAnalysis(canvasElement, '省份 GMV 前 15');
