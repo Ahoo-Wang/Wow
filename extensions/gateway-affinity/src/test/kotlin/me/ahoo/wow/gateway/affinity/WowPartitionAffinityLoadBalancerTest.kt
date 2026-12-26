@@ -441,7 +441,7 @@ class WowPartitionAffinityLoadBalancerTest {
     }
 
     @Test
-    fun `2x split hint expands table and SSRF unknown owner falls back safely to live whitelist`() {
+    fun `different modulus hint replaces table and SSRF unknown owner falls back safely to live whitelist`() {
         val registry = PassiveRouteTableRegistry()
         val lb = loadBalancer(registry)
         val responseFilter = WowRouteHintResponseFilter(registry)
@@ -456,7 +456,7 @@ class WowPartitionAffinityLoadBalancerTest {
         ex.attributes[SecurityContext.KEY] = securityContext("alice", "acme")
         runThroughScgFilter(lb, ex).host.assert().isEqualTo("10.0.0.1")
 
-        // Split m=64 -> m=128 assigns this slot to ordering-pod-2.
+        // A hint with another modulus (m=64 -> m=128) replaces the table and assigns this slot to ordering-pod-2.
         ex.response.statusCode = HttpStatus.OK
         responseFilter.filter(
             HttpHeaders().apply {
