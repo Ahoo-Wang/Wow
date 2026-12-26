@@ -76,7 +76,12 @@ class DatasetState {
     var stillServing: Boolean = false
         private set
 
-    /** Versions whose warehouse views were dropped after retirement and have not been recreated since. */
+    /**
+     * Versions whose warehouse views were dropped after retirement and have not been recreated since. What pins one, or
+     * ends a retirement, creates its view first ([DatasetPins]). A dataset that is not retired pins or serves one only
+     * while the warehouse refused to make a view again that a drop took as the retirement ended ([DatasetViews]): the
+     * recompilation that follows moves the pin, and publishes the [current] version's definition again.
+     */
     var droppedVersions: List<Int> = emptyList()
         private set
 
@@ -183,14 +188,22 @@ class DatasetState {
         droppedVersions = (droppedVersions + newlyDropped).distinct().sorted()
     }
 
+    /**
+     * The views of the versions it pins are there, unless the dataset is retired: its pins are then given none yet. It
+     * says nothing of the [current] one's, which a recompilation moves pins to without asking for its view.
+     */
     fun onSourcing(event: DatasetDistributionConfigured) {
         distribution = event.distribution
+        if (status == DatasetStatus.RETIRED) return
+        droppedVersions = droppedVersions - (pinnedVersions(event.distribution) - current)
     }
 
+    /** [DatasetChannelPromoted.version]'s view is there: a retired dataset promotes none. */
     fun onSourcing(event: DatasetChannelPromoted) {
         distribution = distribution.copy(
             channels = distribution.channels + (event.channel to event.version),
         )
+        droppedVersions = droppedVersions - event.version
     }
 
     /**

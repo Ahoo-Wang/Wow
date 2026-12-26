@@ -16,7 +16,6 @@
 package me.ahoo.wow.analytics.catalog.domain.dataset
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
 import me.ahoo.wow.analytics.catalog.api.dataset.ApproveDatasetPublication
 import me.ahoo.wow.analytics.catalog.api.dataset.ConfigureDatasetDistribution
@@ -61,6 +60,8 @@ import me.ahoo.wow.api.decide.DecideScope
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.decide.reject
 import me.ahoo.wow.api.schedule.ScheduleRule
+import me.ahoo.wow.spi.StorageUnavailableException
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 
 /**
@@ -152,14 +153,16 @@ class Dataset(private val state: DatasetState) {
         val compilations = DatasetCompilations(state, sources, policy)
         val artifact = compilePublishable(definition, state.title, compilations)
         val published = state.published()
-        if (state.status == DatasetStatus.PUBLISHED && published?.definition == definition &&
+        // A version whose view is gone is not what it was: its definition is published again, in another view.
+        val alreadyServed = state.status == DatasetStatus.PUBLISHED && state.current !in state.droppedVersions
+        if (alreadyServed && published?.definition == definition &&
             DatasetCompilations.same(published.artifact, artifact)
         ) {
-            return eventsOf(DatasetPins(state).held(published, compilations))
+            return eventsOf(DatasetPins(state).held(published, compilations, warehouse))
         }
         val reasons = approvalReasons(artifact, policy)
         if (reasons.isNotEmpty()) return requested(artifact, definition, state.title, reasons, warehouse)
-        return served(published(artifact, definition, warehouse, scope), compilations)
+        return served(published(artifact, definition, warehouse, scope), compilations, warehouse)
     }
 
     /** Requests approval for [definition] under [title] and [reasons], refusing [artifact] first if a key is invalid. */
@@ -216,7 +219,7 @@ class Dataset(private val state: DatasetState) {
                     "$again again, as an editor, to request it for that.",
             )
         }
-        return served(published(artifact, requested, warehouse, scope), compilations)
+        return served(published(artifact, requested, warehouse, scope), compilations, warehouse)
     }
 
     @OnCommand
@@ -234,15 +237,17 @@ class Dataset(private val state: DatasetState) {
     }
 
     /**
-     * Updates the dataset's distribution policy (targets, channels, app overrides) without touching or recompiling
-     * warehouse views. Every referenced channel/override version must be an already-compiled version, and
-     * one a channel or an application is newly pinned to must be served as a publication of it would be today
-     * ([DatasetPins.requireHeld]).
+     * Updates the dataset's distribution policy (targets, channels, app overrides) without recompiling warehouse views.
+     * Every referenced channel/override version must be an already-compiled version, and one a channel or an
+     * application is newly pinned to must be served as a publication of it would be today ([DatasetPins.requireHeld]);
+     * its view, and any kept non-current pin's view recorded as dropped, is created again where it is missing
+     * ([DatasetPins.requireView]).
      */
     @OnCommand
     suspend fun onConfigureDistribution(
         command: ConfigureDatasetDistribution,
         sources: DatasetSources,
+        warehouse: DatasetWarehouse,
         policy: DatasetPolicy,
     ): DatasetDistributionConfigured? {
         val distribution = command.distribution
@@ -252,20 +257,26 @@ class Dataset(private val state: DatasetState) {
         val held = state.distribution
         val pinned = (distribution.channels.entries - held.channels.entries) +
             (distribution.appOverrides.entries - held.appOverrides.entries)
+        val versions = pinned.map { it.value }.distinct()
         val compilations = DatasetCompilations(state, sources, policy)
-        pinned.map { it.value }.distinct().forEach { pins.requireHeld(it, compilations) }
+        versions.forEach { pins.requireHeld(it, compilations) }
+        val views = (versions + (pinnedVersions(distribution) - state.current).filter { it in state.droppedVersions })
+            .distinct()
+        views.forEach { pins.requireView(it, warehouse) }
         return DatasetDistributionConfigured(distribution)
     }
 
     /**
      * Points [PromoteDatasetChannel.channel] to compiled [PromoteDatasetChannel.version] without recompiling
      * warehouse views, enabling zero-conflict canary rollout and instant rollback. The version must be served as a
-     * publication of it would be today ([DatasetPins.requireHeld]).
+     * publication of it would be today ([DatasetPins.requireHeld]); its view is created again where the end of a
+     * retirement dropped it ([DatasetPins.requireView]).
      */
     @OnCommand
     suspend fun onPromoteChannel(
         command: PromoteDatasetChannel,
         sources: DatasetSources,
+        warehouse: DatasetWarehouse,
         policy: DatasetPolicy,
     ): DatasetChannelPromoted? {
         if (!NAME.matches(command.channel)) {
@@ -291,13 +302,18 @@ class Dataset(private val state: DatasetState) {
         val previous = state.distribution.channels[command.channel]
         if (previous == command.version) return null
         pins.requireHeld(command.version, DatasetCompilations(state, sources, policy))
+        pins.requireView(command.version, warehouse)
         return DatasetChannelPromoted(command.channel, command.version, previous)
     }
 
-    /** [published] decided, with the pins it moves ([DatasetPins.held]). */
-    private suspend fun served(published: DatasetPublished, compilations: DatasetCompilations): Decision = eventsOf(
+    /** [published] decided, with the pins it moves and those whose views it creates again ([DatasetPins.held]). */
+    private suspend fun served(
+        published: DatasetPublished,
+        compilations: DatasetCompilations,
+        warehouse: DatasetWarehouse,
+    ): Decision = eventsOf(
         published,
-        DatasetPins(state).held(DatasetVersion(published.artifact, published.definition), compilations),
+        DatasetPins(state).held(DatasetVersion(published.artifact, published.definition), compilations, warehouse),
     )
 
     private fun eventsOf(vararg events: Any?): Decision {
@@ -307,13 +323,15 @@ class Dataset(private val state: DatasetState) {
 
     /**
      * Compiles the published definition again after a source changed. The same compilation changes nothing (or clears a
-     * revision it needed). Another one is published as the next version only when its contract holds: the view gives the
-     * same columns, by name and type, as the published one, from source columns of the types they had, and it takes no
-     * new approval, so only its masking or its rendering differs. Anything else marks the dataset as needing revision;
-     * the published version goes on serving while its view still gives the columns it was published with and its sources
-     * neither protect more nor hold another type ([DatasetExposure.exposed]), and is refused otherwise. When the
-     * warehouse gives no verdict now, recompilation schedules a 5-minute retry (stopping serving first if exposed).
-     * The versions its channels and overrides give are held to their sources too ([DatasetPins.held]).
+     * revision it needed) while the published version has its view. Another one, or the same whose view is gone, is
+     * published as the next version only when its contract holds: the view gives the same columns, by name and type,
+     * as the published one, from source columns of the types they had, and it takes no new approval, so only its
+     * masking or its rendering differs. Anything else marks the dataset as needing revision; the published version
+     * goes on serving while its view still gives the columns it was published with and its sources neither protect
+     * more nor hold another type ([DatasetExposure.exposed]), and is refused otherwise. When the warehouse gives no
+     * verdict now, recompilation schedules a 5-minute retry (stopping serving first if exposed). The versions its
+     * channels and overrides give are held to their sources too ([DatasetPins.held]). Any other failure of the
+     * warehouse ends what is exposed just the same; where nothing is, the command fails with it.
      */
     // Decision: a publication, a revision needed or one cleared, and the pins that changes, four kinds of event.
     @Suppress("UnusedParameter") // No body.
@@ -335,17 +353,17 @@ class Dataset(private val state: DatasetState) {
         if (published == null || state.status !in RECOMPILED) return Decision.NoOp
         val compilations = DatasetCompilations(state, sources, policy)
         val result = DatasetRecompiler(state, compilations, warehouse).recompile(published)
-        val event = when (result) {
-            is Recompilation.Unchanged -> null
-            is Recompilation.Cleared -> result.event
-            is Recompilation.Published -> result.event
-            is Recompilation.NeedsRevision -> result.event
-            is Recompilation.Deferred -> {
-                scope.schedule(RECOMPILE, ScheduleRule.after(RECOMPILE_RETRY), RecompileDataset)
-                result.event
+        val pins = DatasetPins(state).held(result.serving, compilations)
+        if (result is Recompilation.Deferred) {
+            val cause = result.cause
+            if (cause !is StorageUnavailableException && result.event == null && pins == null) throw cause
+            logger.warn {
+                "Deferring recompilation of ${state.context}.${state.name} for $RECOMPILE_RETRY " +
+                    "(serving=${result.serving?.artifact?.version}): ${cause.message ?: cause.javaClass.simpleName}"
             }
+            scope.schedule(RECOMPILE, ScheduleRule.after(RECOMPILE_RETRY), RecompileDataset)
         }
-        return eventsOf(event, DatasetPins(state).held(result.serving, compilations))
+        return eventsOf(result.event, pins)
     }
 
     /** [artifact] published: its view created, the end of a retirement cancelled. */
@@ -355,11 +373,7 @@ class Dataset(private val state: DatasetState) {
         warehouse: DatasetWarehouse,
         scope: DecideScope,
     ): DatasetPublished {
-        val columns = try {
-            DatasetKeys.createCommandView(artifact, warehouse)
-        } catch (failed: DatasetWarehouseException) {
-            failedView(artifact, failed)
-        }
+        val columns = DatasetKeys.createCommandView(artifact, warehouse)
         scope.cancelSchedule(DROP_VIEWS)
         return DatasetPublished(artifact.copy(columns = columns), definition)
     }
@@ -391,8 +405,10 @@ class Dataset(private val state: DatasetState) {
         val version = state.version(command.version)
             ?: reject(SourceRejections.INVALID, "Version ${command.version} of ${state.context}.${state.name} was never published.")
         val compilations = DatasetCompilations(state, sources, policy)
-        if (state.status == DatasetStatus.PUBLISHED && state.current == command.version) {
-            return eventsOf(DatasetPins(state).held(version, compilations))
+        if (state.status == DatasetStatus.PUBLISHED && state.current == command.version &&
+            command.version !in state.droppedVersions
+        ) {
+            return eventsOf(DatasetPins(state).held(version, compilations, warehouse))
         }
         val artifact = compilePublishable(version.definition, version.artifact.title, compilations)
         val reasons = approvalReasons(artifact, policy)
@@ -400,17 +416,13 @@ class Dataset(private val state: DatasetState) {
             return requested(artifact, version.definition, version.artifact.title, reasons, warehouse)
         }
         if (!DatasetCompilations.same(version.artifact, artifact)) {
-            return served(published(artifact, version.definition, warehouse, scope), compilations)
+            return served(published(artifact, version.definition, warehouse, scope), compilations, warehouse)
         }
-        try {
-            DatasetKeys.createCommandView(version.artifact, warehouse)
-        } catch (failed: DatasetWarehouseException) {
-            failedView(version.artifact, failed)
-        }
+        DatasetKeys.createCommandView(version.artifact, warehouse)
         scope.cancelSchedule(DROP_VIEWS)
         return eventsOf(
             DatasetRolledBack(command.version, state.current),
-            DatasetPins(state).held(version, compilations),
+            DatasetPins(state).held(version, compilations, warehouse),
         )
     }
 
@@ -433,41 +445,39 @@ class Dataset(private val state: DatasetState) {
         }
     }
 
+    /**
+     * Drops the views of a retired dataset, before the event that says so is stored: a publication or a rollback on
+     * another node may end the retirement in between, whose views this then drops too. One of the two commits first,
+     * and the other is decided again on what it stored: that command creates its views again, or this one finds the
+     * dataset no longer retired and makes them again ([DatasetViews.restore]).
+     *
+     * What a failure left undone is tried again 5 minutes later. For the views to make again that is a schedule of its
+     * own ([RESTORE_VIEWS]), which no publication, rollback or retirement cancels or replaces: sent for it, this makes
+     * views again whatever the status, so that a dataset retired since keeps its views for the retention. A view the
+     * warehouse refuses to make again is recorded as dropped and the dataset recompiled at once, which moves the pins
+     * to that version and judges the version served.
+     */
     @Suppress("UnusedParameter") // The command has no body: its type is what the function handles.
-    @OnCommand(schedules = [DropDatasetViews::class])
+    @OnCommand(schedules = [DropDatasetViews::class, RecompileDataset::class])
     suspend fun onDrop(
         command: DropDatasetViews,
         warehouse: DatasetWarehouse,
         scope: DecideScope,
     ): DatasetViewsDropped? {
-        if (state.status != DatasetStatus.RETIRED) {
-            return null
-        }
-        val artifacts = state.versions
-            .filterNot { it.artifact.version in state.droppedVersions }
-            .map { it.artifact }
-        if (artifacts.isEmpty()) return null
-        val dropped = ArrayList<String>(artifacts.size)
-        for (artifact in artifacts) {
-            try {
-                warehouse.drop(artifact.database, listOf(artifact.view))
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (
-                @Suppress("TooGenericExceptionCaught") // Record already-dropped views before retrying the rest.
-                failed: Exception,
-            ) {
-                if (dropped.isEmpty()) throw failed
-                logger.warn {
-                    "Deferring remaining view drops for dataset [${state.context}.${state.name}] after dropping " +
-                        "${dropped.size}/${artifacts.size} view(s) (${failed.message ?: failed.javaClass.simpleName})."
-                }
-                scope.schedule(DROP_VIEWS, ScheduleRule.after(RECOMPILE_RETRY), DropDatasetViews)
-                return DatasetViewsDropped(dropped)
+        val restoring = state.status != DatasetStatus.RETIRED || scope.command.schedule?.key == RESTORE_VIEWS
+        val views = DatasetViews(state, warehouse)
+        val outcome = if (restoring) views.restore() else views.drop()
+        outcome.failure?.let { failed ->
+            val key = if (restoring) RESTORE_VIEWS else DROP_VIEWS
+            logger.warn {
+                "Deferring $key of ${state.context}.${state.name} for $RECOMPILE_RETRY, the views not yet done: " +
+                    (failed.message ?: failed.javaClass.simpleName)
             }
-            dropped += "${artifact.database}.${artifact.view}"
+            scope.schedule(key, ScheduleRule.after(RECOMPILE_RETRY), DropDatasetViews)
         }
-        return DatasetViewsDropped(dropped)
+        if (outcome.gone.isEmpty()) return null
+        if (restoring) scope.schedule(RECOMPILE, ScheduleRule.after(Duration.ZERO), RecompileDataset)
+        return DatasetViewsDropped(outcome.gone)
     }
 
     private suspend fun compilePublishable(
@@ -482,10 +492,6 @@ class Dataset(private val state: DatasetState) {
 
     private fun approvalReasons(artifact: DatasetArtifact, policy: DatasetPolicy): List<DatasetApproval> =
         artifact.approvals + listOfNotNull(DatasetApproval.EveryPublication.takeIf { policy.approvePublications })
-
-    @Suppress("NOTHING_TO_INLINE") // Inline like error(): the rejecting line is the caller's.
-    private inline fun failedView(artifact: DatasetArtifact, failed: DatasetWarehouseException): Nothing =
-        reject(DatasetRejections.VIEW_FAILED, "The view ${artifact.database}.${artifact.view}: ${failed.message}")
 
     /** Rejects [definition] when it does not hold against the catalog's [sources] as they are now. */
     private suspend fun rejectUnbound(definition: DatasetDefinition, sources: DatasetSources) {
@@ -504,10 +510,13 @@ class Dataset(private val state: DatasetState) {
         /** The command the end of a retirement sends, and the key of its schedule. */
         const val DROP_VIEWS = "analytics-catalog.dataset.DropDatasetViews"
 
-        /** The retry a deferred recompilation schedules, and the key of its schedule. */
+        /** The key [DropDatasetViews] is scheduled under to make views again that an overtaken drop took ([onDrop]). */
+        const val RESTORE_VIEWS = "analytics-catalog.dataset.RestoreDatasetViews"
+
+        /** The recompilation the dataset schedules for itself, and the key of its schedule. */
         const val RECOMPILE = "analytics-catalog.dataset.RecompileDataset"
 
-        /** Delay before retrying a recompilation that received no verdict from the warehouse. */
+        /** Delay before retrying a recompilation, or views, that received no verdict from the warehouse. */
         val RECOMPILE_RETRY = 5.minutes
 
         private val logger = KotlinLogging.logger {}

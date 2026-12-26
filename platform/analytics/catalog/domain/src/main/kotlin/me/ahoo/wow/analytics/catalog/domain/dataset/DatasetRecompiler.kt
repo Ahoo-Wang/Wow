@@ -11,11 +11,9 @@
  * limitations under the License.
  */
 
-@file:OptIn(WowSpi::class)
-
 package me.ahoo.wow.analytics.catalog.domain.dataset
 
-import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetNeedsRevision
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublished
@@ -23,28 +21,38 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRevisionCleared
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetStatus
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetVersion
 import me.ahoo.wow.analytics.catalog.api.dataset.uncovered
-import me.ahoo.wow.api.annotation.WowSpi
-import me.ahoo.wow.spi.StorageUnavailableException
 
 /** Outcome of compiling a published dataset version again against current sources. */
 internal sealed interface Recompilation {
+    /** What it decides of the dataset; null when nothing changes. */
+    val event: Any?
+
     /** The version served once this is decided. */
     val serving: DatasetVersion?
 
-    data class Unchanged(override val serving: DatasetVersion?) : Recompilation
-
-    data class Cleared(override val serving: DatasetVersion) : Recompilation {
-        val event: DatasetRevisionCleared get() = DatasetRevisionCleared(serving.artifact.version)
+    data class Unchanged(override val serving: DatasetVersion?) : Recompilation {
+        override val event: Any? get() = null
     }
 
-    data class Published(val event: DatasetPublished) : Recompilation {
+    data class Cleared(override val serving: DatasetVersion) : Recompilation {
+        override val event: DatasetRevisionCleared get() = DatasetRevisionCleared(serving.artifact.version)
+    }
+
+    data class Published(override val event: DatasetPublished) : Recompilation {
         override val serving: DatasetVersion get() = DatasetVersion(event.artifact, event.definition)
     }
 
-    data class NeedsRevision(val event: DatasetNeedsRevision, override val serving: DatasetVersion?) : Recompilation
+    data class NeedsRevision(
+        override val event: DatasetNeedsRevision,
+        override val serving: DatasetVersion?,
+    ) : Recompilation
 
-    /** The warehouse gave no verdict; [event] is what the sources alone decide. */
-    data class Deferred(val event: DatasetNeedsRevision?, override val serving: DatasetVersion?) : Recompilation
+    /** The warehouse gave no verdict but failed with [cause]; [event] is what the sources alone decide. */
+    data class Deferred(
+        override val event: DatasetNeedsRevision?,
+        override val serving: DatasetVersion?,
+        val cause: Exception,
+    ) : Recompilation
 }
 
 /** Decides what compiling a published dataset version again against current sources produces. */
@@ -54,29 +62,44 @@ internal class DatasetRecompiler(
     private val warehouse: DatasetWarehouse,
 ) {
     /**
-     * Recompiles [published] against current sources and [warehouse]. Only warehouse calls catch
-     * [StorageUnavailableException] (returning [Recompilation.Deferred]); catalog store failures propagate.
+     * Recompiles [published] against current sources and [warehouse]. A failure of the warehouse that is no refusal of
+     * the view says nothing of the dataset: it is [Recompilation.Deferred], which leaves the dataset as it was unless
+     * [published] protects less than its sources ask today. A failure of the catalog's own store, met before the
+     * warehouse is asked, propagates. A version whose view is known to be gone is judged though it compiles the same.
      */
     suspend fun recompile(published: DatasetVersion): Recompilation {
-        val current = published.artifact
-        val compiled = compilations.of(published.definition, title = current.title)
+        val compiled = compilations.of(published.definition, title = published.artifact.title)
         val publishable = compiled.publishable
-        val artifact = (publishable as? DatasetCompilation.Compiled)?.artifact
-        if (artifact != null && DatasetCompilations.same(current, artifact)) {
+        if (publishable is DatasetCompilation.Compiled &&
+            DatasetCompilations.same(published.artifact, publishable.artifact) &&
+            published.artifact.version !in state.droppedVersions
+        ) {
             return unchangedOrCleared(published)
         }
         val exposure = exposureOf(published, compiled.today)
-        if (artifact == null) return needsRevision((publishable as DatasetCompilation.Invalid).problems, exposure)
-        val retyped = DatasetExposure.retyped(current, publishable).map { "$it $PUBLISH_AGAIN" }
-        val problems = retyped.ifEmpty {
-            try {
-                incompatibility(current, artifact)
-            } catch (unavailable: StorageUnavailableException) {
-                return deferred(emptyList(), exposure, unavailable)
-            }
+        return try {
+            judged(publishable, exposure)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // Whatever kept the warehouse from answering, it refused no view.
+            failed: Exception,
+        ) {
+            deferred(exposure, failed)
         }
+    }
+
+    /** What the warehouse says of [publishable], the recompiled version, in place of the published one. */
+    private suspend fun judged(publishable: DatasetCompilation, exposure: ExposureContext): Recompilation {
+        val current = exposure.published.artifact
+        val artifact = when (publishable) {
+            is DatasetCompilation.Invalid -> return needsRevision(publishable.problems, exposure)
+            is DatasetCompilation.Compiled -> publishable.artifact
+        }
+        val problems = DatasetExposure.retyped(current, publishable).map { "$it $PUBLISH_AGAIN" }
+            .ifEmpty { incompatibility(current, artifact) }
         if (problems.isNotEmpty()) return needsRevision(problems, exposure)
-        return createView(published, artifact, exposure)
+        return createView(artifact, exposure)
     }
 
     private fun unchangedOrCleared(published: DatasetVersion): Recompilation =
@@ -86,35 +109,20 @@ internal class DatasetRecompiler(
             Recompilation.Unchanged(published)
         }
 
-    private suspend fun createView(
-        published: DatasetVersion,
-        artifact: DatasetArtifact,
-        exposure: ExposureContext,
-    ): Recompilation {
+    private suspend fun createView(artifact: DatasetArtifact, exposure: ExposureContext): Recompilation {
         val columns = try {
             DatasetKeys.createRecompiledView(artifact, warehouse)
-        } catch (unavailable: StorageUnavailableException) {
-            return deferred(emptyList(), exposure, unavailable)
         } catch (failed: DatasetWarehouseException) {
             val problem = "The view ${artifact.database}.${artifact.view}: ${failed.message}"
             return needsRevision(listOf(problem), exposure)
         }
         return Recompilation.Published(
-            DatasetPublished(artifact.copy(columns = columns), published.definition, recompiled = true),
+            DatasetPublished(artifact.copy(columns = columns), exposure.published.definition, recompiled = true),
         )
     }
 
     private suspend fun needsRevision(problems: List<String>, exposure: ExposureContext): Recompilation {
-        if (exposure.exposed) return revision(problems, serving = false, exposure)
-        val viewHolds = try {
-            holds(exposure.published.artifact)
-        } catch (unavailable: StorageUnavailableException) {
-            return deferred(problems, exposure, unavailable)
-        }
-        return revision(problems, serving = viewHolds, exposure)
-    }
-
-    private fun revision(problems: List<String>, serving: Boolean, exposure: ExposureContext): Recompilation {
+        val serving = !exposure.exposed && holds(exposure.published.artifact)
         val event = needsRevisionEvent(exposure.withExposing(problems), serving)
         val nextServing = exposure.published.takeIf { serving }
         return if (event == null) {
@@ -124,18 +132,9 @@ internal class DatasetRecompiler(
         }
     }
 
-    private fun deferred(
-        problems: List<String>,
-        exposure: ExposureContext,
-        unavailable: StorageUnavailableException,
-    ): Recompilation.Deferred {
-        logger.warn {
-            "Deferring recompilation of ${state.context}.${state.name} for ${Dataset.RECOMPILE_RETRY} " +
-                "(exposed=${exposure.exposed}): ${unavailable.message ?: unavailable::class.simpleName}"
-        }
-        if (!exposure.exposed) return Recompilation.Deferred(event = null, serving = exposure.asBefore)
-        val event = needsRevisionEvent(exposure.withExposing(problems), serving = false)
-        return Recompilation.Deferred(event, serving = null)
+    private fun deferred(exposure: ExposureContext, cause: Exception): Recompilation.Deferred {
+        if (!exposure.exposed) return Recompilation.Deferred(event = null, serving = exposure.asBefore, cause)
+        return Recompilation.Deferred(needsRevisionEvent(exposure.exposing, serving = false), serving = null, cause)
     }
 
     private fun exposureOf(published: DatasetVersion, today: DatasetCompilation): ExposureContext {
@@ -163,10 +162,7 @@ internal class DatasetRecompiler(
     }
 
     /** Whether [current]'s view still gives the columns it was published with: it can go on serving. */
-    private suspend fun holds(current: DatasetArtifact): Boolean {
-        val view = "${DatasetCompiler.quote(current.database)}.${DatasetCompiler.quote(current.view)}"
-        return warehouse.describe("SELECT * FROM $view") == current.columns
-    }
+    private suspend fun holds(current: DatasetArtifact): Boolean = warehouse.columnsOf(current) == current.columns
 
     private fun needsRevisionEvent(problems: List<String>, serving: Boolean): DatasetNeedsRevision? {
         val unchanged = state.status == DatasetStatus.NEEDS_REVISION && state.problems == problems &&
@@ -184,9 +180,5 @@ internal class DatasetRecompiler(
             val unsaid = exposing.filterNot { reason -> problems.any { it.startsWith(reason) } }
             return problems + unsaid
         }
-    }
-
-    private companion object {
-        val logger = KotlinLogging.logger {}
     }
 }

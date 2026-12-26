@@ -13,7 +13,10 @@
 
 package me.ahoo.wow.analytics.catalog.server
 
+import com.clickhouse.client.api.ClickHouseException
 import com.clickhouse.client.api.Client
+import com.clickhouse.client.api.ClientException
+import com.clickhouse.client.api.ConnectionInitiationException
 import com.clickhouse.client.api.DataTransferException
 import com.clickhouse.client.api.ServerException
 import com.clickhouse.client.api.command.CommandResponse
@@ -68,7 +71,8 @@ class ClickHouseDatasetWarehouseCancellationTest {
         val warehouse = ClickHouseDatasetWarehouse(client)
         val artifact = governedArtifact()
 
-        val noVerdictFailures = listOf(159, 160, 164, 241, 394, 452, 516).map { code ->
+        val noVerdictCodes = listOf(159, 160, 164, 201, 236, 241, 394, 425, 439, 452, 473, 516, 745)
+        val noVerdictFailures = noVerdictCodes.map { code ->
             ServerException(code, "Code: $code. DB::Exception: transient", 500, "q-$code")
         } + listOf(
             ServerException(202, "Code: 202. DB::Exception: too many queries", 500, "q-202"),
@@ -276,14 +280,14 @@ class ClickHouseDatasetWarehouseCancellationTest {
         }
 
         val failed = CompletableFuture<QueryResponse>().apply {
-            completeExceptionally(IllegalStateException("syntax error"))
+            completeExceptionally(ServerException(62, "Code: 62. DB::Exception: Syntax error", 400, "q-62"))
         }
         every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } returns failed
         warehouse.describe("SELECT 1").assert().isNull()
     }
 
     @Test
-    fun `drop propagates CancellationException and wraps warehouse errors in DatasetWarehouseException`(): Unit =
+    fun `drop propagates CancellationException and wraps the server's refusals in DatasetWarehouseException`(): Unit =
         runBlocking {
             val client = mockk<Client>()
             val cancelled = CompletableFuture<CommandResponse>().apply { cancel(true) }
@@ -295,7 +299,7 @@ class ClickHouseDatasetWarehouseCancellationTest {
             }
 
             val failed = CompletableFuture<CommandResponse>().apply {
-                completeExceptionally(IllegalStateException("permission denied"))
+                completeExceptionally(ServerException(497, "Code: 497. DB::Exception: permission denied", 403, "q-497"))
             }
             every { client.execute(any<String>()) } returns failed
             assertThrows<DatasetWarehouseException> {
@@ -303,8 +307,58 @@ class ClickHouseDatasetWarehouseCancellationTest {
             }.message.assert().contains("permission denied")
         }
 
+    @OptIn(WowSpi::class)
     @Test
-    fun `describe returns null on empty or truncated header and parses two-line header`(): Unit = runBlocking {
+    fun `a refused connection is an outage, not a refusal of the view`(): Unit = runBlocking {
+        val client = mockk<Client>()
+        val warehouse = ClickHouseDatasetWarehouse(client)
+        val refused = ConnectException("Connection refused")
+        // As the client raises it: thrown by the call itself, or given by its future.
+        val failures = listOf(ConnectionInitiationException("Failed to connect", refused), refused)
+        failures.forEach { failure ->
+            every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } throws failure
+            every { client.execute(any<String>()) } returns
+                CompletableFuture<CommandResponse>().apply { completeExceptionally(failure) }
+
+            assertThrows<StorageUnavailableException> { runBlocking { warehouse.describe("SELECT 1") } }
+            assertThrows<StorageUnavailableException> { runBlocking { warehouse.create(governedArtifact()) } }
+            assertThrows<StorageUnavailableException> {
+                runBlocking { warehouse.drop("wow_datasets", listOf("ds_orders_v1")) }
+            }
+        }
+    }
+
+    @Test
+    fun `a failure the server gave no code goes on as it came`(): Unit = runBlocking {
+        val client = mockk<Client>()
+        val warehouse = ClickHouseDatasetWarehouse(client)
+        listOf(
+            ClientException("Unexpected result status 429"),
+            // What the client makes of an HTTP error without ClickHouse's code, a proxy's say.
+            ServerException(ServerException.CODE_UNKNOWN, "<html>Not Found</html> (transport error: 404)", 404, ""),
+        ).forEach { failure ->
+            every {
+                client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>())
+            } returns CompletableFuture<QueryResponse>().apply { completeExceptionally(failure) }
+            every {
+                client.execute(any<String>())
+            } returns CompletableFuture<CommandResponse>().apply { completeExceptionally(failure) }
+
+            listOf<suspend () -> Any?>(
+                { warehouse.describe("SELECT 1") },
+                { warehouse.create(governedArtifact()) },
+                { warehouse.drop("wow_datasets", listOf("ds_orders_v1")) },
+            ).forEach { call ->
+                assertThrows<ClickHouseException> { runBlocking { call() } }.assert()
+                    .isInstanceOf(failure.javaClass)
+                    .hasMessage(failure.message)
+            }
+        }
+    }
+
+    @OptIn(WowSpi::class)
+    @Test
+    fun `describe takes an empty or truncated header for an outage and parses a two-line header`(): Unit = runBlocking {
         fun responseOf(body: String): CompletableFuture<QueryResponse> {
             val response = mockk<QueryResponse>(relaxed = true)
             every { response.inputStream } returns ByteArrayInputStream(body.toByteArray())
@@ -314,16 +368,17 @@ class ClickHouseDatasetWarehouseCancellationTest {
         val client = mockk<Client>()
         val warehouse = ClickHouseDatasetWarehouse(client)
 
-        every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } returns responseOf("")
-        warehouse.describe("SELECT 1").assert().isNull()
-
-        every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } returns
-            responseOf("""["id"]""" + "\n")
-        warehouse.describe("SELECT 1").assert().isNull()
-
-        every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } returns
-            responseOf("""["id","amount"]""" + "\n" + """["String"]""" + "\n")
-        warehouse.describe("SELECT 1").assert().isNull()
+        // No body, the names alone, fewer types than names: the server refused nothing.
+        listOf(
+            "",
+            """["id"]""" + "\n",
+            """["id","amount"]""" + "\n" + """["String"]""" + "\n",
+        ).forEach { truncated ->
+            every {
+                client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>())
+            } returns responseOf(truncated)
+            assertThrows<StorageUnavailableException> { runBlocking { warehouse.describe("SELECT 1") } }
+        }
 
         every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } returns
             responseOf("""["id","amount"]""" + "\n" + """["String","Decimal(18, 2)"]""" + "\n")

@@ -54,7 +54,8 @@ import kotlin.time.Duration.Companion.days
 
 /**
  * A version a channel or an app override gives is served only while a publication of its definition would give no less
- * protection today, as a rollback to it is ([DatasetRollbackSpec]).
+ * protection today, as a rollback to it is ([DatasetRollbackSpec]). [DatasetPinnedViewsDropSpec] holds it to its view,
+ * which the end of a retirement drops.
  */
 class DatasetPinnedVersionSpec {
     private val known = KnownAggregates { context, aggregate -> context == "shop" && aggregate == "member" }
@@ -100,6 +101,15 @@ class DatasetPinnedVersionSpec {
             ConfigureDatasetDistribution(pinnedToFirst),
         )
     }
+
+    /** The shop's orders with no column protected. */
+    private fun relaxedOrders(): SourceState = DatasetFixtures.analyst(
+        "orders",
+        DatasetFixtures.ORDERS.columns,
+        tenant = "tenant",
+        owner = "owner",
+        sensitivity = listOf("tenant", "owner", "phone", "member_id", "region").map { FieldSensitivity(it) },
+    )
 
     /** [version] of [DEFINITION], compiled against the catalog as it is. */
     private fun artifact(version: Int): DatasetArtifact {
@@ -314,13 +324,7 @@ class DatasetPinnedVersionSpec {
         givenCommands(DraftDataset("shop", "orders", DEFINITION, title = "Orders"), PublishDataset)
         givenCommands(ReviseDataset(fewer(), title = "Fewer"), PublishDataset)
         // The sources protect less now: the first version still shows no more than a publication would.
-        catalog[ORDERS_ID] = DatasetFixtures.analyst(
-            "orders",
-            DatasetFixtures.ORDERS.columns,
-            tenant = "tenant",
-            owner = "owner",
-            sensitivity = listOf("tenant", "owner", "phone", "member_id", "region").map { FieldSensitivity(it) },
-        )
+        catalog[ORDERS_ID] = relaxedOrders()
         whenCommand(PromoteDatasetChannel("stable", 1)) { expectEventTypes(DatasetChannelPromoted::class) }
     }
 

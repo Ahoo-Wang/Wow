@@ -13,15 +13,19 @@
 
 package me.ahoo.wow.analytics.catalog.domain.dataset
 
+import io.github.oshai.kotlinlogging.KotlinLogging
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistribution
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistributionConfigured
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetStatus
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetVersion
 import me.ahoo.wow.analytics.catalog.domain.source.SourceRejections
 import me.ahoo.wow.api.decide.reject
 
 /**
  * Validates distribution channels and application overrides on [state], guards new pins against weakened protection
- * ([requireHeld]), and moves existing pins that no longer hold ([held]).
+ * ([requireHeld]), creates the dropped view of a version pinned again ([requireView]), and holds the existing pins to
+ * their sources and their views ([held]).
  */
 internal class DatasetPins(private val state: DatasetState) {
     fun requireValid(distribution: DatasetDistribution) {
@@ -62,18 +66,11 @@ internal class DatasetPins(private val state: DatasetState) {
     }
 
     /**
-     * Rejects serving [version] when its warehouse view was dropped after retirement or when, for another version than
-     * the current one, it would give a value or a row that a publication of its definition would not give today
-     * ([DatasetExposure]): a channel or an override serves a version as a rollback to it would.
+     * Rejects serving [version], for another version than the current one, when it would give a value or a row that a
+     * publication of its definition would not give today ([DatasetExposure]): a channel or an override serves a version
+     * as a rollback to it would.
      */
     suspend fun requireHeld(version: Int, compilations: DatasetCompilations) {
-        if (version in state.droppedVersions) {
-            reject(
-                DatasetRejections.DEFINITION_INVALID,
-                "Version $version of ${state.context}.${state.name} has no warehouse view: its view was dropped " +
-                    "after retirement. Roll back to version $version (RollbackDataset) first to recreate its view.",
-            )
-        }
         if (version == state.current) return
         val pinned = checkNotNull(state.version(version))
         val compiled = compilations.of(pinned.definition, pinned.artifact.title).publishable
@@ -88,30 +85,72 @@ internal class DatasetPins(private val state: DatasetState) {
     }
 
     /**
-     * The distribution once no channel and no override gives a dropped version or a version that its sources protect
-     * more today, or hold in other types ([DatasetExposure]): each such pin gives [serving] instead, the version the
-     * dataset serves from now on. Null when that changes nothing, and while the dataset serves none: its pins are held
-     * once it serves one. A version whose definition does not compile for now (its source under review, its table gone)
-     * stays, as the current one goes on serving then ([DatasetExposure.exposed]).
+     * Creates [version]'s view again where it is gone, as a rollback to it does: the end of a retirement dropped it, as
+     * the state knows, or as only the warehouse does when that drop's own commit was lost. A retired dataset serves no
+     * version: the publication or the rollback that ends its retirement creates the views of its pins ([held]).
+     */
+    suspend fun requireView(version: Int, warehouse: DatasetWarehouse) {
+        if (state.status == DatasetStatus.RETIRED) return
+        val artifact = checkNotNull(state.version(version)).artifact
+        if (version !in state.droppedVersions && warehouse.columnsOf(artifact) != null) return
+        DatasetKeys.createCommandView(artifact, warehouse)
+    }
+
+    /**
+     * The distribution once every channel and every override gives a version that may be served and has a view. A pin
+     * to a version that its sources protect more today, or hold in other types ([DatasetExposure]), gives [serving]
+     * instead, the version the dataset serves from now on. One to a version whose view was dropped keeps it:
+     * [warehouse] creates the view again, and the pin moves only when that is refused. What ends a retirement creates
+     * the view of every version it keeps pinned, known as dropped or not: the drop at the end of a retirement takes
+     * them before its event is stored, which it never is when its append fails or its node stops. A recompilation
+     * gives no [warehouse]: what it ends for protection never waits for DDL, and a pin without a view moves. A version
+     * whose definition does not compile for now (its source under review, its table gone) stays, as the current one
+     * goes on serving then ([DatasetExposure.exposed]).
+     *
+     * Null when no pin moved and no view known as dropped was created, and while the dataset serves no version: its
+     * pins are held once it serves one. The event tells the state that the views of the versions it pins are there: a
+     * view known as dropped gives it even when the distribution is the same.
      */
     suspend fun held(
         serving: DatasetVersion?,
         compilations: DatasetCompilations,
+        warehouse: DatasetWarehouse? = null,
     ): DatasetDistributionConfigured? {
         val served = serving?.artifact?.version ?: return null
         val distribution = state.distribution
-        val dropped = state.droppedVersions.toSet()
-        val moved = (pinnedVersions(distribution) - served).mapNotNull { state.version(it) }.filter { pinned ->
-            pinned.artifact.version in dropped ||
+        val (exposed, holding) = (pinnedVersions(distribution) - served).mapNotNull { state.version(it) }
+            .partition { pinned ->
                 DatasetExposure.exposed(
                     pinned.artifact,
                     compilations.of(pinned.definition, pinned.artifact.title).today,
                 )
-        }.mapTo(HashSet()) { it.artifact.version }
-        if (moved.isEmpty()) return null
+            }
+        val (dropped, unknown) = holding.partition { it.artifact.version in state.droppedVersions }
+        val doubted = if (state.status == DatasetStatus.RETIRED) dropped + unknown else dropped
+        val lost = doubted.filterNot { createdAgain(it.artifact, warehouse) }
+        val moved = (exposed + lost).mapTo(HashSet()) { it.artifact.version }
+        if (moved.isEmpty() && dropped.isEmpty()) return null
         fun held(pins: Map<String, Int>) = pins.mapValues { if (it.value in moved) served else it.value }
         return DatasetDistributionConfigured(
             distribution.copy(channels = held(distribution.channels), appOverrides = held(distribution.appOverrides)),
         )
+    }
+
+    private suspend fun createdAgain(artifact: DatasetArtifact, warehouse: DatasetWarehouse?): Boolean {
+        if (warehouse == null) return false
+        return try {
+            DatasetKeys.createRecompiledView(artifact, warehouse)
+            true
+        } catch (refused: DatasetWarehouseException) {
+            logger.warn {
+                "Moving the pins of ${state.context}.${state.name} off version ${artifact.version}: the view " +
+                    "${artifact.database}.${artifact.view} cannot be created again: ${refused.message}"
+            }
+            false
+        }
+    }
+
+    private companion object {
+        val logger = KotlinLogging.logger {}
     }
 }

@@ -64,8 +64,8 @@ import kotlin.time.Duration.Companion.minutes
 
 /**
  * Covers deferred recompilation on transient warehouse unavailability (5-minute retry, exposure handling, pin
- * advancement, recovery, and catalog-store failure propagation), dropped-version tracking across retire/drop/publish/
- * rollback/pinning, and retirement clearing pending publication approval requests.
+ * advancement, recovery, and catalog-store failure propagation), dropped-version tracking and the views recreated for
+ * pins across retire/drop/publish/rollback/pinning, and retirement clearing pending publication approval requests.
  */
 class DatasetLifecycleAndRecompilerSpec {
     private val known = KnownAggregates { context, aggregate -> context == "shop" && aggregate == "member" }
@@ -289,62 +289,60 @@ class DatasetLifecycleAndRecompilerSpec {
     }
 
     @Test
-    fun `retire, drop, publish v2 moves pins off dropped v1 and refuses pinning or promoting dropped v1`() = spec {
+    fun `a dropped version pinned while the dataset is retired gets its view from the next publication`() = spec {
         val pinnedToV1 = DatasetDistribution(
             targets = DatasetDistributionTargets(apps = setOf("web")),
-            channels = mapOf("stable" to 1),
+            channels = mapOf("stable" to 1, "canary" to 1),
             appOverrides = mapOf("web" to 1),
         )
         givenCommands(
             DraftDataset("shop", "orders", DEFINITION, title = "Orders"),
             PublishDataset,
-            ConfigureDatasetDistribution(pinnedToV1),
             RetireDataset,
             DropDatasetViews,
         )
-        // Even while v1 is still current (retired + dropped), newly pinning another channel to dropped v1 is refused.
-        whenCommand(
-            ConfigureDatasetDistribution(pinnedToV1.copy(channels = mapOf("stable" to 1, "canary" to 1))),
-        ) {
-            expectRejected(DatasetRejections.DEFINITION_INVALID) {
-                message.assert().contains("RollbackDataset")
+        // A retired dataset serves nothing: no view is created for the pin yet.
+        whenCommand(ConfigureDatasetDistribution(pinnedToV1)) {
+            expectEvents(DatasetDistributionConfigured(pinnedToV1))
+            expectState {
+                droppedVersions.assert().containsExactly(1)
+                dropped.assert().isTrue()
             }
         }
-        // Publish v2 after drop: pins on dropped v1 move to v2 in the same commit.
+        warehouse.delegate.created.assert().isEmpty()
         whenCommand(PublishDataset) {
             expectEventTypes(DatasetPublished::class, DatasetDistributionConfigured::class)
             expectState {
                 status.assert().isEqualTo(DatasetStatus.PUBLISHED)
                 current.assert().isEqualTo(2)
                 dropped.assert().isFalse()
-                droppedVersions.assert().containsExactly(1)
-                distribution.channels.assert().isEqualTo(mapOf("stable" to 2))
-                distribution.appOverrides.assert().isEqualTo(mapOf("web" to 2))
+                droppedVersions.assert().isEmpty()
+                distribution.assert().isEqualTo(pinnedToV1)
             }
         }
-        // Promoting or configuring a channel to dropped v1 is refused with guidance to roll back first.
-        whenCommand(PromoteDatasetChannel("canary", 1)) {
-            expectRejected(DatasetRejections.DEFINITION_INVALID) {
-                message.assert().contains("RollbackDataset")
-            }
-        }
-        whenCommand(
-            ConfigureDatasetDistribution(
-                DatasetDistribution(
-                    targets = DatasetDistributionTargets(apps = setOf("web")),
-                    channels = mapOf("stable" to 2, "canary" to 1),
-                    appOverrides = mapOf("web" to 2),
-                ),
-            ),
-        ) {
-            expectRejected(DatasetRejections.DEFINITION_INVALID) {
-                message.assert().contains("RollbackDataset")
-            }
+        warehouse.delegate.created.keys.assert()
+            .containsExactlyInAnyOrder("bi.ds_shop_orders_7458f44cdb_v1", "bi.ds_shop_orders_7458f44cdb_v2")
+    }
+
+    @Test
+    fun `a recompilation creates no view of a pin, and moves one that has none to the version served`() = spec {
+        givenCommands(
+            DraftDataset("shop", "orders", DEFINITION, title = "Orders"),
+            PublishDataset,
+            ReviseDataset(fewer(), title = "Orders v2"),
+            PublishDataset,
+            PromoteDatasetChannel("stable", 1),
+        )
+        // What an overtaken drop records when the warehouse refuses to make the view again.
+        given(DatasetViewsDropped(listOf("bi.ds_shop_orders_7458f44cdb_v1")))
+        warehouse.unavailableOnCreate = true
+        whenCommand(RecompileDataset) {
+            expectEvents(DatasetDistributionConfigured(DatasetDistribution(channels = mapOf("stable" to 2))))
         }
     }
 
     @Test
-    fun `rolling back to a dropped version recreates its view and allows promoting it again`() = spec {
+    fun `rolling back to a dropped version recreates its view, which promoting it then finds`() = spec {
         givenCommands(
             DraftDataset("shop", "orders", DEFINITION, title = "Orders"),
             PublishDataset,
@@ -353,11 +351,6 @@ class DatasetLifecycleAndRecompilerSpec {
             ReviseDataset(fewer(), title = "Orders v2"),
             PublishDataset,
         )
-        whenCommand(PromoteDatasetChannel("canary", 1)) {
-            expectRejected(DatasetRejections.DEFINITION_INVALID) {
-                message.assert().contains("RollbackDataset")
-            }
-        }
         whenCommand(RollbackDataset(1)) {
             expectEvents(DatasetRolledBack(1, from = 2))
             expectState {
@@ -368,18 +361,19 @@ class DatasetLifecycleAndRecompilerSpec {
             }
         }
         warehouse.delegate.created.keys.assert().contains("bi.ds_shop_orders_7458f44cdb_v1")
-        // After rolling back to v1 (recreating its view) and moving to v3, promoting v1 succeeds.
+        // After rolling back to v1 (recreating its view) and moving to v3, promoting v1 makes no view.
         whenCommand(PublishDataset) {
             expectEventTypes(DatasetPublished::class)
             expectState { current.assert().isEqualTo(3) }
         }
+        warehouse.unavailableOnCreate = true
         whenCommand(PromoteDatasetChannel("canary", 1)) {
             expectState { distribution.channels.assert().isEqualTo(mapOf("canary" to 1)) }
         }
     }
 
     @Test
-    fun `rolling back after a drop moves pins off other dropped versions in the same commit`() = spec {
+    fun `rolling back after a drop recreates the views of the other pinned versions in the same commit`() = spec {
         givenCommands(
             DraftDataset("shop", "orders", DEFINITION, title = "Orders"),
             PublishDataset,
@@ -399,10 +393,13 @@ class DatasetLifecycleAndRecompilerSpec {
             expectEventTypes(DatasetRolledBack::class, DatasetDistributionConfigured::class)
             expectState {
                 current.assert().isEqualTo(2)
-                distribution.channels.assert().isEqualTo(mapOf("stable" to 2, "canary" to 2))
-                distribution.appOverrides.assert().isEqualTo(mapOf("web" to 2))
+                droppedVersions.assert().isEmpty()
+                distribution.channels.assert().isEqualTo(mapOf("stable" to 1, "canary" to 2))
+                distribution.appOverrides.assert().isEqualTo(mapOf("web" to 1))
             }
         }
+        warehouse.delegate.created.keys.assert()
+            .containsExactlyInAnyOrder("bi.ds_shop_orders_7458f44cdb_v1", "bi.ds_shop_orders_7458f44cdb_v2")
     }
 
     @Test
@@ -477,7 +474,7 @@ class DatasetLifecycleAndRecompilerSpec {
     }
 
     @Test
-    fun `partial drop failure records already-dropped views, reschedules remaining drops, and moves pins on republish`() {
+    fun `partial drop failure records dropped views, reschedules the rest, and republishing recreates a pin's view`() {
         spec {
             givenCommands(
                 DraftDataset("shop", "orders", DEFINITION, title = "Orders"),
@@ -509,21 +506,21 @@ class DatasetLifecycleAndRecompilerSpec {
                 }
             }
 
-            // Republishing before retry moves stable off dropped v1 to v3 and refuses pinning v1.
+            // Republishing before the retry recreates the view of v1, which stable stays pinned to; v2 kept its own.
             whenCommand(PublishDataset) {
                 expectEventTypes(DatasetPublished::class, DatasetDistributionConfigured::class)
                 expectScheduleCancelled(DROP_VIEWS)
                 expectState {
                     current.assert().isEqualTo(3)
-                    droppedVersions.assert().containsExactly(1)
-                    distribution.channels.assert().isEqualTo(mapOf("stable" to 3))
+                    droppedVersions.assert().isEmpty()
+                    distribution.channels.assert().isEqualTo(mapOf("stable" to 1))
                 }
             }
-            whenCommand(PromoteDatasetChannel("canary", 1)) {
-                expectRejected(DatasetRejections.DEFINITION_INVALID) {
-                    message.assert().contains("RollbackDataset")
-                }
-            }
+            warehouse.delegate.created.keys.assert().containsExactlyInAnyOrder(
+                "bi.ds_shop_orders_7458f44cdb_v1",
+                "bi.ds_shop_orders_7458f44cdb_v2",
+                "bi.ds_shop_orders_7458f44cdb_v3",
+            )
         }
     }
 

@@ -34,13 +34,21 @@ internal object DatasetKeys {
     /**
      * Validates keys via `describe` before creating [artifact]'s view on a command path; if `describe` returned null
      * and the created view still has an invalid key, drops it and rejects with [DatasetRejections.DEFINITION_INVALID].
+     * A view the warehouse refuses is rejected with [DatasetRejections.VIEW_FAILED].
      */
     suspend fun createCommandView(artifact: DatasetArtifact, warehouse: DatasetWarehouse): List<SourceColumn> {
         requireDescribedKeys(artifact, warehouse)
-        return createChecked(artifact, warehouse) { reject(DatasetRejections.DEFINITION_INVALID, it) }
+        return try {
+            createChecked(artifact, warehouse) { reject(DatasetRejections.DEFINITION_INVALID, it) }
+        } catch (failed: DatasetWarehouseException) {
+            reject(DatasetRejections.VIEW_FAILED, "The view ${artifact.database}.${artifact.view}: ${failed.message}")
+        }
     }
 
-    /** Creates [artifact]'s view on recompile, dropping it and throwing [DatasetWarehouseException] if a key is bad. */
+    /**
+     * Creates [artifact]'s view where no command asked for that version by name (a recompilation, a pin kept), dropping
+     * it and throwing [DatasetWarehouseException] if a key is bad.
+     */
     suspend fun createRecompiledView(artifact: DatasetArtifact, warehouse: DatasetWarehouse): List<SourceColumn> =
         createChecked(artifact, warehouse) { throw DatasetWarehouseException(it) }
 
