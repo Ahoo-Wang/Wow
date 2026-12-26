@@ -27,7 +27,7 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import org.junit.jupiter.api.Test
 
-/** Declarative [AccessRule] IR, [AccessPolicyBuilder] non-closure DSL, mode detection and deterministic digest. */
+/** Declarative [AccessRule] IR and [AccessPolicyBuilder] non-closure DSL. */
 class AccessRuleTest {
     enum class Level { LOW, HIGH }
 
@@ -71,7 +71,7 @@ class AccessRuleTest {
     )
 
     @Test
-    fun `declarative policy exports pure-data IR, marks DECLARATIVE with digest, and evaluates identically to closure`() {
+    fun `declarative policy exports read rule IR and evaluates identically to closure`() {
         val declarative = accessPolicy<DocumentState> {
             read(
                 anyOf(
@@ -95,16 +95,8 @@ class AccessRuleTest {
             write { caller -> DocumentStateAccess.DEPARTMENT isIn caller.claims("departments") }
         }
 
-        declarative.policyMode.assert().isEqualTo(AccessPolicyMode.DECLARATIVE)
         declarative.readRule.assert().isNotNull()
-        declarative.writeRule.assert().isNotNull()
-        declarative.policyDigest.assert().isNotNull()
-        declarative.policyDigest!!.length.assert().isEqualTo(64)
-
-        closure.policyMode.assert().isEqualTo(AccessPolicyMode.DELEGATED)
         closure.readRule.assert().isNull()
-        closure.writeRule.assert().isNull()
-        closure.policyDigest.assert().isNull()
 
         listOf(bob, Caller.ANONYMOUS, Caller.of(subject = "carol", attributes = mapOf("departments" to emptyList())))
             .forEach { caller ->
@@ -161,24 +153,21 @@ class AccessRuleTest {
     }
 
     @Test
-    fun `policy using a closure on either side is marked DELEGATED with null digest`() {
+    fun `mixed declarative and closure policy exposes readRule only when read is declarative`() {
         val mixedRead = accessPolicy<DocumentState> {
             read(DocumentStateAccess.DEPARTMENT eq callerClaim("dept"))
             write { denyAll() }
         }
-        mixedRead.policyMode.assert().isEqualTo(AccessPolicyMode.DELEGATED)
         mixedRead.readRule.assert().isNotNull()
-        mixedRead.writeRule.assert().isNull()
-        mixedRead.policyDigest.assert().isNull()
+        mixedRead.write(bob, Ownership.OWNER).assert().isEqualTo(Denied)
 
         val mixedWrite = accessPolicy<DocumentState> {
             read { allowAll() }
             write(denyAll())
         }
-        mixedWrite.policyMode.assert().isEqualTo(AccessPolicyMode.DELEGATED)
         mixedWrite.readRule.assert().isNull()
-        mixedWrite.writeRule.assert().isNotNull()
-        mixedWrite.policyDigest.assert().isNull()
+        mixedWrite.read(bob, Ownership.OWNER).assert().isEqualTo(Allowed)
+        mixedWrite.write(bob, Ownership.OWNER).assert().isEqualTo(Denied)
     }
 
     @Test
@@ -211,9 +200,9 @@ class AccessRuleTest {
             )
         }
 
-        policy.policyMode.assert().isEqualTo(AccessPolicyMode.DECLARATIVE)
-        policy.readRule.assert().isEqualTo(policy.writeRule)
+        policy.readRule.assert().isNotNull()
         val predicate = policy.read(bob, Ownership.OWNER) as AllOf
+        policy.write(bob, Ownership.OWNER).assert().isEqualTo(predicate)
         predicate.predicates.assert().containsExactly(
             Comparison(AccessAttribute.OWNER, AccessOperator.EQUAL, listOf("bob")),
             Comparison(AccessAttribute.SPACE, AccessOperator.EQUAL, listOf("s-1")),
@@ -284,26 +273,23 @@ class AccessRuleTest {
     }
 
     @Test
-    fun `policyDigest is deterministic and changes when rule changes`() {
+    fun `canonical read rule digest is deterministic and changes when rule changes`() {
         val first = accessPolicy<DocumentState> {
             read(DocumentStateAccess.DEPARTMENT eq callerClaim("dept"))
             write(denyAll())
         }
         val second = accessPolicy<DocumentState> {
             read(DocumentStateAccess.DEPARTMENT eq callerClaim("dept"))
-            write(denyAll())
+            write(allowAll())
         }
         val differentRead = accessPolicy<DocumentState> {
             read(DocumentStateAccess.DEPARTMENT eq callerClaim("other"))
             write(denyAll())
         }
-        val differentWrite = accessPolicy<DocumentState> {
-            read(DocumentStateAccess.DEPARTMENT eq callerClaim("dept"))
-            write(allowAll())
-        }
-        first.policyDigest.assert().isEqualTo(second.policyDigest)
-        first.policyDigest.assert().isNotEqualTo(differentRead.policyDigest)
-        first.policyDigest.assert().isNotEqualTo(differentWrite.policyDigest)
+        val firstDigest = sha256Hex(canonicalAccessRuleJson(first.readRule!!))
+        firstDigest.length.assert().isEqualTo(64)
+        firstDigest.assert().isEqualTo(sha256Hex(canonicalAccessRuleJson(second.readRule!!)))
+        firstDigest.assert().isNotEqualTo(sha256Hex(canonicalAccessRuleJson(differentRead.readRule!!)))
     }
 
     @Test

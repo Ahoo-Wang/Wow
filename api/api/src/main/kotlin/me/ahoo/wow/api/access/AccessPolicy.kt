@@ -35,27 +35,8 @@ class AccessPolicy<S : Any> @InternalWowApi constructor(
     private val write: AccessScope<S>.(Caller) -> AccessPredicate,
     /** The declarative read rule IR when `read(AccessRule)` was used, or null when a Kotlin closure was used. */
     val readRule: AccessRule? = null,
-    /** The declarative write rule IR when `write(AccessRule)` was used, or null when a Kotlin closure was used. */
-    val writeRule: AccessRule? = null,
 ) {
     private val scopes = Ownership.entries.associateWith { AccessScope<S>(it) }
-
-    /**
-     * Whether both read and write predicates are declarative [AccessRule] IR ([AccessPolicyMode.DECLARATIVE]),
-     * or at least one uses a Kotlin closure ([AccessPolicyMode.DELEGATED]).
-     */
-    val policyMode: AccessPolicyMode =
-        if (readRule != null && writeRule != null) AccessPolicyMode.DECLARATIVE else AccessPolicyMode.DELEGATED
-
-    /**
-     * Deterministic lowercase SHA-256 hex digest of the canonical declarative policy IR when [policyMode] is
-     * [AccessPolicyMode.DECLARATIVE], or null when [policyMode] is [AccessPolicyMode.DELEGATED].
-     */
-    val policyDigest: String? = if (readRule != null && writeRule != null) {
-        sha256Hex(canonicalAccessPolicyJson(readRule, writeRule))
-    } else {
-        null
-    }
 
     /** What [caller] may read of the aggregates, whose [ownership] is the aggregate's ([AccessScope.ownerAndSpace]). */
     fun read(caller: Caller, ownership: Ownership): AccessPredicate = scopes.getValue(ownership).read(caller)
@@ -283,7 +264,7 @@ class AccessPolicyBuilder<S : Any> internal constructor(
                     "write { denyAll() } for an aggregate no caller changes."
             }
         }
-        return AccessPolicy(stateType, aggregate, readPredicate, writePredicate, readRule, writeRule)
+        return AccessPolicy(stateType, aggregate, readPredicate, writePredicate, readRule)
     }
 }
 

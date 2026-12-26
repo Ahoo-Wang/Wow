@@ -14,18 +14,15 @@
 package me.ahoo.wow.query.policy
 
 import me.ahoo.wow.api.access.AccessOperator
-import me.ahoo.wow.api.access.AccessPolicy
 import me.ahoo.wow.api.access.AccessRule
 import me.ahoo.wow.api.access.AccessValue
 import me.ahoo.wow.api.access.AccessValueType
-import me.ahoo.wow.api.access.canonicalAccessPolicyJson
 import me.ahoo.wow.api.access.canonicalAccessRuleJson
 import me.ahoo.wow.api.access.sha256Hex
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
-import tools.jackson.databind.node.ObjectNode
 
 /**
  * Deterministic canonical JSON codec and SHA-256 digest helpers for declarative [AccessRule] IR.
@@ -41,27 +38,6 @@ object AccessRuleJson {
     /** Canonical compact JSON of [rule], with fixed alphabetical keys for deterministic hashing. */
     @JvmStatic
     fun toCanonicalJson(rule: AccessRule): String = canonicalAccessRuleJson(rule)
-
-    /** Canonical compact JSON of a declarative policy's [read] and [write] rules. */
-    @JvmStatic
-    fun toCanonicalPolicyJson(read: AccessRule, write: AccessRule): String =
-        canonicalAccessPolicyJson(read, write)
-
-    /**
-     * Canonical compact JSON of [policy], or null when [policy] is
-     * [me.ahoo.wow.api.access.AccessPolicyMode.DELEGATED].
-     */
-    @JvmStatic
-    fun toCanonicalPolicyJson(policy: AccessPolicy<*>): String? {
-        val read = policy.readRule ?: return null
-        val write = policy.writeRule ?: return null
-        return canonicalAccessPolicyJson(read, write)
-    }
-
-    /** Serializes [rule] into a Jackson [ObjectNode]. */
-    @JvmStatic
-    fun toJsonNode(rule: AccessRule): ObjectNode =
-        WowJson.mapper.readTree(toCanonicalJson(rule)) as ObjectNode
 
     /** Parses [json] into an [AccessRule], failing closed with [IllegalArgumentException] on invalid input. */
     @JvmStatic
@@ -82,17 +58,6 @@ object AccessRuleJson {
     /** Deterministic lowercase SHA-256 hex digest of [rule]'s canonical JSON. */
     @JvmStatic
     fun digest(rule: AccessRule): String = sha256Hex(toCanonicalJson(rule))
-
-    /** Deterministic lowercase SHA-256 hex digest of a declarative policy's [read] and [write] rules. */
-    @JvmStatic
-    fun digest(read: AccessRule, write: AccessRule): String = sha256Hex(toCanonicalPolicyJson(read, write))
-
-    /**
-     * Deterministic lowercase SHA-256 hex digest of [policy], or null when [policy] is
-     * [me.ahoo.wow.api.access.AccessPolicyMode.DELEGATED].
-     */
-    @JvmStatic
-    fun digest(policy: AccessPolicy<*>): String? = policy.policyDigest
 
     private fun parseRule(node: JsonNode, depth: Int): AccessRule {
         require(depth <= MAX_DEPTH) { "AccessRule nesting depth exceeds maximum of $MAX_DEPTH." }

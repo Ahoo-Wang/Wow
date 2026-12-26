@@ -135,17 +135,14 @@ class AccessRuleEvaluatorTest {
                 ),
             )
         },
-        "empty-junctions" to accessPolicy {
-            read(allOf())
-            write(anyOf())
-        },
+        "empty-all-of" to accessPolicy { readWrite(allOf()) },
+        "empty-any-of" to accessPolicy { readWrite(anyOf()) },
     )
 
     @Test
     fun `round-tripped IR evaluation matches local AccessPolicy Bean for every rule combinator`() {
         equivalencePolicies().forEach { (label, policy) ->
             val readParsed = AccessRuleJson.fromJson(AccessRuleJson.toCanonicalJson(policy.readRule!!))
-            val writeParsed = AccessRuleJson.fromJson(AccessRuleJson.toCanonicalJson(policy.writeRule!!))
 
             callers.forEach { caller ->
                 Ownership.entries.forEach { ownership ->
@@ -154,9 +151,8 @@ class AccessRuleEvaluatorTest {
                     irRead.assert().describedAs("$label read caller=$caller ownership=$ownership").isEqualTo(localRead)
 
                     val localWrite = policy.write(caller, ownership)
-                    val irWrite = AccessRuleEvaluator.evaluate(writeParsed, caller, ownership)
-                    irWrite.assert().describedAs("$label write caller=$caller ownership=$ownership")
-                        .isEqualTo(localWrite)
+                    localWrite.assert().describedAs("$label write caller=$caller ownership=$ownership")
+                        .isEqualTo(localRead)
                 }
             }
         }
