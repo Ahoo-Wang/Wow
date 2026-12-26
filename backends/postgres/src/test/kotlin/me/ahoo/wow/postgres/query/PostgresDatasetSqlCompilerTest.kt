@@ -448,7 +448,7 @@ class PostgresDatasetSqlCompilerTest {
     }
 
     @Test
-    fun `column expressions normalize string, temporal and numeric Postgres families`() {
+    fun `column expressions classify numeric and non-finite Postgres families`() {
         val cols = listOf(
             PostgresDatasetColumn("txt", "text", NOT_NULL),
             PostgresDatasetColumn("vch", "varchar", NOT_NULL),
@@ -458,25 +458,24 @@ class PostgresDatasetSqlCompilerTest {
             PostgresDatasetColumn("ts_local", "timestamp", NOT_NULL),
             PostgresDatasetColumn("cnt", "int8", NOT_NULL),
             PostgresDatasetColumn("flt", "float8", NOT_NULL),
+            PostgresDatasetColumn("flt32", "float4", NOT_NULL),
             PostgresDatasetColumn("dec", "numeric", NOT_NULL),
             PostgresDatasetColumn("flg", "bool", NOT_NULL),
             PostgresDatasetColumn("arr", "_text", NOT_NULL),
         )
-        cols[0].compared.assert().isEqualTo("(\"txt\" COLLATE \"C\")")
-        cols[1].compared.assert().isEqualTo("(\"vch\" COLLATE \"C\")")
-        cols[2].compared.assert().isEqualTo("(\"uid\"::text COLLATE \"C\")")
-        cols[3].compared.assert().isEqualTo("((\"day\"::timestamp) AT TIME ZONE 'UTC')")
-        cols[4].compared.assert().isEqualTo("\"ts_utc\"")
-        cols[5].compared.assert().isEqualTo("(\"ts_local\" AT TIME ZONE 'UTC')")
-        cols[6].compared.assert().isEqualTo("\"cnt\"")
-        cols[3].instant.assert().isEqualTo("((\"day\"::timestamp) AT TIME ZONE 'UTC')")
-        cols[4].instant.assert().isEqualTo("\"ts_utc\"")
-        cols[5].instant.assert().isEqualTo("(\"ts_local\" AT TIME ZONE 'UTC')")
-        assertThrows<QueryExecutionException> { cols[0].instant }
         cols[6].numeric.assert().isTrue()
         cols[7].numeric.assert().isTrue()
         cols[8].numeric.assert().isTrue()
+        cols[9].numeric.assert().isTrue()
         cols[0].numeric.assert().isFalse()
+        cols[7].mayHoldNonFinite.assert().isTrue()
+        cols[8].mayHoldNonFinite.assert().isTrue()
+        cols[9].mayHoldNonFinite.assert().isTrue()
+        cols[0].mayHoldNonFinite.assert().isFalse()
+        cols[3].mayHoldNonFinite.assert().isFalse()
+        cols[6].mayHoldNonFinite.assert().isFalse()
+        cols[10].mayHoldNonFinite.assert().isFalse()
+        cols[11].mayHoldNonFinite.assert().isFalse()
         PostgresDatasetSchemaAdapter.storageSupport().paging.maxOffsetWindow
             .assert().isEqualTo(PostgresDatasetOptions.DEFAULT_MAX_OFFSET_WINDOW)
     }

@@ -21,7 +21,7 @@ import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.query.schema.QueryViolation
 
 /**
- * SQL dialect tokens shared by dataset access plan compilers (PostgreSQL and ClickHouse).
+ * SQL dialect tokens for dataset access plan compilers (such as ClickHouse).
  */
 @InternalWowApi
 class SqlAccessDialect(

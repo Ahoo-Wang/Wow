@@ -15,6 +15,7 @@ package me.ahoo.wow.postgres.query
 
 import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.query.dataset.DatasetColumnSpec
+import me.ahoo.wow.query.dataset.DatasetJoinAccessMode
 import me.ahoo.wow.query.dataset.DatasetSchemaBinding
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.schema.AbsentValues
@@ -27,6 +28,7 @@ import me.ahoo.wow.query.schema.QuerySchemaUnavailableException
 import me.ahoo.wow.query.schema.QueryStorageAdapter
 import me.ahoo.wow.query.schema.QueryStorageFacts
 import me.ahoo.wow.query.schema.QueryValueType
+import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.query.schema.StorageSupport
 import me.ahoo.wow.query.schema.SupportMode
 
@@ -48,6 +50,14 @@ internal class PostgresDatasetSchemaAdapter(
     private val maxOffsetWindow: Int? = PostgresDatasetOptions.DEFAULT_MAX_OFFSET_WINDOW,
 ) : QueryStorageAdapter {
     override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts = resolved {
+        val governed = dataset.scope.accessSources.filter { it.mode != DatasetJoinAccessMode.REFERENCE_ONLY }
+        if (governed.isNotEmpty()) {
+            val aliases = governed.joinToString(", ") { it.alias }
+            throw QueryViolation.StorageUnsupported(
+                "dataset [${dataset.name}] declares governed sources [$aliases], which PostgreSQL does not read " +
+                    "(publish it on ClickHouse, or declare them REFERENCE_ONLY)",
+            ).rejection()
+        }
         val table = try {
             metadata.table()
         } catch (missing: PostgresTableMissingException) {
@@ -77,12 +87,9 @@ internal class PostgresDatasetSchemaAdapter(
             tableDescription = "relation [${table.schema}.${table.name}]",
             columnOf = { name -> table.columns[name]?.toSpec() },
         )
-        // The inlined access columns of governed sources are read; the current access record of an aggregate the rows
-        // are bound to is not, so a policy of that aggregate reads none of them.
-        val datasetSources = if (dataset.scope.accessSources.isNotEmpty()) SupportMode.NATIVE else SupportMode.NONE
         return QueryStorageFacts(
             bindings = bindings,
-            storage = storageSupport(maxOffsetWindow, datasetSources),
+            storage = storageSupport(maxOffsetWindow),
         )
     }
 
@@ -111,7 +118,6 @@ internal class PostgresDatasetSchemaAdapter(
 
         fun storageSupport(
             maxOffsetWindow: Int? = PostgresDatasetOptions.DEFAULT_MAX_OFFSET_WINDOW,
-            datasetSources: SupportMode = SupportMode.NONE,
         ): StorageSupport = StorageSupport.of(
             paging = PagingSupport.of(maxOffsetWindow = maxOffsetWindow),
             aggregation = AggregationSupport.of(
@@ -121,7 +127,7 @@ internal class PostgresDatasetSchemaAdapter(
             parallelArraySort = SupportMode.NONE,
             absentValues = AbsentValues.AS_MISSING,
             arrayEquality = SupportMode.NATIVE,
-            datasetSources = datasetSources,
+            datasetSources = SupportMode.NONE,
         )
 
         internal fun PostgresDatasetColumn.capabilities(): Set<QueryCapability> = buildSet {

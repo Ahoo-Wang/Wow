@@ -110,36 +110,27 @@ internal class PostgresDatasetFilterCompiler(
     fun raw(column: PostgresDatasetColumn): String = "$prefix${column.quoted}"
 
     /**
-     * Compiles [filter] alongside optional [compileRowConditions] (access restrictions), [postConditions] (such as
-     * required date-group presence checks evaluated after `WHERE` and before grouping), and [postGuards] (such as
-     * float `ORDER BY` or `GROUP BY` columns), refusing stored non-finite float values on surviving rows in exact
-     * left-to-right SQL parameter order (#10747).
+     * Compiles [filter] alongside optional [postConditions] (such as required date-group presence checks evaluated
+     * after `WHERE` and before grouping) and [postGuards] (such as `ORDER BY` or `GROUP BY` columns), refusing stored
+     * non-finite values on surviving rows in exact left-to-right SQL parameter order (#10747).
      */
     fun compileGuarded(
         filter: FilterExpression,
-        compileRowConditions: (() -> List<String>)? = null,
         postConditions: List<String> = emptyList(),
         postGuards: List<Pair<PostgresDatasetColumn, String>> = emptyList(),
     ): String {
         val (nonFloatFilter, floatFilter) = splitFloatConjuncts(filter)
         val filterFloatCols = floatColumnsIn(floatFilter)
         if (filterFloatCols.isEmpty() && postGuards.isEmpty()) {
-            val rowConditions = compileRowConditions?.invoke().orEmpty()
             return DatasetAccessSql.combineAnd(
-                rowConditions + compile(filter) + postConditions,
+                listOf(compile(filter)) + postConditions,
                 SqlAccessDialect.POSTGRES,
             )
         }
-        fun compileGate(): String? {
-            val rows = compileRowConditions?.invoke().orEmpty()
-            val nonFloat = if (nonFloatFilter === MatchAllFilter) null else compile(nonFloatFilter)
-            val all = rows + listOfNotNull(nonFloat)
-            return if (all.isEmpty()) null else DatasetAccessSql.combineAnd(all, SqlAccessDialect.POSTGRES)
-        }
-        val gate1 = compileGate()
+        val gate1 = if (nonFloatFilter === MatchAllFilter) null else compile(nonFloatFilter)
         val branches = ArrayList<String>()
         if (gate1 != null) {
-            val gate2 = checkNotNull(compileGate())
+            val gate2 = compile(nonFloatFilter)
             branches += "WHEN ($gate2) IS NOT TRUE THEN FALSE"
         }
         filterFloatCols.forEach { col ->
@@ -168,39 +159,29 @@ internal class PostgresDatasetFilterCompiler(
         return if (gate1 == null) caseSql else "(($gate1) AND $caseSql)"
     }
 
-    /** SQL predicate matching non-finite values of [column]: `NOT isfinite(...)` for temporal columns, float check otherwise. */
-    fun nonFiniteSql(column: PostgresDatasetColumn): String = if (column.temporal) {
-        "(NOT isfinite(${raw(column)}))"
-    } else {
-        PostgresQueryBackend.nonFiniteFloatSql(raw(column))
+    /** SQL predicate matching non-finite values of [column]: temporal `NOT isfinite`, `numeric`, or `float8`. */
+    fun nonFiniteSql(column: PostgresDatasetColumn): String = when {
+        column.temporal -> "(NOT isfinite(${raw(column)}))"
+        column.family == PostgresDatasetTypeFamily.DECIMAL -> PostgresQueryBackend.nonFiniteNumericSql(raw(column))
+        else -> PostgresQueryBackend.nonFiniteFloatSql(raw(column))
     }
 
-    /** Splits top-level `AND` conjuncts into row-gate conjuncts and float/computed-temporal conjuncts. */
+    /** Splits top-level `AND` conjuncts into row-gate conjuncts and float/decimal/computed-temporal conjuncts. */
     fun splitFloatConjuncts(filter: FilterExpression): Pair<FilterExpression, FilterExpression> =
         DatasetFloatPlan.splitFloatConjuncts(
             filter,
             ::columnOf,
-            { it.family == PostgresDatasetTypeFamily.FLOAT },
+            PostgresDatasetColumn::mayHoldNonFinite,
             PostgresDatasetColumn::name,
             holdsInfiniteTimes = PostgresDatasetColumn::temporal,
         )
 
-    /** Distinct `FLOAT` or computed-temporal columns guarded by [filter]. */
+    /** Distinct float, decimal, or computed-temporal columns guarded by [filter]. */
     fun floatColumnsIn(filter: FilterExpression): List<PostgresDatasetColumn> =
         DatasetFloatPlan.floatColumnsIn(
             filter,
             ::columnOf,
-            { it.family == PostgresDatasetTypeFamily.FLOAT },
-            PostgresDatasetColumn::name,
-            holdsInfiniteTimes = PostgresDatasetColumn::temporal,
-        )
-
-    /** Distinct `FLOAT` or computed-temporal columns referenced by [expression]. */
-    fun floatColumnsIn(expression: AggregationExpression): List<PostgresDatasetColumn> =
-        DatasetFloatPlan.floatColumnsIn(
-            expression,
-            ::columnOf,
-            { it.family == PostgresDatasetTypeFamily.FLOAT },
+            PostgresDatasetColumn::mayHoldNonFinite,
             PostgresDatasetColumn::name,
             holdsInfiniteTimes = PostgresDatasetColumn::temporal,
         )

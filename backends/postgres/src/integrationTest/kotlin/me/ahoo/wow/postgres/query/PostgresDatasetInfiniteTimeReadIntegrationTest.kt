@@ -17,7 +17,6 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.AggregationDatePart
 import me.ahoo.wow.api.query.AggregationDateUnit
 import me.ahoo.wow.api.query.AggregationExpression
@@ -41,7 +40,6 @@ import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.TenantIdFilter
 import me.ahoo.wow.postgres.PostgresFixture
-import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.QueryBackendStorages
 import me.ahoo.wow.query.backend.aggregate
@@ -50,19 +48,12 @@ import me.ahoo.wow.query.backend.cursor
 import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.backend.paged
 import me.ahoo.wow.query.backend.single
-import me.ahoo.wow.query.dataset.DatasetAccess
-import me.ahoo.wow.query.dataset.DatasetAccessSourceRole
-import me.ahoo.wow.query.dataset.DatasetJoinAccessMode
-import me.ahoo.wow.query.dataset.DefaultDatasetQueryGateway
 import me.ahoo.wow.query.dataset.QueryDataset
-import me.ahoo.wow.query.dataset.QueryDatasetAccessSource
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.error.QueryExecutionException
-import me.ahoo.wow.query.policy.QueryPolicy
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
 import me.ahoo.wow.query.schema.QueryModelSchema
-import me.ahoo.wow.query.schema.QueryModelSchemaProvider
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryValueType
@@ -79,8 +70,8 @@ import java.util.UUID
 /**
  * Verifies PostgreSQL dataset temporal output alignment across `date`, `timestamp`, and `timestamptz` (tables and views,
  * text and binary pgjdbc transfer): infinite times return `"infinity"` / `"-infinity"` across all five read forms,
- * masked/hidden infinite rows never leak or fail, BC leap days fail with a named [QueryExecutionException], and
- * temporal array columns are refused at schema compilation (#11163).
+ * ordinary views fence excluded infinite rows while pushing tenant filters inside, BC leap days fail with a named
+ * [QueryExecutionException], and temporal array columns are refused at schema compilation (#11163).
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class PostgresDatasetInfiniteTimeReadIntegrationTest {
@@ -245,184 +236,6 @@ class PostgresDatasetInfiniteTimeReadIntegrationTest {
         }.message.assert().isEqualTo("Query expression over [valid_to] must be finite.")
     }
 
-    private fun seedMaskedTimesTable(relation: String): QueryDataset {
-        PostgresFixture.dataSource.connection.use { connection ->
-            connection.createStatement().use { statement ->
-                statement.execute(
-                    "CREATE TABLE \"$schema\".\"$relation\" (" +
-                        "id text NOT NULL, tenant_id text NOT NULL, " +
-                        "started_at timestamptz NOT NULL, right_valid_to timestamptz, " +
-                        "__access_ord_dept text, __access_ord__raw text, " +
-                        "__access_cust_region text, __access_cust__raw text)",
-                )
-                statement.execute(
-                    "INSERT INTO \"$schema\".\"$relation\" VALUES " +
-                        "('visible_masked', 't1', '2025-01-01 00:00:00+00', 'infinity', " +
-                        "'sales', '{\"department\":\"sales\"}', 'west', '{\"region\":\"west\"}'), " +
-                        "('visible_unmasked', 't1', '2025-01-01 00:00:00+00', '2025-06-01 00:00:00+00', " +
-                        "'sales', '{\"department\":\"sales\"}', 'east', '{\"region\":\"east\"}'), " +
-                        "('hidden_row', 't1', '2025-01-01 00:00:00+00', 'infinity', " +
-                        "'hr', '{\"department\":\"hr\"}', 'east', '{\"region\":\"east\"}')",
-                )
-            }
-        }
-        return QueryDataset.of(AggregateType(CONTEXT, relation)) {
-            tenant("tenant_id")
-            identity("id")
-            storage(WowJson.mapper.createObjectNode().put("table", "$schema.$relation"))
-            accessSource(
-                QueryDatasetAccessSource(
-                    alias = "ord",
-                    aggregate = AggregateType("shop", "order"),
-                    role = DatasetAccessSourceRole.PRIMARY,
-                    mode = DatasetJoinAccessMode.RESTRICT,
-                    accessColumnPrefix = "__access_ord_",
-                    rawAccessColumn = "__access_ord__raw",
-                ),
-            )
-            accessSource(
-                QueryDatasetAccessSource(
-                    alias = "cust",
-                    aggregate = AggregateType("crm", "customer"),
-                    role = DatasetAccessSourceRole.LEFT,
-                    mode = DatasetJoinAccessMode.MASK_COLUMNS,
-                    accessColumnPrefix = "__access_cust_",
-                    rawAccessColumn = "__access_cust__raw",
-                    dependentColumns = setOf("right_valid_to"),
-                ),
-            )
-            field("id") { types(QueryValueType.STRING) }
-            field("tenant_id") { types(QueryValueType.STRING) }
-            field("started_at") {
-                types(QueryValueType.STRING)
-                semantic(Temporal.Date)
-            }
-            field("right_valid_to") {
-                types(QueryValueType.STRING)
-                semantic(Temporal.Date)
-                nullable(true)
-            }
-        }
-    }
-
-    private fun gatewayFor(
-        ds: QueryDataset,
-        modelSchema: QueryModelSchema,
-        dept: String,
-        region: String,
-    ): DefaultDatasetQueryGateway = DefaultDatasetQueryGateway(
-        dataset = ds,
-        backend = checkNotNull(bindings.binding(ds)).backend,
-        schemaProvider = object : QueryModelSchemaProvider {
-            override suspend fun schema(): QueryModelSchema = modelSchema
-        },
-        policies = listOf(
-            QueryPolicy { _, _ ->
-                AndFilter(
-                    listOf(
-                        DatasetAccess.sourceRestriction("ord", EqualFilter(QueryField("dept"), dept)),
-                        DatasetAccess.sourceRestriction("cust", EqualFilter(QueryField("region"), region)),
-                    ),
-                )
-            },
-        ),
-    )
-
-    @Test
-    fun `masked and hidden infinite temporal rows do not fail computations while visible ones do`(): Unit = runBlocking {
-        val ds = seedMaskedTimesTable("masked_times")
-        val modelSchema = schemaOf(ds)
-        val gateway = gatewayFor(ds, modelSchema, dept = "sales", region = "east")
-        val caller = QueryCaller.of(Caller.of(subject = "alice", tenantId = "t1"))
-
-        val rows = gateway.list(
-            ListQuery(MatchAllFilter, sort = listOf(Sort(QueryField("id"), Sort.Direction.ASC))),
-            caller,
-        ).toList()
-        rows.map { it.path("id").stringValue() to it.path("right_valid_to").takeIf { n -> !n.isNull }?.stringValue() }
-            .assert().containsExactly("visible_masked" to null, "visible_unmasked" to "2025-06-01T00:00:00Z")
-
-        val span = AggregationExpression.DateDiff(
-            QueryField("started_at"),
-            QueryField("right_valid_to"),
-            DateDiffUnit.DAY
-        )
-        val agg = gateway.aggregate(
-            AggregationQuery(
-                groupBy = listOf(
-                    AggregationGroup.DatePart(QueryField("right_valid_to"), "part", AggregationDatePart.MONTH_OF_YEAR),
-                ),
-                metrics = listOf(AggregationMetric.Numeric(AggregationFunction.MIN, span, "span")),
-            ),
-            caller,
-        ).toList()
-        agg.single().path("part").intValue().assert().isEqualTo(6)
-        agg.single().path("span").doubleValue().assert().isEqualTo(151.0)
-        gateway.list(ListQuery(ExpressionFilter(span, ComparisonOperator.GT, 100.0)), caller)
-            .toList().map { it.path("id").stringValue() }.assert().containsExactly("visible_unmasked")
-        gateway.aggregate(
-            AggregationQuery(
-                groupBy = listOf(
-                    AggregationGroup.DateHistogram(QueryField("right_valid_to"), "bucket", AggregationDateUnit.MONTH),
-                ),
-                metrics = listOf(AggregationMetric.Count("count")),
-            ),
-            caller,
-        ).toList().single().path("count").longValue().assert().isEqualTo(1L)
-
-        // A caller whose mask reveals the infinite row fails with named errors across all four computations (#11163).
-        val bob = QueryCaller.of(Caller.of(subject = "bob", tenantId = "t1"))
-        assertVisibleInfiniteComputationsFail(gatewayFor(ds, modelSchema, dept = "sales", region = "west"), bob, span)
-    }
-
-    private suspend fun assertVisibleInfiniteComputationsFail(
-        gateway: DefaultDatasetQueryGateway,
-        caller: QueryCaller,
-        span: AggregationExpression.DateDiff,
-    ) {
-        assertThrows<QueryExecutionException> {
-            gateway.aggregate(
-                AggregationQuery(
-                    groupBy = listOf(
-                        AggregationGroup.DateHistogram(
-                            QueryField("right_valid_to"),
-                            "bucket",
-                            AggregationDateUnit.MONTH,
-                        ),
-                    ),
-                    metrics = listOf(AggregationMetric.Count("count")),
-                ),
-                caller,
-            ).toList()
-        }.message.assert().isEqualTo("Aggregation group [bucket] must be finite.")
-        assertThrows<QueryExecutionException> {
-            gateway.aggregate(
-                AggregationQuery(
-                    groupBy = listOf(
-                        AggregationGroup.DatePart(
-                            QueryField("right_valid_to"),
-                            "part",
-                            AggregationDatePart.MONTH_OF_YEAR,
-                        ),
-                    ),
-                    metrics = listOf(AggregationMetric.Count("count")),
-                ),
-                caller,
-            ).toList()
-        }.message.assert().isEqualTo("Aggregation group [part] must be finite.")
-        assertThrows<QueryExecutionException> {
-            gateway.aggregate(
-                AggregationQuery(
-                    metrics = listOf(AggregationMetric.Numeric(AggregationFunction.MIN, span, "span")),
-                ),
-                caller,
-            ).toList()
-        }.message.assert().isEqualTo("Aggregation metric [span] must be finite.")
-        assertThrows<QueryExecutionException> {
-            gateway.list(ListQuery(ExpressionFilter(span, ComparisonOperator.GT, 100.0)), caller).toList()
-        }.message.assert().isEqualTo("Query expression over [right_valid_to] must be finite.")
-    }
-
     private fun seedContractViews() {
         PostgresFixture.dataSource.connection.use { connection ->
             connection.createStatement().use { statement ->
@@ -527,110 +340,6 @@ class PostgresDatasetInfiniteTimeReadIntegrationTest {
             assertThrows<QueryExecutionException> {
                 visibleBackend.aggregate(QueryAdmission.Trusted.aggregate(visibleAgg, visibleSchema)).toList()
             }.message.assert().isEqualTo("Aggregation group [bucket] must be finite.")
-        }
-
-    private fun seedMaskedTimesView(): QueryDataset {
-        seedMaskedTimesTable("masked_view_base")
-        PostgresFixture.dataSource.connection.use { connection ->
-            connection.createStatement().use { statement ->
-                statement.execute(
-                    "ALTER TABLE \"$schema\".\"masked_view_base\" ADD COLUMN raw_amount text NOT NULL DEFAULT '10'",
-                )
-                statement.execute(
-                    "INSERT INTO \"$schema\".\"masked_view_base\" VALUES " +
-                        "('other_tenant', 't2', '2025-01-01 00:00:00+00', '2025-06-01 00:00:00+00', " +
-                        "'sales', '{\"department\":\"sales\"}', 'east', '{\"region\":\"east\"}', 'n/a')",
-                )
-                statement.execute(
-                    "CREATE VIEW \"$schema\".\"masked_times_view\" AS " +
-                        "SELECT id, tenant_id, started_at, right_valid_to, (raw_amount)::numeric AS amount, " +
-                        "__access_cust_region, __access_cust__raw " +
-                        "FROM \"$schema\".\"masked_view_base\" WHERE id <> 'hidden_row'",
-                )
-            }
-        }
-        return QueryDataset.of(AggregateType(CONTEXT, "masked_times_view")) {
-            tenant("tenant_id")
-            identity("id")
-            storage(WowJson.mapper.createObjectNode().put("table", "$schema.masked_times_view"))
-            accessSource(
-                QueryDatasetAccessSource(
-                    alias = "cust",
-                    aggregate = AggregateType("crm", "customer"),
-                    role = DatasetAccessSourceRole.LEFT,
-                    mode = DatasetJoinAccessMode.MASK_COLUMNS,
-                    accessColumnPrefix = "__access_cust_",
-                    rawAccessColumn = "__access_cust__raw",
-                    dependentColumns = setOf("right_valid_to"),
-                ),
-            )
-            field("id") { types(QueryValueType.STRING) }
-            field("tenant_id") { types(QueryValueType.STRING) }
-            field("started_at") {
-                types(QueryValueType.STRING)
-                semantic(Temporal.Date)
-            }
-            field("right_valid_to") {
-                types(QueryValueType.STRING)
-                semantic(Temporal.Date)
-                nullable(true)
-            }
-            field("amount") { types(QueryValueType.DECIMAL) }
-        }
-    }
-
-    @Test
-    fun `masked ordinary view without row restrictions pushes tenant filter and fences masked infinity`(): Unit =
-        runBlocking {
-            val viewDs = seedMaskedTimesView()
-            val modelSchema = schemaOf(viewDs)
-            val span = AggregationExpression.DateDiff(
-                QueryField("started_at"),
-                QueryField("right_valid_to"),
-                DateDiffUnit.DAY,
-            )
-            fun maskGateway(region: String) = DefaultDatasetQueryGateway(
-                dataset = viewDs,
-                backend = checkNotNull(bindings.binding(viewDs)).backend,
-                schemaProvider = object : QueryModelSchemaProvider {
-                    override suspend fun schema(): QueryModelSchema = modelSchema
-                },
-                policies = listOf(
-                    QueryPolicy { caller, _ ->
-                        AndFilter(
-                            listOf(
-                                TenantIdFilter(checkNotNull(caller.tenantId)),
-                                DatasetAccess.sourceRestriction("cust", EqualFilter(QueryField("region"), region)),
-                            ),
-                        )
-                    },
-                ),
-            )
-            val alice = QueryCaller.of(Caller.of(subject = "alice", tenantId = "t1"))
-            val agg = maskGateway("east").aggregate(
-                AggregationQuery(
-                    groupBy = listOf(
-                        AggregationGroup.DateHistogram(
-                            QueryField("right_valid_to"),
-                            "bucket",
-                            AggregationDateUnit.MONTH,
-                        ),
-                    ),
-                    metrics = listOf(
-                        AggregationMetric.Numeric(
-                            AggregationFunction.SUM,
-                            AggregationExpression.Field(QueryField("amount")),
-                            "total",
-                        ),
-                        AggregationMetric.Numeric(AggregationFunction.MIN, span, "span"),
-                    ),
-                ),
-                alice,
-            ).toList()
-            agg.single().path("total").decimalValue().compareTo(java.math.BigDecimal.TEN).assert().isEqualTo(0)
-            agg.single().path("span").doubleValue().assert().isEqualTo(151.0)
-            val bob = QueryCaller.of(Caller.of(subject = "bob", tenantId = "t1"))
-            assertVisibleInfiniteComputationsFail(maskGateway("west"), bob, span)
         }
 
     @Test

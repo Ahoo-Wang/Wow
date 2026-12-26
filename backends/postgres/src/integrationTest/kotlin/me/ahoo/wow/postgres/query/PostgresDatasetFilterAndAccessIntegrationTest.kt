@@ -16,8 +16,6 @@ package me.ahoo.wow.postgres.query
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.access.AccessAttribute
-import me.ahoo.wow.api.access.accessPolicy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
@@ -68,10 +66,7 @@ import me.ahoo.wow.api.query.TotalMode
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.postgres.PostgresFixture
 import me.ahoo.wow.query.QueryCaller
-import me.ahoo.wow.query.dataset.DatasetAccessSourceRole
-import me.ahoo.wow.query.dataset.DatasetJoinAccessMode
 import me.ahoo.wow.query.dataset.QueryDataset
-import me.ahoo.wow.query.dataset.QueryDatasetAccessSource
 import me.ahoo.wow.query.dataset.QueryDatasetLineage
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.engine.QueryEngine
@@ -87,14 +82,10 @@ import java.util.UUID
 /**
  * Docker PostgreSQL integration tests covering dataset filter compilation (NUL-byte guards, `text[]` array predicates,
  * typed `IN`/`NOT_IN` across bool/int/decimal/float/date/timestamp, computed `ExpressionFilter` + `DateDiff`,
- * owner/space/id system filters) and wide-table `__access_*` plans (`StartsWith`, `ContainsAll`, `In`, `Or`, `Nor`,
- * `IsNull`, `IsNotNull`, `MatchNone` across `PRIMARY`, `LEFT + RESTRICT`, and `LEFT + MASK_COLUMNS`).
+ * owner/space/id system filters) and aggregations/pagination/cursors.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class PostgresDatasetFilterAndAccessIntegrationTest {
-    private data class OrderState(val id: String)
-    private data class CustomerState(val id: String)
-
     private val schema = "ds_flt_" + UUID.randomUUID().toString().replace("-", "").take(10)
     private val idAsc = listOf(Sort(QueryField("id"), Sort.Direction.ASC))
     private val t1Caller = QueryCaller.of(
@@ -102,11 +93,6 @@ class PostgresDatasetFilterAndAccessIntegrationTest {
             subject = "u1",
             tenantId = "t1",
             scope = Scope(ownerId = "owner-1", spaceId = "space-1"),
-            attributes = mapOf(
-                "orgPrefix" to listOf("corp/east"),
-                "teams" to listOf("sales", "vip"),
-                "regions" to listOf("east", "north"),
-            ),
         ),
     )
 
@@ -131,13 +117,7 @@ class PostgresDatasetFilterAndAccessIntegrationTest {
                         order_date date,
                         created_at timestamp,
                         shipped_at timestamptz,
-                        tags text[],
-                        __access_ord_org text,
-                        __access_ord_teams text[],
-                        __access_ord__raw text,
-                        __access_cust_region text,
-                        __access_cust_teams text[],
-                        __access_cust__raw text
+                        tags text[]
                     )
                     """.trimIndent(),
                 )
@@ -146,15 +126,12 @@ class PostgresDatasetFilterAndAccessIntegrationTest {
                     INSERT INTO "$schema"."typed_orders" VALUES
                     ('t1', 'owner-1', 'space-1', 'r1', 'Alpha Towel', 'A001', 10, 100.50, 0.75, true,
                      DATE '2026-09-25', TIMESTAMP '2026-09-25 10:00:00', TIMESTAMPTZ '2026-09-26 10:00:00Z',
-                     ARRAY['vip', 'east'], 'corp/east/sh', ARRAY['sales', 'vip'], '{"org":"corp/east/sh"}',
-                     'east', ARRAY['sales', 'vip'], '{"region":"east"}'),
+                     ARRAY['vip', 'east']),
                     ('t1', 'owner-1', 'space-1', 'r2', 'Beta Soap',   'B002',  5,  25.00, 0.25, false,
                      DATE '2026-09-26', TIMESTAMP '2026-09-26 12:00:00', TIMESTAMPTZ '2026-09-28 12:00:00Z',
-                     ARRAY[]::text[], 'corp/east/hz', ARRAY['sales'], '{"org":"corp/east/hz"}',
-                     'west', ARRAY['ops'], '{"region":"west"}'),
+                     ARRAY[]::text[]),
                     ('t1', 'owner-2', 'space-2', 'r3', NULL,          NULL, NULL, NULL, NULL, NULL,
-                     NULL, NULL, NULL, NULL, 'corp/west/cd', ARRAY['ops'], '{"org":"corp/west/cd"}',
-                     NULL, NULL, NULL)
+                     NULL, NULL, NULL, NULL)
                     """.trimIndent(),
                 )
             }
@@ -168,7 +145,6 @@ class PostgresDatasetFilterAndAccessIntegrationTest {
         name: String = "typed_orders",
         withOwner: Boolean = false,
         withSpace: Boolean = false,
-        sources: List<QueryDatasetAccessSource> = emptyList(),
     ): QueryDataset = QueryDataset.of(AggregateType("analytics", name)) {
         tenant("tenant_id")
         if (withOwner) owner("owner_id")
@@ -222,7 +198,6 @@ class PostgresDatasetFilterAndAccessIntegrationTest {
             items { types(QueryValueType.STRING) }
             nullable(true)
         }
-        sources.forEach { accessSource(it) }
         lineage(QueryDatasetLineage.NONE)
         storage(WowJson.mapper.createObjectNode().put("table", "$schema.typed_orders"))
     }
@@ -494,78 +469,5 @@ class PostgresDatasetFilterAndAccessIntegrationTest {
                 t1Caller,
             )
             nextCursor.list.map { it["id"].asString() }.assert().containsExactly("r2")
-        }
-
-    @Test
-    @Suppress("LongMethod")
-    fun `dataset access plans compile StartsWith, In, Contains, Or, and Not predicates for PRIMARY and LEFT MASK_COLUMNS`(): Unit =
-        runBlocking {
-            val orgAttr = AccessAttribute.single<OrderState, String>("org", String::class.java)
-            val ordTeams = AccessAttribute.multiple<OrderState, String>("teams", String::class.java)
-            val custRegion = AccessAttribute.single<CustomerState, String>("region", String::class.java)
-            val custTeams = AccessAttribute.multiple<CustomerState, String>("teams", String::class.java)
-
-            val orderRule = accessPolicy<OrderState> {
-                read(
-                    allOf(
-                        orgAttr startsWith callerClaim("orgPrefix"),
-                        anyOf(
-                            ordTeams contains callerClaim("teams"),
-                            not(orgAttr eq "corp/blocked"),
-                        ),
-                    ),
-                )
-                write(denyAll())
-            }.readRule!!
-
-            val custRule = accessPolicy<CustomerState> {
-                read(
-                    allOf(
-                        custRegion isIn callerClaims("regions"),
-                        custTeams contains "sales",
-                    ),
-                )
-                write(denyAll())
-            }.readRule!!
-
-            val dataset = typedDataset(
-                name = "typed_orders_access",
-                sources = listOf(
-                    QueryDatasetAccessSource(
-                        alias = "ord",
-                        aggregate = AggregateType("shop", "order"),
-                        role = DatasetAccessSourceRole.PRIMARY,
-                        mode = DatasetJoinAccessMode.RESTRICT,
-                        accessColumnPrefix = "__access_ord_",
-                        rawAccessColumn = "__access_ord__raw",
-                        accessRule = orderRule,
-                    ),
-                    QueryDatasetAccessSource(
-                        alias = "cust",
-                        aggregate = AggregateType("crm", "customer"),
-                        role = DatasetAccessSourceRole.LEFT,
-                        mode = DatasetJoinAccessMode.MASK_COLUMNS,
-                        accessColumnPrefix = "__access_cust_",
-                        rawAccessColumn = "__access_cust__raw",
-                        dependentColumns = setOf("title", "tags"),
-                        accessRule = custRule,
-                    ),
-                ),
-            )
-            val engine = QueryEngine.Builder(Manifest())
-                .datasets(QueryDatasets(listOf(dataset)), bindings())
-                .build()
-
-            val rows = checkNotNull(engine.datasets[dataset.name])
-                .list(ListQuery(filter = MatchAllFilter, sort = idAsc, limit = 10), t1Caller)
-                .toList()
-            // r3 excluded by primary org prefix (`corp/west/cd`); r1 & r2 kept; r2's customer columns masked
-            rows.map { it["id"].asString() }.assert().containsExactly("r1", "r2")
-            rows[0]["title"].asString().assert().isEqualTo("Alpha Towel")
-            rows[1]["title"].isNull.assert().isTrue()
-
-            // Denied caller on primary sees zero rows (MatchNone)
-            val noClaims = QueryCaller.of(Caller.of(subject = "nobody", tenantId = "t1"))
-            listIds(engine, dataset, MatchAllFilter, caller = noClaims).assert().isEmpty()
         }
 }

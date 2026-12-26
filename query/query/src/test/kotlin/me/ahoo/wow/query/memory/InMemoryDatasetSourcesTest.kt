@@ -70,10 +70,10 @@ import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.node.ObjectNode
 
 /**
- * The in-memory dataset storage reads a governed dataset's sources as PostgreSQL and ClickHouse read their compiled
- * views (#9819): each row carries a source's inlined access columns, a `RESTRICT` source filters the rows, a `LEFT`
- * `MASK_COLUMNS` source empties the columns that depend on it where its record does not admit the caller, before the
- * caller's filter, sort and groups read them, and no inlined access column is answered.
+ * The in-memory dataset storage reads a governed dataset's sources as ClickHouse reads its compiled views (#9819):
+ * each row carries a source's inlined access columns, a `RESTRICT` source filters the rows, a `LEFT` `MASK_COLUMNS`
+ * source empties the columns that depend on it where its record does not admit the caller, before the caller's filter,
+ * sort and groups read them, and no inlined access column is answered.
  */
 @OptIn(InternalWowApi::class, WowSpi::class)
 class InMemoryDatasetSourcesTest {
@@ -259,7 +259,7 @@ class InMemoryDatasetSourcesTest {
         }
 
     @Test
-    fun `each restriction a policy gives a source is read as the SQL backends read it`() = runTest {
+    fun `each restriction a policy gives a source follows the governed-source contract`() = runTest {
         suspend fun read(source: QueryDatasetAccessSource, predicate: FilterExpression) =
             gatewayOf(
                 datasetOf(orders, source),
@@ -314,7 +314,7 @@ class InMemoryDatasetSourcesTest {
     }
 
     @Test
-    fun `an attribute is compared as PostgreSQL compares its column, and a row without the column is refused`() =
+    fun `an attribute is compared by value shape, and a row without the column is refused`() =
         runTest {
             val owner = QueryField(AccessValues.OWNER)
             fun masking(predicate: FilterExpression, rows: List<ObjectNode>) = gatewayOf(
@@ -354,7 +354,7 @@ class InMemoryDatasetSourcesTest {
                 masking(EqualFilter(owner, "u-1"), listOf(attributeless)).read()
             }
                 .message.assert().contains("__access_c_owner")
-            // An array attribute: IN admits a record holding any of the values, as PostgreSQL's overlap does.
+            // An array attribute: IN admits a record holding any of the values.
             val labelled = row("x4", "east", customer = "u-1", name = "Zed").apply {
                 putArray("__access_c_labels").add("gold").add("vip")
             }

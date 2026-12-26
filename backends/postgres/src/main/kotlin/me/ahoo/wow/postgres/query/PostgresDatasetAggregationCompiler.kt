@@ -40,8 +40,7 @@ internal class PostgresDatasetAggregationCompiler(
 ) {
     fun compile(admitted: AdmittedQuery<AggregationQuery>, window: GroupWindow): SqlStatement {
         val parameters = SqlParameters()
-        val effectiveTable = PostgresDatasetAccessPlan.effectiveTable(dataset, table)
-        val filters = PostgresDatasetFilterCompiler(admitted, effectiveTable, parameters, tableAlias = "t")
+        val filters = PostgresDatasetFilterCompiler(admitted, table, parameters, tableAlias = "t")
         return PostgresAggregationSql.compile(
             query = admitted.query,
             window = window,
@@ -66,7 +65,7 @@ internal class PostgresDatasetAggregationCompiler(
                 admitted.query.filter,
                 tableAlias = "t",
                 postConditions = present.map { "$it IS NOT NULL" },
-                postFloatGuards = { _, compiler -> groupFloatGuards(admitted.query, compiler) },
+                postFloatGuards = { compiler -> groupFloatGuards(admitted.query, compiler) },
             )
             return plan.fromSource to plan.where
         }
@@ -95,7 +94,7 @@ internal class PostgresDatasetAggregationCompiler(
         ): List<Pair<PostgresDatasetColumn, String>> = DatasetFloatPlan.groupFloatGuards(
             query,
             compiler::columnOf,
-            { it.family == PostgresDatasetTypeFamily.FLOAT },
+            PostgresDatasetColumn::mayHoldNonFinite,
             PostgresDatasetColumn::name,
             holdsInfiniteTimes = PostgresDatasetColumn::temporal,
         )
@@ -139,7 +138,7 @@ internal class PostgresDatasetAggregationCompiler(
             DatasetFloatPlan.metricFloatInputs(
                 metric,
                 filters::columnOf,
-                { it.family == PostgresDatasetTypeFamily.FLOAT },
+                PostgresDatasetColumn::mayHoldNonFinite,
                 PostgresDatasetColumn::name,
                 holdsInfiniteTimes = PostgresDatasetColumn::temporal,
             ).map { (col, sibling) -> col to sibling?.let { "${filters.raw(filters.columnOf(it))} IS NOT NULL" } }
