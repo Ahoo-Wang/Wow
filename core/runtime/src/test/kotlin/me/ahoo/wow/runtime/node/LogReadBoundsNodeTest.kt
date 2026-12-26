@@ -63,6 +63,7 @@ import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.SubscriptionId
+import me.ahoo.wow.spi.transport.TopicMessage
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
 import java.util.concurrent.ConcurrentHashMap
@@ -305,7 +306,8 @@ class LogReadBoundsNodeTest {
         /** Sends a reservation of [item] as the command [id], in [partition] of the command topic. */
         private suspend fun send(id: String, item: AggregateRef, partition: Int) {
             val wire = ClusterCodec.wire("stock.item.Reserve", Command(id, "r-$id", item, Reserve(1)))
-            topics.send(COMMANDS, listOf(CommandMessages.command(wire, partition)))
+            val placed = CommandMessages.command(wire, stores.log.partitions)
+            topics.send(COMMANDS, listOf(TopicMessage.of(placed.key, placed.value, partition, placed.headers)))
         }
 
         /**
