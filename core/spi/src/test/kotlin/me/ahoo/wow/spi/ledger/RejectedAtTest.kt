@@ -104,7 +104,7 @@ class RejectedAtTest {
                 failedAt = 200,
                 request = null,
                 revision = 1,
-                awaited = AwaitedReceipts.of(3, 0, false, emptySet(), receipt),
+                awaited = AwaitedReceipts.of(3, 0, false, emptySet(), receipt, coveredVersions = setOf(3)),
             ),
         )
     }
@@ -274,5 +274,31 @@ class RejectedAtTest {
         val skipped3 = reparkedTo3.skippedTo(SkippedRange.of(3, 30), expiresAt = 1_000)
         skipped3.awaited!!.skippedVersions.assert().isEqualTo(setOf(3))
         skipped3.rejectedAt(rejectionOf(2), late)!!.fromVersion.assert().isEqualTo(2)
+    }
+
+    @Test
+    fun `rejecting a later version while parked at an earlier one covers it symmetrically on skip and clears on handover`() {
+        val parked1 = entry(fromVersion = 1, parkingId = "park-1").copyWith(heldThrough = 20)
+        val absorbed2 = parked1.rejectedAt(rejectionOf(2), receipt)!!
+        absorbed2.let {
+            it.fromVersion.assert().isEqualTo(1)
+            it.awaited.assert().isEqualTo(
+                AwaitedReceipts.of(2, 0, false, emptySet(), receipt, coveredVersions = setOf(2)),
+            )
+        }
+        val late = ReceiptMark.of(2, 11, "topic-1")
+        // Skip folds covered version 2 into skippedVersions so a second command from v2 is absorbed.
+        val skipped = absorbed2.skippedTo(SkippedRange.of(1, 20), expiresAt = 1_000)
+        skipped.awaited.assert().isEqualTo(
+            AwaitedReceipts.of(2, 0, false, emptySet(), receipt, skippedVersions = setOf(1, 2)),
+        )
+        skipped.rejectedAt(rejectionOf(2), late).assert().isNull()
+        skipped.rejectedAt(rejectionOf(1), late).assert().isNull()
+        skipped.rejectedAt(rejectionOf(3), late)!!.fromVersion.assert().isEqualTo(3)
+
+        // Counterpart: handing over clears coveredVersions so a rejection of v2 after retry still parks.
+        val handed = absorbed2.awaiting(1, 1, true, setOf("c-1"))!!.handedOver(expiresAt = 950)!!
+        handed.awaited!!.coveredVersions.assert().isEmpty()
+        handed.rejectedAt(rejectionOf(2), late)!!.fromVersion.assert().isEqualTo(2)
     }
 }

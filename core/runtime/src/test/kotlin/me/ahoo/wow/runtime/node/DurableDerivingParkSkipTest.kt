@@ -344,6 +344,49 @@ internal class DurableDerivingParkSkipTest : DurableDerivingParkFixtures() {
         handled.assert().isEmpty()
     }
 
+    @Test
+    fun `(22) skipping a parking at version 1 that absorbed version 2's rejection should absorb a later rejection from version 2`():
+        Unit = runBlocking {
+        stock.available = 0
+        alsoConfirmed = listOf(SECOND_ITEM)
+        val firstGate = closeGate()
+        val confirmedGate = closeGate(CONFIRMED_ITEM)
+        val secondLateGate = closeGate(SECOND_ITEM)
+        stockNode().start()
+        val sales = startedSales()
+
+        // Version 1 sends c1 (gated); version 2 sends CONFIRMED_ITEM and SECOND_ITEM (both gated).
+        sales.place(order.id, 1)
+        sales.commit("confirm-2", ConfirmOrder())
+        eventually { handled.size == 2 }
+
+        // Swapped order vs (21): c1 (v1) rejects FIRST -> parks at v1.
+        firstGate.complete(Unit)
+        eventually { row()?.let { it.parked && it.fromVersion == 1 } == true }
+
+        // Next CONFIRMED_ITEM (v2) rejects SECOND -> absorbed into coveredVersions while parking stays at v1.
+        confirmedGate.complete(Unit)
+        eventually { row()?.awaited?.coveredVersions == setOf(2) }
+        row()!!.fromVersion.assert().isEqualTo(1)
+
+        // Operator skips: skippedVersions captures both 1 and covered 2.
+        val remains = sales.skipOrder()
+        remains.awaited!!.skippedVersions.assert().isEqualTo(setOf(1, 2))
+        remains.awaited!!.coveredVersions.assert().isEmpty()
+        sales.storedPast(version = 2)
+        handled.clear()
+
+        // Late rejection of SECOND_ITEM from discarded v2 arrives: absorbed, v2 is never parked or handled again.
+        secondLateGate.complete(Unit)
+        eventually { topics.messages(RECEIPTS).size == 3 }
+        receiptsHandled()
+        row().assert().isEqualTo(remains)
+        clock.advance(1.minutes)
+        scanned()
+        row().assert().isEqualTo(remains)
+        handled.assert().isEmpty()
+    }
+
     /** Places the order, whose handling fails, and skips that. */
     private suspend fun ServiceNode.firstSkipped() {
         failing += 1

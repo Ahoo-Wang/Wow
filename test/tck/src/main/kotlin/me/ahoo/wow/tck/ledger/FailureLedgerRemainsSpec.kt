@@ -93,6 +93,7 @@ abstract class FailureLedgerRemainsSpec {
         val answered = AwaitedReceipts.of(3, 2, true, emptySet(), ReceiptMark.of(0, 0, INCARNATION))
         // Versions skipped, and neither a command nor a receipt.
         val versions = AwaitedReceipts.of(1, 0, false, emptySet(), receipt = null, skippedVersions = setOf(1, 3))
+        val covered = AwaitedReceipts.of(1, 0, false, emptySet(), receipt = null, coveredVersions = setOf(2, 4))
         listOf(
             marker(),
             waiting(),
@@ -103,7 +104,11 @@ abstract class FailureLedgerRemainsSpec {
             entry().copyWith(heldThrough = 0L),
             entry().copyWith(skipped = RANGE, awaited = answered, heldThrough = Long.MAX_VALUE),
             marker().copyWith(awaited = versions, nextAttemptAt = EXPIRES),
-            entry().copyWith(skipped = RANGE, awaited = extremes.copyWith(skippedVersions = setOf(Int.MAX_VALUE, 1))),
+            entry().copyWith(awaited = covered),
+            entry().copyWith(
+                skipped = RANGE,
+                awaited = extremes.copyWith(skippedVersions = setOf(Int.MAX_VALUE, 1), coveredVersions = setOf(2, 5)),
+            ),
         ).forEach { stored ->
             ledger.replace(null, stored).assert().isTrue()
             row().assert().isEqualTo(stored)

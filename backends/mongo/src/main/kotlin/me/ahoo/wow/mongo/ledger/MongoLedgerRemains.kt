@@ -39,7 +39,8 @@ internal object MongoLedgerRemains {
 
     /**
      * What is awaited: an execution's version and retries, the commands without a receipt, the last one answered, left
-     * out when there is none, and the versions an operator skipped, left out when there are none.
+     * out when there is none, and the versions an operator skipped (`skippedVersions`) or displaced/absorbed while
+     * parked (`coveredVersions`), each left out when empty.
      */
     const val AWAITED = "awaited"
     private const val VERSION = "version"

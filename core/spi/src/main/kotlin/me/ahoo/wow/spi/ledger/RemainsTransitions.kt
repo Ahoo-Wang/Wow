@@ -278,17 +278,19 @@ fun ParkedAggregate.withoutAwaited(): ParkedAggregate? = when {
  * an execution an operator skipped, [entry]'s own parking, or a parking that can only be skipped, which no retry runs
  * from.
  *
- * An execution was skipped when the parking skipped was from its version, or displaced a parking from its version when
- * an earlier rejection moved the parking back ([AwaitedReceipts.skippedVersions]). One that merely lies in the range
- * skipped was handled before the parking or between two skips: its rejection parks the aggregate, and its retry passes
- * over the rest of that range.
+ * An execution was skipped when the parking skipped was from its version, or displaced/absorbed a later version's
+ * rejection while that parking stood ([AwaitedReceipts.skippedVersions]). One that merely lies in the range skipped was
+ * handled before the parking or between two skips: its rejection parks the aggregate, and its retry passes over the
+ * rest of that range.
  *
  * - An entry that parks nothing is taken over by [entry] ([takenOverWith]). When it awaits commands of this very
  *   execution, [entry] has the retries that execution spent, and what an operator set for them: its budget goes on.
  * - A parking from a later version is replaced by [entry], as any earlier failure replaces it ([placedAs]), remembering
  *   the displaced version in [AwaitedReceipts.coveredVersions] so a skip of [entry] discards it too.
  * - A parking from the same version or an earlier one is parked anew in its place, by [entry]'s `parkingId`, so a retry
- *   that runs from it, on whichever node, does not end it.
+ *   that runs from it, on whichever node, does not end it; when [entry] is from a strictly later version in the same
+ *   partition and incarnation, [entry]'s version is remembered in [AwaitedReceipts.coveredVersions] as well so both
+ *   receipt arrival orders behave identically.
  *
  * Whichever it is, the entry remembers [receipt] ([answering]), by which a copy is told, and so is the writer's own try
  * whose answer was lost.
@@ -313,7 +315,10 @@ fun ParkedAggregate.rejectedAt(entry: ParkedAggregate, receipt: ReceiptMark?): P
             placedAs(entry)
         }
         skipOnly -> return null
-        else -> placedAs(parkedAnew(entry))
+        else -> {
+            if (isPlacedAs(entry) && entry.fromVersion > fromVersion) displaced = entry.fromVersion
+            placedAs(parkedAnew(entry))
+        }
     }
     return placed.withRetriesOf(awaited).answering(entry.fromVersion, awaited, receipt, covered = displaced)
 }

@@ -21,9 +21,9 @@ import tools.jackson.databind.JsonNode
 /**
  * The failure ledger's `awaited` column: what an entry awaits as one JSON object, `{"version": 3, "retries": 2,
  * "automatic": true, "commands": ["c-1"], "receipt": {"partition": 0, "position": 41, "incarnation": "…"},
- * "skippedVersions": [1, 2]}`. The commands and the versions are in order, so equal values are equal texts; `receipt`
- * is left out when none was answered, its `incarnation` when its source tells none, and `skippedVersions` when an
- * operator skipped none. A member this version does not know is passed over.
+ * "skippedVersions": [1, 2], "coveredVersions": [4]}`. The commands and the versions are in order, so equal values are
+ * equal texts; `receipt` is left out when none was answered, its `incarnation` when its source tells none, and
+ * `skippedVersions` / `coveredVersions` when empty. A member this version does not know is passed over.
  */
 internal object PostgresAwaitedReceipts {
     fun textOf(awaited: AwaitedReceipts): String {

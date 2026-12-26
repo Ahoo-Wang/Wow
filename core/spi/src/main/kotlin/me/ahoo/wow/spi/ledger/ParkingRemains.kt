@@ -126,11 +126,12 @@ class ReceiptMark @InternalWowApi constructor(
  * over: an entry merely held back behind the parking sent nothing, and an entry handled before the parking was made or
  * between two skips was not skipped — the rejection of what such an execution sent parks the aggregate as any other.
  *
- * [coveredVersions] are later parked versions that an earlier rejection displaced while this aggregate remains parked
- * (all strictly greater than [ParkedAggregate.fromVersion]). If an operator skips the parking, they join
- * [skippedVersions] so a late rejection of a command they had sent before parking does not re-handle them; if a retry
- * runs and hands over instead (or moves the parking past them), they are cleared so rejections of commands re-sent by
- * that retry still park normally.
+ * [coveredVersions] are later versions whose parking was displaced by an earlier rejection, or whose rejection was
+ * absorbed while this aggregate remains parked at an earlier version (all strictly greater than
+ * [ParkedAggregate.fromVersion]; technical failures refused behind an earlier parking are not recorded here). If an
+ * operator skips the parking, they join [skippedVersions] so a late rejection of a command they had sent before parking
+ * does not re-handle them; if a retry runs and hands over instead (or moves the parking past them), they are cleared so
+ * rejections of commands re-sent by that retry still park normally.
  *
  * [commands] is empty only when there is a receipt, a version skipped, or a displaced version covered: no execution is
  * awaited then.
