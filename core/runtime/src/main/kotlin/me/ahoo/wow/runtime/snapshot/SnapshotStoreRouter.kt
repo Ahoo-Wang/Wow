@@ -17,7 +17,6 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.snapshot.PendingSnapshot
-import me.ahoo.wow.spi.snapshot.ReadConsistency
 import me.ahoo.wow.spi.snapshot.SnapshotNewest
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -52,24 +51,10 @@ class SnapshotStoreRouter(
 
     override suspend fun load(ref: AggregateRef): SnapshotRecord? = storeOf(ref.type).load(ref)
 
-    override suspend fun load(ref: AggregateRef, consistency: ReadConsistency): SnapshotRecord? =
-        storeOf(ref.type).load(ref, consistency)
-
     /** Each store's refs with one call of its own [SnapshotStore.loadAll]. */
     override suspend fun loadAll(refs: Collection<AggregateRef>): Map<AggregateRef, SnapshotRecord> {
         val found = LinkedHashMap<AggregateRef, SnapshotRecord>()
         LinkedHashSet(refs).groupBy { storeOf(it.type) }.forEach { (store, theirs) -> found += store.loadAll(theirs) }
-        return found
-    }
-
-    /** Each store's refs with one call of its own [SnapshotStore.loadAll] under [consistency]. */
-    override suspend fun loadAll(
-        refs: Collection<AggregateRef>,
-        consistency: ReadConsistency,
-    ): Map<AggregateRef, SnapshotRecord> {
-        val found = LinkedHashMap<AggregateRef, SnapshotRecord>()
-        LinkedHashSet(refs).groupBy { storeOf(it.type) }
-            .forEach { (store, theirs) -> found += store.loadAll(theirs, consistency) }
         return found
     }
 

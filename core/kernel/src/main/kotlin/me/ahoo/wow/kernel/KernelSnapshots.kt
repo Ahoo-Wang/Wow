@@ -25,7 +25,6 @@ import me.ahoo.wow.spi.log.SnapshotTail
 import me.ahoo.wow.spi.log.SnapshotTailReader
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
-import me.ahoo.wow.spi.snapshot.ReadConsistency
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import tools.jackson.core.JacksonException
@@ -151,21 +150,11 @@ internal class TolerantSnapshots(
 
     override suspend fun load(ref: AggregateRef): SnapshotRecord? = load(ref, discards)
 
-    override suspend fun load(ref: AggregateRef, consistency: ReadConsistency): SnapshotRecord? =
-        loadTolerant(ref, discards) { store.load(ref, consistency) }
-
-    suspend fun load(ref: AggregateRef, discards: (SnapshotRecord) -> Boolean): SnapshotRecord? =
-        loadTolerant(ref, discards) { store.load(ref) }
-
-    private suspend fun loadTolerant(
-        ref: AggregateRef,
-        discards: (SnapshotRecord) -> Boolean,
-        read: suspend () -> SnapshotRecord?,
-    ): SnapshotRecord? {
+    suspend fun load(ref: AggregateRef, discards: (SnapshotRecord) -> Boolean): SnapshotRecord? {
         val started = System.nanoTime()
         return try {
             // Null only when this load's own deadline passed: a caller's cancellation is thrown on.
-            val loaded = withTimeoutOrNull(timeout) { Loaded(read()) }
+            val loaded = withTimeoutOrNull(timeout) { Loaded(store.load(ref)) }
             val elapsed = System.nanoTime() - started
             if (loaded == null) {
                 observer.observed(
@@ -211,22 +200,11 @@ internal class TolerantSnapshots(
         }
     }
 
-    override suspend fun loadAll(refs: Collection<AggregateRef>): Map<AggregateRef, SnapshotRecord> =
-        loadAllTolerant(refs) { store.loadAll(refs) }
-
-    override suspend fun loadAll(
-        refs: Collection<AggregateRef>,
-        consistency: ReadConsistency,
-    ): Map<AggregateRef, SnapshotRecord> = loadAllTolerant(refs) { store.loadAll(refs, consistency) }
-
-    private suspend fun loadAllTolerant(
-        refs: Collection<AggregateRef>,
-        read: suspend () -> Map<AggregateRef, SnapshotRecord>,
-    ): Map<AggregateRef, SnapshotRecord> {
+    override suspend fun loadAll(refs: Collection<AggregateRef>): Map<AggregateRef, SnapshotRecord> {
         val started = System.nanoTime()
         return try {
             // Null only when this call's own deadline passed: a caller's cancellation is thrown on.
-            val loaded = withTimeoutOrNull(timeout) { LoadedAll(read()) }
+            val loaded = withTimeoutOrNull(timeout) { LoadedAll(store.loadAll(refs)) }
             val elapsed = System.nanoTime() - started
             if (loaded == null) {
                 recordLoaded(refs, ObservedEvent.SnapshotLoaded.Outcome.TIMED_OUT, elapsed)
