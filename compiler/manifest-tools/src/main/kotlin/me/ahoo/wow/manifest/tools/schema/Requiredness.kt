@@ -19,8 +19,10 @@ import com.github.victools.jsonschema.generator.MethodScope
 import me.ahoo.wow.manifest.tools.model.DescribedClass
 import me.ahoo.wow.manifest.tools.model.KotlinCreators
 import me.ahoo.wow.manifest.tools.model.KotlinMembers
+import me.ahoo.wow.manifest.tools.model.WrittenModelWalkHelpers
 import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.model.WrittenNode
+import me.ahoo.wow.manifest.tools.model.attempt
 import me.ahoo.wow.spi.json.CommandBodyJson
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.introspect.AnnotatedParameter
@@ -171,14 +173,23 @@ internal class Requiredness(private val models: WrittenModels) {
 
     /**
      * Whether Wow's JSON may omit [field] when writing its class (`@JsonInclude` other than `ALWAYS`), a write-only one
-     * when it writes the class as a command's body.
+     * when it writes the class as a command's body — falling back to [CommandBodyJson.inclusions] when the class uses
+     * a custom deserializer or converter whose [WrittenNode.Object] holds no read properties.
      */
     private fun isSuppressed(field: FieldScope): Boolean {
-        val owner = writtenObjectOf(field.declarationDetails.schemaTargetType.erasedType) ?: return false
-        val property = owner.properties.firstOrNull { it.internalName == field.declaredName }
-            ?: owner.property(field.name)
+        val described = field.declarationDetails.schemaTargetType.erasedType
+        val owner = writtenObjectOf(described)
+        val property = owner?.properties?.firstOrNull { it.internalName == field.declaredName }
+            ?: owner?.property(field.name)
+        if (property != null) return property.suppressed != WrittenNode.Suppressed.NEVER
+        return isSuppressedByCommandBody(described, field)
+    }
+
+    private fun isSuppressedByCommandBody(described: Class<*>, field: FieldScope): Boolean {
+        val readName = describedOf(described).readPropertyFor(field.declaredName)?.name ?: field.name
+        val inclusion = attempt { CommandBodyJson.inclusions(StateJson.mapper.constructType(described))[readName] }
             ?: return false
-        return property.suppressed != WrittenNode.Suppressed.NEVER
+        return WrittenModelWalkHelpers.suppressedFrom(inclusion.valueInclusion) != WrittenNode.Suppressed.NEVER
     }
 
     /** Whether Wow's JSON may omit [method] when writing its class (`@JsonInclude` other than `ALWAYS`). */

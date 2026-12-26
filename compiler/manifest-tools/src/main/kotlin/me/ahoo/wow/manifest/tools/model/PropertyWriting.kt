@@ -15,7 +15,6 @@ package me.ahoo.wow.manifest.tools.model
 
 import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.wow.api.query.annotation.Sensitive
-import me.ahoo.wow.manifest.tools.schema.Requiredness
 import tools.jackson.databind.BeanDescription
 import tools.jackson.databind.BeanProperty
 import tools.jackson.databind.DeserializationContext

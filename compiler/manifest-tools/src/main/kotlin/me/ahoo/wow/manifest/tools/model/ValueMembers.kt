@@ -15,8 +15,6 @@ package me.ahoo.wow.manifest.tools.model
 
 import com.fasterxml.jackson.annotation.JsonValue
 import me.ahoo.wow.api.query.annotation.Sensitive
-import me.ahoo.wow.manifest.tools.schema.OverriddenMember
-import me.ahoo.wow.manifest.tools.schema.OverriddenMembers
 import java.lang.reflect.AnnotatedElement
 import java.lang.reflect.Field
 import java.lang.reflect.Member

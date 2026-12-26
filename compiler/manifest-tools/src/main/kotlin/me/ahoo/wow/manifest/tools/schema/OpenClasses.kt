@@ -16,6 +16,7 @@ package me.ahoo.wow.manifest.tools.schema
 import me.ahoo.wow.api.query.annotation.Sensitive
 import me.ahoo.wow.manifest.tools.compat.SchemaCompatibility
 import me.ahoo.wow.manifest.tools.model.DeclaredProperties
+import me.ahoo.wow.manifest.tools.model.OverriddenMembers
 import tools.jackson.databind.BeanDescription
 import tools.jackson.databind.annotation.JsonAppend
 import tools.jackson.databind.introspect.AnnotatedField

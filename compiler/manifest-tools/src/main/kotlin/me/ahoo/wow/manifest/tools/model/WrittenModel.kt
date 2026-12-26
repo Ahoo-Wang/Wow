@@ -143,8 +143,8 @@ internal class WrittenModels {
      * without its type id. A rule that goes from type to type by the paths they stand at reads each so
      * ([WrittenPlaces]).
      */
-    @Synchronized
-    fun asDeclared(type: JavaType): WrittenModel = declared.getOrPut(type) { declaredWalk.declared(type) }
+    fun asDeclared(type: JavaType): WrittenModel =
+        synchronized(declaredWalk) { declared.getOrPut(type) { declaredWalk.declared(type) } }
 
     /** A root and its mappers; `JsonMapper` keeps `Object`'s equality, so its mappers are equal as the same instances. */
     private data class Walked(val root: JavaType, val writer: JsonMapper, val reader: JsonMapper)

@@ -17,7 +17,6 @@ import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import me.ahoo.wow.manifest.ContractShapes.Shape
-import me.ahoo.wow.manifest.tools.schema.WireTypes
 import tools.jackson.databind.AnnotationIntrospector
 import tools.jackson.databind.BeanProperty
 import tools.jackson.databind.JavaType
@@ -65,7 +64,7 @@ internal object WrittenModelWalkHelpers {
         val source = attempt { serializer.converter.getInputType(writing.typeFactory) }
         val target = attempt { serializer.converter.getOutputType(writing.typeFactory) }
         val converter = serializer.converter.javaClass.name
-        return if (source?.rawClass in WireTypes.SCALARS && target?.rawClass in WireTypes.SCALARS) {
+        return if (source?.rawClass in WireScalars.SCALARS && target?.rawClass in WireScalars.SCALARS) {
             Node.Scalar(type, serializer.javaClass.name)
         } else {
             // The JVM holds a property of a value class as what that holds: its type is the one held.

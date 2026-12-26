@@ -54,11 +54,11 @@ internal object WrittenModelRefusals {
     private val UNWALKED: List<String> = WrittenShapes.UNWALKED_PACKAGES
 
     /**
-     * Refusals run before format-visitor checks (`StoredQueryTypes`, `NestedUnwrapping`): Q2 shapes that crash or
-     * bypass the visitor (`@JsonFilter`, `@JsonView`, `@JsonManagedReference`), `java.lang.Void` / Kotlin `Nothing?`,
+     * Refusals run before `WrittenPlaces` checks (`StoredQueryTypes`, `NestedUnwrapping`): Q2 shapes that bypass or
+     * distort those walks (`@JsonFilter`, `@JsonView`, `@JsonManagedReference`), `java.lang.Void` / Kotlin `Nothing?`,
      * and unwalkable `Unknown` shapes (growing types, recursive unwrapping, order-dependent static references,
      * serializer refusals). A growing type is refused though a schema is declared of it, or of what holds it, and
-     * through a value class: the visitor follows types, whatever is declared, and would never end (#11049).
+     * through a value class: the walk follows types, whatever is declared, and would never end (#11049).
      */
     fun requireEarly(
         all: Collection<Class<*>>,

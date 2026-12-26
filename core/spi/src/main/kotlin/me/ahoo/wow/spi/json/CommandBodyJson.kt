@@ -139,11 +139,21 @@ object CommandBodyJson {
      * writer writes, to say whether a body may leave the property out (#8862).
      */
     fun inclusions(type: JavaType): Map<String, JsonInclude.Value> {
-        val serializer = mapper._serializationContext().findValueSerializer(type) as? BeanSerializerBase
-            ?: return emptyMap()
-        val config = mapper.serializationConfig()
-        return serializer.properties().asSequence().filterIsInstance<BeanPropertyWriter>()
-            .associate { it.name to it.findPropertyInclusion(config, it.type.rawClass) }
+        var resolved = false
+        try {
+            val serializer = mapper._serializationContext().findValueSerializer(type) as? BeanSerializerBase
+            val result = if (serializer == null) {
+                emptyMap()
+            } else {
+                val config = mapper.serializationConfig()
+                serializer.properties().asSequence().filterIsInstance<BeanPropertyWriter>()
+                    .associate { it.name to it.findPropertyInclusion(config, it.type.rawClass) }
+            }
+            resolved = true
+            return result
+        } finally {
+            if (!resolved) mapper.clearCaches()
+        }
     }
 
     /** [body] as the JSON text this writer writes. */

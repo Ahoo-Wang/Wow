@@ -15,15 +15,24 @@ package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonProperty
+import com.github.victools.jsonschema.generator.FieldScope
+import com.github.victools.jsonschema.generator.MemberScope
+import com.github.victools.jsonschema.generator.impl.TypeContextFactory
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.commandFragment
 import me.ahoo.wow.manifest.tools.model.WrittenModel
 import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.model.WrittenNode
 import me.ahoo.wow.manifest.tools.model.WrittenNode.Suppressed
+import me.ahoo.wow.manifest.tools.schema.Requiredness
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import me.ahoo.wow.spi.json.CommandBodyJson
 import org.junit.jupiter.api.Test
+import tools.jackson.core.JsonParser
+import tools.jackson.databind.DeserializationContext
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ValueDeserializer
+import tools.jackson.databind.annotation.JsonDeserialize
 
 /** A command whose class body gives its write-only values, each with an `@JsonInclude` of its own, but [note]. */
 class WiOwnMarks(val id: String) {
@@ -62,6 +71,27 @@ class WiContentMark(val id: String) {
     @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
     @JsonInclude(content = JsonInclude.Include.NON_NULL)
     var labels: Map<String, String?> = emptyMap()
+}
+
+/** A command with a custom deserializer whose write-only body property is omitted when empty. */
+@JsonDeserialize(using = WiCustomReaderDeserializer::class)
+class WiCustomReader(val id: String) {
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    var pin: String = ""
+
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+    var note: String = ""
+}
+
+class WiCustomReaderDeserializer : ValueDeserializer<WiCustomReader>() {
+    override fun deserialize(p: JsonParser, ctxt: DeserializationContext): WiCustomReader {
+        val node: JsonNode = ctxt.readTree(p)
+        return WiCustomReader(node.get("id").asString()).apply {
+            node.get("pin")?.asString()?.let { pin = it }
+            node.get("note")?.asString()?.let { note = it }
+        }
+    }
 }
 
 /**
@@ -138,5 +168,22 @@ class WriteOnlyInclusionTest {
         labels.suppressed.assert().isEqualTo(Suppressed.NEVER)
         labels.contentSuppressed.assert().isEqualTo(Suppressed.NULL)
         requiredOf(schemaOf(WiContentMark::class.java)).assert().isEqualTo(setOf("id", "labels"))
+    }
+
+    private fun fieldOf(type: Class<*>, name: String): FieldScope {
+        val context = TypeContextFactory.createDefaultTypeContext()
+        val resolved = context.resolve(type)
+        val members = context.resolveWithMembers(resolved)
+        val field = members.memberFields.single { it.name == name }
+        return context.createFieldScope(field, MemberScope.DeclarationDetails(resolved, members))
+    }
+
+    @Test
+    fun `a command with a custom deserializer should not require a write-only property its body may omit`() {
+        val requiredness = Requiredness(WrittenModels())
+        requiredness.required(fieldOf(WiCustomReader::class.java, "id")).assert().isTrue()
+        requiredness.required(fieldOf(WiCustomReader::class.java, "pin")).assert().isFalse()
+        requiredness.required(fieldOf(WiCustomReader::class.java, "note")).assert().isTrue()
+        CommandBodyJson.tree(WiCustomReader("i")).propertyNames().toSet().assert().isEqualTo(setOf("id", "note"))
     }
 }

@@ -22,6 +22,8 @@ import me.ahoo.wow.manifest.tools.model.KotlinMembers
 import me.ahoo.wow.manifest.tools.model.WrittenModel
 import me.ahoo.wow.manifest.tools.model.WrittenNode
 import org.junit.jupiter.api.Test
+import java.nio.file.Files
+import java.nio.file.Path
 import kotlin.reflect.KTypeParameter
 
 /** Properties a creator takes: one of former names, one of a default, one that takes null; and one a setter sets. */
@@ -178,5 +180,33 @@ class WrittenModelFactsTest {
         val written = checkNotNull(root.written)
         written.type.rawClass.assert().isEqualTo(String::class.java)
         model.laterAt(written).assert().isInstanceOf(WrittenNode.Scalar::class.java)
+    }
+
+    @Test
+    fun `tools model and probe packages should not import upper manifest-tools packages`() {
+        val root = Path.of("src/main/kotlin/me/ahoo/wow/manifest/tools")
+        fun violations(dir: String, forbidden: List<String>): List<String> =
+            Files.walk(root.resolve(dir)).use { stream ->
+                stream.filter { it.toString().endsWith(".kt") }.toList().flatMap { file ->
+                    Files.readAllLines(file).filter { line ->
+                        line.startsWith("import ") && forbidden.any(line::contains)
+                    }.map { "${root.relativize(file)}: $it" }
+                }
+            }
+        violations(
+            "model",
+            listOf(
+                "me.ahoo.wow.manifest.tools.probe.",
+                "me.ahoo.wow.manifest.tools.schema.",
+                "me.ahoo.wow.manifest.tools.codegen.",
+            ),
+        ).assert().describedAs("tools/model must stay acyclic below probe, schema, and codegen").isEmpty()
+        violations(
+            "probe",
+            listOf(
+                "me.ahoo.wow.manifest.tools.schema.",
+                "me.ahoo.wow.manifest.tools.codegen.",
+            ),
+        ).assert().describedAs("tools/probe must stay acyclic below schema and codegen").isEmpty()
     }
 }

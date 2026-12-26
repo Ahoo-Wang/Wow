@@ -16,7 +16,6 @@ package me.ahoo.wow.manifest.tools.model
 import com.fasterxml.jackson.annotation.JsonFormat
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
-import me.ahoo.wow.manifest.tools.schema.PolymorphicTypes
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.JavaType
 import tools.jackson.databind.introspect.AnnotatedMember
@@ -25,7 +24,7 @@ import tools.jackson.databind.introspect.AnnotatedMember
  * The paths from a class to everything Wow's state mapper writes of it ([StateJson.mapper]): its properties, as the
  * shared model has them ([DeclaredProperties] of [models]), the elements and values of its containers, the type
  * arguments of a platform type, and the classes a value of a polymorphic type is written as
- * ([PolymorphicTypes.subtypesOf], and those a property lists itself). [visit] is told each class met, with the path to
+ * ([TypeIds.subtypesOf], and those a property lists itself). [visit] is told each class met, with the path to
  * it from the root (`a.Order.lines[].sku`, `a.Order{}`, `a.Order.shape<Circle>`), and answers whether to go no deeper.
  */
 internal class WrittenPlaces(models: WrittenModels, private val visit: (step: Step) -> Boolean) {
@@ -109,7 +108,7 @@ internal class WrittenPlaces(models: WrittenModels, private val visit: (step: St
     ) {
         val rawClass = type.rawClass
         val unwalked = WrittenShapes.UNWALKED_PACKAGES.any { rawClass.name.startsWith(it) }
-        val subtypes = listed + if (unwalked) emptyList() else PolymorphicTypes.subtypesOf(rawClass)
+        val subtypes = listed + if (unwalked) emptyList() else TypeIds.subtypesOf(rawClass)
         for (sub in subtypes.distinct()) {
             // With the type's arguments bound, as a value of `Result<Money>` is an `Ok<Money>`.
             val specialized = StateJson.mapper.typeFactory.constructSpecializedType(type, sub)

@@ -16,10 +16,10 @@ package me.ahoo.wow.manifest.tools.probe
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.SchemaDialect
 import me.ahoo.wow.manifest.schemaClassName
+import me.ahoo.wow.manifest.tools.model.TypeIds
 import me.ahoo.wow.manifest.tools.model.WrittenModel
 import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.model.WrittenShapes
-import me.ahoo.wow.manifest.tools.schema.PolymorphicTypes
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.introspect.AnnotatedMember
 import java.util.IdentityHashMap
@@ -311,7 +311,7 @@ internal object WrittenTypeIdParity {
                 return
             }
             if (inWriteOnly) {
-                found += PolymorphicTypes.multiTypeIdProblemsFor(rawClass, member, path, subtype, content)
+                found += TypeIds.multiTypeIdProblemsFor(rawClass, member, path, subtype, content)
             }
             checkNode(model, node, rawSchema, schema, path, inWriteOnly, member != null && hasPolymorphicInfo(member))
         }

@@ -11,12 +11,11 @@
  * limitations under the License.
  */
 
-package me.ahoo.wow.manifest.tools.schema
+package me.ahoo.wow.manifest.tools.model
 
 import com.github.victools.jsonschema.generator.FieldScope
 import com.github.victools.jsonschema.generator.MemberScope
 import me.ahoo.wow.api.query.annotation.QueryIndex
-import me.ahoo.wow.manifest.tools.model.KotlinMembers
 import java.lang.reflect.AnnotatedElement
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
@@ -26,13 +25,13 @@ import kotlin.reflect.jvm.javaGetter
 
 /**
  * A member of a supertype that a property overrides: its getter, and the field of the property when the supertype is a
- * class that declares one. The query annotations on them are read for the property ([QueryFieldKeywords]), as a
- * Kotlin property in a read model interface carries them for the states and the types that implement it.
+ * class that declares one. The query annotations on them are read for the property, as a Kotlin property in a read
+ * model interface carries them for the states and the types that implement it.
  */
 internal class OverriddenMember(
     private val owner: Class<*>,
     private val name: String,
-    elements: List<AnnotatedElement>
+    elements: List<AnnotatedElement>,
 ) {
     /** Every annotation on the member's getter and field. */
     val annotations: List<Annotation> = elements.flatMap { it.annotations.asList() }
@@ -150,7 +149,7 @@ internal fun <T : Any> List<Declared<T>>.agreed(
     val other = firstOrNull { it.value != first.value } ?: return first.value
     error(
         "$what on $field is inherited from the members it overrides, which disagree: ${first.member} declares " +
-            "${describe(first.value)} and ${other.member} declares ${describe(other.value)}. ${remedy()}"
+            "${describe(first.value)} and ${other.member} declares ${describe(other.value)}. ${remedy()}",
     )
 }
 

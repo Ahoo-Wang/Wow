@@ -22,6 +22,7 @@ import com.github.victools.jsonschema.generator.MemberScope
 import com.github.victools.jsonschema.generator.SchemaGenerationContext
 import com.github.victools.jsonschema.generator.SchemaGeneratorConfigBuilder
 import com.github.victools.jsonschema.generator.SchemaKeyword
+import me.ahoo.wow.manifest.tools.model.TypeIds
 import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.model.WrittenPlaces
 import me.ahoo.wow.spi.json.StateJson
@@ -61,24 +62,16 @@ internal object PolymorphicTypes {
      * The class that declares the type id of [type], found as Jackson finds a class annotation: on [type], else on its
      * interfaces, each before its own superinterfaces, else on its superclass, in the same order; null for none.
      */
-    fun idOwnerOf(type: Class<*>): Class<*>? =
-        supertypesOf(type).firstOrNull { it.isAnnotationPresent(JsonTypeInfo::class.java) }
-
-    private fun supertypesOf(type: Class<*>): Sequence<Class<*>> = sequence {
-        yield(type)
-        type.interfaces.forEach { yieldAll(supertypesOf(it)) }
-        type.superclass?.let { yieldAll(supertypesOf(it)) }
-    }
+    fun idOwnerOf(type: Class<*>): Class<*>? = TypeIds.idOwnerOf(type)
 
     /** The type id Jackson writes [type] with, its own or inherited; null when it has none, or `NONE`. */
-    private fun typeIdOf(type: Class<*>): JsonTypeInfo? =
-        idOwnerOf(type)?.getAnnotation(JsonTypeInfo::class.java)?.takeIf { it.use != JsonTypeInfo.Id.NONE }
+    private fun typeIdOf(type: Class<*>): JsonTypeInfo? = TypeIds.typeIdOf(type)
 
     /** Whether Jackson writes [type] with a type id, its own or inherited, of a use other than `NONE`. */
-    fun hasTypeId(type: Class<*>): Boolean = typeIdOf(type) != null
+    fun hasTypeId(type: Class<*>): Boolean = TypeIds.hasTypeId(type)
 
     /** Whether [type] lists its subtypes (`@JsonSubTypes`). */
-    fun listsSubtypes(type: Class<*>): Boolean = type.isAnnotationPresent(JsonSubTypes::class.java)
+    fun listsSubtypes(type: Class<*>): Boolean = TypeIds.listsSubtypes(type)
 
     /** Whether no class extends [type]: a final class, a Kotlin `object` or data class, a Java record. */
     private fun isFinal(type: Class<*>): Boolean = !type.isInterface && Modifier.isFinal(type.modifiers)
@@ -87,17 +80,8 @@ internal object PolymorphicTypes {
     private fun isUnnamed(typeId: JsonTypeInfo): Boolean =
         typeId.use !in NAMED_IDS || typeId.include == JsonTypeInfo.As.EXTERNAL_PROPERTY
 
-    /** The direct subclasses of the sealed [type], as Wow's mapper finds them; none for a type that is not sealed. */
-    private fun sealedSubclasses(type: Class<*>): List<Class<*>> = when {
-        type.isAnnotationPresent(Metadata::class.java) -> type.kotlin.sealedSubclasses.map { it.java }
-        type.isSealed -> type.permittedSubclasses.orEmpty().toList()
-        else -> emptyList()
-    }
-
     /** The subclasses of the sealed [type] a value is written as: the subclasses of a sealed subclass, at any depth. */
-    private fun leavesOf(type: Class<*>): List<Class<*>> = sealedSubclasses(type).flatMap { subclass ->
-        if (sealedSubclasses(subclass).isEmpty()) listOf(subclass) else leavesOf(subclass)
-    }.distinct()
+    private fun leavesOf(type: Class<*>): List<Class<*>> = TypeIds.leavesOf(type)
 
     /**
      * The classes a value of [type] is written as when it is a sealed type of a type id, its own or inherited, that lists
@@ -303,10 +287,7 @@ internal object PolymorphicTypes {
      * The subtypes Wow's JSON writes a value of [type] as, that a walk of what it writes visits ([WrittenPlaces]): a
      * Kotlin or Java sealed type's subclasses, and those its `@JsonSubTypes` lists.
      */
-    fun subtypesOf(type: Class<*>): List<Class<*>> {
-        val listed = type.getAnnotation(JsonSubTypes::class.java)?.value?.map { it.value.java }.orEmpty()
-        return (sealedSubclasses(type) + listed).distinct()
-    }
+    fun subtypesOf(type: Class<*>): List<Class<*>> = TypeIds.subtypesOf(type)
 
     /** Why no schema can describe what Wow's JSON writes of [type]; null when one can, or it has no type id. */
     fun problemOf(type: Class<*>): String? {
@@ -363,43 +344,7 @@ internal object PolymorphicTypes {
         path: String,
         subtype: Boolean,
         content: Boolean,
-    ): List<String> {
-        val config = StateJson.mapper.deserializationConfig()
-        val introspector = config.annotationIntrospector
-        val propTypeId = member?.let { introspector.findPolymorphicTypeInfo(config, it) }
-        val target: Class<*>
-        val resolved = if (propTypeId != null) {
-            if (propTypeId.idType != JsonTypeInfo.Id.NAME) return emptyList()
-            val declared = member.type
-            val base = if (declared.isContainerType || declared.isReferenceType) declared.contentType else declared
-            target = base.rawClass
-            config.subtypeResolver.collectAndResolveSubtypesByTypeId(config, member, base)
-        } else if (!subtype && !content) {
-            target = type
-            val annotated = config.classIntrospectorInstance()
-                .introspectClassAnnotations(StateJson.mapper.constructType(type))
-            if (introspector.findPolymorphicTypeInfo(config, annotated)?.idType != JsonTypeInfo.Id.NAME) {
-                return emptyList()
-            }
-            config.subtypeResolver.collectAndResolveSubtypesByTypeId(config, annotated)
-        } else {
-            return emptyList()
-        }
-        return resolved
-            .filter { target.isAssignableFrom(it.type) }
-            .groupBy({ it.type }, { it.name })
-            .mapNotNull { (sub, names) ->
-                val ids = names.filterNotNull().distinct()
-                if (ids.size > 1) {
-                    "$path (${sub.name}): Wow's JSON reads it under more than one type id " +
-                        "(${ids.joinToString(", ")}), and a schema describes only the one it writes: " +
-                        "give it one name in @JsonSubTypes.Type or @JsonTypeName without names " +
-                        "(for stored events use @Revision and @Upgrade; for state use a state revision)"
-                } else {
-                    null
-                }
-            }
-    }
+    ): List<String> = TypeIds.multiTypeIdProblemsFor(type, member, path, subtype, content)
 
     /**
      * Where the [roots], the classes a fragment refers to, hold a polymorphic type no schema can describe

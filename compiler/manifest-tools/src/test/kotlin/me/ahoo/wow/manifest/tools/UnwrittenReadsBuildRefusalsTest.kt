@@ -88,11 +88,17 @@ class UnwrittenReadsBuildRefusalsTest {
             WmChain::class.java,
             WmDeep::class.java,
             GtThroughArray::class.java,
-            UpGrowArray::class.java,
         ).forEach { type ->
             assertThrows<IllegalStateException> { onSmallStack(type) { complete(command = type) } }
             assertThrows<IllegalStateException> { onSmallStack(type) { complete(event = type) } }
         }
+        val grow = UpGrowArray::class.java
+        val expectedAbstractRefusal =
+            "Wow's JSON writes a value held as ${grow.name}, an abstract class with no type id"
+        assertThrows<IllegalStateException> { onSmallStack(grow) { complete(command = grow) } }
+            .message.orEmpty().assert().contains(expectedAbstractRefusal)
+        assertThrows<IllegalStateException> { onSmallStack(grow) { complete(event = grow) } }
+            .message.orEmpty().assert().contains(expectedAbstractRefusal)
         listOf(UpGrowRaw::class.java, UpGrowArrayList::class.java).forEach { type ->
             assertThrows<StackOverflowError> { onSmallStack(type) { complete(command = type) } }
             assertThrows<StackOverflowError> { onSmallStack(type) { complete(event = type) } }

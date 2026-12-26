@@ -17,6 +17,7 @@ import me.ahoo.wow.api.annotation.Access
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.tools.model.DescribedClass
+import me.ahoo.wow.manifest.tools.model.OverriddenMembers
 import me.ahoo.wow.manifest.tools.model.WrittenShapes
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.introspect.AnnotatedMethod

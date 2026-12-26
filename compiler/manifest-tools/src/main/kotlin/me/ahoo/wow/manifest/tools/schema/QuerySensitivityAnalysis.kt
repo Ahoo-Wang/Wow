@@ -17,7 +17,10 @@ import me.ahoo.wow.api.query.annotation.MaskStrategy
 import me.ahoo.wow.api.query.annotation.Sensitive
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.api.wire.WireNames
+import me.ahoo.wow.manifest.tools.model.Declared
+import me.ahoo.wow.manifest.tools.model.OverriddenMember
 import me.ahoo.wow.manifest.tools.model.ValueMember
+import me.ahoo.wow.manifest.tools.model.agreed
 import me.ahoo.wow.manifest.tools.model.sensitivesOf
 import me.ahoo.wow.manifest.tools.schema.QueryFieldKeywords.Companion.PLATFORM_PACKAGES
 import me.ahoo.wow.manifest.tools.schema.QueryFieldKeywords.Companion.TYPES

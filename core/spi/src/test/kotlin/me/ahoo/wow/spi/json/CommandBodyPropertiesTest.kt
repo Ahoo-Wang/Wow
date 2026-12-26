@@ -149,11 +149,27 @@ class CommandBodyPropertiesTest {
         names(CommandBodyJson.tree(ClassIncluded("", ""))).assert().containsExactly("kept")
     }
 
+    class ConflictingGetters(private val value: String) {
+        @JsonProperty("dup")
+        fun first(): String = value
+
+        @JsonProperty("dup")
+        fun second(): String = value
+    }
+
     @Test
     fun `a class no bean serializer writes should have no inclusions`() {
         listOf(Code::class.java, OwnWritten::class.java, Valued::class.java, String::class.java).forEach { type ->
             inclusionsOf(type).assert().describedAs(type.simpleName).isEmpty()
         }
+    }
+
+    @Test
+    fun `a failing serializer lookup should clear caches and leave subsequent lookups healthy`() {
+        org.junit.jupiter.api.assertThrows<RuntimeException> {
+            inclusionsOf(ConflictingGetters::class.java)
+        }
+        inclusionsOf(Included::class.java)["pin"].assert().isEqualTo(JsonInclude.Include.NON_EMPTY)
     }
 
     private fun inclusionsOf(type: Class<*>): Map<String, JsonInclude.Include> =
