@@ -192,7 +192,7 @@ internal object SchemaWords {
      * annotations.
      */
     private fun candidateAnnotations(member: MemberScope<*, *>): Sequence<List<Annotation>> {
-        val getter = getterOf(member) ?: return sequenceOf(ownAnnotations(member, null))
+        val getter = KotlinMembers.getterOf(member) ?: return sequenceOf(ownAnnotations(member, null))
         val declaring = member.declaringType.erasedType
         val target = member.declarationDetails.schemaTargetType.erasedType
         val propertyName = KotlinMembers.nameOf(member)
@@ -205,17 +205,6 @@ internal object SchemaWords {
                 memberAnnotationsOf(type, getter.name, fieldName, propertyName)
             }
         }
-    }
-
-    /**
-     * The getter or Java record component accessor of [member]'s property; null for a field without one.
-     */
-    private fun getterOf(member: MemberScope<*, *>): Method? = when (member) {
-        is FieldScope -> KotlinMembers.getterOf(member)
-            ?: member.declaringType.erasedType.takeIf(Class<*>::isRecord)
-                ?.let { OverriddenMembers.getterAmong(it.declaredMethods.asList(), member.declaredName) }
-
-        else -> KotlinMembers.getterOf(member)
     }
 
     /**

@@ -49,10 +49,14 @@ internal object KotlinMembers {
     /**
      * The getter of [member]'s property: a Kotlin field's, through Kotlin reflection, which knows a mangled name (a
      * property of a value class's type: `getPhone-eZjBDos`) where a bean name would find a supertype's getter or
-     * none; a Java field's by its bean name (`getPhone`); a getter's own. Null for a field without a getter.
+     * none; a Java record component's canonical accessor (`phone`); a Java bean field's getter (`getPhone`); a
+     * getter's own. Null for a field without a getter.
      */
     fun getterOf(member: MemberScope<*, *>): Method? = if (member is FieldScope) {
-        propertyOf(member)?.javaGetter ?: member.findGetter()?.rawMember
+        propertyOf(member)?.javaGetter
+            ?: member.declaringType.erasedType.takeIf(Class<*>::isRecord)
+                ?.recordComponents?.firstOrNull { it.name == member.declaredName }?.accessor
+            ?: member.findGetter()?.rawMember
     } else {
         (member as MethodScope).rawMember
     }
