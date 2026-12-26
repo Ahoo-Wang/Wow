@@ -53,6 +53,12 @@ internal class WorkerStarts(
     /** Node-wide instant-start search permits shared across runtimes; null falls back to [options]. */
     startSearches: Semaphore? = null,
 ) {
+    /** Whether [source] can trim its oldest records (topics, not the context's event log). */
+    private val canTrim: Boolean get() = source.topic != null
+
+    private fun isFirstRead(asked: Checkpoint?, standing: Checkpoint?): Boolean =
+        canTrim && asked != null && asked == standing
+
     /** Per partition, the sequence up to which the log holds imported history ([cutover]); 0 for none. */
     private val importedThrough = ConcurrentHashMap<Int, Long>()
 
@@ -238,15 +244,23 @@ internal class WorkerStarts(
         val first = immediate.filter { it.saved == null }.mapNotNull { it.takenOver ?: told[it.subscription.name] }
         val pending = deferred.mapNotNull { it.takenOver ?: told[it.subscription.name] }.associateBy { it.subscription }
         val saved = (immediate.mapNotNull { it.saved } + begin(first)).associateBy { it.subscription }
-        val firstReads = buildSet {
-            for ((name, asked) in told) {
-                if (saved[name] == asked) {
-                    add(name)
+        val firstReads = if (!canTrim) {
+            emptySet()
+        } else {
+            buildSet {
+                for ((name, asked) in told) {
+                    if (saved[name] == asked) {
+                        add(name)
+                    }
                 }
             }
         }
-        val pendingFirstReads = deferred.filter { it.takenOver == null && it.subscription.name in told }
-            .mapTo(HashSet()) { it.subscription.name }
+        val pendingFirstReads = if (!canTrim) {
+            emptySet()
+        } else {
+            deferred.filter { it.takenOver == null && it.subscription.name in told }
+                .mapTo(HashSet()) { it.subscription.name }
+        }
         return Standing(saved, pending, firstReads, pendingFirstReads)
     }
 
@@ -354,7 +368,7 @@ internal class WorkerStarts(
         workers.forEach { worker ->
             val name = worker.subscription.name
             val checkpoint = standing.getValue(name)
-            val firstRead = name in fresh && checkpoint in attempted[name].orEmpty()
+            val firstRead = canTrim && name in fresh && checkpoint in attempted[name].orEmpty()
             moveWorkerTo(run, worker, partition, checkpoint, firstRead)
         }
         return standing
@@ -411,12 +425,11 @@ internal class WorkerStarts(
         val parked = run.parked.parkedIn(subscription, partitions)
         return loaded.mapValues { (partition, pair) ->
             val start = pair.first ?: standing[partition]
-            val firstRead = askedFresh[partition]?.let { it == start } == true
             WorkerStart(
                 subscription,
                 start,
                 parked[partition].orEmpty(),
-                firstRead = firstRead,
+                firstRead = isFirstRead(askedFresh[partition], start),
                 search = search.takeIf { start == null },
             )
         }

@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.kafka
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterIsInstance
@@ -26,9 +27,9 @@ import me.ahoo.wow.spi.transport.AdvancedTo
 import me.ahoo.wow.spi.transport.OffsetGapPolicy
 import me.ahoo.wow.spi.transport.ReadPosition
 import me.ahoo.wow.spi.transport.SourceGap
-import me.ahoo.wow.spi.transport.SourceGapException
 import me.ahoo.wow.spi.transport.SourceMessage
 import me.ahoo.wow.spi.transport.TopicMessage
+import me.ahoo.wow.spi.transport.TruncatedPartitionException
 import org.apache.kafka.clients.CommonClientConfigs
 import org.apache.kafka.clients.admin.RecordsToDelete
 import org.apache.kafka.clients.producer.KafkaProducer
@@ -170,22 +171,32 @@ class KafkaTruncationAndAdvanceTest {
                     }
                 }.exceptionOrNull()
             }
-            val healthy = withTimeout(15.seconds) {
-                source.read(topic, 1, ReadPosition.First.of(0L)).filterIsInstance<SourceMessage>().take(1).toList()
+            val firstSeen = CompletableDeferred<Unit>()
+            val healthy = async {
+                withTimeout(15.seconds) {
+                    val received = ArrayList<SourceMessage>()
+                    source.read(topic, 1, ReadPosition.First.of(0L)).filterIsInstance<SourceMessage>().take(2)
+                        .collect { msg ->
+                            received += msg
+                            if (received.size == 1) firstSeen.complete(Unit)
+                        }
+                    received
+                }
             }
-            healthy.single().offset.assert().isEqualTo(0L)
-            String(healthy.single().value).assert().isEqualTo("p1-0")
-            // Partition 1 keeps delivering live messages even while partition 0 fails epoch validation.
+            withTimeout(15.seconds) { firstSeen.await() }
+            // Partition 1 keeps delivering live messages on the same shared consumer while p0 fails epoch validation.
             producer.send(topic, TopicMessage.of("k1", "p1-1".toByteArray(), partition = 1))
-            val next = withTimeout(15.seconds) {
-                source.read(topic, 1, ReadPosition.Resume.of(1L, leaderEpoch = healthy.single().leaderEpoch))
-                    .filterIsInstance<SourceMessage>().take(1).toList().single()
-            }
-            next.offset.assert().isEqualTo(1L)
-            String(next.value).assert().isEqualTo("p1-1")
-            // Partition 0 fails with SourceGapException (broker returns epoch 0 < 99 or truncation), never stalling p1.
+            val messages = healthy.await()
+            messages.map { it.offset to String(it.value) }.assert().containsExactly(0L to "p1-0", 1L to "p1-1")
+            // Real broker KIP-320 validation throws LogTruncationException -> TruncatedPartitionException on p0 alone,
+            // leaving healthy sibling partition 1 delivering live records on the same SharedTopicConsumer.
             val failure = bad.await()
-            failure.assert().isInstanceOf(SourceGapException::class.java)
+            failure.assert().isInstanceOf(TruncatedPartitionException::class.java)
+            (failure as TruncatedPartitionException).let {
+                it.partition.assert().isEqualTo(0)
+                it.offset.assert().isEqualTo(1L)
+                it.leaderEpoch.assert().isEqualTo(99)
+            }
         }
     }
 

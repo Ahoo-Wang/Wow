@@ -371,6 +371,13 @@ internal class SharedTopicConsumer(
             val reader = assigned[tp.partition()] ?: return@mapNotNull null
             val failedOffset = fetchOffsets[tp]
             if (failedOffset != null && failedOffset != reader.next) {
+                logger.warn(
+                    "Ignoring stale LogTruncationException on {} partition {} at offset {} (reader is at {}).",
+                    topic,
+                    reader.partition,
+                    failedOffset,
+                    reader.next,
+                )
                 return@mapNotNull null
             }
             val divergedAt = divergent[tp]?.offset()

@@ -172,7 +172,9 @@ class Checkpoint @InternalWowApi constructor(
 
         /**
          * The checkpoint resulting from saving [next] over [stored], or null when [next] does not move forward or is
-         * fenced by a lower [Checkpoint.leaderEpoch]. Preserves [stored]'s leader epoch when [next] carries none.
+         * fenced by a lower [Checkpoint.leaderEpoch]. A strictly higher position replaces [Checkpoint.leaderEpoch]
+         * (including clearing it to null after a retention gap); at the same position, a higher non-null epoch
+         * advances [stored]'s.
          */
         @InternalWowApi
         fun advance(stored: Checkpoint?, next: Checkpoint): Checkpoint? {
@@ -185,10 +187,10 @@ class Checkpoint @InternalWowApi constructor(
             if (next.position < stored.position) {
                 return null
             }
-            val mergedEpoch = next.leaderEpoch ?: stored.leaderEpoch
-            val moved = next.position > stored.position ||
-                (next.position == stored.position && mergedEpoch != stored.leaderEpoch)
-            return if (moved) Checkpoint(next.subscription, next.partition, next.position, mergedEpoch) else null
+            if (next.position > stored.position) {
+                return next
+            }
+            return if (next.leaderEpoch != null && next.leaderEpoch != stored.leaderEpoch) next else null
         }
 
         /**

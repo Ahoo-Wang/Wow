@@ -286,7 +286,6 @@ internal class SubscriptionWorker(
     /** The [ReadPosition] this worker reads from next. */
     fun readPosition(): ReadPosition = synchronized(this) { readCursor.readPosition() }
 
-    /** Marks whether the worker's current position is a freshly placed first read. */
     /** Adopts [position], [leaderEpoch], and [firstRead] under the monitor (including same-offset epoch updates). */
     fun adoptCheckpoint(position: Long, leaderEpoch: Int?, firstRead: Boolean) = synchronized(this) {
         readCursor.adopt(position, leaderEpoch, firstRead)

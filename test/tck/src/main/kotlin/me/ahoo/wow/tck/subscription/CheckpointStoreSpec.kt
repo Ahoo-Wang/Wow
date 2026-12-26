@@ -326,11 +326,15 @@ abstract class CheckpointStoreSpec {
         store.save(group, Checkpoint.of("projection", 0, 12, leaderEpoch = 5))
         store.loadCheckpoint(group, "projection", 0).assert().isEqualTo(Checkpoint.of("projection", 0, 15, 3))
 
-        // Advancing position with null epoch preserves the stored leader epoch.
+        // Same position with null epoch leaves the stored leader epoch untouched.
+        store.save(group, Checkpoint.of("projection", 0, 15, leaderEpoch = null))
+        store.loadCheckpoint(group, "projection", 0).assert().isEqualTo(Checkpoint.of("projection", 0, 15, 3))
+
+        // Strictly higher position with null epoch advances position and clears the stale leader epoch (e.g. SourceGap).
         store.save(group, Checkpoint.of("projection", 0, 20, leaderEpoch = null))
-        store.loadCheckpoint(group, "projection", 0).assert().isEqualTo(Checkpoint.of("projection", 0, 20, 3))
-        store.list(group).assert().containsExactly(Checkpoint.of("projection", 0, 20, 3))
-        store.list(group, "projection").assert().containsExactly(Checkpoint.of("projection", 0, 20, 3))
+        store.loadCheckpoint(group, "projection", 0).assert().isEqualTo(Checkpoint.of("projection", 0, 20, null))
+        store.list(group).assert().containsExactly(Checkpoint.of("projection", 0, 20, null))
+        store.list(group, "projection").assert().containsExactly(Checkpoint.of("projection", 0, 20, null))
     }
 
     @Test
@@ -353,7 +357,7 @@ abstract class CheckpointStoreSpec {
             listOf(
                 Checkpoint.of("projection", 0, 50, leaderEpoch = 1), // fenced by lower epoch 1 < 2
                 Checkpoint.of("projection", 1, 5, leaderEpoch = 0), // records epoch 0 at same position
-                Checkpoint.of("saga", 0, 8, leaderEpoch = null), // moves forward, keeps epoch 1
+                Checkpoint.of("saga", 0, 8, leaderEpoch = null), // moves forward, clears stale epoch 1
                 Checkpoint.of("saga", 1, 4, leaderEpoch = 2), // duplicate key: first sets (4, 2)
                 Checkpoint.of("saga", 1, 9, leaderEpoch = 1), // duplicate key: fenced by epoch 2
                 Checkpoint.of("saga", 1, 6, leaderEpoch = 3), // duplicate key: advances to (6, 3)
@@ -361,10 +365,10 @@ abstract class CheckpointStoreSpec {
         )
         store.loadCheckpoint(group, "projection", 0).assert().isEqualTo(Checkpoint.of("projection", 0, 10, 2))
         store.loadCheckpoint(group, "projection", 1).assert().isEqualTo(Checkpoint.of("projection", 1, 5, 0))
-        store.loadCheckpoint(group, "saga", 0).assert().isEqualTo(Checkpoint.of("saga", 0, 8, 1))
+        store.loadCheckpoint(group, "saga", 0).assert().isEqualTo(Checkpoint.of("saga", 0, 8, null))
         store.loadCheckpoint(group, "saga", 1).assert().isEqualTo(Checkpoint.of("saga", 1, 6, 3))
         store.list(group, "saga").assert().containsExactlyInAnyOrder(
-            Checkpoint.of("saga", 0, 8, 1),
+            Checkpoint.of("saga", 0, 8, null),
             Checkpoint.of("saga", 1, 6, 3),
         )
     }

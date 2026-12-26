@@ -203,7 +203,7 @@ broker 当时没有给出主题 id 时保存的检查点不带代：即分组 `t
 
 ### 手工挪动或删除检查点 {#move-or-drop-a-checkpoint-by-hand}
 
-谁也不要手工改写 Wow 的表：所有保证都以此为前提。这里只要一个条件写错，就会略过一段日志，或让 Saga 与 Reactor 重做一遍。但有三种情形会让订阅停住，又没有别的出路：[leader epoch 回退](#reading-other-contexts-streams)、[检查点没有主题 id](#checkpoints-of-no-incarnation)、[日志恢复到了检查点之前](./backup#when-checkpoints-are-ahead-of-the-log)。文档只为这三种给出语句，到 10.1.0 有了取代它们的运维命令为止（[#8879](https://github.com/Ahoo-Wang/Wow/issues/8879)）。每一种都这样做：
+谁也不要手工改写 Wow 的表：所有保证都以此为前提。这里只要一个条件写错，就会略过一段日志，或让 Saga 与 Reactor 重做一遍。但有四种情形会让订阅停住，又没有别的出路：[leader epoch 回退](#reading-other-contexts-streams)、[broker 日志截断（`TruncatedPartitionException`）](#reading-other-contexts-streams)、[检查点没有主题 id](#checkpoints-of-no-incarnation)、[日志恢复到了检查点之前](./backup#when-checkpoints-are-ahead-of-the-log)。文档只为这四种给出语句，到 10.1.0 有了取代它们的运维命令为止（[#8879](https://github.com/Ahoo-Wang/Wow/issues/8879)）。每一种都这样做：
 
 1. **停下服务的所有节点。** 仍在运行的节点会用自己的位置盖掉你改的。
 2. **导出该服务的检查点**，并保存好这个文件：别处没有记录每个订阅读到了哪里。PostgreSQL 上，在 `psql` 里执行 `\copy (SELECT * FROM wow_checkpoint WHERE service = '<service>') TO 'wow_checkpoint.csv' CSV HEADER`。MongoDB 上执行 `mongoexport --uri "<uri>" --db "<database>" --collection wow_checkpoint --query '{"service": "<service>"}' --out wow_checkpoint.json`。

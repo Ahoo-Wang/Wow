@@ -453,6 +453,9 @@
         "position" : {
           "$numberLong" : "42"
         }
+      },
+      "$unset" : {
+        "leader_epoch" : ""
       }
     },
     "checkpoint_epoch_filter" : {

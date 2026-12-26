@@ -287,9 +287,10 @@ private fun movedReason(topic: String, parked: ParkedAggregate, now: Int): Strin
 
 /**
  * Re-scans [partition] of [topic] from [fromPosition] to before [end] for [parked]'s aggregate, requiring the exact
- * parked record at [fromPosition] to still be present before decoding or version filtering. Any missing starting
- * offset (compaction, retention, truncation), [SourceGap], or [SourceGapException] fails with [UnrecoverableException]
- * so [ParkedRetryRun] marks the entry skip-only instead of silently dropping it.
+ * parked record at [fromPosition] to still be present before decoding or version filtering. A missing starting offset
+ * (compaction, retention, or truncation affecting [fromPosition]), [SourceGap], or [SourceGapException] proving
+ * [fromPosition] is lost fails with [UnrecoverableException] so [ParkedRetryRun] marks the entry skip-only instead of
+ * silently dropping it; mid-scan gaps past an intact [fromPosition] are rethrown as retriable.
  */
 @Suppress("LongParameterList")
 internal fun topicRetryEntries(

@@ -360,7 +360,11 @@ class PostgresCheckpointStore(
          * order and its group's three columns: a plain update, which locks the rows it moves and no other.
          */
         val MOVE = """
-            UPDATE $TABLE AS c SET position = v.position, leader_epoch = COALESCE(v.leader_epoch, c.leader_epoch)
+            UPDATE $TABLE AS c SET
+                position = v.position,
+                leader_epoch = CASE WHEN c.position < v.position
+                    THEN v.leader_epoch
+                    ELSE COALESCE(v.leader_epoch, c.leader_epoch) END
             FROM unnest(?::text[], ?::integer[], ?::bigint[], ?::integer[]) AS v(subscription, partition, position, leader_epoch)
             WHERE c.service = ? AND c.lease_group = ? AND c.incarnation = ?
                 AND c.subscription = v.subscription AND c.partition = v.partition

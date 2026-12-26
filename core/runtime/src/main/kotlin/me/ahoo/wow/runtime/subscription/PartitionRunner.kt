@@ -40,11 +40,14 @@ import kotlin.time.TimeSource
  * Reads one partition once for every subscription of the group (shared tail).
  *
  * The shared tail fans each entry out to the *joined* workers, in sequence order, and records it as `head`. A worker
- * whose cursor is behind `head` cannot join: it reads the partition itself from its own cursor (catch-up) and joins
- * once its cursor reaches `head`. The check and the join happen under `lock`, which the shared tail also holds while
- * it fans an entry out and moves `head`, so the first entry the shared tail fans to a newly joined worker is the one
- * right after `head`: nothing is skipped. An entry the worker already took (its cursor may be past `head`) is dropped
- * by the worker, so nothing is taken twice.
+ * whose read position does not match `head` (behind in offset, or differing in first-read mode or leader epoch — a
+ * separate tail for [me.ahoo.wow.spi.transport.ReadPosition.First] vs [me.ahoo.wow.spi.transport.ReadPosition.Resume]
+ * on topics is intentional so a first read is never tied to a resuming worker's gap or truncation stop) cannot join:
+ * it reads the partition itself from its own cursor (catch-up) and joins once its read position matches `head` (or
+ * advances `head` when ahead and no worker is joined). The check and the join happen under `lock`, which the shared
+ * tail also holds while it fans an entry out and moves `head`, so the first entry the shared tail fans to a newly
+ * joined worker is the one right after `head`: nothing is skipped. An entry the worker already took is dropped by the
+ * worker, so nothing is taken twice.
  *
  * A joined worker without room for the next entry is detached rather than waited for, so one slow subscription never
  * holds up the others; it catches up on its own and joins again. In the steady state every worker is joined and the
@@ -199,7 +202,7 @@ internal class PartitionRunner(
         }
     }
 
-    /** Adds [worker] to a running partition: it joins at once if it is not behind, otherwise it catches up first. */
+    /** Adds [worker] to a running partition: it joins at once if its read position matches `head`, else catches up. */
     fun attach(worker: SubscriptionWorker, place: (suspend () -> Unit)? = null) {
         workers += worker
         catchUp(worker, place)
@@ -401,7 +404,7 @@ internal class PartitionRunner(
         readers.launchWorker("catch-up of ${worker.subscription.name} in partition $partition") {
             opened.await()
             prepare(worker)
-            // Joins without reading when the worker is not behind.
+            // Joins without reading when the worker's read position matches `head`.
             retryForever(
                 options.readRetry,
                 { "read partition $partition for ${worker.subscription.name} to catch up" },

@@ -327,7 +327,7 @@ class MongoCheckpointStore(
     }
 
     private fun advanceUpdate(position: Long, leaderEpoch: Int?): Bson = if (leaderEpoch == null) {
-        Updates.set(POSITION, position)
+        Updates.combine(Updates.set(POSITION, position), Updates.unset(LEADER_EPOCH))
     } else {
         Updates.combine(Updates.set(POSITION, position), Updates.set(LEADER_EPOCH, leaderEpoch))
     }

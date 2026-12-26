@@ -406,7 +406,7 @@ class TypedReadPositionAndCompactionTest {
         }
 
     @Test
-    fun `SourceGap clears stale pre-gap leaderEpoch in memory and avoids persisting stale epoch across restart`():
+    fun `SourceGap clears stale epoch in checkpoint so earliest to fail restart succeeds on empty partition`():
         Unit = runBlocking {
         val topics = InMemoryTopics(1, OffsetGapPolicy.EARLIEST).also { it.create(ORDER_TOPIC, 1) }
         topics.setLeaderEpoch(ORDER_TOPIC, 0, 5)
@@ -434,18 +434,92 @@ class TypedReadPositionAndCompactionTest {
 
         val first = startRuntime()
         first.start(setOf(0))
-        eventually { first.progressOf.positions().singleOrNull()?.watermark == 6L }
+        // Checkpoint advances to (6, null): clears stale epoch 5 even on an emptied partition.
+        eventually { checkpoints.loadCheckpoint(group, "board", 0) == Checkpoint.of("board", 0, 6L, null) }
         first.stop()
-        // Checkpoint store must NOT have persisted poisoned (6, epoch=5).
-        checkpoints.loadCheckpoint(group, "board", 0).assert().isEqualTo(Checkpoint.of("board", 0, 1L, 5))
 
-        // Restarting succeeds without false TruncatedPartitionException and persists the new epoch once a record arrives.
+        // Switching back to FAIL on the emptied partition succeeds without OffsetGap or false TruncatedPartition!
+        topics.offsetGap = OffsetGapPolicy.FAIL
         val second = startRuntime()
         second.start(setOf(0))
         eventually { second.progressOf.positions().singleOrNull()?.watermark == 6L }
         topics.publish(orderRecord("after-gap", 1))
         eventually { handled == listOf("after-gap") }
         eventually { checkpoints.loadCheckpoint(group, "board", 0) == Checkpoint.of("board", 0, 7L, 6) }
+    }
+
+    @Test
+    fun `SourceGap after a held command lane saves the cleared-epoch checkpoint and does not deadlock`(): Unit =
+        runBlocking {
+            val topics = InMemoryTopics(1, OffsetGapPolicy.EARLIEST).also { it.create(CMD_TOPIC, 1) }
+            val ref = ITEM.ref("t", "x-1")
+            val c1Wire = ClusterCodec.wire("stock.item.Reserve", Command("c-1", "r-1", ref, Reserve(1)))
+            val c2Wire = ClusterCodec.wire("stock.item.Reserve", Command("c-2", "r-2", ref, Reserve(2)))
+            val c1 = CommandMessages.command(c1Wire, 0)
+            val c2 = CommandMessages.command(c2Wire, 0)
+            val source = object : PartitionedSource by topics {
+                override suspend fun incarnation(topic: String): String = "inc-1"
+
+                override fun read(topic: String, partition: Int, from: ReadPosition, until: Long?): Flow<SourceSignal> =
+                    flow {
+                        if (from.offset == 0L) {
+                            emit(me.ahoo.wow.spi.transport.SourceMessage.of(0L, c1.key, c1.headers, c1.value, 5))
+                            emit(SourceGap.of(1L, 10L))
+                            emit(me.ahoo.wow.spi.transport.SourceMessage.of(10L, c2.key, c2.headers, c2.value, 6))
+                        }
+                    }
+            }
+            val checkpoints = InMemoryCheckpointStore()
+            val group = CheckpointGroup.of(LeaseGroup.of("svc", "intake:stock"), "inc-1")
+            val handled = CopyOnWriteArrayList<String>()
+            val sub = Subscription.messages("intake", "stock") { entry ->
+                handled += entry.stream.commandId
+                if (entry.stream.commandId == "c-1") {
+                    me.ahoo.wow.runtime.subscription.HandledEntry.UNRECORDED
+                } else {
+                    me.ahoo.wow.runtime.subscription.HandledEntry.NOTHING
+                }
+            }
+            val runtime = SubscriptionRuntime(
+                group,
+                MessageEntries.commands(CMD_TOPIC, source, 1, incarnation = { "inc-1" }),
+                checkpoints,
+                InMemoryFailureLedger(),
+                listOf(sub),
+                testOptions(),
+            ).also { started += it }
+            runtime.start(setOf(0))
+            eventually { handled == listOf("c-1", "c-2") }
+            eventually { checkpoints.loadCheckpoint(group, "intake", 0) == Checkpoint.of("intake", 0, 11L, 6) }
+        }
+
+    @Test
+    fun `new EventLog subscription shares the single shared tail on an idle partition`(): Unit = runBlocking {
+        val log = me.ahoo.wow.kernel.memory.InMemoryEventLog(1)
+        val tailCalls = java.util.concurrent.atomic.AtomicInteger()
+        val countingLog = object : me.ahoo.wow.spi.log.EventLog by log {
+            override fun tail(partition: Int, after: Long?) = log.tail(partition, after).also {
+                tailCalls.incrementAndGet()
+            }
+        }
+        val checkpoints = InMemoryCheckpointStore()
+        val group = CheckpointGroup.of(LeaseGroup.of("svc", "log:sales"))
+        checkpoints.saveAll(group, listOf(Checkpoint.of("existing", 0, 0L)))
+        val existing = Subscription("existing", SubscriptionFilter("sales"), StartFrom.BEGINNING) {}
+        val added = Subscription("added", SubscriptionFilter("sales"), StartFrom.BEGINNING) {}
+        val runtime = SubscriptionRuntime(
+            group,
+            me.ahoo.wow.runtime.subscription.LogSource(countingLog),
+            checkpoints,
+            InMemoryFailureLedger(),
+            listOf(existing, added),
+            testOptions(),
+        ).also { started += it }
+        runtime.start(setOf(0))
+        eventually { runtime.progressOf.reading().size == 2 && tailCalls.get() >= 1 }
+        // Give any stray catch-up coroutine a chance to run: only the single shared tail should have been opened.
+        kotlinx.coroutines.delay(50)
+        tailCalls.get().assert().isEqualTo(1)
     }
 
     @Test
