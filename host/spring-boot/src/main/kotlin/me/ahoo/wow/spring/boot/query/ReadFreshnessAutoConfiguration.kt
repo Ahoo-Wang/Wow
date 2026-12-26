@@ -16,8 +16,10 @@ package me.ahoo.wow.spring.boot.query
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.read.FreshnessSignal
+import me.ahoo.wow.query.backend.QueryBindings
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetSources
+import me.ahoo.wow.query.dataset.RoutingDatasetBindings
 import me.ahoo.wow.query.freshness.ReadFreshnessSource
 import me.ahoo.wow.query.store.StoreQueries
 import me.ahoo.wow.runtime.freshness.ReadFreshnessSampler
@@ -59,6 +61,7 @@ class ReadFreshnessAutoConfiguration {
     fun wowReadFreshnessSampler(
         node: ServiceNode,
         backends: HostBackends,
+        datasets: ObjectProvider<HostDatasetBindings>,
         providedSinks: ObjectProvider<ProvidedSinks>,
         sinkCheckpoints: ObjectProvider<SinkCheckpoints>,
     ): ReadFreshnessSampler {
@@ -74,10 +77,13 @@ class ReadFreshnessAutoConfiguration {
             extraSubscriptions = { type ->
                 val fromProvided = providedSinks.ifAvailable?.subscriptionsOf(type).orEmpty()
                 val checkpoints = sinkCheckpoints.ifAvailable
+                val datasetTypes = (datasets.ifAvailable?.bindings as? RoutingDatasetBindings)
+                    ?.providers?.keys.orEmpty()
+                val sinkTypes = (WATCHED_SINK_TYPES + datasetTypes).distinct()
                 val fromCheckpoints = if (checkpoints == null) {
                     emptyList()
                 } else {
-                    WATCHED_SINK_TYPES.mapNotNull { sinkType ->
+                    sinkTypes.mapNotNull { sinkType ->
                         checkpoints.processorOf(type, sinkType)?.let { "$it.${type.name}" }
                     }
                 }
@@ -152,12 +158,24 @@ private class HostReadFreshnessSource(
     private val sinkCheckpoints: ObjectProvider<SinkCheckpoints>,
 ) : ReadFreshnessSource {
     override fun snapshots(type: AggregateType): FreshnessSignal {
-        val storeName = snapshots.ifAvailable?.storeOf(type) ?: backends.querySnapshotStoreOf(type)?.name
+        val backend = snapshots.ifAvailable
+        val storeName = if (backend != null) {
+            // Custom application QueryBindings<AggregateType> has no host route -> fail closed to UNKNOWN.
+            backend.storeOf(type) ?: return FreshnessSignal.UNKNOWN
+        } else {
+            backends.querySnapshotStoreOf(type)?.name ?: return FreshnessSignal.UNKNOWN
+        }
         return sampler.snapshots(type, storeName)
     }
 
     override fun events(type: AggregateType): FreshnessSignal {
-        val eventStore = events.ifAvailable?.storeOf(type)
+        val backend = events.ifAvailable
+        val eventStore = if (backend != null) {
+            // Custom application EventQueryBackend has no host route -> fail closed to UNKNOWN.
+            backend.storeOf(type) ?: return FreshnessSignal.UNKNOWN
+        } else {
+            null
+        }
         val logStore = backends.layout?.logStoreOf(type)
             ?: node.contexts[type.context]?.logGroups?.firstOrNull { type in it.types }?.store
         if (eventStore != null && logStore != null && eventStore != logStore) {
@@ -169,11 +187,36 @@ private class HostReadFreshnessSource(
     }
 
     override fun dataset(dataset: QueryDataset): FreshnessSignal {
-        val sources = datasets.ifAvailable?.bindings as? QueryDatasetSources ?: return FreshnessSignal.UNKNOWN
-        val aggregate = sources.sourceOf(dataset)?.aggregate ?: return FreshnessSignal.UNKNOWN
-        val sinkType = dataset.backend ?: CLICKHOUSE_SINK
-        val processor = sinkCheckpoints.ifAvailable?.processorOf(aggregate, sinkType) ?: return FreshnessSignal.UNKNOWN
+        val bindings = datasets.ifAvailable?.bindings
+        val sinkType = sinkTypeOf(dataset, bindings)
+        val sources = bindings as? QueryDatasetSources
+        val mainAggregate = sources?.let { resolveSourceAggregate(it, dataset) }
+        val signals = ArrayList<FreshnessSignal>(1 + dataset.scope.accessSources.size + 1)
+        signals += mainAggregate?.let { sinkSignal(it, sinkType) } ?: FreshnessSignal.UNKNOWN
+        dataset.scope.access?.aggregate?.let { signals += sinkSignal(it, sinkType) }
+        dataset.scope.accessSources.forEach { source -> signals += sinkSignal(source.aggregate, sinkType) }
+        return FreshnessSignal.merge(signals)
+    }
+
+    private fun sinkSignal(aggregate: AggregateType, sinkType: String?): FreshnessSignal {
+        val resolvedType = sinkType ?: return FreshnessSignal.UNKNOWN
+        val processor = sinkCheckpoints.ifAvailable?.processorOf(aggregate, resolvedType)
+            ?: return FreshnessSignal.UNKNOWN
         return sampler.subscription(aggregate, "$processor.${aggregate.name}")
+    }
+
+    private fun sinkTypeOf(dataset: QueryDataset, bindings: QueryBindings<QueryDataset>?): String? {
+        dataset.backend?.let { return it }
+        if (bindings is RoutingDatasetBindings) {
+            return bindings.providers.keys.singleOrNull()
+        }
+        return CLICKHOUSE_SINK
+    }
+
+    private fun resolveSourceAggregate(sources: QueryDatasetSources, dataset: QueryDataset): AggregateType? = try {
+        sources.sourceOf(dataset)?.aggregate
+    } catch (_: IllegalArgumentException) {
+        null
     }
 
     private companion object {

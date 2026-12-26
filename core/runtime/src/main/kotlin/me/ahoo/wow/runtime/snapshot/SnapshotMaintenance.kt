@@ -161,6 +161,21 @@ class SnapshotMaintenance(
     /** The table records last seen, by store and aggregate type. */
     fun tables(): Map<Pair<String, AggregateType>, SnapshotTable> = tables.toMap()
 
+    /** Refreshes the cached table records read-only for standby freshness sampling without claiming or writing. */
+    internal suspend fun refreshTables() {
+        stored.forEach { (store, types) ->
+            val rebuilds = storeOf(store).rebuilds
+            types.forEach { type ->
+                val current = rebuilds.table(type)
+                if (current != null) {
+                    tables[store to type] = current
+                } else {
+                    tables.remove(store to type)
+                }
+            }
+        }
+    }
+
     /** Whether [table] is claimed for this node's `(stateRevision, accessSchema)` of [type]. */
     internal fun matchesModel(type: AggregateType, table: SnapshotTable): Boolean =
         table.revision == revisionOf(type) && table.accessSchema == accessSchemas.getValue(type)
