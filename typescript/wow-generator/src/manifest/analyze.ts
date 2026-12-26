@@ -347,7 +347,9 @@ function contextModel(
     })),
     subscriptions: [
       ...new Set(
-        (context.subscriptions ?? []).filter(isWaitHop).map(s => s.name),
+        (context.subscriptions ?? [])
+          .filter(isWaitHop)
+          .flatMap(s => [s.name, ...(s.handlers ?? []).map(h => h.name)]),
       ),
     ].sort(compareNames),
     aggregates: (context.aggregates ?? []).map(aggregate =>
@@ -368,10 +370,8 @@ function contextModel(
  * ended the wait, and a handler of both receipts is.
  */
 function isWaitHop(subscription: {
-  readonly rejected?: readonly string[];
-  readonly committed?: readonly string[];
+  readonly rejected?: readonly string[] | null;
+  readonly committed?: readonly string[] | null;
 }): boolean {
-  return (
-    subscription.rejected === undefined || subscription.committed !== undefined
-  );
+  return subscription.rejected == null || subscription.committed != null;
 }

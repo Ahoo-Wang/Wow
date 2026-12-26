@@ -252,6 +252,13 @@ export function checkNames(manifest: ManifestDocument): void {
           `The subscription ${JSON.stringify(subscription.name)} ${of}, a processor's name and a handler's joined by a dot,`,
         );
       }
+      for (const handler of subscription.handlers ?? []) {
+        if (!handler.name.split('.').every(isName)) {
+          refuseName(
+            `The handler ${JSON.stringify(handler.name)} of subscription ${JSON.stringify(subscription.name)} ${of}, a processor's name and a handler's joined by a dot,`,
+          );
+        }
+      }
     }
     for (const error of context.errors ?? []) {
       if (!isCode(error.code)) {
