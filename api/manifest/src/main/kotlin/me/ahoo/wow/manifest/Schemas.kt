@@ -134,6 +134,12 @@ class Schemas(val defs: Map<String, Any?>) {
 
     /** The `x-wow-class` binary class name addressed by [ref] (`#/$defs/<key>`), or `null` when absent. */
     fun classNameAt(ref: String): String? = at(ref)?.wow?.className
+
+    @InternalWowApi
+    companion object {
+        /** Shared empty [Schemas] view for wrapping standalone schema maps without `$defs`. */
+        val EMPTY: Schemas = Schemas(emptyMap())
+    }
 }
 
 /**
@@ -333,6 +339,3 @@ class Schema internal constructor(
         }
     }
 }
-
-/** Shared empty [Schemas] view for wrapping standalone schema maps without `$defs`. */
-internal val EmptySchemas: Schemas = Schemas(emptyMap())

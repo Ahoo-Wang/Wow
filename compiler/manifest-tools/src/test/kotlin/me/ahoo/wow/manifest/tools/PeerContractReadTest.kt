@@ -81,7 +81,7 @@ class PeerContractReadTest {
             as List<MutableMap<String, Any?>>
         aggregates.first()["ownership"] = "delegated"
         File(entry, PeerContracts.RESOURCE).apply { parentFile.mkdirs() }.writeText(mapper.writeValueAsString(tree))
-        contract.contexts.flatMap { PeerContracts.classesOf(it, contract.defs) }.distinct().forEach { binary ->
+        contract.contexts.flatMap { PeerContracts.classesOf(it, contract.schemas) }.distinct().forEach { binary ->
             File(entry, binary.replace('.', '/') + ".class").apply { parentFile.mkdirs() }.writeBytes(ByteArray(0))
         }
     }

@@ -16,9 +16,9 @@ package me.ahoo.wow.manifest.tools.schema
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.CommandRoutes
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.Schemas
 import me.ahoo.wow.manifest.SensitiveSchemas
 import me.ahoo.wow.manifest.copyWith
-import me.ahoo.wow.manifest.schemaClassName
 import me.ahoo.wow.manifest.tools.compat.Baseline
 import me.ahoo.wow.manifest.tools.generate.DeclaredSchemas
 import me.ahoo.wow.manifest.tools.generate.GenerationInputs
@@ -205,7 +205,7 @@ internal class SchemaIntrospector(
     }
 
     private fun stateClassOf(schemaRef: String, defs: Map<String, Any?>): Class<*> {
-        val binary = schemaClassName(schemaRef, defs) ?: Manifest.schemaKey(schemaRef)
+        val binary = Schemas(defs).classNameAt(schemaRef) ?: Manifest.schemaKey(schemaRef)
         return load(binary)
     }
 

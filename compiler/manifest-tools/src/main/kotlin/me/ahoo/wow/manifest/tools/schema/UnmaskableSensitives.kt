@@ -14,10 +14,10 @@
 package me.ahoo.wow.manifest.tools.schema
 
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.manifest.Additional
 import me.ahoo.wow.manifest.ContextManifest
-import me.ahoo.wow.manifest.Manifest
-import me.ahoo.wow.manifest.SchemaDialect
-import me.ahoo.wow.manifest.SchemaDialect.Role
+import me.ahoo.wow.manifest.Schema
+import me.ahoo.wow.manifest.Schemas
 import me.ahoo.wow.manifest.SensitiveSchemas
 import me.ahoo.wow.manifest.tools.codegen.ManifestPayload
 
@@ -47,9 +47,6 @@ import me.ahoo.wow.manifest.tools.codegen.ManifestPayload
 internal object UnmaskableSensitives {
     private const val REF = "\$ref"
     private const val PROPERTIES = "properties"
-    private val NESTED = SchemaShapes.CONTAINED.keys
-    private val BRANCHES = SchemaShapes.BRANCHES
-    internal val ALTERNATIVES = SchemaDialect.keywords(Role.ALTERNATIVE)
     private const val STATE = "state"
     private const val BODY = "body"
 
@@ -59,8 +56,9 @@ internal object UnmaskableSensitives {
 
     /** Where the payloads of [contexts] hold a sensitive value no query path names, each by its payload and path. */
     fun problems(contexts: List<ContextManifest>, defs: Map<String, Any?>): List<String> = buildList {
+        val schemas = Schemas(defs)
         ManifestPayload.of(contexts).forEach { payload ->
-            Walk(defs) { add("${payload.label}: $it") }.walk(mapOf(REF to payload.ref), payload.root)
+            Walk(schemas) { add("${payload.label}: $it") }.walk(schemas.of(mapOf(REF to payload.ref)), payload.root)
         }
     }.distinct()
 
@@ -76,9 +74,10 @@ internal object UnmaskableSensitives {
      * cycle of definitions, the path that closes it and a sensitive value its values hold.
      */
     fun recursions(contexts: List<ContextManifest>, defs: Map<String, Any?>): List<String> = buildList {
+        val schemas = Schemas(defs)
         ManifestPayload.of(contexts).forEach { payload ->
-            Cycles(defs, "the @Sensitive value", { sensitiveIn(defs, it) }) { add("${payload.label}: $it") }
-                .walk(mapOf(REF to payload.ref), payload.root)
+            Cycles(schemas, "the @Sensitive value", { sensitiveIn(schemas, it) }) { add("${payload.label}: $it") }
+                .walk(schemas.of(mapOf(REF to payload.ref)), payload.root)
         }
     }.distinct()
 
@@ -88,13 +87,14 @@ internal object UnmaskableSensitives {
      * read reaches below the recursion.
      */
     fun writeOnly(contexts: List<ContextManifest>, defs: Map<String, Any?>): List<String> = buildList {
+        val schemas = Schemas(defs)
         ManifestPayload.of(contexts).forEach { payload ->
-            val root = mapOf(REF to payload.ref)
+            val root = schemas.of(mapOf(REF to payload.ref))
             // A command's schema is not refused for a removal below a union: its scheduled body is answered null.
             val unions = payload.kind != ManifestPayload.Kind.COMMAND
-            SensitiveSchemas.removals(root, defs, payload.root, unions) { QueryField.isSegment(it) }
+            SensitiveSchemas.removals(root, payload.root, unions) { QueryField.isSegment(it) }
                 .forEach { add("${payload.label}: $it") }
-            Cycles(defs, "the write-only", { writeOnlyIn(defs, it) }) { add("${payload.label}: $it: $FLAT_TREE") }
+            Cycles(schemas, "the write-only", { writeOnlyIn(schemas, it) }) { add("${payload.label}: $it: $FLAT_TREE") }
                 .walk(root, payload.root)
         }
     }.distinct()
@@ -125,8 +125,9 @@ internal object UnmaskableSensitives {
      * rules; each by its payload and path.
      */
     fun unmasked(contexts: List<ContextManifest>, defs: Map<String, Any?>): List<String> = buildList {
+        val schemas = Schemas(defs)
         ManifestPayload.of(contexts).forEach { payload ->
-            Masks(defs) { add("${payload.label}: $it") }.walk(mapOf(REF to payload.ref), payload.root)
+            Masks(schemas) { add("${payload.label}: $it") }.walk(schemas.of(mapOf(REF to payload.ref)), payload.root)
         }
     }.distinct()
 
@@ -144,35 +145,34 @@ internal object UnmaskableSensitives {
         get() = if (kind == ManifestPayload.Kind.STATE) STATE else BODY
 
     /**
-     * A walk of one payload's schema through [defs], each place [found] by the first path that reaches it: a
+     * A walk of one payload's schema through [schemas], each place [found] by the first path that reaches it: a
      * definition is entered once, its properties' names being the same wherever it is held.
      */
-    private class Walk(private val defs: Map<String, Any?>, private val found: (String) -> Unit) {
+    private class Walk(private val schemas: Schemas, private val found: (String) -> Unit) {
         private val entered = mutableSetOf<String>()
 
-        fun walk(node: Any?, path: String) {
-            val schema = node as? Map<*, *> ?: return
-            refKey(schema)?.let { key -> if (entered.add(key)) walk(defs[key], path) }
-            (schema[PROPERTIES] as? Map<*, *>)?.forEach { (name, property) ->
-                if (SensitiveSchemas.writeOnly(property, defs)) return@forEach
-                if (!QueryField.isSegment(name.toString())) {
-                    if (holdsSensitive(defs, property, emptySet())) found("$path[\"$name\"]")
+        fun walk(schema: Schema?, path: String) {
+            if (schema == null) return
+            schema.refKey?.let { key -> if (entered.add(key)) walk(schemas[key], path) }
+            schema.properties.forEach { (name, property) ->
+                if (SensitiveSchemas.writeOnly(property)) return@forEach
+                if (!QueryField.isSegment(name)) {
+                    if (holdsSensitive(schemas, property.tree, emptySet())) found("$path[\"$name\"]")
                 } else {
                     walk(property, "$path.$name")
                 }
             }
-            NESTED.forEach { walk(schema[it], path) }
-            BRANCHES.forEach { branch -> (schema[branch] as? List<*>)?.forEach { walk(it, path) } }
+            childrenOf(schema).forEach { walk(it, path) }
         }
     }
 
     /**
-     * A walk of one payload's schema through [defs] that keeps the definitions it is in: a reference to one of them
+     * A walk of one payload's schema through [schemas] that keeps the definitions it is in: a reference to one of them
      * closes a cycle, [found] with the first sensitive value the cycle's values hold, when they hold one. A definition
      * walked to its end is not walked again.
      */
     private class Cycles(
-        private val defs: Map<String, Any?>,
+        private val schemas: Schemas,
         private val what: String,
         private val valueIn: (String) -> String?,
         private val found: (String) -> Unit,
@@ -180,9 +180,9 @@ internal object UnmaskableSensitives {
         private val walking = ArrayList<String>()
         private val walked = HashSet<String>()
 
-        fun walk(node: Any?, path: String) {
-            val schema = node as? Map<*, *> ?: return
-            refKey(schema)?.let { key ->
+        fun walk(schema: Schema?, path: String) {
+            if (schema == null) return
+            schema.refKey?.let { key ->
                 val start = walking.indexOf(key)
                 if (start >= 0) {
                     valueIn(key)?.let { value ->
@@ -191,63 +191,70 @@ internal object UnmaskableSensitives {
                     }
                 } else if (key !in walked) {
                     walking += key
-                    walk(defs[key], path)
+                    walk(schemas[key], path)
                     walking.removeAt(walking.lastIndex)
                     walked += key
                 }
             }
-            (schema[PROPERTIES] as? Map<*, *>)?.forEach { (name, property) ->
-                if (!SensitiveSchemas.writeOnly(property, defs)) walk(property, "$path.$name")
+            schema.properties.forEach { (name, property) ->
+                if (!SensitiveSchemas.writeOnly(property)) walk(property, "$path.$name")
             }
-            NESTED.forEach { walk(schema[it], path) }
-            BRANCHES.forEach { branch -> (schema[branch] as? List<*>)?.forEach { walk(it, path) } }
+            childrenOf(schema).forEach { walk(it, path) }
         }
     }
 
     /**
-     * A walk of one payload's schema through [defs] that asks [SensitiveSchemas] of each sensitive value and each set of
-     * alternatives, each place [found] by the first path that reaches it: a definition is entered once.
+     * A walk of one payload's schema through [schemas] that asks [SensitiveSchemas] of each sensitive value and each set
+     * of alternatives, each place [found] by the first path that reaches it: a definition is entered once.
      */
-    private class Masks(private val defs: Map<String, Any?>, private val found: (String) -> Unit) {
+    private class Masks(private val schemas: Schemas, private val found: (String) -> Unit) {
         private val entered = mutableSetOf<String>()
 
-        fun walk(node: Any?, path: String) {
-            val schema = node as? Map<*, *> ?: return
+        fun walk(schema: Schema?, path: String) {
+            if (schema == null) return
             own(schema, path)
-            ALTERNATIVES.forEach { key ->
-                (schema[key] as? List<*>)?.filterIsInstance<Map<*, *>>()?.takeIf { it.size > 1 }?.let { branches ->
-                    SensitiveSchemas.conflict(branches, defs)?.let { found("$path: its alternatives $it") }
-                }
+            listOf(schema.anyOf, schema.oneOf).filter { it.size > 1 }.forEach { branches ->
+                SensitiveSchemas.conflict(branches)?.let { found("$path: its alternatives $it") }
             }
-            refKey(schema)?.let { key -> if (entered.add(key)) walk(defs[key], path) }
-            (schema[PROPERTIES] as? Map<*, *>)?.forEach { (name, property) ->
-                if (!SensitiveSchemas.writeOnly(property, defs)) walk(property, "$path.$name")
+            schema.refKey?.let { key -> if (entered.add(key)) walk(schemas[key], path) }
+            schema.properties.forEach { (name, property) ->
+                if (!SensitiveSchemas.writeOnly(property)) walk(property, "$path.$name")
             }
-            NESTED.forEach { walk(schema[it], path) }
-            BRANCHES.forEach { branch -> (schema[branch] as? List<*>)?.forEach { walk(it, path) } }
+            childrenOf(schema).forEach { walk(it, path) }
         }
 
         /**
          * What [schema] at [path] holds itself that no read masks: its own sensitive values, and one below a key no walk
          * reads ([SensitiveSchemas.unread]).
          */
-        private fun own(schema: Map<*, *>, path: String) {
-            if (SensitiveSchemas.SENSITIVE in schema) {
-                SensitiveSchemas.unmaskable(schema, defs)?.let { found("$path $it") }
+        private fun own(schema: Schema, path: String) {
+            if (SensitiveSchemas.SENSITIVE in schema.tree) {
+                SensitiveSchemas.unmaskable(schema)?.let { found("$path $it") }
             }
-            SensitiveSchemas.unread(schema, defs).forEach { key ->
+            SensitiveSchemas.unread(schema.tree, schemas.defs).forEach { key ->
                 found("$path holds a @Sensitive value below $key, which no read walks")
             }
         }
     }
 
-    /** Whether [node], or any schema it holds or refers to through [defs], declares `x-wow-sensitive`. */
-    private fun holdsSensitive(defs: Map<String, Any?>, node: Any?, seen: Set<String>): Boolean = when (node) {
-        is Map<*, *> ->
-            QueryKeywords.SENSITIVE_KEYWORD in node ||
-                refKey(node)?.let { key -> key !in seen && holdsSensitive(defs, defs[key], seen + key) } == true ||
-                node.values.any { holdsSensitive(defs, it, seen) }
-        is List<*> -> node.any { holdsSensitive(defs, it, seen) }
+    /** Every non-property child schema of [schema]: `items`, `additionalProperties` schema, `allOf`, alternatives, and `prefixItems`. */
+    private fun childrenOf(schema: Schema): List<Schema> = buildList {
+        schema.items?.let(::add)
+        (schema.additional as? Additional.Of)?.schema?.let(::add)
+        addAll(schema.parts)
+        addAll(schema.alternatives)
+        addAll(schema.prefixItems)
+    }
+
+    /** Whether [node], or any schema it holds or refers to through [schemas], declares `x-wow-sensitive`. */
+    private fun holdsSensitive(schemas: Schemas, node: Any?, seen: Set<String>): Boolean = when (node) {
+        is Map<*, *> -> {
+            val schema = schemas.of(node)
+            QueryKeywords.SENSITIVE_KEYWORD in schema.tree ||
+                schema.refKey?.let { key -> key !in seen && holdsSensitive(schemas, schemas[key]?.tree, seen + key) } == true ||
+                node.values.any { holdsSensitive(schemas, it, seen) }
+        }
+        is List<*> -> node.any { holdsSensitive(schemas, it, seen) }
         else -> false
     }
 
@@ -255,39 +262,45 @@ internal object UnmaskableSensitives {
      * The first place the definition [key] of [defs], or one it refers to, marks `x-wow-sensitive`, by the definition
      * and the property path in it (`a.Tree.secret`); null for none. [AnyGetterValues] asks it of an any-getter's values.
      */
-    fun sensitiveIn(defs: Map<String, Any?>, key: String): String? {
+    fun sensitiveIn(defs: Map<String, Any?>, key: String): String? = sensitiveIn(Schemas(defs), key)
+
+    private fun sensitiveIn(schemas: Schemas, key: String): String? {
         val seen = HashSet<String>()
         fun find(node: Any?, place: String): String? = when (node) {
-            is Map<*, *> -> place.takeIf { QueryKeywords.SENSITIVE_KEYWORD in node }
-                ?: refKey(node)?.takeIf(seen::add)?.let { find(defs[it], it) }
-                ?: (node[PROPERTIES] as? Map<*, *>)?.firstNotNullOfOrNull { (name, child) -> find(child, "$place.$name") }
-                ?: node.entries.filter { it.key != PROPERTIES }.firstNotNullOfOrNull { find(it.value, place) }
+            is Map<*, *> -> {
+                val schema = schemas.of(node)
+                place.takeIf { QueryKeywords.SENSITIVE_KEYWORD in schema.tree }
+                    ?: schema.refKey?.takeIf(seen::add)?.let { find(schemas[it]?.tree, it) }
+                    ?: schema.properties.entries.firstNotNullOfOrNull { (name, child) -> find(child.tree, "$place.$name") }
+                    ?: node.entries.filter { it.key != PROPERTIES }.firstNotNullOfOrNull { find(it.value, place) }
+            }
             is List<*> -> node.firstNotNullOfOrNull { find(it, place) }
             else -> null
         }
         seen += key
-        return find(defs[key], key)
+        return find(schemas[key]?.tree, key)
     }
 
     /**
-     * The first property the definition [key] of [defs], or one it refers to, marks write-only
+     * The first property the definition [key] of [schemas], or one it refers to, marks write-only
      * ([SensitiveSchemas.writeOnly]), by the definition and the property path in it (`a.Tree.key`); null for none.
      */
-    private fun writeOnlyIn(defs: Map<String, Any?>, key: String): String? {
+    private fun writeOnlyIn(schemas: Schemas, key: String): String? {
         val seen = HashSet<String>()
         fun find(node: Any?, place: String): String? = when (node) {
-            is Map<*, *> -> (node[PROPERTIES] as? Map<*, *>)?.firstNotNullOfOrNull { (name, child) ->
-                "$place.$name".takeIf { SensitiveSchemas.writeOnly(child, defs) } ?: find(child, "$place.$name")
+            is Map<*, *> -> {
+                val schema = schemas.of(node)
+                schema.properties.entries.firstNotNullOfOrNull { (name, child) ->
+                    "$place.$name".takeIf { SensitiveSchemas.writeOnly(child) }
+                        ?: find(child.tree, "$place.$name")
+                }
+                    ?: schema.refKey?.takeIf(seen::add)?.let { find(schemas[it]?.tree, it) }
+                    ?: node.entries.filter { it.key != PROPERTIES }.firstNotNullOfOrNull { find(it.value, place) }
             }
-                ?: refKey(node)?.takeIf(seen::add)?.let { find(defs[it], it) }
-                ?: node.entries.filter { it.key != PROPERTIES }.firstNotNullOfOrNull { find(it.value, place) }
             is List<*> -> node.firstNotNullOfOrNull { find(it, place) }
             else -> null
         }
         seen += key
-        return find(defs[key], key)
+        return find(schemas[key]?.tree, key)
     }
-
-    private fun refKey(schema: Map<*, *>): String? =
-        (schema[REF] as? String)?.takeIf { Manifest.isSchemaRef(it) }?.let(Manifest::schemaKey)
 }

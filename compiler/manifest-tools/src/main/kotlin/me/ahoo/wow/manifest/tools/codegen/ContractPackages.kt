@@ -15,6 +15,7 @@ package me.ahoo.wow.manifest.tools.codegen
 
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.PeerContracts
+import me.ahoo.wow.manifest.Schemas
 import java.io.File
 import javax.lang.model.SourceVersion
 
@@ -79,7 +80,8 @@ internal object ContractPackages {
 
     private fun missing(contexts: List<ContextManifest>, defs: Map<String, Any?>, module: String): String {
         val names = contexts.joinToString(" and ") { "${it.name} (${ContractSources.pascal(it.name)}Contract)" }
-        val shared = PeerContracts.packageOf(contexts.flatMap { PeerContracts.classesOf(it, defs) })
+        val schemas = Schemas(defs)
+        val shared = PeerContracts.packageOf(contexts.flatMap { PeerContracts.classesOf(it, schemas) })
         val line = "wow { contractPackage = \"${shared.ifEmpty { "<package>" }}\" }"
         val value = if (shared.isEmpty()) {
             "Its command and event classes share no package, so choose one: $line"

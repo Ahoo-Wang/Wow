@@ -481,4 +481,73 @@ class StateViewSourcesTest {
         assertThrows<IllegalStateException> { views(clash) }.message.assert()
             .contains("would both be viewed as shop.api.cart.CartStateView")
     }
+
+    @Test
+    fun `state view typing handles open objects, untyped arrays, blank words, and unsupported shapes`() {
+        val stateKey = "shop.edge"
+        val defs = mapOf<String, Any?>(
+            stateKey to mapOf(
+                "type" to "object",
+                "title" to "   ",
+                "description" to "",
+                CLASS_KEYWORD to "shop.EdgeState",
+                "properties" to mapOf(
+                    "openMap" to mapOf("type" to "object", "additionalProperties" to emptyMap<String, Any?>()),
+                    "freeArray" to mapOf("type" to "array"),
+                    "nullableText" to mapOf(
+                        "anyOf" to listOf(mapOf("type" to listOf("null")), mapOf("type" to "string")),
+                    ),
+                ),
+            ),
+        )
+        val aggregate = AggregateManifest(name = "edge", state = StateManifest(Manifest.schemaRef(stateKey)))
+        val context = ContextManifest("shop", aggregates = listOf(aggregate))
+        val sources = StateViewSources(defs, mapOf("shop" to "shop.contract")) { false }
+        val text = sources.of(context).single().text
+        text.assert()
+            .contains(
+                "/**\n" +
+                    " * The state of `shop.edge` as another context reads it, from its contract.\n" +
+                    " */\n" +
+                    "@me.ahoo.wow.api.read.StateView(\"shop.edge\")",
+            )
+            .contains("val openMap: tools.jackson.databind.node.ObjectNode?")
+            .contains("val freeArray: kotlin.collections.List<tools.jackson.databind.JsonNode>?")
+            .contains("val nullableText: kotlin.String? = null,")
+
+        val missing = AggregateManifest(name = "gone", state = StateManifest(Manifest.schemaRef("shop.missing")))
+        sources.typeOf(context, missing, mapOf("type" to "string"), "gone.x").assert().isNull()
+
+        fun viewWith(property: Map<String, Any?>): String {
+            val customDefs = mapOf<String, Any?>(
+                stateKey to mapOf(
+                    "type" to "object",
+                    CLASS_KEYWORD to "shop.EdgeState",
+                    "properties" to mapOf("bad" to property),
+                ),
+            )
+            return StateViewSources(customDefs, mapOf("shop" to "shop.contract")) { false }.of(context).single().text
+        }
+        assertThrows<IllegalStateException> {
+            viewWith(mapOf("type" to "object", "additionalProperties" to false))
+        }.message.assert().contains("accepts no property")
+        assertThrows<IllegalStateException> {
+            viewWith(mapOf("type" to "object", "properties" to mapOf("x" to mapOf("type" to "string"))))
+        }.message.assert().contains("object of no class")
+        assertThrows<IllegalStateException> {
+            viewWith(mapOf("type" to "integer", "format" to "int128"))
+        }.message.assert().contains("format int128")
+        assertThrows<IllegalStateException> {
+            viewWith(mapOf("type" to "mystery"))
+        }.message.assert().contains("its type is mystery")
+        assertThrows<IllegalStateException> {
+            viewWith(
+                mapOf(
+                    "type" to "array",
+                    "prefixItems" to listOf(mapOf("type" to "string")),
+                    "items" to false,
+                ),
+            )
+        }.message.assert().contains("its schema is no object")
+    }
 }

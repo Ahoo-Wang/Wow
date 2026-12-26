@@ -35,16 +35,6 @@ const val SAME_NAME_ADVICE: String = "give one of the two another name with @Nam
     "it (a state is keyed by its aggregate, so name the other one); when neither is yours to name, hold a type of your " +
     "own in place of one of them."
 
-/** The JVM binary class name of the schema [key] in [defs] (`x-wow-class`), or null when absent. */
-@InternalWowApi
-fun classNameOf(key: String, defs: Map<String, Any?>): String? =
-    (defs[key] as? Map<*, *>)?.get(CLASS_KEYWORD) as? String
-
-/** The JVM binary class name of the schema reference [ref] in [defs] (`x-wow-class`), or null when absent. */
-@InternalWowApi
-fun schemaClassName(ref: String, defs: Map<String, Any?>): String? =
-    if (Manifest.isSchemaRef(ref)) classNameOf(Manifest.schemaKey(ref), defs) else null
-
 private val OF_CLASSES = SchemaDialect.keywords(SchemaDialect.Role.WOW_CLASS).toSet()
 
 /** This Manifest without what the schemas of its `$defs` say of the JVM classes: what the public port serves. */

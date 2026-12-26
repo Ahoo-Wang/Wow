@@ -39,7 +39,7 @@ import me.ahoo.wow.manifest.ClassPathContracts
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.FrameworkErrors
 import me.ahoo.wow.manifest.Manifest
-import me.ahoo.wow.manifest.schemaClassName
+import me.ahoo.wow.manifest.Schemas
 import me.ahoo.wow.runtime.admission.CallContext
 import me.ahoo.wow.runtime.admission.CallHeaders
 import me.ahoo.wow.spi.SystemCommandGroups
@@ -450,7 +450,7 @@ class FakePeer internal constructor(
                         PeerCommand(
                             AggregateType(context, aggregate.name),
                             command,
-                            classOf(command.schema, contract.defs, classLoader),
+                            classOf(command.schema, contract.schemas, classLoader),
                         )
                     }
                 }
@@ -458,14 +458,14 @@ class FakePeer internal constructor(
                     PeerCommand(
                         ScheduleJobs.typeOf(context),
                         command,
-                        classOf(command.schema, contract.defs, classLoader) ?: ScheduleJobs.COMMANDS[command.name],
+                        classOf(command.schema, contract.schemas, classLoader) ?: ScheduleJobs.COMMANDS[command.name],
                     )
                 }
                 aggregateCommands + jobCommands
             }
 
-        fun classOf(schema: String, defs: Map<String, Any?>, classLoader: ClassLoader): Class<*>? {
-            val binary = schemaClassName(schema, defs) ?: return null
+        fun classOf(schema: String, schemas: Schemas, classLoader: ClassLoader): Class<*>? {
+            val binary = schemas.classNameAt(schema) ?: return null
             return try {
                 Class.forName(binary, false, classLoader)
             } catch (_: ClassNotFoundException) {

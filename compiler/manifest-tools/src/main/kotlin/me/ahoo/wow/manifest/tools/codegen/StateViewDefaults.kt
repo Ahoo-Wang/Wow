@@ -14,7 +14,8 @@
 package me.ahoo.wow.manifest.tools.codegen
 
 import com.fasterxml.jackson.annotation.JsonProperty
-import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.Schema
+import me.ahoo.wow.manifest.Schemas
 import me.ahoo.wow.manifest.tools.model.DescribedMember
 import java.lang.reflect.AnnotatedElement
 import java.math.BigDecimal
@@ -28,10 +29,6 @@ import kotlin.reflect.KClass
  */
 internal object StateViewDefaults {
     private const val DEFAULT = "default"
-    private const val REF = "\$ref"
-    private const val TYPE = "type"
-    private const val ENUM = "enum"
-    private const val NULL = "null"
     private const val HEX = 16
     private const val UNICODE_DIGITS = 4
     private val IDENTIFIER = Regex("[A-Za-z_][A-Za-z0-9_]*")
@@ -170,26 +167,27 @@ internal object StateViewDefaults {
     }
 
     /**
-     * Renders the `default` keyword of [schema] as a Kotlin expression for [type] (resolving `$ref` against [defs]);
+     * Renders the `default` keyword of [schema] as a Kotlin expression for [type] (resolving `$ref` against [schemas]);
      * null when [schema] has no `default`, its `default` is `null`, or the value cannot be safely rendered for [type].
      */
     fun render(
         schema: Any?,
         type: StateViewSources.Type,
-        defs: Map<String, Any?>,
+        schemas: Schemas,
         keywords: Set<String>,
         literal: (String) -> String,
     ): String? {
         val node = schema as? Map<*, *> ?: return null
-        val raw = node[DEFAULT] ?: return null
-        val resolved = resolveTarget(node, defs)
+        val wrapped = schemas.of(node)
+        val raw = wrapped.words.defaultValue ?: return null
+        val resolved = resolveTarget(wrapped)
         return renderValue(raw, type.name, resolved, keywords, literal)
     }
 
     private fun renderValue(
         raw: Any,
         typeName: String,
-        resolved: Map<*, *>,
+        resolved: Schema,
         keywords: Set<String>,
         literal: (String) -> String,
     ): String? = SCALAR_RENDERERS[typeName]?.invoke(raw, literal) ?: when {
@@ -205,10 +203,10 @@ internal object StateViewDefaults {
     private fun renderEnum(
         raw: Any,
         typeName: String,
-        resolved: Map<*, *>,
+        resolved: Schema,
         keywords: Set<String>,
     ): String? {
-        val values = resolved[ENUM] as? List<*> ?: return null
+        val values = resolved.enumValues ?: return null
         val constant = raw as? String ?: return null
         return if (constant in values && IDENTIFIER.matches(constant) && constant !in keywords) {
             "$typeName.$constant"
@@ -217,19 +215,16 @@ internal object StateViewDefaults {
         }
     }
 
-    private fun resolveTarget(node: Map<*, *>, defs: Map<String, Any?>, seen: Set<String> = emptySet()): Map<*, *> {
-        val ref = node[REF] as? String
-        if (ref != null && ref !in seen && Manifest.isSchemaRef(ref)) {
-            val target = defs[Manifest.schemaKey(ref)] as? Map<*, *>
-            if (target != null) return resolveTarget(target, defs, seen + ref)
+    private fun resolveTarget(schema: Schema, seen: Set<String> = emptySet()): Schema {
+        val key = schema.refKey
+        if (key != null && key !in seen) {
+            schema.target?.let { return resolveTarget(it, seen + key) }
         }
-        val alternatives = (node["anyOf"] ?: node["oneOf"]) as? List<*>
-        if (alternatives != null) {
-            val nonNull = alternatives.filterNot { (it as? Map<*, *>)?.get(TYPE) == NULL }
-            val single = nonNull.singleOrNull() as? Map<*, *>
-            if (single != null) return resolveTarget(single, defs, seen)
+        val alternatives = schema.anyOf.ifEmpty { schema.oneOf }
+        if (alternatives.isNotEmpty()) {
+            alternatives.filterNot { it.isNullAlternative }.singleOrNull()?.let { return resolveTarget(it, seen) }
         }
-        return node
+        return schema
     }
 
     private fun integralOf(raw: Any): Long? = when (raw) {

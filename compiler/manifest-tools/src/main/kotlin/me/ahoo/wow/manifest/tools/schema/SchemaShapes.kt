@@ -59,9 +59,8 @@ internal object SchemaShapes {
     val CONTAINED: Map<String, String> = SensitiveSchemas.CONTAINED
 
     /**
-     * The keywords of a list of schemas a value holds or matches ([SensitiveSchemas.BRANCHES]). A walk of what a payload
-     * holds ([UnmaskableSensitives], [SensitiveLeaves]) takes these and [CONTAINED]; a sensitive value below any other
-     * key is refused ([SensitiveSchemas.unread]).
+     * The keywords of a list of schemas a value holds or matches ([SensitiveSchemas.BRANCHES]). A sensitive value below
+     * any other key is refused ([SensitiveSchemas.unread]).
      */
     val BRANCHES: List<String> = SensitiveSchemas.BRANCHES
 

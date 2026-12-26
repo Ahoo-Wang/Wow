@@ -421,7 +421,8 @@ class ManifestToolsTest {
                 zip.putNextEntry(ZipEntry(PeerContracts.RESOURCE))
                 zip.write(file.readBytes())
                 zip.closeEntry()
-                contract.contexts.flatMap { PeerContracts.classesOf(it, contract.defs) }.distinct().forEach { binary ->
+                val classes = contract.contexts.flatMap { PeerContracts.classesOf(it, contract.schemas) }.distinct()
+                classes.forEach { binary ->
                     zip.putNextEntry(ZipEntry(binary.replace('.', '/') + ".class"))
                     zip.closeEntry()
                 }

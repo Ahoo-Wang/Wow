@@ -16,7 +16,6 @@ package me.ahoo.wow.manifest.tools.compat
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.CommandReferences
 import me.ahoo.wow.manifest.Manifest
-import me.ahoo.wow.manifest.schemaClassName
 import me.ahoo.wow.manifest.tools.ChangeKind
 import me.ahoo.wow.manifest.tools.Changes
 import me.ahoo.wow.manifest.tools.SchemaDirection
@@ -54,7 +53,7 @@ internal class ScheduledCommands(private val manifest: Manifest, peers: List<Man
             val refs = context.aggregates.flatMap { it.schedules.orEmpty() } +
                 context.subscriptions.flatMap { it.schedules.orEmpty() }
             refs.forEach { ref ->
-                val name = recorded.wireNameOf(ref, manifest.defs) ?: peerNames.wireNameOf(ref, manifest.defs)
+                val name = recorded.wireNameOf(ref, manifest.schemas) ?: peerNames.wireNameOf(ref, manifest.schemas)
                 if (name != null) {
                     resolvedNames += name
                 } else if (Manifest.isSchemaRef(ref)) {
@@ -67,7 +66,7 @@ internal class ScheduledCommands(private val manifest: Manifest, peers: List<Man
     }
 
     /** The class of the definition [ref] refers to; the reference itself when the definition names none. */
-    private fun classOf(ref: String): String = schemaClassName(ref, manifest.defs) ?: ref
+    private fun classOf(ref: String): String = manifest.schemas.classNameAt(ref) ?: ref
 
     /** Whether pending timers may hold a stored body of [command] of the aggregate [scope] (`context.aggregate`). */
     fun isScheduled(scope: String, command: CommandManifest): Boolean {

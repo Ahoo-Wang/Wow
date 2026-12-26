@@ -23,7 +23,6 @@ import me.ahoo.wow.manifest.SchemaDialect
 import me.ahoo.wow.manifest.ServiceBuild
 import me.ahoo.wow.manifest.ServiceInfo
 import me.ahoo.wow.manifest.SubscriptionManifest
-import me.ahoo.wow.manifest.schemaClassName
 import me.ahoo.wow.manifest.tools.codegen.ClassPath
 import me.ahoo.wow.manifest.tools.codegen.ContractPackages
 import me.ahoo.wow.manifest.tools.codegen.ContractSources
@@ -267,7 +266,7 @@ object ManifestTools {
         private val decided: Set<String> = (listOf(manifest) + contracts).flatMap { doc ->
             doc.contexts.flatMap { it.aggregates }
                 .flatMap { aggregate -> aggregate.commands.filterNot { it.mounted } }
-                .mapNotNull { schemaClassName(it.schema, doc.defs) }
+                .mapNotNull { doc.schemas.classNameAt(it.schema) }
         }.toSet()
         private val own: Set<String> = manifest.contexts.map { it.name }.toSet()
 
@@ -275,24 +274,24 @@ object ManifestTools {
         // aggregate lists is told as a system command's first).
         private val ownClasses: Map<String, String> = manifest.contexts.flatMap { context ->
             context.aggregates.flatMap { it.commands }.filterNot { it.mounted }
-                .mapNotNull { schemaClassName(it.schema, manifest.defs)?.let { binary -> binary to context.name } }
+                .mapNotNull { manifest.schemas.classNameAt(it.schema)?.let { binary -> binary to context.name } }
         }.toMap()
         private val systemNames: Set<String> = SystemCommandGroups.ALL.names
         private val systemClasses: Set<String> = SystemCommandGroups.ALL.classes.mapTo(HashSet()) { it.name }
         private val keyedByName: Set<String> = systemNames.map(Manifest::schemaRef).toSet()
 
         private fun isSystem(ref: String): Boolean =
-            ref in systemNames || ref in keyedByName || schemaClassName(ref, manifest.defs) in systemClasses
+            ref in systemNames || ref in keyedByName || manifest.schemas.classNameAt(ref) in systemClasses
 
         private fun undecided(command: String): Boolean = Manifest.isSchemaRef(command) && !isSystem(command) &&
-            (schemaClassName(command, manifest.defs)?.let { it !in decided } ?: true)
+            (manifest.schemas.classNameAt(command)?.let { it !in decided } ?: true)
 
         private fun ownContextOf(call: String): String? =
-            schemaClassName(call, manifest.defs)?.let(ownClasses::get)
+            manifest.schemas.classNameAt(call)?.let(ownClasses::get)
                 ?: call.substringBefore('.').takeIf { !Manifest.isSchemaRef(call) && it in own }
 
         private fun display(ref: String): String =
-            if (Manifest.isSchemaRef(ref)) schemaClassName(ref, manifest.defs) ?: Manifest.schemaKey(ref) else ref
+            if (Manifest.isSchemaRef(ref)) manifest.schemas.classNameAt(ref) ?: Manifest.schemaKey(ref) else ref
 
         fun untakenOf(name: String, subscription: SubscriptionManifest): List<UntakenCommand> {
             val derived = subscription.derives.orEmpty().filter(::undecided).map {
@@ -460,7 +459,7 @@ object ManifestTools {
         val pkg = ContractPackages.of(contractPackage, contract.contexts, contract.defs, module)
         val owners = ClassPath(unpaired.keys.map(::File))
         val problems = contract.contexts.flatMap { context ->
-            PeerContracts.classesOf(context, contract.defs).mapNotNull { binary ->
+            PeerContracts.classesOf(context, contract.schemas).mapNotNull { binary ->
                 owners.entryOf(binary)?.let { binary to unpaired.getValue(it.path) }
             }.groupBy({ it.second }, { it.first }).map { (api, classes) ->
                 "context ${context.name} has its classes ${classes.sorted().joinToString()} in project '$api', which " +

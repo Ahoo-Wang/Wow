@@ -41,7 +41,6 @@ import me.ahoo.wow.manifest.ManifestMerger
 import me.ahoo.wow.manifest.PeerContracts
 import me.ahoo.wow.manifest.SchemaWalk
 import me.ahoo.wow.manifest.copyWith
-import me.ahoo.wow.manifest.schemaClassName
 import me.ahoo.wow.query.admission.QueryBudget
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetBuilder
@@ -414,7 +413,7 @@ class MemoryQueries @InternalWowApi constructor(
         private fun declared(manifest: Manifest, classLoader: ClassLoader): Map<AggregateType, Class<*>> =
             manifest.contexts.flatMap { context ->
                 context.aggregates.mapNotNull { aggregate ->
-                    val name = schemaClassName(aggregate.state.schema, manifest.defs) ?: return@mapNotNull null
+                    val name = manifest.schemas.classNameAt(aggregate.state.schema) ?: return@mapNotNull null
                     runCatching { Class.forName(name, false, classLoader) }.getOrNull()
                         ?.let { AggregateType(context.name, aggregate.name) to it }
                 }

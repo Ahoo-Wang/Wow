@@ -58,8 +58,8 @@ internal class ReferencedCommands(
 
     /** The names of the [references] the baseline holds, each as the command is named now. */
     fun recorded(references: List<String>): List<String> = references.map { reference ->
-        val name = recordedNames.wireNameOf(reference, baseline.defs)
-            ?: peerNames.wireNameOf(reference, baseline.defs)
+        val name = recordedNames.wireNameOf(reference, baseline.schemas)
+            ?: peerNames.wireNameOf(reference, baseline.schemas)
             ?: reference
         renamed[name] ?: name
     }
@@ -69,7 +69,7 @@ internal class ReferencedCommands(
      * so a class left there is one they do not.
      */
     fun built(references: List<String>): List<String> = references.map {
-        builtNames.wireNameOf(it, current.defs) ?: it
+        builtNames.wireNameOf(it, current.schemas) ?: it
     }
 
     /**

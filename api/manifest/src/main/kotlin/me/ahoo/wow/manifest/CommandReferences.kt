@@ -65,23 +65,16 @@ class CommandReferences(manifests: List<Manifest>, systemCommands: Map<String, S
     }
 
     /**
-     * The wire name of the command [reference] names, reading `x-wow-class` from [schemas] (else from the Manifests
-     * this instance was built from); null for a schema reference that names no one command.
+     * The wire name of the command [reference] names, reading `x-wow-class` from [schemas] when given (else from the
+     * Manifests this instance was built from); null for a schema reference that names no one command.
      */
-    fun wireNameOf(reference: String, schemas: Schemas): String? {
+    fun wireNameOf(reference: String, schemas: Schemas = Schemas.EMPTY): String? {
         if (!Manifest.isSchemaRef(reference)) return reference
         val key = Manifest.schemaKey(reference)
         if (key in systemNames) return key
         val binary = schemas.classNameOf(key) ?: classesByRef[reference] ?: return null
         return namesByClass[binary]
     }
-
-    /**
-     * The wire name of the command [reference] names, reading `x-wow-class` from [defs] when given (else from the
-     * Manifests this instance was built from); null for a schema reference that names no one command.
-     */
-    fun wireNameOf(reference: String, defs: Map<String, Any?> = emptyMap()): String? =
-        wireNameOf(reference, if (defs.isEmpty()) EmptySchemas else Schemas(defs))
 
     /**
      * [manifest] with every command its subscriptions, schedules and commands' [CommandManifest.transformsTo] refer to

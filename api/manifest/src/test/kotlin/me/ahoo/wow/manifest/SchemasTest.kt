@@ -186,6 +186,11 @@ class SchemasTest {
         manifest.schemas.at("not-a-ref").assert().isNull()
         manifest.schemas.classNameAt("not-a-ref").assert().isNull()
         manifest.schemas.classNameOf("Missing").assert().isNull()
+        Schemas.EMPTY.keys.assert().isEmpty()
+        Schemas.EMPTY["Missing"].assert().isNull()
+        SensitiveSchemas.isNullAlternative(mapOf("type" to "null")).assert().isTrue()
+        SensitiveSchemas.isNullAlternative(mapOf("type" to "string")).assert().isFalse()
+        SensitiveSchemas.isNullAlternative("not-a-map").assert().isFalse()
     }
 
     @Test
