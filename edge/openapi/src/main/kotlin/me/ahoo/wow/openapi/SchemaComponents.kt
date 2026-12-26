@@ -14,8 +14,9 @@
 package me.ahoo.wow.openapi
 
 import me.ahoo.wow.manifest.Manifest
-import me.ahoo.wow.manifest.SchemaProperties
+import me.ahoo.wow.manifest.Schema
 import me.ahoo.wow.manifest.SchemaWalk
+import me.ahoo.wow.manifest.Schemas
 import me.ahoo.wow.manifest.SensitiveSchemas
 
 /**
@@ -46,6 +47,7 @@ internal class SchemaComponents(
     reserved: Set<String>,
     inputRoots: Set<String> = emptySet(),
 ) {
+    private val typed = Schemas(defs)
     private val taken = reserved.toMutableSet()
 
     /** The component name of each key of `$defs`. */
@@ -160,26 +162,26 @@ internal class SchemaComponents(
     }
 
     /** Whether the property [name] of the object schema [node] is read-only, resolving `$ref` and `allOf`. */
-    private fun readOnly(node: Map<*, *>, name: Any?): Boolean =
-        SchemaProperties.layersOf(node, defs).any { layer ->
-            isReadOnlyProperty((layer[PROPERTIES] as? Map<*, *>)?.get(name))
+    private fun readOnly(node: Map<*, *>, name: Any?): Boolean {
+        val propertyName = name as? String ?: return false
+        return typed.of(node).layers().any { layer ->
+            layer.properties[propertyName]?.let(::isReadOnlyProperty) == true
         }
+    }
 
     /** Whether a property schema is read-only directly or through `$ref`, `allOf`, or nullable `anyOf`/`oneOf`. */
-    private fun isReadOnlyProperty(property: Any?): Boolean =
-        property is Map<*, *> && SchemaProperties.layersOf(property, defs).any { it[READ_ONLY] == true }
+    private fun isReadOnlyProperty(property: Schema): Boolean =
+        property.layers().any { it.words.readOnly }
 
     /** Whether a schema holds a read-only property in any subschema, resolving property `$ref` and `allOf` (#7798). */
     private fun readOnlyWithin(node: Any?): Boolean = SchemaWalk.anySchema(node) { schema ->
-        (schema[PROPERTIES] as? Map<*, *>)?.values?.any(::isReadOnlyProperty) == true
+        typed.of(schema).properties.values.any(::isReadOnlyProperty)
     }
 
     companion object {
         private val NOT_ALLOWED = Regex("[^A-Za-z0-9._-]")
         private const val NULLABLE_SUFFIX = "_Nullable"
         private const val REQUIRED = "required"
-        private const val PROPERTIES = "properties"
-        private const val READ_ONLY = "readOnly"
 
         private fun sanitize(key: String): String = key.replace("?", NULLABLE_SUFFIX).replace(NOT_ALLOWED, "_")
 

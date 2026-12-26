@@ -15,22 +15,20 @@ package me.ahoo.wow.query.schema
 
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
-import me.ahoo.wow.manifest.CLASS_KEYWORD
+import me.ahoo.wow.manifest.Additional
+import me.ahoo.wow.manifest.JsonType
 import me.ahoo.wow.manifest.Manifest
-import me.ahoo.wow.manifest.SchemaDialect
+import me.ahoo.wow.manifest.Schema
+import me.ahoo.wow.manifest.Schemas
 import me.ahoo.wow.manifest.SensitiveSchemas
-import me.ahoo.wow.query.backend.list
-import me.ahoo.wow.query.backend.single
 import me.ahoo.wow.query.resolve.jsonValue
 import tools.jackson.databind.JsonNode
-
-private const val REF = "\$ref"
 
 /** A tuple's positions, each its own schema ([ManifestSchemaReader.array]). */
 private const val PREFIX_ITEMS = "prefixItems"
 
 /**
- * Reads a JSON Schema 2020-12 of the Manifest's `$defs`, as `manifest-tools` writes them with Jackson's own
+ * Reads a typed [Schema] of the Manifest's `$defs` ([Schemas]), as `manifest-tools` writes them with Jackson's own
  * serializers, into a [QueryFieldDeclaration]: local `$ref`s (a recursive one is left opaque, and fails when its values
  * hold a sensitive one, which no mask path below it would reach), `anyOf` and `oneOf` as unions (a `null` branch makes
  * the value nullable), `allOf` merged, `type` (a list with `null` is nullable), `properties` and `required`, `items`
@@ -48,19 +46,31 @@ private const val PREFIX_ITEMS = "prefixItems"
  * it does, so `allOf` of `{"type": "string"}` and `{"const": "Shelf"}` is a string, as a sealed type's discriminator
  * property reads. Values of another type than the one named conflict ([settled]).
  *
- * @param defs the Manifest's `$defs`, which `$ref`s point into.
+ * @param schemas the Manifest's typed `$defs`, which `$ref`s point into.
  * @param contextName the bounded context of the model, the one an `x-wow-reference` without `context` names.
  * @param strategies resolves the custom mask strategies `x-wow-mask` names.
  * @param queryFacts which model's query facts (`x-wow-alias`, `deprecated`) are read ([ManifestQueryFacts]): masks read
  * none ([ManifestQueryFacts.NONE]); snapshot and events models each ignore the other model's payload-root aliases.
  */
 internal class ManifestSchemaReader(
-    private val defs: Map<String, Any?>,
+    private val schemas: Schemas,
     private val contextName: String,
     private val strategies: MaskStrategyResolver,
     private val queryFacts: ManifestQueryFacts = ManifestQueryFacts.ALL,
 ) {
-    fun declaration(schema: Map<*, *>, field: QueryField<*>): QueryFieldDeclaration {
+    constructor(
+        defs: Map<String, Any?>,
+        contextName: String,
+        strategies: MaskStrategyResolver,
+        queryFacts: ManifestQueryFacts = ManifestQueryFacts.ALL,
+    ) : this(Schemas(defs), contextName, strategies, queryFacts)
+
+    private val defs: Map<String, Any?> get() = schemas.defs
+
+    fun declaration(schema: Map<*, *>, field: QueryField<*>): QueryFieldDeclaration =
+        declaration(schemas.of(schema), field)
+
+    fun declaration(schema: Schema, field: QueryField<*>): QueryFieldDeclaration {
         unfollowed(schema, field.path)
         writeOnly(schema, field.path)
         return read(schema, field.path, emptySet()).settled(field.path)
@@ -70,8 +80,8 @@ internal class ManifestSchemaReader(
      * Refuses [schema] when it, or a definition it reaches, holds a reference no walk follows, wherever it sits
      * ([SensitiveSchemas.unfollowedFrom]): what the build passes, the reader follows (#7691).
      */
-    private fun unfollowed(schema: Map<*, *>, field: String) {
-        SensitiveSchemas.unfollowedFrom(schema, defs).firstOrNull()?.let { reference ->
+    private fun unfollowed(schema: Schema, field: String) {
+        SensitiveSchemas.unfollowedFrom(schema.tree, defs).firstOrNull()?.let { reference ->
             throw QuerySchemaConflictException(
                 "Masked query schema refers where no walk follows: $reference, at [$field].",
             )
@@ -84,8 +94,8 @@ internal class ManifestSchemaReader(
      * closed (#7711). A removal below a union is not asked here: the read side decides it by its own reading, where it
      * joins the alternatives (`DeclaredOnly`), when the model is built.
      */
-    private fun writeOnly(schema: Map<*, *>, field: String) {
-        SensitiveSchemas.removals(schema, defs, field, unions = false) { it.isValidQueryPathSegment() }
+    private fun writeOnly(schema: Schema, field: String) {
+        SensitiveSchemas.removals(schema, field, unions = false) { it.isValidQueryPathSegment() }
             .firstOrNull()?.let { problem ->
                 throw QuerySchemaConflictException(
                     "Masked query schema holds a write-only property no read can leave out: $problem.",
@@ -100,35 +110,36 @@ internal class ManifestSchemaReader(
      * union within a variant is masked through, and keeps the one rule a union's response value takes.
      */
     fun variants(variants: List<Map<*, *>>, field: QueryField<*>): QueryFieldDeclaration {
-        variants.forEach { unfollowed(it, field.path) }
-        variants.forEach { writeOnly(it, field.path) }
+        val typed = variants.map(schemas::of)
+        typed.forEach { unfollowed(it, field.path) }
+        typed.forEach { writeOnly(it, field.path) }
         return QueryFieldDeclaration(
             kind = DeclarationValue.Set(QueryValueKind.ARRAY),
             nullable = DeclarationValue.Set(false),
             items = DeclarationValue.Set(
-                union(variants.map { read(it, field.path, emptySet()) }, field.path, oneRule = false),
+                union(typed.map { read(it, field.path, emptySet()) }, field.path, oneRule = false),
             ),
         ).settled(field.path)
     }
 
-    private fun read(schema: Map<*, *>, field: String, resolving: Set<String>): QueryFieldDeclaration {
+    private fun read(schema: Schema, field: String, resolving: Set<String>): QueryFieldDeclaration {
         // The build refuses the same value (SensitiveSchemas.unread); a Manifest that holds it fails here, closed.
-        SensitiveSchemas.unread(schema, defs).firstOrNull()?.let { key ->
+        SensitiveSchemas.unread(schema.tree, defs).firstOrNull()?.let { key ->
             throw QuerySchemaConflictException(
                 "Masked query schema holds a @Sensitive value below $key at [$field], which no read walks.",
             )
         }
         val parts = buildList {
             structure(schema, field, resolving)?.let(::add)
-            schema.ref()?.let { add(reference(it, field, resolving)) }
-            schema.list("allOf").forEach { add(read(it.asSchema(field), field, resolving)) }
+            schema.ref?.let { add(reference(it, field, resolving)) }
+            schemaList(schema, "allOf", field).forEach { add(read(it, field, resolving)) }
             listOf("anyOf", "oneOf").forEach { composition ->
-                schema.list(composition).takeIf { it.isNotEmpty() }?.let { branches ->
-                    val alternatives = branches.map { it.asSchema(field) }
+                val alternatives = schemaList(schema, composition, field)
+                if (alternatives.isNotEmpty()) {
                     // The build refuses the same alternatives by the same rule (SensitiveSchemas).
-                    SensitiveSchemas.conflict(alternatives, defs)?.let { conflict ->
+                    SensitiveSchemas.conflict(alternatives)?.let { conflict ->
                         throw QuerySchemaConflictException(
-                            "Masked query schema field [$field]: its alternatives $conflict."
+                            "Masked query schema field [$field]: its alternatives $conflict.",
                         )
                     }
                     add(union(alternatives.map { read(it, field, resolving) }, field))
@@ -145,7 +156,7 @@ internal class ManifestSchemaReader(
             throw QuerySchemaConflictException("Manifest schema reference must point into \$defs: [$ref] at [$field].")
         }
         val key = Manifest.schemaKey(ref)
-        val target = defs[key] as? Map<*, *>
+        val target = schemas[key]
             ?: throw QuerySchemaConflictException("Manifest schema [$key] is missing from \$defs, at [$field].")
         if (key in resolving) return recursion(key, target, field)
         return read(target, field, resolving + key)
@@ -156,15 +167,15 @@ internal class ManifestSchemaReader(
      * below it. So one whose values hold a sensitive value fails rather than answer that value raw (#7400); the build
      * refuses such a type.
      */
-    private fun recursion(key: String, target: Map<*, *>, field: String): QueryFieldDeclaration {
-        if (SensitiveSchemas.holdsSensitive(target, defs, setOf(key))) {
+    private fun recursion(key: String, target: Schema, field: String): QueryFieldDeclaration {
+        if (SensitiveSchemas.holdsSensitive(target.tree, defs, setOf(key))) {
             throw QuerySchemaConflictException(
                 "Masked query schema holds a sensitive value below the recursive reference [$key] at [$field], " +
                     "which no mask path reaches.",
             )
         }
         // Nor does a removal by name reach below it (#7711): the build refuses the same type.
-        SensitiveSchemas.writeOnlyIn(target, defs, setOf(key))?.let { name ->
+        SensitiveSchemas.writeOnlyIn(target.tree, defs, setOf(key))?.let { name ->
             throw QuerySchemaConflictException(
                 "Masked query schema holds the write-only $name below the recursive reference [$key] at [$field], " +
                     "which no read removes below the recursion.",
@@ -174,16 +185,15 @@ internal class ManifestSchemaReader(
     }
 
     /** What `type` (or, without it, `properties` / `items`) says, or `null` when the schema states no structure. */
-    private fun structure(schema: Map<*, *>, field: String, resolving: Set<String>): QueryFieldDeclaration? {
+    private fun structure(schema: Schema, field: String, resolving: Set<String>): QueryFieldDeclaration? {
         val types = types(schema, field) ?: return untyped(schema, field, resolving)
-        val nullable = "null" in types
-        val shapes = types.filter { it != "null" }.distinct()
-        shapes.firstOrNull { it !in SCALAR_TYPES && it != "object" && it != "array" }?.let { invalid(field, "type") }
+        val nullable = JsonType.NULL in types
+        val shapes = types.filter { it != JsonType.NULL }.distinct()
         val scalars = shapes.mapNotNull(SCALAR_TYPES::get).toCollection(linkedSetOf())
         val branches = buildList {
             if (scalars.isNotEmpty()) add(scalar(schema, scalars, nullable))
-            if ("object" in shapes) add(obj(schema, field, resolving, nullable))
-            if ("array" in shapes) add(array(schema, field, resolving, nullable))
+            if (JsonType.OBJECT in shapes) add(obj(schema, field, resolving, nullable))
+            if (JsonType.ARRAY in shapes) add(array(schema, field, resolving, nullable))
         }
         return when (branches.size) {
             0 -> NULL_BRANCH
@@ -197,13 +207,13 @@ internal class ManifestSchemaReader(
     }
 
     /**
-     * The structure a schema without `type` implies by its keywords, of each kind [SensitiveSchemas.structures] says:
+     * The structure a schema without `type` implies by its keywords, of each kind [Schema.structures] says:
      * an object, an array, or, holding the keywords of both, either, as a `type` that names both reads. Else a scalar
      * its `const` or scalar `enum` values narrow, its type left to [settled]; `null` for none.
      */
-    private fun untyped(schema: Map<*, *>, field: String, resolving: Set<String>): QueryFieldDeclaration? {
-        val kinds = SensitiveSchemas.structures(schema).map { kind ->
-            if (kind == SensitiveSchemas.OBJECT) {
+    private fun untyped(schema: Schema, field: String, resolving: Set<String>): QueryFieldDeclaration? {
+        val kinds = schema.structures.map { kind ->
+            if (kind == JsonType.OBJECT) {
                 obj(schema, field, resolving, nullable = null)
             } else {
                 array(schema, field, resolving, nullable = null)
@@ -218,16 +228,18 @@ internal class ManifestSchemaReader(
         }
     }
 
-    /** The JSON types `type` names, or `null` when the schema has no `type`. */
-    private fun types(schema: Map<*, *>, field: String): List<String>? = when (val type = schema["type"]) {
+    /** The validated JSON types `type` names, or `null` when the schema has no `type`. */
+    private fun types(schema: Schema, field: String): List<JsonType>? = when (val raw = schema["type"]) {
         null -> null
-        is String -> listOf(type)
-        is List<*> -> type.map { it as? String ?: invalid(field, "type") }
-        else -> invalid(field, "type")
+        is String -> listOf(JsonType.parse(raw) ?: invalidManifestSchema(field, "type"))
+        is List<*> -> raw.map { item ->
+            (item as? String)?.let(JsonType::parse) ?: invalidManifestSchema(field, "type")
+        }
+        else -> invalidManifestSchema(field, "type")
     }
 
-    private fun scalar(schema: Map<*, *>, types: Set<QueryValueType>, nullable: Boolean): QueryFieldDeclaration {
-        val format = schema["format"] as? String
+    private fun scalar(schema: Schema, types: Set<QueryValueType>, nullable: Boolean): QueryFieldDeclaration {
+        val format = schema.format
         return QueryFieldDeclaration(
             kind = DeclarationValue.Set(QueryValueKind.SCALAR),
             valueTypes = DeclarationValue.Set(types),
@@ -236,7 +248,7 @@ internal class ManifestSchemaReader(
                 types != setOf(QueryValueType.STRING) -> DeclarationValue.Unset
                 format in DATE_FORMATS -> DeclarationValue.Set(Temporal.Date)
                 // A duration, and a time with its offset, are text that does not order as the values it writes.
-                format == DURATION_FORMAT || format == TIME_FORMAT && schema[CLASS_KEYWORD] != LOCAL_TIME ->
+                format == DURATION_FORMAT || format == TIME_FORMAT && schema.wow.className != LOCAL_TIME ->
                     DeclarationValue.Set(UnorderedText(format))
                 else -> DeclarationValue.Unset
             },
@@ -244,26 +256,26 @@ internal class ManifestSchemaReader(
         )
     }
 
-    private fun obj(schema: Map<*, *>, field: String, resolving: Set<String>, nullable: Boolean?): QueryFieldDeclaration {
-        val required = schema.list("required").mapNotNull { it as? String }.toSet()
+    private fun obj(schema: Schema, field: String, resolving: Set<String>, nullable: Boolean?): QueryFieldDeclaration {
+        val required = schema.required
         val properties = linkedMapOf<String, QueryFieldDeclaration>()
         // The names the schema declares that no query path names: a closed object holds them too.
         val unqueried = linkedSetOf<String>()
         // Those of them it describes, which a masked value's walk holds to their schemas all the same (#7827).
         val described = linkedMapOf<String, QueryFieldDeclaration>()
         val removed = linkedSetOf<String>()
-        (schema["properties"] as? Map<*, *>)?.forEach { (name, child) ->
-            name as String
-            val property = child.asSchema("$field.$name")
+        (schema["properties"] as? Map<*, *>)?.forEach { (rawName, child) ->
+            val name = rawName as String
+            val property = schemas.of(child as? Map<*, *> ?: invalidManifestSchema("$field.$name", "schema"))
             // Never answered nor published (#7711): out of the queries, kept among the names a closed object holds,
             // and removed by its name from what is read and published.
-            if (SensitiveSchemas.writeOnly(property, defs)) {
+            if (SensitiveSchemas.writeOnly(property)) {
                 unqueried += name
                 removed += name
                 return@forEach
             }
             if (!name.isValidQueryPathSegment()) {
-                if (SensitiveSchemas.holdsSensitive(property, defs)) {
+                if (SensitiveSchemas.holdsSensitive(property.tree, defs)) {
                     throw QuerySchemaConflictException(
                         "Masked query schema property is not a valid QueryField: [$field[\"$name\"]].",
                     )
@@ -283,27 +295,19 @@ internal class ManifestSchemaReader(
             nullable = nullable?.let { DeclarationValue.Set(it) } ?: DeclarationValue.Unset,
             properties = DeclarationValue.Set(properties),
             additionalProperties = additional?.let { DeclarationValue.Set(it) } ?: DeclarationValue.Unset,
-            closed = if (schema.closes()) DeclarationValue.Set(unqueried) else DeclarationValue.Unset,
+            closed = if (schema.closes) DeclarationValue.Set(unqueried) else DeclarationValue.Unset,
             removed = removed,
             unqueried = described,
         )
     }
 
     /** The values of an object schema's other properties (`additionalProperties`): null when it allows none. */
-    private fun additional(schema: Map<*, *>, field: String, resolving: Set<String>): QueryFieldDeclaration? =
-        when (val values = schema["additionalProperties"]) {
-            is Map<*, *> -> read(values, "$field.{key}", resolving)
-            true -> QueryFieldDeclaration(kind = DeclarationValue.Set(QueryValueKind.UNKNOWN))
-            else -> null
+    private fun additional(schema: Schema, field: String, resolving: Set<String>): QueryFieldDeclaration? =
+        when (val values = schema.additional) {
+            is Additional.Of -> read(values.schema, "$field.{key}", resolving)
+            Additional.Open -> QueryFieldDeclaration(kind = DeclarationValue.Set(QueryValueKind.UNKNOWN))
+            Additional.Closed, Additional.Unsaid -> null
         }
-
-    /**
-     * Whether this object schema closes its object: Wow's reading, not JSON Schema's, which allows any property a
-     * schema does not refuse. A class (`x-wow-class`), or a schema that lists `properties`, holds only the properties
-     * it declares, unless it allows others (`additionalProperties`, which a typed map and a class Jackson writes more
-     * of than its properties carry); a schema of neither, a free object, is open.
-     */
-    private fun Map<*, *>.closes(): Boolean = SensitiveSchemas.closes(this)
 
     /**
      * An array whose items are each of what `items` says and what each position of `prefixItems` does: a tuple's
@@ -311,15 +315,15 @@ internal class ManifestSchemaReader(
      * sensitive value at one is masked wherever it stands. Of neither, its items are unknown.
      */
     private fun array(
-        schema: Map<*, *>,
+        schema: Schema,
         field: String,
         resolving: Set<String>,
-        nullable: Boolean?
+        nullable: Boolean?,
     ): QueryFieldDeclaration {
-        val prefix = schema.list(PREFIX_ITEMS).map { read(it.asSchema(field), field, resolving) }
-        val rest = when (val tail = schema["items"]) {
-            is Map<*, *> -> read(tail, field, resolving)
-            false -> null
+        val prefix = schemaList(schema, PREFIX_ITEMS, field).map { read(it, field, resolving) }
+        val rest = when {
+            schema.items != null -> read(schema.items!!, field, resolving)
+            schema.itemsClosed -> null
             // Absent, true, or null items allows any value after the prefix; when the sole prefix position removes a
             // write-only name, add UNKNOWN so DeclaredOnly refuses the union instead of over-removing from later
             // elements (#7747), leaving tuples without removals unchanged.
@@ -364,7 +368,7 @@ internal class ManifestSchemaReader(
         return when (values.size) {
             0 -> NULL_BRANCH
             1 -> values.single().copy(
-                nullable = DeclarationValue.Set(nullable || values.single().nullable.valueOr(false))
+                nullable = DeclarationValue.Set(nullable || values.single().nullable.valueOr(false)),
             )
             else -> {
                 val alternatives = values.map { it.copy(nullable = DeclarationValue.Set(false)) }
@@ -377,24 +381,24 @@ internal class ManifestSchemaReader(
         }
     }
 
-    private fun QueryFieldDeclaration.withMetadata(schema: Map<*, *>): QueryFieldDeclaration {
+    private fun QueryFieldDeclaration.withMetadata(schema: Schema): QueryFieldDeclaration {
         var result = this
-        (schema["title"] as? String)?.let { result = result.copy(title = DeclarationValue.Set(it)) }
-        (schema["description"] as? String)?.let { result = result.copy(description = DeclarationValue.Set(it)) }
+        schema.words.title?.let { result = result.copy(title = DeclarationValue.Set(it)) }
+        schema.words.description?.let { result = result.copy(description = DeclarationValue.Set(it)) }
         schema.listedValues()?.let { values ->
             result = result.copy(enumValues = DeclarationValue.Set(values))
             schema.enumDescriptions(values)?.let { descriptions ->
                 result = result.copy(enumDescriptions = DeclarationValue.Set(descriptions))
             }
         }
-        if (queryFacts != ManifestQueryFacts.NONE && schema["deprecated"] == true) {
+        if (queryFacts != ManifestQueryFacts.NONE && schema.words.deprecated) {
             result = result.copy(deprecated = DeclarationValue.Set(QueryDeprecation()))
         }
         return result
     }
 
     @Suppress("CyclomaticComplexMethod")
-    private fun QueryFieldDeclaration.withKeywords(schema: Map<*, *>, field: String): QueryFieldDeclaration {
+    private fun QueryFieldDeclaration.withKeywords(schema: Schema, field: String): QueryFieldDeclaration {
         val keywords = ManifestKeywords(schema, field)
         val semantics = listOfNotNull(
             keywords.temporal(),
@@ -414,7 +418,7 @@ internal class ManifestSchemaReader(
         keywords.aliases(queryFacts)?.let { result = result.copy(aliases = DeclarationValue.Set(it)) }
         keywords.maskRule(strategies)?.let { rule ->
             // The build refuses a sensitive value no read masks by the same rule (SensitiveSchemas).
-            SensitiveSchemas.unmaskable(schema, defs)?.let { reason ->
+            SensitiveSchemas.unmaskable(schema)?.let { reason ->
                 throw QuerySchemaConflictException("Masked query schema field [$field] $reason.")
             }
             result = result.withMaskRule(rule, field)
@@ -423,34 +427,31 @@ internal class ManifestSchemaReader(
         return result
     }
 
-    private fun Map<*, *>.ref(): String? = this[REF] as? String
+    /** Validated list of child schemas under [keyword]; fails on non-object entries in malformed schemas. */
+    private fun schemaList(schema: Schema, keyword: String, field: String): List<Schema> =
+        (schema[keyword] as? List<*>).orEmpty().map { entry ->
+            schemas.of(entry as? Map<*, *> ?: invalidManifestSchema(field, "schema"))
+        }
 
     /** The values `const` (one) or `enum` lists, `const` first; `null` when the schema has neither. */
-    private fun Map<*, *>.listedValues(): List<JsonNode>? = when {
-        "const" in this -> listOf(this["const"].jsonValue())
-        else -> (this["enum"] as? List<*>)?.map { it.jsonValue() }
-    }
+    private fun Schema.listedValues(): List<JsonNode>? = values?.map { it.jsonValue() }
 
-    private fun Map<*, *>.enumDescriptions(values: List<JsonNode>): Map<JsonNode, String>? {
-        val raw = this[SchemaDialect.ENUM_DESCRIPTIONS] as? Map<*, *> ?: return null
+    private fun Schema.enumDescriptions(values: List<JsonNode>): Map<JsonNode, String>? {
+        val raw = words.enumDescriptions.takeIf { it.isNotEmpty() } ?: return null
         val mapped = linkedMapOf<JsonNode, String>()
         values.forEach { value ->
             val key = if (value.isString) value.asString() else value.toString()
-            (raw[key] as? String)?.takeIf(String::isNotBlank)?.let { mapped[value] = it }
+            raw[key]?.takeIf(String::isNotBlank)?.let { mapped[value] = it }
         }
         return mapped.takeIf { it.isNotEmpty() }
     }
 
-    private fun Map<*, *>.list(key: String): List<*> = this[key] as? List<*> ?: emptyList<Any?>()
-
-    private fun Any?.asSchema(field: String): Map<*, *> = this as? Map<*, *> ?: invalid(field, "schema")
-
     private companion object {
         val SCALAR_TYPES = mapOf(
-            "string" to QueryValueType.STRING,
-            "integer" to QueryValueType.INTEGER,
-            "number" to QueryValueType.DECIMAL,
-            "boolean" to QueryValueType.BOOLEAN,
+            JsonType.STRING to QueryValueType.STRING,
+            JsonType.INTEGER to QueryValueType.INTEGER,
+            JsonType.NUMBER to QueryValueType.DECIMAL,
+            JsonType.BOOLEAN to QueryValueType.BOOLEAN,
         )
         val DATE_FORMATS = setOf("date", "date-time")
         const val DURATION_FORMAT = "duration"
@@ -467,186 +468,4 @@ internal class ManifestSchemaReader(
             nullable = DeclarationValue.Set(true),
         )
     }
-}
-
-/**
- * This declaration with each scalar's value types settled by its `const` or `enum` values ([ManifestSchemaReader]):
- * a scalar no `type` named takes the types of its values; one whose values are not all of the types named is a
- * conflict, as a `string` that is a numeric `const` would be.
- */
-private fun QueryFieldDeclaration.settled(field: String): QueryFieldDeclaration {
-    val values = enumValues.valueOr(null).orEmpty().filterNot { it.isNull }
-    val types = when {
-        kind != DeclarationValue.Set(QueryValueKind.SCALAR) || values.isEmpty() -> valueTypes
-        valueTypes is DeclarationValue.Set -> valueTypes.also { named ->
-            if (values.any { value -> named.value.none { value.fits(it) } }) {
-                throw QuerySchemaConflictException("Conflicting query schema declaration: [$field.enumValues].")
-            }
-        }
-        else -> DeclarationValue.Set(values.map { it.valueType() }.toCollection(linkedSetOf()))
-    }
-    return copyRemoving(
-        removed,
-        valueTypes = types,
-        // Any integer, as the build and the ClickHouse Sink read it, unless a part names a Long's format or its values.
-        integerWidth = integerWidth ?: IntegerWidth.UNBOUNDED.takeIf {
-            types == DeclarationValue.Set(setOf(QueryValueType.INTEGER)) && values.isEmpty()
-        },
-        unqueried = unqueried.mapValues { (name, property) -> property.settled("$field.$name") },
-        properties = properties.mapSet { it.mapValues { (name, property) -> property.settled("$field.$name") } },
-        items = items.mapSet { it?.settled(field) },
-        additionalProperties = additionalProperties.mapSet { it?.settled("$field.{key}") },
-        alternatives = alternatives.mapSet { branches -> branches.map { it.settled(field) } },
-    )
-}
-
-private fun <T> DeclarationValue<T>.mapSet(transform: (T) -> T): DeclarationValue<T> = when (this) {
-    is DeclarationValue.Set -> DeclarationValue.Set(transform(value))
-    DeclarationValue.Unset -> this
-}
-
-private fun invalid(field: String, keyword: String): Nothing =
-    throw QuerySchemaConflictException("Invalid Manifest schema [$keyword] at [$field].")
-
-/**
- * The values of a map, an object of dynamic keys with no named property, or `null` when this declaration is no map:
- * an annotation on a map property is about its values, as on a collection it is about its items.
- */
-private fun QueryFieldDeclaration.mapValues(): QueryFieldDeclaration? =
-    additionalProperties.valueOr(null)?.takeIf {
-        inferredKind() == QueryValueKind.OBJECT && properties.valueOr(emptyMap()).isEmpty()
-    }
-
-/**
- * Applies a numeric format, a duration or a reference to every non-null leaf (an array's items, a map's values, a
- * union's alternatives), which must be a scalar; the schema checks the leaf's type and any sibling field the semantic
- * type names.
- */
-private fun QueryFieldDeclaration.withScalarSemantic(
-    semantic: QuerySemanticType,
-    field: String,
-): QueryFieldDeclaration = when (inferredKind()) {
-    QueryValueKind.ARRAY -> copy(
-        items = DeclarationValue.Set(items.valueOr(null)!!.withScalarSemantic(semantic, field)),
-    )
-    QueryValueKind.UNION -> copy(
-        alternatives = DeclarationValue.Set(
-            alternatives.valueOr(emptyList()).map { branch ->
-                if (branch.inferredKind() == QueryValueKind.NULL) branch else branch.withScalarSemantic(semantic, field)
-            },
-        ),
-    )
-    QueryValueKind.SCALAR -> copy(semanticType = DeclarationValue.Set(semantic))
-    else -> mapValues()?.let { values ->
-        copy(additionalProperties = DeclarationValue.Set(values.withScalarSemantic(semantic, "$field.{key}")))
-    } ?: throw QuerySchemaConflictException("A semantic type requires a scalar field, but [$field] is not.")
-}
-
-/**
- * Applies a declared time encoding to every non-null leaf (an array's items, a map's values, a union's alternatives),
- * which must have its JSON wire type.
- */
-private fun QueryFieldDeclaration.withTemporal(temporal: Temporal, field: String): QueryFieldDeclaration {
-    val wire = if (temporal is Temporal.Formatted) QueryValueType.STRING else QueryValueType.INTEGER
-    return when (inferredKind()) {
-        QueryValueKind.ARRAY -> copy(
-            items = DeclarationValue.Set(items.valueOr(null)!!.withTemporal(temporal, field)),
-        )
-        QueryValueKind.UNION -> copy(
-            alternatives = DeclarationValue.Set(
-                alternatives.valueOr(emptyList()).map { branch ->
-                    if (branch.inferredKind() == QueryValueKind.NULL) branch else branch.withTemporal(temporal, field)
-                },
-            ),
-        )
-        QueryValueKind.SCALAR -> {
-            if (valueTypes.valueOr(emptySet()) != setOf(wire)) {
-                throw QuerySchemaConflictException(
-                    "${ManifestQueryKeywords.TEMPORAL} on [$field] requires the ${wire.value.lowercase()} JSON type.",
-                )
-            }
-            copy(semanticType = DeclarationValue.Set(temporal))
-        }
-        else -> mapValues()?.let { values ->
-            copy(additionalProperties = DeclarationValue.Set(values.withTemporal(temporal, "$field.{key}")))
-        } ?: throw QuerySchemaConflictException(
-            "${ManifestQueryKeywords.TEMPORAL} on [$field] requires the ${wire.value.lowercase()} JSON type.",
-        )
-    }
-}
-
-/**
- * Puts [rule] on the string values this declaration holds: here when it is a string domain (strings, possibly in
- * nested arrays), else on the values of a map, else on each non-null alternative. Any other shape fails closed: the
- * value would otherwise be left unprotected.
- */
-private fun QueryFieldDeclaration.withMaskRule(rule: MaskRule, field: String): QueryFieldDeclaration {
-    if (isMaskDomain(rule)) return clearDescendantMaskRules().copy(maskRule = DeclarationValue.Set(rule))
-    mapValues()?.let { values ->
-        return copy(additionalProperties = DeclarationValue.Set(values.withMaskRule(rule, "$field.{key}")))
-    }
-    if (inferredKind() == QueryValueKind.UNION) {
-        return copy(
-            alternatives = DeclarationValue.Set(
-                alternatives.valueOr(emptyList()).map { branch ->
-                    if (branch.inferredKind() == QueryValueKind.NULL) branch else branch.withMaskRule(rule, field)
-                },
-            ),
-        )
-    }
-    throw QuerySchemaConflictException("Masked query schema field must have STRING value type: [$field].")
-}
-
-private fun QueryFieldDeclaration.clearDescendantMaskRules(): QueryFieldDeclaration = copy(
-    maskRule = DeclarationValue.Unset,
-    items = items.mapSet { it?.clearDescendantMaskRules() },
-    alternatives = alternatives.mapSet { branches -> branches.map { it.clearDescendantMaskRules() } },
-)
-
-/**
- * Marks the string values this declaration holds as text a reader searches by words: here when it is a string, else
- * an array's items or a union's alternatives. A map's values are matched by key, and any other value holds no words:
- * both fail the build. What a string may not be besides (an enumeration, a semantic type's, a sensitive one) is the
- * schema's own check ([requireTextValues]), which a declaration in code meets too.
- */
-private fun QueryFieldDeclaration.withText(field: String): QueryFieldDeclaration = when (inferredKind()) {
-    QueryValueKind.ARRAY -> copy(items = DeclarationValue.Set(items.valueOr(null)!!.withText(field)))
-    QueryValueKind.UNION -> copy(
-        alternatives = DeclarationValue.Set(
-            alternatives.valueOr(emptyList()).map { branch ->
-                if (branch.inferredKind() == QueryValueKind.NULL) branch else branch.withText(field)
-            },
-        ),
-    )
-    QueryValueKind.SCALAR -> if (valueTypes.valueOr(emptySet()) == setOf(QueryValueType.STRING)) {
-        copy(text = DeclarationValue.Set(true))
-    } else {
-        throw QuerySchemaConflictException(
-            "${ManifestQueryKeywords.TEXT} on [$field] requires a string field or an array of strings.",
-        )
-    }
-    else -> throw QuerySchemaConflictException(
-        if (mapValues() != null) {
-            "${ManifestQueryKeywords.TEXT} on [$field] requires a string field or an array of strings, not a map."
-        } else {
-            "${ManifestQueryKeywords.TEXT} on [$field] requires a string field or an array of strings."
-        },
-    )
-}
-
-/** Alternatives of one value must not mask the same path differently: a response value takes one rule. */
-private fun requireConsistentMaskRules(alternatives: List<QueryFieldDeclaration>, field: String) {
-    val rules = mutableMapOf<List<String>, MaskRule>()
-    fun collect(value: QueryFieldDeclaration, path: List<String>) {
-        value.maskRule.valueOr(null)?.let { rule ->
-            if (rules.putIfAbsent(path, rule)?.let { it != rule } == true) {
-                throw QuerySchemaConflictException("Conflicting query schema declaration: [$field.maskRule].")
-            }
-        }
-        value.properties.valueOr(emptyMap()).forEach { (name, child) -> collect(child, path + name) }
-        value.items.valueOr(null)?.let { collect(it, path + "[]") }
-        value.additionalProperties.valueOr(null)?.let { collect(it, path + "{}") }
-        value.alternatives.valueOr(emptyList()).forEach { collect(it, path) }
-    }
-    alternatives.forEach { collect(it, emptyList()) }
 }

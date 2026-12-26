@@ -86,9 +86,13 @@ class QueryIndexDeclaration @InternalWowApi constructor(
         fun of(manifest: Manifest, context: String, aggregate: String): List<QueryIndexDeclaration> {
             val state = manifest.contexts.firstOrNull { it.name == context }
                 ?.aggregates?.firstOrNull { it.name == aggregate }?.state ?: return emptyList()
-            val schema = manifest.defs[Manifest.schemaKey(state.schema)] as? Map<*, *> ?: return emptyList()
+            val schema = manifest.schemas.at(state.schema) ?: return emptyList()
             val entries = schema[KEYWORD] ?: return emptyList()
             require(entries is List<*>) { "$KEYWORD of $context.$aggregate must be an array." }
+            val typed = schema.wow.indexes
+            if (typed.size == entries.size) {
+                return typed.map { QueryIndexDeclaration(it.name, it.keys, it.descending) }
+            }
             return entries.map { entry ->
                 require(entry is Map<*, *>) { "An entry of $KEYWORD of $context.$aggregate must be an object." }
                 val name = entry["name"]

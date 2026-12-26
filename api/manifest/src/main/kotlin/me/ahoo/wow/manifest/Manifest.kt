@@ -63,6 +63,10 @@ class Manifest @InternalWowApi constructor(
     /** The markers a reader must understand to read this Manifest ([ManifestFeatures]); none in format 1 so far. */
     val requires: List<String> = emptyList(),
 ) {
+    /** Read-only typed view over [defs], built lazily once per Manifest. */
+    @InternalWowApi
+    val schemas: Schemas by lazy(LazyThreadSafetyMode.PUBLICATION) { Schemas(defs) }
+
     /**
      * Every schema reference of the contexts, in declaration order: those of the aggregates (their system commands'
      * included, the commands a command transforms to by their schemas, and the commands they schedule by their

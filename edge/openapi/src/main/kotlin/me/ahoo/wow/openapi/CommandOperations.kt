@@ -82,9 +82,9 @@ internal class CommandOperations(
             "requestBody" to body(
                 route,
                 when {
-                    key in WowSchemas.LIFECYCLE && key in manifest.defs -> schemas.input(command.schema)
+                    key in WowSchemas.LIFECYCLE && key in manifest.schemas -> schemas.input(command.schema)
                     key in WowSchemas.SYSTEM_COMMANDS -> schemaRef(key)
-                    key in manifest.defs -> schemas.input(command.schema)
+                    key in manifest.schemas -> schemas.input(command.schema)
                     else -> obj("type" to "object", "properties" to emptyMap<String, Any?>())
                 },
             ),

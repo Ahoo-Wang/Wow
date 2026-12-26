@@ -16,7 +16,10 @@ package me.ahoo.wow.query.schema
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.api.wire.WireNames
+import me.ahoo.wow.manifest.Schema
 import me.ahoo.wow.manifest.SchemaDialect
+import me.ahoo.wow.manifest.WowMask
+import me.ahoo.wow.manifest.WowTemporal
 import me.ahoo.wow.spi.json.query.EventStreamFields
 import me.ahoo.wow.spi.json.query.SnapshotFields
 
@@ -61,53 +64,65 @@ internal enum class ManifestQueryFacts(val ignoredAliasRoot: String?) {
     ALL(null),
 }
 
-/** The `x-wow-*` keywords of one property schema, read with messages that name the field. */
-internal class ManifestKeywords(private val schema: Map<*, *>, private val field: String) {
-    fun temporal(): Temporal? = keyword(ManifestQueryKeywords.TEMPORAL)?.let { temporal ->
-        val unit = temporal["unit"] as? String
-        val pattern = temporal["pattern"] as? String
+/** The `x-wow-*` keywords of one typed [Schema], read with messages that name the field. */
+internal class ManifestKeywords(private val schema: Schema, private val field: String) {
+    fun temporal(): Temporal? = keyword(ManifestQueryKeywords.TEMPORAL)?.let {
         declared(ManifestQueryKeywords.TEMPORAL) {
-            require((unit == null) != (pattern == null)) { "declares either a unit or a pattern, not both" }
-            if (pattern != null) Temporal.Formatted(pattern) else Temporal.Epoch(timeUnitOf(unit!!))
+            when (val temporal = schema.wow.temporal) {
+                is WowTemporal.Formatted -> Temporal.Formatted(temporal.pattern)
+                is WowTemporal.Epoch -> Temporal.Epoch(timeUnitOf(temporal.unit))
+                null -> throw IllegalArgumentException("declares either a unit or a pattern, not both")
+            }
         }
     }
 
-    fun decimal(): NumericFormat? = keyword(ManifestQueryKeywords.DECIMAL)?.let { decimal ->
-        declared(ManifestQueryKeywords.DECIMAL) { NumericFormat.Decimal(decimal.int("scale")) }
+    fun decimal(): NumericFormat? = keyword(ManifestQueryKeywords.DECIMAL)?.let {
+        declared(ManifestQueryKeywords.DECIMAL) {
+            val scale = schema.wow.decimal?.scale ?: throw IllegalArgumentException("scale is required")
+            NumericFormat.Decimal(scale)
+        }
     }
 
-    fun money(): NumericFormat? = keyword(ManifestQueryKeywords.MONEY)?.let { money ->
+    fun money(): NumericFormat? = keyword(ManifestQueryKeywords.MONEY)?.let { raw ->
         declared(ManifestQueryKeywords.MONEY) {
+            val money = schema.wow.money
             NumericFormat.Money.of(
-                currency = money["currency"] as? String,
-                currencyField = money["currencyField"] as? String,
-                scale = (money["scale"] as? Number)?.toInt(),
+                currency = money?.currency ?: raw["currency"] as? String,
+                currencyField = money?.currencyField ?: raw["currencyField"] as? String,
+                scale = money?.scale ?: (raw["scale"] as? Number)?.toInt(),
             )
         }
     }
 
-    fun duration(): TimeSpan? = keyword(ManifestQueryKeywords.DURATION)?.let { duration ->
-        declared(ManifestQueryKeywords.DURATION) { TimeSpan(timeUnitOf(duration["unit"] as String)) }
+    fun duration(): TimeSpan? = keyword(ManifestQueryKeywords.DURATION)?.let {
+        declared(ManifestQueryKeywords.DURATION) {
+            val unit = schema.wow.duration?.unit ?: throw IllegalArgumentException("unit is required")
+            TimeSpan(timeUnitOf(unit))
+        }
     }
 
-    fun reference(contextName: String): Reference? = keyword(ManifestQueryKeywords.REFERENCE)?.let { reference ->
+    fun reference(contextName: String): Reference? = keyword(ManifestQueryKeywords.REFERENCE)?.let { raw ->
         declared(ManifestQueryKeywords.REFERENCE) {
+            val reference = schema.wow.reference
             Reference(
-                contextName = reference["context"] as? String ?: contextName,
-                aggregateName = reference["aggregate"] as String,
-                tenantField = reference["tenantField"] as? String,
+                contextName = reference?.context ?: raw["context"] as? String ?: contextName,
+                aggregateName = reference?.aggregate ?: raw["aggregate"] as String,
+                tenantField = reference?.tenantField ?: raw["tenantField"] as? String,
             )
         }
     }
 
     /** Whether the property is marked `x-wow-text`, an object with nothing in it. */
-    fun text(): Boolean = keyword(ManifestQueryKeywords.TEXT) != null
+    fun text(): Boolean = keyword(ManifestQueryKeywords.TEXT) != null && schema.wow.text
 
     fun aliases(facts: ManifestQueryFacts): Set<QueryField<*>>? {
         if (facts == ManifestQueryFacts.NONE) return null
-        return schema[ManifestQueryKeywords.ALIAS]?.let { aliases ->
+        return schema[ManifestQueryKeywords.ALIAS]?.let { raw ->
             declared(ManifestQueryKeywords.ALIAS) {
-                (aliases as List<*>).map { QueryField(it as String) }
+                val list = raw as List<*>
+                val typed = schema.wow.aliases
+                val names = if (typed.size == list.size) typed else list.map { it as String }
+                names.map(::QueryField)
                     .filterTo(linkedSetOf()) { it.path.substringBefore('.') != facts.ignoredAliasRoot }
                     .takeIf { it.isNotEmpty() }
             }
@@ -122,12 +137,21 @@ internal class ManifestKeywords(private val schema: Map<*, *>, private val field
             return null
         }
         val level = declared(ManifestQueryKeywords.SENSITIVE) {
-            val name = sensitive["level"] as String
+            val name = schema.wow.sensitive?.level ?: sensitive["level"] as String
             requireNotNull(WireNames.entryOf<SensitivityLevel>(name)) {
                 "Not a sensitivity level: '$name'; one of ${WireNames.namesOf<SensitivityLevel>().joinToString()}."
             }
         }
-        val queryMask = mask?.let { declared(ManifestQueryKeywords.MASK) { QueryMask.ofKeyword(it) } } ?: QueryMask.FULL
+        val queryMask = mask?.let { raw ->
+            declared(ManifestQueryKeywords.MASK) {
+                when (val typed = schema.wow.mask) {
+                    is WowMask.Redact -> QueryMask.REDACT
+                    is WowMask.Strategy -> QueryMask.Strategy(typed.name)
+                    is WowMask.Keep -> QueryMask.Keep(typed.keepPrefix, typed.keepSuffix)
+                    null -> QueryMask.ofKeyword(raw)
+                }
+            }
+        } ?: QueryMask.FULL
         return try {
             MaskRule(level, queryMask, strategies)
         } catch (unregistered: QuerySchemaConflictException) {
@@ -142,9 +166,6 @@ internal class ManifestKeywords(private val schema: Map<*, *>, private val field
     private fun keyword(name: String): Map<*, *>? = schema[name]?.let {
         it as? Map<*, *> ?: conflict("$name must be an object")
     }
-
-    private fun Map<*, *>.int(key: String, default: Int? = null): Int =
-        (this[key] as? Number)?.toInt() ?: default ?: throw IllegalArgumentException("$key is required")
 
     /** The value [read] builds, a malformed keyword failing the schema build with its own message. */
     @Suppress("TooGenericExceptionCaught")

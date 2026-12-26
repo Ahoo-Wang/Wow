@@ -60,7 +60,6 @@ import me.ahoo.wow.manifest.FrameworkErrors
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.PublicRoutes
 import me.ahoo.wow.manifest.QueryRoutes
-import me.ahoo.wow.manifest.schemaClassName
 import me.ahoo.wow.spi.id.GlobalIdGenerator
 import me.ahoo.wow.spi.json.query.QueryProtocolJson
 import me.ahoo.wow.spi.json.query.decode
@@ -619,7 +618,7 @@ internal class PeerModels(
             manifests.flatMap { manifest ->
                 manifest.contexts.flatMap { context ->
                     context.aggregates.mapNotNull { aggregate ->
-                        schemaClassName(aggregate.state.schema, manifest.defs)?.let { binary ->
+                        manifest.schemas.classNameAt(aggregate.state.schema)?.let { binary ->
                             binary to AggregateType(context.name, aggregate.name)
                         }
                     }
@@ -630,7 +629,7 @@ internal class PeerModels(
                     context.aggregates.map { aggregate ->
                         AggregateType(context.name, aggregate.name) to aggregate.events
                             .flatMap { event ->
-                                val className = schemaClassName(event.schema, manifest.defs)
+                                val className = manifest.schemas.classNameAt(event.schema)
                                     ?: return@flatMap emptyList()
                                 val declared = Declared(className, event.revision)
                                 event.namesIn(context.name, aggregate.name).map { it to declared }

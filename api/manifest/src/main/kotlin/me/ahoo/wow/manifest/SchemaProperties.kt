@@ -14,7 +14,6 @@
 package me.ahoo.wow.manifest
 
 import me.ahoo.wow.api.annotation.InternalWowApi
-import me.ahoo.wow.manifest.SensitiveSchemas.list
 
 /**
  * The properties of an object of the Manifest's `$defs`, each read through how its schema happens to be written, so a
@@ -33,19 +32,29 @@ object SchemaProperties {
     val LONG_FORMATS: Set<String> = setOf("int32", "int64")
 
     /**
+     * The properties of the object [schema] describes: its own first, then its reference's and its parts', each in the
+     * order written. Empty for an object that lists none, null for a schema that says no object.
+     */
+    fun of(schema: Schema): List<SchemaProperty>? {
+        val layers = schema.layers()
+        if (layers.none { JsonType.OBJECT in it.structures }) return null
+        val required = layers.flatMapTo(HashSet()) { it.required }
+        val objectWriteOnly = SensitiveSchemas.writeOnly(schema)
+        return layers.flatMap { layer ->
+            (layer.tree[SensitiveSchemas.PROPERTIES] as? Map<*, *>).orEmpty().entries.map { (name, value) ->
+                name.toString() to layer.owner.of((value as? Map<*, *>).orEmpty())
+            }
+        }
+            .groupBy({ it.first }, { it.second })
+            .map { (name, declared) -> SchemaProperty(name, name in required, objectWriteOnly, declared) }
+    }
+
+    /**
      * The properties of the object [schema] describes, its references into [defs]: its own first, then its reference's
      * and its parts', each in the order written. Empty for an object that lists none, null for a schema that says no
      * object.
      */
-    fun of(schema: Map<*, *>, defs: Map<String, Any?>): List<SchemaProperty>? {
-        val layers = layersOf(schema, defs)
-        if (layers.none { SensitiveSchemas.OBJECT in SensitiveSchemas.structures(it) }) return null
-        val required = layers.flatMapTo(HashSet()) { it.list("required") }
-        val objectWriteOnly = SensitiveSchemas.writeOnly(schema, defs)
-        return layers.flatMap { (it[SensitiveSchemas.PROPERTIES] as? Map<*, *>).orEmpty().entries }
-            .groupBy({ "${it.key}" }, { (it.value as? Map<*, *>).orEmpty() })
-            .map { (name, declared) -> SchemaProperty(name, name in required, objectWriteOnly, declared, defs) }
-    }
+    fun of(schema: Map<*, *>, defs: Map<String, Any?>): List<SchemaProperty>? = of(Schemas(defs).of(schema))
 
     /**
      * [schema] and what it is written by, each before what it refers to, so that the first that says a keyword says
@@ -56,17 +65,7 @@ object SchemaProperties {
         schema: Map<*, *>,
         defs: Map<String, Any?>,
         resolving: Set<String> = emptySet(),
-    ): List<Map<*, *>> = buildList {
-        add(schema)
-        SensitiveSchemas.refKey(schema)?.takeIf { it !in resolving }?.let { key ->
-            (defs[key] as? Map<*, *>)?.let { addAll(layersOf(it, defs, resolving + key)) }
-        }
-        val alternatives = SensitiveSchemas.ALTERNATIVES.mapNotNull { keyword ->
-            schema.list(keyword).filterNot(SensitiveSchemas::isNullAlternative).singleOrNull()
-        }
-        (schema.list("allOf") + alternatives).filterIsInstance<Map<*, *>>()
-            .forEach { addAll(layersOf(it, defs, resolving)) }
-    }
+    ): List<Map<*, *>> = Schemas(defs).of(schema).layers(resolving).map { it.tree }
 
     /** The JSON types [layer] names, or its `const`/`enum` values', or its structure's; null when it says none. */
     fun typesOf(layer: Map<*, *>): Set<String>? = when (val type = layer["type"]) {
@@ -89,47 +88,36 @@ class SchemaProperty internal constructor(
     val name: String,
     val required: Boolean,
     objectWriteOnly: Boolean,
-    declared: List<Map<*, *>>,
-    defs: Map<String, Any?>,
+    declared: List<Schema>,
 ) {
-    private val layers: List<Map<*, *>> = declared.flatMap { SchemaProperties.layersOf(it, defs) }
+    private val layers: List<Schema> = declared.flatMap { it.layers() }
 
     /** The JSON types of its values, `null` among them: what the first layer that names a type or a value says. */
-    private val types: Set<String> = layers.firstNotNullOfOrNull(SchemaProperties::typesOf).orEmpty()
+    private val types: Set<JsonType> = layers.firstNotNullOfOrNull { it.effectiveTypes() }.orEmpty()
 
     /** The one type of its values that are not null, `string`, `integer`, `number` or `boolean`; null for any other. */
-    val scalar: String? = (types - NULL).singleOrNull()?.takeIf { it in SensitiveSchemas.SCALARS }
+    val scalar: String? = (types - JsonType.NULL).singleOrNull()?.takeIf { it.isScalar }?.keyword
 
     /** Whether its value may be null. */
-    val nullable: Boolean = NULL in types || layers.any { layer ->
-        SensitiveSchemas.ALTERNATIVES.any { layer.list(it).any(SensitiveSchemas::isNullAlternative) }
+    val nullable: Boolean = JsonType.NULL in types || layers.any { layer ->
+        layer.alternatives.any { it.isNullAlternative }
     }
 
     /** The values of an enumeration, the one of a `const` alike; null for a property that lists none. */
-    val values: List<Any?>? = layers.firstNotNullOfOrNull(SchemaProperties::valuesOf)
+    val values: List<Any?>? = layers.firstNotNullOfOrNull { it.values }
 
     /** Whether the service writes it and never reads it (`readOnly`). */
-    val readOnly: Boolean = layers.any { it["readOnly"] == true }
+    val readOnly: Boolean = layers.any { it.words.readOnly }
 
     /**
      * Whether it is never answered nor published ([SensitiveSchemas.writeOnly]): one part that marks it is enough, and
      * so is a mark on the object it is a property of, which holds for all of them.
      */
-    val writeOnly: Boolean = objectWriteOnly || declared.any { SensitiveSchemas.writeOnly(it, defs) }
+    val writeOnly: Boolean = objectWriteOnly || declared.any(SensitiveSchemas::writeOnly)
 
     /** What it says of [keyword]: beside its reference before in the definition. */
-    operator fun get(keyword: String): Any? = layers.firstOrNull { keyword in it }?.get(keyword)
-
-    private companion object {
-        const val NULL = "null"
-    }
+    operator fun get(keyword: String): Any? = layers.firstOrNull { keyword in it.tree }?.get(keyword)
 }
 
 /** The JSON type of the scalar [value] a `const` or an `enum` lists. */
-internal fun jsonTypeOf(value: Any?): String = when (value) {
-    is String -> "string"
-    is Boolean -> "boolean"
-    is Int, is Long -> "integer"
-    is Number -> "number"
-    else -> "null"
-}
+internal fun jsonTypeOf(value: Any?): String = JsonType.ofValue(value).keyword
