@@ -260,6 +260,10 @@ abstract class StoreTck {
         }
     }
 
+    @Test
+    fun `a store that can say what its logs hold should find an aggregate of a type outside a tenant`(): Unit =
+        runBlocking { HeldLogsCases.outside(store) { openStore() } }
+
     @Nested
     inner class Log : EventLogSpec() {
         @BeforeEach

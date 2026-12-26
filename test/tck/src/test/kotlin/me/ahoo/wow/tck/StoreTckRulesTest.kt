@@ -167,6 +167,18 @@ class StoreTckRulesTest {
         }
     }
 
+    @Test
+    fun `a store that finds an aggregate outside a tenant should pass, and one that heeds no tenant or void should fail`() {
+        kit().`a store that can say what its logs hold should find an aggregate of a type outside a tenant`()
+        for (flaw in listOf(Flaw.OUTSIDE_IN_ANY_TENANT, Flaw.OUTSIDE_COUNTS_VOIDS)) {
+            assertThrows<AssertionError>(flaw.name) {
+                kit(
+                    flaw
+                ).`a store that can say what its logs hold should find an aggregate of a type outside a tenant`()
+            }
+        }
+    }
+
     /** A case that skipped is no finding: it would pass for any store. */
     private fun Throwable.isAFinding() {
         this.assert().isNotInstanceOf(TestAbortedException::class.java)

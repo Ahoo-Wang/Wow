@@ -21,6 +21,7 @@ import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.RequestLookup
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
@@ -51,8 +52,25 @@ class InMemoryEventLogContextsTest {
         log.head(0).assert().isNull()
     }
 
-    private fun stream(type: AggregateType, id: String) = EventStreamRecord(
-        ref = type.ref("tenant", id),
+    @Test
+    fun `an aggregate outside a tenant should be one its type has a stream of in another, and no void`(): Unit =
+        runBlocking {
+            val log = InMemoryEventLog(partitions = 4)
+            log.outside(orders, "shared").assert().describedAs("an empty log").isNull()
+            log.voidRequest(orders.ref("other", "o-0"), "request-o-0").assert().isEqualTo(RequestLookup.Voided)
+            log.outside(orders, "shared").assert().describedAs("a void alone").isNull()
+
+            log.append(stream(orders, "o-1", "shared"))
+            log.append(stream(billing, "b-1", "other"))
+            log.outside(orders, "shared").assert().describedAs("streams in the tenant alone").isNull()
+            log.outside(orders, "other").assert().isEqualTo(orders.ref("shared", "o-1"))
+
+            log.append(stream(orders, "o-2", "other"))
+            log.outside(orders, "shared").assert().isEqualTo(orders.ref("other", "o-2"))
+        }
+
+    private fun stream(type: AggregateType, id: String, tenant: String = "tenant") = EventStreamRecord(
+        ref = type.ref(tenant, id),
         version = 1,
         commandId = "command-$id",
         requestId = "request-$id",

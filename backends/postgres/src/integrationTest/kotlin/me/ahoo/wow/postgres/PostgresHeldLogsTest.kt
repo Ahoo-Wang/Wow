@@ -18,7 +18,9 @@ import com.zaxxer.hikari.HikariDataSource
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.postgres.snapshot.PostgresSnapshotTables
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.RequestLookup
@@ -46,6 +48,9 @@ class PostgresHeldLogsTest : PostgresLogFixtures() {
     private fun PostgresStore.recordedTypes(): Set<AggregateType> =
         runBlocking { checkNotNull(facet(HeldLogs::class.java)).types() }
 
+    private fun PostgresStore.outside(type: AggregateType, tenant: String): AggregateRef? =
+        runBlocking { checkNotNull(facet(HeldLogs::class.java)).outside(type, tenant) }
+
     /** The log of [context] on [dataSource], its registry made, and the tables of [aggregates]. */
     private fun log(dataSource: DataSource, vararg aggregates: String, context: String = CONTEXT): PostgresEventLog =
         PostgresEventLog(dataSource, context, PARTITIONS).also { log ->
@@ -53,9 +58,11 @@ class PostgresHeldLogsTest : PostgresLogFixtures() {
             aggregates.forEach { log.createTable(it) }
         }
 
-    private fun PostgresEventLog.commit(type: AggregateType): Unit = runBlocking {
-        append(stream("a-1", 1, aggregate = type)).assert().isInstanceOf(AppendOutcome.Committed::class.java)
-    }
+    private fun PostgresEventLog.commit(type: AggregateType, tenant: String = "tenant", id: String = "a-1"): Unit =
+        runBlocking {
+            append(stream(id, 1, tenant = tenant, aggregate = type)).assert()
+                .isInstanceOf(AppendOutcome.Committed::class.java)
+        }
 
     private fun query(dataSource: DataSource, sql: String): List<String> = dataSource.connection.use { connection ->
         connection.createStatement().use { statement ->
@@ -221,6 +228,106 @@ class PostgresHeldLogsTest : PostgresLogFixtures() {
     }
 
     @Test
+    fun `an aggregate outside a tenant is one committed in another, before it or after, and nothing is made`() {
+        PostgresFixture.isolated("held_outside").use { pool ->
+            store(pool).outside(order, SHARED).assert().describedAs("no log").isNull()
+            relations(pool).assert().isEmpty()
+
+            val log = log(pool, "order")
+            val before = relations(pool)
+            store(pool).outside(order, SHARED).assert().describedAs("no commit").isNull()
+            store(pool).outside(AggregateType(CONTEXT, "cart"), SHARED).assert().describedAs("no table").isNull()
+            runBlocking { log.voidRequest(order.ref("A", "a-0"), "given-up") }.assert().isEqualTo(RequestLookup.Voided)
+            store(pool).outside(order, SHARED).assert().describedAs("a void alone").isNull()
+
+            log.commit(order, SHARED)
+            store(pool).outside(order, SHARED).assert().describedAs("the tenant's own").isNull()
+            log.commit(order, "zone", "z-1")
+            store(pool).outside(order, SHARED).assert().isEqualTo(order.ref("zone", "z-1"))
+            log.commit(order, "A", "a-2")
+            store(pool, Ddl.NONE).outside(order, SHARED).assert().isEqualTo(order.ref("A", "a-2"))
+
+            relations(pool).assert().isEqualTo(before)
+            query(pool, REGISTERED).assert().containsExactly("order")
+        }
+    }
+
+    @Test
+    fun `a dropped table and a context that makes the same one hold no aggregate outside a tenant`() {
+        PostgresFixture.isolated("held_outside_none").use { pool ->
+            val holder = AggregateType("shop_a", "order")
+            log(pool, "order", context = holder.context).commit(holder)
+            store(pool).outside(holder, SHARED).assert().isEqualTo(holder.ref("tenant", "a-1"))
+            store(pool).outside(AggregateType("shop-a", "order"), SHARED).assert().isNull()
+
+            pool.connection.use { connection ->
+                connection.createStatement().use {
+                    it.execute("DROP TABLE ${PostgresEventLogTables(holder.context).aggregate("order").log}")
+                }
+            }
+            store(pool).outside(holder, SHARED).assert().isNull()
+        }
+    }
+
+    @Test
+    fun `an aggregate outside a tenant is sought along the version key alone in a large table never analyzed`() {
+        PostgresFixture.isolated("held_outside_plan").use { pool ->
+            val log = log(pool, "order")
+            val table = PostgresEventLogTables(CONTEXT).aggregate("order")
+            pool.connection.use { connection ->
+                connection.createStatement().use {
+                    it.execute("ALTER TABLE ${table.log} SET (autovacuum_enabled = false)")
+                    // Past the sequences the log's own counter gives.
+                    it.execute(
+                        "INSERT INTO ${table.log} (partition, sequence, tenant_id, aggregate_id, version, command_id, " +
+                            "request_id, command_type, commit_time, events, headers) " +
+                            "SELECT 0, $LARGE + n, '$SHARED', 'a-' || n, 1, 'c-' || n, 'r-' || n, 'held.order.Act', n, " +
+                            "'[]'::jsonb, '{}' FROM generate_series(1, $LARGE) AS n",
+                    )
+                }
+            }
+            // The control: the planner knows nothing of the table.
+            query(
+                pool,
+                "SELECT count(*) FROM pg_stats WHERE schemaname = current_schema()"
+            ).assert().containsExactly("0")
+
+            store(pool).outside(order, SHARED).assert().isNull()
+            assertSoughtByVersionKey(planOf(pool, table), table)
+
+            log.commit(order, "zone", "z-1")
+            store(pool).outside(order, SHARED).assert().isEqualTo(order.ref("zone", "z-1"))
+            assertSoughtByVersionKey(planOf(pool, table), table)
+        }
+    }
+
+    /** The plan of [PostgresHeldLogs.firstOutsideOf] outside [SHARED], as the store runs it, with what it read. */
+    private fun planOf(dataSource: DataSource, table: AggregateLogTable): String =
+        dataSource.connection.use { connection ->
+            inTransaction(connection, readOnly = true) { bound ->
+                bound.createStatement().use { it.execute(PostgresSnapshotTables.KEY_ORDER_ONLY) }
+                bound.prepareStatement(
+                    "EXPLAIN (ANALYZE, FORMAT JSON) ${PostgresHeldLogs.firstOutsideOf(table)}",
+                ).use { query ->
+                    query.setString(1, SHARED)
+                    query.setString(2, SHARED)
+                    query.executeQuery().use { rows ->
+                        rows.next()
+                        rows.getString(1)
+                    }
+                }
+            }
+        }
+
+    /** Holds that [plan] descends [table]'s version key, once for each side of the tenant, and reads no row in vain. */
+    private fun assertSoughtByVersionKey(plan: String, table: AggregateLogTable) {
+        INDEX_NAME.findAll(plan).map { it.groupValues[1] }.toList().assert().describedAs(plan)
+            .containsExactly(table.versionKey, table.versionKey)
+        plan.assert().containsPattern("\"Node Type\": \"Index (Only )?Scan\"")
+            .doesNotContain("Seq Scan", "Bitmap", "\"Sort\"", "\"Rows Removed by Filter\"")
+    }
+
+    @Test
     fun `a store that does not answer fails, and says nothing of what it holds`() {
         val pool = PostgresFixture.isolated("held_closed")
         val store = store(pool)
@@ -240,5 +347,8 @@ class PostgresHeldLogsTest : PostgresLogFixtures() {
     private companion object {
         const val CONTEXT = "held"
         const val REGISTERED = "SELECT aggregate FROM ${PostgresEventLogTables.REGISTRY}"
+        const val SHARED = "shared"
+        const val LARGE = 20_000
+        val INDEX_NAME = Regex("\"Index Name\": \"([^\"]+)\"")
     }
 }

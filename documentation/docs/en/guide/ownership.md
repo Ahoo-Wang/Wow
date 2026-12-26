@@ -270,6 +270,12 @@ Pin an aggregate type whose instances all live in one tenant via `wow.aggregates
 - **Explicit mismatch refused:** naming a different tenant via `Wow-Scope` (or a reserved target) fails with `400 wow.command.malformed` (never silently rewritten).
 - **Target service decides across services:** callers and relaying nodes send their tenant and optional target; the target service applies its own fixed-tenant config at intake and authorizes the vouched caller ([Authorize commands](../operate/security#authorize-commands); rolling-upgrade notes in [Upgrades](../operate/upgrades#a-fixed-tenant-across-services)).
 - **Owner IDs share one namespace:** under a fixed tenant, `owner = "u1"` from tenant A and tenant B are treated as the same owner — never fix the tenant of an `OWNER` aggregate unless owner IDs are globally unique across tenants.
+- **Existing commits checked at start:** a node refuses to start, or to activate from standby, while the type's log holds commits in other tenants: its commands and reads would no longer find those aggregates, and a create could begin a second one of the same ID. The refusal names the type, the store, the fixed tenant and an aggregate it found. Fix the type to the tenant its aggregates are in, or take the key out. When that data is left there on purpose, set `wow.aggregates.[<context>.<aggregate>].allow-other-tenants: true` beside the `tenant`: the node starts, and warns of it at every start.
+
+The check sees the log as it is at that moment, so two cases are yours to watch:
+
+- **Taking `tenant` out again:** what was committed in the fixed tenant stays there, out of its callers' reach, and no start says so.
+- **A rolling update that adds `tenant`:** a node still on the earlier configuration may commit in a caller's tenant after a new node was checked. The next start refuses it.
 
 ## Act in another scope
 

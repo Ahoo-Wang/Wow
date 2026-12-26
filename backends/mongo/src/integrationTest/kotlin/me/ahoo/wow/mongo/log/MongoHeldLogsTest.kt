@@ -14,22 +14,27 @@
 package me.ahoo.wow.mongo.log
 
 import com.mongodb.ConnectionString
+import com.mongodb.ExplainVerbosity
 import com.mongodb.MongoClientSettings
 import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoClients
+import com.mongodb.client.MongoCollection
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.mongo.CountedMongo
 import me.ahoo.wow.mongo.MongoNames
 import me.ahoo.wow.mongo.MongoStore
 import me.ahoo.wow.mongo.MongoStoreProvider
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.store.HeldLogs
 import me.ahoo.wow.spi.store.StoreConfig
 import me.ahoo.wow.tck.containers.WowContainers
+import org.bson.Document
 import org.bson.UuidRepresentation
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -65,9 +70,14 @@ class MongoHeldLogsTest : MongoLogFixtures() {
             aggregates.forEach { log.createCollection(it) }
         }
 
-    private fun MongoEventLog.commit(type: AggregateType): Unit = runBlocking {
-        append(stream("a-1", 1, aggregate = type)).assert().isInstanceOf(AppendOutcome.Committed::class.java)
-    }
+    private fun MongoStore.outside(type: AggregateType, tenant: String): AggregateRef? =
+        runBlocking { checkNotNull(facet(HeldLogs::class.java)).outside(type, tenant) }
+
+    private fun MongoEventLog.commit(type: AggregateType, tenant: String = "tenant", id: String = "a-1"): Unit =
+        runBlocking {
+            append(stream(id, 1, tenant = tenant, aggregate = type)).assert()
+                .isInstanceOf(AppendOutcome.Committed::class.java)
+        }
 
     private fun collections(): List<String> = client.getDatabase(database).listCollectionNames().toList().sorted()
 
@@ -163,6 +173,77 @@ class MongoHeldLogsTest : MongoLogFixtures() {
     }
 
     @Test
+    fun `an aggregate outside a tenant is one committed in another, before it or after, and nothing is made`() {
+        store().outside(order, SHARED).assert().describedAs("no log").isNull()
+        collections().assert().isEmpty()
+
+        val log = log("order")
+        val before = collections()
+        store().outside(order, SHARED).assert().describedAs("no commit").isNull()
+        store().outside(AggregateType(CONTEXT, "cart"), SHARED).assert().describedAs("no collection").isNull()
+        collections().assert().isEqualTo(before)
+        runBlocking { log.voidRequest(order.ref("A", "a-0"), "given-up") }.assert().isEqualTo(RequestLookup.Voided)
+        store().outside(order, SHARED).assert().describedAs("a void alone").isNull()
+
+        log.commit(order, SHARED)
+        store().outside(order, SHARED).assert().describedAs("the tenant's own").isNull()
+        store().outside(order, "zone").assert().describedAs("before the tenant").isEqualTo(order.ref(SHARED, "a-1"))
+        store(ddl = Ddl.NONE).outside(order, "A").assert().describedAs("after the tenant")
+            .isEqualTo(order.ref(SHARED, "a-1"))
+        log.commit(order, "zone", "z-1")
+        store().outside(order, SHARED).assert().isEqualTo(order.ref("zone", "z-1"))
+        registered().assert().containsExactly("order")
+    }
+
+    @Test
+    fun `a dropped collection and a context that makes the same one hold no aggregate outside a tenant`() {
+        val holder = AggregateType("shop_a", "order")
+        log("order", context = holder.context).commit(holder)
+        store().outside(holder, SHARED).assert().isEqualTo(holder.ref("tenant", "a-1"))
+        store().outside(AggregateType("shop-a", "order"), SHARED).assert().isNull()
+
+        client.getDatabase(database).getCollection(MongoNames.of(MongoEventLog.PREFIX, holder.context, "order")).drop()
+        store().outside(holder, SHARED).assert().isNull()
+    }
+
+    @Test
+    fun `an aggregate outside a tenant is sought by the request key, at a cost of the partitions and not of the log`() {
+        val log = log("order")
+        fun commitAll(ids: IntRange): Unit = runBlocking {
+            ids.chunked(FEW).forEach { chunk ->
+                log.appendAll(chunk.map { Append.of(stream("a-$it", 1, tenant = SHARED, aggregate = order)) }).assert()
+                    .allMatch { it is AppendOutcome.Committed }
+            }
+        }
+        commitAll(1..FEW)
+        store().outside(order, SHARED).assert().isNull()
+        val few = keysSoughtOutside()
+        commitAll(FEW + 1..FEW * GROWTH)
+        store().outside(order, SHARED).assert().isNull()
+        // Two ranges in each partition, below the tenant and above it, and the key the last of them ends on; each shard
+        // of a cluster seeks its own.
+        val shards = if (MongoLogFixture.sharded) SHARDS else 1
+        keysSoughtOutside().assert().isEqualTo(few).isLessThanOrEqualTo(shards * (2 * PARTITIONS + 1))
+        // The control: there are far more keys than that to read.
+        collectionOf(order).countDocuments().assert().isGreaterThanOrEqualTo((FEW * GROWTH).toLong())
+    }
+
+    private fun collectionOf(type: AggregateType): MongoCollection<Document> =
+        client.getDatabase(database).getCollection(MongoNames.of(MongoEventLog.PREFIX, type.context, type.name))
+
+    /** The keys the store reads to find that [order] has no commit outside [SHARED], along the request key alone. */
+    private fun keysSoughtOutside(): Int {
+        val explained = MongoHeldLogs.firstOutside(collectionOf(order), PARTITIONS, SHARED)
+            .explain(ExplainVerbosity.EXECUTION_STATS)
+        explained.toJson().assert().contains(
+            "\"indexName\": \"${MongoEventLog.REQUEST_KEY}\""
+        ).doesNotContain("COLLSCAN")
+        val stats = explained.get("executionStats", Document::class.java)
+        stats.getInteger("totalDocsExamined").assert().isEqualTo(0)
+        return stats.getInteger("totalKeysExamined")
+    }
+
+    @Test
     fun `asking a standalone server does not refuse it as a log would`() {
         MongoDBContainer(WowContainers.MONGO_IMAGE).use { standalone ->
             standalone.start()
@@ -179,5 +260,11 @@ class MongoHeldLogsTest : MongoLogFixtures() {
         const val CONTEXT = "held"
         const val PARTITIONS = 2
         const val DATABASE_MARK = 8
+        const val SHARED = "shared"
+        const val FEW = 30
+        const val GROWTH = 10
+
+        /** The shards of the cluster the suite runs on when it runs sharded (`test/mongo-cluster`). */
+        const val SHARDS = 2
     }
 }

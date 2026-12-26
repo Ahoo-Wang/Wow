@@ -16,6 +16,7 @@ package me.ahoo.wow.postgres
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.log.AppendOutcome
@@ -37,6 +38,37 @@ class PostgresHeldLogsGrantTest : PostgresGrantRefusalFixture() {
     private fun Account.types(): Set<AggregateType> {
         val store = PostgresStore(StoreConfig.of("snapshots", PostgresStoreProvider.TYPE), dataSource)
         return runBlocking { checkNotNull(store.facet(HeldLogs::class.java)).types() }
+    }
+
+    private fun Account.outside(type: AggregateType, tenant: String): AggregateRef? {
+        val store = PostgresStore(StoreConfig.of("main", PostgresStoreProvider.TYPE), dataSource)
+        return runBlocking { checkNotNull(store.facet(HeldLogs::class.java)).outside(type, tenant) }
+    }
+
+    @Test
+    fun `an account needs no more to say which aggregates are outside a tenant, and is refused by name without it`() {
+        withAccount(mapOf(ORDER to "INSERT")) { account ->
+            val registry = PostgresEventLogTables.REGISTRY
+            account.admin("REVOKE ALL ON TABLE ${account.schema}.$registry FROM ${account.role}")
+            assertThrownBy<IllegalStateException> { account.outside(order, "shared") }
+                .hasMessageContaining("This store's account may not read the registry $registry")
+                .hasMessageContaining("commits of $CONTEXT.$ORDER outside the tenant shared")
+                .hasMessageContaining("Grant the store's account SELECT on $registry")
+
+            account.admin("GRANT SELECT ON TABLE ${account.schema}.$registry TO ${account.role}")
+            account.outside(refund, "shared").assert().isNull()
+            assertThrownBy<IllegalStateException> { account.outside(order, "shared") }
+                .hasMessageContaining("This store's account may not read the log table ${baseOf(ORDER)}")
+                .hasMessageContaining("Grant the store's account SELECT on ${baseOf(ORDER)}")
+
+            val table = "${account.schema}.${logOf(ORDER)}"
+            account.admin("GRANT SELECT, UPDATE ON TABLE $table TO ${account.role}")
+            runBlocking { account.open(Ddl.NONE).append(stream("o-1", 1, tenant = "A", aggregate = order)) }
+                .assert().isInstanceOf(AppendOutcome.Committed::class.java)
+            account.admin("REVOKE INSERT, UPDATE ON TABLE $table FROM ${account.role}")
+            account.outside(order, "A").assert().isNull()
+            account.outside(order, "shared").assert().isEqualTo(order.ref("A", "o-1"))
+        }
     }
 
     @Test

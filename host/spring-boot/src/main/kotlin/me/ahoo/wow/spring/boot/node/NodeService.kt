@@ -60,6 +60,7 @@ import me.ahoo.wow.spring.boot.WowProperties
 import me.ahoo.wow.spring.boot.http.NodeInternalPort
 import me.ahoo.wow.spring.boot.node.NodeAdmission.Companion.aggregateIdGenerators
 import me.ahoo.wow.spring.boot.node.NodeAdmission.Companion.idGeneratorLookup
+import me.ahoo.wow.spring.boot.node.NodeAdmission.Companion.otherTenants
 import me.ahoo.wow.spring.boot.node.NodeAdmission.Companion.tenants
 import me.ahoo.wow.spring.boot.node.NodeAdmission.Companion.writePolicies
 import me.ahoo.wow.spring.boot.query.EventQueryBackend
@@ -197,6 +198,7 @@ internal class NodeService {
                 platformRoles = platformRolesOf(platformRoles),
                 // The internal port's wow.callers permits too: a peer service sending as itself meets them (#7741).
                 callPermits = callPermits.getIfAvailable { NodeInternalPort.callPermits(properties) }::refusal,
+                otherTenants = otherTenants(properties, models.models),
             ),
             subscriptions = bindings(
                 models.providers,

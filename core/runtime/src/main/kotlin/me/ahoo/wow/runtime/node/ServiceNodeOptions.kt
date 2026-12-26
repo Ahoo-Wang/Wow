@@ -210,6 +210,12 @@ data class AdmissionPlugins(
      * command intake alongside the internal port; [CommandPermits.ALLOW_ALL] by default.
      */
     val callPermits: CommandPermits = CommandPermits.ALLOW_ALL,
+    /**
+     * The aggregate types that may have commits outside the tenant [tenants] fixes them to
+     * (`wow.aggregates.[<context>.<aggregate>].allow-other-tenants`, #10424): the node starts and warns of them, where
+     * it refuses to start for any other type; none by default.
+     */
+    val otherTenants: Set<AggregateType> = emptySet(),
 )
 
 /**

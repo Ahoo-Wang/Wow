@@ -36,6 +36,12 @@
     "description" : "The base URL of the peer's internal port (service mode), never its public port; found when not set.",
     "sourceType" : "me.ahoo.wow.spring.boot.http.PeerTargetProperties"
   }, {
+    "name" : "wow.aggregates.[<context>.<aggregate>].allow-other-tenants",
+    "type" : "java.lang.Boolean",
+    "description" : "Whether the node starts although the type's log holds commits in other tenants than the `tenant` it is fixed to, which its commands and reads no longer reach: the start is refused by default, and with `true` it warns of them each time. Refused without a `tenant`.",
+    "sourceType" : "me.ahoo.wow.spring.boot.node.AggregateProperties",
+    "defaultValue" : false
+  }, {
     "name" : "wow.aggregates.[<context>.<aggregate>].decide-timeout",
     "type" : "java.time.Duration",
     "description" : "How long a decision of the type's commands may run, over `wow.executor.decide-timeout`; `0` for none. A decision past it is ended and its command answered `wow.command.decide-timeout`, nothing appended.",

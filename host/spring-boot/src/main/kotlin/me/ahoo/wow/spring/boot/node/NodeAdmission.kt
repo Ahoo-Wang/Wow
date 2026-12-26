@@ -14,6 +14,7 @@
 package me.ahoo.wow.spring.boot.node
 
 import me.ahoo.wow.api.access.AccessPolicy
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.http.command.JakartaCommandValidator
 import me.ahoo.wow.kernel.AggregateModel
@@ -89,6 +90,23 @@ internal class NodeAdmission {
                 { "wow.aggregates.[$it]" },
                 { "wow.aggregates.[$it].tenant" },
             )
+
+        /**
+         * The aggregate types of [models] whose commits outside their fixed tenant ([tenants]) do not refuse the start,
+         * by `wow.aggregates.[<context>.<aggregate>].allow-other-tenants` (#10424): one set for a type no tenant is
+         * fixed for would allow nothing, and is refused.
+         */
+        internal fun otherTenants(properties: WowProperties, models: List<AggregateModel<*>>): Set<AggregateType> {
+            val allowing = properties.aggregates.filterValues { it.allowOtherTenants }
+            allowing.forEach { (key, aggregate) ->
+                val allow = "wow.aggregates.[$key].allow-other-tenants"
+                val fix = "Name the type's tenant in wow.aggregates.[$key].tenant, or take $allow out."
+                configCheck(aggregate.tenant != null, allow, true, fix) {
+                    "$allow is true, but the type has no fixed tenant that commits could be outside of."
+                }
+            }
+            return models.map { it.type }.filterTo(LinkedHashSet()) { "${it.context}.${it.name}" in allowing }
+        }
 
         /**
          * The generator of each aggregate type's new ids: for each type of [models] that
