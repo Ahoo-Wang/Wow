@@ -61,8 +61,9 @@ internal class GroupOrphans(
      * `<processor>.<aggregate>`, and a raised `sink.generation` names them `<processor>@<n>.<aggregate>` (#7097), so
      * a name of the same family ([familyOf]) the group does not run is the generation it left behind, or the higher
      * one a lowered generation left, with what it parked under it. A snapshot table's backfill is so too: a raised
-     * table generation names it `<subscription>#<aggregate>@<n>` (#7251), and the earlier one's checkpoints are named
-     * while it runs.
+     * table generation names it `wow.snapshot:<store>#<aggregate>@<n>` (#7251), and the earlier one's checkpoints are
+     * named while it runs. The record of which subscription writes which table (#10376) is no checkpoint of the group:
+     * it is kept in a group of its own ([me.ahoo.wow.runtime.cluster.snapshotStoresGroup]).
      */
     private fun anotherGeneration(name: String, generations: Set<String>): Boolean = familyOf(name) in generations
 
@@ -88,8 +89,8 @@ internal class GroupOrphans(
                 "is not read again." + if (orphans.any { it.name.startsWith(RESERVED) }) {
                     " A sink's other generation (<processor>@<n>) wrote into a destination that was emptied when its " +
                         "sink.generation was raised: skip its parked entries; only raise a sink's generation. A " +
-                        "snapshot table's other generation (<subscription>#<aggregate>@<n>) is so too, once its " +
-                        "snapshot.generation was raised."
+                        "snapshot table's other generation (wow.snapshot:<store>#<aggregate>@<n>) is so too, once " +
+                        "its generation was raised, by its snapshot.generation or by Wow."
                 } else {
                     ""
                 }
@@ -118,7 +119,7 @@ private const val RESERVED = "wow."
 
 /**
  * A generation from the second on, `@<n>` at the end of the name of what has it: a sink's processor
- * (`wow.clickhouse-sink@2`), a snapshot table's backfill (`wow.snapshot#order@2`).
+ * (`wow.clickhouse-sink@2`), a snapshot table's backfill (`wow.snapshot:es#order@2`).
  */
 private val GENERATION = Regex("@[0-9]+$")
 

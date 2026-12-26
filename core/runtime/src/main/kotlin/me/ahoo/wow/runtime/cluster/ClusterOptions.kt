@@ -29,10 +29,11 @@ import kotlin.time.Duration.Companion.seconds
  * The names a node gives its groups, each within its service: `<context>` for a context's log, whose checkpoints each
  * of its log groups keeps in its own store, `topic:<topic>` for a topic ([topicGroup]), `topic-partitions:<topic>` for
  * the number of partitions each subscription of the topic has reached ([topicPartitionsGroup]), `intake:<context>` for
- * the checkpoints of the context's command intake ([intakeGroup]), and its maintenance's own, which add `#<what>` to
- * the context's (`#access-walk/<aggregate>`, `#snapshot-rebuild/<store>/<aggregate>`). `<context>#<store>` is only the
- * name a non-default log group is shown as ([shownLogGroup]), never stored. Its memberships narrower than the service's
- * are named the same way, a member record's membership within the service, not a group
+ * the checkpoints of the context's command intake ([intakeGroup]), `snapshot-stores:<context>` for which subscription
+ * writes which of the context's snapshot tables ([snapshotStoresGroup]), and its maintenance's own, which add
+ * `#<what>` to the context's (`#access-walk/<aggregate>`, `#snapshot-rebuild/<store>/<aggregate>`). `<context>#<store>`
+ * is only the name a non-default log group is shown as ([shownLogGroup]), never stored. Its memberships narrower than
+ * the service's are named the same way, a member record's membership within the service, not a group
  * ([me.ahoo.wow.spi.subscription.Member.membership]): `<context>#model`.
  * A name is compared for equality only, never parsed.
  */
@@ -46,6 +47,15 @@ fun topicGroup(service: String, topic: String): LeaseGroup = LeaseGroup.of(servi
  */
 internal fun topicPartitionsGroup(service: String, topic: String): LeaseGroup =
     LeaseGroup.of(service, "topic-partitions:$topic")
+
+/**
+ * The group in which [service] keeps which subscription writes which snapshot table of [context],
+ * `snapshot-stores:<context>` within the service (#10376): apart from the context's log group, whose subscriptions'
+ * checkpoints are positions in the log. It holds counts as checkpoints ([me.ahoo.wow.runtime.snapshot.SnapshotWriters]),
+ * in the default log group's store, never a lease, and no subscription runs in it.
+ */
+internal fun snapshotStoresGroup(service: String, context: String): LeaseGroup =
+    LeaseGroup.of(service, "snapshot-stores:$context")
 
 /**
  * The group [context]'s command intake keeps its checkpoints and the incarnations of its command topic in,

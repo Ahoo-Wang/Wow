@@ -77,7 +77,7 @@ class SnapshotBackfillTest {
     private val memory = InMemorySnapshotStore()
     private val type = AggregateType(CONTEXT, "counter")
     private val primary = SnapshotTargets.single(memory).subscriptionOf(SnapshotTargets.DEFAULT_STORE)
-    private val backfill = "$primary#counter"
+    private val backfill = "$primary:${SnapshotTargets.DEFAULT_STORE}#counter"
 
     private fun maintenance(
         node: String,
@@ -212,6 +212,11 @@ class SnapshotBackfillTest {
                 commit("a-${id++}")
             }
             checkpointed(primary) { runBlocking { head(it) } }
+            (0 until PARTITIONS).forEach { partition ->
+                short.log.head(partition)?.let { head ->
+                    short.checkpoints.saveAll(short.checkpointGroup, listOf(Checkpoint.of(primary, partition, head)))
+                }
+            }
             val node = maintenance("node-1", progress = listOf(long, short))
             node.prepare().map { it.name }.assert().containsExactly(backfill)
             // The first run records the heads of both logs.
@@ -239,6 +244,11 @@ class SnapshotBackfillTest {
                 commit("a-${id++}")
             }
             checkpointed(primary) { runBlocking { head(it) } }
+            (0 until PARTITIONS).forEach { partition ->
+                short.log.head(partition)?.let { head ->
+                    short.checkpoints.saveAll(short.checkpointGroup, listOf(Checkpoint.of(primary, partition, head)))
+                }
+            }
             val node = maintenance("node-1", progress = listOf(short, long))
             node.prepare().map { it.name }.assert().containsExactly(backfill)
             node.maintain()

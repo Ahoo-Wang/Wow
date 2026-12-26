@@ -30,8 +30,9 @@ import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
 /**
- * Unified per-context model membership in [leases] (`<context>#model`), advertising `<aggregate>@<stateRevision>/<accessSchemaHash>`
- * for every aggregate model this node serves with one O(1) heartbeat per context.
+ * Unified per-context model membership in [leases] (`<context>#model`), advertising
+ * `<aggregate>@<stateRevision>/<accessSchemaHash>` for every aggregate model this node serves and any extra tags (such
+ * as `snapshot:<aggregate>/<store>/<0|1>` for active snapshot writers) with one O(1) heartbeat per context.
  *
  * [held] becomes `false` once two thirds of [ttl] have elapsed since the start of the last successful heartbeat (or
  * before entering / after leaving), gating snapshot saves, non-loop rewrites, and [ClaimEpochs].
@@ -45,6 +46,7 @@ class ModelMembership(
     private val ttl: Duration,
     private val address: () -> String = { node },
     private val time: TimeSource = TimeSource.Monotonic,
+    extra: Set<String> = emptySet(),
 ) {
     /** The membership name of this context's served models within the service. */
     val membership: String = "${group.name}#model"
@@ -55,7 +57,10 @@ class ModelMembership(
     private val accessSuffix: Map<AggregateType, String> = models.associate { model ->
         model.type to "/${AccessSchema.hashOf(AccessSchema.of(model))}"
     }
-    private val served: Set<String> = own.values.toCollection(LinkedHashSet())
+    private val served: Set<String> = buildSet(own.size + extra.size) {
+        addAll(own.values)
+        addAll(extra)
+    }
 
     @Volatile
     private var kept: Job? = null
@@ -163,6 +168,13 @@ class ModelMembership(
         val prefix = "${type.name}@"
         return members.any { member -> member.groups.any { it.startsWith(prefix) && it != ownGroup } }
     }
+
+    /**
+     * Whether any other live member in [members] does not advertise [tag]: a release without the type, a node writing
+     * its snapshots to another store or with snapshots disabled, or an older release before tags were advertised.
+     */
+    internal fun lacks(tag: String, members: List<Member>): Boolean =
+        members.any { it.node != node && tag !in it.groups }
 
     /** Whether any live member serves [type] at exact [revision] and [accessSchema]. */
     suspend fun serves(type: AggregateType, revision: Int, accessSchema: String): Boolean =

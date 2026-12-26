@@ -22,6 +22,9 @@ import me.ahoo.wow.runtime.access.ClaimEpochs
 import me.ahoo.wow.runtime.snapshot.SnapshotAssembly
 import me.ahoo.wow.runtime.snapshot.SnapshotRebuildModel
 import me.ahoo.wow.runtime.snapshot.SnapshotRefreshes
+import me.ahoo.wow.runtime.snapshot.SnapshotTargets
+import me.ahoo.wow.runtime.snapshot.SnapshotWriter
+import me.ahoo.wow.runtime.snapshot.SnapshotWriters
 import me.ahoo.wow.runtime.state.ReplayGate
 import me.ahoo.wow.spi.log.EventLog
 
@@ -55,6 +58,10 @@ internal class NodeSnapshots(
         }
     }
 
+    /** The `<context>#model` writer tags for the snapshotted models among [models] under [targets]. */
+    fun writerTags(models: Collection<AggregateModel<*>>, targets: SnapshotTargets?): Set<String> =
+        SnapshotWriter.tagsOf(models.filter(::enabled), targets)
+
     /**
      * The snapshot parts of [context]: its targets and the [models] whose snapshots it keeps, those of the [refreshes]
      * the [kernel] offers written again.
@@ -84,5 +91,28 @@ internal class NodeSnapshots(
             epochs,
             membershipHeld,
         )
+    }
+}
+
+/**
+ * Prepares the context's snapshot tables before the node joins, or before it stands by ([standby]), and registers their
+ * backfills with each log group's runtime once active (a standby node joins no subscription until activated, when this
+ * runs again with `standby = false`). A node that keeps no snapshot of the context records so too: its release may be
+ * one before the first aggregate type that has them ([SnapshotWriters]).
+ */
+internal suspend fun ContextNode.prepareSnapshots(standby: Boolean) {
+    val maintenance = snapshotMaintenance
+    if (maintenance == null) {
+        if (!standby) {
+            SnapshotWriters(group, backends.checkpoints).settle(emptyList())
+        }
+        return
+    }
+    val backfills = maintenance.prepare(standby)
+    if (standby) return
+    backfills.forEach { backfill ->
+        logGroups.map { it.subscriptions }
+            .filter { runtime -> runtime.subscriptionIds.none { it.name == backfill.name } }
+            .forEach { it.add(backfill.subscription) }
     }
 }

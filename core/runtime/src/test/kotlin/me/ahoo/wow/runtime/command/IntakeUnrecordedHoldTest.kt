@@ -676,13 +676,17 @@ class IntakeUnrecordedHoldTest : CommandIntakeFixtures() {
 
         override suspend fun saveAll(group: CheckpointGroup, checkpoints: List<Checkpoint>) {
             asked += checkpoints.filter { it.subscription == CommandIntake.NAME }.map { it.position }
-            check(lost || !down || checkpoints.none { it.position > 0L }) { "The checkpoint store is unreachable." }
+            check(lost || !down || checkpoints.none { it.subscription == CommandIntake.NAME && it.position > 0L }) {
+                "The checkpoint store is unreachable."
+            }
             if (!lost) inner.saveAll(group, checkpoints)
         }
 
         override suspend fun begin(group: CheckpointGroup, checkpoints: List<Checkpoint>): List<Checkpoint> {
             asked += checkpoints.filter { it.subscription == CommandIntake.NAME }.map { it.position }
-            check(lost || !down || checkpoints.none { it.position > 0L }) { "The checkpoint store is unreachable." }
+            check(lost || !down || checkpoints.none { it.subscription == CommandIntake.NAME && it.position > 0L }) {
+                "The checkpoint store is unreachable."
+            }
             return if (lost) checkpoints else inner.begin(group, checkpoints)
         }
     }

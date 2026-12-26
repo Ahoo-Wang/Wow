@@ -46,8 +46,9 @@ import kotlin.time.Duration.Companion.hours
 
 /**
  * A table's generation ([SnapshotTable.generation], #7251): a claim above the record's renews the table via whole-record
- * CAS (`replace`), filled again by a backfill named after the record's generation; a lowered one leaves the record,
- * told once; and a node that first sees a generation in round n marks its table no earlier than round n + 2.
+ * CAS (`replace`), filled again by a backfill named after the store and the record's generation; a lowered one leaves
+ * the record, told once, as a warning unless the key is at its default (#10376); and a node that first sees a
+ * generation in round n marks its table no earlier than round n + 2.
  */
 class SnapshotGenerationTest {
     data class Add(val amount: Int)
@@ -71,6 +72,7 @@ class SnapshotGenerationTest {
     private val memory = InMemorySnapshotStore()
     private val type = AggregateType(CONTEXT, "counter")
     private val primary = SnapshotTargets.single(memory).subscriptionOf(SnapshotTargets.DEFAULT_STORE)
+    private val backfill = "$primary:${SnapshotTargets.DEFAULT_STORE}#counter"
 
     /** A store whose first backfill fill comes after another node renewed the table to 3. */
     private class RenewedBeforeMark(private val memory: InMemorySnapshotStore) :
@@ -153,11 +155,14 @@ class SnapshotGenerationTest {
     private suspend fun warned(level: Level = Level.WARN, block: suspend () -> Unit): List<String> {
         val logger = LoggerFactory.getLogger(SnapshotMaintenance::class.java.name) as Logger
         val appender = ListAppender<ILoggingEvent>().apply { start() }
+        val previous = logger.level
+        logger.level = Level.INFO
         logger.addAppender(appender)
         try {
             block()
         } finally {
             logger.detachAppender(appender)
+            logger.level = previous
         }
         return appender.list.filter { it.level == level }.map { it.formattedMessage }
     }
@@ -170,7 +175,7 @@ class SnapshotGenerationTest {
             val raised = maintenance("two", 2)
             lateinit var backfills: List<SnapshotSubscription>
             val warnings = warned { backfills = raised.prepare() }
-            backfills.map { it.name }.assert().containsExactly("$primary#counter@2")
+            backfills.map { it.name }.assert().containsExactly("$backfill@2")
             checkNotNull(memory.table(type)).let {
                 it.revision.assert().isEqualTo(1)
                 it.rebuilding.assert().isTrue()
@@ -190,21 +195,38 @@ class SnapshotGenerationTest {
         runBlocking {
             commit("a")
             caughtUp(maintenance("one", 1))
-            maintenance("two", 2).prepare()
-            val lowered = maintenance("three", 1)
+            maintenance("two", 3).prepare()
+            val lowered = maintenance("three", 2)
             lateinit var backfills: List<SnapshotSubscription>
             val warnings = warned {
                 backfills = lowered.prepare()
                 lowered.maintain()
             }
-            backfills.map { it.name }.assert().containsExactly("$primary#counter@2")
-            checkNotNull(memory.table(type)).generation.assert().isEqualTo(2)
+            backfills.map { it.name }.assert().containsExactly("$backfill@3")
+            checkNotNull(memory.table(type)).generation.assert().isEqualTo(3)
             warnings.single().assert().contains(
-                "wow.aggregates.[shop.counter].snapshot.generation is 1 on this node, below the generation 2",
+                "wow.aggregates.[shop.counter].snapshot.generation is 2 on this node, below the generation 3",
                 "the record's stands",
                 "this node says so until it restarts with the raised key",
             )
         }
+
+    @Test
+    fun `a key at its default below the record's generation is told once, but warns of nothing`(): Unit = runBlocking {
+        commit("a")
+        caughtUp(maintenance("one", 1))
+        maintenance("two", 2).prepare()
+        val standing = maintenance("three", 1)
+        lateinit var told: List<String>
+        warned {
+            told = warned(Level.INFO) {
+                standing.prepare()
+                standing.maintain()
+            }
+        }.assert().isEmpty()
+        told.filter { "below the generation" in it }.single().assert()
+            .contains("snapshot.generation is 1 on this node, below the generation 2")
+    }
 
     @Test
     fun `a node that first sees a generation in round n marks its table no earlier than n + 2, by heads of n + 1`():
@@ -214,8 +236,7 @@ class SnapshotGenerationTest {
         running.prepare().assert().isEmpty()
         running.maintain()
         maintenance("renewing", 2).prepare()
-        val backfill = "$primary#counter@2"
-        atHeads(backfill)
+        atHeads("$backfill@2")
         running.maintain()
         checkNotNull(memory.table(type)).backfilled.assert().isFalse()
         commit("b")
@@ -223,7 +244,8 @@ class SnapshotGenerationTest {
         checkNotNull(memory.table(type)).backfilled.assert().isFalse()
         running.maintain()
         checkNotNull(memory.table(type)).backfilled.assert().isFalse()
-        atHeads(backfill)
+        atHeads(primary)
+        atHeads("$backfill@2")
         running.maintain()
         checkNotNull(memory.table(type)).let {
             it.revision.assert().isEqualTo(1)
@@ -241,7 +263,7 @@ class SnapshotGenerationTest {
             caughtUp(maintenance("one", 1))
             val raised = maintenance("two", 2)
             raised.prepare()
-            atHeads("$primary#counter@2")
+            atHeads("$backfill@2")
             raised.maintain()
             checkNotNull(memory.table(type)).backfilled.assert().isFalse()
             raised.maintain()
@@ -254,7 +276,7 @@ class SnapshotGenerationTest {
         caughtUp(maintenance("one", 1))
         val raised = maintenance("two", 2, RenewedBeforeMark(memory))
         raised.prepare()
-        atHeads("$primary#counter@2")
+        atHeads("$backfill@2")
         raised.maintain()
         raised.maintain()
         checkNotNull(memory.table(type)).let {
@@ -284,11 +306,10 @@ class SnapshotGenerationTest {
             "Raise wow.aggregates.[shop.counter].snapshot.generation above 1 and restart the nodes",
         )
         maintenance("renewing", 2, store).prepare()
-        val warnings = warned { running.maintain() }
+        running.maintain()
         running.removedFrom(type).assert().isNull()
         running.rebuilding(type).assert().isTrue()
-        warnings.single().assert().contains("this node says so until it restarts with the raised key")
-        atHeads("$primary#counter@2")
+        atHeads("$backfill@2")
         running.maintain()
         running.maintain()
         running.rebuilding(type).assert().isFalse()

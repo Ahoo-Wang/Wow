@@ -63,16 +63,39 @@ internal class SnapshotBackfills(
      * that replaced the type's store, is filled from the log.
      */
     suspend fun firstFill(store: String): SnapshotFill =
-        if (progress.any { hasCheckpoint(it, targets.subscriptionOf(store)) }) {
-            SnapshotFill.BACKFILL
-        } else {
-            SnapshotFill.SUBSCRIPTION
+        if (started(targets.subscriptionOf(store))) SnapshotFill.BACKFILL else SnapshotFill.SUBSCRIPTION
+
+    /** Whether [subscription] has a checkpoint in a partition of a log group: without any it starts at the beginning. */
+    suspend fun started(subscription: String): Boolean = progress.any { group ->
+        (0 until group.log.partitions).any {
+            group.checkpoints.loadCheckpoint(group.checkpointGroup, subscription, it) != null
         }
+    }
+
+    /** Whether [subscription] has an aggregate parked in a log group's ledger. */
+    suspend fun holdsParked(subscription: String): Boolean {
+        val id = SubscriptionId(context, subscription)
+        return progress.distinctBy { it.ledger }.any { it.ledger.count(id, 1) > 0 }
+    }
+
+    /**
+     * The first generation of [type]'s table in [store], from [from] on, whose backfill never ran: one that did would go
+     * on from its checkpoints, and write nothing before them. A store that was removed with its records, and is made
+     * again, left such checkpoints.
+     */
+    suspend fun freeGeneration(store: String, type: AggregateType, from: Int): Int {
+        var generation = from
+        while (started(nameOf(store, type, generation))) {
+            generation = Math.addExact(generation, 1)
+        }
+        return generation
+    }
 
     /**
      * [type]'s [table] in [store], met not backfilled as the node prepares: its backfill subscription to register when
-     * the record says a backfill fills it; else none, the table marked backfilled at once ([mark]) when the log holds
-     * nothing ([empty]), the store's subscription then starting at a beginning that holds nothing.
+     * the record says a backfill fills it; else none, the table marked backfilled at once ([mark], which answers null
+     * when it may not be) when the log holds nothing ([empty]), the store's subscription then starting at a beginning
+     * that holds nothing.
      */
     suspend fun prepared(
         store: String,
@@ -82,20 +105,22 @@ internal class SnapshotBackfills(
         mark: suspend () -> SnapshotTable?,
     ): SnapshotSubscription? {
         val subscription = targets.subscriptionOf(store)
+        // A node activated from standby or returning to a store may have met the table backfilled before it refilled.
+        caughtUp -= store to type
+        heldBack -= store to type
         if (table.fill == SnapshotFill.BACKFILL) {
             val backfill = backfillOf(store, type, table.generation)
             tracked[store to type] = backfill.name
             logger.info {
-                "Backfilling the snapshots of $type in $store from the log's beginning with ${backfill.name}: " +
-                    "$subscription was past it when the table was first claimed."
+                "Backfilling the snapshots of $type in $store with ${backfill.name}: the table does not hold yet all " +
+                    "that $subscription passed."
             }
             return backfill
         }
         tracked[store to type] = subscription
         // Read before this node's runtime starts (the node prepares first): whatever commits afterwards, the
         // subscription the record names writes it from the beginning.
-        if (empty()) {
-            mark()
+        if (empty() && mark() != null) {
             caughtUp += store to type
             logger.info {
                 "The snapshots of $type in $store need no backfill: $subscription writes them from the log's " +
@@ -106,12 +131,14 @@ internal class SnapshotBackfills(
     }
 
     /**
-     * Marks [type]'s [table] in [store] backfilled ([mark]) once the subscription its record names reached, in every
-     * partition of every log group, the [heads] that group's log had at the previous run, by its [LogProgress]: the
-     * groups share one [LogProgress.group]. And, for a backfill, once it holds no aggregate parked in any group's
-     * ledger. A parked aggregate's entries count as done for the checkpoint, its snapshot never written, and the mark
-     * ends the backfill ([backfillOf]'s `active`): its retry would then resolve the entry and write nothing. So the
-     * table stays rebuilding until each is retried, and written, or skipped.
+     * Marks [type]'s [table] in [store] backfilled ([mark]) once the subscription its record names — and, for a
+     * backfill, [store]'s own snapshot subscription too, so marking never turns off the backfill while the store's own
+     * subscription still trails the log — reached, in every partition of every log group, the [heads] that group's log
+     * had at the previous run, by its [LogProgress]: the groups share one [LogProgress.group]. And, for a backfill,
+     * once it holds no aggregate parked in any group's ledger. A parked aggregate's entries count as done for the
+     * checkpoint, its snapshot never written, and the mark ends the backfill ([backfillOf]'s `active`): its retry
+     * would then resolve the entry and write nothing. So the table stays rebuilding until each is retried, and written,
+     * or skipped.
      */
     suspend fun check(
         store: String,
@@ -121,11 +148,15 @@ internal class SnapshotBackfills(
         mark: suspend () -> SnapshotTable?,
     ) {
         val subscription = fillerOf(store, type, table)
-        val reached = progress.all { group ->
-            (0 until group.log.partitions).all { partition ->
-                val head = heads[group to partition] ?: return@all true
-                val saved = group.checkpoints.loadCheckpoint(group.checkpointGroup, subscription, partition)
-                (saved?.position ?: 0L) >= head
+        val own = targets.subscriptionOf(store)
+        val required = if (subscription == own) listOf(subscription) else listOf(subscription, own)
+        val reached = required.all { name ->
+            progress.all { group ->
+                (0 until group.log.partitions).all { partition ->
+                    val head = heads[group to partition] ?: return@all true
+                    val saved = group.checkpoints.loadCheckpoint(group.checkpointGroup, name, partition)
+                    (saved?.position ?: 0L) >= head
+                }
             }
         }
         if (reached && table.fill == SnapshotFill.BACKFILL && parkedBy(store, type, subscription)) {
@@ -143,15 +174,14 @@ internal class SnapshotBackfills(
      * told once a table, as the first check that finds it caught up but for them.
      */
     private suspend fun parkedBy(store: String, type: AggregateType, subscription: String): Boolean {
-        val id = SubscriptionId(context, subscription)
-        val parked = progress.distinctBy { it.ledger }.sumOf { it.ledger.count(id, 1) }
-        if (parked > 0 && heldBack.add(store to type)) {
+        val parked = holdsParked(subscription)
+        if (parked && heldBack.add(store to type)) {
             logger.warn {
                 "The snapshots of $type in $store caught up with the log but for the aggregates $subscription parked: " +
                     "the table stays rebuilding until each is retried or skipped."
             }
         }
-        return parked > 0
+        return parked
     }
 
     /** [type]'s table in [store] is read marked backfilled, by this node or another: its backfill here, if any, stops. */
@@ -166,32 +196,33 @@ internal class SnapshotBackfills(
     /** The subscription that fills [type]'s [table] in [store]: the one its record names. */
     private fun fillerOf(store: String, type: AggregateType, table: SnapshotTable): String = when (table.fill) {
         SnapshotFill.SUBSCRIPTION -> targets.subscriptionOf(store)
-        SnapshotFill.BACKFILL -> targets.backfillNameOf(store, type, table.generation)
+        SnapshotFill.BACKFILL -> nameOf(store, type, table.generation)
     }
 
-    private suspend fun hasCheckpoint(group: LogProgress, subscription: String): Boolean =
-        (0 until group.log.partitions).any {
-            group.checkpoints.loadCheckpoint(group.checkpointGroup, subscription, it) != null
-        }
+    /** The name of the subscription that backfills [type]'s target [store] at [generation] ([SnapshotTargets.backfillNameOf]). */
+    fun nameOf(store: String, type: AggregateType, generation: Int): String =
+        targets.backfillNameOf(store, type, generation)
 
     /** The subscription that backfills [type]'s target [store] alone, until it caught up. */
-    private fun backfillOf(store: String, type: AggregateType, generation: Int): SnapshotSubscription =
-        SnapshotSubscription(
+    private fun backfillOf(store: String, type: AggregateType, generation: Int): SnapshotSubscription {
+        val backfillName = nameOf(store, type, generation)
+        return SnapshotSubscription(
             context,
             listOf(models.getValue(type)),
             targets.stores.getValue(store),
             kernel,
             log,
             codec,
-            name = targets.backfillNameOf(store, type, generation),
+            name = backfillName,
             answers = { emptySet() },
-            active = { (store to it) !in caughtUp },
+            active = { tracked[store to it] == backfillName && (store to it) !in caughtUp },
             writeBatch = options.writeBatch,
             writesInFlight = options.writesInFlight,
             gate = gate,
             epochOf = { type -> epochOf(store, type) },
             membershipHeld = membershipHeld,
         )
+    }
 
     private companion object {
         /** The maintenance's own: these lines moved from it, and an operator's filter names it. */

@@ -187,7 +187,8 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
         val reserved = reservationsOf(backends, groups)
         val group = LeaseGroup.of(service, context)
         val ttl = minOf(options.snapshots.memberTtl, options.access.memberTtl)
-        val membership = ModelMembership(group, node, models, backends.leases, ttl, { address })
+        val tags = wiring.nodeSnapshots.writerTags(models, backends.snapshots)
+        val membership = ModelMembership(group, node, models, backends.leases, ttl, { address }, extra = tags)
         val accessEpochs = ClaimEpochs<AggregateType> { membership.held }
         val snapshotEpochs = ClaimEpochs<Pair<String, AggregateType>> { membership.held }
         val refreshes = SnapshotRefreshes(context)

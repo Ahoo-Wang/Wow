@@ -24,9 +24,10 @@ import java.util.concurrent.ConcurrentHashMap
  * a table whose configured generation ([SnapshotTargets.generationOf], `wow.aggregates.[<context>.<aggregate>]
  * .snapshot.generation`, or `.query.snapshot.generation` for a copy) is above its record's is renewed via
  * [SnapshotRebuildStore.prepare] and [SnapshotRebuildStore.replace] with [SnapshotTable.renewed], so filled again from
- * the log's beginning by a backfill of that generation; one below leaves the record's, as a sink's lowered generation
- * does. What it tells, it tells once a node: a renewal, a lowered generation, and a table found removed, with the step
- * that fills it again.
+ * the log's beginning by a backfill of that generation, or of the first one above it whose backfill never ran; one
+ * below leaves the record's, as a sink's lowered generation does. What it tells, it tells once a node: a renewal, a
+ * generation below the record's, and a table found removed, with the step that fills it again. A record above a key at
+ * its default is no more than information: Wow raises a generation itself ([SnapshotRefills]).
  *
  * It keeps the round in which this node first saw each table's generation ([seen]): a table's backfill is checked only
  * against heads read in a later round ([checkable]). A node not yet restarted when another renewed the table passed
@@ -38,7 +39,11 @@ import java.util.concurrent.ConcurrentHashMap
  * table until its aggregate's next event: Operate › Rebuild and Replay asks that a generation be raised while no
  * revision is rebuilt in place.
  */
-internal class SnapshotGenerations(private val targets: SnapshotTargets) {
+internal class SnapshotGenerations(
+    private val targets: SnapshotTargets,
+    /** The first generation of a store's table, from the given one on, whose backfill never ran. */
+    private val free: suspend (String, AggregateType, Int) -> Int = { _, _, from -> from },
+) {
     private val told: MutableSet<Any> = ConcurrentHashMap.newKeySet()
 
     /** The generation of each table this node last saw, and the round in which it first saw it, by store and type. */
@@ -64,29 +69,31 @@ internal class SnapshotGenerations(private val targets: SnapshotTargets) {
     ): SnapshotTable {
         val configured = targets.generationOf(store, type)
         if (configured < table.generation) {
-            tell(Lowered(store, type, configured, table.generation)) {
+            tell(Lowered(store, type, configured, table.generation), if (configured == 1) Level.INFO else Level.WARN) {
                 "${keyOf(store, type)} is $configured on this node, below the generation ${table.generation} of the " +
-                    "snapshot table of $type in the store $store: the record's stands. During a rolling restart that " +
-                    "raised it, this node says so until it restarts with the raised key; a key lowered changes " +
-                    "nothing, so only raise it."
+                    "snapshot table of $type in the store $store: the record's stands. Wow raises a generation itself " +
+                    "to fill a table again. During a rolling restart that raised the key, this node says so until it " +
+                    "restarts with the raised key; a key lowered changes nothing, so only raise it."
             }
         }
         if (configured <= table.generation) {
             return table
         }
         rebuilds.prepare(type)
+        val generation = free(store, type, configured)
         var current: SnapshotTable? = table
         repeat(MAX_CAS_ATTEMPTS) {
             val existing = current ?: return table
             if (existing.generation >= configured) {
                 return existing
             }
-            val renewed = existing.renewed(configured)
+            val renewed = existing.renewed(generation)
             if (rebuilds.replace(type, existing, renewed)) {
-                tell(Renewed(store, type, configured)) {
-                    "The snapshot table of $type in the store $store is at generation $configured " +
-                        "(${keyOf(store, type)}): it is filled again from the log's beginning by a backfill of that " +
-                        "generation, and answers rebuilding until it caught up."
+                val passed = if (generation == configured) "" else ", $configured having been filled before"
+                tell(Renewed(store, type, generation)) {
+                    "The snapshot table of $type in the store $store is at generation $generation " +
+                        "(${keyOf(store, type)})$passed: it is filled again from the log's beginning by a backfill of " +
+                        "that generation, and answers rebuilding until it caught up."
                 }
                 return renewed
             }
@@ -97,7 +104,7 @@ internal class SnapshotGenerations(private val targets: SnapshotTargets) {
 
     /** Tells once a node that [type]'s [table] in [store] was removed under its record, and what fills it again. */
     fun removed(store: String, type: AggregateType, table: SnapshotTable) {
-        tell(Removed(store, type, table.generation), error = true) {
+        tell(Removed(store, type, table.generation), Level.ERROR) {
             "The snapshot table of $type in the store $store was removed under its record: its structure is missing, " +
                 "so it holds nothing the log committed before. Its queries are refused " +
                 "(wow.query.dataset-unavailable), its loads read the log, and nothing is written to it. Raise " +
@@ -110,10 +117,16 @@ internal class SnapshotGenerations(private val targets: SnapshotTargets) {
     private fun keyOf(store: String, type: AggregateType): String =
         "wow.aggregates.[$type]." + if (targets.placementOf(type).isCopy(store)) QUERY_KEY else OWN_KEY
 
-    private fun tell(key: Any, error: Boolean = false, message: () -> String) {
+    private fun tell(key: Any, level: Level = Level.WARN, message: () -> String) {
         if (!told.add(key)) return
-        if (error) logger.error(message) else logger.warn(message)
+        when (level) {
+            Level.INFO -> logger.info(message)
+            Level.WARN -> logger.warn(message)
+            Level.ERROR -> logger.error(message)
+        }
     }
+
+    private enum class Level { INFO, WARN, ERROR }
 
     private data class Sighting(val generation: Int, val round: Long)
 

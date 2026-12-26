@@ -76,7 +76,8 @@ import kotlin.time.Duration.Companion.seconds
  * snapshot stores a backend gives ([store]: `a`, which holds the log too, and `b`): an in-place rebuild after the state
  * revision is raised; a rolling upgrade, where a node of the old revision keeps serving without overwriting the new
  * one, and its rollback; a store that replaces a type's own, and a copy for its queries, each filled from the log
- * (D423); and a rebuild request that repairs a snapshot. Each backend runs it: memory here, PostgreSQL and MongoDB in the integration tests.
+ * (D423), as is a store the type returns to; and a rebuild request that repairs a snapshot. Each backend runs it:
+ * memory here, PostgreSQL and MongoDB in the integration tests.
  *
  * The snapshot maintenance runs only when a test drives it ([maintain]): its interval is an hour.
  */
@@ -213,7 +214,7 @@ abstract class SnapshotRebuildSpec {
             // written `b` from the beginning, and a subscription of its own fills `b` from the log.
             val moved = start("node-2", revision = 1, snapshot = B)
             moved.context(context).subscriptions.subscriptionIds.assert()
-                .contains(SubscriptionId.of(context, "wow.snapshot#$COUNTER"))
+                .contains(SubscriptionId.of(context, "wow.snapshot:$B#$COUNTER"))
             moved.snapshotStatus.rebuilding(type).assert().isTrue()
             eventually {
                 maintain(moved)
@@ -223,6 +224,33 @@ abstract class SnapshotRebuildSpec {
             moved.snapshotStatus.rebuilding(type).assert().isFalse()
             add(moved, IDS.first(), 1, wait = null).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
             snapshot(B, IDS.first())!!.version.assert().isEqualTo(2)
+        }
+
+    @Test
+    fun `a store a type returns to is filled with what was committed while another store kept it (#10376)`(): Unit =
+        runBlocking {
+            val first = start("node-1", revision = 1)
+            IDS.forEach { add(first, it, 3) }
+            eventually { IDS.all { snapshot(A, it)?.version == 1 } }
+            first.stop()
+            val moved = start("node-2", revision = 1, snapshot = B)
+            val created = "c-created"
+            IDS.forEach { add(moved, it, 1, wait = null) }
+            add(moved, created, 5, wait = null)
+            moved.stop()
+
+            // `wow.snapshot` handled those commits for `b`, and `a` was marked backfilled before them: it is behind
+            // until a backfill of its own has read the log again.
+            val back = start("node-3", revision = 1)
+            back.snapshotStatus.rebuilding(type).assert().isTrue()
+            back.context(context).subscriptions.subscriptionIds.assert()
+                .contains(SubscriptionId.of(context, "wow.snapshot:$A#$COUNTER@2"))
+            eventually {
+                maintain(back)
+                !back.snapshotStatus.rebuilding(type)
+            }
+            IDS.forEach { snapshot(A, it)!!.assertCounter(revision = 1, version = 2, total = 4, adds = 0) }
+            snapshot(A, created)!!.assertCounter(revision = 1, version = 1, total = 5, adds = 0)
         }
 
     @Test
@@ -293,15 +321,18 @@ abstract class SnapshotRebuildSpec {
         first.stop()
 
         // `b` becomes the default store while the counter stays on `a`, whose subscription is now `wow.snapshot:a`:
-        // it has no checkpoint, so it reads the log from its start, writing nothing back, as `a` is caught up.
+        // it has no checkpoint, so it reads the log from its start, reporting rebuilding until it catches up.
         val changed = start("node-2", revision = 1, snapshot = B, own = A)
         changed.context(context).snapshotMaintenance!!.targets.primarySubscriptionOf(type).assert()
             .isEqualTo("wow.snapshot:$A")
+        changed.snapshotStatus.rebuilding(type).assert().isTrue()
         val log = stores.getValue(A).checkpoints
         val group = changed.context(context).subscriptions.group
         eventually { log.list(group, "wow.snapshot:$A").size == changed.context(context).log.partitions }
-        table(A).backfilled.assert().isTrue()
-        changed.snapshotStatus.rebuilding(type).assert().isFalse()
+        eventually {
+            maintain(changed)
+            table(A).backfilled && !changed.snapshotStatus.rebuilding(type)
+        }
         IDS.forEach { snapshot(A, it)!!.assertCounter(revision = 1, version = 1, total = 3, adds = 0) }
         add(changed, IDS.first(), 1, wait = null).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
         snapshot(A, IDS.first())!!.version.assert().isEqualTo(2)
