@@ -46,6 +46,7 @@ import me.ahoo.wow.spring.boot.WowProperties
 import me.ahoo.wow.spring.boot.startHost
 import me.ahoo.wow.spring.boot.store.HostBackends
 import me.ahoo.wow.spring.boot.store.QueriedSnapshotStore
+import me.ahoo.wow.spring.boot.store.memoryHostBackends
 import org.junit.jupiter.api.Test
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -66,7 +67,7 @@ class HeldSnapshotBackends {
 
     @Bean
     fun heldBackends(properties: WowProperties, queries: InMemoryQueryStorage, held: HeldSnapshots): HostBackends =
-        HostBackends.memory(properties.log.partitions) { context ->
+        memoryHostBackends(properties.log.partitions) { context ->
             held.over(context, QueriedSnapshotStore(InMemorySnapshotStore(), queries))
         }
 

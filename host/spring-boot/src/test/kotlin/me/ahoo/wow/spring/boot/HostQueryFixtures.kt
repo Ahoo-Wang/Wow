@@ -22,6 +22,7 @@ import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.spring.boot.query.EventQueryBackend
 import me.ahoo.wow.spring.boot.store.HostBackends
 import me.ahoo.wow.spring.boot.store.QueriedSnapshotStore
+import me.ahoo.wow.spring.boot.store.memoryHostBackends
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import java.time.Duration
@@ -57,7 +58,7 @@ class MemorySnapshotQueries {
 
     @Bean
     fun memoryBackends(properties: WowProperties, queries: InMemoryQueryStorage): HostBackends =
-        HostBackends.memory(properties.log.partitions) { QueriedSnapshotStore(InMemorySnapshotStore(), queries) }
+        memoryHostBackends(properties.log.partitions) { QueriedSnapshotStore(InMemorySnapshotStore(), queries) }
 }
 
 /**

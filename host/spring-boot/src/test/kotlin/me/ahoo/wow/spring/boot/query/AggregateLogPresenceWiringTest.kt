@@ -50,7 +50,7 @@ import me.ahoo.wow.spring.boot.DecidedCommands
 import me.ahoo.wow.spring.boot.Deposit
 import me.ahoo.wow.spring.boot.Deposited
 import me.ahoo.wow.spring.boot.OpenAccount
-import me.ahoo.wow.spring.boot.store.HostBackends
+import me.ahoo.wow.spring.boot.store.memoryHostBackends
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.support.StaticListableBeanFactory
 
@@ -201,7 +201,7 @@ class AggregateLogPresenceWiringTest {
             address = "127.0.0.1:1",
             models = ServiceNode.models(dependencies, listOf(twoTypeProvider)),
             manifest = twoTypeManifest,
-            backends = HostBackends.memory(2).factory,
+            backends = memoryHostBackends(2).factory,
             channel = ClusterChannel { _, _ -> error("A single node forwards nothing.") },
             options = ServiceNodeOptions(routing = Routing.LOCAL),
         )

@@ -64,6 +64,7 @@ import me.ahoo.wow.spring.boot.observability.NodeReadinessPart
 import me.ahoo.wow.spring.boot.startHost
 import me.ahoo.wow.spring.boot.store.HostBackends
 import me.ahoo.wow.spring.boot.store.MemoryStore
+import me.ahoo.wow.spring.boot.store.memoryHostBackends
 import org.junit.jupiter.api.Test
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -75,7 +76,7 @@ import kotlin.time.toKotlinDuration
 class ApplicationBackends {
     @Bean
     fun ownBackends(properties: WowProperties): HostBackends =
-        HostBackends.of(HostBackends.memory(properties.log.partitions).factory)
+        HostBackends.of(memoryHostBackends(properties.log.partitions).factory)
 }
 
 /** The query plane of a host on the memory backend (work package 6.2c). */

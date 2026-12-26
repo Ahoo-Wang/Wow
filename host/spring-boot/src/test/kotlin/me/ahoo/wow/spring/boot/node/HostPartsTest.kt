@@ -47,6 +47,7 @@ import me.ahoo.wow.spring.boot.WowProperties
 import me.ahoo.wow.spring.boot.store.HostBackends
 import me.ahoo.wow.spring.boot.store.MemoryStoreProvider
 import me.ahoo.wow.spring.boot.store.StoreProviders
+import me.ahoo.wow.spring.boot.store.memoryHostBackends
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.springframework.beans.factory.support.DefaultListableBeanFactory
@@ -164,7 +165,7 @@ class BackendSelectionTest {
 
     @Test
     fun `the memory backends should open each context once`() {
-        val backends = HostBackends.memory(4)
+        val backends = memoryHostBackends(4)
         val bank = backends.factory.backends("bank")
         backends.factory.backends("bank").assert().isSameAs(bank)
         val ledger = backends.factory.backends("ledger")
@@ -178,7 +179,7 @@ class BackendSelectionTest {
     @Test
     fun `the application's backend factory should be opened once per context`() {
         var opened = 0
-        val memory = HostBackends.memory(2)
+        val memory = memoryHostBackends(2)
         val backends = HostBackends.of { context ->
             opened++
             memory.factory.backends(context)
