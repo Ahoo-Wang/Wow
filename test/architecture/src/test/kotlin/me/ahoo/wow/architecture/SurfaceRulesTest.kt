@@ -179,11 +179,13 @@ class SurfaceRulesTest {
                 "class UnmarkedOptIn",
                 "@JvmInline value class UnmarkedInline(val x: Int)",
                 "@InternalWowApi fun inlineMarked() = Unit",
+                "fun unmarkedAfterInline() = Unit",
             ).joinToString("\n"),
         )
         SurfaceRules.unmarkedDeclarations(root, emptyMap()).assert().containsExactly(
             "${http.dir}/src/main/kotlin/me/ahoo/wow/http/OptInFile.kt:3: class UnmarkedOptIn",
             "${http.dir}/src/main/kotlin/me/ahoo/wow/http/OptInFile.kt:4: @JvmInline value class UnmarkedInline(val x: Int)",
+            "${http.dir}/src/main/kotlin/me/ahoo/wow/http/OptInFile.kt:6: fun unmarkedAfterInline() = Unit",
         )
     }
 

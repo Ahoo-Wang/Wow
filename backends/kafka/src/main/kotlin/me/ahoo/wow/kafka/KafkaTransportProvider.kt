@@ -16,6 +16,7 @@ package me.ahoo.wow.kafka
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.spi.Closing
 import me.ahoo.wow.spi.causesOf
 import me.ahoo.wow.spi.config.ProviderOption
@@ -54,6 +55,7 @@ import kotlin.time.Duration
  * instead), warns about existing receipts and published state topics that do not survive one broker without refusing
  * startup, and [TopicTransport.warnings] warns about brokers running with `auto.create.topics.enable=true`.
  */
+@WowSpi
 class KafkaTransportProvider : TransportProvider {
     override val type: String = TYPE
 

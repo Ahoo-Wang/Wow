@@ -18,6 +18,7 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.read.DatasetName
@@ -332,7 +333,18 @@ class MemoryQueries @InternalWowApi constructor(
             classLoader: ClassLoader = Thread.currentThread().contextClassLoader,
             dependencies: Dependencies = Dependencies.NONE,
             access: List<AccessPolicy<*>> = emptyList(),
-            filters: List<QueryFilter> = emptyList(),
+        ): MemoryQueries = of(classLoader, dependencies, access, emptyList())
+
+        /**
+         * As [of], with extra SPI [filters] installed on the in-memory query engine.
+         */
+        @WowSpi
+        @JvmStatic
+        fun of(
+            classLoader: ClassLoader = Thread.currentThread().contextClassLoader,
+            dependencies: Dependencies = Dependencies.NONE,
+            access: List<AccessPolicy<*>> = emptyList(),
+            filters: List<QueryFilter>,
         ): MemoryQueries {
             val providers = ModelProvider.load(classLoader)
             val fragments = providers.map { it.fragment }.distinct().map { fragment(classLoader, it) }
@@ -454,7 +466,17 @@ class MemoryQueries @InternalWowApi constructor(
 fun memoryQueries(
     dependencies: Dependencies = Dependencies.NONE,
     access: List<AccessPolicy<*>> = emptyList(),
-    filters: List<QueryFilter> = emptyList(),
+    block: MemoryQueries.() -> Unit = {},
+): MemoryQueries = MemoryQueries.of(dependencies = dependencies, access = access).apply(block)
+
+/**
+ * As [memoryQueries], with extra SPI [filters] installed on the in-memory query engine.
+ */
+@WowSpi
+fun memoryQueries(
+    dependencies: Dependencies = Dependencies.NONE,
+    access: List<AccessPolicy<*>> = emptyList(),
+    filters: List<QueryFilter>,
     block: MemoryQueries.() -> Unit = {},
 ): MemoryQueries = MemoryQueries.of(dependencies = dependencies, access = access, filters = filters).apply(block)
 

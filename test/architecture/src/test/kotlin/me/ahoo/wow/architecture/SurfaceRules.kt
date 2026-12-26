@@ -446,7 +446,10 @@ object SurfaceRules {
                     val match = TOP_LEVEL.find(line) ?: return@forEachIndexed
                     val inline = LEVELS.any { it in line.substring(0, match.groups[1]!!.range.first) }
                     val annotations = lines.subList(0, index).asReversed()
-                        .takeWhile { it.startsWith("@") || it.startsWith(" *") || it.startsWith("/**") }
+                        .takeWhile {
+                            !TOP_LEVEL.containsMatchIn(it) &&
+                                (it.startsWith("@") || it.startsWith(" *") || it.startsWith("/**"))
+                        }
                         .filter { it.startsWith("@") }
                     if (inline || annotations.any { annotation -> LEVELS.any(annotation::startsWith) }) {
                         return@forEachIndexed

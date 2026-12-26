@@ -16,6 +16,7 @@ package me.ahoo.wow.cosid
 import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.cosid.runtime.CosIdRuntime
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.id.AggregateIdGenerator
 import me.ahoo.wow.spi.id.AggregateIdGeneratorSource
@@ -41,6 +42,7 @@ private val logger = KotlinLogging.logger {}
  *
  * @throws WowConfigurationException naming `wow.cosid.aggregate-generator` when [runtime] has no generator [fallback].
  */
+@WowSpi
 class CosIdAggregateIdGenerator(
     private val runtime: CosIdRuntime,
     val fallback: String = WowCosIdProperties().aggregateGenerator,

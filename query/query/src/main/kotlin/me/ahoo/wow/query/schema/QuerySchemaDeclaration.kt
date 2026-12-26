@@ -16,6 +16,7 @@ package me.ahoo.wow.query.schema
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.Poko
+import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
@@ -63,14 +64,14 @@ data class QuerySchemaRegistration(
 @Poko
 class QuerySchemaDeclaration @InternalWowApi constructor(
     val fields: Map<QueryField<*>, QueryFieldDeclaration>,
+    @property:WowSpi
     val indexes: List<QueryIndexDeclaration> = emptyList(),
 ) {
     companion object {
         /** A [QuerySchemaDeclaration] of the given values. */
         @JvmStatic
-        fun of(fields: Map<QueryField<*>, QueryFieldDeclaration>): QuerySchemaDeclaration = QuerySchemaDeclaration(
-            fields
-        )
+        fun of(fields: Map<QueryField<*>, QueryFieldDeclaration>): QuerySchemaDeclaration =
+            QuerySchemaDeclaration(fields)
     }
 }
 
@@ -96,6 +97,7 @@ class QueryFieldDeclaration @InternalWowApi constructor(
     val alternatives: DeclarationValue<List<QueryFieldDeclaration>> = DeclarationValue.Unset,
     val semanticType: DeclarationValue<QuerySemanticType?> = DeclarationValue.Unset,
     /** The sensitivity of a string value (the Manifest's `x-wow-sensitive` and `x-wow-mask`). */
+    @property:WowSpi
     val maskRule: DeclarationValue<MaskRule> = DeclarationValue.Unset,
     /**
      * The discriminator value of the variant this value is, when it is one alternative of a model's variant payload,
@@ -105,6 +107,7 @@ class QueryFieldDeclaration @InternalWowApi constructor(
     /** Other logical paths that name this value; admission replaces them with this value's path. */
     val aliases: DeclarationValue<Set<QueryField<*>>> = DeclarationValue.Unset,
     /** Set when the field is kept only for existing callers. */
+    @property:WowSpi
     val deprecated: DeclarationValue<QueryDeprecation?> = DeclarationValue.Unset,
     /** Whether this string value is prose a reader searches by words (the Manifest's `x-wow-text`). */
     val text: DeclarationValue<Boolean> = DeclarationValue.Unset,
@@ -197,28 +200,9 @@ class QueryFieldDeclaration @InternalWowApi constructor(
         unqueried: Map<String, QueryFieldDeclaration> = this.unqueried,
         integerWidth: IntegerWidth? = this.integerWidth,
     ): QueryFieldDeclaration = QueryFieldDeclaration(
-        title,
-        description,
-        enumValues,
-        enumDescriptions,
-        valueTypes,
-        nullable,
-        required,
-        kind,
-        properties,
-        items,
-        additionalProperties,
-        alternatives,
-        semanticType,
-        maskRule,
-        variant,
-        aliases,
-        deprecated,
-        text,
-        closed,
-        removed,
-        unqueried,
-        integerWidth,
+        title, description, enumValues, enumDescriptions, valueTypes, nullable, required, kind, properties, items,
+        additionalProperties, alternatives, semanticType, maskRule, variant, aliases, deprecated, text, closed,
+        removed, unqueried, integerWidth,
     )
 
     override fun toString(): String =
@@ -232,6 +216,7 @@ class QueryFieldDeclaration @InternalWowApi constructor(
 
     companion object {
         /** A [QueryFieldDeclaration] of the given values. */
+        @WowSpi
         @JvmStatic
         @JvmOverloads
         fun of(

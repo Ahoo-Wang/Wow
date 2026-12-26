@@ -41,7 +41,6 @@
     "query/query/src/main/kotlin/me/ahoo/wow/query/mask/DeclaredOnly.kt": 702,
     "query/query/src/main/kotlin/me/ahoo/wow/query/resolve/QueryResolver.kt": 718,
     "query/query/src/main/kotlin/me/ahoo/wow/query/schema/ManifestSchemaReader.kt": 662,
-    "query/query/src/main/kotlin/me/ahoo/wow/query/schema/QuerySchemaDeclaration.kt": 607,
     "query/query/src/main/kotlin/me/ahoo/wow/query/schema/QueryViolation.kt": 799,
     "typescript/wow-ai-tools/src/view/types.ts": 731,
     "typescript/wow-client/src/commands.ts": 754,

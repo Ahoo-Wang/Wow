@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.spi.transport.AdvancedTo
 import me.ahoo.wow.spi.transport.OffsetGapException
 import me.ahoo.wow.spi.transport.OffsetGapPolicy
@@ -59,14 +60,18 @@ import kotlin.concurrent.withLock
  * (`wowServer(topics = …)`) and gives each node's (`server.bean<InMemoryTopics>()`), so a test reads what the sagas sent
  * and the streams published.
  */
-class InMemoryTopics @JvmOverloads constructor(
-    private val partitions: Int = DEFAULT_PARTITIONS,
-    offsetGap: OffsetGapPolicy = OffsetGapPolicy.FAIL,
+class InMemoryTopics @InternalWowApi constructor(
+    private val partitions: Int,
+    offsetGap: OffsetGapPolicy,
 ) : TopicProducer, PartitionedSource, TopicAdmin {
+    @JvmOverloads
+    constructor(partitions: Int = DEFAULT_PARTITIONS) : this(partitions, OffsetGapPolicy.FAIL)
+
     private val topics = ConcurrentHashMap<String, Topic>()
 
     /** What a resumed read does when retention deleted its offset ([OffsetGapPolicy.FAIL] by default). */
     @Volatile
+    @property:WowSpi
     var offsetGap: OffsetGapPolicy = offsetGap
 
     /** Thrown by every [send] while set. */
@@ -89,6 +94,7 @@ class InMemoryTopics @JvmOverloads constructor(
         require(partitions >= 1) { "A topic has at least one partition." }
     }
 
+    @WowSpi
     override suspend fun send(topic: String, messages: List<TopicMessage>) {
         failure?.let { throw it }
         val target = topicOf(topic)
@@ -110,8 +116,10 @@ class InMemoryTopics @JvmOverloads constructor(
     override suspend fun partitionOf(topic: String, key: String): Int =
         Math.floorMod(key.hashCode(), topicOf(topic).size)
 
+    @WowSpi
     override suspend fun offsets(topic: String, partition: Int): PartitionOffsets = topicOf(topic).offsets(partition)
 
+    @WowSpi
     override fun read(topic: String, partition: Int, from: ReadPosition, until: Long?): Flow<SourceSignal> = flow {
         if (until != null && from.offset >= until) return@flow
         val cursor = InMemoryReadCursor(from)
@@ -202,6 +210,7 @@ class InMemoryTopics @JvmOverloads constructor(
     }
 
     /** Every message [topic] holds, partition by partition, each in offset order. */
+    @WowSpi
     fun messages(topic: String): List<SourceMessage> = topicOf(topic).let { target ->
         (0 until target.size).flatMap { target.messages(it, 0) }
     }

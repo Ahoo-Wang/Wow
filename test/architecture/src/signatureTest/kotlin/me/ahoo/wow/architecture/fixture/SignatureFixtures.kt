@@ -29,3 +29,35 @@ class Exposed {
 
     fun hiddenButUnlisted(): Map<String, Hidden> = emptyMap()
 }
+
+@Retention(AnnotationRetention.BINARY)
+annotation class FixtureSpi
+
+@Retention(AnnotationRetention.BINARY)
+annotation class FixtureExperimental
+
+@FixtureSpi
+interface SpiPort {
+    class Nested
+}
+
+class StableExposingSpi(val ctorArg: SpiPort) : SpiPort {
+    suspend fun suspendSpi(): SpiPort = ctorArg
+
+    fun genericSpi(): List<SpiPort.Nested> = emptyList()
+
+    @FixtureSpi
+    fun markedMethod(): SpiPort = ctorArg
+
+    @property:FixtureSpi
+    val markedProp: SpiPort
+        get() = ctorArg
+
+    val unmarkedProp: SpiPort
+        get() = ctorArg
+}
+
+@FixtureExperimental
+class ExperimentalHolder {
+    fun usesSpi(): SpiPort = throw UnsupportedOperationException()
+}

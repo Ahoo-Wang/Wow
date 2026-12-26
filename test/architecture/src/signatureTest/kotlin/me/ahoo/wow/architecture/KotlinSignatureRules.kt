@@ -17,6 +17,8 @@ import me.ahoo.wow.architecture.ArchitectureRules.MODULES
 import org.objectweb.asm.AnnotationVisitor
 import org.objectweb.asm.ClassReader
 import org.objectweb.asm.ClassVisitor
+import org.objectweb.asm.FieldVisitor
+import org.objectweb.asm.MethodVisitor
 import org.objectweb.asm.Opcodes
 import java.io.File
 import kotlin.metadata.KmClass
@@ -33,6 +35,7 @@ import kotlin.metadata.jvm.fieldSignature
 import kotlin.metadata.jvm.getterSignature
 import kotlin.metadata.jvm.setterSignature
 import kotlin.metadata.jvm.signature
+import kotlin.metadata.jvm.syntheticMethodForAnnotations
 
 /**
  * The closure of the public API in Kotlin's own terms: the ABI dumps list the public members by their JVM signatures,
@@ -51,6 +54,67 @@ object KotlinSignatureRules {
      * change that removes it. A fix removes its entry: an entry no member still names that way is stale.
      */
     val KOTLIN_SIGNATURE_ALLOWED: Map<String, String> = emptyMap()
+
+    /**
+     * Stable (unmarked) public members whose Kotlin signature names a `@WowSpi` type, keyed by `class.member`, each
+     * with why it stays allowed (either an unavoidable supertype or a temporary entry while a sibling lane marks it).
+     * A fix removes its entry: an entry no member still triggers is stale and fails the rule.
+     */
+    val STABLE_SPI_ALLOWED: Map<String, String> = mapOf(
+        // Permanent supertype exceptions: test kits name the class without opt-in; its SPI members are marked @WowSpi.
+        "me/ahoo/wow/kernel/memory/InMemoryTopics.<class>" to
+            "test and dev-host helper implementing SPI topic ports; SPI members are marked @WowSpi",
+        "me/ahoo/wow/test/query/MemoryQueries.<class>" to
+            "test-query helper implementing TenantQueryApi so specs pass it to givenQueries without opt-in",
+        // Temporary entries removed when #10498 Part A marks the 20 internal node option types @InternalWowApi.
+        "me/ahoo/wow/runtime/schedule/JobOptions.parked" to "removed by #10498 Part A (@InternalWowApi option types)",
+        "me/ahoo/wow/runtime/subscription/ParkedRetryOptions.specOf" to
+            "removed by #10498 Part A (@InternalWowApi option types)",
+        "me/ahoo/wow/runtime/subscription/ParkedRetryOptions.spec" to
+            "removed by #10498 Part A (@InternalWowApi option types)",
+        "me/ahoo/wow/runtime/subscription/ParkedRetryOptions.specs" to
+            "removed by #10498 Part A (@InternalWowApi option types)",
+        "me/ahoo/wow/runtime/subscription/SubscriptionOptions.retries" to
+            "removed by #10498 Part A (@InternalWowApi option types)",
+        "me/ahoo/wow/runtime/subscription/SubscriptionOptions.stalledAfters" to
+            "removed by #10498 Part A (@InternalWowApi option types)",
+        // Temporary entries for backends/clickhouse/** until the ClickHouse lane marks these declarations @WowSpi.
+        "me/ahoo/wow/clickhouse/ClickHouseClients.ENDPOINT" to "temporary until ClickHouse lane marks @WowSpi (#10498)",
+        "me/ahoo/wow/clickhouse/ClickHouseClients.USERNAME" to "temporary until ClickHouse lane marks @WowSpi (#10498)",
+        "me/ahoo/wow/clickhouse/ClickHouseClients.PASSWORD" to "temporary until ClickHouse lane marks @WowSpi (#10498)",
+        "me/ahoo/wow/clickhouse/ClickHouseClients.DATABASE" to "temporary until ClickHouse lane marks @WowSpi (#10498)",
+        "me/ahoo/wow/clickhouse/ClickHouseClients.OPERATION_TIMEOUT" to
+            "temporary until ClickHouse lane marks @WowSpi (#10498)",
+        "me/ahoo/wow/clickhouse/ClickHouseClients.KEEP_ALIVE_TIMEOUT" to
+            "temporary until ClickHouse lane marks @WowSpi (#10498)",
+        "me/ahoo/wow/clickhouse/ClickHouseClients.CONNECTION_TTL" to
+            "temporary until ClickHouse lane marks @WowSpi (#10498)",
+        "me/ahoo/wow/clickhouse/query/ClickHouseDatasetBindings.<class>" to
+            "temporary until ClickHouse lane marks @WowSpi (#10498)",
+        "me/ahoo/wow/clickhouse/query/ClickHouseDatasetBindings." +
+            "<init>(Lcom/clickhouse/client/api/Client;Lme/ahoo/wow/clickhouse/query/ClickHouseDatasetOptions;" +
+            "Lme/ahoo/wow/query/dataset/QueryDatasetSources;)V" to
+            "temporary until ClickHouse lane marks @WowSpi (#10498)",
+        "me/ahoo/wow/clickhouse/sink/ClickHouseSinkOptions.ddl" to
+            "temporary until ClickHouse lane marks @WowSpi (#10498)",
+        "me/ahoo/wow/clickhouse/sink/ClickHouseSinkProvider.<class>" to
+            "temporary until ClickHouse lane marks @WowSpi (#10498)",
+        "me/ahoo/wow/clickhouse/sink/ClickHouseSinkProvider.available" to
+            "temporary until ClickHouse lane marks @WowSpi (#10498)",
+        "me/ahoo/wow/clickhouse/sink/ClickHouseSinkProvider.open" to
+            "temporary until ClickHouse lane marks @WowSpi (#10498)",
+        "me/ahoo/wow/clickhouse/sink/ClickHouseSinkProvider.options" to
+            "temporary until ClickHouse lane marks @WowSpi (#10498)",
+        "me/ahoo/wow/clickhouse/sink/ClickHouseSinkProvider.aggregateOptions" to
+            "temporary until ClickHouse lane marks @WowSpi (#10498)",
+        "me/ahoo/wow/clickhouse/sink/ClickHouseSinkProvider\$Companion.options" to
+            "temporary until ClickHouse lane marks @WowSpi (#10498)",
+        "me/ahoo/wow/clickhouse/sink/ClickHouseSinkProvider\$Companion.processorOf" to
+            "temporary until ClickHouse lane marks @WowSpi (#10498)",
+    )
+
+    private const val WOW_SPI = "Lme/ahoo/wow/api/annotation/WowSpi;"
+    private const val EXPERIMENTAL = "Lme/ahoo/wow/api/annotation/ExperimentalWowApi;"
 
     private val DECLARED_CLASS = Regex("""^(?:public|protected) [^{]*?\bclass ([\w/$]+)""")
     private val MEMBER = Regex("""^\s+(?:public|protected) .*?\b(fun|field) (\S+) (\S+)$""")
@@ -116,6 +180,191 @@ object KotlinSignatureRules {
                 .map { (member, type) -> "${listed.dump}: ${listed.name}.$member: $type" }
         }
         return violations + (allowed.keys - leaked).map { "stale entry: $it" }
+    }
+
+    /**
+     * The stable (unmarked) public classes and members of the ABI dumps of [MODULES] whose Kotlin signature names a
+     * `@WowSpi` type (or a nested type of one), outside [allowed] ([STABLE_SPI_ALLOWED]), as
+     * `dump: class.member: type`, and each allowed `class.member` no declaration still exposes (a stale entry).
+     *
+     * A class marked `@WowSpi` or `@ExperimentalWowApi` (or nested in one) is skipped, as is any member or property
+     * carrying either mark. A listed class [classBytes] cannot find fails the rule so a missing build is never a
+     * silent pass.
+     */
+    fun stableSpiExposures(
+        repositoryRoot: File,
+        allowed: Map<String, String> = STABLE_SPI_ALLOWED,
+        classBytes: ClassBytes = { module, name -> compiledClass(repositoryRoot, module, name) },
+        spiMark: String = WOW_SPI,
+        experimentalMark: String = EXPERIMENTAL,
+    ): List<String> {
+        val nonStableMarks = setOf(spiMark, experimentalMark)
+        val classes = listed(repositoryRoot)
+        val missing = mutableListOf<String>()
+        val loaded = linkedMapOf<Listed, LoadedClass>()
+        classes.forEach { listed ->
+            val bytes = classBytes(listed.module, listed.name)
+            if (bytes == null) {
+                missing += "${listed.dump}: ${listed.name}: no compiled class; build the module first"
+            } else {
+                val defaultImpls = classBytes(listed.module, "${listed.name}\$DefaultImpls")
+                loaded[listed] = LoadedClass(bytes, annotationsOf(bytes), defaultImpls?.let(::annotationsOf))
+            }
+        }
+        val classMarks = loaded.entries.associate { (listed, info) -> listed.name to info.annotations.classMarks }
+        val spiTypes = loaded.keys.map { it.name }.filter { hasMarkInHierarchy(it, classMarks, spiMark) }.toSet()
+        val nonStableClasses = loaded.keys.map { it.name }
+            .filter { hasAnyMarkInHierarchy(it, classMarks, nonStableMarks) }
+            .toSet()
+        val matchedAllowed = mutableSetOf<String>()
+        val violations = loaded.entries.flatMap { (listed, info) ->
+            if (listed.name in nonStableClasses) return@flatMap emptyList()
+            val named = metadataOf(info.bytes)?.let {
+                stableNamedTypes(it, listed.members, info, nonStableMarks)
+            }.orEmpty()
+            named.flatMap { (member, types) ->
+                types.filter { it in spiTypes }.map { member to it }
+            }.distinct().mapNotNull { (member, type) ->
+                val key = "${listed.name}.$member"
+                if (key in allowed) {
+                    matchedAllowed += key
+                    null
+                } else {
+                    "${listed.dump}: $key: $type"
+                }
+            }
+        }
+        return missing + violations + (allowed.keys - matchedAllowed).sorted().map { "stale entry: $it" }
+    }
+
+    private fun hasMarkInHierarchy(name: String, marks: Map<String, Set<String>>, mark: String): Boolean =
+        hierarchyOf(name).any { mark in marks[it].orEmpty() }
+
+    private fun hasAnyMarkInHierarchy(name: String, marks: Map<String, Set<String>>, wanted: Set<String>): Boolean =
+        hierarchyOf(name).any { marks[it].orEmpty().any(wanted::contains) }
+
+    private fun hierarchyOf(name: String): Sequence<String> = generateSequence(name) { current ->
+        current.substringBeforeLast('$', missingDelimiterValue = "").takeIf(String::isNotEmpty)
+    }
+
+    private class LoadedClass(
+        val bytes: ByteArray,
+        val annotations: ClassAnnotations,
+        val defaultImpls: ClassAnnotations?,
+    )
+
+    private class ClassAnnotations(
+        val classMarks: Set<String>,
+        val methods: Map<String, Set<String>>,
+        val fields: Map<String, Set<String>>,
+    ) {
+        fun methodHasNonStable(signature: String?, marks: Set<String>): Boolean =
+            signature != null && methods[signature].orEmpty().any(marks::contains)
+
+        fun fieldHasNonStable(signature: String?, marks: Set<String>): Boolean =
+            signature != null && fields[signature].orEmpty().any(marks::contains)
+    }
+
+    private fun annotationsOf(bytes: ByteArray): ClassAnnotations {
+        val classMarks = mutableSetOf<String>()
+        val methods = mutableMapOf<String, MutableSet<String>>()
+        val fields = mutableMapOf<String, MutableSet<String>>()
+        ClassReader(bytes).accept(
+            object : ClassVisitor(Opcodes.ASM9) {
+                override fun visitAnnotation(descriptor: String, visible: Boolean): AnnotationVisitor? {
+                    classMarks += descriptor
+                    return null
+                }
+
+                override fun visitMethod(
+                    access: Int,
+                    name: String,
+                    descriptor: String,
+                    signature: String?,
+                    exceptions: Array<out String>?,
+                ): MethodVisitor {
+                    val bag = methods.getOrPut("$name$descriptor") { mutableSetOf() }
+                    return object : MethodVisitor(Opcodes.ASM9) {
+                        override fun visitAnnotation(descriptor: String, visible: Boolean): AnnotationVisitor? {
+                            bag += descriptor
+                            return null
+                        }
+                    }
+                }
+
+                override fun visitField(
+                    access: Int,
+                    name: String,
+                    descriptor: String,
+                    signature: String?,
+                    value: Any?,
+                ): FieldVisitor {
+                    val bag = fields.getOrPut("$name:$descriptor") { mutableSetOf() }
+                    return object : FieldVisitor(Opcodes.ASM9) {
+                        override fun visitAnnotation(descriptor: String, visible: Boolean): AnnotationVisitor? {
+                            bag += descriptor
+                            return null
+                        }
+                    }
+                }
+            },
+            ClassReader.SKIP_CODE or ClassReader.SKIP_DEBUG or ClassReader.SKIP_FRAMES,
+        )
+        return ClassAnnotations(classMarks, methods, fields)
+    }
+
+    private fun stableNamedTypes(
+        metadata: KotlinClassMetadata,
+        listed: Set<String>,
+        info: LoadedClass,
+        nonStableMarks: Set<String>,
+    ): Map<String, Set<String>> {
+        val named = linkedMapOf<String, Set<String>>()
+        val container: KmDeclarationContainer = when (metadata) {
+            is KotlinClassMetadata.Class -> metadata.kmClass.also {
+                named += stableClassTypes(it, listed, info.annotations, nonStableMarks)
+            }
+            is KotlinClassMetadata.FileFacade -> metadata.kmPackage
+            is KotlinClassMetadata.MultiFileClassPart -> metadata.kmPackage
+            else -> return emptyMap()
+        }
+        container.functions.filter { fn ->
+            val sig = fn.signature?.toString()
+            sig in listed && !info.annotations.methodHasNonStable(sig, nonStableMarks)
+        }.forEach { fn ->
+            named.merge(fn.name, functionTypes(fn)) { a, b -> a + b }
+        }
+        container.properties.filter { property ->
+            val getter = property.getterSignature?.toString()
+            val setter = property.setterSignature?.toString()
+            val field = property.fieldSignature?.toString()
+            val synthetic = property.syntheticMethodForAnnotations?.toString()
+            val isListed = listOfNotNull(getter, setter, field).any(listed::contains)
+            val isMarked = info.annotations.methodHasNonStable(getter, nonStableMarks) ||
+                info.annotations.methodHasNonStable(setter, nonStableMarks) ||
+                info.annotations.fieldHasNonStable(field, nonStableMarks) ||
+                info.annotations.methodHasNonStable(synthetic, nonStableMarks) ||
+                info.defaultImpls?.methodHasNonStable(synthetic, nonStableMarks) == true
+            isListed && !isMarked
+        }.forEach { property ->
+            named.merge(property.name, propertyTypes(property)) { a, b -> a + b }
+        }
+        return named
+    }
+
+    private fun stableClassTypes(
+        kmClass: KmClass,
+        listed: Set<String>,
+        annotations: ClassAnnotations,
+        nonStableMarks: Set<String>,
+    ): Map<String, Set<String>> = buildMap {
+        put("<class>", (kmClass.supertypes.flatMap(::typeNames) + kmClass.typeParameters.flatMap(::boundNames)).toSet())
+        kmClass.constructors.filter { ctor ->
+            val sig = ctor.signature?.toString()
+            sig in listed && !annotations.methodHasNonStable(sig, nonStableMarks)
+        }.forEach { ctor ->
+            put(ctor.signature.toString(), ctor.valueParameters.flatMap(::parameterNames).toSet())
+        }
     }
 
     /** The `@kotlin.Metadata` of a compiled class, read with ASM so that the class is never loaded. */
