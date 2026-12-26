@@ -2,7 +2,7 @@
 
 Every report names the commit, command, environment and raw results that reproduce it. How the benchmark is run and read is in [the benchmark README](../../README.md).
 
-Before GA the tree keeps the latest report of each kind on the active environment (**GCP C3 multi-VM**, Intel Xeon Platinum 8481C, dedicated VMs over single-zone VPC), and no older one (D391). GitHub Actions (`test/benchmarks/noise.json` and `noise-history.json`) is the Track A CI regression guard (a head's paired ratios against a baseline); no documentation page cites it for absolute product numbers. Each committed report has a fixed name without a version — `gcp-snapshot`, `gcp-capacity`, `gcp-axon`, `gcp-recovery`, `gcp-idle`, `gcp-ha` — a `.md` and a directory of the same name. A new report replaces the one before it in the same pull request, by updating the same files; raw node logs are not committed.
+Before GA the tree keeps the latest report of each kind on the active environment (**GCP C3 multi-VM**, Intel Xeon Platinum 8481C, dedicated VMs over single-zone VPC), and no older one (D391). GitHub Actions (`test/benchmarks/noise.json` and `noise-history.json`) is the Track A CI regression guard (a head's paired ratios against a baseline); no documentation page cites it for absolute product numbers. Each committed report has a fixed name without a version — `gcp-snapshot`, `gcp-capacity`, `gcp-axon`, `gcp-recovery`, `gcp-idle`, `gcp-ha` — a `.md` and a directory of the same name; single-mechanism threshold checks may also be committed as `actions-<mechanism>` (currently `actions-dataset-access-inlined`) and quoted only as paired ratios on design pages. A new report replaces the one before it in the same pull request, by updating the same files; raw node logs are not committed.
 
 ## Current (GCP C3 Multi-VM, clean mode, JDK `25.0.5.1+2`; `gcp-snapshot` & `gcp-axon` 100% on single commit `826f205a09`, `gcp-capacity` / `gcp-recovery` / `gcp-idle` / `gcp-ha` on `fdbd9dd709`)
 
@@ -14,6 +14,14 @@ Before GA the tree keeps the latest report of each kind on the active environmen
 | Recovery & Handover | [gcp-recovery](gcp-recovery.md) | 3-node MongoDB `lost-leases` (20.1 s store pause × 3: all 64/64 leases re-acquired in `1.20–1.44 s`, live serving resumed in `1.81–2.07 s`) and 3-node PostgreSQL & MongoDB planned `SIGTERM` handover (`0, 0` timed-out saga waits at light rates; `99.997–100%` ok at production rates). |
 | Idle Overhead | [gcp-idle](gcp-idle.md) | 1-node & 3-node idle store overhead on PostgreSQL (`+0.11%` / `+0.43%` CPU, `15.48` / `46.17 stmt/s`) and MongoDB (`+0.18%` / `+1.18%` CPU, `8.66` / `25.84 query/s`), exact `2.98×` linear scaling. |
 | Distributed HA | [gcp-ha](gcp-ha.md) | Decoupled single-zone distributed HA on 3 Wow nodes (`us-central1-a`, ~0.22 ms VPC RTT): 3-broker KRaft Kafka `RF=3, min.ISR=2` (zero command-path regression, E1 `23.7k/s`, E1@10k `p50 3.05 ms`), 3-member data-bearing MongoDB 8 RS `w:majority` (peak parity `23.3k/s` E1 / `6.5k/s` E3, `wtime ~1.0 ms`), and PostgreSQL 17 Primary + Sync Standby (`sync_state=sync`, E1 peak parity `22.7k/s`, E1@10k `p50 +1.03 ms`, standby replay CPU `23.1–24.5%` with 0-byte WAL lag). |
+
+## Mechanism threshold checks (Track A paired ABBA on GitHub Actions)
+
+Paired ratios measured on one Actions runner to verify a mechanism's design-page threshold (not quoted as absolute product numbers on user documentation pages):
+
+| Mechanism | Report | Summary |
+| --- | --- | --- |
+| Inlined `__access_*` view columns (#10382) | [actions-dataset-access-inlined](actions-dataset-access-inlined.md) | `access-dataset-ch-inlined@100k` ABBA on `AMD EPYC 9B14` (8 cores, JDK 25, commit `93fde38bc4`, 0 errors, A/A `0.1%–0.9%`): `account_rows_inlined` vs `account_rows_joined` (`semi-join`) medians **0.77×** list (`50.3` vs `65.5 ms`), **0.59×** count (`27.0` vs `45.5 ms`), **0.78×** aggregate (`44.0` vs `56.5 ms`) — all clear the `≤ 0.85×` threshold. |
 
 ## Headline figures
 
