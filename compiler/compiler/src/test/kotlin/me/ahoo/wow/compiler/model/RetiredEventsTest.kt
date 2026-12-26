@@ -95,7 +95,7 @@ class RetiredEventsTest {
         scenarioClass.getMethod("read").invoke(null).toString().assert().isEqualTo("[Entered(amount=7)]")
         // The Manifest records them (finding A4-12), as written.
         val fragment = compilation.workingDir.walkTopDown()
-            .single { it.isFile && it.parentFile.invariantSeparatorsPath.endsWith(Manifest.FRAGMENT_DIRECTORY) }
+            .single { it.isFile && it.extension == "json" && "/${Manifest.FRAGMENT_DIRECTORY}/" in it.invariantSeparatorsPath }
         val manifest = ManifestTree.read(
             jacksonObjectMapper().readValue(fragment, Map::class.java),
             ManifestTree.REFUSE

@@ -116,7 +116,7 @@ class RetryBindingTest {
         bindings.getValue("Board.unbounded").retry.assert().isEqualTo(HandlerRetry(timeout = Duration.INFINITE))
 
         val fragment = compilation.workingDir.walkTopDown()
-            .first { it.isFile && it.parentFile.invariantSeparatorsPath.endsWith(Manifest.FRAGMENT_DIRECTORY) }
+            .first { it.isFile && it.extension == "json" && "/${Manifest.FRAGMENT_DIRECTORY}/" in it.invariantSeparatorsPath }
         val subscriptions = ManifestTree.read(
             jacksonObjectMapper().readValue(fragment, Map::class.java),
             ManifestTree.REFUSE

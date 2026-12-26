@@ -18,7 +18,7 @@ import java.util.ServiceLoader
 /**
  * The binding index of one module: the aggregate models of its bounded context [context], the
  * handlers of its subscription processors ([processors]) and of its service routes ([routes]), and where its Manifest fragment is
- * ([fragment], `META-INF/wow/manifest/<module>.json`). The compiler generates one per module
+ * ([fragment], `META-INF/wow/manifest/<context>/<module>.json`). The compiler generates one per module
  * and registers it in `META-INF/services/me.ahoo.wow.kernel.ModelProvider`, so the host finds every module of the
  * service with [load], without scanning or reflecting.
  */

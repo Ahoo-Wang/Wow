@@ -16,7 +16,7 @@ This page walks through the Manifest build pipeline, handling custom serializers
 
 Four automatic steps turn your domain classes into a verified service contract:
 
-1. **Compile (KSP):** the Wow compiler writes each domain module's fragment to `META-INF/wow/manifest/<module>.json` ([What the Compiler Generates](./generated-code#the-manifest-fragment)).
+1. **Compile (KSP):** the Wow compiler writes each domain module's fragment to `META-INF/wow/manifest/<context>/<module>.json` ([What the Compiler Generates](./generated-code#the-manifest-fragment)).
 2. **Complete (`generateWowManifestFragment`):** the Gradle plugin loads the module's compiled classes (running on your module's `jvmToolchain`, even if Gradle runs on an older JDK), introspects every command, event, and state via Jackson 3, adds JSON Schemas, Bean Validation constraints (`@Positive`, `@NotBlank`, `@Size`, `@Pattern`, `@Email`), query metadata, and the state fingerprint, and **verifies round-trip serialization** so nothing silently drops across hops or snapshots.
 3. **Merge at build time (`mergeWowManifest`):** merges every domain module fragment on the service's runtime classpath into `build/wow/manifest.json`.
 4. **Serve at startup:** the host merges the same fragments, appends framework error codes, and serves `GET /wow/manifest`:

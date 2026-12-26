@@ -330,9 +330,10 @@ class WowPluginFunctionalTest {
             }
             entries.toList().assert().containsExactly(
                 "${Manifest.FRAGMENT_DIRECTORY}/",
-                "${Manifest.FRAGMENT_DIRECTORY}/shop.json"
+                "${Manifest.FRAGMENT_DIRECTORY}/shop/",
+                "${Manifest.FRAGMENT_DIRECTORY}/shop/shop.json",
             )
-            zip.getInputStream(zip.getEntry("${Manifest.FRAGMENT_DIRECTORY}/shop.json")).use(ManifestJson::read)
+            zip.getInputStream(zip.getEntry("${Manifest.FRAGMENT_DIRECTORY}/shop/shop.json")).use(ManifestJson::read)
         }
         fragment.service.assert().isNull()
         fragment.unresolvedSchemaRefs.assert().isEmpty()
@@ -451,8 +452,8 @@ class WowPluginFunctionalTest {
         }
         loaded.assert().isEqualTo(
             mapOf(
-                "${Manifest.FRAGMENT_DIRECTORY}/billing.json" to listOf("billing.account"),
-                "${Manifest.FRAGMENT_DIRECTORY}/shop.json" to listOf("shop.cart"),
+                "${Manifest.FRAGMENT_DIRECTORY}/billing/billing.json" to listOf("billing.account"),
+                "${Manifest.FRAGMENT_DIRECTORY}/shop/shop.json" to listOf("shop.cart"),
             ),
         )
         account.assert().containsExactly("DeleteAggregate")

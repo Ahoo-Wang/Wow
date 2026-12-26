@@ -158,11 +158,11 @@ class WowPluginTest {
     }
 
     @Test
-    fun `a module's fragment should be named by its project path, one name per path`() {
-        WowPlugin.fragmentName(":eshop:ordering-domain").assert().isEqualTo("eshop/ordering-domain")
-        WowPlugin.fragmentName(":eshop-ordering-domain").assert().isEqualTo("eshop-ordering-domain")
+    fun `a module segment should be named by its project path, one name per path`() {
+        WowPlugin.moduleName(":eshop:ordering-domain").assert().isEqualTo("eshop/ordering-domain")
+        WowPlugin.moduleName(":eshop-ordering-domain").assert().isEqualTo("eshop-ordering-domain")
         // Two paths that a `-` would join to one name, and a root project named as a child is.
-        listOf(":a-b", ":a:b", ":a", ":").map(WowPlugin::fragmentName).assert()
+        listOf(":a-b", ":a:b", ":a", ":").map(WowPlugin::moduleName).assert()
             .containsExactly("a-b", "a/b", "a", WowPlugin.ROOT_FRAGMENT)
     }
 

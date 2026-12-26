@@ -148,7 +148,7 @@ class SensitivityParityMatrixTest {
                 return kspErrorVerdicts(shapes, result.messages)
             }
             val fragmentFile = compilation.workingDir.walkTopDown()
-                .single { it.isFile && it.parentFile.invariantSeparatorsPath.endsWith(Manifest.FRAGMENT_DIRECTORY) }
+                .single { it.isFile && it.extension == "json" && "/${Manifest.FRAGMENT_DIRECTORY}/" in it.invariantSeparatorsPath }
             val aggregates = ManifestJson.read(fragmentFile).contexts.single().aggregates.associateBy { it.name }
             return shapes.associate { shape ->
                 val aggregate = requireNotNull(aggregates["Root_${shape.id}"]) {

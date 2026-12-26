@@ -384,7 +384,45 @@ class ManifestLoaderTest {
         val problem = assertThrows<ManifestLoadException> { ManifestLoader(classLoader).load(NODE_SERVICE) }
             .problems.single()
         problem.assert().startsWith("fragment META-INF/wow/manifest/bank.json is in ${classPath.path}")
-            .contains(" and savings.jar: ", "rename one of the projects")
+            .contains(
+                " and savings.jar: ",
+                "bounded context and module project path",
+                "keep one version of the module",
+            )
+    }
+
+    @Test
+    fun `two polyrepo domain jars of different contexts on one class path load cleanly when selected (#11355)`(
+        @TempDir jarsDir: File,
+    ) {
+        fun domainJar(jarName: String, context: String): File {
+            val jar = File(jarsDir, jarName)
+            val entry = "META-INF/wow/manifest/$context/domain.json"
+            val bytes = mapper.writeValueAsBytes(ManifestTree.write(accountManifest(null, context)))
+            java.util.zip.ZipOutputStream(jar.outputStream()).use { zip ->
+                zip.putNextEntry(java.util.zip.ZipEntry(entry))
+                zip.write(bytes)
+                zip.closeEntry()
+            }
+            return jar
+        }
+        fun provider(context: String) = object : ModelProvider {
+            override val context = context
+            override val binding: Int = ModelProvider.BINDING
+            override val fragment = "META-INF/wow/manifest/$context/domain.json"
+            override fun models(dependencies: Dependencies): List<AggregateModel<*>> = listOf(accountModel(context))
+        }
+        val ordersJar = domainJar("service-a-domain-1.0.0.jar", "orders")
+        val billingJar = domainJar("service-b-domain-1.0.0.jar", "billing")
+        val loader =
+            URLClassLoader(arrayOf(ordersJar.toURI().toURL(), billingJar.toURI().toURL()), javaClass.classLoader)
+
+        loader.use { cl ->
+            val orders = ManifestLoader(cl).load(ServiceInfo("orders-service"), listOf(provider("orders")))
+            val billing = ManifestLoader(cl).load(ServiceInfo("billing-service"), listOf(provider("billing")))
+            orders.contexts.map { it.name }.assert().containsExactly("orders")
+            billing.contexts.map { it.name }.assert().containsExactly("billing")
+        }
     }
 
     @Test

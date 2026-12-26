@@ -135,7 +135,7 @@ class SchemaOverridesApiFunctionalTest {
     private fun moneySchema(root: File, modulePath: String = "shop-domain"): Map<*, *> {
         val fragmentFile = File(
             root,
-            "$modulePath/build/${DomainRole.FRAGMENT_DIRECTORY}/${Manifest.FRAGMENT_DIRECTORY}/$modulePath.json",
+            "$modulePath/build/${DomainRole.FRAGMENT_DIRECTORY}/${Manifest.FRAGMENT_DIRECTORY}/shop/$modulePath.json",
         )
         return ManifestJson.read(fragmentFile).defs["shop.Money"] as Map<*, *>
     }

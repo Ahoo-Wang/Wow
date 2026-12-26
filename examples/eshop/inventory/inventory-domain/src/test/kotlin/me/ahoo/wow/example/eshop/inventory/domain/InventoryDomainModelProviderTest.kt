@@ -24,7 +24,7 @@ class InventoryDomainModelProviderTest {
     fun `the binding index should name the context and the fragment and build the stock model`() {
         val provider = ModelProvider.load().single()
         provider.context.assert().isEqualTo("eshop-inventory")
-        provider.fragment.assert().isEqualTo("META-INF/wow/manifest/eshop-inventory-domain.json")
+        provider.fragment.assert().isEqualTo("META-INF/wow/manifest/eshop-inventory/eshop-inventory-domain.json")
         javaClass.classLoader.getResource(provider.fragment).assert().isNotNull()
         provider.models(Dependencies.of()).map { it.type.toString() }.assert().containsExactly("eshop-inventory.stock")
     }

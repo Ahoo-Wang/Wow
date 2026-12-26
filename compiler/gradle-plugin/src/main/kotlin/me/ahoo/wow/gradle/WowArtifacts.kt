@@ -107,14 +107,15 @@ internal object WowArtifacts {
     }
 
     /**
-     * The owner of each file [configuration] resolves to, by its path, as a failure names it: `project ':x'` for a
-     * project of the build, the coordinates for a module. Only messages read it.
+     * The owner of each file [configuration] resolves to, by its path, as a failure names it: `project '<buildTreePath>'`
+     * for a project (so two included builds' `:domain` projects remain distinct as `project ':a:domain'` and
+     * `project ':b:domain'`), the coordinates for a module. Only messages and duplicate-provider checks read it.
      */
     internal fun ownersOf(configuration: Configuration): Provider<Map<String, String>> =
         configuration.incoming.artifacts.resolvedArtifacts.map { artifacts ->
             artifacts.associate { artifact ->
                 artifact.file.path to when (val id = artifact.id.componentIdentifier) {
-                    is ProjectComponentIdentifier -> "project '${id.projectPath}'"
+                    is ProjectComponentIdentifier -> "project '${id.buildTreePath}'"
                     is ModuleComponentIdentifier -> "${id.group}:${id.module}:${id.version}"
                     else -> id.displayName
                 }

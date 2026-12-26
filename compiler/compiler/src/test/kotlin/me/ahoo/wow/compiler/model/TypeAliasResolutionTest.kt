@@ -272,7 +272,7 @@ class TypeAliasResolutionTest {
             .contains("produces = kotlin.collections.setOf(sample.CartCreated::class.java)")
             .contains("produces = kotlin.collections.setOf(sample.CartUpdated::class.java)")
         val fragment = compilation.workingDir.walkTopDown()
-            .single { it.isFile && it.parentFile.invariantSeparatorsPath.endsWith(Manifest.FRAGMENT_DIRECTORY) }
+            .single { it.isFile && it.extension == "json" && "/${Manifest.FRAGMENT_DIRECTORY}/" in it.invariantSeparatorsPath }
         val commands = ManifestTree.read(
             jacksonObjectMapper().readValue(fragment, Map::class.java),
             ManifestTree.REFUSE,

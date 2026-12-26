@@ -43,7 +43,7 @@ class DescriptionManifestTest {
 
     private fun fragment(compilation: KotlinCompilation): Manifest {
         val file = compilation.workingDir.walkTopDown()
-            .filter { it.isFile && it.parentFile.invariantSeparatorsPath.endsWith(Manifest.FRAGMENT_DIRECTORY) }
+            .filter { it.isFile && it.extension == "json" && "/${Manifest.FRAGMENT_DIRECTORY}/" in it.invariantSeparatorsPath }
             .single()
         return ManifestTree.read(jacksonObjectMapper().readValue(file, Map::class.java), ManifestTree.REFUSE)
     }

@@ -103,7 +103,7 @@ class NeutralSchemaKeysTest {
         val result = compilation.compile()
         result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
         val fragment = compilation.workingDir.walkTopDown()
-            .single { it.isFile && it.parentFile.invariantSeparatorsPath.endsWith(Manifest.FRAGMENT_DIRECTORY) }
+            .single { it.isFile && it.extension == "json" && "/${Manifest.FRAGMENT_DIRECTORY}/" in it.invariantSeparatorsPath }
         val loader = URLClassLoader(arrayOf(result.outputDirectory.toURI().toURL()), javaClass.classLoader)
         return SchemaIntrospector(loader).complete(ManifestJson.read(fragment))
             .let { it.copyWith(service = ServiceInfo("bank-service")) }
@@ -434,7 +434,7 @@ class NeutralSchemaKeysTest {
         val result = compilation.compile()
         result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
         val fragment = compilation.workingDir.walkTopDown()
-            .single { it.isFile && it.parentFile.invariantSeparatorsPath.endsWith(Manifest.FRAGMENT_DIRECTORY) }
+            .single { it.isFile && it.extension == "json" && "/${Manifest.FRAGMENT_DIRECTORY}/" in it.invariantSeparatorsPath }
         val loader = URLClassLoader(arrayOf(result.outputDirectory.toURI().toURL()), javaClass.classLoader)
         return SchemaIntrospector(loader).complete(ManifestJson.read(fragment))
             .let { it.copyWith(service = ServiceInfo("infra-service")) }

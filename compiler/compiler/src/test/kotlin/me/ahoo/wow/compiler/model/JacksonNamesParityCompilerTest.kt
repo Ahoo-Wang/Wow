@@ -75,7 +75,7 @@ class JacksonNamesParityCompilerTest {
         result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
 
         val fragment = compilation.workingDir.walkTopDown()
-            .single { it.isFile && it.parentFile.invariantSeparatorsPath.endsWith(Manifest.FRAGMENT_DIRECTORY) }
+            .single { it.isFile && it.extension == "json" && "/${Manifest.FRAGMENT_DIRECTORY}/" in it.invariantSeparatorsPath }
         val commands = ManifestFragmentFixtures.read(fragment).contexts.single().aggregates.single().commands
             .associateBy { it.name }
 
@@ -296,7 +296,7 @@ class JacksonNamesParityCompilerTest {
         result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
 
         val fragment = compilation.workingDir.walkTopDown()
-            .single { it.isFile && it.parentFile.invariantSeparatorsPath.endsWith(Manifest.FRAGMENT_DIRECTORY) }
+            .single { it.isFile && it.extension == "json" && "/${Manifest.FRAGMENT_DIRECTORY}/" in it.invariantSeparatorsPath }
         val commands = ManifestFragmentFixtures.read(fragment).contexts.single().aggregates.single().commands
             .associateBy { it.name }
 

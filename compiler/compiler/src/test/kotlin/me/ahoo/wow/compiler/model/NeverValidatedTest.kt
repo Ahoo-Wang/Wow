@@ -75,7 +75,7 @@ class NeverValidatedTest {
                 "class path: rerun the build, or upgrade KSP",
         )
         compilation.workingDir.walkTopDown()
-            .none { it.isFile && it.parentFile.invariantSeparatorsPath.endsWith(Manifest.FRAGMENT_DIRECTORY) }
+            .none { it.isFile && it.extension == "json" && "/${Manifest.FRAGMENT_DIRECTORY}/" in it.invariantSeparatorsPath }
             .assert().isTrue()
     }
 

@@ -100,10 +100,11 @@ import me.ahoo.wow.manifest.Manifest
  * module's one `@BoundedContext`); the model then also gets an object of its names, `<Root>Model.TYPE`.
  *
  * With `wow.model=generate`, a model without problems also gets its Manifest fragment
- * ([ManifestFragmentBuilder]): `META-INF/wow/manifest/<module>.json` holds the module's aggregates and subscriptions
+ * ([ManifestFragmentBuilder]): `META-INF/wow/manifest/<context>/<module>.json` (or `<context>.json` when
+ * `wow.manifest.module` is unset) holds the module's aggregates and subscriptions
  * under its bounded context, with schemas left as references for the build to fill in. The KSP option
  * `wow.context` names the context (else the module's one `@BoundedContext` does; with neither, no fragment is
- * written), and `wow.manifest.module` names the file, a path that may hold `/`, else the context does;
+ * written), and `wow.manifest.module` names the module segment below the context, a path that may hold `/`;
  * `wow.query.leaves` lists the classes and properties no query path of a state continues into or below
  * ([QueryLeaves]). Beside the
  * fragment goes the module's binding index ([ModelProviderSource]): a `ModelProvider` that builds every model of the
@@ -601,7 +602,7 @@ internal class ModelSymbolProcessor(
             problems.forEach { logger.error(it) }
             return
         }
-        val module = manifest.module ?: context
+        val name = ManifestFragmentFiles.nameOf(context, manifest.module)
         val description = contexts.declared[context]?.ifBlank { null }
         val fragment = ManifestFragmentBuilder.build(
             context,
@@ -613,8 +614,8 @@ internal class ModelSymbolProcessor(
         )
         val floors = ManifestFragmentBuilder.upgradeFloors(context, bindings)
         val dependencies = Dependencies(aggregating = true, sources = sources.toTypedArray())
-        ManifestFragmentFiles.write(codeGenerator, dependencies, module, fragment, floors)
-        writeModelProvider(context, "${Manifest.FRAGMENT_DIRECTORY}/$module.json", module)
+        ManifestFragmentFiles.write(codeGenerator, dependencies, name, fragment, floors)
+        writeModelProvider(context, "${Manifest.FRAGMENT_DIRECTORY}/$name.json", manifest.module)
     }
 
     /**
@@ -622,9 +623,9 @@ internal class ModelSymbolProcessor(
      * of its subscription processors, and registers it for `ServiceLoader` in
      * [Manifest.MODEL_PROVIDERS].
      */
-    private fun writeModelProvider(context: String, fragment: String, module: String) {
+    private fun writeModelProvider(context: String, fragment: String, module: String?) {
         val packageName = ModelProviderSource.commonPackage(packages)
-        val className = ModelProviderSource.className(module)
+        val className = ModelProviderSource.className(context, module)
         val dependencies = Dependencies(aggregating = true, sources = sources.toTypedArray())
         codeGenerator.createNewFile(dependencies, packageName, className).bufferedWriter().use {
             it.write(

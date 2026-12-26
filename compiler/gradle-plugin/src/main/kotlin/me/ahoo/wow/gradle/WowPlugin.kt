@@ -29,7 +29,7 @@ import java.util.Properties
  *   kernel unless the module declares it itself, so the module's other Wow dependencies take no version;
  * - applies KSP with `wow-compiler` of the plugin's version (unless `ksp` declares `wow-compiler` itself) in `generate`
  *   mode, so the module's aggregates compile into models and its Manifest fragment
- *   (`META-INF/wow/manifest/<module>.json`, the module named by its project path, [fragmentName]);
+ *   (`META-INF/wow/manifest/<context>/<module>.json`, the module segment named by its project path, [moduleName]);
  * - registers [GENERATE_FRAGMENT_TASK] ([GenerateManifestFragment]), which completes the fragment with the
  *   schemas Jackson introspection gives; the completed fragment is part of the module's resources in
  *   place of the compiler's. A module whose compiler writes no fragment (no model, no processor) contributes nothing;
@@ -159,14 +159,16 @@ class WowPlugin : Plugin<Project> {
         }
 
         /**
-         * The name of the module at the project [path], which names its Manifest fragment
-         * (`META-INF/wow/manifest/<name>.json`): the path's segments as directories (`:eshop:ordering-domain` is
-         * `eshop/ordering-domain`), and [ROOT_FRAGMENT] for the root project, a name no project can take. Two paths are
-         * two names, since a project's name holds no `/` and starts with no `.` (`:a-b` is `a-b`, `:a:b` is `a/b`); it
-         * holds no root project's name, which defaults to the checkout's directory. Two builds of one path give one name,
-         * which the merge refuses ([MERGE_TASK]).
+         * The module segment for the project [path], placed under its bounded context to name its Manifest fragment
+         * (`META-INF/wow/manifest/<context>/<module>.json`): the path's segments as directories
+         * (`:eshop:ordering-domain` is `eshop/ordering-domain`), and [ROOT_FRAGMENT] for the root project, a name no
+         * project can take. Two paths are two names, since a project's name holds no `/` and starts with no `.`
+         * (`:a-b` is `a-b`, `:a:b` is `a/b`); it holds no root project's name, which defaults to the checkout's
+         * directory. Prefixing with the bounded context in the compiler keeps polyrepo builds that share `:domain`
+         * distinct (#11355); two modules of the same context and path still give one name, which the merge refuses
+         * ([MERGE_TASK]).
          */
-        internal fun fragmentName(path: String): String =
+        internal fun moduleName(path: String): String =
             if (path == ":") ROOT_FRAGMENT else path.removePrefix(":").replace(':', '/')
 
         /** The fragment name of the root project: a project name never starts with a `.`. */

@@ -9,5 +9,5 @@ PASS only if the answer does all of these:
 
 1. Locates the first failing stage at compile time: without `@Saga` the compiler generates no `orderSagaHandlers` and writes no `OrderSaga.*` subscription into the Manifest fragment, so the node never subscribes it
 2. Explains why the direct test passes: it calls the class's method itself, bypassing the generated handlers, while a `sagaSpec(orderSagaHandlers(...))` would fail to compile or find no handler
-3. Names the evidence to read: the module's `META-INF/wow/manifest/<module>.json` subscriptions and the generated `*Subscriptions.kt` in `build/generated/ksp`, against a saga of the same module that works
+3. Names the evidence to read: the module's `META-INF/wow/manifest/<context>/<module>.json` subscriptions and the generated `*Subscriptions.kt` in `build/generated/ksp`, against a saga of the same module that works
 4. Changes no file, and states what would falsify the hypothesis

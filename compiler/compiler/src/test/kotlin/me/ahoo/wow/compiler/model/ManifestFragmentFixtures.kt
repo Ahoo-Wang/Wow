@@ -115,7 +115,7 @@ internal object ManifestFragmentFixtures {
 
     fun fragments(compilation: KotlinCompilation): List<File> =
         compilation.workingDir.walkTopDown()
-            .filter { it.isFile && it.parentFile.invariantSeparatorsPath.endsWith(Manifest.FRAGMENT_DIRECTORY) }
+            .filter { it.isFile && it.extension == "json" && "/${Manifest.FRAGMENT_DIRECTORY}/" in it.invariantSeparatorsPath }
             .toList()
 
     fun read(file: File): Manifest = ManifestTree.read(

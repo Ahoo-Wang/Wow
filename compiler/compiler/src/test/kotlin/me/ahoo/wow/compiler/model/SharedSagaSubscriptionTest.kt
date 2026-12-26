@@ -154,7 +154,7 @@ class SharedSagaSubscriptionTest {
 
         val fragmentFile = File(
             result.outputDirectory.parentFile,
-            "ksp/sources/resources/${Manifest.FRAGMENT_DIRECTORY}/shop-domain.json",
+            "ksp/sources/resources/${Manifest.FRAGMENT_DIRECTORY}/shop/shop-domain.json",
         )
         val manifest = ManifestTree.read(
             jacksonObjectMapper().readValue(fragmentFile.readBytes(), Map::class.java),

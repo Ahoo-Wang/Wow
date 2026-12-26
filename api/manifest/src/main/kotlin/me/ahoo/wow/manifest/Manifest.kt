@@ -22,7 +22,7 @@ import me.ahoo.wow.api.problem.RetryAdvice
  * commands and events they speak, and their subscriptions, with the JSON Schema 2020-12 of every payload in [defs]
  * (written `$defs`).
  *
- * The same type holds a module's **fragment** (`META-INF/wow/manifest/<module>.json`, without [service]) and a
+ * The same type holds a module's **fragment** (`META-INF/wow/manifest/<context>/<module>.json`, without [service]) and a
  * service's merged Manifest ([ManifestMerger]). It is plain data: [ManifestTree] turns it into the JSON tree any
  * JSON library writes, and reads it back.
  *
@@ -123,7 +123,7 @@ class Manifest @InternalWowApi constructor(
         /** The format version of this structure; a reader refuses another. */
         const val FORMAT: Int = 1
 
-        /** Where a module's fragment lives on the classpath: `META-INF/wow/manifest/<module>.json`. */
+        /** Where a module's fragment lives on the classpath: `META-INF/wow/manifest/<context>/<module>.json`. */
         const val FRAGMENT_DIRECTORY: String = "META-INF/wow/manifest"
 
         /**

@@ -48,7 +48,7 @@ class PaymentDomainModelProviderTest {
     @Test
     fun `the binding index should name the context and the fragment and build the payment model`() {
         provider.context.assert().isEqualTo("eshop-payment")
-        provider.fragment.assert().isEqualTo("META-INF/wow/manifest/eshop-payment-domain.json")
+        provider.fragment.assert().isEqualTo("META-INF/wow/manifest/eshop-payment/eshop-payment-domain.json")
         javaClass.classLoader.getResource(provider.fragment).assert().isNotNull()
         provider.models(Dependencies.of()).map { it.type.toString() }.assert().containsExactly("eshop-payment.payment")
     }

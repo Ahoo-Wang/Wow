@@ -87,7 +87,7 @@ class SelfComparisonTest {
         /** A Manifest JSON file of the repository: a service's baseline, a module's fragment, a peer contract. */
         fun isManifest(file: File): Boolean = file.isFile && file.extension == "json" && (
             file.name == "baseline.json" && file.parentFile.name == "manifest" ||
-                file.parentFile.invariantSeparatorsPath.endsWith(Manifest.FRAGMENT_DIRECTORY) ||
+                "/${Manifest.FRAGMENT_DIRECTORY}/" in file.invariantSeparatorsPath ||
                 file.invariantSeparatorsPath.endsWith(CONTRACT)
             )
     }

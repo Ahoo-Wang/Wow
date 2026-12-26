@@ -16,7 +16,7 @@ outline: deep
 
 四个自动步骤将你的领域类转化为经过验证的服务契约：
 
-1. **编译期（KSP）**：Wow 编译器为每个领域模块生成片段 `META-INF/wow/manifest/<module>.json`（[编译器生成什么](./generated-code#the-manifest-fragment)）。
+1. **编译期（KSP）**：Wow 编译器为每个领域模块生成片段 `META-INF/wow/manifest/<context>/<module>.json`（[编译器生成什么](./generated-code#the-manifest-fragment)）。
 2. **补全片段（`generateWowManifestFragment`）**：Gradle 插件加载模块编译后的字节码（运行在模块的 `jvmToolchain` 上，不要求 Gradle 自身使用同版本 JDK），通过 Jackson 3 内省所有命令、事件与状态，补全 JSON Schema、Bean Validation 约束（`@Positive`、`@NotBlank`、`@Size`、`@Pattern`、`@Email`）、查询元数据与状态指纹，并**执行往返序列化校验**，确保数据不会在跨节点转发或快照加载时静默丢失。
 3. **构建期合并（`mergeWowManifest`）**：将服务运行时类路径上所有领域模块的片段合并为 `build/wow/manifest.json`。
 4. **启动期提供**：宿主合并同样片段并追加框架错误码，在 `GET /wow/manifest` 提供服务：

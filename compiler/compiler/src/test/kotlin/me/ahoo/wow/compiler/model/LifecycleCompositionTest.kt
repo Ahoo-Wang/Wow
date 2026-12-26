@@ -122,7 +122,7 @@ class LifecycleCompositionTest {
         result.classLoader.loadClass("sample.ScenarioKt").getMethod("run").invoke(null).assert()
             .isEqualTo("deleted=false, deleted=true, wow.aggregate.deleted, deleted=false, deleted=false")
         val fragment = compilation.workingDir.walkTopDown()
-            .single { it.isFile && it.parentFile.invariantSeparatorsPath.endsWith(Manifest.FRAGMENT_DIRECTORY) }
+            .single { it.isFile && it.extension == "json" && "/${Manifest.FRAGMENT_DIRECTORY}/" in it.invariantSeparatorsPath }
         val aggregate = ManifestTree.read(
             jacksonObjectMapper().readValue(fragment, Map::class.java),
             ManifestTree.REFUSE
@@ -220,7 +220,7 @@ class LifecycleCompositionTest {
                 ),
             )
         val fragment = compilation.workingDir.walkTopDown()
-            .single { it.isFile && it.parentFile.invariantSeparatorsPath.endsWith(Manifest.FRAGMENT_DIRECTORY) }
+            .single { it.isFile && it.extension == "json" && "/${Manifest.FRAGMENT_DIRECTORY}/" in it.invariantSeparatorsPath }
         val context = ManifestTree.read(
             jacksonObjectMapper().readValue(fragment, Map::class.java),
             ManifestTree.REFUSE,

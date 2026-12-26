@@ -26,10 +26,11 @@ import me.ahoo.wow.compiler.model.subscription.SubscriptionBinding
  * service routes (`routes`, [ServiceRouteSource]),
  * and names the module's Manifest fragment.
  *
- * The class lives in the deepest package the module's models and subscriptions share, named after the module
- * ([className]), readable rather than one per module: `orders/domain` and `orders-domain` are both
- * `OrdersDomainModelProvider`, and two modules of one package and one such name are refused by the service's merge,
- * which reads every registered provider.
+ * The class lives in the deepest package the module's models and subscriptions share, named after its bounded context
+ * and module ([className]), readable rather than one per module: `orders` + `domain` gives
+ * `OrdersDomainModelProvider`, `eshop-ordering` + `eshop-ordering-domain` keeps `EshopOrderingDomainModelProvider`,
+ * and two modules of one package and one such name are refused by the service's merge, which reads every registered
+ * provider.
  */
 internal object ModelProviderSource {
     const val MODEL_PROVIDER = "me.ahoo.wow.kernel.ModelProvider"
@@ -41,12 +42,22 @@ internal object ModelProviderSource {
      */
     const val BINDING: Int = 5
 
-    /** `shop-domain` gives `ShopDomainModelProvider`. */
-    fun className(module: String): String {
-        val words = module.split(Regex("[^A-Za-z0-9]+")).filter { it.isNotEmpty() }
-        val name = words.joinToString("") { word -> word.replaceFirstChar { it.uppercase() } }
-        return (if (name.firstOrNull()?.isLetter() == true) name else "Module$name") + "ModelProvider"
+    /**
+     * The provider class name for [context] and optional [module]: prepends [context]'s words when [module] does not
+     * already start with them (`orders` + `domain` -> `OrdersDomainModelProvider`; `eshop-ordering` +
+     * `eshop-ordering-domain` -> `EshopOrderingDomainModelProvider`; `shop` + `null` -> `ShopModelProvider`).
+     */
+    fun className(context: String, module: String?): String {
+        val owner = words(context)
+        val own = words(module.orEmpty())
+        val stated = own.take(owner.size).map(String::lowercase) == owner
+        val words = if (stated) own else owner + own
+        return words.joinToString("") { it[0].uppercaseChar() + it.substring(1) } + "ModelProvider"
     }
+
+    private fun words(value: String): List<String> = value.split(NON_ALNUM).filter(String::isNotEmpty)
+
+    private val NON_ALNUM = Regex("[^A-Za-z0-9]+")
 
     /** The deepest package all of [packages] are in, the root package when they share none. */
     fun commonPackage(packages: Collection<String>): String {

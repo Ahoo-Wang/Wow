@@ -41,7 +41,9 @@ import java.math.BigDecimal
  */
 class StatePropertiesTest {
     private val fragment: JsonNode = JsonMapper.builder().build().readTree(
-        checkNotNull(javaClass.classLoader.getResource("META-INF/wow/manifest/eshop-catalog-domain.json")).readText(),
+        checkNotNull(
+            javaClass.classLoader.getResource("META-INF/wow/manifest/eshop-catalog/eshop-catalog-domain.json"),
+        ).readText(),
     )
 
     @Test

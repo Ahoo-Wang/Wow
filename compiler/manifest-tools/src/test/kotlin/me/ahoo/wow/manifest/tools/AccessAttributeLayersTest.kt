@@ -114,7 +114,7 @@ class AccessAttributeLayersTest {
         val result = compilation.compile()
         if (result.exitCode != KotlinCompilation.ExitCode.OK) return PROCESSOR to result.messages
         val fragment = compilation.workingDir.walkTopDown()
-            .single { it.isFile && it.parentFile.invariantSeparatorsPath.endsWith(Manifest.FRAGMENT_DIRECTORY) }
+            .single { it.isFile && it.extension == "json" && "/${Manifest.FRAGMENT_DIRECTORY}/" in it.invariantSeparatorsPath }
         val urls = (libraries + result.outputDirectory).map { it.toURI().toURL() }.toTypedArray()
         val loader = URLClassLoader(urls, javaClass.classLoader)
         return try {

@@ -43,7 +43,7 @@ class IdSourceManifestTest {
 
     private fun fragments(compilation: KotlinCompilation): List<File> =
         compilation.workingDir.walkTopDown()
-            .filter { it.isFile && it.parentFile.invariantSeparatorsPath.endsWith(Manifest.FRAGMENT_DIRECTORY) }
+            .filter { it.isFile && it.extension == "json" && "/${Manifest.FRAGMENT_DIRECTORY}/" in it.invariantSeparatorsPath }
             .toList()
 
     private fun read(file: File): Manifest = ManifestFragmentFixtures.read(file)

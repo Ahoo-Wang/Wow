@@ -31,7 +31,7 @@ class OrderingDomainModelProviderTest {
     @Test
     fun `the binding index should name the context and the fragment and build the order model`() {
         provider.context.assert().isEqualTo("eshop-ordering")
-        provider.fragment.assert().isEqualTo("META-INF/wow/manifest/eshop-ordering-domain.json")
+        provider.fragment.assert().isEqualTo("META-INF/wow/manifest/eshop-ordering/eshop-ordering-domain.json")
         provider.models(Dependencies.of(PaymentPolicy(30.minutes))).map { it.type.toString() }
             .assert().containsExactly("eshop-ordering.order")
         val ports = Dependencies.of(OrderSummaries { _, _ -> }, BuyerNotifications { _, _, _ -> })

@@ -49,7 +49,7 @@ import javax.inject.Inject
 internal abstract class GenerateManifestFragment @Inject constructor(
     private val workers: WorkerExecutor
 ) : DefaultTask() {
-    /** The fragments `wow-compiler` wrote, `META-INF/wow/manifest/<module>.json`. */
+    /** The fragments `wow-compiler` wrote, `META-INF/wow/manifest/<context>/<module>.json`. */
     @get:InputFiles
     @get:SkipWhenEmpty
     @get:PathSensitive(PathSensitivity.RELATIVE)
@@ -57,8 +57,8 @@ internal abstract class GenerateManifestFragment @Inject constructor(
 
     /**
      * The earliest revisions a typed consumer reads of the module's events that `wow-compiler` wrote beside its
-     * fragments, `META-INF/wow/event-upgrades/<module>.json`: copied as they are beside the completed fragments, where
-     * the service's merge and Manifest gate read its class path.
+     * fragments, `META-INF/wow/event-upgrades/<context>/<module>.json`: copied as they are beside the completed
+     * fragments, where the service's merge and Manifest gate read its class path.
      */
     @get:InputFiles
     @get:PathSensitive(PathSensitivity.RELATIVE)

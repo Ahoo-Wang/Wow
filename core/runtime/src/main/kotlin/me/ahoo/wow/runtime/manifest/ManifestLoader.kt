@@ -178,7 +178,8 @@ class ManifestLoader(
 
     /**
      * The fragment at the class path resource [source]. Two entries of the class path that hold it (two modules of one
-     * project path, from different builds) fail it: reading one of them alone would drop the other's contexts.
+     * context and project path, or two versions of one module) fail it: reading one alone would silently shadow the
+     * other.
      */
     fun read(source: String): ManifestFragment {
         val resources = classLoader.getResources(source).toList()
@@ -186,8 +187,9 @@ class ManifestLoader(
             throw ManifestLoadException(
                 listOf(
                     "fragment $source is in ${resources.joinToString(" and ") { entryOf(it.toString(), source) }}: " +
-                        "a fragment is named after its module's project path, so two modules of one path are on " +
-                        "the class path; rename one of the projects",
+                        "a fragment is named after its bounded context and module project path, so two modules of " +
+                        "one context and path are on the class path; keep one version of the module, give one its " +
+                        "own bounded context, or rename one of the projects if it only adds service routes",
                 ),
             )
         }

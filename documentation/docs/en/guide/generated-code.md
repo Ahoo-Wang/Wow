@@ -51,11 +51,11 @@ For the full list of KSP bean-traversal, `@JsonIgnore`/`@JsonNaming`/`@JsonAnyGe
 
 ## The binding index
 
-Each domain module gets one `ModelProvider` implementation registered via `ServiceLoader` (e.g. `EshopOrderingDomainModelProvider`). The host loads every provider on the classpath to discover contexts, fragments, models, and processors — and checks the compiler binding version at startup so jars compiled by an incompatible Wow version fail fast with a rebuild message. You can inspect the provider in domain tests ([Test Domain Code](./testing#what-the-compiler-generated)).
+Each domain module gets one `ModelProvider` implementation registered via `ServiceLoader`, named after its bounded context and module (e.g. `OrdersDomainModelProvider` for context `orders` in `:domain`, or `EshopOrderingDomainModelProvider` when the module already starts with the context). The host loads every provider on the classpath to discover contexts, fragments, models, and processors — and checks the compiler binding version at startup so jars compiled by an incompatible Wow version fail fast with a rebuild message. You can inspect the provider in domain tests ([Test Domain Code](./testing#what-the-compiler-generated)).
 
 ## The Manifest fragment
 
-KSP writes the module's Manifest fragment to `META-INF/wow/manifest/<module>.json` (using project path segments as directories, e.g. `:eshop:ordering-domain` → `eshop/ordering-domain.json`, so modules never collide). `generateWowManifestFragment` then completes it with compiled JSON Schemas, query metadata, and state fingerprints ([The Manifest and Compatibility](./manifest)).
+KSP writes the module's Manifest fragment to `META-INF/wow/manifest/<context>/<module>.json` (putting the bounded context before the project path's segments as directories, e.g. context `orders` in `:domain` → `orders/domain.json`, `:eshop:ordering-domain` → `eshop-ordering/eshop/ordering-domain.json`, so modules never collide across monorepo or polyrepo builds). `generateWowManifestFragment` then completes it with compiled JSON Schemas, query metadata, and state fingerprints ([The Manifest and Compatibility](./manifest)).
 
 ## The contract code of the api module
 

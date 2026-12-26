@@ -54,7 +54,10 @@ class ModelSymbolProcessorProvider : SymbolProcessorProvider {
         /** The KSP option: `generate`, or absent for nothing. */
         const val OPTION = "wow.model"
 
-        /** The KSP option naming the module's Manifest fragment, `META-INF/wow/manifest/<module>.json`. */
+        /**
+         * The KSP option naming the module segment of its Manifest fragment,
+         * `META-INF/wow/manifest/<context>/<module>.json`.
+         */
         internal const val MODULE_OPTION = "wow.manifest.module"
 
         /** The KSP option naming the bounded context of the module's aggregates and subscriptions. */

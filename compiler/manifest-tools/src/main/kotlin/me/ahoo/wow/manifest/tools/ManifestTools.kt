@@ -183,8 +183,8 @@ object ManifestTools {
         check(duplicates.isEmpty()) {
             duplicates.entries.joinToString("\n") { (resource, sources) ->
                 "The Manifest fragment $resource is in ${sources.joinToString(" and ")}: a fragment is named after " +
-                    "its module's project path, so these come from projects of one path in different builds. " +
-                    "Rename one of the projects."
+                    "its bounded context and module project path. Keep one version of the module, give one its own " +
+                    "bounded context, or rename one of the projects if it only adds service routes."
             }
         }
         return found.map { it.second }

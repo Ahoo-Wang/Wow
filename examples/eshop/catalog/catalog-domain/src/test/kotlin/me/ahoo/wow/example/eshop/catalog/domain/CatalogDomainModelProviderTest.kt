@@ -32,7 +32,7 @@ class CatalogDomainModelProviderTest {
     @Test
     fun `the binding index should name the context and the fragment and build the three models`() {
         provider.context.assert().isEqualTo("eshop-catalog")
-        provider.fragment.assert().isEqualTo("META-INF/wow/manifest/eshop-catalog-domain.json")
+        provider.fragment.assert().isEqualTo("META-INF/wow/manifest/eshop-catalog/eshop-catalog-domain.json")
         provider.models(Dependencies.of()).map { it.type.toString() }.assert()
             .containsExactlyInAnyOrder("eshop-catalog.product", "eshop-catalog.brand", "eshop-catalog.category")
     }

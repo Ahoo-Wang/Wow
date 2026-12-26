@@ -68,7 +68,7 @@ class AccessRevisionTest {
         workingDir.walkTopDown().single { it.name == name }.readText()
 
     private fun KotlinCompilation.fragment(): String = workingDir.walkTopDown()
-        .single { it.isFile && it.parentFile.invariantSeparatorsPath.endsWith(Manifest.FRAGMENT_DIRECTORY) }
+        .single { it.isFile && it.extension == "json" && "/${Manifest.FRAGMENT_DIRECTORY}/" in it.invariantSeparatorsPath }
         .readText()
 
     @Test

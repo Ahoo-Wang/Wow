@@ -25,21 +25,29 @@ internal object ManifestFragmentFiles {
     private val WRITER = JsonMapper.builder().build().writerWithDefaultPrettyPrinter()
 
     /**
-     * Writes [fragment] as `META-INF/wow/manifest/<module>.json` ([Manifest.FRAGMENT_DIRECTORY]) and, when [floors]
-     * has an event, `META-INF/wow/event-upgrades/<module>.json` ([Manifest.EVENT_UPGRADES_DIRECTORY]) beside it, the
+     * The path below [Manifest.FRAGMENT_DIRECTORY] / [Manifest.EVENT_UPGRADES_DIRECTORY] for a module of [context] and
+     * optional project [module] name (`wow.manifest.module`): `<context>/<module>` when [module] is set, else
+     * `<context>`. Because a context name holds no `/` or `.`, different contexts never collide even when polyrepo
+     * builds share a project path such as `:domain` (#11355).
+     */
+    fun nameOf(context: String, module: String?): String = if (module == null) context else "$context/$module"
+
+    /**
+     * Writes [fragment] as `META-INF/wow/manifest/<name>.json` ([Manifest.FRAGMENT_DIRECTORY]) and, when [floors]
+     * has an event, `META-INF/wow/event-upgrades/<name>.json` ([Manifest.EVENT_UPGRADES_DIRECTORY]) beside it, the
      * earliest revision a typed consumer reads of each ([ManifestFragmentBuilder.upgradeFloors]).
      */
     fun write(
         codeGenerator: CodeGenerator,
         dependencies: Dependencies,
-        module: String,
+        name: String,
         fragment: Manifest,
         floors: Map<String, Int>,
     ) {
-        codeGenerator.createNewFileByPath(dependencies, "${Manifest.FRAGMENT_DIRECTORY}/$module", "json")
+        codeGenerator.createNewFileByPath(dependencies, "${Manifest.FRAGMENT_DIRECTORY}/$name", "json")
             .bufferedWriter().use { it.write(WRITER.writeValueAsString(ManifestTree.write(fragment))) }
         if (floors.isEmpty()) return
-        codeGenerator.createNewFileByPath(dependencies, "${Manifest.EVENT_UPGRADES_DIRECTORY}/$module", "json")
+        codeGenerator.createNewFileByPath(dependencies, "${Manifest.EVENT_UPGRADES_DIRECTORY}/$name", "json")
             .bufferedWriter().use { it.write(WRITER.writeValueAsString(floors.toSortedMap())) }
     }
 }

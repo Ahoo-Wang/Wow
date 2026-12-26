@@ -381,7 +381,7 @@ fun main() = runWowLocal {
 }
 ```
 
-将被调用服务排在调用方之前，系统会自动为其注入对端内部地址（`wow.peers.<context>.url`）。加上 `-Dwow-local.ports=random` 可使用随机端口，加上 `-Dwow-local.exit-on-stdin-eof=true` 可在父进程关闭标准输入时自动退出。完整的五服务配置见 [eShop](https://github.com/Ahoo-Wang/Wow/tree/main/examples/eshop)（`./gradlew :eshop-e2e:eshopLocal`）。
+将被调用服务排在调用方之前，系统会自动为其注入对端内部地址（`wow.peers.<context>.url`）。加上 `-Dwow-local.ports=random` 可使用随机端口，加上 `-Dwow-local.exit-on-stdin-eof=true` 可在父进程关闭标准输入时自动退出。通过 Gradle `includeBuild` 组合的多仓服务即使都使用 `:domain` 子项目也能开箱共存，因为片段路径带有限界上下文前缀（`META-INF/wow/manifest/<context>/<module>.json`）；请为每个服务配置 `wow { service = "…" }`、为各被引入构建设置不同的 Maven `group`（或显式依赖替换），并通过 `properties` 传入各服务独立的 Spring 配置。完整的五服务配置见 [eShop](https://github.com/Ahoo-Wang/Wow/tree/main/examples/eshop)（`./gradlew :eshop-e2e:eshopLocal`）。
 
 ## 接下来读什么 {#where-to-go-next}
 
