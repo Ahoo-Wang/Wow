@@ -57,7 +57,7 @@ class ManifestStateSchemas(
     /** Whether the Manifest carries the state schema of [type]. */
     fun declares(type: AggregateType): Boolean {
         val aggregate = aggregateOf(type) ?: return false
-        return Manifest.schemaKey(aggregate.state.schema) in manifest.defs
+        return Manifest.schemaKey(aggregate.state.schema) in manifest.schemas
     }
 
     private fun aggregateOf(type: AggregateType) =

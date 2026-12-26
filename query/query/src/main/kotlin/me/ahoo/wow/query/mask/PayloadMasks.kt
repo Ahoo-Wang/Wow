@@ -337,7 +337,7 @@ class PayloadMasks(
 
     /** Whether [manifest] holds the schema [ref] names: a reference into its `$defs` whose key is there. */
     private fun holds(manifest: Manifest, ref: String): Boolean =
-        Manifest.isSchemaRef(ref) && Manifest.schemaKey(ref) in manifest.defs
+        Manifest.isSchemaRef(ref) && Manifest.schemaKey(ref) in manifest.schemas
 
     /**
      * The mask of [key]'s schema, its masker compiled now: null when it masks and leaves out nothing. A writer's is a
@@ -427,7 +427,7 @@ class PayloadMasks(
     private fun declared(key: SchemaKey): QueryModelSchema? {
         val source = manifests[key.source]
         if (!holds(source, key.schema)) return null
-        return PayloadSchemaCompiler.compile(source.defs, key.context, key.schema, strategies)
+        return PayloadSchemaCompiler.compile(source.schemas, key.context, key.schema, strategies)
     }
 
     /**

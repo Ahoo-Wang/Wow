@@ -69,7 +69,7 @@ object ManifestOpenApi {
         val manifest = PublicCommands.of(served).withoutClassNames()
         // A lifecycle command's body the Manifest holds (keyed by its name) is the Manifest's, in place of the
         // framework's; the framework's describes the other system commands' bodies, with their bounds.
-        val framework = WowSchemas.all().filterKeys { it !in WowSchemas.LIFECYCLE || it !in manifest.defs }
+        val framework = WowSchemas.all().filterKeys { it !in WowSchemas.LIFECYCLE || it !in manifest.schemas }
         val defs = manifest.defs.filterKeys { it !in WowSchemas.SYSTEM_COMMANDS || it in WowSchemas.LIFECYCLE }
         val schemas = SchemaComponents(defs, framework.keys, SchemaComponents.inputRoots(manifest))
         val routes = OpenApiPaths(manifest, options, schemas)

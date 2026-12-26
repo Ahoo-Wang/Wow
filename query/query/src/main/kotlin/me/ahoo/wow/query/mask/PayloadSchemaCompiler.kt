@@ -16,6 +16,7 @@ package me.ahoo.wow.query.mask
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.annotation.KeepMaskStrategy
+import me.ahoo.wow.manifest.Schemas
 import me.ahoo.wow.query.schema.ManifestQueryFacts
 import me.ahoo.wow.query.schema.ManifestSchemaReader
 import me.ahoo.wow.query.schema.MaskStrategyResolver
@@ -83,9 +84,17 @@ class PayloadSchemaCompiler : PayloadSchemaReader {
             context: String,
             ref: String,
             strategies: MaskStrategyResolver,
+        ): QueryModelSchema = compile(Schemas(defs), context, ref, strategies)
+
+        /** Compiles [ref] against an already-built [Schemas] view, reusing its `$defs` cache across payloads. */
+        fun compile(
+            schemas: Schemas,
+            context: String,
+            ref: String,
+            strategies: MaskStrategyResolver,
         ): QueryModelSchema {
-            val declaration = ManifestSchemaReader(defs, context, strategies, ManifestQueryFacts.NONE)
-                .declaration(mapOf(REF to ref), PAYLOAD)
+            val declaration = ManifestSchemaReader(schemas, context, strategies, ManifestQueryFacts.NONE)
+                .declaration(schemas.of(mapOf(REF to ref)), PAYLOAD)
             val logical = QuerySchemaMerger().merge(
                 QuerySchemaDeclaration(mapOf(PAYLOAD to declaration)),
                 emptyList(),

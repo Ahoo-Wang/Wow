@@ -38,6 +38,7 @@ class SensitiveSchemasTest {
             mapOf("type" to listOf("string", "null")),
             mapOf("enum" to listOf("a", "b")),
             mapOf("allOf" to listOf(string, mapOf("const" to "a"))),
+            mapOf("allOf" to listOf(string, mapOf("const" to null))),
             ref("Code"),
             mapOf("type" to "array", "items" to mapOf("type" to "array", "items" to ref("Code"))),
             mapOf("prefixItems" to listOf(string), "items" to string),
@@ -84,6 +85,12 @@ class SensitiveSchemasTest {
             emptyMap<String, Any?>() to "values of no known type",
             mapOf("items" to string, "properties" to mapOf("a" to string)) to
                 "alternatives of objects and an array of string values",
+            mapOf("type" to "array", "prefixItems" to listOf(string), "items" to false) to
+                "an array of alternatives of string values and values of no known type",
+            mapOf("type" to "array", "prefixItems" to listOf(string), "items" to true) to
+                "an array of alternatives of string values and values of no known type",
+            mapOf("anyOf" to listOf(string, true)) to
+                "alternatives of string values and values of no known type",
         ).forEach { (schema, held) ->
             unmaskable(schema).assert().describedAs("$schema")
                 .isEqualTo("is sensitive but holds $held, which no read masks as a string")

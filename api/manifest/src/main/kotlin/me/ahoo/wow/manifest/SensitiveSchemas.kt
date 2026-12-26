@@ -115,17 +115,8 @@ object SensitiveSchemas {
      * for a scalar or a schema of neither. Said once here, for [reads] and the reader's reading of a schema without
      * `type`.
      */
-    fun structures(schema: Map<*, *>): Set<String> {
-        val types = when (val type = schema["type"]) {
-            is String -> setOf(type)
-            is List<*> -> type.mapTo(HashSet()) { "$it" }
-            else -> null
-        }
-        return buildSet {
-            if (types?.contains(OBJECT) ?: (PROPERTIES in schema || ADDITIONAL in schema)) add(OBJECT)
-            if (types?.contains(ARRAY) ?: (ITEMS in schema || PREFIX_ITEMS in schema)) add(ARRAY)
-        }
-    }
+    fun structures(schema: Map<*, *>): Set<String> =
+        EmptySchemas.of(schema).structures.mapTo(LinkedHashSet()) { it.keyword }
 
     /**
      * Whether a walk reads the key [key] of [schema] in the shape it holds there: one of [WALKED], `properties` (a
@@ -265,14 +256,20 @@ object SensitiveSchemas {
     }
 
     /**
-     * Why no read can mask the values of the sensitive [schema], whose `$ref`s point into [defs], said after its place
-     * (`is sensitive but holds integer values, …`); null when a read masks them.
+     * Why no read can mask the values of the sensitive [schema], said after its place (`is sensitive but holds integer
+     * values, …`); null when a read masks them.
      */
-    fun unmaskable(schema: Map<*, *>, defs: Map<String, Any?>): String? {
-        val shape = Shapes(defs).of(schema, emptySet())
+    fun unmaskable(schema: Schema): String? {
+        val shape = SensitiveShape.of(schema, emptySet())
         if (shape.admitted()) return null
         return "is sensitive but holds ${shape.describe()}, which no read masks as a string"
     }
+
+    /**
+     * Why no read can mask the values of the sensitive [schema], whose `$ref`s point into [defs], said after its place
+     * (`is sensitive but holds integer values, …`); null when a read masks them.
+     */
+    fun unmaskable(schema: Map<*, *>, defs: Map<String, Any?>): String? = unmaskable(Schemas(defs).of(schema))
 
     /**
      * Whether [node], or a schema it holds or refers to through [defs], marks a property `writeOnly`, the definitions
@@ -300,34 +297,38 @@ object SensitiveSchemas {
 
     /**
      * Whether the property whose schema is [schema] is write-only: marked `writeOnly` on itself, on what its `$ref`
+     * refers to, on a member of its `allOf`, or on each of its alternatives but `null`. Alternatives that disagree are
+     * no answer: [removals] refuses them.
+     */
+    fun writeOnly(schema: Schema): Boolean = markOf(schema, emptySet()) == Mark.MARKED
+
+    /**
+     * Whether the property whose schema is [schema] is write-only: marked `writeOnly` on itself, on what its `$ref`
      * refers to in [defs], on a member of its `allOf`, or on each of its alternatives but `null`. Alternatives that
      * disagree are no answer: [removals] refuses them.
      */
-    fun writeOnly(schema: Any?, defs: Map<String, Any?>): Boolean = markOf(schema, defs, emptySet()) == Mark.MARKED
+    fun writeOnly(schema: Any?, defs: Map<String, Any?>): Boolean =
+        schema is Map<*, *> && writeOnly(Schemas(defs).of(schema))
 
     /**
      * Whether [node] is a null alternative by its `type`: `null`, or a list that names `null` alone. The one predicate
      * the mark's resolution and the build's walk of unions ask; a null reached by a `$ref` or an `allOf` is not told.
      */
-    fun isNullAlternative(node: Any?): Boolean = when (val type = (node as? Map<*, *>)?.get("type")) {
-        "null" -> true
-        is List<*> -> type.isNotEmpty() && type.all { it == "null" }
-        else -> false
-    }
+    fun isNullAlternative(node: Any?): Boolean =
+        (node as? Map<*, *>)?.let { EmptySchemas.of(it).isNullAlternative } == true
 
     /** A property's write-only mark, resolved: [MIXED] when its alternatives disagree. */
     private enum class Mark { MARKED, UNMARKED, MIXED }
 
-    private fun markOf(node: Any?, defs: Map<String, Any?>, seen: Set<String>): Mark {
-        val schema = node as? Map<*, *> ?: return Mark.UNMARKED
-        if (schema[WRITE_ONLY] == true) return Mark.MARKED
+    private fun markOf(schema: Schema, seen: Set<String>): Mark {
+        if (schema.words.writeOnly) return Mark.MARKED
         val parts = listOfNotNull(
-            refKey(schema)?.takeIf { it !in seen }?.let { key -> markOf(defs[key], defs, seen + key) },
-        ) + schema.list("allOf").map { markOf(it, defs, seen) }
+            schema.refKey?.takeIf { it !in seen }?.let { key -> schema.owner[key]?.let { markOf(it, seen + key) } },
+        ) + schema.parts.map { markOf(it, seen) }
         if (Mark.MARKED in parts) return Mark.MARKED
         if (Mark.MIXED in parts) return Mark.MIXED
-        val branches = ALTERNATIVES.flatMap { schema.list(it) }.filterNot(::isNullAlternative)
-        return branches.map { markOf(it, defs, seen) }.toSet().singleOrNull()
+        val branches = schema.alternatives.filterNot { it.isNullAlternative }
+        return branches.map { markOf(it, seen) }.toSet().singleOrNull()
             ?: if (branches.isEmpty()) Mark.UNMARKED else Mark.MIXED
     }
 
@@ -346,36 +347,29 @@ object SensitiveSchemas {
      * write-only when a part marks it. Below a write-only property nothing is asked: its value is never given.
      */
     fun removals(
+        schema: Schema,
+        root: String,
+        unions: Boolean,
+        isSegment: (String) -> Boolean,
+    ): List<String> = buildList {
+        if (unions) removalBelowUnion(schema, root)?.let(::add)
+        addAll(Removals(isSegment).walk(schema, root))
+    }.distinct()
+
+    fun removals(
         schema: Map<*, *>,
         defs: Map<String, Any?>,
         root: String,
         unions: Boolean,
         isSegment: (String) -> Boolean,
-    ): List<String> = buildList {
-        if (unions) removalBelowUnion(schema, defs, root)?.let(::add)
-        addAll(Removals(defs, isSegment).walk(schema, root))
-    }.distinct()
+    ): List<String> = removals(Schemas(defs).of(schema), root, unions, isSegment)
 
-    /**
-     * The rule a removal is decided by, said where it fails ([belowUnion]): a removal is decided only where no union
-     * lies above it, on the way from the payload's root to the write-only property. A union is two or more alternatives
-     * that are not null (a polymorphic value's `oneOf` or `anyOf`, however its type id is written), a tuple of two or
-     * more positions (its `prefixItems` and what follows them: `items` a schema, or any value where `items` is anything
-     * but a schema or `false`), or a value of several kinds (by its `type`, or, without one, by its keywords); a
-     * nullable reference is none, its null told by its `type` ([isNullAlternative]). Below one, a node cannot tell which
-     * alternative a stored value is, so it removes the name from none. Null when the payload holds none.
-     *
-     * The reader reads each such union as one, but two: a tuple whose `items` are `true`, absent or JSON null it reads
-     * as its prefix alone, every element by the prefix's schemas, so that it would remove the name from a later element
-     * too; this walk refuses it for that (the read side's half, for a Manifest this build did not write or a command,
-     * is #7747). And the reader folds a null reached by a `$ref` or an `allOf`, which this walk counts as an
-     * alternative: it refuses earlier.
-     *
-     * This is the build's early refusal. The read side decides it again by its own reading, where it joins a union's
-     * alternatives, and refuses what it cannot decide whatever this walk says: `WriteOnlyUnionTableTest` holds the two.
-     */
+    /** See [removalBelowUnion] on raw trees. */
+    fun removalBelowUnion(schema: Schema, root: String): String? =
+        UnionWalk.first(schema, root, emptySet())
+
     fun removalBelowUnion(schema: Map<*, *>, defs: Map<String, Any?>, root: String): String? =
-        UnionWalk(defs).first(schema, root, emptySet())
+        removalBelowUnion(Schemas(defs).of(schema), root)
 
     /**
      * The one text of a removal below a union, at [path] (the payload's own when empty), [found] the write-only name
@@ -387,43 +381,44 @@ object SensitiveSchemas {
             "Hold the write-only value outside the polymorphic value, or raise it to a property of the payload; for a " +
             "tuple that holds no value after its prefixItems, say so with items: false"
 
+    /** Whether [schema], as an object, holds no name but those it declares ([Schema.closes]). */
+    fun closes(schema: Map<*, *>): Boolean = EmptySchemas.of(schema).closes
+
     /**
-     * Whether [schema], as an object, holds no name but those it declares, as the reader reads it: a class
-     * (`x-wow-class`) or a schema that lists `properties`, which allows no others (`additionalProperties` absent or
-     * `false`), and one that says it allows no other (`additionalProperties: false`) whatever else it says. A `data
-     * object` of a sealed type, a class of no property, is closed.
+     * Where the [alternatives] of one value mask one path by two rules, said after the value's place (`mask code by
+     * two rules, …`); null when each path takes one.
      */
-    fun closes(schema: Map<*, *>): Boolean = schema[ADDITIONAL] == false ||
-        (schema[CLASS_KEYWORD] is String || PROPERTIES in schema) && schema[ADDITIONAL] == null
+    fun conflict(alternatives: List<Schema>): String? {
+        val rules = Rules()
+        return alternatives.firstNotNullOfOrNull { rules.collect(it, "", emptySet()) }
+    }
 
     /**
      * Where the [alternatives] of one value, whose `$ref`s point into [defs], mask one path by two rules, said after
      * the value's place (`mask code by two rules, …`); null when each path takes one.
      */
     fun conflict(alternatives: List<Map<*, *>>, defs: Map<String, Any?>): String? {
-        val rules = Rules(defs)
-        return alternatives.firstNotNullOfOrNull { rules.collect(it, "", emptySet()) }
+        val schemas = Schemas(defs)
+        return conflict(alternatives.map(schemas::of))
     }
 
     /** The rules met along the paths of one value's alternatives, by the path each lands on. */
-    private class Rules(private val defs: Map<String, Any?>) {
-        private val shapes = Shapes(defs)
+    private class Rules {
         private val rules = mutableMapOf<String, List<Any?>>()
 
-        /** The first conflict at [node], reached at [path] within the definitions [resolving], or below it. */
-        fun collect(node: Any?, path: String, resolving: Set<String>): String? {
-            val schema = node as? Map<*, *> ?: return null
-            if (SENSITIVE in schema) return own(schema, path, resolving)
+        /** The first conflict at [schema], reached at [path] within the definitions [resolving], or below it. */
+        fun collect(schema: Schema, path: String, resolving: Set<String>): String? {
+            if (SENSITIVE in schema.tree) return own(schema, path, resolving)
             return below(schema, path, resolving).firstNotNullOfOrNull { (child, at, within) ->
                 collect(child, at, within)
             }
         }
 
         /** The conflict the rule [schema] declares makes with one met before where it lands; null for none. */
-        private fun own(schema: Map<*, *>, path: String, resolving: Set<String>): String? {
+        private fun own(schema: Schema, path: String, resolving: Set<String>): String? {
             val sensitive = schema[SENSITIVE] ?: return null
             val rule = listOf(sensitive, schema[MASK])
-            return shapes.of(schema, resolving).landings(path).firstNotNullOfOrNull { landing ->
+            return SensitiveShape.of(schema, resolving).landings(path).firstNotNullOfOrNull { landing ->
                 rules.putIfAbsent(landing, rule)?.takeIf { it != rule }?.let { other ->
                     "mask ${landing.ifEmpty { "the value" }} by two rules, ${other.declared()} and ${rule.declared()}, " +
                         "while a value takes one"
@@ -432,163 +427,22 @@ object SensitiveSchemas {
         }
 
         /** The schemas below [schema], each with its path and the definitions it is within. */
-        private fun below(schema: Map<*, *>, path: String, resolving: Set<String>) =
-            sequence<Triple<Any?, String, Set<String>>> {
-                refKey(schema)?.takeIf { it !in resolving }?.let { yield(Triple(defs[it], path, resolving + it)) }
-                (schema[PROPERTIES] as? Map<*, *>)?.forEach { (name, child) ->
-                    yield(Triple(child, if (path.isEmpty()) "$name" else "$path.$name", resolving))
+        private fun below(schema: Schema, path: String, resolving: Set<String>) =
+            sequence<Triple<Schema, String, Set<String>>> {
+                schema.refKey?.takeIf { it !in resolving }?.let { key ->
+                    schema.owner[key]?.let { yield(Triple(it, path, resolving + key)) }
                 }
-                (listOf(schema[ITEMS]) + schema.list(PREFIX_ITEMS)).forEach { yield(Triple(it, "$path[]", resolving)) }
-                yield(Triple(schema[ADDITIONAL], "$path{}", resolving))
-                (listOf("allOf") + ALTERNATIVES).forEach { branches ->
-                    schema.list(branches).forEach { yield(Triple(it, path, resolving)) }
+                schema.properties.forEach { (name, child) ->
+                    yield(Triple(child, if (path.isEmpty()) name else "$path.$name", resolving))
                 }
+                (listOfNotNull(schema.items) + schema.prefixItems).forEach { yield(Triple(it, "$path[]", resolving)) }
+                (schema.additional as? Additional.Of)?.let { yield(Triple(it.schema, "$path{}", resolving)) }
+                (schema.parts + schema.alternatives).forEach { yield(Triple(it, path, resolving)) }
             }
     }
 
     private fun List<Any?>.declared(): String = filterNotNull().joinToString(" ")
 
-    internal fun Map<*, *>.list(key: String): List<*> = this[key] as? List<*> ?: emptyList<Any?>()
-
     fun refKey(schema: Map<*, *>): String? =
         (schema[REF] as? String)?.takeIf { Manifest.isSchemaRef(it) }?.let(Manifest::schemaKey)
-
-    /** What a schema's values are, as far as masking tells them apart. */
-    private sealed interface Shape {
-        /** Strings, or arrays of them at any depth, or alternatives of those: what a mask rule sits on. */
-        fun isStrings(): Boolean = false
-
-        /** Whether a read masks these values. */
-        fun admitted(): Boolean = isStrings()
-
-        /** Where a rule on these values lands from [path]: on strings there, a map's values, each alternative. */
-        fun landings(path: String): List<String> = listOf(path)
-
-        fun describe(): String
-    }
-
-    private data object Unknown : Shape {
-        override fun describe() = "values of no known type"
-    }
-
-    private data object Null : Shape {
-        override fun describe() = "nulls"
-    }
-
-    private data class ScalarShape(val types: Set<String>) : Shape {
-        override fun isStrings() = types == setOf("string")
-
-        /** This and [other], parts of one schema: what `type` names narrowed by what a `const` or `enum` does. */
-        fun merge(other: ScalarShape) = ScalarShape(types intersect other.types)
-
-        override fun describe() = "${types.joinToString(" or ")} values"
-    }
-
-    private data class ArrayShape(val items: Shape) : Shape {
-        override fun isStrings() = items.isStrings()
-
-        override fun describe() = "an array of ${items.describe()}"
-    }
-
-    private data class ObjectShape(val named: Boolean, val values: Shape?) : Shape {
-        private val map: Shape? get() = values?.takeIf { !named }
-
-        override fun admitted() = map?.admitted() == true
-
-        override fun landings(path: String): List<String> = map?.landings("$path{}") ?: listOf(path)
-
-        override fun describe() = map?.let { "a map of ${it.describe()}" } ?: "objects"
-    }
-
-    private data class UnionShape(val alternatives: List<Shape>) : Shape {
-        override fun isStrings() = alternatives.all { it.isStrings() }
-
-        override fun admitted() = alternatives.all { it.admitted() }
-
-        override fun landings(path: String): List<String> = alternatives.flatMap { it.landings(path) }.distinct()
-
-        override fun describe() = "alternatives of ${alternatives.joinToString(" and ") { it.describe() }}"
-    }
-
-    /** The [Shape] of a schema of [defs], as the reader combines its `type`, `$ref`, `allOf`, `anyOf` and `oneOf`. */
-    private class Shapes(private val defs: Map<String, Any?>) {
-        fun of(node: Any?, resolving: Set<String>): Shape {
-            val schema = node as? Map<*, *> ?: return Unknown
-            val parts = buildList<Shape> {
-                structure(schema, resolving)?.let(::add)
-                refKey(schema)?.let { key ->
-                    add(if (key in resolving) Unknown else of(defs[key], resolving + key))
-                }
-                schema.list("allOf").forEach { add(of(it, resolving)) }
-                ALTERNATIVES.forEach { alternatives ->
-                    schema.list(alternatives).takeIf { it.isNotEmpty() }
-                        ?.let { branches -> add(anyOf(branches.map { of(it, resolving) })) }
-                }
-            }
-            return parts.reduceOrNull(::merge) ?: Unknown
-        }
-
-        private fun structure(schema: Map<*, *>, resolving: Set<String>): Shape? {
-            val types = when (val type = schema["type"]) {
-                is String -> listOf(type)
-                is List<*> -> type.map { "$it" }
-                else -> return untyped(schema, resolving)
-            }
-            val shapes = buildList<Shape> {
-                types.filter { it in SCALARS }.toSet().takeIf { it.isNotEmpty() }?.let { add(ScalarShape(it)) }
-                if (OBJECT in types) add(obj(schema, resolving))
-                if (ARRAY in types) add(array(schema, resolving))
-                if ("null" in types) add(Null)
-            }
-            return anyOf(shapes)
-        }
-
-        /** A schema without `type`: of the kinds its keywords say ([structures]), else a scalar its values narrow. */
-        private fun untyped(schema: Map<*, *>, resolving: Set<String>): Shape? {
-            val kinds = structures(schema)
-            val listed = schema["const"]?.let(::listOf) ?: schema["enum"] as? List<*>
-            return when {
-                kinds.isNotEmpty() ->
-                    anyOf(kinds.map { if (it == OBJECT) obj(schema, resolving) else array(schema, resolving) })
-                listed != null -> ScalarShape(listed.map(::jsonTypeOf).toSet())
-                else -> null
-            }
-        }
-
-        private fun array(schema: Map<*, *>, resolving: Set<String>): Shape {
-            val positions = (schema.list(PREFIX_ITEMS) + listOfNotNull(schema[ITEMS])).map { of(it, resolving) }
-            return ArrayShape(if (positions.isEmpty()) Unknown else anyOf(positions))
-        }
-
-        private fun obj(schema: Map<*, *>, resolving: Set<String>): Shape = ObjectShape(
-            named = (schema[PROPERTIES] as? Map<*, *>).orEmpty().isNotEmpty(),
-            values = when (val values = schema[ADDITIONAL]) {
-                is Map<*, *> -> of(values, resolving)
-                true -> Unknown
-                else -> null
-            },
-        )
-
-        private fun anyOf(branches: List<Shape>): Shape {
-            val values = branches.filter { it != Null }
-            return when (values.size) {
-                0 -> Null
-                1 -> values.single()
-                else -> UnionShape(values)
-            }
-        }
-
-        /** Two parts of one schema (`allOf`, a `$ref` beside its keywords) as one; of two kinds, as no known one. */
-        private fun merge(left: Shape, right: Shape): Shape = when {
-            left == Unknown || left == Null -> right
-            right == Unknown || right == Null || left == right -> left
-            left is ScalarShape && right is ScalarShape -> left.merge(right)
-            left is ArrayShape && right is ArrayShape -> ArrayShape(merge(left.items, right.items))
-            left is ObjectShape && right is ObjectShape -> ObjectShape(
-                left.named || right.named,
-                listOfNotNull(left.values, right.values).reduceOrNull(::merge),
-            )
-            else -> Unknown
-        }
-    }
 }

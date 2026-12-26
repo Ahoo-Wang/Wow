@@ -22,7 +22,6 @@ import me.ahoo.wow.kernel.PeerUpgrades
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.EventManifest
 import me.ahoo.wow.manifest.Manifest
-import me.ahoo.wow.manifest.schemaClassName
 import me.ahoo.wow.spi.state.StateEventPayload
 import java.util.Optional
 import java.util.concurrent.ConcurrentHashMap
@@ -63,7 +62,7 @@ class PeerEvents(
         manifest.contexts.flatMap { context ->
             context.aggregates.map { aggregate ->
                 "${context.name}.${aggregate.name}" to aggregate.events.flatMap { event ->
-                    val binary = schemaClassName(event.schema, manifest.defs) ?: return@flatMap emptyList()
+                    val binary = manifest.schemas.classNameAt(event.schema) ?: return@flatMap emptyList()
                     val known = Known(binary, event.revision)
                     event.namesIn(context.name, aggregate.name).map { it to known }
                 }.toMap()

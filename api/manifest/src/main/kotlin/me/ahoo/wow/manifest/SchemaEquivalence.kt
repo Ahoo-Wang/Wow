@@ -113,7 +113,7 @@ internal object SchemaEquivalence {
      */
     fun conflictOf(key: String, previous: ManifestFragment, current: ManifestFragment): String {
         val classes = listOf(previous, current).mapNotNull { fragment ->
-            classNameOf(key, fragment.manifest.defs)?.let { it to fragment.source }
+            fragment.manifest.schemas.classNameOf(key)?.let { it to fragment.source }
         }
         if (classes.distinctBy { it.first }.size < 2) {
             return "schema $key differs between ${previous.source} and ${current.source}"
@@ -128,21 +128,21 @@ internal object SchemaEquivalence {
         leftDefs: Map<String, Any?>,
         right: Any?,
         rightDefs: Map<String, Any?>,
-    ): Boolean = left == right || Comparator(leftDefs, rightDefs).equalNode(left, right)
+    ): Boolean = left == right || Comparator(Schemas(leftDefs), Schemas(rightDefs)).equalNode(left, right)
 
     private fun definedRefCount(schema: Any?, defs: Map<String, Any?>): Int =
         SchemaWalk.schemaRefs(schema).count { Manifest.schemaKey(it) in defs }
 
     private class Comparator(
-        private val leftDefs: Map<String, Any?>,
-        private val rightDefs: Map<String, Any?>,
+        private val leftSchemas: Schemas,
+        private val rightSchemas: Schemas,
     ) {
         private val visited = HashSet<Pair<Map<*, *>, Map<*, *>>>()
 
         fun equalNode(left: Any?, right: Any?): Boolean {
             if (left !is Map<*, *> || right !is Map<*, *>) return left == right
-            val leftExpanded = expand(left, leftDefs, emptySet())
-            val rightExpanded = expand(right, rightDefs, emptySet())
+            val leftExpanded = expand(leftSchemas.of(left), emptySet())
+            val rightExpanded = expand(rightSchemas.of(right), emptySet())
             val leftSchema = leftExpanded.schema
             val rightSchema = rightExpanded.schema
             if ((leftExpanded.dereferenced || rightExpanded.dereferenced) && !visited.add(leftSchema to rightSchema)) {
@@ -184,13 +184,13 @@ internal object SchemaEquivalence {
             return left.indices.all { index -> equalNode(left[index], right[index]) }
         }
 
-        private fun expand(schema: Map<*, *>, defs: Map<String, Any?>, seen: Set<String>): Expanded {
-            val refKey = SensitiveSchemas.refKey(schema)
+        private fun expand(schema: Schema, seen: Set<String>): Expanded {
+            val refKey = schema.refKey
             if (refKey != null && refKey !in seen) {
-                val target = defs[refKey] as? Map<*, *>
+                val target = schema.owner[refKey]
                 if (target != null) {
-                    val resolvedTarget = expand(target, defs, seen + refKey)
-                    val siblings = schema - REF
+                    val resolvedTarget = expand(target, seen + refKey)
+                    val siblings = schema.tree - REF
                     val combined = if (siblings.isEmpty()) {
                         resolvedTarget.schema
                     } else {
@@ -199,23 +199,23 @@ internal object SchemaEquivalence {
                     return Expanded(combined, dereferenced = true)
                 }
             }
-            return unwrapNullable(schema, defs, seen) ?: Expanded(schema, dereferenced = false)
+            return unwrapNullable(schema, seen) ?: Expanded(schema.tree, dereferenced = false)
         }
 
-        private fun unwrapNullable(schema: Map<*, *>, defs: Map<String, Any?>, seen: Set<String>): Expanded? {
-            val alternatives = schema[ANY_OF] as? List<*> ?: return null
+        private fun unwrapNullable(schema: Schema, seen: Set<String>): Expanded? {
+            val alternatives = schema.anyOf
             if (alternatives.size != 2) return null
             val other = when {
-                alternatives[0] == NULL_SCHEMA -> alternatives[1]
-                alternatives[1] == NULL_SCHEMA -> alternatives[0]
+                alternatives[0].tree == NULL_SCHEMA -> alternatives[1]
+                alternatives[1].tree == NULL_SCHEMA -> alternatives[0]
                 else -> return null
-            } as? Map<*, *> ?: return null
-            val resolved = expand(other, defs, seen)
+            }
+            val resolved = expand(other, seen)
             val inner = resolved.schema
             if (typeSet(inner[TYPE]) == null || hasNullableSensitiveKeyword(inner)) {
                 return null
             }
-            val siblings = schema - ANY_OF
+            val siblings = schema.tree - ANY_OF
             val merged = if (siblings.isEmpty()) inner else mergeSiblings(inner, siblings)
             val mergedTypes = typeSet(merged[TYPE]) ?: return null
             return Expanded(merged + (TYPE to (mergedTypes + NULL).sorted()), dereferenced = resolved.dereferenced)
