@@ -187,9 +187,9 @@ class ConfigurationReadersTest {
                 "AnalyticsCatalogConfiguration.kt" to
                 "binds the wow.clickhouse.* map handed to ClickHouseClients.of(settings) and reads " +
                 "wow.clickhouse.database, matching PortProviders",
-            "platform/analytics/insights/server/src/main/kotlin/me/ahoo/wow/analytics/insights/server/" +
-                "AnalyticsInsightsConfiguration.kt" to
-                "reads wow.bff.datasets.upstreams in a startup condition until #10486 binds it through properties",
+            "platform/console-relay/src/main/kotlin/me/ahoo/wow/platform/console/relay/IdentityTrust.kt" to
+                "mirrors IdentityRelaying.believesIdentity (verified by IdentityTrustParityTest) without opting into " +
+                "wow-spring-boot's internal API (#10486)",
         )
     }
 }

@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.http
 
-import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.DevelopmentHeaders
 import me.ahoo.wow.api.wire.WowHeaders
@@ -152,8 +151,7 @@ internal class PublicRequests(
             PublicRequests(statuses, options.requestFacts + options.requestIdHeaders, parameters, options.spaceHeader)
 
         /** The prefix of Wow's headers, which no other header may take on the public port. */
-        @OptIn(InternalWowApi::class)
-        const val PREFIX: String = RelayHeaders.WOW_PREFIX
+        const val PREFIX: String = "Wow-"
 
         /** The `Wow-` headers the public port takes, whatever the host lists. */
         val KNOWN: List<String> = WowHeaders.CLIENT.toList()

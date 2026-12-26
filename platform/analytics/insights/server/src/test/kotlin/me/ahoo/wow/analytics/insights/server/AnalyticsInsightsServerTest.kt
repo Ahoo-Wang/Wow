@@ -136,17 +136,21 @@ class AnalyticsInsightsServerTest {
                 .value { body -> WowJson.mapper.readTree(body!!)["datasets"].size().assert().isEqualTo(0) }
                 .returnResult()
                 .responseHeaders.eTag
-            etag.assert().isEqualTo(AnalyticsInsightsConfiguration.EMPTY_DIRECTORY_ETAG)
+            etag.assert().isEqualTo(etagOf("""{"datasets":[]}""".toByteArray()))
 
             client.get().uri("/wow/dataset")
                 .header(HttpHeaders.IF_NONE_MATCH, etag!!)
                 .exchange()
                 .expectStatus().isNotModified
+                .expectHeader().valueEquals(HttpHeaders.ETAG, etag)
+                .expectHeader().valueEquals(HttpHeaders.CACHE_CONTROL, "private, no-cache")
 
             client.get().uri("/wow/dataset")
                 .header(HttpHeaders.IF_NONE_MATCH, "*")
                 .exchange()
                 .expectStatus().isNotModified
+                .expectHeader().valueEquals(HttpHeaders.ETAG, etag)
+                .expectHeader().valueEquals(HttpHeaders.CACHE_CONTROL, "private, no-cache")
 
             client.get().uri("/console-config.json")
                 .exchange()

@@ -23,8 +23,8 @@ import org.springframework.http.HttpHeaders
 import org.springframework.web.reactive.function.server.ServerRequest
 
 /**
- * Shared validation and conditional-request matching for dataset listing routes (`QueryHandler`,
- * `PeerDatasetListing`, and `FederatedDatasetBff`):
+ * Shared validation and conditional-request matching for dataset listing routes (`QueryHandler` and
+ * `PeerDatasetListing`):
  *
  * - `?tag=` query parameter validation: refuses any other query parameter, duplicate `tag` values, and blank `tag`
  *   values fail-closed with 400 `wow.query.invalid`, trimming valid values.

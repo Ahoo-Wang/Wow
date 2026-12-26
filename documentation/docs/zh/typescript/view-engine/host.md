@@ -32,7 +32,7 @@ flowchart LR
 
 ## 一站式应用工厂（`createWowViewApp`） {#one-stop-app-factory-createwowviewapp}
 
-当应用同时使用静态视图定义与运行时发现的数据集（`GET /wow/dataset`，也可经过 `wow.bff.datasets.*` 联邦聚合）时，`createWowViewApp` 用一次调用取代手工拼接 `ViewEngine`、`DatasetClient`、`DatasetResources` 与 `ViewStore`：
+当应用同时使用静态视图定义与运行时发现的数据集（`GET /wow/dataset`，也可经由 Wow Insights 的 `wow.bff.datasets.*` 联邦聚合）时，`createWowViewApp` 用一次调用取代手工拼接 `ViewEngine`、`DatasetClient`、`DatasetResources` 与 `ViewStore`：
 
 ```ts
 import { Fetcher } from '@ahoo-wang/fetcher';

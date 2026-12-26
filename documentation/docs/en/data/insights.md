@@ -41,7 +41,7 @@ Every query runs with the signed-in user's credentials forwarded to the owning u
 
 A real system publishes datasets from several places: individual domain services declaring local datasets (`META-INF/wow/dataset/`), plus the Analytics Catalog serving cross-service wide tables. The browser should not need to know ten service origins or manage CORS for each one.
 
-Any Spring Boot Wow host (including `platform/analytics/insights/server`) can enable the built-in **Federated Dataset BFF** to aggregate `GET /wow/dataset` across multiple upstreams and proxy every `/wow/dataset/**` call under one same-origin prefix:
+Wow Insights (`platform/analytics/insights/server`) includes the **Federated Dataset BFF** to aggregate `GET /wow/dataset` across multiple upstreams and proxy every `/wow/dataset/**` call under one same-origin prefix:
 
 ```yaml
 wow:
@@ -61,9 +61,9 @@ How the BFF merges and routes requests:
 - **Unified directory (`GET /wow/dataset`)** — Queries every configured upstream in parallel, merges their dataset entries and rewrites each entry's path to `{prefix}/{upstream}/wow/dataset/...`. A client calling `DatasetClient.fromEntry(entry)` or `<QuickTable />` follows that path transparently.
 - **Deterministic precedence** — If two upstreams serve the same `<context>.<dataset>` name, the upstream listed first in `wow.bff.datasets.upstreams` wins among those that answered.
 - **Honest partial-failure reporting** — If one upstream is unreachable or times out, the BFF still returns the available datasets and lists the failed upstream names in the response's `missing` array (omitting `ETag` so clients do not cache an incomplete directory). An upstream that explicitly refused the caller (`401` / `403`) is *not* listed in `missing`. If no upstream returns a listing and none refused the caller, the BFF answers `503 wow.peer.unavailable` rather than pretending the list is empty.
-- **Zero trust boundary bypass** — The BFF does not authorize requests itself; it forwards the caller's credentials to each upstream. Spring Boot's auto-configured BFF (and `console-relay`) strips untrusted `CoSec-Identity` headers by default unless the service itself trusts the gateway.
+- **Zero trust boundary bypass** — The BFF does not authorize requests itself; it forwards the caller's credentials to each upstream. Both the portal BFF and the view-store relay share `platform/console-relay`, which strips untrusted `CoSec-Identity` headers by default unless the service itself trusts the gateway. Both relays stream `POST`/`PUT`/`PATCH` request bodies and upstream responses; declared `DELETE` request bodies are bounded to 256 KiB (`413` above).
 
-All BFF keys are listed in [Configuration Keys](../reference/configuration#wow-bff-datasets).
+All BFF keys are listed in [Module Configuration Keys](../reference/module-configuration#wow-bff-datasets).
 
 ## Persisting views with `console-relay`
 

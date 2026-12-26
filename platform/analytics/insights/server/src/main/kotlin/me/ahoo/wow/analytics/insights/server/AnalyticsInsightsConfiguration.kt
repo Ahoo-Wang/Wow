@@ -15,29 +15,23 @@ package me.ahoo.wow.analytics.insights.server
 
 import me.ahoo.wow.platform.console.ConsoleProperties
 import me.ahoo.wow.platform.console.ConsoleViewStoreRoutes
+import me.ahoo.wow.platform.console.relay.RelayHttpClients
+import me.ahoo.wow.platform.console.relay.RelayLifecycle
 import org.springframework.beans.factory.ObjectProvider
-import org.springframework.boot.autoconfigure.condition.ConditionOutcome
-import org.springframework.boot.autoconfigure.condition.SpringBootCondition
 import org.springframework.boot.autoconfigure.web.WebProperties
 import org.springframework.boot.context.properties.EnableConfigurationProperties
-import org.springframework.boot.context.properties.bind.Bindable
-import org.springframework.boot.context.properties.bind.Binder
 import org.springframework.context.annotation.Bean
-import org.springframework.context.annotation.ConditionContext
-import org.springframework.context.annotation.Conditional
 import org.springframework.context.annotation.Configuration
+import org.springframework.core.Ordered
+import org.springframework.core.annotation.Order
 import org.springframework.core.env.Environment
 import org.springframework.core.io.Resource
 import org.springframework.core.io.ResourceLoader
-import org.springframework.core.type.AnnotatedTypeMetadata
 import org.springframework.http.CacheControl
-import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpMethod
-import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
-import org.springframework.web.reactive.function.client.WebClient
+import org.springframework.http.client.ReactorResourceFactory
 import org.springframework.web.reactive.function.server.RequestPredicate
-import org.springframework.web.reactive.function.server.RequestPredicates
 import org.springframework.web.reactive.function.server.RouterFunction
 import org.springframework.web.reactive.function.server.RouterFunctions
 import org.springframework.web.reactive.function.server.ServerRequest
@@ -46,44 +40,31 @@ import org.springframework.web.reactive.function.server.ServerResponse
 /**
  * Wiring for the thin Wow Insights portal host:
  * - Runtime console configuration (`GET /console-config.json`) and optional `/view-store/...` relay via `:console-relay`.
- * - Empty `GET /wow/dataset` directory fallback when no `wow.bff.datasets.upstreams` are configured yet (automatically
- *   stepping aside when `DatasetBffAutoConfiguration` activates).
- * - Static SPA fallback serving `index.html` from `spring.web.resources.static-locations` for browser routes.
+ * - Static SPA fallback serving `index.html` from `spring.web.resources.static-locations` for browser routes, ordered
+ *   after the dataset BFF and view-store routers.
  */
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(ConsoleProperties::class)
 class AnalyticsInsightsConfiguration {
     @Bean
+    @Order(CONSOLE_ROUTER_ORDER)
     fun insightsConsoleViewStoreRouter(
         consoleProperties: ConsoleProperties,
-        webClientBuilder: ObjectProvider<WebClient.Builder>,
+        resourceFactory: ObjectProvider<ReactorResourceFactory>,
         environment: Environment,
+        lifecycle: RelayLifecycle,
     ): RouterFunction<ServerResponse> = ConsoleViewStoreRoutes.router(
         consoleProperties,
-        (webClientBuilder.ifAvailable ?: WebClient.builder()).build(),
+        RelayHttpClients.webClient(
+            responseTimeout = consoleProperties.viewStore.timeout,
+            resourceFactory = resourceFactory.ifAvailable,
+        ),
         environment,
+        lifecycle,
     )
 
     @Bean
-    @Conditional(NoDatasetBffUpstreamsCondition::class)
-    fun insightsEmptyDatasetDirectoryRouter(): RouterFunction<ServerResponse> =
-        RouterFunctions.route(RequestPredicates.GET(DATASET_DIRECTORY_PATH)) { request ->
-            val ifNoneMatch = request.headers().firstHeader(HttpHeaders.IF_NONE_MATCH)?.trim()
-            if (ifNoneMatch == EMPTY_DIRECTORY_ETAG || ifNoneMatch == "*") {
-                ServerResponse.status(HttpStatus.NOT_MODIFIED)
-                    .eTag(EMPTY_DIRECTORY_ETAG)
-                    .header(HttpHeaders.CACHE_CONTROL, CACHE_CONTROL_PRIVATE_NO_CACHE)
-                    .build()
-            } else {
-                ServerResponse.ok()
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .eTag(EMPTY_DIRECTORY_ETAG)
-                    .header(HttpHeaders.CACHE_CONTROL, CACHE_CONTROL_PRIVATE_NO_CACHE)
-                    .bodyValue(EMPTY_DIRECTORY_BODY)
-            }
-        }
-
-    @Bean
+    @Order(Ordered.LOWEST_PRECEDENCE)
     fun insightsSpaFallbackRouter(
         webProperties: WebProperties,
         resourceLoader: ResourceLoader,
@@ -124,10 +105,7 @@ class AnalyticsInsightsConfiguration {
     }
 
     internal companion object {
-        const val DATASET_DIRECTORY_PATH: String = "/wow/dataset"
-        const val EMPTY_DIRECTORY_ETAG: String = "\"empty-datasets\""
-        private const val CACHE_CONTROL_PRIVATE_NO_CACHE: String = "private, no-cache"
-        private val EMPTY_DIRECTORY_BODY: ByteArray = """{"datasets":[]}""".toByteArray()
+        private const val CONSOLE_ROUTER_ORDER: Int = 10
         private val RESERVED_PREFIXES: List<String> = listOf(
             "/wow",
             "/api",
@@ -135,20 +113,5 @@ class AnalyticsInsightsConfiguration {
             "/actuator",
             "/console-config.json",
         )
-    }
-}
-
-private class NoDatasetBffUpstreamsCondition : SpringBootCondition() {
-    override fun getMatchOutcome(context: ConditionContext, metadata: AnnotatedTypeMetadata): ConditionOutcome {
-        val upstreams = Binder.get(context.environment)
-            .bind("wow.bff.datasets.upstreams", Bindable.mapOf(String::class.java, String::class.java))
-            .orElse(emptyMap())
-        return if (upstreams.isNullOrEmpty()) {
-            ConditionOutcome.match("wow.bff.datasets.upstreams is empty; registering empty directory fallback.")
-        } else {
-            ConditionOutcome.noMatch(
-                "wow.bff.datasets.upstreams is configured; DatasetBffAutoConfiguration owns /wow/dataset.",
-            )
-        }
     }
 }

@@ -55,8 +55,6 @@ object CallerFunnelRules {
 
     /** Production files allowed to build functional routes with `coRouter` / `router`, each with how it authenticates. */
     val ALLOWED_CO_ROUTERS: Map<String, String> = mapOf(
-        "edge/http/src/main/kotlin/me/ahoo/wow/http/bff/FederatedDatasetBff.kt" to
-            "federated dataset BFF forwarding caller headers to upstream services",
         "edge/http/src/main/kotlin/me/ahoo/wow/http/internal/AccessResolveRoutes.kt" to
             "internal port access-resolve route, authenticated via verifyCaller",
         "edge/http/src/main/kotlin/me/ahoo/wow/http/ops/ParkedRoutes.kt" to
@@ -77,7 +75,10 @@ object CallerFunnelRules {
             "Wow's own wowRouter builder",
         "platform/analytics/insights/server/src/main/kotlin/me/ahoo/wow/analytics/insights/server/" +
             "AnalyticsInsightsConfiguration.kt" to
-            "unauthenticated empty dataset directory fallback and static SPA index.html fallback",
+            "static SPA index.html fallback",
+        "platform/analytics/insights/server/src/main/kotlin/me/ahoo/wow/analytics/insights/server/" +
+            "DatasetBffRoutes.kt" to
+            "header-checked federated dataset directory and upstream relay forwarding caller credentials",
         "platform/console-relay/src/main/kotlin/me/ahoo/wow/platform/console/ConsoleViewStoreRoutes.kt" to
             "unauthenticated console-config.json and header-checked /view-store upstream relay",
     )

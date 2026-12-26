@@ -41,7 +41,7 @@ flowchart TB
 
 真实系统的数据集通常分散在多处：各领域服务声明自己的本地数据集（`META-INF/wow/dataset/`），分析目录则发布跨服务宽表。浏览器不应维护十几个服务域名，也不该为每个服务单独处理跨域。
 
-任意 Spring Boot Wow 宿主（包括 `platform/analytics/insights/server`）都可以开启内置的**联邦数据集 BFF**，将多家上游的 `GET /wow/dataset` 合并为一份目录，并在同一个同源前缀下代理全部 `/wow/dataset/**` 请求：
+Wow Insights（`platform/analytics/insights/server`）内置**联邦数据集 BFF**，将多家上游的 `GET /wow/dataset` 合并为一份目录，并在同一个同源前缀下代理全部 `/wow/dataset/**` 请求：
 
 ```yaml
 wow:
@@ -61,9 +61,9 @@ BFF 的合并与转发规则：
 - **统一目录（`GET /wow/dataset`）** — 并行拉取所有上游目录并合并，将每条记录的查询路径改写为 `{prefix}/{upstream}/wow/dataset/...`。使用 `DatasetClient.fromEntry(entry)` 或 `<QuickTable />` 的前端会自动沿该路径请求。
 - **确定性优先级** — 若多家上游提供同名的 `<context>.<dataset>`，在成功应答的上游中，按 `wow.bff.datasets.upstreams` 配置顺序排在最前面的胜出。
 - **诚实汇报部分故障** — 若某家上游不可达或超时，BFF 仍返回其余上游的数据集，同时在响应的 `missing` 数组中列出失败的上游名（且不附带 `ETag`，防止客户端缓存不完整的目录）。明确拒绝调用方（`401` / `403`）的上游不会写进 `missing`。若无一上游返回目录且没有任何一家拒绝调用方，BFF 返回 `503 wow.peer.unavailable`，绝不伪装成空列表。
-- **不破坏权限边界** — BFF 不自行鉴权，原样转发调用方凭据给上游裁决。Spring Boot 自动装配的 BFF 与 `console-relay` 默认会剥离本服务不信任的 `CoSec-Identity` 请求头。
+- **不破坏权限边界** — BFF 不自行鉴权，原样转发调用方凭据给上游裁决。门户 BFF 与视图存储中继共用 `platform/console-relay`，默认剥离本服务不信任的 `CoSec-Identity` 请求头。两个中继都会流式转发 `POST`/`PUT`/`PATCH` 请求体与上游响应；显式声明请求体的 `DELETE` 请求上限为 256 KiB（超出返回 `413`）。
 
-全部 BFF 配置项见[配置项](../reference/configuration#wow-bff-datasets)。
+全部 BFF 配置项见[模块配置项](../reference/module-configuration#wow-bff-datasets)。
 
 ## 通过 `console-relay` 持久化视图 {#persisting-views-with-console-relay}
 

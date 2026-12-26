@@ -4,6 +4,7 @@ description = "Wow platform console relay: runtime /console-config.json and /vie
 // used by the platform's console servers (`:ops-server` and `:analytics-catalog-server`, #9102). Never published.
 dependencies {
     implementation("me.ahoo.wow:wow-spring-boot")
+    implementation("org.springframework.boot:spring-boot-starter-webflux")
     implementation("io.github.oshai:kotlin-logging-jvm")
     testImplementation("me.ahoo.wow:wow-test-spring-boot")
     // The generator of the configuration metadata of the console's own keys.

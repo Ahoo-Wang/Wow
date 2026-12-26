@@ -46,7 +46,7 @@ class HostLifecycleRulesTest {
 
             class LeakyHost {
                 private val orphan = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-                fun routes() = federatedDatasetBffRoutes(options, fetcher)
+                fun routes() = peerReadRoutes(options, fetcher)
             }
             """.trimIndent(),
         )
@@ -61,7 +61,7 @@ class HostLifecycleRulesTest {
 
             class CleanHost : SmartLifecycle {
                 private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-                fun routes(routes: RoutesScope) = federatedDatasetBffRoutes(options, fetcher, scope = routes.scope)
+                fun routes(routes: RoutesScope) = peerReadRoutes(options, fetcher, scope = routes.scope)
                 override fun start() {}
                 override fun stop() = scope.cancel()
                 override fun isRunning(): Boolean = true
@@ -70,7 +70,7 @@ class HostLifecycleRulesTest {
         )
         val leakyPath = "host/spring-boot/src/main/kotlin/me/ahoo/wow/spring/boot/sample/LeakyHost.kt"
         HostLifecycleRules.unmanagedScopes(root).assert().containsExactly(leakyPath)
-        HostLifecycleRules.unscopedRoutes(root).assert().containsExactly("$leakyPath:8: federatedDatasetBffRoutes")
+        HostLifecycleRules.unscopedRoutes(root).assert().containsExactly("$leakyPath:8: peerReadRoutes")
     }
 
     private companion object {

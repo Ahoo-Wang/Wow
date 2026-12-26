@@ -183,22 +183,6 @@ class InternalOptInTest {
                 "reads ServiceNode.standby for the ops topology polling loop (#10347)",
         )
 
-        private const val CONSOLE_RELAY_ROUTES =
-            "platform/console-relay/src/main/kotlin/me/ahoo/wow/platform/console/ConsoleViewStoreRoutes.kt"
-
-        /**
-         * The console view-store relay shares `wow-http`'s pure relay header sets, RFC 9110 §7.6.1
-         * `Connection`-nominated hop-by-hop predicate, and `RelayedRequests` filter alongside `wow-spring-boot`'s
-         * `IdentityRelaying` policy so public/internal `Wow-*` handling, security headers, and trust rules stay in one
-         * place.
-         */
-        val CONSOLE_RELAY_HEADERS: Map<String, String> = mapOf(
-            "$CONSOLE_RELAY_ROUTES#router" to
-                "shares wow-http's RelayedRequests filter and wow-spring-boot's IdentityRelaying policy",
-            "$CONSOLE_RELAY_ROUTES#ViewStoreRelay" to
-                "shares wow-http's RelayHeaders sets and Connection-nominated hop-by-hop predicate",
-        )
-
         private const val VIEW_STORE_CONFIGURATION =
             "platform/view-store/view-store-server/src/main/kotlin/me/ahoo/wow/viewstore/server/" +
                 "ViewStoreConfiguration.kt"
@@ -213,6 +197,6 @@ class InternalOptInTest {
         )
 
         val ALLOWED: Map<String, String> = BENCHMARK_INSTRUMENTS + CATALOG_PROTOCOL_READERS +
-            CATALOG_SCHEMA_READERS + OPS_TOPOLOGY_LOOP + CONSOLE_RELAY_HEADERS + VIEW_STORE_LIMITS
+            CATALOG_SCHEMA_READERS + OPS_TOPOLOGY_LOOP + VIEW_STORE_LIMITS
     }
 }

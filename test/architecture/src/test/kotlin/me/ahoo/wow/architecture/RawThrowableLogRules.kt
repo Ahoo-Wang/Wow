@@ -136,7 +136,6 @@ object RawThrowableLogRules {
         "platform/analytics/catalog/server/src/main/kotlin/me/ahoo/wow/analytics/catalog/server/CatalogWatcher.kt" to 3,
         "platform/analytics/catalog/server/src/main/kotlin/me/ahoo/wow/analytics/catalog/server/ClickHouseWarehouseCatalog.kt" to 1,
         "platform/analytics/catalog/server/src/main/kotlin/me/ahoo/wow/analytics/catalog/server/DatasetPublicationWatcher.kt" to 4,
-        "platform/console-relay/src/main/kotlin/me/ahoo/wow/platform/console/ConsoleViewStoreRoutes.kt" to 2,
         "query/query/src/main/kotlin/me/ahoo/wow/query/admission/AdaptiveQueryLimit.kt" to 1,
         "query/query/src/main/kotlin/me/ahoo/wow/query/cache/QueryCountCache.kt" to 1,
         "query/query/src/main/kotlin/me/ahoo/wow/query/dataset/QueryDatasets.kt" to 1,

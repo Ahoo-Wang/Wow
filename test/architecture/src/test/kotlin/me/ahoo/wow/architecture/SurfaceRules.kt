@@ -371,8 +371,6 @@ object SurfaceRules {
         "me.ahoo.wow.kernel.schedule.JobState" to "aggregate state of a declared schedule job",
         // :http
         "me.ahoo.wow.http.WowHttpOptions" to "HTTP route options configured by a host",
-        "me.ahoo.wow.http.bff.FederatedDatasetBffOptions" to "options for mounting the federated dataset BFF routes",
-        "me.ahoo.wow.http.bff.federatedDatasetBffRoutes" to "router function mounting the federated dataset BFF",
         "me.ahoo.wow.http.caller.CallerResolver" to "bean an application provides to authenticate HTTP callers",
         "me.ahoo.wow.http.caller.PublicCallers" to
             "bean resolving and checking public-port callers for custom controllers and filters",
@@ -396,7 +394,6 @@ object SurfaceRules {
         // :spring-boot
         "me.ahoo.wow.spring.boot.WowAutoConfiguration" to "core Spring Boot auto-configuration",
         "me.ahoo.wow.spring.boot.config.DevelopmentMode" to "bean reporting whether the host runs in development mode",
-        "me.ahoo.wow.spring.boot.http.DatasetBffAutoConfiguration" to "auto-configuration for federated dataset BFF",
         "me.ahoo.wow.spring.boot.node.ServiceNodeListener" to "lifecycle listener bean notified on ServiceNode events",
         "me.ahoo.wow.spring.boot.observability.HealthAutoConfiguration" to "auto-configuration for Wow Actuator health",
         "me.ahoo.wow.spring.boot.observability.NodeSamplerAutoConfiguration" to "auto-configuration for node sampling",

@@ -142,7 +142,7 @@ The longest path that matches wins, and covers what is under it. Where a source 
 | `backends/kafka` | 04, 08 |
 | `backends/clickhouse` | 04, 08, 11, its README |
 | `backends/elasticsearch` | 03, 05, its README |
-| `edge/http` | 05; `caller`: 10; `ops`: 04; `bff`: 11 |
+| `edge/http` | 05; `caller`: 10; `ops`: 04 |
 | `edge/openapi` | 05 |
 | `edge/client` | 05, 08 |
 | `edge/cosec` | 10 |
