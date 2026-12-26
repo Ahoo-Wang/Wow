@@ -198,7 +198,7 @@ class ClickHouseMetadataProfileIntegrationTest {
                         val statements = ClientStatements(c0)
                         statements.snapshot("lock_db", listOf("shop__order__state"))
                             .columns("shop__order__state").assert().isNotEmpty()
-                        statements.stateRows("lock_db", "shop__order__state", listOf(ref)).assert().isEmpty()
+                        statements.stateRowsOf("lock_db", "shop__order__state", listOf(ref)).assert().isEmpty()
                         (ClickHouseExecutor(c0).lookupTable("lock_db", "shop__order__state") as ObjectLookup.Present)
                             .value.columns.assert().isNotEmpty()
                     }
@@ -208,7 +208,7 @@ class ClickHouseMetadataProfileIntegrationTest {
                         statements.snapshot("lock_db", listOf("shop__order__state"))
                             .columns("shop__order__state").assert().isNotEmpty()
                         val stateErr = assertThrows<Exception> {
-                            runBlocking { statements.stateRows("lock_db", "shop__order__state", listOf(ref)) }
+                            runBlocking { statements.stateRowsOf("lock_db", "shop__order__state", listOf(ref)) }
                         }
                         ClickHouseFailures.codeOf(stateErr).assert().isEqualTo(SETTING_CONSTRAINT_VIOLATION_CODE)
                         val execErr = assertThrows<Exception> {

@@ -47,7 +47,7 @@ class AggregateSinkOptions @InternalWowApi constructor(
  * - [ddl]: whether it creates, validates or leaves its tables ([Ddl]).
  * - [batchSize]: the most records one `INSERT` carries.
  * - [maxBatchBytes]: the most UTF-8 bytes one `INSERT`'s `JSONEachRow` body carries before splitting; a single record
- *   larger than this still inserts on its own.
+ *   larger than this still inserts on its own. An access walk holds as many bytes of the rows it stamps, and one row.
  * - [insertInterval]: the least time between the starts of two inserts of one aggregate type's Sink on a node, unless
  *   [batchSize] records are waiting ([me.ahoo.wow.spi.sink.Sink.minWriteInterval]); zero inserts as often as one
  *   returns.

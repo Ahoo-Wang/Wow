@@ -16,6 +16,7 @@ package me.ahoo.wow.clickhouse.sink
 import com.clickhouse.client.api.Client
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.clickhouse.sink.SinkFixtures.ORDER
 import me.ahoo.wow.clickhouse.sink.SinkFixtures.recordOf
 import me.ahoo.wow.manifest.AccessAttributeManifest
@@ -29,9 +30,13 @@ import me.ahoo.wow.tck.containers.WowContainers
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
+import tools.jackson.databind.node.ObjectNode
+import java.io.OutputStream
 import java.math.BigDecimal
+import java.time.temporal.ChronoUnit
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.random.Random
 
 /**
  * End-to-end ClickHouse verification of R7 access-walk synchronization: re-stamping an aggregate's access attributes
@@ -203,11 +208,12 @@ class ClickHouseAccessWalkIntegrationTest {
         sink.write(listOf(record))
         val table = "`$database`.`shop__order__state`"
         val statements = ClientStatements(client)
-        val read = statements.stateRows(database, "shop__order__state", listOf(ref))
-        val slowEarlierVersion =
-            ClickHouseAccessStamps.prepareUpdates(ORDER, read, listOf(AccessStamp(ref, us, 7, 5, 1, 8))).single()
-        val slowEarlierEpoch =
-            ClickHouseAccessStamps.prepareUpdates(ORDER, read, listOf(AccessStamp(ref, us, 9, 1, 1, 10))).single()
+        val read = statements.stateRowsOf(database, "shop__order__state", listOf(ref))
+        fun stampedRow(stamp: AccessStamp) =
+            ClickHouseAccessStamps.StampGroup(ORDER, mapOf(ref to listOf(stamp)), maxBytes = Int.MAX_VALUE)
+                .apply { take(read.single().deepCopy()) }.rows.single()
+        val slowEarlierVersion = stampedRow(AccessStamp(ref, us, 7, 5, 1, 8))
+        val slowEarlierEpoch = stampedRow(AccessStamp(ref, us, 9, 1, 1, 10))
 
         sink.stamp(AccessStamp(ref, eu, asOf = 9, epoch = 2, from = 1, until = 10)).assert().isEqualTo(1)
         statements.insert(table, "slow-stamp-earlier-version") { it.write(slowEarlierVersion.bytes) }
@@ -323,8 +329,75 @@ class ClickHouseAccessWalkIntegrationTest {
         current.getString("access_department").assert().isEqualTo("legal")
         current.getString("access_region").assert().isEqualTo("apac")
         // Empty ref lookup returns empty list without querying ClickHouse.
-        ClientStatements(client).stateRows(database, "shop__order__state", emptyList()).assert().isEmpty()
+        ClientStatements(client).stateRowsOf(database, "shop__order__state", emptyList()).assert().isEmpty()
     }
+
+    /** Records whether each read of `_state` took every row, and counts the inserts of stamps. */
+    private class WalkStatements(private val real: ClickHouseStatements) : ClickHouseStatements by real {
+        val reads = mutableListOf<Boolean>()
+        var stampInserts = 0
+
+        override suspend fun stateRows(
+            database: String,
+            name: String,
+            refs: Collection<AggregateRef>,
+            take: (ObjectNode) -> Boolean,
+        ): Boolean = real.stateRows(database, name, refs, take).also { reads += it }
+
+        override suspend fun insert(table: String, token: String, write: (OutputStream) -> Unit) {
+            real.insert(table, token, write)
+            if (token.startsWith("stamp:")) stampInserts++
+        }
+    }
+
+    /**
+     * #10807: a walk whose rows weigh more than `maxBatchBytes` closes its reads of `_state` midway and inserts what
+     * they took. The client has one connection, which a read closed early must give back: the insert that follows, the
+     * next read and the queries after the walk all wait for it.
+     */
+    @Test
+    fun `a walk of more bytes than one group holds stamps every row and gives its only connection back`(): Unit =
+        runTest {
+            val sales = mapOf("owner" to "owner-1", "space" to null, "department" to "sales")
+            val legal = mapOf("owner" to "owner-1", "space" to null, "department" to "legal")
+            // Text that hardly compresses, so that the server still sends when a read stops.
+            val random = Random(10_807)
+            val records = (10..21).map {
+                val note = random.nextBytes(NOTE_BYTES).toHexString()
+                val state = """{"status":"CREATED","note":"$note","quantity":1}"""
+                recordOf(id = "order-$it", state = state, access = sales)
+            }
+            val stamps = records.map { AccessStamp(it.ref, legal, asOf = 1, epoch = 1, from = 1, until = 2) }
+            sinks().sinkOf("shop", "order").write(records)
+
+            clientBuilder().setMaxConnections(
+                1
+            ).setConnectionRequestTimeout(10, ChronoUnit.SECONDS).build().use { one ->
+                val statements = WalkStatements(ClientStatements(one))
+                val threeRows = ClickHouseRows.rowBytes(records.first(), history = false).toInt() * 3
+                val sink = ClickHouseSinks(
+                    statements,
+                    manifest(AccessAttributeManifest("department", AccessAttributeManifest.Type.STRING)),
+                    ClickHouseSinkOptions(database = database, maxBatchBytes = threeRows),
+                ).sinkOf("shop", "order")
+
+                sink.stampAll(stamps).assert().isEqualTo(records.size)
+                // A group takes three rows or four, so of twelve at least two reads are cut short.
+                statements.reads.count { tookAll -> !tookAll }.assert().isGreaterThanOrEqualTo(2)
+                statements.stampInserts.assert().isGreaterThanOrEqualTo(3)
+
+                val rows = statements.stateRowsOf(database, "shop__order__state", records.map { it.ref })
+                    .associateBy { it.get("aggregate_id").stringValue() }
+                rows.size.assert().isEqualTo(records.size)
+                records.forEach { record ->
+                    val row = rows.getValue(record.ref.id)
+                    row.get("access").stringValue().assert().isEqualTo(AccessValues.text(legal))
+                    row.get("state").assert().isEqualTo(ClickHouseRows.rowOf(record, history = false).get("state"))
+                }
+                one.queryAll("SELECT 1 AS n").single().getLong("n").assert().isEqualTo(1L)
+                sink.stampAll(stamps).assert().isEqualTo(0)
+            }
+        }
 
     private fun departmentOf(id: String): String = row(
         "SELECT access_department FROM $database.shop__order__state FINAL WHERE aggregate_id = '$id'",
@@ -348,13 +421,28 @@ class ClickHouseAccessWalkIntegrationTest {
     private companion object {
         val databases = AtomicInteger()
 
-        val client: Client by lazy {
+        /** Half the characters of a state's note, enough for twelve rows to fill several blocks of a response. */
+        const val NOTE_BYTES = 128 * 1024
+
+        val client: Client by lazy { clientBuilder().build() }
+
+        fun clientBuilder(): Client.Builder {
             val container = WowContainers.clickHouse
-            Client.Builder()
+            return Client.Builder()
                 .addEndpoint(container.httpUrl)
                 .setUsername(container.username)
                 .setPassword(container.password)
-                .build()
         }
     }
+}
+
+/** The current `_state` rows of [refs], read whole. */
+internal suspend fun ClickHouseStatements.stateRowsOf(
+    database: String,
+    name: String,
+    refs: Collection<AggregateRef>,
+): List<ObjectNode> {
+    val rows = ArrayList<ObjectNode>()
+    stateRows(database, name, refs) { rows.add(it) }.assert().isTrue()
+    return rows
 }

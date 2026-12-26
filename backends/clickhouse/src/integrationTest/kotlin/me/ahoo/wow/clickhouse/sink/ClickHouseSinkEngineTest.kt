@@ -91,14 +91,14 @@ class ClickHouseSinkEngineTest {
         val statements = ClientStatements(client)
         statements.snapshot(database, listOf(schema.stateEvents))
             .columns(schema.stateEvents).map { it.name }.assert().contains("access_as_of")
-        statements.stateRows(database, schema.state, listOf(recordOf().ref)).single()
+        statements.stateRowsOf(database, schema.state, listOf(recordOf().ref)).single()
             .get("access_as_of").intValue().assert().isEqualTo(1)
 
         // Dropped once more, they are filled by the replay of a commit the history's deduplication window still holds.
         execute("DROP VIEW $database.${schema.stateView}")
         execute("DROP TABLE $database.${schema.state}")
         sinks().sinkOf("shop", "order").write(listOf(recordOf()))
-        statements.stateRows(database, schema.state, listOf(recordOf().ref)).assert().hasSize(1)
+        statements.stateRowsOf(database, schema.state, listOf(recordOf().ref)).assert().hasSize(1)
     }
 
     @Test

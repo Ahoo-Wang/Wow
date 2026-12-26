@@ -16,6 +16,7 @@ package me.ahoo.wow.clickhouse.sink
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.clickhouse.ClickHouseClients
 import me.ahoo.wow.clickhouse.ClickHouseColumn
@@ -189,34 +190,69 @@ class ClickHouseSink internal constructor(
 
     override suspend fun stamp(stamp: AccessStamp): Int = stampAll(listOf(stamp))
 
+    /**
+     * Stamps the rows of [stamps] one group at a time ([stampSome]), so the heap holds [maxBatchBytes] and one row of
+     * them whatever their states weigh, and a write waiting to insert goes between two groups. A group that fails ends
+     * the call: the rows of the groups before it stay stamped, and a retry passes over them.
+     */
     override suspend fun stampAll(stamps: List<AccessStamp>): Int {
         if (stamps.isEmpty()) {
             return 0
         }
         ClickHouseAccessStamps.validate(schema.type, stamps)
-        val active = stamps.filter { it.from < it.until }
-        if (active.isEmpty()) {
+        val byRef = stamps.filter { it.from < it.until }.groupBy { it.ref }
+        if (byRef.isEmpty()) {
             return 0
         }
         prepare()
-        val table = schema.qualified(schema.state)
-        val refs = active.mapTo(LinkedHashSet(active.size)) { it.ref }
-        return inserting.withLock {
-            val current = onTables { statements.stateRows(schema.database, schema.state, refs) }
-            val updates = ClickHouseAccessStamps.prepareUpdates(schema.type, current, active)
-            if (updates.isEmpty()) {
-                return@withLock 0
+        val pending = LinkedHashSet(byRef.keys)
+        var written = 0
+        var ask = minOf(pending.size, batchSize)
+        while (pending.isNotEmpty()) {
+            val step = inserting.withLock { stampSome(pending, byRef, ask) }
+            written += step.written
+            ask = when {
+                !step.tookAll -> maxOf(1, step.written)
+                step.written == 0 || step.bytes <= maxBatchBytes / 2L -> minOf(batchSize, ask * 2)
+                else -> ask
             }
-            ClickHouseRows.forEachBatch(updates, batchSize, maxBatchBytes, { it.bytes.size.toLong() }) { chunk ->
-                val token = ClickHouseAccessStamps.tokenOf(chunk, clock(), stampSeq.incrementAndGet(), instanceId)
-                onTables {
-                    statements.insert(table, token) { output ->
-                        chunk.forEach { output.write(it.bytes) }
-                    }
+        }
+        return written
+    }
+
+    private class StampStep(val written: Int, val bytes: Long, val tookAll: Boolean)
+
+    /**
+     * Stamps one group: up to [ask] of [pending], as many as [maxBatchBytes] hold, by their stamps in [byRef]. Removes
+     * from [pending] those it is done with and returns what it wrote so [stampAll] can adapt the next ask size (closing
+     * a cut-short HTTP read still drains the rest of that statement's response, so shrinking [ask] after a cut avoids
+     * repeated full drains on wide states).
+     *
+     * Relies on the documented sharding rule (`sipHash64(tenant_id, aggregate_id)`): `_state` holds at most one `FINAL`
+     * row per aggregate, so an accepted row completes that aggregate. A read that took every row is done with all it
+     * asked for, aggregates without a row included; one cut short is done only with the aggregates accepted into the
+     * group (at least one, since an empty group always accepts its first row). The rows are inserted after the read is
+     * closed, so a stamp holds one connection at a time.
+     */
+    private suspend fun stampSome(
+        pending: MutableSet<AggregateRef>,
+        byRef: Map<AggregateRef, List<AccessStamp>>,
+        ask: Int,
+    ): StampStep {
+        val asked = pending.take(ask)
+        val group = ClickHouseAccessStamps.StampGroup(schema.type, byRef, maxBatchBytes)
+        val tookAll = onTables { statements.stateRows(schema.database, schema.state, asked, group::take) }
+        val table = schema.qualified(schema.state)
+        ClickHouseRows.forEachBatch(group.rows, batchSize, maxBatchBytes, { it.bytes.size.toLong() }) { chunk ->
+            val token = ClickHouseAccessStamps.tokenOf(chunk, clock(), stampSeq.incrementAndGet(), instanceId)
+            onTables {
+                statements.insert(table, token) { output ->
+                    chunk.forEach { output.write(it.bytes) }
                 }
             }
-            updates.size
         }
+        pending -= if (tookAll) asked.toSet() else group.read
+        return StampStep(group.rows.size, group.bytes, tookAll)
     }
 
     private suspend fun <T> onTables(statement: suspend () -> T): T = try {
