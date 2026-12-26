@@ -425,6 +425,17 @@ object SurfaceRules {
     )
 
     private val LEVELS = listOf("@WowSpi", "@InternalWowApi", "@ExperimentalWowApi")
+    private val ANNOTATION_LINE = Regex("""^(?:@[A-Za-z_][\w.:]*(?:\([^)]*\))?\s*)+(?://.*)?$""")
+
+    private fun leadingAnnotations(lines: List<String>, index: Int): List<String> =
+        lines.subList(0, index).asReversed()
+            .map(String::trim)
+            .takeWhile { line ->
+                line.startsWith("/**") ||
+                    line.startsWith("*") ||
+                    (!line.startsWith("@file:") && ANNOTATION_LINE.matches(line))
+            }
+            .filter { it.startsWith("@") }
 
     /**
      * The public top-level declarations of [LEVELED]'s sources that carry no level, outside [APPLICATION_API], as
@@ -445,12 +456,7 @@ object SurfaceRules {
                 lines.forEachIndexed { index, line ->
                     val match = TOP_LEVEL.find(line) ?: return@forEachIndexed
                     val inline = LEVELS.any { it in line.substring(0, match.groups[1]!!.range.first) }
-                    val annotations = lines.subList(0, index).asReversed()
-                        .takeWhile {
-                            !TOP_LEVEL.containsMatchIn(it) &&
-                                (it.startsWith("@") || it.startsWith(" *") || it.startsWith("/**"))
-                        }
-                        .filter { it.startsWith("@") }
+                    val annotations = leadingAnnotations(lines, index)
                     if (inline || annotations.any { annotation -> LEVELS.any(annotation::startsWith) }) {
                         return@forEachIndexed
                     }
@@ -499,10 +505,7 @@ object SurfaceRules {
                 val trimmed = line.trim()
                 val match = TOP_LEVEL.find(trimmed) ?: return@mapIndexedNotNull null
                 val prefix = trimmed.substring(0, match.groups[1]!!.range.first)
-                val annotations = lines.subList(0, index).asReversed()
-                    .map(String::trim)
-                    .takeWhile { it.startsWith("@") || it.startsWith("*") || it.startsWith("/**") }
-                    .filter { it.startsWith("@") }
+                val annotations = leadingAnnotations(lines, index)
                 val hasInternal = "@InternalWowApi" in prefix || annotations.any { it.startsWith("@InternalWowApi") }
                 val hasPublicLevel = PUBLIC_LEVELS.any { level ->
                     level in prefix || annotations.any { it.startsWith(level) }
