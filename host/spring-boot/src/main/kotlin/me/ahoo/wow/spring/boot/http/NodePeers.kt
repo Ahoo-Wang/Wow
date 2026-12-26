@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.spring.boot.http
 
+import kotlinx.coroutines.Dispatchers
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.client.CommandClient
 import me.ahoo.wow.client.EndpointResolver
@@ -31,11 +32,13 @@ import me.ahoo.wow.runtime.client.InProcessCommandClient
 import me.ahoo.wow.runtime.contract.ContractDirectory
 import me.ahoo.wow.spi.call.CommandCaller
 import me.ahoo.wow.spi.id.GlobalIdGenerator
+import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.peer.PeerDiscovery
 import me.ahoo.wow.spring.boot.WowAutoConfiguration
 import me.ahoo.wow.spring.boot.WowAutoConfiguration.Companion.PEER_HTTP_CLIENT
 import me.ahoo.wow.spring.boot.WowProperties
+import me.ahoo.wow.spring.boot.node.HostFatals
 import me.ahoo.wow.spring.boot.node.NodeIdentity
 import me.ahoo.wow.spring.boot.node.NodeModels.Companion.serviceOf
 import me.ahoo.wow.spring.boot.transport.PortProviders.Companion.configured
@@ -73,9 +76,14 @@ internal class NodePeers {
         discoveries: ObjectProvider<PeerDiscovery>,
         environment: Environment,
         context: ApplicationContext,
+        fatals: HostFatals,
     ): EndpointResolver = PeerEndpoints.of(
         properties,
-        PeerDiscoveries.load(context.classLoader, discoveries.orderedStream().toList()),
+        PeerDiscoveries.load(
+            context.classLoader,
+            discoveries.orderedStream().toList(),
+            Dispatchers.IO + fatals.contextOf(ObservedEvent.Fatal.Component.NODE, "peer-discovery"),
+        ),
         ProviderSettingsSource(environment),
         contracts.localContexts,
         { peer -> serviceOf(contracts, peer) },

@@ -33,10 +33,12 @@ import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.NodeAddress
 import me.ahoo.wow.runtime.wait.OriginResolver
 import me.ahoo.wow.runtime.wait.SignalSender
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.ObservedEvent.SignalDropped.Reason
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.wait.Origin
+import java.io.IOException
 import java.net.ConnectException
 import java.net.URI
 import java.net.UnknownHostException
@@ -94,6 +96,10 @@ import java.time.Duration as JavaDuration
  *
  * An origin's queue goes away after [HttpSignalSenderOptions.idleTimeout] without signals, so the origins of nodes long
  * gone do not accumulate. [close] stops sending; what is queued or not yet sent then is dropped.
+ *
+ * Any failure to resolve an origin or to send to it drops signals as above, an [Error] included. A fatal one
+ * ([Fatals.fatalIn]) is thrown on instead, to the handler of the context the sender runs in: the batch that met it, and
+ * the queue of an origin whose loop it ended, are dropped, and the origin's next signal opens a new queue.
  *
  * Every signal names this node's [service] in `Wow-Service`, whether its origin is a node of this
  * service or of another one, the origin of a wait that crossed into this one: the signal entry takes a signal from a
@@ -213,7 +219,7 @@ class HttpSignalSender(
         private var cachedEndpoint: CachedEndpoint? = null
 
         init {
-            scope.launch { run() }
+            scope.launch { sending() }
         }
 
         /** Returns the validated signal endpoint URI for [address], caching the latest endpoint atomically. */
@@ -228,6 +234,23 @@ class HttpSignalSender(
             val created = InternalHttp.uri(address, InternalHttp.SIGNALS_PATH)
             cachedEndpoint = CachedEndpoint(address, created)
             return created
+        }
+
+        /**
+         * [run]s the outbox. One that ends otherwise than idle, as on a fatal error, leaves the origins and drops what
+         * it holds, so that no signal waits in a queue nothing sends from.
+         */
+        private suspend fun sending() {
+            var idled = false
+            try {
+                run()
+                idled = true
+            } finally {
+                if (!idled) {
+                    outboxes.remove(origin, this)
+                    queue.cancel()
+                }
+            }
         }
 
         private suspend fun run() {
@@ -282,6 +305,7 @@ class HttpSignalSender(
             return batch
         }
 
+        @Suppress("ThrowsCount") // Each rethrow settles what it holds first.
         private suspend fun dispatch(batch: List<Pending>) {
             try {
                 permits.acquire()
@@ -289,16 +313,25 @@ class HttpSignalSender(
                 dropClosed(origin, batch)
                 throw cancelled
             }
-            val started = AtomicBoolean(false)
-            scope.launch {
-                started.set(true)
-                try {
-                    deliver(this@Outbox, batch)
-                } finally {
-                    permits.release()
+            val settled = AtomicBoolean(false)
+            val delivery = try {
+                scope.launch {
+                    if (!settled.compareAndSet(false, true)) return@launch
+                    try {
+                        deliver(this@Outbox, batch)
+                    } finally {
+                        permits.release()
+                    }
                 }
-            }.invokeOnCompletion {
-                if (!started.get()) {
+            } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
+                if (settled.compareAndSet(false, true)) {
+                    permits.release()
+                    dropClosed(origin, batch)
+                }
+                throw failure
+            }
+            delivery.invokeOnCompletion {
+                if (settled.compareAndSet(false, true)) {
                     permits.release()
                     dropClosed(origin, batch)
                 }
@@ -322,9 +355,9 @@ class HttpSignalSender(
         val address = try {
             currentCoroutineContext().ensureActive()
             resolveOrigin(outbox.origin)
-        } catch (cancelled: CancellationException) {
+        } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
             dropClosed(outbox.origin, live)
-            throw cancelled
+            throw failure
         }
         if (address == null) {
             dropUnresolved(outbox.origin, live, "its origin could not be resolved")
@@ -335,15 +368,15 @@ class HttpSignalSender(
             dropUnresolved(outbox.origin, live, "its resolved address is not a host and a port")
             return
         }
-        when (val sent = post(uri, address, encodeLive(live), latest - now)) {
+        when (val sent = post(outbox.origin, uri, address, live, latest - now)) {
             is Sent.Answered -> answered(outbox, address, live, sent.status, attempt, latest)
             is Sent.Failed -> if (sent.failure.isTransient()) {
                 if (!sent.failure.isStreamLimit()) {
                     origins.unreachable(outbox.origin, address)
                 }
-                retry(outbox, live, attempt, latest, Reason.FAILED, sent.failure.toString())
+                retry(outbox, live, attempt, latest, Reason.FAILED, detailOf(sent.failure))
             } else {
-                live.forEach { drop(outbox.origin, it.signal, Reason.FAILED, sent.failure.toString()) }
+                live.forEach { drop(outbox.origin, it.signal, Reason.FAILED, detailOf(sent.failure)) }
             }
         }
     }
@@ -380,12 +413,13 @@ class HttpSignalSender(
         return ClusterCodec.encodeSignals(signals)
     }
 
-    @Suppress("TooGenericExceptionCaught") // Resolver failures drop the signal cleanly rather than killing the outbox.
+    @Suppress("TooGenericExceptionCaught") // Resolver failures drop the signal cleanly; a fatal error is thrown on.
     private suspend fun resolveOrigin(origin: Origin): String? = try {
         origins.resolve(origin)
     } catch (cancelled: CancellationException) {
         throw cancelled
-    } catch (failure: Exception) {
+    } catch (failure: Throwable) {
+        Fatals.fatalIn(failure)?.let { throw it }
         logger.debug(failure) { "Resolving ${origin.node} of ${origin.service} failed." }
         null
     }
@@ -406,13 +440,27 @@ class HttpSignalSender(
                     "$address refused a batch of ${live.size} signals as malformed (HTTP $status): sending " +
                         "each alone, so that one it cannot read costs only itself."
                 }
-                live.forEach { deliver(outbox, listOf(it)) }
+                for (index in live.indices) {
+                    try {
+                        deliver(outbox, listOf(live[index]))
+                    } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
+                        if (index + 1 < live.size) {
+                            dropClosed(outbox.origin, live.subList(index + 1, live.size))
+                        }
+                        throw failure
+                    }
+                }
             }
 
             status == CONTENT_TOO_LARGE && live.size > 1 -> {
                 logger.debug { "$address refused a batch of ${live.size} signals as too large: halving it." }
                 val half = live.size / 2
-                deliver(outbox, live.subList(0, half))
+                try {
+                    deliver(outbox, live.subList(0, half))
+                } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
+                    dropClosed(outbox.origin, live.subList(half, live.size))
+                    throw failure
+                }
                 deliver(outbox, live.subList(half, live.size))
             }
 
@@ -458,12 +506,26 @@ class HttpSignalSender(
     private sealed interface Sent {
         class Answered(val status: Int) : Sent
 
-        class Failed(val failure: Exception) : Sent
+        class Failed(val failure: Throwable) : Sent
     }
 
-    /** The answer from [address] ([uri]) to [body], given [timeoutMillis], or the failure of the request. */
+    /**
+     * What a drop says of [failure]: a transport's own [IOException] as it is, anything else by its class alone, as
+     * its message may quote what the signals hold.
+     */
+    private fun detailOf(failure: Throwable): String =
+        if (failure is IOException) failure.toString() else failure.javaClass.name
+
+    /** The answer from [address] ([uri]) to [live], given [timeoutMillis], or the failure of the request. */
     @Suppress("TooGenericExceptionCaught") // Whatever fails a request is retried or drops its signals.
-    private suspend fun post(uri: URI, address: String, body: ByteArray, timeoutMillis: Long): Sent = try {
+    private suspend fun post(
+        origin: Origin,
+        uri: URI,
+        address: String,
+        live: List<Pending>,
+        timeoutMillis: Long,
+    ): Sent = try {
+        val body = encodeLive(live)
         val timeout = timeoutMillis.milliseconds
         val builder = HttpRequest.newBuilder(uri)
             .timeout(JavaDuration.ofMillis(timeoutMillis))
@@ -479,7 +541,11 @@ class HttpSignalSender(
         Sent.Answered(response.statusCode())
     } catch (cancelled: CancellationException) {
         throw cancelled
-    } catch (failure: Exception) {
+    } catch (failure: Throwable) {
+        Fatals.fatalIn(failure)?.let {
+            dropClosed(origin, live)
+            throw it
+        }
         Sent.Failed(failure)
     }
 

@@ -17,7 +17,8 @@ import java.io.File
 
 /**
  * The background loops of `wow-runtime`, `host`, and `edge` run through `launchLoop` or `launchWorker`
- * (`health/NodeLoops.kt`, RT-5), which make a loop's end the node's liveness: no loop of the node ends unseen.
+ * (`health/NodeLoops.kt`, RT-5), which make a loop's end the node's liveness: no loop of the node ends unseen. Those of
+ * `wow-query`, which the runtime is not under, are listed here, each with why it may run as a `while` of its own.
  *
  * - [unboundedLoops]: a `while (true)` or `while (isActive)` (of the scope or the coroutine context) appears only in
  *   the functions of [BOUNDED], each a loop that ends of itself, and not a background loop of the node. A new
@@ -28,15 +29,16 @@ import java.io.File
  *   record its end.
  */
 object BackgroundLoopRules {
-    /** Projects governed by background-loop and scope-handler discipline: runtime, host, and edge modules. */
+    /** Projects governed by background-loop and scope-handler discipline: runtime, query, host, and edge modules. */
     val PROJECTS: List<WowProject> = with(ArchitectureRules) {
-        listOf(RUNTIME, SPRING_BOOT, HTTP, CLIENT, COSEC, OBSERVABILITY, OPENAPI)
+        listOf(RUNTIME, QUERY, SPRING_BOOT, HTTP, CLIENT, COSEC, OBSERVABILITY, OPENAPI)
     }
 
     private const val RUNTIME = "core/runtime/src/main/kotlin/me/ahoo/wow/runtime"
     private const val HTTP = "edge/http/src/main/kotlin/me/ahoo/wow/http"
     private const val CLIENT = "edge/client/src/main/kotlin/me/ahoo/wow/client"
     private const val HOST = "host/spring-boot/src/main/kotlin/me/ahoo/wow/spring/boot"
+    private const val QUERY = "query/query/src/main/kotlin/me/ahoo/wow/query"
 
     /** The `while`s of a loop that never ends of its own condition. */
     private val UNBOUNDED = Regex(
@@ -91,6 +93,20 @@ object BackgroundLoopRules {
             "a compare-and-set retried until the pool's active count increments or sees evicted",
         ("$HTTP/internal/HttpSignalSender.kt" to "run") to
             "one per-origin signal outbox drain that exits once idle for idleTimeout",
+        ("$QUERY/admission/AdaptiveQueryLimit.kt" to "start") to
+            "the adaptive limits' evaluation until close: non-fatal failures logged, fatals handled by HostFatals",
+        ("$QUERY/admission/QueryBulkhead.kt" to "awaitPermit") to "one query's wait for a permit, up to maxWait",
+        ("$QUERY/admission/QueryBulkhead.kt" to "enqueue") to
+            "a compare-and-set retried until the query is queued or the queue is full",
+        ("$QUERY/aggregation/DateBuckets.kt" to "after") to "a walk back to the first bucket after a start",
+        ("$QUERY/backend/QueryStreams.kt" to "chunks") to "one caller-collected stream until its rows or limit end",
+        ("$QUERY/dataset/ExpiringSingleFlight.kt" to "get") to "one caller's read, again until a load answers it",
+        ("$QUERY/dataset/QueryDatasets.kt" to "resolveLineage") to
+            "one resolution, again while the datasets change under it",
+        ("$QUERY/dataset/QueryDatasets.kt" to "mutate") to
+            "one change, again while the lineage changes under it",
+        ("$QUERY/schema/QueryModelSchemaProvider.kt" to "shared") to
+            "one caller's schema load, its own or the one in flight",
     )
 
     /**
@@ -116,9 +132,11 @@ object BackgroundLoopRules {
         "$HTTP/bff/FederatedDatasetBff.kt" to "standalone route default; host passes RoutesScope (`fatals.contextOf`)",
         "$HTTP/internal/InternalRoutes.kt" to "standalone route default; host passes RoutesScope (`fatals.contextOf`)",
         "$HTTP/internal/HttpSignalSender.kt" to
-            "per-origin signal outbox scope bounded by idleTimeout and closed with sender",
+            "per-origin signal outbox scope, closed with sender; host passes `HostFatals.contextOf(NODE, \"signals\")`",
         "$HOST/http/PeerDiscoveries.kt" to
-            "PeerDiscovery SPI on-demand DNS lookup scope (bounded by lookupTimeout, closed on stop; no background loop)",
+            "on-demand DNS lookup scope, no background loop; host passes `HostFatals.contextOf(NODE, ..)`",
+        "$QUERY/admission/AdaptiveQueryLimit.kt" to
+            "the adaptive limits' scope, closed with them; HostFatals passes `contextOf(NODE, \"query-limits\")`",
     )
 
     /** The unbounded `while`s outside [BOUNDED] (or every one, [listedToo]), as `file:line: function`. */

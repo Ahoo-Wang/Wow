@@ -13,6 +13,9 @@
 
 package me.ahoo.wow.analytics.catalog.server
 
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -49,6 +52,7 @@ import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.test.answeringCommandClient
 import me.ahoo.wow.test.routeCall
 import org.junit.jupiter.api.Test
+import org.slf4j.LoggerFactory
 import tools.jackson.databind.node.ObjectNode
 import java.io.IOException
 import java.math.BigDecimal
@@ -175,6 +179,30 @@ class DatasetReferenceActionsTest {
             .fields.single().commands.assert().isEmpty()
         actions(manifest = { manifest() }).actionsOf("shop.invoices", caller)!!
             .fields.single().commands.assert().isEmpty()
+    }
+
+    @Test
+    fun `a Manifest that cannot be read is warned of without what the peer said`(): Unit = runBlocking {
+        val marker = "SECRETTOKEN4711"
+        val logger = LoggerFactory.getLogger(DatasetReferenceActions::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        try {
+            listOf(
+                IOException(marker) to "(java.io.IOException)",
+                WowProblemException("wow.peer.unavailable", 503, RetryAdvice.NONE, null, marker) to
+                    "(wow.peer.unavailable, HTTP 503)",
+            ).forEach { (failure, reason) ->
+                appender.list.clear()
+                actions(manifest = { throw failure }).actionsOf("shop.invoices", caller)!!
+                    .fields.single().commands.assert().isEmpty()
+                val warning = appender.list.single()
+                warning.formattedMessage.assert().contains("crm", reason).doesNotContain(marker)
+                warning.throwableProxy.assert().isNull()
+            }
+        } finally {
+            logger.detachAppender(appender)
+        }
     }
 
     @Test

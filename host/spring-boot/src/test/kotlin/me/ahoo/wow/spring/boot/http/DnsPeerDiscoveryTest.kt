@@ -36,6 +36,7 @@ import me.ahoo.wow.spi.peer.PeerDiscoveryConfig
 import me.ahoo.wow.spi.peer.PeerTargets
 import me.ahoo.wow.spring.boot.BANK
 import me.ahoo.wow.spring.boot.WowProperties
+import me.ahoo.wow.spring.boot.node.HostFatals
 import me.ahoo.wow.spring.boot.node.NodeModels
 import me.ahoo.wow.spring.boot.transport.providerSettings
 import org.junit.jupiter.api.Test
@@ -382,6 +383,7 @@ class DnsPeerDiscoveryTest {
                 beans.getBeanProvider(PeerDiscovery::class.java),
                 environment,
                 StaticApplicationContext(),
+                HostFatals(),
             )
             resolver.resolveAll("mail", Port.INTERNAL).assert()
                 .containsExactly(URI.create("http://mail-service.internal:9090"))
@@ -395,6 +397,7 @@ class DnsPeerDiscoveryTest {
                 StaticListableBeanFactory().getBeanProvider(PeerDiscovery::class.java),
                 environment,
                 StaticApplicationContext(),
+                HostFatals(),
             )
             dns.reaches("mail", Port.INTERNAL).assert().isTrue()
         }

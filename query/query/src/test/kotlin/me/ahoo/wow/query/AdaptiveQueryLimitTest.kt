@@ -14,6 +14,7 @@
 package me.ahoo.wow.query
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -389,6 +390,66 @@ class AdaptiveQueryLimitTest {
             start()
             close()
         }
+    }
+
+    @Test
+    fun `an error that is not fatal should be logged and leave the other limits and periods to be evaluated`() {
+        var samples = 0
+        val failing = AdaptiveQueryLimit(
+            QueryBulkhead("broken", 2),
+            WritePressure {
+                samples++
+                throw NotImplementedError("no sample")
+            },
+        )
+        var others = 0
+        val other = AdaptiveQueryLimit(
+            QueryBulkhead("main", 8),
+            WritePressure {
+                others++
+                CALM
+            },
+        )
+        val dispatcher = StandardTestDispatcher()
+        val scope = TestScope(dispatcher)
+        AdaptiveQueryLimits(listOf(failing, other), 1.seconds, dispatcher).use { limits ->
+            limits.start()
+            scope.advanceTimeBy(2.seconds + 1.milliseconds)
+        }
+        samples.assert().isEqualTo(2)
+        others.assert().isEqualTo(2)
+    }
+
+    @Test
+    fun `a fatal error should be thrown on, wrapped or not`() {
+        val fatal = OutOfMemoryError("sample")
+        listOf(fatal, IllegalStateException("wrapping", fatal)).forEach { failure ->
+            val limit = AdaptiveQueryLimit(QueryBulkhead("broken", 2), WritePressure { throw failure })
+            AdaptiveQueryLimits(listOf(limit)).use { limits ->
+                assertThrows<OutOfMemoryError> { limits.evaluate() }.assert().isSameAs(fatal)
+            }
+        }
+    }
+
+    @Test
+    fun `a fatal error should end the evaluations and reach the handler they are started with`() {
+        var samples = 0
+        val limit = AdaptiveQueryLimit(
+            QueryBulkhead("broken", 2),
+            WritePressure {
+                samples++
+                throw OutOfMemoryError("sample")
+            },
+        )
+        val escaped = mutableListOf<Throwable>()
+        val dispatcher = StandardTestDispatcher()
+        val scope = TestScope(dispatcher)
+        AdaptiveQueryLimits(listOf(limit), 1.seconds, dispatcher).use { limits ->
+            limits.start(CoroutineExceptionHandler { _, failure -> escaped += failure })
+            scope.advanceTimeBy(5.seconds)
+        }
+        samples.assert().isEqualTo(1)
+        escaped.single().assert().isInstanceOf(OutOfMemoryError::class.java)
     }
 
     @Test

@@ -13,16 +13,32 @@
 
 package me.ahoo.wow.http.bff
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.classic.spi.IThrowableProxy
+import ch.qos.logback.core.read.ListAppender
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.problem.RetryAdvice
+import me.ahoo.wow.api.problem.WowProblemException
+import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.slf4j.LoggerFactory
+import org.springframework.http.HttpHeaders
+import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest
 import org.springframework.mock.web.server.MockServerWebExchange
+import org.springframework.web.reactive.function.client.ClientResponse
 import org.springframework.web.reactive.function.client.WebClient
+import org.springframework.web.reactive.function.client.WebClientResponseException
 import org.springframework.web.reactive.function.server.HandlerStrategies
+import org.springframework.web.reactive.function.server.RouterFunction
 import org.springframework.web.reactive.function.server.ServerRequest
+import org.springframework.web.reactive.function.server.ServerResponse
 import reactor.core.publisher.Mono
+import tools.jackson.core.JacksonException
 import java.io.IOException
 import java.net.URI
 import java.time.Duration
@@ -92,5 +108,105 @@ class FederatedDatasetBffHardeningTest {
                 .block(Duration.ofSeconds(5))
         }
         listFatal.message.assert().isEqualTo("bff-list-oom")
+    }
+
+    @Test
+    fun `BFF directory listing redacts JacksonException response tokens at WARN`() {
+        val marker = "SECRETTOKEN4711"
+        val logger = LoggerFactory.getLogger("me.ahoo.wow.http.bff") as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        try {
+            val options = FederatedDatasetBffOptions(mapOf("live" to URI.create("http://upstream.test")))
+            val badJsonClient = WebClient.builder()
+                .exchangeFunction {
+                    Mono.just(
+                        ClientResponse.create(HttpStatus.OK)
+                            .header("Content-Type", MediaType.APPLICATION_JSON_VALUE)
+                            .body(marker)
+                            .build(),
+                    )
+                }
+                .build()
+            val request = ServerRequest.create(
+                MockServerWebExchange.from(
+                    MockServerHttpRequest.get("/wow/dataset").accept(MediaType.APPLICATION_JSON),
+                ),
+                HandlerStrategies.withDefaults().messageReaders(),
+            )
+            val response = federatedDatasetBffRoutes(options, webClient = badJsonClient)
+                .route(request).flatMap { it.handle(request) }
+                .block(Duration.ofSeconds(5))!!
+            response.statusCode().value().assert().isEqualTo(503)
+            appender.list.assert().isNotEmpty()
+            appender.list.forEach { event ->
+                event.formattedMessage.assert().doesNotContain(marker)
+                assertNoMarker(event.throwableProxy, marker)
+            }
+        } finally {
+            logger.detachAppender(appender)
+        }
+    }
+
+    @Test
+    fun `BFF directory listing warns of why an upstream failed, quoting nothing it answered`() {
+        val options = FederatedDatasetBffOptions(mapOf("live" to URI.create("http://upstream.test")))
+        val json = assertThrows<JacksonException> { WowJson.mapper.readTree(MARKER) }
+        val failures = listOf(
+            RuntimeException(MARKER, json) to "(line 1, column ",
+            WebClientResponseException.create(500, MARKER, HttpHeaders(), MARKER.toByteArray(), null) to "HTTP 500",
+            WowProblemException("wow.peer.unavailable", 503, RetryAdvice.NONE, null, MARKER) to
+                "wow.peer.unavailable, HTTP 503",
+            IllegalStateException(MARKER) to "java.lang.IllegalStateException",
+        )
+        failures.forEach { (failure, reason) ->
+            val routes = federatedDatasetBffRoutes(
+                options = options,
+                fetcher = DatasetDirectoryFetcher { _, _, _, _ -> throw failure },
+            )
+            warningOf(routes, "/wow/dataset").assert().contains("'live'", reason)
+        }
+    }
+
+    @Test
+    fun `BFF proxy warns of why an upstream failed, quoting nothing of the failure's message`() {
+        val options = FederatedDatasetBffOptions(mapOf("live" to URI.create("http://upstream.test")))
+        val client = WebClient.builder()
+            .exchangeFunction { Mono.error(IOException(MARKER)) }
+            .build()
+        val routes = federatedDatasetBffRoutes(options, webClient = client)
+        warningOf(routes, "/api/datasets/live/wow/dataset/shop/orders/query")
+            .assert().contains("'live'", "java.io.IOException")
+    }
+
+    /** Answers a GET of [path] by [routes], and the one warning logged meanwhile, which holds no [MARKER] anywhere. */
+    private fun warningOf(routes: RouterFunction<ServerResponse>, path: String): String {
+        val logger = LoggerFactory.getLogger("me.ahoo.wow.http.bff") as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        try {
+            val request = ServerRequest.create(
+                MockServerWebExchange.from(MockServerHttpRequest.get(path).accept(MediaType.APPLICATION_JSON)),
+                HandlerStrategies.withDefaults().messageReaders(),
+            )
+            routes.route(request).flatMap { it.handle(request) }.block(Duration.ofSeconds(5))
+            val warning = appender.list.single { it.level == Level.WARN }
+            warning.formattedMessage.assert().doesNotContain(MARKER)
+            assertNoMarker(warning.throwableProxy, MARKER)
+            return warning.formattedMessage
+        } finally {
+            logger.detachAppender(appender)
+        }
+    }
+
+    private fun assertNoMarker(proxy: IThrowableProxy?, marker: String) {
+        if (proxy == null) return
+        proxy.message?.assert()?.doesNotContain(marker)
+        assertNoMarker(proxy.cause, marker)
+        proxy.suppressed?.forEach { assertNoMarker(it, marker) }
+    }
+
+    private companion object {
+        const val MARKER = "SECRETTOKEN4711"
     }
 }

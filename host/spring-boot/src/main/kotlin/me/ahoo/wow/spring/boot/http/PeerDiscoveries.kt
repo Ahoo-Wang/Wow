@@ -14,7 +14,6 @@
 package me.ahoo.wow.spring.boot.http
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -34,6 +33,7 @@ import me.ahoo.wow.spi.config.configNotNull
 import me.ahoo.wow.spi.peer.PeerDiscovery
 import me.ahoo.wow.spi.peer.PeerDiscoveryConfig
 import me.ahoo.wow.spi.peer.PeerTargets
+import me.ahoo.wow.spring.boot.node.reportingFatals
 import java.io.IOException
 import java.net.URI
 import java.net.URISyntaxException
@@ -47,6 +47,7 @@ import java.util.concurrent.ConcurrentHashMap
 import javax.naming.NameNotFoundException
 import javax.naming.NamingException
 import javax.naming.directory.InitialDirContext
+import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
@@ -80,10 +81,14 @@ internal class PeerDiscoveries(
         fun normalizeType(type: String): String = type.trim().lowercase()
 
         /** Wow's discoveries, the classpath's and [beans], by normalized type, the last found of each kept. */
-        fun load(classLoader: ClassLoader?, beans: List<PeerDiscovery> = emptyList()): PeerDiscoveries {
+        fun load(
+            classLoader: ClassLoader?,
+            beans: List<PeerDiscovery> = emptyList(),
+            blocking: CoroutineContext = Dispatchers.IO,
+        ): PeerDiscoveries {
             val loader = classLoader ?: PeerDiscoveries::class.java.classLoader
             val classpath = ServiceLoader.load(PeerDiscovery::class.java, loader).toList()
-            val discoveries = (listOf(DnsPeerDiscovery(), StaticPeerDiscovery) + classpath + beans)
+            val discoveries = (listOf(DnsPeerDiscovery(blocking = blocking), StaticPeerDiscovery) + classpath + beans)
                 .associateBy { normalizeType(it.type) }
             return PeerDiscoveries(
                 discoveries,
@@ -114,6 +119,7 @@ internal object StaticPeerDiscovery : PeerDiscovery {
 class DnsPeerDiscovery(
     private val lookup: SrvLookup? = null,
     private val namespaceFile: Path = SERVICE_ACCOUNT_NAMESPACE,
+    private val blocking: CoroutineContext = Dispatchers.IO,
 ) : PeerDiscovery {
     override val type: String = TYPE
 
@@ -134,7 +140,7 @@ class DnsPeerDiscovery(
                 "${config.key}.${NAME_TEMPLATE.key}, $template, names no namespace."
         }
         val namespace = config.settings.option(NAMESPACE) ?: namespaceOf(namespaceFile)
-        return DnsPeerTargets(template, lookup ?: JndiSrvLookup(), namespaces, namespace)
+        return DnsPeerTargets(template, lookup ?: JndiSrvLookup(), namespaces, namespace, blocking = blocking)
     }
 
     @InternalWowApi
@@ -238,7 +244,7 @@ internal class DnsPeerTargets(
     private val namespaces: Map<String, String> = emptyMap(),
     private val namespace: String? = null,
     private val clock: TimeSource = TimeSource.Monotonic,
-    private val blocking: CoroutineDispatcher = Dispatchers.IO,
+    private val blocking: CoroutineContext = Dispatchers.IO,
     private val lookupTimeout: Duration = LOOKUP_TIMEOUT,
 ) : PeerTargets {
     private val peers = ConcurrentHashMap<String, Peer>()
@@ -362,13 +368,7 @@ internal class DnsPeerTargets(
      * Writes back the completed [inFlight] lookup's answer to [peer] under [Peer.lock] if it has not already been
      * consumed by another caller. A late failure clears [Peer.underWay] without ending the outage.
      */
-    private suspend fun consumeLate(
-        peer: Peer,
-        inFlight: InFlight,
-        name: String,
-        service: String,
-        context: String,
-    ) {
+    private suspend fun consumeLate(peer: Peer, inFlight: InFlight, name: String, service: String, context: String) {
         if (peer.underWay !== inFlight) return
         peer.underWay = null
         val found = inFlight.deferred.takeUnless { it.isCancelled }?.await()?.getOrNull() ?: return
@@ -386,7 +386,7 @@ internal class DnsPeerTargets(
             ?: InFlight(
                 lookups.async {
                     try {
-                        Result.success(lookup.srv(name))
+                        Result.success(reportingFatals { lookup.srv(name) })
                     } catch (failure: NamingException) {
                         logger.debug(failure) { "The SRV lookup of $name failed." }
                         Result.failure(failure)

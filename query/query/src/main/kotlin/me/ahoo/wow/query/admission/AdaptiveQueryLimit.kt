@@ -22,9 +22,11 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.store.WritePressure
 import me.ahoo.wow.spi.store.WritePressureSample
 import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -182,7 +184,8 @@ class AdaptiveQueryLimit(
 
 /**
  * Evaluates every one of [limits] each [interval], from [start] to [close]. An evaluation that fails is
- * logged; the next one runs all the same.
+ * logged; the next one runs all the same. A fatal error ([Fatals.fatalIn]) is not: it is thrown on, and ends the
+ * evaluations.
  */
 @InternalWowApi
 class AdaptiveQueryLimits(
@@ -199,11 +202,15 @@ class AdaptiveQueryLimits(
         require(interval.isPositive()) { "The evaluation interval is positive, not $interval." }
     }
 
-    /** Starts evaluating, the first one [interval] from now; starting twice, or with no limits, does nothing. */
+    /**
+     * Starts evaluating, the first one [interval] from now; starting twice, or with no limits, does nothing. The
+     * evaluations run with [context] added to the scope's, as a handler of the fatal error that ends them.
+     */
     @Synchronized
-    fun start() {
+    @JvmOverloads
+    fun start(context: CoroutineContext = EmptyCoroutineContext) {
         if (evaluating != null || limits.isEmpty()) return
-        evaluating = scope.launch {
+        evaluating = scope.launch(context) {
             while (true) {
                 delay(interval)
                 evaluate()
@@ -217,7 +224,8 @@ class AdaptiveQueryLimits(
         limits.forEach { limit ->
             try {
                 limit.evaluate()
-            } catch (failure: Exception) {
+            } catch (failure: Throwable) {
+                Fatals.fatalIn(failure)?.let { throw it }
                 logger.warn(failure) { "Failed to evaluate $limit; evaluating again in $interval." }
             }
         }
