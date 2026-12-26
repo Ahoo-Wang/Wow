@@ -179,7 +179,9 @@ SELECT pg_reload_conf();
 - 检查点保存在另一个存储中的订阅，会站在其分区头部位置之后（`GET /wow/ops/subscriptions` 给出每个分区的位置与头部位置，见[运维服务与控制台](./ops-console#without-the-ops-service)）；
 - 服务的 Kafka 主题，以及订阅写入的读模型和系统，保有日志已经没有的提交。
 
-然后按恢复到较早时点之后的做法处理：重建保存在数据库之外的读模型，在服务的节点停止期间清空状态视图缓存（[恢复之后](../guide/extensions/cocache#after-a-restore)），并告知读取该服务事件流的那些上下文的负责人（[恢复数据库](./backup#restore-a-database)）。
+**在提升异步备库之前先停止所有节点，**然后从恢复之后的步骤起按[恢复数据库](./backup#restore-a-database)第 3 步起执行。自动执行提升的故障切换工具必须使用同步备库。
+
+**如果在节点运行期间就提升了异步备库，**运行中的节点可能在内存中保留更高的位置，从而静默越过占用已丢失序号的新提交，甚至在停止时把那个更高的检查点写到新主库上（此后重启会在日志头部低于该检查点时拒绝启动，而一旦日志头部追平它，便会越过这些序号）。请立即停止全部节点，按[恢复数据库](./backup#restore-a-database)第 3 步起执行（若节点已将越过新日志头部的检查点落盘，同时按[当检查点领先于日志时](./backup#when-checkpoints-are-ahead-of-the-log)处理），并重建每一个读模型——包括本数据库内的快照和读模型（[重建与重放](./replay)）。在节点停止之前被 Saga、Reactor 和已发布事件流越过的条目，将保持被越过的状态。
 
 **消除这个缺口。** 让故障切换的目标是同步备库。在主库的 `postgresql.conf` 中：
 
@@ -229,7 +231,7 @@ synchronous_commit = on
 
 每个节点为它的追加、订阅、定时器和租约持有几个连接，为它的查询持有更多。连接池耗尽时追加就会等待，所以给查询一个单独的连接池：
 
-- 定义第二个 `DataSource` Bean，并把它指定为存储的 `query-data-source`：快照查询和 `events` 查询就从它取连接，绝不会占用追加正在等待的连接。它可以指向只读副本。它必须看得见存储的表：存储自己的 `DataSource` 看得见、而它看不见的表（另一个数据库、不含这张表的 `currentSchema`、尚未追上的副本），查询会被拒绝，回答 `wow.query.dataset-unavailable`（409），并点名 `query-data-source`。两者都看不见的表是还没有建出，回答为空。
+- 定义第二个 `DataSource` Bean，并把它指定为存储的 `query-data-source`：快照查询和 `events` 查询就从它取连接，绝不会占用追加正在等待的连接。它可以指向只读副本。副本相对主库的滞后没有上限，任何命令等待都覆盖不到它（[写后即可查](../concepts/read-models#reading-your-own-writes)）。它必须看得见存储的表：存储自己的 `DataSource` 看得见、而它看不见的表（另一个数据库、不含这张表的 `currentSchema`、尚未追上的副本），查询会被拒绝，回答 `wow.query.dataset-unavailable`（409），并点名 `query-data-source`。两者都看不见的表是还没有建出，回答为空。
 - 没有单独的连接池时，查询与追加共用连接池，节点把查询限制在它的四分之一，至少 2 个。追加变慢或等待连接时降低这个上限，恢复后再提高，最多到连接池的一半（[配置项](../reference/configuration#wow-query-adaptive)）。
 
 在调大单个节点的连接池之前，先按数据库核算总连接数：

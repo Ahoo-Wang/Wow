@@ -32,7 +32,7 @@ flowchart LR
 | 事件流 | 聚合的一次提交及其包含的事件 | `POST /<context>/<aggregate>/events/query` | 历史事实与审计：上周取消的订单、商品调价记录 |
 | 数据集 | 数仓分析表或宽表的一行 | `POST /wow/dataset/<context>/<name>/query` | 跨聚合、跨服务分析：按地区与月份统计销售额 |
 
-快照和事件流由拥有该聚合的服务直接提供，提交后即可查询。数据集从 ClickHouse 数仓（或本地 PostgreSQL 数据集）读取，由服务本地声明（[从服务发布数据集](../guide/datasets)），或在[分析目录](./datasets)中跨服务定义与治理。
+快照和事件流由拥有该聚合的服务直接提供，在提交后片刻可见（见[写后即可查](../concepts/read-models#reading-your-own-writes)；当事件流由只读副本或经 `query.events.store` 指定的 Elasticsearch 存储回答时同样会滞后）。数据集从 ClickHouse 数仓（或本地 PostgreSQL 数据集）读取，由服务本地声明（[从服务发布数据集](../guide/datasets)），或在[分析目录](./datasets)中跨服务定义与治理。
 
 ## 模型接受什么 {#what-a-model-admits}
 

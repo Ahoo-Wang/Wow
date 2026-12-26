@@ -110,8 +110,8 @@ const accepted = await orders.cancelOrder(
 | --- | --- |
 | `Hop.accepted()` | 命令通过了准入；路由以 202 回答 |
 | `Hop.committed()` | 它的事件已在日志中 |
-| `Hop.snapshot()` | 快照包含这次提交，所以读取能看到它 |
-| `Hop.queryable()` | 聚合的快照查询所读的存储包含这次提交，所以紧接着重新加载的列表能看到它；查询读副本时比 `snapshot` 晚 |
+| `Hop.snapshot()` | 快照包含这次提交，所以主库读取能看到它 |
+| `Hop.queryable()` | 聚合的快照查询所读的存储包含这次提交，所以紧接着重新加载的列表能看到它，但查询读副本或命中计数缓存时除外（[写后即可查](../concepts/read-models#reading-your-own-writes)）；查询读副本存储时比 `snapshot` 晚 |
 | `Hop.handled('Processor.function')` | 那个订阅处理了这次提交 |
 
 计划可以跟随命令走得更远：经过 Saga 的 `handled` 那一跳，到达 Saga 发出的、位于它们各自上下文中的命令。每个上下文的契约包含它的各跳，即 `<Context>Contract.Wait`，以它的订阅名提供类型。为购物车结账，并一直等到它提交的订单在 ordering 上下文中提交：

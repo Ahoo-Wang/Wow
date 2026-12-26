@@ -32,7 +32,7 @@ On the wire (`Wow-Wait` header, JSON `hop.stage`, and TypeScript `WaitPlan`), st
 
 ## The Default Is the Snapshot {#the-default-is-the-snapshot}
 
-On public routes, a command with no explicit wait header automatically waits for **`snapshot`**. When the HTTP response returns, the aggregate's snapshot already reflects the commit—so the very next list or detail query sees your own write with zero client-side polling.
+On public routes, a command with no explicit wait header automatically waits for **`snapshot`**. When the HTTP response returns, the aggregate's snapshot already reflects the commit—so the very next list or detail query sees your own write with zero client-side polling, except when queries read a replica or a cached count ([Reading Your Own Writes](./read-models#reading-your-own-writes)).
 
 - **Clear trade-offs**: Waiting for `snapshot` adds one fast local subscription hop after the log append. If the snapshot subscription lags past the timeout, the response reports `wow.wait.timeout` **along with `committed`**, so the caller knows the fact was safely persisted. If snapshots are disabled on an aggregate, the default falls back to `committed`.
 - **Secondary query stores**: When snapshot queries read an Elasticsearch copy instead of the primary store, wait for `queryable` so reloaded lists include the write.

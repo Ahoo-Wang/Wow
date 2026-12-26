@@ -32,7 +32,7 @@ flowchart LR
 | Event streams | One commit of an aggregate, with its events | `POST /<context>/<aggregate>/events/query` | What happened and when: orders cancelled last week, a product's price changes |
 | Datasets | A row of an analytical table over the warehouse | `POST /wow/dataset/<context>/<name>/query` | Analyses across aggregates and services: sales by region and month |
 
-Snapshots and event streams are served directly by the service that owns the aggregate as soon as a commit lands. Datasets read from the ClickHouse warehouse (or PostgreSQL for local service datasets) that the sink fills from the event log, and are declared either inside a service ([Publish Datasets from a Service](../guide/datasets)) or across services in the [Analytics Catalog](./datasets).
+Snapshots and event streams are served directly by the service that owns the aggregate, moments after it commits ([Reading Your Own Writes](../concepts/read-models#reading-your-own-writes); event streams can also lag when read from a replica or an Elasticsearch store via `query.events.store`). Datasets read from the ClickHouse warehouse (or PostgreSQL for local service datasets) that the sink fills from the event log, and are declared either inside a service ([Publish Datasets from a Service](../guide/datasets)) or across services in the [Analytics Catalog](./datasets).
 
 ## What a model admits
 
