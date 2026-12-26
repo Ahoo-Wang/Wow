@@ -169,7 +169,6 @@ class KernelReservationExpiryTest {
 
     /** The key is still [id]'s, and the `reservation` subscription, catching up, confirms it for [id]'s fact 1. */
     private suspend fun keptBy(id: String, name: String = "ahoo") {
-        keys.holder(SCOPE, name).assert().isEqualTo(user(id))
         keys.settle(user(id)).assert().isEmpty()
         row(name)!!.conf.assert().isEqualTo(ReservationRow.Conf(user(id), 1))
         row(name)!!.holds.assert().isEmpty()

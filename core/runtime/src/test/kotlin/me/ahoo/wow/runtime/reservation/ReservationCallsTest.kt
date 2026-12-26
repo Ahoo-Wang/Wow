@@ -32,6 +32,7 @@ import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.reservation.KeyReservations
+import me.ahoo.wow.spi.reservation.ReservationRows
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
 import org.junit.jupiter.api.Test
@@ -159,10 +160,9 @@ class ReservationCallsTest {
             // Without running the subscription again, `b` can take the released key immediately.
             committed("b", Take("k"))
             settling(checkpoints)
-            KeyReservations(rows, log).find(
-                ReservationScope.of(model.type, "t", KEYS),
-                ReservationScope.of(model.type, "t", KEYS).digestOf("k"),
-            ).assert().isEqualTo(model.type.ref("t", "b"))
+            val scope = ReservationScope.of(model.type, "t", KEYS)
+            ReservationRows(rows).read(scope, scope.digestOf("k"))!!.conf!!.owner
+                .assert().isEqualTo(model.type.ref("t", "b"))
         }
 
     @Test

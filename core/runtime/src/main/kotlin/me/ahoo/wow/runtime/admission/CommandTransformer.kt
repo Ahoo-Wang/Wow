@@ -13,15 +13,11 @@
 
 package me.ahoo.wow.runtime.admission
 
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.caller.Caller
-import me.ahoo.wow.api.decide.ReservationTenancy
 import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.spi.log.EventStreamRecord
-import me.ahoo.wow.spi.reservation.KeyReservations
-import me.ahoo.wow.spi.reservation.ReservationScope
 
 /**
  * Turns the commands of one [input] type into the command that runs: one command into one command,
@@ -32,8 +28,7 @@ import me.ahoo.wow.spi.reservation.ReservationScope
  *
  * What it serves:
  *
- * - a command whose request names no aggregate, which the transformer finds, such as changing a password by user name
- *   ([ReservationTargetResolver]);
+ * - a command whose request names no aggregate, which the transformer finds, such as changing a password by user name;
  * - a mounted command (`@MountedCommand`), which no aggregate decides, such as an import that becomes a creation
  *   command or an external callback in a provider's shape.
  *
@@ -164,41 +159,6 @@ class CommandTarget @InternalWowApi constructor(
             aggregateId: String?,
             headers: Map<String, String> = emptyMap()
         ): CommandTarget = CommandTarget(type, body, aggregateId, headers)
-    }
-}
-
-/**
- * The built-in transformer that finds a command's aggregate by a reserved key: the type, the body and
- * the headers stay as they are, and a request that names no aggregate is sent to the one of [aggregate] holding the
- * [key] of its input in [namespace] ([keys], which look a hold that expired before the `reservation` subscription
- * confirmed it up in the log, #8490), such as changing a password by user name. A request that names
- * an aggregate keeps it; one whose key no aggregate of [aggregate] holds names none, which the gateway refuses as
- * `wow.aggregate.not-found`.
- *
- * The key is looked up in the command's tenant, or across tenants when it was reserved with
- * [ReservationTenancy.SYSTEM]; either way only an owner of [aggregate] in the command's tenant is found, its id
- * read from the owner's fields, so a key held in another tenant finds no aggregate.
- */
-internal class ReservationTargetResolver(
-    override val input: CommandType,
-    private val aggregate: AggregateType,
-    private val namespace: String,
-    private val keys: KeyReservations,
-    private val tenancy: ReservationTenancy = ReservationTenancy.TENANT,
-    private val key: (CommandInput) -> String?,
-) : CommandTransformer {
-    init {
-        require(namespace.isNotBlank()) { "A reservation namespace is not blank." }
-    }
-
-    override suspend fun transform(input: CommandInput): CommandTarget {
-        val id = input.aggregateId ?: key(input)?.let { key ->
-            val scope = ReservationScope.of(aggregate, input.tenantId, namespace, tenancy)
-            // A key none can hold, empty or no well-formed text, finds no aggregate: the caller's to correct.
-            scope.digestOrNull(key)?.let { digest -> keys.find(scope, digest) }
-                ?.takeIf { it.type == aggregate && it.tenantId == input.tenantId }?.id
-        }
-        return CommandTarget(input.type, input.body, id, input.headers)
     }
 }
 

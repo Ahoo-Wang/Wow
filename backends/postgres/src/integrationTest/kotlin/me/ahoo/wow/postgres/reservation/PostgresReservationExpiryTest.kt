@@ -118,11 +118,8 @@ class PostgresReservationExpiryTest {
     private suspend fun refused(id: String, name: String) =
         (register(id, name) as CommandOutcome.Rejected).rejection.code.assert().isEqualTo("$context.user.taken")
 
-    private suspend fun holder(name: String): AggregateRef? = keys.find(scope, scope.digestOf(name))
-
     /** The key is [id]'s, and the `reservation` subscription, catching up, confirms it for [id]'s fact 1. */
     private suspend fun keptBy(id: String, name: String) {
-        holder(name).assert().isEqualTo(user(id))
         val key = ReservationKey(NAMES, scope.digestOf(name))
         val hold = log.read(user(id)).toList().single().keyChanges!!.hold!!
         keys.confirm(scope, key, user(id), 1, hold).lost.assert().isFalse()
@@ -180,19 +177,6 @@ class PostgresReservationExpiryTest {
             keptBy("u-2", "ahoo")
         }
         log.findByRequestId(user("u-1"), "r-held").assert().isEqualTo(RequestLookup.Voided)
-    }
-
-    @Test
-    fun `a committed fact's key reads as held after its hold expired, and asking changes nothing`(): Unit = runBlocking {
-        log.next = true
-        register("u-1", "ahoo").assert().isInstanceOf(CommandOutcome.Unknown::class.java)
-        log.next = false
-        register("u-3", "ghost", request = "r-ghost").assert().isInstanceOf(CommandOutcome.Unknown::class.java)
-        clock.advance(TTL)
-
-        holder("ghost").assert().isNull()
-        log.findByRequestId(user("u-3"), "r-ghost").assert().isNull()
-        keptBy("u-1", "ahoo")
     }
 
     private companion object {

@@ -136,7 +136,9 @@ class ReservationsWithoutTransportTest {
             reservations.row(SCOPE, "ahoo")!!.isLive(clock.millis()).assert().isFalse()
 
             refused("u-2", Register("ahoo"))
-            keys.find(SCOPE, SCOPE.digestOf("ahoo")).assert().isEqualTo(user("u-1"))
+            val hold = log.read(user("u-1")).toList().single().keyChanges!!.hold!!
+            keys.confirm(SCOPE, SCOPE.key("ahoo"), user("u-1"), 1, hold).lost.assert().isFalse()
+            reservations.confirmedBy(SCOPE, "ahoo", user("u-1")).assert().isTrue()
         }
 
     @Test

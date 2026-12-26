@@ -41,7 +41,6 @@ import kotlin.time.Duration.Companion.seconds
  * 3. The commit names the hold ([me.ahoo.wow.spi.log.KeyChanges.hold]).
  * 4. [confirm], by the `reservation` subscription alone, makes that hold `conf`.
  * 5. [release], and 6. [abandon], give up what a commit released, or what surely did not commit.
- * 7. [find] says who holds a key, and only reads.
  *
  * When a hold expires is judged by [clock], the node's own: clocks that disagree only shift when a key is asked for,
  * since its safety rests on the voids. A hold is live for [ttl].
@@ -144,19 +143,6 @@ class KeyReservations(
      */
     suspend fun abandon(scope: ReservationScope, digest: String, hold: ReservationHold): Boolean =
         rows.abandon(scope, digest, hold.id)
-
-    /**
-     * The aggregate that holds the key of [digest] in [scope], null when none does: that of its commit; that of its live
-     * holds when they are all one aggregate's, though it may not commit yet; else that of the hold that stands. Changes
-     * nothing, and voids no request.
-     */
-    suspend fun find(scope: ReservationScope, digest: String): AggregateRef? {
-        val row = rows.read(scope, digest) ?: return null
-        val owners = row.conf?.let { listOf(it.owner) } ?: row.holds.map { it.owner }.distinct()
-        if (owners.size == 1 && row.isLive(clock())) return owners.single()
-        val key = ReservationKey(scope.namespace, digest, scope.isSystem)
-        return row.holds.firstOrNull { stands(key, it) }?.owner
-    }
 
     private fun expiry(): Long = clock() + ttl.inWholeMilliseconds
 
