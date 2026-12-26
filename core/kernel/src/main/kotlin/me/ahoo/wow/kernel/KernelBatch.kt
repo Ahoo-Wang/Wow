@@ -157,8 +157,8 @@ internal class Batching(
      * the others, which the lane runs again, logged. A fatal error of the JVM compensates nothing more: the node is
      * going down, as when a compensation meets one.
      */
-    internal suspend fun abandon(members: BatchMembers, abandoned: Throwable) {
-        if (isFatal(abandoned)) return
+    internal suspend fun abandon(members: BatchMembers, abandoned: Throwable) = members.closing {
+        if (isFatal(abandoned)) return@closing
         members.streams.forEachIndexed { at, member ->
             if (at == 0) {
                 member.attempt.compensate(abandoned)
@@ -286,9 +286,9 @@ internal class Batching(
      * observed in its command's execution, from before the batch's append until its outcome is settled, the outcome
      * it is told, as a command alone's is.
      */
-    internal suspend fun commitBatch(members: BatchMembers): List<BatchOutcome> {
+    internal suspend fun commitBatch(members: BatchMembers): List<BatchOutcome> = members.closing {
         val caller = currentCoroutineContext()
-        return withContext(NonCancellable) { commitUncancelled(members, caller) }
+        withContext(NonCancellable) { commitUncancelled(members, caller) }
     }
 
     /** [commitBatch], where no cancellation reaches it; [caller] is the context the batch runs in. */
@@ -423,6 +423,12 @@ internal class Batching(
         batch.forEach { it.executing.ended(error) }
         states.take(batch.first().stream.ref)
     }
+}
+
+private inline fun <T> BatchMembers.closing(block: () -> T): T = try {
+    block()
+} finally {
+    streams.forEach { it.attempt.close() }
 }
 
 /**

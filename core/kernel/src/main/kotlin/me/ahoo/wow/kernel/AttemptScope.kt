@@ -66,7 +66,7 @@ internal class AttemptScope(
         /** The decision (and its after hooks) is running: all registrations are open. */
         DECIDING,
 
-        /** The decision ended and its changes are fixed for the stream: mutating calls fail with [Misuse.State]. */
+        /** The decision ended and its changes are fixed for the stream: schedule and key calls fail with [Misuse.State]. */
         SEALED,
 
         /** [compensate] has started: a late reservation write may have landed after the compensation's abandon. */
@@ -88,6 +88,9 @@ internal class AttemptScope(
     private var compensations: ArrayDeque<suspend () -> Unit>? = null
     private var afterAppendActions: ArrayDeque<suspend () -> Unit>? = null
     private var phase = Phase.DECIDING
+
+    @Volatile
+    private var closed = false
 
     /**
      * Whether the decide function registered an after-append action of its own ([afterAppend]), which may read the
@@ -114,11 +117,25 @@ internal class AttemptScope(
         synchronized(lock) { phase = Phase.SEALED }
     }
 
+    /** Closes an attempt whose hooks do not run: an unknown append, a fatal error, or the caller's cancellation. */
+    fun close() {
+        if (!closed) synchronized(lock) { closed = true }
+    }
+
     private fun requireDeciding(action: String) {
         if (phase != Phase.DECIDING) {
             throw Misuse.State("Cannot $action after the attempt has settled.")
         }
     }
+
+    private fun requireOpen(action: String) {
+        if (closed) {
+            throw Misuse.State("Cannot $action after the attempt has settled.")
+        }
+    }
+
+    /** This; when null, no hook is left to run, and the attempt closes in the same step under [lock]. */
+    private fun <T : Any> T?.orCloseLocked(): T? = also { if (it == null) closed = true }
 
     override fun schedule(key: String, rule: ScheduleRule, command: Any, target: AggregateRef) {
         synchronized(lock) { requireDeciding("schedule a command") }
@@ -156,6 +173,7 @@ internal class AttemptScope(
 
     override fun putResult(key: String, value: Any) {
         synchronized(lock) {
+            requireOpen("put a result")
             (results ?: LinkedHashMap<String, Any>().also { results = it })[key] = value
         }
     }
@@ -309,7 +327,10 @@ internal class AttemptScope(
         ReservationScope.of(command.ref.type, command.ref.tenantId, namespace, tenancy)
 
     override fun onAppendFailure(compensation: suspend () -> Unit) {
-        synchronized(lock) { onAppendFailureLocked(compensation) }
+        synchronized(lock) {
+            requireOpen("register an append-failure compensation")
+            onAppendFailureLocked(compensation)
+        }
     }
 
     private fun onAppendFailureLocked(compensation: suspend () -> Unit) {
@@ -321,7 +342,11 @@ internal class AttemptScope(
 
     override fun afterAppend(action: suspend () -> Unit) {
         synchronized(lock) {
-            readsAfterAppend = true
+            requireOpen("register an after-append action")
+            if (phase == Phase.SEALED && !readsAfterAppend) {
+                throw Misuse.State("Cannot register an after-append action after the attempt has settled.")
+            }
+            if (phase == Phase.DECIDING) readsAfterAppend = true
             onCommittedLocked(action)
         }
     }
@@ -343,13 +368,13 @@ internal class AttemptScope(
     suspend fun compensate(cause: Throwable? = null) {
         val registered = synchronized(lock) {
             phase = Phase.COMPENSATED
-            compensations
+            compensations.orCloseLocked()
         } ?: return
         var fatal: Throwable? = null
         withContext(NonCancellable) {
             while (true) {
                 // Taken off before it runs: one it registers is then the latest, and runs next (#11164).
-                val next = synchronized(lock) { registered.removeLastOrNull() } ?: break
+                val next = synchronized(lock) { registered.removeLastOrNull().orCloseLocked() } ?: break
                 val failure = isolatedFailure(next) ?: continue
                 if (isFatal(failure)) {
                     fatal = fatal ?: failure
@@ -373,12 +398,12 @@ internal class AttemptScope(
     suspend fun afterAppend() {
         val registered = synchronized(lock) {
             phase = Phase.SEALED
-            afterAppendActions
+            afterAppendActions.orCloseLocked()
         } ?: return
         var fatal: Throwable? = null
         withContext(NonCancellable) {
             while (true) {
-                val next = synchronized(lock) { registered.removeFirstOrNull() } ?: break
+                val next = synchronized(lock) { registered.removeFirstOrNull().orCloseLocked() } ?: break
                 val failure = isolatedFailure(next) ?: continue
                 if (isFatal(failure)) {
                     fatal = fatal ?: failure

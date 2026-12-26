@@ -51,10 +51,12 @@ internal class Appends(
         attempt: AttemptScope,
         commandType: CommandType,
         requests: RequestCheck,
-    ): CommandOutcome? {
+    ): CommandOutcome? = try {
         val caller = currentCoroutineContext()
         val appended = withContext(NonCancellable) { appendObserved(stream, attempt, caller) }
-        return settleAppend(appended, stream, evolved, attempt, commandType, requests)
+        settleAppend(appended, stream, evolved, attempt, commandType, requests)
+    } finally {
+        attempt.close()
     }
 
     /**

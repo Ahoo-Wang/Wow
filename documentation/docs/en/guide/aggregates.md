@@ -301,7 +301,7 @@ Unexpected read errors fail the command (`500 wow.command.failed`). In `aggregat
 | `afterAppend { … }` | Best-effort hook run after append (for cache warming; durable work belongs in a saga/reactor) |
 | `schedule(key, rule, command, target)` / `cancelSchedule(key)` | Schedules or cancels a command atomically with the events (declare command classes in `@OnCommand(schedules = [...])`) |
 
-Parallel child coroutines launched inside a suspending decision may call `DecideScope` concurrently (all reservations share one hold); calling `reserve`, `release`, `schedule`, or `cancelSchedule` after the decision has ended fails with `Misuse.State`.
+Parallel child coroutines launched inside a suspending decision may call `DecideScope` concurrently (all reservations share one hold); calling `reserve`, `release`, `schedule`, or `cancelSchedule` after the decision has ended, or `onAppendFailure`, `afterAppend`, or `putResult` after the attempt has settled, fails with `Misuse.State`.
 
 <!-- sample: fragment -->
 

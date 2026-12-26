@@ -57,10 +57,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Attempt sealing and late-completing reservations on [AttemptScope] (#11219, #11245):
- * once the decision has ended, mutating calls fail with [Misuse.State], late `reserve` calls abandon holds not named
- * by the stream (even under `AppendOutcome.Unknown` or a cancelled job) while keeping a committed equal key's hold,
- * and `putResult` after `execute` returns cannot mutate `Committed.results`.
+ * Attempt sealing and late-completing reservations on [AttemptScope] (#11219, #11245, #11263):
+ * once the decision has ended, schedule and key calls fail with [Misuse.State], late `reserve` calls abandon holds not
+ * named by the stream (even under `AppendOutcome.Unknown` or a cancelled job) while keeping a committed equal key's
+ * hold, and `putResult` after `execute` returns fails with [Misuse.State] and leaves `Committed.results` unchanged.
  */
 class KernelAttemptSealTest {
     class Account {
@@ -384,23 +384,26 @@ class KernelAttemptSealTest {
         }
 
     @Test
-    fun `putResult after execute returns does not mutate Committed results`(): Unit = runBlocking {
-        lateinit var captured: DecideScope
-        val model = modelWith(
-            onPure = { _, cmd ->
-                captured = this
-                putResult("k", "v1")
-                Decision.events(Ran(cmd.tag))
-            },
-        )
-        val ref = model.type.ref("t", "acc-res")
-        val committed = Kernel(InMemoryEventLog()).execute(model, command(ref, Pure("go"), 1))
-            as CommandOutcome.Committed
-        committed.results.assert().isEqualTo(mapOf("k" to "v1"))
-        captured.putResult("k", "v2")
-        captured.putResult("late", "x")
-        committed.results.assert().isEqualTo(mapOf("k" to "v1"))
-    }
+    fun `putResult after execute returns fails with Misuse State and leaves Committed results unchanged`(): Unit =
+        runBlocking {
+            lateinit var captured: DecideScope
+            val model = modelWith(
+                onPure = { _, cmd ->
+                    captured = this
+                    putResult("k", "v1")
+                    Decision.events(Ran(cmd.tag))
+                },
+            )
+            val ref = model.type.ref("t", "acc-res")
+            val committed = Kernel(InMemoryEventLog()).execute(model, command(ref, Pure("go"), 1))
+                as CommandOutcome.Committed
+            committed.results.assert().isEqualTo(mapOf("k" to "v1"))
+            runCatching { captured.putResult("k", "v2") }.exceptionOrNull()
+                .assert().isInstanceOf(Misuse.State::class.java)
+            runCatching { captured.putResult("late", "x") }.exceptionOrNull()
+                .assert().isInstanceOf(Misuse.State::class.java)
+            committed.results.assert().isEqualTo(mapOf("k" to "v1"))
+        }
 
     @Test
     fun `late reserve under cancelled job still abandons under NonCancellable`(): Unit = runBlocking {
