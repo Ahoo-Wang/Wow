@@ -214,7 +214,7 @@ class AccessQueryEngineTest {
         engine.reads.admitted(caller("bob"), hr)!!["title"].stringValue().assert().isEqualTo("d-hr")
         // Its history is read as the aggregate is now: masked, and checked by no policy again.
         engine.reads.history(alice, hr)["title"].stringValue().assert().isEqualTo("d-hr")
-        ReadFacade.NONE.history(alice, hr)["title"].stringValue().assert().isEqualTo("d-hr")
+        ReadFacade({ null }).history(alice, hr)["title"].stringValue().assert().isEqualTo("d-hr")
         StateVisibility.masked(null, alice, hr)["title"].stringValue().assert().isEqualTo("d-hr")
     }
 

@@ -232,7 +232,7 @@ class DeniedColumnsTest {
         runTest {
             listOf(dataset, dataset.withUnavailable("needs revision")).forEach { served ->
                 val gateway = gateway(served, "parcel", "currency")
-                val denied = gateway.deniedColumns(caller("ann"))!!
+                val denied = gateway.effectiveDataset(caller("ann"))!!.denied
                 listOf("shipment", "parcel", "shipment.id", "parcel.id", "currency").forEach {
                     (it in denied).assert().describedAs(it).isTrue()
                 }
@@ -240,10 +240,10 @@ class DeniedColumnsTest {
                     (it in denied).assert().describedAs(it).isFalse()
                 }
                 listOf("sam", "max").forEach { subject ->
-                    gateway.deniedColumns(caller(subject)).assert().describedAs(subject).isNull()
+                    gateway.effectiveDataset(caller(subject)).assert().describedAs(subject).isNull()
                     gateway.allowsDescribe(caller(subject)).assert().describedAs(subject).isFalse()
                 }
-                ("currency" in gateway(served).deniedColumns(caller("ann"))!!).assert().isFalse()
+                ("currency" in gateway(served).effectiveDataset(caller("ann"))!!.denied).assert().isFalse()
             }
         }
 }

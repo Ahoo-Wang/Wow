@@ -38,6 +38,3 @@ internal fun List<Sort>.withUniqueSort(uniqueKey: List<QueryField<*>>): List<Sor
     val direction = tieBreakerDirection()
     return if (missing.isEmpty()) this else this + missing.map { Sort(it, direction) }
 }
-
-/** [withUniqueSort] with a single [uniqueField]. */
-internal fun List<Sort>.withUniqueSort(uniqueField: QueryField<*>): List<Sort> = withUniqueSort(listOf(uniqueField))

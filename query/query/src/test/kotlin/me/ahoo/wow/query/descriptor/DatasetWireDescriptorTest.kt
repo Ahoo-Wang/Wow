@@ -26,6 +26,7 @@ import me.ahoo.wow.query.DefaultQueryGateway
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.backend.QueryBackendStorages
+import me.ahoo.wow.query.dataset.DefaultDatasetQueryGateway
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetLineage
 import me.ahoo.wow.query.dataset.QueryDatasets
@@ -33,6 +34,7 @@ import me.ahoo.wow.query.error.QueryDatasetUnavailableException
 import me.ahoo.wow.query.error.QueryStorageUnavailableException
 import me.ahoo.wow.query.json.QueryJson
 import me.ahoo.wow.query.memory.InMemoryDatasetStorage
+import me.ahoo.wow.query.policy.EffectiveDataset
 import me.ahoo.wow.query.schema.FixedQueryModelSchemaProvider
 import me.ahoo.wow.query.schema.MaskStrategyResolver
 import me.ahoo.wow.query.schema.NumericFormat
@@ -315,7 +317,7 @@ class DatasetWireDescriptorTest {
     }
 
     @Test
-    fun `QueryDataset builder helpers and QueryGateway describeVersionUnchecked handle edge cases`() = runTest {
+    fun `QueryDataset builder helpers and DatasetQueryGateway describeVersion handle edge cases`() = runTest {
         assertThrows<IllegalArgumentException> {
             QueryDataset.of(AggregateType("shop", "dup_metric")) {
                 tenant("t")
@@ -354,15 +356,14 @@ class DatasetWireDescriptorTest {
             QueryStorageUnavailableException(),
             StorageUnavailableException("down"),
         ).forEach { failure ->
-            val gateway = DefaultQueryGateway(
-                orders.name,
+            val gateway = DefaultDatasetQueryGateway(
+                orders,
                 binding.backend,
                 object : QueryModelSchemaProvider {
                     override suspend fun schema(): QueryModelSchema = throw failure
                 },
-                model = QueryModel.DATASET,
             )
-            gateway.describeVersionUnchecked(QueryEntry.HTTP).assert().isNull()
+            gateway.describeVersion(QueryEntry.HTTP, EffectiveDataset.unrestricted(orders), null).assert().isNull()
         }
     }
 }

@@ -27,22 +27,8 @@ import java.math.BigDecimal
  * - a map, an array, a binary value or a runtime value that writes as one is not an operand;
  * - `NaN` and the infinities are not operands: no storage orders them as JSON numbers;
  * - a runtime value (an enum or a value object built in process) is compared as the JSON it writes as, as admission
- *   judged it, unless the storage's driver encodes it natively ([RuntimeOperands.NATIVE]).
+ *   judged it.
  */
-
-/**
- * How a backend hands a runtime value operand (9.x: a POJO) to its driver.
- *
- * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.
- */
-@InternalWowApi
-enum class RuntimeOperands {
-    /** As the JSON it writes as, the form a record stores it in. */
-    NORMALIZE,
-
-    /** As the object itself, for a driver that encodes it natively (a MongoDB `ObjectId` or `Date`). */
-    NATIVE,
-}
 
 /** Whether this comparison ignores case. */
 @WowSpi
@@ -51,40 +37,38 @@ val StringComparison.ignoreCase: Boolean
 
 /**
  * This operand as a driver value: `null`, a [String], a [Number], a [Boolean], or a [List] of those for an array
- * operand (exact array equality, `IN` values). A runtime value is handled as [runtime] says.
+ * operand (exact array equality, `IN` values).
  */
 @InternalWowApi
-fun Any?.operandValue(runtime: RuntimeOperands = RuntimeOperands.NORMALIZE): Any? = when (this) {
+fun Any?.operandValue(): Any? = when (this) {
     null -> null
     is String, is Boolean -> this
     is Number -> also { it.requireFinite() }
-    is List<*> -> map { it.operandValue(runtime) }
-    is JsonNode -> jsonOperand(runtime)
+    is List<*> -> map { it.operandValue() }
+    is JsonNode -> jsonOperand()
     is Map<*, *>, is Collection<*>, is Array<*>, is ByteArray -> throw NON_SCALAR.rejection()
-    else -> if (runtime == RuntimeOperands.NATIVE) this else normalized().operandValue(runtime)
+    else -> normalized().operandValue()
 }
 
 /**
- * This operand as a non-null scalar driver value, as a range bound or a term needs: a [String], [Number] or [Boolean],
- * or a native runtime value under [RuntimeOperands.NATIVE].
+ * This operand as a non-null scalar driver value, as a range bound or a term needs: a [String], [Number] or [Boolean].
  */
 @InternalWowApi
-fun Any?.requiredOperandValue(runtime: RuntimeOperands = RuntimeOperands.NORMALIZE): Any {
-    val value = operandValue(runtime)
+fun Any?.requiredOperandValue(): Any {
+    val value = operandValue()
     return when {
         value == null -> throw QueryViolation.StorageUnsupported("null range or term filter operands").rejection()
         value is String || value is Number || value is Boolean -> value
-        runtime == RuntimeOperands.NATIVE && value === this -> value
         else -> throw NON_SCALAR.rejection()
     }
 }
 
-private fun JsonNode.jsonOperand(runtime: RuntimeOperands): Any? = when {
+private fun JsonNode.jsonOperand(): Any? = when {
     isNull -> null
     isString -> asString()
     isNumber -> numberValue().also { it.requireFinite() }
     isBoolean -> booleanValue()
-    isArray -> asSequence().map { it.jsonOperand(runtime) }.toList()
+    isArray -> asSequence().map { it.jsonOperand() }.toList()
     else -> throw NON_SCALAR.rejection()
 }
 

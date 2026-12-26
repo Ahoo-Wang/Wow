@@ -166,11 +166,7 @@ internal class EffectiveDatasetTest {
             val effective = gateway.effectiveDataset(caller)
             effective.assert().isNotNull()
             ("secret" in effective!!.denied).assert().isTrue()
+            ("hidden" in effective.denied).assert().isTrue()
             calls.assert().isEqualTo(1)
-
-            val denied = gateway.deniedColumns(caller)
-            denied.assert().isNotNull()
-            ("hidden" in denied!!).assert().isTrue()
-            calls.assert().isEqualTo(2)
         }
 }

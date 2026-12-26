@@ -71,6 +71,3 @@ internal class QueryBindingIndex(bindings: Map<QueryPathTemplate, QueryValueBind
 }
 
 internal fun absoluteLogicalField(field: QueryField<*>, parent: QueryField<*>?): QueryField<*> = parent?.append(field) ?: field
-
-internal fun QueryModelSchema.projectionField(field: QueryField<*>): QueryField<*> =
-    this.field(field)?.projectionField ?: throw QueryViolation.NotProjectable(field).rejection()

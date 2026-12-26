@@ -147,15 +147,18 @@ internal class DatasetChangesTest : DatasetQueryGatewayFixtures() {
         val datasets = QueryDatasets()
         val created = mutableListOf<QueryDataset>()
         val factory = object : CachedQueryBindings<QueryDataset>(QueryDataset::name) {
-            override fun createBinding(key: QueryDataset): QueryBackendBinding<RecordingBackend> {
+            override fun createBinding(key: QueryDataset): QueryBackendBinding<RecordingBackend>? {
+                if (key.title == "unservable") return null
                 created += key
                 return QueryBackendBinding(RecordingBackend(key.name), ADAPTER)
             }
         }
-        val gateways = DatasetQueryGateways.of(datasets, requireServable = { require(it.title != "unservable") }) {
-            factory.binding(it)
-            gateway(dataset = it)
-        }
+        val catalog = QuerySchemaCatalog(
+            storages = QueryBackendStorages(datasetBindings = factory, datasets = datasets),
+            compiler = QueryModelCompiler.of(datasets = datasets),
+            datasets = datasets,
+        )
+        val gateways = DatasetQueryGateways.of(datasets, catalog, factory)
         datasets.add(orders)
         val first = gateways[orders.name]!!
         datasets.replace(orders.with(title = "Orders"))
@@ -172,7 +175,7 @@ internal class DatasetChangesTest : DatasetQueryGatewayFixtures() {
         gateways[OTHER].assert().isNull()
         datasets.remove(orders.name)
         gateways.all.assert().isEmpty()
-        DatasetQueryGateways.of(QueryDatasets.NONE) { gateway(dataset = it) }.all.assert().isEmpty()
+        DatasetQueryGateways.of(QueryDatasets.NONE, catalog, factory).all.assert().isEmpty()
         DatasetQueryGateways.NONE.all.assert().isEmpty()
         assertThrows<IllegalArgumentException> { DatasetQueryGateways(listOf(gateway(), gateway())) }
     }
@@ -180,16 +183,32 @@ internal class DatasetChangesTest : DatasetQueryGatewayFixtures() {
     @Test
     fun `failed gateway replacement evicts the previous gateway instead of leaving stale policies serving (#9821)`() {
         val datasets = QueryDatasets(listOf(orders))
-        val gateways = DatasetQueryGateways.of(datasets) { dataset ->
-            check(dataset.title != "broken") { "gateway build failed" }
-            gateway(dataset = dataset)
+        val factory = QueryBindings<QueryDataset> { dataset ->
+            QueryBackendBinding(RecordingBackend(dataset.name), ADAPTER)
         }
+        val catalog = QuerySchemaCatalog(
+            storages = QueryBackendStorages(datasetBindings = factory, datasets = datasets),
+            compiler = QueryModelCompiler.of(datasets = datasets),
+            datasets = datasets,
+        )
+        var failBuild = false
+        val gateways = DatasetQueryGateways.of(
+            datasets,
+            catalog,
+            factory,
+            bulkhead = {
+                check(!failBuild) { "gateway build failed" }
+                null
+            },
+        )
         gateways[orders.name].assert().isNotNull()
 
+        failBuild = true
         datasets.replace(orders.with(title = "broken"))
         // Even though QueryDatasets logs and absorbs commit-phase errors, the stale gateway must be evicted.
         gateways[orders.name].assert().isNull()
 
+        failBuild = false
         datasets.replace(orders.with(title = "recovered"))
         gateways[orders.name]!!.dataset.title.assert().isEqualTo("recovered")
     }
@@ -197,7 +216,15 @@ internal class DatasetChangesTest : DatasetQueryGatewayFixtures() {
     @Test
     fun `an unavailable dataset is served with its reason, and every query of it answered so`() = runTest {
         val datasets = QueryDatasets(listOf(orders.withUnavailable("needs revision")))
-        val gateways = DatasetQueryGateways.of(datasets) { gateway(dataset = it) }
+        val factory = QueryBindings<QueryDataset> { dataset ->
+            QueryBackendBinding(RecordingBackend(dataset.name), ADAPTER)
+        }
+        val catalog = QuerySchemaCatalog(
+            storages = QueryBackendStorages(datasetBindings = factory, datasets = datasets),
+            compiler = QueryModelCompiler.of(datasets = datasets),
+            datasets = datasets,
+        )
+        val gateways = DatasetQueryGateways.of(datasets, catalog, factory)
         val gateway = gateways[orders.name]!!
         gateway.dataset.unavailable.assert().isEqualTo("needs revision")
         gateway.aggregateType.assert().isEqualTo(orders.name)

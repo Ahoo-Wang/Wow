@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.query.schema
 
-import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
@@ -120,17 +119,6 @@ class QueryStorageFactsTest {
         objects(arrayFixture(item), item).isElementScope().assert().isFalse()
         item.isElementScope().assert().isFalse()
         nullValue.isElementScope().assert().isFalse()
-    }
-
-    @Test
-    fun `an unavailable storage fails every load with its message`() {
-        runTest {
-            val storage = UnavailableQueryStorageAdapter("No index.")
-            storage.message.assert().isEqualTo("No index.")
-            val definition = LogicalQuerySchema(objectFixture())
-            assertThrows<QuerySchemaUnavailableException> { storage.facts(definition) }.message.assert()
-                .isEqualTo("No index.")
-        }
     }
 
     @Test

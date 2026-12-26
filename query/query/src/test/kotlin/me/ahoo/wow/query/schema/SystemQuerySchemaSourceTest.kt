@@ -13,11 +13,8 @@
 
 package me.ahoo.wow.query.schema
 
-import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.QueryField
-import me.ahoo.wow.query.error.QueryErrors
 import me.ahoo.wow.spi.json.query.SnapshotFields
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -25,23 +22,14 @@ import java.util.concurrent.TimeUnit
 
 class SystemQuerySchemaSourceTest {
     @Test
-    fun `unsupported query model should be rejected`() {
-        assertThrows<QuerySchemaValidationException> {
-            SystemQuerySchemaSource.declaration(QueryModel("other"))
-        }.errorCode.assert().isEqualTo(QueryErrors.FAILED)
-        assertThrows<QuerySchemaValidationException> {
-            SystemQuerySchemaSource.declaration(QueryModel.DATASET)
-        }
-    }
-
-    @Test
-    fun `the system source has the lowest priority`() {
-        SystemQuerySchemaSource.priority.assert().isEqualTo(Int.MIN_VALUE)
+    fun `unsupported query models have no built-in profile`() {
+        QueryModelProfile.of(QueryModel("other")).assert().isNull()
+        QueryModelProfile.of(QueryModel.DATASET).assert().isNull()
     }
 
     @Test
     fun `snapshot system fields should reject forced mutable map mutation`() {
-        val declaration = SystemQuerySchemaSource.declaration(QueryModel.SNAPSHOT)
+        val declaration = SnapshotQueryModelProfile.systemDeclaration
         val state = QueryField("state")
         val original = declaration.fields.getValue(state)
 
@@ -58,25 +46,14 @@ class SystemQuerySchemaSourceTest {
             }
         }
 
-        SystemQuerySchemaSource.declaration(QueryModel.SNAPSHOT)
+        SnapshotQueryModelProfile.systemDeclaration
             .assert().isSameAs(declaration)
         declaration.fields.assert().containsKey(state)
     }
 
     @Test
-    fun `all snapshot aggregate contexts should receive equal system declarations`() {
-        runTest {
-            val order = QuerySchemaContext(AggregateType("sales", "order"), QueryModel.SNAPSHOT)
-            val cart = QuerySchemaContext(AggregateType("sales", "cart"), QueryModel.SNAPSHOT)
-
-            SystemQuerySchemaSource.load(order).single()
-                .assert().isEqualTo(SystemQuerySchemaSource.load(cart).single())
-        }
-    }
-
-    @Test
     fun `snapshot system declaration should match the snapshot record`() {
-        val fields = SystemQuerySchemaSource.declaration(QueryModel.SNAPSHOT).fields
+        val fields = SnapshotQueryModelProfile.systemDeclaration.fields
 
         fields.keys.map(QueryField<*>::path).assert().containsExactly(
             SnapshotFields.TENANT_ID,
@@ -107,7 +84,7 @@ class SystemQuerySchemaSourceTest {
 
     @Test
     fun `snapshot state shape remains unknown until model declarations arrive`() {
-        val state = SystemQuerySchemaSource.declaration(QueryModel.SNAPSHOT)
+        val state = SnapshotQueryModelProfile.systemDeclaration
             .fields.getValue(QueryField("state"))
 
         state.valueTypes.assert().isEqualTo(DeclarationValue.Unset)
@@ -119,7 +96,7 @@ class SystemQuerySchemaSourceTest {
 
     @Test
     fun `the access attributes are an object the Manifest types, the events' with the built-in owner and space`() {
-        val access = SystemQuerySchemaSource.declaration(QueryModel.SNAPSHOT)
+        val access = SnapshotQueryModelProfile.systemDeclaration
             .fields.getValue(QueryField("access"))
 
         access.valueTypes.assert().isEqualTo(DeclarationValue.Set(setOf(QueryValueType.OBJECT)))
@@ -128,14 +105,14 @@ class SystemQuerySchemaSourceTest {
         access.nullable.assert().isEqualTo(DeclarationValue.Set(false))
         access.properties.valueOr(null).assert().isEqualTo(emptyMap<String, QueryFieldDeclaration>())
         access.additionalProperties.assert().isEqualTo(DeclarationValue.Unset)
-        val streams = SystemQuerySchemaSource.declaration(QueryModel.EVENTS).fields.getValue(QueryField("access"))
+        val streams = EventsQueryModelProfile.DEFAULT.systemDeclaration.fields.getValue(QueryField("access"))
         streams.nullable.assert().isEqualTo(DeclarationValue.Set(true))
         streams.properties.valueOr(emptyMap()).keys.assert().containsExactly("owner", "space")
     }
 
     @Test
     fun `snapshot system time fields should be millisecond epochs`() {
-        val fields = SystemQuerySchemaSource.declaration(QueryModel.SNAPSHOT).fields
+        val fields = SnapshotQueryModelProfile.systemDeclaration.fields
         val epoch = DeclarationValue.Set(Temporal.Epoch(TimeUnit.MILLISECONDS))
 
         listOf("firstEventTime", "lastEventTime").forEach { field ->

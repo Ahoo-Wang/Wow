@@ -39,14 +39,6 @@ interface QueryStorageAdapter {
 }
 
 /**
- * The storage adapter of an aggregate model that has no query backend: every load fails with [message].
- */
-internal class UnavailableQueryStorageAdapter(val message: String) : QueryStorageAdapter {
-    override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts =
-        throw QuerySchemaUnavailableException(message)
-}
-
-/**
  * What a storage proves about one read model, in the storage-neutral vocabulary of capabilities: for each logical
  * path, the capabilities its native structures can execute and the physical location each binds to, with the
  * projection and response locations; and the storage's model-wide support. Which native types, index kinds or

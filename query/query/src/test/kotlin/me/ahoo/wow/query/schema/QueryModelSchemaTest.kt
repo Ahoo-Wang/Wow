@@ -197,7 +197,7 @@ class QueryModelSchemaTest {
             QueryField("name"),
             QueryCapability.EXACT_MATCH
         ).assert().isEqualTo(QueryField("native.name"))
-        schema.projectionField(QueryField("name")).assert().isEqualTo(QueryField("native.name"))
+        schema.field(QueryField("name"))!!.projectionField.assert().isEqualTo(QueryField("native.name"))
         schema.field(QueryField("name"))!!.responseField.assert().isEqualTo(QueryField("name"))
         listOf("missing", "native.name").forEach { path ->
             assertThrows<QuerySchemaValidationException> {
@@ -206,7 +206,7 @@ class QueryModelSchemaTest {
                     QueryCapability.EXACT_MATCH
                 )
             }
-            assertThrows<QuerySchemaValidationException> { schema.projectionField(QueryField(path)) }
+            schema.field(QueryField(path)).assert().isNull()
         }
     }
 
@@ -217,7 +217,8 @@ class QueryModelSchemaTest {
         )
         schema.physicalField(QueryField("price"), QueryCapability.RANGE, QueryField("orders")).assert()
             .isEqualTo(QueryField("native.orders.price"))
-        schema.projectionField(QueryField("orders.price")).assert().isEqualTo(QueryField("native.orders.price"))
+        schema.field(QueryField("orders.price"))!!.projectionField.assert()
+            .isEqualTo(QueryField("native.orders.price"))
         absoluteLogicalField(QueryField("price"), QueryField("orders")).assert()
             .isEqualTo(QueryField("orders.price"))
         absoluteLogicalField(QueryField("price"), null).assert().isEqualTo(QueryField("price"))

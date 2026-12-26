@@ -118,7 +118,7 @@ class QueryModelProfileTest {
 
     @Test
     fun `system declarations come from the profiles`() {
-        SystemQuerySchemaSource.declaration(QueryModel.SNAPSHOT)
+        QueryModelProfile.of(QueryModel.SNAPSHOT)!!.systemDeclaration
             .assert().isSameAs(SnapshotQueryModelProfile.systemDeclaration)
     }
 }

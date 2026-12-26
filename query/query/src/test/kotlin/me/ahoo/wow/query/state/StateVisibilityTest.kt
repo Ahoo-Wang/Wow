@@ -63,7 +63,6 @@ class StateVisibilityTest {
         }
         StateVisibility.admitted(gateway, QueryCaller.IN_PROCESS, state)!!["items"].asString().assert()
             .isEqualTo("masked")
-        StateVisibility.visible(gateway, QueryCaller.IN_PROCESS, state).assert().isTrue()
         selection.assert().isEqualTo(AndFilter(listOf(IdFilter("c-1"), DeletionFilter(DeletionState.ALL))))
         record!!.let {
             it["tenantId"].asString().assert().isEqualTo("acme")
@@ -80,12 +79,10 @@ class StateVisibilityTest {
     fun `a state the gateway hides is not visible`(): Unit = runBlocking {
         val gateway = mockk<QueryGateway> { coEvery { admitRecord(any(), any(), any()) } returns null }
         StateVisibility.admitted(gateway, QueryCaller.IN_PROCESS, state).assert().isNull()
-        StateVisibility.visible(gateway, QueryCaller.IN_PROCESS, state).assert().isFalse()
     }
 
     @Test
     fun `without a gateway every state is visible, masked by the Manifest's masks`(): Unit = runBlocking {
-        StateVisibility.visible(null, QueryCaller.IN_PROCESS, state).assert().isTrue()
         StateVisibility.admitted(null, QueryCaller.IN_PROCESS, state, PayloadMasks.NONE)!!["items"].asInt().assert()
             .isEqualTo(2)
     }

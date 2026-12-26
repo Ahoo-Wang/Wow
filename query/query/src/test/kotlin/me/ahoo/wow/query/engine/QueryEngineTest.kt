@@ -253,10 +253,11 @@ class QueryEngineTest {
 
     @Test
     fun `the facade with no policy reads every state as it is`(): Unit = runBlocking {
-        val read = ReadFacade.NONE.read(QueryCaller.IN_PROCESS, { state(cart, "east") }, { it })
+        val facade = ReadFacade({ null })
+        val read = facade.read(QueryCaller.IN_PROCESS, { state(cart, "east") }, { it })
         (read as ReadFacade.Read.Visible).state["items"].asInt().assert().isEqualTo(2)
         val body = WowJson.mapper.createObjectNode()
-        ReadFacade.NONE.event(QueryCaller.IN_PROCESS, cart, "added", 1, body).isEmpty.assert().isTrue()
+        facade.event(QueryCaller.IN_PROCESS, cart, "added", 1, body).isEmpty.assert().isTrue()
         ManifestTypes.hosted(manifest, setOf("shop")).assert().containsExactly(order, cart)
         ManifestTypes.hosted(manifest, emptySet()).assert().isEmpty()
         ManifestStateSchemas(manifest).declares(order).assert().isFalse()

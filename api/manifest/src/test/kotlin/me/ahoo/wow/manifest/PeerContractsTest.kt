@@ -251,7 +251,11 @@ class PeerContractsTest {
                 ),
             ),
         )
-        val assembled = PeerContracts.assemble(":api", listOf(ManifestFragment("shop", contract), sales, foreign)) {
+        val assembled = PeerContracts.assemble(
+            ":api",
+            listOf(ManifestFragment("shop", contract), sales, foreign),
+            emptyMap(),
+        ) {
             it.startsWith("sample.")
         }!!
         // The markers of the contracts it keeps a context of, united; none of the context it leaves out.
@@ -365,7 +369,8 @@ class PeerContractsTest {
         val assembled = PeerContracts.assemble(
             ":shop-api",
             listOf(contract("shop", "shop")),
-            owned::contains
+            emptyMap(),
+            owned::contains,
         )!!
         assembled.contexts.map { it.name }.assert().containsExactly("shop")
         assembled.defs.keys.assert().containsExactly(
@@ -378,10 +383,10 @@ class PeerContractsTest {
         )
         assembled.errors.assert().isEqualTo(Manifests.fragment().errors)
         // A context with none of its classes is another api module's.
-        PeerContracts.assemble(":other-api", listOf(contract("shop", "shop"))) { false }.assert().isNull()
+        PeerContracts.assemble(":other-api", listOf(contract("shop", "shop")), emptyMap()) { false }.assert().isNull()
         // A context without commands and events is any api module's.
         val empty = ManifestFragment("empty", Manifest(contexts = listOf(ContextManifest("audit"))))
-        PeerContracts.assemble(":other-api", listOf(empty)) { false }!!.contexts.map { it.name }
+        PeerContracts.assemble(":other-api", listOf(empty), emptyMap()) { false }!!.contexts.map { it.name }
             .assert().containsExactly("audit")
     }
 
@@ -392,6 +397,7 @@ class PeerContractsTest {
             PeerContracts.assemble(
                 ":shop-api",
                 listOf(contract("a", "shop"), contract("b", "sales")),
+                emptyMap(),
                 owned::contains,
             )
         }
@@ -401,7 +407,9 @@ class PeerContractsTest {
             "- context sales of b has classes that are not in :shop-api: sample.ItemAdded",
         )
         assertThrows<IllegalStateException> {
-            PeerContracts.assemble(":shop-api", listOf(contract("a", "shop"), contract("b", "shop"))) { true }
+            PeerContracts.assemble(":shop-api", listOf(contract("a", "shop"), contract("b", "shop")), emptyMap()) {
+                true
+            }
         }.message.assert().contains("- context shop of :shop-api is declared by a and b")
     }
 
@@ -411,7 +419,7 @@ class PeerContractsTest {
             it.copyWith(defs = it.defs + ("sample.CartState" to mapOf("type" to "string")))
         }
         assertThrows<IllegalStateException> {
-            PeerContracts.assemble(":api", listOf(contract("a", "shop"), ManifestFragment("b", other))) {
+            PeerContracts.assemble(":api", listOf(contract("a", "shop"), ManifestFragment("b", other)), emptyMap()) {
                 true
             }
         }.message.assert().contains("- schema sample.CartState of b differs from that of another contract of :api")
@@ -428,12 +436,14 @@ class PeerContractsTest {
         PeerContracts.assemble(
             ":api",
             listOf(named("a", "shop", "shop-service"), named("b", "sales", null)),
+            emptyMap(),
         ) { true }!!
             .service.assert().isEqualTo(ServiceInfo("shop-service"))
         assertThrows<IllegalStateException> {
             PeerContracts.assemble(
                 ":api",
                 listOf(named("a", "shop", "shop-service"), named("b", "sales", "sales-service")),
+                emptyMap(),
             ) {
                 true
             }

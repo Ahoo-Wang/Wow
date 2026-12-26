@@ -567,11 +567,6 @@ private fun QueryField<*>.overlaps(other: QueryField<*>): Boolean =
 @InternalWowApi
 fun DatasetName.toAggregateType(): AggregateType = AggregateType(context, name)
 
-/** The [DatasetName] of the dataset served by this gateway. */
-@InternalWowApi
-val DatasetQueryGateway.datasetName: DatasetName
-    get() = dataset.datasetName
-
 /** The gateway of dataset [name], or `null` when this node serves no such dataset. */
 @InternalWowApi
 operator fun DatasetQueryGateways.get(name: DatasetName): DatasetQueryGateway? = get(name.toAggregateType())

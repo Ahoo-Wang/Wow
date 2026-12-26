@@ -32,13 +32,13 @@ class CursorQueriesTest {
     fun `unique sort normalization must not interpret backend field names`() {
         val field = QueryField("_score")
         listOf(Sort(field, Sort.Direction.ASC))
-            .withUniqueSort(QueryField("aggregateId")).first().field.assert().isEqualTo(field)
+            .withUniqueSort(listOf(QueryField("aggregateId"))).first().field.assert().isEqualTo(field)
     }
 
     @Test
     fun `should append unique sort once`() {
         listOf(Sort(QueryField("version"), Sort.Direction.DESC))
-            .withUniqueSort(QueryField("aggregateId")).assert().containsExactly(
+            .withUniqueSort(listOf(QueryField("aggregateId"))).assert().containsExactly(
                 Sort(QueryField("version"), Sort.Direction.DESC),
                 Sort(QueryField("aggregateId"), Sort.Direction.DESC),
             )
@@ -51,7 +51,7 @@ class CursorQueriesTest {
             .tieBreakerDirection().assert().isEqualTo(Sort.Direction.ASC)
         listOf(Sort(QueryField("a"), Sort.Direction.ASC), Sort(QueryField("b"), Sort.Direction.DESC))
             .tieBreakerDirection().assert().isEqualTo(Sort.Direction.DESC)
-        emptyList<Sort>().withUniqueSort(QueryField("id")).assert()
+        emptyList<Sort>().withUniqueSort(listOf(QueryField("id"))).assert()
             .containsExactly(Sort(QueryField("id"), Sort.Direction.ASC))
     }
 

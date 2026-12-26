@@ -42,10 +42,6 @@ import tools.jackson.databind.JsonNode
  */
 @InternalWowApi
 object StateVisibility {
-    /** Whether [caller] may see [state], whose tree may be masked in place ([admitted]). */
-    suspend fun visible(gateway: QueryGateway?, caller: QueryCaller, state: Snapshot<JsonNode>): Boolean =
-        gateway == null || admitted(gateway, caller, state) != null
-
     /**
      * The tree of [state] as [caller] may see it: masked as the snapshot queries of its type mask it, or
      * null when they hide it; its `DISPLAY` values raw for a caller that reveals them. With a [gateway], its admitted record's state, masked by the schema its queries are

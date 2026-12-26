@@ -197,20 +197,3 @@ internal suspend fun <T> awaitShared(running: Deferred<T>): T? = try {
     currentCoroutineContext().ensureActive()
     null
 }
-
-/**
- * The fields a query on [this] model can name as written: the system fields and the declarations of [sources], merged
- * into the logical model as [DefaultQueryModelSchemaProvider] merges them, before any storage facts. Fields under a
- * map, whose keys are the caller's, are left out.
- */
-@InternalWowApi
-suspend fun QuerySchemaContext.declaredFields(
-    sources: List<QuerySchemaSource>,
-    sensitivity: QuerySensitivityPolicy = QuerySensitivityPolicy.DEFAULT,
-): Set<QueryField<*>> {
-    val declarations = sources.flatMap { source ->
-        source.load(this).map { PrioritizedQuerySchemaDeclaration(source.priority, it) }
-    }
-    return QuerySchemaMerger().merge(SystemQuerySchemaSource.declaration(model), declarations, sensitivity)
-        .staticMatches.keys
-}

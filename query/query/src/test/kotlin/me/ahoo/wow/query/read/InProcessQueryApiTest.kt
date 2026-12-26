@@ -553,9 +553,8 @@ class InProcessQueryApiTest {
             listOf(ReadModels.Model(cart, CartState::class.java), ReadModels.Model(order, CartState::class.java)),
         )
         misuse { models.typeOf(CartState::class.java) }
-        models.stateTypeOf(order).assert().isEqualTo(CartState::class.java)
         models.eventTypeOf(order, "x").assert().isNull()
-        ReadModels.NONE.stateTypeOf(cart).assert().isNull()
+        ReadModels.NONE.eventTypeOf(cart, "x").assert().isNull()
         assertThrows<IllegalArgumentException> {
             ReadModels(
                 listOf(ReadModels.Model(cart, CartState::class.java), ReadModels.Model(cart, ItemAdded::class.java))

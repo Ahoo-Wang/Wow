@@ -47,7 +47,7 @@ fun interface QueryStorageLocator {
  * life: a change made to a store's indexes or mapping outside a deployment (an index added or dropped, a mapping or
  * a `max_result_window` changed in place) is picked up when the node restarts. A schema that has not compiled yet, or
  * whose storage does not exist yet ([QueryModelSchema.provisional]), is compiled again by a later read. A model
- * without a backend, or whose backend reports an [UnavailableQueryStorageAdapter], has nothing to load: its provider
+ * without a backend has nothing to load: its provider
  * fails every load. Each dataset of [datasets] is compiled as its [QueryModel.DATASET] model, and again when it
  * changes.
  */
@@ -130,7 +130,6 @@ class QuerySchemaCatalog(
     private fun create(aggregateType: AggregateType, model: QueryModel): QueryModelSchemaProvider =
         when (val storage = storages.storage(aggregateType, model)) {
             null -> UnavailableQueryModelSchemaProvider("No query backend is configured for aggregate[$aggregateType].")
-            is UnavailableQueryStorageAdapter -> UnavailableQueryModelSchemaProvider(storage.message)
             else -> compiler.compile(QuerySchemaContext(aggregateType, model), storage)
         }
 }

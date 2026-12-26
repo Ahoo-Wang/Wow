@@ -117,14 +117,18 @@ class DatasetPolicyResolverTest {
         composed.rowFilter.assert().isEqualTo(AccessPredicate.Denied)
 
         // Source policy AND Layer 3 decision: tighten-only.
-        DatasetPolicyDecisions.intersectRowFilter(regionPred, DatasetPolicyDecision.ALLOW)
-            .assert().isEqualTo(regionPred)
-        DatasetPolicyDecisions.intersectRowFilter(AccessPredicate.Denied, DatasetPolicyDecision.ALLOW)
-            .assert().isEqualTo(AccessPredicate.Denied)
-        DatasetPolicyDecisions.intersectRowFilter(regionPred, DatasetPolicyDecision.of(rowFilter = deptPred))
-            .assert().isEqualTo(AccessPredicate.AllOf(listOf(regionPred, deptPred)))
-        DatasetPolicyDecisions.intersectRowFilter(regionPred, denied)
-            .assert().isEqualTo(AccessPredicate.Denied)
+        DatasetPolicyDecisions.intersect(DatasetPolicyDecision.of(rowFilter = regionPred), DatasetPolicyDecision.ALLOW)
+            .rowFilter.assert().isEqualTo(regionPred)
+        DatasetPolicyDecisions.intersect(
+            DatasetPolicyDecision.of(rowFilter = AccessPredicate.Denied),
+            DatasetPolicyDecision.ALLOW,
+        ).rowFilter.assert().isEqualTo(AccessPredicate.Denied)
+        DatasetPolicyDecisions.intersect(
+            DatasetPolicyDecision.of(rowFilter = regionPred),
+            DatasetPolicyDecision.of(rowFilter = deptPred),
+        ).rowFilter.assert().isEqualTo(AccessPredicate.AllOf(listOf(regionPred, deptPred)))
+        DatasetPolicyDecisions.intersect(DatasetPolicyDecision.of(rowFilter = regionPred), denied)
+            .rowFilter.assert().isEqualTo(AccessPredicate.Denied)
     }
 
     @Test
@@ -209,14 +213,12 @@ class DatasetPolicyResolverTest {
         denied.denyCode.assert().isEqualTo("first.denied")
         secondCalled.assert().isFalse()
 
-        // Compose folds decisions monotonically, preserving left/right minGroupCount and flattening AllOf.
-        val composed = DatasetPolicyDecisions.compose(
-            listOf(
-                DatasetPolicyDecision.of(rowFilter = AccessPredicate.AllOf(listOf(regionPred)), minGroupCount = 4),
-                DatasetPolicyDecision.of(rowFilter = AccessPredicate.AllOf(listOf(deptPred))),
-                DatasetPolicyDecision.of(minGroupCount = 8),
-            ),
-        )
+        // Fold decisions monotonically via intersect, preserving left/right minGroupCount and flattening AllOf.
+        val composed = listOf(
+            DatasetPolicyDecision.of(rowFilter = AccessPredicate.AllOf(listOf(regionPred)), minGroupCount = 4),
+            DatasetPolicyDecision.of(rowFilter = AccessPredicate.AllOf(listOf(deptPred))),
+            DatasetPolicyDecision.of(minGroupCount = 8),
+        ).fold(DatasetPolicyDecision.ALLOW, DatasetPolicyDecisions::intersect)
         composed.rowFilter.assert().isEqualTo(AccessPredicate.AllOf(listOf(regionPred, deptPred)))
         composed.minGroupCount.assert().isEqualTo(8)
 
@@ -227,16 +229,14 @@ class DatasetPolicyResolverTest {
         DatasetPolicyDecisions.intersect(DatasetPolicyDecision.ALLOW, silentDenied)
             .denyCode.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
 
-        // IntersectRowFilter identity on Allowed and Denied.
-        DatasetPolicyDecisions.intersectRowFilter(
-            AccessPredicate.Allowed,
-            DatasetPolicyDecision.of(rowFilter = deptPred)
-        )
-            .assert().isEqualTo(deptPred)
-        DatasetPolicyDecisions.intersectRowFilter(
-            regionPred,
-            DatasetPolicyDecision.of(rowFilter = AccessPredicate.Denied)
-        )
-            .assert().isEqualTo(AccessPredicate.Denied)
+        // Row-filter intersection identity on Allowed and Denied.
+        DatasetPolicyDecisions.intersect(
+            DatasetPolicyDecision.of(rowFilter = AccessPredicate.Allowed),
+            DatasetPolicyDecision.of(rowFilter = deptPred),
+        ).rowFilter.assert().isEqualTo(deptPred)
+        DatasetPolicyDecisions.intersect(
+            DatasetPolicyDecision.of(rowFilter = regionPred),
+            DatasetPolicyDecision.of(rowFilter = AccessPredicate.Denied),
+        ).rowFilter.assert().isEqualTo(AccessPredicate.Denied)
     }
 }
