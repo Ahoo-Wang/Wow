@@ -150,7 +150,7 @@ class HopProvenRefusalsCoverageTest {
     )
 
     @Test
-    fun `sharded and job refusals prove at COMMITTED for own calls and stay ACCEPTED for external callers`():
+    fun `N3 - unsharded bad job name proves at COMMITTED while sharded job refusals stay at ACCEPTED even after shards commit`():
         Unit = runBlocking {
         val log = InMemoryEventLog(partitions = 2)
         val jobModel = ScheduleJobModel.model("shop", listOf(sweep))
@@ -161,15 +161,21 @@ class HopProvenRefusalsCoverageTest {
             { _, _, _ -> },
             Origin("shop-service", "node-1"),
         )
+        val refuse = java.util.concurrent.atomic.AtomicBoolean(false)
         val gateway = CommandGateway(
             ModelRegistry(listOf(jobModel)),
             mapOf("shop" to coordinator),
+            validators = listOf(
+                CommandValidator {
+                    if (refuse.get()) listOf(Violation.of("name", "Rule", "refused")) else emptyList()
+                },
+            ),
             committed = CommittedRequests.of(log),
             policies = WritePolicies.NONE,
             shardedJobs = ShardedJobs.of(mapOf("shop" to listOf(sweep)), mapOf("shop" to 2)),
         )
         try {
-            // Invalid job name: own call proves at COMMITTED; external caller stays ACCEPTED.
+            // Unsharded invalid job name: own call proves at COMMITTED; external caller stays ACCEPTED.
             val ownBadName = gateway.execute(ownCall(id = "sweep#0", requestId = "r-job-1"))
             ownBadName.status.assert().isEqualTo(CommandResult.Status.REJECTED)
             ownBadName.hop.stage.assert().isEqualTo(Stage.COMMITTED)
@@ -178,15 +184,18 @@ class HopProvenRefusalsCoverageTest {
             val extBadName = gateway.execute(ownCall(id = "sweep#0", requestId = "r-job-2").copyWith(call = null))
             extBadName.hop.stage.assert().isEqualTo(Stage.ACCEPTED)
 
-            // Sharded job problem (expectedVersion set): own call proves at COMMITTED; external stays ACCEPTED.
+            // Sharded job commits shards; retry refused by validator or ShardedJobs.problemOf stays ACCEPTED.
+            gateway.execute(ownCall(id = sweep.name, requestId = "r-sh-committed"))
+                .status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+            refuse.set(true)
+            val valRefused = gateway.execute(ownCall(id = sweep.name, requestId = "r-sh-committed"))
+            valRefused.status.assert().isEqualTo(CommandResult.Status.REJECTED)
+            valRefused.hop.stage.assert().isEqualTo(Stage.ACCEPTED)
+            refuse.set(false)
+
             val ownShard = gateway.execute(ownCall(id = sweep.name, requestId = "r-sh-1", expectedVersion = 1))
             ownShard.status.assert().isEqualTo(CommandResult.Status.REJECTED)
-            ownShard.hop.stage.assert().isEqualTo(Stage.COMMITTED)
-
-            val extShard = gateway.execute(
-                ownCall(id = sweep.name, requestId = "r-sh-2", expectedVersion = 1).copyWith(call = null),
-            )
-            extShard.hop.stage.assert().isEqualTo(Stage.ACCEPTED)
+            ownShard.hop.stage.assert().isEqualTo(Stage.ACCEPTED)
         } finally {
             coordinator.join()
             coordinator.close()

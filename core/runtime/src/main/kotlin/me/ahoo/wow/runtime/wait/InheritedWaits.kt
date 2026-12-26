@@ -167,13 +167,12 @@ internal class InheritedWaits(
     ): CommandResult {
         val timeout = minOf(command.wait.timeout, options.maxTimeout)
         val deadlineAt = clock.millis() + timeout.inWholeMilliseconds
-        val effectiveDeadline = minDeadline(deadlineAt, wait?.deadline)!!
         val deadline = CompletableDeferred<Unit>()
         val expiry = deadlines.schedule(timeout.inWholeMilliseconds) { deadline.complete(Unit) }
         val taken = AtomicBoolean()
-        val callContext = currentCoroutineContext().traceContext + ExecutionDeadline(effectiveDeadline)
+        val callContext = currentCoroutineContext().traceContext + ExecutionDeadline(deadlineAt)
         val execution: Deferred<Settlement> = executions.asyncRecorded(callContext) {
-            forwardReporting(model, command, wait, taken, deadline, effectiveDeadline, known)
+            forwardReporting(model, command, wait, taken, deadline, deadlineAt, known)
         }
         try {
             val settlement = select {

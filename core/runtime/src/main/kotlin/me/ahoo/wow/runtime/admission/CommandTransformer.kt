@@ -55,14 +55,15 @@ import me.ahoo.wow.spi.reservation.ReservationScope
  * - on every log, when the transformer sends the retry to an aggregate of another type than the first attempt.
  *
  * A transformer refuses its input as a decide function does, by throwing a [me.ahoo.wow.api.decide.RejectedException]
- * (`reject(code, message)` in Kotlin): the command is rejected with that code, a local name qualified with the input's
- * aggregate (`context.aggregate.code`), with its message and extensions, and so answered with the code's status
- * (422 by default). Nothing is appended, so the events a rejection carries are dropped. On a service's own
- * `context.call`, a locatable transformer `RejectedException` (addressed input or id-less creation, when no earlier
- * commit was found) is proven in its aggregate's lane at `COMMITTED` so `@OnRejected` stays intact; an unlocatable
- * rejection or a post-transform validation refusal after moving to a target stays at `ACCEPTED` (treated as
- * `wow.command.unknown` so `@OnRejected` never races an in-flight attempt on another aggregate). Anything else a
- * transformer throws fails the request.
+ * (`reject(code, message)` in Kotlin): the command is rejected at `ACCEPTED` with that code, a local name qualified
+ * with the input's aggregate (`context.aggregate.code`), with its message and extensions, and so answered with the
+ * code's status (422 by default). Nothing is appended, so the events a rejection carries are dropped. Because a
+ * transformer may retarget across aggregates or command types, probing the input lane cannot rule out an in-flight or
+ * committed attempt elsewhere: on a service's own `context.call`, both a transformer's
+ * [me.ahoo.wow.api.decide.RejectedException] and a post-transform validation refusal stay at `ACCEPTED` (treated as
+ * `wow.command.unknown`, retrying and parking rather than running `@OnRejected`); place deterministic business
+ * rejections in a decide function when `@OnRejected` must react to them. Anything else a transformer throws fails the
+ * request.
  */
 interface CommandTransformer {
     /** The command type this transformer takes. */

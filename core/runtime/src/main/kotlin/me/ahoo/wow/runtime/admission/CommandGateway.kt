@@ -627,20 +627,11 @@ class CommandGateway @InternalWowApi constructor(
         val headers = headersOf(request, origin)
         var command = Resolved(model, commandType, decoded.value, headers)
         val operator = operatorOf(request, origin)
-        val coordinator = coordinators.getValue(facts.ref.type.context)
         if (transformer != null) {
             val asked = TransformerRequest(request, facts, commandType, decoded.value, headers, sender, origin)
             command = when (val transformed = transformations.transform(transformer, asked)) {
                 is Admission.Refused -> return transformed
                 is Admission.Admitted -> return transformed
-                is TransformerRejected -> return if (!request.derived) {
-                    transformed.refused
-                } else {
-                    val caller = callerOf(request, sender, facts.ref, scope)
-                    val draft = commandOf(request, facts, command, scope, operator, caller, coordinator.options)
-                    refusalProofs.admitIfLocatable(model, commandType, draft, transformed.refused, facts, call)
-                }
-
                 is Resolved -> transformed
             }
         }
@@ -654,11 +645,11 @@ class CommandGateway @InternalWowApi constructor(
         if (violations.isNotEmpty()) {
             val invalid = "${command.type.name} is invalid."
             val refused = facts.refuse(FrameworkCodes.COMMAND_INVALID, invalid, violations = violations)
-            if (!facts.sentBefore || facts.withheld || facts.transformedFrom != null) return refused
-            if (request.derived) {
+            // Sharded jobs commit under per-shard refs/requestIds, never under the parent job ref (#11185).
+            if (!facts.sentBefore || sharded != null || facts.withheld) return refused
+            if (request.derived && facts.transformedFrom == null) {
                 return refusalProofs.admitIfLocatable(command.model, command.type, drafted, refused, facts, call)
             }
-            if (sharded != null) return refused
             return when (val retry = refusedRetries.of(command.model, drafted, targetCoordinator)) {
                 null -> refused
                 is RefusedRetry.Voided -> facts.refuse(retry.error.code, retry.error.message)

@@ -30,7 +30,6 @@ import me.ahoo.wow.runtime.wait.Settlement
 import me.ahoo.wow.runtime.wait.WaitCoordinator
 import me.ahoo.wow.runtime.wait.commandFunction
 import me.ahoo.wow.runtime.wait.failed
-import me.ahoo.wow.runtime.wait.minDeadline
 import me.ahoo.wow.runtime.wait.reachedResult
 import me.ahoo.wow.spi.log.ExecutionLease
 import me.ahoo.wow.spi.log.Partitioner
@@ -158,7 +157,7 @@ class PartitionedRouter(
         ownership.runIfAccepting(partition) { withContext(ExecutionLease.HELD) { local() } }?.let { return it }
         // Run here without the lease: the kernel neither caches its states nor trusts them.
         val degraded: suspend () -> Settlement = { withContext(ExecutionLease.NOT_HELD) { local() } }
-        val callerDeadline = minDeadline(wait?.deadline, currentCoroutineContext()[ExecutionDeadline]?.at)
+        val callerDeadline = currentCoroutineContext()[ExecutionDeadline]?.at ?: wait?.deadline
         val peer = ownership.forwardTarget(partition) ?: run {
             val found = lookUp(command, partition)
             // Reading the routes suspends: past the caller's deadline the command is not started, whatever they named,
@@ -536,9 +535,7 @@ class ForwardEndpoint(
             is WireCommand.Malformed -> return malformed(request.command, read.error)
         }
         val wait = request.transport?.wait
-        val execute: suspend () -> Settlement = {
-            withContext(ExecutionDeadline(request.deadline)) { coordinator.executeHere(model, command, wait) }
-        }
+        val execute: suspend () -> Settlement = { coordinator.executeHere(model, command, wait) }
         val ownership = groups[command.ref.type.context]
         val settlement = if (ownership == null) {
             execute()

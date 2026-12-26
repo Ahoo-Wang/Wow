@@ -41,17 +41,11 @@ import kotlin.coroutines.resumeWithException
 
 /**
  * Deadline (epoch millis) after which a command that has not yet entered its aggregate's lane or been sent over the
- * cluster channel must be withdrawn rather than started (#11185), even when it carries no [WaitContext].
+ * cluster channel must be withdrawn rather than started (#11185), even when it carries no [WaitContext] (and never
+ * shortened by an upstream [WaitContext.deadline], #7787).
  */
 internal class ExecutionDeadline(val at: Long) : AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<ExecutionDeadline>
-}
-
-/** The earlier of [a] and [b], or whichever is non-null. */
-internal fun minDeadline(a: Long?, b: Long?): Long? = when {
-    a == null -> b
-    b == null -> a
-    else -> minOf(a, b)
 }
 
 /**

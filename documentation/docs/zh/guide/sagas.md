@@ -240,7 +240,7 @@ suspend fun onBasketCheckedOut(event: StateTypedEvent<BasketState, BasketChecked
 
 - 必须在 `@Sends(calls = [...])` 中声明同步调用的命令类（本上下文命令与系统命令只能派生，不可同步调用）。
 - `context.call` 通过对端内部端口调用（[配置 HTTP 对端](./calling-services#configure-a-peer-over-http)），携带确定性请求 ID 并等待提交完成，重试仍返回同一个已创建聚合。
-- 已证伪拒绝（`COMMITTED`/`HANDLED` 或 `wow.command.request-voided`）会抛出 `CommandRejectedException`（若函数不捕获，则交由 `@OnRejected` 处理或直接停放；注意无 ID 创建在准入拒绝时会原子作废请求 ID，若未声明 `@OnRejected` 且因错误校验停放，需跳过该停放事件恢复，如需支持停放后修复重试请为创建命令指定确定性聚合 ID）；停留在 `ACCEPTED` 的未证伪准入拒绝（如授权拒绝、转换后校验拒绝或无法定位目标的转换器拒绝）与网络/服务端故障抛出 `WowProblemException`，按处理函数预算自动重试（[重试与幂等参考](../reference/retry-and-idempotency)）。
+- 已证伪拒绝（`COMMITTED`/`HANDLED` 或 `wow.command.request-voided`）会抛出 `CommandRejectedException`（若函数不捕获，则交由 `@OnRejected` 处理或直接停放；注意无 ID 创建在准入拒绝时会原子作废请求 ID，若未声明 `@OnRejected` 且因错误校验停放，需跳过该停放事件恢复，如需支持停放后修复重试请为创建命令指定确定性聚合 ID）；停留在 `ACCEPTED` 的未证伪准入拒绝（如授权拒绝、`CommandTransformer` `RejectedException`、转换后校验拒绝或分片作业拒绝）与网络/服务端故障抛出 `WowProblemException`，按处理函数预算自动重试（[重试与幂等参考](../reference/retry-and-idempotency)）。
 
 ## 预约定时命令 {#schedule-a-command}
 

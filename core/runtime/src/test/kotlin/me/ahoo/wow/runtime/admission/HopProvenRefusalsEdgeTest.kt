@@ -19,7 +19,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -253,10 +255,13 @@ class HopProvenRefusalsEdgeTest {
 
             val id = generateSequence(0) { it + 1 }.map { "item-$it" }
                 .first { Partitioner.partitionOf(item.ref("acme", it), 4) in owner1.owned }
-            val first = senderGateway.execute(callRequest(id = id, wait = WaitPlan.COMMITTED.within(80.milliseconds)))
+            val firstAsync = async(Dispatchers.Default) {
+                senderGateway.execute(callRequest(id = id, wait = WaitPlan.COMMITTED.within(250.milliseconds)))
+            }
+            withTimeout(10.seconds) { reserveEntered.await() }
+            val first = firstAsync.await()
             first.status.assert().isEqualTo(CommandResult.Status.FAILED)
             first.error!!.code.assert().isEqualTo(FrameworkCodes.WAIT_TIMEOUT)
-            reserveEntered.await()
 
             val retry = ownerGateway.execute(callRequest(id = id))
             retry.status.assert().isEqualTo(CommandResult.Status.REJECTED)
@@ -307,13 +312,13 @@ class HopProvenRefusalsEdgeTest {
             val blocker = async(Dispatchers.Default) {
                 gateway.execute(callRequest(id = "item-lane", requestId = "r-blocker"))
             }
-            held.reached.await()
+            withTimeout(10.seconds) { held.reached.await() }
 
             val queued = gateway.execute(
                 callRequest(
                     id = "item-lane",
                     requestId = "r-queued",
-                    wait = WaitPlan.COMMITTED.within(80.milliseconds),
+                    wait = WaitPlan.COMMITTED.within(200.milliseconds),
                 ),
             )
             queued.status.assert().isEqualTo(CommandResult.Status.FAILED)
@@ -435,11 +440,12 @@ class HopProvenRefusalsEdgeTest {
             policies = WritePolicies.NONE,
         )
         try {
-            val first = gateway.execute(
-                callRequest(id = "item-a", requestId = "r-moved", wait = WaitPlan.COMMITTED.within(50.milliseconds)),
-            )
-            first.error!!.code.assert().isEqualTo(FrameworkCodes.WAIT_TIMEOUT)
-            held.reached.await()
+            val movedWait = WaitPlan.COMMITTED.within(250.milliseconds)
+            val firstAsync = async(Dispatchers.Default) {
+                gateway.execute(callRequest(id = "item-a", requestId = "r-moved", wait = movedWait))
+            }
+            withTimeout(10.seconds) { held.reached.await() }
+            firstAsync.await().error!!.code.assert().isEqualTo(FrameworkCodes.WAIT_TIMEOUT)
 
             val second = gateway.execute(callRequest(id = "item-a", requestId = "r-moved"))
             second.status.assert().isEqualTo(CommandResult.Status.REJECTED)
@@ -465,7 +471,42 @@ class HopProvenRefusalsEdgeTest {
     }
 
     @Test
-    fun `F4 - locatable CommandTransformer RejectedException proves at COMMITTED while unlocatable stays ACCEPTED`():
+    fun `N1 - call ignores expired or shorter upstream WaitContext deadline and commits within its own timeout`():
+        Unit = runBlocking {
+        val log = InMemoryEventLog()
+        val itemModel = aggregate<ItemState>("stock", "item") {
+            initial { ItemState() }
+            decideSuspending<Reserve>(Creation.ALLOWED) { _, body ->
+                delay(150.milliseconds)
+                Decision.events(Reserved(body.quantity))
+            }
+            evolve<Reserved> { reserved += it.quantity }
+        }
+        val coordinator = WaitCoordinator(
+            Executor(Kernel(log)),
+            WaitRegistry(),
+            SubscriptionDirectory.NONE,
+            { _, _, _ -> },
+            Origin("stock-service", "node-1"),
+            WaitOptions(defaultTimeout = 10.seconds, maxTimeout = 15.seconds),
+        )
+        try {
+            val now = System.currentTimeMillis()
+            val expiredWait = WaitContext("w-exp", Origin("sales", "n-1"), listOf(Hop.committed("stock")), now - 10_000)
+            val c1 = Command("c-exp-w", "r-exp-w", item.ref("acme", "i-1"), Reserve(1))
+            coordinator.call(itemModel, c1, expiredWait).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+
+            val shortWait = WaitContext("w-short", Origin("sales", "n-1"), listOf(Hop.committed("stock")), now + 50)
+            val c2 = Command("c-short-w", "r-short-w", item.ref("acme", "i-2"), Reserve(1))
+            coordinator.call(itemModel, c2, shortWait).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+        } finally {
+            coordinator.join()
+            coordinator.close()
+        }
+    }
+
+    @Test
+    fun `F4 and N2 - CommandTransformer RejectedException stays at ACCEPTED and retries as unknown on own calls`():
         Unit = runBlocking {
         val log = InMemoryEventLog()
         val itemModel = model(mounted = true)
@@ -494,36 +535,26 @@ class HopProvenRefusalsEdgeTest {
             policies = WritePolicies.NONE,
         )
         try {
-            // Locatable (addressed) own call -> proven REJECTED at COMMITTED -> SagaCalls throws CommandRejectedException.
-            val proven = gateway.execute(callRequest(id = "item-x", requestId = "r-tx-proven"))
-            proven.status.assert().isEqualTo(CommandResult.Status.REJECTED)
-            proven.hop.stage.assert().isEqualTo(Stage.COMMITTED)
-            proven.error!!.code.assert().isEqualTo("stock.item.closed")
-
             val root = Causation("root-1", "sales.order/acme/o-1@1")
-            val settled = sagaCallsOf(proven).call(
-                Command("c-1", "r-tx-proven", item.ref("acme", "item-x"), Reserve(1), causation = root),
-            )
-            settled.status.assert().isEqualTo(CommandResult.Status.REJECTED)
-            settled.hop.stage.assert().isEqualTo(Stage.COMMITTED)
-            settled.error!!.code.assert().isEqualTo("stock.item.closed")
+            // Addressed transformer RejectedException stays at ACCEPTED -> SagaCalls treats as COMMAND_UNKNOWN.
+            val addressed = gateway.execute(callRequest(id = "item-x", requestId = "r-tx-addr"))
+            addressed.status.assert().isEqualTo(CommandResult.Status.REJECTED)
+            addressed.hop.stage.assert().isEqualTo(Stage.ACCEPTED)
+            addressed.error!!.code.assert().isEqualTo("stock.item.closed")
+            val addrCmd = Command("c-1", "r-tx-addr", item.ref("acme", "item-x"), Reserve(1), causation = root)
+            assertThrows<WowProblemException> { runBlocking { sagaCallsOf(addressed).call(addrCmd) } }
+                .code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
 
-            // Unlocatable mounted command with no aggregate id -> stays ACCEPTED -> SagaCalls treats as COMMAND_UNKNOWN.
+            // Mounted transformer RejectedException stays at ACCEPTED -> SagaCalls treats as COMMAND_UNKNOWN.
             val unlocatable = gateway.execute(
                 callRequest(id = null, command = "LookupReserve", requestId = "r-tx-unloc"),
             )
             unlocatable.status.assert().isEqualTo(CommandResult.Status.REJECTED)
             unlocatable.hop.stage.assert().isEqualTo(Stage.ACCEPTED)
             unlocatable.error!!.code.assert().isEqualTo("stock.item.lookup-missed")
-
-            val unknown = assertThrows<WowProblemException> {
-                runBlocking {
-                    sagaCallsOf(unlocatable).call(
-                        Command("c-2", "r-tx-unloc", item.unassigned("acme"), LookupReserve(1), causation = root),
-                    )
-                }
-            }
-            unknown.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
+            val mountCmd = Command("c-2", "r-tx-unloc", item.unassigned("acme"), LookupReserve(1), causation = root)
+            assertThrows<WowProblemException> { runBlocking { sagaCallsOf(unlocatable).call(mountCmd) } }
+                .code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
         } finally {
             coordinator.join()
             coordinator.close()

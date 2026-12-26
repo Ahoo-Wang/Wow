@@ -186,20 +186,20 @@ internal class RefusalProofs(private val creations: CreationIds) {
         facts: Facts,
         call: CallContext?,
     ): Admission? {
-        val refused = if (job && !ScheduleJobs.isJobName(facts.ref.id)) {
-            facts.refuse(
+        if (job && !ScheduleJobs.isJobName(facts.ref.id)) {
+            val refused = facts.refuse(
                 FrameworkCodes.SCHEDULE_JOB_INVALID,
                 "A job command addresses a job by its name, not ${facts.ref.id}.",
             )
-        } else {
-            sharded?.let { ShardedJobs.problemOf(facts.ref, command.body, request.expectedVersion, it) }
-                ?.let { (code, message) -> facts.refuse(code, message) }
-        } ?: return null
-        return if (request.derived) {
-            admitIfLocatable(command.model, command.type, drafted, refused, facts, call)
-        } else {
-            refused
+            return if (request.derived && facts.transformedFrom == null) {
+                admitIfLocatable(command.model, command.type, drafted, refused, facts, call)
+            } else {
+                refused
+            }
         }
+        // Sharded jobs commit under per-shard refs/requestIds, so parent-ref lane proof cannot settle them.
+        return sharded?.let { ShardedJobs.problemOf(facts.ref, command.body, request.expectedVersion, it) }
+            ?.let { (code, message) -> facts.refuse(code, message) }
     }
 
     private fun knownRefusal(

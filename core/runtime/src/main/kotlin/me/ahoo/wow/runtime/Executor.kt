@@ -38,7 +38,6 @@ import me.ahoo.wow.kernel.retries
 import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.state.SharedStates
 import me.ahoo.wow.runtime.wait.ExecutionDeadline
-import me.ahoo.wow.runtime.wait.minDeadline
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
 import me.ahoo.wow.spi.observation.TraceContext
@@ -162,13 +161,8 @@ class Executor(
     suspend fun execute(model: AggregateModel<*>, command: Command<*>, wait: WaitContext? = null): CommandOutcome {
         val lane = enter(command.ref)
         try {
-            val own = Queued(
-                model,
-                command,
-                wait,
-                currentCoroutineContext()[TraceContext],
-                minDeadline(wait?.deadline, currentCoroutineContext()[ExecutionDeadline]?.at),
-            )
+            val deadline = currentCoroutineContext()[ExecutionDeadline]?.at ?: wait?.deadline
+            val own = Queued(model, command, wait, currentCoroutineContext()[TraceContext], deadline)
             val leading = synchronized(lane) {
                 lane.queue.addLast(own)
                 !lane.leading.also { lane.leading = true }
