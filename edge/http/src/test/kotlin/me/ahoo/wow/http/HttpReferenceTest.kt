@@ -18,7 +18,6 @@ import me.ahoo.wow.api.aggregate.AggregateIdLimits
 import me.ahoo.wow.api.lifecycle.Lifecycle
 import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.schedule.ScheduleJobs
-import me.ahoo.wow.api.wire.DevelopmentHeaders
 import me.ahoo.wow.api.wire.WaitHeader
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.api.wire.WowStreamEvents
@@ -98,26 +97,19 @@ class HttpReferenceTest {
 
     @Test
     fun `both locales document every Wow header and list no unknown Wow header`() {
-        val internalHeaders = setOf(WowHeaders.CALL, WowHeaders.REVEAL, WowHeaders.SERVICE)
-        val responseHeaders = setOf(WowHeaders.ETAG, WowHeaders.REBUILDING, "Cache-Control", "Retry-After")
+        val internalHeaders = WowHeaders.INTERNAL
+        val responseHeaders = WowHeaders.RESPONSE + setOf(WowHeaders.ETAG, "Cache-Control", WowHeaders.RETRY_AFTER)
         val standardRequestHeaders = setOf(
             WowHeaders.IF_MATCH,
-            "If-None-Match",
+            WowHeaders.IF_NONE_MATCH,
             "Accept: text/event-stream",
-            "Last-Event-ID",
+            WowHeaders.LAST_EVENT_ID,
             "traceparent",
             "tracestate",
             "baggage",
         )
-        val expectedHeaders = PublicRequests.KNOWN + internalHeaders + responseHeaders + standardRequestHeaders
-        val validWowHeaders = (PublicRequests.KNOWN + internalHeaders + WowHeaders.REBUILDING).toSet() +
-            listOf(
-                DevelopmentHeaders.USER,
-                DevelopmentHeaders.OWNER,
-                DevelopmentHeaders.ROLES,
-                DevelopmentHeaders.TENANT,
-                DevelopmentHeaders.APP,
-            )
+        val expectedHeaders = WowHeaders.CLIENT + internalHeaders + responseHeaders + standardRequestHeaders
+        val validWowHeaders = WowHeaders.CLIENT + internalHeaders + WowHeaders.RESPONSE
 
         val problems = pages.flatMap { (locale, text) ->
             val missing = expectedHeaders

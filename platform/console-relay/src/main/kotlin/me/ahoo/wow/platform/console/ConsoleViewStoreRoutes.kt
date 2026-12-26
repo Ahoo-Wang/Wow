@@ -19,6 +19,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.RelayHeaders
 import me.ahoo.wow.http.RelayedRequests
 import me.ahoo.wow.http.problem.Problem
@@ -248,7 +249,7 @@ internal class ViewStoreRelay(
         return source.headerNames().firstOrNull { name ->
             val lower = name.lowercase()
             name.startsWith(RelayHeaders.WOW_PREFIX, ignoreCase = true) &&
-                lower !in RelayHeaders.PUBLIC_WOW_HEADERS_LOWER &&
+                lower !in PUBLIC_WOW_HEADERS_LOWER &&
                 !RelayHeaders.isHopByHop(lower, connectionTokens, RelayHeaders.REQUEST_STRIP_HEADERS)
         }
     }
@@ -278,7 +279,10 @@ internal class ViewStoreRelay(
         private val EMPTY_BODY = ByteArray(0)
         private const val IDENTITY_HEADER = "cosec-identity"
 
-        private val FORWARDED_REQUEST_HEADERS: Set<String> = RelayHeaders.PUBLIC_WOW_HEADERS_LOWER + setOf(
+        private val PUBLIC_WOW_HEADERS_LOWER: Set<String> =
+            WowHeaders.CLIENT.mapTo(HashSet()) { it.lowercase() }
+
+        private val FORWARDED_REQUEST_HEADERS: Set<String> = PUBLIC_WOW_HEADERS_LOWER + setOf(
             "authorization",
             "cosec-device-id",
             "cosec-space-id",

@@ -2316,5 +2316,8 @@ public final class me/ahoo/wow/api/wire/WowHeaders {
 	public static final field SPACE Ljava/lang/String;
 	public static final field WAIT Ljava/lang/String;
 	public static final field WAIT_TIMEOUT Ljava/lang/String;
+	public final fun getCLIENT ()Ljava/util/Set;
+	public final fun getINTERNAL ()Ljava/util/Set;
+	public final fun getRESPONSE ()Ljava/util/Set;
 }
 

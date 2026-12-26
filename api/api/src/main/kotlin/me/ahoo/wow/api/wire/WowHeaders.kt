@@ -89,4 +89,38 @@ object WowHeaders {
      * though its backing aggregate's event log already holds commits: the query answers from what is there so far.
      */
     const val REBUILDING: String = "Wow-Rebuilding"
+
+    /**
+     * The `Wow-` headers a client may send on the public port, including the development identity headers of
+     * [DevelopmentHeaders] and excluding gateway-only headers such as `Wow-Partition-Key`. An [INTERNAL] header is
+     * refused (403) whatever the host lists; any other `Wow-` header is refused (400) unless the host lists it;
+     * [SPACE] is refused (400) too on a host that reads the space from another header.
+     */
+    val CLIENT: Set<String> = setOf(
+        REQUEST_ID,
+        WAIT,
+        WAIT_TIMEOUT,
+        SCOPE,
+        SPACE,
+        DevelopmentHeaders.USER,
+        DevelopmentHeaders.OWNER,
+        DevelopmentHeaders.ROLES,
+        DevelopmentHeaders.TENANT,
+        DevelopmentHeaders.APP,
+    )
+
+    /** The `Wow-` headers taken on the internal port alone, refused (403) on every public route and relay. */
+    val INTERNAL: Set<String> = setOf(
+        CALL,
+        REVEAL,
+        SERVICE,
+    )
+
+    /**
+     * The client-visible `Wow-` headers standing on an answer of the public port, excluding node-to-gateway affinity
+     * hints (`Wow-Route-Hint`, stripped by the gateway).
+     */
+    val RESPONSE: Set<String> = setOf(
+        REBUILDING,
+    )
 }
