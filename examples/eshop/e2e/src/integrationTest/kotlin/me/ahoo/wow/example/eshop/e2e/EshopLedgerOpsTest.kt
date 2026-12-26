@@ -81,7 +81,6 @@ class EshopLedgerOpsTest {
                     NewTopic("wow.eshop-inventory.stock.state", PARTITIONS, 1),
                     NewTopic("wow.eshop-payment.payment.state", PARTITIONS, 1),
                     NewTopic("wow.ops.commands", OPS_PARTITIONS, 1),
-                    NewTopic("wow.ops.parked.state", OPS_PARTITIONS, 1),
                 ),
             ).all().get()
         }

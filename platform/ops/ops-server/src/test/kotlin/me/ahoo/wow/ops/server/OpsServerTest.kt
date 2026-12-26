@@ -22,12 +22,18 @@ import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.ops.api.OpsContext
+import me.ahoo.wow.ops.api.parked.EntryAggregate
+import me.ahoo.wow.ops.api.parked.EntryRetrySpec
+import me.ahoo.wow.ops.api.parked.ParkedEntry
+import me.ahoo.wow.ops.testing.ValidateWithLegacyStateTopics
+import me.ahoo.wow.ops.testing.ValidateWithoutStateTopics
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spring.boot.WowProperties
 import me.ahoo.wow.spring.boot.store.HostBackends
+import me.ahoo.wow.test.server.wowServer
 import org.junit.jupiter.api.Test
 
 /** The ops service as its `application.yaml` configures it, on random ports. */
@@ -46,7 +52,11 @@ class OpsServerTest {
             ops.context.getBean(WowProperties::class.java).ops.publish.enabled.assert()
                 .isEqualTo(WowProperties.Switch.AUTO)
             node.ledgerPublisher.assert().isNotNull()
-            val aggregates = ops.context.getBean(Manifest::class.java).contexts.single().aggregates
+            val opsContext = ops.context.getBean(Manifest::class.java).contexts.single()
+            opsContext.published.assert().isEmpty()
+            node.topicRequirements.map { it.topic }.assert()
+                .containsExactlyInAnyOrder("wow.ops.commands", "wow.ops.receipts")
+            val aggregates = opsContext.aggregates
             aggregates.map { it.name }.assert().containsExactly(OpsContext.PARKED, OpsContext.TOPOLOGY)
             val parked = aggregates.single { it.name == OpsContext.PARKED }
             // A tenant's resource (decision D189), without lifecycle: it mirrors the owning service's ledger.
@@ -117,6 +127,53 @@ class OpsServerTest {
             ops.topics.messages("wow.ops.commands").assert().isEmpty()
             ops.post(OpsContract.QUERY, """{"kind":"list","filter":{"op":"match-all"}}""", Who.OPERATOR)
                 .assertOk().ids.assert().isEmpty()
+        }
+    }
+
+    @Test
+    fun `recording parked entries and syncing topology writes nothing to ops state topics`() {
+        startOps().use { ops ->
+            val id = ops.publish(
+                ParkedEntry(
+                    service = "shop-service",
+                    context = "shop",
+                    subscription = "OrderProjection",
+                    aggregate = EntryAggregate("shop", "order", "t1", "order-1"),
+                    fromVersion = 1,
+                    reason = "java.io.IOException: downstream timeout",
+                    failedAt = 1_700_000_000_000L,
+                    retrySpec = EntryRetrySpec(maxRetries = 10, initialBackoff = "10s", claimTtl = "5m"),
+                    recoverable = "recoverable",
+                    status = "scheduled",
+                    recordedAt = 1_700_000_000_000L,
+                ),
+            )
+            eventually("parked entry and ops topology snapshots recorded") {
+                ops.get("/ops/parked/$id/state", Who.VIEWER).status == OK &&
+                    ops.get("/ops/topology/ops/state", Who.VIEWER).status == OK
+            }
+            ops.topics.messages("wow.ops.parked.state").assert().isEmpty()
+            ops.topics.messages("wow.ops.topology.state").assert().isEmpty()
+        }
+    }
+
+    @Test
+    fun `ops starts under ddl validate whether legacy ops state topics are absent or already exist`() {
+        wowServer(
+            OpsServer::class.java,
+            listOf("dev"),
+            mapOf("wow.log.partitions" to 2),
+            listOf(ValidateWithoutStateTopics::class.java),
+        ).use { server ->
+            server.bean<ServiceNode>().isReady.assert().isTrue()
+        }
+        wowServer(
+            OpsServer::class.java,
+            listOf("dev"),
+            mapOf("wow.log.partitions" to 2),
+            listOf(ValidateWithLegacyStateTopics::class.java),
+        ).use { server ->
+            server.bean<ServiceNode>().isReady.assert().isTrue()
         }
     }
 

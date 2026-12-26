@@ -62,7 +62,7 @@ The ops service is a standard Wow service on MongoDB + Kafka (or PostgreSQL) beh
 
 1. Build the container image containing the console (or use a released image).
 2. Provision MongoDB and Kafka (for PostgreSQL, layer `values-postgres.yaml` after `values.yaml`).
-3. Pre-create the ops topics: `wow.ops.commands`, `wow.ops.receipts`, `wow.ops.parked.state`, and `wow.ops.topology.state` with replication factor `3` and `min.insync.replicas=2` ([Kafka › Durability](./kafka#durability)); `wow.ops.commands` must match the ops log's partition count.
+3. Pre-create the ops topics: `wow.ops.commands` and `wow.ops.receipts` with replication factor `3` and `min.insync.replicas=2` ([Kafka › Durability](./kafka#durability)); `wow.ops.commands` must match the ops log's partition count. Neither `ops.parked` nor `ops.topology` publishes a state topic (on an upgraded cluster, pre-existing `wow.ops.parked.state` and `wow.ops.topology.state` topics do not block `wow.kafka.ddl: validate` and can be deleted once all ops replicas have rolled).
 4. Place the CoSec gateway in front of both the console and ops routes so the gateway verifies tokens and forwards `CoSec-Identity` while the ops service holds no token secrets ([Secure a Deployment](./security#put-the-gateway-in-front)).
 
 Every service sharing that Kafka cluster begins publishing its ledger automatically within `wow.kafka.topics.partition-refresh-interval` (opt out via `wow.ops.publish.enabled: false`). Ensure each service's own command topic exists with its log's partition count before startup so `wow.ledger.commands` binds automatically (otherwise restart after creating it and repeat earlier actions).
