@@ -28,9 +28,11 @@ import me.ahoo.wow.spi.ledger.tokenInPartition
  * or parks the aggregate again from the entry that still fails. The park state is the worker's ([parking]), read and
  * changed under the worker's monitor ([lock]), as the worker's own paths do.
  *
- * An automatic retry ([LaneItem.Retry.leasedUntil]) is counted in the ledger just before its handler first runs, not
- * when it is queued: one whose source cannot be read, or that a stop cancels before that, spends none of the entry's
- * retries, and one whose lease is gone handles nothing (#10767).
+ * An automatic retry ([LaneItem.Retry.leasedUntil]) is counted in the ledger just before its handler first runs, the
+ * partition's pause and throttle passed, not when it is queued: one whose source cannot be read, or that a stop cancels
+ * before that, a wait at either included, spends none of the entry's retries, and one whose lease is gone handles
+ * nothing (#10767). One that ends with no handler run, at a gap or since the source dropped its entries, is counted as
+ * it ends.
  */
 internal class ParkedRetryRun(
     private val subscription: Subscription,
@@ -83,8 +85,7 @@ internal class ParkedRetryRun(
                 }
                 stoppedAt
             } catch (gone: UnrecoverableException) {
-                restoreParked(ref, item, writes.unrecoverable(pass.named(), gone))
-                item.result.complete(RetryOutcome.PARKED)
+                sourceGone(pass, gone)
                 return null
             }
             val retried = walk.retried
@@ -108,11 +109,25 @@ internal class ParkedRetryRun(
 
     private suspend fun handleStopped(pass: Pass, stopped: RetryStopped, retried: RetryWalk.Retried?) {
         // Stopped at a gap before any entry, it is a retry made as well: a gap no retry closes exhausts them.
-        if (stopped.failure is LeaseLostException || !pass.starts()) {
+        if (stopped.failure is LeaseLostException || !pass.countsUnhandled()) {
             leaseLost(pass)
             return
         }
         pass.parked = finishStopped(pass.ref, pass.item, pass.named(), stopped, retried)
+    }
+
+    /**
+     * The source does not hold what [pass] is parked from any more ([gone]): the aggregate can only be skipped from now
+     * on ([ParkWrites.unrecoverable]). It is a retry made as well, so the last one is told as exhausted; one whose
+     * lease is gone leaves the entry to its owner now.
+     */
+    private suspend fun sourceGone(pass: Pass, gone: UnrecoverableException) {
+        if (!pass.countsUnhandled()) {
+            leaseLost(pass)
+            return
+        }
+        restoreParked(pass.ref, pass.item, writes.unrecoverable(pass.named(), gone))
+        pass.item.result.complete(RetryOutcome.PARKED)
     }
 
     /** One retry's walk over its aggregate's entries in [lane]: where it is parked from, and where it has come to. */
@@ -146,20 +161,34 @@ internal class ParkedRetryRun(
         private var counted = false
 
         /**
-         * Whether the handler may run. An operator's retry and a replay spend none of the entry's retries: always. An
-         * automatic one spends its lease the first time ([ParkWrites.countRetry]); false when the lease is gone, so of
-         * two owners one alone runs the handler.
+         * The lease [starts] is still to spend: null once it did, and for an operator's retry and a replay, which spend
+         * none of the entry's retries.
+         */
+        private val unspent: Long? get() = item.leasedUntil.takeUnless { counted || item.replay }
+
+        /**
+         * Whether the handler may run, asked right before it does ([EntryHandling.handle]). An automatic retry spends
+         * its lease the first time ([ParkWrites.countRetry]); false when the lease is gone, so of two owners one alone
+         * runs the handler. Any other retry may always.
          *
          * [revision] moves past the count only when nothing else changed the entry since it was read: an entry held
          * back behind the parking in between ([ParkWrites.holds]) must still keep [resolved] from taking it off unread.
          */
         suspend fun starts(): Boolean {
-            val until = item.leasedUntil
-            if (counted || until == null || item.replay) return true
-            val count = writes.countRetry(parked, until) ?: return false
+            val until = unspent ?: return true
+            val after = writes.countRetry(parked, until) ?: return false
             counted = true
-            if (count.before?.revision == revision) revision = checkNotNull(count.after).revision
+            if (after.revision == revision + 1) revision = after.revision
             return true
+        }
+
+        /**
+         * [starts], for a retry that ends with no handler run. It waits for a paused partition to run first, as the
+         * write that parks the aggregate again does: a stop during that wait then spends no retry either.
+         */
+        suspend fun countsUnhandled(): Boolean {
+            if (unspent != null) writes.awaitRunning()
+            return starts()
         }
 
         /**
@@ -193,8 +222,8 @@ internal class ParkedRetryRun(
         /**
          * Handles [entry], or passes over one the subscription does not take. After an unrecorded entry, waits for the
          * stored checkpoint to pass it and moves the parked position past it before running the next entry, so a crash
-         * before or after resolve cannot replay it behind a later commit (#7816, #8967). Stops the walk with a
-         * [LeaseLostException] when the handler may not run ([starts]).
+         * before or after resolve cannot replay it behind a later commit (#7816, #8967); its handler ran, so the retry
+         * is counted by then. Stops the walk with a [LeaseLostException] when the handler may not run ([starts]).
          */
         suspend fun step(entry: SourcedEntry): Throwable? {
             last = entry
@@ -202,14 +231,13 @@ internal class ParkedRetryRun(
                 hops.signal(entry, Result.success(HandledEntry.NOTHING))
                 return null
             }
-            if (!starts()) return LeaseLostException()
             unrecorded?.let { pending ->
                 awaitUnrecorded(ref, lane, startOrdinal, pending)
                 parked = writes.advance(named(), entry)
                 unrecorded = null
             }
             owing = true
-            val handled = handling.handle(entry, lane, parkedRetry = true)
+            val handled = handling.handle(entry, lane, parkedRetry = true, beforeFirstAttempt = ::starts)
             if (handled.isSuccess) {
                 hops.signal(entry, handled)
             }
@@ -402,7 +430,10 @@ internal class ParkedRetryRun(
     ) = synchronized(lock) { parking.parkedAgain(ref, item.result, source.ordinalOf(parked), parked, unchanged) }
 }
 
-/** What stops the walk of an automatic retry whose lease is gone before its handler ran: never thrown, nor recorded. */
-private class LeaseLostException : IllegalStateException("The lease of the retry is gone.")
+/**
+ * What stops the walk of an automatic retry whose lease is gone before its handler ran, the result of handling its
+ * first entry ([EntryHandling.handle]): never thrown, nor recorded.
+ */
+internal class LeaseLostException : IllegalStateException("The lease of the retry is gone.")
 
 private val logger = KotlinLogging.logger {}

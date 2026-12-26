@@ -17,6 +17,7 @@ import io.mockk.Runs
 import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -111,12 +112,12 @@ class ParkedScanBatchTest {
             }
         }
 
-    @Test
-    fun `#10767 a paused partition's worker is told of an entry not scheduled yet, and retries none that is due`():
-        Unit = runBlocking {
-        val ledger = InMemoryFailureLedger()
-        val clock = TestClock()
-        val id = SubscriptionId("shop", "paused")
+    /**
+     * Scans [entry], parked in [ledger], once at [clock] while its worker's partition is paused, and checks that no
+     * retry of it is dispatched: whether the worker is told that it is parked.
+     */
+    private suspend fun toldWhilePaused(entry: ParkedAggregate, ledger: FailureLedger, clock: TestClock): Boolean {
+        ParkedAggregates(ledger).park(entry).changed.assert().isTrue()
         val retries = ParkedRetries(
             group = { testGroup("group") },
             ledger = ledger,
@@ -124,24 +125,80 @@ class ParkedScanBatchTest {
             clock = clock,
             notifier = ParkedNotifier.NONE,
         )
-        val later = ParkedAggregate.of(id, cart("later"), 0, 1, "boom", clock.millis())
-        val due = ParkedAggregate.of(id, cart("due"), 0, 1, "boom", clock.millis() - 10_000)
-        listOf(later, due).forEach { ParkedAggregates(ledger).park(it).changed.assert().isTrue() }
         val told = CopyOnWriteArrayList<ParkedAggregate>()
+        val name = entry.subscription.name
         val worker = mockk<SubscriptionWorker> {
-            every { paused } returns PausedPartition(testGroup("group"), id.name, 0, clock.millis(), "down", "Down")
+            every { paused } returns PausedPartition(testGroup("group"), name, 0, clock.millis(), "down", "Down")
             every { parkedExternally(capture(told), any()) } just Runs
         }
         val scope = CoroutineScope(SupervisorJob())
         try {
-            retries.scan(scope, listOf(id), setOf(0)) { entries -> entries.map { worker } }
-            told.assert().containsExactly(later)
-            ledger.parked(id, later.ref)!!.nextAttemptAt.assert().isEqualTo(clock.millis() + 10_000L)
-            // Left as read, for the first scan after the pause to run.
-            ledger.parked(id, due.ref).assert().isEqualTo(due)
+            retries.scan(scope, listOf(entry.subscription), setOf(0)) { entries -> entries.map { worker } }
+            verify(exactly = 0) { worker.retryPermits }
         } finally {
             scope.cancel()
         }
+        told.forEach { it.assert().isEqualTo(entry) }
+        return told.isNotEmpty()
+    }
+
+    @Test
+    fun `#10767 a paused partition's worker is told of an entry not due yet, which is scheduled`(): Unit = runBlocking {
+        val ledger = InMemoryFailureLedger()
+        val clock = TestClock()
+        val id = SubscriptionId("shop", "paused")
+        val later = ParkedAggregate.of(id, cart("later"), 0, 1, "boom", clock.millis())
+        toldWhilePaused(later, ledger, clock).assert().isTrue()
+        ledger.parked(id, later.ref)!!.nextAttemptAt.assert().isEqualTo(clock.millis() + 10_000L)
+    }
+
+    @Test
+    fun `#10767 a paused partition's worker is told of an entry due but not scheduled, which is left as read`(): Unit =
+        runBlocking {
+            val ledger = InMemoryFailureLedger()
+            val clock = TestClock()
+            val id = SubscriptionId("shop", "paused")
+            // Parked elsewhere, the notice of it lost: its aggregate's later entries must not go before it.
+            val due = ParkedAggregate.of(id, cart("due"), 0, 1, "boom", clock.millis() - 10_000)
+            toldWhilePaused(due, ledger, clock).assert().isTrue()
+            // Neither scheduled nor leased: the first scan after the pause runs it.
+            ledger.parked(id, due.ref).assert().isEqualTo(due)
+            due.nextAttemptAt.assert().isNull()
+        }
+
+    @Test
+    fun `#10767 a paused partition's worker is not told again of an entry due as scheduled, which is left as read`():
+        Unit = runBlocking {
+        val ledger = InMemoryFailureLedger()
+        val clock = TestClock()
+        val id = SubscriptionId("shop", "paused")
+        val scheduled = ParkedAggregate.of(
+            id,
+            cart("scheduled"),
+            0,
+            1,
+            "boom",
+            clock.millis() - 11_000,
+            nextAttemptAt = clock.millis() - 1_000,
+        )
+        toldWhilePaused(scheduled, ledger, clock).assert().isFalse()
+        ledger.parked(id, scheduled.ref).assert().isEqualTo(scheduled)
+
+        // A due entry whose partition has no worker (handed off or stopped) is also left as read.
+        val retries = ParkedRetries(
+            group = { testGroup("group") },
+            ledger = ledger,
+            options = ParkedRetryOptions(ParkedRetrySpec(maxRetries = 3, initialBackoff = 10.seconds)),
+            clock = clock,
+            notifier = ParkedNotifier.NONE,
+        )
+        val scope = CoroutineScope(SupervisorJob())
+        try {
+            retries.scan(scope, listOf(id), setOf(0)) { entries -> entries.map { null } }
+        } finally {
+            scope.cancel()
+        }
+        ledger.parked(id, scheduled.ref).assert().isEqualTo(scheduled)
     }
 
     @Test

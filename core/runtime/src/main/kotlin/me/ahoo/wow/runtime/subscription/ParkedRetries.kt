@@ -61,9 +61,9 @@ import java.util.concurrent.ConcurrentHashMap
  * live entries never keeps a retry from starting, nor a recovery after an outage a live entry from being admitted:
  * a partition holds at most `maxInFlight` live entries and `maxInFlight` parked ones in hand. An entry due when no
  * retry permit is free is left as read, neither leased nor its request taken, so no lease or claim runs out while it
- * waits; the next scan starts it once one is. So is one of a paused partition, until the partition runs again. The
- * handler's attempts of both, live or retried, stay under the one [PartitionThrottle], the bound on what runs in the
- * handler at once.
+ * waits; the next scan starts it once one is. So is one of a paused partition, until the partition runs again; its
+ * worker is told that it is parked when it has no next attempt yet. The handler's attempts of both, live or retried,
+ * stay under the one [PartitionThrottle], the bound on what runs in the handler at once.
  *
  * An entry whose aggregate has events before it still to be handled ([SubscriptionWorker.hasHandledTo]: an import from
  * 9.x, or a restart below it, whose backlog comes first) is left as read as well, its retry asked for or due: the first
@@ -75,9 +75,12 @@ import java.util.concurrent.ConcurrentHashMap
  * repark made since the read: those clear the entry's schedule, so the next scan reads it again. The next owner starts
  * the next retry once its backoff and the last one's claim TTL have passed.
  *
- * **What counts as a retry (#10767).** One whose handler started, or that found a gap or an entry it cannot read, even
- * when a stop cancels it then. One that failed to read its entries, or that a stop cancelled before, spends none: the
- * entry is due again when its lease ends. One entry is run at most once at a time on a node.
+ * **What counts as a retry (#10767).** One whose handler started, the partition's pause and throttle passed; and one
+ * that found a gap, an entry it cannot read, or its source without its entries any more, even when a stop cancels it
+ * then. One that failed to read its entries, or that a stop cancelled before, a wait for a paused or throttled
+ * partition included, spends none: the entry is due again when its lease ends. A count whose answer is lost is asked
+ * once more, so a retry that was counted runs its handler ([ParkWrites.countRetry]). One entry is run at most once at a
+ * time on a node.
  */
 internal class ParkedRetries(
     /** The group its notices name, read at each: the runtime's as it is shown ([SubscriptionRuntime.shown]). */
@@ -118,10 +121,7 @@ internal class ParkedRetries(
                     val page = ledger.due(subscription, partitions, now, after)
                     val (run, rest) = page.partition { runsNow(it, now) }
                     if (run.isNotEmpty()) {
-                        run.zip(workersOf(run)).forEach { (entry, worker) ->
-                            // While its partition is paused it would fail the same way, and the ledger may be down.
-                            worker?.takeIf { it.paused == null }?.let { dispatch(scope, it, entry) }
-                        }
+                        run.zip(workersOf(run)).forEach { (entry, worker) -> runDue(scope, worker, entry, mark) }
                     }
                     val (untold, told) = rest.partition {
                         it.nextAttemptAt == null && it.subscription to it.ref !in running
@@ -177,6 +177,23 @@ internal class ParkedRetries(
         val at = entry.nextRetryAt(options.specOf(entry)) ?: ParkedAggregate.NEVER
         if (entry.nextAttemptAt != at) {
             ledger.replace(entry, entry.scheduled(at))
+        }
+    }
+
+    /**
+     * Runs [entry], due now, on [worker], unless its partition is paused: it would fail the same way, and the ledger
+     * may be down. It is left as read then, due for the scans after the pause. One not scheduled yet may have been
+     * parked elsewhere, the notice of it lost: its worker is told that it is parked, or the aggregate's later entries
+     * would go before it once the pause ends. [mark] is the page's, read before the worker may have resolved it.
+     */
+    private fun runDue(scope: CoroutineScope, worker: SubscriptionWorker?, entry: ParkedAggregate, mark: Long) {
+        if (worker == null) {
+            return
+        }
+        if (worker.paused == null) {
+            dispatch(scope, worker, entry)
+        } else if (entry.nextAttemptAt == null) {
+            worker.parkedExternally(entry, mark)
         }
     }
 
@@ -302,7 +319,7 @@ internal class ParkedRetries(
             // Resolved, or not run here: nothing to tell.
             return
         }
-        // Read after the run, which counted the retry only if it got as far as the handler.
+        // Read after the run: it counted the retry only if it got as far as the handler, or ended with none to run.
         val exhausted = ledger.parked(entry.subscription, entry.ref) ?: return
         val spec = options.specOf(exhausted)
         if (!exhausted.exhausted(spec)) {

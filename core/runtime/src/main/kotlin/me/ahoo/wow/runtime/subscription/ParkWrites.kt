@@ -30,6 +30,7 @@ import me.ahoo.wow.spi.ledger.Parking
 import me.ahoo.wow.spi.ledger.ParkingToken
 import me.ahoo.wow.spi.ledger.token
 import me.ahoo.wow.spi.ledger.tokenInPartition
+import me.ahoo.wow.spi.redacted
 import me.ahoo.wow.spi.subscription.FailureClass
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import java.time.Clock
@@ -49,7 +50,8 @@ import java.time.Clock
  * `parkingId` and stands, neither written over nor resolved, and the aggregate stays parked by it.
  *
  * A write that threw may have been applied, its answer lost. Tried again, [ParkAttempt] recognizes the writer's own
- * earlier `parkingId` without inspecting wall-clock timestamps (#10877, #10879, #10958).
+ * earlier `parkingId` without inspecting wall-clock timestamps (#10877, #10879, #10958). The count of a retry mints no
+ * `parkingId`: it is recognized by the start it stamped ([countRetry]).
  */
 internal class ParkWrites(
     private val subscription: SubscriptionId,
@@ -151,15 +153,52 @@ internal class ParkWrites(
         ledger.hold(subscription, ref)
     }
 
+    /** Waits for a paused partition to run again, as a park and a repark do ([PartitionPause.awaitRunning]). */
+    suspend fun awaitRunning() = pause.awaitRunning()
+
     /**
-     * Counts the automatic retry of [parked] leased [until] as started now ([ParkedAggregates.countRetry]): the entry
-     * before and after, or null when it is not this owner's to start any more, since another owner leased or counted
+     * Counts the automatic retry of [parked], as leased [until], as started now ([ParkedAggregates.countRetry]): the
+     * entry as counted, or null when it is not this owner's to start any more, since another owner leased or counted
      * one, an operator changed the entry, or it was resolved or parked anew. Its token names no revision, so what a
-     * worker holds back behind the parking meanwhile ([holds]) does not refuse it. Tried once: a failed write leaves
-     * the entry due when the lease ends, and one that landed though its answer was lost has spent the retry.
+     * worker holds back behind the parking meanwhile ([holds]) does not refuse it.
+     *
+     * A count that threw may have landed, its answer lost: left at that, a last retry would be spent with no handler
+     * run and nobody told. So it is asked once more, for the same start: it counts now when the first did not land, and
+     * is refused when it did, by the entry that carries that count ([carries]). The retry then goes on, and a last one
+     * that fails is told as exhausted as any other. It is asked no more than that, since the caller holds the
+     * partition's throttle, and its probe while it is paused: a second failure is thrown, and the entry is due again
+     * when the lease ends, or, had a count landed all the same, that retry is spent.
      */
-    suspend fun countRetry(parked: ParkedAggregate, until: Long): Parking.Changed? =
-        entries.countRetry(parked.tokenInPartition, until, clock.millis()) as? Parking.Changed
+    suspend fun countRetry(parked: ParkedAggregate, until: Long): ParkedAggregate? {
+        val token = parked.tokenInPartition
+        val at = clock.millis()
+        val counted = try {
+            entries.countRetry(token, until, at)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // Whatever the write threw, it may have landed.
+            failure: Exception,
+        ) {
+            workerLogger.warn(failure.redacted()) {
+                "Subscription $subscription got no answer to its count of a retry of ${parked.ref}; asking once more."
+            }
+            val again = entries.countRetry(token, until, at)
+            // The first landed and took the lease off: that is what refuses the second.
+            if (again is Parking.Refused && again.held.carries(parked, at)) return again.held
+            again
+        }
+        return counted.afterOrNull
+    }
+
+    /**
+     * Whether this entry carries this owner's count of a retry of [parked] started [at]: the same parking, one retry
+     * more, started then. Another owner's count is stamped otherwise: it leases the entry only once this lease has
+     * ended by its clock, and counts later still. Only one made in the very millisecond [at], this lease having ended
+     * by then, could be taken for this one: the handler would run on both, as deliveries at least once allow.
+     */
+    private fun ParkedAggregate.carries(parked: ParkedAggregate, at: Long): Boolean =
+        parkingId == parked.parkingId && retries == parked.retries + 1 && lastRetryAt == at
 
     /**
      * Parks [parked]'s aggregate again from there, for its reason: this worker holds it back by [parked], and the ledger

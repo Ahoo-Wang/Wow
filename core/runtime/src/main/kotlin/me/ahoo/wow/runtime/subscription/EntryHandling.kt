@@ -80,19 +80,31 @@ internal class EntryHandling(
      *
      * It is observed in [observed], which it ends: one a run of the entry's lane started and did not finish
      * ([LaneRuns]), or its own.
+     *
+     * [beforeFirstAttempt] is asked once, when the first attempt has passed the partition's pause and throttle and is
+     * about to run: a parked entry's retry is counted there, so one that waits at either and is given up by a stop
+     * counts for nothing. False: the handler does not run, and the result is a [LeaseLostException]. What it throws is
+     * thrown, neither the handler's failure nor the partition's.
      */
     suspend fun handle(
         sourced: SourcedEntry,
         slot: AttemptSlot,
         observed: Observation = observation(sourced),
         parkedRetry: Boolean = false,
+        beforeFirstAttempt: (suspend () -> Boolean)? = null,
     ): Result<HandledEntry> {
         if (observed === Observation.NONE) {
-            return retried(sourced, slot, parkedRetry)
+            return retried(sourced, slot, parkedRetry, beforeFirstAttempt)
         }
         return observed.observe {
-            retried(sourced, slot, parkedRetry)
-                .also { handled -> handled.exceptionOrNull()?.let { observed.failed(it) } }
+            retried(sourced, slot, parkedRetry, beforeFirstAttempt).also { handled ->
+                when (val failure = handled.exceptionOrNull()) {
+                    null -> Unit
+                    // No handler ran here: the entry is another owner's to handle, or a later scan's.
+                    is LeaseLostException -> observed.outcome(ObservedOutcome.SKIPPED)
+                    else -> observed.failed(failure)
+                }
+            }
         }
     }
 
@@ -169,14 +181,23 @@ internal class EntryHandling(
         sourced: SourcedEntry,
         slot: AttemptSlot,
         parkedRetry: Boolean = false,
+        /** Whether the first attempt may run ([handle]); null: it may. */
+        beforeFirstAttempt: (suspend () -> Boolean)? = null,
         /** What each attempt does for the aggregate in place of handling [sourced]; null: it handles it. */
         work: (suspend (AggregateRef) -> Unit)? = null,
     ): Result<HandledEntry> {
         val ref = sourced.stream.ref
         var failures = 0
         var pushedBack = 0
+        var unasked = beforeFirstAttempt
         while (true) {
             val probing = if (pause.tryAdmitFast() && throttle.tryAcquireFast()) false else enter(ref)
+            if (unasked != null) {
+                if (!mayStart(unasked, probing)) {
+                    return Result.failure(LeaseLostException())
+                }
+                unasked = null
+            }
             val failure = try {
                 val handled = attempt(sourced, slot, parkedRetry, work)
                 succeeded(ref)
@@ -246,6 +267,24 @@ internal class EntryHandling(
             giveUp(ref)
         }
         return probing
+    }
+
+    /**
+     * Asks [starts], the pause and the throttle passed ([enter]), whether the first attempt may run. When it may not,
+     * or the asking fails or is cancelled, both are given back, [probing] saying whether the pause's probe is held: no
+     * attempt was made, so the pause hears neither a failure nor a success.
+     */
+    private suspend fun mayStart(starts: suspend () -> Boolean, probing: Boolean): Boolean {
+        var may = false
+        try {
+            may = starts()
+        } finally {
+            if (!may) {
+                throttle.release()
+                pause.release(probing)
+            }
+        }
+        return may
     }
 
     /** Waits [backoff] before the next attempt for [ref]: a retry not started, which a stop gives up at once. */
