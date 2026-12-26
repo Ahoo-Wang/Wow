@@ -262,7 +262,7 @@ class KafkaPartitionedSource(
     ): Pair<ConsumerRecords<String, ByteArray>, SourceGap?> = dispatcher.interruptibly {
         try {
             val polled = consumer.poll(timeout)
-            state.position = consumer.position(target)
+            state.position = polled.nextOffsets()[target]?.offset() ?: consumer.position(target)
             if (until != null && polled.isEmpty && state.position < until) {
                 verifyEnd(consumer, target, until)
             }

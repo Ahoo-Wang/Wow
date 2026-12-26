@@ -88,8 +88,8 @@ internal class OffsetGaps(
         val gap = OffsetGapException.of(topic, partition, offset, start, end)
         logger.error(
             "{} The read ends, whatever wow.kafka.offset-gap says. A topic created again is read from its start " +
-                "once its subscriptions join it; a truncated partition is read on only once it holds this offset " +
-                "again, and what is written below it meanwhile is not read.",
+                "once its subscriptions join it; for a truncated partition, see the Kafka operations guide " +
+                "(operate/kafka.md) to recover after broker log truncation.",
             gap.message,
         )
         return gap
@@ -110,7 +110,11 @@ internal class OffsetGaps(
         gaps.incrementAndGet()
         observer.observed(ObservedEvent.OffsetGap(topic, partition))
         val gap = TruncatedPartitionException.of(topic, partition, offset, leaderEpoch, divergedAt)
-        logger.error("{} The read ends, whatever wow.kafka.offset-gap says.", gap.message)
+        logger.error(
+            "{} The read ends, whatever wow.kafka.offset-gap says; see the Kafka operations guide (operate/kafka.md) " +
+                "to recover after broker log truncation.",
+            gap.message,
+        )
         return gap
     }
 

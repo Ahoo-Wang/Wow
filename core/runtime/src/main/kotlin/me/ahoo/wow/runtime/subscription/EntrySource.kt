@@ -30,12 +30,15 @@ import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.state.StateEventRecord
 import me.ahoo.wow.spi.transport.AdvancedTo
+import me.ahoo.wow.spi.transport.OffsetGapException
 import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.PartitionedSource
 import me.ahoo.wow.spi.transport.ReadPosition
+import me.ahoo.wow.spi.transport.RecreatedTopicException
 import me.ahoo.wow.spi.transport.SourceGap
 import me.ahoo.wow.spi.transport.SourceGapException
 import me.ahoo.wow.spi.transport.SourceMessage
+import me.ahoo.wow.spi.transport.TruncatedPartitionException
 
 /**
  * One entry a [SubscriptionRuntime] hands its subscriptions: a committed [stream] at its [position] in the source's
@@ -53,6 +56,7 @@ internal class SourcedEntry(
     val published: StateEventRecord? = null,
     val message: Any? = null,
     val leaderEpoch: Int? = null,
+    val clearLeaderEpoch: Boolean = false,
 ) {
     /**
      * A log entry, whole: its position, stream and transport, which the primary constructor takes apart, as a topic's
@@ -327,13 +331,16 @@ internal fun topicRetryEntries(
                     } else if (!matchedStart && signal.offset == fromPosition) {
                         throw UnrecoverableException(
                             "Offset $fromPosition of partition $partition of $topic no longer belongs to " +
-                                "${parked.ref} (key ${signal.key}): the parked record is gone.",
+                                "${parked.ref}: the parked record is gone.",
                         )
                     }
                 }
             }
         }
     } catch (gap: SourceGapException) {
+        if (!isLostFromPosition(gap, fromPosition, matchedStart)) {
+            throw gap
+        }
         throw UnrecoverableException(
             "Partition $partition of $topic lost offset $fromPosition of ${parked.ref}: ${gap.message}",
         ).apply { initCause(gap) }
@@ -345,6 +352,13 @@ internal fun topicRetryEntries(
         )
     }
 }
+
+private fun isLostFromPosition(gap: SourceGapException, fromPosition: Long, matchedStart: Boolean): Boolean =
+    when (gap) {
+        is RecreatedTopicException -> true
+        is OffsetGapException -> fromPosition < gap.start || fromPosition >= gap.end
+        is TruncatedPartitionException -> !matchedStart || gap.divergedAt?.let { it <= fromPosition } == true
+    }
 
 /** The context's [log]. */
 internal class LogSource(private val log: EventLog) : EntrySource {

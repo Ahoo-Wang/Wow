@@ -27,6 +27,7 @@ import me.ahoo.wow.spi.transport.SourceGap
 import me.ahoo.wow.spi.transport.SourceMessage
 import me.ahoo.wow.spi.transport.TopicMessage
 import me.ahoo.wow.spi.transport.TopicProducer
+import me.ahoo.wow.spi.transport.TruncatedPartitionException
 import me.ahoo.wow.tck.transport.TopicTransportSpec
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -166,5 +167,43 @@ class InMemoryTopicsTest : TopicTransportSpec() {
             .assert().isEqualTo("TopicMessage(key=k, headers={h=v}, 2 bytes)")
         SourceMessage.of(3, "k", emptyMap(), byteArrayOf(1)).toString()
             .assert().isEqualTo("SourceMessage(offset=3, key=k, headers={}, 1 bytes)")
+    }
+
+    @Test
+    fun `live reader catches truncate-and-regrow while parked and wakes reliably on recreate`(): Unit = runBlocking {
+        val topics = InMemoryTopics(1, OffsetGapPolicy.FAIL).also { it.create("t", 1) }
+        topics.setLeaderEpoch("t", 0, 1)
+        topics.send("t", (0 until 3).map { TopicMessage.of("k", byteArrayOf(it.toByte())) })
+
+        val seen = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val reading = async {
+            runCatching {
+                topics.read("t", 0, ReadPosition.First.of(0L)).collect { signal ->
+                    if (signal is SourceMessage && signal.offset == 2L) seen.complete(Unit)
+                }
+            }.exceptionOrNull()
+        }
+        withTimeout(5.seconds) { seen.await() }
+        // Truncate back to offset 1 and immediately regrow to offset 4 under epoch 2 while the live reader is parked.
+        topics.truncate("t", 0, toOffset = 1L, newEpoch = 2)
+        topics.send("t", (0 until 3).map { TopicMessage.of("k", byteArrayOf(it.toByte())) })
+        val failure = withTimeout(5.seconds) { reading.await() }
+        failure.assert().isInstanceOf(TruncatedPartitionException::class.java)
+        (failure as TruncatedPartitionException).divergedAt.assert().isEqualTo(1L)
+
+        // Recreating a topic wakes a live reader even if it parks right as recreate swaps the topic.
+        val ready = kotlinx.coroutines.CompletableDeferred<Unit>()
+        topics.send("r", TopicMessage.of("k", byteArrayOf(1)))
+        val recreatedRead = async {
+            runCatching {
+                topics.read("r", 0, ReadPosition.First.of(0L)).collect {
+                    if (it is SourceMessage) ready.complete(Unit)
+                }
+            }.exceptionOrNull()
+        }
+        withTimeout(5.seconds) { ready.await() }
+        topics.recreate("r", 1)
+        withTimeout(5.seconds) { recreatedRead.await() }
+            .assert().isInstanceOf(me.ahoo.wow.spi.transport.OffsetGapException::class.java)
     }
 }

@@ -287,7 +287,11 @@ internal class SubscriptionWorker(
     fun readPosition(): ReadPosition = synchronized(this) { readCursor.readPosition() }
 
     /** Marks whether the worker's current position is a freshly placed first read. */
-    fun markFirst(firstRead: Boolean) = synchronized(this) { readCursor.markFirst(firstRead) }
+    /** Adopts [position], [leaderEpoch], and [firstRead] under the monitor (including same-offset epoch updates). */
+    fun adoptCheckpoint(position: Long, leaderEpoch: Int?, firstRead: Boolean) = synchronized(this) {
+        readCursor.adopt(position, leaderEpoch, firstRead)
+        if (position >= watermark && leaderEpoch != null) watermarkLeaderEpoch = leaderEpoch
+    }
 
     /** The highest sequence such that every entry at or below it is complete. */
     @Volatile
@@ -388,16 +392,16 @@ internal class SubscriptionWorker(
             if (epoch != null) {
                 requireLeaderEpochLocked(entry, epoch)
             }
-            readCursor.advance(entry.position.sequence, epoch)
+            readCursor.advance(entry.position.sequence, epoch, entry.clearLeaderEpoch)
             val answers = if (fastSkipOnly) {
                 val before = watermark
                 watermark = cursor
-                if (epoch != null) watermarkLeaderEpoch = epoch
+                watermarkLeaderEpoch = nextWatermarkEpoch(epoch, entry.clearLeaderEpoch)
                 if (watermark > before) parking.advanceWatermark(watermark)
                 holds.moved()
                 true
             } else {
-                val slot = LaneSlot(cursor, epoch)
+                val slot = LaneSlot(cursor, epoch, entry.clearLeaderEpoch)
                 pending.addLast(slot)
                 outstanding.set(pending.size)
                 val gap = gapOf(entry)
@@ -452,6 +456,9 @@ internal class SubscriptionWorker(
     private fun requireLeaderEpochLocked(entry: SourcedEntry, entryEpoch: Int) =
         readCursor.requireNotRegressed(group, subscription.name, partition, entry.position.sequence, entryEpoch)
 
+    private fun nextWatermarkEpoch(epoch: Int?, clear: Boolean): Int? =
+        if (clear) null else epoch ?: watermarkLeaderEpoch
+
     /** Called under the monitor. */
     internal fun completeLocked(slot: LaneSlot) {
         slot.done = true
@@ -460,9 +467,7 @@ internal class SubscriptionWorker(
         while (pending.firstOrNull()?.done == true) {
             val finished = pending.removeFirst()
             watermark = finished.sequence
-            if (finished.leaderEpoch != null) {
-                watermarkLeaderEpoch = finished.leaderEpoch
-            }
+            watermarkLeaderEpoch = nextWatermarkEpoch(finished.leaderEpoch, finished.clearLeaderEpoch)
             completeAbove--
             permits.release()
         }

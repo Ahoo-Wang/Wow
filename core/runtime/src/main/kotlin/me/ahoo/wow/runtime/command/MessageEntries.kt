@@ -119,7 +119,7 @@ internal class MessageEntries private constructor(
                         first = false
                         beginnings.trimmedTo(partition, signal.next)
                     }
-                    emit(PassedOverMessage.entryOf(LogPosition(partition, signal.next), null))
+                    emit(PassedOverMessage.entryOf(LogPosition(partition, signal.next), null, clearLeaderEpoch = true))
                 }
             }
         }

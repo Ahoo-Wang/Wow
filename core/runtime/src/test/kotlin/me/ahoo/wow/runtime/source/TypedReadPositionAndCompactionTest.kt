@@ -160,8 +160,7 @@ class TypedReadPositionAndCompactionTest {
             }
             val checkpoints = InMemoryCheckpointStore()
             val group = CheckpointGroup.of(LeaseGroup.of("svc", "topic:$ORDER_TOPIC"), "inc-1")
-            // Worker A already has checkpoint (1, epoch=3); Worker B is brand new starting at End=3... no, put both at 1!
-            // Set Worker B starting at Beginning (after retaining 0..1 so start == 1 -> First(1)).
+            // Worker A resumes at (1, epoch=3); Worker B starts fresh at First(1) after retaining 0..1.
             topics.retain(ORDER_TOPIC, 0, 1L)
             checkpoints.saveAll(group, listOf(Checkpoint.of("resuming", 0, 1L, leaderEpoch = 3)))
             val resuming = Subscription("resuming", SubscriptionFilter("sales"), StartFrom.BEGINNING) {}
@@ -180,7 +179,8 @@ class TypedReadPositionAndCompactionTest {
                 checkpoints.loadCheckpoint(group, "resuming", 0)?.position == 3L &&
                     checkpoints.loadCheckpoint(group, "brand-new", 0)?.position == 3L
             }
-            seenPositions.first().assert().isEqualTo(ReadPosition.Resume.of(1L, leaderEpoch = 3))
+            seenPositions.assert().contains(ReadPosition.Resume.of(1L, leaderEpoch = 3))
+            seenPositions.assert().contains(ReadPosition.First.of(1L))
             checkpoints.loadCheckpoint(group, "resuming", 0)?.leaderEpoch.assert().isEqualTo(5)
             checkpoints.loadCheckpoint(group, "brand-new", 0)?.leaderEpoch.assert().isEqualTo(5)
         }
@@ -326,9 +326,31 @@ class TypedReadPositionAndCompactionTest {
                 .exceptionOrNull()
                 .assert().isInstanceOf(me.ahoo.wow.runtime.subscription.UnrecoverableException::class.java)
 
-            runCatching { MessageEntries.commands(CMD_TOPIC, topics, 1).retryEntries(parked).toList() }
+            val wrongKeyError =
+                runCatching { MessageEntries.commands(CMD_TOPIC, topics, 1).retryEntries(parked).toList() }
+                    .exceptionOrNull()
+            wrongKeyError.assert().isInstanceOf(me.ahoo.wow.runtime.subscription.UnrecoverableException::class.java)
+            wrongKeyError?.message.orEmpty().assert().doesNotContain(otherRef.toString())
+
+            // Mid-scan truncation strictly after fromPosition once matchedStart stays retriable (not Unrecoverable).
+            val midTruncSource = object : PartitionedSource by topics {
+                override fun read(topic: String, partition: Int, from: ReadPosition, until: Long?): Flow<SourceSignal> =
+                    flow {
+                        val ownCmd = ClusterCodec.wire("stock.item.Reserve", Command("c-1", "r-1", ref, Reserve(1)))
+                        val msg = me.ahoo.wow.spi.transport.SourceMessage.of(
+                            0L,
+                            ref.toString(),
+                            emptyMap(),
+                            CommandMessages.command(ownCmd, 0).value,
+                            leaderEpoch = 0,
+                        )
+                        emit(msg)
+                        throw TruncatedPartitionException.of(topic, partition, 5L, leaderEpoch = 0, divergedAt = 3L)
+                    }
+            }
+            runCatching { MessageEntries.commands(CMD_TOPIC, midTruncSource, 1).retryEntries(parked).toList() }
                 .exceptionOrNull()
-                .assert().isInstanceOf(me.ahoo.wow.runtime.subscription.UnrecoverableException::class.java)
+                .assert().isInstanceOf(TruncatedPartitionException::class.java)
 
             val advancedOnlySource = object : PartitionedSource by topics {
                 override fun read(topic: String, partition: Int, from: ReadPosition, until: Long?): Flow<SourceSignal> =
@@ -338,6 +360,172 @@ class TypedReadPositionAndCompactionTest {
                 .exceptionOrNull()
                 .assert().isInstanceOf(me.ahoo.wow.runtime.subscription.UnrecoverableException::class.java)
         }
+
+    @Test
+    fun `catching-up subscription at newer epoch does not clear another subscription's truncation stop`(): Unit =
+        runBlocking {
+            val topics = InMemoryTopics(1, OffsetGapPolicy.FAIL).also { it.create(ORDER_TOPIC, 1) }
+            topics.setLeaderEpoch(ORDER_TOPIC, 0, 5)
+            repeat(4) { topics.publish(orderRecord("old-$it", 1)) }
+            // Unclean election truncates offset 2..3 and regrows past offset 4 under epoch 6.
+            topics.truncate(ORDER_TOPIC, 0, toOffset = 2L, newEpoch = 6)
+            repeat(3) { topics.publish(orderRecord("new-$it", 1)) }
+
+            val checkpoints = InMemoryCheckpointStore()
+            val group = CheckpointGroup.of(LeaseGroup.of("svc", "topic:$ORDER_TOPIC"), "inc-1")
+            // Sub A stood at (4, epoch=5) before truncation; Sub B catches up from (0, epoch=5) through epoch 6.
+            checkpoints.saveAll(
+                group,
+                listOf(
+                    Checkpoint.of("sub-a", 0, 4L, leaderEpoch = 5),
+                    Checkpoint.of("sub-b", 0, 0L, leaderEpoch = 5),
+                ),
+            )
+            val handledA = CopyOnWriteArrayList<String>()
+            val handledB = CopyOnWriteArrayList<String>()
+            val subA = Subscription("sub-a", SubscriptionFilter("sales"), StartFrom.BEGINNING) {
+                handledA += it.stream.ref.id
+            }
+            val subB = Subscription("sub-b", SubscriptionFilter("sales"), StartFrom.BEGINNING) {
+                handledB += it.stream.ref.id
+            }
+            val runtime = SubscriptionRuntime(
+                group,
+                TopicEntries(ORDER_TOPIC, topics, 1, incarnation = "inc-1"),
+                checkpoints,
+                InMemoryFailureLedger(),
+                listOf(subA, subB),
+                testOptions(),
+            ).also { started += it }
+            runtime.start(setOf(0))
+
+            eventually { handledB.size == 5 && runtime.progressOf.failing().any { it.subscription == "sub-a" } }
+            handledA.assert().isEmpty()
+            runtime.progressOf.failing().map { it.subscription }.assert().containsExactly("sub-a")
+            checkpoints.loadCheckpoint(group, "sub-a", 0).assert().isEqualTo(Checkpoint.of("sub-a", 0, 4L, 5))
+        }
+
+    @Test
+    fun `SourceGap clears stale pre-gap leaderEpoch in memory and avoids persisting stale epoch across restart`():
+        Unit = runBlocking {
+        val topics = InMemoryTopics(1, OffsetGapPolicy.EARLIEST).also { it.create(ORDER_TOPIC, 1) }
+        topics.setLeaderEpoch(ORDER_TOPIC, 0, 5)
+        repeat(3) { topics.publish(orderRecord("e5-$it", 1)) }
+        topics.setLeaderEpoch(ORDER_TOPIC, 0, 6)
+        repeat(3) { topics.publish(orderRecord("e6-$it", 1)) }
+        // Trim all 6 records so start == end == 6; epoch 5 ended at 3 (< 6).
+        topics.retain(ORDER_TOPIC, 0, 6L)
+
+        val checkpoints = InMemoryCheckpointStore()
+        val group = CheckpointGroup.of(LeaseGroup.of("svc", "topic:$ORDER_TOPIC"), "inc-1")
+        checkpoints.saveAll(group, listOf(Checkpoint.of("board", 0, 1L, leaderEpoch = 5)))
+        val handled = CopyOnWriteArrayList<String>()
+        val board = Subscription("board", SubscriptionFilter("sales"), StartFrom.BEGINNING) {
+            handled += it.stream.ref.id
+        }
+        fun startRuntime(): SubscriptionRuntime = SubscriptionRuntime(
+            group,
+            TopicEntries(ORDER_TOPIC, topics, 1, incarnation = "inc-1"),
+            checkpoints,
+            InMemoryFailureLedger(),
+            listOf(board),
+            testOptions(),
+        ).also { started += it }
+
+        val first = startRuntime()
+        first.start(setOf(0))
+        eventually { first.progressOf.positions().singleOrNull()?.watermark == 6L }
+        first.stop()
+        // Checkpoint store must NOT have persisted poisoned (6, epoch=5).
+        checkpoints.loadCheckpoint(group, "board", 0).assert().isEqualTo(Checkpoint.of("board", 0, 1L, 5))
+
+        // Restarting succeeds without false TruncatedPartitionException and persists the new epoch once a record arrives.
+        val second = startRuntime()
+        second.start(setOf(0))
+        eventually { second.progressOf.positions().singleOrNull()?.watermark == 6L }
+        topics.publish(orderRecord("after-gap", 1))
+        eventually { handled == listOf("after-gap") }
+        eventually { checkpoints.loadCheckpoint(group, "board", 0) == Checkpoint.of("board", 0, 7L, 6) }
+    }
+
+    @Test
+    fun `First worker at same trimmed offset as Resume worker advances under FAIL while Resume stays failing`():
+        Unit = runBlocking {
+        val topics = InMemoryTopics(1, OffsetGapPolicy.FAIL).also { it.create(ORDER_TOPIC, 1) }
+        repeat(6) { topics.publish(orderRecord("o-$it", 1)) }
+        topics.retain(ORDER_TOPIC, 0, 2L)
+
+        val checkpoints = InMemoryCheckpointStore()
+        val group = CheckpointGroup.of(LeaseGroup.of("svc", "topic:$ORDER_TOPIC"), "inc-1")
+        checkpoints.saveAll(group, listOf(Checkpoint.of("existing", 0, 2L, leaderEpoch = 0)))
+        val permits = kotlinx.coroutines.sync.Semaphore(1).also { it.acquire() }
+        val handledNew = CopyOnWriteArrayList<String>()
+        val handledExisting = CopyOnWriteArrayList<String>()
+        val existing = Subscription("existing", SubscriptionFilter("sales"), StartFrom.BEGINNING) {
+            handledExisting += it.stream.ref.id
+        }
+        val brandNew = Subscription("brand-new", SubscriptionFilter("sales"), StartFrom.BEGINNING) {
+            handledNew += it.stream.ref.id
+        }
+        val runtime = SubscriptionRuntime(
+            group,
+            TopicEntries(ORDER_TOPIC, topics, 1, incarnation = "inc-1"),
+            checkpoints,
+            InMemoryFailureLedger(),
+            listOf(existing, brandNew),
+            testOptions(),
+            catchUps = permits,
+        ).also { started += it }
+        // Hold reads until retention trims past offset 2 to offset 4!
+        val hold = kotlinx.coroutines.CompletableDeferred<Unit>()
+        runtime.start(emptySet())
+        runtime.startPartition(0, reads = hold)
+        topics.retain(ORDER_TOPIC, 0, 4L)
+        hold.complete(Unit)
+        permits.release()
+
+        eventually { handledNew.toSet() == setOf("o-4", "o-5") && runtime.progressOf.failing().isNotEmpty() }
+        handledExisting.assert().isEmpty()
+        runtime.progressOf.failing().map { it.subscription }.assert().containsExactly("existing")
+    }
+
+    @Test
+    fun `syncFirstReads adopts same-offset checkpoint with leaderEpoch saved during wait`(): Unit = runBlocking {
+        val topics = InMemoryTopics(1, OffsetGapPolicy.FAIL).also { it.create(ORDER_TOPIC, 1) }
+        topics.setLeaderEpoch(ORDER_TOPIC, 0, 2)
+        repeat(4) { topics.publish(orderRecord("o-$it", 1)) }
+        topics.retain(ORDER_TOPIC, 0, 2L)
+
+        val seenPositions = CopyOnWriteArrayList<ReadPosition>()
+        val source = object : PartitionedSource by topics {
+            override suspend fun incarnation(topic: String): String = "inc-1"
+
+            override fun read(topic: String, partition: Int, from: ReadPosition, until: Long?): Flow<SourceSignal> {
+                if (until == null) seenPositions += from
+                return topics.read(topic, partition, from, until)
+            }
+        }
+        val checkpoints = InMemoryCheckpointStore()
+        val group = CheckpointGroup.of(LeaseGroup.of("svc", "topic:$ORDER_TOPIC"), "inc-1")
+        val runtime = SubscriptionRuntime(
+            group,
+            TopicEntries(ORDER_TOPIC, source, 1, incarnation = "inc-1"),
+            checkpoints,
+            InMemoryFailureLedger(),
+            listOf(Subscription("board", SubscriptionFilter("sales"), StartFrom.BEGINNING) {}),
+            testOptions(),
+        ).also { started += it }
+        val hold = kotlinx.coroutines.CompletableDeferred<Unit>()
+        runtime.start(emptySet())
+        runtime.startPartition(0, reads = hold)
+        eventually { checkpoints.loadCheckpoint(group, "board", 0) == Checkpoint.of("board", 0, 2L) }
+        // Another owner saved the SAME offset (2) with leaderEpoch = 2 while reads were held.
+        checkpoints.saveAll(group, listOf(Checkpoint.of("board", 0, 2L, leaderEpoch = 2)))
+        hold.complete(Unit)
+
+        eventually { seenPositions.isNotEmpty() }
+        seenPositions.first().assert().isEqualTo(ReadPosition.Resume.of(2L, leaderEpoch = 2))
+    }
 
     @Test
     fun `MessageEntries tail maps AdvancedTo and Resume SourceGap into PassedOverMessage entries`(): Unit = runBlocking {

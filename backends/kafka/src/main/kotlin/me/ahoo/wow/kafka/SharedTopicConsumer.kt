@@ -210,7 +210,7 @@ internal class SharedTopicConsumer(
                     }
                     val polled = poll(consumer, session, force = forcePoll)
                     forcePoll = false
-                    deliver(polled, consumer, assigned)
+                    deliver(polled, assigned)
                     flush(consumer, assigned)
                 } catch (_: WakeupException) {
                     // Another join or leave woke the consumer: the next round applies it.
@@ -359,20 +359,22 @@ internal class SharedTopicConsumer(
         return false
     }
 
-    /** Fails only the partitions named in [truncated], leaving healthy partitions assigned and untouched. */
+    /** Fails only the partitions named in [truncated] whose current offset matches, leaving healthy partitions intact. */
     private fun failTruncated(
         consumer: Consumer<String, ByteArray>,
         assigned: HashMap<Int, Reader>,
         truncated: LogTruncationException,
     ) {
         val divergent = truncated.divergentOffsets()
+        val fetchOffsets = truncated.offsetOutOfRangePartitions()
         val failed = truncated.partitions().mapNotNull { tp ->
             val reader = assigned[tp.partition()] ?: return@mapNotNull null
+            val failedOffset = fetchOffsets[tp]
+            if (failedOffset != null && failedOffset != reader.next) {
+                return@mapNotNull null
+            }
             val divergedAt = divergent[tp]?.offset()
             reader to gaps.truncated(topic, reader.partition, reader.next, reader.leaderEpoch, divergedAt)
-        }
-        if (failed.isEmpty()) {
-            throw truncated
         }
         fail(consumer, assigned, failed)
     }
@@ -453,11 +455,10 @@ internal class SharedTopicConsumer(
      */
     private fun deliver(
         records: ConsumerRecords<String, ByteArray>,
-        consumer: Consumer<String, ByteArray>,
         assigned: Map<Int, Reader>,
     ) {
         deliverRecords(records, assigned)
-        deliverAdvances(records.nextOffsets(), consumer, assigned)
+        deliverAdvances(records.nextOffsets(), assigned)
     }
 
     private fun deliverRecords(records: ConsumerRecords<String, ByteArray>, assigned: Map<Int, Reader>) {
@@ -481,16 +482,14 @@ internal class SharedTopicConsumer(
 
     private fun deliverAdvances(
         nextOffsets: Map<TopicPartition, OffsetAndMetadata>,
-        consumer: Consumer<String, ByteArray>,
         assigned: Map<Int, Reader>,
     ) {
-        for ((partition, reader) in assigned) {
+        for ((tp, nextMeta) in nextOffsets) {
+            val reader = assigned[tp.partition()] ?: continue
             if (!reader.placed || reader.ending != null) continue
-            val tp = TopicPartition(topic, partition)
-            val nextMeta = nextOffsets[tp]
-            val advanced = nextMeta?.offset() ?: consumer.position(tp)
+            val advanced = nextMeta.offset()
             if (advanced <= reader.next) continue
-            val epoch = nextMeta?.leaderEpoch()?.orElse(null)
+            val epoch = nextMeta.leaderEpoch().orElse(null)
             val recreated = reader.epochs.recreatedAt(advanced - 1, epoch)
             if (recreated != null) {
                 reader.ending = recreated

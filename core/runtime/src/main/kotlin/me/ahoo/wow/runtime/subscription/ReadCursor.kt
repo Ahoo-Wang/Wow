@@ -48,17 +48,25 @@ internal class ReadCursor(
     fun readPosition(): ReadPosition =
         if (first) ReadPosition.First.of(position) else ReadPosition.Resume.of(position, leaderEpoch)
 
-    /** Advances to [nextPosition] with optional [nextEpoch], leaving first-read mode. */
-    fun advance(nextPosition: Long, nextEpoch: Int?) {
+    /** Advances to [nextPosition] with optional [nextEpoch] (or clears [leaderEpoch] on a gap), leaving first-read mode. */
+    fun advance(nextPosition: Long, nextEpoch: Int?, clearEpoch: Boolean = false) {
         position = nextPosition
-        if (nextEpoch != null) {
+        if (clearEpoch) {
+            leaderEpoch = null
+        } else if (nextEpoch != null) {
             leaderEpoch = nextEpoch
         }
         first = false
     }
 
-    /** Marks whether the current position represents a freshly placed first read (before reading any entry). */
-    fun markFirst(firstRead: Boolean) {
+    /** Adopts a checkpoint at or ahead of [position], preserving same-offset leader epochs and [firstRead]. */
+    fun adopt(checkpointPosition: Long, checkpointEpoch: Int?, firstRead: Boolean) {
+        if (checkpointPosition >= position) {
+            position = checkpointPosition
+            if (checkpointEpoch != null) {
+                leaderEpoch = checkpointEpoch
+            }
+        }
         first = firstRead
     }
 
@@ -78,20 +86,17 @@ internal class ReadCursor(
     }
 
     /**
-     * Initializes this cursor from the most advanced of [workers]: uses [ReadPosition.First] only when every worker at
-     * the leading offset is on its first read, and carries the highest leader epoch among resuming workers there.
+     * Initializes this cursor from the leading position of [workers]: prefers a [ReadPosition.Resume] worker's exact
+     * position and leader epoch (never merging distinct epochs at the same offset), falling back to
+     * [ReadPosition.First] only when every leading worker is on its first read.
      */
     fun resetTo(workers: List<SubscriptionWorker>) {
         val maxPosition = workers.maxOfOrNull { it.cursor } ?: 0L
         val leading = workers.filter { it.cursor >= maxPosition }.map { it.readPosition() }
-        position = maxPosition
-        if (leading.isNotEmpty() && leading.all { it is ReadPosition.First }) {
-            first = true
-            leaderEpoch = null
-        } else {
-            first = false
-            leaderEpoch = leading.filterIsInstance<ReadPosition.Resume>().mapNotNull { it.leaderEpoch }.maxOrNull()
-        }
+        val chosen = leading.firstOrNull { it is ReadPosition.Resume }
+            ?: leading.firstOrNull()
+            ?: ReadPosition.Resume.of(maxPosition)
+        setFrom(chosen)
     }
 
     /** Rejects [entryEpoch] at [sequence] when it regresses below [leaderEpoch]. */
@@ -105,21 +110,6 @@ internal class ReadCursor(
         val knownEpoch = leaderEpoch ?: return
         if (entryEpoch < knownEpoch) {
             throw LeaderEpochRegressionException(group, subscription, partition, sequence, entryEpoch, knownEpoch)
-        }
-    }
-
-    /**
-     * Tightens this cursor when another worker joins at the same [position]: if the joining worker is resuming, the
-     * shared tail must resume too and enforce the highest known leader epoch.
-     */
-    fun mergeAtSamePosition(from: ReadPosition) {
-        if (from !is ReadPosition.Resume) {
-            return
-        }
-        first = false
-        val epoch = from.leaderEpoch
-        if (epoch != null) {
-            leaderEpoch = leaderEpoch?.let { maxOf(it, epoch) } ?: epoch
         }
     }
 }
@@ -145,7 +135,7 @@ internal suspend fun moveWorkerTo(
         val position = LogPosition(partition, checkpoint.position)
         worker.accept(PassedOverMessage.entryOf(position, checkpoint.leaderEpoch))
     }
-    worker.markFirst(firstRead)
+    worker.adoptCheckpoint(checkpoint.position, checkpoint.leaderEpoch, firstRead)
     worker.saves.locating = false
 }
 

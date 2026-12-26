@@ -75,7 +75,7 @@ internal class KafkaDurability(
                     "drops earlier commands for an aggregate without a gap, silently losing unread commands."
             }
             throw WowConfigurationException(
-                "$configKey.${KafkaTransportProvider.TOPIC_CONFIGS.key}.${TopicConfig.CLEANUP_POLICY_CONFIG}",
+                TopicConfig.CLEANUP_POLICY_CONFIG,
                 TopicConfig.CLEANUP_POLICY_COMPACT,
                 detail,
                 "Change ${TopicConfig.CLEANUP_POLICY_CONFIG} to delete on ${compacting.joinToString()} before " +
@@ -146,7 +146,7 @@ internal class KafkaDurability(
         return runQuietly(
             what = "The durability of ${topics.sorted().joinToString()}",
             grant = "grant DESCRIBE_CONFIGS on the service's command topics so startup can verify their " +
-                "replication factor and min.insync.replicas",
+                "replication factor, min.insync.replicas, and ${TopicConfig.CLEANUP_POLICY_CONFIG}",
             timeout = timeout,
             warnOnFailure = !allowSingleReplica,
             read = { read(topics) },
@@ -238,7 +238,7 @@ internal class KafkaDurability(
         internal val CHECK_TIMEOUT: Duration = 10.seconds
         private const val ADVISORY_GRANT =
             "grant DESCRIBE_CONFIGS on the service's receipts and published state topics so startup can verify their " +
-                "replication factor and min.insync.replicas"
+                "replication factor, min.insync.replicas, and ${TopicConfig.CLEANUP_POLICY_CONFIG}"
         private const val AUTO_CREATE_WARNING =
             "Kafka broker has auto.create.topics.enable=true: the broker auto-creates missing topics at " +
                 "num.partitions, so any client can create a Wow topic with a non-Wow partition count. " +

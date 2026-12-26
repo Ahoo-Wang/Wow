@@ -119,8 +119,6 @@ class InMemoryTopics @JvmOverloads constructor(
             val target = topicOf(topic)
             val seen = target.appended.value
             val step = target.readStep(topic, partition, cursor, until, offsetGap)
-            cursor.validatedPlacement = true
-            cursor.resumeEpoch = null
             when (step) {
                 is ReadStep.Gap -> {
                     emit(step.gap)
@@ -129,7 +127,7 @@ class InMemoryTopics @JvmOverloads constructor(
                 is ReadStep.Batch -> {
                     val emitted = emitBatch(topic, partition, cursor, step)
                     if (!emitted && (until == null || cursor.next < until)) {
-                        target.appended.first { it != seen }
+                        target.appended.first { it != seen || target.replaced }
                     }
                 }
             }
@@ -159,19 +157,20 @@ class InMemoryTopics @JvmOverloads constructor(
     private class InMemoryReadCursor(from: ReadPosition) {
         var next: Long = from.offset
         var first: Boolean = from is ReadPosition.First
-        var resumeEpoch: Int? = (from as? ReadPosition.Resume)?.leaderEpoch
-        var previousEpoch: Int? = resumeEpoch
-        var validatedPlacement: Boolean = false
+        var expectedEpoch: Int? = (from as? ReadPosition.Resume)?.leaderEpoch
+        var previousEpoch: Int? = expectedEpoch
 
         fun onGap(target: Long) {
             next = target
             first = false
+            expectedEpoch = null
         }
 
         fun advance(nextOffset: Long, epoch: Int?) {
             next = nextOffset
             first = false
             if (epoch != null) {
+                expectedEpoch = epoch
                 previousEpoch = epoch
             }
         }
@@ -258,7 +257,7 @@ class InMemoryTopics @JvmOverloads constructor(
     fun recreate(topic: String, partitions: Int = topicOf(topic).size) {
         require(partitions >= 1) { "A topic has at least one partition." }
         val replaced = topics.put(topic, Topic(partitions))
-        replaced?.wake()
+        replaced?.markReplaced()
     }
 
     private fun topicOf(topic: String): Topic = topics.computeIfAbsent(topic) { Topic(partitions) }
@@ -282,12 +281,17 @@ class InMemoryTopics @JvmOverloads constructor(
         private val partitions: MutableList<Partition> = MutableList(partitions) { Partition() }
         val appended = MutableStateFlow(0L)
 
+        @Volatile
+        var replaced: Boolean = false
+            private set
+
         /** Whether a partition of it has dropped a message for its [retention]: said once. */
         val dropping = AtomicBoolean()
 
         val size: Int get() = lock.withLock { partitions.size }
 
-        fun wake() = lock.withLock {
+        fun markReplaced() = lock.withLock {
+            replaced = true
             appended.value += 1
         }
 
@@ -344,7 +348,7 @@ class InMemoryTopics @JvmOverloads constructor(
             if (next < part.start) {
                 return resolveStartGap(topic, partition, part, next, cursor.first, policy)
             }
-            checkTruncation(topic, partition, part, next, if (cursor.validatedPlacement) null else cursor.resumeEpoch)
+            checkTruncation(topic, partition, part, next, cursor.expectedEpoch)
             val limit = until ?: part.end
             val batch = part.records.filter { it.offset in next until limit }
             val afterBatch = batch.lastOrNull()?.let { it.offset + 1 } ?: next

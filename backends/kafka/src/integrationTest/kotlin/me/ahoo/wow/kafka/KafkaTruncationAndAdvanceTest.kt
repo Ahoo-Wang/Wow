@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.kafka
 
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.take
@@ -25,6 +26,7 @@ import me.ahoo.wow.spi.transport.AdvancedTo
 import me.ahoo.wow.spi.transport.OffsetGapPolicy
 import me.ahoo.wow.spi.transport.ReadPosition
 import me.ahoo.wow.spi.transport.SourceGap
+import me.ahoo.wow.spi.transport.SourceGapException
 import me.ahoo.wow.spi.transport.SourceMessage
 import me.ahoo.wow.spi.transport.TopicMessage
 import org.apache.kafka.clients.CommonClientConfigs
@@ -146,6 +148,45 @@ class KafkaTruncationAndAdvanceTest {
         }.message.assert().contains(compactingTopic).contains("compact")
         durability.advisoryWarnings(mapOf(compactingTopic to advisory.durability.getValue(compactingTopic)))
             .any { "log compaction" in it }.assert().isTrue()
+    }
+
+    @Test
+    fun `real broker KIP-320 epoch mismatch fails only the affected partition while healthy sibling keeps delivering`():
+        Unit = runBlocking {
+        val topic = KafkaFixture.newTopic(2, "wow.it.trunc")
+        producer.send(
+            topic,
+            listOf(
+                TopicMessage.of("k0", "p0-0".toByteArray(), partition = 0),
+                TopicMessage.of("k0", "p0-1".toByteArray(), partition = 0),
+                TopicMessage.of("k1", "p1-0".toByteArray(), partition = 1),
+            ),
+        )
+        KafkaPartitionedSource.create(KafkaFixture.options, OffsetGapPolicy.FAIL, admin = admin).use { source ->
+            val bad = async {
+                runCatching {
+                    withTimeout(15.seconds) {
+                        source.read(topic, 0, ReadPosition.Resume.of(1L, leaderEpoch = 99)).take(1).toList()
+                    }
+                }.exceptionOrNull()
+            }
+            val healthy = withTimeout(15.seconds) {
+                source.read(topic, 1, ReadPosition.First.of(0L)).filterIsInstance<SourceMessage>().take(1).toList()
+            }
+            healthy.single().offset.assert().isEqualTo(0L)
+            String(healthy.single().value).assert().isEqualTo("p1-0")
+            // Partition 1 keeps delivering live messages even while partition 0 fails epoch validation.
+            producer.send(topic, TopicMessage.of("k1", "p1-1".toByteArray(), partition = 1))
+            val next = withTimeout(15.seconds) {
+                source.read(topic, 1, ReadPosition.Resume.of(1L, leaderEpoch = healthy.single().leaderEpoch))
+                    .filterIsInstance<SourceMessage>().take(1).toList().single()
+            }
+            next.offset.assert().isEqualTo(1L)
+            String(next.value).assert().isEqualTo("p1-1")
+            // Partition 0 fails with SourceGapException (broker returns epoch 0 < 99 or truncation), never stalling p1.
+            val failure = bad.await()
+            failure.assert().isInstanceOf(SourceGapException::class.java)
+        }
     }
 
     companion object {

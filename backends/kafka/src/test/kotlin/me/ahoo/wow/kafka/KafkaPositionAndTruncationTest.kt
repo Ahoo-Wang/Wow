@@ -319,11 +319,12 @@ class KafkaPositionAndTruncationTest {
                 (signals[0] as SourceMessage).offset.assert().isEqualTo(0L)
                 signals[1].assert().isEqualTo(AdvancedTo.of(5L, leaderEpoch = 4))
             }
+            // SharedTopicConsumer must never call consumer.position(tp) in deliverAdvances (avoids AWAIT_VALIDATION stall).
+            io.mockk.verify(exactly = 0) { sharedConsumer.position(any()) }
 
             val dedicatedConsumer = mockk<Consumer<String, ByteArray>>(relaxed = true)
             every { dedicatedConsumer.beginningOffsets(listOf(zero)) } returns mapOf(zero to 0L)
             every { dedicatedConsumer.endOffsets(listOf(zero)) } returns mapOf(zero to 5L)
-            every { dedicatedConsumer.position(zero) } returns 5L
             every { dedicatedConsumer.poll(any<Duration>()) } returns ConsumerRecords(
                 emptyMap(),
                 mapOf(zero to OffsetAndMetadata(5L, Optional.of(6), "")),
@@ -334,6 +335,7 @@ class KafkaPositionAndTruncationTest {
                 }
                 signal.assert().isEqualTo(AdvancedTo.of(5L, leaderEpoch = 6))
             }
+            io.mockk.verify(exactly = 0) { dedicatedConsumer.position(any()) }
         }
 
     @Test
@@ -425,6 +427,47 @@ class KafkaPositionAndTruncationTest {
             signals[0].assert().isEqualTo(SourceGap.of(0L, 3L))
             signals.filterIsInstance<SourceMessage>().map { it.offset }.assert().containsExactly(3L, 4L)
             source.offsetGaps.assert().isEqualTo(1L)
+            source.close()
+        }
+
+    @Test
+    fun `unassigned or mismatched-offset LogTruncationException leaves healthy sibling partitions running`(): Unit =
+        runBlocking {
+            val mock = MockConsumer<String, ByteArray>("none").apply {
+                updateBeginningOffsets(mapOf(zero to 0L, one to 0L))
+                updateEndOffsets(mapOf(zero to 10L, one to 10L))
+            }
+            val source = KafkaPartitionedSource({ mock }, 1.milliseconds, Dispatchers.IO, OffsetGapPolicy.FAIL)
+            val receivedOne = CopyOnWriteArrayList<SourceMessage>()
+            val readerOne = async(Dispatchers.Default) {
+                source.read(topic, 1, ReadPosition.First.of(0L)).collect {
+                    if (it is SourceMessage) receivedOne += it
+                }
+            }
+            eventually { mock.assignment() == setOf(one) }
+            // Partition 0 is not assigned; a stale LogTruncationException for partition 0 must NOT fail partition 1.
+            mock.setPollException(
+                LogTruncationException(
+                    "stale truncation on unassigned partition 0",
+                    mapOf(zero to 5L),
+                    mapOf(zero to OffsetAndMetadata(2L)),
+                ),
+            )
+            mock.schedulePollTask { mock.addRecord(record(1, 0L, epoch = 0)) }
+            eventually { receivedOne.size == 1 }
+            receivedOne.single().offset.assert().isEqualTo(0L)
+            // Mismatched fetch offset on assigned partition 1 (fetch offset 99 != reader.next 1) is also ignored.
+            mock.setPollException(
+                LogTruncationException(
+                    "stale truncation at mismatched offset",
+                    mapOf(one to 99L),
+                    mapOf(one to OffsetAndMetadata(50L)),
+                ),
+            )
+            mock.schedulePollTask { mock.addRecord(record(1, 1L, epoch = 0)) }
+            eventually { receivedOne.size == 2 }
+            receivedOne.map { it.offset }.assert().containsExactly(0L, 1L)
+            readerOne.cancel()
             source.close()
         }
 }

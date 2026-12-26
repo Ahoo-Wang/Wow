@@ -68,7 +68,16 @@ internal class CheckpointSaves(
      * position), else null, as once [refused]: what the runtime's saves store, periodic or on a stop, several workers
      * at once ([CheckpointStore.saveAll]), then report with [saved] or [refuse].
      */
-    fun unsaved(): Checkpoint? = if (refused) null else Checkpoint.advance(savedCheckpoint, watermark())
+    fun unsaved(): Checkpoint? {
+        if (refused) return null
+        val current = watermark()
+        // After a SourceGap clears the watermark's leader epoch, do not persist a higher offset under the stale
+        // pre-gap epoch (stores coalesce null back to the old epoch, causing false truncation on restart).
+        if (current.leaderEpoch == null && savedCheckpoint.leaderEpoch != null) {
+            return null
+        }
+        return Checkpoint.advance(savedCheckpoint, current)
+    }
 
     /** Records that the store refused [unsaved], and would refuse any later one: see [refused]. */
     fun refuse() {

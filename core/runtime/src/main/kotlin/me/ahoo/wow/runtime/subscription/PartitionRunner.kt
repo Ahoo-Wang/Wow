@@ -63,7 +63,7 @@ import kotlin.time.TimeSource
  * then sets `head`, `joined`, and catch-ups from their final cursors before releasing readers.
  *
  * A subscription that starts at an instant is not among those: where it starts is searched for once the partition reads
- * ([StartSearch]), re-checked against the first retained offset before reading begins (#11056), and it catches up from
+ * ([StartSearch]), opened as a [me.ahoo.wow.spi.transport.ReadPosition.First] read (#11056), and it catches up from
  * there. When that lies behind the head by more than [SMALL_BACKLOG], it waits for a permit of its own, held as the
  * partition's is; the search itself holds none. In a partition whose every subscription still searches, the shared tail
  * starts with the first of them that has found its start.
@@ -195,7 +195,7 @@ internal class PartitionRunner(
                     catchUp(worker)
                 }
             }
-            head.advance(entry.position.sequence, entry.leaderEpoch)
+            head.advance(entry.position.sequence, entry.leaderEpoch, entry.clearLeaderEpoch)
         }
     }
 
@@ -276,6 +276,9 @@ internal class PartitionRunner(
         reads?.join()
         val permits = catchUps
         if (permits == null) {
+            if (reads != null) {
+                syncFirstReads(opening)
+            }
             beginReading(startWorkers, opening)
             return
         }
@@ -289,14 +292,7 @@ internal class PartitionRunner(
         tailFailures.succeeded()
         if (trackedWorkers().none { target - it.cursor > SMALL_BACKLOG }) {
             if (reads != null) {
-                retryForever(
-                    options.readRetry,
-                    { "sync first checkpoints of partition $partition" },
-                    tailFailures::failed,
-                ) {
-                    opening.syncFirstReads?.invoke()
-                }
-                tailFailures.succeeded()
+                syncFirstReads(opening)
             }
             beginReading(startWorkers, opening)
             return
@@ -308,6 +304,14 @@ internal class PartitionRunner(
             begin = { beginReading(startWorkers, opening) },
             tracked = ::trackedWorkers,
         )
+    }
+
+    private suspend fun syncFirstReads(opening: PartitionOpening) {
+        val sync = opening.syncFirstReads ?: return
+        retryForever(options.readRetry, { "sync first checkpoints of partition $partition" }, tailFailures::failed) {
+            sync()
+        }
+        tailFailures.succeeded()
     }
 
     private suspend fun openWithPermit(
@@ -338,7 +342,7 @@ internal class PartitionRunner(
                 headed.complete(Unit)
             }
             val (current, lagging) = startWorkers.partition {
-                it.cursor >= head.position &&
+                it.readPosition() == head.readPosition() &&
                     uncheckedHistoryOf(it) == null &&
                     !it.subscription.needsPreparation &&
                     it !in opening.workerPlaces
@@ -468,8 +472,7 @@ internal class PartitionRunner(
             headed.complete(Unit)
         }
         when {
-            position.offset == head.position -> {
-                head.mergeAtSamePosition(position)
+            position == head.readPosition() -> {
                 joined += worker
                 true
             }
