@@ -17,7 +17,6 @@ import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
 import co.elastic.clients.elasticsearch._types.ElasticsearchException
 import co.elastic.clients.elasticsearch._types.ErrorCause
 import co.elastic.clients.elasticsearch._types.ErrorResponse
-import co.elastic.clients.elasticsearch._types.mapping.TypeMapping
 import co.elastic.clients.elasticsearch.core.UpdateByQueryRequest
 import co.elastic.clients.elasticsearch.core.UpdateByQueryResponse
 import co.elastic.clients.elasticsearch.indices.ElasticsearchIndicesAsyncClient
@@ -53,8 +52,6 @@ import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.json.query.SnapshotFields
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.JsonNode
-import tools.jackson.databind.node.ObjectNode
-import java.io.StringReader
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -97,11 +94,6 @@ class ElasticsearchStateMappingsMetaTest {
         ),
     )
 
-    private fun deserializeMapping(json: String): TypeMapping =
-        jsonpMapper.jsonProvider().createParser(StringReader(json)).use { parser ->
-            TypeMapping._DESERIALIZER.deserialize(parser, jsonpMapper)
-        }
-
     private fun mockClient(): ElasticsearchAsyncClient {
         val indices = mockk<ElasticsearchIndicesAsyncClient>()
         every { indices.getMapping(any<GetMappingRequest>()) } answers {
@@ -118,7 +110,7 @@ class ElasticsearchStateMappingsMetaTest {
                     ),
                 )
             } else {
-                val parsed = deserializeMapping(json)
+                val parsed = typeMappingOf(json)
                 val record = mockk<IndexMappingRecord> { every { mappings() } returns parsed }
                 CompletableFuture.completedFuture(
                     mockk<GetMappingResponse> { every { mappings() } returns mapOf(CONCRETE to record) },
@@ -132,7 +124,10 @@ class ElasticsearchStateMappingsMetaTest {
         )
         every { indices.putMapping(any<PutMappingRequest>()) } answers {
             val request = firstArg<PutMappingRequest>()
-            puts.add(WowJson.mapper.readTree(JsonpUtils.toJsonString(request, jsonpMapper)))
+            val body = WowJson.mapper.readTree(JsonpUtils.toJsonString(request, jsonpMapper))
+            puts.add(body)
+            // As Elasticsearch: what the request maps is there when the mapping is read back.
+            if (putAcknowledged) currentMappingJson = currentMappingJson?.let { mergeMapping(it, body) }
             CompletableFuture.completedFuture(PutMappingResponse.of { it.acknowledged(putAcknowledged) })
         }
         every { indices.refresh(any<Function<RefreshRequest.Builder, ObjectBuilder<RefreshRequest>>>()) } returns
@@ -441,7 +436,8 @@ class ElasticsearchStateMappingsMetaTest {
             val deletedMappings = stateMappings(
                 deletedBeforePut.client(beforeGet = { if (preReads.incrementAndGet() == 2) deletedBeforePut.delete() }),
             )
-            deletedMappings.manage(INDEX, schema).created.assert().containsExactly("state.name")
+            // The mapping read back is what is reported: an index deleted before the put gained nothing.
+            deletedMappings.manage(INDEX, schema).assert().isEqualTo(ElasticsearchMappingReport())
             deletedMappings.owes(INDEX).assert().isTrue()
             deletedBeforePut.putCount.assert().isEqualTo(0)
 
@@ -551,123 +547,6 @@ class ElasticsearchStateMappingsMetaTest {
             ),
         ),
     )
-
-    /**
-     * In-memory fake Elasticsearch mapping store faithfully mirroring Elasticsearch `PUT /_mapping` semantics:
-     * `properties` are merged recursively, while a `_meta` in the request body replaces the stored `_meta` whole.
-     */
-    private inner class FakeMappingStore(initialJson: String) {
-        private var stored: ObjectNode? = WowJson.mapper.readTree(initialJson) as ObjectNode
-        private val putsCounter = AtomicInteger()
-        val putCount: Int get() = putsCounter.get()
-
-        @Synchronized
-        fun delete() {
-            stored = null
-        }
-
-        @Synchronized
-        fun snapshotJson(): String? = stored?.let { WowJson.mapper.writeValueAsString(it) }
-
-        @Synchronized
-        fun meta(): JsonNode = checkNotNull(stored)["_meta"]
-
-        @Synchronized
-        fun owedRewrites(): List<String> =
-            meta()[ElasticsearchIndices.META_REWRITE]?.toList()?.map { it.stringValue() }.orEmpty()
-
-        @Synchronized
-        fun applyPut(body: JsonNode) {
-            val current = stored ?: return
-            body["properties"]?.let { incoming ->
-                mergeObjects(current.withObject("properties"), incoming as ObjectNode)
-            }
-            body["_meta"]?.let { current.set("_meta", it.deepCopy()) }
-        }
-
-        private fun mergeObjects(target: ObjectNode, incoming: ObjectNode) {
-            incoming.properties().forEach { (key, value) ->
-                val existing = target[key]
-                if (existing is ObjectNode && value is ObjectNode) {
-                    mergeObjects(existing, value)
-                } else {
-                    target.set(key, value.deepCopy())
-                }
-            }
-        }
-
-        private fun getMappingFuture(): CompletableFuture<GetMappingResponse> {
-            val json = snapshotJson() ?: return CompletableFuture.failedFuture(
-                ElasticsearchException(
-                    "indices.getMapping",
-                    ErrorResponse.of {
-                        it.status(404).error(
-                            ErrorCause.of { c -> c.type("index_not_found_exception").reason("missing") },
-                        )
-                    },
-                ),
-            )
-            val parsed = deserializeMapping(json)
-            val record = mockk<IndexMappingRecord> { every { mappings() } returns parsed }
-            return CompletableFuture.completedFuture(
-                mockk<GetMappingResponse> { every { mappings() } returns mapOf(CONCRETE to record) },
-            )
-        }
-
-        fun client(
-            beforeGet: () -> Unit = {},
-            onPut: (JsonNode) -> Boolean = { true },
-            afterPut: (JsonNode) -> Unit = {},
-        ): ElasticsearchAsyncClient {
-            val indices = mockk<ElasticsearchIndicesAsyncClient>()
-            every { indices.getMapping(any<GetMappingRequest>()) } answers {
-                beforeGet()
-                getMappingFuture()
-            }
-            every { indices.getSettings(any<GetIndicesSettingsRequest>()) } returns CompletableFuture.completedFuture(
-                mockk<GetIndicesSettingsResponse> {
-                    every { settings() } returns mapOf(
-                        CONCRETE to mockk<IndexState> { every { settings() } returns null },
-                    )
-                },
-            )
-            every { indices.putMapping(any<PutMappingRequest>()) } answers {
-                val request = firstArg<PutMappingRequest>()
-                val body = WowJson.mapper.readTree(JsonpUtils.toJsonString(request, jsonpMapper))
-                putsCounter.incrementAndGet()
-                val ack = onPut(body)
-                applyPut(body)
-                afterPut(body)
-                CompletableFuture.completedFuture(PutMappingResponse.of { it.acknowledged(ack) })
-            }
-            every { indices.refresh(any<Function<RefreshRequest.Builder, ObjectBuilder<RefreshRequest>>>()) } returns
-                CompletableFuture.completedFuture(
-                    RefreshResponse.of { it.shards { s -> s.total(1).successful(1).failed(0) } },
-                )
-            val tasks = mockk<ElasticsearchTasksAsyncClient> {
-                every { get(any<Function<GetTasksRequest.Builder, ObjectBuilder<GetTasksRequest>>>()) } returns
-                    CompletableFuture.completedFuture(
-                        mockk<GetTasksResponse> {
-                            every { completed() } returns true
-                            every { error() } returns null
-                            every { response() } returns JsonData.fromJson("""{"updated":1,"failures":[]}""")
-                        },
-                    )
-            }
-            val started = AtomicInteger()
-            return mockk {
-                every { indices() } returns indices
-                every { tasks() } returns tasks
-                every {
-                    updateByQuery(any<Function<UpdateByQueryRequest.Builder, ObjectBuilder<UpdateByQueryRequest>>>())
-                } answers {
-                    CompletableFuture.completedFuture(
-                        UpdateByQueryResponse.of { it.task("node:${started.incrementAndGet()}") },
-                    )
-                }
-            }
-        }
-    }
 
     private companion object {
         const val INDEX = "wow_snapshot__shop__order"

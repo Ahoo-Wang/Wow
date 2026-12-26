@@ -112,4 +112,35 @@ class ElasticsearchFailuresTest {
         )
         ElasticsearchFailures.translate(otherBadRequest).assert().isSameAs(otherBadRequest)
     }
+
+    @Test
+    fun `fields beyond an index's limit are told from another refused mapping by the reason (#10757)`() {
+        val limit = "Limit of total fields [1000] has been exceeded while adding new fields [1]"
+        val cause = ErrorCause.of { it.type("illegal_argument_exception").reason(limit) }
+
+        listOf(
+            refusedMapping(limit),
+            refusedMapping("remote") { it.rootCause(cause) },
+            refusedMapping("failed to put mappings") { it.causedBy(cause) },
+        ).forEach { ElasticsearchFailures.isFieldLimit(it).assert().isTrue() }
+
+        listOf(
+            refusedMapping(limit, status = 500),
+            refusedMapping(null),
+            refusedMapping("mapper [state.a] cannot be changed from type [keyword] to [long]"),
+        ).forEach { ElasticsearchFailures.isFieldLimit(it).assert().isFalse() }
+    }
+
+    private fun refusedMapping(
+        reason: String?,
+        status: Int = 400,
+        causes: (ErrorCause.Builder) -> ErrorCause.Builder = { it },
+    ): ElasticsearchException = ElasticsearchException(
+        "es/indices.put_mapping",
+        ErrorResponse.of { response ->
+            response.status(status).error { error ->
+                causes(error.type("illegal_argument_exception").reason(reason))
+            }
+        },
+    )
 }

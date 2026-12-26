@@ -150,7 +150,7 @@ fun elasticsearchResponseTimeout(): Rest5ClientBuilderCustomizer = object : Rest
 
 状态和事件 body 的字段在查询第一次加载聚合的 schema 时建立映射（`ddl: auto` 下），所以 schema 后来新增的字段，是在已经有文档的索引上建立映射的。这些文档会在后台由一个 `_update_by_query` 任务重新索引，任务保持每个文档原样，好让新字段也能找到它们。任务读取的是索引上一次刷新时的内容，所以存储会先刷新索引：映射之前刚写入的文档也会被重新索引。任务结束之前，按新字段过滤、排序或分组的查询会漏掉映射之前写入的文档：结果是不完整的。
 
-访问属性也以同样的方式、按声明的类型建立映射：字符串为 `keyword`，整数为 `long`，布尔为 `boolean`，多值属性按其值映射；事件检索索引还把内置的 owner 和 space 作为字符串映射。快照索引的访问属性在节点启动时也会建立映射。否则 Elasticsearch 要等到某个文档持有某属性的值才映射它，在那之前比较它的策略（还没有任何东西共享给任何人时的 `sharedWith contains`）会被拒绝，而不是得到应答。访问属性的映射不会重新索引任何文档：索引没有映射的属性，不会有文档持有它的值。`ddl: validate` 下，快照索引缺少某个声明属性的映射，或以不同于声明的类型映射声明属性或状态字段时，节点拒绝启动并点名它。`ddl: auto` 下，快照索引已以其他类型映射声明属性或状态字段时，节点仍可启动，但在索引重建前就绪状态保持 `DOWN`：Elasticsearch 不能原地改变字段的类型，所以要重建索引，即删除它并提高其代数，从日志重新填充（[重建与重放](./replay)）。事件检索索引的访问属性只在 `ddl: auto` 下建立映射，也没有启动检查覆盖这些映射：在 `validate` 或 `none` 下要自己补上这些映射，否则比较一个还没有任何事件流持有其值的属性的策略会被拒绝。在没有东西为它们建立映射的地方，即 `validate` 或 `none` 下的事件检索索引和 `none` 下的快照索引，节点对每个索引告警一次，点名索引所缺的声明属性。10.0 预发布版创建的索引随升级重建（[升级](./upgrades#stores-and-formats)）；保留下来的索引与任何索引一样，在下次启动时补上所缺的映射。
+访问属性也以同样的方式、按声明的类型建立映射：字符串为 `keyword`，整数为 `long`，布尔为 `boolean`，多值属性按其值映射；事件检索索引还把内置的 owner 和 space 作为字符串映射。快照索引的访问属性在节点启动时也会建立映射。否则 Elasticsearch 要等到某个文档持有某属性的值才映射它，在那之前比较它的策略（还没有任何东西共享给任何人时的 `sharedWith contains`）会被拒绝，而不是得到应答。访问属性的映射不会重新索引任何文档：索引没有映射的属性，不会有文档持有它的值。`ddl: validate` 下，快照索引缺少某个声明属性的映射，或以不同于声明的类型映射声明属性或状态字段时，节点拒绝启动并点名它。`ddl: auto` 下，快照索引已以其他类型映射声明属性或状态字段时，节点仍可启动，也照样为索引所缺的字段建立映射，但在索引重建前，每个节点的就绪状态都保持 `DOWN`：Elasticsearch 不能原地改变字段的类型，所以要重建索引，即删除它并提高其代数，从日志重新填充（[重建与重放](./replay)）。在 `auto` 和 `validate` 下，每个节点都以 ERROR 把这样的字段记录一次，事件检索索引的也一样，写明每个字段、它映射成的类型、声明的类型和这个处理办法。事件检索索引的访问属性只在 `ddl: auto` 下建立映射，也没有启动检查覆盖这些映射：在 `validate` 或 `none` 下要自己补上这些映射，否则比较一个还没有任何事件流持有其值的属性的策略会被拒绝。在没有东西为它们建立映射的地方，即 `validate` 或 `none` 下的事件检索索引和 `none` 下的快照索引，节点对每个索引告警一次，点名索引所缺的声明属性。10.0 预发布版创建的索引随升级重建（[升级](./upgrades#stores-and-formats)）；保留下来的索引与任何索引一样，在下次启动时补上所缺的映射。
 
 任务以每秒 `reindex-requests-per-second` 个文档的速度运行，默认 1,000，切片数与索引的分片数相同。按默认值，一百万个文档约需 17 分钟，一千万个约需 3 小时。集群负载高时调低它；需要尽快用上新字段时调高，或设为 `0` 不限速。
 
@@ -162,6 +162,35 @@ curl -X POST "$ELASTICSEARCH_URL/_update_by_query/<node>:<id>/_rethrottle?reques
 ```
 
 每个已有文档都重新索引后，`GET _tasks/<id>` 回答 `"completed": true`。
+
+## 索引的字段上限 {#field-limit}
+
+一个索引最多映射 `index.mapping.total_fields.limit` 个字段，默认 1,000 个；超过它的映射请求，Elasticsearch 会整个拒绝。`ddl: auto` 下，存储在建立映射之前先按索引当前的上限计数，算法与 Elasticsearch 相同：
+
+- 状态的每个字段，或事件 body 的每个字段；几个事件以相同方式声明的字段只算一次；
+- 每个对象、每个对象列表，除它所含的字段外，自身也算一个字段；
+- 标记了 [`@QueryText`](#full-text-search) 的字符串的 `text` 子字段；
+- 每个访问属性，以及它的标记 `access_present.<name>`：文档一旦持有该属性的值就会加上这个标记，所以要为它留出位置；
+- map 只算一个字段，不论有多少键；
+- Wow 自己的字段，每个索引约 25 个。
+
+索引放不下全部字段时，一个也不加：不建立任何映射，也不留下待完成的重写。对快照索引，节点不会启动；对事件检索索引，该聚合的每个 `events` 查询都会失败，直到调高上限，Sink 则照常写入。存储以 ERROR 记录这次拒绝，写明索引已有的字段数、将要增加的字段数、上限，以及调高上限的请求。在索引上调高上限即可，不需要重建，这项设置也不在 Wow 的布局检查范围内；然后重新启动节点。运行中的节点会在下一次 `events` 查询时自行建立映射：
+
+```bash
+curl -X PUT "$ELASTICSEARCH_URL/shop_wow_events__shop__order/_settings" \
+  -H 'Content-Type: application/json' \
+  -d '{"index.mapping.total_fields.limit": 2000}'
+```
+
+之后创建的索引，例如重建出来的，又会从默认值开始。在匹配其名称的索引模板中设置上限，`ddl: auto` 创建它时就会带上：
+
+```bash
+curl -X PUT "$ELASTICSEARCH_URL/_index_template/shop-wow-events" \
+  -H 'Content-Type: application/json' \
+  -d '{"index_patterns": ["shop_wow_events__*"], "priority": 500, "template": {"settings": {"index.mapping.total_fields.limit": 2000}}}'
+```
+
+Elasticsearch 只应用匹配的模板中优先级最高的那一个，所以把这个上限和这些索引的其他设置（如 `number_of_shards`）放在同一个模板里。
 
 ## 事件检索 {#event-search}
 
@@ -201,7 +230,7 @@ wow:
 - **`refresh: wait-for` 为这个存储上各类型的每条命令补上这个空隙。** 每次写入都等到检索看得到才返回，所以每条按默认等待的命令都可能晚至多一个刷新间隔才得到应答。这个存储的订阅也像副本那样，每个刷新间隔至多有四个进行中的写入，每个一批（[上文](#reading-your-own-write)）。超过这个上限它就会落后，未命中状态缓存的命令要重放更长的一段日志尾部。
 - **宕机时节点退出服务。** 类型自己的快照存储不论什么类型都在命令的路径上。它持续失败达 `wow.health.stores.down-after` 后，节点即未就绪。仍到达节点的命令照样提交，加载时重放日志，但默认等待会超时（`504 wow.wait.timeout`，结果为已提交）。加载最多等待 `wow.snapshot.load-timeout`（默认 2 秒）取得快照：完全不应答的存储（被暂停，或连接已断开）让每条命令多花这么久外加一次重放，命令随即交还它在节点上限中的名额。连续三次加载失败或超时，或者存储的健康探测失败后，它的加载就被跳过：命令不再调用这个存储，立即重放日志，直到某次加载或探测（每 `wow.node.sample-interval`，10 秒）再次应答。节点的健康仍只看探测，与之前相同。加载的请求在客户端中继续运行，直到服务器应答，或客户端自己的响应超时将其结束（[服务器不再应答](#a-server-that-stops-answering)）。状态读取应答 `503 wow.storage.unavailable`。每次失败的加载都计入 `wow.store.fallbacks`（`snapshot-load`，原因为 `failed`，在超时时放弃的为 `timed-out`，被跳过的为 `skipped`），只有第一次记为 warning 日志；加载被跳过时另记一条 warning，恢复时记一条 `INFO`。这个存储的订阅暂停，Elasticsearch 恢复后再追上。命令不能依赖 Elasticsearch 的类型，把快照留在日志的数据库上，另在 Elasticsearch 上加一份副本，它宕机时只是检索停下（[选择存储](./choosing-storage#elasticsearch-is-never-the-log)）。
 
-- **索引拒绝的状态会让它的聚合停放。** 状态的映射没有动态字段，所以新字段或其他类型的值只是不被索引。索引仍然拒绝的文档会让这个聚合在该存储的订阅中立即停放，每种存储对它永远存不下的快照都这样处理（[停放的聚合](./replay#parked-aggregates)）。对 Elasticsearch，是映射里是值的地方出现对象或反过来、映射为 `nested` 的字段中出现超过 10,000 个对象的列表（Elasticsearch 默认的 `index.mapping.nested_objects.limit`；运维可以在索引上调高这项设置，它不在 Wow 的布局检查范围内），或访问属性超过索引的字段上限；对 MongoDB，是超过 16 MiB 文档上限或 BSON 存不下的状态；对 PostgreSQL，是它作为数据拒绝的值。Elasticsearch 是这个聚合唯一的快照存储，所以此后它不再有更新的快照：
+- **索引拒绝的状态会让它的聚合停放。** 状态的映射没有动态字段，所以新字段或其他类型的值只是不被索引。索引仍然拒绝的文档会让这个聚合在该存储的订阅中立即停放，每种存储对它永远存不下的快照都这样处理（[停放的聚合](./replay#parked-aggregates)）。对 Elasticsearch，是映射里是值的地方出现对象或反过来、映射为 `nested` 的字段中出现超过 10,000 个对象的列表（Elasticsearch 默认的 `index.mapping.nested_objects.limit`；运维可以在索引上调高这项设置，它不在 Wow 的布局检查范围内），或访问属性超过索引的字段上限（[见上文](#field-limit)）；对 MongoDB，是超过 16 MiB 文档上限或 BSON 存不下的状态；对 PostgreSQL，是它作为数据拒绝的值。Elasticsearch 是这个聚合唯一的快照存储，所以此后它不再有更新的快照：
   - 它的命令照样提交，默认等待以失败结束（`wow.subscription.parked`）；
   - 未命中状态缓存的命令从最后写入的快照重放它的日志，没有快照时从头重放；
   - 它的状态读取应答那个快照，没有时应答重放的日志，列表显示那个快照或者没有它。

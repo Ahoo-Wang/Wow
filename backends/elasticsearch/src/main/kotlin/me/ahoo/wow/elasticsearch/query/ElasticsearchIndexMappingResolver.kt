@@ -91,17 +91,18 @@ internal class ElasticsearchIndexMappingResolver(
                 ElasticsearchIndices.checkLayout(indexName, record.mappings(), kind, format, concrete)
             }
         }
-        val settings = client.indices().getSettings(maxResultWindowRequest(indexName)).awaitElasticsearch()
+        val settings = client.indices().getSettings(settingsRequest(indexName)).awaitElasticsearch()
         val maxResultWindow = settings.maxResultWindow()
         val singleShard = settings.singleShard()
         return ElasticsearchIndexMapping.common(
             indexName,
-            mapping.mappings().mapValues { (_, record) ->
+            mapping.mappings().mapValues { (concrete, record) ->
                 ElasticsearchIndexMapping.from(
                     indexName,
                     record.mappings(),
                     maxResultWindow = maxResultWindow,
                     singleShard = singleShard,
+                    fieldLimit = settings.fieldLimit(concrete),
                 )
             },
         )
@@ -111,11 +112,16 @@ internal class ElasticsearchIndexMappingResolver(
 /** Elasticsearch's default `index.max_result_window`: the furthest record `from + size` may reach. */
 internal const val DEFAULT_MAX_RESULT_WINDOW = 10_000
 
+/** Elasticsearch's default `index.mapping.total_fields.limit`: the most fields an index maps. */
+internal const val DEFAULT_TOTAL_FIELDS_LIMIT = 1_000
+
 private const val MAX_RESULT_WINDOW_SETTING = "index.max_result_window"
 private const val NUMBER_OF_SHARDS_SETTING = "index.number_of_shards"
 
-private fun maxResultWindowRequest(indexName: String): GetIndicesSettingsRequest =
-    GetIndicesSettingsRequest.of { it.index(indexName).name(MAX_RESULT_WINDOW_SETTING, NUMBER_OF_SHARDS_SETTING) }
+private fun settingsRequest(indexName: String): GetIndicesSettingsRequest = GetIndicesSettingsRequest.of {
+    it.index(indexName)
+        .name(MAX_RESULT_WINDOW_SETTING, NUMBER_OF_SHARDS_SETTING, ElasticsearchFieldBudget.SETTING)
+}
 
 /** Whether the name is one physical index with one primary shard (Elasticsearch's default when none is declared). */
 private fun GetIndicesSettingsResponse.singleShard(): Boolean =
@@ -129,6 +135,15 @@ private fun GetIndicesSettingsResponse.maxResultWindow(): Int = settings().value
 } ?: DEFAULT_MAX_RESULT_WINDOW
 
 private fun IndexSettings.declaredMaxResultWindow(): Int? = index()?.maxResultWindow() ?: maxResultWindow()
+
+/** The field limit the physical index [concrete] declares, or the default when it declares none. */
+private fun GetIndicesSettingsResponse.fieldLimit(concrete: String): Int =
+    settings()[concrete]?.settings()?.declaredFieldLimit() ?: DEFAULT_TOTAL_FIELDS_LIMIT
+
+/** Elasticsearch takes a limit of any `long`: one past an [Int] is as good as the largest. */
+private fun IndexSettings.declaredFieldLimit(): Int? =
+    (index()?.mapping()?.totalFields()?.limit() ?: mapping()?.totalFields()?.limit())
+        ?.toLongOrNull()?.coerceAtMost(Int.MAX_VALUE.toLong())?.toInt()
 
 @ConsistentCopyVisibility
 internal data class ElasticsearchIndexMapping private constructor(
@@ -151,6 +166,13 @@ internal data class ElasticsearchIndexMapping private constructor(
     val singleShard: Boolean = false,
     /** The index mapping's `_meta` entries, including `wow_index`, `wow_format` and any owed `wow_rewrite` (#8958). */
     internal val meta: Map<String, JsonNode> = emptyMap(),
+    /**
+     * How many fields the index holds, as Elasticsearch counts them against [fieldLimit]: each value, object, nested
+     * list, multi-field, alias and runtime field is one; a `flattened` map is one, whatever its keys.
+     */
+    val fieldCount: Int,
+    /** The index's `index.mapping.total_fields.limit`: a mapping request that passes it is refused whole. */
+    val fieldLimit: Int = DEFAULT_TOTAL_FIELDS_LIMIT,
 ) {
     /** The payload fields whose rewrite of earlier documents is persisted as owed in `_meta.wow_rewrite` (#8958). */
     internal val owedRewrites: List<String>
@@ -159,8 +181,6 @@ internal data class ElasticsearchIndexMapping private constructor(
             ?.mapNotNull { it.takeIf(JsonNode::isString)?.stringValue() }
             ?.distinct()
             .orEmpty()
-    val fieldCount: Int
-        get() = fields.size
 
     internal fun find(field: String): ElasticsearchMappedField? {
         fields[field]?.let { return it }
@@ -238,7 +258,15 @@ internal data class ElasticsearchIndexMapping private constructor(
                     )
                 }
             }
-            return first.copy(fields = common, singleShard = false, meta = mergedMeta)
+            // A request on the name maps every index behind it, so the one with the least room says what fits.
+            val fullest = mappings.values.minBy { it.fieldLimit - it.fieldCount }
+            return first.copy(
+                fields = common,
+                singleShard = false,
+                meta = mergedMeta,
+                fieldCount = fullest.fieldCount,
+                fieldLimit = fullest.fieldLimit,
+            )
         }
 
         @Suppress(
@@ -250,11 +278,15 @@ internal data class ElasticsearchIndexMapping private constructor(
             maxResultWindow: Int = DEFAULT_MAX_RESULT_WINDOW,
             provisional: Boolean = false,
             singleShard: Boolean = false,
+            fieldLimit: Int = DEFAULT_TOTAL_FIELDS_LIMIT,
         ): ElasticsearchIndexMapping {
             val fields = linkedMapOf<String, ElasticsearchMappedField>()
             val aliases = linkedMapOf<String, String>()
+            // Apart from [fields], which leaves out an alias of nothing and splits a composite runtime field.
+            var fieldCount = typeMapping.runtime().size
 
             fun visit(path: String, property: Property, projectionPath: String = path, parentEnabled: Boolean = typeMapping.enabled() != false) {
+                fieldCount++
                 if (property.isAlias) {
                     property.alias().path()?.let { aliases[path] = it }
                     return
@@ -316,6 +348,8 @@ internal data class ElasticsearchIndexMapping private constructor(
                 provisional = provisional,
                 singleShard = singleShard,
                 meta = meta,
+                fieldCount = fieldCount,
+                fieldLimit = fieldLimit,
             )
         }
 

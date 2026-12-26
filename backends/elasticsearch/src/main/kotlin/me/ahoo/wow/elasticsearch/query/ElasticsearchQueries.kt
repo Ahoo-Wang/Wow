@@ -92,9 +92,10 @@ internal class ElasticsearchPool(private val store: ElasticsearchStore) : StoreP
  * The snapshot queries of one Elasticsearch store: each aggregate type's backend over its snapshot index, and the
  * mapping of its state fields and of its declared access attributes ([ElasticsearchPayload.Access]). Under `auto` an
  * index's fields are mapped as its schema is first loaded, and at startup ([StoreQueryIndexes.manage]), which also
- * creates a missing index ([StoreQueryIndexes.prepare]); under `validate` the missing ones are reported; under `none`
- * nothing is touched, and a load warns once of the access attributes an index lacks
- * ([ElasticsearchStateMappings.warnUnmappedAccess]).
+ * creates a missing index ([StoreQueryIndexes.prepare]), and fields the index has no room for fail the load, and so
+ * the start ([ElasticsearchFieldBudget]); under `validate` the missing ones are reported. Under both, a field the index
+ * maps otherwise is reported and logged on every node. Under `none` nothing is touched, and a load warns once of the
+ * access attributes an index lacks ([ElasticsearchStateMappings.warnUnmappedAccess]).
  */
 internal class ElasticsearchSnapshotQueries(
     private val client: ElasticsearchAsyncClient,
@@ -111,15 +112,13 @@ internal class ElasticsearchSnapshotQueries(
         client,
         expectedLayout = ElasticsearchSnapshotIndex.KIND to ElasticsearchSnapshotIndex.FORMAT,
     ) { ElasticsearchSnapshotIndex.typeMapping() }
-    private val stateMappings =
-        ElasticsearchStateMappings(
-            client,
-            mappingResolver,
-            ElasticsearchPayload.Root(SnapshotFields.STATE),
-            rewriteRate
-        )
-    private val accessMappings =
-        ElasticsearchStateMappings(client, mappingResolver, ElasticsearchPayload.Access(SnapshotFields.ACCESS))
+    private val mappings = ElasticsearchStateMappings(
+        client,
+        mappingResolver,
+        ElasticsearchPayload.Root(SnapshotFields.STATE),
+        ElasticsearchPayload.Access(SnapshotFields.ACCESS),
+        rewriteRate = rewriteRate,
+    )
     private val bindings = ConcurrentHashMap<AggregateType, QueryBackendBinding<QueryBackend>>()
 
     override fun binding(key: AggregateType): QueryBackendBinding<QueryBackend> = bindings.computeIfAbsent(key, ::bind)
@@ -132,7 +131,7 @@ internal class ElasticsearchSnapshotQueries(
                 client,
                 index,
                 SnapshotDocuments,
-                before = { stateMappings.follow(index) },
+                before = { mappings.follow(index) },
             ) {
                 // An index missing under its table's record was removed: refused under every ddl, never answered as
                 // empty, the record only read. One with no record does not exist yet.
@@ -146,11 +145,11 @@ internal class ElasticsearchSnapshotQueries(
                 }
             },
             ElasticsearchQuerySchemaAdapter(index, mappingResolver, QueryModel.SNAPSHOT) { logical ->
-                if (indexDdl.creates) {
-                    stateMappings.manage(index, logical)
-                    accessMappings.manage(index, logical)
-                } else if (!indexDdl.checks) {
-                    accessMappings.warnUnmappedAccess(index, logical, QueryModel.SNAPSHOT.toString())
+                if (indexDdl.checks) {
+                    mappings.load(index, logical, indexDdl.creates)
+                } else {
+                    mappings.warnUnmappedAccess(index, logical, QueryModel.SNAPSHOT.toString())
+                    null
                 }
             },
         )
@@ -173,31 +172,29 @@ internal class ElasticsearchSnapshotQueries(
 
         // Elasticsearch maps the model's values rather than indexing keys: the plan's logical definition is what it reads.
         override fun manage(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport =
-            mappings(type, plan, indexDdl.creates)
+            report(type, plan, indexDdl.creates)
 
         override fun inspect(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport =
-            mappings(type, plan, create = false)
+            report(type, plan, create = false)
 
         // A field once mapped stays mapped: Elasticsearch drops no field of an index, and nothing here is unplanned.
         override fun dropUnplanned(type: AggregateType, plan: QueryIndexPlan): List<String> = emptyList()
     }
 
     /**
-     * The plan as the mapping of [type]'s index holds it, mapping what it lacks when [create]: the payload fields it
-     * mapped, and those it found missing (those it mapped among them) or mapped otherwise, by their paths. A field is
-     * mapped at once: none builds.
+     * The plan as the mapping of [type]'s index holds it, mapping what it lacks when [create]: the payload fields and
+     * the access attributes it mapped, and those it found missing (those it mapped among them) or mapped otherwise, by
+     * their paths. A field is mapped at once: none builds.
      */
-    private fun mappings(type: AggregateType, plan: QueryIndexPlan, create: Boolean): QueryIndexReport {
+    private fun report(type: AggregateType, plan: QueryIndexPlan, create: Boolean): QueryIndexReport {
         if (!indexDdl.checks) return QueryIndexReport.NONE
         return runBlocking {
-            val index = names.snapshots(type.context, type.name)
-            val state = stateMappings.manage(index, plan.logical, create)
-            val access = accessMappings.manage(index, plan.logical, create)
+            val found = mappings.manage(names.snapshots(type.context, type.name), plan.logical, create)
             QueryIndexReport(
-                created = state.created + access.created,
+                created = found.created,
                 // What it mapped was missing, as every store reports what it built.
-                missing = state.created + state.missing + access.created + access.missing,
-                invalid = state.invalid + access.invalid,
+                missing = found.created + found.missing,
+                invalid = found.invalid,
                 building = emptyList(),
                 unplanned = emptyList(),
             )

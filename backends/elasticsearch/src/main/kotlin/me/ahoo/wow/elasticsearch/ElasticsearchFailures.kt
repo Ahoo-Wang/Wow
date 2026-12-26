@@ -159,6 +159,15 @@ internal object ElasticsearchFailures {
     fun isTooManyClauses(failure: Throwable): Boolean =
         failure is ElasticsearchException && failure.status() == BAD_REQUEST && hasTooManyClauses(failure.error())
 
+    /**
+     * Whether [failure] is Elasticsearch refusing fields beyond an index's `index.mapping.total_fields.limit` (`400`
+     * with `Limit of total fields [n] has been exceeded`, #10757): only its reason tells it from another mapping
+     * request refused as an `illegal_argument_exception`.
+     */
+    fun isFieldLimit(failure: ElasticsearchException): Boolean = failure.status() == BAD_REQUEST &&
+        (listOfNotNull(failure.error(), failure.error().causedBy()) + failure.error().rootCause())
+            .any { it.reason()?.contains(FIELD_LIMIT) == true }
+
     private fun hasTooManyClauses(root: ErrorCause): Boolean {
         val pending = ArrayDeque<ErrorCause>()
         pending.add(root)
@@ -299,6 +308,7 @@ internal object ElasticsearchFailures {
     private const val MAX_CAUSE_DEPTH = 8
     private const val MAX_ERROR_CAUSES = 64
     private const val MAX_CLAUSE_COUNT = "maxClauseCount is set to"
+    private const val FIELD_LIMIT = "Limit of total fields"
     private const val TOO_MANY_CLAUSES = "a query with more clauses than the Elasticsearch node's maxClauseCount"
     private val TOO_MANY_CLAUSES_TYPES = setOf("too_many_clauses", "too_many_nested_clauses")
 }

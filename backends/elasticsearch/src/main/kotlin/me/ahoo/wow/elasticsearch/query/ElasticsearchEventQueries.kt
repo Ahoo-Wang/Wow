@@ -40,9 +40,11 @@ import java.util.concurrent.ConcurrentHashMap
  * Under the store's `ddl=auto` the fields of the events' bodies are mapped from their schemas as the aggregate's
  * schema is first loaded ([ElasticsearchPayload.EventBodies]): a field the events declare alike is mapped once, one
  * they declare with different types is not. So are the access attributes, the declared ones by their kinds and the
- * built-in owner and space as strings ([ElasticsearchPayload.Access]). Under `validate` and `none` nothing is mapped,
- * and a load warns once of the access attributes an index lacks ([ElasticsearchStateMappings.warnUnmappedAccess]).
- * The index itself is the Sink's to create: before its first write every query answers nothing.
+ * built-in owner and space as strings ([ElasticsearchPayload.Access]). Fields beyond the index's field limit fail the
+ * load, and so every query of the type, until the limit is raised ([ElasticsearchFieldBudget]). Under `validate` and
+ * `none` nothing is mapped, and a load warns once of the access attributes an index lacks
+ * ([ElasticsearchStateMappings.warnUnmappedAccess]). A field the index maps otherwise is logged under `auto` and
+ * `validate`. The index itself is the Sink's to create: before its first write every query answers nothing.
  */
 internal class ElasticsearchEventQueries(
     private val client: ElasticsearchAsyncClient,
@@ -59,10 +61,13 @@ internal class ElasticsearchEventQueries(
         client,
         expectedLayout = ElasticsearchEventIndex.KIND to ElasticsearchEventIndex.FORMAT,
     ) { ElasticsearchEventIndex.typeMapping() }
-    private val bodyMappings =
-        ElasticsearchStateMappings(client, mappingResolver, ElasticsearchPayload.EventBodies, rewriteRate)
-    private val accessMappings =
-        ElasticsearchStateMappings(client, mappingResolver, ElasticsearchPayload.Access(EventStreamFields.ACCESS))
+    private val mappings = ElasticsearchStateMappings(
+        client,
+        mappingResolver,
+        ElasticsearchPayload.EventBodies,
+        ElasticsearchPayload.Access(EventStreamFields.ACCESS),
+        rewriteRate = rewriteRate,
+    )
     private val bindings = ConcurrentHashMap<AggregateType, QueryBackendBinding<QueryBackend>>()
 
     override fun binding(key: AggregateType): QueryBackendBinding<QueryBackend> = bindings.computeIfAbsent(key, ::bind)
@@ -75,7 +80,7 @@ internal class ElasticsearchEventQueries(
                 client,
                 index,
                 StreamDocuments,
-                before = { bodyMappings.follow(index) },
+                before = { mappings.follow(index) },
             ) {
                 // An events index missing under an advanced sink checkpoint (or on a node without the sink) was
                 // removed: refused with 409 under every DDL mode (none included), never answered as empty.
@@ -86,12 +91,9 @@ internal class ElasticsearchEventQueries(
                 }
             },
             ElasticsearchQuerySchemaAdapter(index, mappingResolver, QueryModel.EVENTS) { logical ->
-                if (indexDdl.creates) {
-                    bodyMappings.manage(index, logical)
-                    accessMappings.manage(index, logical)
-                } else {
-                    accessMappings.warnUnmappedAccess(index, logical, QueryModel.EVENTS.toString())
-                }
+                val read = if (indexDdl.checks) mappings.load(index, logical, indexDdl.creates) else null
+                if (!indexDdl.creates) mappings.warnUnmappedAccess(index, logical, QueryModel.EVENTS.toString())
+                read
             },
         )
     }
