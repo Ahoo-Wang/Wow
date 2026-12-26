@@ -25,6 +25,7 @@ import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
+import me.ahoo.wow.runtime.CommandBusyException
 import me.ahoo.wow.runtime.timer.TestClock
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.ledger.DueCursor
@@ -115,6 +116,7 @@ class ParkedRetryCountTest {
         ledger: FailureLedger = this.ledger,
         log: EventLog = this.log,
         maxInFlight: Int = 8,
+        backpressure: BackpressureOptions = BackpressureOptions(),
     ) = SubscriptionRuntime(
         testGroup("group"),
         log,
@@ -125,6 +127,7 @@ class ParkedRetryCountTest {
             parked = ParkedRetryOptions(SPEC, scanInterval = 5.milliseconds),
             // No probe ends a pause here.
             systemic = SystemicFailureOptions(initialBackoff = 1.hours, maxBackoff = 1.hours),
+            backpressure = backpressure,
         ),
         clock,
         notifier = ParkedNotifier { notices += it },
@@ -195,7 +198,7 @@ class ParkedRetryCountTest {
     }
 
     private fun told(vararg kinds: ParkedNotice.Kind) {
-        notices.map { it.kind }.assert().containsExactly(*kinds)
+        notices.filter { it.entry.ref == cart("x") }.map { it.kind }.assert().containsExactly(*kinds)
     }
 
     /** Stops [first], whose retry of x waits: it spent none, so the next owner runs it once the lease has ended. */
@@ -252,16 +255,37 @@ class ParkedRetryCountTest {
     fun `#10767 a stop while a retry waits under the throttle spends none, and the next owner runs it`(): Unit =
         runBlocking {
             val entered = CompletableDeferred<Unit>()
+            val yAttempts = AtomicInteger()
             onY = {
-                entered.complete(Unit)
-                awaitCancellation()
+                when (yAttempts.incrementAndGet()) {
+                    1 -> error("y fails")
+                    2 -> throw CommandBusyException(cart("y"), "c-1", "busy")
+                    else -> {
+                        entered.complete(Unit)
+                        awaitCancellation()
+                    }
+                }
             }
-            val first = runtime(maxInFlight = 1)
-            parkX(first)
-            // y's handler holds the one place under the throttle until the stop cancels it.
+            val first = runtime(
+                maxInFlight = 2,
+                backpressure = BackpressureOptions(
+                    initialBackoff = 1.milliseconds,
+                    maxBackoff = 1.milliseconds,
+                    jitter = 0.0,
+                ),
+            )
+            first.start(setOf(0))
+            // Park y first, then x later: y's parked retry narrows the retry throttle to 1 and holds its only place.
             appender.append("y")
+            eventually { ledger.parked(ID, cart("y"))?.nextAttemptAt != null }
+            clock.advance(SPEC.initialBackoff / 2)
+            repeat(2) { appender.append("x") }
+            eventually { parked()?.nextAttemptAt != null }
+
+            clock.advance(SPEC.initialBackoff / 2)
             withTimeout(10.seconds) { entered.await() }
-            clock.advance(SPEC.initialBackoff)
+            // Now x becomes due, takes the second retry permit, and waits behind y under the retry throttle.
+            clock.advance(SPEC.initialBackoff / 2)
             eventually { handedOver.get() == 2 }
             stopSpendsNone(first)
         }

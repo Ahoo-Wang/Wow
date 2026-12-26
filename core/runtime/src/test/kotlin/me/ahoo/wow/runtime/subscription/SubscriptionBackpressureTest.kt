@@ -18,6 +18,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.api.problem.RetryAdvice
@@ -25,6 +26,7 @@ import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
+import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -36,6 +38,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Backpressure (decision D263): a downstream that is up but overloaded is never taken for systemic. The entry is
@@ -239,6 +242,103 @@ class SubscriptionBackpressureTest {
             most.get().assert().isGreaterThan(1)
             runtime.paused().assert().isEmpty()
         }
+
+    @Test
+    fun `a hanging parked retry does not stop live entries when the throttle is at limit 1`(): Unit = runBlocking {
+        val retryEntered = CompletableDeferred<Unit>()
+        val releaseRetry = CompletableDeferred<Unit>()
+        val liveDone = CompletableDeferred<Unit>()
+        val saga = Subscription("saga", SubscriptionFilter("shop")) { entry ->
+            when (entry.ref.id) {
+                "bad" -> if (!entry.retried) {
+                    throw IllegalStateException("fail once")
+                } else {
+                    retryEntered.complete(Unit)
+                    releaseRetry.await()
+                }
+                "bp" -> throw timedOut("bp")
+                "live" -> liveDone.complete(Unit)
+            }
+        }
+        val throttled = options.copyWith(
+            maxInFlight = 2,
+            retry = RetryPolicy(maxAttempts = 1, initialBackoff = 1.milliseconds, maxBackoff = 1.milliseconds),
+            backpressure = BackpressureOptions(
+                maxAttempts = 10,
+                initialBackoff = 5.seconds,
+                maxBackoff = 5.seconds,
+                jitter = 0.0,
+            ),
+            parked = ParkedRetryOptions(
+                spec = ParkedRetrySpec(initialBackoff = 10.milliseconds),
+                scanInterval = 10.milliseconds,
+            ),
+        )
+        val runtime = runtime(saga, throttled)
+        appender.append("bad")
+        runtime.start(setOf(0))
+        try {
+            eventually { ledger.parked(SubscriptionId("shop", "saga"), cart("bad")) != null }
+            appender.append("bp")
+            eventually { runtime.throttled().singleOrNull()?.limit == 1 }
+            withTimeout(5.seconds) { retryEntered.await() }
+
+            // While the parked retry hangs inside the handler at live limit 1, a live entry still runs.
+            appender.append("live")
+            withTimeout(1.seconds) { liveDone.await() }
+        } finally {
+            releaseRetry.complete(Unit)
+            runtime.stop()
+        }
+    }
+
+    @Test
+    fun `backpressure on a parked retry leaves live throttle, health and observer unthrottled`(): Unit = runBlocking {
+        val retryBackpressured = CompletableDeferred<Unit>()
+        val liveDone = CompletableDeferred<Unit>()
+        val saga = Subscription("saga", SubscriptionFilter("shop")) { entry ->
+            when (entry.ref.id) {
+                "bad" -> if (!entry.retried) {
+                    throw IllegalStateException("fail once")
+                } else {
+                    retryBackpressured.complete(Unit)
+                    throw timedOut("bad")
+                }
+                "live" -> liveDone.complete(Unit)
+            }
+        }
+        val retryOptions = options.copyWith(
+            maxInFlight = 2,
+            retry = RetryPolicy(maxAttempts = 1, initialBackoff = 1.milliseconds, maxBackoff = 1.milliseconds),
+            backpressure = BackpressureOptions(
+                maxAttempts = 10,
+                initialBackoff = 5.seconds,
+                maxBackoff = 5.seconds,
+                jitter = 0.0,
+            ),
+            parked = ParkedRetryOptions(
+                spec = ParkedRetrySpec(initialBackoff = 10.milliseconds),
+                scanInterval = 10.milliseconds,
+            ),
+        )
+        val runtime = runtime(saga, retryOptions)
+        appender.append("bad")
+        runtime.start(setOf(0))
+        try {
+            eventually { ledger.parked(SubscriptionId("shop", "saga"), cart("bad")) != null }
+            withTimeout(5.seconds) { retryBackpressured.await() }
+            eventually { signals.codes.isNotEmpty() }
+
+            // Retry backpressure never throttles live health or emits PartitionThrottled.
+            runtime.throttled().assert().isEmpty()
+            signals.events.assert().isEmpty()
+
+            appender.append("live")
+            withTimeout(1.seconds) { liveDone.await() }
+        } finally {
+            runtime.stop()
+        }
+    }
 
     private fun timedOut(id: String) = IllegalStateException(
         "The saga failed.",

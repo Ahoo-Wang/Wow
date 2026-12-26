@@ -155,8 +155,8 @@ class SubscriptionProperties {
 /**
  * How a subscription answers backpressure: a downstream that is up but asks to be called later
  * (`wow.command.busy`, `wow.wait.timeout`, `wow.query.busy`, a 429 with `Retry-After`). The entry is retried, then
- * its aggregate parks; it never pauses the partition. Meanwhile each backpressure halves the handlings the
- * partition runs at once, and each success raises them again.
+ * its aggregate parks; it never pauses the partition. Live handlings and parked retries throttle apart: each
+ * backpressure halves the handlings its side runs at once, and each success raises them again.
  */
 @InternalWowApi
 class BackpressureProperties {
@@ -174,7 +174,7 @@ class BackpressureProperties {
      */
     var jitter: Double = DEFAULT_BACKPRESSURE.jitter
 
-    /** The fewest handlings a throttled partition runs at once. */
+    /** The fewest live handlings, and separately parked retries, a throttled partition runs at once. */
     var minConcurrency: Int = DEFAULT_BACKPRESSURE.minConcurrency
 
     fun options(): BackpressureOptions = BackpressureOptions(

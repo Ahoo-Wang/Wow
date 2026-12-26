@@ -196,14 +196,13 @@ class ParkedRetriesBoundTest {
         appender.append("r")
         eventually { entered.containsAll(listOf("q", "r")) }
 
-        // Only now due: the retry is leased and reads its entries, its handling waiting behind the live ones under the
-        // throttle, where it is not counted yet (#10767).
+        // Only now due: the retry is leased, reads its entries, and completes under its own throttle (#10337) even
+        // while live entries hold every live permit.
         clock.advance(SPEC.initialBackoff)
-        eventually { "p" in openedReads }
-        retries("p").assert().isEqualTo(0)
+        eventually { "p" in openedReads && ledger.list(id).isEmpty() && "p" in handled }
 
         listOf("q", "r").forEach { gates.getValue(it).complete(Unit) }
-        eventually { ledger.list(id).isEmpty() && handled.containsAll(listOf("p", "q", "r")) }
+        eventually { handled.containsAll(listOf("p", "q", "r")) }
     }
 
     @Test

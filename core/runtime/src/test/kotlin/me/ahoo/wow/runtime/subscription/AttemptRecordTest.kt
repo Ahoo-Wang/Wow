@@ -48,7 +48,7 @@ class AttemptRecordTest {
             options.retry.copyWith(timeout = timeout),
             RuntimeFailures.DEFAULT,
             PartitionPause(testGroup("group"), "projection", 0, options.systemic, Clock.systemUTC()),
-            PartitionThrottle(testGroup("group"), "projection", 0, 2, options.backpressure, Clock.systemUTC()),
+            PartitionThrottles(testGroup("group"), "projection", 0, 2, options.backpressure, Clock.systemUTC()),
             Observer.NONE,
             Random(0),
             0L,

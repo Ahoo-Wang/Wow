@@ -62,9 +62,10 @@ import java.util.concurrent.ConcurrentHashMap
  * a partition holds at most `maxInFlight` live entries and `maxInFlight` parked ones in hand. An entry due when no
  * retry permit is free is left as read, neither leased nor its request taken, so no lease or claim runs out while it
  * waits; the next scan starts it once one is. So is one of a paused partition, until the partition runs again; its
- * worker is told that it is parked when it has no next attempt yet. The handler's attempts of both, live or retried,
- * stay under the one [PartitionThrottle], the bound on what runs in the handler at once, and the records of both, for a
- * sink's subscription, under its one [RecordBudget], the bound on the memory they hold.
+ * worker is told that it is parked when it has no next attempt yet. Live handlings and parked retries each have their
+ * own [PartitionThrottle] ([PartitionThrottles]), so a hanging parked retry never holds up live entries when a
+ * throttle narrows to one (#10337), while the records of both, for a sink's subscription, stay under its one
+ * [RecordBudget], the bound on the memory they hold.
  *
  * An entry whose aggregate has events before it still to be handled ([SubscriptionWorker.hasHandledTo]: an import from
  * 9.x, or a restart below it, whose backlog comes first) is left as read as well, its retry asked for or due: the first

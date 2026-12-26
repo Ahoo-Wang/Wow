@@ -716,7 +716,7 @@ How a handler whose downstream pushes back is retried, and its partition throttl
 | `wow.subscription.backpressure.jitter` | `Double` | `0.5` | The share of each wait, 0 to 1, by which it is shortened at random, so that retries do not come in step. |
 | `wow.subscription.backpressure.max-attempts` | `Integer` | `20` | The most attempts of an entry that meets backpressure before its aggregate parks. |
 | `wow.subscription.backpressure.max-backoff` | `Duration` | `PT10S` | The longest wait between two retries; a downstream's longer `Retry-After` still counts. |
-| `wow.subscription.backpressure.min-concurrency` | `Integer` | `1` | The fewest handlings a throttled partition runs at once. |
+| `wow.subscription.backpressure.min-concurrency` | `Integer` | `1` | The fewest live handlings, and separately parked retries, a throttled partition runs at once. |
 
 ## `wow.subscription.parked`
 

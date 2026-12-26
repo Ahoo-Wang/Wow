@@ -46,7 +46,7 @@ import me.ahoo.wow.runtime.state.SharedStates
 import me.ahoo.wow.runtime.subscription.EntryHandling
 import me.ahoo.wow.runtime.subscription.LogSource
 import me.ahoo.wow.runtime.subscription.PartitionPause
-import me.ahoo.wow.runtime.subscription.PartitionThrottle
+import me.ahoo.wow.runtime.subscription.PartitionThrottles
 import me.ahoo.wow.runtime.subscription.RecordBudget
 import me.ahoo.wow.runtime.subscription.RetryPolicy
 import me.ahoo.wow.runtime.subscription.RunEntry
@@ -442,8 +442,14 @@ class SinkHeldBytesTest {
             SystemicFailureOptions(initialBackoff = 1.days, maxBackoff = 1.days),
             Clock.systemUTC(),
         )
-        private val throttle =
-            PartitionThrottle(testGroup("group"), NAME, 0, options.maxInFlight, options.backpressure, Clock.systemUTC())
+        private val throttles = PartitionThrottles(
+            testGroup("group"),
+            NAME,
+            0,
+            options.maxInFlight,
+            options.backpressure,
+            Clock.systemUTC(),
+        )
         private val subscription = subscriptionOf(sink, budget).subscription
         val handling = EntryHandling(
             testGroup("group"),
@@ -454,7 +460,7 @@ class SinkHeldBytesTest {
             options.retry,
             RuntimeFailures.DEFAULT,
             pause,
-            throttle,
+            throttles,
             Observer.NONE,
             Random(0),
             0L,

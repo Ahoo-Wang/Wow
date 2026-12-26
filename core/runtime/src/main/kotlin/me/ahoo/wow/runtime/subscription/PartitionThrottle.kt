@@ -27,14 +27,16 @@ import java.time.Clock
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * How many handlings one subscription runs at once in one partition while its downstream pushes back:
- * an additive-increase, multiplicative-decrease limit in front of each attempt of the handler.
+ * How many handlings one subscription runs at once on one side (live entries or parked retries, [PartitionThrottles])
+ * in one partition while its downstream pushes back: an additive-increase, multiplicative-decrease limit in front of
+ * each attempt of the handler.
  *
  * It starts at [max], the in-flight bound, where it holds nothing back. Each backpressure ([backpressure]) halves it,
  * down to [BackpressureOptions.minConcurrency], and each attempt that succeeds ([succeeded]) raises it by half again
  * (at least one), back to [max], or at once to [max] when no attempt waits under it. An attempt over the limit waits,
  * first come first served, until one in flight ends.
- * Entering and leaving the throttle are logged once each and told to [observer]; [state] is what the metrics read.
+ * Entering and leaving the throttle are logged once each (with [scope] distinguishing parked retries) and told to
+ * [observer]; [state] is what the metrics read on the live throttle.
  */
 internal class PartitionThrottle(
     private val group: CheckpointGroup,
@@ -44,6 +46,7 @@ internal class PartitionThrottle(
     private val options: BackpressureOptions,
     private val clock: Clock,
     private val observer: Observer = Observer.NONE,
+    private val scope: String = "",
 ) {
     /** Guarded by the monitor for writes; volatile so [isThrottled] and [succeeded] fast-path without locking. */
     @Volatile
@@ -167,8 +170,9 @@ internal class PartitionThrottle(
         }
         if (entered != null) {
             logger.warn {
-                "Subscription $subscription throttles partition $partition of group ${group.display}: the downstream of $ref " +
-                    "pushed back; it runs at most $entered handlings at once until handlings succeed again."
+                "Subscription $subscription throttles ${scope}partition $partition of group ${group.display}: " +
+                    "the downstream of $ref pushed back; it runs at most $entered handlings at once until handlings " +
+                    "succeed again."
             }
             observer.observed(ObservedEvent.PartitionThrottled(group, subscription, partition, true))
         }
@@ -194,7 +198,7 @@ internal class PartitionThrottle(
             }
         } ?: return
         logger.info {
-            "Subscription $subscription stops throttling partition $partition of group ${group.display} after " +
+            "Subscription $subscription stops throttling ${scope}partition $partition of group ${group.display} after " +
                 "${clock.millis() - left}ms: its handlings succeed again."
         }
         observer.observed(ObservedEvent.PartitionThrottled(group, subscription, partition, false))
