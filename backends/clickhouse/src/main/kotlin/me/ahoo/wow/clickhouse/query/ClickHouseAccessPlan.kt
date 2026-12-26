@@ -57,6 +57,7 @@ internal class ClickHouseAccessPlan(
             baseSource: String,
             parameters: SqlParameters,
             access: ClickHouseDatasetAccess?,
+            accessState: StateRead = StateRead.NotNeeded,
             filter: FilterExpression = (admitted.query as? me.ahoo.wow.api.query.FilterCapable<*>)?.filter ?: MatchAllFilter,
             postConditions: (ClickHouseFilterCompiler) -> List<String> = { emptyList() },
             postFloatGuards: (ClickHouseTable, ClickHouseFilterCompiler) -> List<Pair<TypedColumn, String>> = { _, _ ->
@@ -65,7 +66,7 @@ internal class ClickHouseAccessPlan(
         ): ClickHouseAccessPlan {
             val accessPlan = DatasetAccessPlan.of(dataset, admitted, filter)
             if (accessPlan.isEmpty) {
-                val compiler = ClickHouseFilterCompiler(admitted, table, parameters, access)
+                val compiler = ClickHouseFilterCompiler(admitted, table, parameters, access, accessState)
                 val where = ClickHouseFloatGuards.compileGuarded(
                     compiler,
                     filter,
@@ -87,7 +88,7 @@ internal class ClickHouseAccessPlan(
                 compileRowCondition(source, grant, table, parameters)
             }
             if (guardRefsByAlias.isEmpty()) {
-                val compiler = ClickHouseFilterCompiler(admitted, table, parameters, access)
+                val compiler = ClickHouseFilterCompiler(admitted, table, parameters, access, accessState)
                 val where = ClickHouseFloatGuards.compileGuarded(
                     compiler,
                     accessPlan.residual,
@@ -104,6 +105,7 @@ internal class ClickHouseAccessPlan(
                 baseSource = baseSource,
                 parameters = parameters,
                 access = access,
+                accessState = accessState,
                 sources = accessPlan.masks.map { it.first },
                 withGuards = withGuards,
                 guardRefsByAlias = guardRefsByAlias,
@@ -122,6 +124,7 @@ internal class ClickHouseAccessPlan(
             baseSource: String,
             parameters: SqlParameters,
             access: ClickHouseDatasetAccess?,
+            accessState: StateRead,
             sources: List<QueryDatasetAccessSource>,
             withGuards: List<Pair<String, String>>,
             guardRefsByAlias: Map<String, String>,
@@ -157,6 +160,7 @@ internal class ClickHouseAccessPlan(
                 effectiveTable,
                 parameters,
                 access,
+                accessState,
                 allowInlinedAccess = false,
             )
             val extraConditions = postConditions(compiler)

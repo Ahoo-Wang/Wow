@@ -14,6 +14,7 @@
 package me.ahoo.wow.clickhouse.query
 
 import com.clickhouse.client.api.Client
+import io.mockk.coEvery
 import io.mockk.mockk
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
@@ -38,11 +39,13 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.StartsWithFilter
 import me.ahoo.wow.api.query.TenantIdFilter
 import me.ahoo.wow.clickhouse.ClickHouseColumn
+import me.ahoo.wow.clickhouse.ObjectLookup
 import me.ahoo.wow.clickhouse.query.ClickHouseQueryFixtures.TABLE
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.dataset.DatasetAccess
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.SourceGrant
+import me.ahoo.wow.query.error.QueryDatasetUnavailableException
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.spi.json.WowJson
@@ -90,12 +93,10 @@ class ClickHouseDatasetAccessSqlTest {
     fun `a semi-join unconditionally disables distributed subquery AST pushdown for local and Distributed _state`() {
         val admitted = QueryAdmission.Trusted.list(ListQuery(TenantIdFilter("t1")), ClickHouseQueryFixtures.SCHEMA)
         val expected = mapOf(ClickHouseDatasetAccess.PUSH_PREDICATE_AST_SETTING to "0")
+        val access = ClickHouseDatasetAccess(BOUND, "wow")
 
         val localParams = SqlParameters()
-        val localMeta = ClickHouseTableMetadata(Duration.ofMinutes(1)) { STATE }
-        val localAccess = ClickHouseDatasetAccess(BOUND, "wow", localMeta)
-        runBlocking { localAccess.load() }
-        localAccess.compile(SourceGrant.Trusted, admitted, TABLE, localParams)
+        access.compile(SourceGrant.Trusted, admitted, TABLE, StateRead.Readable(STATE), localParams)
         localParams.statement("SELECT 1").settings.assert().isEqualTo(expected)
 
         val distState = distributedState(
@@ -104,10 +105,7 @@ class ClickHouseDatasetAccessSqlTest {
             "sipHash64(tenant_id, aggregate_id)",
         )
         val distParams = SqlParameters()
-        val distMeta = ClickHouseTableMetadata(Duration.ofMinutes(1)) { distState }
-        val distAccess = ClickHouseDatasetAccess(BOUND, "wow", distMeta)
-        runBlocking { distAccess.load() }
-        distAccess.compile(SourceGrant.Trusted, admitted, TABLE, distParams)
+        access.compile(SourceGrant.Trusted, admitted, TABLE, StateRead.Readable(distState), distParams)
         distParams.statement("SELECT 1").settings.assert().isEqualTo(expected)
     }
 
@@ -211,7 +209,7 @@ class ClickHouseDatasetAccessSqlTest {
     }
 
     @Test
-    fun `load refuses semi-join access when _state does not support FINAL safely`() {
+    fun `reader refuses semi-join access when _state does not support FINAL safely`() {
         val stateCols = STATE.columns.values.map { it.column }
         val unsupportedState = ClickHouseTable(
             database = "wow",
@@ -222,12 +220,19 @@ class ClickHouseDatasetAccessSqlTest {
             localEngine = "ReplicatedReplacingMergeTree",
             localSortingKey = "tenant_id, aggregate_id",
         )
-        val unsupportedAccess = ClickHouseDatasetAccess(
-            BOUND,
-            "wow",
-            ClickHouseTableMetadata(Duration.ofMinutes(1)) { unsupportedState },
-        )
-        assertThrows<QuerySchemaValidationException> { runBlocking { unsupportedAccess.load() } }
+        fun readerFor(state: ClickHouseTable): ClickHouseRelationReader {
+            val executor = mockk<ClickHouseExecutor>()
+            coEvery { executor.lookupTable("bi", "orders") } returns ObjectLookup.Present(TABLE)
+            coEvery { executor.lookupTable("wow", "bi__document__state") } returns ObjectLookup.Present(state)
+            return ClickHouseRelationReader(
+                dataset = BOUND,
+                storage = ClickHouseDatasetStorage("bi", "orders"),
+                executor = executor,
+                guard = ClickHouseSinkTableGuard(executor, null),
+                access = ClickHouseDatasetAccess(BOUND, "wow"),
+            )
+        }
+        assertThrows<QuerySchemaValidationException> { runBlocking { readerFor(unsupportedState).read() } }
             .message.assert().contains("bi__document__state", "rand()")
 
         val nonMergingState = ClickHouseTable(
@@ -236,12 +241,7 @@ class ClickHouseDatasetAccessSqlTest {
             engine = "MergeTree",
             columns = stateCols,
         )
-        val nonMergingAccess = ClickHouseDatasetAccess(
-            BOUND,
-            "wow",
-            ClickHouseTableMetadata(Duration.ofMinutes(1)) { nonMergingState },
-        )
-        assertThrows<QuerySchemaValidationException> { runBlocking { nonMergingAccess.load() } }
+        assertThrows<QuerySchemaValidationException> { runBlocking { readerFor(nonMergingState).read() } }
             .message.assert().contains("bi__document__state", "MergeTree")
     }
 
@@ -278,19 +278,24 @@ class ClickHouseDatasetAccessSqlTest {
             localSortingKey = "tenant_id, aggregate_id",
         )
         val storage = ClickHouseDatasetStorage.of(stateFlatDataset, "wow")
-        val access = ClickHouseDatasetAccess(
-            dataset = stateFlatDataset,
-            database = "wow",
-            state = ClickHouseTableMetadata(Duration.ofMinutes(1)) { unsupportedState },
-            storage = storage,
-        )
+        val access = ClickHouseDatasetAccess(dataset = stateFlatDataset, database = "wow", storage = storage)
         access.hasInlinedAccess(stateFlatTable).assert().isTrue()
 
+        val executor = mockk<ClickHouseExecutor>()
+        coEvery { executor.lookupTable("wow", "bi__document__state_flat") } returns ObjectLookup.Present(stateFlatTable)
+        coEvery { executor.lookupTable("wow", "bi__document__state") } returns ObjectLookup.Present(unsupportedState)
+        val reader = ClickHouseRelationReader(
+            dataset = stateFlatDataset,
+            storage = storage,
+            executor = executor,
+            guard = ClickHouseSinkTableGuard(executor, null),
+            access = access,
+        )
         val backend = ClickHouseDatasetQueryBackend(
             dataset = stateFlatDataset,
             storage = storage,
             executor = ClickHouseExecutor(mockk<Client>(relaxed = true)),
-            metadata = ClickHouseTableMetadata(Duration.ofMinutes(1)) { stateFlatTable },
+            relations = ClickHouseDatasetRelations(stateFlatDataset.name, Duration.ofMinutes(1), load = reader::read),
             access = access,
         )
         val admitted = QueryAdmission.Trusted.list(ListQuery(MatchAllFilter), ClickHouseQueryFixtures.SCHEMA)
@@ -309,27 +314,39 @@ class ClickHouseDatasetAccessSqlTest {
         val storage = ClickHouseDatasetStorage.of(unboundDataset, "wow")
         storage.database.assert().isEqualTo("other_db")
 
-        fun adapterWith(loader: suspend () -> ClickHouseTable) = ClickHouseQuerySchemaAdapter(
-            dataset = unboundDataset,
-            storage = storage,
-            metadata = ClickHouseTableMetadata(Duration.ZERO) { viewTable },
-            backingState = ClickHouseTableMetadata(Duration.ZERO, load = loader),
-        )
+        fun adapterWith(backingLookup: ObjectLookup<ClickHouseTable>): ClickHouseQuerySchemaAdapter {
+            val executor = mockk<ClickHouseExecutor>()
+            coEvery { executor.lookupTable("other_db", "bi__document__state_flat") } returns ObjectLookup.Present(
+                viewTable,
+            )
+            coEvery { executor.lookupTable("other_db", "bi__document__state") } returns backingLookup
+            val reader = ClickHouseRelationReader(
+                dataset = unboundDataset,
+                storage = storage,
+                executor = executor,
+                guard = ClickHouseSinkTableGuard(executor, null),
+            )
+            return ClickHouseQuerySchemaAdapter(
+                dataset = unboundDataset,
+                storage = storage,
+                relations = ClickHouseDatasetRelations(unboundDataset.name, Duration.ZERO, load = reader::read),
+            )
+        }
 
         val unsupportedBacking = distributedState("other_db", stateCols, "rand()")
         assertThrows<QuerySchemaValidationException> {
-            ClickHouseQueryFixtures.schema(adapterWith { unsupportedBacking }, unboundDataset)
+            ClickHouseQueryFixtures.schema(adapterWith(ObjectLookup.Present(unsupportedBacking)), unboundDataset)
         }.message.assert().contains("bi__document__state_flat", "bi__document__state", "rand()")
 
-        assertThrows<QuerySchemaValidationException> {
-            ClickHouseQueryFixtures.schema(
-                adapterWith { throw ClickHouseTableMissingException("other_db", "bi__document__state") },
-                unboundDataset,
-            )
-        }.message.assert().contains("bi__document__state_flat", "bi__document__state", "does not exist")
+        assertThrows<QueryDatasetUnavailableException> {
+            ClickHouseQueryFixtures.schema(adapterWith(ObjectLookup.Absent), unboundDataset)
+        }.message.assert()
+            .contains("source table or database")
+            .doesNotContain("other_db", "bi__document__state_flat", "bi__document__state")
 
         val alignedBacking = distributedState("other_db", stateCols, "sipHash64(tenant_id, aggregate_id)")
-        ClickHouseQueryFixtures.schema(adapterWith { alignedBacking }, unboundDataset).assert().isNotNull()
+        ClickHouseQueryFixtures.schema(adapterWith(ObjectLookup.Present(alignedBacking)), unboundDataset)
+            .assert().isNotNull()
     }
 
     private fun unboundStateFlatDataset(database: String, table: String) =
@@ -364,14 +381,13 @@ class ClickHouseDatasetAccessSqlTest {
         dataset: QueryDataset = BOUND,
     ): String {
         val admitted = QueryAdmission.Trusted.list(ListQuery(root), ClickHouseQueryFixtures.SCHEMA)
-        val access = ClickHouseDatasetAccess(dataset, "wow", ClickHouseTableMetadata(Duration.ofMinutes(1)) { STATE })
-        runBlocking { access.load() }
+        val access = ClickHouseDatasetAccess(dataset, "wow")
         val grant = when (predicate) {
             MatchAllFilter -> SourceGrant.Trusted
             MatchNoneFilter -> SourceGrant.Denied
             else -> SourceGrant.Restricted(predicate)
         }
-        return access.compile(grant, admitted, TABLE, SqlParameters())
+        return access.compile(grant, admitted, TABLE, StateRead.Readable(STATE), SqlParameters())
     }
 
     private companion object {

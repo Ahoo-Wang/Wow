@@ -52,6 +52,7 @@ import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaContext
+import me.ahoo.wow.query.schema.QuerySchemaUnavailableException
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.schema.Temporal
 import me.ahoo.wow.spi.json.WowJson
@@ -386,10 +387,8 @@ class ClickHouseRemovedDatasetQueryTest {
                 sources,
                 sinkCheckpoints = advancedCheckpoints,
             )
-            val boundSchema = compile(boundDataset, removedAccessBindings)
             assertThrows<QueryDatasetUnavailableException> {
-                removedAccessBindings.binding(boundDataset)!!.backend
-                    .countBounded(QueryAdmission.Trusted.count(CountQuery(MatchAllFilter, 10), boundSchema))
+                compile(boundDataset, removedAccessBindings)
             }.message.assert().contains("were removed")
 
             val deniedAccessBindings = ClickHouseDatasetBindings(
@@ -398,10 +397,8 @@ class ClickHouseRemovedDatasetQueryTest {
                 sources,
                 sinkCheckpoints = coldSinkCheckpoints,
             )
-            val deniedSchema = compile(boundDataset, deniedAccessBindings)
             assertThrows<QueryDatasetUnavailableException> {
-                deniedAccessBindings.binding(boundDataset)!!.backend
-                    .countBounded(QueryAdmission.Trusted.count(CountQuery(MatchAllFilter, 10), deniedSchema))
+                compile(boundDataset, deniedAccessBindings)
             }.message.assert().contains("not readable")
         }
 
@@ -456,6 +453,57 @@ class ClickHouseRemovedDatasetQueryTest {
                     ),
                 ).toList()
             }
+        }
+
+    @Test
+    fun `plain bound table whose access _state disappears after compile answers 409 when Sink advanced and unavailable when cold`(): Unit =
+        runBlocking {
+            val stateCols = flatCols + listOf(
+                ClickHouseColumn("access", "String"),
+                ClickHouseColumn("access_owner", "Nullable(String)"),
+            )
+            val boundDataset = memberFlatDataset(table = "custom_view") {
+                access("crm.member", "aggregate_id")
+            }
+            val err60 = ServerException(ClickHouseFailures.UNKNOWN_TABLE_CODE, "Table does not exist", 404, "q-60")
+
+            suspend fun runScenario(advanced: Boolean): Throwable {
+                val tables = AtomicReference(
+                    mapOf(
+                        (DATABASE to "custom_view") to ("MergeTree" to flatCols),
+                        (DATABASE to "crm__member__state") to ("ReplacingMergeTree" to stateCols),
+                        (DATABASE to "crm__member__state_events") to ("ReplacingMergeTree" to stateCols),
+                        (DATABASE to "crm__member__state_mv") to ("MaterializedView" to stateCols),
+                    ),
+                )
+                val queryFailure = AtomicReference<Exception?>(null)
+                val checkpoints = object : SinkCheckpoints {
+                    override suspend fun hasAdvanced(type: AggregateType, processor: String): Boolean = advanced
+                    override fun processorOf(type: AggregateType, sinkType: String): String =
+                        ClickHouseSinks.processorOf(2)
+                }
+                val bindings = ClickHouseDatasetBindings(
+                    fakeClient(tables, queryFailure = queryFailure),
+                    ClickHouseDatasetOptions(database = DATABASE, metadataTtl = Duration.ofMinutes(5)),
+                    sources,
+                    sinkCheckpoints = checkpoints,
+                )
+                val schema = compile(boundDataset, bindings)
+                val backend = bindings.binding(boundDataset)!!.backend
+
+                // Drop _state after schema compilation while custom_view stays intact.
+                tables.set(mapOf((DATABASE to "custom_view") to ("MergeTree" to flatCols)))
+                queryFailure.set(err60)
+                return assertThrows {
+                    backend.countBounded(QueryAdmission.Trusted.count(CountQuery(MatchAllFilter, 10), schema))
+                }
+            }
+
+            val removed = runScenario(advanced = true) as QueryDatasetUnavailableException
+            removed.message.assert().contains("were removed")
+            val cold = runScenario(advanced = false)
+            cold.assert().isInstanceOf(QuerySchemaUnavailableException::class.java)
+            cold.message.assert().contains("crm__member__state")
         }
 
     private companion object {

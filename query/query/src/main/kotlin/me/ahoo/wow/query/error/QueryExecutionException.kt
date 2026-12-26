@@ -18,6 +18,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.spi.StorageBusyException
+import me.ahoo.wow.spi.redacted
 import java.math.BigDecimal
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
@@ -120,9 +121,10 @@ class QueryOutOfRangeException(cause: Throwable? = null) : QueryExecutionExcepti
  * 7.2b-2): [QueryErrors.DATASET_UNAVAILABLE] (HTTP 409). The message names the dataset and the
  * [reason], fixed words such as `needs revision`; what made it so stays with whoever marked it. A type's snapshots or
  * events, or a dataset fed by a sink, are refused so too while their table, view or index is removed under its record
- * or sink checkpoint ([snapshotsRemoved], [eventsRemoved], [sinkTableRemoved]) or unreadable by the account
- * ([sinkTableUnreadable]); the store or database is logged, not told. So is a type's snapshot or `events` query whose
- * table the store holds and its `query-data-source` does not see.
+ * or sink checkpoint ([snapshotsRemoved], [eventsRemoved], [sinkTableRemoved]), unreadable by the account
+ * ([sinkTableUnreadable]), or backed by a missing source table ([sourceTableMissing]); the store or database is logged,
+ * not told. So is a type's snapshot or `events` query whose table the store holds and its `query-data-source` does not
+ * see.
  */
 @InternalWowApi
 class QueryDatasetUnavailableException(
@@ -221,22 +223,64 @@ class QueryDatasetUnavailableException(
          * The refusal of a query of [dataset] while a sink table it reads or depends on ([table] in [database]) is
          * hidden from `system.tables` because this service's ClickHouse account lacks grants on it (`EXISTS TABLE`
          * returned `ACCESS_DENIED`): never treated as cold-start empty and never misreported as removed. Internal
-         * database and table names are logged once at WARN and omitted from the public message.
+         * database and table names are logged once at WARN (with any [cause] redacted via [Throwable.redacted] and any
+         * parsed [requiredGrant]) and omitted from the public message.
          */
         fun sinkTableUnreadable(
             dataset: AggregateType,
             database: String,
             table: String,
+            cause: Throwable? = null,
+            requiredGrant: String? = null,
         ): QueryDatasetUnavailableException {
-            if (removedLogged.add(dataset to "sink-grant:$database:$table")) {
-                log.warn {
-                    "Dataset [$dataset] cannot be queried because this service's ClickHouse account lacks grants to " +
-                        "inspect [$database.$table] (grant SELECT on the table or view to the query account)."
-                }
+            val key = if (requiredGrant != null) {
+                "sink-grant:$database:$table:$requiredGrant"
+            } else {
+                "sink-grant:$database:$table"
+            }
+            if (removedLogged.add(dataset to key)) {
+                val hint = requiredGrant?.let { "missing grant: $it" }
+                    ?: "grant SELECT on the table or view to the query account"
+                val message = "Dataset [$dataset] cannot be queried because this service's ClickHouse account lacks " +
+                    "grants to inspect [$database.$table] ($hint)."
+                if (cause == null) log.warn { message } else log.warn(cause.redacted()) { message }
             }
             return QueryDatasetUnavailableException(
                 dataset,
                 "its warehouse table is not readable by this service's account",
+            )
+        }
+
+        /**
+         * The refusal of a query of [dataset] while its warehouse view or distributed table ([table] in [database]) is
+         * intact, but an underlying source table or database it reads from (named in [missingSource] when known) does
+         * not exist. Internal database and table names are logged once at WARN and omitted from the public message.
+         */
+        fun sourceTableMissing(
+            dataset: AggregateType,
+            database: String,
+            table: String,
+            missingSource: String? = null,
+        ): QueryDatasetUnavailableException {
+            val key = if (missingSource != null) {
+                "source-missing:$database:$table:$missingSource"
+            } else {
+                "source-missing:$database:$table"
+            }
+            if (removedLogged.add(dataset to key)) {
+                val detail = if (missingSource != null) {
+                    "source table [$missingSource] read by [$database.$table]"
+                } else {
+                    "an underlying source table or database of [$database.$table]"
+                }
+                log.warn {
+                    "Dataset [$dataset] cannot be queried because $detail does not exist: " +
+                        "restore the missing source table or republish the dataset."
+                }
+            }
+            return QueryDatasetUnavailableException(
+                dataset,
+                "a source table or database it reads from does not exist",
             )
         }
 

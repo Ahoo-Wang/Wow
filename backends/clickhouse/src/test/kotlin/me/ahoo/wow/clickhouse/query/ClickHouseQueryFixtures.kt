@@ -111,11 +111,23 @@ internal object ClickHouseQueryFixtures {
             }
     }
 
+    fun relations(
+        dataset: QueryDataset = DATASET,
+        ttl: Duration = Duration.ZERO,
+        clock: () -> Long = System::nanoTime,
+        isSinkRemoved: suspend () -> Boolean = { false },
+        load: suspend () -> ClickHouseDatasetRelation = { ClickHouseDatasetRelation(TABLE) },
+    ): ClickHouseDatasetRelations = ClickHouseDatasetRelations(dataset.name, ttl, clock, isSinkRemoved, load)
+
     fun adapter(
         dataset: QueryDataset = DATASET,
         storage: ClickHouseDatasetStorage = ClickHouseDatasetStorage("bi", "orders"),
         table: suspend () -> ClickHouseTable = { TABLE },
-    ) = ClickHouseQuerySchemaAdapter(dataset, storage, ClickHouseTableMetadata(Duration.ZERO, load = table))
+    ) = ClickHouseQuerySchemaAdapter(
+        dataset,
+        storage,
+        relations(dataset) { ClickHouseDatasetRelation(table()) },
+    )
 
     fun schema(
         adapter: ClickHouseQuerySchemaAdapter,

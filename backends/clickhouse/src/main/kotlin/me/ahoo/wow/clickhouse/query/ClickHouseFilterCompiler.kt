@@ -86,6 +86,8 @@ internal class ClickHouseFilterCompiler(
     private val parameters: SqlParameters,
     /** The current access records of a dataset bound to an aggregate; null for a dataset bound to none. */
     private val access: ClickHouseDatasetAccess? = null,
+    /** The resolved `_state` read state paired with [access]. */
+    private val accessState: StateRead = StateRead.NotNeeded,
     /** Whether direct pushdown onto inlined `access_*` columns is valid on [table] (false over a masked subquery). */
     private val allowInlinedAccess: Boolean = true,
 ) {
@@ -131,7 +133,7 @@ internal class ClickHouseFilterCompiler(
         is ElementMatchFilter -> {
             val predicate = DatasetAccess.predicateOf(filter)
             if (predicate == null || access == null) throw unsupported(filter)
-            access.compile(SourceGrant.of(predicate), admitted, table, parameters, allowInlinedAccess)
+            access.compile(SourceGrant.of(predicate), admitted, table, accessState, parameters, allowInlinedAccess)
         }
         // Admission never lets the others through: a dataset's storage grants no capability they need.
         else -> throw unsupported(filter)

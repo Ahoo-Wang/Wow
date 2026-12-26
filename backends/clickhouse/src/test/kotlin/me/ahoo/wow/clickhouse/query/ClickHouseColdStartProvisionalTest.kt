@@ -107,6 +107,11 @@ class ClickHouseColdStartProvisionalTest {
             failure.get()?.let { return@answers CompletableFuture.failedFuture(it) }
             when {
                 sql.startsWith("SELECT version()") -> responseOf(listOf("""{"version":"25.3.1.1"}"""))
+                sql.startsWith("EXISTS TABLE ") -> {
+                    val parts = sql.removePrefix("EXISTS TABLE ").split(".").map { it.trim('`') }
+                    val present = if ((parts[0] to parts[1]) in tables.get()) 1 else 0
+                    responseOf(listOf("""{"result":$present}"""))
+                }
                 "FROM system.tables" in sql -> {
                     val key = params["database"].toString() to params["table"].toString()
                     val entry = tables.get()[key]

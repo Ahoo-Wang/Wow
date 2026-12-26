@@ -14,7 +14,6 @@
 package me.ahoo.wow.clickhouse.query
 
 import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.clickhouse.ObjectLookup
 import me.ahoo.wow.clickhouse.sink.ClickHouseSinkProvider
 import me.ahoo.wow.query.error.QueryDatasetUnavailableException
 import me.ahoo.wow.spi.sink.SinkCheckpoints
@@ -50,28 +49,6 @@ internal class ClickHouseSinkTableGuard(
                 return ClickHouseSinkProvider.HISTORY_ENABLED.parse(raw, where)
             }
         return if (checkpoints.processorOf(type, ClickHouseSinkProvider.TYPE) != null) true else null
-    }
-
-    suspend fun checkMissingSinkTable(
-        dataset: AggregateType,
-        database: String,
-        table: String,
-        type: AggregateType,
-        deferAccessDenied: Boolean = false,
-    ) {
-        if (sinkCheckpoints == null) return
-        // system.tables omits objects when the account lacks grants; EXISTS TABLE tells absent (0) from denied (497).
-        val existence = executor.existsLookup(database, table)
-        val failure: Exception? = when {
-            existence == ObjectLookup.Hidden && deferAccessDenied ->
-                ClickHouseTableAccessDeniedException(database, table)
-            existence != ObjectLookup.Absent ->
-                QueryDatasetUnavailableException.sinkTableUnreadable(dataset, database, table)
-            isSinkRemoved(type) ->
-                QueryDatasetUnavailableException.sinkTableRemoved(dataset, database, listOf(table))
-            else -> null
-        }
-        if (failure != null) throw failure
     }
 
     suspend fun checkBackingTables(
