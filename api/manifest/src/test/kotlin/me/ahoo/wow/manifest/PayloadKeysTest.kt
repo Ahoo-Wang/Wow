@@ -81,22 +81,45 @@ class PayloadKeysTest {
     }
 
     @Test
-    fun `leaves definitions untouched when schema differs, lacks class, or target key already exists`() {
+    fun `leaves definitions untouched when schema differs or lacks class`() {
+        val originalDefs = mapOf(
+            "shop.CartState" to mapOf(
+                "type" to "object",
+                CLASS_KEYWORD to "com.example.shop.CartState",
+                "properties" to mapOf("other" to mapOf("type" to "integer")),
+            ),
+            "shop.NoClass" to mapOf("type" to "object"),
+        )
         val routeFragment = ManifestFragment(
             "routes",
             Manifest(
                 contexts = listOf(ContextManifest(name = "shop")),
-                defs = mapOf(
-                    "shop.CartState" to mapOf(
-                        "type" to "object",
-                        CLASS_KEYWORD to "com.example.shop.CartState",
-                        "properties" to mapOf("other" to mapOf("type" to "integer")),
-                    ),
-                    "shop.NoClass" to mapOf("type" to "object"),
-                ),
+                defs = originalDefs,
             ),
         )
         val aligned = PayloadKeys.aligned(listOf(domainFragment, routeFragment))[1].manifest
-        aligned.defs.keys.assert().containsExactlyInAnyOrder("shop.CartState", "shop.NoClass")
+        aligned.defs.assert().isEqualTo(originalDefs)
+    }
+
+    @Test
+    fun `does not overwrite when target key already exists in fragment`() {
+        val existingCart = mapOf(
+            "type" to "object",
+            CLASS_KEYWORD to "com.example.shop.OtherCart",
+            "properties" to mapOf("sku" to mapOf("type" to "string")),
+        )
+        val originalDefs = linkedMapOf<String, Any?>(
+            "shop.cart" to existingCart,
+            "shop.CartState" to cartSchema,
+        )
+        val routeFragment = ManifestFragment(
+            "routes",
+            Manifest(
+                contexts = listOf(ContextManifest(name = "shop")),
+                defs = originalDefs,
+            ),
+        )
+        val aligned = PayloadKeys.aligned(listOf(domainFragment, routeFragment))[1].manifest
+        aligned.defs.assert().isEqualTo(originalDefs)
     }
 }
