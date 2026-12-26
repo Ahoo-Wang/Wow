@@ -52,7 +52,7 @@ outline: deep
 - 非只写的 Kotlin `private val`；
 - 有 setter 但无 getter 的属性，或构造器（builder）中构建结果类没有 getter 的属性；
 - 缺少配对 `@JsonAnyGetter` 的 `@JsonAnySetter`（类本身或其嵌套值均检查）；
-- 事件或常规命令（聚合命令或上下文作业命令，不含挂载命令、系统命令、状态与服务路由载荷）上值类型不是 `JsonNode`/`TreeNode` 或 `Any?`、键类型不是 `String`/`Any?`，或带有自定义反序列化器、转换器、类型标识或 `@JsonIncludeProperties`/`@JsonIgnoreProperties` 键过滤的 `@JsonAnySetter`（即使声明 `schemaOverrides` 也会拒绝）：因为 Manifest 对开放类只写 `additionalProperties: true`，兼容检查看不到条目类上删字段或改为计算属性、看不到值类型收窄（如 `String` 改为 `Int?`、`BigDecimal` 改为 `Int`）或枚举变动，也看不到 `Set`、`Double`、`Date`、`Instant`、`Duration` 或自定义编解码带来的静默丢值。请改为按 `JsonNode` 读取（或仅在每个条目都已是纯 JSON 标量、列表或 Map 时改用 `Any?`——切勿存入领域对象，因为 `Map` 协变会导致内存中对象与重放解码后的 Map 行为分叉；JSON 与 schema 不变，无需新修订号），或改用普通 `Map<String, V>` 属性让兼容检查比对 `V`（JSON 结构改变：事件需升 `@Revision` + `@Upgrade`，定时命令需另立新命令）；
+- 事件或常规命令（聚合命令或上下文作业命令，不含挂载命令、系统命令、状态与服务路由载荷）上条目值类型不是 `JsonNode` 或可空 `Any?`（直接作容器的 `ObjectNode`/`JsonNode` 字段或构造参数放行，因为 Jackson 将每个条目按 `JsonNode` 读取）、键类型不是 `String`/`Any?`，或带有自定义反序列化器、转换器、类型标识或 `@JsonIncludeProperties`/`@JsonIgnoreProperties` 键过滤的 `@JsonAnySetter`（即使声明 `schemaOverrides` 也会拒绝）：因为 Manifest 对开放类只写 `additionalProperties: true`，兼容检查看不到条目类上删字段或改为计算属性、看不到值类型收窄（如 `String` 改为 `Int?`、`JsonNode` 改为 `ObjectNode`、`Any?` 改为 `Any`）或枚举变动，也看不到 `Set`、`Double`、`Date`、`Instant`、`Duration` 或自定义编解码带来的静默丢值。请改为按 `JsonNode` 读取（或仅在每个条目都已是纯 JSON 标量、列表或 Map 时改用 `Any?`——切勿存入领域对象，因为 `Map` 协变会导致内存中对象与重放解码后的 Map 行为分叉；JSON 与 schema 不变，无需新修订号），或改用普通 `Map<String, V>` 属性让兼容检查比对 `V`（JSON 结构改变：事件需升 `@Revision` + `@Upgrade`，定时命令需另立新命令）；
 - Wow 无法反序列化的类型（如 Kotlin 函数类型，Jackson 会写出 `{}` 但无法构造）；
 - 任意深度的内部类（Kotlin `inner class`、Java 非 `static` 嵌套类）——请改为静态/普通嵌套类。
 

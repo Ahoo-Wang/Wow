@@ -15,11 +15,11 @@ package me.ahoo.wow.manifest.tools.model
 
 import com.fasterxml.jackson.annotation.JsonInclude
 import me.ahoo.wow.spi.json.CommandBodyJson
-import tools.jackson.core.TreeNode
 import tools.jackson.databind.BeanDescription
 import tools.jackson.databind.BeanProperty
 import tools.jackson.databind.DeserializationContext
 import tools.jackson.databind.JavaType
+import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ValueDeserializer
 import tools.jackson.databind.deser.SettableBeanProperty
 import tools.jackson.databind.deser.bean.BeanDeserializerBase
@@ -28,6 +28,7 @@ import tools.jackson.databind.introspect.AnnotatedMember
 import tools.jackson.databind.introspect.AnnotatedMethod
 import tools.jackson.databind.introspect.AnnotatedParameter
 import tools.jackson.databind.introspect.PotentialCreator
+import tools.jackson.databind.node.ObjectNode
 import tools.jackson.databind.ser.AnyGetterWriter
 import tools.jackson.databind.ser.BeanPropertyWriter
 import tools.jackson.databind.ser.VirtualBeanPropertyWriter
@@ -174,8 +175,9 @@ internal class WrittenObjectWalk(private val scope: WalkScope, private val walk:
     }
 
     /**
-     * A value the any-setter of [readType] (or its builder) takes: a method's last parameter, a `TreeNode`
-     * field/parameter, or a value of the map a field or a creator's parameter is; null where its type says none.
+     * A value the any-setter of [readType] (or its builder) takes: a method's last parameter, a `JsonNode`/`ObjectNode`
+     * field/parameter (whose entries Jackson reads as `JsonNode`), or a value of the map a field or a creator's
+     * parameter is; null where its type says none.
      */
     private fun anySetterValueOf(
         readType: JavaType,
@@ -186,7 +188,8 @@ internal class WrittenObjectWalk(private val scope: WalkScope, private val walk:
         val resolved = scope.introspector.refineDeserializationType(reading.config, setter, base)
         when {
             setter is AnnotatedMethod -> resolved
-            TreeNode::class.java.isAssignableFrom(resolved.rawClass) -> resolved
+            resolved.rawClass == JsonNode::class.java || resolved.rawClass == ObjectNode::class.java ->
+                reading.constructType(JsonNode::class.java)
             else -> resolved.contentType
         }
     }?.let { walk.laterOf(it) }

@@ -51,6 +51,7 @@ import tools.jackson.databind.annotation.JsonPOJOBuilder
 import tools.jackson.databind.annotation.JsonSerialize
 import tools.jackson.databind.deser.std.StdDeserializer
 import tools.jackson.databind.node.ObjectNode
+import tools.jackson.databind.node.StringNode
 import tools.jackson.databind.ser.std.StdSerializer
 import tools.jackson.databind.util.StdConverter
 import java.math.BigDecimal
@@ -61,8 +62,9 @@ import kotlin.time.Duration
 
 /**
  * An event's or decided command's `@JsonAnySetter` is written as `additionalProperties: true` in the Manifest, so its
- * value type is neither compared nor recorded: only `JsonNode`/`TreeNode` or `Any?` (with `String`/`Any?` keys and no
- * custom deserializer, type id, or key filter) may stand there (#11115).
+ * value type is neither compared nor recorded: only `JsonNode` or nullable `Any?` entry values (plus direct
+ * `JsonNode`/`ObjectNode` container fields or creator parameters, with `String`/`Any?` keys and no custom deserializer,
+ * type id, or key filter) may stand there (#11115).
  */
 class AnySetterValuesTest {
     class DummyState {
@@ -597,7 +599,187 @@ class AnySetterValuesTest {
 
     data class EventWithCustomConvertedAny(val id: String, val holder: CustomConvertedAny)
 
-    /** Allowed untyped `@JsonAnySetter` shapes: `JsonNode`/`TreeNode` and `Any?` with `String`/`Any?` keys. */
+    /** Narrowed `TreeNode`/`JsonNode` subclasses and non-null `Any` entry values — all refused (F1, F8, F9). */
+    class AnyObjectNodeMethod(val id: String) {
+        private val held = LinkedHashMap<String, ObjectNode>()
+
+        @JsonAnyGetter
+        fun more(): Map<String, ObjectNode> = held
+
+        @JsonAnySetter
+        fun put(name: String, value: ObjectNode) {
+            held[name] = value
+        }
+    }
+
+    class AnyStringNodeMethod(val id: String) {
+        private val held = LinkedHashMap<String, StringNode>()
+
+        @JsonAnyGetter
+        fun more(): Map<String, StringNode> = held
+
+        @JsonAnySetter
+        fun put(name: String, value: StringNode) {
+            held[name] = value
+        }
+    }
+
+    class AnyMapOfObjectNode(val id: String) {
+        @field:JsonAnySetter
+        @get:JsonAnyGetter
+        var more: Map<String, ObjectNode> = emptyMap()
+    }
+
+    class AnyNonNullMethod(val id: String) {
+        private val held = LinkedHashMap<String, Any>()
+
+        @JsonAnyGetter
+        fun more(): Map<String, Any> = held
+
+        @JsonAnySetter
+        fun put(name: String, value: Any) {
+            held[name] = value
+        }
+    }
+
+    data class AnyNonNullParam(val id: String, @JsonAnySetter val more: Map<String, Any> = emptyMap()) {
+        @JsonAnyGetter
+        fun entries(): Map<String, Any> = more
+    }
+
+    class AnyNonNullField(val id: String) {
+        @field:JsonAnySetter
+        @get:JsonAnyGetter
+        var more: Map<String, Any> = emptyMap()
+    }
+
+    class BoundedGenericAny<T : Any>(val id: String) {
+        private val held = LinkedHashMap<String, T>()
+
+        @JsonAnyGetter
+        fun more(): Map<String, T> = held
+
+        @JsonAnySetter
+        fun put(name: String, value: T) {
+            held[name] = value
+        }
+    }
+
+    data class EventWithBoundedGenericAny(val id: String, val holder: BoundedGenericAny<Any>)
+
+    /** F10(a): write-only command properties read via custom deserializer or String converter are NOT falsely refused. */
+    class CustomNotedDeser : StdDeserializer<NotedByParam>(NotedByParam::class.java) {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): NotedByParam = NotedByParam(p.string)
+    }
+
+    class StringToNotedConverter : StdConverter<String, NotedByParam>() {
+        override fun convert(value: String): NotedByParam = NotedByParam(value)
+    }
+
+    class CommandWithWriteOnlyCustomDeser(val id: String) {
+        @set:JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+        @set:JsonDeserialize(using = CustomNotedDeser::class)
+        var secret: NotedByParam? = null
+    }
+
+    class CommandWithWriteOnlyStringConverter(val id: String) {
+        @set:JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+        @set:JsonDeserialize(converter = StringToNotedConverter::class)
+        var secret: NotedByParam? = null
+    }
+
+    /** F10(b): custom-written class whose property uses a converter or setter-based `@JsonUnwrapped` reaching Pack. */
+    class CustomWrittenPropConverterSer : StdSerializer<CustomWrittenPropConverter>(
+        CustomWrittenPropConverter::class.java,
+    ) {
+        override fun serialize(value: CustomWrittenPropConverter, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeStartObject()
+            gen.writeStringProperty("tag", value.tag)
+            gen.writeEndObject()
+        }
+    }
+
+    @JsonSerialize(using = CustomWrittenPropConverterSer::class)
+    data class CustomWrittenPropConverter(
+        @param:JsonDeserialize(converter = NotedToStringConverter::class) val tag: String,
+    )
+
+    data class EventWithCustomWrittenPropConverter(val id: String, val holder: CustomWrittenPropConverter)
+
+    class CustomWrittenUnwrappedSer : StdSerializer<CustomWrittenUnwrapped>(CustomWrittenUnwrapped::class.java) {
+        override fun serialize(value: CustomWrittenUnwrapped, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeStartObject()
+            gen.writeStringProperty("id", value.inner.id)
+            gen.writeEndObject()
+        }
+    }
+
+    @JsonSerialize(using = CustomWrittenUnwrappedSer::class)
+    class CustomWrittenUnwrapped {
+        @set:JsonUnwrapped
+        var inner: NotedByParam = NotedByParam("")
+    }
+
+    data class EventWithCustomWrittenUnwrapped(val id: String, val holder: CustomWrittenUnwrapped)
+
+    class CustomWrittenDeserializeAsSer : StdSerializer<CustomWrittenDeserializeAs>(
+        CustomWrittenDeserializeAs::class.java,
+    ) {
+        override fun serialize(value: CustomWrittenDeserializeAs, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeStartObject()
+            gen.writeEndObject()
+        }
+    }
+
+    @JsonSerialize(using = CustomWrittenDeserializeAsSer::class)
+    data class CustomWrittenDeserializeAs(@param:JsonDeserialize(`as` = NotedByParam::class) val holder: Any)
+
+    data class EventWithCustomWrittenDeserializeAs(val id: String, val holder: CustomWrittenDeserializeAs)
+
+    class CustomWrittenIgnoredSer : StdSerializer<CustomWrittenIgnoredAndComputed>(
+        CustomWrittenIgnoredAndComputed::class.java,
+    ) {
+        override fun serialize(value: CustomWrittenIgnoredAndComputed, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeStartObject()
+            gen.writeStringProperty("id", value.id)
+            gen.writeEndObject()
+        }
+    }
+
+    @JsonSerialize(using = CustomWrittenIgnoredSer::class)
+    @JsonIgnoreProperties("hidden")
+    class CustomWrittenIgnoredAndComputed(val id: String) {
+        var hidden: NotedByParam? = null
+        val computed: NotedByParam
+            get() = NotedByParam(id)
+    }
+
+    data class EventWithCustomWrittenIgnoredAndComputed(val id: String, val holder: CustomWrittenIgnoredAndComputed)
+
+    /** F10(c): custom-written generic class whose recursive property uses `@JsonDeserialize(using)` terminates cleanly. */
+    class GrowingLoopSer : StdSerializer<GrowingLoop<*>>(GrowingLoop::class.java) {
+        override fun serialize(value: GrowingLoop<*>, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeStartObject()
+            gen.writeEndObject()
+        }
+    }
+
+    class GrowingLoopNextDeser : StdDeserializer<GrowingLoop<*>>(GrowingLoop::class.java) {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): GrowingLoop<*> {
+            p.skipChildren()
+            return GrowingLoop<Any>(null, null)
+        }
+    }
+
+    @JsonSerialize(using = GrowingLoopSer::class)
+    class GrowingLoop<T>(
+        val value: T?,
+        @param:JsonDeserialize(using = GrowingLoopNextDeser::class) val next: GrowingLoop<List<T>>?,
+    )
+
+    data class EventWithGrowingLoop(val id: String, val loop: GrowingLoop<String>)
+
+    /** Allowed untyped `@JsonAnySetter` shapes: `JsonNode` or nullable `Any?` entries (plus `ObjectNode` container). */
     data class AnyJsonNode(val id: String, @JsonAnySetter val more: Map<String, JsonNode> = emptyMap()) {
         @JsonAnyGetter
         fun entries(): Map<String, JsonNode> = more
@@ -610,6 +792,26 @@ class AnySetterValuesTest {
         @JsonAnyGetter
         fun entries(): Map<String, JsonNode> = more.properties().associate { it.key to it.value }
     }
+
+    class AnyObjectNodeParam(val id: String, @JsonAnySetter val more: ObjectNode) {
+        @JsonAnyGetter
+        fun entries(): Map<String, JsonNode> = more.properties().associate { it.key to it.value }
+    }
+
+    class AnyJsonNodeField(val id: String) {
+        @field:JsonAnySetter
+        val more: JsonNode = StateJson.mapper.createObjectNode()
+
+        @JsonAnyGetter
+        fun entries(): Map<String, JsonNode> = more.properties().associate { it.key to it.value }
+    }
+
+    data class AnyStarMap(val id: String, @JsonAnySetter val more: Map<String, *> = emptyMap<String, Any?>()) {
+        @JsonAnyGetter
+        fun entries(): Map<String, *> = more
+    }
+
+    data class EventWithGenericAny(val id: String, val holder: GenericAny<Any?>)
 
     class AnyTreeNodeMethod(val id: String) {
         private val held = LinkedHashMap<String, JsonNode>()
@@ -745,6 +947,10 @@ class AnySetterValuesTest {
         PropertiesJsonValueAny::class.java.name to """{"type":"object","additionalProperties":true}""",
         CustomWrittenAny::class.java.name to """{"type":"object","additionalProperties":true}""",
         CustomConvertedAny::class.java.name to """{"type":"object","additionalProperties":true}""",
+        CustomWrittenPropConverter::class.java.name to """{"type":"object","properties":{"tag":{"type":"string"}}}""",
+        CustomWrittenUnwrapped::class.java.name to """{"type":"object","properties":{"id":{"type":"string"}}}""",
+        CustomWrittenDeserializeAs::class.java.name to """{"type":"object"}""",
+        CustomWrittenIgnoredAndComputed::class.java.name to """{"type":"object","properties":{"id":{"type":"string"}}}""",
     )
 
     private fun eventRefusalTests(cases: List<RefusalCase>): List<DynamicTest> = cases.map { case ->
@@ -817,6 +1023,18 @@ class AnySetterValuesTest {
             takesCase("Enum", AnyEnum::class.java, Flag::class.java.name),
             takesCase("ByteArray", AnyByteArray::class.java, "[B"),
             takesCase("plain value class Code", AnyCode::class.java, Code::class.java.name),
+            takesCase("method ObjectNode", AnyObjectNodeMethod::class.java, ObjectNode::class.java.name),
+            takesCase("method StringNode", AnyStringNodeMethod::class.java, StringNode::class.java.name),
+            takesCase("Map<String, ObjectNode>", AnyMapOfObjectNode::class.java, ObjectNode::class.java.name),
+            takesCase("method TreeNode", AnyTreeNodeMethod::class.java, TreeNode::class.java.name),
+            takesCase("non-null Any method", AnyNonNullMethod::class.java, "non-null kotlin.Any"),
+            takesCase("non-null Any param", AnyNonNullParam::class.java, "non-null kotlin.Any"),
+            takesCase("non-null Any field", AnyNonNullField::class.java, "non-null kotlin.Any"),
+            RefusalCase(
+                "bounded generic T : Any",
+                EventWithBoundedGenericAny::class.java,
+                takes(BoundedGenericAny::class.java, "non-null kotlin.Any"),
+            ),
             RefusalCase(
                 "non-String key",
                 AnyNonStringKey::class.java,
@@ -853,6 +1071,21 @@ class AnySetterValuesTest {
                 "@JsonSerialize(converter)",
                 EventWithCustomConvertedAny::class.java,
                 CustomConvertedAny::class.java,
+            ),
+            packCase(
+                "@JsonSerialize(using) prop converter",
+                EventWithCustomWrittenPropConverter::class.java,
+                NotedByParam::class.java,
+            ),
+            packCase(
+                "@JsonSerialize(using) setter @JsonUnwrapped",
+                EventWithCustomWrittenUnwrapped::class.java,
+                NotedByParam::class.java,
+            ),
+            packCase(
+                "@JsonSerialize(using) property @JsonDeserialize(as)",
+                EventWithCustomWrittenDeserializeAs::class.java,
+                NotedByParam::class.java,
             ),
         ),
     )
@@ -901,18 +1134,52 @@ class AnySetterValuesTest {
     }
 
     @TestFactory
-    fun `JsonNode and Any any-setter types on events and commands build cleanly`(): List<DynamicTest> = listOf(
-        "JsonNode" to AnyJsonNode::class.java,
-        "ObjectNode field" to AnyObjectNodeField::class.java,
-        "TreeNode method" to AnyTreeNodeMethod::class.java,
-        "Any?" to AnyObject::class.java,
-        "Any? key with Any? value" to AnyAnyKey::class.java,
-        "generic holder bound to JsonNode" to EventWithGenericJsonNode::class.java,
-        "computed getter returning NotedByParam" to EventWithComputedAny::class.java,
-    ).flatMap { (name, type) ->
-        listOf(
-            dynamicTest("event: $name") { introspect(eventManifest(type)) },
-            dynamicTest("command: $name") { introspect(commandManifest(type)) },
+    fun `JsonNode and Any any-setter types on events and commands build and round-trip cleanly`(): List<DynamicTest> {
+        val sampleJson = """{"id":"i","obj":{"a":1},"num":5,"nil":null}"""
+        val genericJson = """{"id":"i","holder":{"id":"h","obj":{"a":1},"num":5,"nil":null}}"""
+        val cases = listOf(
+            Triple("JsonNode", AnyJsonNode::class.java, sampleJson),
+            Triple("JsonNode field", AnyJsonNodeField::class.java, sampleJson),
+            Triple("ObjectNode field", AnyObjectNodeField::class.java, sampleJson),
+            Triple("ObjectNode creator param", AnyObjectNodeParam::class.java, sampleJson),
+            Triple("Any?", AnyObject::class.java, sampleJson),
+            Triple("Map<String, *>", AnyStarMap::class.java, sampleJson),
+            Triple("Java Object", JavaAnyObjectEvent::class.java, sampleJson),
+            Triple("Any? key with Any? value", AnyAnyKey::class.java, sampleJson),
+            Triple("generic holder bound to JsonNode", EventWithGenericJsonNode::class.java, genericJson),
+            Triple("generic holder bound to Any?", EventWithGenericAny::class.java, genericJson),
+        )
+        return cases.flatMap { (name, type, json) ->
+            listOf(
+                dynamicTest("event: $name") {
+                    introspect(eventManifest(type))
+                    val decoded = StateJson.mapper.readValue(json, type)
+                    val tree = StateJson.mapper.readTree(StateJson.mapper.writeValueAsString(decoded))
+                    val target = if (tree.has("holder")) tree.get("holder") else tree
+                    target.path("obj").path("a").intValue().assert().isEqualTo(1)
+                    target.path("num").intValue().assert().isEqualTo(5)
+                    target.has("nil").assert().isTrue()
+                    target.get("nil").isNull.assert().isTrue()
+                },
+                dynamicTest("command: $name") { introspect(commandManifest(type)) },
+            )
+        } + listOf(
+            dynamicTest("event: computed getter returning NotedByParam") {
+                introspect(eventManifest(EventWithComputedAny::class.java))
+            },
+            dynamicTest("command: write-only property custom deserializer") {
+                introspect(commandManifest(CommandWithWriteOnlyCustomDeser::class.java))
+            },
+            dynamicTest("command: write-only property String converter") {
+                introspect(commandManifest(CommandWithWriteOnlyStringConverter::class.java))
+            },
+            dynamicTest("event: custom-written growing generic loop terminates cleanly") {
+                val overrides = mapOf(GrowingLoop::class.java.name to """{"type":"object"}""")
+                introspect(eventManifest(EventWithGrowingLoop::class.java), overrides)
+            },
+            dynamicTest("event: custom-written ignored and computed properties are not refused") {
+                introspect(eventManifest(EventWithCustomWrittenIgnoredAndComputed::class.java), refusalOverrides)
+            },
         )
     }
 
