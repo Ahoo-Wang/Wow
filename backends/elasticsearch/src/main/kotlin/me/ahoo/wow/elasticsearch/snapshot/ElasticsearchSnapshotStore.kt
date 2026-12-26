@@ -35,12 +35,15 @@ import me.ahoo.wow.elasticsearch.ElasticsearchStoreProvider
 import me.ahoo.wow.elasticsearch.awaitElasticsearch
 import me.ahoo.wow.elasticsearch.query.requireComplete
 import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotDocuments.AGGREGATE_ID
+import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotDocuments.LAST_EVENT_TIME
 import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotDocuments.TENANT_ID
+import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotDocuments.VERSION
 import me.ahoo.wow.elasticsearch.whenShardReady
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.snapshot.PendingSnapshot
+import me.ahoo.wow.spi.snapshot.SnapshotNewest
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
@@ -483,8 +486,72 @@ class ElasticsearchSnapshotStore internal constructor(
         return written
     }
 
+    override suspend fun newest(type: AggregateType): SnapshotNewest {
+        require(type.context == context) { "$type is not in context $context." }
+        val index = names.snapshots(context, type.name)
+        if (isRemovedPersisted(type.name, index)) {
+            return SnapshotNewest.None
+        }
+        val request = SearchRequest.of { search ->
+            search.index(index)
+                .size(1)
+                .allowPartialSearchResults(false)
+                .trackTotalHits { it.enabled(false) }
+                .sort(descending(LAST_EVENT_TIME), descending(VERSION))
+        }
+        val response = try {
+            refreshForNewest(index)
+            whenShardReady { client.search(request, ObjectNode::class.java).awaitElasticsearch() }
+        } catch (failure: ElasticsearchException) {
+            if (ElasticsearchFailures.isIndexNotFound(failure)) {
+                return SnapshotNewest.None
+            }
+            throw failure
+        }
+        val failedShards = response.shards().failed().toInt()
+        if (response.timedOut() || failedShards > 0) {
+            throw StorageUnavailableException(
+                "Newest snapshot search of [$index] was incomplete " +
+                    "(timedOut=${response.timedOut()}, failedShards=$failedShards).",
+            )
+        }
+        val source = response.hits().hits().firstOrNull()?.source() ?: return SnapshotNewest.None
+        return SnapshotNewest.Found(ElasticsearchSnapshotDocuments.newestSnapshot(type, source))
+    }
+
+    /**
+     * Whether [aggregate]'s table is recorded removed — in memory or in the persisted `wow_snapshot_table` registry —
+     * read-only, without creating the registry index when missing.
+     */
+    private suspend fun isRemovedPersisted(aggregate: String, index: String): Boolean {
+        if (indexes.isRemoved(aggregate)) {
+            return true
+        }
+        val stored = documents.read(names.snapshotTables, index) ?: return false
+        val table = ElasticsearchSnapshotTables.tableOf(stored.source, index, names.snapshotTables, store)
+        if (table.removed) {
+            indexes.removed(aggregate)
+            return true
+        }
+        return false
+    }
+
+    /** Refreshes [index] before reading [newest]; ignores `403 FORBIDDEN` so read-only accounts still search. */
+    private suspend fun refreshForNewest(index: String) {
+        try {
+            whenShardReady { client.indices().refresh { it.index(index) }.awaitElasticsearch() }.requireComplete(index)
+        } catch (refused: ElasticsearchException) {
+            if (ElasticsearchFailures.hasStatus(refused, ElasticsearchFailures.FORBIDDEN)) return
+            throw refused
+        }
+    }
+
     private fun ascending(field: String): SortOptions = SortOptions.of {
         it.field { sort -> sort.field(field).order(SortOrder.Asc) }
+    }
+
+    private fun descending(field: String): SortOptions = SortOptions.of {
+        it.field { sort -> sort.field(field).order(SortOrder.Desc) }
     }
 
     private fun checkContext(ref: AggregateRef) {

@@ -34,7 +34,8 @@ import me.ahoo.wow.api.annotation.WowSpi
  * it [SnapshotTable.removed] when it finds it so, at its first use of the table or later on a path it already takes,
  * writing it on the record it checked alone while that record is at the same [SnapshotTable.generation] and not
  * removed. It serves a removed table no more: a save, a batch's snapshots and a [rewrite] of it write nothing and
- * answer not written, [markStale] answers false, [pending] lists none and a load answers null, so a load reads the log.
+ * answer not written, [markStale] answers false, [pending] lists none, [newest] answers [SnapshotNewest.None] (or
+ * [SnapshotNewest.Unsupported]) and a load answers null, so a load reads the log.
  * A renewal calls [prepare] to recreate the structure and then [replace]s the record with [SnapshotTable.renewed].
  */
 @WowSpi
@@ -84,6 +85,48 @@ interface SnapshotRebuildStore {
      * there is none.
      */
     suspend fun markStale(ref: AggregateRef): Boolean
+
+    /**
+     * The newest stored snapshot of [type] by [SnapshotRecord.lastEventTime] (breaking ties by higher
+     * [SnapshotRecord.version]), when this store can answer without scanning the table: [SnapshotNewest.Found] with
+     * that snapshot, [SnapshotNewest.None] when the table holds none (or is missing or removed), or
+     * [SnapshotNewest.Unsupported] when reading it would require a table scan (for example PostgreSQL and MongoDB).
+     *
+     * Used before a node starts or activates to refuse a snapshot store ahead of a restored event log (#10329). Must
+     * never implicitly create a missing table, collection or index.
+     */
+    suspend fun newest(type: AggregateType): SnapshotNewest
+}
+
+/**
+ * The answer to [SnapshotRebuildStore.newest]: the newest stored snapshot of an aggregate type when the store can
+ * answer without scanning the table.
+ *
+ * No case is added within 10.x, so a `when` over it may name every case.
+ */
+@WowSpi
+sealed interface SnapshotNewest {
+    /**
+     * The newest stored [snapshot] the store holds for the aggregate type. Used for comparing against the event log
+     * (`ref`, `version`, `lastEventTime`, `scope`, `operator`); `schedules` may be empty when stored by a later version
+     * of Wow whose schedule rule or misfire this version cannot read.
+     *
+     * Fields may be added: construct one with [of]; the constructor is internal to Wow.
+     */
+    @Poko
+    class Found @InternalWowApi constructor(val snapshot: SnapshotRecord) : SnapshotNewest {
+        companion object {
+            /** A Found of the given [snapshot]; parameters added later come last, with a default. */
+            @JvmStatic
+            fun of(snapshot: SnapshotRecord): Found = Found(snapshot)
+        }
+    }
+
+    /** The store supports [SnapshotRebuildStore.newest], and the table holds no snapshot (or is missing or removed). */
+    data object None : SnapshotNewest
+
+    /** The store does not support [SnapshotRebuildStore.newest] without scanning the table. */
+    data object Unsupported : SnapshotNewest
 }
 
 /**

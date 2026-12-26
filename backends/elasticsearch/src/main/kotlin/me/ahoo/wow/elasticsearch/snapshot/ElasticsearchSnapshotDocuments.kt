@@ -156,25 +156,39 @@ internal object ElasticsearchSnapshotDocuments {
      */
     fun snapshot(type: AggregateType, document: ObjectNode): SnapshotRecord? {
         val schedules = schedulesOf(document) ?: return null
-        return SnapshotRecord(
-            ref = type.ref(document.path(TENANT_ID).stringValue(), document.path(AGGREGATE_ID).stringValue()),
-            version = document.path(VERSION).intValue(),
-            schemaFingerprint = document.path(SCHEMA_FINGERPRINT).stringValue(),
-            state = WowJson.mapper.writeValueAsString(document.path(STATE)),
-            scope = Scope(document.textOrNull(OWNER_ID), document.textOrNull(SPACE_ID)),
-            deleted = document.path(DELETED).booleanValue(),
-            firstEventTime = document.path(FIRST_EVENT_TIME).longValue(),
-            lastEventTime = document.path(LAST_EVENT_TIME).longValue(),
-            // A document that holds no access attributes reads as one with none.
-            access = AccessValues.of(document.get(ACCESS)).orEmpty(),
-            operator = ElasticsearchOperators.of(document.path(OPERATOR)),
-            firstOperator = ElasticsearchOperators.of(document.path(FIRST_OPERATOR)),
-            schedules = schedules,
-            stateRevision = stateRevisionOf(document),
-            epoch = claimEpochOf(document),
-            staleVersion = staleVersionOf(document),
-        )
+        return snapshotOf(type, document, schedules)
     }
+
+    /**
+     * The snapshot of [type] that [document] holds for [ElasticsearchSnapshotStore.newest]: tolerates unreadable
+     * schedules from a later version of Wow (defaulting them to empty) so a restored log is still caught against
+     * `ref`, `version`, `lastEventTime`, `scope` and `operator` (#10329).
+     */
+    fun newestSnapshot(type: AggregateType, document: ObjectNode): SnapshotRecord =
+        snapshotOf(type, document, schedulesOf(document).orEmpty())
+
+    private fun snapshotOf(
+        type: AggregateType,
+        document: ObjectNode,
+        schedules: Map<String, ScheduleRule>,
+    ): SnapshotRecord = SnapshotRecord(
+        ref = type.ref(document.path(TENANT_ID).stringValue(), document.path(AGGREGATE_ID).stringValue()),
+        version = document.path(VERSION).intValue(),
+        schemaFingerprint = document.path(SCHEMA_FINGERPRINT).stringValue(),
+        state = WowJson.mapper.writeValueAsString(document.path(STATE)),
+        scope = Scope(document.textOrNull(OWNER_ID), document.textOrNull(SPACE_ID)),
+        deleted = document.path(DELETED).booleanValue(),
+        firstEventTime = document.path(FIRST_EVENT_TIME).longValue(),
+        lastEventTime = document.path(LAST_EVENT_TIME).longValue(),
+        // A document that holds no access attributes reads as one with none.
+        access = AccessValues.of(document.get(ACCESS)).orEmpty(),
+        operator = ElasticsearchOperators.of(document.path(OPERATOR)),
+        firstOperator = ElasticsearchOperators.of(document.path(FIRST_OPERATOR)),
+        schedules = schedules,
+        stateRevision = stateRevisionOf(document),
+        epoch = claimEpochOf(document),
+        staleVersion = staleVersionOf(document),
+    )
 
     /**
      * The rules [document]'s schedules hold by their keys, in the stored order; null, and warned of, when they cannot be

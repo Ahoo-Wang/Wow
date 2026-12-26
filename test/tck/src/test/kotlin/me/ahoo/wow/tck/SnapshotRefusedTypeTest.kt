@@ -17,6 +17,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.spi.snapshot.PendingSnapshot
+import me.ahoo.wow.spi.snapshot.SnapshotNewest
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
@@ -56,6 +57,7 @@ class SnapshotRefusedTypeTest {
 
             override suspend fun rewrite(snapshot: SnapshotRecord, before: SnapshotTag) = false
             override suspend fun markStale(ref: AggregateRef) = false
+            override suspend fun newest(type: AggregateType): SnapshotNewest = SnapshotNewest.Unsupported
         }
 
         private fun refusal(aggregateName: String) = IllegalStateException("Table for [$aggregateName] is missing.")

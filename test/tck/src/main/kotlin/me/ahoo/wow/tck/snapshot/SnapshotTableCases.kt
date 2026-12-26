@@ -23,6 +23,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.spi.snapshot.SnapshotFill.BACKFILL
 import me.ahoo.wow.spi.snapshot.SnapshotFill.SUBSCRIPTION
+import me.ahoo.wow.spi.snapshot.SnapshotNewest
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotTable
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -169,6 +170,7 @@ abstract class SnapshotTableCases internal constructor() : SnapshotStoreFixtures
             later.rebuild.table(type)!!.removed.assert().isTrue()
             later.save(snapshot("a", 4)).written.assert().isFalse()
             later.load(ref).assert().isNull()
+            (later.rebuild.newest(type) is SnapshotNewest.Found).assert().isFalse()
             later.rebuild.table(claimedOnly)!!.removed.assert().isFalse()
         }
 

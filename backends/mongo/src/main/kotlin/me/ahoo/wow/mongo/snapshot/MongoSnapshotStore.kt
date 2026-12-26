@@ -53,6 +53,7 @@ import me.ahoo.wow.spi.VirtualThreads
 import me.ahoo.wow.spi.schema.EnsuredOnce
 import me.ahoo.wow.spi.snapshot.PendingSnapshot
 import me.ahoo.wow.spi.snapshot.PendingSnapshots
+import me.ahoo.wow.spi.snapshot.SnapshotNewest
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotSaveDecision
@@ -416,6 +417,11 @@ class MongoSnapshotStore(
                 }
             }
         }
+
+    override suspend fun newest(type: AggregateType): SnapshotNewest {
+        require(type.context == context) { "$type is not in context $context." }
+        return SnapshotNewest.Unsupported
+    }
 
     // Interruptible: the kernel gives up on a load past its timeout, and the read ends with it.
     override suspend fun load(ref: AggregateRef): SnapshotRecord? = dispatcher.mongoRead {

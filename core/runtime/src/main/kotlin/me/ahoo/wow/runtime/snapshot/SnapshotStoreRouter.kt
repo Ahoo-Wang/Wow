@@ -18,6 +18,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.snapshot.PendingSnapshot
 import me.ahoo.wow.spi.snapshot.ReadConsistency
+import me.ahoo.wow.spi.snapshot.SnapshotNewest
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome
@@ -96,6 +97,8 @@ class SnapshotStoreRouter(
             of(snapshot.ref.type).rewrite(snapshot, before)
 
         override suspend fun markStale(ref: AggregateRef): Boolean = of(ref.type).markStale(ref)
+
+        override suspend fun newest(type: AggregateType): SnapshotNewest = of(type).newest(type)
     }
 
     @InternalWowApi
