@@ -55,7 +55,7 @@
     "tenant_id" : "t1",
     "namespace" : "order-no",
     "key_digest" : "8c13f8837974af135a3fce115b383fece8b9074d3a8fbb8276e287d359da62ab",
-    "held" : "{\"holds\":[{\"id\":\"hold-1\",\"tenantId\":\"t1\",\"aggregateId\":\"ord-1\",\"requestId\":\"req-1\",\"drawn\":true,\"version\":1,\"expiresAt\":1760950830000}]}",
+    "held" : "{\"holds\":[{\"id\":\"hold-1\",\"tenantId\":\"t1\",\"aggregateId\":\"ord-1\",\"requestId\":\"req-1\",\"version\":1,\"expiresAt\":1760950830000}]}",
     "confirmed" : "{\"conf\":{\"tenantId\":\"t1\",\"id\":\"ord-1\",\"version\":1}}"
   },
   "snapshot_json_write" : {

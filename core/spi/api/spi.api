@@ -527,6 +527,7 @@ public abstract interface class me/ahoo/wow/spi/log/EventLog {
 	public abstract fun readEntries (Lme/ahoo/wow/api/aggregate/AggregateRef;II)Lkotlinx/coroutines/flow/Flow;
 	public static synthetic fun readEntries$default (Lme/ahoo/wow/spi/log/EventLog;Lme/ahoo/wow/api/aggregate/AggregateRef;IIILjava/lang/Object;)Lkotlinx/coroutines/flow/Flow;
 	public fun readTail (Lme/ahoo/wow/api/aggregate/AggregateRef;IILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun sharesRequestKey (Lme/ahoo/wow/api/aggregate/AggregateRef;Lme/ahoo/wow/api/aggregate/AggregateRef;)Z
 	public abstract fun tail (ILjava/lang/Long;)Lkotlinx/coroutines/flow/Flow;
 	public static synthetic fun tail$default (Lme/ahoo/wow/spi/log/EventLog;ILjava/lang/Long;ILjava/lang/Object;)Lkotlinx/coroutines/flow/Flow;
 	public abstract fun voidRequest (Lme/ahoo/wow/api/aggregate/AggregateRef;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;

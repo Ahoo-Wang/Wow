@@ -232,6 +232,10 @@ class InMemoryEventLog(
         return lock.withLock { requests.getOrPut(key) { RequestLookup.Voided } }
     }
 
+    /** The request index is keyed by type, tenant and request id, whatever the partitions. */
+    override fun sharesRequestKey(one: AggregateRef, other: AggregateRef): Boolean =
+        one.type == other.type && one.tenantId == other.tenantId
+
     /** A request key: unique within an aggregate type and tenant. */
     private data class RequestKey(val type: AggregateType, val tenantId: String, val requestId: String)
 

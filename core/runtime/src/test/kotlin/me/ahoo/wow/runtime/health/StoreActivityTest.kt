@@ -16,6 +16,7 @@ package me.ahoo.wow.runtime.health
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
@@ -170,6 +171,21 @@ class StoreActivityTest {
         tracked.voidRequest(ref, "r-1").assert().isEqualTo(RequestLookup.Voided)
         memory.findByRequestId(ref, "r-1").assert().isEqualTo(RequestLookup.Voided)
         activity.lastSuccess.assert().isNotEqualTo(StoreActivity.NONE)
+    }
+
+    @Test
+    fun `a tracked log says of two aggregates' request key what its store's does, which is no call of the store`() {
+        val memory = InMemoryEventLog(2)
+        val account = AggregateType("bank", "account")
+        val first = account.ref("t", "a-1")
+        val second = account.ref("t", "a-2")
+        val activity = StoreActivity(StoreActivity.LOG, "bank")
+        trackedLog(memory, activity).sharesRequestKey(first, second).assert().isTrue()
+        val narrow = object : EventLog by memory {
+            override fun sharesRequestKey(one: AggregateRef, other: AggregateRef): Boolean = one == other
+        }
+        trackedLog(narrow, activity).sharesRequestKey(first, second).assert().isFalse()
+        activity.lastSuccess.assert().isEqualTo(StoreActivity.NONE)
     }
 
     @Test

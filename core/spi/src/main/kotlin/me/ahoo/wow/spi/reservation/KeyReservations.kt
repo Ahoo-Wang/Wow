@@ -36,7 +36,8 @@ import kotlin.time.Duration.Companion.seconds
  * 2. Else the holds are judged: every one is looked up before the request of any is voided ([EventLog.voidRequest]), so
  *    a key that a commit holds voids nobody. One that stands keeps the key, and is made `conf`. If none does, the
  *    requests are voided, an append of them still in flight then commits nothing, and the key is taken over.
- *    A hold of the taker's own request is kept and not voided ([ReservationHold.sameRequest]).
+ *    A hold of the taker's own request is kept and not voided where the appends of the two meet at one request key, so
+ *    that at most one commits ([EventLog.sharesRequestKey]). Where they do not, both could: it is voided as any other's.
  * 3. The commit names the hold ([me.ahoo.wow.spi.log.KeyChanges.hold]).
  * 4. [confirm], by the `reservation` subscription alone, makes that hold `conf`.
  * 5. [release], and 6. [abandon], give up what a commit released, or what surely did not commit.
@@ -83,7 +84,7 @@ class KeyReservations(
         val own = row.holds.filter { it.owner == mine.owner }
         return when {
             row.conf != null && row.conf.owner != mine.owner -> Answer(false, row.text)
-            row.conf != null || row.holds.all { it.owner == mine.owner || it.sameRequest(mine) } -> {
+            row.conf != null || row.holds.all { it.owner == mine.owner || it.sharesRequestWith(mine) } -> {
                 val earlier = own.filter { it.version < mine.version }.sortedByDescending { it.version }
                 Answer(true, row.reserved(mine, earlier.firstOrNull { stands(key, it) }))
             }
@@ -95,9 +96,9 @@ class KeyReservations(
     /** [answerOf] a [row] whose holds the log has to judge: all looked up first, then the other requests voided. */
     private suspend fun judged(key: ReservationKey, row: ReservationRow, mine: ReservationHold): Answer {
         val standing = row.holds.firstOrNull { stands(key, it) }
-            ?: row.holds.firstOrNull { !it.sameRequest(mine) && standsVoided(key, it) }
+            ?: row.holds.firstOrNull { !it.sharesRequestWith(mine) && standsVoided(key, it) }
         return when (standing?.owner) {
-            null -> Answer(true, row.taken(mine))
+            null -> Answer(true, row.taken(mine) { it.sharesRequestWith(mine) })
             mine.owner -> Answer(true, row.reserved(mine, standing))
             else -> Answer(false, row.confirmed(standing.owner, standing.version))
         }
@@ -158,6 +159,10 @@ class KeyReservations(
     }
 
     private fun expiry(): Long = clock() + ttl.inWholeMilliseconds
+
+    /** Whether this hold and [other] are of one request that commits for one of the two at most. */
+    private fun ReservationHold.sharesRequestWith(other: ReservationHold): Boolean =
+        requestId == other.requestId && log.sharesRequestKey(owner, other.owner)
 
     /** Whether [hold] stands for [key] in the log. */
     private suspend fun stands(key: ReservationKey, hold: ReservationHold): Boolean =

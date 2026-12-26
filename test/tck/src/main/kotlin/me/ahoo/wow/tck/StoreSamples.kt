@@ -392,7 +392,7 @@ private class ReservationSample(type: AggregateType) : StoreSample(StorePort.RES
     private val owner = type.ref("tenant", "kept")
     private val rows = mapOf(
         scope.digestOf("pending") to
-            ReservationRow.first(ReservationHold("hold", owner, "request", drawn = false, version = 1, expiresAt = 1L)),
+            ReservationRow.first(ReservationHold("hold", owner, "request", version = 1, expiresAt = 1L)),
         scope.digestOf("confirmed") to ReservationRow.imported(owner),
     )
 

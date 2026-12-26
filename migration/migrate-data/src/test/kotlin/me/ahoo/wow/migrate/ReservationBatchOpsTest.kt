@@ -75,7 +75,7 @@ class ReservationBatchOpsTest {
     private val owner2 = type.ref("t1", "o-2")
 
     /** The row of a key [owner2] holds by an attempt that has not committed. */
-    private val pending = ReservationHold("a-1", owner2, "r-1", drawn = false, version = 1, expiresAt = 9L)
+    private val pending = ReservationHold("a-1", owner2, "r-1", version = 1, expiresAt = 9L)
         .let(ReservationRow::first)
 
     private fun give(scope: ReservationScope, digest: String, owner: AggregateRef) =

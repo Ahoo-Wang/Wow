@@ -374,6 +374,13 @@ internal class BlockLog(
     override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup =
         store.void(ref, requestId, Partitioner.partitionOf(ref, partitions))
 
+    /** Within a partition where a node keeps its claims, else across the type, as [BlockStore.requestHeld] keys it. */
+    override fun sharesRequestKey(one: AggregateRef, other: AggregateRef): Boolean =
+        one.type == other.type && one.tenantId == other.tenantId && (
+            !store.claimsInNode ||
+                Partitioner.partitionOf(one, partitions) == Partitioner.partitionOf(other, partitions)
+            )
+
     override suspend fun findByRequestId(ref: AggregateRef, requestId: String): RequestLookup? =
         store.requestHeld(ref, requestId, Partitioner.partitionOf(ref, partitions))
 

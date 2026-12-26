@@ -108,6 +108,9 @@ class UnwritableTypeTest {
             "Not voided here."
         )
 
+        override fun sharesRequestKey(one: AggregateRef, other: AggregateRef): Boolean =
+            one.type == other.type && one.tenantId == other.tenantId
+
         override fun tail(partition: Int, after: Long?): Flow<LogEntry> =
             entries.filter { it.position.partition == partition && (after == null || it.position.sequence > after) }
                 .asFlow()

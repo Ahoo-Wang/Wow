@@ -73,7 +73,7 @@ class EventStreamRecordTest {
         val scope = ReservationScope.of(ref.type, ref.tenantId, "email")
         val reserved = ReservationKey.of("email", scope.digestOf("alice.secret@example.com"))
         val released = ReservationKey.of("email", scope.digestOf("old.secret@example.com"), system = true)
-        val hold = ReservationHold("h-1", ref, "r-1", drawn = false, version = 1)
+        val hold = ReservationHold("h-1", ref, "r-1", version = 1)
         val row = ReservationRow.of(scope, ReservationRow.first(hold))
         val changes = KeyChanges.of(reserved = listOf(reserved), released = listOf(released), hold = hold.id)
         val changing = stream(null).copyWith(keyChanges = changes)

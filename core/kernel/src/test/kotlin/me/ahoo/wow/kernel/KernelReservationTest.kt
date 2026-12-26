@@ -406,6 +406,7 @@ class KernelReservationTest {
     fun `an unknown append with an empty slot keeps its key pending, uncompensated, for a retry of its request`() =
         runTest {
             // #8079: a refusal a retry may have hidden an applied attempt behind (a grant missing, code 13) is unknown.
+            sequence = 1 // The other users' commands take requests of their own, never `r-1`.
             val refusing = object : EventLog by log {
                 override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome =
                     AppendOutcome.Unknown(IllegalStateException("not authorized to insert"))

@@ -508,7 +508,7 @@ class MongoFrozenShapeGuardTest {
         val digest = ORDER_NO.digestOf("ORD-1")
         val owner = ORDER_TYPE.ref("t1", "ord-1")
         val held = ReservationRow.first(
-            ReservationHold("hold-1", owner, "req-1", drawn = true, version = 1, expiresAt = 1_760_950_830_000L),
+            ReservationHold("hold-1", owner, "req-1", version = 1, expiresAt = 1_760_950_830_000L),
         )
         runBlocking {
             store.replace(ORDER_NO, digest, null, held)

@@ -350,7 +350,7 @@ class KernelReservationExpiryTest {
     fun `a retry of a request under another id takes over its own earlier attempt's key, voiding nothing`() = runTest {
         // The first attempt of a creation, under the id its admission aimed, reserved the key and crashed; the retry
         // is aimed another id. Both meet at the request key, so one commits at most.
-        val crashed = keys.reserve(SCOPE, "ahoo", user("u-1"), "r-retried", drawn = true)
+        val crashed = keys.reserve(SCOPE, "ahoo", user("u-1"), "r-retried")
         expire()
 
         register("u-2", "ahoo", request = "r-retried", assigned = true)
@@ -365,7 +365,7 @@ class KernelReservationExpiryTest {
     fun `a hold of the taker's request id in another tenant is voided, its request key another`() = runTest {
         // A system key's scope spans tenants: the holder's request key is in its own tenant.
         val holder = model.type.ref("t-other", "u-1")
-        keys.reserve(SCOPE, "ahoo", holder, "r-shared", drawn = true)
+        keys.reserve(SCOPE, "ahoo", holder, "r-shared")
         expire()
 
         register("u-2", "ahoo", request = "r-shared", assigned = true)
@@ -438,25 +438,21 @@ class KernelReservationExpiryTest {
     }
 
     @Test
-    fun `each attempt's hold is its own, and names its request, its version and whether admission drew its id`() =
-        runTest {
-            val requests = listOf("r-1" to false, " spaced out " to true, "中文/x?y#z" to false)
-            requests.forEachIndexed { n, (request, assigned) ->
-                repeat(2) {
-                    log.next = false
-                    register("u-$n", "key-$n", request, assigned)
-                        .assert().isInstanceOf(CommandOutcome.Unknown::class.java)
-                }
-                val holds = row("key-$n")!!.holds
-                holds.map { it.id }.toSet().assert().hasSize(2)
-                holds.forEach {
-                    it.requestId.assert().isEqualTo(request)
-                    it.drawn.assert().isEqualTo(assigned)
-                    it.version.assert().isEqualTo(1)
-                    it.owner.assert().isEqualTo(user("u-$n"))
-                }
+    fun `each attempt's hold is its own, and names its request and its version`() = runTest {
+        listOf("r-1", " spaced out ", "中文/x?y#z").forEachIndexed { n, request ->
+            repeat(2) {
+                log.next = false
+                register("u-$n", "key-$n", request).assert().isInstanceOf(CommandOutcome.Unknown::class.java)
+            }
+            val holds = row("key-$n")!!.holds
+            holds.map { it.id }.toSet().assert().hasSize(2)
+            holds.forEach {
+                it.requestId.assert().isEqualTo(request)
+                it.version.assert().isEqualTo(1)
+                it.owner.assert().isEqualTo(user("u-$n"))
             }
         }
+    }
 
     /** The hold expires by the kernel's clock, the node's, not by the store's or the system's. */
     @Test

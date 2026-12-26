@@ -98,6 +98,11 @@ internal class PartitionKeyedLog(
     override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup =
         of(ref).voidRequest(ref, requestId)
 
+    /** Written out, not delegated: one partition's log alone would say that its key spans the type. */
+    override fun sharesRequestKey(one: AggregateRef, other: AggregateRef): Boolean =
+        one.type == other.type && one.tenantId == other.tenantId &&
+            Partitioner.partitionOf(one, partitions) == Partitioner.partitionOf(other, partitions)
+
     override suspend fun claimCreation(
         type: AggregateType,
         tenantId: String,

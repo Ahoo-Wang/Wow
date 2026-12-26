@@ -308,6 +308,7 @@ public abstract class me/ahoo/wow/tck/log/EventLogSpec : me/ahoo/wow/tck/log/Eve
 	public final fun concurrent appends of one request at one version commit once, the others are duplicates ()V
 	public final fun concurrent appends of one request to several aggregates of a partition commit once, the others are duplicates ()V
 	public final fun concurrent appends to one version let exactly one win ()V
+	public final fun sharesRequestKey says whether the appends and voids of one request to two aggregates meet ()V
 	public final fun the attempts of one creation aimed at its request's partition commit one aggregate, with no claim ()V
 	public final fun the attempts of one creation, drawn in two partitions, commit one aggregate under the request's claim ()V
 	public final fun two tenants may use the same aggregate id ()V
@@ -356,9 +357,9 @@ public abstract class me/ahoo/wow/tck/reservation/ReservationHoldsSpec {
 	protected abstract fun createStore ()Lme/ahoo/wow/spi/reservation/ReservationStore;
 	public final fun members a later version adds outlive every change of the row ()V
 	public final fun of aggregates that take an ever expiring key at once exactly one commits with it ()V
-	public final fun one request sent to two ids of the caller's own does not share a key ()V
+	public final fun one request sent to two aggregates shares a key where their appends meet, and nowhere else ()V
 	public final fun the confirmation of the attempt that committed drops the hold of the one that did not ()V
-	public final fun two attempts of one request whose ids admission drew hold a key together, and the one that commits has it ()V
+	public final fun two attempts of one request whose appends meet hold a key together, and the one that commits has it ()V
 }
 
 public abstract class me/ahoo/wow/tck/reservation/ReservationStoreSpec {

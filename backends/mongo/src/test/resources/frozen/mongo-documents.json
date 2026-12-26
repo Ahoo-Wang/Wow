@@ -395,7 +395,7 @@
       },
       "tenant_id" : "t1",
       "key_digest" : "67e8350fa8acce40f76b5bd3c154fe87c0410ad8318f44fe815c7012071053b6",
-      "reservation" : "{\"holds\":[{\"id\":\"hold-1\",\"tenantId\":\"t1\",\"aggregateId\":\"ord-1\",\"requestId\":\"req-1\",\"drawn\":true,\"version\":1,\"expiresAt\":1760950830000}]}"
+      "reservation" : "{\"holds\":[{\"id\":\"hold-1\",\"tenantId\":\"t1\",\"aggregateId\":\"ord-1\",\"requestId\":\"req-1\",\"version\":1,\"expiresAt\":1760950830000}]}"
     },
     "filter" : {
       "$and" : [ {
@@ -411,7 +411,7 @@
           "key_digest" : "67e8350fa8acce40f76b5bd3c154fe87c0410ad8318f44fe815c7012071053b6"
         } ]
       }, {
-        "reservation" : "{\"holds\":[{\"id\":\"hold-1\",\"tenantId\":\"t1\",\"aggregateId\":\"ord-1\",\"requestId\":\"req-1\",\"drawn\":true,\"version\":1,\"expiresAt\":1760950830000}]}"
+        "reservation" : "{\"holds\":[{\"id\":\"hold-1\",\"tenantId\":\"t1\",\"aggregateId\":\"ord-1\",\"requestId\":\"req-1\",\"version\":1,\"expiresAt\":1760950830000}]}"
       } ]
     },
     "update" : {

@@ -324,6 +324,10 @@ class PostgresEventLog(
         }
     }
 
+    /** The request key is `(tenant_id, request_id)` per aggregate table, whatever the partitions. */
+    override fun sharesRequestKey(one: AggregateRef, other: AggregateRef): Boolean =
+        one.type == other.type && one.tenantId == other.tenantId
+
     /**
      * No claim: the request key is `(tenant_id, request_id)` per aggregate table, so a second attempt's stream under
      * another id meets the first's there.

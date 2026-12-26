@@ -216,10 +216,10 @@ class KeyReservationsFindTest {
         log.findByRequestId(user("u-1"), "r-ghost").assert().isNull()
     }
 
-    /** A creation's attempts under two drawn ids hold the key together: which of them has it is the log's to say. */
+    /** One request's attempts whose appends meet hold the key together: which of them has it is the log's to say. */
     @Test
     fun `of two aggregates' holds the one that committed has the key, live or not, and none until then`() = runTest {
-        listOf("u-1", "u-2").forEach { keys.reserve(SCOPE, "ahoo", user(it), "r-1", drawn = true) }
+        listOf("u-1", "u-2").forEach { keys.reserve(SCOPE, "ahoo", user(it), "r-1") }
         find("ahoo").assert().isNull()
         kernel.execute(model, Command("c-1", "r-1", user("u-2"), Register("ahoo"), assigned = true))
             .assert().isInstanceOf(CommandOutcome.Committed::class.java)

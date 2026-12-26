@@ -113,7 +113,7 @@ class PostgresReservedKeyTextTest {
         KeyReservations(reservations, log, clock::millis, TTL).reserve(
             scope,
             ReservationKey(NAMES, scope.digestOf("$canary-3")),
-            ReservationHold("h-1", model.type.ref("t", "u-4"), "r-crashed", drawn = false, version = 1),
+            ReservationHold("h-1", model.type.ref("t", "u-4"), "r-crashed", version = 1),
         ).assert().isTrue()
 
         val rows = rows()

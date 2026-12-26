@@ -557,7 +557,7 @@ private class GuardedIds(private val ids: Ids) : Ids {
 
 /** A new hold of [command]'s keys, for an attempt whose stream commits at [version], if at all. */
 private fun holdOf(command: Command<*>, version: Int): ReservationHold =
-    ReservationHold(UUID.randomUUID().toString(), command.ref, command.requestId, command.assigned, version)
+    ReservationHold(UUID.randomUUID().toString(), command.ref, command.requestId, version)
 
 /** The ports a decide function reaches through its scope, as their failures name them. */
 private const val RESERVATIONS = "reservation store"

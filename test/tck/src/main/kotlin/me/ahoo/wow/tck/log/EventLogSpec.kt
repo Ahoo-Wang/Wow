@@ -20,6 +20,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.spi.id.AggregateIdGenerator
@@ -28,6 +30,7 @@ import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.CreationClaim
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.log.RequestLookup
 import org.junit.jupiter.api.Test
 
 /**
@@ -103,6 +106,54 @@ abstract class EventLogSpec : EventLogVoidCases() {
         }
         log.findByRequestId(first.ref, "request").committed()?.ref.assert().isEqualTo(first.ref)
     }
+
+    /**
+     * What the log says of two aggregates ([EventLog.sharesRequestKey]) against what it does with one request sent to
+     * both. A reserved key rests on the answer: a log that wrongly says yes lets two aggregates commit with one key.
+     */
+    @Test
+    fun `sharesRequestKey says whether the appends and voids of one request to two aggregates meet`(): Unit =
+        runBlocking {
+            val partitions = 4
+            val log = createLog(partitions = partitions)
+            val one = type.ref("tenant", "one")
+            fun another(aggregate: AggregateType, tenant: String, samePartition: Boolean): AggregateRef =
+                generateSequence(1) { it + 1 }.map { aggregate.ref(tenant, "two-$it") }.first {
+                    (Partitioner.partitionOf(it, partitions) == Partitioner.partitionOf(one, partitions)) ==
+                        samePartition
+                }
+
+            val versions = HashMap<AggregateRef, Int>()
+            suspend fun append(ref: AggregateRef, request: String): AppendOutcome {
+                val version = (versions[ref] ?: 0) + 1
+                return log.append(stream(ref.id, version, request, ref.tenantId, aggregate = ref.type))
+                    .also { if (it is AppendOutcome.Committed) versions[ref] = version }
+            }
+
+            val cases = listOf(
+                Triple("the same aggregate", one, true),
+                Triple("another of its partition", another(type, "tenant", samePartition = true), true),
+                Triple("another partition's", another(type, "tenant", samePartition = false), requestKeySpansType),
+                Triple("another tenant's", another(type, "other", samePartition = true), false),
+                Triple("another type's", another(other, "tenant", samePartition = true), false),
+            )
+            for ((name, two, meet) in cases) {
+                for ((order, pair) in listOf("sent" to (one to two), "sent back" to (two to one))) {
+                    val (first, second) = pair
+                    val case = "$name, $order"
+                    log.sharesRequestKey(first, second).assert().describedAs(case).isEqualTo(meet)
+                    append(first, "committed $case").assert().describedAs(case)
+                        .isInstanceOf(AppendOutcome.Committed::class.java)
+                    append(second, "committed $case").assert().describedAs(case).isInstanceOf(
+                        if (meet) AppendOutcome.AlreadyCommitted::class.java else AppendOutcome.Committed::class.java,
+                    )
+                    log.voidRequest(first, "voided $case").assert().describedAs(case).isEqualTo(RequestLookup.Voided)
+                    append(second, "voided $case").assert().describedAs(case).isInstanceOf(
+                        if (meet) AppendOutcome.Voided::class.java else AppendOutcome.Committed::class.java,
+                    )
+                }
+            }
+        }
 
     @Test
     fun `the attempts of one creation, drawn in two partitions, commit one aggregate under the request's claim`(): Unit =

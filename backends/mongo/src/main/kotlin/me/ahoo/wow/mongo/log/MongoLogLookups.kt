@@ -48,6 +48,13 @@ internal class MongoLogLookups(private val partitions: Int, private val document
     fun partitionOf(ref: AggregateRef): Int = Partitioner.partitionOf(ref, partitions)
 
     /**
+     * Whether [one]'s and [other]'s appends of one request meet: the key is `(partition, tenant, request)` within the
+     * type's collection, so in one partition only.
+     */
+    fun sharesRequestKey(one: AggregateRef, other: AggregateRef): Boolean =
+        one.type == other.type && one.tenantId == other.tenantId && partitionOf(one) == partitionOf(other)
+
+    /**
      * What holds [requestId]'s key that an append of [ref] meets, the stream committed for it or a void: the request
      * key in [ref]'s partition. An append reads it within its bound ([deadline]); a read of the log without one.
      */

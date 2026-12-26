@@ -221,7 +221,7 @@ class LogGroupsTest {
         val clock = MutableClock()
         val scope = ReservationScope.of(ORDER, TENANT, NUMBERS)
         val ended = ORDER.ref(TENANT, "o-ended")
-        val hold = ReservationHold("h-1", ended, "r-ended", false, 1, clock.millis() + 60_000)
+        val hold = ReservationHold("h-1", ended, "r-ended", 1, clock.millis() + 60_000)
         stores.default.reservations.replace(scope, scope.digestOf("n-1"), null, ReservationRow.first(hold))
             .assert().isTrue()
         val node = node("node-1", clock = clock).also { it.start() }

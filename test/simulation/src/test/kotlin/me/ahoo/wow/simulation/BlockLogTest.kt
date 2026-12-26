@@ -14,6 +14,7 @@
 package me.ahoo.wow.simulation
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.simulation.BlockStore.Rules
 import me.ahoo.wow.spi.log.EventLog
@@ -33,7 +34,11 @@ import kotlin.time.Duration.Companion.seconds
  * writer at the assertion that holds it (#8430). A contract spec that no wrong log fails would prove nothing.
  */
 class BlockLogTest {
-    private fun spec(rules: Rules, holds: Boolean = true): EventLogSpec = object : EventLogSpec() {
+    private fun spec(
+        rules: Rules,
+        holds: Boolean = true,
+        wrapped: (EventLog) -> EventLog = { it },
+    ): EventLogSpec = object : EventLogSpec() {
         override fun refused(stream: EventStreamRecord): EventStreamRecord? = null
 
         override fun unwritableType(context: String, partitions: Int, unwritable: AggregateType): EventLog? = null
@@ -50,7 +55,7 @@ class BlockLogTest {
         private fun store(context: String) = stores.computeIfAbsent(context) { BlockStore(rules) }
 
         override fun createLog(context: String, partitions: Int): EventLog =
-            BlockLog(store(context), nodes.incrementAndGet(), partitions)
+            wrapped(BlockLog(store(context), nodes.incrementAndGet(), partitions))
 
         override val opensOneStorePerContext: Boolean = true
 
@@ -164,6 +169,28 @@ class BlockLogTest {
             spec(rules)
                 .`a request id reused by aggregates of two partitions meets the first commit as far as the request key spans`()
         }
+    }
+
+    @Test
+    fun `a log that says which aggregates share a request key, across the type or in a partition, passes its case`() {
+        listOf(Rules.CORRECT, Rules.NODE_CLAIMS).forEach { rules ->
+            spec(rules).`sharesRequestKey says whether the appends and voids of one request to two aggregates meet`()
+        }
+    }
+
+    /** As a wrapper would that answers for its log instead of forwarding: two aggregates then commit with one key. */
+    @Test
+    fun `a log keyed by partition that says its request key spans the type fails the case`() {
+        val typeWide: (EventLog) -> EventLog = { log ->
+            object : EventLog by log {
+                override fun sharesRequestKey(one: AggregateRef, other: AggregateRef): Boolean =
+                    one.type == other.type && one.tenantId == other.tenantId
+            }
+        }
+        assertThrows<AssertionError> {
+            spec(Rules.NODE_CLAIMS, wrapped = typeWide)
+                .`sharesRequestKey says whether the appends and voids of one request to two aggregates meet`()
+        }.message.assert().contains("another partition's")
     }
 
     @Test
