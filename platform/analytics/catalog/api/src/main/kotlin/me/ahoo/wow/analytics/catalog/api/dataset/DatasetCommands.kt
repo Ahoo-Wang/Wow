@@ -80,8 +80,9 @@ data object DropDatasetViews
 data object RecompileDataset
 
 /**
- * Approves, as an approver, the publication of the dataset's definition that was requested: it is published, unless it
- * takes an approver by now for a reason the request did not give; then it is refused, and requested again by publishing.
+ * Approves, as an approver, the publication of the dataset's definition that was requested: it is compiled and
+ * published under the requested title against the sources as they are at approval time, unless it takes an approver by
+ * now for a reason the request did not give; then it is refused, and requested again by publishing (or switching back).
  * Requires the dataset's version (`If-Match`).
  */
 @Summary("Approve the requested publication of a dataset")

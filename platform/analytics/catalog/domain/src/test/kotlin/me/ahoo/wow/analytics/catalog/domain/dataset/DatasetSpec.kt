@@ -678,6 +678,7 @@ class DatasetSpec {
                 expectEventTypes(DatasetPublicationRequested::class)
                 expectState {
                     requested.assert().isEqualTo(DEFINITION)
+                    requestTitle.assert().isEqualTo("Orders")
                     requestReasons.single().assert().isEqualTo(DatasetApproval.EveryPublication)
                     current.assert().isEqualTo(0)
                 }

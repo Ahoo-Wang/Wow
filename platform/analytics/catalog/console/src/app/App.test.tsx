@@ -21,6 +21,7 @@ import { DATASETS } from "@/views/datasets.ts";
 import { SOURCES } from "@/views/sources.ts";
 import {
   APPROVER,
+  catalogEngine,
   DATASET_ROWS,
   EDITOR,
   renderConsole,
@@ -265,6 +266,28 @@ describe("the console", () => {
     });
     expect(await within(table).findByText("Customer contacts")).toBeVisible();
     expect(within(table).queryByText("Orders")).toBeNull();
+  });
+
+  it("shows requested title rather than working title in Awaiting approval (#10483)", async () => {
+    const rows = structuredClone(DATASET_ROWS);
+    rows[2].state.title = "Orders draft";
+    rows[2].state.requestTitle = "Orders v1";
+    const untitled = structuredClone(DATASET_ROWS[2]);
+    untitled.aggregateId = "shop.untitled_rollback";
+    untitled.state.name = "untitled_rollback";
+    untitled.state.title = "Hidden working title";
+    (untitled.state as { requestTitle?: string | null }).requestTitle = null;
+    rows.push(untitled);
+    renderConsole(APPROVER, {
+      path: `/datasets?view=${encodeURIComponent(`system:${DATASETS}:awaiting-approval`)}`,
+      engine: catalogEngine([], rows),
+    });
+    const table = await screen.findByRole("table", {
+      name: "Awaiting approval",
+    });
+    expect(await within(table).findByText("Orders v1")).toBeVisible();
+    expect(within(table).queryByText("Orders draft")).toBeNull();
+    expect(within(table).queryByText("Hidden working title")).toBeNull();
   });
 
   it("approves from a list over the version the list read, whichever columns it shows", async () => {

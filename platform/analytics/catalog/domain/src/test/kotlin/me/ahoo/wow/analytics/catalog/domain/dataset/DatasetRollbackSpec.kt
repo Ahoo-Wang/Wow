@@ -171,6 +171,77 @@ class DatasetRollbackSpec {
     }
 
     @Test
+    fun `an approved rollback awaiting an approver should publish under the rolled-back version's title`() {
+        val every = listOf(DatasetApproval.EveryPublication)
+        val fewer = DEFINITION.copy(columns = DEFINITION.columns.dropLast(1), eventTime = null)
+        spec(policy.copy(approvePublications = true)) {
+            givenCommands(DraftDataset("shop", "orders", DEFINITION, title = "Orders v1"), PublishDataset)
+            whenCommand(ApproveDatasetPublication, expectedVersion = 2) { expectEventTypes(DatasetPublished::class) }
+            givenCommands(ReviseDataset(fewer, title = "Orders v2"), PublishDataset)
+            whenCommand(ApproveDatasetPublication, expectedVersion = 5) { expectEventTypes(DatasetPublished::class) }
+            givenCommands(ReviseDataset(DEFINITION, title = "Orders draft"))
+            whenCommand(RollbackDataset(1)) {
+                expectEvents(DatasetPublicationRequested(DEFINITION, every, title = "Orders v1"))
+                expectState {
+                    current.assert().isEqualTo(2)
+                    requested.assert().isEqualTo(DEFINITION)
+                    requestTitle.assert().isEqualTo("Orders v1")
+                }
+            }
+            // Same definition under another title is a distinct request, not a no-op.
+            whenCommand(PublishDataset) {
+                expectEvents(DatasetPublicationRequested(DEFINITION, every, title = "Orders draft"))
+                expectState { requestTitle.assert().isEqualTo("Orders draft") }
+            }
+            whenCommand(RollbackDataset(1)) {
+                expectEvents(DatasetPublicationRequested(DEFINITION, every, title = "Orders v1"))
+            }
+            whenCommand(RollbackDataset(1)) { expectUnchanged() }
+            whenCommand(ApproveDatasetPublication, expectedVersion = 10) {
+                expectEventTypes(DatasetPublished::class)
+                expectState {
+                    current.assert().isEqualTo(3)
+                    published()!!.definition.assert().isEqualTo(DEFINITION)
+                    serving()!!.title.assert().isEqualTo("Orders v1")
+                    title.assert().isEqualTo("Orders draft")
+                    requested.assert().isNull()
+                    requestTitle.assert().isNull()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `an approved rollback to an untitled version keeps a null title instead of the working title`() {
+        val every = listOf(DatasetApproval.EveryPublication)
+        val fewer = DEFINITION.copy(columns = DEFINITION.columns.dropLast(1), eventTime = null)
+        spec(policy.copy(approvePublications = true)) {
+            givenCommands(DraftDataset("shop", "orders", DEFINITION, title = null), PublishDataset)
+            whenCommand(ApproveDatasetPublication, expectedVersion = 2) { expectEventTypes(DatasetPublished::class) }
+            givenCommands(ReviseDataset(fewer, title = "Orders draft"), PublishDataset)
+            whenCommand(ApproveDatasetPublication, expectedVersion = 5) { expectEventTypes(DatasetPublished::class) }
+            whenCommand(RollbackDataset(1)) {
+                expectEvents(DatasetPublicationRequested(DEFINITION, every, title = null))
+                expectState {
+                    title.assert().isEqualTo("Orders draft")
+                    requested.assert().isEqualTo(DEFINITION)
+                    requestTitle.assert().isNull()
+                }
+            }
+            whenCommand(ApproveDatasetPublication, expectedVersion = 7) {
+                expectEventTypes(DatasetPublished::class)
+                expectState {
+                    current.assert().isEqualTo(3)
+                    serving()!!.title.assert().isNull()
+                    title.assert().isEqualTo("Orders draft")
+                    requested.assert().isNull()
+                    requestTitle.assert().isNull()
+                }
+            }
+        }
+    }
+
+    @Test
     fun `a rollback to a version that compiles as it was published should serve that version again`() = spec {
         publishedOnce()
         val fewer = DEFINITION.copy(columns = DEFINITION.columns.dropLast(1), eventTime = null)

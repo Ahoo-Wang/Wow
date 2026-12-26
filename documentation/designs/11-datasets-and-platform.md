@@ -1,6 +1,6 @@
 # 11 数据集与平台
 
-数仓里的表怎样变成能查的数据集，几个平台服务各管什么，为什么这样定。查询怎样准入与编译，见[读与契约](05-read-and-contract.md)；谁看得到哪些行与列，见[数据权限与敏感值](10-data-access.md)；助手用的工具，见 [AI 助手的工具](11-ai-tools.md)。怎么用，见文档站的[数据集与分析目录](../docs/zh/data/datasets.md)和[从服务发布数据集](../docs/zh/guide/datasets.md)。
+数仓表怎样成为数据集、各平台服务职责及取舍。查询见[读与契约](05-read-and-contract.md)，权限见[数据权限与敏感值](10-data-access.md)，助手工具见[AI 工具](11-ai-tools.md)；用法见[数据集与分析目录](../docs/zh/data/datasets.md)与[从服务发布数据集](../docs/zh/guide/datasets.md)。
 
 ## 数据集
 
@@ -13,9 +13,9 @@
 | 列的保护从哪来 | 后端说出这张表里是什么（`QueryDatasetSources`） | 目录按 `wow_catalog` 算好，随发布带来 |
 | 看得到哪些行 | 作用域的列；表里是受策略管的聚合时，绑定那个聚合，照它的策略 | 主表作用域的列；受策略管的来源，照各自的策略 |
 
-文件今日仍须再写一遍模型列，见[例外](exceptions.md)第 3 条。后端支持 ClickHouse 与 PostgreSQL（默认关），由 `storage.backend` 指定，单后端可省，多后端不写拒。
+文件今日仍须重声明模型列（[例外](exceptions.md)第 3 条）。后端支持 ClickHouse 与 PostgreSQL（默认关），多后端须填 `storage.backend`。
 
-绑定了聚合的，策略的读谓词整个编译成一次半连接：拿数据集的 ID 列，对这个聚合当前的访问记录（ClickHouse 上是 Sink 的 `_state`）；读的就是 Sink 库里这个聚合的 `_state_flat`，或写了 `"deduplicate": "FINAL"` 的 `_state`，才直接比表上的访问列；不带 `FINAL` 的 `_state` 还有旧行，旧行上是旧属性，仍走半连接。策略对他全部放行的不用查；否则，没有访问记录的行他看不到，不会这种判定的后端（PostgreSQL）一行也不给。读 Sink 的表却漏了该有的绑定、写错了租户列的，拒绝启动。
+绑定聚合时，策略读谓词编译为对当前访问记录（ClickHouse `_state`）的半连接；仅读 Sink 同聚合 `_state_flat` 或 `"deduplicate": "FINAL"` 的 `_state` 时直比访问列（否则旧行含旧属性仍半连接）。全放行不查；缺记录不可见，不支持的后端（PostgreSQL）不返行。读 Sink 表漏绑定或错租户列拒启。
 
 ## 宽表从定义到页面
 
@@ -49,7 +49,7 @@ flowchart LR
 | 视图存储 `platform/view-store` | 用视图引擎的应用 | 个人、共享与系统视图，偏好，数据集的措辞，见[它的设计](../../typescript/wow-view-engine/docs/design/view-store-backend.md) |
 | 运维 `platform/ops` | 平台的运维人员 | 汇总各服务停放的条目，把处理发回拥有它的服务，见[订阅](04-subscriptions.md)；各上下文的拓扑 |
 
-三座控制台共用 `platform/console-kit` 与 `platform/console-relay` 的视图存储中继；未接时视图留在浏览器。中继与 BFF 都不判权，只转发用户凭据，并共用 `RelayedRequests`（拦内部 `Wow-` 头、正常与拒绝应答均附安全头）与 `IdentityRelaying`（默认不转本服务不信的 `CoSec-Identity`）；手动挂 `federatedDatasetBffRoutes` 照转，须置于改写或去掉该头的网关后。
+三座控制台共用 `platform/console-kit` 与 `platform/console-relay` 视图中继（未接存浏览器）。中继与 BFF 仅转用户凭据不判权，共用 `RelayedRequests`（拦内部 `Wow-` 头、正常与拒绝应答均附安全头）与 `IdentityRelaying`（默认不转本服务不信的 `CoSec-Identity`）；手挂 `federatedDatasetBffRoutes` 照转，须置于改写或去掉该头的网关后。
 
 ## 为什么这样
 
@@ -117,9 +117,17 @@ ClickHouse 把视图结果按建视图时的类型强转且多半不报错（2.7
 - 守住：`DatasetRevisionServingTest` `DatasetPartialRevisionServingTest` `DatasetTypedJsonTest` `DatasetPinnedVersionSpec`
 - 来历：#10400
 
+### 审批按通过时刻的来源编译发布，申请不记编译摘要
+
+`DatasetPublicationRequested` 记所申请的定义、标题与理由，通过时按当时来源重新编译发布（回滚审批沿用目标版标题）；编译结果变动本身不拒，定义不可编、视图建不出或新增未列明审批理由时拒绝。已发数据集遇同类来源变更本就自动重编。
+
+- 没取：在申请上记编译摘要并拒掉来源变动后的重编结果（手发命令多一个哈希且无法告知变了什么，控制台不展示编译结果，仅护极短窗口却反复打回）
+- 守住：`DatasetRollbackSpec` `DatasetApprovalSpec`
+- 来历：#10483
+
 ### 分析目录与数据洞察是两个服务
 
-分析目录持有在数仓建视图、删视图的账号，治理命令只收平台租户的角色；数据洞察给业务租户用，不该挨着这些。数据洞察没有数据库，也没有自己的元数据与权限：数据集来自上游服务，视图存在视图存储，谁能看什么由上游判。
+目录持数仓建删视图账号且治理命令仅收平台角色；洞察面向业务租户，无库无元数据权限，数据集与权限取自上游服务、视图存视图存储。
 
 - 没取：一个控制台、两种视角：业务用户进了持有数仓账号的服务，各租户的视图也只能寄在平台的治理台里
 - 守住：`AnalyticsInsightsServerTest`

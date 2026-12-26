@@ -20,7 +20,7 @@ import {
 } from "@ahoo-wang/wow-view-engine";
 import type { CatalogSettings, DatasetApproval } from "@/generated/index.ts";
 import { approvalText } from "@/detail/datasetRecord.ts";
-import type { Locale } from "@/i18n.tsx";
+import { translate, type Locale } from "@/i18n.tsx";
 import { ADMIN_ROLE, APPROVER_ROLE, EDITOR_ROLE } from "@/services/caller.ts";
 import type { CatalogCommands } from "./catalogCommands.ts";
 import {
@@ -55,7 +55,7 @@ export const DATASET_ACTION_WORDS = {
     approveConfirm: "Approve the publication of {count} datasets?",
     "approveConfirm-one": "Approve the publication of {count} dataset?",
     approveBody:
-      "The requested definition is compiled and published. Why it takes an approver: {reasons}",
+      "The requested definition is compiled and published. Requested title: {title}. Why it takes an approver: {reasons}",
     refuse: "Refuse publication",
     refuseConfirm: "Refuse the publication of {count} datasets?",
     "refuseConfirm-one": "Refuse the publication of {count} dataset?",
@@ -98,7 +98,8 @@ export const DATASET_ACTION_WORDS = {
     approve: "批准发布",
     approveConfirm: "批准 {count} 个数据集的发布？",
     "approveConfirm-one": "批准 {count} 个数据集的发布？",
-    approveBody: "请求发布的定义将被编译并发布。需要审批的原因：{reasons}",
+    approveBody:
+      "请求发布的定义将被编译并发布。申请标题：{title}。需要审批的原因：{reasons}",
     refuse: "拒绝发布",
     refuseConfirm: "拒绝 {count} 个数据集的发布？",
     "refuseConfirm-one": "拒绝 {count} 个数据集的发布？",
@@ -146,14 +147,31 @@ function requested(row: RecordRow): true | string {
   return reasonsOf(row).length > 0 ? true : t.nothingRequested;
 }
 
+/** The title the requested publication will be published under, or `—` when untitled. */
+function requestedTitleOf(row: RecordRow, locale: Locale): string {
+  const title = stateOf(row).requestTitle;
+  return typeof title === "string" && title !== ""
+    ? title
+    : translate(locale, "none");
+}
+
 /** An approver's question: it says what the requested publication takes one for. */
-function deciding(question: ActionConfirm, locale: Locale) {
+function deciding(question: ActionConfirm, locale: Locale, withTitle = false) {
   return (
     _input: ActionInput,
     rows?: readonly RecordRow[],
   ): ActionConfirm => ({
     ...question,
     values: {
+      ...(withTitle
+        ? {
+            title: saidBy(
+              rows,
+              (row) => [requestedTitleOf(row, locale)],
+              "",
+            ),
+          }
+        : {}),
       reasons: saidBy(
         rows,
         (row) => reasonsOf(row).map((reason) => approvalText(reason, locale)),
@@ -234,7 +252,11 @@ export function datasetActions(
       id: "approve",
       label: t.approve,
       available: (row) => firstRefusal(approver, () => requested(row)),
-      confirm: deciding({ title: t.approveConfirm, body: t.approveBody }, locale),
+      confirm: deciding(
+        { title: t.approveConfirm, body: t.approveBody },
+        locale,
+        true,
+      ),
       run: (row) => decided(row, commands.approvePublication),
     },
     {

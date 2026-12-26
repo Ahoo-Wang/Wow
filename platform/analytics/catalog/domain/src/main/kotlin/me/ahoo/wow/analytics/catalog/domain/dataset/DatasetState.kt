@@ -60,8 +60,10 @@ class DatasetState {
     var current: Int = 0
         private set
 
-    /** The definition whose publication awaits an approver, and why it does; null when none does. */
+    /** The definition whose publication awaits an approver, its title, and why it does; null when none does. */
     var requested: DatasetDefinition? = null
+        private set
+    var requestTitle: String? = null
         private set
     var requestReasons: List<DatasetApproval> = emptyList()
         private set
@@ -120,16 +122,14 @@ class DatasetState {
         title = event.title
         definition = event.definition
         sources = event.sources
-        requested = null
-        requestReasons = emptyList()
+        clearRequest()
     }
 
     fun onSourcing(event: DatasetPublished) {
         versions = versions + DatasetVersion(event.artifact, event.definition)
         current = event.artifact.version
         status = DatasetStatus.PUBLISHED
-        requested = null
-        requestReasons = emptyList()
+        if (!event.recompiled) clearRequest()
         problems = emptyList()
         stillServing = false
     }
@@ -156,17 +156,22 @@ class DatasetState {
 
     fun onSourcing(event: DatasetPublicationRequested) {
         requested = event.definition
+        requestTitle = event.title
         requestReasons = event.reasons
     }
 
     fun onSourcing(@Suppress("UNUSED_PARAMETER") event: DatasetPublicationRefused) {
-        requested = null
-        requestReasons = emptyList()
+        clearRequest()
     }
 
     fun onSourcing(@Suppress("UNUSED_PARAMETER") event: DatasetRetired) {
         status = DatasetStatus.RETIRED
+        clearRequest()
+    }
+
+    private fun clearRequest() {
         requested = null
+        requestTitle = null
         requestReasons = emptyList()
     }
 

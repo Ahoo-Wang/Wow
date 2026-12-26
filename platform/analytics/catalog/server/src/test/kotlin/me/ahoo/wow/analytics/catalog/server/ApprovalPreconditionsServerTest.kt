@@ -139,6 +139,68 @@ class ApprovalPreconditionsServerTest {
     }
 
     @Test
+    fun `approved rollback publishes under the rolled-back version's title while working title differs`() {
+        val (sourceId, datasetId) = prepareExistingRecords("orders_rb_title", "rb_title_orders")
+        // v1 has title "Orders v1"
+        val defV1 = """{"sources":[{"alias":"o","sourceId":"$sourceId"}],"subject":"o",""" +
+            """"columns":[{"name":"amount","from":"o.amount"}]}"""
+        node.datasetCommand(
+            datasetId,
+            "revise-dataset",
+            """{"definition":$defV1,"title":"Orders v1"}""",
+            Who.EDITOR,
+        ).assertOk()
+        node.datasetCommand(datasetId, "publish-dataset", "{}", Who.EDITOR).assertOk()
+        node.datasetCommand(
+            datasetId,
+            "approve-dataset-publication",
+            "{}",
+            Who.APPROVER,
+            ifMatch = node.datasetVersionTag(datasetId),
+        ).assertOk()
+
+        // Publish "Orders draft" as v2, revise working title to "Orders working", then request rollback to v1
+        node.datasetCommand(
+            datasetId,
+            "revise-dataset",
+            """{"definition":$defV1,"title":"Orders draft"}""",
+            Who.EDITOR,
+        ).assertOk()
+        node.datasetCommand(datasetId, "publish-dataset", "{}", Who.EDITOR).assertOk()
+        node.datasetCommand(
+            datasetId,
+            "approve-dataset-publication",
+            "{}",
+            Who.APPROVER,
+            ifMatch = node.datasetVersionTag(datasetId),
+        ).assertOk()
+        node.datasetCommand(
+            datasetId,
+            "revise-dataset",
+            """{"definition":$defV1,"title":"Orders working"}""",
+            Who.EDITOR,
+        ).assertOk()
+
+        node.datasetCommand(datasetId, "rollback-dataset", """{"version":1}""", Who.EDITOR).assertOk()
+        val pending = node.get("/analytics-catalog/dataset/$datasetId/state", Who.VIEWER).assertOk().json["state"]
+        pending["requestTitle"].asString().assert().isEqualTo("Orders v1")
+        pending["title"].asString().assert().isEqualTo("Orders working")
+
+        node.datasetCommand(
+            datasetId,
+            "approve-dataset-publication",
+            "{}",
+            Who.APPROVER,
+            ifMatch = node.datasetVersionTag(datasetId),
+        ).assertOk()
+        val after = node.get("/analytics-catalog/dataset/$datasetId/state", Who.VIEWER).assertOk().json["state"]
+        after["current"].asInt().assert().isEqualTo(3)
+        after["versions"][2]["artifact"]["title"].asString().assert().isEqualTo("Orders v1")
+        after["title"].asString().assert().isEqualTo("Orders working")
+        after.hasNonNull("requestTitle").assert().isFalse()
+    }
+
+    @Test
     fun `non-approval dataset commands should keep accepting requests without If-Match`() {
         val (sourceId, datasetId) = prepareExistingRecords("orders_open", "open_orders")
         node.datasetCommand(

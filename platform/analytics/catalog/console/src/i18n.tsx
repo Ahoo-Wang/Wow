@@ -123,6 +123,7 @@ const SHELL = {
     context: "Context",
     name: "Name",
     title: "Title",
+    requestTitle: "Requested title",
     definition: "Definition",
     definitionHint:
       "JSON: subject, sources (alias, sourceId), joins, columns (name, from or expression, sensitivity), filters, identity, eventTime.",
@@ -304,6 +305,7 @@ const SHELL = {
     context: "上下文",
     name: "名称",
     title: "标题",
+    requestTitle: "申请标题",
     definition: "定义",
     definitionHint:
       "JSON：subject、sources（alias、sourceId）、joins、columns（name、from 或 expression、sensitivity）、filters、identity、eventTime。",

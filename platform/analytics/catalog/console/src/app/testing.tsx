@@ -252,6 +252,7 @@ export const DATASET_ROWS = [
       definition: DEFINITION,
       // Revised to compute from a sensitive value: it awaits an approver.
       requested: DEFINITION,
+      requestTitle: "Customer contacts",
       problems: [],
       requestReasons: [
         {
