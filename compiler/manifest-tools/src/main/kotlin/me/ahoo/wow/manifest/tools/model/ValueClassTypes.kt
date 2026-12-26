@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-package me.ahoo.wow.manifest.tools.schema
+package me.ahoo.wow.manifest.tools.model
 
 import tools.jackson.databind.JavaType
 import tools.jackson.databind.annotation.JsonSerialize
@@ -229,7 +229,7 @@ internal class ValueClassTypes(private val types: TypeFactory) {
         declared.rawClass == kept.rawClass -> arePartsRead(declared, kept)
         // A scalar of Kotlin's own, a Duration, as the JVM holds it.
         !kept.rawClass.isAssignableFrom(declared.rawClass) -> true
-        PolymorphicTypes.hasTypeId(kept.rawClass) -> isRead(declared, specialized(kept, declared))
+        TypeIds.hasTypeId(kept.rawClass) -> isRead(declared, specialized(kept, declared))
         else -> declared.rawClass == TOLD_BY_BOUND[kept.rawClass]
     }
 
@@ -264,9 +264,9 @@ internal class ValueClassTypes(private val types: TypeFactory) {
         }
         declared.rawClass == kept.rawClass ->
             partsOf(declared).zip(partsOf(kept)).all { (part, keptPart) -> isWritten(part, keptPart) }
-        PolymorphicTypes.hasTypeId(kept.rawClass) && kept.rawClass.isAssignableFrom(declared.rawClass) ->
+        TypeIds.hasTypeId(kept.rawClass) && kept.rawClass.isAssignableFrom(declared.rawClass) ->
             isWritten(declared, specialized(kept, declared))
-        else -> !PolymorphicTypes.hasTypeId(declared.rawClass) && partsOf(declared).all { isWritten(it, any) }
+        else -> !TypeIds.hasTypeId(declared.rawClass) && partsOf(declared).all { isWritten(it, any) }
     }
 
     private fun specialized(kept: JavaType, declared: JavaType): JavaType =

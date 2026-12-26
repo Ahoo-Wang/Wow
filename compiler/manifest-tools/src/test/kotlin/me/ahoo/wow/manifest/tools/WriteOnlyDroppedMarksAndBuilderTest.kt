@@ -30,7 +30,7 @@ import me.ahoo.wow.manifest.Manifest.Companion.schemaRef
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.defOf
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
-import me.ahoo.wow.manifest.tools.probe.JacksonReads
+import me.ahoo.wow.manifest.tools.model.DescribedClass
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import me.ahoo.wow.spi.json.CommandBodyJson
 import me.ahoo.wow.spi.json.WowJson
@@ -252,8 +252,8 @@ class WriteOnlyDroppedMarksAndBuilderTest {
         (propsWith["pin"] as Map<*, *>)["writeOnly"].assert().isEqualTo(true)
 
         // Fallback when builder deserializer cannot be constructed or is superseded by a custom `using` deserializer.
-        JacksonReads.reads(JacksonReads.reading(BuiltWithBrokenBuilder::class.java), "sku").assert().isTrue()
-        JacksonReads.reads(JacksonReads.reading(BuiltWithCustomDeserializer::class.java), "sku").assert().isTrue()
+        DescribedClass(BuiltWithBrokenBuilder::class.java).reads("sku").assert().isTrue()
+        DescribedClass(BuiltWithCustomDeserializer::class.java).reads("sku").assert().isTrue()
     }
 
     @Test

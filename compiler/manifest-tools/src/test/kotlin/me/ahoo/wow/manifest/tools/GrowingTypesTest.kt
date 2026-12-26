@@ -24,9 +24,9 @@ import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.manifest.tools.probe.GrowingTypes
-import me.ahoo.wow.manifest.tools.probe.WrittenHierarchies
-import me.ahoo.wow.manifest.tools.probe.WrittenLookups
+import me.ahoo.wow.manifest.tools.model.GrowingTypes
+import me.ahoo.wow.manifest.tools.model.WrittenHierarchies
+import me.ahoo.wow.manifest.tools.model.WrittenLookups
 import me.ahoo.wow.spi.json.StateJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest

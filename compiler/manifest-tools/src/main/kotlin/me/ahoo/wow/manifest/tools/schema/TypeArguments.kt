@@ -21,7 +21,9 @@ import com.github.victools.jsonschema.generator.CustomPropertyDefinitionProvider
 import com.github.victools.jsonschema.generator.MemberScope
 import com.github.victools.jsonschema.generator.SchemaGenerationContext
 import com.github.victools.jsonschema.generator.TypeContext
-import me.ahoo.wow.manifest.tools.probe.WrittenShapes
+import me.ahoo.wow.manifest.tools.model.KotlinMembers
+import me.ahoo.wow.manifest.tools.model.WrittenShapes
+import me.ahoo.wow.manifest.tools.model.isValueClass
 import tools.jackson.databind.node.ObjectNode
 import java.lang.reflect.AnnotatedElement
 import kotlin.reflect.KType

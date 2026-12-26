@@ -11,13 +11,18 @@
  * limitations under the License.
  */
 
-package me.ahoo.wow.manifest.tools.probe
+package me.ahoo.wow.manifest.tools.model
 
+import com.fasterxml.jackson.annotation.JsonFormat
 import me.ahoo.wow.manifest.ContractShapes.Shape
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.JavaType
+import tools.jackson.databind.introspect.AnnotatedMember
+import tools.jackson.databind.introspect.AnnotatedParameter
 import tools.jackson.databind.json.JsonMapper
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.reflect.KParameter
+import kotlin.reflect.KType
 
 /**
  * What Wow's JSON writes and reads of a root class, as one closed model: the serializers a mapper builds for it and
@@ -31,18 +36,16 @@ import java.util.concurrent.ConcurrentHashMap
  * classes, is reported where it stands ([WrittenNode.Object.shapes], [WrittenNode.Property.shapes],
  * [WrittenNode.Unknown]), and each user decides what to do with it. A user reads what an object writes in its own
  * place through [writtenOf], never by unwrapping a property itself.
+ *
+ * What a node refers to by an index, the walk that made the model has, which goes on for a value that is no place of
+ * the model's own ([WrittenNode.Later]) when that is first asked for ([laterAt]).
  */
-internal class WrittenModel(
-    val root: WrittenNode,
-    private val all: List<WrittenNode.Object>,
-    reached: Int,
-    private val held: List<WrittenNode>,
-) {
+internal class WrittenModel(val root: WrittenNode, private val walked: WalkedNodes, reached: Int) {
     /** Objects reached directly in the primary walk (excluding phase-two held value-class interiors). */
-    val objects: List<WrittenNode.Object> = all.subList(0, reached)
+    val objects: List<WrittenNode.Object> by lazy { List(reached, walked::objectAt) }
 
     /** The object [bean] stands for (from either the primary walk or a phase-two held value-class walk). */
-    fun objectOf(bean: WrittenNode.Bean): WrittenNode.Object = all[bean.ref]
+    fun objectOf(bean: WrittenNode.Bean): WrittenNode.Object = walked.objectAt(bean.ref)
 
     /** The object [node] is, through a [WrittenNode.Bean]; null for a node of another kind. */
     fun objectOf(node: WrittenNode): WrittenNode.Object? = when (node) {
@@ -53,7 +56,14 @@ internal class WrittenModel(
 
     /** The held node at [node]'s place when [node] is a [WrittenNode.Declared] with a phase-two [WrittenNode.Declared.ref]. */
     fun heldAt(node: WrittenNode): WrittenNode =
-        (node as? WrittenNode.Declared)?.ref?.let(held::get) ?: node
+        (node as? WrittenNode.Declared)?.ref?.let(walked::heldAt) ?: node
+
+    /**
+     * The node of [value], walked now if nothing asked for it before: what a [WrittenNode.Declared] is written as
+     * ([WrittenNode.Declared.written]), or a value of an object's any-getter or any-setter. No object met in it joins
+     * [objects].
+     */
+    fun laterAt(value: WrittenNode.Later): WrittenNode = walked.laterAt(value.ref)
 
     /** Whether [node] (or its phase-two held node) is skipped by [declared] class overrides. */
     fun isDeclared(node: WrittenNode, declared: Set<String>): Boolean {
@@ -115,6 +125,10 @@ internal class WrittenModel(
 internal class WrittenModels {
     private val models = ConcurrentHashMap<Walked, WrittenModel>()
 
+    /** The one walk of the types asked as declared ([asDeclared]), which walks what they share once. */
+    private val declaredWalk by lazy { WrittenModelWalk(StateJson.mapper, StateJson.mapper) }
+    private val declared = HashMap<JavaType, WrittenModel>()
+
     /** [root]'s model as [writer] writes it and [reader] reads it, walked once in this run. */
     fun of(root: Class<*>, writer: JsonMapper = StateJson.mapper, reader: JsonMapper = writer): WrittenModel =
         of(writer.constructType(root), writer, reader)
@@ -123,8 +137,29 @@ internal class WrittenModels {
     fun of(root: JavaType, writer: JsonMapper, reader: JsonMapper): WrittenModel =
         models.computeIfAbsent(Walked(root, writer, reader)) { WrittenModel.of(root, writer, reader) }
 
+    /**
+     * [type] by the serializer Wow's state mapper has of the type itself, where no property that holds it says
+     * otherwise and no value's class is asked: an abstract type is the object of its own accessors, a polymorphic one
+     * without its type id. A rule that goes from type to type by the paths they stand at reads each so
+     * ([WrittenPlaces]).
+     */
+    fun asDeclared(type: JavaType): WrittenModel =
+        synchronized(declaredWalk) { declared.getOrPut(type) { declaredWalk.declared(type) } }
+
     /** A root and its mappers; `JsonMapper` keeps `Object`'s equality, so its mappers are equal as the same instances. */
     private data class Walked(val root: JavaType, val writer: JsonMapper, val reader: JsonMapper)
+}
+
+/** What the nodes of a model refer to by an index, as the walk that made them has it. */
+internal interface WalkedNodes {
+    /** The object of the index [ref] ([WrittenNode.Bean.ref]). */
+    fun objectAt(ref: Int): WrittenNode.Object
+
+    /** The held node of the index [ref] ([WrittenNode.Declared.ref]). */
+    fun heldAt(ref: Int): WrittenNode
+
+    /** The node of the index [ref] that is walked when it is first asked for ([WrittenNode.Later.ref]). */
+    fun laterAt(ref: Int): WrittenNode
 }
 
 /** A node of what Wow's JSON writes, of its [type]. */
@@ -139,7 +174,9 @@ internal sealed interface WrittenNode {
      * deserializer, a converter or a delegating creator of its own, which reads it whole); [shapes] the shapes its
      * writer's or reader's state shows that no node kind tells: an object identity, a filter, an array shape, a
      * managed reference's back side. [convertedFrom] is the class a converter of its class's own reads it from, by the
-     * properties of that one, before the converter runs; null for any other reader.
+     * properties of that one, before the converter runs; null for any other reader. [anyGetterValue] is a value of its
+     * any-getter's map, as the writer writes it, and [anySetterValue] one its any-setter takes, as the writer writes one
+     * of that type, each null for none; [appendedTypes] the declared type of each name [open] appends.
      */
     data class Object(
         override val type: JavaType,
@@ -152,6 +189,9 @@ internal sealed interface WrittenNode {
         val holderWriteIgnored: Set<String> = emptySet(),
         val holderIncluded: Set<String>? = null,
         val convertedFrom: JavaType? = null,
+        val anyGetterValue: Later? = null,
+        val anySetterValue: Later? = null,
+        val appendedTypes: kotlin.collections.Map<String, JavaType> = emptyMap(),
     ) : WrittenNode {
         /** Whether its reader reads it property by property (false for delegating/scalar/custom/unreadable). */
         val readsProperties: Boolean get() = readerKind == ReaderKind.PROPERTIES
@@ -174,21 +214,28 @@ internal sealed interface WrittenNode {
      * none: not read, read as an unwrapped value no member of the reader reads, or a custom `ValueInstantiator` creator
      * property with no backing member), and the [node] of its value.
      * [written] whether the writer writes it, [read] how the reader reads it (null for not at all) and [required]
-     * whether the reader requires it; [suppressed] the values it is not written for; [contentSuppressed] the container
-     * or reference content values it is not written for (`@JsonInclude(content = ...)`); [unwrapped] the prefix and
-     * suffix its `@JsonUnwrapped` gives, when it is unwrapped, its [node] then the object written in its owner's place
-     * under the names written there ([WrittenModel.writtenOf] places them), or, for a value only read, read there (a
-     * write-only one, which nothing places); [ownSerializer] the class of the serializer it is written by when that is
-     * not the one its value's type has (a property's `@JsonSerialize` or `@JsonFormat`, a module's choice); [sensitive]
-     * whether it carries `@Sensitive`, itself, through an annotation class or on its value's class; [writeOnlyMark]
-     * whether a member Jackson holds for it says `WRITE_ONLY`; [setAgain] whether a creator reads it as a Kotlin `var`
+     * whether the reader requires it; [suppressed] the values it is not written for, by its own `@JsonInclude` or its
+     * class's: as the writer has it, or, where the writer never writes it ([writeOnly]), as the mapper that sends a
+     * command has it ([CommandBodyJson][me.ahoo.wow.spi.json.CommandBodyJson]), the only one that writes it;
+     * [contentSuppressed] the container or reference content values it is not written for
+     * (`@JsonInclude(content = ...)`); [unwrapped] the prefix and suffix its `@JsonUnwrapped` gives, when it is
+     * unwrapped, its [node] then the object written in its owner's place under the names written there
+     * ([WrittenModel.writtenOf] places them), or, for a value only read, read there (a write-only one, which nothing
+     * places); [ownSerializer] the class of the serializer it is written by when that is not the one its value's type
+     * has (a property's `@JsonSerialize` or `@JsonFormat`, a module's choice); [sensitive] whether it carries
+     * `@Sensitive`, itself, through an annotation class or on its value's class; [writeOnlyMark] whether a member
+     * Jackson holds for it says `WRITE_ONLY`; [setAgain] whether a creator reads it as a Kotlin `var`
      * whose setter Jackson reads, and Wow's JSON writes, under another name, which sets the value again once the
      * constructor has run (#9143); [nullHandling] how the reader handles a JSON `null` for the property;
      * [contentNullHandling] how the reader handles a JSON `null` element or map value (`@JsonSetter(contentNulls = ...)`);
      * [readWhole] whether the property names a deserializer or a converter of its own, for its value or its elements,
      * and [convertedFrom] the type the converter reads first;
      * [shapes] the shapes its writer's or reader's state shows: a rename, an inclusion, an access, a view, a managed
-     * reference.
+     * reference. [owner] is the class whose object it is of; [accessor] the member the writer reads its value from,
+     * with the annotations Jackson merges on it (null for one not written); [members] every member Jackson holds for
+     * it, to write it or to read it; [aliases] the other names it is read under (`@JsonAlias`); [format] the format its
+     * `@JsonFormat`, or the writer's own for its value's class, gives it when that sets a shape or a pattern (null
+     * otherwise); [parameter] the creator's parameter it is read by, null for none.
      */
     data class Property(
         val name: String,
@@ -213,10 +260,53 @@ internal sealed interface WrittenNode {
         val backReference: Boolean = false,
         val readWhole: Boolean = false,
         val convertedFrom: JavaType? = null,
+        val owner: Class<*>? = null,
+        val accessor: AnnotatedMember? = null,
+        val members: List<AnnotatedMember> = emptyList(),
+        val aliases: Set<String> = emptySet(),
+        val format: JsonFormat.Value? = null,
+        val parameter: CreatorParameter? = null,
     ) {
         /** Whether the reader reads it and the writer writes none of it. */
         val writeOnly: Boolean get() = read != null && !written
+
+        /**
+         * Its Kotlin type as [owner] holds it, which says of the value and of each type argument whether it takes null:
+         * what [owner] binds a supertype's type parameter to stands in that one's place (`String?` for the `value` of a
+         * `Box<String?>`), and a type parameter of [owner] itself stays one. Its creator's parameter's where no property
+         * of a Kotlin class is behind it; null for a Java class's.
+         */
+        val kotlinType: KType? by lazy {
+            owner?.let { holder ->
+                members.firstNotNullOfOrNull { held -> KotlinMembers.boundTypeOf(holder, held.member) }
+            } ?: parameter?.kotlin?.type
+        }
     }
+
+    /** The [parameter] of a creator that the reader reads a property by, [required] as Jackson marks it. */
+    data class CreatorParameter(val parameter: AnnotatedParameter, val required: Boolean) {
+        /**
+         * The parameter of the Kotlin function it is one of ([KotlinCreators.parameterOf]); null for a Java class's,
+         * whose creators the Kotlin module does not read.
+         */
+        val kotlin: KParameter? by lazy {
+            parameter.takeIf { it.declaringClass.isAnnotationPresent(Metadata::class.java) }
+                ?.let { attempt { KotlinCreators.parameterOf(it) } }
+        }
+
+        /** Whether it has a default, which the Kotlin module gives it when a body leaves the property out. */
+        val hasDefault: Boolean get() = kotlin?.isOptional == true
+
+        /** Whether it takes null: a Kotlin one as its type says, a Java one unless it is a primitive. */
+        val takesNull: Boolean
+            get() = kotlin?.let { KotlinMembers.takesNull(it.type) } ?: !parameter.rawType.isPrimitive
+    }
+
+    /**
+     * A value of [type] that is no place of the model's own, its node walked when it is first asked for by its [ref]
+     * ([WrittenModel.laterAt]): walking a model neither pays for it nor fails on it.
+     */
+    data class Later(val type: JavaType, val ref: Int)
 
     /** How the reader treats a JSON `null` for a property: sets it ([SET]), skips it ([SKIP]), or coerces to empty ([AS_EMPTY]). */
     enum class NullHandling { SET, SKIP, AS_EMPTY }
@@ -335,7 +425,9 @@ internal sealed interface WrittenNode {
      * holds, which Wow's JSON writes in its place; null for any other value. [ref] indexes [WrittenModel]'s phase-two
      * held nodes when Wow's JSON writes the value class as what it holds at this place (#11248); [honorsOwnOverride]
      * is true when a class-level `schemaOverrides` entry for [type] applies at this place (boxed container value
-     * classes, unlike unboxed properties whose schema generator sees the held type).
+     * classes, unlike unboxed properties whose schema generator sees the held type). [written] is the value written in
+     * its place: what the `@JsonValue` member gives, what a value class holds, or what the converter gives; null for a
+     * serializer or a deserializer of its own, which tells of none. [by] says who writes it.
      */
     data class Declared(
         override val type: JavaType,
@@ -343,7 +435,17 @@ internal sealed interface WrittenNode {
         val held: JavaType? = null,
         val ref: Int? = null,
         val honorsOwnOverride: Boolean = false,
+        val written: Later? = null,
+        val by: DeclaredBy = DeclaredBy.OWN,
     ) : WrittenNode
+
+    /**
+     * Who writes a [Declared] value: Jackson, by its class's `@JsonValue` member ([JSON_VALUE]); Wow's JSON, a value
+     * class as what it holds ([VALUE_CLASS]); the Kotlin module, a value class by its `@JsonValue` function
+     * ([VALUE_FUNCTION]), of which Jackson's own description of what it writes tells nothing; a converter
+     * ([CONVERTER]); or a serializer of the value's own, the value itself among them ([OWN]).
+     */
+    enum class DeclaredBy { JSON_VALUE, VALUE_CLASS, VALUE_FUNCTION, CONVERTER, OWN }
 
     /** A value written by a [serializer] no row classes, or one that cannot be read, [reason] saying which. */
     data class Unknown(override val type: JavaType, val serializer: String, val reason: String) : WrittenNode {

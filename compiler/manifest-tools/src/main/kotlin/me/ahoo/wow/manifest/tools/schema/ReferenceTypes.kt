@@ -19,6 +19,7 @@ import com.github.victools.jsonschema.generator.MemberScope
 import com.github.victools.jsonschema.generator.Option
 import com.github.victools.jsonschema.generator.SchemaGenerationContext
 import com.github.victools.jsonschema.generator.SchemaGeneratorConfigBuilder
+import me.ahoo.wow.manifest.tools.model.KotlinMembers
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.JavaType
 import tools.jackson.databind.JsonNode

@@ -19,7 +19,9 @@ import com.github.victools.jsonschema.generator.CustomPropertyDefinitionProvider
 import com.github.victools.jsonschema.generator.MemberScope
 import com.github.victools.jsonschema.generator.impl.module.SimpleTypeModule
 import me.ahoo.wow.manifest.tools.codegen.StateViewSources
-import me.ahoo.wow.manifest.tools.probe.WrittenShapes
+import me.ahoo.wow.manifest.tools.model.KotlinMembers
+import me.ahoo.wow.manifest.tools.model.WireScalars
+import me.ahoo.wow.manifest.tools.model.WrittenShapes
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
 
@@ -43,11 +45,11 @@ internal object WireTypes {
     const val FORMAT = "format"
     const val UNIQUE_ITEMS = "uniqueItems"
 
-    private const val INT32 = "int32"
-    private const val INT64 = "int64"
-    private const val FLOAT = "float"
-    private const val BIGINT = "bigint"
-    private const val DECIMAL = "decimal"
+    private const val INT32 = WireScalars.INT32
+    private const val INT64 = WireScalars.INT64
+    private const val FLOAT = WireScalars.FLOAT
+    private const val BIGINT = WireScalars.BIGINT
+    private const val DECIMAL = WireScalars.DECIMAL
 
     /** The width formats that tell an `integer` schema's range (`int32`, `int64`, `bigint`). */
     val INTEGER_FORMATS: Set<String> = setOf(INT32, INT64, BIGINT)
@@ -71,96 +73,31 @@ internal object WireTypes {
     private const val UINT64 = "uint64"
     private const val TYPE = "type"
     private const val NULL_TYPE = "null"
-    private const val DATE_TIME = "date-time"
-    private const val DATE = "date"
-    private const val TIME = "time"
-    private const val DURATION = "duration"
-    private const val UUID = "uuid"
-    private const val URI = "uri"
-    private const val BYTE = "byte"
+    private const val DATE_TIME = WireScalars.DATE_TIME
+    private const val DATE = WireScalars.DATE
+    private const val TIME = WireScalars.TIME
+    private const val DURATION = WireScalars.DURATION
+    private const val UUID = WireScalars.UUID
+    private const val URI = WireScalars.URI
+    private const val BYTE = WireScalars.BYTE
 
     /** A schema's JSON type of a scalar value. */
-    enum class JsonType(val keyword: String) {
-        STRING("string"),
-        INTEGER("integer"),
-        NUMBER("number"),
-        BOOLEAN("boolean"),
-    }
+    typealias JsonType = WireScalars.JsonType
 
-    /** How Wow's JSON writes a value of a platform class: a scalar of [type], told apart by its [format] if any. */
-    data class Scalar(val type: JsonType, val format: String? = null)
-
-    private val INT32_SCALAR = Scalar(JsonType.INTEGER, INT32)
-    private val INT64_SCALAR = Scalar(JsonType.INTEGER, INT64)
-    private val BIGINT_SCALAR = Scalar(JsonType.INTEGER, BIGINT)
-    private val STRING_SCALAR = Scalar(JsonType.STRING)
-    private val BOOLEAN_SCALAR = Scalar(JsonType.BOOLEAN)
+    /** How Wow's JSON writes a value of a platform class: a scalar of `type`, told apart by its `format` if any. */
+    typealias Scalar = WireScalars.Scalar
 
     /**
      * The platform classes a state, a command or an event holds as a scalar, as Wow's JSON (`WowJson`) writes them,
-     * with their schema's type and format: the one place both come from. [SchemaIntrospector] describes each by it
-     * ([module]), ahead of the schema generator's own list, which describes some of them as objects (a `YearMonth` as
-     * `{year, month}`, written `"2026-01"`), and a `Byte` as a string. A class matches by itself, not by a subclass.
-     * `WireScalarsTest` writes a value of each with `WowJson` and compares, so an entry without a value there fails
-     * it, and so does a class written otherwise. Every entry is part of the contract: another platform class written
-     * as a scalar (a `Charset`, an `AtomicLong`, a `Path`) has no entry, and a property holding it is refused
-     * ([SchemaOverrides]), naming it.
+     * with their schema's type and format ([WireScalars.SCALARS]): the one place both come from. [SchemaIntrospector]
+     * describes each by it ([module]), ahead of the schema generator's own list, which describes some of them as
+     * objects (a `YearMonth` as `{year, month}`, written `"2026-01"`), and a `Byte` as a string. A class matches by
+     * itself, not by a subclass. `WireScalarsTest` writes a value of each with `WowJson` and compares, so an entry
+     * without a value there fails it, and so does a class written otherwise. Every entry is part of the contract:
+     * another platform class written as a scalar (a `Charset`, an `AtomicLong`, a `Path`) has no entry, and a property
+     * holding it is refused ([SchemaOverrides]), naming it.
      */
-    val SCALARS: Map<Class<*>, Scalar> = mapOf(
-        Boolean::class.javaPrimitiveType!! to BOOLEAN_SCALAR,
-        java.lang.Boolean::class.java to BOOLEAN_SCALAR,
-        Int::class.javaPrimitiveType!! to INT32_SCALAR,
-        java.lang.Integer::class.java to INT32_SCALAR,
-        Short::class.javaPrimitiveType!! to INT32_SCALAR,
-        java.lang.Short::class.java to INT32_SCALAR,
-        Byte::class.javaPrimitiveType!! to INT32_SCALAR,
-        java.lang.Byte::class.java to INT32_SCALAR,
-        java.time.Year::class.java to INT32_SCALAR,
-        Long::class.javaPrimitiveType!! to INT64_SCALAR,
-        java.lang.Long::class.java to INT64_SCALAR,
-        java.math.BigInteger::class.java to BIGINT_SCALAR,
-        // Kotlin's unsigned numbers, as Wow's JSON writes and reads them: unsigned, each its range ([BOUNDS]).
-        UByte::class.java to INT32_SCALAR,
-        UShort::class.java to INT32_SCALAR,
-        UInt::class.java to INT64_SCALAR,
-        ULong::class.java to BIGINT_SCALAR,
-        Float::class.javaPrimitiveType!! to Scalar(JsonType.NUMBER, FLOAT),
-        java.lang.Float::class.java to Scalar(JsonType.NUMBER, FLOAT),
-        Double::class.javaPrimitiveType!! to Scalar(JsonType.NUMBER),
-        java.lang.Double::class.java to Scalar(JsonType.NUMBER),
-        java.math.BigDecimal::class.java to Scalar(JsonType.NUMBER, DECIMAL),
-        // A Number, which Wow's JSON reads exactly (a Long, a BigInteger or a BigDecimal), as a BigDecimal holds it.
-        Number::class.java to Scalar(JsonType.NUMBER, DECIMAL),
-        java.time.Instant::class.java to Scalar(JsonType.STRING, DATE_TIME),
-        java.time.OffsetDateTime::class.java to Scalar(JsonType.STRING, DATE_TIME),
-        java.time.ZonedDateTime::class.java to Scalar(JsonType.STRING, DATE_TIME),
-        java.util.Date::class.java to Scalar(JsonType.STRING, DATE_TIME),
-        java.util.Calendar::class.java to Scalar(JsonType.STRING, DATE_TIME),
-        java.time.LocalDate::class.java to Scalar(JsonType.STRING, DATE),
-        java.time.LocalTime::class.java to Scalar(JsonType.STRING, TIME),
-        java.time.OffsetTime::class.java to Scalar(JsonType.STRING, TIME),
-        java.time.Duration::class.java to Scalar(JsonType.STRING, DURATION),
-        java.time.Period::class.java to Scalar(JsonType.STRING, DURATION),
-        // As a `java.time.Duration` is, held as a class: nullable, an element, a map's value ([kotlinDurations]).
-        kotlin.time.Duration::class.java to Scalar(JsonType.STRING, DURATION),
-        java.util.UUID::class.java to Scalar(JsonType.STRING, UUID),
-        java.net.URI::class.java to Scalar(JsonType.STRING, URI),
-        java.net.URL::class.java to Scalar(JsonType.STRING, URI),
-        // A byte array is written as its Base64 text.
-        ByteArray::class.java to Scalar(JsonType.STRING, BYTE),
-    ) + listOf(
-        String::class.java,
-        Char::class.javaPrimitiveType!!,
-        java.lang.Character::class.java,
-        java.time.LocalDateTime::class.java,
-        java.time.YearMonth::class.java,
-        java.time.MonthDay::class.java,
-        java.time.ZoneId::class.java,
-        java.time.ZoneOffset::class.java,
-        java.util.TimeZone::class.java,
-        java.util.Locale::class.java,
-        java.util.Currency::class.java,
-    ).associateWith { STRING_SCALAR }
+    val SCALARS: Map<Class<*>, Scalar> get() = WireScalars.SCALARS
 
     /** The least and the greatest value of a class narrower than its format, which its schema states ([BOUNDS]). */
     data class Bounds(val minimum: Number, val maximum: Number)

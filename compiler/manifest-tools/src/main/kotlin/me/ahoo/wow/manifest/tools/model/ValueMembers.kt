@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-package me.ahoo.wow.manifest.tools.schema
+package me.ahoo.wow.manifest.tools.model
 
 import com.fasterxml.jackson.annotation.JsonValue
 import me.ahoo.wow.api.query.annotation.Sensitive

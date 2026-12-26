@@ -21,6 +21,7 @@ import com.github.victools.jsonschema.generator.SchemaGeneratorGeneralConfigPart
 import com.github.victools.jsonschema.generator.SchemaKeyword
 import com.github.victools.jsonschema.generator.impl.AttributeCollector
 import com.github.victools.jsonschema.module.jackson.JsonUnwrappedDefinitionProvider
+import me.ahoo.wow.manifest.tools.model.ValueMember
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.JsonNode
 

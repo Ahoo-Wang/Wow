@@ -14,9 +14,11 @@
 package me.ahoo.wow.manifest.tools.probe
 
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.tools.model.DescribedClass
+import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.JavaType
-import me.ahoo.wow.manifest.tools.probe.WrittenNode as Node
+import me.ahoo.wow.manifest.tools.model.WrittenNode as Node
 
 /**
  * The build's check that Jackson passes over no name that the Manifest says an event or a command reads, since what the log
@@ -47,13 +49,14 @@ internal object PassedOverNames {
 
     private fun of(owner: Node.Object): List<String> {
         val type = owner.type.rawClass
-        val description = JacksonReads.reading(type, StateJson.mapper)
-        val listed = StateJson.mapper.deserializationConfig().getDefaultPropertyInclusions(type, description.classInfo)
+        val described = DescribedClass(type, StateJson.mapper)
+        val listed = StateJson.mapper.deserializationConfig()
+            .getDefaultPropertyInclusions(type, described.reading.classInfo)
         val lists = listOfNotNull(listed?.included, owner.holderIncluded)
-        val properties = description.findProperties()
+        val properties = described.readProperties
         // Of a record, Jackson describes a property it ignores too, which the model does not hold.
         val ignored = properties.map { it.name }.filter { type.isRecord && owner.property(it) == null }
-        val former = JacksonReads.formerNames(description, StateJson.mapper).flatMap { (property, names) ->
+        val former = described.formerNames().flatMap { (property, names) ->
             val leftOut = names.filter { name -> lists.any { name !in it } }
             leftOut.map { "'$it' of ${type.name}.$property, which an $LIST leaves out: name it there" } +
                 (names - leftOut).intersect(ignored).map {
@@ -61,7 +64,7 @@ internal object PassedOverNames {
                 }
         }
         val any = listOfNotNull("any-setter of ${type.name}".takeIf { owner.anySetter != null && lists.isNotEmpty() }) +
-            properties.filter { holdsMap(it.primaryType) && JacksonReads.listed(it, StateJson.mapper) != null }
+            properties.filter { holdsMap(it.primaryType) && described.listed(it) != null }
                 .map { "map ${type.name}.${it.name}" }
         return former + any.map { "the $it, which gets no name but those of an $LIST: drop the list" }
     }

@@ -14,7 +14,7 @@
 package me.ahoo.wow.manifest.tools
 
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.manifest.tools.schema.KotlinCreators
+import me.ahoo.wow.manifest.tools.model.KotlinCreators
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.introspect.AnnotatedConstructor
 import tools.jackson.databind.introspect.AnnotatedMethod

@@ -16,6 +16,7 @@ package me.ahoo.wow.spi.json
 import com.fasterxml.jackson.annotation.JsonAnyGetter
 import com.fasterxml.jackson.annotation.JsonCreator
 import com.fasterxml.jackson.annotation.JsonIgnore
+import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonValue
 import me.ahoo.test.asserts.assert
@@ -61,6 +62,29 @@ class CommandBodyPropertiesTest {
 
     data class Valued(@get:JsonValue val sku: String)
 
+    /** Write-only properties and one written by both writers, with an inclusion of their own and without. */
+    class Included(val sku: String, val quantity: Int) {
+        @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var pin: String = ""
+
+        @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+        var note: String = ""
+
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
+        var tags: List<String> = emptyList()
+    }
+
+    /** A class whose inclusion is its properties', but for [kept]'s own. */
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    class ClassIncluded(val sku: String, val code: String) {
+        @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+        var pin: String = ""
+
+        @JsonInclude(JsonInclude.Include.ALWAYS)
+        var kept: String = ""
+    }
+
     class Delegated
     @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
     constructor(val sku: String)
@@ -105,4 +129,49 @@ class CommandBodyPropertiesTest {
         val delegated = names(CommandBodyJson.tree(Delegated("s")))
         CommandBodyJson.properties(Delegated::class.java).assert().isEqualTo(delegated)
     }
+
+    @Test
+    fun `the inclusion of each property should say whether the body leaves an empty value out`() {
+        val inclusions = inclusionsOf(Included::class.java)
+        inclusions.keys.assert().containsExactlyInAnyOrder("sku", "quantity", "pin", "note", "tags")
+        inclusions.filterValues { it == JsonInclude.Include.NON_EMPTY }.keys.assert()
+            .containsExactlyInAnyOrder("pin", "tags")
+        // What it says is what the body of an instance holds, each value empty.
+        names(CommandBodyJson.tree(Included("", 0))).assert().containsExactlyInAnyOrder("sku", "quantity", "note")
+    }
+
+    @Test
+    fun `a class's inclusion should be each property's, one the property says otherwise of its own`() {
+        val inclusions = inclusionsOf(ClassIncluded::class.java)
+        inclusions["pin"].assert().isEqualTo(JsonInclude.Include.NON_EMPTY)
+        inclusions["sku"].assert().isEqualTo(JsonInclude.Include.NON_EMPTY)
+        inclusions["kept"].assert().isEqualTo(JsonInclude.Include.ALWAYS)
+        names(CommandBodyJson.tree(ClassIncluded("", ""))).assert().containsExactly("kept")
+    }
+
+    class ConflictingGetters(private val value: String) {
+        @JsonProperty("dup")
+        fun first(): String = value
+
+        @JsonProperty("dup")
+        fun second(): String = value
+    }
+
+    @Test
+    fun `a class no bean serializer writes should have no inclusions`() {
+        listOf(Code::class.java, OwnWritten::class.java, Valued::class.java, String::class.java).forEach { type ->
+            inclusionsOf(type).assert().describedAs(type.simpleName).isEmpty()
+        }
+    }
+
+    @Test
+    fun `a failing serializer lookup should clear caches and leave subsequent lookups healthy`() {
+        org.junit.jupiter.api.assertThrows<RuntimeException> {
+            inclusionsOf(ConflictingGetters::class.java)
+        }
+        inclusionsOf(Included::class.java)["pin"].assert().isEqualTo(JsonInclude.Include.NON_EMPTY)
+    }
+
+    private fun inclusionsOf(type: Class<*>): Map<String, JsonInclude.Include> =
+        CommandBodyJson.inclusions(WowJson.mapper.constructType(type)).mapValues { it.value.valueInclusion }
 }

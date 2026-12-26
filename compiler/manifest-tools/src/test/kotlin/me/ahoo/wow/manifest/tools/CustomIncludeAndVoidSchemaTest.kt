@@ -34,8 +34,8 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.Manifest.Companion.schemaRef
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.tools.compat.SchemaReferences
+import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.probe.WrittenModelRefusals
-import me.ahoo.wow.manifest.tools.probe.WrittenModels
 import me.ahoo.wow.manifest.tools.schema.Requiredness
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import org.junit.jupiter.api.Test
@@ -369,11 +369,11 @@ class CustomIncludeAndVoidSchemaTest {
 
     @Test
     fun `Requiredness respects split-accessor suppression and treats write-only, ignored, or non-object members as unsuppressed`() {
-        val requiredness = Requiredness()
+        val requiredness = Requiredness(WrittenModels())
         // Split field/getter wire name: @JsonInclude(NON_EMPTY) on the getter suppresses the wire property, keeping it optional.
         requiredness.required(fieldOf(CiSplitAccessorState::class.java, "label")).assert().isFalse()
 
-        // Write-only class-body property is not suppressed by Jackson's writer inclusion rules (required = true).
+        // A write-only class-body property no @JsonInclude stands on is in every command's body (required = true).
         requiredness.required(fieldOf(CiWriteOnlyBodyState::class.java, "internalToken")).assert().isTrue()
 
         // Non-object (@JsonValue) holder has no WrittenNode.Object, so class-body field and computed getter are unsuppressed.

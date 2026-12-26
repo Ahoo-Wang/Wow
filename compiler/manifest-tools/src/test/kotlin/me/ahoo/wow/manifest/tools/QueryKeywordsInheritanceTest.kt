@@ -25,7 +25,7 @@ import me.ahoo.wow.api.query.annotation.Sensitive
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.tools.compat.SchemaCompatibility
-import me.ahoo.wow.manifest.tools.schema.OverriddenMembers
+import me.ahoo.wow.manifest.tools.model.OverriddenMembers
 import me.ahoo.wow.manifest.tools.schema.QueryFieldKeywords
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import org.junit.jupiter.api.Test

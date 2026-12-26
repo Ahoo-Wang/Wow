@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.manifest.tools.schema
 
+import me.ahoo.wow.manifest.tools.model.ValueMember
 import tools.jackson.databind.JsonNode
 import kotlin.reflect.KClass
 import kotlin.reflect.KType

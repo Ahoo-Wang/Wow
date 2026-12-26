@@ -20,10 +20,10 @@ import com.fasterxml.jackson.annotation.JsonUnwrapped
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.annotation.Sensitive
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
-import me.ahoo.wow.manifest.tools.probe.WrittenModel
+import me.ahoo.wow.manifest.tools.model.WrittenModel
+import me.ahoo.wow.manifest.tools.model.WrittenModels
+import me.ahoo.wow.manifest.tools.model.WrittenNode
 import me.ahoo.wow.manifest.tools.probe.WrittenModelRefusals
-import me.ahoo.wow.manifest.tools.probe.WrittenModels
-import me.ahoo.wow.manifest.tools.probe.WrittenNode
 import me.ahoo.wow.manifest.tools.probe.WrittenSchemaParity
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import me.ahoo.wow.manifest.tools.schema.UnsignedValueClasses
@@ -165,7 +165,7 @@ class WrittenSchemaParityTest {
             declared = emptySet(),
             models = models,
         )
-        UnsignedValueClasses.refuse(listOf(S4State::class.java))
+        UnsignedValueClasses.refuse(listOf(S4State::class.java), models)
         // Runtime corruption guards (#7724 unsigned value classes) are never bypassed by schemaOverrides.
         assertThrows<IllegalStateException> {
             SchemaIntrospector(

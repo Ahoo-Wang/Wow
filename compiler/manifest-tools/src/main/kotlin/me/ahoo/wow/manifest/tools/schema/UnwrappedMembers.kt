@@ -24,7 +24,9 @@ import com.github.victools.jsonschema.generator.SchemaGenerationContext
 import com.github.victools.jsonschema.generator.SchemaGeneratorGeneralConfigPart
 import com.github.victools.jsonschema.generator.SchemaKeyword
 import com.github.victools.jsonschema.module.jackson.JsonUnwrappedDefinitionProvider
-import me.ahoo.wow.manifest.tools.probe.WrittenModels
+import me.ahoo.wow.manifest.tools.model.KotlinMembers
+import me.ahoo.wow.manifest.tools.model.ValueMember
+import me.ahoo.wow.manifest.tools.model.WrittenModels
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ArrayNode
 import tools.jackson.databind.node.ObjectNode

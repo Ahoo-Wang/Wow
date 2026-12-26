@@ -16,7 +16,7 @@ package me.ahoo.wow.manifest.tools.schema
 import com.fasterxml.classmate.ResolvedType
 import com.fasterxml.classmate.TypeBindings
 import com.fasterxml.classmate.TypeResolver
-import me.ahoo.wow.manifest.tools.probe.WrittenProperties
+import me.ahoo.wow.manifest.tools.model.DeclaredProperties
 import tools.jackson.databind.BeanDescription
 import java.lang.reflect.AnnotatedElement
 import java.lang.reflect.Field
@@ -35,7 +35,7 @@ import java.lang.reflect.WildcardType
  *
  * An any-getter is read for each use of its class, its map's type resolved with the type arguments of that use (a
  * `Box<T>` whose map holds `T`, used as `Box<Iban>`), a use whose arguments differ only in taking null read once, and
- * only where Wow's writer writes its entries ([WrittenProperties.anyGetterPlace]): not a map class's, nor one of a class
+ * only where Wow's writer writes its entries ([DeclaredProperties.anyGetterPlace]): not a map class's, nor one of a class
  * written by a serializer of its own. It is named as the writer names it: its property, or its method's name.
  *
  * The map is read exactly as a property of its type is. Its values' sensitive value type, a map among them keyed by one,

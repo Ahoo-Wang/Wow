@@ -14,7 +14,8 @@
 package me.ahoo.wow.manifest.tools.schema
 
 import com.fasterxml.jackson.annotation.JsonFormat
-import me.ahoo.wow.manifest.tools.probe.WrittenTypes
+import me.ahoo.wow.manifest.tools.model.WrittenModels
+import me.ahoo.wow.manifest.tools.model.WrittenPlaces
 import me.ahoo.wow.manifest.tools.schema.WireTypes.JsonType
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.JsonNode
@@ -215,8 +216,12 @@ internal object FormatShapes {
      * describes it ([problemOf]), each named by its path and its class; a class or a property whose schema the module
      * declares ([declared], the keys of `wow { schemaOverrides }`) is not looked into.
      */
-    fun problems(roots: Collection<Class<*>>, declared: Set<String>): List<String> = buildList {
-        val walk = WrittenTypes { step ->
+    fun problems(
+        roots: Collection<Class<*>>,
+        declared: Set<String>,
+        models: WrittenModels,
+    ): List<String> = buildList {
+        val walk = WrittenPlaces(models) { step ->
             (step.type.name in declared || step.property in declared).also { skipped ->
                 val problem = formatOf(step.type, step.format)?.takeUnless { skipped }?.let { problemOf(step.type, it) }
                 problem?.let { add("${step.path} (${step.type.name}): $it") }

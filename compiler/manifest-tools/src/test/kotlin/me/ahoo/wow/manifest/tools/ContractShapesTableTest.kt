@@ -19,7 +19,7 @@ import me.ahoo.wow.compiler.model.symbol.AnnotationKind
 import me.ahoo.wow.compiler.model.symbol.JacksonAnnotationKinds
 import me.ahoo.wow.compiler.model.symbol.JacksonLeafTypes
 import me.ahoo.wow.manifest.ContractShapes.Shape
-import me.ahoo.wow.manifest.tools.probe.WrittenShapes
+import me.ahoo.wow.manifest.tools.model.WrittenShapes
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.ObjectMapper
 import tools.jackson.databind.annotation.JsonSerialize

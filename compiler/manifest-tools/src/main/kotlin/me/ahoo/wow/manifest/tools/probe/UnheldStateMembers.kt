@@ -15,6 +15,14 @@ package me.ahoo.wow.manifest.tools.probe
 
 import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.tools.model.WrittenModel
+import me.ahoo.wow.manifest.tools.model.WrittenModels
+import me.ahoo.wow.manifest.tools.model.WrittenShapes
+import me.ahoo.wow.manifest.tools.model.attempt
+import me.ahoo.wow.manifest.tools.model.isAnyGetterOf
+import me.ahoo.wow.manifest.tools.model.isReadByBuilder
+import me.ahoo.wow.manifest.tools.model.isReadOnlyMarked
+import me.ahoo.wow.manifest.tools.model.membersOf
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.BeanDescription
 import tools.jackson.databind.DeserializationContext
@@ -31,7 +39,7 @@ import kotlin.reflect.full.declaredMemberProperties
 import kotlin.reflect.jvm.javaField
 import kotlin.reflect.jvm.javaGetter
 import kotlin.reflect.jvm.javaSetter
-import me.ahoo.wow.manifest.tools.probe.WrittenNode as Node
+import me.ahoo.wow.manifest.tools.model.WrittenNode as Node
 
 /**
  * The build's check that a value a state's sourcing functions can assign, which the member itself declares Wow's JSON

@@ -20,10 +20,13 @@ import com.github.victools.jsonschema.generator.Option
 import com.github.victools.jsonschema.generator.SchemaGeneratorConfigBuilder
 import com.github.victools.jsonschema.module.jackson.JacksonOption
 import com.github.victools.jsonschema.module.jackson.JacksonSchemaModule
-import me.ahoo.wow.manifest.tools.probe.WrittenProperties
+import me.ahoo.wow.manifest.tools.model.DeclaredProperties
+import me.ahoo.wow.manifest.tools.model.DescribedClass
+import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.introspect.BeanPropertyDefinition
 import java.lang.reflect.Modifier
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The Jackson module, also taking a property's name from Jackson's own view of the bean, keeping, of the
@@ -36,6 +39,7 @@ internal class JacksonNames(
     private val anyGetters: AnyGetterValues,
     private val marks: WriteOnlyMarks,
     private val leftOut: Set<String>,
+    models: WrittenModels,
     vararg options: JacksonOption,
 ) : JacksonSchemaModule(*options) {
     override fun applyToConfigBuilder(builder: SchemaGeneratorConfigBuilder) {
@@ -65,7 +69,10 @@ internal class JacksonNames(
     }
 
     /** What Wow's JSON writes of each class ([StateJson.mapper]). */
-    private val written = WrittenProperties()
+    private val written = DeclaredProperties(models)
+
+    /** Jackson's descriptions of each class as Wow's JSON reads and writes it, for write-only property names. */
+    private val describedClasses = ConcurrentHashMap<Class<*>, DescribedClass>()
 
     /**
      * The property Jackson writes by [method], a getter with no field behind it: a computed property, such as a
@@ -165,9 +172,11 @@ internal class JacksonNames(
         }
         if (member is FieldScope) {
             val described = member.declaringTypeMembers.allTypesAndOverrides().first().type
+            val erased = described.erasedType
             val matches = getBeanDescriptionForClass(described).findProperties()
                 .filter { it.internalName == member.declaredName || it.field?.name == member.declaredName }
-            val property = matches.firstOrNull { it.name in written.names(described.erasedType) }
+            val property = matches.firstOrNull { it.name in written.names(erased) }
+                ?: describedClasses.computeIfAbsent(erased, ::DescribedClass).readPropertyFor(member.declaredName)
                 ?: matches.firstOrNull()
             if (property != null) {
                 return property.name.takeIf { it != member.declaredName }

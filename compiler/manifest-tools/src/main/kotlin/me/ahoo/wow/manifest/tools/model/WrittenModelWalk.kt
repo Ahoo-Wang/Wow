@@ -1,0 +1,275 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.manifest.tools.model
+
+import me.ahoo.wow.manifest.ContractShapes.Shape
+import tools.jackson.databind.BeanProperty
+import tools.jackson.databind.JavaType
+import tools.jackson.databind.ValueSerializer
+import tools.jackson.databind.introspect.AnnotatedMember
+import tools.jackson.databind.json.JsonMapper
+import tools.jackson.databind.jsontype.TypeSerializer
+import tools.jackson.databind.ser.bean.BeanSerializerBase
+import tools.jackson.databind.ser.jackson.JacksonSerializableSerializer
+import tools.jackson.databind.ser.jackson.JsonValueSerializer
+import tools.jackson.databind.ser.jdk.EnumSerializer
+import tools.jackson.databind.ser.std.ReferenceTypeSerializer
+import tools.jackson.databind.ser.std.StdContainerSerializer
+import tools.jackson.databind.ser.std.StdConvertingSerializer
+import me.ahoo.wow.manifest.tools.model.WrittenNode as Node
+
+/**
+ * The one walk of what a writer writes and a reader reads of a type, the serializers and deserializers they build
+ * (the H7 probe's calls, #7812), into a [WrittenModel]. A node is classed by its serializer's class where nothing else
+ * tells ([WrittenShapes.SERIALIZERS]): a converter's by what it converts to, a class that serializes itself by whether
+ * it is a tree. The shapes no class tells ([WrittenShapes.UNCLASSED]) are read from the writers' and the readers'
+ * state. An object is [WrittenObjectWalk]'s, its properties [WrittenPropertyWalk]'s and a value of several classes
+ * [WrittenUnionWalk]'s, which all go on by [nodeOf].
+ *
+ * One walk makes the model of one root ([model]), or of every type asked as declared ([declared]), which share the
+ * objects they meet. It answers what the nodes refer to for as long as a model of it is used ([WalkedNodes]).
+ */
+internal class WrittenModelWalk(writer: JsonMapper, reader: JsonMapper) : WalkedNodes {
+    private val scope = WalkScope(writer, reader)
+    private val writing = scope.writing
+    private val heldValues = scope.heldValues
+    private val unions = WrittenUnionWalk(scope, this)
+    private val objects = WrittenObjectWalk(scope, this)
+
+    /** The model of [root], as a value of it is written at the root of a JSON text. */
+    fun model(root: JavaType): WrittenModel =
+        modelOf(nodeOf(root, attempt { writing.findTypeSerializer(root) }, null, null))
+
+    /** The model of [type] by its own serializer, whatever class a value of it is and whatever type id it has. */
+    fun declared(type: JavaType): WrittenModel = modelOf(nodeOf(type, null, null, null, static = true))
+
+    private fun modelOf(root: Node): WrittenModel {
+        val reached = objects.size
+        heldValues.walkQueued()
+        return WrittenModel(root, this, reached)
+    }
+
+    override fun objectAt(ref: Int): Node.Object = objects.objectAt(ref)
+
+    override fun heldAt(ref: Int): Node = heldValues.nodeAt(ref)
+
+    @Synchronized
+    override fun laterAt(ref: Int): Node = scope.laterValues.nodeAt(ref).also { heldValues.walkQueued() }
+
+    /** [type] as written: by [serializer], [typed] type id, [property]/[holder] context, and [static] typing. */
+    fun nodeOf(
+        type: JavaType,
+        typed: TypeSerializer?,
+        property: BeanProperty?,
+        serializer: ValueSerializer<*>?,
+        holder: JavaType? = null,
+        static: Boolean = false,
+        readProperty: BeanProperty? = null,
+        readMembers: List<AnnotatedMember> = emptyList(),
+        checkMapKey: Boolean = true,
+    ): Node {
+        // Each branch written by the property's own serializer (or declared type's under static typing, #8096 item 3).
+        if (typed != null) return unions.unionOf(type, typed, property, serializer, static, readProperty)
+        // Written as its runtime class, unless the property gave it a serializer of its own.
+        val open = scope.hierarchies.isOpen(type) && (serializer == null || unions.isPlain(serializer, type))
+        if (open) unions.openUnionOf(type, property, holder, static, readProperty)?.let { return it }
+        // Stop before Jackson builds infinitely deep generic types (unless the property uses its own serializer).
+        if (scope.growing.isGrowing(type.rawClass) && WrittenModelWalkHelpers.goesOn(serializer)) {
+            return Node.Unknown(type, "", Node.Unknown.GROWING)
+        }
+        // Contextual, as the writer writes a value: a class's own format (an array's shape) applies.
+        val found = serializer ?: scope.lookups.found(type, property, content = true)
+            ?: return Node.Unknown(type, "", scope.lookups.refusedFor(type, property))
+        // Not the abstract type's own getters: the writer writes each value as its own class, which none names.
+        if (open && !static && found is BeanSerializerBase) {
+            return Node.Unknown(type, found.javaClass.name, "an abstract type no subtype of which is named")
+        }
+        return classed(type, found, property, holder, readProperty, readMembers, checkMapKey)
+    }
+
+    /**
+     * The value of [type] that is written, or taken, where the model has no place of its own for it, walked when it is
+     * first asked for: by the [serializer] the writer has for it as [type], or by the one it finds, with its type id.
+     */
+    fun laterOf(type: JavaType, serializer: ValueSerializer<*>? = null): Node.Later =
+        scope.laterValues.of(type, serializer) {
+            val typed = if (serializer == null) scope.typeSerializerOf(type, null) else null
+            nodeOf(type, typed, null, serializer, static = serializer != null)
+        }
+
+    private fun classed(
+        type: JavaType,
+        serializer: ValueSerializer<*>,
+        property: BeanProperty?,
+        holder: JavaType?,
+        readProperty: BeanProperty?,
+        readMembers: List<AnnotatedMember>,
+        checkMapKey: Boolean,
+    ): Node = when (serializer) {
+        is BeanSerializerBase -> objects.beanOf(type, serializer, property, holder, readProperty)
+        is StdConvertingSerializer -> convertedOf(type, serializer, property, readProperty, readMembers, checkMapKey)
+        is JacksonSerializableSerializer -> WrittenModelWalkHelpers.selfWrittenOf(type)
+        // An enumeration's constants, by its names or a scalar `@JsonValue`; any other `@JsonValue` is its own value.
+        is JsonValueSerializer, is EnumSerializer ->
+            WrittenModelWalkHelpers.enumValuesOf(scope.writer, writing, type, serializer)?.let { Node.Enum(type, it) }
+                ?: jsonValueOf(type)
+        else -> rowedOf(type, serializer, property, readProperty, readMembers, checkMapKey)
+    }
+
+    /** A value written as what its class's `@JsonValue` member gives. */
+    private fun jsonValueOf(type: JavaType): Node {
+        val given = attempt { ValueClassTypes(writing.typeFactory).memberOf(type) }
+        return Node.Declared(
+            type,
+            "its @JsonValue",
+            written = given?.let { laterOf(it) },
+            by = Node.DeclaredBy.JSON_VALUE
+        )
+    }
+
+    private fun convertedOf(
+        type: JavaType,
+        serializer: StdConvertingSerializer,
+        property: BeanProperty?,
+        readProperty: BeanProperty?,
+        readMembers: List<AnnotatedMember>,
+        checkMapKey: Boolean,
+    ): Node {
+        val base = WrittenModelWalkHelpers.convertedOf(writing, type, serializer)
+        if (base !is Node.Declared) return base
+        val target = attempt { serializer.converter.getOutputType(writing.typeFactory) }
+        // The converter's own serializer of what it gives, which it found by the type it says it gives.
+        val declared = base.copy(written = target?.let { laterOf(it, serializer.delegatee) })
+        if (declared.held == null || !heldValues.isConvertedHeld(serializer)) return declared
+        val place = HeldValues.Place(type, property?.member, readProperty?.member, typed = false, checkMapKey)
+        val ref = heldValues.refAt(place) {
+            val found = scope.lookups.found(type, property, content = true)
+            nodeOf(type, null, property, found, null, false, readProperty, readMembers, checkMapKey)
+        }
+        return declared.copy(ref = ref)
+    }
+
+    /** A value its serializer's class alone classes, by the serializer's row. */
+    private fun rowedOf(
+        type: JavaType,
+        serializer: ValueSerializer<*>,
+        property: BeanProperty?,
+        readProperty: BeanProperty?,
+        readMembers: List<AnnotatedMember>,
+        checkMapKey: Boolean,
+    ): Node {
+        val name = serializer.javaClass.name
+        return when (val shapeOf = WrittenShapes.SERIALIZERS[name]) {
+            Shape.SCALAR -> Node.Scalar(type, name)
+            Shape.CONTAINER -> containerOf(type, serializer, property, readProperty, readMembers, checkMapKey)
+            Shape.REFERENCE -> referenceOf(type, serializer, property, readProperty, checkMapKey)
+            Shape.VALUE -> Node.Declared(type, "its serializer $name")
+            null -> if (name.startsWith(JACKSON)) {
+                Node.Unknown(type, name, "no row classes its serializer")
+            } else {
+                declaredValueOf(type, serializer, checkMapKey)
+            }
+            // The unknown row (a class the writer finds no property of), and a row of no value's place.
+            else -> Node.Unknown(type, name, "its serializer's row is $shapeOf")
+        }
+    }
+
+    private fun declaredValueOf(type: JavaType, serializer: ValueSerializer<*>, checkMapKey: Boolean): Node {
+        val base = WrittenModelWalkHelpers.declaredOf(writing, type, serializer)
+        val declared = base.copy(written = base.held?.let { laterOf(it) })
+        val heldType = heldValues.boxedContainerHeld(type, serializer, declared) ?: return declared
+        val place = HeldValues.Place(heldType, null, null, typed = false, checkMapKey)
+        val ref = heldValues.refAt(place) { nodeOf(heldType, null, null, null, checkMapKey = checkMapKey) }
+        return declared.copy(ref = ref, honorsOwnOverride = true)
+    }
+
+    private fun containerOf(
+        type: JavaType,
+        serializer: ValueSerializer<*>,
+        property: BeanProperty?,
+        readProperty: BeanProperty?,
+        readMembers: List<AnnotatedMember>,
+        checkMapKey: Boolean,
+    ): Node {
+        // None for a content type the writer finds a serializer of as it writes each element, with the property's.
+        val content = (serializer as? StdContainerSerializer<*>)?.contentSerializer
+        val static = isStaticContent(writing, property)
+        fun contentOf(contentType: JavaType) = nodeOf(
+            contentType,
+            scope.typeSerializerOf(contentType, property),
+            property,
+            content,
+            type,
+            static,
+            readProperty = readProperty,
+            checkMapKey = checkMapKey,
+        )
+        return when {
+            // One element written alone is no array: no schema of one describes it.
+            !type.isMapLikeType && scope.lookups.unwrapsSingle(serializer, property) ->
+                Node.Unknown(type, serializer.javaClass.name, "an array written unwrapped when it holds one element")
+            type.isMapLikeType -> Node.Map(
+                type,
+                WrittenModelWalkHelpers.keyOf(scope.writer, writing, type.keyType),
+                contentOf(type.contentType),
+                readableKey = !checkMapKey || scope.lookups.hasKeyReader(type.keyType, readProperty, readMembers),
+            )
+            type.isArrayType || type.isCollectionLikeType -> Node.Array(type, contentOf(type.contentType))
+            Iterable::class.java.isAssignableFrom(type.rawClass) -> {
+                val elem = type.findTypeParameters(Iterable::class.java).firstOrNull()
+                    ?: writing.constructType(Any::class.java)
+                Node.Array(type, contentOf(elem))
+            }
+            else -> Node.Unknown(type, serializer.javaClass.name, "a container's serializer of no container type")
+        }
+    }
+
+    private fun referenceOf(
+        type: JavaType,
+        serializer: ValueSerializer<*>,
+        property: BeanProperty?,
+        readProperty: BeanProperty?,
+        checkMapKey: Boolean,
+    ): Node {
+        // Jackson's type factory gives `Optional`, `AtomicReference` and their subclasses their content type.
+        val content = type.referencedType ?: return Node.Unknown(type, "", "a reference whose content type is not known")
+        val referred = (serializer as? ReferenceTypeSerializer<*>)?.referredType ?: content
+        val contentSerializer = referenceContentSerializer(writing, property)
+        if (contentSerializer == null && isOrderDependentReferenceTyping(writing, content, referred, property)) {
+            return Node.Unknown(
+                type,
+                serializer.javaClass.name,
+                "a reference whose static typing depends on serialization order",
+            )
+        }
+        val static = isStaticReference(writing, referred, property)
+        return Node.Reference(
+            type,
+            nodeOf(
+                content,
+                scope.typeSerializerOf(content, property),
+                property,
+                contentSerializer,
+                type,
+                static,
+                readProperty = readProperty,
+                checkMapKey = checkMapKey,
+            ),
+        )
+    }
+
+    private companion object {
+        const val JACKSON = "tools.jackson."
+    }
+}

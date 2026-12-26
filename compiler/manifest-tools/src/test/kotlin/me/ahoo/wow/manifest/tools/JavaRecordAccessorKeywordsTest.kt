@@ -19,7 +19,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
 /**
- * Holds [me.ahoo.wow.manifest.tools.schema.KotlinMembers.gettersOf] and Java record component annotation handling
+ * Holds [me.ahoo.wow.manifest.tools.model.KotlinMembers.gettersOf] and Java record component annotation handling
  * across explicit accessors, component-site annotations, bean-style getters/interfaces, generic bridges, `@JsonValue`
  * value records, and `@JsonKey` map-key records.
  */

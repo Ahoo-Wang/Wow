@@ -17,7 +17,7 @@ import com.fasterxml.jackson.annotation.JsonProperty
 import com.github.victools.jsonschema.generator.FieldScope
 import com.github.victools.jsonschema.generator.MemberScope
 import me.ahoo.wow.manifest.Manifest
-import me.ahoo.wow.manifest.tools.schema.KotlinMembers
+import me.ahoo.wow.manifest.tools.model.KotlinMembers
 import java.math.BigDecimal
 import java.math.BigInteger
 import kotlin.reflect.KClass

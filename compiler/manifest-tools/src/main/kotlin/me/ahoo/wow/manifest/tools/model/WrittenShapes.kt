@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-package me.ahoo.wow.manifest.tools.probe
+package me.ahoo.wow.manifest.tools.model
 
 import me.ahoo.wow.manifest.ContractShapes.Shape
 
@@ -65,8 +65,8 @@ internal object WrittenShapes {
         // Says how a value class is read, not what is written: read by the check of one that does not read back.
         "${ANNOTATION}JsonCreator" to emptySet(),
         "${ANNOTATION}JsonFormat" to setOf(Shape.SCALAR, Shape.ENUM, Shape.SHAPE_FORMAT),
-        // Read through the introspector (JacksonReads), as the ignorals Jackson finds: the code names them as the outer
-        // classes of the values it reads (JsonIgnoreProperties.Value), which the inventory's scan finds.
+        // Read through the introspector (DescribedClass), as the ignorals Jackson finds: the code names them as the
+        // outer classes of the values it reads (JsonIgnoreProperties.Value), which the inventory's scan finds.
         "${ANNOTATION}JsonIgnoreProperties" to setOf(Shape.IGNORAL),
         // The model's inclusion of a property (WrittenModel) is the writer's JsonInclude.Include: an unclassed shape,
         // read from the writer's state, named as the outer class of the value the walk reads.

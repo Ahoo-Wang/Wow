@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.manifest.tools.probe
 
+import me.ahoo.wow.manifest.tools.model.attempt
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.JavaType
 import tools.jackson.databind.exc.MismatchedInputException
@@ -35,7 +36,7 @@ import kotlin.reflect.full.primaryConstructor
 import kotlin.reflect.jvm.isAccessible
 import java.lang.reflect.Array as JvmArray
 import kotlin.time.Duration as KotlinDuration
-import me.ahoo.wow.manifest.tools.probe.WrittenNode as Node
+import me.ahoo.wow.manifest.tools.model.WrittenNode as Node
 
 /**
  * Probes whether a state member subject to `@JsonInclude` (value or content) suppression or

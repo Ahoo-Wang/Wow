@@ -13,12 +13,15 @@
 
 package me.ahoo.wow.manifest.tools.probe
 
-import me.ahoo.wow.manifest.tools.schema.ValueClassTypes
+import me.ahoo.wow.manifest.tools.model.GrowingTypes
+import me.ahoo.wow.manifest.tools.model.ValueClassTypes
+import me.ahoo.wow.manifest.tools.model.WrittenModel
+import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.JavaType
 import java.util.Collections
 import java.util.IdentityHashMap
-import me.ahoo.wow.manifest.tools.probe.WrittenNode as Node
+import me.ahoo.wow.manifest.tools.model.WrittenNode as Node
 
 /**
  * Finds where what Wow's JSON writes of a type holds one whose type arguments grow at each level ([GrowingTypes]), at

@@ -37,13 +37,13 @@ import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.manifest.schemaClassName
 import me.ahoo.wow.manifest.tools.codegen.StateViewDefaults
 import me.ahoo.wow.manifest.tools.compat.Baseline
+import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.probe.DashNamedProperties
 import me.ahoo.wow.manifest.tools.probe.PassedOverNames
 import me.ahoo.wow.manifest.tools.probe.UnheldEventMembers
 import me.ahoo.wow.manifest.tools.probe.UnheldStateMembers
 import me.ahoo.wow.manifest.tools.probe.UnwrittenReads
 import me.ahoo.wow.manifest.tools.probe.WrittenModelRefusals
-import me.ahoo.wow.manifest.tools.probe.WrittenModels
 import me.ahoo.wow.manifest.tools.probe.WrittenSchemaParity
 import me.ahoo.wow.manifest.tools.probe.WrittenTypeIdParity
 import me.ahoo.wow.spi.SystemCommandGroups
@@ -352,13 +352,13 @@ internal class SchemaIntrospector(
         // the reads it leaves unwritten (#9077). A class only a route reads, as its request, is read by its own names.
         val requestSet = requests.toSet()
         DashNamedProperties.refuse(all.filterNot { it in requestSet && it !in payloads }, models)
-        val held = all.distinct().flatMap(StoredQueryTypes::of)
+        val held = all.distinct().flatMap { StoredQueryTypes.of(it, models) }
         check(held.isEmpty()) { StoredQueryTypes.problem(held) }
-        val rewritten = NestedUnwrapping.problems(payloads)
+        val rewritten = NestedUnwrapping.problems(payloads, models)
         check(rewritten.isEmpty()) { NestedUnwrapping.problem(rewritten) }
-        val unread = ParameterMarks.problems(payloads)
+        val unread = ParameterMarks.problems(payloads, models)
         check(unread.isEmpty()) { ParameterMarks.problem(unread) }
-        UnsignedValueClasses.refuse(payloads)
+        UnsignedValueClasses.refuse(payloads, models)
         UnreadValueClasses.refuse(states + events, commands + requests, responses, models)
         val uncarried = CommandBodyProperties.problems(fragment, types)
         check(uncarried.isEmpty()) { CommandBodyProperties.problem(uncarried) }
@@ -375,9 +375,9 @@ internal class SchemaIntrospector(
         check(unheldEvents.isEmpty()) { UnheldEventMembers.problem(unheldEvents) }
         // A name that the Manifest says an event or a command reads, which Jackson passes over (#10338).
         PassedOverNames.refuse(fragment, types, models)
-        val unknowable = PolymorphicTypes.problems(all, declaredOverrides)
+        val unknowable = PolymorphicTypes.problems(all, declaredOverrides, models)
         check(unknowable.isEmpty()) { PolymorphicTypes.problem(unknowable) }
-        val reshaped = FormatShapes.problems(all, declaredOverrides)
+        val reshaped = FormatShapes.problems(all, declaredOverrides, models)
         check(reshaped.isEmpty()) { FormatShapes.problem(reshaped) }
         requireFinalEnumHandlerKeys(fragment, types)
     }
@@ -441,6 +441,7 @@ internal class SchemaIntrospector(
             anyGetters,
             marks,
             leftOut,
+            models,
             JacksonOption.FLATTENED_ENUMS_FROM_JSONVALUE,
             JacksonOption.FLATTENED_ENUMS_FROM_JSONPROPERTY,
         )

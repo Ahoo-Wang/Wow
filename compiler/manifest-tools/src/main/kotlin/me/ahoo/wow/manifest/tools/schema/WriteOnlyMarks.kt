@@ -16,10 +16,10 @@ package me.ahoo.wow.manifest.tools.schema
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.github.victools.jsonschema.generator.FieldScope
 import com.github.victools.jsonschema.generator.MethodScope
-import me.ahoo.wow.manifest.tools.probe.JacksonReads
-import me.ahoo.wow.manifest.tools.probe.WrittenShapes
+import me.ahoo.wow.manifest.tools.model.DescribedClass
+import me.ahoo.wow.manifest.tools.model.KotlinMembers
+import me.ahoo.wow.manifest.tools.model.WrittenShapes
 import me.ahoo.wow.spi.json.WowJson
-import tools.jackson.databind.BeanDescription
 import tools.jackson.databind.cfg.MapperConfig
 import tools.jackson.databind.introspect.AnnotatedConstructor
 import tools.jackson.databind.introspect.AnnotatedMember
@@ -35,7 +35,7 @@ import kotlin.reflect.jvm.javaGetter
  * JSON does not take, which stop the generation (#7835).
  *
  * A property is write-only when Wow's JSON reads it from a body and writes none of it, as Jackson's own descriptions of
- * the class being described say ([JacksonReads]), whichever class declares the property and wherever its marks stand;
+ * the class being described say ([DescribedClass]), whichever class declares the property and wherever its marks stand;
  * no annotation is read by any other path. The field's property is read, or written, when any property Jackson holds
  * for it by the field's name is: Jackson splits a property whose accessors it names apart into one of each name.
  *
@@ -59,8 +59,7 @@ import kotlin.reflect.jvm.javaGetter
  * One per generation, so the classes of the project's class loader it keeps go with that generation.
  */
 internal class WriteOnlyMarks {
-    private val reads = ConcurrentHashMap<Class<*>, BeanDescription>()
-    private val writes = ConcurrentHashMap<Class<*>, BeanDescription>()
+    private val described = ConcurrentHashMap<Class<*>, DescribedClass>()
 
     /** Where each write-only mark Wow's JSON does not take stands, by the class's and the property's name. */
     private val untaken = ConcurrentSkipListMap<String, String>()
@@ -109,13 +108,11 @@ internal class WriteOnlyMarks {
         check(problems.isEmpty()) { problem(problems) }
     }
 
-    private fun read(type: Class<*>, name: String): Boolean = JacksonReads.reads(reading(type), name)
+    private fun read(type: Class<*>, name: String): Boolean = describedOf(type).reads(name)
 
-    private fun written(type: Class<*>, name: String): Boolean = JacksonReads.writes(writing(type), name)
+    private fun written(type: Class<*>, name: String): Boolean = describedOf(type).writes(name)
 
-    private fun reading(type: Class<*>): BeanDescription = reads.computeIfAbsent(type) { JacksonReads.reading(it) }
-
-    private fun writing(type: Class<*>): BeanDescription = writes.computeIfAbsent(type) { JacksonReads.writing(it) }
+    private fun describedOf(type: Class<*>): DescribedClass = described.computeIfAbsent(type) { DescribedClass(it) }
 
     /** Where a write-only mark of property [name] of [type] stands, Wow's JSON writing the property; null for none. */
     private fun untakenMark(type: Class<*>, name: String): String? =
@@ -137,11 +134,10 @@ internal class WriteOnlyMarks {
      */
     private fun splitGetterMark(type: Class<*>, field: FieldScope, name: String): String? {
         val getter = KotlinMembers.propertyOf(field)?.javaGetter ?: return null
-        val description = writing(type)
-        val writtenAs = description.findProperties().firstOrNull { property ->
+        val writtenAs = describedOf(type).writtenProperties.firstOrNull { property ->
             property.internalName != name &&
                 property.getter?.annotated == getter &&
-                JacksonReads.writes(description, property.internalName)
+                written(type, property.internalName)
         } ?: return null
         val mark = markIn(type, name) ?: return null
         return "marked WRITE_ONLY on $mark, while Wow's JSON writes it as '${writtenAs.name}'"
@@ -152,12 +148,12 @@ internal class WriteOnlyMarks {
      * whose access its own annotation introspector reads as `WRITE_ONLY`; null for none.
      */
     private fun markIn(type: Class<*>, name: String): String? {
-        val described = listOf(
-            WowJson.mapper.deserializationConfig() to reading(type),
-            WowJson.mapper.serializationConfig() to writing(type),
+        val properties = listOf(
+            WowJson.mapper.deserializationConfig() to describedOf(type).readProperties,
+            WowJson.mapper.serializationConfig() to describedOf(type).writtenProperties,
         )
-        return described.firstNotNullOfOrNull { (config, description) ->
-            description.findProperties().filter { it.internalName == name }
+        return properties.firstNotNullOfOrNull { (config, held) ->
+            held.filter { it.internalName == name }
                 .flatMap(::membersOf)
                 .firstOrNull { config.writeOnly(it) }
                 ?.let(::where)
@@ -172,7 +168,7 @@ internal class WriteOnlyMarks {
      */
     private fun droppedMarkIn(type: Class<*>, name: String): String? {
         val config = WowJson.mapper.deserializationConfig()
-        val classInfo = reading(type).classInfo
+        val classInfo = describedOf(type).reading.classInfo
         val naming = config.accessorNaming.forPOJO(config, classInfo)
         val member = classInfo.memberMethods().asSequence()
             .filter { method ->

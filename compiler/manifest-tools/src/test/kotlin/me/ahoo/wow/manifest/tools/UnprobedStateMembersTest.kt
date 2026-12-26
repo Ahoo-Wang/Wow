@@ -14,10 +14,10 @@
 package me.ahoo.wow.manifest.tools
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.probe.ProbeScalars
 import me.ahoo.wow.manifest.tools.probe.StateSnapshotProbe
 import me.ahoo.wow.manifest.tools.probe.UnheldStateMembers
-import me.ahoo.wow.manifest.tools.probe.WrittenModels
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import me.ahoo.wow.manifest.tools.schema.WireTypes
 import me.ahoo.wow.spi.json.StateJson

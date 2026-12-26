@@ -15,7 +15,7 @@ package me.ahoo.wow.manifest.tools.schema
 
 import me.ahoo.wow.api.annotation.Name
 import me.ahoo.wow.api.naming.NameRules
-import me.ahoo.wow.manifest.tools.probe.WrittenShapes
+import me.ahoo.wow.manifest.tools.model.WrittenShapes
 
 /**
  * The keys of the classes the context [context] holds as values, by their JVM binary names:

@@ -16,10 +16,10 @@ package me.ahoo.wow.manifest.tools.schema
 import com.github.victools.jsonschema.generator.FieldScope
 import me.ahoo.wow.manifest.SchemaDialect
 import me.ahoo.wow.manifest.tools.compat.EventRead
-import me.ahoo.wow.manifest.tools.probe.JacksonReads
+import me.ahoo.wow.manifest.tools.model.DescribedClass
+import me.ahoo.wow.manifest.tools.model.attempt
+import me.ahoo.wow.manifest.tools.model.isReadWhole
 import me.ahoo.wow.manifest.tools.probe.PassedOverNames
-import me.ahoo.wow.manifest.tools.probe.attempt
-import me.ahoo.wow.manifest.tools.probe.isReadWhole
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.deser.bean.BeanDeserializerBase
 import tools.jackson.databind.node.ObjectNode
@@ -93,11 +93,11 @@ internal object JsonReading {
     /** Writes what [type] says into [attributes], its object schema. */
     fun describe(attributes: ObjectNode, type: Class<*>) {
         if (WireTypes.isPlatform(type)) return
-        val description = JacksonReads.reading(type, StateJson.mapper)
-        val classInfo = description.classInfo
+        val described = DescribedClass(type, StateJson.mapper)
+        val classInfo = described.reading.classInfo
         val givenUp = config.getDefaultPropertyIgnorals(type, classInfo)?.findIgnoredForDeserialization().orEmpty()
         if (givenUp.isNotEmpty()) attributes.putArray(GIVEN_UP).let { givenUp.sorted().forEach(it::add) }
-        JacksonReads.formerNames(description, StateJson.mapper).toSortedMap().forEach { (property, names) ->
+        described.formerNames().toSortedMap().forEach { (property, names) ->
             attributes.withObjectProperty(ALIAS).putArray(property).let { names.sorted().forEach(it::add) }
         }
         val introspector = config.annotationIntrospector
@@ -121,12 +121,13 @@ internal object JsonReading {
 
     /** Says in [attributes], the schema of [field]'s property, that the property's own annotations change how it is read. */
     fun describe(attributes: ObjectNode, field: FieldScope) {
-        val described = field.declaringTypeMembers.allTypesAndOverrides().first().type.erasedType
-        val property = JacksonReads.reading(described, StateJson.mapper).findProperties()
+        val type = field.declaringTypeMembers.allTypesAndOverrides().first().type.erasedType
+        val described = DescribedClass(type, StateJson.mapper)
+        val property = described.readProperties
             .firstOrNull { it.internalName == field.declaredName || it.field?.name == field.declaredName } ?: return
         val member = property.mutator ?: property.getter ?: return
         val introspector = config.annotationIntrospector
-        val listed = JacksonReads.listed(property, StateJson.mapper)
+        val listed = described.listed(property)
         val givenUp = introspector.findPropertyIgnoralByName(config, member).findIgnoredForDeserialization()
         val whole = isReadWhole(StateJson.mapper._deserializationContext(), member, property.primaryType)
         if (whole || listed != null || givenUp.isNotEmpty()) attributes.put(READER, OWN)

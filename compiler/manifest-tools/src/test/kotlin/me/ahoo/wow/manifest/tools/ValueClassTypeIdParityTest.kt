@@ -28,7 +28,7 @@ import me.ahoo.wow.manifest.tools.ValueClassPayload.RESPONSE
 import me.ahoo.wow.manifest.tools.ValueClassPayload.STATE
 import me.ahoo.wow.manifest.tools.ValueClassPayloads.ANY_OBJECT
 import me.ahoo.wow.manifest.tools.ValueClassPayloads.outcomeOf
-import me.ahoo.wow.manifest.tools.probe.WrittenModels
+import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.probe.WrittenSchemaParity
 import me.ahoo.wow.manifest.tools.probe.WrittenTypeIdParity
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector

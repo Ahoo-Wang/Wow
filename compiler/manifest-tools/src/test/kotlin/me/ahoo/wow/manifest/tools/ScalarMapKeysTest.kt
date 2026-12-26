@@ -31,7 +31,8 @@ import me.ahoo.wow.manifest.ServiceRouteManifest
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.defOf
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
-import me.ahoo.wow.manifest.tools.probe.WrittenTypes
+import me.ahoo.wow.manifest.tools.model.WrittenModels
+import me.ahoo.wow.manifest.tools.model.WrittenPlaces
 import me.ahoo.wow.manifest.tools.schema.MapKeys
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import me.ahoo.wow.spi.json.StateJson
@@ -181,7 +182,7 @@ class ScalarMapPlainState(val id: String)
  * Verifies #7840:
  * - Scalar map keys whose written key text does not match their value (`TimeZone`, `kotlin.time.Duration`, Kotlin
  *   unsigned integers, `Number`, `ByteArray`) are refused unless the property provides a custom `keyUsing` serializer.
- * - `WrittenTypes` does not walk a map key class as a bean.
+ * - `WrittenPlaces` does not walk a map key class as a bean.
  * - Readable map keys (`@JsonKey` or `keyUsing`) without a Jackson `KeyDeserializer` are refused on states, events,
  *   and commands (exempting computed getters, custom deserializers, and write-only service route responses).
  */
@@ -251,9 +252,9 @@ class ScalarMapKeysTest {
     }
 
     @Test
-    fun `WrittenTypes does not walk a JsonKey map key class as a bean`() {
+    fun `WrittenPlaces does not walk a JsonKey map key class as a bean`() {
         val paths = mutableListOf<String>()
-        WrittenTypes { step ->
+        WrittenPlaces(WrittenModels()) { step ->
             paths += step.path
             false
         }.walk(MapWithJsonKeyBeanProps::class.java)

@@ -17,6 +17,7 @@ import com.github.victools.jsonschema.generator.FieldScope
 import com.github.victools.jsonschema.generator.MemberScope
 import com.github.victools.jsonschema.generator.impl.TypeContextFactory
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.schema.Requiredness
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -38,7 +39,7 @@ class RequirednessTest {
 
     @Test
     fun `a field Wow's reading holds no property for fails, naming the class and the field`() {
-        val requiredness = Requiredness()
+        val requiredness = Requiredness(WrittenModels())
         val kotlinField = fieldOf(Tally::class.java, "label", describedAs = Derived::class.java)
         assertThrows<IllegalStateException> { requiredness.required(kotlinField) }.message.assert()
             .contains("Wow's JSON reads no property of ${Derived::class.java.name} for its field label")

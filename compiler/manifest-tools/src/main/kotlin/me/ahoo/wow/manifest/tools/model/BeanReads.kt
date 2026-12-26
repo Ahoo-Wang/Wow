@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-package me.ahoo.wow.manifest.tools.probe
+package me.ahoo.wow.manifest.tools.model
 
 import com.fasterxml.jackson.annotation.Nulls
 import tools.jackson.databind.BeanProperty
@@ -25,7 +25,7 @@ import tools.jackson.databind.deser.impl.NullsConstantProvider
 import tools.jackson.databind.deser.impl.ObjectIdValueProperty
 import tools.jackson.databind.deser.std.StdConvertingDeserializer
 import tools.jackson.databind.util.IgnorePropertiesUtil
-import me.ahoo.wow.manifest.tools.probe.WrittenNode as Node
+import me.ahoo.wow.manifest.tools.model.WrittenNode as Node
 
 // What a bean's reader reads, as the walk of what is written and read asks it ([WrittenModelWalk]): its kind, what it
 // sets, how it handles a null, and the ignorals and inclusions its holder declares.

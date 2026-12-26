@@ -31,6 +31,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.defOf
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
+import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.schema.AnyGetterValues
 import me.ahoo.wow.manifest.tools.schema.JacksonNames
 import me.ahoo.wow.manifest.tools.schema.QueryFieldKeywords
@@ -269,7 +270,7 @@ class ReadAndWriteOnlyAccessTest {
     fun `JacksonNames getWriteOnlyCheck ignores non-computed methods and non-field non-method members`() {
         val marks = WriteOnlyMarks()
         val anyGetters = AnyGetterValues(QueryFieldKeywords(emptySet()), SchemaOverrides(emptyMap(), WowJson.mapper))
-        val jacksonNames = JacksonNames(anyGetters, marks, emptySet())
+        val jacksonNames = JacksonNames(anyGetters, marks, emptySet(), WrittenModels())
         SchemaGeneratorConfigBuilder(WowJson.mapper, SchemaVersion.DRAFT_2020_12, OptionPreset.PLAIN_JSON)
             .with(jacksonNames)
             .build()

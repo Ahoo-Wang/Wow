@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-package me.ahoo.wow.manifest.tools.schema
+package me.ahoo.wow.manifest.tools.model
 
 import com.github.victools.jsonschema.generator.FieldScope
 import com.github.victools.jsonschema.generator.MemberScope
@@ -22,6 +22,7 @@ import java.lang.reflect.Member
 import java.lang.reflect.Method
 import kotlin.reflect.KProperty
 import kotlin.reflect.KType
+import kotlin.reflect.KVisibility
 import kotlin.reflect.full.memberProperties
 import kotlin.reflect.jvm.javaGetter
 import kotlin.reflect.jvm.kotlinProperty
@@ -46,6 +47,24 @@ internal object KotlinMembers {
             getter.declaringClass.takeIf { it.isKotlin() }?.kotlin?.memberProperties?.firstOrNull { it.javaGetter == getter }
         }
     }.getOrNull()
+
+    /**
+     * The type of the property behind [member] as [owner] holds it, which may inherit it: the arguments [owner] binds
+     * its supertypes' parameters to in their place, each with its own nullability. As its declaring class types it
+     * where [owner] does not inherit it as a property of Kotlin's (a private one of a superclass, a Java class over a
+     * Kotlin one); null for no member, or one no Kotlin property is behind.
+     */
+    fun boundTypeOf(owner: Class<*>, member: Member?): KType? {
+        if (member == null) return null
+        val property = propertyOf(member) ?: return null
+        val inherited = member.declaringClass != owner && property.visibility != KVisibility.PRIVATE
+        val held = if (inherited && owner.isKotlin()) {
+            runCatching { owner.kotlin.memberProperties.firstOrNull { it.name == property.name } }.getOrNull()
+        } else {
+            null
+        }
+        return (held ?: property).returnType
+    }
 
     /**
      * All distinct getters and Java record component accessors of [member]'s property: a Kotlin field's `javaGetter`

@@ -16,8 +16,8 @@ package me.ahoo.wow.manifest.tools
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.tools.UnwrittenReadsModelTest.Companion.CARD
 import me.ahoo.wow.manifest.tools.UnwrittenReadsModelTest.Companion.PACKAGE
+import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.probe.UnwrittenReads
-import me.ahoo.wow.manifest.tools.probe.WrittenModels
 import me.ahoo.wow.spi.json.StateJson
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
