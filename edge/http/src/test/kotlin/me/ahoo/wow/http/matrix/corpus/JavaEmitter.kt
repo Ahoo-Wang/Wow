@@ -135,7 +135,8 @@ internal object JavaEmitter {
             Container.MAP -> "Map.of()"
         }
         Initial.FILLED -> {
-            val value = if (property.wrapped) "new ${property.element}(\"$OWN_VALUE\")" else "\"$OWN_VALUE\""
+            val defaultText = checkNotNull(property.defaultValue) { "missing default sentinel for ${property.name}" }
+            val value = if (property.wrapped) "new ${property.element}(\"$defaultText\")" else "\"$defaultText\""
             when (property.container) {
                 Container.SCALAR -> value
                 Container.LIST -> "List.of($value)"

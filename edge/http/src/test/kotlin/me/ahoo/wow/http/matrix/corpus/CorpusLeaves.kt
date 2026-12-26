@@ -47,8 +47,12 @@ internal class Leaf(
     val wireName: String,
     val companion: Boolean,
     val sentinels: List<String>,
+    val defaultSentinel: String? = null,
 ) {
     val name: String get() = protection.property
+
+    /** The sentinels held by a full or [sparse] instance of this leaf's case. */
+    fun sentinels(sparse: Boolean): List<String> = if (sparse) listOfNotNull(defaultSentinel) else sentinels
 
     override fun toString(): String = name
 }
@@ -61,7 +65,7 @@ internal fun leavesOf(case: CorpusCase): List<Leaf> {
         Protection.WRITE_ONLY.takeIf { case.kind == Kind.WRITE_ONLY },
     )
     var value = 0
-    return protections.map { protection ->
+    return protections.mapIndexed { index, protection ->
         val companion = case.kind == Kind.WRITE_ONLY && protection != Protection.WRITE_ONLY
         val count = case.parts * if (companion) 1 else case.elements
         Leaf(
@@ -73,6 +77,11 @@ internal fun leavesOf(case: CorpusCase): List<Leaf> {
             },
             companion = companion,
             sentinels = List(count) { Sentinels.of(case.number, value++, protection) },
+            defaultSentinel = if (case.omission == Omission.DEFAULTED) {
+                Sentinels.defaultOf(case.number, index, protection)
+            } else {
+                null
+            },
         )
     }
 }
@@ -85,11 +94,15 @@ private object Sentinels {
     private const val RADIX = 36
     private const val DIGITS = 6
     private const val PER_CASE = 1000
+    private const val DEFAULT_OFFSET = 500
 
     fun of(case: Int, value: Int, protection: Protection): String {
         val number = (case * PER_CASE + value).toString(RADIX).uppercase().padStart(DIGITS, '0')
         return "Q$number${protection.letter}Q"
     }
+
+    fun defaultOf(case: Int, index: Int, protection: Protection): String =
+        of(case, DEFAULT_OFFSET + index, protection)
 }
 
 /** The JSON of the instances of the fixtures, written by hand: what Wow's JSON is to write of each, name by name. */

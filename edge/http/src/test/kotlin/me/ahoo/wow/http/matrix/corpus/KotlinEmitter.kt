@@ -45,7 +45,9 @@ internal object KotlinEmitter {
     private fun supportOf(case: CorpusCase): List<String> {
         val marked = leavesOf(case).filterNot { it.companion }.map { it.protection }
         return when (case.place) {
-            Place.VALUE_TYPE -> marked.map(::valueTypeOf)
+            Place.VALUE_TYPE -> marked.map {
+                valueTypeOf(it, inline = !case.form.isJava && case.container == Container.SCALAR)
+            }
             Place.META -> marked.map { bundleOf(it, isRequired = isRequiredComponent(case)) }
             else -> emptyList()
         } + listOf(case.poly).filter { it != Poly.NONE }.map(::choiceOf)
@@ -54,14 +56,27 @@ internal object KotlinEmitter {
     private fun isRequiredComponent(case: CorpusCase): Boolean =
         case.form == Form.JAVA_RECORD && case.omission == Omission.REQUIRED
 
-    private fun valueTypeOf(protection: Protection): String {
+    /**
+     * Kotlin `SCALAR` value types use `@JvmInline value class` (covering unboxed fields, mangled getters, and
+     * synthetic creators); Java forms and boxed `LIST`/`MAP` elements use a `@JsonValue` data class (Java callers
+     * cannot invoke mangled inline constructors, and `SchemaOverrides` expects `@JsonValue` for boxed element classes).
+     */
+    private fun valueTypeOf(protection: Protection, inline: Boolean): String {
         val name = Names.valueTypeOf(protection)
-        return """
-            @${MarkTexts.sensitive(protection)}
-            data class $name
-            @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
-            constructor(@get:JsonValue val text: String)
-        """.trimIndent()
+        return if (inline) {
+            """
+                @${MarkTexts.sensitive(protection)}
+                @JvmInline
+                value class $name(val text: String)
+            """.trimIndent()
+        } else {
+            """
+                @${MarkTexts.sensitive(protection)}
+                data class $name
+                @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+                constructor(@get:JsonValue val text: String)
+            """.trimIndent()
+        }
     }
 
     private fun bundleOf(protection: Protection, isRequired: Boolean): String {
@@ -151,7 +166,8 @@ internal object KotlinEmitter {
             Container.MAP -> "emptyMap()"
         }
         Initial.FILLED -> {
-            val value = if (property.wrapped) "${property.element}(\"$OWN_VALUE\")" else "\"$OWN_VALUE\""
+            val defaultText = checkNotNull(property.defaultValue) { "missing default sentinel for ${property.name}" }
+            val value = if (property.wrapped) "${property.element}(\"$defaultText\")" else "\"$defaultText\""
             when (property.container) {
                 Container.SCALAR -> value
                 Container.LIST -> "listOf($value)"
@@ -161,9 +177,6 @@ internal object KotlinEmitter {
         Initial.BUILT -> "${Names.PART}()"
     }
 }
-
-/** The value a class gives a marked property itself: no instance's, so no read is judged by it. */
-internal const val OWN_VALUE = "a default"
 
 /** The mark the interface getter that [property] overrides carries. */
 internal fun markOf(property: PropertySpec): String =

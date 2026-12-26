@@ -169,15 +169,40 @@ class GeneratedCorpusTest {
             assertLeaks(accepted, SchemaMarks.move(accepted, moved), moved)
         }
 
-        /** Of the full instance of [case], a node that starts with [manifest] shows the values of [leaked] alone. */
+        /**
+         * Of the full instance of [case], drives [Contract]'s own [problemsOf] across `READ`, `READ_REVEALED`,
+         * `PUBLISHED`, and `PUBLISHED_REVEALED` under [manifest], asserting every channel reports the exact leaks of
+         * [leaked] (and for `*_REVEALED`, only non-`DISPLAY` leaves leak).
+         */
         private fun assertLeaks(case: AcceptedCase, manifest: Manifest, leaked: List<Leaf>) {
-            val reads = CaseReads(case, manifest)
-            val texts = reads.payloads.map { "the read $it" to reads.read(it, case.full, reveals = false).toString() } +
-                reads.published(case.full, reveals = false).map { "the published record" to it }
-            texts.forEach { (what, text) ->
-                LeakOracle.findings(text, case.leaves, reveals = false).assert()
-                    .describedAs("what $what leaks")
-                    .isEqualTo(LeakOracle.every(leaked))
+            val readChannels = if (case.isCommand) listOf("SCHEDULE") else listOf("STATE", "EVENT", "QUERY")
+            val hiddenExpected = LeakOracle.every(leaked)
+            val revealedExpected = LeakOracle.every(leaked.filterNot { it.protection == Protection.DISPLAY })
+
+            assertColumnLeaks(case, manifest, CorpusColumn.READ, readChannels, hiddenExpected)
+            assertColumnLeaks(case, manifest, CorpusColumn.READ_REVEALED, readChannels, revealedExpected)
+            assertColumnLeaks(case, manifest, CorpusColumn.PUBLISHED, listOf("the record"), hiddenExpected)
+            assertColumnLeaks(case, manifest, CorpusColumn.PUBLISHED_REVEALED, listOf("the record"), revealedExpected)
+        }
+
+        private fun assertColumnLeaks(
+            case: AcceptedCase,
+            manifest: Manifest,
+            column: CorpusColumn,
+            channels: List<String>,
+            expected: Set<Leak>,
+        ) {
+            val problems = problemsOf(case, column, manifest, listOf(case.full))
+            val expectedStrings = expected.map { "leaks $it" }.toSet()
+            channels.forEach { channel ->
+                val prefix = "the full instance: $channel "
+                val reported = problems
+                    .filter { it.startsWith("${prefix}leaks ") }
+                    .map { it.removePrefix(prefix) }
+                    .toSet()
+                reported.assert()
+                    .describedAs("${case.case} × ${column.key} ($channel) reported leaks")
+                    .isEqualTo(expectedStrings)
             }
         }
     }

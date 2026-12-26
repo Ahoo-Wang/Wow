@@ -13,15 +13,26 @@
 
 package me.ahoo.wow.http.matrix.corpus
 
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
+import me.ahoo.wow.api.query.ListQuery
+import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.api.schedule.ScheduleSet
 import me.ahoo.wow.api.schedule.Schedules
 import me.ahoo.wow.http.matrix.shapes.Shapes
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.query.engine.CommittedStates
+import me.ahoo.wow.query.engine.QueryEngine
 import me.ahoo.wow.query.mask.PayloadMasks
+import me.ahoo.wow.query.memory.InMemoryQueryStorage
+import me.ahoo.wow.query.policy.QueryPolicy
+import me.ahoo.wow.query.read.InProcessQueryApi
+import me.ahoo.wow.query.read.ReadModels
 import me.ahoo.wow.spi.json.CommandBodyJson
 import me.ahoo.wow.spi.json.StateJson
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.state.PublishedState
 import me.ahoo.wow.spi.state.StateEventPayload
 import me.ahoo.wow.spi.state.StateEventRecord
@@ -40,11 +51,28 @@ internal enum class Payload(val event: String?, val note: String) {
 }
 
 /**
- * What a node that starts with [manifest] stores, answers and publishes of the instances of [subject], each by the
- * calls the node itself makes. The Manifest is the case's own but in the falsification, which moves its marks.
+ * What a node that starts with [manifest] stores, answers and publishes of the instances of [subject]:
+ * - [read] drives [PayloadMasks.state] and [PayloadMasks.event];
+ * - [queryState] drives the snapshot-query masking path (`QueryGateway.reader` -> `SchemaMasker`) through
+ *   [QueryEngine] and [InProcessQueryApi];
+ * - [published] mirrors `SinkSubscription`'s `conforms ? own text : mask` bypass decision (`SinkSubscription` is
+ *   `internal` to `:runtime`, where `SinkMaskFastPathTest` and `SinkUnchangedMasksTest` test `SinkSubscription` and
+ *   `RecordMasks` directly).
+ *
+ * The Manifest is the case's own except in falsification, which moves or erases its marks.
  */
-internal class CaseReads(private val subject: AcceptedCase, manifest: Manifest = subject.manifest) {
+internal class CaseReads(private val subject: AcceptedCase, private val manifest: Manifest = subject.manifest) {
     private val masks = PayloadMasks(manifest)
+    private val storage = InMemoryQueryStorage()
+    private var snapshotVersion = VERSION
+    private val queryApi: InProcessQueryApi by lazy {
+        val engine = QueryEngine.Builder(manifest)
+            .snapshots(storage)
+            .masks(masks)
+            .policies(listOf(QueryPolicy { _, _ -> MatchAllFilter }))
+            .build()
+        InProcessQueryApi(engine, ReadModels.NONE, latest = CommittedStates { null })
+    }
 
     /** The payloads the case's class stands in: a write-only property is a command's alone. */
     val payloads: List<Payload> =
@@ -60,6 +88,25 @@ internal class CaseReads(private val subject: AcceptedCase, manifest: Manifest =
         val body = WowJson.mapper.readTree(stored(payload, instance)).deepCopy()
         val event = payload.event ?: return masks.state(Shapes.TYPE, body, reveals)
         return masks.event(Shapes.TYPE, event, REVISION, body, reveals)
+    }
+
+    /** The state of [instance] as a snapshot query answers it (`QueryGateway.reader` -> `SchemaMasker`). */
+    fun queryState(instance: CorpusInstance, reveals: Boolean): JsonNode {
+        storage.save(
+            SnapshotRecord(
+                ref = REF,
+                version = snapshotVersion++,
+                schemaFingerprint = FINGERPRINT,
+                state = stored(Payload.STATE, instance),
+                firstEventTime = COMMIT_TIME,
+                lastEventTime = COMMIT_TIME,
+            ),
+        )
+        val base = queryApi.tenant(Shapes.TENANT)
+        val queries = if (reveals) base.revealed() else base
+        return runBlocking {
+            queries.snapshots(Shapes.TYPE).list(ListQuery(filter = MatchAllFilter)).toList().single().state
+        }
     }
 
     /**

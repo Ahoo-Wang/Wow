@@ -15,10 +15,12 @@ package me.ahoo.wow.http.matrix.corpus
 
 import com.networknt.schema.InputFormat
 import com.networknt.schema.SchemaRegistry
+import com.networknt.schema.SchemaRegistryConfig
 import com.networknt.schema.SpecificationVersion
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.JsonNode
+import java.util.Locale
 
 /**
  * Whether a payload's schema describes the JSON Wow writes of it: a validator's answer ([violations]), and the names
@@ -31,7 +33,10 @@ internal object DeclaredNames {
     private const val REQUIRED = "required"
     private val COMBINED = listOf("allOf", "anyOf", "oneOf")
 
-    private val REGISTRY: SchemaRegistry = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12)
+    private val REGISTRY: SchemaRegistry =
+        SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12) { builder ->
+            builder.schemaRegistryConfig(SchemaRegistryConfig.builder().locale(Locale.ROOT).build())
+        }
 
     /** What of [node] the schema [ref] of [defs] does not admit. */
     fun violations(node: JsonNode, ref: String, defs: Map<String, Any?>): List<String> {

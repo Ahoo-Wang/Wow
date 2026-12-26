@@ -47,6 +47,8 @@ internal class PropertySpec(
     val wrapped: Boolean = false,
     /** Whether it overrides the getter of an interface of its class. */
     val overrides: Boolean = false,
+    /** The distinct default sentinel written for [Initial.FILLED] marked properties. */
+    val defaultValue: String? = null,
 ) {
     /** Its type, written alike in Kotlin and Java, but for what is nullable. */
     val type: String
@@ -178,6 +180,7 @@ private class LeafSpecs(private val case: CorpusCase, private val leaf: Leaf) {
         marks = listOfNotNull(ownMark()) + Site.entries.mapNotNull(::jsonPropertyAt) + listOfNotNull(inclusion()),
         wrapped = place == Place.VALUE_TYPE,
         overrides = place == Place.INHERITED,
+        defaultValue = leaf.defaultSentinel,
     )
 
     /** The mark where it is an annotation of its own: a write-only one is an argument of `@JsonProperty`. */
