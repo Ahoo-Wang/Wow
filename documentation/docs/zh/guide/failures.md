@@ -18,7 +18,7 @@ outline: deep
 4. **人工重试或跳过：** 运维人员修复根因后，在 [Ops 控制台](../operate/ops-console)选择**重试**（从停滞版本起按序重放）或**跳过**（越过被阻塞的事件继续处理后续事件）。
 
 ::: tip 业务拒绝不是异常崩溃
-Saga 派生命令的已证伪拒绝（位于 `COMMITTED`/`HANDLED` 阶段，或 `wow.command.request-voided`，含 `context.call` 未捕获的 `CommandRejectedException`）绝不重试，而是直接路由到 `@OnRejected`（[处理业务拒绝](./sagas#handle-a-rejection)）；若未声明处理函数，则立即停放源聚合。停留在 `ACCEPTED` 的未证伪准入拒绝（如权限拒绝或无法定位聚合）按 `wow.command.unknown` 在预算内重试后停放，防止 `@OnRejected` 误撤销在途或已提交的尝试。在投影或反应器中，`CommandRejectedException` 按普通处理失败重试并停放。
+Saga 派生命令的已证伪拒绝（位于 `COMMITTED`/`HANDLED` 阶段，或 `wow.command.request-voided`，含 `context.call` 未捕获的 `CommandRejectedException`）绝不重试，而是直接路由到 `@OnRejected`（[处理业务拒绝](./sagas#handle-a-rejection)）；若未声明处理函数，则立即停放源聚合。停留在 `ACCEPTED` 的未证伪准入拒绝（如权限拒绝、转换后校验拒绝或无法定位目标）按 `wow.command.unknown` 在预算内重试后停放，防止 `@OnRejected` 误撤销在途或已提交的尝试。当准入校验拒绝一条**无 ID 创建命令**（未指定聚合 ID）时，Wow 会原子作废其确定性请求 ID（`wow.command.request-voided`），防止更早的在途尝试在之后提交；若该命令未声明 `@OnRejected` 并因错误校验规则停放，修复校验规则后直接重试该停放事件仍会返回 `wow.command.request-voided`——恢复方式为**跳过**该停放事件（必要时另行补发），或在需要支持停放后由运维修复重放时为创建命令显式指定确定性聚合 ID。在投影或反应器中，`CommandRejectedException` 按普通处理失败重试并停放。
 :::
 
 ## 为处理函数配置专属预算 {#give-a-handler-its-own-budget}

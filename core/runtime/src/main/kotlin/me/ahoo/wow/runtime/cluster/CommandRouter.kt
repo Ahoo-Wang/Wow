@@ -24,11 +24,13 @@ import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.runtime.wait.ExecutionDeadline
 import me.ahoo.wow.runtime.wait.ResultCodes
 import me.ahoo.wow.runtime.wait.Settlement
 import me.ahoo.wow.runtime.wait.WaitCoordinator
 import me.ahoo.wow.runtime.wait.commandFunction
 import me.ahoo.wow.runtime.wait.failed
+import me.ahoo.wow.runtime.wait.minDeadline
 import me.ahoo.wow.runtime.wait.reachedResult
 import me.ahoo.wow.spi.log.ExecutionLease
 import me.ahoo.wow.spi.log.Partitioner
@@ -156,16 +158,17 @@ class PartitionedRouter(
         ownership.runIfAccepting(partition) { withContext(ExecutionLease.HELD) { local() } }?.let { return it }
         // Run here without the lease: the kernel neither caches its states nor trusts them.
         val degraded: suspend () -> Settlement = { withContext(ExecutionLease.NOT_HELD) { local() } }
+        val callerDeadline = minDeadline(wait?.deadline, currentCoroutineContext()[ExecutionDeadline]?.at)
         val peer = ownership.forwardTarget(partition) ?: run {
             val found = lookUp(command, partition)
-            // Reading the routes suspends: past the wait's deadline the command is not started, whatever they named, as
-            // a forward not sent by then is not.
-            if (wait != null && wait.deadline <= clock.millis()) {
+            // Reading the routes suspends: past the caller's deadline the command is not started, whatever they named,
+            // as a forward not sent by then is not.
+            if (callerDeadline != null && callerDeadline <= clock.millis()) {
                 return notStarted(
                     model,
                     command,
-                    wait.deadline,
-                    wait,
+                    callerDeadline,
+                    callerDeadline,
                     "Routing ${command.id} of ${command.ref} by its routes read again",
                     "the wait ended while they were read",
                     "The wait timed out while the routes of ${command.ref} were read for command ${command.id}; it " +
@@ -174,7 +177,7 @@ class PartitionedRouter(
             }
             found ?: return degraded()
         }
-        return forward(ownership, peer, slot, model, command, wait) ?: degraded()
+        return forward(ownership, peer, slot, model, command, wait, callerDeadline) ?: degraded()
     }
 
     /** The owner of [command]'s [partition] once its group's routes are read again, null for none ([RouteLookup]). */
@@ -189,7 +192,7 @@ class PartitionedRouter(
      * busy when [peer] has its most forwards in flight; withdrawn or busy when it was not sent by its deadline; an
      * unknown outcome when it may have reached [peer].
      */
-    @Suppress("TooGenericExceptionCaught") // Whatever fails before the send degrades to Local.
+    @Suppress("TooGenericExceptionCaught", "LongParameterList") // Whatever fails before the send degrades to Local.
     private suspend fun forward(
         ownership: PartitionOwnership,
         peer: Member,
@@ -197,6 +200,7 @@ class PartitionedRouter(
         model: AggregateModel<*>,
         command: Command<*>,
         wait: WaitContext?,
+        callerDeadline: Long?,
     ): Settlement? {
         val permits = inFlight.computeIfAbsent(peer.address) { AtomicInteger() }
         if (permits.incrementAndGet() > options.maxInFlightPerNode) {
@@ -205,20 +209,20 @@ class PartitionedRouter(
         }
         try {
             val request = try {
-                request(peer, model, command, wait)
+                request(peer, model, command, wait, callerDeadline)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                return if (wait != null && wait.deadline <= clock.millis()) {
-                    late(model, command, wait.deadline, wait, peer, failure.toString())
+                return if (callerDeadline != null && callerDeadline <= clock.millis()) {
+                    late(model, command, callerDeadline, callerDeadline, peer, failure.toString())
                 } else {
                     unsent(ownership, command, peer, failure.toString())
                 }
             } ?: return late(
                 model,
                 command,
-                wait?.deadline ?: clock.millis(),
-                wait,
+                callerDeadline ?: clock.millis(),
+                callerDeadline,
                 peer,
                 "not connected by the wait's deadline",
             )
@@ -231,9 +235,16 @@ class PartitionedRouter(
                 val reserved = stream
                 if (reserved == null || request.deadline <= clock.millis()) {
                     // Nothing left to send it in: it was not sent, so its outcome is not unknown.
-                    return late(model, command, request.deadline, wait, peer, "no stream to the peer by the deadline")
+                    return late(
+                        model,
+                        command,
+                        request.deadline,
+                        callerDeadline,
+                        peer,
+                        "no stream to the peer by the deadline",
+                    )
                 }
-                return send(ownership, peer, slot, model, command, wait, request, reserved)
+                return send(ownership, peer, slot, model, command, callerDeadline, request, reserved)
             } finally {
                 // Frees a stream taken just as the deadline passed; nothing once the forward was sent on it.
                 stream?.release()
@@ -250,18 +261,19 @@ class PartitionedRouter(
     /** The peers with forwards in flight. */
     internal val peersInFlight: Set<String> get() = inFlight.keys
 
-    /** The forward of [command] to [peer], once connected to it; null when not connected by [wait]'s deadline. */
+    /** The forward of [command] to [peer], once connected to it; null when not connected by [callerDeadline]. */
     private suspend fun request(
         peer: Member,
         model: AggregateModel<*>,
         command: Command<*>,
         wait: WaitContext?,
+        callerDeadline: Long?,
     ): ForwardCommand? {
-        if (wait != null && wait.deadline <= clock.millis()) {
+        if (callerDeadline != null && callerDeadline <= clock.millis()) {
             return null
         }
         if (!channel.isConnected(peer.address)) {
-            withTimeoutOrNull(wait?.let { left(it.deadline) } ?: Duration.INFINITE) { channel.connect(peer.address) }
+            withTimeoutOrNull(callerDeadline?.let { left(it) } ?: Duration.INFINITE) { channel.connect(peer.address) }
                 ?: return null
         }
         val trace = currentCoroutineContext().trace
@@ -270,7 +282,7 @@ class PartitionedRouter(
             transport = if (wait == null && trace.isEmpty()) null else Transport(wait = wait, trace = trace),
             deadline = minOf(
                 clock.millis() + options.forwardTimeout.inWholeMilliseconds,
-                wait?.deadline ?: Long.MAX_VALUE
+                callerDeadline ?: Long.MAX_VALUE,
             ),
         )
     }
@@ -280,14 +292,14 @@ class PartitionedRouter(
      * [ClusterChannel.answerGrace] after it: its settlement; null when it surely did not arrive or was refused before
      * its deadline; withdrawn or busy when it was not sent by then or refused after it; else unknown.
      */
-    @Suppress("TooGenericExceptionCaught") // A failure after the send leaves the outcome unknown.
+    @Suppress("TooGenericExceptionCaught", "LongParameterList") // A failure after the send leaves the outcome unknown.
     private suspend fun send(
         ownership: PartitionOwnership,
         peer: Member,
         slot: Int,
         model: AggregateModel<*>,
         command: Command<*>,
-        wait: WaitContext?,
+        callerDeadline: Long?,
         request: ForwardCommand,
         stream: ClusterStream,
     ): Settlement? {
@@ -303,7 +315,7 @@ class PartitionedRouter(
                     model,
                     command,
                     request.deadline,
-                    wait,
+                    callerDeadline,
                     peer,
                     failure.toString(),
                 )
@@ -328,7 +340,7 @@ class PartitionedRouter(
                 model,
                 command,
                 request.deadline,
-                wait,
+                callerDeadline,
                 peer,
                 "refused: ${reply.refused}",
             )
@@ -377,11 +389,12 @@ class PartitionedRouter(
      * ([ResultCodes.WAIT_TIMEOUT]), else answered busy, as a full lane answers ([ResultCodes.BUSY]): it committed
      * nothing, and a retry with the same request id runs it.
      */
+    @Suppress("LongParameterList")
     private fun late(
         model: AggregateModel<*>,
         command: Command<*>,
         deadline: Long,
-        wait: WaitContext?,
+        callerDeadline: Long?,
         peer: Member,
         why: String,
     ): Settlement =
@@ -389,32 +402,25 @@ class PartitionedRouter(
             model,
             command,
             deadline,
-            wait,
+            callerDeadline,
             "Forwarding ${command.id} to ${peer.node} at ${peer.address}",
             why,
             "The wait timed out before the owner of ${command.ref} took command ${command.id}; it was withdrawn, " +
                 "not executed.",
         )
 
-    /**
-     * [command] did not start by its [deadline]: a forward not sent to its owner by then or refused after it, or a read
-     * of the routes that ended past its wait's deadline. It is withdrawn once its [wait] has run out, its deadline this
-     * one or passed since, as a command waiting in its lane past its wait's deadline is ([ResultCodes.WAIT_TIMEOUT]),
-     * else answered busy, as a full lane answers ([ResultCodes.BUSY]): it committed nothing, and a retry with the same
-     * request id runs it. [what] names what did not start and [why] what held it, for the log; [withdrawn] is the
-     * withdrawn command's message.
-     */
+    @Suppress("LongParameterList")
     private fun notStarted(
         model: AggregateModel<*>,
         command: Command<*>,
         deadline: Long,
-        wait: WaitContext?,
+        callerDeadline: Long?,
         what: String,
         why: String,
         withdrawn: String,
     ): Settlement {
-        // A forward whose deadline was its wait's ran out with the wait, whatever the clock reads a moment later.
-        val expired = wait != null && (wait.deadline <= deadline || wait.deadline <= clock.millis())
+        // A forward whose deadline was the caller's ran out with it, whatever the clock reads a moment later.
+        val expired = callerDeadline != null && (callerDeadline <= deadline || callerDeadline <= clock.millis())
         logger.debug {
             "$what did not start by its deadline ($why); it is " + if (expired) "withdrawn." else "answered busy."
         }
@@ -530,7 +536,9 @@ class ForwardEndpoint(
             is WireCommand.Malformed -> return malformed(request.command, read.error)
         }
         val wait = request.transport?.wait
-        val execute: suspend () -> Settlement = { coordinator.executeHere(model, command, wait) }
+        val execute: suspend () -> Settlement = {
+            withContext(ExecutionDeadline(request.deadline)) { coordinator.executeHere(model, command, wait) }
+        }
         val ownership = groups[command.ref.type.context]
         val settlement = if (ownership == null) {
             execute()

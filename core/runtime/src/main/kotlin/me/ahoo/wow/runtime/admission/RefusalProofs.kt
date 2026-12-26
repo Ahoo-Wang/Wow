@@ -21,8 +21,10 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.ErrorInfo
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.FunctionInfo
 import me.ahoo.wow.api.result.FunctionKind
+import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.kernel.AggregateIds
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.AggregateOwnFailure
@@ -108,6 +110,12 @@ internal class RefusalProofs(private val creations: CreationIds) {
             return RefusalProof.Routed(command.asRefused(ref, body))
         }
         if (creation != Creation.NONE && !idFromBody && model.idSource != AggregateIdSource.OWNER) {
+            if (AggregateIds.oversized(command.requestId, null, ref.tenantId, Scope.NONE) != null) {
+                return when (val held = findOrUnknown { creations.find(ref, command.requestId) }) {
+                    is EventStreamRecord -> RefusalProof.Routed(command.asRefused(held.ref, body))
+                    RequestLookup.Voided, null -> knownRefusal(command, ref, body, function)
+                }
+            }
             val id = findOrUnknown {
                 creations.idOf(ref.type, ref.tenantId, command.requestId, command.scope, model.ownership)
             }
@@ -145,6 +153,52 @@ internal class RefusalProofs(private val creations: CreationIds) {
                 facts.ref = proof.command.ref
                 Admission.Admitted(model, proof.command, facts.transformedFrom, call, known = proof.known)
             }
+        }
+    }
+
+    /** Proves [refused] for a service's own call when locatable (assigned or id-less creation); else leaves [refused]. */
+    @Suppress("LongParameterList")
+    suspend fun admitIfLocatable(
+        model: AggregateModel<*>,
+        type: me.ahoo.wow.kernel.CommandType,
+        drafted: Command<*>,
+        refused: Admission.Refused,
+        facts: Facts,
+        call: CallContext?,
+    ): Admission {
+        val error = refused.result.error ?: return refused
+        val creation = model.decider(type.type)?.creation ?: Creation.NONE
+        val ref = model.keyRefOf(drafted.ref, drafted.scope)
+        val locatable = !findable(ref, drafted.requestId) ||
+            ref.isAssigned ||
+            (creation != Creation.NONE && !model.idFromBody(type.type) && model.idSource != AggregateIdSource.OWNER)
+        return if (locatable) admit(model, type, drafted, error, facts, call) else refused
+    }
+
+    /** Refuses or proves an invalid job name / sharded job problem at step 7 of [CommandGateway]. */
+    @Suppress("LongParameterList")
+    suspend fun jobRefusal(
+        job: Boolean,
+        sharded: ShardedJobs.Entry?,
+        request: ServerCommandRequest,
+        command: Resolved,
+        drafted: Command<*>,
+        facts: Facts,
+        call: CallContext?,
+    ): Admission? {
+        val refused = if (job && !ScheduleJobs.isJobName(facts.ref.id)) {
+            facts.refuse(
+                FrameworkCodes.SCHEDULE_JOB_INVALID,
+                "A job command addresses a job by its name, not ${facts.ref.id}.",
+            )
+        } else {
+            sharded?.let { ShardedJobs.problemOf(facts.ref, command.body, request.expectedVersion, it) }
+                ?.let { (code, message) -> facts.refuse(code, message) }
+        } ?: return null
+        return if (request.derived) {
+            admitIfLocatable(command.model, command.type, drafted, refused, facts, call)
+        } else {
+            refused
         }
     }
 

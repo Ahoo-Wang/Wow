@@ -72,10 +72,10 @@
 
 ### 准入的拒绝，进了车道才算数
 
-内部只认 `COMMITTED`/`HANDLED` 拒绝与 `wow.command.request-voided`；停在 `ACCEPTED` 的算结果不明，不触发 `@OnRejected`，带 `replyTo` 的主题记录抛错停放。服务自己发的被校验或格式拒收时，包成无决策函数的 `RefusedCommand` 进目标车道查日志（`NOT_HELD` 答结果不明；无 ID 创建走 `voidRequest`）；定位不到的重试停放。边界：未进车道的前一次、卡顿旧属主或丢应答的追加仍可能后提交；`Routing.LOCAL` 仅管单节点；滚动升级旧属主不认识保留类型，降级 `NOT_HELD` 答结果不明。
+内部只认 `COMMITTED`/`HANDLED` 拒绝与 `wow.command.request-voided`；停在 `ACCEPTED`（含转换后校验拒绝与未定位转换拒绝）算结果不明，不触发 `@OnRejected`，带 `replyTo` 主题记录抛错停放。服务自己发的被校验、格式或可定位转换器 `RejectedException` 拒收时，包成无决策函数的 `RefusedCommand` 进车道查日志（`NOT_HELD` 答结果不明；无 ID 创建走 `voidRequest`）；同步调用截止透传至转发与车道。边界：卡顿旧属主、丢应答追加与多节点 `Routing.LOCAL` 仍可能后提交；滚动升级旧属主降级 `NOT_HELD` 答结果不明。
 
-- 没取：内存记未定命令（跨副本、重启、交接与主题失效）；一律作废（重放提交不了）；新增线缆字段（旧属主会忽略并执行）
-- 守住：`RefusedCommandTest` `HopProvenRefusalsTest` `DerivedUnsettledRetryTest` `IntakeUnsettledRetryTest` `TimerUnsettledRetryTest`
+- 没取：内存记未定命令（跨副本重启失效）；不作废无 ID 创建（可能鬼提交）；新增线缆字段（旧属主忽略）
+- 守住：`RefusedCommandTest` `HopProvenRefusalsTest` `HopProvenRefusalsEdgeTest`
 - 来历：#11185、#11059
 
 ### 转换换了结果，先查这个输入提交过没有

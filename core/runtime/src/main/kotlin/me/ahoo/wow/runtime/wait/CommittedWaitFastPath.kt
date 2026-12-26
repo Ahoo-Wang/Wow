@@ -34,9 +34,25 @@ import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spi.wait.WaitContext
 import java.time.Clock
+import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+
+/**
+ * Deadline (epoch millis) after which a command that has not yet entered its aggregate's lane or been sent over the
+ * cluster channel must be withdrawn rather than started (#11185), even when it carries no [WaitContext].
+ */
+internal class ExecutionDeadline(val at: Long) : AbstractCoroutineContextElement(Key) {
+    companion object Key : CoroutineContext.Key<ExecutionDeadline>
+}
+
+/** The earlier of [a] and [b], or whichever is non-null. */
+internal fun minDeadline(a: Long?, b: Long?): Long? = when {
+    a == null -> b
+    b == null -> a
+    else -> minOf(a, b)
+}
 
 /**
  * Fast path for a local non-streamed wait whose only hop is COMMITTED, plus detached ACCEPTED execution and

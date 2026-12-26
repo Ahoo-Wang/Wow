@@ -115,12 +115,13 @@ internal class ContextCommandTypes(
  * it goes to its target's type's fixed tenant unless it names another, which refuses it
  * ([me.ahoo.wow.api.result.FrameworkCodes.COMMAND_MALFORMED]); the node's command validators check it, as the gateway
  * checks an admitted one ([me.ahoo.wow.api.result.FrameworkCodes.COMMAND_INVALID]), and a slot fired again whose
- * command committed, or may commit still, is that commit's duplicate even when they refuse it by now (#10852, #11058); one to an aggregate whose id is
- * its owner's that names none takes its owner's, and is refused without one; one that names no aggregate and does not
- * create one is refused as the gateway refuses its request; and a creation that names no aggregate
+ * command committed, or may commit still, is proven in the aggregate's lane (#10852, #11185); one to an aggregate
+ * whose id is its owner's that names none takes its owner's, and is refused without one; one that names no aggregate
+ * and does not create one is refused as the gateway refuses its request; and a creation that names no aggregate
  * takes the id its request created, or a new one: its request id is the slot's, so every firing of one slot creates
- * one aggregate. A refused command is the timer's rejected command, logged with its error, and is never decided. One
- * to another context is checked there, at its intake.
+ * one aggregate. A proven refusal at `COMMITTED` is the timer's rejected command, logged with its error, and is never
+ * decided; an unproven refusal fails the firing as unknown so the runner retries and parks. One to another context is
+ * checked there, at its intake.
  *
  * Each firing is observed by [observer], its outcome the [TimerOutcomes] it answers: the command goes
  * on in the firing's trace.

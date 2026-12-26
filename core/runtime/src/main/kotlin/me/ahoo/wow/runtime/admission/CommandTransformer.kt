@@ -57,8 +57,12 @@ import me.ahoo.wow.spi.reservation.ReservationScope
  * A transformer refuses its input as a decide function does, by throwing a [me.ahoo.wow.api.decide.RejectedException]
  * (`reject(code, message)` in Kotlin): the command is rejected with that code, a local name qualified with the input's
  * aggregate (`context.aggregate.code`), with its message and extensions, and so answered with the code's status
- * (422 by default). Nothing is appended, so the events a rejection carries are dropped. Anything else it throws fails
- * the request.
+ * (422 by default). Nothing is appended, so the events a rejection carries are dropped. On a service's own
+ * `context.call`, a locatable transformer `RejectedException` (addressed input or id-less creation, when no earlier
+ * commit was found) is proven in its aggregate's lane at `COMMITTED` so `@OnRejected` stays intact; an unlocatable
+ * rejection or a post-transform validation refusal after moving to a target stays at `ACCEPTED` (treated as
+ * `wow.command.unknown` so `@OnRejected` never races an in-flight attempt on another aggregate). Anything else a
+ * transformer throws fails the request.
  */
 interface CommandTransformer {
     /** The command type this transformer takes. */

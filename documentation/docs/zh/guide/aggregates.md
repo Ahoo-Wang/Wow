@@ -74,7 +74,7 @@ data class AddBasketItem(
 )
 ```
 
-- **全入口前置校验**：HTTP 路由、进程内 `CommandClient`、Saga、定时器与跨上下文命令在进入决策前均会执行校验（返回 `400 wow.command.invalid` 及逐字段 `violations`）。已提交的命令即便时间型约束过期，按原请求 ID 重试仍返回原提交（对端中继与分片作业除外）；服务自己发出的命令重试会进入目标聚合车道在任意在途尝试之后证伪（外部请求在首次尝试仍在途时于 `ACCEPTED` 阶段返回 `400`，按同一 `Wow-Request-Id` 继续重试）。
+- **全入口前置校验**：HTTP 路由、进程内 `CommandClient`、Saga、定时器与跨上下文命令在进入决策前均会执行校验（返回 `400 wow.command.invalid` 及逐字段 `violations`）。已提交的命令即便时间型约束过期，按原请求 ID 重试仍返回原提交（对端中继与分片作业除外）；服务自己发出且未经转换器的命令重试会进入目标聚合车道，在已进入该车道的在途尝试之后证伪（卡顿旧属主、丢应答的追加或多节点 `Routing.LOCAL` 下的更早尝试仍可能后提交；外部请求在首次尝试仍在途时于 `ACCEPTED` 阶段返回 `400`，按同一 `Wow-Request-Id` 继续重试）。
 - **自动成为契约**：约束会编译为 Manifest 和 OpenAPI 的 JSON Schema 校验关键字（`exclusiveMinimum`、`minLength` 等），生成的客户端与 Swagger UI 在发请求前即可校验。收紧约束属于破坏性变更（[Manifest 兼容性规则](../reference/compatibility-rules)）。
 - **依赖状态的规则留在 `onCommand`**：凡涉及聚合状态、调用方声明或跨字段业务不变量的规则，均在 `onCommand` 中通过 `reject(code, message)` 拒绝（[拒绝与错误码](./rejections)）。
 

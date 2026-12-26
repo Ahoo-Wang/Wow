@@ -123,7 +123,7 @@ internal class Transformations(
 
     /** How [asked] ends, which its transformer [rejected]: by its commit, if it made one before, else rejected. */
     private suspend fun ofRejected(asked: TransformerRequest, rejected: RejectedException): Transformed =
-        retries.ofRejected(asked) ?: transformerRejected(asked.facts, asked.input, rejected)
+        retries.ofRejected(asked) ?: TransformerRejected(transformerRejected(asked.facts, asked.input, rejected))
 
     /** The model that decides commands of [type], with its decide function; null when none does. */
     private fun decidedBy(type: CommandType): Pair<AggregateModel<*>, DecideFunction<*>>? {
@@ -200,5 +200,8 @@ internal fun DecideFunction<*>.takesItsId(model: AggregateModel<*>): Boolean =
 
 /** What [Transformations.transform] ends in: the command a transformer made, the request's commit, or its refusal. */
 internal sealed interface Transformed
+
+/** A business [RejectedException] thrown by a [CommandTransformer], eligible for lane proof on locatable own calls. */
+internal class TransformerRejected(val refused: Admission.Refused) : Transformed
 
 private val logger = KotlinLogging.logger(CommandGateway::class.java.name)

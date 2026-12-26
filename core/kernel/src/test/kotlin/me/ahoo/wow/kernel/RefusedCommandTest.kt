@@ -18,6 +18,9 @@ import kotlinx.coroutines.withContext
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Creation
+import me.ahoo.wow.api.aggregate.Ownership
+import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
@@ -166,6 +169,30 @@ class RefusedCommandTest {
         voided as CommandOutcome.Rejected
         voided.duplicate.assert().isFalse()
         voided.rejection.code.assert().isEqualTo(FrameworkCodes.COMMAND_INVALID)
+
+        // Existing commit that cannot be disclosed to the probe's caller answers Unknown, never replacing with refusal.
+        val ownedModel = aggregate<ItemState>("stock", "owned") {
+            ownership(Ownership.OWNER)
+            initial { ItemState() }
+            decide<Reserve>(Creation.ALLOWED) { _, body -> Decision.events(Reserved(body.quantity)) }
+            evolve<Reserved> { reserved += it.quantity }
+        }
+        val ownedRef = ownedModel.type.ref("acme", "o-1")
+        val bob = Caller.of("acme", Scope("bob"), "bob")
+        val alice = Caller.of("acme", Scope("alice"), "alice")
+        kernel.execute(
+            ownedModel,
+            Command("c-alice", "r-undisclosed", ownedRef, Reserve(2), scope = Scope("alice"), caller = alice),
+        )
+        val undisclosedProbe = Command(
+            id = "c-probe-bob",
+            requestId = "r-undisclosed",
+            ref = ownedRef,
+            body = RefusedCommand("stock.owned.Reserve", invalid),
+            scope = Scope("bob"),
+            caller = bob,
+        )
+        kernel.execute(ownedModel, undisclosedProbe).assert().isInstanceOf(CommandOutcome.Unknown::class.java)
     }
 
     @Test

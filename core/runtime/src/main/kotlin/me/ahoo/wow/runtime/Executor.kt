@@ -37,6 +37,8 @@ import me.ahoo.wow.kernel.answerOf
 import me.ahoo.wow.kernel.retries
 import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.state.SharedStates
+import me.ahoo.wow.runtime.wait.ExecutionDeadline
+import me.ahoo.wow.runtime.wait.minDeadline
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
 import me.ahoo.wow.spi.observation.TraceContext
@@ -160,7 +162,13 @@ class Executor(
     suspend fun execute(model: AggregateModel<*>, command: Command<*>, wait: WaitContext? = null): CommandOutcome {
         val lane = enter(command.ref)
         try {
-            val own = Queued(model, command, wait, currentCoroutineContext()[TraceContext])
+            val own = Queued(
+                model,
+                command,
+                wait,
+                currentCoroutineContext()[TraceContext],
+                minDeadline(wait?.deadline, currentCoroutineContext()[ExecutionDeadline]?.at),
+            )
             val leading = synchronized(lane) {
                 lane.queue.addLast(own)
                 !lane.leading.also { lane.leading = true }
@@ -183,7 +191,7 @@ class Executor(
      */
     private suspend fun turnOf(lane: Lane, own: Queued): BatchOutcome {
         try {
-            val deadline = own.wait?.deadline ?: return own.turn.await()
+            val deadline = own.deadline ?: return own.turn.await()
             val remaining = (deadline - clock.millis()).coerceAtLeast(0).milliseconds
             withTimeoutOrNull(remaining) { own.turn.await() }?.let { return it }
             synchronized(lane) {
@@ -455,6 +463,7 @@ class Executor(
         val command: Command<*>,
         val wait: WaitContext?,
         val trace: TraceContext?,
+        val deadline: Long?,
     ) {
         val turn = CompletableDeferred<BatchOutcome>()
         var abandoned = false

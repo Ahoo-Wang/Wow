@@ -80,9 +80,8 @@ internal suspend fun <T> findOrUnknown(find: suspend () -> T): T = try {
 /** What a command its validators refuse is, when its request was used before ([RefusedRetries.of]). */
 internal sealed interface RefusedRetry<out C : Any> {
     /**
-     * The retry of a request that was admitted before: [command], for the kernel to answer, sent as it is, neither
-     * validated nor given an id again. It goes to the aggregate its request committed on, or is the command admitted
-     * then, whose outcome is not known.
+     * The retry of a request that committed before: [command], for the kernel to answer, sent as it is, neither
+     * validated nor given an id again. It goes to the aggregate its request committed on.
      */
     class Admitted<C : Any>(val command: Command<C>) : RefusedRetry<C>
 

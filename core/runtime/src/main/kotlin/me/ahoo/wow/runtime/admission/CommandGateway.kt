@@ -512,23 +512,19 @@ class CommandGateway @InternalWowApi constructor(
      * FAILED with [FrameworkCodes.COMMAND_UNKNOWN]: nothing ran, so a retry with the same request id is safe.
      */
     private suspend fun admitting(request: ServerCommandRequest): Admission {
-        // A service's call keeps the id its saga derived; any other command gets a new one.
-        val facts = Facts(
-            request,
-            request.call?.takeIf { request.caller.service }?.commandId ?: ids.global.next(),
-            tenants,
-            clock,
-        )
+        val commandId = request.call?.takeIf { request.caller.service }?.commandId ?: ids.global.next()
+        val facts = Facts(request, commandId, tenants, clock)
         return try {
             val admission = admit(request, facts).let { callRetries.of(request, facts, it) ?: it }
-            // Admitted once the close stopped waiting for it (its plugins outlived the bound): refused as one after the
-            // close, so that nothing is launched on the cancelled scope nor sent, and no caller is told ACCEPTED.
             if (!detached.isActive && admission !is Admission.Refused) gate.closing(facts) else admission
         } catch (unavailable: StorageUnavailableException) {
             logger.warn(unavailable) { "Request ${facts.requestId} was not admitted: a store is unavailable." }
             facts.refuse(FrameworkCodes.STORAGE_UNAVAILABLE, STORAGE_UNAVAILABLE, CommandResult.Status.FAILED)
         } catch (unknown: RetryCheckUnknownException) {
             logger.warn(unknown) { "Request ${facts.requestId} committed, but its retry could not be decided." }
+            facts.refuse(FrameworkCodes.COMMAND_UNKNOWN, RETRY_UNKNOWN, CommandResult.Status.FAILED)
+        } catch (unproven: UnprovenRefusalException) {
+            logger.warn { "Request ${facts.requestId} refusal (${unproven.code}) could not be proven." }
             facts.refuse(FrameworkCodes.COMMAND_UNKNOWN, RETRY_UNKNOWN, CommandResult.Status.FAILED)
         }
     }
@@ -630,30 +626,40 @@ class CommandGateway @InternalWowApi constructor(
         // 5. The transformation.
         val headers = headersOf(request, origin)
         var command = Resolved(model, commandType, decoded.value, headers)
+        val operator = operatorOf(request, origin)
+        val coordinator = coordinators.getValue(facts.ref.type.context)
         if (transformer != null) {
             val asked = TransformerRequest(request, facts, commandType, decoded.value, headers, sender, origin)
             command = when (val transformed = transformations.transform(transformer, asked)) {
                 is Admission.Refused -> return transformed
                 is Admission.Admitted -> return transformed
+                is TransformerRejected -> return if (!request.derived) {
+                    transformed.refused
+                } else {
+                    val caller = callerOf(request, sender, facts.ref, scope)
+                    val draft = commandOf(request, facts, command, scope, operator, caller, coordinator.options)
+                    refusalProofs.admitIfLocatable(model, commandType, draft, transformed.refused, facts, call)
+                }
+
                 is Resolved -> transformed
             }
         }
         // 6. Validation.
-        val operator = operatorOf(request, origin)
         val caller = callerOf(request, sender, facts.ref, scope)
-        val coordinator = coordinators.getValue(facts.ref.type.context)
-        val drafted = commandOf(request, facts, command, scope, operator, caller, coordinator.options)
+        val targetCoordinator = coordinators.getValue(facts.ref.type.context)
+        val drafted = commandOf(request, facts, command, scope, operator, caller, targetCoordinator.options)
         val job = command.model.type.name == ScheduleJobs.AGGREGATE && command.type.name != ScheduleJobs.TICK_JOB
         val sharded = if (job) shardedJobs.find(facts.ref.type.context, facts.ref.id) else null
         val violations = validators.violationsOf { candidateOf(command, facts.ref, scope, operator, caller) }
         if (violations.isNotEmpty()) {
             val invalid = "${command.type.name} is invalid."
             val refused = facts.refuse(FrameworkCodes.COMMAND_INVALID, invalid, violations = violations)
-            if (!facts.sentBefore || sharded != null || facts.withheld) return refused
+            if (!facts.sentBefore || facts.withheld || facts.transformedFrom != null) return refused
             if (request.derived) {
-                return refusalProofs.admit(command.model, command.type, drafted, refused.result.error!!, facts, call)
+                return refusalProofs.admitIfLocatable(command.model, command.type, drafted, refused, facts, call)
             }
-            return when (val retry = refusedRetries.of(command.model, drafted, coordinator)) {
+            if (sharded != null) return refused
+            return when (val retry = refusedRetries.of(command.model, drafted, targetCoordinator)) {
                 null -> refused
                 is RefusedRetry.Voided -> facts.refuse(retry.error.code, retry.error.message)
                 is RefusedRetry.Admitted -> {
@@ -662,15 +668,9 @@ class CommandGateway @InternalWowApi constructor(
                 }
             }
         }
-        // Committed on an aggregate the caller may not hear of: neither told of it nor committed again on this one.
         if (facts.withheld) return facts.refuseWithheld()
         // 7. The command. Only now is a claim written, for the id of a creation that names none.
-        if (job && !ScheduleJobs.isJobName(facts.ref.id)) {
-            val unnamed = "A job command addresses a job by its name, not ${facts.ref.id}."
-            return facts.refuse(FrameworkCodes.SCHEDULE_JOB_INVALID, unnamed)
-        }
-        sharded?.let { ShardedJobs.problemOf(facts.ref, command.body, request.expectedVersion, it) }
-            ?.let { (code, message) -> return facts.refuse(code, message) }
+        refusalProofs.jobRefusal(job, sharded, request, command, drafted, facts, call)?.let { return it }
         val admitted = creations.assign(command.model, drafted)
             ?: return CreationIds.voided(facts.requestId).let { facts.refuse(it.code, it.message) }
         facts.ref = admitted.ref

@@ -73,9 +73,10 @@ import me.ahoo.wow.spi.wait.WaitContext
  *   saga's hop, signalled by the subscription with their ids, is complete once each of them reached the next hop; with
  *   none derived, it is complete at once.
  * - **Validation**: a command of its own context is checked by the node's validators ([admission]) before it runs, as the gateway
- *   checks an admitted one: one they find violations in is rejected as
- *   [FrameworkCodes.COMMAND_INVALID], listing them, and no aggregate
- *   decides it, unless an earlier execution of the same commit committed it, or may commit it still: then it is committed (#10852, #11058). One to another context is checked there, at the target's intake.
+ *   checks an admitted one: one they find violations in is routed into the aggregate's lane to prove
+ *   [FrameworkCodes.COMMAND_INVALID] at `COMMITTED` (or return an earlier commit, #11185); an id-less creation voids
+ *   its request id atomically, while an unlocatable command retries as unknown and parks.
+ *   One to another context is checked there, at the target's intake.
  * - **Rejections** are business outcomes: a rejected command does not stop the others. The result lists each one
  *   ([Executed.rejected]), in the order the saga derived them, and each goes to the saga's `@OnRejected` handler on its
  *   own ([SagaReceipts]), as the receipt of a rejection by another context does; nothing is retried for it.

@@ -50,6 +50,7 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.runtime.Executor
+import me.ahoo.wow.runtime.InFlightLimit
 import me.ahoo.wow.runtime.binding.DerivedCommands
 import me.ahoo.wow.runtime.call.SagaCalls
 import me.ahoo.wow.runtime.cluster.ClusterCodec
@@ -84,7 +85,6 @@ import me.ahoo.wow.spi.id.IdGenerators
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.LeaseGroup
-import me.ahoo.wow.spi.tenant.TenantPolicy
 import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.wait.Origin
@@ -155,6 +155,7 @@ class HopProvenRefusalsTest {
     private class Replica(
         val name: String,
         val ownership: PartitionOwnership,
+        val limit: InFlightLimit,
         val coordinator: WaitCoordinator,
         val gateway: CommandGateway,
         val endpoint: ForwardEndpoint,
@@ -193,8 +194,9 @@ class HopProvenRefusalsTest {
             val address = "http://$name:8080"
             val ownership = PartitionOwnership(group, name, address, partitions, leases, options)
             val router = PartitionedRouter(listOf(ownership), channel, options)
+            val limit = InFlightLimit()
             val coordinator = WaitCoordinator(
-                Executor(Kernel(held)),
+                Executor(Kernel(held), limit = limit),
                 WaitRegistry(),
                 SubscriptionDirectory.NONE,
                 { _, _, _ -> },
@@ -210,7 +212,7 @@ class HopProvenRefusalsTest {
                 policies = WritePolicies.NONE,
             )
             val endpoint = ForwardEndpoint(coordinator, listOf(model), listOf(ownership))
-            return Replica(name, ownership, coordinator, gateway, endpoint)
+            return Replica(name, ownership, limit, coordinator, gateway, endpoint)
         }
 
         val r1 = build("node-1")
@@ -252,8 +254,8 @@ class HopProvenRefusalsTest {
 
             // Retry lands on replica 2, whose validator now refuses it while attempt 1 is still in flight on replica 1.
             val retry = async(Dispatchers.Default) { r2.gateway.execute(callRequest(id = id)) }
-            // Give the retry a moment to enter the lane behind attempt 1, then release attempt 1's append.
-            kotlinx.coroutines.delay(50)
+            // Wait deterministically until the retry enters node-1's executor queue behind attempt 1, then release.
+            eventually(5.seconds) { r1.limit.inFlight >= 2 }
             held.gate.complete(Unit)
 
             val answered = retry.await()
@@ -320,7 +322,7 @@ class HopProvenRefusalsTest {
                 actingTenant = "acme",
             )
             val handled = async(Dispatchers.Default) { intake.execute(wire, null) }
-            kotlinx.coroutines.delay(50)
+            eventually(5.seconds) { r1.limit.inFlight >= 2 }
             held.gate.complete(Unit)
             handled.await()
 
@@ -750,38 +752,6 @@ class HopProvenRefusalsTest {
                 val timerProblem = assertThrows<WowProblemException> { runBlocking { firer.fire(timer) } }
                 timerProblem.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
                 timerProblem.message.assert().contains(FrameworkCodes.COMMAND_MALFORMED)
-            } finally {
-                coordinator.join()
-                coordinator.close()
-            }
-        }
-
-    @Test
-    fun `non-server-owned intake record with tenant conflict and no replyTo is refused at ACCEPTED`(): Unit =
-        runBlocking {
-            val log = InMemoryEventLog()
-            val itemModel = model()
-            val coordinator = WaitCoordinator(
-                Executor(Kernel(log)),
-                WaitRegistry(),
-                SubscriptionDirectory.NONE,
-                { _, _, _ -> },
-                Origin("stock-service", "node-1"),
-            )
-            try {
-                val topics = InMemoryTopics(1)
-                val intake = CommandIntake(
-                    "stock",
-                    listOf(itemModel),
-                    coordinator,
-                    SourceTopics(topics, "", topics, intake = true),
-                    admissionOf(tenants = TenantPolicy.fixed(mapOf(item to "fixed"))),
-                )
-                val wrongTenant = ClusterCodec.wire(
-                    "stock.item.Reserve",
-                    Command("c-tenant", "r-tenant", item.ref("other", "i-1"), Reserve(1)),
-                )
-                intake.execute(wrongTenant, null)
             } finally {
                 coordinator.join()
                 coordinator.close()

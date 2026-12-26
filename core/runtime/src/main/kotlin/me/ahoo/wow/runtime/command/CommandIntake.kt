@@ -137,28 +137,22 @@ import kotlin.time.Duration.Companion.seconds
  *    A skip drops the receipt: the sender's saga never hears of the command.
  *
  * An aggregate type or command type the context does not know is the sender's mistake, or a contract the sender has
- * and this service does not yet: it is not this aggregate's failure, and parking it would hold its
- * later commands for an operator. Such a command is rejected as [FrameworkCodes.COMMAND_UNHANDLED], with its receipt
- * as in 2 (unless a server-owned command of an aggregate type served here already committed, #11059). So is a caller's
- * request a relaying node marked as one ([CommandWire.relayed]) for an internal command
- * (`@InternalCommand`), decided from its command type before anything else (#7676). A marked one is then held to the
- * service's platform roles (#7786), a command that carries a caller admitted by this node's tenant policy and reserved
- * targets, as its port admits that caller, and a marked one authorized by this node's authorizer
- * ([ServiceCommandAdmission.callerRefusalOf], #7676, #7739): a refusal of any is answered the same way, with
- * its own code and words, before the body is read. An authorizer that fails gives no answer
- * ([AuthorizerFailedException]), a technical failure as in 3: the command is retried, then parked, never settled. A
- * command whose body is not of its command type, a property the type does not have among them, is
- * rejected as [FrameworkCodes.COMMAND_MALFORMED], its violation naming the property, the same way (unless a server-owned
- * command already committed, #11059): the body is read as a
- * port reads one, but for a property the type lacks that holds `null`, which is absent ([ClusterCodec.command]), never
- * committed without what it gave. So is one whose fields the command or its caller refuse, a negative expected
- * version or a caller with a blank tenant among them, with that type's own message (#8089); one whose id is blank,
- * which no result or receipt can name, is settled with one WARN line and nothing answered. A command whose body the
- * node's validators (the gateway's) find violations in is rejected as
- * [FrameworkCodes.COMMAND_INVALID], listing them, the same way and before any aggregate decides it ([ServiceCommandAdmission]), as the
- * gateway refuses an admitted one, unless its request committed, or may commit still: that commit answers it, a duplicate (#10852, #11058). So is a command that names no aggregate and cannot be given one, as
- * [FrameworkCodes.COMMAND_MALFORMED] (again unless a server-owned command already committed, #11059): one that does not create its aggregate ("`<command type>` needs an aggregate
- * id.", as the gateway refuses its request), or one to an aggregate whose id is its owner's that has no owner.
+ * and this service does not yet: for a caller's request without `replyTo`, it is settled at `ACCEPTED` as
+ * [FrameworkCodes.COMMAND_UNHANDLED]; for a server-owned command of an aggregate type served here, the refusal is
+ * routed into the aggregate's lane via [RefusalProofs] (#11185, #11059), and any refusal left unproven at `ACCEPTED`
+ * on a server-owned or `replyTo`-carrying record throws [UnprovenRefusalException] to retry and park rather than
+ * settling or sending a final rejection receipt. A caller's request a relaying node marked as one
+ * ([CommandWire.relayed]) for an internal command (`@InternalCommand`) is decided from its command type before
+ * anything else (#7676). A marked one is then held to the service's platform roles (#7786), a command that carries a
+ * caller admitted by this node's tenant policy and reserved targets, as its port admits that caller, and a marked one
+ * authorized by this node's authorizer ([ServiceCommandAdmission.callerRefusalOf], #7676, #7739). An authorizer that
+ * fails gives no answer ([AuthorizerFailedException]), a technical failure as in 3: the command is retried, then
+ * parked, never settled. A command whose body is not of its command type, or whose fields the command or its caller
+ * refuse (#8089), is refused as [FrameworkCodes.COMMAND_MALFORMED] (proven in the lane for server-owned records,
+ * #11185, #11059); one whose id is blank is settled with one WARN line and nothing answered. A command whose body the
+ * node's validators find violations in is refused as [FrameworkCodes.COMMAND_INVALID] (proven in the lane for
+ * server-owned records, or checked against committed requests for caller records, #10852, #11185). So is a command
+ * that names no aggregate and cannot be given one, as [FrameworkCodes.COMMAND_MALFORMED].
  *
  * A command the node refuses as busy is backpressure, not a failure: the intake
  * throws a [me.ahoo.wow.runtime.CommandBusyException], which its subscription retries after a backoff without
@@ -379,14 +373,10 @@ class CommandIntake internal constructor(
     private fun unhandled(message: String) = ErrorInfo(FrameworkCodes.COMMAND_UNHANDLED, message)
 
     /**
-     * Refuses [wire] with [error] before any aggregate decides it: the sender's rejection, not a failure of the
-     * aggregate it names, so the command is settled and that aggregate's later commands go on, once the checkpoint is
-     * stored past it. The node waiting on [wait], while the wait lasts, is signalled the rejection at the context's
-     * ACCEPTED, as the gateway answers its own refusals: it says nothing of an earlier attempt under the request id,
-     * looked up for the server's own commands alone (#10749, #11059). The receipt goes where [wire] says
-     * ([settleRefused]), with neither the rest of the wait chain nor a version, as a decide function's rejection has;
-     * the sender's saga takes it in its `@OnRejected` handler, or parks there without one. Nothing holds the refusal: a
-     * handling of [wire] again decides it again ([HandledEntry.UNRECORDED]).
+     * Refuses [wire] with [error] at `ACCEPTED` when it is a caller record without `replyTo`, a permanently voided
+     * request, or a record with a blank id or request id. For any other server-owned or `replyTo`-carrying record,
+     * throws [UnprovenRefusalException] so the subscription retries and parks rather than sending a final rejection
+     * receipt or settling an unproven refusal (#11185, #11059).
      */
     private suspend fun refuse(
         wire: CommandWire,

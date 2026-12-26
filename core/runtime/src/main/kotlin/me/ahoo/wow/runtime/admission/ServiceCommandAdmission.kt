@@ -21,6 +21,7 @@ import me.ahoo.wow.api.annotation.InternalCommand
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.PlatformRoles
 import me.ahoo.wow.api.caller.TargetScope
+import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
@@ -70,8 +71,8 @@ internal sealed interface AdmittedCommand {
  *    the gateway refuses a request naming them.
  * 3. The node's [validators] (the gateway's) check its body, sent to its aggregate in that tenant: one they find
  *    violations in is refused as [FrameworkCodes.COMMAND_INVALID], listing them ([invalid]), unless its request already
- *    committed: then it goes on, to be answered by that commit, never as refused ([RefusedRetries], #10852). So does
- *    one this node sent before whose outcome is not known, as it was admitted then (#11058).
+ *    committed: then it goes on, to be answered by that commit, never as refused ([RefusedRetries], #10852). For a
+ *    server-owned command, the refusal is routed into the aggregate's lane via [RefusalProofs] (#11185).
  * 4. One that names no aggregate whose id is its owner's, and has no owner, or whose owner is an id admission refuses,
  *    is refused as admission refuses its request; so is one that names no aggregate and does not create one, as
  *    [FrameworkCodes.COMMAND_MALFORMED], "`<command type>` needs an aggregate id.", the gateway's words
@@ -79,9 +80,10 @@ internal sealed interface AdmittedCommand {
  * 5. It is sent in that tenant, and a creation that names no aggregate takes the id its request created, or a new
  *    one, from [creations].
  *
- * A server-owned command ([isTheServersOwn], carrying no caller) refused by 1, 2 or 4 is looked up in [creations]
- * first: one that committed goes on to be answered as its duplicate, as in 3 ([RefusedRetries.ofForm], #11059). So is
- * one whose command type or body the intake no longer reads ([unreadRetryOf]).
+ * A server-owned command ([isTheServersOwn], carrying no caller) refused by 1, 2, 3 or 4 — or whose command type or
+ * body the intake no longer reads ([proveUnread]) — is routed through [RefusalProofs] so the kernel proves the refusal
+ * in the aggregate's lane (or returns an earlier commit, #11185, #11059). An unlocatable command with no prior commit
+ * throws [UnprovenRefusalException] so the caller retries and parks instead of acting on an unproven refusal.
  *
  * All of it is one step ([admit]), whose refusal is answered by the caller before any aggregate decides the command, as
  * its path answers one: a saga's rejected command, a timer's rejected command, or the intake's rejection receipt.
@@ -209,7 +211,7 @@ internal class ServiceCommandAdmission(
             ref = wire.ref,
             body = Unit,
             scope = wire.scope,
-            causation = wire.causation,
+            causation = wire.causation ?: Causation(wire.id, wire.id),
             operator = wire.operator,
             assigned = wire.assigned,
         )

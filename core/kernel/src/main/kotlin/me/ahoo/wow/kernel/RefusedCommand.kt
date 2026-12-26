@@ -18,6 +18,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Rejection
 import me.ahoo.wow.api.result.ErrorInfo
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.spi.log.ExecutionLease
 
 /**
@@ -91,6 +92,13 @@ private fun answerOrRefuse(found: CommandOutcome, refusalOutcome: CommandOutcome
     when (found) {
         is CommandOutcome.AlreadyCommitted -> found
         is CommandOutcome.Unknown -> found
-        is CommandOutcome.Rejected -> if (found.duplicate) found else refusalOutcome
+        is CommandOutcome.Rejected -> when {
+            found.duplicate -> found
+            found.rejection.code == FrameworkCodes.AGGREGATE_NOT_FOUND ->
+                CommandOutcome.Unknown(IllegalStateException("Existing commit cannot be disclosed for refusal proof."))
+
+            else -> refusalOutcome
+        }
+
         else -> refusalOutcome
     }
