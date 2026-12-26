@@ -42,6 +42,7 @@ fun ParkedAggregate.placedAs(entry: ParkedAggregate): ParkedAggregate {
         nextAttemptAt = null,
         revision = revision + 1,
         skipped = skippedAt(entry),
+        awaited = awaitedPlacedAs(entry),
         heldThrough = furthest(heldAt(entry), entry.heldThrough),
     )
 }

@@ -120,12 +120,20 @@ class ReceiptMark @InternalWowApi constructor(
  * before it changes nothing. It outlives the commands while the aggregate is parked, or something of it is kept as
  * skipped.
  *
- * [skippedVersions] are the versions an operator skipped a parking from, whichever execution is awaited: a command that
- * one of them sent before may still be rejected, which parks nothing. They are not all that [SkippedRange] passes over:
- * an entry held back behind the parking sent nothing, unless it was handled before the parking was made, and one
- * between two skips was handled. The rejection of what such an execution sent parks the aggregate as any other.
+ * [skippedVersions] are the versions an operator skipped a parking from, whichever execution is awaited — together with
+ * any later parked version displaced when an earlier rejection moved that parking back before it was skipped: a command
+ * that one of them sent before may still be rejected, which parks nothing. They are not all that [SkippedRange] passes
+ * over: an entry merely held back behind the parking sent nothing, and an entry handled before the parking was made or
+ * between two skips was not skipped — the rejection of what such an execution sent parks the aggregate as any other.
  *
- * [commands] is empty only when there is a receipt or a version skipped: no execution is awaited then.
+ * [coveredVersions] are later parked versions that an earlier rejection displaced while this aggregate remains parked
+ * (all strictly greater than [ParkedAggregate.fromVersion]). If an operator skips the parking, they join
+ * [skippedVersions] so a late rejection of a command they had sent before parking does not re-handle them; if a retry
+ * runs and hands over instead (or moves the parking past them), they are cleared so rejections of commands re-sent by
+ * that retry still park normally.
+ *
+ * [commands] is empty only when there is a receipt, a version skipped, or a displaced version covered: no execution is
+ * awaited then.
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow. Within the same `wow_format`, a new
  * persisted field must be optional or defaulted and tolerate being overwritten when an older node replaces what is
@@ -140,14 +148,19 @@ class AwaitedReceipts @InternalWowApi constructor(
     val commands: Set<String>,
     val receipt: ReceiptMark? = null,
     val skippedVersions: Set<Int> = emptySet(),
+    val coveredVersions: Set<Int> = emptySet(),
 ) {
     init {
         require(version >= 1) { "An event stream's version starts at 1." }
         require(retries >= 0) { "The retries of an execution are never negative." }
         require(commands.none { it.isBlank() }) { "A command id is never blank." }
         require(skippedVersions.all { it >= 1 }) { "A skipped version starts at 1." }
-        require(commands.isNotEmpty() || receipt != null || skippedVersions.isNotEmpty()) {
-            "What is awaited names a command without a receipt, the last receipt answered, or a version skipped."
+        require(coveredVersions.all { it >= 1 }) { "A covered version starts at 1." }
+        require(
+            commands.isNotEmpty() || receipt != null || skippedVersions.isNotEmpty() || coveredVersions.isNotEmpty(),
+        ) {
+            "What is awaited names a command without a receipt, the last receipt answered, a skipped version, or a " +
+                "covered version."
         }
     }
 
@@ -161,12 +174,34 @@ class AwaitedReceipts @InternalWowApi constructor(
         commands: Set<String> = this.commands,
         receipt: ReceiptMark? = this.receipt,
         skippedVersions: Set<Int> = this.skippedVersions,
-    ): AwaitedReceipts = AwaitedReceipts(version, retries, automatic, commands, receipt, skippedVersions)
+        coveredVersions: Set<Int> = this.coveredVersions,
+    ): AwaitedReceipts = AwaitedReceipts(
+        version,
+        retries,
+        automatic,
+        commands,
+        receipt,
+        skippedVersions,
+        coveredVersions,
+    )
 
     /** This with no version skipped, for an entry that keeps nothing as skipped; null when nothing else is in it. */
     @InternalWowApi
     fun withoutSkippedVersions(): AwaitedReceipts? =
-        if (commands.isEmpty() && receipt == null) null else copyWith(skippedVersions = emptySet())
+        if (commands.isEmpty() && receipt == null && coveredVersions.isEmpty()) {
+            null
+        } else {
+            copyWith(skippedVersions = emptySet())
+        }
+
+    /** This with no skipped or displaced-parked versions, for an entry taken over by another subscription. */
+    @InternalWowApi
+    fun withoutPlacementVersions(): AwaitedReceipts? =
+        if (commands.isEmpty() && receipt == null) {
+            null
+        } else {
+            copyWith(skippedVersions = emptySet(), coveredVersions = emptySet())
+        }
 
     companion object {
         /** An AwaitedReceipts of the given fields; parameters added later come last, with a default. */
@@ -180,6 +215,15 @@ class AwaitedReceipts @InternalWowApi constructor(
             commands: Set<String>,
             receipt: ReceiptMark? = null,
             skippedVersions: Set<Int> = emptySet(),
-        ): AwaitedReceipts = AwaitedReceipts(version, retries, automatic, commands, receipt, skippedVersions)
+            coveredVersions: Set<Int> = emptySet(),
+        ): AwaitedReceipts = AwaitedReceipts(
+            version,
+            retries,
+            automatic,
+            commands,
+            receipt,
+            skippedVersions,
+            coveredVersions,
+        )
     }
 }

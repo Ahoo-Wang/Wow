@@ -43,6 +43,10 @@ internal object PostgresAwaitedReceipts {
             val versions = node.putArray(SKIPPED_VERSIONS)
             awaited.skippedVersions.sorted().forEach { versions.add(it) }
         }
+        if (awaited.coveredVersions.isNotEmpty()) {
+            val versions = node.putArray(COVERED_VERSIONS)
+            awaited.coveredVersions.sorted().forEach { versions.add(it) }
+        }
         return WowJson.mapper.writeValueAsString(node)
     }
 
@@ -56,6 +60,7 @@ internal object PostgresAwaitedReceipts {
             commands = (0 until commands.size()).mapTo(LinkedHashSet()) { commands.get(it).asString() },
             receipt = node.get(RECEIPT)?.let(::markOf),
             skippedVersions = node.get(SKIPPED_VERSIONS)?.let(::versionsOf).orEmpty(),
+            coveredVersions = node.get(COVERED_VERSIONS)?.let(::versionsOf).orEmpty(),
         )
     }
 
@@ -77,4 +82,5 @@ internal object PostgresAwaitedReceipts {
     private const val POSITION = "position"
     private const val INCARNATION = "incarnation"
     private const val SKIPPED_VERSIONS = "skippedVersions"
+    private const val COVERED_VERSIONS = "coveredVersions"
 }

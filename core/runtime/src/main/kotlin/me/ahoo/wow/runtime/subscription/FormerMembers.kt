@@ -158,7 +158,7 @@ internal fun ParkedAggregate.takenOverBy(subscription: SubscriptionId, clock: Cl
     failedAt = maxOf(clock.millis(), failedAt + 1),
     skipped = null,
     heldThrough = null,
-    awaited = awaited?.withoutSkippedVersions(),
+    awaited = awaited?.withoutPlacementVersions(),
 )
 
 /** Whether [this] carries any operator state that could conflict with a standing shared entry on adoption. */

@@ -106,6 +106,10 @@ internal abstract class DurableDerivingParkFixtures : CommandIntakeFixtures() {
     @Volatile
     protected var alsoReserved: List<String> = emptyList()
 
+    /** The items the saga reserves besides [CONFIRMED_ITEM] as the order is confirmed, each by a command of its own. */
+    @Volatile
+    protected var alsoConfirmed: List<String> = emptyList()
+
     /** The rejection the saga's `@OnRejected` handler accepts, when it has one. */
     @Volatile
     protected var accepted = FrameworkCodes.AGGREGATE_NOT_FOUND
@@ -135,7 +139,9 @@ internal abstract class DurableDerivingParkFixtures : CommandIntakeFixtures() {
                     is OrderPlaced -> (listOf(event.ref.id) + alsoReserved).map { item ->
                         CommandRequest.to(ITEM.ref(TENANT, item), Reserve(body.quantity))
                     }
-                    is OrderConfirmed -> listOf(CommandRequest.to(ITEM.ref(TENANT, CONFIRMED_ITEM), Reserve(1)))
+                    is OrderConfirmed -> (listOf(CONFIRMED_ITEM) + alsoConfirmed).map { item ->
+                        CommandRequest.to(ITEM.ref(TENANT, item), Reserve(1))
+                    }
                     else -> emptyList()
                 }
             }

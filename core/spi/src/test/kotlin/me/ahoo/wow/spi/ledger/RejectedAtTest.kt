@@ -118,7 +118,7 @@ class RejectedAtTest {
                 lastRetryAt = 150,
                 retrySpec = spec,
                 revision = 3,
-                awaited = AwaitedReceipts.of(3, 1, false, emptySet(), receipt),
+                awaited = AwaitedReceipts.of(3, 1, false, emptySet(), receipt, coveredVersions = setOf(5)),
             ),
         )
     }
@@ -233,5 +233,46 @@ class RejectedAtTest {
         rejection.asRejected(null).assert().isEqualTo(rejection)
         rejection.copyWith(revision = 9).asRejected(receipt).assert()
             .isEqualTo(rejection.copyWith(awaited = AwaitedReceipts.of(3, 0, false, emptySet(), receipt)))
+    }
+
+    @Test
+    fun `skipping a parking moved back by an earlier rejection absorbs a late rejection of the displaced version`() {
+        val parked2 = entry(fromVersion = 2, parkingId = "park-2").copyWith(heldThrough = 20)
+        val movedTo1 = parked2.rejectedAt(rejectionOf(1), receipt)!!
+        movedTo1.let {
+            it.fromVersion.assert().isEqualTo(1)
+            it.heldThrough.assert().isEqualTo(20)
+            it.awaited.assert().isEqualTo(
+                AwaitedReceipts.of(1, 0, false, emptySet(), receipt, coveredVersions = setOf(2)),
+            )
+        }
+        val skipped = movedTo1.skippedTo(SkippedRange.of(1, 20), expiresAt = 1_000)
+        skipped.awaited.assert().isEqualTo(
+            AwaitedReceipts.of(1, 0, false, emptySet(), receipt, skippedVersions = setOf(1, 2)),
+        )
+        // A late rejection of a command version 2 had sent before it was displaced parks nothing.
+        val late = ReceiptMark.of(2, 11, "topic-1")
+        skipped.rejectedAt(rejectionOf(2), late).assert().isNull()
+        skipped.rejectedAt(rejectionOf(1), late).assert().isNull()
+        // A version that was neither parked nor displaced still parks.
+        skipped.rejectedAt(rejectionOf(3), late)!!.fromVersion.assert().isEqualTo(3)
+    }
+
+    @Test
+    fun `handing over or moving past a displaced version clears it so a later rejection still parks`() {
+        val movedTo1 = entry(fromVersion = 2, parkingId = "park-2")
+            .rejectedAt(rejectionOf(1), receipt)!!
+        // Counterpart: retry from 1 awaits c-1 and hands over -> coveredVersions cleared -> reject 2 still parks.
+        val handed = movedTo1.awaiting(1, 1, true, setOf("c-1"))!!.handedOver(expiresAt = 950)!!
+        handed.awaited!!.coveredVersions.assert().isEmpty()
+        val late = ReceiptMark.of(2, 11, "topic-1")
+        handed.rejectedAt(rejectionOf(2), late)!!.fromVersion.assert().isEqualTo(2)
+
+        // Moving the parking forward past 2 (repark to 3) drops 2 from coveredVersions.
+        val reparkedTo3 = movedTo1.placedAs(entry(fromVersion = 3, parkingId = "park-3"))
+        reparkedTo3.awaited!!.coveredVersions.assert().isEmpty()
+        val skipped3 = reparkedTo3.skippedTo(SkippedRange.of(3, 30), expiresAt = 1_000)
+        skipped3.awaited!!.skippedVersions.assert().isEqualTo(setOf(3))
+        skipped3.rejectedAt(rejectionOf(2), late)!!.fromVersion.assert().isEqualTo(2)
     }
 }

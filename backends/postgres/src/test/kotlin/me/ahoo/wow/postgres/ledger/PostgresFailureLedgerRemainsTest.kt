@@ -141,6 +141,18 @@ class PostgresFailureLedgerRemainsTest {
             .forEach { sql -> sql.assert().doesNotContain("AND parked") }
     }
 
+    @Test
+    fun `awaited receipts round-trip coveredVersions and omit the field when empty`() {
+        val plain = AwaitedReceipts.of(1, 0, false, setOf("c-1"))
+        PostgresAwaitedReceipts.textOf(plain).assert().doesNotContain("coveredVersions")
+        PostgresAwaitedReceipts.awaitedOf(PostgresAwaitedReceipts.textOf(plain)).assert().isEqualTo(plain)
+
+        val covered = AwaitedReceipts.of(1, 0, false, emptySet(), coveredVersions = setOf(4, 2))
+        val text = PostgresAwaitedReceipts.textOf(covered)
+        text.assert().contains(""""coveredVersions":[2,4]""")
+        PostgresAwaitedReceipts.awaitedOf(text).assert().isEqualTo(covered)
+    }
+
     /** The one statement [write] runs, which changes one row, and what it was bound to. */
     private suspend fun captured(
         write: suspend (PostgresFailureLedger) -> Boolean,

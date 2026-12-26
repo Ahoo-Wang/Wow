@@ -114,4 +114,19 @@ class MongoLedgerRemainsTest {
         updated(entry, held)!!.assert().contains("\$set", """"held_through": 41""").doesNotContain("parked")
         updated(held, entry)!!.assert().contains("\$unset", "held_through").doesNotContain("\$set")
     }
+
+    @Test
+    fun `awaited receipts round-trip coveredVersions and omit the field when empty`() {
+        val plain = entry.copyWith(awaited = AwaitedReceipts.of(1, 0, false, setOf("c-1")))
+        val plainDoc = inserted(plain)
+        plainDoc.get(MongoLedgerRemains.AWAITED, Document::class.java).containsKey("coveredVersions").assert().isFalse()
+        MongoLedgerRemains.awaitedOf(plainDoc).assert().isEqualTo(plain.awaited)
+
+        val awaited = AwaitedReceipts.of(1, 0, false, emptySet(), coveredVersions = setOf(4, 2))
+        val covered = entry.copyWith(awaited = awaited)
+        val coveredDoc = inserted(covered)
+        coveredDoc.get(MongoLedgerRemains.AWAITED, Document::class.java)
+            .getList("coveredVersions", Int::class.javaObjectType).assert().containsExactly(2, 4)
+        MongoLedgerRemains.awaitedOf(coveredDoc).assert().isEqualTo(covered.awaited)
+    }
 }

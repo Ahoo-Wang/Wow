@@ -51,6 +51,7 @@ internal object MongoLedgerRemains {
     private const val POSITION = "position"
     private const val INCARNATION = "incarnation"
     private const val SKIPPED_VERSIONS = "skippedVersions"
+    private const val COVERED_VERSIONS = "coveredVersions"
 
     /** The last sequence held back behind the parking, a long. */
     const val HELD_THROUGH = "held_through"
@@ -89,6 +90,7 @@ internal object MongoLedgerRemains {
             commands = it.getList(COMMANDS, String::class.java).toSet(),
             receipt = it.get(RECEIPT, Document::class.java)?.let(::markOf),
             skippedVersions = it.getList(SKIPPED_VERSIONS, Int::class.javaObjectType).orEmpty().toSet(),
+            coveredVersions = it.getList(COVERED_VERSIONS, Int::class.javaObjectType).orEmpty().toSet(),
         )
     }
 
@@ -106,6 +108,7 @@ internal object MongoLedgerRemains {
             .append(COMMANDS, awaited.commands.sorted())
         awaited.receipt?.let { document.append(RECEIPT, documentOf(it)) }
         if (awaited.skippedVersions.isNotEmpty()) document.append(SKIPPED_VERSIONS, awaited.skippedVersions.sorted())
+        if (awaited.coveredVersions.isNotEmpty()) document.append(COVERED_VERSIONS, awaited.coveredVersions.sorted())
         return document
     }
 

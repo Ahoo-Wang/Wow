@@ -34,6 +34,7 @@ import me.ahoo.wow.runtime.subscription.ParkedRetryOptions
 import me.ahoo.wow.runtime.subscription.RetryPolicy
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.runtime.subscription.notifyIsolated
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkAttempt
 import me.ahoo.wow.spi.ledger.ParkedAggregate
@@ -67,8 +68,9 @@ import kotlin.time.Duration.Companion.seconds
  * the parking it ran from by its token, then leaves it parked (#8834); on this node the park waits for that retry to
  * end first. A copy of a rejection it answered, read again where the entry says one was answered or before it
  * ([ReceiptMark]), changes nothing. An entry that can only be skipped is left as it is: no retry of it runs. So is one
- * that says an operator skipped the parking from this very version, whichever of its commands is rejected later: it is
- * not handled again. An execution handled before that parking, or between two skips, parks as any other.
+ * that says an operator skipped this version (either as the parking's own version, or as a later parked version
+ * displaced when an earlier rejection moved that parking back), whichever of its commands is rejected later: it is not
+ * handled again. An execution handled before that parking, or between two skips, parks as any other.
  *
  * Returns false when the deriving subscription cannot be parked here (its handler is gone, its filter no longer covers
  * the source aggregate, or its source is not one of [context]'s logs), leaving the receipt to park under
@@ -265,9 +267,10 @@ internal class DerivingPark(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (
-                @Suppress("TooGenericExceptionCaught") // Whatever it threw, it is asked again.
+                @Suppress("TooGenericExceptionCaught") // Whatever it threw, it is asked again up to asking.maxAttempts.
                 failure: Exception,
             ) {
+                Fatals.fatalIn(failure)?.let { throw it }
                 logger.warn(failure.redacted()) { "Failed to ${action()} (attempt $failures); asking again." }
             }
             delay(asking.backoff(failures))

@@ -305,6 +305,45 @@ internal class DurableDerivingParkSkipTest : DurableDerivingParkFixtures() {
             secondParksAndIsRetried(gate, range, skippedVersions = setOf(1, 3), retries = 0)
         }
 
+    @Test
+    fun `(21) skipping a parking moved back from version 2 to version 1 should absorb a late rejection from version 2`():
+        Unit = runBlocking {
+        stock.available = 0
+        alsoConfirmed = listOf(SECOND_ITEM)
+        val firstGate = closeGate()
+        val secondLateGate = closeGate(SECOND_ITEM)
+        stockNode().start()
+        val sales = startedSales()
+
+        // Version 1 sends c1 (gated). Version 2 sends CONFIRMED_ITEM (rejects immediately -> parks at v2) and
+        // SECOND_ITEM (gated).
+        sales.place(order.id, 1)
+        sales.commit("confirm-2", ConfirmOrder())
+        eventually { row()?.let { it.parked && it.fromVersion == 2 } == true }
+
+        // Now c1 (from v1) is rejected -> moves the parking back from v2 to v1, covering displaced v2.
+        firstGate.complete(Unit)
+        eventually { row()?.let { it.parked && it.fromVersion == 1 } == true }
+        row()!!.awaited!!.coveredVersions.assert().isEqualTo(setOf(2))
+
+        // Operator skips the parking at v1: skippedVersions captures both 1 and displaced 2.
+        val remains = sales.skipOrder()
+        remains.awaited!!.skippedVersions.assert().isEqualTo(setOf(1, 2))
+        remains.awaited!!.coveredVersions.assert().isEmpty()
+        sales.storedPast(version = 2)
+        handled.clear()
+
+        // Late rejection of SECOND_ITEM from discarded v2 arrives: absorbed, v2 is never parked or handled again.
+        secondLateGate.complete(Unit)
+        eventually { topics.messages(RECEIPTS).size == 3 }
+        receiptsHandled()
+        row().assert().isEqualTo(remains)
+        clock.advance(1.minutes)
+        scanned()
+        row().assert().isEqualTo(remains)
+        handled.assert().isEmpty()
+    }
+
     /** Places the order, whose handling fails, and skips that. */
     private suspend fun ServiceNode.firstSkipped() {
         failing += 1
