@@ -209,7 +209,7 @@ class ProtocolSamplesTest {
                         missing += "$page: missing section #$anchor for ${spec.type.simpleName}"
                         emptySet()
                     } else {
-                        codeTokensOf(text)
+                        codeTokensOf(text, root)
                     }
                 }.toSet()
                 if (spec.sections.any { it !in sections }) continue
@@ -445,39 +445,57 @@ class ProtocolSamplesTest {
             return sections.mapValues { it.value.toString() }
         }
 
-        /** Field names written as code in [section]: inline code spans, `{…}` forms, and JSON example keys. */
-        fun codeTokensOf(section: String): Set<String> {
+        /**
+         * Field names written as code in [section]: inline code spans, `{…}` forms, and JSON example keys
+         * (expanding live empty fences from [root]).
+         */
+        fun codeTokensOf(section: String, root: File): Set<String> {
             val tokens = hashSetOf<String>()
             var inJson = false
             var inFence = false
+            var pendingSample: String? = null
             for (line in section.lineSequence()) {
                 val trimmed = line.trimStart()
                 if (trimmed.startsWith("```")) {
-                    if (!inFence) {
-                        inFence = true
-                        inJson = trimmed.removePrefix("```").trim().startsWith("json")
-                    } else {
-                        inFence = false
-                        inJson = false
-                    }
+                    inFence = !inFence
+                    inJson = inFence && trimmed.removePrefix("```").trim().startsWith("json")
+                    if (inJson) addSampleJsonKeys(pendingSample, root, tokens)
+                    pendingSample = null
                     continue
                 }
                 if (inFence) {
-                    if (inJson) {
-                        JSON_KEY.findAll(line).forEach { tokens += it.groupValues[1] }
-                    }
+                    if (inJson) addJsonKeys(line, tokens)
                     continue
                 }
-                for (match in INLINE_CODE.findAll(line)) {
-                    val code = match.groupValues[1].trim()
-                    if (code.startsWith("{") && code.endsWith("}")) {
-                        IDENTIFIER.findAll(code).forEach { tokens += it.value }
-                    } else {
-                        tokens += code
-                    }
+                val sampleMatch = SAMPLE_COMMENT.matchEntire(trimmed)
+                if (sampleMatch != null) {
+                    pendingSample = sampleMatch.groupValues[1]
+                    continue
                 }
+                if (trimmed.isNotEmpty()) pendingSample = null
+                addInlineTokens(line, tokens)
             }
             return tokens
+        }
+
+        private fun addSampleJsonKeys(sample: String?, root: File, tokens: MutableSet<String>) {
+            val file = sample?.substringBefore('#')?.let { File(root, it) } ?: return
+            if (file.isFile) addJsonKeys(file.readText(), tokens)
+        }
+
+        private fun addJsonKeys(text: String, tokens: MutableSet<String>) {
+            JSON_KEY.findAll(text).forEach { tokens += it.groupValues[1] }
+        }
+
+        private fun addInlineTokens(line: String, tokens: MutableSet<String>) {
+            for (match in INLINE_CODE.findAll(line)) {
+                val code = match.groupValues[1].trim()
+                if (code.startsWith("{") && code.endsWith("}")) {
+                    IDENTIFIER.findAll(code).forEach { tokens += it.value }
+                } else {
+                    tokens += code
+                }
+            }
         }
 
         /** A state schema fingerprint as the kernel computes it: the first 16 hex characters of a SHA-256. */

@@ -26,6 +26,8 @@ on:
     # typescript/ don't change the site, so they don't redeploy it.
     paths:
       - '.github/workflows/documentation-deploy.yml'
+      - '.github/scripts/docs-samples.mjs'
+      - '.github/scripts/docs-frozen-samples.mjs'
       - 'documentation/**'
       - 'backends/postgres/src/test/resources/frozen/**'
       - 'backends/mongo/src/test/resources/frozen/**'

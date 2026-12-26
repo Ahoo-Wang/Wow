@@ -310,7 +310,11 @@ export function sampleProblems(page, text, root = ROOT, declared) {
     const expected = sampleText(readFileSync(file, 'utf8'), region);
     if (expected === undefined) {
       problems.push(`${where}: ${path} has no region ${region}`);
-    } else if (block.body.trim() === '' && isLiveSamplePath(path)) {
+    } else if (
+      block.body.trim() === '' &&
+      page.startsWith('documentation/docs/') &&
+      isLiveSamplePath(path)
+    ) {
       // Live frozen/protocol samples have no second copy in Markdown; VitePress fills them from disk.
     } else if (block.body.trimEnd() !== expected) {
       problems.push(
@@ -433,7 +437,9 @@ if (
     for (const page of pages) {
       const file = join(ROOT, page);
       const before = readFileSync(file, 'utf8');
-      const after = syncSamples(before, ROOT, { expandEmptyLive: false });
+      const after = syncSamples(before, ROOT, {
+        expandEmptyLive: !page.startsWith('documentation/docs/'),
+      });
       if (after !== before) {
         writeFileSync(file, after, 'utf8');
         console.log(`Updated ${page}`);

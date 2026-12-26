@@ -59,6 +59,10 @@ test('protocols.md keeps no second copy of frozen log samples while built HTML, 
         '2:t1vip',
         'req-void-1',
         'WithdrawalRefused',
+        '43bfa906ccc015f9',
+        'wow:b3281c3c-75c1-38a4-8549-5990c7fa0812',
+        '1760950800042',
+        '0xefd01f60ba992926',
     ]
     for (const sourceRel of ['en/reference/protocols.md', 'zh/reference/protocols.md']) {
         const source = readFileSync(new URL(`../docs/${sourceRel}`, import.meta.url), 'utf8')

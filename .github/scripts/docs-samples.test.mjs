@@ -434,7 +434,7 @@ test('syncSamples rewrites drifted sample blocks from their live sources and lea
   );
 });
 
-test('empty fenced blocks are allowed only for resolvable live frozen/protocol samples', () => {
+test('empty fenced blocks are allowed only for resolvable live frozen/protocol samples on site pages', () => {
   const fake = mkdtempSync(join(tmpdir(), 'docs-live-empty-'));
   mkdirSync(join(fake, 'backends/mongo/src/test/resources/frozen'), {
     recursive: true,
@@ -449,7 +449,23 @@ test('empty fenced blocks are allowed only for resolvable live frozen/protocol s
     '```json',
     '```',
   );
-  assert.deepEqual(sampleProblems('p.md', validLive, fake), []);
+  assert.deepEqual(
+    sampleProblems(
+      'documentation/docs/en/reference/protocols.md',
+      validLive,
+      fake,
+    ),
+    [],
+  );
+  // Outside documentation/docs/ (e.g. README or Skills), empty live fences are not expanded by VitePress and must fail.
+  assert.match(
+    sampleProblems('README.md', validLive, fake)[0],
+    /the sample differs from backends\/mongo\/src\/test\/resources\/frozen\/mongo-documents\.json#log_stream/,
+  );
+  assert.match(
+    sampleProblems('skills/wow-develop/SKILL.md', validLive, fake)[0],
+    /the sample differs from backends\/mongo\/src\/test\/resources\/frozen\/mongo-documents\.json#log_stream/,
+  );
   // `--write` mode (`expandEmptyLive: false`) keeps empty live fences empty; VitePress expands them.
   assert.equal(
     syncSamples(validLive, fake, { expandEmptyLive: false }),
@@ -463,17 +479,25 @@ test('empty fenced blocks are allowed only for resolvable live frozen/protocol s
     '```',
   );
   assert.match(
-    sampleProblems('p.md', missingRegion, fake)[0],
+    sampleProblems(
+      'documentation/docs/en/reference/protocols.md',
+      missingRegion,
+      fake,
+    )[0],
     /has no region log_missing/,
   );
-  // Non-live Kotlin sample with an empty fence still fails.
+  // Non-live Kotlin sample with an empty fence still fails even on a site page.
   const emptyKotlin = page(
     '<!-- sample: src/Account.kt#open -->',
     '```kotlin',
     '```',
   );
   assert.match(
-    sampleProblems('p.md', emptyKotlin, root)[0],
+    sampleProblems(
+      'documentation/docs/en/guide/aggregates.md',
+      emptyKotlin,
+      root,
+    )[0],
     /the sample differs from src\/Account\.kt#open/,
   );
 });
