@@ -55,9 +55,8 @@ import tools.jackson.databind.node.ObjectNode
 
 /**
  * In-memory dataset testing on [MemoryQueries]: covers CRUD-like query shapes (`single`, `list`, `stream`, `paged`,
- * `cursor`, `count`, `aggregate`, `describeDataset`), caller scopes (`tenant`, `tenantless`, `owner`, `space`, bound
- * aggregate `access`), sensitivity masking and source lineage, provisional and unavailable lifecycle transitions, and
- * processor spec integration.
+ * `cursor`, `count`, `aggregate`), caller scopes (`tenant`, `tenantless`, `owner`, `space`, bound aggregate `access`),
+ * sensitivity masking and source lineage, unavailable dataset refusals, and processor spec integration.
  */
 class MemoryQueriesDatasetTest {
     data class SaleRow(
@@ -76,15 +75,11 @@ class MemoryQueriesDatasetTest {
 
     private fun MemoryQueries.seedSales(
         rows: List<SaleRow> = defaultSales(),
-        provisional: Boolean = false,
-        unavailable: String? = null,
         sourceProtections: Map<String, QueryDatasetSource.Column> = emptyMap(),
     ): MemoryQueries = dataset(
         SALES,
         rows = rows,
         sourceProtections = sourceProtections,
-        provisional = provisional,
-        unavailable = unavailable,
     ) {
         tenant("tenantId")
         owner("ownerId")
@@ -133,22 +128,20 @@ class MemoryQueriesDatasetTest {
         val dynamic: DatasetQueries<ObjectNode> = typed.dynamic()
         dynamic.name.assert().isEqualTo(SALES)
         dynamic.single(singleQuery { filter { "id" eq "s-2" } })!!["amount"].asLong().assert().isEqualTo(250L)
-        val byContextAndName: DatasetQueries<ObjectNode> = acme.datasets("shop", "sales")
-        byContextAndName.name.assert().isEqualTo(SALES)
     }
 
     @Test
-    fun `datasets should support single, list, stream, paged, cursor, count, aggregate, and describe in memory`(): Unit =
+    fun `datasets should support single, list, stream, paged, cursor, count, and aggregate in memory`(): Unit =
         runBlocking {
             val queries = memoryQueries { seedSales() }
             val acme = queries.of(Caller.of(tenantId = "acme"))
 
-            // Typed via DatasetName and (context, name), plus dynamic ObjectNode overloads.
+            // Typed and dynamic ObjectNode overloads via DatasetName.
             acme.datasets<SaleRow>(SALES).single(singleQuery { filter { "id" eq "s-2" } })!!.amount
                 .assert().isEqualTo(250L)
-            acme.datasets<SaleRow>("shop", "sales").list(listQuery { sort { "amount".asc() } }).toList()
+            acme.datasets<SaleRow>(SALES).list(listQuery { sort { "amount".asc() } }).toList()
                 .map { it.id }.assert().containsExactly("s-1", "s-2", "s-3")
-            acme.datasets("shop", "sales").list(listQuery { filter { "region" eq "west" } }).toList()
+            acme.datasets<ObjectNode>(SALES).list(listQuery { filter { "region" eq "west" } }).toList()
                 .single()["id"].asString().assert().isEqualTo("s-3")
             acme.datasets<ObjectNode>(SALES).count(countQuery { filter { "region" eq "east" } }).count
                 .assert().isEqualTo(2L)
@@ -197,14 +190,6 @@ class MemoryQueriesDatasetTest {
             ).toList().associateBy { it.region }
             totals["east"]!!.assert().isEqualTo(RegionTotal("east", 350.0, 2L))
             totals["west"]!!.assert().isEqualTo(RegionTotal("west", 400.0, 1L))
-
-            // Describe returns the real QueryModelDescriptor wire JSON (both caller-scoped and trusted defaults).
-            val descriptor = queries.describeDataset("shop", "sales", Caller.of(tenantId = "acme"))
-            descriptor["model"].asString().assert().isEqualTo("dataset")
-            descriptor["version"].asString().assert().isNotEmpty()
-            descriptor["fields"].values().map { it["path"].asString() }.assert().contains("region", "amount")
-            queries.describeDataset(SALES)["model"].asString().assert().isEqualTo("dataset")
-            queries.describeDataset("shop", "sales")["model"].asString().assert().isEqualTo("dataset")
         }
 
     @Test
@@ -236,17 +221,11 @@ class MemoryQueriesDatasetTest {
 
         // Tenantless dataset visible to default tenant and trusted, hidden from non-default tenants.
         val defaultCaller = Caller.of(tenantId = Caller.DEFAULT_TENANT)
-        queries.of(defaultCaller).datasets("shop", "global_catalog").list(listQuery { }).toList()
+        queries.of(defaultCaller).datasets<ObjectNode>(GLOBAL_CATALOG).list(listQuery { }).toList()
             .single()["id"].asString().assert().isEqualTo("g-1")
         assertThrows<IllegalArgumentException> {
-            queries.of(Caller.of(tenantId = "acme")).datasets("shop", "global_catalog")
+            queries.of(Caller.of(tenantId = "acme")).datasets<ObjectNode>(GLOBAL_CATALOG)
         }
-        assertThrows<IllegalArgumentException> {
-            queries.describeDataset("shop", "global_catalog", Caller.of(tenantId = "acme"))
-        }
-        assertThrows<WowProblemException> {
-            queries.describeDataset(SALES, Caller.of(tenantId = "acme", subject = "service:spoof"))
-        }.status.assert().isEqualTo(403)
     }
 
     @Test
@@ -282,16 +261,16 @@ class MemoryQueriesDatasetTest {
 
         // Source lineage protects email even though the dataset declaration omitted sensitive("email", ...).
         val lineageRow = queries.of(Caller.of(tenantId = "acme"))
-            .datasets("shop", "lineage_sales")
+            .datasets<ObjectNode>(LINEAGE_SALES)
             .single(singleQuery { filter { "id" eq "l-1" } })!!
         lineageRow["email"].asString().assert().isEqualTo("*****************")
-        queries.trusted().revealed().datasets("shop", "lineage_sales")
+        queries.trusted().revealed().datasets<ObjectNode>(LINEAGE_SALES)
             .single(singleQuery { filter { "id" eq "l-1" } })!!["email"].asString()
             .assert().isEqualTo("alice@example.com")
     }
 
     @Test
-    fun `datasets bound to an aggregate should inherit snapshot and datasetAccess records under AccessPolicy`(): Unit =
+    fun `datasets bound to an aggregate should inherit snapshot access records under AccessPolicy`(): Unit =
         runBlocking {
             val zone = AccessAttribute.single<Shelf, String>("zone", String::class.java)
             val zonePolicy = accessPolicy<Shelf> {
@@ -300,7 +279,7 @@ class MemoryQueriesDatasetTest {
             }
             val queries = memoryQueries(access = listOf(zonePolicy)) {
                 snapshot(SHELF, "sh-1", Shelf("north"), tenantId = "acme", access = mapOf("zone" to "north"))
-                datasetAccess(SHELF, "sh-2", mapOf("zone" to "south"), tenantId = "acme")
+                snapshot(SHELF, "sh-2", Shelf("south"), tenantId = "acme", access = mapOf("zone" to "south"))
                 dataset(
                     "inventory",
                     "shelf_metrics",
@@ -321,108 +300,67 @@ class MemoryQueriesDatasetTest {
 
             val northCaller = Caller.of(tenantId = "acme", attributes = mapOf("zone" to listOf("north")))
             val southCaller = Caller.of(tenantId = "acme", attributes = mapOf("zone" to listOf("south")))
-            queries.of(northCaller).datasets("inventory", "shelf_metrics").list(listQuery { }).toList()
+            queries.of(northCaller).datasets<ObjectNode>(SHELF_METRICS).list(listQuery { }).toList()
                 .map { it["id"].asString() }.assert().containsExactly("m-1")
-            queries.of(southCaller).datasets("inventory", "shelf_metrics").list(listQuery { }).toList()
+            queries.of(southCaller).datasets<ObjectNode>(SHELF_METRICS).list(listQuery { }).toList()
                 .map { it["id"].asString() }.assert().containsExactly("m-2")
 
-            // Advancing aggregate access version immediately changes which rows northCaller sees; null clears it.
-            queries.datasetAccess(SHELF, "sh-2", mapOf("zone" to "north"), tenantId = "acme", version = 2)
-            queries.of(northCaller).datasets("inventory", "shelf_metrics").list(listQuery { }).toList()
+            // Advancing snapshot version updates which rows northCaller sees; empty access hides it again.
+            queries.snapshot(
+                SHELF,
+                "sh-2",
+                Shelf("north"),
+                tenantId = "acme",
+                version = 2,
+                access = mapOf("zone" to "north"),
+            )
+            queries.of(northCaller).datasets<ObjectNode>(SHELF_METRICS).list(listQuery { }).toList()
                 .map { it["id"].asString() }.assert().containsExactlyInAnyOrder("m-1", "m-2")
-            queries.datasetAccess(SHELF, "sh-2", null, tenantId = "acme", version = 3)
-            queries.of(northCaller).datasets("inventory", "shelf_metrics").list(listQuery { }).toList()
+            queries.snapshot(SHELF, "sh-2", Shelf("north"), tenantId = "acme", version = 3, access = emptyMap())
+            queries.of(northCaller).datasets<ObjectNode>(SHELF_METRICS).list(listQuery { }).toList()
                 .map { it["id"].asString() }.assert().containsExactly("m-1")
-
-            // Default tenantId / owner / version overload works for default-tenant datasets.
-            queries.datasetAccess(SHELF, "sh-default", mapOf("zone" to "north"))
-            queries.datasetRows(
-                "inventory",
-                "shelf_metrics",
-                mapOf("id" to "m-d", "tenantId" to Caller.DEFAULT_TENANT, "shelfId" to "sh-default", "units" to 5),
-            )
-            val defaultNorth = Caller.of(
-                tenantId = Caller.DEFAULT_TENANT,
-                attributes = mapOf("zone" to listOf("north")),
-            )
-            queries.of(defaultNorth).datasets("inventory", "shelf_metrics").list(listQuery { }).toList()
-                .map { it["id"].asString() }.assert().containsExactly("m-d")
         }
 
     @Test
-    fun `datasets should support provisional and unavailable lifecycle transitions`(): Unit = runBlocking {
-        val queries = memoryQueries { seedSales(provisional = true) }
-        val acme = Caller.of(tenantId = "acme")
-
-        // Provisional cold-start: compiled schema is provisional, describe succeeds, and queries return empty results.
-        queries.isDatasetProvisional(SALES).assert().isTrue()
-        queries.describeDataset(SALES, acme)["model"].asString().assert().isEqualTo("dataset")
-        queries.of(acme).datasets<SaleRow>(SALES).list(listQuery { }).toList().assert().isEmpty()
-        queries.of(acme).datasets<SaleRow>(SALES).count(countQuery { }).count.assert().isEqualTo(0L)
-        queries.of(acme).datasets<SaleRow>(SALES).paged(
-            pagedQuery {
-                pagination {
-                    index(1)
-                    size(10)
-                }
-            }
-        ).list
-            .assert().isEmpty()
-        queries.of(acme).datasets<SaleRow>(SALES).cursor(cursorQuery { size(10) }).list.assert().isEmpty()
-        queries.of(acme).datasets<SaleRow>(SALES).single(singleQuery { }).assert().isNull()
-        queries.of(acme).datasets<SaleRow>(SALES).aggregate<RegionTotal>(
-            aggregationQuery {
-                terms("region", alias = "region")
-                sum("amount", alias = "totalAmount")
-                count(alias = "rowCount")
-            },
-        ).toList().assert().isEmpty()
-
-        // Materialized: provisional=false flips compiled schema provisional flag and serves seeded & updated rows.
-        queries.datasetProvisional(SALES, false)
-        queries.isDatasetProvisional(SALES).assert().isFalse()
-        queries.of(acme).datasets<SaleRow>(SALES).count(countQuery { }).count.assert().isEqualTo(3L)
-
-        queries.datasetRows(SALES, SaleRow("s-9", "acme", "north", 500L, 9_000L, "alice", "sp-a"))
-        queries.of(acme).datasets<SaleRow>(SALES).list(listQuery { }).toList().map { it.id }
-            .assert().containsExactly("s-9")
-
-        // Replacing rows by (context, name) with a mutable ObjectNode isolates mutations via deep copy.
+    fun `datasets should deep-copy ObjectNode rows and preserve unavailable refusals`(): Unit = runBlocking {
         val objectRow = WowJson.mapper.valueToTree<ObjectNode>(
             SaleRow("s-10", "acme", "south", 600L, 10_000L, "alice", "sp-a"),
         )
-        queries.datasetRows("shop", "sales", objectRow)
+        val offline = QueryDataset.of(DatasetName.of("shop", "offline_start")) {
+            tenant("tenantId")
+            identity("id")
+            field("id") { types(QueryValueType.STRING) }
+            field("tenantId") { types(QueryValueType.STRING) }
+        }.withUnavailable("backfilling")
+
+        val queries = memoryQueries {
+            dataset(SALES, rows = listOf(objectRow)) {
+                tenant("tenantId")
+                identity("id")
+                field("id") { types(QueryValueType.STRING) }
+                field("tenantId") { types(QueryValueType.STRING) }
+                field("region") { types(QueryValueType.STRING) }
+                field("amount") { types(QueryValueType.INTEGER) }
+                field("eventTime") { types(QueryValueType.INTEGER) }
+            }
+            dataset(offline)
+        }
         objectRow.put("region", "mutated")
+
+        val acme = Caller.of(tenantId = "acme")
         queries.of(acme).datasets<SaleRow>(SALES).list(listQuery { }).toList().single().region
             .assert().isEqualTo("south")
-
-        // Transitioning back to provisional hides rows again; clearing restores them.
-        queries.datasetProvisional(SALES)
-        queries.isDatasetProvisional(SALES).assert().isTrue()
-        queries.of(acme).datasets<SaleRow>(SALES).count(countQuery { }).count.assert().isEqualTo(0L)
-        queries.datasetProvisional(SALES, false)
-        queries.isDatasetProvisional(SALES).assert().isFalse()
-
-        // Unavailable: queries and describe fail with wow.query.dataset-unavailable (409).
-        queries.datasetUnavailable(SALES, "needs revision")
         assertThrows<WowProblemException> {
-            queries.of(acme).datasets<SaleRow>(SALES).list(listQuery { }).toList()
+            queries.of(acme).datasets<ObjectNode>(DatasetName.of("shop", "offline_start")).list(listQuery { }).toList()
         }.let { problem ->
             problem.code.assert().isEqualTo(FrameworkCodes.QUERY_DATASET_UNAVAILABLE)
             problem.status.assert().isEqualTo(409)
-            problem.message.assert().contains("needs revision")
+            problem.message.assert().contains("backfilling")
         }
-        assertThrows<WowProblemException> {
-            queries.describeDataset(SALES, acme)
-        }.code.assert().isEqualTo(FrameworkCodes.QUERY_DATASET_UNAVAILABLE)
-
-        // Clearing unavailable restores normal querying.
-        queries.datasetUnavailable(SALES, null)
-        queries.of(acme).datasets<SaleRow>(SALES).count(countQuery { }).count.assert().isEqualTo(1L)
     }
 
     @Test
-    fun `datasets should support empty defaults and initial unavailable reason`(): Unit = runBlocking {
+    fun `datasets should support empty defaults and non-string storage table fallback`(): Unit = runBlocking {
         val queries = memoryQueries()
         val acme = Caller.of(tenantId = "acme")
         val emptyDeclared = QueryDataset.of(AggregateType("shop", "empty_one")) {
@@ -432,7 +370,6 @@ class MemoryQueriesDatasetTest {
             field("id") { types(QueryValueType.STRING) }
             field("tenantId") { types(QueryValueType.STRING) }
         }
-        assertThrows<IllegalArgumentException> { MemoryDatasetBindings().binding(emptyDeclared) }
         queries.dataset(emptyDeclared)
         queries.dataset(DatasetName.of("shop", "empty_two")) {
             tenant("tenantId")
@@ -440,17 +377,10 @@ class MemoryQueriesDatasetTest {
             field("id") { types(QueryValueType.STRING) }
             field("tenantId") { types(QueryValueType.STRING) }
         }
-        queries.dataset("shop", "offline_start", unavailable = "backfilling") {
-            tenant("tenantId")
-            identity("id")
-            field("id") { types(QueryValueType.STRING) }
-            field("tenantId") { types(QueryValueType.STRING) }
-        }
-        queries.of(acme).datasets("shop", "empty_one").count(countQuery { }).count.assert().isEqualTo(0L)
-        queries.of(acme).datasets("shop", "empty_two").count(countQuery { }).count.assert().isEqualTo(0L)
-        assertThrows<WowProblemException> {
-            queries.describeDataset("shop", "offline_start", acme)
-        }.message.assert().contains("backfilling")
+        queries.of(acme).datasets<ObjectNode>(DatasetName.of("shop", "empty_one")).count(countQuery { }).count
+            .assert().isEqualTo(0L)
+        queries.of(acme).datasets<ObjectNode>(DatasetName.of("shop", "empty_two")).count(countQuery { }).count
+            .assert().isEqualTo(0L)
     }
 
     @Test
@@ -482,15 +412,7 @@ class MemoryQueriesDatasetTest {
         )
 
         sagaSpec(listOf(saga)) {
-            givenDataset(SALES, defaultSales()) {
-                tenant("tenantId")
-                identity("id")
-                field("id") { types(QueryValueType.STRING) }
-                field("tenantId") { types(QueryValueType.STRING) }
-                field("region") { types(QueryValueType.STRING) }
-                field("amount") { types(QueryValueType.INTEGER) }
-                field("eventTime") { types(QueryValueType.INTEGER) }
-            }
+            givenQueries(memoryQueries { seedSales() })
             whenEvent(event) {
                 expectCommand(AlertHighVolume("east", 350L), to = STOCK.ref("acme", "east"))
             }
@@ -498,7 +420,7 @@ class MemoryQueriesDatasetTest {
 
         val observedCounts = mutableListOf<Long>()
         val reactor = ProcessorBinding.react("SalesWatcher", "onOrderPlaced", OrderPlaced::class.java) { _, context ->
-            observedCounts += context.queries.datasets("shop", "sales").count(countQuery { }).count
+            observedCounts += context.queries.datasets<ObjectNode>(SALES).count(countQuery { }).count
         }
         val explicitDataset = QueryDataset.of(AggregateType("shop", "sales")) {
             tenant("tenantId")
@@ -511,40 +433,10 @@ class MemoryQueriesDatasetTest {
             field("eventTime") { types(QueryValueType.INTEGER) }
         }
         reactorSpec(listOf(reactor)) {
-            givenDataset(explicitDataset, defaultSales())
+            givenQueries(memoryQueries { dataset(explicitDataset, defaultSales()) })
             whenEvent(event) { expectNoError() }
         }
         observedCounts.assert().containsExactly(3L)
-    }
-
-    @Test
-    fun `processor specs should support givenDataset overloads with default empty rows`() {
-        class OrderPlaced(val region: String)
-        val observedCounts = mutableListOf<Long>()
-        val reactor = ProcessorBinding.react("SalesWatcher", "onOrderPlaced", OrderPlaced::class.java) { _, context ->
-            observedCounts += context.queries.datasets("shop", "sales").count(countQuery { }).count
-        }
-        val event = stateEvent(AggregateType("shop", "order").ref("acme", "o-1"), OrderPlaced("east"), "placed")
-        val explicitDataset = QueryDataset.of(AggregateType("shop", "sales")) {
-            tenant("tenantId")
-            identity("id")
-            field("id") { types(QueryValueType.STRING) }
-            field("tenantId") { types(QueryValueType.STRING) }
-        }
-        reactorSpec(listOf(reactor)) {
-            givenDataset(explicitDataset)
-            whenEvent(event) { expectNoError() }
-        }
-        reactorSpec(listOf(reactor)) {
-            givenDataset(SALES) {
-                tenant("tenantId")
-                identity("id")
-                field("id") { types(QueryValueType.STRING) }
-                field("tenantId") { types(QueryValueType.STRING) }
-            }
-            whenEvent(event) { expectNoError() }
-        }
-        observedCounts.assert().containsExactly(0L, 0L)
     }
 
     @Test
@@ -554,11 +446,6 @@ class MemoryQueriesDatasetTest {
         assertThrows<IllegalArgumentException> {
             queries.of(Caller.of(tenantId = "acme")).datasets<ObjectNode>(missing)
         }
-        assertThrows<IllegalArgumentException> { queries.describeDataset(missing) }
-        assertThrows<IllegalArgumentException> { queries.isDatasetProvisional(missing) }
-        assertThrows<IllegalArgumentException> { queries.datasetRows(missing, mapOf("id" to "1")) }
-        assertThrows<IllegalArgumentException> { queries.datasetUnavailable(missing, "offline") }
-        assertThrows<IllegalArgumentException> { queries.datasetProvisional(missing, true) }
         assertThrows<IllegalArgumentException> {
             queries.dataset(SALES, rows = listOf("not-an-object")) {
                 tenant("tenantId")
@@ -569,5 +456,8 @@ class MemoryQueriesDatasetTest {
 
     private companion object {
         val SALES: DatasetName = DatasetName.of("shop", "sales")
+        val GLOBAL_CATALOG: DatasetName = DatasetName.of("shop", "global_catalog")
+        val LINEAGE_SALES: DatasetName = DatasetName.of("shop", "lineage_sales")
+        val SHELF_METRICS: DatasetName = DatasetName.of("inventory", "shelf_metrics")
     }
 }
