@@ -353,6 +353,107 @@ describe('createWowViewApp and ViewHost upgrades (D623/D624)', () => {
     expect(noteCell?.className).not.toContain('fve:truncate');
   });
 
+  it('merges record.renderCell with ViewHost cellRenderers on table surface, keeping explicit null and undefined fallthrough (#11294)', async () => {
+    const hostSurfaces: Array<string | undefined> = [];
+    let hostWarehouseCalls = 0;
+    const base = ordersDefinition();
+    const definition: DataViewDefinition = {
+      ...base,
+      id: 'test.table.merged',
+      source: 'test.table.merged',
+      title: 'Merged Table',
+      fields: [
+        ...base.fields,
+        { name: 'note', label: 'Note', kind: 'string' },
+        { name: 'summary', label: 'Summary', kind: 'string' },
+      ],
+      views: [
+        {
+          id: 'table',
+          title: 'Table view',
+          config: recordConfig({
+            layout: 'table',
+            table: {
+              columns: [
+                { field: 'id' },
+                { field: 'warehouse' },
+                { field: 'note' },
+                { field: 'status' },
+                { field: 'summary' },
+              ],
+            },
+          }),
+        },
+      ],
+    };
+    const engine = new ViewEngine({
+      resources: [
+        {
+          definition,
+          source: memorySource([
+            {
+              id: 'ord-1',
+              warehouse: 'CN',
+              status: 'open',
+              amount: 10,
+              note: 'hello',
+              summary: 'S1',
+            },
+          ]),
+        },
+      ],
+      store: new MemoryViewStore(),
+    });
+    render(
+      <ViewHost
+        engine={engine}
+        cellRenderers={{
+          warehouse: () => {
+            hostWarehouseCalls += 1;
+            return <span data-slot="host-warehouse">HOST-WH</span>;
+          },
+          status: cell => {
+            hostSurfaces.push(cell.surface);
+            return (
+              <span data-slot="host-status">
+                {String(cell.value).toUpperCase()}
+              </span>
+            );
+          },
+          summary: () => undefined,
+        }}
+      >
+        <DataWorkbench
+          definitionId="test.table.merged"
+          record={{
+            renderCell: cell => {
+              if (cell.column.field === 'warehouse') return null;
+              if (cell.column.field === 'note') {
+                return <span data-slot="given-note">{String(cell.value)}</span>;
+              }
+              return undefined;
+            },
+          }}
+        />
+      </ViewHost>,
+    );
+    await waitFor(() => {
+      expect(
+        document.querySelector('[data-slot="given-note"]')?.textContent,
+      ).toBe('hello');
+      expect(
+        document.querySelector('[data-slot="host-status"]')?.textContent,
+      ).toBe('OPEN');
+    });
+    // Explicit null from record.renderCell stays blank and does not fall through to cellRenderers or default.
+    expect(hostWarehouseCalls).toBe(0);
+    expect(document.querySelector('[data-slot="host-warehouse"]')).toBeNull();
+    expect(screen.queryByText('CN')).toBeNull();
+    // Host cellRenderer receives table surface; returning undefined falls through to default table cell.
+    expect(hostSurfaces).toContain('table');
+    expect(screen.getByText('S1')).toBeTruthy();
+  });
+
   it('propagates createWowViewApp datasets.valueLabels into RecordTable cells and merges per-dataset overrides (#9628)', async () => {
     const descriptor = retailDescriptor();
     const { fetcher } = mockFetcher((url, init) => {
