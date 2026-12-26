@@ -32,7 +32,6 @@ export function DatasetAccessStrip({
   const messages = useViewMessages();
   if (!access) return null;
   const masked = access.maskedColumns ?? [];
-  const joinMasks = access.joinMasks ?? [];
   const maskedCount = maskedColumnsOf(access).size;
   if (!access.scoped && maskedCount === 0) return null;
 
@@ -50,21 +49,11 @@ export function DatasetAccessStrip({
         : messages.label('label.dataset.access.masked', {
             count: maskedCount,
           });
-  const details: string[] = [
-    ...masked.map(column =>
-      messages.label('label.dataset.access.masked-column', {
-        column: labelFor(column),
-      }),
-    ),
-    ...joinMasks.map(entry =>
-      messages.label('label.dataset.access.join-mask', {
-        source: entry.source,
-        columns: entry.columns
-          .map(labelFor)
-          .join(messages.label('label.filter.join')),
-      }),
-    ),
-  ];
+  const details: string[] = masked.map(column =>
+    messages.label('label.dataset.access.masked-column', {
+      column: labelFor(column),
+    }),
+  );
 
   return (
     <StatusStrip

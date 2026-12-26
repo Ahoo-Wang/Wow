@@ -76,6 +76,8 @@ Every name `@ahoo-wang/wow-client` exports, with its kind and the first sentence
 | `MANIFEST_FEATURES` | const | The markers of a `requires` this client understands, on the Manifest, a context or an aggregate, as the Kotlin reader's `ManifestFeatures`: none yet. | — |
 | `MANIFEST_FORMAT` | const | The format of the Manifest this client reads. | — |
 | `Manifest` | interface | A service's Manifest, or a module's fragment (without service), format 1. | — |
+| `ManifestSchemaDefs` | type | A Manifest's `$defs` table or a lookup function resolving `$defs` keys. | — |
+| `ManifestSchemaObject` | type | A JSON Schema object node of a Wow Manifest. | — |
 | `NoAccess` | type | The access attributes of an aggregate that declares none: a record's `access` is then empty, and a query names no `access.<name>`. | — |
 | `Operator` | interface | Who sent a command: the opaque id of the authenticated subject, its own tenant, and whether it acted in another tenant or scope. | — |
 | `OwnStateClient` | class | Reads the states of an aggregate type whose id is its owner's (`@AggregateRoot(idSource = OWNER)`, the Manifest's `idSource: "owner"`): by id as `StateClient` does, for a caller with no owner, and the caller's own by no id, `GET /{context}/{aggregate}/state` and `…/state/trace`, its id the owner the caller reads as. | — |
@@ -148,6 +150,7 @@ Every name `@ahoo-wang/wow-client` exports, with its kind and the first sentence
 | `WowProblemError` | class | A request a Wow service answered with a problem: a non-2xx response, a command result that did not succeed, or the `error` event that ends a streamed query. | — |
 | `WowRequestError` | class | A request refused by the client before anything was sent — a missing aggregate id or path variable, an illegal scope id or header, or a body JSON cannot write. | — |
 | `buildAggregateEventLogQuery` | function | Builds a paged `EventStream` query for aggregate audit and operation log views (`POST /{context}/{aggregate}/events/query`), applying optional aggregate, event-name (`element-match`), operator, and `commitTime` filters and sorting by `commitTime` then `version`. | — |
+| `computedNames` | function | The property names that every one of `parts` declaring them marks computed (`isComputed`). | — |
 | `createAggregateEventLogQuery` | function | Creates a reusable aggregate event-log query handle over an `EventQueryClient` (or any `EventLogQuerySource`), applying default parameters and flattening returned `EventStream` commits. | — |
 | `developmentCaller` | function | A request interceptor that sends every request as `caller`, by the headers a development run reads (`developmentCallerHeaders`): a fetcher that uses it asks as that caller, as a host's CoSec interceptors send its token. | — |
 | `developmentCallerHeaders` | function | The headers that name `caller` to a development run: only those it sets. | — |
@@ -163,7 +166,9 @@ Every name `@ahoo-wang/wow-client` exports, with its kind and the first sentence
 | `httpStatusOf` | function | Finds the HTTP status code associated with `error` by walking its `cause` (and Fetcher `exchange.error`) chain with cycle protection. | — |
 | `isCommandFailedError` | function | Whether `error` is a `CommandFailedError`. | — |
 | `isCommandRejectedError` | function | Whether `error` is a `CommandRejectedError`. | — |
+| `isComputed` | function | Whether a property's schema is computed (`readOnly: true`): written by the service and never read back, resolved through `$ref`, `allOf`, and a single non-null `anyOf` or `oneOf` alternative (matching Kotlin `SchemaProperties.readOnly`). | — |
 | `isNotFoundProblem` | function | Whether `error` (or any entry in its cycle-safe `cause` chain) represents a not-found failure: HTTP `404`, `FrameworkErrorCodes.QUERY_NOT_FOUND`, or `FrameworkErrorCodes.AGGREGATE_NOT_FOUND`. | — |
+| `isNullAlternative` | function | Whether `node` is a JSON Schema `null` alternative: `type: 'null'`, or a non-empty `type` array whose entries are all `'null'`. | — |
 | `isProblem` | function | Whether `value` reads as a problem: an object with a numeric `status`. | — |
 | `isWowProblemError` | function | Whether `error` is a `WowProblemError`. | — |
 | `isWowRequestError` | function | Whether `error` is a `WowRequestError`. | — |
@@ -179,7 +184,9 @@ Every name `@ahoo-wang/wow-client` exports, with its kind and the first sentence
 | `readAllPages` | function | Collects all records matching `query` across pages into an array, narrowing each record to `query.projection.include` (`Projected`). | — |
 | `readProblem` | function | The problem a response that did not succeed carries: its body when it is a JSON object, whatever members it has, else one made of its status. | — |
 | `requestIdOf` | function | The request id (`Wow-Request-Id`) a command or service route call that failed with `error` was sent with: also after a failure no server answered (the network, a proxy, an abort), so the request can be retried with the same id. | — |
+| `requiredInputNames` | function | The property names `part` requires of a caller sending an input, where `place` holds the schema parts applying together at `part` (including `part` itself). | — |
 | `retryOf` | function | What a retry of `problem` may do: its `retry` member, which every problem a Wow service writes carries, when it is one this client knows (a value a newer service added is read as absent, as the Kotlin client reads it); else the error catalog's for its code; else, for a body that is no Wow problem, `same-request` when it is a proxy's 503 or 429, which nothing behind it handled, or any other 5xx: the gateway does not say whether the node behind it took the command and committed it, and the same request id is safe either way, a command that did commit answered as the duplicate it is. | — |
+| `schemaPartsOf` | function | Every schema part that holds together at `schema`: itself, its `#/$defs/` `$ref` target, and each of its `allOf` parts, with cycle protection. | — |
 | `setDefaultWowClientOptions` | function | Sets the default `WowClientOptions` (`basePath`, `defaultWaitMs`, `spaceHeader`) for clients that rely on `@ahoo-wang/fetcher`'s default fetcher (constructed without `options.fetcher`), and any fetcher derived from it via `Object.create`. | — |
 | `setWowClientOptions` | function | Sets the default `WowClientOptions` (`basePath`, `defaultWaitMs`, `spaceHeader`) for every client sending through `fetcher` — and any derived fetcher created with `Object.create(fetcher)`. | — |
 | `settlesCommand` | function | Whether `error`, what a command sent again under its request id failed with, tells what came of an earlier attempt under that id: the id is then done with, and the same command sent on purpose takes a new one. | — |

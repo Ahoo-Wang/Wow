@@ -11,6 +11,12 @@
  * limitations under the License.
  */
 
+import {
+  computedNames,
+  isComputed,
+  requiredInputNames,
+  schemaPartsOf,
+} from '@ahoo-wang/wow-client';
 import { GeneratorError } from '../api/errors';
 import { schemaConstType, schemaEnumType } from './exactNumberLiterals';
 import { resolvePropertyName } from '../naming/naming';
@@ -20,12 +26,6 @@ import { errorConstantName } from './names';
 import { TEXT_NUMBER_FORMATS } from './textNumbers';
 import { packagesOf, qualifiedName } from './typeNames';
 import { compound, doc, join, literal } from './typeText';
-import {
-  computedNames,
-  isReadOnly,
-  requiredNames,
-  schemaParts,
-} from './readOnly';
 import { declaredNames, isWriteOnly, writeOnlyNames } from './writeOnly';
 
 /**
@@ -452,12 +452,12 @@ export class SchemaTypes {
 
   /** Whether a property's schema is read-only, resolved through `$ref`, `allOf`, and nullable unions. */
   isReadOnly(property: unknown): boolean {
-    return isReadOnly(property, this.definitionOf);
+    return isComputed(property, this.definitionOf);
   }
 
   /** The schema parts that hold together at `schema`: itself, its `$ref` targets and its `allOf` parts. */
   schemaParts(schema: JsonSchema): JsonSchema[] {
-    return schemaParts(schema, this.definitionOf);
+    return schemaPartsOf(schema, this.definitionOf);
   }
 
   /** Whether `name` is a computed (`readOnly`) property of `schema`, resolved through `$ref` and `allOf`. */
@@ -722,7 +722,22 @@ export class SchemaTypes {
     position: Position,
     place: readonly JsonSchema[] = this.schemaParts(schema),
   ): Set<string> {
-    return requiredNames(place, position, this.definitionOf);
+    const names = new Set<string>();
+    if (position === 'input') {
+      for (const part of place) {
+        for (const name of requiredInputNames(part, place, this.definitionOf)) {
+          names.add(name);
+        }
+      }
+      return names;
+    }
+    for (const part of place) {
+      if (!Array.isArray(part.required)) continue;
+      for (const name of part.required) {
+        if (typeof name === 'string') names.add(name);
+      }
+    }
+    return names;
   }
 
   /** The type of an object's additional properties, if it allows a typed set. */

@@ -26,6 +26,7 @@ import type { FieldDefinition } from './field.js';
 export interface FieldSensitivity {
   readonly level: string;
   readonly comparable: boolean;
+  readonly aggregationFilterable?: boolean;
   readonly aggregatable?: boolean;
   readonly mask?: string;
 }
@@ -51,9 +52,8 @@ function sensitivityRank(level: unknown): number {
  * Whether a field's values come masked: by its sensitivity (any server
  * sensitivity masks the value in every query result, even without `mask`; a
  * hand-written `'public'` level is masked only when it carries a non-empty
- * `mask`), or by what the dataset's `access` masks of its own columns or of a
- * joined dataset's. A masked value is no id and no name: nothing is looked up
- * by it.
+ * `mask`), or by what the dataset's `access` masks of its own columns. A
+ * masked value is no id and no name: nothing is looked up by it.
  */
 export function isMaskedField(
   field: Pick<FieldDefinition, 'name' | 'sensitivity'>,
@@ -71,33 +71,23 @@ export function isMaskedField(
 }
 
 /**
- * Every column name masked by the dataset's `access` policy, combining direct
- * `maskedColumns` and all `joinMasks[].columns` without duplicates.
+ * Every column name masked by the dataset's `access` policy without duplicates.
  */
 export function maskedColumnsOf(
   access: DatasetAccessDescriptor | undefined,
 ): ReadonlySet<string> {
-  const columns = new Set<string>(access?.maskedColumns ?? []);
-  for (const joinMask of access?.joinMasks ?? []) {
-    for (const column of joinMask.columns) {
-      columns.add(column);
-    }
-  }
-  return columns;
+  return new Set<string>(access?.maskedColumns ?? []);
 }
 
 /**
- * Whether the dataset's `access` masks the column `name`, a joined one included.
+ * Whether the dataset's `access` masks the column `name`.
  * @experimental
  */
 export function isMaskedColumn(
   name: string,
   access: DatasetAccessDescriptor | undefined,
 ): boolean {
-  return (
-    access?.maskedColumns?.includes(name) === true ||
-    access?.joinMasks?.some(mask => mask.columns.includes(name)) === true
-  );
+  return access?.maskedColumns?.includes(name) === true;
 }
 
 /**
@@ -121,50 +111,84 @@ export function isWithheldField(
   );
 }
 
-/** Copies a `SensitivityDescriptor` into a `FieldSensitivity`. */
+/**
+ * Copies a live server `SensitivityDescriptor` into a `FieldSensitivity`,
+ * normalizing any unrecognized level (including a live `'public'`) fail-closed
+ * to `confidential` and clamping `comparable`, `aggregationFilterable`, and
+ * `aggregatable` whenever the normalized level is not `'display'`.
+ */
 export function fieldSensitivityOf(
   described: SensitivityDescriptor,
 ): FieldSensitivity {
+  const level =
+    sensitivityLevelOf(described.level) ?? SensitivityLevel.CONFIDENTIAL;
+  const isDisplay = level === SensitivityLevel.DISPLAY;
+  const comparable = isDisplay && described.comparable;
+  const aggregationFilterable =
+    described.aggregationFilterable === undefined
+      ? undefined
+      : comparable && described.aggregationFilterable;
+  const aggregatable =
+    described.aggregatable === undefined
+      ? undefined
+      : isDisplay && described.aggregatable;
   return {
-    level: described.level,
-    comparable: described.comparable,
-    ...(described.aggregatable === undefined
-      ? {}
-      : { aggregatable: described.aggregatable }),
+    level,
+    comparable,
+    ...(aggregationFilterable === undefined ? {} : { aggregationFilterable }),
+    ...(aggregatable === undefined ? {} : { aggregatable }),
     ...(described.mask === undefined ? {} : { mask: described.mask }),
   };
 }
 
 /**
  * Monotonically tightens an existing `FieldSensitivity` against a live
- * `SensitivityDescriptor` (or another `FieldSensitivity`): keeps the stricter
- * level, tightens `comparable` (`&&`), tightens `aggregatable` (refusing
- * unless both explicitly grant `true`), and preserves any non-empty `mask`.
+ * `SensitivityDescriptor` (or another `FieldSensitivity`): normalizes the live
+ * level fail-closed via `sensitivityLevelOf` before ranking, keeps the stricter
+ * level, clamps `comparable`/`aggregationFilterable`/`aggregatable` to `false`
+ * when the resulting level is `confidential`, tightens `comparable` (`&&`),
+ * tightens `aggregationFilterable` and `aggregatable` (refusing unless both
+ * explicitly grant `true`), and preserves any non-empty `mask`.
  */
 export function tightenSensitivity(
   own: FieldSensitivity | undefined,
   live: FieldSensitivity,
 ): FieldSensitivity {
-  if (own === undefined) return fieldSensitivityOf(live);
+  const normalized = fieldSensitivityOf(live);
+  if (own === undefined) return normalized;
   const level =
-    sensitivityRank(live.level) > sensitivityRank(own.level)
-      ? live.level
+    sensitivityRank(normalized.level) > sensitivityRank(own.level)
+      ? normalized.level
       : own.level;
-  const comparable = own.comparable && live.comparable;
-  const aggregatable =
-    own.aggregatable === false || live.aggregatable === false
+  const isConfidential = level === SensitivityLevel.CONFIDENTIAL;
+  const comparable = !isConfidential && own.comparable && normalized.comparable;
+  const aggregationFilterable =
+    own.aggregationFilterable === false ||
+    normalized.aggregationFilterable === false
       ? false
-      : own.aggregatable === true && live.aggregatable === true
+      : !isConfidential &&
+          own.aggregationFilterable === true &&
+          normalized.aggregationFilterable === true &&
+          comparable
+        ? true
+        : undefined;
+  const aggregatable =
+    own.aggregatable === false || normalized.aggregatable === false
+      ? false
+      : !isConfidential &&
+          own.aggregatable === true &&
+          normalized.aggregatable === true
         ? true
         : undefined;
   const mask = hasNonEmptyMask(own)
     ? own.mask
-    : hasNonEmptyMask(live)
-      ? live.mask
+    : hasNonEmptyMask(normalized)
+      ? normalized.mask
       : undefined;
   return {
     level,
     comparable,
+    ...(aggregationFilterable === undefined ? {} : { aggregationFilterable }),
     ...(aggregatable === undefined ? {} : { aggregatable }),
     ...(mask === undefined ? {} : { mask }),
   };

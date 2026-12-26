@@ -146,13 +146,6 @@ describe('cross-layer wire contracts (D623/D624)', () => {
     const access: DatasetAccessDescriptor = {
       scoped: true,
       maskedColumns: ['customer_phone'],
-      joinMasks: [
-        {
-          source: 'customer',
-          columns: ['customer_phone', 'customer_tier'],
-          mode: 'mask-columns',
-        },
-      ],
     };
     const descriptor = sampleDescriptor(
       [
@@ -190,10 +183,7 @@ describe('cross-layer wire contracts (D623/D624)', () => {
     expect(descriptor.metrics?.[0]?.name).toBe('gmv');
     expect(descriptor.analysis.metrics).toEqual(['count', 'numeric']);
     expect(descriptor.access?.scoped).toBe(true);
-    expect(descriptor.access?.joinMasks?.[0]?.columns).toEqual([
-      'customer_phone',
-      'customer_tier',
-    ]);
+    expect(descriptor.access?.maskedColumns).toEqual(['customer_phone']);
     expect(descriptor.fields[0]?.exactNumber).toBe(true);
     expect(descriptor.fields[0]?.group).toBe('order');
     expectTypeOf(descriptor.fields[1]?.semantic).toEqualTypeOf<

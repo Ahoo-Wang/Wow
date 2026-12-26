@@ -89,7 +89,7 @@ HTTP 与 TypeScript 答 `{"rows": […]}`，Kotlin 的 `aggregate` 答 `Flow<G>`
 
 ## 2. TypeScript
 
-- `wow-generator` 从 Manifest 写出类型化的命令、查询与状态客户端；也读任意 OpenAPI 3 文档，写普通的模型与接口，不带 Wow 的语义。`wow-client` 发命令照 Manifest 里的路由，不自己拼路径。
+- `wow-generator` 从 Manifest 写出类型化的命令、查询与状态客户端；也读任意 OpenAPI 3 文档，写普通的模型与接口，不带 Wow 的语义。`wow-client` 发命令照 Manifest 里的路由，不自己拼路径；`@ahoo-wang/wow-client` 根入口提供共享的 Manifest Schema 遍历（`schemaPartsOf`、`isComputed`、`requiredInputNames` 等），供 `wow-generator` 与 `wow-ai-tools` 共用；`@ahoo-wang/wow-client/dsl` 提供单一的描述符字段与敏感性解析入口（`fieldLookupOf`、`resolveModelField`），统一处理别名、动态 `{key}` 模式（含 `dynamic[].sensitivity`）、`sensitivity.aggregationFilterable`、精确元素作用域匹配与列遮罩，供视图引擎与助手工具共用。
 - 视图引擎不读 Manifest，它可以架在任意数据源上。聚合的定义由宿主用 `defineView` 写：字段与类型取自随定义提交的描述符，能力以服务当下答的为准。数据集在运行时发布，没有随代码交付的定义，由 `defineDataset` 从描述符得出。
 
 ### 64 位整数与小数在 TypeScript 里是文本，线上仍是数字

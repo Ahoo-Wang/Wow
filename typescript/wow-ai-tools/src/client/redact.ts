@@ -11,13 +11,18 @@
  * limitations under the License.
  */
 
-import type { QueryModelDescriptor } from '@ahoo-wang/wow-client/dsl';
+import {
+  type FieldLookup,
+  fieldLookupOf,
+  type QueryModelDescriptor,
+} from '@ahoo-wang/wow-client/dsl';
 
 import type { ToolJsonValue } from '../core/contract.js';
 import { maskConditions, type WithholdsPath } from '../core/maskConditions.js';
-import { buildFieldLookup, isConfidentialSensitivity } from './fieldLookup.js';
+import { isConfidentialSensitivity } from './fieldLookup.js';
 
 export {
+  type ConfidentialPathMatcher,
   FORBIDDEN_OVERRIDE_KEYS,
   REDACTED_VALUE,
   findForbiddenOverrideKeys,
@@ -29,17 +34,12 @@ export {
  * every field with a sensitivity level other than `'display'` (a sensitivity
  * level a reader does not know is read as `confidential`), plus every column
  * in `access.maskedColumns` (and any field/alias under a masked column).
- *
- * `access.joinMasks` is intentionally not folded into row redaction: join
- * masks apply per row based on the joined source's access policy and are
- * already applied by the server before rows arrive. `withholdsOf` still
- * includes `joinMasks` when masking metric conditions and lookups.
  */
 export function confidentialPathsOf(
   descriptor: QueryModelDescriptor,
 ): ReadonlySet<string> {
   const paths = new Set<string>();
-  const { isMasked } = buildFieldLookup(descriptor);
+  const { isMasked } = fieldLookupOf(descriptor);
   for (const field of descriptor.fields) {
     if (isConfidentialSensitivity(field.sensitivity) || isMasked(field.path)) {
       paths.add(field.path);
@@ -55,24 +55,40 @@ export function confidentialPathsOf(
 }
 
 /**
+ * Path predicate for row/record redaction covering static confidential fields,
+ * masked columns, and dynamic `{key}` confidential patterns (at any scope).
+ */
+export function confidentialPathMatcherOf(
+  descriptor: QueryModelDescriptor,
+  lookup: FieldLookup = fieldLookupOf(descriptor),
+): (path: string) => boolean {
+  const staticPaths = confidentialPathsOf(descriptor);
+  const cache = new Map<string, boolean>();
+  return (path: string): boolean => {
+    const cached = cache.get(path);
+    if (cached !== undefined) return cached;
+    let verdict = staticPaths.has(path) || lookup.isMasked(path);
+    if (!verdict) {
+      const field = lookup.fieldAt(path);
+      verdict =
+        field !== undefined && isConfidentialSensitivity(field.sensitivity);
+    }
+    cache.set(path, verdict);
+    return verdict;
+  };
+}
+
+/**
  * Whether `descriptor` withholds from a reader the values of the field at a
  * path: a field it gives a sensitivity (both levels mask the value in every
- * query result) or a column its access masks, a joined one included, each
- * by its path or any of its aliases.
+ * query result) or a column its access masks, each by its path or any of its
+ * aliases (at any scope via `fieldAt`).
  */
 function withholdsOf(descriptor: QueryModelDescriptor): WithholdsPath {
-  const lookup = buildFieldLookup(descriptor);
-  const joined = new Set(
-    (descriptor.access?.joinMasks ?? []).flatMap(join => join.columns),
-  );
+  const lookup = fieldLookupOf(descriptor);
   return path => {
-    const field = lookup.resolve(path);
-    const names = field ? [path, field.path, ...field.aliases] : [path];
-    return (
-      lookup.isMasked(path) ||
-      field?.sensitivity !== undefined ||
-      names.some(name => joined.has(name))
-    );
+    const field = lookup.fieldAt(path);
+    return lookup.isMasked(path) || field?.sensitivity !== undefined;
   };
 }
 

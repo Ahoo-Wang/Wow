@@ -17,6 +17,7 @@ import {
   CommandRejectedError,
   WowProblemError,
 } from '@ahoo-wang/wow-client';
+import { fieldLookupOf } from '@ahoo-wang/wow-client/dsl';
 import {
   jsonByteLength,
   toToolJsonValue,
@@ -25,7 +26,6 @@ import {
   utf8ByteLength,
 } from '../../src/core/budget.js';
 import {
-  buildFieldLookup,
   validateFilterExpression,
   validateProjection,
   validateSortList,
@@ -280,7 +280,7 @@ describe('tools/snapshots', () => {
 });
 
 describe('tools/descriptorValidation', () => {
-  const lookup = buildFieldLookup(TEST_DESCRIPTOR);
+  const lookup = fieldLookupOf(TEST_DESCRIPTOR);
 
   it('validates filter expressions thoroughly (node limit, shape, logical, element-match, search)', () => {
     expect(
@@ -325,9 +325,9 @@ describe('tools/descriptorValidation', () => {
         lookup,
       ),
     ).toHaveLength(1);
-    expect(lookup.resolve('state.name', 'state.items')?.path).toBe(
-      'state.name',
-    );
+    // Exact element-scope lookup never falls back to a root field (L11).
+    expect(lookup.resolve('state.name', 'state.items')).toBeUndefined();
+    expect(lookup.resolve('state.name')?.path).toBe('state.name');
     expect(
       validateSortList(
         [{ field: 'state.dynamicExtra', direction: 'asc' }],

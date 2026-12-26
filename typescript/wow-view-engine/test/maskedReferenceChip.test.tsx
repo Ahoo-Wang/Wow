@@ -65,14 +65,6 @@ describe('an entity’s chip on a reference field', () => {
       chip: false,
     },
     {
-      name: 'one masked where its dataset is joined',
-      access: {
-        scoped: true,
-        joinMasks: [{ source: 'wms.w', columns: ['warehouse'] }],
-      },
-      chip: false,
-    },
-    {
       name: 'one the source describes as masked',
       described: MASKED,
       chip: false,
@@ -86,14 +78,6 @@ describe('an entity’s chip on a reference field', () => {
     {
       name: 'one the source’s access masks',
       live: { scoped: false, maskedColumns: ['warehouse'] },
-      chip: false,
-    },
-    {
-      name: 'one the source masks where its dataset is joined',
-      live: {
-        scoped: false,
-        joinMasks: [{ source: 'wms.w', columns: ['warehouse'] }],
-      },
       chip: false,
     },
   ];

@@ -17,6 +17,7 @@ import {
   type AggregationMetric,
   type AggregationQuery,
   type DeletionState,
+  fieldLookupOf,
   type FieldSort,
   type FilterExpression,
   type HavingExpression,
@@ -45,7 +46,6 @@ import {
 } from './aggregateValidation.js';
 import { buildVisualSuggestion } from './aggregateVisualSuggestion.js';
 import {
-  buildFieldLookup,
   buildFilterValidationFeedback,
   foldDeletionFilter,
   validateFilterExpression,
@@ -245,7 +245,7 @@ export function createWowAggregateTool(
           ctx.signal,
         );
         activeDescriptor = descriptor;
-        const lookup = buildFieldLookup(descriptor);
+        const lookup = fieldLookupOf(descriptor);
         const confidential = confidentialPathsOf(descriptor);
 
         if (args.filter !== undefined) {
@@ -253,6 +253,8 @@ export function createWowAggregateTool(
             args.filter,
             descriptor,
             lookup,
+            undefined,
+            { aggregation: true },
           );
           if (filterIssues.length > 0) {
             const feedback = buildFilterValidationFeedback(descriptor);

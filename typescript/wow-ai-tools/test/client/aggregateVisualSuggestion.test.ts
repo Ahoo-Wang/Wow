@@ -19,6 +19,7 @@ import {
   AggregationGroupType,
   AggregationMetricType,
   type AggregationQuery,
+  fieldLookupOf,
   FilterOperator,
   type QueryModelDescriptor,
   QuerySemanticTypes,
@@ -27,7 +28,6 @@ import {
 } from '@ahoo-wang/wow-client/dsl';
 import { createWowClientTools } from '../../src/client.js';
 import { buildVisualSuggestion } from '../../src/client/aggregateVisualSuggestion.js';
-import { buildFieldLookup } from '../../src/client/descriptorValidation.js';
 import { jsonResponse, stubFetch, testFetcher } from '../fixtures/fetchStub.js';
 import { TEST_DESCRIPTOR, TEST_MANIFEST } from './fixtures.js';
 
@@ -925,6 +925,7 @@ describe('#9878 a suggested chart has the filter that ran, or is left out', () =
       fields: [
         {
           path: 'state.items.parts.kind',
+          scope: 'state.items.parts',
           kind: QueryValueKind.SCALAR,
           types: [QueryValueTypes.STRING],
           nullable: false,
@@ -947,6 +948,7 @@ describe('#9878 a suggested chart has the filter that ran, or is left out', () =
         },
         {
           path: 'state.items.parts.madeOn',
+          scope: 'state.items.parts',
           kind: QueryValueKind.SCALAR,
           types: [QueryValueTypes.STRING],
           nullable: false,
@@ -978,7 +980,7 @@ describe('#9878 a suggested chart has the filter that ran, or is left out', () =
       context: 'crm',
       name: 'customer',
     };
-    const lookup = buildFieldLookup(desc);
+    const lookup = fieldLookupOf(desc);
     const sug = buildVisualSuggestion(
       target,
       {
@@ -1207,7 +1209,7 @@ describe('#9878 a suggested chart has the filter that ran, or is left out', () =
     const noZoneCfg = buildVisualSuggestion(
       target,
       query,
-      buildFieldLookup(noZoneDesc),
+      fieldLookupOf(noZoneDesc),
       noZoneDesc,
       1,
     )?.suggestedAnalysisConfig as Record<string, unknown>;
@@ -1223,7 +1225,7 @@ describe('#9878 a suggested chart has the filter that ran, or is left out', () =
     const tokyoCfg = buildVisualSuggestion(
       target,
       query,
-      buildFieldLookup(tokyoDesc),
+      fieldLookupOf(tokyoDesc),
       tokyoDesc,
       1,
     )?.suggestedAnalysisConfig as Record<string, unknown>;

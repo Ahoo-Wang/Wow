@@ -13,6 +13,18 @@
 
 package me.ahoo.wow.openapi
 
+import me.ahoo.wow.api.query.AggregationDatePart
+import me.ahoo.wow.api.query.AggregationDateUnit
+import me.ahoo.wow.api.query.AggregationFunction
+import me.ahoo.wow.api.query.DateDiffUnit
+import me.ahoo.wow.api.query.DeletionState
+import me.ahoo.wow.api.query.FilterOperator
+import me.ahoo.wow.api.query.PagingMode
+import me.ahoo.wow.api.query.QueryValueKind
+import me.ahoo.wow.api.query.SearchMode
+import me.ahoo.wow.api.query.WindowFunction
+import me.ahoo.wow.api.query.annotation.SensitivityLevel
+import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.openapi.Json.array
 import me.ahoo.wow.openapi.Json.constString
 import me.ahoo.wow.openapi.Json.enumString
@@ -21,6 +33,7 @@ import me.ahoo.wow.openapi.Json.objectSchema
 import me.ahoo.wow.openapi.Json.open
 import me.ahoo.wow.openapi.Json.schemaRef
 import me.ahoo.wow.openapi.Json.type
+import java.util.concurrent.TimeUnit
 
 /**
  * The JSON Schemas of `GET /{context}/{aggregate}/{model}/query` and `GET /wow/dataset/{context}/{dataset}/query`:
@@ -46,7 +59,6 @@ internal object QueryDescriptorSchemas {
     private const val DYNAMIC_FIELD_DESCRIPTOR = "wow.DynamicFieldDescriptor"
     private const val CONSTRAINT_DESCRIPTOR = "wow.ConstraintDescriptor"
     private const val SEMANTIC_METRIC_DESCRIPTOR = "wow.SemanticMetricDescriptor"
-    private const val DATASET_JOIN_MASK_DESCRIPTOR = "wow.DatasetJoinMaskDescriptor"
     private const val DATASET_ACCESS_DESCRIPTOR = "wow.DatasetAccessDescriptor"
     private const val QUERY_SEMANTIC_TYPE = "wow.QuerySemanticType"
     private const val QUERY_DEPRECATION = "wow.QueryDeprecation"
@@ -58,9 +70,22 @@ internal object QueryDescriptorSchemas {
     private val NULLABLE_INTEGER: Map<String, Any?> get() = type("integer", nullable = true)
     private val BOOLEAN: Map<String, Any?> get() = type("boolean")
 
+    private val PAGING_MODES = WireNames.namesOf<PagingMode>()
+    private val SEARCH_MODES = WireNames.namesOf<SearchMode>()
+    private val AGGREGATION_FUNCTIONS = WireNames.namesOf<AggregationFunction>()
+    private val DATE_UNITS = WireNames.namesOf<AggregationDateUnit>()
+    private val DATE_PARTS = WireNames.namesOf<AggregationDatePart>()
+    private val DATE_DIFF_UNITS = WireNames.namesOf<DateDiffUnit>()
+    private val WINDOW_FUNCTIONS = WireNames.namesOf<WindowFunction>()
+    private val VALUE_KINDS = WireNames.namesOf<QueryValueKind>()
+    private val SENSITIVITY_LEVELS = WireNames.namesOf<SensitivityLevel>()
+    private val TIME_UNITS = WireNames.namesOf<TimeUnit>()
+    private val FILTER_OPERATORS = WireNames.namesOf<FilterOperator>()
+
+    // No wire enum in :manifest / :query-api (QueryModel lives in :query).
     private val QUERY_MODELS = listOf("snapshot", "events", "dataset")
-    private val PAGING_MODES = listOf("list", "paged", "cursor")
-    private val SEARCH_MODES = listOf("terms", "phrase")
+
+    // No wire enum in :manifest / :query-api (MetricSpec lives in :query).
     private val METRIC_TYPES = listOf(
         "count",
         "numeric",
@@ -71,14 +96,14 @@ internal object QueryDescriptorSchemas {
         "first",
         "last",
     )
+
+    // No wire enum in :manifest / :query-api (GroupSpec lives in :query).
     private val GROUP_TYPES = listOf("terms", "histogram", "date-histogram", "date-part")
-    private val AGGREGATION_FUNCTIONS = listOf("sum", "avg", "min", "max", "stddev", "variance")
-    private val DATE_UNITS = listOf("year", "quarter", "month", "week", "day", "hour", "minute", "second")
-    private val DATE_PARTS = listOf("day-of-week", "day-of-month", "hour-of-day", "month-of-year")
-    private val DATE_DIFF_UNITS = listOf("second", "minute", "hour", "day")
-    private val WINDOW_FUNCTIONS = listOf("total", "running", "previous", "rank")
+
+    // No wire enum in :manifest / :query-api (QueryValueType lives in :query).
     private val VALUE_TYPES = listOf("string", "integer", "decimal", "boolean", "object")
-    private val VALUE_KINDS = listOf("unknown", "null", "scalar", "object", "array", "union")
+
+    // No wire enum in :manifest / :query-api (SystemField and FieldDescriptor constants live in :query).
     private val FIELD_ROLES = listOf(
         "identity",
         "aggregate-id",
@@ -89,7 +114,8 @@ internal object QueryDescriptorSchemas {
         "event-time",
         "first-event-time",
     )
-    private val SENSITIVITY_LEVELS = listOf("display", "confidential")
+
+    // No wire enum in :manifest / :query-api (ConstraintDescriptor and UnpinnedEventsPolicy constants live in :query).
     private val CONSTRAINT_TYPES = listOf(
         "cursor-unique-sort",
         "count-requires-filter",
@@ -99,15 +125,8 @@ internal object QueryDescriptorSchemas {
         "array-equality",
         "aggregate-required",
     )
-    private val TIME_UNITS = listOf(
-        "nanoseconds",
-        "microseconds",
-        "milliseconds",
-        "seconds",
-        "minutes",
-        "hours",
-        "days",
-    )
+
+    // No wire enum in :manifest / :query-api (QuerySemanticType sealed hierarchy lives in :query).
     private val SEMANTIC_TYPES = listOf(
         "temporal-date",
         "temporal-epoch",
@@ -116,61 +135,6 @@ internal object QueryDescriptorSchemas {
         "money",
         "duration",
         "reference",
-    )
-    private val FILTER_OPERATORS = listOf(
-        "match-all",
-        "match-none",
-        "id",
-        "ids",
-        "aggregate-id",
-        "aggregate-ids",
-        "tenant-id",
-        "owner-id",
-        "space-id",
-        "and",
-        "or",
-        "nor",
-        "eq",
-        "ne",
-        "gt",
-        "gte",
-        "lt",
-        "lte",
-        "contains",
-        "starts-with",
-        "ends-with",
-        "in",
-        "not-in",
-        "between",
-        "contains-all",
-        "is-empty",
-        "is-empty-string",
-        "is-not-empty-string",
-        "is-null",
-        "is-not-null",
-        "exists",
-        "not-exists",
-        "deletion",
-        "element-match",
-        "search",
-        "today",
-        "before-today",
-        "tomorrow",
-        "this-week",
-        "next-week",
-        "last-week",
-        "this-month",
-        "last-month",
-        "recent-days",
-        "earlier-days",
-        "yesterday",
-        "next-month",
-        "last-year",
-        "this-year",
-        "next-year",
-        "before-now",
-        "after-now",
-        "expression",
     )
 
     /** Every capability descriptor schema component, in declaration order. */
@@ -194,7 +158,6 @@ internal object QueryDescriptorSchemas {
         DYNAMIC_FIELD_DESCRIPTOR to dynamicFieldDescriptor(),
         CONSTRAINT_DESCRIPTOR to constraintDescriptor(),
         SEMANTIC_METRIC_DESCRIPTOR to semanticMetricDescriptor(),
-        DATASET_JOIN_MASK_DESCRIPTOR to datasetJoinMaskDescriptor(),
         DATASET_ACCESS_DESCRIPTOR to datasetAccessDescriptor(),
         QUERY_SEMANTIC_TYPE to querySemanticType(),
         QUERY_DEPRECATION to queryDeprecation(),
@@ -234,7 +197,7 @@ internal object QueryDescriptorSchemas {
         linkedMapOf(
             "identity" to STRING,
             "paging" to array(open(PAGING_MODES, "A paging mode the model supports.")),
-            "defaultScope" to enumString(listOf("active", "deleted", "all")),
+            "defaultScope" to enumString(WireNames.namesOf<DeletionState>()),
             "rootOperators" to array(open(FILTER_OPERATORS, "A root-level filter operator.")),
             "search" to schemaRef(SEARCH_DESCRIPTOR),
             "stream" to schemaRef(STREAM_DESCRIPTOR),
@@ -380,10 +343,11 @@ internal object QueryDescriptorSchemas {
         linkedMapOf(
             "level" to open(SENSITIVITY_LEVELS, "How much a sensitive field's raw value is protected."),
             "comparable" to BOOLEAN,
+            "aggregationFilterable" to BOOLEAN,
             "aggregatable" to BOOLEAN,
             "mask" to STRING,
         ),
-        listOf("level", "comparable"),
+        listOf("level", "comparable", "aggregationFilterable"),
     )
 
     private fun fieldFilterDescriptor(): Map<String, Any?> = objectSchema(
@@ -439,6 +403,7 @@ internal object QueryDescriptorSchemas {
             "kind" to open(VALUE_KINDS, "The structural kind of values under this map pattern."),
             "nullable" to BOOLEAN,
             "semantic" to schemaRef(QUERY_SEMANTIC_TYPE),
+            "sensitivity" to schemaRef(SENSITIVITY_DESCRIPTOR),
             "filter" to schemaRef(FIELD_FILTER_DESCRIPTOR),
             "sort" to schemaRef(FIELD_SORT_DESCRIPTOR),
             "aggregate" to schemaRef(FIELD_AGGREGATE_DESCRIPTOR),
@@ -561,21 +526,10 @@ internal object QueryDescriptorSchemas {
         "A predefined business metric (KPI) declared on a dataset.",
     )
 
-    private fun datasetJoinMaskDescriptor(): Map<String, Any?> = objectSchema(
-        linkedMapOf(
-            "source" to STRING,
-            "columns" to array(STRING),
-            "mode" to STRING,
-        ),
-        listOf("source", "columns"),
-        "Per-join conditional column masking summary.",
-    )
-
     private fun datasetAccessDescriptor(): Map<String, Any?> = objectSchema(
         linkedMapOf(
             "scoped" to BOOLEAN,
             "maskedColumns" to array(STRING),
-            "joinMasks" to array(schemaRef(DATASET_JOIN_MASK_DESCRIPTOR)),
         ),
         listOf("scoped"),
         "Caller-scoped row and column access summary for a dataset.",

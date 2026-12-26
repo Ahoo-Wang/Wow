@@ -123,7 +123,7 @@ describe('UI kit and filter fixes (#9962)', () => {
     );
   });
 
-  it('joins DatasetAccessStrip columns and optionLabel with the catalogue list joiner (item 4)', () => {
+  it('renders DatasetAccessStrip maskedColumns labels and joins optionLabel with the catalogue list joiner (item 4)', () => {
     const fields: FieldDefinition[] = [
       { name: 'email', label: '邮箱', kind: 'string' },
       { name: 'phone', label: '手机', kind: 'string' },
@@ -133,19 +133,15 @@ describe('UI kit and filter fixes (#9962)', () => {
         <DatasetAccessStrip
           access={{
             scoped: false,
-            maskedColumns: [],
-            joinMasks: [{ source: 'customer', columns: ['email', 'phone'] }],
+            maskedColumns: ['email', 'phone'],
           }}
           fields={fields}
         />
       </MessagesProvider>,
     );
     fireEvent.click(screen.getByRole('button'));
-    expect(
-      screen.getByText(text =>
-        text.includes(`邮箱${zhCN['label.filter.join']}手机`),
-      ),
-    ).toBeTruthy();
+    expect(screen.getByText(text => text.includes('邮箱'))).toBeTruthy();
+    expect(screen.getByText(text => text.includes('手机'))).toBeTruthy();
 
     expect(
       optionLabel(

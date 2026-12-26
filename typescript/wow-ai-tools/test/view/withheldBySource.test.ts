@@ -834,10 +834,6 @@ describe('a part of a field that names none, which the source marks', () => {
 
 describe('another name of a withheld field, inside a field that names no part', () => {
   const masked = { scoped: true, maskedColumns: ['phone'] };
-  const joined = {
-    scoped: true,
-    joinMasks: [{ source: 'crm.c', columns: ['phone'] }],
-  };
 
   it.each<
     [
@@ -854,8 +850,6 @@ describe('another name of a withheld field, inside a field that names no part', 
     ['the definition', { field: pii }],
     ["the definition's masked columns", { declared: masked }],
     ["the source's masked columns", { live: masked }],
-    ["the definition's join masks", { declared: joined }],
-    ["the source's join masks", { live: joined }],
   ])(
     'is withheld in a record, a condition and a title, by %s',
     async (_by, { field, source, declared, live }) => {

@@ -48,8 +48,7 @@ function makeRichLookupDef(): DataViewDefinition {
     title: 'Catalog Orders',
     access: {
       scoped: true,
-      maskedColumns: ['taxCode'],
-      joinMasks: [{ source: 'crm.account', columns: ['creditTier'] }],
+      maskedColumns: ['taxCode', 'creditTier'],
     },
     fields: [
       ...base.fields.map(field =>

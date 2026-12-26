@@ -14,6 +14,7 @@
 import {
   type DeletionState,
   type FieldDescriptor,
+  type FieldLookup,
   type FieldSort,
   filter as filterBuilders,
   type FilterExpression,
@@ -23,22 +24,23 @@ import {
 } from '@ahoo-wang/wow-client/dsl';
 import {
   collectExpressionFields,
-  type FieldLookup,
   isConfidentialSensitivity,
   isNonBlankString,
   isPlainObject,
+  isScopedMasked,
+  isSensitivityAggregationFilterable,
   isSensitivityComparable,
+  resolveFieldForProtection,
 } from './fieldLookup.js';
 
 export {
-  buildFieldLookup,
   checkAggregatableField,
   collectExpressionFields,
   isArrayField,
   isPlainObject,
   supportsMissingKey,
-  type FieldLookup,
 } from './fieldLookup.js';
+export type { FieldLookup } from '@ahoo-wang/wow-client/dsl';
 
 const LOGICAL_OPS: ReadonlySet<string> = new Set([
   FilterOperator.AND,
@@ -66,24 +68,28 @@ function checkFilterableField(
   scope: string | undefined,
   issues: string[],
   mode: 'filter' | 'search' = 'filter',
+  aggregation = false,
 ): void {
-  if (lookup.isMasked(fieldPath, scope)) {
+  if (isScopedMasked(lookup, fieldPath, scope)) {
     issues.push(
       `Field "${fieldPath}" is masked by access policy and cannot be ${mode === 'search' ? 'searched' : 'filtered'}.`,
     );
     return;
   }
-  const desc = lookup.resolve(fieldPath, scope);
+  const desc = resolveFieldForProtection(lookup, fieldPath, scope);
   if (!desc) return;
+  const admitted = aggregation
+    ? isSensitivityAggregationFilterable(desc.sensitivity)
+    : isSensitivityComparable(desc.sensitivity);
   if (mode === 'search') {
-    if (!isSensitivityComparable(desc.sensitivity)) {
+    if (!admitted) {
       issues.push(
         `Field "${fieldPath}" is protected (${desc.sensitivity!.level}) and cannot be searched.`,
       );
     }
     return;
   }
-  if (!isSensitivityComparable(desc.sensitivity)) {
+  if (!admitted) {
     issues.push(
       `Field "${fieldPath}" is protected (${desc.sensitivity!.level}) and cannot be filtered.`,
     );
@@ -106,7 +112,9 @@ export function validateFilterExpression(
   descriptor: QueryModelDescriptor,
   lookup: FieldLookup,
   initialScope?: string,
+  options?: { readonly aggregation?: boolean },
 ): string[] {
+  const aggregation = options?.aggregation === true;
   const issues: string[] = [];
   const maxNodes = descriptor.limits.maxFilterNodes;
   let nodeCount = 0;
@@ -156,7 +164,14 @@ export function validateFilterExpression(
         );
         return;
       }
-      checkFilterableField(node.field, lookup, scope, issues);
+      checkFilterableField(
+        node.field,
+        lookup,
+        scope,
+        issues,
+        'filter',
+        aggregation,
+      );
       if (!isPlainObject(node.predicate)) {
         issues.push(
           'Filter "element-match" requires a "predicate" filter object.',
@@ -180,10 +195,15 @@ export function validateFilterExpression(
       if (named.length === 0) {
         // Model-wide search covers every field indexed on the store, so any
         // non-comparable or masked field in the descriptor rules it out.
+        const allows = aggregation
+          ? isSensitivityAggregationFilterable
+          : isSensitivityComparable;
         const hasIncomparable =
-          descriptor.fields.some(
-            entry => !isSensitivityComparable(entry.sensitivity),
-          ) || (descriptor.access?.maskedColumns?.length ?? 0) > 0;
+          descriptor.fields.some(entry => !allows(entry.sensitivity)) ||
+          (descriptor.dynamic ?? []).some(
+            entry => !allows(entry.sensitivity),
+          ) ||
+          (descriptor.access?.maskedColumns?.length ?? 0) > 0;
         if (hasIncomparable) {
           issues.push(
             'Model-wide search is unavailable because the model contains protected or masked fields; name searchable fields explicitly.',
@@ -192,7 +212,7 @@ export function validateFilterExpression(
         return;
       }
       for (const f of named) {
-        checkFilterableField(f, lookup, scope, issues, 'search');
+        checkFilterableField(f, lookup, scope, issues, 'search', aggregation);
       }
       return;
     }
@@ -200,12 +220,19 @@ export function validateFilterExpression(
       const exprFields: string[] = [];
       collectExpressionFields(node.expression, exprFields);
       for (const f of exprFields) {
-        checkFilterableField(f, lookup, scope, issues);
+        checkFilterableField(f, lookup, scope, issues, 'filter', aggregation);
       }
       return;
     }
     if (typeof node.field === 'string' && node.field.trim() !== '') {
-      checkFilterableField(node.field, lookup, scope, issues);
+      checkFilterableField(
+        node.field,
+        lookup,
+        scope,
+        issues,
+        'filter',
+        aggregation,
+      );
     }
   }
 
@@ -245,7 +272,7 @@ export function validateSortList(
       );
       continue;
     }
-    const fieldDesc = lookup.resolve(field);
+    const fieldDesc = resolveFieldForProtection(lookup, field);
     if (
       fieldDesc !== undefined &&
       !isSensitivityComparable(fieldDesc.sensitivity)
@@ -300,7 +327,7 @@ export function validateProjection(
       include = [];
       let strippedConfidential = false;
       for (const path of input.include) {
-        const desc = lookup.resolve(path);
+        const desc = lookup.fieldAt(path);
         if (
           lookup.isMasked(path) ||
           isConfidentialSensitivity(desc?.sensitivity)

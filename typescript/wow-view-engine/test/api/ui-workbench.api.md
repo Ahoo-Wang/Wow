@@ -1904,7 +1904,6 @@ const enCatalogue: {
     'label.dataset.access.scoped-and-masked': string;
     'label.dataset.access.scoped-and-masked-one': string;
     'label.dataset.access.masked-column': string;
-    'label.dataset.access.join-mask': string;
     'dataset.read.failed': string;
     'label.embed.locked': string;
     'label.embed.unavailable-removed': string;
@@ -4322,6 +4321,8 @@ interface FieldReference {
 interface FieldSensitivity {
     // (undocumented)
     readonly aggregatable?: boolean;
+    // (undocumented)
+    readonly aggregationFilterable?: boolean;
     // (undocumented)
     readonly comparable: boolean;
     // (undocumented)

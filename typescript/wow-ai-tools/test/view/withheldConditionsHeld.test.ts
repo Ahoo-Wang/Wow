@@ -933,15 +933,15 @@ describe('what stands for a withheld field', () => {
     ]);
   });
 
-  it('is a joined column its access masks, and a name that says a credential', () => {
+  it('is a masked column its access masks, and a name that says a credential', () => {
     const withholds = withheldPaths(
       orders(
         {},
         {
           access: {
             scoped: true,
-            joinMasks: [{ join: 'buyer', columns: ['contact'] }],
-          } as unknown as DataViewDefinition['access'],
+            maskedColumns: ['contact'],
+          },
         },
       ),
     );

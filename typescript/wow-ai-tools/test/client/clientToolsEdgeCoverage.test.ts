@@ -12,13 +12,16 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { FilterOperator, SensitivityLevel } from '@ahoo-wang/wow-client/dsl';
+import {
+  fieldLookupOf,
+  FilterOperator,
+  SensitivityLevel,
+} from '@ahoo-wang/wow-client/dsl';
 import {
   createWowCatalogProvider,
   createWowClientTools,
 } from '../../src/client.js';
 import {
-  buildFieldLookup,
   collectExpressionFields,
   validateFilterExpression,
 } from '../../src/client/descriptorValidation.js';
@@ -119,7 +122,7 @@ describe('wow-client tools edge behavioral coverage', () => {
         },
       ],
     };
-    const lookup = buildFieldLookup(descriptor);
+    const lookup = fieldLookupOf(descriptor);
     const issues = validateFilterExpression(
       {
         op: FilterOperator.EXPRESSION,

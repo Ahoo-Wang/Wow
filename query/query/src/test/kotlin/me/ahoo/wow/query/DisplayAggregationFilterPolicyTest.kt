@@ -79,6 +79,11 @@ class DisplayAggregationFilterPolicyTest {
     fun `DISPLAY fields are blocked in aggregation filters and Count(filter) by default even when displayComparable is true`() =
         runTest {
             val gw = gateway(QuerySensitivityPolicy(displayComparable = true))
+            val described = gw.describe(QueryEntry.HTTP, QueryCaller.IN_PROCESS, 20)
+            described.fields.single { it.path == PHONE.path }.sensitivity!!.run {
+                comparable.assert().isTrue()
+                aggregationFilterable.assert().isFalse()
+            }
 
             // Normal LIST, PAGED, and COUNT queries still work under 9.x displayComparable = true.
             gw.list(ListQuery(EqualFilter(PHONE, "13812345678"), limit = 10), QueryCaller.IN_PROCESS)
@@ -233,6 +238,15 @@ class DisplayAggregationFilterPolicyTest {
     fun `enabling displayAggregationFilterable alongside displayComparable permits DISPLAY filters in aggregations while keeping CONFIDENTIAL and grouping blocked`() =
         runTest {
             val gw = gateway(QuerySensitivityPolicy.of(displayComparable = true, displayAggregationFilterable = true))
+            val described = gw.describe(QueryEntry.HTTP, QueryCaller.IN_PROCESS, 20)
+            described.fields.single { it.path == PHONE.path }.sensitivity!!.run {
+                comparable.assert().isTrue()
+                aggregationFilterable.assert().isTrue()
+            }
+            described.fields.single { it.path == PASSWORD.path }.sensitivity!!.run {
+                comparable.assert().isFalse()
+                aggregationFilterable.assert().isFalse()
+            }
 
             val counted = gw.aggregate(
                 AggregationQuery(

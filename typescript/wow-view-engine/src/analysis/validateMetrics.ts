@@ -103,8 +103,9 @@ export function allowsMetricFilterField(
   if (sensitivity.comparable !== true) return false;
   if (isWithheldField(declared)) {
     return (
-      sensitivity.aggregatable === true &&
-      sensitivityLevelOf(sensitivity.level) === SensitivityLevel.DISPLAY
+      sensitivityLevelOf(sensitivity.level) === SensitivityLevel.DISPLAY &&
+      (sensitivity.aggregationFilterable === true ||
+        sensitivity.aggregatable === true)
     );
   }
   return sensitivity.aggregatable !== false;

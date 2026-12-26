@@ -164,13 +164,6 @@ function wideDescriptor(
     access: {
       scoped: true,
       maskedColumns: ['phone_masked'],
-      joinMasks: [
-        {
-          source: 'customer',
-          columns: ['phone_masked'],
-          mode: 'mask-columns',
-        },
-      ],
     },
     ...overrides,
   };
@@ -282,9 +275,6 @@ describe('defineDataset first-class upgrade (D623/D624)', () => {
     expect(def.access).toEqual({
       scoped: true,
       maskedColumns: ['phone_masked'],
-      joinMasks: [
-        { source: 'customer', columns: ['phone_masked'], mode: 'mask-columns' },
-      ],
     });
 
     // Definition passes validation cleanly with zero errors

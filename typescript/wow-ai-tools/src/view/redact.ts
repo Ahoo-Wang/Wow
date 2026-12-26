@@ -290,7 +290,7 @@ export type RedactMatcher = (path: string) => boolean;
 /**
  * Redacts withheld entries in a nested record or detail object, inside arrays
  * too: a value at a withheld field (by `FieldDefinition.sensitivity`, access
- * `maskedColumns`/`joinMasks`, path, or a secret-like name) is masked via
+ * `maskedColumns`, path, or a secret-like name) is masked via
  * {@link maskedOrNull}; array elements read at their array's path; an own
  * `__proto__` or `constructor` key is kept as an ordinary key; a leaf at the
  * depth bound keeps its value while deeper containers stop at `[depth_limit]`.
