@@ -94,6 +94,10 @@ class MongoQueryPartsTest {
             ByteArray(extendedBytes.remaining()).also { extendedBytes.get(it) },
             listOf(cursorKey(QueryValueType.STRING), cursorKey(QueryValueType.INTEGER)),
         ).assert().isEqualTo(CursorPosition(listOf("a", 1)))
+        // Decimal128 negative zero (-0 and -0.00) round-trips intact without tripping BigDecimal conversion.
+        val negZeros = CursorPosition(listOf(Decimal128.NEGATIVE_ZERO, Decimal128.parse("-0.00")))
+        val decKeys = listOf(cursorKey(QueryValueType.DECIMAL), cursorKey(QueryValueType.DECIMAL))
+        MongoCursorCodec.decode(MongoCursorCodec.encode(negZeros), decKeys).assert().isEqualTo(negZeros)
     }
 
     @Test

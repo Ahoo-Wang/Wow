@@ -137,15 +137,32 @@ internal object ElasticsearchFailures {
     }
 
     /**
-     * Whether [failure] is Elasticsearch refusing a malformed `search_after` cursor value (`400` with a parse or
-     * argument error, excluding `too_many_clauses`). Only called on keyset requests carrying a caller-supplied
-     * `search_after` array.
+     * Whether [failure] is Elasticsearch refusing a malformed `search_after` cursor (`400` whose cause chain names
+     * `search_after`, excluding `too_many_clauses`). Only called on keyset requests carrying a caller-supplied
+     * `search_after` array so unrelated 400 filter/window/regex refusals are never misclassified as `InvalidCursor`.
      */
     fun isInvalidSearchAfter(failure: Throwable): Boolean =
         failure is ElasticsearchException &&
             failure.status() == BAD_REQUEST &&
             !isTooManyClauses(failure) &&
-            errorCauseTypes(failure.error()).any { it in INVALID_SEARCH_AFTER_TYPES }
+            hasSearchAfterMention(failure.error())
+
+    private fun hasSearchAfterMention(root: ErrorCause): Boolean {
+        val pending = ArrayDeque<ErrorCause>()
+        pending.add(root)
+        var visited = 0
+        while (pending.isNotEmpty() && visited < MAX_ERROR_CAUSES) {
+            visited++
+            val current = pending.removeFirst()
+            if (current.reason()?.contains(SEARCH_AFTER, ignoreCase = true) == true) return true
+            val shards = current.metadata()["failed_shards"]?.toJson()?.toString()
+            if (shards != null && shards.contains(SEARCH_AFTER, ignoreCase = true)) return true
+            current.causedBy()?.let(pending::addLast)
+            current.rootCause().forEach(pending::addLast)
+            current.suppressed().forEach(pending::addLast)
+        }
+        return false
+    }
 
     private fun errorCauseTypes(root: ErrorCause): Set<String> {
         val types = LinkedHashSet<String>()
@@ -321,13 +338,8 @@ internal object ElasticsearchFailures {
     private const val MAX_CLAUSE_COUNT = "maxClauseCount is set to"
     private const val FIELD_LIMIT = "Limit of total fields"
     private const val TOO_MANY_CLAUSES = "a query with more clauses than the Elasticsearch node's maxClauseCount"
+    private const val SEARCH_AFTER = "search_after"
     private val TOO_MANY_CLAUSES_TYPES = setOf("too_many_clauses", "too_many_nested_clauses")
-    private val INVALID_SEARCH_AFTER_TYPES = setOf(
-        "parse_exception",
-        "parsing_exception",
-        "illegal_argument_exception",
-        "number_format_exception",
-    )
 }
 
 /**

@@ -50,8 +50,10 @@ class CursorKey @InternalWowApi constructor(
         return when (value) {
             is String -> (unconstrained || QueryValueType.STRING in valueTypes) && !value.hasUnpairedSurrogate()
             is Boolean -> unconstrained || QueryValueType.BOOLEAN in valueTypes
-            is Byte, is Short, is Int, is Long, is BigInteger ->
+            is Byte, is Short, is Int, is Long ->
                 unconstrained || QueryValueType.INTEGER in valueTypes || QueryValueType.DECIMAL in valueTypes
+            is BigInteger -> value.toBigDecimal().withinStoredDigits() &&
+                (unconstrained || QueryValueType.INTEGER in valueTypes || QueryValueType.DECIMAL in valueTypes)
             is BigDecimal -> value.withinStoredDigits() && (
                 unconstrained ||
                     QueryValueType.DECIMAL in valueTypes ||
@@ -84,6 +86,17 @@ class CursorKey @InternalWowApi constructor(
         return QueryValueType.DECIMAL in valueTypes || parsed.isIntegral()
     }
 
+    /**
+     * Whether [text] is a readable date/date-time literal accepted in a [Temporal.Date] cursor position (ISO-8601
+     * dates/instants or ClickHouse's space-separated UTC `YYYY-MM-DD HH:MM:SS[.fractional]` form).
+     */
+    internal fun acceptsDateText(text: String): Boolean {
+        if (parseInstant(text) != null) return true
+        return text.length >= CLICKHOUSE_DATETIME_MIN_LENGTH &&
+            text[DATE_PART_LENGTH] == ' ' &&
+            parseInstant(text.replaceFirst(' ', 'T')) != null
+    }
+
     override fun equals(other: Any?): Boolean = other is CursorKey &&
         valueTypes == other.valueTypes &&
         temporal == other.temporal &&
@@ -100,6 +113,8 @@ class CursorKey @InternalWowApi constructor(
 
     private companion object {
         const val MAX_NUMERIC_TEXT_LENGTH: Int = MAX_OPERAND_INTEGER_DIGITS + MAX_OPERAND_SCALE + 16
+        const val DATE_PART_LENGTH: Int = 10
+        const val CLICKHOUSE_DATETIME_MIN_LENGTH: Int = 19
 
         fun BigDecimal.isIntegral(): Boolean = scale() <= 0 || stripTrailingZeros().scale() <= 0
 

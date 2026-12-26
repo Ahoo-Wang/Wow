@@ -212,29 +212,55 @@ class InMemoryQueryBackend internal constructor(
                     total
                 )
             }
-            is PageWindow.Keyset -> {
-                val sort = query.query.sort
-                val after = window.after?.let { position ->
-                    if (position.values.size != sort.size) throw QueryViolation.InvalidCursor.rejection()
-                    position.values.mapIndexed { index, value ->
-                        if (value != null && query.field(sort[index].field).temporal == Temporal.Date) {
-                            if (value !is String || parseInstant(value) == null) {
-                                throw QueryViolation.InvalidCursor.rejection()
-                            }
-                        }
-                        value.positionNode()
-                    }
-                }
-                val page = rows.filter { after == null || isAfter(query, sort, it, after) }.take(window.limit)
-                BackendPage(
-                    page.map { project(query, it) },
-                    positions = page.map { row ->
-                        CursorPosition(sort.map { sortKey(query, it, row).positionValue() })
-                    },
-                )
-            }
+            is PageWindow.Keyset -> keysetPage(query, rows, window)
         }
     }
+
+    private fun keysetPage(
+        query: AdmittedQuery<Queryable<*>>,
+        rows: List<ObjectNode>,
+        window: PageWindow.Keyset,
+    ): BackendPage {
+        val sort = query.query.sort
+        val after = window.after?.let { decodeAfter(query, sort, it) }
+        val page = rows.filter { after == null || isAfter(query, sort, it, after) }.take(window.limit)
+        return BackendPage(
+            page.map { project(query, it) },
+            positions = page.map { row -> encodePosition(query, sort, row) },
+        )
+    }
+
+    private fun decodeAfter(
+        query: AdmittedQuery<Queryable<*>>,
+        sort: List<Sort>,
+        position: CursorPosition,
+    ): List<JsonNode?> {
+        if (position.values.size != sort.size) throw QueryViolation.InvalidCursor.rejection()
+        return position.values.mapIndexed { index, value ->
+            if (value != null && query.field(sort[index].field).temporal == Temporal.Date) {
+                if (value !is String || parseInstant(value) == null) {
+                    throw QueryViolation.InvalidCursor.rejection()
+                }
+            }
+            value.positionNode()
+        }
+    }
+
+    private fun encodePosition(
+        query: AdmittedQuery<Queryable<*>>,
+        sort: List<Sort>,
+        row: ObjectNode,
+    ): CursorPosition = CursorPosition(
+        sort.map { order ->
+            val value = sortKey(query, order, row).positionValue()
+            if (value != null && query.field(order.field).temporal == Temporal.Date) {
+                if (value !is String || parseInstant(value) == null) {
+                    throw QueryExecutionException("Query result [${order.field.path}] holds an unreadable date.")
+                }
+            }
+            value
+        },
+    )
 
     override suspend fun count(query: AdmittedQuery<CountQuery>): Long {
         receive(query)

@@ -154,6 +154,14 @@ class InMemoryExactValuesTest {
             listOf(null) + List(cursor.query.sort.size - 1) { "t1" },
         )
         backend.page(cursor, PageWindow.Keyset(nullDate, 1)).rows.assert().hasSize(1)
+
+        // A stored unreadable date text fails on cursor issue instead of issuing an un-resumable token.
+        val (badSchema, badBackend) = target(listOf(row("bad") { put("at", "soon") }))
+        val badQuery = CursorQuery(MatchAllFilter, sort = ascending, size = 1)
+        val badCursor = QueryAdmission.Trusted.cursor(badQuery, badSchema)
+        org.junit.jupiter.api.assertThrows<me.ahoo.wow.query.error.QueryExecutionException> {
+            badBackend.page(badCursor, PageWindow.Keyset(null, 1))
+        }.message.assert().contains("at")
     }
 
     @Test

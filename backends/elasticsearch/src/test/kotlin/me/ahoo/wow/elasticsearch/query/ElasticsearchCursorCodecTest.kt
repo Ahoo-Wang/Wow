@@ -111,4 +111,40 @@ class ElasticsearchCursorCodecTest {
             ElasticsearchCursorCodec.decode("""["NaN"]""".toByteArray(), nullableDec)
         }
     }
+
+    @Test
+    fun `positions enforce Elasticsearch null, date, and boolean sort-value rules`() {
+        val nullableInt = listOf(key(QueryValueType.INTEGER, mayHoldNull = true))
+        val nullableDec = listOf(key(QueryValueType.DECIMAL, mayHoldNull = true))
+        val nullableDate = listOf(key(QueryValueType.STRING, temporal = Temporal.Date, mayHoldNull = true))
+        val nullableBool = listOf(key(QueryValueType.BOOLEAN, mayHoldNull = true))
+        listOf(nullableInt, nullableDec, nullableDate, nullableBool).forEach { targetKeys ->
+            assertThrows<IllegalArgumentException> {
+                ElasticsearchCursorCodec.decode("[null]".toByteArray(), targetKeys)
+            }
+        }
+        // Date keys accept epoch millis and ISO dates, rejecting non-date strings/booleans/floats.
+        ElasticsearchCursorCodec.decode("""["2025-01-01T00:00:00Z"]""".toByteArray(), nullableDate).values.single()
+            .assert().isNotNull()
+        listOf("""["not-a-date"]""", "[true]", "[1.5]").forEach { payload ->
+            assertThrows<IllegalArgumentException> {
+                ElasticsearchCursorCodec.decode(payload.toByteArray(), nullableDate)
+            }
+        }
+        // Boolean keys accept booleans, 0/1, and missing-long sentinels when nullable, rejecting other values.
+        listOf("[0]", "[1]", "[${Long.MIN_VALUE}]", "[${Long.MAX_VALUE}]").forEach { payload ->
+            ElasticsearchCursorCodec.decode(payload.toByteArray(), nullableBool).values.single().assert().isNotNull()
+        }
+        listOf("""["not-a-bool"]""", "[42]", "[1.5]").forEach { payload ->
+            assertThrows<IllegalArgumentException> {
+                ElasticsearchCursorCodec.decode(payload.toByteArray(), nullableBool)
+            }
+        }
+        assertThrows<IllegalArgumentException> {
+            ElasticsearchCursorCodec.decode(
+                "[${Long.MIN_VALUE}]".toByteArray(),
+                listOf(key(QueryValueType.BOOLEAN, mayHoldNull = false)),
+            )
+        }
+    }
 }

@@ -19,10 +19,13 @@ import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.resolve.withinStoredDigits
+import me.ahoo.wow.query.schema.BuiltInQueryModelProfile
+import me.ahoo.wow.query.schema.DeclarationValue
 import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QueryViolation
+import me.ahoo.wow.query.schema.Temporal
 import me.ahoo.wow.query.schema.operationValues
 import me.ahoo.wow.query.schema.sharedTemporal
 import me.ahoo.wow.query.schema.uniqueKey
@@ -132,7 +135,12 @@ private object JsonCursorPositionCodec : CursorPositionCodec {
             keys.indices.map { index ->
                 val key = keys[index]
                 values[index].toCursorScalar().also { value ->
-                    require(key.holds(value) || (value is String && key.acceptsNumericText(value)))
+                    val valid = if (value is String && key.temporal == Temporal.Date) {
+                        key.holds(value) && key.acceptsDateText(value)
+                    } else {
+                        key.holds(value) || (value is String && key.acceptsNumericText(value))
+                    }
+                    require(valid)
                 }
             },
         )
@@ -231,11 +239,14 @@ internal object CursorTokens {
     }
 
     private fun keysOf(schema: QueryModelSchema, sort: List<Sort>): List<CursorKey> {
+        val builtIn = schema.profile as? BuiltInQueryModelProfile
         val uniqueKey = if (schema.model == QueryModel.DATASET) emptySet() else schema.uniqueKey().toSet()
         return sort.map { order ->
+            val nonNullSystemField =
+                builtIn?.systemDeclaration?.fields?.get(order.field)?.nullable == DeclarationValue.Set(false)
             val field = schema.field(order.field)
             if (field == null) {
-                CursorKey(emptySet(), temporal = null, mayHoldNull = order.field !in uniqueKey)
+                CursorKey(emptySet(), temporal = null, mayHoldNull = order.field !in uniqueKey && !nonNullSystemField)
             } else {
                 val scalars = field.value.operationValues().filter { it.kind != QueryValueKind.NULL }
                 val valueTypes = if (
@@ -245,7 +256,8 @@ internal object CursorTokens {
                 } else {
                     scalars.flatMapTo(LinkedHashSet()) { it.valueTypes }
                 }
-                val mayHoldNull = QueryCapability.PRESENCE in field.capabilities && order.field !in uniqueKey
+                val mayHoldNull =
+                    QueryCapability.PRESENCE in field.capabilities && order.field !in uniqueKey && !nonNullSystemField
                 CursorKey(valueTypes, field.value.sharedTemporal(), mayHoldNull)
             }
         }

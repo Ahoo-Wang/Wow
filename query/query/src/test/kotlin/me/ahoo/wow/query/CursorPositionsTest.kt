@@ -95,12 +95,18 @@ class CursorPositionsTest {
         // An Int is written as a JSON integer and read back as a long.
         codec.decode(codec.encode(CursorPosition(listOf(7))), listOf(key(QueryValueType.INTEGER)))
             .assert().isEqualTo(CursorPosition(listOf(7L)))
-        // ClickHouse-style numeric text round-trips under JSON codec within stored digits, while huge exponents fail.
+        // ClickHouse-style numeric text and date/datetime text round-trip under JSON codec, while invalid forms fail.
         val decKey = listOf(key(QueryValueType.DECIMAL, mayHoldNull = false))
         val intKey = listOf(key(QueryValueType.INTEGER, mayHoldNull = false))
+        val dateKey = listOf(CursorKey(setOf(QueryValueType.STRING), me.ahoo.wow.query.schema.Temporal.Date, false))
         codec.decode("""["123.45"]""".toByteArray(), decKey).values.assert().containsExactly("123.45")
         codec.decode("""["18446744073709551615"]""".toByteArray(), intKey).values.assert()
             .containsExactly("18446744073709551615")
+        codec.decode("""["2025-01-01"]""".toByteArray(), dateKey).values.assert().containsExactly("2025-01-01")
+        codec.decode("""["2025-01-01 12:34:56.123456"]""".toByteArray(), dateKey).values.assert()
+            .containsExactly("2025-01-01 12:34:56.123456")
+        codec.decode("""["2025-01-01T12:34:56Z"]""".toByteArray(), dateKey).values.assert()
+            .containsExactly("2025-01-01T12:34:56Z")
         listOf(
             """["1e999999999"]""" to decKey,
             """["1e-999999999"]""" to decKey,
@@ -110,6 +116,8 @@ class CursorPositionsTest {
             """[" 1 "]""" to intKey,
             """[null]""" to intKey,
             """[true]""" to intKey,
+            """["not-a-date"]""" to dateKey,
+            """["2025-01-01 99:99:99"]""" to dateKey,
         ).forEach { (raw, targetKeys) ->
             assertThrows<IllegalArgumentException> { codec.decode(raw.toByteArray(), targetKeys) }
         }
@@ -218,6 +226,8 @@ class CursorPositionsTest {
         anyKey.holds(Double.NaN).assert().isFalse()
         anyKey.holds(Float.NEGATIVE_INFINITY).assert().isFalse()
         anyKey.holds(BigDecimal.ONE.movePointLeft(MAX_OPERAND_SCALE + 1)).assert().isFalse()
+        anyKey.holds(BigInteger.TEN.pow(MAX_OPERAND_INTEGER_DIGITS)).assert().isFalse()
+        intKey.holds(BigInteger.TEN.pow(MAX_OPERAND_INTEGER_DIGITS)).assert().isFalse()
         anyKey.holds(Any()).assert().isFalse()
     }
 
@@ -244,6 +254,15 @@ class CursorPositionsTest {
         val unknownSort = listOf(Sort(QueryField("state.undeclared"), Sort.Direction.ASC))
         val unknownToken = CursorTokens.encode(CursorPosition(listOf("v")), aggregate, schema, unknownSort, codec)
         CursorTokens.decode(unknownToken, aggregate, schema, unknownSort, codec).values.assert().containsExactly("v")
+
+        // Never-null built-in system metadata fields (`version`, `deleted`, `firstEventTime`) reject null positions.
+        listOf("version", "deleted", "firstEventTime").forEach { meta ->
+            val metaSort = listOf(Sort(QueryField(meta), Sort.Direction.ASC))
+            val nullToken = CursorTokens.encode(CursorPosition(listOf(null)), aggregate, schema, metaSort, codec)
+            assertThrows<QueryRequestException> {
+                CursorTokens.decode(nullToken, aggregate, schema, metaSort, codec)
+            }.code.assert().isEqualTo(QueryErrorCodes.INVALID_CURSOR)
+        }
     }
 
     @Test

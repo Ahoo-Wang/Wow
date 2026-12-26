@@ -160,8 +160,8 @@ public final class me/ahoo/wow/query/tck/DatasetDateBucketCases$Companion {
 public abstract class me/ahoo/wow/query/tck/DatasetKeyCases : me/ahoo/wow/query/tck/DatasetMatrixCases {
 	public final fun boolean, decimal, float, and temporal scope keys are refused at schema binding ()V
 	public final fun decimal and temporal identity keys still order rows while refusing ID and IDS system filters ()V
-	public final fun forged cursor payloads with mismatched key types are rejected while nullable keys resume ()V
 	public final fun integer dataset keys match canonical system filter text and reject non-canonical forms ()V
+	public final fun mismatched cursor payloads are rejected while nullable keys resume ()V
 }
 
 public abstract class me/ahoo/wow/query/tck/DatasetMatrixCases : me/ahoo/wow/query/tck/DatasetDateBucketCases {

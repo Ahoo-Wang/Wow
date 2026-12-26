@@ -196,11 +196,11 @@ abstract class DatasetKeyCases internal constructor() : DatasetMatrixCases() {
         }
 
     @Test
-    fun `forged cursor payloads with mismatched key types are rejected while nullable keys resume`() = blocking {
+    fun `mismatched cursor payloads are rejected while nullable keys resume`() = blocking {
         val intKeys = target(INT_KEYS, owner = OWNER, space = SPACE)
         assumeSupported(intKeys.schema.storage.paging.keyset, "storage.paging.keyset", "keyset pages")
 
-        fun forgeFirstSlot(token: String, replace: (ArrayNode) -> Unit): String {
+        fun replaceFirstSlot(token: String, replace: (ArrayNode) -> Unit): String {
             val bytes = Base64.getUrlDecoder().decode(token)
             val header = bytes.copyOf(17)
             val array = WowJson.mapper.readTree(bytes.copyOfRange(17, bytes.size)) as ArrayNode
@@ -210,9 +210,9 @@ abstract class DatasetKeyCases internal constructor() : DatasetMatrixCases() {
         }
 
         val byId = listOf(Sort(QueryField(ID), Sort.Direction.ASC))
-        suspend fun assertInvalid(target: Target, forged: String) {
+        suspend fun assertInvalid(target: Target, token: String) {
             val query = QueryAdmission.Trusted.cursor(
-                CursorQuery(MatchAllFilter, sort = byId, size = 1, cursor = forged),
+                CursorQuery(MatchAllFilter, sort = byId, size = 1, cursor = token),
                 target.schema,
             )
             assertThrows<QueryRequestException> { target.backend.cursor(query) }
@@ -222,20 +222,27 @@ abstract class DatasetKeyCases internal constructor() : DatasetMatrixCases() {
         val intToken = intKeys.backend.cursor(
             QueryAdmission.Trusted.cursor(CursorQuery(MatchAllFilter, sort = byId, size = 1), intKeys.schema),
         ).nextCursor!!
-        assertInvalid(intKeys, forgeFirstSlot(intToken) { it.set(0, "abc") })
-        assertInvalid(intKeys, forgeFirstSlot(intToken) { it.set(0, true) })
+        assertInvalid(intKeys, replaceFirstSlot(intToken) { it.set(0, "abc") })
+        assertInvalid(intKeys, replaceFirstSlot(intToken) { it.set(0, true) })
         if (QueryCapability.PRESENCE !in intKeys.schema.field(QueryField(ID))!!.capabilities) {
-            assertInvalid(intKeys, forgeFirstSlot(intToken) { it.setNull(0) })
+            assertInvalid(intKeys, replaceFirstSlot(intToken) { it.setNull(0) })
         }
 
         val strToken = orders.backend.cursor(
             QueryAdmission.Trusted.cursor(CursorQuery(MatchAllFilter, sort = byId, size = 1), orders.schema),
         ).nextCursor!!
-        assertInvalid(orders, forgeFirstSlot(strToken) { it.set(0, 42) })
-        assertInvalid(orders, forgeFirstSlot(strToken) { it.set(0, false) })
+        assertInvalid(orders, replaceFirstSlot(strToken) { it.set(0, 42) })
+        assertInvalid(orders, replaceFirstSlot(strToken) { it.set(0, false) })
         if (QueryCapability.PRESENCE !in orders.schema.field(QueryField(ID))!!.capabilities) {
-            assertInvalid(orders, forgeFirstSlot(strToken) { it.setNull(0) })
+            assertInvalid(orders, replaceFirstSlot(strToken) { it.setNull(0) })
         }
+
+        // Unreadable temporal cursor position is refused as InvalidCursor across every dataset backend.
+        val dateTarget = target(DATE_IDENTITY)
+        val dateToken = dateTarget.backend.cursor(
+            QueryAdmission.Trusted.cursor(CursorQuery(MatchAllFilter, sort = byId, size = 1), dateTarget.schema),
+        ).nextCursor!!
+        assertInvalid(dateTarget, replaceFirstSlot(dateToken) { it.set(0, "not-a-date") })
 
         // A nullable key still resumes cleanly from a null position where the store orders cursors by it.
         val nullableTarget = target(NULLABLE_KEY)

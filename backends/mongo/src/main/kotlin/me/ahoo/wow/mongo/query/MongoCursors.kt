@@ -25,6 +25,7 @@ import org.bson.RawBsonDocument
 import org.bson.codecs.DocumentCodec
 import org.bson.conversions.Bson
 import org.bson.types.Decimal128
+import java.math.BigDecimal
 
 /**
  * Cursor positions as the raw BSON of `{values: [...]}`: every scalar keeps its BSON type, so a keyset condition
@@ -67,7 +68,11 @@ internal fun Any?.isMongoCursorScalar(): Boolean = when (this) {
     else -> false
 }
 
-private fun Any?.toCursorKeyValue(): Any? = if (this is Decimal128) bigDecimalValue() else this
+// `BigDecimal` has no negative zero, which `Decimal128.bigDecimalValue()` refuses (`-0` / `-0.00` read as text).
+private fun Any?.toCursorKeyValue(): Any? = when (this) {
+    is Decimal128 -> if (isNegative) BigDecimal(toString()) else bigDecimalValue()
+    else -> this
+}
 
 /** The keyset condition and the sort of a cursor's physical sort. */
 internal object MongoKeyset {
