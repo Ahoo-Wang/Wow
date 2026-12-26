@@ -145,7 +145,8 @@ class DatasetPublicationIntegrationTest {
                 """{"fields":[{"path":"tenant","level":"display","keepPrefix":2},{"path":"id"},""" +
                     """{"path":"owner","level":"confidential"}]}""",
             ).assertOk()
-            node.command(visits, "mark-source-reviewed", "{}", Who.APPROVER).assertOk()
+            node.command(visits, "mark-source-reviewed", "{}", Who.APPROVER, ifMatch = node.sourceVersionTag(visits))
+                .assertOk()
             val id = AnalyticsCatalogContext.datasetIdOf("shop", "visits")
             val definition = """{"sources":[{"alias":"v","sourceId":"$visits"}],"subject":"v",""" +
                 """"columns":[{"name":"visit_id","from":"v.id"}],"identity":"visit_id"}"""
@@ -207,7 +208,13 @@ class DatasetPublicationIntegrationTest {
                 """{"fields":[{"path":"tenant"},{"path":"id"},{"path":"name"},""" +
                     """{"path":"phone","level":"display","keepPrefix":3}]}""",
             ).assertOk()
-            node.command(customers, "mark-source-reviewed", "{}", Who.APPROVER).assertOk()
+            node.command(
+                customers,
+                "mark-source-reviewed",
+                "{}",
+                Who.APPROVER,
+                ifMatch = node.sourceVersionTag(customers),
+            ).assertOk()
 
             val id = AnalyticsCatalogContext.datasetIdOf("shop", "order_customers")
             val definition = """{"sources":[{"alias":"o","sourceId":"$orders"},{"alias":"c","sourceId":"$customers"}],""" +
@@ -344,8 +351,8 @@ class DatasetPublicationIntegrationTest {
                     "draft-source" to """{"database":"$DATABASE","table":"${table.name}"}""",
                     "revise-source" to """{"tenantColumn":"tenant"}""",
                     "review-source-sensitivity" to """{"fields":[{"path":"tenant"}]}""",
-                    "mark-source-reviewed" to "{}",
                 ).forEach { (command, body) -> node.command(table.source, command, body).assertOk() }
+                node.command(table.source, "mark-source-reviewed", "{}", ifMatch = "\"3\"").assertOk()
                 val definition = """{"sources":[{"alias":"n","sourceId":"${table.source}"}],"subject":"n",""" +
                     """"columns":[{"name":"value","expression":"${table.read}"}]}"""
                 node.datasetCommand(
@@ -413,7 +420,7 @@ class DatasetPublicationIntegrationTest {
         node.command(src, "draft-source", """{"database":"$DATABASE","table":"$table"}""").assertOk()
         node.command(src, "revise-source", """{"tenantColumn":"tenant"}""").assertOk()
         node.command(src, "review-source-sensitivity", """{"fields":$reviewedFields}""").assertOk()
-        node.command(src, "mark-source-reviewed", "{}", Who.APPROVER).assertOk()
+        node.command(src, "mark-source-reviewed", "{}", Who.APPROVER, ifMatch = node.sourceVersionTag(src)).assertOk()
         return src
     }
 
@@ -472,7 +479,8 @@ class DatasetPublicationIntegrationTest {
                 "review-source-sensitivity",
                 """{"fields":[{"path":"tenant"},{"path":"id"},{"path":"label"},{"path":"extra"}]}""",
             ).assertOk()
-            node.command(srcB, "mark-source-reviewed", "{}", Who.APPROVER).assertOk()
+            node.command(srcB, "mark-source-reviewed", "{}", Who.APPROVER, ifMatch = node.sourceVersionTag(srcB))
+                .assertOk()
             eventually("partial_final serves next version") {
                 node.post(path, query, reader).status == OK &&
                     node.dataset(id)["state"]["current"].asInt() == 2

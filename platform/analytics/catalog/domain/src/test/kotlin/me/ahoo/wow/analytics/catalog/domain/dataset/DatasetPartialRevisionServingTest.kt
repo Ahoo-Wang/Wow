@@ -22,6 +22,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoin
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKey
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetNeedsRevision
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublished
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetReadUse
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollup
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetRollupFunction
@@ -88,7 +89,9 @@ internal fun verifyPartialServingRow(row: PartialServingRow) {
         tenantId = AnalyticsCatalogContext.TENANT_ID,
     ) {
         givenCommands(DraftDataset("shop", "orders", row.definition), PublishDataset)
-        if (warehouse.created.isEmpty()) givenCommands(ApproveDatasetPublication)
+        if (warehouse.created.isEmpty()) {
+            whenCommand(ApproveDatasetPublication, expectedVersion = 2) { expectEventTypes(DatasetPublished::class) }
+        }
         catalog += row.now
         whenCommand(RecompileDataset) {
             expectEventTypes(DatasetNeedsRevision::class)

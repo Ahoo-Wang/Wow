@@ -19,12 +19,12 @@ export class SourceCommandClient {
    * `ApproveSensitivityChange`: `POST /analytics-catalog/source/{id}/approve-sensitivity-change`.
    * Produces `SensitivityChangeApproved`.
    */
-  approveSensitivityChange(id: string, body: ApproveSensitivityChange = {}, options?: CommandOptions): Promise<CommandResult> {
+  approveSensitivityChange(id: string, body: ApproveSensitivityChange, options?: CommandOptions): Promise<CommandResult> {
     return this.commands.wait({ ...options, command: 'analytics-catalog.source.ApproveSensitivityChange', body, aggregateId: id });
   }
 
   /** `ApproveSensitivityChange`, answered as one result per hop of its wait (`text/event-stream`). */
-  approveSensitivityChangeStream(id: string, body: ApproveSensitivityChange = {}, options?: CommandOptions): Promise<CommandResultStream> {
+  approveSensitivityChangeStream(id: string, body: ApproveSensitivityChange, options?: CommandOptions): Promise<CommandResultStream> {
     return this.commands.stream({ ...options, command: 'analytics-catalog.source.ApproveSensitivityChange', body, aggregateId: id });
   }
 

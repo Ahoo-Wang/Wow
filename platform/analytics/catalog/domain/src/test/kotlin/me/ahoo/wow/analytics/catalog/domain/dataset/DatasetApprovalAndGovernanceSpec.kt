@@ -90,7 +90,7 @@ class DatasetApprovalAndGovernanceSpec {
             givenCommands(DraftDataset("shop", "orders", northern))
             whenCommand(PublishDataset) { expectEventTypes(DatasetPublicationRequested::class) }
             catalog[REGIONS_ID] = regions(SensitivityLevel.DISPLAY)
-            whenCommand(ApproveDatasetPublication) {
+            whenCommand(ApproveDatasetPublication, expectedVersion = 2) {
                 expectEventTypes(DatasetPublished::class)
                 expectState { serving()!!.version.assert().isEqualTo(1) }
             }
@@ -111,7 +111,8 @@ class DatasetApprovalAndGovernanceSpec {
             id = "shop.orders",
             tenantId = AnalyticsCatalogContext.TENANT_ID,
         ) {
-            givenCommands(DraftDataset("shop", "orders", northern), PublishDataset, ApproveDatasetPublication)
+            givenCommands(DraftDataset("shop", "orders", northern), PublishDataset)
+            whenCommand(ApproveDatasetPublication, expectedVersion = 2) { expectEventTypes(DatasetPublished::class) }
             catalog[REGIONS_ID] = regions(SensitivityLevel.DISPLAY)
             whenCommand(RecompileDataset) {
                 expectEventTypes(DatasetPublished::class)

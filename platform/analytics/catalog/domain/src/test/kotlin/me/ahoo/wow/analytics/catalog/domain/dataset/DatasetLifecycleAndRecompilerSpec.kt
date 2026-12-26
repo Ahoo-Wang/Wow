@@ -414,7 +414,9 @@ class DatasetLifecycleAndRecompilerSpec {
             givenCommands(
                 DraftDataset("shop", "orders", DEFINITION, title = "Orders"),
                 PublishDataset,
-                ApproveDatasetPublication,
+            )
+            whenCommand(ApproveDatasetPublication, expectedVersion = 2) { expectEventTypes(DatasetPublished::class) }
+            givenCommands(
                 ReviseDataset(revised, title = "Orders v2"),
                 PublishDataset,
             )
@@ -427,10 +429,10 @@ class DatasetLifecycleAndRecompilerSpec {
                 }
             }
             // Approving or refusing the request made before retirement must answer NOT_REQUESTED.
-            whenCommand(ApproveDatasetPublication) {
+            whenCommand(ApproveDatasetPublication, expectedVersion = 6) {
                 expectRejected(DatasetRejections.NOT_REQUESTED)
             }
-            whenCommand(RefuseDatasetPublication("retired")) {
+            whenCommand(RefuseDatasetPublication("retired"), expectedVersion = 6) {
                 expectRejected(DatasetRejections.NOT_REQUESTED)
             }
             // Requesting publication again after retirement remains valid and approvable.
@@ -441,7 +443,7 @@ class DatasetLifecycleAndRecompilerSpec {
                     requested.assert().isEqualTo(revised)
                 }
             }
-            whenCommand(ApproveDatasetPublication) {
+            whenCommand(ApproveDatasetPublication, expectedVersion = 7) {
                 expectEventTypes(DatasetPublished::class)
                 expectState {
                     status.assert().isEqualTo(DatasetStatus.PUBLISHED)

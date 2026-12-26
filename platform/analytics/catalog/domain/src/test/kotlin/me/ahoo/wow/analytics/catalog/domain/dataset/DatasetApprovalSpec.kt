@@ -64,8 +64,8 @@ class DatasetApprovalSpec {
         )
     }
 
-    private fun AggregateSpec<DatasetState>.refusedFor(reason: String) =
-        whenCommand(ApproveDatasetPublication) {
+    private fun AggregateSpec<DatasetState>.refusedFor(reason: String, version: Int) =
+        whenCommand(ApproveDatasetPublication, expectedVersion = version) {
             expectRejected(DatasetRejections.NOT_REQUESTED) { message.assert().contains(reason) }
             expectState { requested.assert().isNotNull() }
         }
@@ -73,6 +73,7 @@ class DatasetApprovalSpec {
     @Test
     fun `an approval should be refused for a reason the request did not give, until it is requested with it`() = spec {
         givenCommands(DraftDataset("shop", "orders", northern), PublishDataset)
+        var version = 2
         for (level in listOf(SensitivityLevel.DISPLAY, SensitivityLevel.CONFIDENTIAL)) {
             regionNames(level)
             val approval = DatasetApproval.SensitiveRead(
@@ -81,14 +82,15 @@ class DatasetApprovalSpec {
                 values = listOf(DatasetSensitiveValue("r.name", level)),
             )
             val reason = "The filter 1 reads the sensitive values [r.name ($level)]"
-            refusedFor("$reason. Publish it again")
+            refusedFor("$reason. Publish it again", version)
             whenCommand(PublishDataset) {
                 expectEventTypes(DatasetPublicationRequested::class)
                 expectState { requestReasons.assert().contains(approval) }
             }
+            version++
             whenCommand(PublishDataset) { expectUnchanged() }
         }
-        whenCommand(ApproveDatasetPublication) { expectEventTypes(DatasetPublished::class) }
+        whenCommand(ApproveDatasetPublication, expectedVersion = version) { expectEventTypes(DatasetPublished::class) }
     }
 
     @Test
@@ -96,19 +98,22 @@ class DatasetApprovalSpec {
         regionNames(SensitivityLevel.DISPLAY)
         givenCommands(DraftDataset("shop", "orders", northern), PublishDataset)
         regionNames(null)
-        whenCommand(ApproveDatasetPublication) { expectEventTypes(DatasetPublished::class) }
+        whenCommand(ApproveDatasetPublication, expectedVersion = 2) { expectEventTypes(DatasetPublished::class) }
     }
 
     @Test
     fun `a switch back awaiting an approver should be requested again with its new reason`() = spec {
-        givenCommands(DraftDataset("shop", "orders", northern), PublishDataset, ApproveDatasetPublication)
-        givenCommands(ReviseDataset(DEFINITION), PublishDataset, ApproveDatasetPublication, RollbackDataset(1))
+        givenCommands(DraftDataset("shop", "orders", northern), PublishDataset)
+        whenCommand(ApproveDatasetPublication, expectedVersion = 2) { expectEventTypes(DatasetPublished::class) }
+        givenCommands(ReviseDataset(DEFINITION), PublishDataset)
+        whenCommand(ApproveDatasetPublication, expectedVersion = 5) { expectEventTypes(DatasetPublished::class) }
+        givenCommands(RollbackDataset(1))
         regionNames(SensitivityLevel.DISPLAY)
-        refusedFor("Switch the dataset back to it again")
+        refusedFor("Switch the dataset back to it again", version = 7)
         whenCommand(RollbackDataset(1)) {
             expectEventTypes(DatasetPublicationRequested::class)
             expectState { requested.assert().isEqualTo(northern) }
         }
-        whenCommand(ApproveDatasetPublication) { expectEventTypes(DatasetPublished::class) }
+        whenCommand(ApproveDatasetPublication, expectedVersion = 8) { expectEventTypes(DatasetPublished::class) }
     }
 }

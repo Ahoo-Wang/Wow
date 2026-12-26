@@ -24,6 +24,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoin
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetJoinKey
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetNeedsRevision
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublicationRequested
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublished
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetReadUse
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetReference
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitiveValue
@@ -489,7 +490,7 @@ class DatasetProtectionTest {
                     )
                 }
             }
-            givenCommands(ApproveDatasetPublication)
+            whenCommand(ApproveDatasetPublication, expectedVersion = 2) { expectEventTypes(DatasetPublished::class) }
             val narrower = DEFINITION.copy(filters = listOf("startsWith(m.state.card.number, '411')"))
             givenCommands(ReviseDataset(narrower))
             whenCommand(PublishDataset) {
@@ -515,7 +516,8 @@ class DatasetProtectionTest {
             tenantless = true,
         )
         datasetSpec("shop.by_region", catalog) {
-            givenCommands(DraftDataset("shop", "by_region", byRegion), PublishDataset, ApproveDatasetPublication)
+            givenCommands(DraftDataset("shop", "by_region", byRegion), PublishDataset)
+            whenCommand(ApproveDatasetPublication, expectedVersion = 2) { expectEventTypes(DatasetPublished::class) }
             catalog[REGIONS_ID] = DatasetFixtures.analyst(
                 "regions",
                 DatasetFixtures.REGIONS.columns,

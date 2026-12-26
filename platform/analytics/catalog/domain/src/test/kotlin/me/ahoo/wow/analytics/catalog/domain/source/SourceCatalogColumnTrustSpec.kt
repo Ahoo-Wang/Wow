@@ -281,7 +281,7 @@ class SourceCatalogColumnTrustSpec {
                     pending.assert().contains("phone")
                 }
             }
-            whenCommand(ApproveSensitivityChange(listOf("phone"))) {
+            whenCommand(ApproveSensitivityChange(listOf("phone")), expectedVersion = 3) {
                 expectEventTypes(SensitivityChangeApproved::class)
                 expectState {
                     sensitivityOf("phone").assert().isNull()

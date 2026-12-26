@@ -16,12 +16,14 @@ package me.ahoo.wow.analytics.catalog.domain.source
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
 import me.ahoo.wow.analytics.catalog.api.source.ApproveSensitivityChange
+import me.ahoo.wow.analytics.catalog.api.source.ApproveSource
 import me.ahoo.wow.analytics.catalog.api.source.DraftSource
 import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
 import me.ahoo.wow.analytics.catalog.api.source.MarkSourceReviewed
 import me.ahoo.wow.analytics.catalog.api.source.ReviewSourceSensitivity
 import me.ahoo.wow.analytics.catalog.api.source.ReviseSource
 import me.ahoo.wow.analytics.catalog.api.source.SensitivityChangeApproved
+import me.ahoo.wow.analytics.catalog.api.source.SourceApproved
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
 import me.ahoo.wow.analytics.catalog.api.source.SourceDrafted
 import me.ahoo.wow.analytics.catalog.api.source.SourceKind
@@ -96,7 +98,7 @@ class SourceSpec {
                 expectEvents(drafted)
                 expectState { kind.assert().isEqualTo(SourceKind.ANALYST) }
             }
-            whenCommand(MarkSourceReviewed) {
+            whenCommand(MarkSourceReviewed, expectedVersion = 1) {
                 expectRejected(SourceRejections.INCOMPLETE) {
                     message.assert().contains("no tenant column")
                 }
@@ -108,7 +110,7 @@ class SourceSpec {
             whenCommand(ReviseSource("tenant", ownerColumn = "owner", references = listOf(reference))) {
                 expectUnchanged()
             }
-            whenCommand(MarkSourceReviewed) {
+            whenCommand(MarkSourceReviewed, expectedVersion = 2) {
                 expectRejected(SourceRejections.INCOMPLETE) {
                     message.assert().contains("[tenant, owner, phone, member_id]")
                 }
@@ -121,11 +123,11 @@ class SourceSpec {
             )
             whenCommand(ReviewSourceSensitivity(reviewed)) { expectEvents(SourceSensitivityReviewed(reviewed)) }
             whenCommand(ReviewSourceSensitivity(reviewed)) { expectUnchanged() }
-            whenCommand(MarkSourceReviewed) {
+            whenCommand(MarkSourceReviewed, expectedVersion = 3) {
                 expectEvents(SourceReviewed)
                 expectState { status.assert().isEqualTo(SourceStatus.REVIEWED) }
             }
-            whenCommand(MarkSourceReviewed) { expectUnchanged() }
+            whenCommand(MarkSourceReviewed, expectedVersion = 4) { expectUnchanged() }
             // A tighter phone takes the source back to its draft.
             val tighter = FieldSensitivity("phone", SensitivityLevel.CONFIDENTIAL)
             whenCommand(ReviewSourceSensitivity(listOf(tighter))) {
@@ -135,7 +137,7 @@ class SourceSpec {
                     sensitivityOf("phone").assert().isEqualTo(tighter)
                 }
             }
-            whenCommand(MarkSourceReviewed) { expectEvents(SourceReviewed) }
+            whenCommand(MarkSourceReviewed, expectedVersion = 5) { expectEvents(SourceReviewed) }
             whenCommand(ReviseSource("tenant")) {
                 expectEvents(SourceRevised("tenant", reopened = true))
                 expectState { status.assert().isEqualTo(SourceStatus.DRAFT) }
@@ -225,7 +227,7 @@ class SourceSpec {
             ReviewSourceSensitivity(listOf(tighter))
         ) { expectEvents(SourceSensitivityReviewed(listOf(tighter))) }
         whenCommand(ReviseSource("tenant_id")) { expectRejected(SourceRejections.WOW_SOURCE) }
-        whenCommand(MarkSourceReviewed) { expectRejected(SourceRejections.WOW_SOURCE) }
+        whenCommand(MarkSourceReviewed, expectedVersion = 2) { expectRejected(SourceRejections.WOW_SOURCE) }
         // A newer row of the same claim keeps the analyst's tightening.
         catalog.rows += stateRow(fingerprint = "fingerprint-2", writtenAt = "2026-10-19 11:00:00.000")
         whenCommand(SyncSource(FakeCatalog.DATABASE, STATE)) {
@@ -251,21 +253,25 @@ class SourceSpec {
                     pending.assert().containsExactlyInAnyOrder(CARD.path, "state")
                 }
             }
-            whenCommand(ApproveSensitivityChange(listOf("state.nothing"))) { expectRejected(SourceRejections.INVALID) }
-            whenCommand(ApproveSensitivityChange(listOf(CARD.path))) {
+            whenCommand(ApproveSensitivityChange(listOf("state.nothing")), expectedVersion = 2) {
+                expectRejected(SourceRejections.INVALID)
+            }
+            whenCommand(ApproveSensitivityChange(listOf(CARD.path)), expectedVersion = 2) {
                 expectEventTypes(SensitivityChangeApproved::class)
                 expectState {
                     sensitivityOf(CARD.path).assert().isNull()
                     pending.assert().containsExactly("state")
                 }
             }
-            whenCommand(ApproveSensitivityChange()) {
+            whenCommand(ApproveSensitivityChange(listOf("state")), expectedVersion = 3) {
                 expectState {
                     sensitivityOf("state")!!.level.assert().isEqualTo(SensitivityLevel.DISPLAY)
                     pending.assert().isEmpty()
                 }
             }
-            whenCommand(ApproveSensitivityChange()) { expectUnchanged() }
+            whenCommand(ApproveSensitivityChange(listOf("state")), expectedVersion = 4) {
+                expectRejected(SourceRejections.INVALID)
+            }
         }
 
     @Test
@@ -316,7 +322,7 @@ class SourceSpec {
             givenCommands(ReviseSource("tenant"))
             val all = ORDERS_TABLE.columns.filter { Source.isString(it.type) }.map { FieldSensitivity(it.name) }
             givenCommands(ReviewSourceSensitivity(all))
-            whenCommand(MarkSourceReviewed) { expectEvents(SourceReviewed) }
+            whenCommand(MarkSourceReviewed, expectedVersion = 3) { expectEvents(SourceReviewed) }
             whenCommand(SyncSource(FakeCatalog.DATABASE, ORDERS)) { expectUnchanged() }
             // A numeric column added: still complete.
             val wider = ORDERS_TABLE.copy(columns = ORDERS_TABLE.columns + SourceColumn("count", "UInt32"))
@@ -348,7 +354,7 @@ class SourceSpec {
                 expectState { missing.assert().isTrue() }
             }
             whenCommand(SyncSource(FakeCatalog.DATABASE, ORDERS)) { expectUnchanged() }
-            whenCommand(MarkSourceReviewed) { expectRejected(SourceRejections.TABLE_MISSING) }
+            whenCommand(MarkSourceReviewed, expectedVersion = 7) { expectRejected(SourceRejections.TABLE_MISSING) }
             catalog.put(note)
             whenCommand(SyncSource(FakeCatalog.DATABASE, ORDERS)) {
                 expectEvents(
@@ -400,7 +406,7 @@ class SourceSpec {
         whenCommand(ReviseSource(tenantless = true)) { expectUnchanged() }
         val reviewed = listOf("tenant", "owner", "phone", "member_id").map { FieldSensitivity(it) }
         givenCommands(ReviewSourceSensitivity(reviewed))
-        whenCommand(MarkSourceReviewed) { expectEvents(SourceReviewed) }
+        whenCommand(MarkSourceReviewed, expectedVersion = 3) { expectEvents(SourceReviewed) }
         // Its table changing keeps it reviewed: it has no tenant column to lose.
         catalog.put(ORDERS_TABLE.copy(columns = ORDERS_TABLE.columns.filter { it.name != "tenant" }))
         whenCommand(SyncSource(FakeCatalog.DATABASE, ORDERS)) {
@@ -419,7 +425,7 @@ class SourceSpec {
         givenCommands(ReviseSource("tenant"))
         val all = ORDERS_TABLE.columns.filter { Source.isString(it.type) }.map { FieldSensitivity(it.name) }
         givenCommands(ReviewSourceSensitivity(all))
-        givenCommands(MarkSourceReviewed)
+        whenCommand(MarkSourceReviewed, expectedVersion = 3) { expectEvents(SourceReviewed) }
         val untenanted = ORDERS_TABLE.copy(columns = ORDERS_TABLE.columns.filter { it.name != "tenant" })
         catalog.put(untenanted)
         whenCommand(SyncSource(FakeCatalog.DATABASE, ORDERS)) {
@@ -434,7 +440,7 @@ class SourceSpec {
             )
             expectState { status.assert().isEqualTo(SourceStatus.DRAFT) }
         }
-        whenCommand(MarkSourceReviewed) {
+        whenCommand(MarkSourceReviewed, expectedVersion = 5) {
             expectRejected(SourceRejections.INCOMPLETE) { message.assert().contains("no tenant column") }
         }
     }
@@ -464,8 +470,8 @@ class SourceSpec {
                         references = listOf(reference),
                     ),
                     ReviewSourceSensitivity(allReviewed),
-                    MarkSourceReviewed,
                 )
+                whenCommand(MarkSourceReviewed, expectedVersion = 3) { expectEvents(SourceReviewed) }
                 val withoutColumn = scopedTable.copy(columns = scopedTable.columns.filter { it.name != dropped })
                 catalog.put(withoutColumn)
                 whenCommand(SyncSource(FakeCatalog.DATABASE, ORDERS)) {
@@ -480,7 +486,7 @@ class SourceSpec {
                     )
                     expectState { status.assert().isEqualTo(SourceStatus.DRAFT) }
                 }
-                whenCommand(MarkSourceReviewed) {
+                whenCommand(MarkSourceReviewed, expectedVersion = 5) {
                     expectRejected(SourceRejections.INCOMPLETE) {
                         message.assert().contains("The declared column $dropped is gone.")
                     }
@@ -507,7 +513,7 @@ class SourceSpec {
         spec(ORDERS_ID) {
             drafted()
             givenRecords(revised("platform"))
-            whenCommand(MarkSourceReviewed) {
+            whenCommand(MarkSourceReviewed, expectedVersion = 2) {
                 expectRejected(SourceRejections.INCOMPLETE) { message.assert().contains("no tenant column") }
                 expectState { tenantless.assert().isFalse() }
             }
@@ -519,18 +525,16 @@ class SourceSpec {
         ORDERS_ID
     ) {
         drafted()
-        whenCommand(
-            me.ahoo.wow.analytics.catalog.api.source.ApproveSource
-        ) { expectRejected(SourceRejections.INCOMPLETE) }
+        whenCommand(ApproveSource, expectedVersion = 1) { expectRejected(SourceRejections.INCOMPLETE) }
         givenCommands(ReviseSource("tenant"))
         val reviewed = listOf("tenant", "owner", "phone", "member_id").map { FieldSensitivity(it) }
         givenCommands(ReviewSourceSensitivity(reviewed))
-        whenCommand(MarkSourceReviewed) { expectEvents(SourceReviewed) }
-        whenCommand(me.ahoo.wow.analytics.catalog.api.source.ApproveSource) {
-            expectEvents(me.ahoo.wow.analytics.catalog.api.source.SourceApproved)
+        whenCommand(MarkSourceReviewed, expectedVersion = 3) { expectEvents(SourceReviewed) }
+        whenCommand(ApproveSource, expectedVersion = 4) {
+            expectEvents(SourceApproved)
             expectState { approved.assert().isTrue() }
         }
-        whenCommand(me.ahoo.wow.analytics.catalog.api.source.ApproveSource) { expectUnchanged() }
+        whenCommand(ApproveSource, expectedVersion = 5) { expectUnchanged() }
         // Back to its draft: approved again once reviewed.
         whenCommand(ReviewSourceSensitivity(listOf(FieldSensitivity("phone", SensitivityLevel.DISPLAY)))) {
             expectState { approved.assert().isFalse() }
@@ -678,7 +682,7 @@ class SourceSpec {
                 }
             }
             // Approving the pending change applies the claimed mask.
-            whenCommand(ApproveSensitivityChange(listOf(PHONE.path))) {
+            whenCommand(ApproveSensitivityChange(listOf(PHONE.path)), expectedVersion = 2) {
                 expectEventTypes(SensitivityChangeApproved::class)
                 expectState {
                     sensitivityOf(PHONE.path).assert().isEqualTo(raisedWiderPhone)

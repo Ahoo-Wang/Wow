@@ -115,7 +115,8 @@ class ReferenceActionsServerTest {
             "review-source-sensitivity",
             """{"fields":[{"path":"tenant"},{"path":"member_id"}]}""",
         ).assertOk()
-        node.command(source, "mark-source-reviewed", "{}", Who.APPROVER).assertOk()
+        node.command(source, "mark-source-reviewed", "{}", Who.APPROVER, ifMatch = node.sourceVersionTag(source))
+            .assertOk()
         val definition = """{"sources":[{"alias":"i","sourceId":"$source"}],"subject":"i",""" +
             """"columns":[{"name":"member","from":"i.member_id"},{"name":"total","from":"i.total"}]}"""
         node.datasetCommand(

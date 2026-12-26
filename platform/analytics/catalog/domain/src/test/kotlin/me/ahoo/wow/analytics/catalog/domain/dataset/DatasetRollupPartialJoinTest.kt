@@ -147,7 +147,7 @@ class DatasetRollupPartialJoinTest {
             whenCommand(PublishDataset) {
                 expectEvents(DatasetPublicationRequested(definition, listOf(expectedReason)))
             }
-            whenCommand(ApproveDatasetPublication) {
+            whenCommand(ApproveDatasetPublication, expectedVersion = 2) {
                 expectEventTypes(DatasetPublished::class)
             }
         }

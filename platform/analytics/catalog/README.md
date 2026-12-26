@@ -26,10 +26,10 @@ The **control plane of Wow's governed analytics platform**. Instead of maintaini
 | Command | Roles | Effect |
 | --- | --- | --- |
 | `DraftSource`, `ReviseSource`, `ReviewSourceSensitivity` | `editor`, `admin` | Draft analyst tables, declare tenant/owner/space/reference columns, and review column sensitivity (Wow tables may only tighten) |
-| `MarkSourceReviewed`, `ApproveSource`, `ApproveSensitivityChange` | `approver`, `admin` | Approve sources and explicit sensitivity-lowering changes |
+| `MarkSourceReviewed`, `ApproveSource`, `ApproveSensitivityChange` | `approver`, `admin` | Approve sources and explicit sensitivity-lowering changes (each requires `If-Match`; `ApproveSensitivityChange` requires non-empty `keys`) |
 | `DraftDataset`, `ReviseDataset`, `PublishDataset`, `RollbackDataset`, `RetireDataset` | `editor`, `admin` | Author, compile, publish, roll back, or retire dataset versions (views dropped 7 d after retirement) |
 | `ConfigureDatasetDistribution`, `PromoteDatasetChannel` | `editor`, `admin` | Pin published dataset versions to channels and applications |
-| `ApproveDatasetPublication`, `RefuseDatasetPublication` | `approver` | Decide gated publications (required under `require-publication-approval`, or when computing/filtering/joining sensitive columns or `REFERENCE_ONLY` sources) |
+| `ApproveDatasetPublication`, `RefuseDatasetPublication` | `approver` | Decide gated publications (each requires `If-Match`; required under `require-publication-approval`, or when computing/filtering/joining sensitive columns or `REFERENCE_ONLY` sources) |
 | `SyncSource`, `RecompileDataset`, `DropDatasetViews` | *Internal (`@InternalCommand`)* | Automated catalog sync, source-change recompilation, and retired-view cleanup (`404` on public port) |
 
 Platform roles (`analytics.catalog.admin`, `analytics.catalog.approver`, `analytics.catalog.editor`, `analytics.catalog.viewer`) apply only in tenant `(platform)` — callers from any other tenant holding a platform role are refused ([Platform roles](https://wow.ahoo.me/operate/security#platform-roles)).

@@ -53,7 +53,10 @@ data class ReviseSource(
 @Summary("Review the sensitivity of a source's values")
 data class ReviewSourceSensitivity(val fields: List<FieldSensitivity>)
 
-/** Marks an analyst's source reviewed: its tenant column is declared and each of its string columns is reviewed. */
+/**
+ * Marks an analyst's source reviewed: its tenant column is declared and each of its string columns is reviewed.
+ * Requires the source's version (`If-Match`).
+ */
 @Summary("Mark an analyst's source reviewed")
 data object MarkSourceReviewed
 
@@ -70,17 +73,17 @@ data class SyncSource(val database: String, val table: String)
 
 /**
  * Accepts, as a privileged reviewer, the lower protection the Wow source's `wow_catalog` row now gives the values
- * pending review ([keys], each a [FieldSensitivity.keyOf]; every pending one when empty): lowered or removed since
- * the source adopted it, or gone with the row.
+ * pending review ([keys], each a [FieldSensitivity.keyOf], at least one): lowered or removed since the source adopted
+ * it, or gone with the row. Requires the source's version (`If-Match`).
  */
 @Summary("Approve a lower sensitivity of a Wow source")
-data class ApproveSensitivityChange(val keys: List<String> = emptyList())
+data class ApproveSensitivityChange(val keys: List<String>)
 
 /**
  * Approves, as an approver, a reviewed or adopted source for the datasets, when the catalog's switch says a new source
  * takes an approver (`wow.analytics.catalog.require-source-approval`, ③b): until then no dataset reads it. Of a Wow
  * source that no dataset reads for a row that said a policy governs its table, it ends that once no row says so; while
- * one does, it approves the source and no dataset reads it yet.
+ * one does, it approves the source and no dataset reads it yet. Requires the source's version (`If-Match`).
  */
 @Summary("Approve a source for the datasets")
 data object ApproveSource

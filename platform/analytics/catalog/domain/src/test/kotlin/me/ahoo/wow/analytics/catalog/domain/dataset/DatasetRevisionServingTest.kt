@@ -414,7 +414,10 @@ class DatasetRevisionServingTest {
                     id = "shop.orders",
                     tenantId = AnalyticsCatalogContext.TENANT_ID,
                 ) {
-                    givenCommands(DraftDataset("shop", "orders", definition), PublishDataset, ApproveDatasetPublication)
+                    givenCommands(DraftDataset("shop", "orders", definition), PublishDataset)
+                    whenCommand(ApproveDatasetPublication, expectedVersion = 2) {
+                        expectEventTypes(DatasetPublished::class)
+                    }
                     catalog[REGIONS_ID] = regions(DISPLAY)
                     whenCommand(RecompileDataset) {
                         expectEventTypes(DatasetPublished::class)
@@ -442,7 +445,11 @@ class DatasetRevisionServingTest {
             tenantId = AnalyticsCatalogContext.TENANT_ID,
         ) {
             givenCommands(DraftDataset("shop", "orders", row.definition), PublishDataset)
-            if (warehouse.created.isEmpty()) givenCommands(ApproveDatasetPublication)
+            if (warehouse.created.isEmpty()) {
+                whenCommand(ApproveDatasetPublication, expectedVersion = 2) {
+                    expectEventTypes(DatasetPublished::class)
+                }
+            }
             catalog += row.now
             if (row.retyped) warehouse.described = emptyList()
             whenCommand(RecompileDataset) {

@@ -120,9 +120,11 @@ class DatasetRollbackSpec {
             whenCommand(DraftDataset("shop", "orders", DEFINITION, title = "Orders")) {
                 expectEventTypes(DatasetDrafted::class)
             }
-            givenCommands(PublishDataset, ApproveDatasetPublication)
+            givenCommands(PublishDataset)
+            whenCommand(ApproveDatasetPublication, expectedVersion = 2) { expectEventTypes(DatasetPublished::class) }
             val fewer = DEFINITION.copy(columns = DEFINITION.columns.dropLast(1), eventTime = null)
-            givenCommands(ReviseDataset(fewer, title = "Orders"), PublishDataset, ApproveDatasetPublication)
+            givenCommands(ReviseDataset(fewer, title = "Orders"), PublishDataset)
+            whenCommand(ApproveDatasetPublication, expectedVersion = 5) { expectEventTypes(DatasetPublished::class) }
             whenCommand(RollbackDataset(1)) {
                 expectEventTypes(DatasetPublicationRequested::class)
                 expectState {
@@ -132,7 +134,7 @@ class DatasetRollbackSpec {
                 }
             }
             whenCommand(RollbackDataset(1)) { expectUnchanged() }
-            whenCommand(ApproveDatasetPublication) {
+            whenCommand(ApproveDatasetPublication, expectedVersion = 7) {
                 expectEventTypes(DatasetPublished::class)
                 expectState {
                     current.assert().isEqualTo(3)
