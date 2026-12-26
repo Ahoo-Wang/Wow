@@ -11,7 +11,7 @@ Three rules to keep in mind before editing `application.yml`:
 
 - **Fail-fast on unknown `wow.*` keys.** Any unmapped 9.x `wow.*` key in YAML/properties stops the service at startup, naming the offending key and pointing here.
 - **Check `WOW_*` environment variables manually.** An environment variable is rejected only when the first segment after `WOW_` matches a V10 top-level group; legacy groups such as `WOW_EVENTSOURCING_*` are silently ignored, so audit deployment manifests and Helm values yourself.
-- **Keys unchanged in name and meaning.** `wow.kafka.bootstrap-servers`, `wow.kafka.properties`, and `wow.query.sensitivity.display-comparable` (whose default was `true` in 9.x and is `false` in V10) carry over as-is.
+- **Keys unchanged in name and meaning.** `wow.kafka.bootstrap-servers`, `wow.kafka.properties`, and `wow.query.sensitivity.display-comparable` (whose default was `true` in 9.x and is `false` in V10; set it to `true` explicitly to keep 9.x behaviour) carry over as-is.
 
 ## The service and its node
 

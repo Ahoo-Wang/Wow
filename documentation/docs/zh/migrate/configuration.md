@@ -11,7 +11,7 @@ V10 的配置依然位于 `wow.*` 命名空间下，但随着底层架构重构�
 
 - **未知 `wow.*` 键启动即报错。** YAML 或 properties 中残留任何 V10 不认识的 9.x `wow.*` 配置项，服务都会拒绝启动并点名该键。
 - **手动排查 `WOW_*` 环境变量。** 环境变量仅在 `WOW_` 后的首个词命中 V10 顶层分组时才会被拦截；像 `WOW_EVENTSOURCING_*` 这类 V10 不存在的分组会被静默忽略，务必自行清理部署清单和 Helm values。
-- **原样沿用的键。** `wow.kafka.bootstrap-servers`、`wow.kafka.properties` 与 `wow.query.sensitivity.display-comparable`（默认值在 9.x 中为 `true`，在 V10 中为 `false`）名称与含义均保持不变。
+- **原样沿用的键。** `wow.kafka.bootstrap-servers`、`wow.kafka.properties` 与 `wow.query.sensitivity.display-comparable`（默认值在 9.x 中为 `true`，在 V10 中为 `false`；如需保留 9.x 行为请显式设为 `true`）名称与含义均保持不变。
 
 ## 服务与节点 {#the-service-and-its-node}
 
