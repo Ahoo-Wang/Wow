@@ -359,7 +359,7 @@ class EshopFullChainTest {
             "/eshop-ordering/order/$id/submit-order",
             """{"items":[{"productId":"none","unitPrice":1.00,"quantity":1}]}""",
             // Until it is committed only: the snapshot it would wait for by default is the lease owner's to write.
-            mapOf(WAIT to "committed"),
+            mapOf(WAIT to "committed") + EshopStack.EMPLOYEE,
         )
         answers += "${submitted.status} ${submitted.body.take(ANSWER)}"
         return submitted.status == OK || "wow.aggregate.exists" in submitted.body
@@ -422,12 +422,14 @@ class EshopFullChainTest {
     }
 
     private fun ship(order: String) {
-        val shipped = stack.anyOrdering.post("/eshop-ordering/order/$order/ship-order", "{}")
+        val shipped = stack.anyOrdering.post("/eshop-ordering/order/$order/ship-order", "{}", EshopStack.EMPLOYEE)
         shipped.status.assert().describedAs(shipped.body).isEqualTo(OK)
     }
 
     private fun basketItems(buyer: String): List<JsonNode> =
-        checkNotNull(stack.state(stack.basket, "/eshop-basket/basket/$buyer/state"))["items"].values().toList()
+        checkNotNull(
+            stack.state(stack.basket, "/eshop-basket/basket/$buyer/state", EshopStack.buyer(buyer))
+        )["items"].values().toList()
 
     private fun orderEvents(order: String): List<String> =
         stack.events(stack.anyOrdering, "/eshop-ordering/order/$order").map(::simpleName)
@@ -462,7 +464,7 @@ class EshopFullChainTest {
         generateSequence(0) { it + 1 }.map { "probe-$it" }.filter { stack.orderPartition(it) == partition }
 
     private fun sales(query: String): List<JsonNode> {
-        val answer = stack.anyOrdering.post(SALES, query)
+        val answer = stack.anyOrdering.post(SALES, query, EshopStack.EMPLOYEE)
         answer.status.assert().describedAs(answer.body).isEqualTo(OK)
         return json.readTree(answer.body)["rows"].values().toList()
     }
@@ -472,7 +474,7 @@ class EshopFullChainTest {
         var rows: List<JsonNode> = emptyList()
         stack.eventually("the sales dataset matched", detail = { "The last answer: ${last?.status} ${last?.body}" }) {
             // Until the Sink has created the view, the dataset's storage is unavailable.
-            val answer = stack.anyOrdering.post(SALES, query)
+            val answer = stack.anyOrdering.post(SALES, query, EshopStack.EMPLOYEE)
             last = answer
             answer.status == OK && condition(json.readTree(answer.body)["rows"].values().toList().also { rows = it })
         }
