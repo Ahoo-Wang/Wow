@@ -294,7 +294,7 @@ class DatasetJsonColumnSensitivityTest {
                     reviewedColumns.assert().containsExactly("state")
                 }
             }
-            whenCommand(ApproveSensitivityChange(listOf(cardNumber.path))) {
+            whenCommand(ApproveSensitivityChange(listOf(cardNumber.path)), expectedVersion = 3) {
                 expectEventTypes(SensitivityChangeApproved::class)
                 expectState {
                     afterSubPathApproved = this
@@ -302,7 +302,7 @@ class DatasetJsonColumnSensitivityTest {
                     reviewedColumns.assert().containsExactly("state")
                 }
             }
-            whenCommand(ApproveSensitivityChange(listOf("state"))) {
+            whenCommand(ApproveSensitivityChange(listOf("state")), expectedVersion = 4) {
                 expectEventTypes(SensitivityChangeApproved::class)
                 expectState {
                     afterColumnApproved = this

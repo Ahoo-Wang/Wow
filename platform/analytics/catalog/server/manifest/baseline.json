@@ -525,6 +525,10 @@
       "status" : 400,
       "description" : "A reference names an aggregate the catalog does not know."
     }, {
+      "code" : "analytics.catalog.version-required",
+      "status" : 428,
+      "description" : "An approval must name the version of the record it was decided over (If-Match)."
+    }, {
       "code" : "analytics.catalog.view-failed",
       "status" : 503,
       "description" : "The warehouse did not create the dataset version's view."
@@ -2445,6 +2449,7 @@
           }
         }
       },
+      "required" : [ "keys" ],
       "title" : "Approve a lower sensitivity of a Wow source",
       "x-wow-class" : "me.ahoo.wow.analytics.catalog.api.source.ApproveSensitivityChange"
     },

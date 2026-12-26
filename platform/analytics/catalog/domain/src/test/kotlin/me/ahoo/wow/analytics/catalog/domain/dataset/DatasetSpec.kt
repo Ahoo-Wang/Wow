@@ -668,8 +668,12 @@ class DatasetSpec {
         policy = policy.copy(approvePublications = true)
         spec {
             drafted()
-            whenCommand(ApproveDatasetPublication) { expectRejected(DatasetRejections.NOT_REQUESTED) }
-            whenCommand(RefuseDatasetPublication("no")) { expectRejected(DatasetRejections.NOT_REQUESTED) }
+            whenCommand(ApproveDatasetPublication, expectedVersion = 1) {
+                expectRejected(DatasetRejections.NOT_REQUESTED)
+            }
+            whenCommand(RefuseDatasetPublication("no"), expectedVersion = 1) {
+                expectRejected(DatasetRejections.NOT_REQUESTED)
+            }
             whenCommand(PublishDataset) {
                 expectEventTypes(DatasetPublicationRequested::class)
                 expectState {
@@ -680,16 +684,20 @@ class DatasetSpec {
             }
             warehouse.created.assert().isEmpty()
             whenCommand(PublishDataset) { expectUnchanged() }
-            whenCommand(RefuseDatasetPublication(" ")) { expectRejected(SourceRejections.INVALID) }
-            whenCommand(RefuseDatasetPublication("The amounts are wrong.")) {
+            whenCommand(RefuseDatasetPublication(" "), expectedVersion = 2) {
+                expectRejected(SourceRejections.INVALID)
+            }
+            whenCommand(RefuseDatasetPublication("The amounts are wrong."), expectedVersion = 2) {
                 expectEvents(DatasetPublicationRefused("The amounts are wrong."))
                 expectState { requested.assert().isNull() }
             }
             whenCommand(PublishDataset) { expectEventTypes(DatasetPublicationRequested::class) }
             catalog[REGIONS_ID] = null
-            whenCommand(ApproveDatasetPublication) { expectRejected(DatasetRejections.DEFINITION_INVALID) }
+            whenCommand(ApproveDatasetPublication, expectedVersion = 4) {
+                expectRejected(DatasetRejections.DEFINITION_INVALID)
+            }
             catalog[REGIONS_ID] = SOURCES[REGIONS_ID]
-            whenCommand(ApproveDatasetPublication) {
+            whenCommand(ApproveDatasetPublication, expectedVersion = 4) {
                 expectEventTypes(DatasetPublished::class)
                 expectState {
                     current.assert().isEqualTo(1)
@@ -721,7 +729,9 @@ class DatasetSpec {
                 expectState { requestReasons.single().assert().isEqualTo(reason) }
             }
             warehouse.failing = "down"
-            whenCommand(ApproveDatasetPublication) { expectRejected(DatasetRejections.VIEW_FAILED) }
+            whenCommand(ApproveDatasetPublication, expectedVersion = 2) {
+                expectRejected(DatasetRejections.VIEW_FAILED)
+            }
         }
     }
 

@@ -82,11 +82,12 @@ data object RecompileDataset
 /**
  * Approves, as an approver, the publication of the dataset's definition that was requested: it is published, unless it
  * takes an approver by now for a reason the request did not give; then it is refused, and requested again by publishing.
+ * Requires the dataset's version (`If-Match`).
  */
 @Summary("Approve the requested publication of a dataset")
 data object ApproveDatasetPublication
 
-/** Refuses the requested publication of a dataset, for [reason]. */
+/** Refuses the requested publication of a dataset, for [reason]. Requires the dataset's version (`If-Match`). */
 @Summary("Refuse the requested publication of a dataset")
 data class RefuseDatasetPublication(val reason: String)
 

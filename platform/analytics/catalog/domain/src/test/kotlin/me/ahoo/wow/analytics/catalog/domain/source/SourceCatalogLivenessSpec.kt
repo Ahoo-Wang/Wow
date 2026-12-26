@@ -123,7 +123,7 @@ class SourceCatalogLivenessSpec {
             catalog.rows += r2(T20)
             whenCommand(SyncSource(FakeCatalog.DATABASE, STATE)) { expectUnchanged() }
 
-            whenCommand(ApproveSource) {
+            whenCommand(ApproveSource, expectedVersion = 2) {
                 expectEvents(SourceApproved)
                 expectState { governedUntrusted().assert().isTrue() }
             }
@@ -458,14 +458,14 @@ class SourceCatalogLivenessSpec {
             catalog.rows.clear()
             catalog.rows += r1Policy.copy(writtenAt = T65, columns = emptyList())
             givenCommands(SyncSource(FakeCatalog.DATABASE, STATE))
-            whenCommand(ApproveSource) {
+            whenCommand(ApproveSource, expectedVersion = 5) {
                 expectEvents(SourceApproved)
                 expectState { governedUntrusted().assert().isTrue() }
             }
 
             // Once all rows are gone, ApproveSource clears governedBy.
             catalog.rows.clear()
-            whenCommand(ApproveSource) {
+            whenCommand(ApproveSource, expectedVersion = 6) {
                 expectEventTypes(WowEnrichmentRefused::class)
                 expectState { governedUntrusted().assert().isFalse() }
             }

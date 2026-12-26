@@ -352,7 +352,7 @@ class DatasetKeyColumnsIntegrationTest {
 
             whenCommand(ReviseDataset(goodDef)) { expectNoError() }
             whenCommand(PublishDataset) { expectEventTypes(DatasetPublicationRequested::class) }
-            whenCommand(ApproveDatasetPublication) {
+            whenCommand(ApproveDatasetPublication, expectedVersion = 3) {
                 expectEventTypes(DatasetPublished::class)
                 expectState { publishedArtifact = serving() }
             }

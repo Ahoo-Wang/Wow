@@ -108,7 +108,8 @@ class DatasetPublicationsServerTest {
             "review-source-sensitivity",
             """{"fields":[{"path":"tenant"},{"path":"order_id"},{"path":"phone","level":"display","keepPrefix":3},{"path":"tags"}]}""",
         ).assertOk()
-        node.command(sourceId, "mark-source-reviewed", "{}", Who.APPROVER).assertOk()
+        node.command(sourceId, "mark-source-reviewed", "{}", Who.APPROVER, ifMatch = node.sourceVersionTag(sourceId))
+            .assertOk()
         return sourceId
     }
 

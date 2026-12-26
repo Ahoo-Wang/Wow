@@ -116,7 +116,7 @@ export function catalogCommands(fetcher: Fetcher): CatalogCommands {
     approveSource: (id, seen) =>
       sources.approveSource(id, {}, decidedOver(seen)),
     approveSensitivityChange: async (id, keys, seen) => {
-      // The service reads no keys as every pending one, at decision time.
+      // The service requires at least one key; refuse an empty list before sending.
       if (keys.length === 0) throw new Error("Nothing pending was named.");
       return sources.approveSensitivityChange(
         id,

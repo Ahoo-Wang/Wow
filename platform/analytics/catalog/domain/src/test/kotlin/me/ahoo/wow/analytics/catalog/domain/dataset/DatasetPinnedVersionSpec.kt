@@ -342,13 +342,15 @@ class DatasetPinnedVersionSpec {
             givenCommands(
                 DraftDataset("shop", "orders", DEFINITION, title = "Orders"),
                 PublishDataset,
-                ApproveDatasetPublication,
+            )
+            whenCommand(ApproveDatasetPublication, expectedVersion = 2) { expectEventTypes(DatasetPublished::class) }
+            givenCommands(
                 ConfigureDatasetDistribution(pinnedToFirst),
                 RetireDataset,
             )
             catalog[ORDERS_ID] = DatasetFixtures.confidentialOrders()
             whenCommand(PublishDataset) { expectEventTypes(DatasetPublicationRequested::class) }
-            whenCommand(ApproveDatasetPublication) {
+            whenCommand(ApproveDatasetPublication, expectedVersion = 6) {
                 expectEventTypes(DatasetPublished::class, DatasetDistributionConfigured::class)
                 expectState { phoneOf().assert().isEqualTo(SensitivityLevel.CONFIDENTIAL) }
             }

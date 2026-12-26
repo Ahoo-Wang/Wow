@@ -19,6 +19,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.ApproveDatasetPublication
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetNeedsRevision
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublicationRequested
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublished
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetScope
 import me.ahoo.wow.analytics.catalog.api.dataset.DraftDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishDataset
@@ -244,11 +245,13 @@ class DatasetKeysTest {
             givenCommands(
                 DraftDataset("shop", "orders", DEFINITION, title = "Orders"),
                 PublishDataset,
-                ApproveDatasetPublication,
+            )
+            whenCommand(ApproveDatasetPublication, expectedVersion = 2) { expectEventTypes(DatasetPublished::class) }
+            givenCommands(
                 ReviseDataset(fewer, title = "Orders"),
                 PublishDataset,
-                ApproveDatasetPublication,
             )
+            whenCommand(ApproveDatasetPublication, expectedVersion = 5) { expectEventTypes(DatasetPublished::class) }
             approvalWarehouse.described = listOf(
                 SourceColumn("tenant_id", "String"),
                 SourceColumn("order_id", "Array(String)"),

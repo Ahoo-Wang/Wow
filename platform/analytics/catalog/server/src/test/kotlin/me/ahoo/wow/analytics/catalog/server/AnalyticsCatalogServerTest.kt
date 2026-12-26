@@ -94,14 +94,15 @@ class AnalyticsCatalogServerTest {
         node.command(id, "draft-source", draft, Who.VIEWER).assertProblem(FORBIDDEN, "wow.auth.forbidden")
         node.command(id, "draft-source", draft, Who.EDITOR).assertOk()
         node.command(id, "mark-source-reviewed", "{}", Who.EDITOR).assertProblem(FORBIDDEN, "wow.auth.forbidden")
-        node.command(id, "mark-source-reviewed", "{}").assertProblem(CONFLICT, "analytics.catalog.incomplete")
+        node.command(id, "mark-source-reviewed", "{}", ifMatch = node.sourceVersionTag(id))
+            .assertProblem(CONFLICT, "analytics.catalog.incomplete")
         node.command(id, "revise-source", """{"tenantColumn":"tenant"}""", Who.EDITOR).assertOk()
         node.command(
             id,
             "review-source-sensitivity",
             """{"fields":[{"path":"tenant"},{"path":"phone","level":"display","keepPrefix":3}]}""",
         ).assertOk()
-        node.command(id, "mark-source-reviewed", "{}", Who.APPROVER).assertOk()
+        node.command(id, "mark-source-reviewed", "{}", Who.APPROVER, ifMatch = node.sourceVersionTag(id)).assertOk()
         looked()
         val state = node.state(id)["state"]
         state["status"].asString().assert().isEqualTo("REVIEWED")
@@ -118,7 +119,8 @@ class AnalyticsCatalogServerTest {
         // The table dropped: the watcher marks its source missing.
         warehouse.tables.remove("${MemoryWarehouse.DATABASE}.${ORDERS.name}")
         eventually("the dropped table seen") { node.state(id)["state"]["missing"].asBoolean() }
-        node.command(id, "mark-source-reviewed", "{}").assertProblem(CONFLICT, "analytics.catalog.table-missing")
+        node.command(id, "mark-source-reviewed", "{}", ifMatch = node.sourceVersionTag(id))
+            .assertProblem(CONFLICT, "analytics.catalog.table-missing")
         warehouse.put(ORDERS)
         eventually("the table back") { !node.state(id)["state"]["missing"].asBoolean() }
         // A reference to an aggregate the catalog does not know.
@@ -156,9 +158,11 @@ class AnalyticsCatalogServerTest {
         eventually("the lower row seen") {
             node.state(id)["state"]["pending"].values().map { it.asString() }.contains(CARD.path)
         }
-        node.command(id, "approve-sensitivity-change", "{}", Who.ADMIN)
+        val pendingKeys = """{"keys":["${CARD.path}","state"]}"""
+        node.command(id, "approve-sensitivity-change", pendingKeys, Who.ADMIN)
             .assertProblem(FORBIDDEN, "wow.auth.forbidden")
-        node.command(id, "approve-sensitivity-change", "{}", Who.APPROVER).assertOk()
+        node.command(id, "approve-sensitivity-change", pendingKeys, Who.APPROVER, ifMatch = node.sourceVersionTag(id))
+            .assertOk()
         val approved = node.state(id)["state"]
         approved["pending"].values().assert().isEmpty()
         approved["sensitivity"].values().map { it["path"].asString() }.assert().doesNotContain(CARD.path)
@@ -226,7 +230,8 @@ class AnalyticsCatalogServerTest {
             "review-source-sensitivity",
             """{"fields":[{"path":"tenant"},{"path":"phone","level":"display","keepPrefix":3}]}""",
         ).assertOk()
-        node.command(source, "mark-source-reviewed", "{}", Who.APPROVER).assertOk()
+        node.command(source, "mark-source-reviewed", "{}", Who.APPROVER, ifMatch = node.sourceVersionTag(source))
+            .assertOk()
         val id = AnalyticsCatalogContext.datasetIdOf("shop", "invoices")
         fun draft(column: String) = """{"context":"shop","name":"invoices","definition":{"sources":""" +
             """[{"alias":"i","sourceId":"$source"}],"subject":"i","columns":[{"name":"phone","from":"$column"}]}}"""

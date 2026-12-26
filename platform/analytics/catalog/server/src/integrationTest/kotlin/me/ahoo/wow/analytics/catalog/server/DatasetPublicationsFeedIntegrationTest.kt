@@ -232,7 +232,8 @@ class DatasetPublicationsFeedIntegrationTest {
                 """{"path":"created_at"},{"path":"phone","level":"display","keepPrefix":3},""" +
                 """{"path":"channel"},{"path":"tags"}]}""",
         ).assertOk()
-        node.command(sourceId, "mark-source-reviewed", "{}", Who.APPROVER).assertOk()
+        node.command(sourceId, "mark-source-reviewed", "{}", Who.APPROVER, ifMatch = node.sourceVersionTag(sourceId))
+            .assertOk()
         return sourceId
     }
 

@@ -47,6 +47,7 @@ import me.ahoo.wow.analytics.catalog.api.dataset.RetireDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.ReviseDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.RollbackDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.uncovered
+import me.ahoo.wow.analytics.catalog.domain.CatalogApprovals
 import me.ahoo.wow.analytics.catalog.domain.source.SourceRejections
 import me.ahoo.wow.analytics.catalog.domain.warehouse.KnownAggregates
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -179,18 +180,18 @@ class Dataset(private val state: DatasetState) {
      * nothing of it. Publishing again, or switching back again, requests it with the reasons it has by then.
      */
     // Decision: the publication, and the pins it moves.
-    @Suppress("UnusedParameter") // The command has no body: its type is what the function handles.
     @OnCommand(
         produces = [DatasetPublished::class, DatasetDistributionConfigured::class],
         schedules = [DropDatasetViews::class],
     )
     suspend fun onApprovePublication(
-        command: ApproveDatasetPublication,
+        command: Command<ApproveDatasetPublication>,
         sources: DatasetSources,
         warehouse: DatasetWarehouse,
         policy: DatasetPolicy,
         scope: DecideScope,
     ): Decision {
+        CatalogApprovals.requireVersion(command)
         val requested = state.requested ?: reject(
             DatasetRejections.NOT_REQUESTED,
             "No publication of ${state.context}.${state.name} awaits an approver.",
@@ -211,15 +212,17 @@ class Dataset(private val state: DatasetState) {
     }
 
     @OnCommand
-    fun onRefusePublication(command: RefuseDatasetPublication): DatasetPublicationRefused {
+    fun onRefusePublication(command: Command<RefuseDatasetPublication>): DatasetPublicationRefused {
+        CatalogApprovals.requireVersion(command)
         if (state.requested == null) {
             reject(
                 DatasetRejections.NOT_REQUESTED,
                 "No publication of ${state.context}.${state.name} awaits an approver.",
             )
         }
-        if (command.reason.isBlank()) reject(SourceRejections.INVALID, "A refusal says why.")
-        return DatasetPublicationRefused(command.reason)
+        val reason = command.body.reason
+        if (reason.isBlank()) reject(SourceRejections.INVALID, "A refusal says why.")
+        return DatasetPublicationRefused(reason)
     }
 
     /**

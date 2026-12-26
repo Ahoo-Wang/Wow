@@ -31,8 +31,8 @@ flowchart LR
 
 数仓已配置数据库中的每张表和视图都是一个来源，ID 格式为 `<connection>:<database>:<table>`，分为两类：
 
-- **Wow Sink 表：** 由 ClickHouse Sink 自动写入 `wow_catalog` 描述自身——包含所属聚合、租户/所有者/空间列、期望的 ClickHouse 列清单（`columns`）、敏感标记以及是否受 `AccessPolicy` 约束。分析目录仅采纳受信任写入者（`wow.analytics.catalog.trusted-writers.<account>`）且表 UUID 与列类型完全匹配的记录。保护级别只能自动收紧，降低保护级别必须经审批人批准（`ApproveSensitivityChange`）。
-- **分析师自有表：** 从数仓表结构起草（`DraftSource`），声明作用域列与聚合引用（`ReviseSource`）——或声明为任意租户均可关联的共享维表（`tenantless`）——复核字符串列敏感度（`ReviewSourceSensitivity`），再由审批人或管理员标记为已审核（`MarkSourceReviewed`）。
+- **Wow Sink 表：** 由 ClickHouse Sink 自动写入 `wow_catalog` 描述自身——包含所属聚合、租户/所有者/空间列、期望的 ClickHouse 列清单（`columns`）、敏感标记以及是否受 `AccessPolicy` 约束。分析目录仅采纳受信任写入者（`wow.analytics.catalog.trusted-writers.<account>`）且表 UUID 与列类型完全匹配的记录。保护级别只能自动收紧，降低保护级别必须经审批人批准（`ApproveSensitivityChange`，须列名待审 `keys` 并带 `If-Match` 版本）。
+- **分析师自有表：** 从数仓表结构起草（`DraftSource`），声明作用域列与聚合引用（`ReviseSource`）——或声明为任意租户均可关联的共享维表（`tenantless`）——复核字符串列敏感度（`ReviewSourceSensitivity`），再由审批人或管理员标记为已审核（`MarkSourceReviewed`，须带 `If-Match`）。
 
 服务自有数据集文件从自身 Manifest 继承同等保护，但不具备审批流：声明只能收紧保护，非本服务状态的表必须显式声明 `"lineage": "none"`（[保护跟随来源](../guide/datasets#protection)）。需要降级保护或跨服务关联的数据集统一在分析目录中定义。
 
@@ -114,12 +114,12 @@ flowchart LR
 | 命令 | 作用 |
 | --- | --- |
 | `PublishDataset` | 将当前定义编译并发布为下一版本 |
-| `ApproveDatasetPublication`、`RefuseDatasetPublication` | 审批或拒绝待审发布（若请求后新增了原请求未列明的审批理由，审批会被拒绝，重新发布即可更新理由） |
+| `ApproveDatasetPublication`、`RefuseDatasetPublication` | 审批或拒绝待审发布（须带 `If-Match`；若请求后新增了原请求未列明的审批理由，审批会被拒绝，重新发布即可更新理由） |
 | `RollbackDataset` | 若历史版本的定义今天仍能编译出相同结果，直接切回该版本（视图已删则自动重建）；否则作为新版本发布或发起审批 |
 | `ConfigureDatasetDistribution`、`PromoteDatasetChannel` | 将指定已发布版本固定到通道（`stable`、`canary`）或单个应用，不改动数仓视图；要求该版本视图未在下线后被删、仍能编译、源列类型未变且保护不弱于今天 |
 | `RetireDataset` | 下线数据集、停止查询并清空待审批的发布请求（下线后可重新发起并审批）；视图在保留期（默认 7 天）后自动删除，此前重新发布可恢复 |
 
-以下情形必须经审批人批准：基于敏感值做计算/过滤/关联/汇总分组、关联汇总时遗漏部分 `groupBy` 分组键（未声明 `identity` 或 `identity` 覆盖全部遗漏键时）、展开元素数受保护的数组、降低保护级别、使用 `REFERENCE_ONLY`，或开启了 `wow.analytics.catalog.require-publication-approval: true`（`require-source-approval: true` 则要求每个来源先经 `ApproveSource` 批准）。两个全局开关默认关闭。当采纳的 `wow_catalog` 行改变了来源的治理属性（访问策略规则、作用域列、角色、聚合、服务、所有权，或从分析师来源转为 Wow 来源）时，已有的 `ApproveSource` 审批会重置；仅指纹、列清单或事件修订更新则保留审批。
+以下情形必须经审批人批准：基于敏感值做计算/过滤/关联/汇总分组、关联汇总时遗漏部分 `groupBy` 分组键（未声明 `identity` 或 `identity` 覆盖全部遗漏键时）、展开元素数受保护的数组、降低保护级别、使用 `REFERENCE_ONLY`，或开启了 `wow.analytics.catalog.require-publication-approval: true`（`require-source-approval: true` 则要求每个来源先经 `ApproveSource` 批准）。两个全局开关默认关闭。五项审批决策命令（`MarkSourceReviewed`、`ApproveSource`、`ApproveSensitivityChange`、`ApproveDatasetPublication`、`RefuseDatasetPublication`）均须携带 `If-Match` 指明所审记录的版本（缺失或 `*` 答复 `428 analytics.catalog.version-required`，版本过期答复 `412`），且 `ApproveSensitivityChange` 须提供非空 `keys` 列表。当采纳的 `wow_catalog` 行改变了来源的治理属性（访问策略规则、作用域列、角色、聚合、服务、所有权，或从分析师来源转为 Wow 来源）时，已有的 `ApproveSource` 审批会重置；仅指纹、列清单或事件修订更新则保留审批。
 
 ## 源改变时 {#when-a-source-changes}
 

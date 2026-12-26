@@ -120,7 +120,8 @@ class SourceGovernedRowSpec {
         spec(ORDERS_ID) {
             givenCommands(DraftSource(FakeCatalog.DATABASE, ORDERS))
             val all = ORDERS_TABLE.columns.filter { Source.isString(it.type) }.map { FieldSensitivity(it.name) }
-            givenCommands(ReviseSource("tenant"), ReviewSourceSensitivity(all), MarkSourceReviewed)
+            givenCommands(ReviseSource("tenant"), ReviewSourceSensitivity(all))
+            whenCommand(MarkSourceReviewed, expectedVersion = 3) { expectEvents(SourceReviewed) }
             catalog.rows += stateRow(writer = "intruder", access = "policy", table = ORDERS_TABLE)
             whenCommand(SyncSource(FakeCatalog.DATABASE, ORDERS)) {
                 expectEventTypes(WowEnrichmentRefused::class)
@@ -130,23 +131,23 @@ class SourceGovernedRowSpec {
                 }
             }
             whenCommand(SyncSource(FakeCatalog.DATABASE, ORDERS)) { expectUnchanged() }
-            whenCommand(ApproveSource) { expectRejected(SourceRejections.WOW_SOURCE) }
+            whenCommand(ApproveSource, expectedVersion = 5) { expectRejected(SourceRejections.WOW_SOURCE) }
             givenCommands(ReviseSource("tenant", "owner"))
-            whenCommand(MarkSourceReviewed) { expectRejected(SourceRejections.WOW_SOURCE) }
+            whenCommand(MarkSourceReviewed, expectedVersion = 6) { expectRejected(SourceRejections.WOW_SOURCE) }
             // The row's writer says the default rule now: an analyst's table again.
             catalog.rows +=
                 stateRow(writer = "intruder", table = ORDERS_TABLE, writtenAt = LATER)
             whenCommand(SyncSource(FakeCatalog.DATABASE, ORDERS)) {
                 expectEvents(WowEnrichmentRefused(emptyList()))
             }
-            whenCommand(MarkSourceReviewed) { expectEvents(SourceReviewed) }
-            whenCommand(ApproveSource) { expectEvents(SourceApproved) }
+            whenCommand(MarkSourceReviewed, expectedVersion = 7) { expectEvents(SourceReviewed) }
+            whenCommand(ApproveSource, expectedVersion = 8) { expectEvents(SourceApproved) }
         }
 
     private fun AggregateSpec<SourceState>.refusedOrders() {
         val all = ORDERS_TABLE.columns.filter { Source.isString(it.type) }.map { FieldSensitivity(it.name) }
         givenCommands(DraftSource(FakeCatalog.DATABASE, ORDERS), ReviseSource("tenant"), ReviewSourceSensitivity(all))
-        givenCommands(MarkSourceReviewed)
+        whenCommand(MarkSourceReviewed, expectedVersion = 3) { expectEvents(SourceReviewed) }
         catalog.rows += stateRow(writer = "intruder", access = "policy", table = ORDERS_TABLE)
         givenCommands(SyncSource(FakeCatalog.DATABASE, ORDERS))
     }
@@ -161,11 +162,11 @@ class SourceGovernedRowSpec {
         }
         catalog.rows.clear()
         whenCommand(SyncSource(FakeCatalog.DATABASE, ORDERS)) { expectUnchanged() }
-        whenCommand(ApproveSource) { expectRejected(SourceRejections.WOW_SOURCE) }
+        whenCommand(ApproveSource, expectedVersion = 6) { expectRejected(SourceRejections.WOW_SOURCE) }
         // An approver looks at the table as it is now, with no row that says so: the refusal ends.
-        whenCommand(MarkSourceReviewed) { expectEvents(WowEnrichmentRefused(emptyList())) }
-        whenCommand(MarkSourceReviewed) { expectUnchanged() }
-        whenCommand(ApproveSource) { expectEvents(SourceApproved) }
+        whenCommand(MarkSourceReviewed, expectedVersion = 6) { expectEvents(WowEnrichmentRefused(emptyList())) }
+        whenCommand(MarkSourceReviewed, expectedVersion = 7) { expectUnchanged() }
+        whenCommand(ApproveSource, expectedVersion = 7) { expectEvents(SourceApproved) }
     }
 
     @Test
@@ -174,11 +175,11 @@ class SourceGovernedRowSpec {
         givenCommands(DraftSource(FakeCatalog.DATABASE, ORDERS), ReviseSource("tenant"), ReviewSourceSensitivity(all))
         val claim = stateRow(writer = "intruder", access = "policy", table = ORDERS_TABLE)
         catalog.rows += claim
-        whenCommand(MarkSourceReviewed) { expectRejected(SourceRejections.WOW_SOURCE) }
+        whenCommand(MarkSourceReviewed, expectedVersion = 3) { expectRejected(SourceRejections.WOW_SOURCE) }
         catalog.rows.clear()
-        givenCommands(MarkSourceReviewed)
+        whenCommand(MarkSourceReviewed, expectedVersion = 3) { expectEvents(SourceReviewed) }
         catalog.rows += claim
-        whenCommand(ApproveSource) { expectRejected(SourceRejections.WOW_SOURCE) }
+        whenCommand(ApproveSource, expectedVersion = 4) { expectRejected(SourceRejections.WOW_SOURCE) }
     }
 
     @Test
@@ -226,7 +227,8 @@ class SourceGovernedRowSpec {
         catalog.rows.clear()
         catalog.rows += stateRow(writer = "intruder")
         val all = ORDERS_TABLE.columns.filter { Source.isString(it.type) }.map { FieldSensitivity(it.name) }
-        givenCommands(draft, ReviseSource("tenant"), ReviewSourceSensitivity(all), MarkSourceReviewed)
+        givenCommands(draft, ReviseSource("tenant"), ReviewSourceSensitivity(all))
+        whenCommand(MarkSourceReviewed, expectedVersion = 3) { expectEvents(SourceReviewed) }
         catalog.rows += stateRow(writer = "other", access = "policy")
         whenCommand(SyncSource(FakeCatalog.DATABASE, ORDERS)) {
             expectEventTypes(WowEnrichmentRefused::class)
@@ -237,7 +239,7 @@ class SourceGovernedRowSpec {
         // A row of the table itself says nothing of what the other one's said.
         catalog.rows += stateRow(writer = "intruder", table = ORDERS_TABLE)
         whenCommand(SyncSource(FakeCatalog.DATABASE, ORDERS)) { expectUnchanged() }
-        whenCommand(ApproveSource) { expectRejected(SourceRejections.WOW_SOURCE) }
+        whenCommand(ApproveSource, expectedVersion = 5) { expectRejected(SourceRejections.WOW_SOURCE) }
         // The other one's writer says otherwise: the refusal ends.
         catalog.rows += stateRow(writer = "other")
         whenCommand(SyncSource(FakeCatalog.DATABASE, ORDERS)) { expectEvents(WowEnrichmentRefused(emptyList())) }
@@ -250,7 +252,7 @@ class SourceGovernedRowSpec {
         // The service's table took the name since, and nothing synced it.
         catalog.put(ORDERS_TABLE.copy(uuid = STATE_TABLE.uuid))
         catalog.rows += stateRow(access = "policy")
-        whenCommand(MarkSourceReviewed) {
+        whenCommand(MarkSourceReviewed, expectedVersion = 3) {
             expectRejected(SourceRejections.WOW_SOURCE) {
                 message.assert().contains("shop__order__state, which is analytics.orders now")
             }
@@ -347,19 +349,19 @@ class SourceGovernedRowSpec {
             }
         }
         // It is approved as before, which ends nothing while a row says so.
-        whenCommand(ApproveSource) { expectEvents(SourceApproved) }
-        whenCommand(ApproveSource) { expectUnchanged() }
+        whenCommand(ApproveSource, expectedVersion = 4) { expectEvents(SourceApproved) }
+        whenCommand(ApproveSource, expectedVersion = 5) { expectUnchanged() }
         // No row says nothing: what one said holds, until an approver looks.
         catalog.rows.clear()
         whenCommand(sync) { expectUnchanged() }
-        whenCommand(ApproveSource) {
+        whenCommand(ApproveSource, expectedVersion = 5) {
             expectEventTypes(WowEnrichmentRefused::class)
             expectState {
                 governedUntrusted().assert().isFalse()
                 refusals.size.assert().isEqualTo(1)
             }
         }
-        whenCommand(ApproveSource) { expectUnchanged() }
+        whenCommand(ApproveSource, expectedVersion = 6) { expectUnchanged() }
         catalog.rows += stateRow(writer = "moved", access = "policy")
         whenCommand(sync) { expectState { governedUntrusted().assert().isTrue() } }
         catalog.rows += stateRow(writer = "moved", writtenAt = LATER)
@@ -391,7 +393,7 @@ class SourceGovernedRowSpec {
             catalog.rows += stateRow(writer = "moved", access = "policy", writtenAt = EARLIER)
             catalog.rows += stateRow(writer = "moved", access = "", writtenAt = LATER)
             adoptedState()
-            whenCommand(ApproveSource) { expectEvents(SourceApproved) }
+            whenCommand(ApproveSource, expectedVersion = 1) { expectEvents(SourceApproved) }
             catalog.rows.removeLast()
             whenCommand(SyncSource(FakeCatalog.DATABASE, STATE)) {
                 expectState { governedBy.single().assert().contains("row of moved says the access policy") }
@@ -445,7 +447,7 @@ class SourceGovernedRowSpec {
             }
             // The stale row is deleted, and no sync has looked since.
             catalog.rows.removeLast()
-            whenCommand(ApproveSource) {
+            whenCommand(ApproveSource, expectedVersion = 3) {
                 expectEventTypes(WowEnrichmentRefused::class, SourceApproved::class)
                 expectState { governedUntrusted().assert().isFalse() }
             }
@@ -488,11 +490,11 @@ class SourceGovernedRowSpec {
         catalog.sameRows.clear()
         val all = ORDERS_TABLE.columns.filter { Source.isString(it.type) }.map { FieldSensitivity(it.name) }
         givenCommands(DraftSource(FakeCatalog.DATABASE, ORDERS), ReviseSource("tenant"), ReviewSourceSensitivity(all))
-        givenCommands(MarkSourceReviewed)
+        whenCommand(MarkSourceReviewed, expectedVersion = 3) { expectEvents(SourceReviewed) }
         // The table itself is gone, and no sync has said so yet.
         catalog.tables.remove("${FakeCatalog.DATABASE}.$ORDERS")
         catalog.rows += stateRow(writer = "intruder", access = "policy", table = ORDERS_TABLE)
-        whenCommand(ApproveSource) { expectRejected(SourceRejections.WOW_SOURCE) }
+        whenCommand(ApproveSource, expectedVersion = 4) { expectRejected(SourceRejections.WOW_SOURCE) }
     }
 
     private companion object {

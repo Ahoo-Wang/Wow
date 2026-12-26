@@ -21,6 +21,7 @@ import me.ahoo.wow.api.client.CommandClient
 import me.ahoo.wow.api.wire.DevelopmentHeaders.ROLES
 import me.ahoo.wow.api.wire.DevelopmentHeaders.TENANT
 import me.ahoo.wow.api.wire.DevelopmentHeaders.USER
+import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.client.EndpointResolver
 import me.ahoo.wow.client.WowClient
 import me.ahoo.wow.test.server.Answer
@@ -74,7 +75,8 @@ class CatalogNode(val server: WowServer) : AutoCloseable {
         )
     }
 
-    fun post(path: String, body: String, who: Who): Answer = server.http.post(path, body, who.headers)
+    fun post(path: String, body: String, who: Who, headers: Map<String, String> = emptyMap()): Answer =
+        server.http.post(path, body, who.headers + headers)
 
     fun get(path: String, who: Who): Answer = server.http.get(path, who.headers)
 
@@ -84,13 +86,39 @@ class CatalogNode(val server: WowServer) : AutoCloseable {
      */
     fun peerCommands(caller: Caller): CommandClient = peer.value.commands.of(caller)
 
-    /** Sends the source command [command] (`draft-source`, ...) of [id] with [body]. */
-    fun command(id: String, command: String, body: String, who: Who = Who.ADMIN): Answer =
-        post("/analytics-catalog/source/$id/$command", body, who)
+    /** Sends the source command [command] (`draft-source`, ...) of [id] with [body] and optional `If-Match`. */
+    fun command(
+        id: String,
+        command: String,
+        body: String,
+        who: Who = Who.ADMIN,
+        ifMatch: String? = null,
+    ): Answer = post(
+        "/analytics-catalog/source/$id/$command",
+        body,
+        who,
+        ifMatch?.let { mapOf(WowHeaders.IF_MATCH to it) }.orEmpty(),
+    )
 
-    /** Sends the dataset command [command] (`draft-dataset`, ...) of [id] with [body]. */
-    fun datasetCommand(id: String, command: String, body: String, who: Who = Who.ADMIN): Answer =
-        post("/analytics-catalog/dataset/$id/$command", body, who)
+    /** Sends the dataset command [command] (`draft-dataset`, ...) of [id] with [body] and optional `If-Match`. */
+    fun datasetCommand(
+        id: String,
+        command: String,
+        body: String,
+        who: Who = Who.ADMIN,
+        ifMatch: String? = null,
+    ): Answer = post(
+        "/analytics-catalog/dataset/$id/$command",
+        body,
+        who,
+        ifMatch?.let { mapOf(WowHeaders.IF_MATCH to it) }.orEmpty(),
+    )
+
+    /** The `If-Match` header for the current version of source [id]. */
+    fun sourceVersionTag(id: String): String = "\"${state(id)["version"].asInt()}\""
+
+    /** The `If-Match` header for the current version of dataset [id]. */
+    fun datasetVersionTag(id: String): String = "\"${dataset(id)["version"].asInt()}\""
 
     /** The state of dataset [id]. */
     fun dataset(id: String, who: Who = Who.VIEWER): JsonNode =

@@ -298,7 +298,13 @@ class DatasetRecompilationRaceTest {
                 "review-source-sensitivity",
                 """{"fields":[{"path":"tenant"},{"path":"id"},{"path":"phone","level":"confidential"}]}""",
             ).assertOk()
-            node.command(sourceId, "mark-source-reviewed", "{}", Who.APPROVER).assertOk()
+            node.command(
+                sourceId,
+                "mark-source-reviewed",
+                "{}",
+                Who.APPROVER,
+                ifMatch = node.sourceVersionTag(sourceId),
+            ).assertOk()
 
             eventually("sibling dataset auto-recompiles to version 2 while blocked dataset is deferred") {
                 node.dataset(siblingId)["state"]["current"].asInt() == 2 &&
@@ -331,7 +337,7 @@ class DatasetRecompilationRaceTest {
         command(sourceId, "revise-source", """{"tenantColumn":"tenant"}""").assertOk()
         val fields = table.columns.joinToString(",") { """{"path":"${it.name}"}""" }
         command(sourceId, "review-source-sensitivity", """{"fields":[$fields]}""").assertOk()
-        command(sourceId, "mark-source-reviewed", "{}", Who.APPROVER).assertOk()
+        command(sourceId, "mark-source-reviewed", "{}", Who.APPROVER, ifMatch = sourceVersionTag(sourceId)).assertOk()
         return sourceId
     }
 

@@ -12,7 +12,7 @@ export type ApproveDatasetPublication = Record<string, never>;
  * - key: `analytics-catalog.source.ApproveSensitivityChange`
  */
 export interface ApproveSensitivityChange {
-  keys?: string[];
+  keys: string[];
 }
 
 

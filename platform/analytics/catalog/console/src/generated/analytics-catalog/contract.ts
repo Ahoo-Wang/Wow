@@ -31,6 +31,8 @@ export const AnalyticsCatalogContract = {
     ANALYTICS__CATALOG__TABLE_NOT_FOUND: 'analytics.catalog.table-not-found',
     /** 400: A reference names an aggregate the catalog does not know. */
     ANALYTICS__CATALOG__UNKNOWN_AGGREGATE: 'analytics.catalog.unknown-aggregate',
+    /** 428: An approval must name the version of the record it was decided over (If-Match). */
+    ANALYTICS__CATALOG__VERSION_REQUIRED: 'analytics.catalog.version-required',
     /** 503: The warehouse did not create the dataset version's view. */
     ANALYTICS__CATALOG__VIEW_FAILED: 'analytics.catalog.view-failed',
     /** 409: The table is a Wow table, described by its wow_catalog row: not an analyst's to draft, revise, review or have approved. */
@@ -54,7 +56,7 @@ export const AnalyticsCatalogContract = {
 } as const;
 
 /** An error code of `analytics-catalog`, of the context or of one of its aggregates. */
-export type AnalyticsCatalogErrorCode = 'analytics.catalog.definition-invalid' | 'analytics.catalog.incomplete' | 'analytics.catalog.invalid' | 'analytics.catalog.loosening' | 'analytics.catalog.name-taken' | 'analytics.catalog.not-published' | 'analytics.catalog.not-requested' | 'analytics.catalog.table-missing' | 'analytics.catalog.table-not-found' | 'analytics.catalog.unknown-aggregate' | 'analytics.catalog.view-failed' | 'analytics.catalog.wow-source' | 'analytics-catalog.dataset.not-a-reference' | 'analytics-catalog.dataset.not-served';
+export type AnalyticsCatalogErrorCode = 'analytics.catalog.definition-invalid' | 'analytics.catalog.incomplete' | 'analytics.catalog.invalid' | 'analytics.catalog.loosening' | 'analytics.catalog.name-taken' | 'analytics.catalog.not-published' | 'analytics.catalog.not-requested' | 'analytics.catalog.table-missing' | 'analytics.catalog.table-not-found' | 'analytics.catalog.unknown-aggregate' | 'analytics.catalog.version-required' | 'analytics.catalog.view-failed' | 'analytics.catalog.wow-source' | 'analytics-catalog.dataset.not-a-reference' | 'analytics-catalog.dataset.not-served';
 
 /** The subscriptions of `analytics-catalog` a `handled` hop names. */
 export type AnalyticsCatalogSubscription = 'DatasetRecompilation.onDatasetPublished' | 'DatasetRecompilation.onSourceChanged';

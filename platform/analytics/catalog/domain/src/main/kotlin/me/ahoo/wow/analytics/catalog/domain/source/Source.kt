@@ -37,6 +37,7 @@ import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentAdopted
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentLost
 import me.ahoo.wow.analytics.catalog.api.source.WowEnrichmentRefused
 import me.ahoo.wow.analytics.catalog.api.source.keyOf
+import me.ahoo.wow.analytics.catalog.domain.CatalogApprovals
 import me.ahoo.wow.analytics.catalog.domain.warehouse.CatalogRow
 import me.ahoo.wow.analytics.catalog.domain.warehouse.CatalogTrust
 import me.ahoo.wow.analytics.catalog.domain.warehouse.KnownAggregates
@@ -212,9 +213,10 @@ class Source(private val state: SourceState) {
     // Decision: the review, and the end of a refusal, two kinds of event.
     @OnCommand(produces = [SourceReviewed::class, WowEnrichmentRefused::class])
     suspend fun onMarkReviewed(
-        @Suppress("UNUSED_PARAMETER") command: MarkSourceReviewed,
+        command: Command<MarkSourceReviewed>,
         catalog: WarehouseCatalog,
     ): Decision {
+        CatalogApprovals.requireVersion(command)
         analystOnly()
         if (state.missing) {
             reject(SourceRejections.TABLE_MISSING, "${state.database}.${state.table} is gone.")
@@ -349,16 +351,17 @@ class Source(private val state: SourceState) {
     }
 
     @OnCommand
-    fun onApprove(command: ApproveSensitivityChange): SensitivityChangeApproved? {
-        val keys = command.keys.ifEmpty { state.pending }.toSet()
+    fun onApprove(command: Command<ApproveSensitivityChange>): SensitivityChangeApproved {
+        CatalogApprovals.requireVersion(command)
+        val keys = command.body.keys.toSet()
+        if (keys.isEmpty()) {
+            reject(SourceRejections.INVALID, "An approval names the values it approves.")
+        }
         keys.firstOrNull { it !in state.pending }?.let {
             reject(
                 SourceRejections.INVALID,
                 "$it is not pending review."
             )
-        }
-        if (keys.isEmpty()) {
-            return null
         }
         return SensitivityChangeApproved(
             keys.toList(),
@@ -376,13 +379,13 @@ class Source(private val state: SourceState) {
      * a row once none says so, and ends nothing while one does.
      */
     // Decision: the approval, and the end of a refusal, two kinds of event.
-    @Suppress("UnusedParameter") // The command has no body: its type is what the function handles.
     @OnCommand(produces = [SourceApproved::class, WowEnrichmentRefused::class])
     suspend fun onApproveSource(
-        command: ApproveSource,
+        command: Command<ApproveSource>,
         catalog: WarehouseCatalog,
         writers: TrustedWriters,
     ): Decision {
+        CatalogApprovals.requireVersion(command)
         if (state.status == SourceStatus.DRAFT) {
             reject(
                 SourceRejections.INCOMPLETE,

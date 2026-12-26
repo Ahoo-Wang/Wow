@@ -2,7 +2,7 @@
   "version": 1,
   "files": {
     "analytics-catalog/client.ts": "15939c3e58596ddd988cba6304648603b7830ef6e0e758e415dad0a2b66ae084",
-    "analytics-catalog/contract.ts": "a174bd96d3545dd04117ece8e39d45bc9053dc2ecc5ad90d84a927efbd3cd958",
+    "analytics-catalog/contract.ts": "5494b74206effac1ba2d85549e5eccf233f36b953fb97f3beb0f0abd11fc99dc",
     "analytics-catalog/dataset/aggregate.ts": "966d5b82afddff0b9c31089569187ccdef716847803b40c73266a9db507356d6",
     "analytics-catalog/dataset/commandClient.ts": "df8d7894bb505287c8835beaf49d14ea3933f40da45e790ff873ae5ace54d6b0",
     "analytics-catalog/dataset/index.ts": "93009e30d8920000d82a5628a33424d1dd4c38c65d6a354bdad8e4e8634633b7",
@@ -12,10 +12,10 @@
     "analytics-catalog/manifest.ts": "a67f532943d225b538c3eb580123806ab7270785dd3648d8ad5962812869d402",
     "analytics-catalog/routes.ts": "ee039211e23a7774b114b68d851b25ddde90ffebe6f6e05ca261af8d66abd50b",
     "analytics-catalog/source/aggregate.ts": "4e767ddd2a606cccdc5fdec75217da6123219a897542c1bcff59b7e2cc062ecc",
-    "analytics-catalog/source/commandClient.ts": "540ca71500f8971f329fe5842a7755b4ceedfe05dbdb67974753ce6ba639d74a",
+    "analytics-catalog/source/commandClient.ts": "2b9fa1e20f2dbf0467e081ec1632b848539f3ac1b4576575d9a85cb3037f6216",
     "analytics-catalog/source/index.ts": "93009e30d8920000d82a5628a33424d1dd4c38c65d6a354bdad8e4e8634633b7",
     "analytics-catalog/source/queryClient.ts": "572c9ef845f40a5bc7ebaa5b0aea7dbb52557d614829efeac935cccc0192dfd7",
-    "analytics-catalog/types.ts": "4220643c13c6572b80c7782ba4aa2e6adba008744f6d32fdb263337f90541183",
+    "analytics-catalog/types.ts": "25ac8f3cd86a4f263e1e594d90896a78001b02ff7251ea53437ea143d3855045",
     "index.ts": "8967377c1d9185ff9a38139bfec65c29425ee5689daeeb06d46ab12bfbbce0f0"
   }
 }

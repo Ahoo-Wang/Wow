@@ -179,7 +179,13 @@ class DatasetReferenceActionsIntegrationTest {
                     """{"path":"inv_date32"},{"path":"inv_dt"},{"path":"inv_dt64"},{"path":"inv_uuid"},""" +
                     """{"path":"code"},{"path":"kind"},{"path":"status"},{"path":"tags"},{"path":"note"}]}""",
             ).assertOk()
-            node.command(invSource, "mark-source-reviewed", "{}", Who.APPROVER).assertOk()
+            node.command(
+                invSource,
+                "mark-source-reviewed",
+                "{}",
+                Who.APPROVER,
+                ifMatch = node.sourceVersionTag(invSource),
+            ).assertOk()
 
             val datasetId = AnalyticsCatalogContext.datasetIdOf("shop", "wide_invoices")
             val cols = listOf(
