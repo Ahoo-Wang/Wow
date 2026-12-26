@@ -95,7 +95,7 @@ flowchart LR
 
 ### 宽表的视图带着各个来源的访问属性，查询时直接比较
 
-编译视图时把来源的访问属性带作 `__access_` 隐藏列，过滤直接落在列上，不必另读 `_state`；隐藏列不进字段表，声明这种名字即拒。门槛：`access-dataset-ch-inlined` 同关联视图上比半连接至少省 15% 中位耗时（≤ 0.85 倍）；遮列视图必留，单源视图不到门槛则退回。尚未单独量过，不合[准则](principles.md)。
+编译视图把来源访问属性带作 `__access_` 隐藏列，过滤直落列上，免再读 `_state`；隐藏列不进字段表，声明这种名字即拒。门槛 `≤ 0.85×`（`access-dataset-ch-inlined` 对比半连接），中位 `0.77×/0.59×/0.78×`（列表/计数/汇总，[报告](../../test/benchmarks/results/reports/actions-dataset-access-inlined.md)），过关；遮列视图必留。
 
 - 没取：与 `_state FINAL` 半连接：耗时为不带策略的 2.22/4.04/3.72 倍（列表/计数/汇总），随聚合数增长（GCP [报告](../../test/benchmarks/results/reports/gcp-capacity.md) `access-dataset-ch`）；绑定文件读别表时仍用
 - 守住：`ClickHouseInlinedAccessSqlTest` `GovernedDatasetAccessTest` `BenchCallersTest`

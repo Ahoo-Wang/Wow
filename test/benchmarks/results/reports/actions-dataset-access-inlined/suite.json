@@ -1,0 +1,314 @@
+{
+  "schema": "wow-e2e-bench/suite/1",
+  "name": "access-dataset-ch-inlined",
+  "kind": "measure",
+  "warmUp": 30,
+  "measure": 40,
+  "repeats": 2,
+  "fraction": 0.8,
+  "p99LimitMs": 200,
+  "dataset": "100k",
+  "accounts": 100000,
+  "primed": true,
+  "cold": false,
+  "aa": false,
+  "arms": [
+    {
+      "id": "semi-join",
+      "backend": "postgres",
+      "install": "head",
+      "props": {
+        "benchmark.access": "dataset"
+      },
+      "args": [
+        "--dataset=account_rows_joined"
+      ],
+      "pool": 10,
+      "build": "93fde38bc4",
+      "springBoot": "4.2.1"
+    },
+    {
+      "id": "inlined",
+      "backend": "postgres",
+      "install": "head",
+      "props": {
+        "benchmark.access": "dataset-inlined"
+      },
+      "args": [
+        "--dataset=account_rows_inlined"
+      ],
+      "pool": 10,
+      "build": "93fde38bc4",
+      "springBoot": "4.2.1"
+    }
+  ],
+  "refs": {
+    "headRef": "main",
+    "headSha": "93fde38bc45b65c31808a48b4ca3f8fae64bf0c3",
+    "baseRef": "",
+    "baseSha": "",
+    "harness": "head",
+    "tier": "custom"
+  },
+  "runner": {
+    "cpu": "AMD EPYC 9B14",
+    "cores": 8,
+    "memoryGb": 31,
+    "runner": "wow-ci-job-160584807639",
+    "jdk": "Eclipse Adoptium 25.0.5.1+2-LTS"
+  },
+  "cpus": {
+    "load": "6-7",
+    "server": "0-5"
+  },
+  "saturation": {},
+  "rates": {},
+  "runs": [
+    {
+      "name": "1-semi-join",
+      "arm": "semi-join",
+      "round": 0,
+      "status": "ok",
+      "measure": {
+        "runs": 200,
+        "warmUpRuns": 20,
+        "shapes": {
+          "list": {
+            "timed": 200,
+            "failed": 0,
+            "statuses": {},
+            "p50": 65.69200000000001,
+            "p95": 71.554,
+            "p99": 77.56299999999999,
+            "answer": 50,
+            "clickhouse": {
+              "queries": 201,
+              "durationMs": 57,
+              "readRows": 1499136,
+              "readBytes": 93366260,
+              "memory": 17562569
+            }
+          },
+          "count": {
+            "timed": 200,
+            "failed": 0,
+            "statuses": {},
+            "p50": 45.513999999999996,
+            "p95": 50.206,
+            "p99": 52.121,
+            "answer": 10000,
+            "clickhouse": {
+              "queries": 201,
+              "durationMs": 39,
+              "readRows": 1318912,
+              "readBytes": 55668060,
+              "memory": 17208667
+            }
+          },
+          "aggregate": {
+            "timed": 200,
+            "failed": 0,
+            "statuses": {},
+            "p50": 56.99,
+            "p95": 60.722,
+            "p99": 64.89200000000001,
+            "answer": null,
+            "clickhouse": {
+              "queries": 201,
+              "durationMs": 51,
+              "readRows": 1499136,
+              "readBytes": 69608448,
+              "memory": 18815853
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "1-inlined",
+      "arm": "inlined",
+      "round": 0,
+      "status": "ok",
+      "measure": {
+        "runs": 200,
+        "warmUpRuns": 20,
+        "shapes": {
+          "list": {
+            "timed": 200,
+            "failed": 0,
+            "statuses": {},
+            "p50": 50.294,
+            "p95": 55.677,
+            "p99": 61.696,
+            "answer": 50,
+            "clickhouse": {
+              "queries": 201,
+              "durationMs": 41,
+              "readRows": 1253376,
+              "readBytes": 83084266,
+              "memory": 25363242
+            }
+          },
+          "count": {
+            "timed": 200,
+            "failed": 0,
+            "statuses": {},
+            "p50": 27.022000000000002,
+            "p95": 29.831,
+            "p99": 31.260999999999996,
+            "answer": 10000,
+            "clickhouse": {
+              "queries": 201,
+              "durationMs": 21,
+              "readRows": 770048,
+              "readBytes": 36953907,
+              "memory": 26077593
+            }
+          },
+          "aggregate": {
+            "timed": 200,
+            "failed": 0,
+            "statuses": {},
+            "p50": 44.101,
+            "p95": 47.813,
+            "p99": 52.983000000000004,
+            "answer": null,
+            "clickhouse": {
+              "queries": 201,
+              "durationMs": 38,
+              "readRows": 1253376,
+              "readBytes": 59012726,
+              "memory": 26006638
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "2-inlined",
+      "arm": "inlined",
+      "round": 1,
+      "status": "ok",
+      "measure": {
+        "runs": 200,
+        "warmUpRuns": 20,
+        "shapes": {
+          "list": {
+            "timed": 200,
+            "failed": 0,
+            "statuses": {},
+            "p50": 50.434,
+            "p95": 55.072,
+            "p99": 59.302,
+            "answer": 50,
+            "clickhouse": {
+              "queries": 201,
+              "durationMs": 41,
+              "readRows": 1253376,
+              "readBytes": 83084266,
+              "memory": 25561429
+            }
+          },
+          "count": {
+            "timed": 200,
+            "failed": 0,
+            "statuses": {},
+            "p50": 27.038,
+            "p95": 30.27,
+            "p99": 31.847,
+            "answer": 10000,
+            "clickhouse": {
+              "queries": 201,
+              "durationMs": 21,
+              "readRows": 770048,
+              "readBytes": 36953907,
+              "memory": 25979892
+            }
+          },
+          "aggregate": {
+            "timed": 200,
+            "failed": 0,
+            "statuses": {},
+            "p50": 43.975,
+            "p95": 47.607,
+            "p99": 52.009,
+            "answer": null,
+            "clickhouse": {
+              "queries": 201,
+              "durationMs": 38,
+              "readRows": 1253376,
+              "readBytes": 59012726,
+              "memory": 25948426
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "2-semi-join",
+      "arm": "semi-join",
+      "round": 1,
+      "status": "ok",
+      "measure": {
+        "runs": 200,
+        "warmUpRuns": 20,
+        "shapes": {
+          "list": {
+            "timed": 200,
+            "failed": 0,
+            "statuses": {},
+            "p50": 65.53299999999999,
+            "p95": 71.161,
+            "p99": 73.674,
+            "answer": 50,
+            "clickhouse": {
+              "queries": 201,
+              "durationMs": 56,
+              "readRows": 1499136,
+              "readBytes": 93366260,
+              "memory": 18619244
+            }
+          },
+          "count": {
+            "timed": 200,
+            "failed": 0,
+            "statuses": {},
+            "p50": 45.787,
+            "p95": 49.461999999999996,
+            "p99": 51.986,
+            "answer": 10000,
+            "clickhouse": {
+              "queries": 201,
+              "durationMs": 40,
+              "readRows": 1310720,
+              "readBytes": 55452332,
+              "memory": 17273551
+            }
+          },
+          "aggregate": {
+            "timed": 200,
+            "failed": 0,
+            "statuses": {},
+            "p50": 56.472,
+            "p95": 60.351,
+            "p99": 62.863,
+            "answer": null,
+            "clickhouse": {
+              "queries": 201,
+              "durationMs": 50,
+              "readRows": 1499136,
+              "readBytes": 69608448,
+              "memory": 17500122
+            }
+          }
+        }
+      }
+    }
+  ],
+  "failures": 0,
+  "startedAt": "2026-12-26T11:10:13.338Z",
+  "measurement": "measure",
+  "measureRuns": 200,
+  "warmUpRuns": 20,
+  "finishedAt": "2026-12-26T11:13:47.201Z"
+}
