@@ -537,6 +537,53 @@ class ParkedSpec {
     }
 
     @Test
+    fun `#11187 an entry adopted again after its resolution reopens by its own id and time, not by the first one's`() {
+        val adopted = entry("parkingId" to "park-1", "failedAt" to 100, "recordedAt" to 110)
+        parkedSpec {
+            given(ParkedRecorded(adopted), ParkedResolved(ParkedResolution.RETRIED, 100, 400, "park-1"))
+            // Adopted again under the id resolved, it would read as a late record of that parking, however late.
+            whenCommand(RecordParked(entry("parkingId" to "park-1", "failedAt" to 100, "recordedAt" to 500))) {
+                expectUnchanged()
+            }
+            // Its own id and a later time reopen the entry, by a clock behind the resolution's too.
+            val again = entry("parkingId" to "park-2", "failedAt" to 101, "recordedAt" to 400)
+            whenCommand(RecordParked(again)) {
+                expectEvents(ParkedRecorded(again))
+                expectState {
+                    resolved.assert().isFalse()
+                    parkingId.assert().isEqualTo("park-2")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `#11187 the time an entry was adopted again bounds the late records of the parkings before it`() {
+        val adopted = entry("parkingId" to "park-1", "failedAt" to 100, "recordedAt" to 110)
+        val again = entry("parkingId" to "park-2", "failedAt" to 410, "recordedAt" to 420)
+        parkedSpec {
+            given(ParkedRecorded(adopted), ParkedResolved(ParkedResolution.RETRIED, 100, 400, "park-1"))
+            whenCommand(RecordParked(again)) {
+                expectEvents(ParkedRecorded(again))
+                expectState { failedAt.assert().isEqualTo(410L) }
+            }
+            // A late resolution of the first one leaves it standing.
+            whenCommand(RecordResolved(resolution(failedAt = 100, parkingId = "park-1", resolvedAt = 430))) {
+                expectUnchanged()
+            }
+            whenCommand(RecordResolved(resolution(failedAt = 410, parkingId = "park-2", resolvedAt = 500))) {
+                expectEvents(ParkedResolved(ParkedResolution.RETRIED, 410, 500, "park-2"))
+            }
+            // Resolved, it is reopened by neither the first one nor the member's before it, recorded by then.
+            listOf("park-1" to 100, "park-0" to 99).forEach { (id, at) ->
+                whenCommand(RecordParked(entry("parkingId" to id, "failedAt" to at, "recordedAt" to 450))) {
+                    expectUnchanged()
+                }
+            }
+        }
+    }
+
+    @Test
     fun `stale resolutions with a different parkingId do not resolve a standing newer parking`() {
         val standing = entry("parkingId" to "park-2", "failedAt" to 200, "recordedAt" to 400)
         parkedSpec {

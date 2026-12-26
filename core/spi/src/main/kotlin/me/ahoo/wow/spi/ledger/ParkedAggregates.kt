@@ -152,11 +152,23 @@ class ParkedAggregates(private val ledger: FailureLedger) {
     suspend fun request(token: ParkingToken, request: LedgerRequest): Parking =
         change(token) { current -> current.requested(request) }
 
-    /** Claims an automatic retry started [at] while the entry matches [token] (revision required). */
-    suspend fun claimRetry(token: ParkingToken, at: Long): Parking {
+    /**
+     * Leases an automatic retry [until] while the entry matches [token] (revision required). It spends none of the
+     * entry's retries: [countRetry] does, as the retry's handler starts.
+     */
+    suspend fun claimRetry(token: ParkingToken, until: Long): Parking {
         requireRevision(token)
-        return change(token) { current -> current.claimedRetry(at) }
+        return change(token) { current -> current.claimedRetry(until) }
     }
+
+    /**
+     * Counts the retry leased [until] ([claimRetry]) as started [at], while the entry matches [token] and still carries
+     * that lease, and takes the lease off, so one lease starts one run. Refused once another owner leased or counted a
+     * retry, or an operator changed the entry: each clears or replaces the lease. A [token] without a revision lets a
+     * [hold] come in between, which changes the revision alone.
+     */
+    suspend fun countRetry(token: ParkingToken, until: Long, at: Long): Parking =
+        change(token) { current -> current.countedRetry(until, at) }
 
     /** Schedules the next automatic attempt [at] while the entry matches [token] (revision required). */
     suspend fun schedule(token: ParkingToken, at: Long): Parking {

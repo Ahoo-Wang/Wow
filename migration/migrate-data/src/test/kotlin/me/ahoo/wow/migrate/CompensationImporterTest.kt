@@ -727,8 +727,11 @@ class CompensationImporterTest {
         assertThrows<MigrationException> { importer(ImportOptions(restart = true)).importAll() }.message!!.assert()
             .contains(ORDER_CREATED, "already scheduled by a running V10 node")
 
-        // 5. A running V10 node claims a retry (clears nextAttemptAt, increments retries above 9.x).
-        ledgerEntries.claimRetry(ledger.parked(orderCreated, ref)!!.tokenAsRead, FAILED_AT + 600_000).afterOrNull!!
+        // 5. A running V10 node starts a retry it leased (clears nextAttemptAt, increments retries above 9.x).
+        val leased = FAILED_AT + 720_000
+        ledgerEntries.claimRetry(ledger.parked(orderCreated, ref)!!.tokenAsRead, until = leased).afterOrNull!!
+        ledgerEntries.countRetry(ledger.parked(orderCreated, ref)!!.token, leased, at = FAILED_AT + 600_000)
+            .afterOrNull!!
         assertThrows<MigrationException> { importer(ImportOptions(restart = true)).importAll() }.message!!.assert()
             .contains(ORDER_CREATED, "was retried in V10")
 

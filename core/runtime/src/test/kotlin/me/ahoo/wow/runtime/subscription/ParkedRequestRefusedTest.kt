@@ -50,6 +50,7 @@ class ParkedRequestRefusedTest {
     )
     private val calls = AtomicInteger()
     private val worker = mockk<SubscriptionWorker> {
+        every { paused } returns null
         every { retryPermits } returns Semaphore(1)
         coEvery { retry(ref, any()) } coAnswers {
             calls.incrementAndGet()

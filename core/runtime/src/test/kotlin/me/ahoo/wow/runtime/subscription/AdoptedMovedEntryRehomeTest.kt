@@ -239,7 +239,7 @@ class AdoptedMovedEntryRehomeTest {
         )
         val resolvedEntry = ParkedAggregate.of(memberId, resolved, 0, 2, "failed", 100L, 5L)
         ParkedAggregates(ledger).park(resolvedEntry)
-        val start = ParkedAtStart(source, ledger, runScope)
+        val start = ParkedAtStart(source, ledger, runScope, clock)
 
         // Starting partition 0 caches the listing; resolving `resolved` before partition 1 starts drops it cleanly.
         start.parkedIn(sub, listOf(0)).assert().isEmpty()
@@ -260,6 +260,30 @@ class AdoptedMovedEntryRehomeTest {
     }
 
     @Test
+    fun `#11187 a moved entry adopted again once the shared one was resolved is another parking, made later`(): Unit =
+        runBlocking {
+            val moved = orderIn(1)
+            val member = ParkedAggregate.of(memberId, moved, 0, 3, "failed", clock.millis(), 7L)
+            ParkedAggregates(ledger).park(member)
+            ParkedAtStart(source, ledger, runScope, clock).parkedIn(sharedSubscription(), listOf(1))
+            val first = ledger.parked(sharedId, moved)!!
+            first.parkingId.assert().isNotEqualTo(member.parkingId)
+            first.failedAt.assert().isEqualTo(member.failedAt + 1)
+
+            // The shared one is skipped; the member's, whose resolve was lost, is still there as the next run starts.
+            ParkedAggregates(ledger).resolve(first.token).changed.assert().isTrue()
+            ParkedAggregates(ledger).park(member).changed.assert().isTrue()
+            clock.advance(1.seconds)
+            ParkedAtStart(source, ledger, runScope, clock).parkedIn(sharedSubscription(), listOf(1))
+
+            val again = ledger.parked(sharedId, moved)!!
+            listOf(member.parkingId, first.parkingId).assert().doesNotContain(again.parkingId)
+            again.failedAt.assert().isEqualTo(clock.millis()).isGreaterThan(first.failedAt)
+            again.partition.assert().isEqualTo(1)
+            ledger.parked(memberId, moved).assert().isNull()
+        }
+
+    @Test
     fun `unmoved and other-incarnation former member entries keep their partition when adopted`(): Unit = runBlocking {
         val stays = orderIn(0)
         val moved = orderIn(1)
@@ -271,7 +295,8 @@ class AdoptedMovedEntryRehomeTest {
             ledger
         ).park(ParkedAggregate.of(memberId, moved, 0, 1, "failed", 10L, 4L, fromIncarnation = "inc-1"))
 
-        val adopted = FormerMemberEntries({ group }, incarnatedSource, ledger).adopt(sharedSubscription(), listOf(0))
+        val former = FormerMemberEntries({ group }, incarnatedSource, ledger, clock)
+        val adopted = former.adopt(sharedSubscription(), listOf(0))
 
         adopted.assert().isEqualTo(mapOf(MEMBER to 2))
         val adoptedStays = ledger.parked(sharedId, stays)!!

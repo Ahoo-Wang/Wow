@@ -35,16 +35,16 @@ internal class ParkedScan(
     @Suppress("TooGenericExceptionCaught") // A failed read of the ledger is retried on the next scan.
     suspend fun scanQuietly(run: Running) {
         try {
-            // A paused partition's entries wait: their retries would fail the same way, and the ledger may be down. A
-            // partition held back reads none yet ([SubscriptionRuntime.startPartition]).
+            // A partition held back reads none yet ([SubscriptionRuntime.startPartition]).
             val reading = run.partitions.filterValues { it.reading }.keys
             // A node of the release before may still park under a member's name ([FormerMemberEntries]).
             directory.values.forEach { subscription ->
                 formerMembers.adoptQuietly(subscription, reading) { run.workers[subscription.name to it] }
             }
+            // A paused partition's worker as well: it is told what is parked, and retries nothing ([ParkedRetries]).
             retries.scan(run.scope, directory.values.map { it.id }.sorted(), reading) { entries ->
                 entries.zip(source.partitionsOf(entries)) { entry, partition ->
-                    run.workers[entry.subscription.name to partition]?.takeIf { it.paused == null }
+                    run.workers[entry.subscription.name to partition]
                 }
             }
             // A parking whose ledger entry was resolved behind its worker is replayed ([SubscriptionWorker]).

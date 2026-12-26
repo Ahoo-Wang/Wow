@@ -174,7 +174,7 @@ class SubscriptionRuntime internal constructor(
     private val orphanCheckpoints = GroupOrphans(group, ledger, directory)
 
     /** Takes the entries parked under a shared subscription's former member names over, at a start and a scan. */
-    private val formerMembers = FormerMemberEntries(shown, source, ledger)
+    private val formerMembers = FormerMemberEntries(shown, source, ledger, clock)
 
     /** Where each subscription starts in a partition, and the partition's cut-over. */
     private val workerStarts =
@@ -250,7 +250,7 @@ class SubscriptionRuntime internal constructor(
         partitions.forEach(source::requirePartition)
         val root = SupervisorJob()
         val scope = CoroutineScope(context + root + fatals.contextOf(Component.SUBSCRIPTION, group.display))
-        val run = Running(root, scope, ParkedAtStart(source, ledger, scope))
+        val run = Running(root, scope, ParkedAtStart(source, ledger, scope, clock))
         var started = false
         try {
             // Before the checkpoints: a crash between the two reads then costs one restart, and hides no loss.

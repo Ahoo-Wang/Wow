@@ -156,7 +156,7 @@ class TopicVersionGapTest : TopicSubscriptionsFixtures() {
         Unit = runBlocking {
         startRetrying(retries = 1)
         topics.publish(orderRecord("o-1", 1), orderRecord("o-1", 3))
-        // The retry ran (its claim counted), parked the aggregate again at the version still missing, and was then
+        // The retry ran, was counted, parked the aggregate again at the version still missing, and was then
         // scheduled as exhausted once its run finished (#8686).
         eventually {
             ledger.parked(BOARD_ID, order("o-1"))?.let {

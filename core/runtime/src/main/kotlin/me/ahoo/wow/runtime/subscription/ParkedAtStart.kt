@@ -30,6 +30,7 @@ import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.tokenInPartition
 import me.ahoo.wow.spi.subscription.SubscriptionId
+import java.time.Clock
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -56,6 +57,7 @@ internal class ParkedAtStart(
     private val source: EntrySource,
     private val ledger: FailureLedger,
     private val scope: CoroutineScope,
+    private val clock: Clock,
 ) {
     private val entries = ParkedAggregates(ledger)
 
@@ -248,7 +250,7 @@ internal class ParkedAtStart(
                     ?.takeIf { it.partition == moved.entry.partition && it.parkingId == moved.entry.parkingId }
                 if (current != null) {
                     val entry = rehomed(checkNotNull(source.topic), current, moved.now)
-                        .copyWith(subscription = subscription.id)
+                        .takenOverBy(subscription.id, clock)
                     entries.adopt(entry)
                     entries.resolve(current.tokenInPartition)
                     logger.warn {

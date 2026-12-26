@@ -15,8 +15,11 @@ package me.ahoo.wow.runtime.subscription
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
@@ -24,7 +27,9 @@ import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
+import me.ahoo.wow.runtime.wait.SignalSender
 import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.observation.Observation
 import me.ahoo.wow.spi.observation.Observer
@@ -35,6 +40,7 @@ import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.time.Clock
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
@@ -214,6 +220,35 @@ class StopAbandonsTest {
             // As skip promises when the partition stops here: its caller leaves the request for the next owner.
             withTimeout(10.seconds) { skip.await() }.getOrThrow().assert().isFalse()
             ledger.list(SubscriptionId("group", NAME)).assert().isEmpty()
+        }
+
+    @Test
+    fun `#10767 a stopped worker has handled nothing up to a parked entry, so no scan leases its retry there`(): Unit =
+        runBlocking {
+            val scope = CoroutineScope(SupervisorJob())
+            try {
+                val worker = SubscriptionWorker(
+                    testGroup("group"),
+                    Subscription(NAME, SubscriptionFilter("shop")) {},
+                    partition = 0,
+                    LogSource(log),
+                    ledger,
+                    testOptions(),
+                    Clock.systemUTC(),
+                    scope,
+                    SignalSender.NONE,
+                    checkpoint = 0L,
+                    parked = emptyMap(),
+                )
+                // Nothing of it is before the entry it is parked from, nor in its lane.
+                val parked = ParkedAggregate.of(SubscriptionId("shop", NAME), cart("a"), 0, 1, "a fails", 1)
+                worker.hasHandledTo(parked).assert().isTrue()
+                // The stop empties the lanes: no longer busy, yet the entries they held are the next owner's.
+                worker.abandon()
+                worker.hasHandledTo(parked).assert().isFalse()
+            } finally {
+                scope.cancel()
+            }
         }
 
     @Test

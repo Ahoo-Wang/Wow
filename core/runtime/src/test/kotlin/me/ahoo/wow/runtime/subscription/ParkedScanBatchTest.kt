@@ -13,6 +13,11 @@
 
 package me.ahoo.wow.runtime.subscription
 
+import io.mockk.Runs
+import io.mockk.every
+import io.mockk.just
+import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -33,6 +38,7 @@ import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
@@ -96,7 +102,8 @@ class ParkedScanBatchTest {
                 // 1 of 20 subscriptions has a parked entry: 1 batch probe + 1 due query, and it gets scheduled.
                 val target = subscriptions[7]
                 ParkedAggregates(backing).park(ParkedAggregate.of(target, cart("x"), 5, 1, "boom", clock.millis()))
-                retries.scan(scope, subscriptions, partitions) { entries -> entries.map { null } }
+                val worker = mockk<SubscriptionWorker> { every { parkedExternally(any(), any()) } just Runs }
+                retries.scan(scope, subscriptions, partitions) { entries -> entries.map { worker } }
                 ledger.probeCalls.get().assert().isEqualTo(2)
                 ledger.dueCalls.get().assert().isEqualTo(1)
                 backing.parked(target, cart("x"))!!.nextAttemptAt.assert().isEqualTo(clock.millis() + 10_000L)
@@ -104,6 +111,95 @@ class ParkedScanBatchTest {
                 scope.cancel()
             }
         }
+
+    /**
+     * Scans [entry], parked in [ledger], once at [clock] while its worker's partition is paused, and checks that no
+     * retry of it is dispatched: whether the worker is told that it is parked.
+     */
+    private suspend fun toldWhilePaused(entry: ParkedAggregate, ledger: FailureLedger, clock: TestClock): Boolean {
+        ParkedAggregates(ledger).park(entry).changed.assert().isTrue()
+        val retries = ParkedRetries(
+            group = { testGroup("group") },
+            ledger = ledger,
+            options = ParkedRetryOptions(ParkedRetrySpec(maxRetries = 3, initialBackoff = 10.seconds)),
+            clock = clock,
+            notifier = ParkedNotifier.NONE,
+        )
+        val told = CopyOnWriteArrayList<ParkedAggregate>()
+        val name = entry.subscription.name
+        val worker = mockk<SubscriptionWorker> {
+            every { paused } returns PausedPartition(testGroup("group"), name, 0, clock.millis(), "down", "Down")
+            every { parkedExternally(capture(told), any()) } just Runs
+        }
+        val scope = CoroutineScope(SupervisorJob())
+        try {
+            retries.scan(scope, listOf(entry.subscription), setOf(0)) { entries -> entries.map { worker } }
+            verify(exactly = 0) { worker.retryPermits }
+        } finally {
+            scope.cancel()
+        }
+        told.forEach { it.assert().isEqualTo(entry) }
+        return told.isNotEmpty()
+    }
+
+    @Test
+    fun `#10767 a paused partition's worker is told of an entry not due yet, which is scheduled`(): Unit = runBlocking {
+        val ledger = InMemoryFailureLedger()
+        val clock = TestClock()
+        val id = SubscriptionId("shop", "paused")
+        val later = ParkedAggregate.of(id, cart("later"), 0, 1, "boom", clock.millis())
+        toldWhilePaused(later, ledger, clock).assert().isTrue()
+        ledger.parked(id, later.ref)!!.nextAttemptAt.assert().isEqualTo(clock.millis() + 10_000L)
+    }
+
+    @Test
+    fun `#10767 a paused partition's worker is told of an entry due but not scheduled, which is left as read`(): Unit =
+        runBlocking {
+            val ledger = InMemoryFailureLedger()
+            val clock = TestClock()
+            val id = SubscriptionId("shop", "paused")
+            // Parked elsewhere, the notice of it lost: its aggregate's later entries must not go before it.
+            val due = ParkedAggregate.of(id, cart("due"), 0, 1, "boom", clock.millis() - 10_000)
+            toldWhilePaused(due, ledger, clock).assert().isTrue()
+            // Neither scheduled nor leased: the first scan after the pause runs it.
+            ledger.parked(id, due.ref).assert().isEqualTo(due)
+            due.nextAttemptAt.assert().isNull()
+        }
+
+    @Test
+    fun `#10767 a paused partition's worker is not told again of an entry due as scheduled, which is left as read`():
+        Unit = runBlocking {
+        val ledger = InMemoryFailureLedger()
+        val clock = TestClock()
+        val id = SubscriptionId("shop", "paused")
+        val scheduled = ParkedAggregate.of(
+            id,
+            cart("scheduled"),
+            0,
+            1,
+            "boom",
+            clock.millis() - 11_000,
+            nextAttemptAt = clock.millis() - 1_000,
+        )
+        toldWhilePaused(scheduled, ledger, clock).assert().isFalse()
+        ledger.parked(id, scheduled.ref).assert().isEqualTo(scheduled)
+
+        // A due entry whose partition has no worker (handed off or stopped) is also left as read.
+        val retries = ParkedRetries(
+            group = { testGroup("group") },
+            ledger = ledger,
+            options = ParkedRetryOptions(ParkedRetrySpec(maxRetries = 3, initialBackoff = 10.seconds)),
+            clock = clock,
+            notifier = ParkedNotifier.NONE,
+        )
+        val scope = CoroutineScope(SupervisorJob())
+        try {
+            retries.scan(scope, listOf(id), setOf(0)) { entries -> entries.map { null } }
+        } finally {
+            scope.cancel()
+        }
+        ledger.parked(id, scheduled.ref).assert().isEqualTo(scheduled)
+    }
 
     @Test
     fun `SubscriptionRuntime start batches 20 subscriptions across 64 partitions into a single ledger probe when empty`(): Unit =
@@ -207,7 +303,7 @@ class ParkedScanBatchTest {
             val log = InMemoryEventLog(partitions = 4)
             val backing = InMemoryFailureLedger()
             val ledger = CountingBatchLedger(backing)
-            val formerMembers = FormerMemberEntries({ testGroup("shared") }, LogSource(log), ledger)
+            val formerMembers = FormerMemberEntries({ testGroup("shared") }, LogSource(log), ledger, TestClock())
             val shared = Subscription.saga(
                 name = "shared-saga",
                 filter = SubscriptionFilter("shop"),

@@ -61,10 +61,22 @@ fun ParkedAggregate.asAdopted(): ParkedAggregate = copyWith(
 fun ParkedAggregate.adoptedWith(entry: ParkedAggregate): ParkedAggregate? =
     if (entry.fromVersion < fromVersion) adoptEarlier(entry) else adoptOperatorState(entry)
 
-/** This entry with one more automatic retry claimed, started [at], unscheduled, at the next revision. */
+/** This entry with its next automatic retry leased [until], none spent yet, at the next revision. */
 @InternalWowApi
-fun ParkedAggregate.claimedRetry(at: Long): ParkedAggregate =
-    copyWith(retries = retries + 1, lastRetryAt = at, nextAttemptAt = null, revision = revision + 1)
+fun ParkedAggregate.claimedRetry(until: Long): ParkedAggregate =
+    copyWith(nextAttemptAt = until, revision = revision + 1)
+
+/**
+ * This entry with the retry leased [until] spent, started [at], its lease taken off, at the next revision; null when it
+ * does not carry that lease, or carries an operator's request, whose claim is no lease of a retry.
+ */
+@InternalWowApi
+fun ParkedAggregate.countedRetry(until: Long, at: Long): ParkedAggregate? =
+    if (nextAttemptAt != until || hasRequest()) {
+        null
+    } else {
+        copyWith(retries = retries + 1, lastRetryAt = at, nextAttemptAt = null, revision = revision + 1)
+    }
 
 /** This entry marked [recoverable], clearing any unrecognized mark and schedule, at the next revision. */
 @InternalWowApi

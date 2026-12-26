@@ -20,6 +20,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -37,6 +38,7 @@ import me.ahoo.wow.runtime.wait.SignalSender
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
+import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.ledger.token
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
@@ -434,6 +436,59 @@ class ParkedRetryRunTest {
         runtime.retry(NAME, cart("x")).assert().isEqualTo(RetryOutcome.RESOLVED)
         inner.parked(ID, cart("x")).assert().isNull()
         return after
+    }
+
+    @Test
+    fun `#10767 an entry held back between a retry's lease and its count is read before the parking is taken off`():
+        Unit = runBlocking {
+        val x4 = CompletableDeferred<Unit>()
+        // This worker's own tail brings x4 only once told: what the ledger says is all its retry has to go by.
+        val behind = object : EventLog by log {
+            override fun tail(partition: Int, after: Long?): Flow<LogEntry> = log.tail(partition, after).onEach {
+                if (it.stream.ref == cart("x") && it.stream.version == 4) x4.await()
+            }
+        }
+        val counted = AtomicBoolean()
+        val holding = object : FailureLedger by inner {
+            override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
+                val counts = before != null && after != null && after.retries == before.retries + 1
+                if (counts && counted.compareAndSet(false, true)) {
+                    // The retry has read x2 and x3 by now. Another worker of the partition holds x4 back.
+                    appender.append("x")
+                    inner.hold(ID, cart("x")).assert().isTrue()
+                }
+                return inner.replace(before, after)
+            }
+        }
+        val runtime = SubscriptionRuntime(
+            testGroup("group"),
+            behind,
+            InMemoryCheckpointStore(),
+            holding,
+            listOf(
+                Subscription(NAME, SubscriptionFilter("shop")) { entry ->
+                    if (entry.version == 2 && failing.getAndSet(false)) error("x-2 fails once")
+                    handled.record(entry)
+                },
+            ),
+            testOptions(maxAttempts = 1).copyWith(
+                parked = ParkedRetryOptions(
+                    ParkedRetrySpec(initialBackoff = 1.milliseconds),
+                    scanInterval = 5.milliseconds,
+                ),
+            ),
+        ).also { started += it }
+        repeat(3) { appender.append("x") }
+        runtime.start(setOf(0, 1))
+
+        eventually { counted.get() && inner.parked(ID, cart("x")) == null }
+        handled.versionsOf("x").assert().containsExactly(1, 2, 3, 4)
+
+        // Its own copy, late, is one the retry handled.
+        x4.complete(Unit)
+        val partition = Partitioner.partitionOf(cart("x"), log.partitions)
+        eventually { runtime.positions().first { it.partition == partition }.watermark >= appender.ends[partition]!! }
+        handled.versionsOf("x").assert().containsExactly(1, 2, 3, 4)
     }
 
     @Test

@@ -22,6 +22,8 @@ import me.ahoo.wow.api.ledger.LedgerRequest
 import me.ahoo.wow.runtime.cluster.fastOptions
 import me.ahoo.wow.runtime.cluster.topicGroup
 import me.ahoo.wow.runtime.command.MessageEntries
+import me.ahoo.wow.runtime.subscription.ParkedNotice
+import me.ahoo.wow.runtime.subscription.ParkedNotifier
 import me.ahoo.wow.runtime.subscription.ParkedRetryOptions
 import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.runtime.subscription.UnrecoverableException
@@ -29,6 +31,7 @@ import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
+import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.ledger.token
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
@@ -42,6 +45,7 @@ import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
 import org.junit.jupiter.params.provider.NullSource
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -52,6 +56,9 @@ class TopicRetryStartTest : TopicSubscriptionsFixtures() {
 
     /** The incarnation the topic is now, none told by default. */
     private var incarnation: String? = null
+
+    /** What was told of the parked entries of a node started by [startScanning]. */
+    private val notices = CopyOnWriteArrayList<ParkedNotice>()
 
     /** How often it was asked what the partition of `o-1` holds. */
     private val offsetsAsked = AtomicInteger()
@@ -212,6 +219,49 @@ class TopicRetryStartTest : TopicSubscriptionsFixtures() {
             subscriptions.refuses("does not hold offset 3; it ends at 3")
         }
 
+    /** Starts `node-1` on [gated], its scans often enough for a test, its parked entries retried by [spec]. */
+    private suspend fun startScanning(spec: ParkedRetrySpec = ParkedRetrySpec()) {
+        TopicSubscriptions(
+            service = SERVICE,
+            topic = ORDER_TOPIC,
+            node = "node-1",
+            addressOf = { "node-1.internal:9090" },
+            source = gated,
+            checkpoints = checkpoints,
+            leases = leases,
+            ledger = ledger,
+            subscriptions = listOf(board),
+            options = testOptions().copyWith(parked = ParkedRetryOptions(spec, scanInterval = 10.milliseconds)),
+            cluster = fastOptions(),
+            notifier = ParkedNotifier { notices += it },
+        ).also {
+            started += it
+            it.start()
+            it.awaitStarted()
+        }
+    }
+
+    @Test
+    fun `the last retry of an offset retention dropped is told as exhausted, its entry only to be skipped (#10767)`():
+        Unit = runBlocking {
+        publish()
+        park()
+        startScanning(ParkedRetrySpec(maxRetries = 1))
+        retain(3)
+
+        eventually { notices.isNotEmpty() }
+        notices.single().let {
+            it.kind.assert().isEqualTo(ParkedNotice.Kind.EXHAUSTED)
+            it.entry.skipOnly.assert().isTrue()
+            it.entry.retries.assert().isEqualTo(1)
+        }
+        ledger.parked(BOARD_ID, order("o-1"))!!.let {
+            it.skipOnly.assert().isTrue()
+            it.retries.assert().isEqualTo(1)
+        }
+        handled.versionsOf("o-1").assert().isEmpty()
+    }
+
     @ParameterizedTest
     @EnumSource(LedgerRequest::class, names = ["RETRY"])
     @NullSource
@@ -225,23 +275,7 @@ class TopicRetryStartTest : TopicSubscriptionsFixtures() {
             }
             val asRead = ledger.parked(BOARD_ID, order("o-1"))
             val asked = offsetsAsked.get()
-            TopicSubscriptions(
-                service = SERVICE,
-                topic = ORDER_TOPIC,
-                node = "node-1",
-                addressOf = { "node-1.internal:9090" },
-                source = gated,
-                checkpoints = checkpoints,
-                leases = leases,
-                ledger = ledger,
-                subscriptions = listOf(board),
-                options = testOptions().copyWith(parked = ParkedRetryOptions(scanInterval = 10.milliseconds)),
-                cluster = fastOptions(),
-            ).also {
-                started += it
-                it.start()
-                it.awaitStarted()
-            }
+            startScanning()
             // Asked by a scan: it waits, neither claimed nor spent.
             eventually { offsetsAsked.get() >= asked + 5 }
             ledger.parked(BOARD_ID, order("o-1")).assert().isEqualTo(asRead)

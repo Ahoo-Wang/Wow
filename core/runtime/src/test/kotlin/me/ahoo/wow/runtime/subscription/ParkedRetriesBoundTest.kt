@@ -148,9 +148,11 @@ class ParkedRetriesBoundTest {
         appender.append("r")
         eventually { entered.containsAll(listOf("q", "r")) }
 
-        // Only now due: the retry starts and claims, its handling waiting behind the live ones under the throttle.
+        // Only now due: the retry is leased and reads its entries, its handling waiting behind the live ones under the
+        // throttle, where it is not counted yet (#10767).
         clock.advance(SPEC.initialBackoff)
-        eventually { retries("p") == 1 }
+        eventually { "p" in openedReads }
+        retries("p").assert().isEqualTo(0)
 
         listOf("q", "r").forEach { gates.getValue(it).complete(Unit) }
         eventually { ledger.list(id).isEmpty() && handled.containsAll(listOf("p", "q", "r")) }
@@ -161,7 +163,7 @@ class ParkedRetriesBoundTest {
         reads["a"] = CompletableDeferred()
         reads["b"] = CompletableDeferred()
         parked("a", "b")
-        eventually { retries("a") == 1 && retries("b") == 1 }
+        eventually { openedReads.containsAll(listOf("a", "b")) }
 
         // Both retries are in hand, held in their reads; a live entry is admitted and handled all the same.
         appender.append("live")
@@ -208,7 +210,7 @@ class ParkedRetriesBoundTest {
         // Resolve c behind the worker and hold back a second entry for c, while a and b hold all retry permits.
         ParkedAggregates(ledger).resolve(checkNotNull(ledger.parked(id, cart("c"))).token)
         clock.advance(SPEC.initialBackoff)
-        eventually { retries("a") == 1 && retries("b") == 1 }
+        eventually { openedReads.containsAll(listOf("a", "b")) }
         appender.append("c")
 
         repeat(SCANS) { delay(5) }
