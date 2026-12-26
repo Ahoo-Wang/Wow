@@ -158,6 +158,9 @@ class SnapshotMaintenance(
         ::rebuildRequested,
     )
 
+    /** The table records last seen, by store and aggregate type. */
+    fun tables(): Map<Pair<String, AggregateType>, SnapshotTable> = tables.toMap()
+
     /** Whether [table] is claimed for this node's `(stateRevision, accessSchema)` of [type]. */
     internal fun matchesModel(type: AggregateType, table: SnapshotTable): Boolean =
         table.revision == revisionOf(type) && table.accessSchema == accessSchemas.getValue(type)

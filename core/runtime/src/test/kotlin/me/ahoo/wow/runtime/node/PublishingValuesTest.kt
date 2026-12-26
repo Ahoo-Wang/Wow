@@ -19,7 +19,7 @@ import me.ahoo.wow.runtime.ledger.LedgerPublishing
 import org.junit.jupiter.api.Test
 import kotlin.time.Duration.Companion.seconds
 
-/** The node's publishing values (finding R5.A-24): made by `of`, equal by their fields, copied and said by name. */
+/** The node's publishing values (finding R5.A-24): equal by their fields, copied and said by name. */
 class PublishingValuesTest {
     @Test
     fun `the ledger's publishing is equal by its fields`() {

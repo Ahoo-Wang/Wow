@@ -234,21 +234,19 @@ class PartitionThrottleTest {
 
         val retryLines = logged(neutralFilter) {
             throttles.retries.backpressure(cart("x"))
-            throttles.retries.isThrottled.assert().isTrue()
             throttles.retries.state!!.limit.assert().isEqualTo(2)
-            throttles.live.isThrottled.assert().isFalse()
             throttles.live.state.assert().isNull()
             events.assert().isEmpty()
             throttles.retries.succeeded()
         }
-        throttles.retries.isThrottled.assert().isFalse()
+        throttles.retries.state.assert().isNull()
         events.assert().isEmpty()
         retryLines.filter { "throttles parked retries of partition 0" in it }.assert().hasSize(1)
         retryLines.filter { "stops throttling parked retries of partition 0" in it }.assert().hasSize(1)
 
         throttles.live.backpressure(cart("x"))
-        throttles.live.isThrottled.assert().isTrue()
-        throttles.retries.isThrottled.assert().isFalse()
+        throttles.live.state.assert().isNotNull()
+        throttles.retries.state.assert().isNull()
         throttles.live.succeeded()
         events.assert().containsExactly(true, false)
     }

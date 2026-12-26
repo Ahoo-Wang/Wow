@@ -117,13 +117,12 @@ class SnapshotStopTest : SnapshotSubscriptionFixtures() {
     @Test
     fun `a snapshot subscription at its window bound stops within its writes' time and checkpoints the done prefix`():
         Unit = runBlocking {
-        // What makes it certain: the store holds every write until the test lets it go, so the window fills (its
-        // count is seen) with two writes in flight, at most four snapshots, and the rest of its saves waiting
-        // behind them. Saves are waited for, not read once: the window counts an entry when it is dispatched, before
-        // its handling reaches its save, and no save leaves the queue while the writes are held. Once the stop is
-        // seen to have given up those saves (none waits, the writes still held), the writes are let go: the stop
-        // ends with them, where it would wait 60 s, its timeout, for the saves given up, and the test bounds it at
-        // 10 s. So the done prefix is at most four of the window's eight.
+        // What makes it certain: the store holds every write until the test lets it go, so the window fills with two
+        // writes in flight (at most four snapshots) and every entry in the window entered the handler (`entered ==
+        // WINDOW && writing == 2`). Once `stop()` calls `stops.stopping(0)`, `writes.abandon(0)` fails both queued and
+        // arriving saves immediately, so `entered` drops to the snapshots held inside `store.saveAll` while the writes
+        // are still held (SnapshotWritesTest covers the queued-save path directly). Releasing the writes then lets
+        // `stop()` finish within 10 s instead of its 60 s timeout, with a done prefix strictly under the window.
         val gate = CompletableDeferred<Unit>().also { store.gate = it }
         val entered = AtomicInteger()
         val abandoned = CompletableDeferred<Unit>()
@@ -132,7 +131,7 @@ class SnapshotStopTest : SnapshotSubscriptionFixtures() {
         commitAll()
         eventually { entered.get() == WINDOW && store.writing.get() == 2 }
         val stopping = async(Dispatchers.Default) { runtime.stop() }
-        abandoned.await()
+        withTimeout(10.seconds) { abandoned.await() }
         eventually { entered.get() == store.inFlightSnapshots.get() }
         store.gate = null
         gate.complete(Unit)
@@ -152,7 +151,7 @@ class SnapshotStopTest : SnapshotSubscriptionFixtures() {
         commitAll()
         eventually { entered.get() == WINDOW && store.writing.get() == 2 }
         val stopping = async(Dispatchers.Default) { first.stop() }
-        abandoned.await()
+        withTimeout(10.seconds) { abandoned.await() }
         eventually { entered.get() == store.inFlightSnapshots.get() }
         store.gate = null
         gate.complete(Unit)
@@ -180,7 +179,7 @@ class SnapshotStopTest : SnapshotSubscriptionFixtures() {
         commitAll()
         eventually { entered.get() == WINDOW && store.writing.get() == 2 }
         val stopping = launch(Dispatchers.Default) { runtime.stopPartition(0) }
-        abandoned.await()
+        withTimeout(10.seconds) { abandoned.await() }
         eventually { entered.get() == store.inFlightSnapshots.get() }
         stopping.cancelAndJoin()
         store.gate = null

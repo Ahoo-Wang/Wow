@@ -167,23 +167,33 @@ class SnapshotMaintenanceTest {
     fun `a rebuild request on a node of another revision writes a missing snapshot at its own`(): Unit = runBlocking {
         val store = InMemorySnapshotStore()
         store.prepare(type)
+        leases.heartbeat(
+            GROUP.service,
+            "two",
+            "two:8080",
+            1.hours,
+            groups = setOf(ModelMembership.groupOf(type, 2, "")),
+            membership = "${GROUP.name}#model",
+        )
         store.replace(
             type,
             null,
-            SnapshotTable.of(2, rebuilding = false, backfilled = false, fill = SnapshotFill.SUBSCRIPTION)
+            SnapshotTable.of(2, rebuilding = false, backfilled = true, fill = SnapshotFill.SUBSCRIPTION),
         )
             .assert().isTrue()
         val maintenance = maintenance(1, store)
-        maintenance.membership.heartbeat()
+        maintenance.prepare()
+        maintenance.rebuilding(type).assert().isFalse()
         val ref = commit("a")
         maintenance.rebuildForTest(ref)
         store.load(ref)!!.stateRevision.assert().isEqualTo(1)
         store.table(type)!!.let {
             it.revision.assert().isEqualTo(2)
             it.rebuilding.assert().isTrue()
-            it.backfilled.assert().isFalse()
+            it.backfilled.assert().isTrue()
         }
         maintenance.rebuilding(type).assert().isTrue()
+        maintenance.tables().keys.assert().containsExactly(SnapshotTargets.DEFAULT_STORE to type)
         // An aggregate the log holds nothing of has no snapshot to write.
         val nothing = type.ref("tenant", "nothing")
         maintenance.rebuildForTest(nothing)
@@ -387,6 +397,7 @@ class SnapshotMaintenanceTest {
             )
             val maintenance = maintenance(2, store, options = options)
             maintenance.prepare()
+            store.memory.table(type)!!.let { store.memory.replace(type, it, it.filled()).assert().isTrue() }
             // A node of revision 3 arrives and claims the table just before the scan from the first that would end it.
             store.beforeScan = { after ->
                 if (after == null && store.scans.isNotEmpty()) {
@@ -404,6 +415,8 @@ class SnapshotMaintenanceTest {
             }
             maintenance.maintain()
             store.scans.assert().containsExactly(null, "a", "b", null)
+            val key = SnapshotTargets.DEFAULT_STORE to type
+            maintenance.tables().getValue(key).rebuilding.assert().isTrue()
             maintenance.rebuilding(type).assert().isTrue()
             store.memory.table(type)!!.revision.assert().isEqualTo(3)
             // The lease is released: the node of the claimed revision may rebuild the table.
@@ -417,8 +430,16 @@ class SnapshotMaintenanceTest {
             store.scans.clear()
             maintenance.maintain()
             store.scans.assert().isEmpty()
-            store.memory.table(type)!!.revision.assert().isEqualTo(3)
-            store.memory.table(type)!!.rebuilding.assert().isTrue()
+            maintenance.tables().getValue(key).revision.assert().isEqualTo(3)
+            maintenance.rebuilding(type).assert().isTrue()
+            store.memory.table(type)!!.let {
+                it.revision.assert().isEqualTo(3)
+                it.rebuilding.assert().isTrue()
+                store.memory.replace(type, it, it.finished()).assert().isTrue()
+            }
+            // Once revision 3 finishes rebuilding, revision 2 sees the updated claim on its next run.
+            maintenance.maintain()
+            maintenance.rebuilding(type).assert().isFalse()
         }
 
     /** A store of snapshots a, b and c at revision 1, and a maintenance of revision 2 rebuilding it a page a snapshot. */

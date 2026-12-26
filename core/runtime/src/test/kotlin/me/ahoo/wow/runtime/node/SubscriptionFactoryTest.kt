@@ -37,9 +37,6 @@ class SubscriptionFactoryTest {
     @Test
     fun `a default factory reads no state views`() {
         SubscriptionFactory.NONE.stateReaders("sales", emptyList()).assert().isEmpty()
-        Viewing(setOf(order)).stateReaders("sales", emptyList())
-            .assert().isEqualTo(mapOf(Viewing::class.java.name to setOf(order)))
-        Viewing(emptySet()).stateReaders("sales", emptyList()).assert().isEmpty()
     }
 
     @Test

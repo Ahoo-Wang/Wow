@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.spring.boot.query
 
-import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.runtime.node.ServiceNode
@@ -123,11 +122,9 @@ class QuerySnapshotCopyTest {
             "wow.aggregates.[bank.account].query.snapshot.store" to "search",
             "wow.aggregates.[bank.account].query.snapshot.generation" to "2",
         ).use { host ->
-            val stores = host.context.getBean(HostBackends::class.java).contexts.getValue(BANK).snapshots!!.stores
-            runBlocking {
-                stores.getValue("search").rebuilds.table(account)!!.generation.assert().isEqualTo(2)
-                stores.getValue("main").rebuilds.table(account)!!.generation.assert().isEqualTo(1)
-            }
+            val tables = host.context.getBean(ServiceNode::class.java).context(BANK).snapshotMaintenance!!.tables()
+            tables.getValue("search" to account).generation.assert().isEqualTo(2)
+            tables.getValue("main" to account).generation.assert().isEqualTo(1)
         }
     }
 }

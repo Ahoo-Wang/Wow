@@ -224,12 +224,6 @@ class ContractDirectoryTest {
     }
 
     @Test
-    fun `a Manifest should say nothing of a subscription's progress`(): Unit = runBlocking {
-        directory.over(SubscriptionDirectory.NONE, "").hasHandled("StockProjector.onStock", mockk<EventStreamRecord>())
-            .assert().isFalse()
-    }
-
-    @Test
     fun `over the runtime it should answer the own context from the runtime and others from the Manifests`(): Unit =
         runBlocking {
             val stream = mockk<EventStreamRecord>()
@@ -246,6 +240,8 @@ class ContractDirectoryTest {
             over.covers("Live.onCart", AggregateType("shop", "cart")).assert().isTrue()
             over.covers("StockProjector.onStock", AggregateType("inventory", "stock")).assert().isTrue()
             over.hasHandled("Live.onCart", stream).assert().isTrue()
+            directory.over(SubscriptionDirectory.NONE, "shop").hasHandled("StockProjector.onStock", stream)
+                .assert().isFalse()
         }
 
     @Test
