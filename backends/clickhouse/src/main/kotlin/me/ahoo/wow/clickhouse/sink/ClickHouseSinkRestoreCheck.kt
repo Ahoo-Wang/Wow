@@ -111,16 +111,18 @@ internal class ClickHouseSinkRestoreCheck(
         )
     }
 
-    suspend fun refusal(): String? {
+    suspend fun refusal(snapshot: TableMetadataSnapshot? = null): String? {
         if (sinkCheckpoints == null || probeTables.all { it in verifiedTables }) {
             return null
         }
         val pending = probeTables.filter { it !in verifiedTables }
-        val snapshot = loadSnapshot(pending, settle = false) ?: return null
+        val resolved = snapshot?.takeIf { s -> pending.all { it in s.queried } }
+            ?: loadSnapshot(pending, settle = false)
+            ?: return null
         for (table in pending) {
             val outcome = checkTable(
                 table = table,
-                snapshot = snapshot,
+                snapshot = resolved,
                 settleUncheckable = false,
                 maxExecutionTimeSeconds = STARTUP_MAX_EXECUTION_TIME_SECONDS,
             )

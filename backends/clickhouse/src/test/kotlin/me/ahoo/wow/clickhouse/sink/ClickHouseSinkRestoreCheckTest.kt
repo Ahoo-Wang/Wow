@@ -427,26 +427,36 @@ class ClickHouseSinkRestoreCheckTest {
                 val issue = sink.healthIssues()[ClickHouseSinkRestoreCheck.RESTORE_CHECK_ISSUE] as Map<String, Any?>
                 issue["reason"].assert().isEqualTo(ClickHouseSinkRestoreCheck.REASON_SELECT_DENIED)
             }
+        }
 
-            // system.tables snapshot denied (497).
-            run {
-                val base = RecordingStatements()
-                val denied = ServerException(ClickHouseFailures.ACCESS_DENIED_CODE, "ACCESS_DENIED", 403, "q-sys")
-                val statements = object : ClickHouseStatements by base {
-                    override suspend fun snapshot(database: String, names: Collection<String>): TableMetadataSnapshot =
-                        throw denied
-                }
-                val sink = sinkOf(
-                    statements,
-                    ddl = Ddl.NONE,
-                    history = false,
-                    sinkCheckpoints = checkpoints { _, _, _, _ -> false },
-                )
-                sink.startupRefusal().assert().isNull()
-                @Suppress("UNCHECKED_CAST")
-                val issue = sink.healthIssues()[ClickHouseSinkRestoreCheck.RESTORE_CHECK_ISSUE] as Map<String, Any?>
-                issue["reason"].assert().isEqualTo(ClickHouseSinkRestoreCheck.REASON_SELECT_DENIED)
+    @Test
+    fun `ACCESS_DENIED (497) on snapshot propagates from startupRefusal while restoreCheck degrades to select-denied`(): Unit =
+        runTest {
+            val base = RecordingStatements()
+            val denied = ServerException(ClickHouseFailures.ACCESS_DENIED_CODE, "ACCESS_DENIED", 403, "q-sys")
+            val statements = object : ClickHouseStatements by base {
+                override suspend fun snapshot(database: String, names: Collection<String>): TableMetadataSnapshot =
+                    throw denied
             }
+            val sink = sinkOf(
+                statements,
+                ddl = Ddl.NONE,
+                history = false,
+                sinkCheckpoints = checkpoints { _, _, _, _ -> false },
+            )
+            assertThrows<ServerException> { sink.startupRefusal() }.assert().isSameAs(denied)
+
+            val restoreCheck = ClickHouseSinkRestoreCheck(
+                sink.schema,
+                statements,
+                Ddl.NONE,
+                checkpoints { _, _, _, _ -> false },
+            )
+            restoreCheck.refusal().assert().isNull()
+            @Suppress("UNCHECKED_CAST")
+            val issue = restoreCheck.healthIssues()[ClickHouseSinkRestoreCheck.RESTORE_CHECK_ISSUE]
+                as Map<String, Any?>
+            issue["reason"].assert().isEqualTo(ClickHouseSinkRestoreCheck.REASON_SELECT_DENIED)
         }
 
     @Test
@@ -598,7 +608,7 @@ class ClickHouseSinkRestoreCheckTest {
         base.tables["default.${sink.schema.state}"] = base.tables.getValue("default.${sink.schema.state}")
             .filterNot { it.name == "command_id" }
 
-        sink.startupRefusal().assert().isNull()
+        sink.startupRefusal()!!.assert().contains("no command_id String")
         assertThrows<SinkRefusedException> { sink.prepare() }
             .message.assert().contains("no command_id String")
         queries.get().assert().isEqualTo(0)

@@ -107,6 +107,7 @@ class ClickHouseSink internal constructor(
 ) : Sink, StateSink, AccessStamps, PreparableSink {
     private val preparation = Mutex()
     private val validator = ClickHouseSinkValidator(schema, statements, ClickHouseCatalog.ADDITIVE_COLUMNS)
+    private val startupCheck = ClickHouseSinkStartupCheck(schema, statements, validator)
     private val restoreCheck = ClickHouseSinkRestoreCheck(schema, statements, ddl, sinkCheckpoints, clock)
     private val refusalBackoff = RefusalBackoff()
     private val stampSeq = AtomicLong(0L)
@@ -284,8 +285,18 @@ class ClickHouseSink internal constructor(
         throw other
     }
 
-    /** A `_state` table ahead of or diverged from a restored event log (#10329). */
-    override suspend fun startupRefusal(): String? = restoreCheck.refusal()
+    /**
+     * Tables that are missing under `validate`, incompatible under `auto` or `validate`, of another format under any
+     * mode, or ahead of a restored event log (#10436, #10329).
+     */
+    override suspend fun startupRefusal(): String? = when (
+        val inspected = startupCheck.inspect(ddl, processor, sinkCheckpoints)
+    ) {
+        is ClickHouseSinkStartupCheck.Result.Refused -> inspected.reason
+        is ClickHouseSinkStartupCheck.Result.Ready -> restoreCheck.refusal(snapshot = inspected.snapshot)
+        is ClickHouseSinkStartupCheck.Result.Hidden ->
+            restoreCheck.refusal(snapshot = inspected.snapshot) ?: throw IllegalStateException(inspected.reason)
+    }
 
     /**
      * Creates or validates the tables as [ddl] says, before the first write and again once [recheckEvery] has passed
@@ -482,9 +493,7 @@ class ClickHouseSink internal constructor(
     private suspend fun create(initial: TableMetadataSnapshot): FlatLineage {
         // A table or view of the Sink's names that is not the Sink's is refused before anything is created: a view's
         // statement over it would fail ClickHouse's own analysis first, which names neither it nor the remedy.
-        val foreign = schema.expected.filter { it.name != schema.stateFlat }.mapNotNull {
-            validator.foreignProblemOf(it, initial)
-        }
+        val foreign = validator.foreignProblemsOf(initial)
         if (foreign.isNotEmpty()) {
             throw validator.refusal(foreign)
         }

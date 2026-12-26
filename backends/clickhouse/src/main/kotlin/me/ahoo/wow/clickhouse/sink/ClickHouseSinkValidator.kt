@@ -71,13 +71,16 @@ internal class ClickHouseSinkValidator(
         sinkCheckpoints: SinkCheckpoints?,
         cause: Throwable? = null,
         snapshot: TableMetadataSnapshot? = null,
+        recordClusters: Boolean = true,
     ) {
         if (sinkCheckpoints == null) return
         val expectedNames = schema.expected
             .filter { it.name != schema.stateFlat }
             .map { it.name }
         val resolved = snapshot ?: statements.snapshot(schema.database, expectedNames)
-        recordLocalClusters(expectedNames, resolved)
+        if (recordClusters) {
+            recordLocalClusters(expectedNames, resolved)
+        }
         val missing = LinkedHashSet<String>()
         if (cause != null) {
             missing += ClickHouseMissingObjects.matchCause(cause, schema, expectedNames, resolved)
@@ -146,7 +149,7 @@ internal class ClickHouseSinkValidator(
         }
     }
 
-    private fun hasLocalEvidence(
+    fun hasLocalEvidence(
         cluster: String,
         expectedNames: List<String>,
         snapshot: TableMetadataSnapshot,
@@ -179,21 +182,22 @@ internal class ClickHouseSinkValidator(
 
     /** Refuses any expected table or view whose comment declares a format other than [ClickHouseSinkSchema.FORMAT]. */
     suspend fun checkFormats(): TableMetadataSnapshot {
-        val expected = ClickHouseSinkSchema.FORMAT.toString()
-        val names = schema.expected.map { it.name }
-        val snapshot = statements.snapshot(schema.database, names)
-        val other = names.mapNotNull { name ->
-            val found = ClickHouseSinkSchema.formatOf(snapshot.comment(name))
-            if (found != null && found != expected) "$name (format $found)" else null
-        }
-        if (other.isNotEmpty()) {
-            throw SinkRefusedException(
-                "The ClickHouse tables of ${schema.type} in ${schema.database} are of another format " +
-                    "(${other.joinToString(", ")}), where this version writes format $expected. " +
-                    "Use the version of Wow that created them.",
-            )
-        }
+        val snapshot = statements.snapshot(schema.database, schema.expected.map { it.name })
+        formatRefusalOf(snapshot)?.let { throw SinkRefusedException(it) }
         return snapshot
+    }
+
+    /** Refusal message when any expected table or view in [snapshot] declares another `wow-sink-format`, or null. */
+    fun formatRefusalOf(snapshot: TableMetadataSnapshot): String? {
+        val expected = ClickHouseSinkSchema.FORMAT.toString()
+        val other = schema.expected.mapNotNull { obj ->
+            val found = ClickHouseSinkSchema.formatOf(snapshot.comment(obj.name))
+            if (found != null && found != expected) "${obj.name} (format $found)" else null
+        }
+        if (other.isEmpty()) return null
+        return "The ClickHouse tables of ${schema.type} in ${schema.database} are of another format " +
+            "(${other.joinToString(", ")}), where this version writes format $expected. " +
+            "Use the version of Wow that created them."
     }
 
     /**
@@ -258,6 +262,47 @@ internal class ClickHouseSinkValidator(
     }
 
     /**
+     * Foreign problems across every expected object in [snapshot], including `_state_flat` when occupied by a non-View
+     * object or declaring another `wow-sink-format`.
+     */
+    fun foreignProblemsOf(snapshot: TableMetadataSnapshot): List<String> = schema.expected.mapNotNull { expected ->
+        if (expected.name == schema.stateFlat) {
+            flatViewForeignProblem(snapshot)
+        } else {
+            foreignProblemOf(expected, snapshot)
+        }
+    }
+
+    /**
+     * Why an existing `_state_flat` cannot be left as is or replaced by `ddl=auto`: a non-`View` object such as a
+     * table, a view declaring another `wow-sink-format`, or a view carrying this version's current [FlatLineage]
+     * fingerprint whose actual columns still mismatch (which `create()` would skip replacing); null when missing or
+     * replaceable.
+     */
+    fun flatViewForeignProblem(snapshot: TableMetadataSnapshot): String? {
+        val comment = snapshot.comment(schema.stateFlat) ?: return null
+        flatViewEngineProblem(snapshot)?.let { return it }
+        val declaredFormat = ClickHouseSinkSchema.formatOf(comment)
+        if (declaredFormat != null && declaredFormat != ClickHouseSinkSchema.FORMAT.toString()) {
+            return "${schema.stateFlat} is not of format ${ClickHouseSinkSchema.FORMAT}"
+        }
+        if (lineage(snapshot).current == schema.flatFingerprint) {
+            val expected = schema.expected.single { it.name == schema.stateFlat }
+            expected.mismatch(snapshot.columns(schema.stateFlat))?.let { return it }
+        }
+        return null
+    }
+
+    fun flatViewEngineProblem(snapshot: TableMetadataSnapshot): String? {
+        val engine = snapshot.engine(schema.stateFlat)?.engine
+        return if (engine != null && engine != VIEW_ENGINE) {
+            "${schema.stateFlat} is a $engine, where the Sink makes a $VIEW_ENGINE"
+        } else {
+            null
+        }
+    }
+
+    /**
      * Why the table or view [expected], which exists, is of another format or layout ([ClickHouseObject.mismatch]),
      * keeps its rows by another engine, order or partition ([ClickHouseEngine.mismatch]), or is a materialized view of
      * another engine, target or query ([ClickHouseMaterializedView.mismatch]), or null when it does not exist or is the
@@ -273,13 +318,15 @@ internal class ClickHouseSinkValidator(
         return viewProblemOf(expected, snapshot)
     }
 
-    /** The refusal of the tables for [problems], which names the remedy. */
-    fun refusal(problems: List<String>): SinkRefusedException = SinkRefusedException(
+    /** The refusal message of the tables for [problems], which names the remedy. */
+    fun refusalMessage(problems: List<String>): String =
         "The ClickHouse tables of ${schema.type} in ${schema.database} are not the Sink's: " +
             "${problems.joinToString("; ")}. They hold nothing the log does not: drop them, and raise the Sink's " +
             "generation (wow.clickhouse.sink.generation, or its store's sink.generation), whose new subscriptions " +
-            "fill them again from the log.",
-    )
+            "fill them again from the log."
+
+    /** The refusal of the tables for [problems], which names the remedy. */
+    fun refusal(problems: List<String>): SinkRefusedException = SinkRefusedException(refusalMessage(problems))
 
     fun checkSupersededFlatView(lineage: FlatLineage, newer: Boolean, snapshot: TableMetadataSnapshot) {
         if (!newer) {
@@ -335,6 +382,9 @@ internal class ClickHouseSinkValidator(
         if (!ClickHouseSinkSchema.hasFormat(comment)) {
             return "$name is not of format ${ClickHouseSinkSchema.FORMAT}"
         }
+        if (name == schema.stateFlat) {
+            flatViewEngineProblem(snapshot)?.let { return it }
+        }
         viewProblemOf(expected, snapshot)?.let { return it }
         if (expected.columns == null || newer && name == schema.stateFlat) {
             return null
@@ -342,21 +392,29 @@ internal class ClickHouseSinkValidator(
         val actual = snapshot.columns(name)
         expected.mismatch(actual)?.let { return it }
         engineProblemOf(expected, snapshot)?.let { return it }
+        ttlProblemOf(expected, snapshot)?.let { return it }
+        return missingColumnsProblemOf(expected, snapshot)
+    }
+
+    fun ttlProblemOf(expected: ClickHouseObject, snapshot: TableMetadataSnapshot): String? =
         ttlStatementOf(expected, snapshot)?.let { statement ->
-            return "$name keeps its rows for another time than history.ttl says, which a Sink with ddl=auto " +
+            "${expected.name} keeps its rows for another time than history.ttl says, which a Sink with ddl=auto " +
                 "changes: $statement"
         }
+
+    fun missingColumnsProblemOf(expected: ClickHouseObject, snapshot: TableMetadataSnapshot): String? {
+        val actual = snapshot.columns(expected.name)
         val lacking = expected.lacking(actual)
         val missing = expected.missing(actual)
         if (lacking.isEmpty() && missing.isEmpty()) {
             return null
         }
-        val adding = schema.addStoredColumns(name, lacking) + schema.addColumns(missing)
-        return "$name lacks ${(lacking.map { it.name } + missing.map { it.name }).joinToString()}, which a Sink " +
-            "with ddl=auto adds: ${adding.joinToString("; ")}"
+        val adding = schema.addStoredColumns(expected.name, lacking) + schema.addColumns(missing)
+        return "${expected.name} lacks ${(lacking.map { it.name } + missing.map { it.name }).joinToString()}, which " +
+            "a Sink with ddl=auto adds: ${adding.joinToString("; ")}"
     }
 
-    private fun engineProblemOf(expected: ClickHouseObject, snapshot: TableMetadataSnapshot): String? {
+    fun engineProblemOf(expected: ClickHouseObject, snapshot: TableMetadataSnapshot): String? {
         val engine = expected.engine ?: return null
         val actual = snapshot.engine(expected.name) ?: return null
         return engine.mismatch(actual)?.let { "${expected.name} $it" }
@@ -371,10 +429,11 @@ internal class ClickHouseSinkValidator(
         return expectedView.mismatch(actual)?.let { "${expected.name} $it" }
     }
 
-    private fun resolvedTable(name: String, snapshot: TableMetadataSnapshot): String =
+    fun resolvedTable(name: String, snapshot: TableMetadataSnapshot): String =
         snapshot.engine(name)?.table ?: schema.qualified(name)
 
     private companion object {
+        private const val VIEW_ENGINE: String = "View"
         private val logger = KotlinLogging.logger {}
     }
 }

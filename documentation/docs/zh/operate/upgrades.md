@@ -90,6 +90,7 @@ ClickHouse 展平视图遵循同样的单调规则：写入者只会用更新的
 - **存储层：** 新增或删除访问属性无需手工迁移，旧版本最后一个节点停止后，节点会自动在后台遍历历史补章。
 - **契约门禁：** 新增属性属于增量变更；删除、重命名或修改类型/多值性会被 `checkWowManifest` 判定为破坏性变更（引用该属性的策略或调用方会失效），需留待下一个兼容线（主版本）或显式按破坏性变更更新基线（[Manifest 与兼容](../guide/manifest#the-compatibility-check)）。
 - **Elasticsearch：** 在 `ddl: validate` 下须先为每个快照索引添加新属性映射，否则节点拒绝启动；即使在 `ddl: auto` 下，修改已有属性的映射类型也会在启动时被拒绝，直至重建该索引（[Elasticsearch](./elasticsearch#field-mapped-later)）。
+- **ClickHouse：** 在 `ddl: validate` 下须先为 `_state` 添加新计算列（并更新 `_state_flat`）再滚动节点，否则节点拒绝启动；即使在 `ddl: auto` 下，修改属性或访问属性的计算列类型也会在启动时被拒绝，直至删表重建（[ClickHouse](./clickhouse#when-the-state-schema-changes)）。
 - **修改派生逻辑：** 若属性的名称、类型与多值性均未变化，只是派生公式改变，请提高 `@AggregateRoot(accessRevision = n)` 以触发后台历史遍历（回滚后同样会再遍历一次，见[重建与重放](./replay#access-attributes)）。不提高修订号时，Wow 无法感知派生公式变更，历史记录会沿用旧值直至各聚合再次提交。
 
 ## 你的代码：契约 {#your-code-the-contract}
