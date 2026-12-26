@@ -42,7 +42,8 @@ import kotlin.time.Duration.Companion.seconds
  *   answering costs a replay, not the command's wait;
  * - [logReadTimeout]: how long an event log read in the command or `/state` path (tail, replay, duplicate lookup,
  *   version slot) waits before failing as unavailable ([me.ahoo.wow.spi.StorageUnavailableException]): below the wait
- *   timeout, so a slow or hung store fails cleanly within the caller's wait.
+ *   timeout, so a slow or hung store fails cleanly within the caller's wait. The log reads that load one state (its
+ *   tail's first page, the rest of a longer one, a replay) wait that long together, not each.
  *
  * Fields may be added.
  */

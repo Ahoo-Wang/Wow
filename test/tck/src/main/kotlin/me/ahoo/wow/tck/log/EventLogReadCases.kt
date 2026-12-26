@@ -22,8 +22,11 @@ import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.CommittedRequest
 import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.SnapshotTail
 import me.ahoo.wow.spi.log.VersionPages
+import me.ahoo.wow.spi.log.readSnapshotTailApart
+import me.ahoo.wow.spi.log.readWithoutSnapshot
 import me.ahoo.wow.tck.ExactJson
 import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
@@ -162,5 +165,81 @@ abstract class EventLogReadCases internal constructor() : EventLogEntryCases() {
         read.tail.earlier.assert().isEmpty()
         log.snapshotTail(type.ref("tenant", "missing"), snapshots, 5)
             .assert().isEqualTo(SnapshotTail.of(null, AggregateTail.of(emptyList(), emptyList())))
+    }
+
+    @Test
+    fun `readTail gives one page of a longer tail, with the latest earlier request keys`(): Unit = runBlocking {
+        val log = createLog()
+        val ref = type.ref("tenant", "long")
+        val appended = log.appendLong("long")
+        log.readTail(ref, 1, EARLIER).assertPage(appended, from = 1)
+        log.readTail(ref, OLD, EARLIER).assertPage(appended, from = OLD)
+        log.readWithoutSnapshot(ref).let {
+            it.snapshot.assert().isNull()
+            it.tail.assertPage(appended, from = 1)
+        }
+        // The last page is full when it ends the log, and short from one version later.
+        val last = appended.size - VersionPages.SIZE + 1
+        log.readTail(ref, last, 0).streams.map { it.version }.assert().isEqualTo((last..appended.size).toList())
+        log.readTail(ref, last + 1, 0).streams.map { it.version }.assert().isEqualTo((last + 1..appended.size).toList())
+    }
+
+    @Test
+    fun `a snapshot tail read gives one page of a longer tail, with a snapshot and without one`(): Unit = runBlocking {
+        val snapshots = createSnapshots(context)
+        Assumptions.assumeTrue(
+            snapshots != null,
+            "createSnapshots is null: this backend has no snapshot store to read with the log."
+        )
+        checkNotNull(snapshots)
+        val log = createLog()
+        val ref = type.ref("tenant", "long")
+        val appended = log.appendLong("long")
+        val reads: List<suspend () -> SnapshotTail> = listOf(
+            { log.snapshotTail(ref, snapshots, EARLIER) },
+            { log.readSnapshotTailApart(ref, snapshots, EARLIER) },
+        )
+        for (read in reads) {
+            val replayed = read()
+            replayed.snapshot.assert().isNull()
+            replayed.tail.assertPage(appended, from = 1)
+        }
+        snapshots.save(snapshot("long", OLD)).written.assert().isTrue()
+        for (read in reads) {
+            val loaded = read()
+            loaded.snapshot?.version.assert().isEqualTo(OLD)
+            loaded.tail.assertPage(appended, from = OLD)
+        }
+    }
+
+    /** Appends an aggregate [id] of more than two pages, and one stream of another, which no page of it takes. */
+    private suspend fun EventLog.appendLong(id: String): List<EventStreamRecord> {
+        val appended = (1..2 * VersionPages.SIZE + 5).map { stream(id, it) }
+        appended.chunked(APPEND_GROUP).forEach { group ->
+            appendAll(group.map { Append.of(it) }).assert().allMatch { it is AppendOutcome.Committed }
+        }
+        append(stream("other-$id", 1))
+        return appended
+    }
+
+    /**
+     * Asserts this is one page of [appended], in version order from version [from], with the request keys of the
+     * [EARLIER] streams before it, or of all there are, the latest first.
+     */
+    private fun AggregateTail.assertPage(appended: List<EventStreamRecord>, from: Int) {
+        val page = appended.subList(from - 1, from - 1 + VersionPages.SIZE)
+        streams.map { it.version }.assert().isEqualTo(page.map { it.version })
+        streams.first().assertSameAs(page.first())
+        streams.last().assertSameAs(page.last())
+        val keys = appended.take(from - 1).takeLast(EARLIER).asReversed().map { CommittedRequest.of(it) }
+        earlier.assert().isEqualTo(keys)
+    }
+
+    private companion object {
+        /** The version of an old snapshot, more than [EARLIER] streams into its aggregate. */
+        const val OLD = 10
+
+        /** The request keys a tail read asks for before the tail. */
+        const val EARLIER = 5
     }
 }

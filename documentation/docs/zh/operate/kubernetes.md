@@ -181,7 +181,7 @@ Wow 为 JDK 21 构建，也能在 JDK 21 上运行，但生产环境请用 JDK 2
 
 chart 默认的 `javaOpts` 是 `-XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError`：堆是容器内存上限的四分之三，`OutOfMemoryError` 会结束进程，于是 Kubernetes 重新启动这个 Pod，其间其他节点接手它的分区。Wow 构建的镜像也设置了 `-XX:+ExitOnOutOfMemoryError`。你自己的 `javaOpts` 会替换默认值：请在其中保留 `-XX:+ExitOnOutOfMemoryError`。没有它时，节点自身工作（包括数据集目录同步、Sink 预备等宿主后台 worker）遇到 `OutOfMemoryError` 仍会退出租约组，其存活检查一直失败直到进程结束（[致命错误](./observability#fatal-errors)），而数据集 BFF 与控制台视图存储中继中的致命 JVM 错误也会直接传播，不会降级为 `503`/`502`。
 
-按节点高峰时持有的东西确定堆的大小，而不是按平均值：状态缓存，除非 `wow.state-cache.capacity` 限定了它，否则是堆的十分之一（[Wow 推导的值](./configuration#what-wow-derives)）；在途的命令，最多 `wow.executor.max-in-flight` 个，每个都带着它的聚合加载的状态，对于历史很长且近期没有快照的聚合，这意味着重放它的事件；结果一直未返回的命令，保留五分钟，每个上下文最多最近的 4,096 条；以及每个订阅在它运行的每个分区中持有的条目，最多 `wow.subscription.max-in-flight` 个实时在途条目，加上至多同样数量的并发自动或请求的停放重试（每次流式持有至多 512 个条目的有界窗口，而不是聚合的整段历史）。如果内存上限在负载下装不下这些，过载就会变成重启。
+按节点高峰时持有的东西确定堆的大小，而不是按平均值：状态缓存，除非 `wow.state-cache.capacity` 限定了它，否则是堆的十分之一（[Wow 推导的值](./configuration#what-wow-derives)）；在途的命令，最多 `wow.executor.max-in-flight` 个，每个都带着它的聚合加载的状态（历史很长且近期没有快照的聚合要重放它的事件，按每页 512 次提交读取，而不是整段持有）；结果一直未返回的命令，保留五分钟，每个上下文最多最近的 4,096 条；以及每个订阅在它运行的每个分区中持有的条目，最多 `wow.subscription.max-in-flight` 个实时在途条目，加上至多同样数量的并发自动或请求的停放重试（每次流式持有至多 512 个条目的有界窗口，而不是聚合的整段历史）。如果内存上限在负载下装不下这些，过载就会变成重启。
 
 ## 共用的设置 {#shared-settings}
 

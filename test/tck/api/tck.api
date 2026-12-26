@@ -274,10 +274,12 @@ protected final class me/ahoo/wow/tck/log/EventLogFixtures$Companion {
 
 public abstract class me/ahoo/wow/tck/log/EventLogReadCases : me/ahoo/wow/tck/log/EventLogEntryCases {
 	public final fun a long read is whole and in order across its pages, read and readEntries alike ()V
+	public final fun a snapshot tail read gives one page of a longer tail, with a snapshot and without one ()V
 	public final fun a snapshot tail read gives the snapshot and the tail from its version with the earlier request keys ()V
 	public final fun a snapshot tail read without a snapshot gives every stream and no earlier request keys ()V
 	public final fun read returns a version range in version order ()V
 	public final fun readTail gives fewer earlier request keys only when none is left before them ()V
+	public final fun readTail gives one page of a longer tail, with the latest earlier request keys ()V
 	public final fun readTail gives the tail from a version and the latest earlier request keys, newest first ()V
 }
 

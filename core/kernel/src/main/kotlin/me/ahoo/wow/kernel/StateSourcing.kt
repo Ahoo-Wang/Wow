@@ -15,15 +15,16 @@ package me.ahoo.wow.kernel
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.asFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.takeWhile
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
-import me.ahoo.wow.spi.log.AggregateTail
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.SnapshotTail
 import me.ahoo.wow.spi.log.SnapshotTailReader
+import me.ahoo.wow.spi.log.VersionPages
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -61,7 +62,8 @@ internal class StateSourcing(
      * The aggregate's committed state, version and scope: cached, else from its snapshot and tail, else replayed;
      * records whether it came from the cache on [RequestCheck.loadedFromCache]. A state loaded from the log carries the
      * aggregate's recent requests, which [requests] derives from what was read; see [RequestCheck.cached] for when a
-     * cached state is used.
+     * cached state is used. A load holds the log by pages ([VersionPages]), never the whole of a long tail, and waits
+     * for it one [KernelOptions.logReadTimeout] in all ([forLoad]).
      */
     internal suspend fun <S : Any> load(model: AggregateModel<S>, requests: RequestCheck): CachedState {
         val ref = requests.ref
@@ -72,30 +74,65 @@ internal class StateSourcing(
         }
         requests.loadedFromCache = false
         observer.observed(ObservedEvent.StateCache(ref.type.context, ObservedEvent.StateCache.Outcome.MISS))
+        val reads = log.forLoad()
         val read = loading?.let { store ->
-            snapshotTails.read(ref, store, requests.earlier) { codec.misfitOf(model, it) != null }
+            snapshotTails.over(reads).read(ref, store, requests.earlier) { codec.misfitOf(model, it) != null }
         }
-        read?.snapshot?.let { snapshot ->
-            startOf(model, snapshot)?.let { restored ->
-                fromSnapshot(model, snapshot, restored, read.tail.streams.asFlow())?.let { loaded ->
-                    return requests.derived(loaded, read.tail)
-                }
-            }
-        }
-        // A one-round-trip reader without a snapshot already fetched the streams; otherwise stream the log directly.
-        val alreadyRead = read?.takeIf { it.snapshot == null }?.tail?.streams
-        if (alreadyRead != null) {
-            val replayed = replay(model, CachedState(model.initialState(ref), 0), alreadyRead)
-            return requests.derived(replayed, AggregateTail.of(alreadyRead, emptyList()))
-        }
-        return replayFromLog(model, requests)
+        return read?.let { fromTail(model, requests, it, reads) } ?: replayFromLog(model, requests, reads)
     }
 
-    /** Folds [requests]'s aggregate directly from [log], keeping only the bounded [RecentRequests] ring in memory. */
-    private suspend fun <S : Any> replayFromLog(model: AggregateModel<S>, requests: RequestCheck): CachedState {
+    /**
+     * The state [read] gives, evolved with the whole of its tail ([wholeTail]): from its snapshot, or from version 1
+     * when it has none, whose first page a one-round-trip reader already fetched. Null when its snapshot does not fit:
+     * the tail starts at the snapshot, so the log is to be replayed.
+     */
+    private suspend fun <S : Any> fromTail(
+        model: AggregateModel<S>,
+        requests: RequestCheck,
+        read: SnapshotTail,
+        reads: EventLog,
+    ): CachedState? {
+        val recent = requests.recentOf(read.tail)
+        val tail = wholeTail(requests.ref, read.tail.streams, reads, recent)
+        val snapshot = read.snapshot
+        val loaded = if (snapshot == null) {
+            val initial = CachedState(model.initialState(requests.ref), 0)
+            replay(model, requests.ref, initial, tail, maxReplay = Int.MAX_VALUE)
+        } else {
+            startOf(model, snapshot)?.let { restored -> fromSnapshot(model, snapshot, restored, tail) }
+        }
+        return loaded?.also { it.requests = recent }
+    }
+
+    /**
+     * [ref]'s streams of [page], the first of a tail, then, when it is full, those after it, read on from [reads] and
+     * given one by one, never held. A page of fewer than [VersionPages.SIZE] streams is the end of the tail, and
+     * nothing more is read. [recent] holds the page's requests, and is given those after it.
+     */
+    private fun wholeTail(
+        ref: AggregateRef,
+        page: List<EventStreamRecord>,
+        reads: EventLog,
+        recent: RecentRequests?,
+    ): Flow<EventStreamRecord> = flow {
+        page.forEach { emit(it) }
+        if (page.size >= VersionPages.SIZE) {
+            reads.read(ref, page.last().version + 1).collect { stream ->
+                recent?.add(stream.requestId, stream.version)
+                emit(stream)
+            }
+        }
+    }
+
+    /** Folds [requests]'s aggregate directly from [reads], keeping only the bounded [RecentRequests] ring in memory. */
+    private suspend fun <S : Any> replayFromLog(
+        model: AggregateModel<S>,
+        requests: RequestCheck,
+        reads: EventLog,
+    ): CachedState {
         var current = CachedState(model.initialState(requests.ref), 0)
         val recent = requests.emptyRecent()
-        log.read(requests.ref).collect { stream ->
+        reads.read(requests.ref).collect { stream ->
             current = evolve(model, current, stream)
             recent?.add(stream.requestId, stream.version)
         }

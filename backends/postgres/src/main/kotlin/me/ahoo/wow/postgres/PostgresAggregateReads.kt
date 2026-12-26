@@ -60,7 +60,7 @@ internal class PostgresAggregateReads(
             }
         }
 
-    /** One statement: the tail and the earlier request keys, both by the version key. */
+    /** One statement: the tail's first page and the earlier request keys, both by the version key. */
     suspend fun readTail(ref: AggregateRef, fromVersion: Int, earlier: Int): AggregateTail {
         require(fromVersion >= 1) { "A stream has a version from 1." }
         require(earlier >= 0) { "At most a non-negative number of earlier requests." }
@@ -105,10 +105,10 @@ internal class PostgresAggregateReads(
 
     /**
      * The read of [store]'s snapshots with this log's tails in one statement, [store] keeping this context's snapshots
-     * in this log's database: the snapshot, the tail from its version and the request keys before it, as one snapshot
-     * of the database sees them; a failure of the statement is thrown, for the kernel to read apart, warn and count it.
-     * A type whose snapshot table was removed under its record ([PostgresSnapshotStore.removed]) is read as one with no
-     * snapshot, every stream of the aggregate and no earlier keys: its table is not read.
+     * in this log's database: the snapshot, the first page of the tail from its version and the request keys before it,
+     * as one snapshot of the database sees them; a failure of the statement is thrown, for the kernel to read apart,
+     * warn and count it. A type whose snapshot table was removed under its record ([PostgresSnapshotStore.removed]) is
+     * read as one with no snapshot ([fromLog]): its table is not read.
      */
     fun snapshotTailsWith(store: PostgresSnapshotStore): SnapshotTailReader {
         val shared = { connection: Connection, type: String ->
@@ -145,7 +145,7 @@ internal class PostgresAggregateReads(
         }
     }
 
-    /** [ref] read as with no snapshot: every stream of it, and no earlier keys. */
+    /** [ref] read as with no snapshot: the first page of its streams from version 1, and no earlier keys. */
     private fun fromLog(connection: Connection, table: AggregateLogTable, ref: AggregateRef): SnapshotTail =
         SnapshotTail(null, tail(connection, table, ref, fromVersion = 1, earlier = 0))
 

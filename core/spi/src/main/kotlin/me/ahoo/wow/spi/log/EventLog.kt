@@ -17,6 +17,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -166,17 +167,24 @@ interface EventLog {
     fun read(ref: AggregateRef, fromVersion: Int = 1, toVersion: Int = Int.MAX_VALUE): Flow<EventStreamRecord>
 
     /**
-     * The streams of [ref] from [fromVersion] on, in version order (facts only, as [read] gives them), and the request
-     * keys of its latest streams before [fromVersion], at most [earlier] of them, the latest first, read in one round
-     * trip where the backend can: a kernel loading an aggregate from its snapshot reads the tail after
-     * it together with the requests it most recently committed, so the next command need not look its request id up.
+     * The first streams of [ref] from [fromVersion] on, at most [VersionPages.SIZE] (512) of them, in version order
+     * (facts only, as [read] gives them), and the request keys of its latest streams before [fromVersion], at most
+     * [earlier] of them, the latest first, read in one round trip where the backend can: a kernel loading an aggregate
+     * from its snapshot reads the tail after it together with the requests it most recently committed, so the next
+     * command need not look its request id up.
+     *
+     * A page of [VersionPages.SIZE] streams says that more may follow: the caller reads on with [read] from the version
+     * after its last, so a tail as long as an aggregate's history is never held whole. A shorter page is the end. The
+     * bound is on the number of streams, never on the range of versions: past a version the log lost, the page goes on
+     * with the next one, so the caller finds the gap; cut at a version, it would be short and read as the end.
+     *
      * The keys are taken by version alone, whenever they committed; fewer than [earlier] means none is left before
      * them. By default, two [read]s.
      */
     suspend fun readTail(ref: AggregateRef, fromVersion: Int, earlier: Int): AggregateTail {
         require(fromVersion >= 1) { "A stream has a version from 1." }
         require(earlier >= 0) { "At most a non-negative number of earlier requests." }
-        val streams = read(ref, fromVersion).toList()
+        val streams = read(ref, fromVersion).take(VersionPages.SIZE).toList()
         val keys = if (earlier == 0 || fromVersion == 1) {
             emptyList()
         } else {

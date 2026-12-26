@@ -52,7 +52,8 @@ import org.bson.conversions.Bson
  * The reads of one aggregate's streams in a context's log on MongoDB, each by the version key in the aggregate's
  * collection as a majority committed it ([AggregateCollection.committed]): a range of streams or of entries, the tail
  * with the request keys before it, a version's position, and the stream of a request. A tail read records the
- * aggregate's last sequence ([lastSequences]), so its next append lands after it without reading it.
+ * sequence of the last stream it read, with its version ([lastSequences]), so the append of the next version lands
+ * after it without reading it; an aggregate whose tail goes on past the page reads it.
  */
 internal class MongoAggregateReads(
     private val client: MongoClient,
@@ -98,10 +99,11 @@ internal class MongoAggregateReads(
         }
 
     /**
-     * One aggregation: the tail by the version key, then, through `$unionWith` on the same
-     * collection, the request keys of the latest streams before it, newest first. The first batch holds them all
-     * ([READ_TAIL_BATCH] streams of tail beyond them), so a typical read is one command. Its stages are BSON
-     * already ([tailStages]): the driver renders builders on every call, and the last stage once more.
+     * One aggregation: the first page of the tail by the version key, a number of streams and never a range of versions
+     * ([me.ahoo.wow.spi.log.EventLog.readTail]), then, through `$unionWith` on the same collection, the request keys of
+     * the latest streams before it, newest first. The first batch holds them all ([READ_TAIL_BATCH]), so a read is one
+     * command. Its stages are BSON already ([tailStages]): the driver renders builders on every call, and the last
+     * stage once more.
      */
     suspend fun readTail(ref: AggregateRef, fromVersion: Int, earlier: Int): AggregateTail {
         require(fromVersion >= 1) { "A stream has a version from 1." }
@@ -180,7 +182,7 @@ internal class MongoAggregateReads(
     suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): RequestLookup? =
         dispatcher.mongo { lookups.findByRequestIdIn(collections.of(type), everyPartition, tenantId, requestId) }
 
-    /** [readTail]'s stages, as BSON: the dynamic matches and limit built here, the rest rendered once. */
+    /** [readTail]'s stages, as BSON: the dynamic matches and the keys' limit built here, the rest rendered once. */
     private fun tailStages(ref: AggregateRef, fromVersion: Int, earlier: Int, collection: String): List<Bson> {
         fun versions(operator: String) = BsonDocument(
             "\$match",
@@ -189,7 +191,7 @@ internal class MongoAggregateReads(
                 .append(TENANT_ID, BsonString(ref.tenantId))
                 .append(VERSION, BsonDocument(operator, BsonInt32(fromVersion))),
         )
-        val tail = listOf(versions("\$gte"), TAIL_FACTS, TAIL_BRANCH)
+        val tail = listOf(versions("\$gte"), TAIL_ORDER, TAIL_PAGE, TAIL_FACTS, TAIL_BRANCH)
         if (earlier == 0) return tail
         val keys = BsonArray(
             listOf(versions("\$lt"), KEYS_ORDER, BsonDocument("\$limit", BsonInt32(earlier)), KEYS_FIELDS, KEYS_BRANCH),
@@ -198,10 +200,15 @@ internal class MongoAggregateReads(
     }
 
     internal companion object {
-        /** The streams of tail [readTail]'s first batch holds beyond the earlier request keys. */
+        /**
+         * What [readTail]'s first batch may hold beyond the earlier request keys: more than a page of the tail, so a
+         * full page never fills the batch, which would leave the cursor open for one more command.
+         */
         const val READ_TAIL_BATCH = 1000
 
         /** The fixed stages of [readTail], rendered once. */
+        private val TAIL_ORDER = Aggregates.sort(Sorts.ascending(VERSION)).toBsonDocument()
+        private val TAIL_PAGE = Aggregates.limit(VersionPages.SIZE).toBsonDocument()
         private val TAIL_FACTS = Aggregates.project(FACTS).toBsonDocument()
         private val TAIL_BRANCH = Aggregates.addFields(Field(BRANCH, 0)).toBsonDocument()
         private val KEYS_ORDER = Aggregates.sort(Sorts.descending(VERSION)).toBsonDocument()
