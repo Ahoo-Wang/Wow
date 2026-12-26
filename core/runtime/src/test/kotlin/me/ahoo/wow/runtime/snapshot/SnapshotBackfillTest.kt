@@ -77,7 +77,7 @@ class SnapshotBackfillTest {
     private val memory = InMemorySnapshotStore()
     private val type = AggregateType(CONTEXT, "counter")
     private val primary = SnapshotTargets.single(memory).subscriptionOf(SnapshotTargets.DEFAULT_STORE)
-    private val backfill = "$primary#counter"
+    private val backfill = "$primary:${SnapshotTargets.DEFAULT_STORE}#counter"
 
     private fun maintenance(
         node: String,

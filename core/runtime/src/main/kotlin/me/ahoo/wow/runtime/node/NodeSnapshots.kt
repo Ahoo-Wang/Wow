@@ -22,6 +22,7 @@ import me.ahoo.wow.runtime.access.ClaimEpochs
 import me.ahoo.wow.runtime.snapshot.SnapshotAssembly
 import me.ahoo.wow.runtime.snapshot.SnapshotRebuildModel
 import me.ahoo.wow.runtime.snapshot.SnapshotRefreshes
+import me.ahoo.wow.runtime.snapshot.SnapshotWriters
 import me.ahoo.wow.runtime.state.ReplayGate
 import me.ahoo.wow.spi.log.EventLog
 
@@ -84,5 +85,26 @@ internal class NodeSnapshots(
             epochs,
             membershipHeld,
         )
+    }
+}
+
+/**
+ * Prepares the context's snapshot tables before the node joins, or before it stands by ([standby]), and registers their
+ * backfills with each log group's runtime, those a start on standby registered but once. A node that keeps no snapshot
+ * of the context records so too: its release may be one before the first aggregate type that has them
+ * ([SnapshotWriters]).
+ */
+internal suspend fun ContextNode.prepareSnapshots(standby: Boolean) {
+    val maintenance = snapshotMaintenance
+    if (maintenance == null) {
+        if (!standby) {
+            SnapshotWriters(group, backends.checkpoints).settle(emptyList())
+        }
+        return
+    }
+    maintenance.prepare(standby).forEach { backfill ->
+        logGroups.map { it.subscriptions }
+            .filter { runtime -> runtime.subscriptionIds.none { it.name == backfill.name } }
+            .forEach { it.add(backfill.subscription) }
     }
 }

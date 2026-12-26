@@ -164,6 +164,15 @@ class ModelMembership(
         return members.any { member -> member.groups.any { it.startsWith(prefix) && it != ownGroup } }
     }
 
+    /**
+     * Whether any member in [members] serves the context without [type], a release before it had the type say: its
+     * subscriptions pass the type's entries over.
+     */
+    internal fun lacks(type: AggregateType, members: List<Member>): Boolean {
+        val prefix = "${type.name}@"
+        return members.any { member -> member.groups.none { it.startsWith(prefix) } }
+    }
+
     /** Whether any live member serves [type] at exact [revision] and [accessSchema]. */
     suspend fun serves(type: AggregateType, revision: Int, accessSchema: String): Boolean =
         serves(type, revision, accessSchema, members())

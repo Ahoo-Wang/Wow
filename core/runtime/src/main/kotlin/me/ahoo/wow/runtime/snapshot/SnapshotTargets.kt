@@ -116,8 +116,7 @@ class SnapshotTargets(
      * The subscription that writes the snapshots [store] keeps, own or copied: `wow.snapshot` for the [default] store,
      * `wow.snapshot:<store>` for another.
      */
-    fun subscriptionOf(store: String): String =
-        if (store == default) SystemSubscriptions.SNAPSHOT else "${SystemSubscriptions.SNAPSHOT}:$store"
+    fun subscriptionOf(store: String): String = subscriptionOf(store, store == default)
 
     /** The subscription of [type]'s own store: the one whose handling ends a wait's `snapshot` hop. */
     fun primarySubscriptionOf(type: AggregateType): String = subscriptionOf(placementOf(type).store)
@@ -126,11 +125,14 @@ class SnapshotTargets(
     fun querySubscriptionOf(type: AggregateType): String = subscriptionOf(placementOf(type).query)
 
     /**
-     * The name of the subscription that backfills [type]'s target [store] at [generation]: one name per generation,
-     * `@<n>` above 1, so that a renewed table is read from the log's beginning.
+     * The name of the subscription that backfills [type]'s target [store] at its record's [generation],
+     * `wow.snapshot:<store>#<aggregate>`: the store's own, the default one's too, since another store may be the
+     * default one next, and its backfill then would go on from this one's checkpoints. One name per generation, `@<n>`
+     * above 1, so that a renewed table is read from the log's beginning; a node configured at another generation runs
+     * the record's, never two beside each other.
      */
     fun backfillNameOf(store: String, type: AggregateType, generation: Int): String =
-        "${subscriptionOf(store)}#${type.name}" + if (generation > 1) "@$generation" else ""
+        "${subscriptionOf(store, default = false)}#${type.name}" + if (generation > 1) "@$generation" else ""
 
     /**
      * The stores that are a target of one of [types], each with the types it keeps, own or copied, in the order of
@@ -152,6 +154,10 @@ class SnapshotTargets(
         @JvmStatic
         fun single(store: SnapshotStore, name: String = DEFAULT_STORE): SnapshotTargets =
             SnapshotTargets(name, mapOf(name to store))
+
+        /** The subscription that writes [store] while it is a context's [default] one, or while it is another. */
+        internal fun subscriptionOf(store: String, default: Boolean): String =
+            if (default) SystemSubscriptions.SNAPSHOT else "${SystemSubscriptions.SNAPSHOT}:$store"
 
         /** The name of the default store when the host names none. */
         const val DEFAULT_STORE: String = "default"

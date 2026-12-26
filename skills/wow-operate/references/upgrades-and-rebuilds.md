@@ -57,10 +57,12 @@ If a snapshot table/collection/index was dropped while `wow_snapshot_table` stil
 
 1. **Wait for any active `stateRevision` rebuild to finish** (do not renew a generation while an in-place revision rebuild is running long maintenance rounds).
 2. **Delete the broken/stale table** (on Elasticsearch, delete the concrete index `<name>--1`, not just the alias). Under `ddl: validate`, create the empty table/index first.
-3. **Raise the generation key** above the value in the error log (default is `1`, so first renewal is `2`; never lower it):
+3. **Raise the generation key** above the value in the error log (the key defaults to `1`, but the record may be higher, since Wow raises it itself when a type or a store returns; never lower it):
    - Primary snapshot table: `wow.aggregates.[<context>.<aggregate>].snapshot.generation`
    - Separate query copy: `wow.aggregates.[<context>.<aggregate>].query.snapshot.generation`
-4. **Rolling-restart every node.** The first node at the raised generation recreates/resets the table record and starts a backfill subscription (`wow.snapshot[:<store>]#<aggregate>@<n>`). Queries carry `Wow-Freshness: rebuilding` until caught up; procedure finishes once every node runs the raised generation.
+4. **Rolling-restart every node.** The first node at the raised generation recreates/resets the table record and starts a backfill subscription (`wow.snapshot:<store>#<aggregate>@<n>`, the default store's name too). Queries carry `Wow-Freshness: rebuilding` until caught up; procedure finishes once every node runs the raised generation.
+
+**A type or a store that returns needs no key:** after a rollback to a release without the type, a switch back to a store used before, or a copy's store made the default one, the first node to start raises the generation itself, warns `The snapshot table of <type> in the store <store> may miss commits`, and fills the table again. If it stays rebuilding, a node that was already running, or one whose release lacks the type, is still up: restart or stop those the warning names. A gap from before the first start that kept this record is not found; raise the generation for it.
 
 **Under `ddl: none`** the store creates nothing and never records `removed`, so neither roll nor create the table while a node serves its queries (an empty one would be answered from at once). In this order: stop every node that serves the type's queries; create the table (PostgreSQL), the index `<name>--1` behind its alias (Elasticsearch) or the collection **with `owner_ix`** (MongoDB); raise the generation; start the nodes.
 

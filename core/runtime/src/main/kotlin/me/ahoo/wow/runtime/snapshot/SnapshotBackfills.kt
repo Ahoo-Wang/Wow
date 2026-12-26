@@ -63,16 +63,39 @@ internal class SnapshotBackfills(
      * that replaced the type's store, is filled from the log.
      */
     suspend fun firstFill(store: String): SnapshotFill =
-        if (progress.any { hasCheckpoint(it, targets.subscriptionOf(store)) }) {
-            SnapshotFill.BACKFILL
-        } else {
-            SnapshotFill.SUBSCRIPTION
+        if (started(targets.subscriptionOf(store))) SnapshotFill.BACKFILL else SnapshotFill.SUBSCRIPTION
+
+    /** Whether [subscription] has a checkpoint in a partition of a log group: without any it starts at the beginning. */
+    suspend fun started(subscription: String): Boolean = progress.any { group ->
+        (0 until group.log.partitions).any {
+            group.checkpoints.loadCheckpoint(group.checkpointGroup, subscription, it) != null
         }
+    }
+
+    /** Whether [subscription] has an aggregate parked in a log group's ledger. */
+    suspend fun holdsParked(subscription: String): Boolean {
+        val id = SubscriptionId(context, subscription)
+        return progress.distinctBy { it.ledger }.any { it.ledger.count(id, 1) > 0 }
+    }
+
+    /**
+     * The first generation of [type]'s table in [store], from [from] on, whose backfill never ran: one that did would go
+     * on from its checkpoints, and write nothing before them. A store that was removed with its records, and is made
+     * again, left such checkpoints.
+     */
+    suspend fun freeGeneration(store: String, type: AggregateType, from: Int): Int {
+        var generation = from
+        while (started(nameOf(store, type, generation))) {
+            generation = Math.addExact(generation, 1)
+        }
+        return generation
+    }
 
     /**
      * [type]'s [table] in [store], met not backfilled as the node prepares: its backfill subscription to register when
-     * the record says a backfill fills it; else none, the table marked backfilled at once ([mark]) when the log holds
-     * nothing ([empty]), the store's subscription then starting at a beginning that holds nothing.
+     * the record says a backfill fills it; else none, the table marked backfilled at once ([mark], which answers null
+     * when it may not be) when the log holds nothing ([empty]), the store's subscription then starting at a beginning
+     * that holds nothing.
      */
     suspend fun prepared(
         store: String,
@@ -85,17 +108,19 @@ internal class SnapshotBackfills(
         if (table.fill == SnapshotFill.BACKFILL) {
             val backfill = backfillOf(store, type, table.generation)
             tracked[store to type] = backfill.name
+            // A node activated from standby may have met the table backfilled before it was to be filled again.
+            caughtUp -= store to type
+            heldBack -= store to type
             logger.info {
-                "Backfilling the snapshots of $type in $store from the log's beginning with ${backfill.name}: " +
-                    "$subscription was past it when the table was first claimed."
+                "Backfilling the snapshots of $type in $store with ${backfill.name}: the table does not hold yet all " +
+                    "that $subscription passed."
             }
             return backfill
         }
         tracked[store to type] = subscription
         // Read before this node's runtime starts (the node prepares first): whatever commits afterwards, the
         // subscription the record names writes it from the beginning.
-        if (empty()) {
-            mark()
+        if (empty() && mark() != null) {
             caughtUp += store to type
             logger.info {
                 "The snapshots of $type in $store need no backfill: $subscription writes them from the log's " +
@@ -143,15 +168,14 @@ internal class SnapshotBackfills(
      * told once a table, as the first check that finds it caught up but for them.
      */
     private suspend fun parkedBy(store: String, type: AggregateType, subscription: String): Boolean {
-        val id = SubscriptionId(context, subscription)
-        val parked = progress.distinctBy { it.ledger }.sumOf { it.ledger.count(id, 1) }
-        if (parked > 0 && heldBack.add(store to type)) {
+        val parked = holdsParked(subscription)
+        if (parked && heldBack.add(store to type)) {
             logger.warn {
                 "The snapshots of $type in $store caught up with the log but for the aggregates $subscription parked: " +
                     "the table stays rebuilding until each is retried or skipped."
             }
         }
-        return parked > 0
+        return parked
     }
 
     /** [type]'s table in [store] is read marked backfilled, by this node or another: its backfill here, if any, stops. */
@@ -166,13 +190,12 @@ internal class SnapshotBackfills(
     /** The subscription that fills [type]'s [table] in [store]: the one its record names. */
     private fun fillerOf(store: String, type: AggregateType, table: SnapshotTable): String = when (table.fill) {
         SnapshotFill.SUBSCRIPTION -> targets.subscriptionOf(store)
-        SnapshotFill.BACKFILL -> targets.backfillNameOf(store, type, table.generation)
+        SnapshotFill.BACKFILL -> nameOf(store, type, table.generation)
     }
 
-    private suspend fun hasCheckpoint(group: LogProgress, subscription: String): Boolean =
-        (0 until group.log.partitions).any {
-            group.checkpoints.loadCheckpoint(group.checkpointGroup, subscription, it) != null
-        }
+    /** The name of the subscription that backfills [type]'s target [store] at [generation] ([SnapshotTargets.backfillNameOf]). */
+    fun nameOf(store: String, type: AggregateType, generation: Int): String =
+        targets.backfillNameOf(store, type, generation)
 
     /** The subscription that backfills [type]'s target [store] alone, until it caught up. */
     private fun backfillOf(store: String, type: AggregateType, generation: Int): SnapshotSubscription =
@@ -183,7 +206,7 @@ internal class SnapshotBackfills(
             kernel,
             log,
             codec,
-            name = targets.backfillNameOf(store, type, generation),
+            name = nameOf(store, type, generation),
             answers = { emptySet() },
             active = { (store to it) !in caughtUp },
             writeBatch = options.writeBatch,

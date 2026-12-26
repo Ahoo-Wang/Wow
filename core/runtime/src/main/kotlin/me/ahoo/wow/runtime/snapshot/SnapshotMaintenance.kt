@@ -40,6 +40,7 @@ import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildRequested
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRebuilds
@@ -115,7 +116,11 @@ class SnapshotMaintenance(
         epochOf = { store, type -> epochs.get(store to type) },
         membershipHeld = { membership.held },
     )
-    private val generations = SnapshotGenerations(targets)
+    private val generations = SnapshotGenerations(targets, backfills::freeGeneration)
+
+    /** Which subscription writes which table, in the checkpoints of the default log group, the first one. */
+    private val writers = progress.first().let { SnapshotWriters(it.group, it.checkpoints) }
+    private val refills = SnapshotRefills(targets, progress, writers, backfills)
 
     /** The snapshots the rebuilds write, each from an aggregate's whole log. */
     internal val records = RebuiltSnapshots(kernel, codec, log)
@@ -143,9 +148,19 @@ class SnapshotMaintenance(
     @Volatile
     private var round = 0L
 
-    /** The heads the last round read, with that round; null when it read none. */
+    /**
+     * The heads a round read, and the types a live member of the context lacked just before: its subscriptions pass over
+     * what such a type commits after those heads, too.
+     */
+    private class ReadHeads(
+        val round: Long,
+        val heads: Map<Pair<LogProgress, Int>, Long>,
+        val lacking: Set<AggregateType>,
+    )
+
+    /** The heads the last round read; null when it needed none. */
     @Volatile
-    private var previousHeads: Pair<Long, Map<Pair<LogProgress, Int>, Long>>? = null
+    private var previousHeads: ReadHeads? = null
 
     @Volatile
     private var loop: Job? = null
@@ -201,14 +216,38 @@ class SnapshotMaintenance(
      * Heartbeats this node's model membership once (when owned by this maintenance), claims every target's table at
      * this node's model, and returns backfill subscriptions for targets whose store subscription is already past the
      * log's beginning.
+     *
+     * A node about to join also records which tables its subscriptions write ([SnapshotWriters]), and has those filled
+     * again that no subscription, or another one, wrote until now ([SnapshotRefills]). One on [standby] writes no
+     * snapshot, so records nothing: it prepares again as it is activated.
      */
-    suspend fun prepare(): List<SnapshotSubscription> {
+    suspend fun prepare(standby: Boolean = false): List<SnapshotSubscription> {
         if (ownsMembership) {
             membership.heartbeat()
         }
         val members = membership.members()
+        stored.forEach { (store, types) -> types.forEach { type -> claim(store, type) } }
+        if (!standby) {
+            settleWriters(members)
+        }
         return stored.flatMap { (store, types) ->
             types.mapNotNull { type -> backfillToStart(store, type, members) }
+        }
+    }
+
+    /** Records the tables this node's subscriptions write, each that was not written by them filled again first. */
+    private suspend fun settleWriters(members: List<Member>) {
+        val active = stored.flatMap { (store, types) ->
+            types.map { SnapshotWriter(it, store, store == targets.default) }
+        }
+        val running = members.map { it.node }.filter { it != node }.distinct()
+        writers.settle(active) { writer, otherWrites ->
+            val table = tables.getValue(writer.store to writer.type)
+            val refilled = refills.refilled(writer, otherWrites, table, running)
+            if (refilled != table) {
+                recorded(writer.store, writer.type, refilled)
+                generations.seen(writer.store, writer.type, refilled, round)
+            }
         }
     }
 
@@ -217,7 +256,7 @@ class SnapshotMaintenance(
         type: AggregateType,
         members: List<Member>,
     ): SnapshotSubscription? {
-        val table = claim(store, type)
+        val table = tables.getValue(store to type)
         if (table.backfilled || table.removed) {
             return null
         }
@@ -302,15 +341,25 @@ class SnapshotMaintenance(
         skips.values.forEach { it.refresh() }
         val failures = RoundFailures()
         val catchingUp = catchingUp()
+        // Before the heads: a member that lacks a type and leaves only after they are read passes later entries over.
+        val lacking = if (catchingUp) failures.attempt("the members of its models") { lackedTypes() } else null
         val read = if (catchingUp) failures.attempt("the log's heads") { heads() } else null
         stored.forEach { (store, types) ->
-            types.forEach { type -> failures.attempt("$type in $store") { maintainTable(store, type) } }
+            types.forEach { type -> failures.attempt("$type in $store") { maintainTable(store, type, lacking) } }
         }
         // Heads this run could not read leave the last ones: a table is still checked against those.
-        if (read != null || !catchingUp) {
-            previousHeads = read?.let { round to it }
+        if (!catchingUp) {
+            previousHeads = null
+        } else if (read != null && lacking != null) {
+            previousHeads = ReadHeads(round, read, lacking)
         }
         failures.throwAll()
+    }
+
+    /** The types a live member of the context lacks: its subscriptions pass their entries over. */
+    private suspend fun lackedTypes(): Set<AggregateType> {
+        val members = membership.members()
+        return types.filterTo(HashSet()) { membership.lacks(it, members) }
     }
 
     /** Whether a table is still to be filled, as this node last saw them: only then are the log's heads read. */
@@ -318,7 +367,7 @@ class SnapshotMaintenance(
         types.any { type -> tables[store to type]?.let { it.backfilled || it.removed } != true }
     }
 
-    private suspend fun maintainTable(store: String, type: AggregateType) {
+    private suspend fun maintainTable(store: String, type: AggregateType, lacking: Set<AggregateType>?) {
         val table = claim(store, type)
         if (table.removed) {
             return
@@ -331,13 +380,24 @@ class SnapshotMaintenance(
         }
         val now = tables.getValue(store to type)
         if (now.removed) return
-        if (!now.backfilled) checkBackfill(store, type, now) else backfills.marked(store, type)
+        if (!now.backfilled) checkBackfill(store, type, now, lacking) else backfills.marked(store, type)
     }
 
-    private suspend fun checkBackfill(store: String, type: AggregateType, table: SnapshotTable) {
-        val (read, heads) = previousHeads ?: return
-        if (generations.checkable(store, type, read)) {
-            backfills.check(store, type, table, heads) { markedBackfilled(store, type, table.generation) }
+    /**
+     * Marks [table] backfilled once its filler reached the heads read before, but not while a live member lacks [type],
+     * nor by heads read while one did: the entries it passed over after them only the backfill writes, which the mark
+     * ends. [lacking] is null when this run could not read the members.
+     */
+    private suspend fun checkBackfill(
+        store: String,
+        type: AggregateType,
+        table: SnapshotTable,
+        lacking: Set<AggregateType>?,
+    ) {
+        val read = previousHeads ?: return
+        if (lacking == null || type in lacking || type in read.lacking) return
+        if (generations.checkable(store, type, read.round)) {
+            backfills.check(store, type, table, read.heads) { markedBackfilled(store, type, table.generation) }
         }
     }
 
@@ -393,13 +453,15 @@ class SnapshotMaintenance(
             val table = storeRebuilds.table(type)
             if (table == null) {
                 storeRebuilds.prepare(type)
+                val fill = firstFill(store, type)
                 val first = SnapshotTable(
                     revision = revision,
                     accessSchema = schema,
                     epoch = 1,
                     rebuilding = true,
                     backfilled = false,
-                    fill = backfills.firstFill(store),
+                    fill = fill,
+                    generation = if (fill == SnapshotFill.BACKFILL) backfills.freeGeneration(store, type, 1) else 1,
                 )
                 if (storeRebuilds.replace(type, null, first)) return first
                 return@repeat
@@ -417,6 +479,10 @@ class SnapshotMaintenance(
         }
         return checkNotNull(storeRebuilds.table(type)) { "Snapshot table of $type in $store disappeared during claim." }
     }
+
+    /** Who fills [type]'s first table in [store]: a backfill, too, while a live member lacks the type. */
+    private suspend fun firstFill(store: String, type: AggregateType): SnapshotFill =
+        if (membership.lacks(type, membership.members())) SnapshotFill.BACKFILL else backfills.firstFill(store)
 
     private fun recorded(store: String, type: AggregateType, table: SnapshotTable) {
         epochs.learn(store to type, table.epoch, matchesModel(type, table))
@@ -448,8 +514,9 @@ class SnapshotMaintenance(
     }
 
     /**
-     * Called on [prepare] when the log is empty and the table is filled by its subscription: marks backfilled, and also
-     * seals rebuilding when no pending rows exist and no foreign member is alive.
+     * Called on [prepare] when the log is empty and the table is filled by its subscription: marks backfilled, but not
+     * beside a member that lacks [type], and also seals rebuilding when no pending rows exist and no foreign member is
+     * alive.
      */
     private suspend fun markedEmptyOrBackfilled(
         store: String,
@@ -457,6 +524,7 @@ class SnapshotMaintenance(
         table: SnapshotTable,
         members: List<Member>,
     ): SnapshotTable? {
+        if (membership.lacks(type, members)) return null
         val filled = markedBackfilled(store, type, table.generation) ?: return null
         if (!filled.rebuilding || !matchesModel(type, filled) || membership.foreign(type, members)) {
             return filled

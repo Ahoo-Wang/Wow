@@ -184,9 +184,7 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
                 enterWalks()
             }
             contexts.values.forEach { context ->
-                context.snapshotMaintenance?.prepare()?.forEach { backfill ->
-                    context.logGroups.forEach { it.subscriptions.add(backfill.subscription) }
-                }
+                context.prepareSnapshots(standby)
                 intakes[context]?.takeIf { context in running }?.let { context.intake!!.add(it.subscription) }
             }
             gateway.gate.started = true
@@ -247,6 +245,8 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
             // not refused as their partitions start.
             joining = true
             enterWalks()
+            // Only now does the node write snapshots, tables that others left meanwhile among them (#10376).
+            contexts.values.forEach { it.prepareSnapshots(standby = false) }
             gateway.standby = false
             join()
         } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {

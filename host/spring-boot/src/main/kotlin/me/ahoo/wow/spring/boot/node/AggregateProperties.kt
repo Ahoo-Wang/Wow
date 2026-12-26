@@ -129,8 +129,9 @@ class AggregateSnapshotProperties {
 
     /**
      * The generation of the type's own snapshot table, 1 by default, only raised: raised above its record's, the next
-     * start fills the table again from the beginning of the log, as a new backfill (`<subscription>#<aggregate>@<n>`),
-     * the step for a table removed under its record. A lowered one leaves the record's generation as it is.
+     * start fills the table again from the beginning of the log, as a new backfill
+     * (`wow.snapshot:<store>#<aggregate>@<n>`), the step for a table removed under its record. A lowered one leaves the
+     * record's generation as it is.
      */
     var generation: Int = 1
 }
