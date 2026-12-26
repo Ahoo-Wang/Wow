@@ -13,8 +13,8 @@
 
 package me.ahoo.wow.spring.boot.query
 
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.backend.QueryBindings
 import me.ahoo.wow.query.dataset.AggregateLogPresence
 import me.ahoo.wow.query.dataset.QueryDataset
@@ -51,7 +51,7 @@ internal object HostDatasets {
      */
     fun load(configDirectory: Path, classLoader: ClassLoader): QueryDatasets {
         val files = QueryDatasetFiles(configDirectory, classLoader)
-        val fromDirectory = files.loadDirectory().all.associateBy(QueryDataset::name)
+        val fromDirectory = files.loadDirectory().all.associateBy(QueryDataset::datasetName)
         val fromClasspath = classpathNames(classLoader)
             .distinct()
             .filterNot { it in fromDirectory }
@@ -60,11 +60,14 @@ internal object HostDatasets {
     }
 
     /** The dataset names of the classpath's files, `META-INF/wow/dataset/{context}.{dataset}.json`. */
-    private fun classpathNames(classLoader: ClassLoader): List<AggregateType> =
+    private fun classpathNames(classLoader: ClassLoader): List<DatasetName> =
         PathMatchingResourcePatternResolver(classLoader)
             .getResources("classpath*:${QueryDatasetFiles.CLASSPATH_DIRECTORY}/*${QueryDatasetFiles.EXTENSION}")
-            .mapNotNull { it.filename?.removeSuffix(QueryDatasetFiles.EXTENSION) }
-            .map(QueryDataset::nameOf)
+            .mapNotNull { resource ->
+                resource.filename?.removeSuffix(QueryDatasetFiles.EXTENSION)?.let { stem ->
+                    QueryDatasetFiles.parseFileName(resource.description, stem)
+                }
+            }
 
     /** The dataset backends [classLoader] finds (`ServiceLoader`), by type. */
     fun providers(classLoader: ClassLoader?): List<QueryDatasetProvider> =

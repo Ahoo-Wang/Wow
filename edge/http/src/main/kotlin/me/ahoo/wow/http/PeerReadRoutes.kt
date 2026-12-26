@@ -23,6 +23,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.PlatformRoles
 import me.ahoo.wow.api.caller.TargetScope
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.caller.Authenticator
@@ -45,6 +46,7 @@ import me.ahoo.wow.manifest.QueryRoutes
 import me.ahoo.wow.query.admission.QueryTargets
 import me.ahoo.wow.query.dataset.DatasetQueryGateways
 import me.ahoo.wow.query.dataset.QueryDataset
+import me.ahoo.wow.query.dataset.toAggregateType
 import me.ahoo.wow.query.mask.PayloadMasks
 import me.ahoo.wow.query.policy.QueryOwnership
 import me.ahoo.wow.runtime.admission.CallContext
@@ -271,7 +273,7 @@ private suspend fun notServed(model: String): ServerResponse =
 
 /** The dataset name of [request]'s path, or null when its segments cannot name one (#7789). */
 private fun datasetNameOrNull(request: ServerRequest): AggregateType? = try {
-    AggregateType(request.pathVariable(DATASET_CONTEXT), request.pathVariable(DATASET_NAME))
+    DatasetName.of(request.pathVariable(DATASET_CONTEXT), request.pathVariable(DATASET_NAME)).toAggregateType()
 } catch (_: IllegalArgumentException) {
     null
 }

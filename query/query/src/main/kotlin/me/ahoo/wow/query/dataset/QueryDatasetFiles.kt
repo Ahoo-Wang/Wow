@@ -14,13 +14,13 @@
 package me.ahoo.wow.query.dataset
 
 import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.query.backend.list
+import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.schema.QuerySchemaUnavailableException
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.extension
 import kotlin.io.path.isRegularFile
-import kotlin.io.path.name
 import kotlin.io.path.nameWithoutExtension
 
 /**
@@ -41,17 +41,23 @@ class QueryDatasetFiles @JvmOverloads constructor(
     val directory: Path = configDirectory.resolve(WOW_DIRECTORY).resolve(DATASET_DIRECTORY)
 
     /** The dataset [name] declares in its file. */
-    fun load(name: AggregateType): QueryDataset {
-        val key = "${name.context}.${name.name}"
-        requireFileKey(key)
+    fun load(name: DatasetName): QueryDataset {
+        val key = name.toString()
         val file = directory.resolve("$key$EXTENSION")
-        if (file.isRegularFile()) return read(file.toString(), name) { Files.readString(file) }
+        if (file.isRegularFile()) return read(file.toString(), name.toAggregateType()) { Files.readString(file) }
         val resources = classLoader.getResources("$CLASSPATH_DIRECTORY/$key$EXTENSION").toList()
         require(resources.size <= 1) { "Dataset [$key] is declared more than once: $resources." }
         val resource = resources.singleOrNull()
             ?: throw QuerySchemaUnavailableException("Dataset [$key] has no declaration file.")
-        return read(resource.toExternalForm(), name) { resource.readText() }
+        return read(resource.toExternalForm(), name.toAggregateType()) { resource.readText() }
     }
+
+    /** The dataset [name] declares in its file. */
+    fun load(name: AggregateType): QueryDataset = load(DatasetName.of(name.context, name.name))
+
+    /** The datasets of [names], each [load]ed. */
+    @JvmName("loadAllByDatasetName")
+    fun loadAll(names: Collection<DatasetName>): QueryDatasets = QueryDatasets(names.map(::load))
 
     /** The datasets of [names], each [load]ed. */
     fun loadAll(names: Collection<AggregateType>): QueryDatasets = QueryDatasets(names.map(::load))
@@ -61,8 +67,8 @@ class QueryDatasetFiles @JvmOverloads constructor(
         if (!Files.isDirectory(directory)) return QueryDatasets()
         val names = Files.list(directory).use { files ->
             files.filter { it.isRegularFile() && it.extension == EXTENSION.removePrefix(".") }
-                .map { QueryDataset.nameOf(it.nameWithoutExtension) }
-                .sorted(compareBy(AggregateType::toString))
+                .map { parseFileName(it.toString(), it.nameWithoutExtension) }
+                .sorted(compareBy(DatasetName::toString))
                 .toList()
         }
         return loadAll(names)
@@ -76,14 +82,22 @@ class QueryDatasetFiles @JvmOverloads constructor(
         throw QuerySchemaUnavailableException("Unable to read dataset [$location].", error)
     }
 
-    private fun requireFileKey(key: String) {
-        require('/' !in key && '\\' !in key && Path.of(key).name == key) { "Dataset name [$key] is not a file name." }
-    }
-
     companion object {
         const val WOW_DIRECTORY = "wow"
         const val DATASET_DIRECTORY = "dataset"
         const val CLASSPATH_DIRECTORY = "META-INF/wow/dataset"
         const val EXTENSION = ".json"
+
+        /** Parses the [stem] of dataset file [location] into a [DatasetName], saying what to rename on refusal. */
+        @InternalWowApi
+        fun parseFileName(location: String, stem: String): DatasetName = try {
+            DatasetName.parse(stem)
+        } catch (error: IllegalArgumentException) {
+            throw IllegalArgumentException(
+                "Dataset file [$location] has an invalid name: ${error.message} " +
+                    "Rename the file to {context}.{dataset}$EXTENSION using valid context and dataset names.",
+                error,
+            )
+        }
     }
 }

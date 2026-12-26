@@ -30,6 +30,7 @@ import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.client.EndpointResolver
 import me.ahoo.wow.client.WowClient
+import me.ahoo.wow.http.caller.CallPermits
 import me.ahoo.wow.http.caller.DeclaredServices
 import me.ahoo.wow.http.internal.InternalServer
 import me.ahoo.wow.http.query.HttpQueries
@@ -350,8 +351,18 @@ class DatasetRoutesTest {
         node.get("/wow/dataset/shop/none/query", "alice").assertQueryProblem(404, notFound)
         node.query("""{"kind":"count","filter":{"op":"match-all"}}""", path = REGIONS).assertQueryProblem(404, notFound)
         node.get(REGIONS, "alice").assertQueryProblem(404, notFound)
-        // A path whose context or name is no aggregate type's names no dataset either.
-        node.get("/wow/dataset/shop/-/query", "alice").assertQueryProblem(404, notFound)
+        // A path whose context or name DatasetName refuses is stopped at the route (`noDataset`), not lookup.
+        listOf("/wow/dataset/shop/-/query", "/wow/dataset/shop.v2/sales/query", "/wow/dataset/shop/1sales/query")
+            .forEach { invalidPath ->
+                node.get(invalidPath, "alice").let { refused ->
+                    refused.assertQueryProblem(404, notFound)
+                    refused.body!!["detail"].asString().assert().isEqualTo("No dataset at $invalidPath.")
+                }
+                node.query("""{"kind":"count","filter":{"op":"match-all"}}""", path = invalidPath).let { refused ->
+                    refused.assertQueryProblem(404, notFound)
+                    refused.body!!["detail"].asString().assert().isEqualTo("No dataset at $invalidPath.")
+                }
+            }
         val platform = mapOf(WowHeaders.SCOPE to "tenant=\"(0)\", owner=?0, space=?0", "X-Admin" to "yes")
         node.query("""{"kind":"count","filter":{"op":"match-all"}}""", path = REGIONS, headers = platform)
             .body!!["count"].asLong().assert().isEqualTo(1)
@@ -496,6 +507,46 @@ class DatasetRoutesTest {
                 refused.status.assert().isEqualTo(400)
                 refused.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.QUERY_INVALID)
             }
+    }
+
+    @Test
+    fun `peer read dataset routes should answer 404 for names DatasetName refuses even under read permits`() {
+        val services = DeclaredServices.resolver(TENANT)
+        val permits = CallPermits(emptyMap(), mapOf(SERVICE to listOf("shop.sales")))
+        val client = WebTestClient.bindToRouterFunction(
+            peerReadRoutes(node.manifest, node.gateway, services, node.httpQueries, permits = permits),
+        ).build()
+        val call = CallHeaders.format(CallContext.of("c", TENANT, Scope("alice"), Causation("c", "c")))
+        val body = """{"kind":"list","filter":{"op":"match-all"}}"""
+        // Control: a valid but unpermitted dataset name is refused 403 by CallPermits.
+        client.get().uri("/wow/dataset/shop/other/query")
+            .header(WowHeaders.SERVICE, SERVICE)
+            .header(WowHeaders.CALL, call)
+            .answer().let { refused ->
+                refused.status.assert().isEqualTo(403)
+                refused.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+            }
+        // Invalid DatasetName segments skip permit lookup (model == null) and answer 404 at the route.
+        listOf("/wow/dataset/shop.v2/sales/query", "/wow/dataset/shop/1sales/query").forEach { invalidPath ->
+            client.post().uri(invalidPath)
+                .header(WowHeaders.SERVICE, SERVICE)
+                .header(WowHeaders.CALL, call)
+                .header("Content-Type", "application/json")
+                .bodyValue(body)
+                .answer().let { notFound ->
+                    notFound.status.assert().isEqualTo(404)
+                    notFound.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.QUERY_DATASET_NOT_FOUND)
+                    notFound.body["detail"].asString().assert().isEqualTo("No dataset at $invalidPath.")
+                }
+            client.get().uri(invalidPath)
+                .header(WowHeaders.SERVICE, SERVICE)
+                .header(WowHeaders.CALL, call)
+                .answer().let { notFound ->
+                    notFound.status.assert().isEqualTo(404)
+                    notFound.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.QUERY_DATASET_NOT_FOUND)
+                    notFound.body["detail"].asString().assert().isEqualTo("No dataset at $invalidPath.")
+                }
+        }
     }
 
     private companion object {

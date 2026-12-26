@@ -29,8 +29,8 @@ private fun requireQuerySchemaIdentifier(key: String, value: String) {
 }
 
 /**
- * A read model a query runs against: [SNAPSHOT], a [DATASET] ([QueryDataset][me.ahoo.wow.query.dataset.QueryDataset]), or a custom model. The `events` model of an
- * aggregate's log is not a record set a backend filters freely, so it is not one of these.
+ * A read model a query runs against: [SNAPSHOT], [EVENTS], or a [DATASET]
+ * ([QueryDataset][me.ahoo.wow.query.dataset.QueryDataset]).
  */
 @Poko
 class QueryModel @InternalWowApi constructor(
@@ -54,10 +54,6 @@ class QueryModel @InternalWowApi constructor(
          * one version, its events under `events`.
          */
         val EVENTS = QueryModel("events")
-
-        /** The model named [value], a built-in or a custom one, spelled lower-kebab. */
-        @JvmStatic
-        fun of(value: String): QueryModel = QueryModel(value)
     }
 }
 

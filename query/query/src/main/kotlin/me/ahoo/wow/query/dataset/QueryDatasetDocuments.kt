@@ -345,7 +345,7 @@ private fun accessOf(access: JsonNode): QueryDatasetAccess {
     val id = requireNotNull(access.fieldOf(QueryDatasetProperties.ID)) {
         "Dataset [$path.${QueryDatasetProperties.ID}] must name the column of the aggregate id."
     }
-    return QueryDatasetAccess(QueryDataset.nameOf(aggregate), id)
+    return QueryDatasetAccess(parseAggregateType(aggregate), id)
 }
 
 private fun ObjectNode.fieldOf(name: String): QueryField<*>? = get(name)?.let {

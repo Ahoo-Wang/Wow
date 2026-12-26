@@ -217,6 +217,41 @@ class HostDatasetQueryTest {
     }
 
     @Test
+    fun `a dataset file whose name DatasetName refuses should stop the start and say what to change`(
+        @TempDir root: Path,
+    ) {
+        val config = root.resolve("config")
+        writeDataset(
+            config.resolve("wow/dataset"),
+            "shop.v2.sales",
+            """{ "scope": { "tenant": "t" }, "fields": { "t": {} } }""",
+        )
+        val failure = assertThrows<Exception> {
+            startHost("wow.query.dataset.config-directory" to config.toString()).close()
+        }
+        val causes = generateSequence<Throwable>(failure) { it.cause }.toList()
+        causes.mapNotNull { it.message }.joinToString("\n").assert()
+            .contains("shop.v2.sales.json")
+            .contains("{context}.{dataset}.json")
+            .contains("Rename")
+
+        val classpath = root.resolve("classpath")
+        writeDataset(
+            classpath.resolve("META-INF/wow/dataset"),
+            "shop.v2.sales",
+            """{ "scope": { "tenant": "t" }, "fields": { "t": {} } }""",
+        )
+        URLClassLoader(arrayOf(classpath.toUri().toURL()), null).use { loader ->
+            assertThrows<IllegalArgumentException> {
+                HostDatasets.load(root.resolve("empty"), loader)
+            }.message.assert()
+                .contains("shop.v2.sales.json")
+                .contains("{context}.{dataset}.json")
+                .contains("Rename")
+        }
+    }
+
+    @Test
     fun `a dataset that leaves should be forgotten by the dataset bindings`() {
         var bindings = 0
         val storage = InMemoryDatasetStorage()

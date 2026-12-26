@@ -17,6 +17,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.Poko
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelProfile
 import me.ahoo.wow.query.schema.QuerySchemaContext
@@ -114,6 +115,7 @@ class QueryDatasets(datasets: Collection<QueryDataset> = emptyList()) {
     private val lineageResolved = AtomicBoolean(false)
 
     init {
+        datasets.forEach { DatasetName.of(it.name.context, it.name.name) }
         require(byName.size == datasets.size) { "Datasets must have unique names: ${datasets.map { it.name }}." }
     }
 
@@ -121,6 +123,8 @@ class QueryDatasets(datasets: Collection<QueryDataset> = emptyList()) {
         get() = byName.values
 
     operator fun get(name: AggregateType): QueryDataset? = byName[name]
+
+    operator fun get(name: DatasetName): QueryDataset? = byName[name.toAggregateType()]
 
     /**
      * Follows every later change; the datasets already here are [all]. Returns an [AutoCloseable] handle whose
@@ -153,6 +157,9 @@ class QueryDatasets(datasets: Collection<QueryDataset> = emptyList()) {
     fun put(dataset: QueryDataset) = mutate(dataset) { resolved ->
         byName[dataset.name]?.let { QueryDatasetChange.Replaced(it, resolved) } ?: QueryDatasetChange.Added(resolved)
     }
+
+    /** Removes the dataset of [name]; `false` when there is none. */
+    fun remove(name: DatasetName): Boolean = remove(name.toAggregateType())
 
     /** Removes the dataset of [name]; `false` when there is none. */
     fun remove(name: AggregateType): Boolean {
@@ -213,6 +220,7 @@ class QueryDatasets(datasets: Collection<QueryDataset> = emptyList()) {
      */
     private inline fun mutate(dataset: QueryDataset, buildChange: (QueryDataset) -> QueryDatasetChange) {
         check(this !== NONE) { "QueryDatasets.NONE never changes." }
+        DatasetName.of(dataset.name.context, dataset.name.name)
         while (true) {
             val resolver = lineage
             val resolved = resolver(dataset)
