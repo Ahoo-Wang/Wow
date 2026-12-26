@@ -694,7 +694,10 @@ class AnySetterValuesTest {
     ) {
         override fun serialize(value: CustomWrittenPropConverter, gen: JsonGenerator, ctxt: SerializationContext) {
             gen.writeStartObject()
-            gen.writeStringProperty("tag", value.tag)
+            gen.writeName("tag")
+            gen.writeStartObject()
+            gen.writeStringProperty("id", value.tag)
+            gen.writeEndObject()
             gen.writeEndObject()
         }
     }
@@ -727,6 +730,10 @@ class AnySetterValuesTest {
     ) {
         override fun serialize(value: CustomWrittenDeserializeAs, gen: JsonGenerator, ctxt: SerializationContext) {
             gen.writeStartObject()
+            gen.writeName("holder")
+            gen.writeStartObject()
+            gen.writeStringProperty("id", (value.holder as? NotedByParam)?.id ?: value.holder.toString())
+            gen.writeEndObject()
             gen.writeEndObject()
         }
     }
@@ -749,7 +756,7 @@ class AnySetterValuesTest {
     @JsonSerialize(using = CustomWrittenIgnoredSer::class)
     @JsonIgnoreProperties("hidden")
     class CustomWrittenIgnoredAndComputed(val id: String) {
-        var hidden: NotedByParam? = null
+        fun setHidden(@Suppress("UNUSED_PARAMETER") hidden: NotedByParam?) = Unit
         val computed: NotedByParam
             get() = NotedByParam(id)
     }
@@ -760,6 +767,7 @@ class AnySetterValuesTest {
     class GrowingLoopSer : StdSerializer<GrowingLoop<*>>(GrowingLoop::class.java) {
         override fun serialize(value: GrowingLoop<*>, gen: JsonGenerator, ctxt: SerializationContext) {
             gen.writeStartObject()
+            value.value?.let { gen.writePOJOProperty("value", it) }
             gen.writeEndObject()
         }
     }

@@ -392,7 +392,15 @@ class UnsignedValueClassesTest {
     data class JsonValueNullableDuration(@get:JsonValue val span: Duration?)
 
     @JsonSerialize(using = ToStringSerializer::class)
-    class JsonValueCustomSerialized(@get:JsonValue val code: UInt)
+    data class JsonValueCustomSerialized(@get:JsonValue val code: UInt) {
+        override fun toString(): String = code.toString()
+
+        companion object {
+            @JvmStatic
+            @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+            fun of(raw: String): JsonValueCustomSerialized = JsonValueCustomSerialized(raw.toUInt())
+        }
+    }
 
     class JsonValueDisabled(@get:JsonValue(false) val code: UInt, val label: String)
 

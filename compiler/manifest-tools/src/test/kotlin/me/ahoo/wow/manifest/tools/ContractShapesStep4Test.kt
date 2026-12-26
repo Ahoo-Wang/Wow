@@ -296,8 +296,13 @@ data class S4HoldsPropDupListed(
 
 class S4CustomDupHolderDeserializer : ValueDeserializer<S4CustomDupHolder>() {
     override fun deserialize(p: JsonParser, ctxt: DeserializationContext): S4CustomDupHolder {
-        p.skipChildren()
-        return S4CustomDupHolder(S4DupSealedCardA("4242"))
+        val pay = ctxt.readTree(p).path("payment")
+        val payment: S4DupSealedBase = if (pay.has("number")) {
+            S4DupSealedCardB(pay.path("number").stringValue(""))
+        } else {
+            S4DupSealedCardA(pay.path("last4").stringValue(""))
+        }
+        return S4CustomDupHolder(payment)
     }
 }
 
@@ -323,8 +328,12 @@ data class S4CustomDupContentPropHolder(
 
 class S4CustomTypedDupPropDeserializer : ValueDeserializer<S4DupSealedBase>() {
     override fun deserialize(p: JsonParser, ctxt: DeserializationContext): S4DupSealedBase {
-        p.skipChildren()
-        return S4DupSealedCardA("4242")
+        val tree = ctxt.readTree(p)
+        return if (tree.has("number")) {
+            S4DupSealedCardB(tree.path("number").stringValue(""))
+        } else {
+            S4DupSealedCardA(tree.path("last4").stringValue(""))
+        }
     }
 
     override fun deserializeWithType(
@@ -341,8 +350,12 @@ data class S4CustomTypedDupPropHolder(
 
 class S4CustomDupBaseDeserializer : ValueDeserializer<S4CustomDupBase>() {
     override fun deserialize(p: JsonParser, ctxt: DeserializationContext): S4CustomDupBase {
-        p.skipChildren()
-        return S4CustomDupBaseA("4242")
+        val tree = ctxt.readTree(p)
+        return if (tree.has("number")) {
+            S4CustomDupBaseB(tree.path("number").stringValue(""))
+        } else {
+            S4CustomDupBaseA(tree.path("last4").stringValue(""))
+        }
     }
 }
 
@@ -409,8 +422,12 @@ data class S4HoldsResetBadBase(val value: S4ResetBadBase)
 
 class S4TypedDupBaseDeserializer : ValueDeserializer<S4TypedDupBase>() {
     override fun deserialize(p: JsonParser, ctxt: DeserializationContext): S4TypedDupBase {
-        p.skipChildren()
-        return S4TypedDupBaseA("4242")
+        val tree = ctxt.readTree(p)
+        return if (tree.has("number")) {
+            S4TypedDupBaseB(tree.path("number").stringValue(""))
+        } else {
+            S4TypedDupBaseA(tree.path("last4").stringValue(""))
+        }
     }
 
     override fun deserializeWithType(
@@ -449,17 +466,13 @@ data class S4HoldsIntermediateDup(val payment: S4IntermediateDupBase)
 
 // R1-1: colliding subtypes with different custom readers, different converters, or base+override mismatch.
 class S4DiffCustomADes : ValueDeserializer<S4DiffCustomA>() {
-    override fun deserialize(p: JsonParser, ctxt: DeserializationContext): S4DiffCustomA {
-        p.skipChildren()
-        return S4DiffCustomA("a")
-    }
+    override fun deserialize(p: JsonParser, ctxt: DeserializationContext): S4DiffCustomA =
+        S4DiffCustomA(ctxt.readTree(p).path("a").stringValue(""))
 }
 
 class S4DiffCustomBDes : ValueDeserializer<S4DiffCustomB>() {
-    override fun deserialize(p: JsonParser, ctxt: DeserializationContext): S4DiffCustomB {
-        p.skipChildren()
-        return S4DiffCustomB("b")
-    }
+    override fun deserialize(p: JsonParser, ctxt: DeserializationContext): S4DiffCustomB =
+        S4DiffCustomB(ctxt.readTree(p).path("b").stringValue(""))
 }
 
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
@@ -476,11 +489,11 @@ data class S4DiffCustomB(val b: String) : S4DiffCustomBase
 data class S4HoldsDiffCustom(val payment: S4DiffCustomBase)
 
 class S4DiffConvAIn : StdConverter<Map<String, Any?>, S4DiffConvA>() {
-    override fun convert(value: Map<String, Any?>): S4DiffConvA = S4DiffConvA("a")
+    override fun convert(value: Map<String, Any?>): S4DiffConvA = S4DiffConvA(value["a"]?.toString().orEmpty())
 }
 
 class S4DiffConvBIn : StdConverter<Map<String, Any?>, S4DiffConvB>() {
-    override fun convert(value: Map<String, Any?>): S4DiffConvB = S4DiffConvB("b")
+    override fun convert(value: Map<String, Any?>): S4DiffConvB = S4DiffConvB(value["b"]?.toString().orEmpty())
 }
 
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
@@ -497,17 +510,13 @@ data class S4DiffConvB(val b: String) : S4DiffConvBase
 data class S4HoldsDiffConv(val payment: S4DiffConvBase)
 
 class S4MixedBaseDes : ValueDeserializer<S4MixedCustomBase>() {
-    override fun deserialize(p: JsonParser, ctxt: DeserializationContext): S4MixedCustomBase {
-        p.skipChildren()
-        return S4MixedInherit("a")
-    }
+    override fun deserialize(p: JsonParser, ctxt: DeserializationContext): S4MixedCustomBase =
+        S4MixedInherit(ctxt.readTree(p).path("a").stringValue(""))
 }
 
 class S4MixedOverrideDes : ValueDeserializer<S4MixedOverride>() {
-    override fun deserialize(p: JsonParser, ctxt: DeserializationContext): S4MixedOverride {
-        p.skipChildren()
-        return S4MixedOverride("b")
-    }
+    override fun deserialize(p: JsonParser, ctxt: DeserializationContext): S4MixedOverride =
+        S4MixedOverride(ctxt.readTree(p).path("b").stringValue(""))
 }
 
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
@@ -534,7 +543,11 @@ data class S4HoldsConvertedPayList(
 )
 
 class S4MapToPayConverter : StdConverter<Map<String, Any?>, S4DupSealedBase>() {
-    override fun convert(value: Map<String, Any?>): S4DupSealedBase = S4DupSealedCardA("4242")
+    override fun convert(value: Map<String, Any?>): S4DupSealedBase = if (value.containsKey("number")) {
+        S4DupSealedCardB(value["number"]?.toString().orEmpty())
+    } else {
+        S4DupSealedCardA(value["last4"]?.toString().orEmpty())
+    }
 }
 
 data class S4HoldsConvertedPayFromMap(
