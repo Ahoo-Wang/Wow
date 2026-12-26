@@ -78,8 +78,11 @@ class ViewStoreServerTest {
             serviceRoutes(manifest).assert().containsExactlyInAnyOrder(
                 "systemViews GET /view-store/system-views",
                 "view GET /view-store/views/{id}",
+                "capabilities GET /view-store/capabilities",
             )
             serviceRoutes(baseline).assert().isEqualTo(serviceRoutes(manifest))
+            val openapi = store.get("/wow/openapi", Who.user("a")).assertOk().json
+            openapi["paths"].has("/view-store/capabilities").assert().isTrue()
         }
     }
 

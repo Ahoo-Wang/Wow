@@ -26,36 +26,81 @@ object ConfigurationReaderRules {
      */
     fun wowKeyReaders(repositoryRoot: File, allowed: Map<String, String> = emptyMap()): List<String> {
         val sources = ArchitectureRules.productionSources(repositoryRoot)
-        // A constant counts in its own file, or qualified by the class of the file that declares it.
-        val qualified = sources.flatMap { file ->
-            WOW_CONSTANT.findAll(file.readText()).map { "${file.nameWithoutExtension}.${it.groupValues[1]}" }.toList()
-        }
+        val qualified = qualifiedConstants(sources)
         return sources.flatMap { file ->
             val path = file.relativeTo(repositoryRoot).invariantSeparatorsPath
             if (path in allowed) return@flatMap emptyList()
-            val text = file.readText()
-            val own = WOW_CONSTANT.findAll(text).map { it.groupValues[1] }.toList()
-            val names = (own + qualified).map { Regex.escape(it) }
-            val constantRead = names.takeIf { it.isNotEmpty() }
-                ?.let { Regex("(?<![\\w.])(" + it.joinToString("|") + ")\\b") }
-            val parameters = FUNCTION_PARAMETERS.findAll(text).flatMap { STRING_PARAMETER.findAll(it.groupValues[1]) }
-                .map { Regex.escape(it.groupValues[1]) }.toSet()
-            val parameterRead = parameters.takeIf { it.isNotEmpty() }
-                ?.let {
-                    Regex(
-                        ENVIRONMENT_READ.pattern.let { read -> "(?:$read)\\s*(" + it.joinToString("|") + ")\\b" }
-                    )
+            wowKeyReadersIn(file, path, qualified)
+        }
+    }
+
+    /** A constant counts in its own file, or qualified by the file name or any type declared in that file. */
+    private fun qualifiedConstants(sources: List<File>): List<String> = sources.flatMap { file ->
+        val text = file.readText()
+        val consts = WOW_CONSTANT.findAll(text).map { it.groupValues[1] }.toList()
+        if (consts.isEmpty()) return@flatMap emptyList()
+        val types = DECLARING_TYPE.findAll(text).mapTo(linkedSetOf(file.nameWithoutExtension)) { it.groupValues[1] }
+        types.flatMap { type -> consts.map { name -> "$type.$name" } }
+    }
+
+    private fun wowKeyReadersIn(file: File, path: String, qualified: List<String>): List<String> {
+        val text = file.readText()
+        val own = WOW_CONSTANT.findAll(text).map { it.groupValues[1] }.toList()
+        val names = (own + qualified).map { Regex.escape(it) }
+        val constantRead = names.takeIf { it.isNotEmpty() }
+            ?.let { Regex("(?<![\\w.])(" + it.joinToString("|") + ")\\b") }
+        val parameters = FUNCTION_PARAMETERS.findAll(text).flatMap { STRING_PARAMETER.findAll(it.groupValues[1]) }
+            .map { Regex.escape(it.groupValues[1]) }.toSet()
+        val parameterRead = parameters.takeIf { it.isNotEmpty() }
+            ?.let {
+                Regex(
+                    ENVIRONMENT_READ.pattern.let { read -> "(?:$read)\\s*(" + it.joinToString("|") + ")\\b" }
+                )
+            }
+        val lines = text.lines()
+        return lines.mapIndexedNotNull { index, line ->
+            val code = line.substringBefore("//").trim()
+            if (isWowKeyRead(lines, index, code, constantRead, parameterRead)) "$path:${index + 1}: $code" else null
+        }
+    }
+
+    private fun isWowKeyRead(
+        lines: List<String>,
+        index: Int,
+        code: String,
+        constantRead: Regex?,
+        parameterRead: Regex?,
+    ): Boolean {
+        if (code.contains("${'$'}{wow.") && !code.startsWith("*")) return true
+        val match = ENVIRONMENT_READ.find(code) ?: return false
+        if (code.contains("System.getProperty") || code.contains("WowPropertiesBinder.bind")) return false
+        val prev = if (index > 0) lines[index - 1].substringBefore("//").trim() else ""
+        val call = joinCall(lines, index, code, match.range.first)
+        return call.contains("\"wow.") || constantRead?.containsMatchIn(call) == true ||
+            parameterRead?.containsMatchIn(call) == true && ENVIRONMENT_RECEIVER.containsMatchIn("$prev $call")
+    }
+
+    /** Joins [lines] from [start] until the call opening at [callStart] in [firstLine] closes (at most 6 lines). */
+    private fun joinCall(lines: List<String>, start: Int, firstLine: String, callStart: Int): String {
+        val out = StringBuilder()
+        var depth = 0
+        var seenOpen = false
+        for (i in start until minOf(lines.size, start + MAX_CALL_LINES)) {
+            val part = if (i == start) firstLine else lines[i].substringBefore("//").trim()
+            if (out.isNotEmpty()) out.append(' ')
+            out.append(part)
+            val scanFrom = if (i == start) callStart else 0
+            for (j in scanFrom until part.length) {
+                val ch = part[j]
+                if (ch == '(') {
+                    depth++
+                    seenOpen = true
+                } else if (ch == ')' && seenOpen && --depth == 0) {
+                    return out.toString()
                 }
-            text.lines().mapIndexedNotNull { index, line ->
-                val code = line.substringBefore("//").trim()
-                val reads = ENVIRONMENT_READ.containsMatchIn(code) && !code.contains("System.getProperty") &&
-                    (
-                        code.contains("\"wow.") || constantRead?.containsMatchIn(code) == true ||
-                            parameterRead?.containsMatchIn(code) == true && ENVIRONMENT_RECEIVER.containsMatchIn(code)
-                        )
-                if (reads || code.contains("${'$'}{wow.") && !code.startsWith("*")) "$path:${index + 1}: $code" else null
             }
         }
+        return out.toString()
     }
 
     /** The paths of [allowed] that no longer read a `wow.*` key past its bean, so their entries are stale. */
@@ -114,6 +159,8 @@ object ConfigurationReaderRules {
     )
 
     private val WOW_CONSTANT = Regex("const val (\\w+)\\s*(?::\\s*String)?\\s*=\\s*\"wow\\.")
+    private val DECLARING_TYPE = Regex("\\b(?:object|class|interface)\\s+(\\w+)")
+    private const val MAX_CALL_LINES = 6
     private val ENVIRONMENT_READ =
         Regex("\\.(getProperty|getRequiredProperty|containsProperty|bind|bindOrCreate)\\(|\\bgetProperty\\(")
 

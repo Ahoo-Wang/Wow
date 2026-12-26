@@ -171,8 +171,6 @@ export class WowViewStore implements ViewStore {
   /** The caller's preferences; see `Preferences`. */
   private readonly preferences: Preferences;
   private readonly routes: ViewStoreRoutes;
-  private readonly fetcher: Fetcher;
-  private readonly basePath: string | undefined;
   /** Where each view was last seen, by id. */
   private readonly places = new Remembered<Place>(REMEMBERED_PLACES);
   /**
@@ -204,8 +202,6 @@ export class WowViewStore implements ViewStore {
     this.states = new ViewStateClient(client);
     this.preferences = new Preferences(client);
     this.routes = new ViewStoreRoutes(client);
-    this.fetcher = client.fetcher!;
-    this.basePath = client.basePath;
     this.writes = new ViewWrites({
       states: this.states,
       places: this.places,
@@ -230,7 +226,7 @@ export class WowViewStore implements ViewStore {
    * without throwing when the server answers `404` or `501`.
    */
   capabilities(options: ReadOptions = {}): Promise<ViewStoreCapabilities> {
-    return probeCapabilities(this.fetcher, this.basePath, options);
+    return probeCapabilities(this.routes, options);
   }
 
   /**
