@@ -127,7 +127,7 @@ internal class OpenApiPaths(
                 "responses" to obj(
                     "200" to obj(
                         "description" to "The datasets the caller sees; its ETag is a digest of the response.",
-                        "headers" to tagged(rebuilt = false),
+                        "headers" to tagged(freshness = false),
                         "content" to json(schemaRef(WowSchemas.DATASET_LIST)),
                     ),
                     "304" to notModified("Not Modified: the dataset list is still the one If-None-Match names."),
@@ -147,10 +147,9 @@ internal class OpenApiPaths(
                 type("object"),
                 parameters,
                 dataset = true,
-                rebuilt = true,
             ),
         )
-        add(GET, path, describe("wow.dataset.describe", null, parameters, dataset = true, rebuilt = true))
+        add(GET, path, describe("wow.dataset.describe", null, parameters, dataset = true))
     }
 
     /**
@@ -287,7 +286,7 @@ internal class OpenApiPaths(
                 "responses" to obj(
                     "200" to obj(
                         "description" to "The state; its ETag is its version and a digest of the body (`\"3-<digest>\"`).",
-                        "headers" to tagged(rebuilt = false),
+                        "headers" to tagged(freshness = false),
                         "content" to json(view),
                     ),
                     "304" to notModified("Not Modified: the state is still the one If-None-Match names."),
@@ -329,11 +328,9 @@ internal class OpenApiPaths(
         } ?: return
         val operationId = "$tag.${query.model}"
         query.routes.forEach { route ->
-            // The snapshots' answers say whether they are being rebuilt.
-            val rebuilt = query.model == QueryRoutes.SNAPSHOT
             val describing = route.method.equals(QueryRoutes.GET, ignoreCase = true)
             val operation = if (describing) {
-                describe("$operationId.describe", tag, emptyList(), dataset = false, rebuilt = rebuilt)
+                describe("$operationId.describe", tag, emptyList(), dataset = false)
             } else {
                 query(
                     "$operationId.query",
@@ -342,7 +339,6 @@ internal class OpenApiPaths(
                     record,
                     emptyList(),
                     dataset = false,
-                    rebuilt = rebuilt,
                 )
             }
             add(route.method, route.path, operation, scoped = !describing)
@@ -356,7 +352,6 @@ internal class OpenApiPaths(
         record: Map<String, Any?>,
         pathParameters: List<String>,
         dataset: Boolean,
-        rebuilt: Boolean = false,
     ): Map<String, Any?> {
         val kinds = listOf(
             refined(WowSchemas.LIST_RESULT, "list" to array(record)),
@@ -385,7 +380,7 @@ internal class OpenApiPaths(
             "responses" to obj(
                 "200" to obj(
                     "description" to "The query's answer, by its kind.",
-                    "headers" to rebuilding(rebuilt),
+                    "headers" to freshnessHeader(),
                     "content" to json(obj("anyOf" to kinds)) + events(
                         listOf(Http.ROW_EVENT, Http.END_EVENT, Http.ERROR_EVENT),
                         record,
@@ -405,15 +400,14 @@ internal class OpenApiPaths(
     }
 
     /**
-     * The descriptor of a model or a [dataset], whose caller a dataset's reads in the scope `Wow-Scope` names; with
-     * [rebuilt], its answers say whether the snapshots are being rebuilt or a cold-start dataset table is catching up.
+     * The descriptor of a model or a [dataset], whose caller a dataset's reads in the scope `Wow-Scope` names; every
+     * query model and dataset descriptor carries `Wow-Freshness` on both `200` and `304`.
      */
     private fun describe(
         operationId: String,
         tag: String?,
         pathParameters: List<String>,
         dataset: Boolean,
-        rebuilt: Boolean = false,
     ): Map<String, Any?> = obj(
         "tags" to listOf(tag ?: ManifestOpenApi.FRAMEWORK_TAG),
         "summary" to "The model's capability descriptor",
@@ -425,10 +419,13 @@ internal class OpenApiPaths(
         "responses" to obj(
             "200" to obj(
                 "description" to "The descriptor, its version as the ETag.",
-                "headers" to tagged(rebuilt),
+                "headers" to tagged(freshness = true),
                 "content" to json(schemaRef(WowSchemas.QUERY_DESCRIPTOR)),
             ),
-            "304" to notModified("Not Modified: the descriptor is at the version If-None-Match names.", rebuilt),
+            "304" to notModified(
+                "Not Modified: the descriptor is at the version If-None-Match names.",
+                freshness = true,
+            ),
         ) + errors.of(
             if (dataset) "dataset-descriptor" else "descriptor",
             if (dataset) ErrorResponses.DATASET_DESCRIPTOR else ErrorResponses.DESCRIPTOR,
@@ -437,24 +434,24 @@ internal class OpenApiPaths(
     )
 
     /**
-     * A 304 of [description], with the `ETag` it was answered for and its `Cache-Control` (and `Wow-Rebuilding` when
-     * [rebuilt]).
+     * A 304 of [description], with the `ETag` it was answered for and its `Cache-Control` (and `Wow-Freshness` when
+     * [freshness]).
      */
-    private fun notModified(description: String, rebuilt: Boolean = false): Map<String, Any?> =
-        obj("description" to description, "headers" to tagged(rebuilt))
+    private fun notModified(description: String, freshness: Boolean = false): Map<String, Any?> =
+        obj("description" to description, "headers" to tagged(freshness))
 
     /**
-     * The headers of a tagged answer: its `ETag`, its `Cache-Control` (the caller's alone), and `Wow-Rebuilding` of a
-     * snapshot or dataset model's ([rebuilt]).
+     * The headers of a tagged answer: its `ETag`, its `Cache-Control` (the caller's alone), and `Wow-Freshness` on a
+     * query model or dataset descriptor ([freshness]).
      */
-    private fun tagged(rebuilt: Boolean): Map<String, Any?> = obj(
+    private fun tagged(freshness: Boolean): Map<String, Any?> = obj(
         Http.ETAG_HEADER to Json.ref(Json.HEADERS, Http.ETAG_HEADER),
         Http.CACHE_CONTROL_HEADER to Json.ref(Json.HEADERS, Http.CACHE_CONTROL_HEADER),
-    ) + rebuilding(rebuilt).orEmpty()
+    ) + if (freshness) freshnessHeader() else emptyMap()
 
-    /** The `Wow-Rebuilding` header of a snapshot or dataset model's answer ([rebuilt]), or none. */
-    private fun rebuilding(rebuilt: Boolean): Map<String, Any?>? =
-        obj(Http.REBUILDING_HEADER to Json.ref(Json.HEADERS, Http.REBUILDING_HEADER)).takeIf { rebuilt }
+    /** The `Wow-Freshness` header declared on every query model and dataset response. */
+    private fun freshnessHeader(): Map<String, Any?> =
+        obj(Http.FRESHNESS_HEADER to Json.ref(Json.HEADERS, Http.FRESHNESS_HEADER))
 
     /** The framework schema [name] with the schemas of some of its [properties] made precise. */
     private fun refined(name: String, vararg properties: Pair<String, Any?>): Map<String, Any?> =

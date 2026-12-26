@@ -279,7 +279,7 @@ class OpenApiRouteTest {
         WowHttpContract.RETRY_AFTER_HEADER.assert().isEqualTo(WowHeaders.RETRY_AFTER)
         WowHttpContract.CACHE_CONTROL_HEADER.assert().isEqualTo(HttpHeaders.CACHE_CONTROL)
         WowHttpContract.CACHE_CONTROL.assert().isEqualTo(EntityTags.CACHE_CONTROL)
-        WowHttpContract.REBUILDING_HEADER.assert().isEqualTo(WowHeaders.REBUILDING)
+        WowHttpContract.FRESHNESS_HEADER.assert().isEqualTo(WowHeaders.FRESHNESS)
         WowHttpContract.LAST_EVENT_ID_HEADER.assert().isEqualTo(WowHeaders.LAST_EVENT_ID)
         WowHttpContract.TRACEPARENT_HEADER.assert().isEqualTo(CommandHandler.TRACEPARENT)
         WowHttpContract.MAX_TRACE_LIMIT.assert().isEqualTo(StateHandler.MAX_TRACE_LIMIT)

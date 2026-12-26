@@ -200,13 +200,28 @@ internal class ErrorResponses(
 
     private fun response(entries: List<Entry>): Map<String, Any?> {
         val codes = entries.mapNotNull { it.code }.distinct()
+        val headers = linkedMapOf<String, Any?>()
+        if (codes.any(::retried)) {
+            headers[WowHttpContract.RETRY_AFTER_HEADER] =
+                Json.ref(Json.HEADERS, WowHttpContract.RETRY_AFTER_HEADER)
+        }
+        if (FrameworkCodes.QUERY_NOT_FOUND in codes) {
+            headers[WowHttpContract.FRESHNESS_HEADER] =
+                if (FrameworkCodes.QUERY_DATASET_NOT_FOUND in codes) {
+                    Json.obj(
+                        "description" to "Present on `wow.query.not-found` (`single` with no match); absent on " +
+                            "`wow.query.dataset-not-found`.",
+                        "schema" to Json.obj("type" to "string", "enum" to WowHttpContract.FRESHNESS_VALUES),
+                    )
+                } else {
+                    Json.ref(Json.HEADERS, WowHttpContract.FRESHNESS_HEADER)
+                }
+        }
         return Json.obj(
             "description" to entries.distinct().joinToString("\n") { entry ->
                 listOfNotNull(entry.code?.let { "`$it`" }, entry.description).joinToString(": ")
             },
-            "headers" to Json.obj(
-                WowHttpContract.RETRY_AFTER_HEADER to Json.ref(Json.HEADERS, WowHttpContract.RETRY_AFTER_HEADER),
-            ).takeIf { codes.any(::retried) },
+            "headers" to headers.takeIf { it.isNotEmpty() },
             "content" to Json.obj(PROBLEM_JSON to Json.obj("schema" to Json.schemaRef(WowSchemas.PROBLEM))),
             Json.ERROR_CODES to codes.takeIf { it.isNotEmpty() },
         )

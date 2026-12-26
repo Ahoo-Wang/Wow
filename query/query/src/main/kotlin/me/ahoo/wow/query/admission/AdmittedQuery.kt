@@ -24,6 +24,7 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Queryable
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.TenantIdFilter
+import me.ahoo.wow.api.read.FreshnessSignal
 import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.backend.withUniqueSort
 import me.ahoo.wow.query.dataset.SourceGrant
@@ -57,6 +58,8 @@ class AdmittedQuery<out Q : Any> internal constructor(
     internal val schema: QueryModelSchema,
     val entry: QueryEntry,
     private val fields: IdentityHashMap<Any, ResolvedField>,
+    /** Per-query freshness signal shared across derived copies of this admitted query (no silent default). */
+    private val observedFreshness: AtomicReference<FreshnessSignal>,
     /**
      * How long the query may run, or `null` for no limit: the backend passes it to its storage
      * (`SET LOCAL statement_timeout`, `maxTimeMS`), and the core fails the query with [QueryTimeoutException] once it
@@ -86,16 +89,23 @@ class AdmittedQuery<out Q : Any> internal constructor(
 
     /**
      * Whether the query was admitted against a cold-start provisional schema whose backing log already holds commits,
-     * or observed that condition during execution: counts are not exact and HTTP answers carry `Wow-Rebuilding: true`.
+     * or observed that condition during execution: counts are not exact and HTTP answers carry
+     * `Wow-Freshness: rebuilding` (unless superseded by a higher-precedence signal such as parked entries).
      */
     @InternalWowApi
     val rebuilding: Boolean
         get() = observedRebuilding.get() ?: schema.rebuilding
 
+    /** Effective [FreshnessSignal] for this query execution, combining sampled state with cold-start rebuilding. */
+    @InternalWowApi
+    val freshness: FreshnessSignal
+        get() = if (rebuilding) observedFreshness.get().merge(FreshnessSignal.REBUILDING) else observedFreshness.get()
+
     /** Records that this specific query execution answered provisionally while its backing table was missing. */
     @InternalWowApi
     fun markRebuilding() {
         observedRebuilding.set(true)
+        observedFreshness.updateAndGet { it.merge(FreshnessSignal.REBUILDING) }
     }
 
     /** Records that this specific query execution read the live table, overriding any stale provisional flag. */
@@ -228,6 +238,7 @@ class AdmittedQuery<out Q : Any> internal constructor(
         schema,
         entry,
         fields,
+        observedFreshness,
         timeout,
         clientFilter,
         trustedFilter,
@@ -249,6 +260,7 @@ class AdmittedQuery<out Q : Any> internal constructor(
             schema,
             entry,
             fields,
+            observedFreshness,
             timeout,
             client,
             trustedFilter,
@@ -269,6 +281,7 @@ class AdmittedQuery<out Q : Any> internal constructor(
             schema,
             entry,
             fields,
+            observedFreshness,
             timeout,
             clientFilter,
             trustedFilter,

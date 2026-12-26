@@ -41,6 +41,7 @@ import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.engine.ManifestTypes
 import me.ahoo.wow.query.engine.QueryEngine
 import me.ahoo.wow.query.filter.QueryFilter
+import me.ahoo.wow.query.freshness.ReadFreshnessSource
 import me.ahoo.wow.query.mask.PayloadMasks
 import me.ahoo.wow.query.observe.QueryObserver
 import me.ahoo.wow.query.policy.DatasetAccessSourceResolver
@@ -323,6 +324,7 @@ class QueryAutoConfiguration {
             masks: PayloadMasks,
             stores: QueryStores,
             wow: ObjectProvider<WowProperties>,
+            freshness: ObjectProvider<ReadFreshnessSource>,
         ): QueryEngine = QueryEngine.Builder(manifest)
             .contexts(node.contexts.keys)
             .snapshots(backend.bindings, backend::serves)
@@ -330,6 +332,7 @@ class QueryAutoConfiguration {
             .events(events.bindings)
             .datasets(datasets, beans.datasetBindings.bindings)
             .datasetVisibility(beans.datasetVisibility.ifAvailable)
+            .freshness(freshness.getIfAvailable { ReadFreshnessSource.NONE })
             .schemaSources(beans.sources.orderedStream().toList())
             .maskStrategies(beans.strategies.getIfAvailable { MaskStrategyResolver.NONE })
             .sensitivity(properties.sensitivity.policy())
@@ -542,12 +545,11 @@ class QueryAutoConfiguration {
         @Bean
         @ConditionalOnMissingBean
         @InternalWowApi
-        fun wowHttpQueries(engine: QueryEngine, node: ServiceNode, properties: QueryProperties): HttpQueries =
+        fun wowHttpQueries(engine: QueryEngine, properties: QueryProperties): HttpQueries =
             configured(QueryProperties.PREFIX) {
                 HttpQueries.of(
                     engine,
                     properties.budgets.http.defaultListSize,
-                    node.snapshotStatus,
                     properties.stream.streams(),
                     properties.sensitivity.displayShared,
                 )

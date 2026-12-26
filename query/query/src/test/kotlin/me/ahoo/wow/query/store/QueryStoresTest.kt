@@ -224,7 +224,9 @@ class QueryStoresTest {
 
     /** A store; an `acme` one is queried, over a pool of 24 connections its appends share: 6 at once, up to 12. */
     private fun store(name: String, type: String): Store = object : Store(StoreConfig.of(name, type)) {
-        private val queries = object : StoreQueries {}
+        private val queries = object : StoreQueries {
+            override suspend fun readsReplica(): Boolean = false
+        }
         private val pool = object : StorePool {
             override val queryConnections: Int = 24
             override val sharedWithAppends: Boolean = true

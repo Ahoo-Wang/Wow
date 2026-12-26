@@ -84,11 +84,11 @@ object WowHeaders {
     const val LAST_EVENT_ID: String = "Last-Event-ID"
 
     /**
-     * On the answer of a snapshot or dataset query or its descriptor, `true` while the aggregate type's snapshots are
-     * being rebuilt or backfilled, or while a cold-start dataset's warehouse table has not been created yet even
-     * though its backing aggregate's event log already holds commits: the query answers from what is there so far.
+     * On every query response (snapshots, events, datasets, descriptors, `304`, SSE, and `single` `404`), how fresh the
+     * data behind the answer is ([me.ahoo.wow.api.read.ReadFreshness]): `current`, `rebuilding`, `behind`, or
+     * `unknown`. Always sent on query answers; absent on `GET /wow/dataset` and other problem responses.
      */
-    const val REBUILDING: String = "Wow-Rebuilding"
+    const val FRESHNESS: String = "Wow-Freshness"
 
     /**
      * The `Wow-` headers a client may send on the public port, including the development identity headers of
@@ -121,6 +121,6 @@ object WowHeaders {
      * hints (`Wow-Route-Hint`, stripped by the gateway).
      */
     val RESPONSE: Set<String> = setOf(
-        REBUILDING,
+        FRESHNESS,
     )
 }

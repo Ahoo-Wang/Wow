@@ -30,6 +30,7 @@ import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.lifecycle.TransferOwner
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.CountResult
+import me.ahoo.wow.api.read.FreshnessSignal
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.route.RouteCall
 import me.ahoo.wow.api.route.RouteRefusal
@@ -82,7 +83,6 @@ import me.ahoo.wow.query.schema.QueryModelCompiler
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.runtime.InFlightLimit
-import me.ahoo.wow.runtime.snapshot.SnapshotStatus
 import me.ahoo.wow.runtime.state.ReplayGate
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -107,7 +107,7 @@ import me.ahoo.wow.api.lifecycle.Lifecycle as Lifecycles
  * operation of its document is sent the same probes, and:
  *
  * - every answer a probe gets is one the operation lists: its status, the problem's code among that status's codes,
- *   and each response header it carries that the document names (`Retry-After`, `ETag`, `Wow-Rebuilding`);
+ *   and each response header it carries that the document names (`Retry-After`, `ETag`, `Wow-Freshness`);
  * - a header is one of the operation's parameters exactly when the route reads it, as far as a value it refuses shows:
  *   `Wow-Space`, `Wow-Scope`, `If-Match`, `Wow-Wait`, `Wow-Wait-Timeout`, `If-None-Match` and `Last-Event-ID`;
  * - an operation lists 413 and 415 exactly when it takes a body, and its route answers them;
@@ -144,10 +144,15 @@ class OpenApiAgreementTest {
         serviceRoutes = ServiceRoutes(listOf(handler(SUMMARY), handler(ADD_NOTE))),
     ) { log ->
         HttpQueries(
-            snapshots = listOf(Failing(cartSnapshots(snapshots, manifest = MANIFEST))),
-            events = listOf(Failing(cartEvents(log, manifest = MANIFEST))),
+            snapshots = listOf(
+                Failing(
+                    cartSnapshots(snapshots, manifest = MANIFEST) {
+                        if (rebuilding) FreshnessSignal.REBUILDING else FreshnessSignal.CURRENT
+                    },
+                ),
+            ),
+            events = listOf(Failing(cartEvents(log, manifest = MANIFEST) { FreshnessSignal.CURRENT })),
             datasets = datasets(),
-            snapshotStatus = SnapshotStatus { rebuilding },
             displayShared = true,
         )
     }
@@ -617,31 +622,34 @@ class OpenApiAgreementTest {
     }
 
     @Test
-    fun `a snapshot model's answers should carry Wow-Rebuilding while it is rebuilt, as its operations declare`() {
+    fun `every query model's answers should carry Wow-Freshness, as its operations declare`() {
         rebuilding = true
         val before = unlisted.size
         try {
             val described = operations.filter { operation ->
                 operation.described["responses"].properties().any { (_, response) ->
-                    resolve(response).path("headers").has(WowHeaders.REBUILDING)
+                    resolve(response).path("headers").has(WowHeaders.FRESHNESS)
                 }
             }.map { it.name }
             described.assert().containsExactlyInAnyOrder(
                 "POST /$CONTEXT/cart/snapshot/query",
                 "GET /$CONTEXT/cart/snapshot/query",
+                "POST /$CONTEXT/cart/events/query",
+                "GET /$CONTEXT/cart/events/query",
                 "POST /wow/dataset/{context}/{dataset}/query",
                 "GET /wow/dataset/{context}/{dataset}/query",
             )
             operations.filter { it.streamedQuery || it.path.endsWith("/query") }.forEach { operation ->
+                val expected = if ("/events/" in operation.path) "current" else "rebuilding"
                 val answer = operation.send("while rebuilding")
                 answer.status.assert().describedAs(operation.name).isEqualTo(OK)
-                (answer.headers.getFirst(WowHeaders.REBUILDING) == "true").assert().describedAs(operation.name)
-                    .isEqualTo(operation.name in described)
+                answer.headers.getFirst(WowHeaders.FRESHNESS).assert().describedAs(operation.name)
+                    .isEqualTo(expected)
                 answer.headers.eTag?.let { tag ->
                     val unchanged = operation.send("while rebuilding, unchanged", headers = mapOf(IF_NONE_MATCH to tag))
                     unchanged.status.assert().isEqualTo(NOT_MODIFIED)
-                    (unchanged.headers.getFirst(WowHeaders.REBUILDING) == "true").assert()
-                        .describedAs(operation.name).isEqualTo(operation.name in described)
+                    unchanged.headers.getFirst(WowHeaders.FRESHNESS).assert().describedAs(operation.name)
+                        .isEqualTo(expected)
                 }
             }
             unlisted.drop(before).assert().isEmpty()
@@ -757,7 +765,8 @@ class OpenApiAgreementTest {
             rows,
             policies = listOf(
                 ScopeQueryPolicy(ownerships = QueryOwnership.OWNERS, restrictions = OwnerRestrictions.BY_OWNERSHIP)
-            )
+            ),
+            freshness = { FreshnessSignal.CURRENT },
         )
         return DatasetQueryGateways(gateways.all.map(::FailingDataset))
     }
@@ -773,7 +782,8 @@ class OpenApiAgreementTest {
 
     /** A dataset's gateway that fails as [Failing] does and mirrors [rebuilding] when cold-starting. */
     private inner class FailingDataset(private val gateway: DatasetQueryGateway) : DatasetQueryGateway by gateway {
-        override suspend fun checkRebuilding(): Boolean = rebuilding
+        override suspend fun checkFreshness(): FreshnessSignal =
+            if (rebuilding) FreshnessSignal.REBUILDING else gateway.checkFreshness()
 
         override suspend fun count(query: CountQuery, caller: QueryCaller): CountResult {
             if (rebuilding) currentCoroutineContext()[RebuildingTracker]?.markRebuilding()
@@ -828,7 +838,7 @@ class OpenApiAgreementTest {
         /** Over WebFlux's default in-memory limit, 256 KB. */
         const val LARGE = 300 * 1024
 
-        val ANSWER_HEADERS = listOf(RETRY_AFTER, "ETag", WowHeaders.REBUILDING)
+        val ANSWER_HEADERS = listOf(RETRY_AFTER, "ETag", WowHeaders.FRESHNESS)
 
         const val BAD_SCOPE = "(("
 

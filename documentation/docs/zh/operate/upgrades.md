@@ -58,7 +58,7 @@ Wow 原生支持**相邻 10.x 次版本（`10.N` → `10.N+1`）的零停机滚�
 
 滚动更新期间新旧节点会并发读取同一事件日志，事件类演进应选用以下四种安全模式之一：
 
-- **新增带默认值的可选字段：** 无需提高修订号（Jackson 非标准反序列化类除外）。发布完成前，旧节点会在忽略该字段的前提下计算并发布状态；新节点识别后会在后续维护轮次或缓存外加载时自动从日志重写这些快照，列表、计数与聚合随即恢复准确（CoCache `getAll` 最多滞后 10 秒）。期间查询响应会附带 `Wow-Rebuilding: true`（若全量回滚，则会持续到再次运行新节点或在 `@JsonIgnoreProperties` 中声明该字段）。
+- **新增带默认值的可选字段：** 无需提高修订号（Jackson 非标准反序列化类除外）。发布完成前，旧节点会在忽略该字段的前提下计算并发布状态；新节点识别后会在后续维护轮次或缓存外加载时自动从日志重写这些快照，列表、计数与聚合随即恢复准确（CoCache `getAll` 最多滞后 10 秒）。期间查询响应会附带 `Wow-Freshness: rebuilding`（若全量回滚，则会持续到再次运行新节点或在 `@JsonIgnoreProperties` 中声明该字段）。
   - 若**状态**也同步新增了字段，历史快照会在后续提交/加载时按需补齐，或通过提高 `stateRevision` 一次性预重建（[改变状态的结构](../guide/event-evolution#change-the-state-s-structure)）。
   - ClickHouse `_state` 行、状态主题记录及其下游投影仅随聚合下次提交更新（如需立即全量刷新 ClickHouse，请提高 Sink 代数：[重建数仓](./clickhouse#rebuild-the-warehouse)）。若希望彻底避免混跑偏差，可提高事件 `@Revision` 并附带原样返回记录的 `@Upgrade`；发布后按 `schemaFingerprint` 排查受影响行见[旧节点怎样对待新字段](../guide/event-evolution#what-an-older-node-does-with-a-new-field)。
 - **其他结构变更（提高 `@Revision`）：** 提高 `@Revision(n + 1)` 并编写从 `n` 开始的 `@Upgrade`（[演进事件](../guide/event-evolution)）。由于 `@Revision(n + 1)` 同时读写新修订号，不存在“先读后写”过渡版本：旧节点下线前遇到 `n + 1` 会让该聚合命令失败并在订阅中停放。若业务不能接受混跑停放，请改用新增事件类型。

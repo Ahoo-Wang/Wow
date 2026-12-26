@@ -17,11 +17,14 @@ import com.mongodb.ReadPreference
 import com.mongodb.TaggableReadPreference
 import com.mongodb.client.MongoClient
 import io.mockk.mockk
+import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.query.store.StoreQueries
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.store.StoreConfig
 import me.ahoo.wow.spi.store.StoreProvider
 import me.ahoo.wow.spi.store.StoreResources
+import me.ahoo.wow.spi.store.facet
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
@@ -52,10 +55,11 @@ class MongoQueryReadPreferenceTest {
     }
 
     @Test
-    fun `primary query-read-preference should parse without maxStaleness`() {
+    fun `primary query-read-preference should parse without maxStaleness and not report replica`(): Unit = runBlocking {
         val store = provider.open(configOf("primary")) as MongoStore
         try {
             store.queryReadPreference.assert().isEqualTo(ReadPreference.primary())
+            checkNotNull(store.facet<StoreQueries>()).readsReplica().assert().isFalse()
         } finally {
             store.close()
         }
@@ -63,23 +67,27 @@ class MongoQueryReadPreferenceTest {
 
     @ParameterizedTest
     @ValueSource(strings = ["primaryPreferred", "secondary", "secondaryPreferred", "nearest", "SECONDARYPREFERRED"])
-    fun `non-primary query-read-preference should bound secondary staleness to 90 seconds`(value: String) {
+    fun `non-primary query-read-preference should bound secondary staleness to 90 seconds and report replica`(
+        value: String,
+    ): Unit = runBlocking {
         val store = provider.open(configOf(value)) as MongoStore
         try {
             val preference = store.queryReadPreference as TaggableReadPreference
             preference.name.lowercase().assert().isEqualTo(value.lowercase())
             preference.getMaxStaleness(TimeUnit.SECONDS).assert().isEqualTo(90L)
+            checkNotNull(store.facet<StoreQueries>()).readsReplica().assert().isTrue()
         } finally {
             store.close()
         }
     }
 
     @Test
-    fun `omitting or blank query-read-preference should leave it null`() {
+    fun `omitting or blank query-read-preference should leave it null and not report replica`(): Unit = runBlocking {
         listOf(null, " ").forEach { value ->
             val store = provider.open(configOf(value)) as MongoStore
             try {
                 store.queryReadPreference.assert().isNull()
+                checkNotNull(store.facet<StoreQueries>()).readsReplica().assert().isFalse()
             } finally {
                 store.close()
             }

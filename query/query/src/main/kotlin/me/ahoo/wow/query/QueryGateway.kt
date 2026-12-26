@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.query
 
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
@@ -32,6 +33,7 @@ import me.ahoo.wow.api.query.PagedQuery
 import me.ahoo.wow.api.query.RewritableFilter
 import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.api.query.TotalMode
+import me.ahoo.wow.api.read.FreshnessSignal
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.admission.QueryBudget
@@ -40,6 +42,7 @@ import me.ahoo.wow.query.admission.maskRecord
 import me.ahoo.wow.query.admission.unwrapRebuilding
 import me.ahoo.wow.query.backend.PositionedRecord
 import me.ahoo.wow.query.backend.QueryBackend
+import me.ahoo.wow.query.backend.RebuildingTracker
 import me.ahoo.wow.query.backend.aggregate
 import me.ahoo.wow.query.backend.chunks
 import me.ahoo.wow.query.backend.countBounded
@@ -201,11 +204,11 @@ interface QueryGateway {
      */
     suspend fun recordSchema(): QueryModelSchema? = null
 
-    /** Whether the model's last query answered from a cold-start missing table while the log already holds commits. */
-    fun isRebuilding(): Boolean = false
+    /** Current [FreshnessSignal] for answers of this model (reads sampled state in memory only). */
+    fun freshness(): FreshnessSignal
 
-    /** Refreshes whether the model's cold-start table is currently missing while the log already holds commits. */
-    suspend fun checkRebuilding(): Boolean = isRebuilding()
+    /** Refreshes and returns the [FreshnessSignal] for this model (used for descriptors). */
+    suspend fun checkFreshness(): FreshnessSignal
 
     @InternalWowApi
     companion object {
@@ -255,6 +258,8 @@ class DefaultQueryGateway(
      * audit: the schema's own, and for a dataset under a policy those the policy keeps from the caller too.
      */
     private val maskedPaths: suspend (QueryModelSchema) -> MaskedPaths = { MaskedPaths.of(it) },
+    /** Sampled freshness signal for this model; defaults to [FreshnessSignal.UNKNOWN], never silently current. */
+    private val freshness: () -> FreshnessSignal = { FreshnessSignal.UNKNOWN },
 ) : QueryGateway {
     private val admission = QueryAdmission(aggregateType, filters, policies, entryPolicy, authorizer, model)
 
@@ -342,12 +347,25 @@ class DefaultQueryGateway(
 
     override suspend fun recordSchema(): QueryModelSchema = schemaProvider.schema()
 
-    override fun isRebuilding(): Boolean = backend.unwrapRebuilding()?.isRebuilding() == true
+    override fun freshness(): FreshnessSignal {
+        val base = freshness.invoke()
+        return if (backend.unwrapRebuilding()?.isRebuilding() == true) {
+            base.merge(FreshnessSignal.REBUILDING)
+        } else {
+            base
+        }
+    }
 
-    override suspend fun checkRebuilding(): Boolean {
+    override suspend fun checkFreshness(): FreshnessSignal {
+        val base = freshness.invoke()
         val schema = schemaProvider.schema()
-        val aware = backend.unwrapRebuilding() ?: return schema.rebuilding
-        return if (schema.provisional) aware.checkRebuilding() else false
+        val aware = backend.unwrapRebuilding()
+        val rebuilding = when {
+            aware == null -> schema.rebuilding
+            schema.provisional -> aware.checkRebuilding()
+            else -> false
+        }
+        return if (rebuilding) base.merge(FreshnessSignal.REBUILDING) else base
     }
 
     override suspend fun describe(entry: QueryEntry, caller: QueryCaller, defaultListSize: Int?): QueryModelDescriptor {
@@ -438,10 +456,18 @@ class DefaultQueryGateway(
         return observation.observe {
             val trail = trail(operation.queryType, query, caller)
             try {
-                val admitted = admission.admit(operation, query, caller, schemaProvider::schema, trail)
+                val admitted = admission.admit(
+                    operation,
+                    query,
+                    caller,
+                    schemaProvider::schema,
+                    trail,
+                    freshness.invoke(),
+                )
                 trail?.admitted(admitted.query, maskedPaths(admitted.schema))
                 refuseUnavailable()
                 execute(admitted, observation, trail).also { result ->
+                    currentCoroutineContext()[RebuildingTracker]?.observe(admitted.freshness)
                     trail?.rows(rows(result))
                     finished(operation.queryType, trail, null)
                 }
@@ -468,12 +494,20 @@ class DefaultQueryGateway(
         val observed = observer.started(aggregateType, operation.queryType, model)
         val trail = trail(operation.queryType, audited, caller)
         try {
-            val admitted = admission.admit(operation, query, caller, schemaProvider::schema, trail)
+            val admitted = admission.admit(operation, query, caller, schemaProvider::schema, trail, freshness.invoke())
             trail?.admitted(admitted.query, maskedPaths(admitted.schema))
             refuseUnavailable()
+            var recordedFreshness = false
             execute(admitted, trail).collect { row ->
+                if (!recordedFreshness) {
+                    currentCoroutineContext()[RebuildingTracker]?.observe(admitted.freshness)
+                    recordedFreshness = true
+                }
                 trail?.rows(1)
                 emit(row)
+            }
+            if (!recordedFreshness) {
+                currentCoroutineContext()[RebuildingTracker]?.observe(admitted.freshness)
             }
             finished(operation.queryType, trail, null)
         } catch (error: Throwable) {

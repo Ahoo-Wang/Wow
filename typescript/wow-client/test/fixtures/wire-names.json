@@ -26,10 +26,10 @@
   },
   "publicHeaders": {
     "ETAG": "ETag",
+    "FRESHNESS": "Wow-Freshness",
     "IF_MATCH": "If-Match",
     "IF_NONE_MATCH": "If-None-Match",
     "LAST_EVENT_ID": "Last-Event-ID",
-    "REBUILDING": "Wow-Rebuilding",
     "REQUEST_ID": "Wow-Request-Id",
     "RETRY_AFTER": "Retry-After",
     "SCOPE": "Wow-Scope",

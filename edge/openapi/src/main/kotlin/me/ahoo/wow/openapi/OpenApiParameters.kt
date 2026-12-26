@@ -239,11 +239,13 @@ internal object OpenApiParameters {
             "description" to "The seconds after which the request may be retried.",
             "schema" to type("integer"),
         ),
-        Http.REBUILDING_HEADER to obj(
-            "description" to "`true` while the aggregate type's snapshots are being rebuilt or backfilled, or while " +
-                "a dataset's Sink table is cold-starting after commits exist in the event log: the answer reads what " +
-                "is available now. Absent otherwise.",
-            "schema" to obj("type" to "string", "enum" to listOf("true")),
+        Http.FRESHNESS_HEADER to obj(
+            "description" to "How fresh the data behind the query answer is: `current` (caught up within the 1-minute " +
+                "lag window with no parked entries), `rebuilding` (rebuilding, backfilling, or cold-starting), " +
+                "`behind` (lagging past 1 minute or holding a parked entry), or `unknown` (reading from a replica, an " +
+                "outside table, a sink this node does not run, or no fresh sample yet).",
+            "required" to true,
+            "schema" to obj("type" to "string", "enum" to Http.FRESHNESS_VALUES),
         ),
     )
 

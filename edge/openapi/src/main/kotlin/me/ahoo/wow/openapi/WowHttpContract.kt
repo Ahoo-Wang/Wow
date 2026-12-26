@@ -14,6 +14,7 @@
 package me.ahoo.wow.openapi
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.read.ReadFreshness
 import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.api.wire.WowHeaders
@@ -72,10 +73,13 @@ object WowHttpContract {
     const val RETRY_AFTER_HEADER: String = WowHeaders.RETRY_AFTER
 
     /**
-     * On a snapshot or dataset model's answers, `true` while snapshots are being rebuilt or backfilled or while a
-     * dataset's cold-start Sink table has not been created yet despite commits in the event log.
+     * On every query response (snapshots, events, datasets, descriptors, `304`, SSE, and `single` `404`), how fresh the
+     * data behind the answer is: `current`, `rebuilding`, `behind`, or `unknown`.
      */
-    const val REBUILDING_HEADER: String = WowHeaders.REBUILDING
+    const val FRESHNESS_HEADER: String = WowHeaders.FRESHNESS
+
+    /** The wire values of [FRESHNESS_HEADER], in order. */
+    val FRESHNESS_VALUES: List<String> = ReadFreshness.entries.map(WireNames::of)
 
     /** The position a streamed list resumes after: the `id` of the last `row` event read. */
     const val LAST_EVENT_ID_HEADER: String = WowHeaders.LAST_EVENT_ID

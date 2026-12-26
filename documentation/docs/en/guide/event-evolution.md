@@ -49,7 +49,7 @@ The build also stops at an event or a command with a name that the Manifest says
 
 During a rolling upgrade, an older node reading a newer node's event skips the unknown field, logs one `WARN`, and marks its written snapshot stale with a ` without <Event>:<class>.<field>` suffix on `schemaFingerprint` ([Snapshot](../reference/protocols#snapshot)).
 
-- **Self-healing snapshots:** Newer nodes ignore older-node snapshots with omitted fields, compute state from the log on load, and automatically rewrite stale snapshots in the background every 5 seconds (while queries flag `Wow-Rebuilding: true`).
+- **Self-healing snapshots:** Newer nodes ignore older-node snapshots with omitted fields, compute state from the log on load, and automatically rewrite stale snapshots in the background every 5 seconds (while queries flag `Wow-Freshness: rebuilding`).
 - **Published streams & ClickHouse:** What an older node already published stays until the next commit; to locate any affected rows in ClickHouse after a rollout (or trigger a full refill via sink generation bump, [Rebuild the warehouse](../operate/clickhouse#rebuild-the-warehouse)), query `schema_fingerprint`:
 
 ```sql

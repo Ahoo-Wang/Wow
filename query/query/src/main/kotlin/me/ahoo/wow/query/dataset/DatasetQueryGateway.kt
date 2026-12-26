@@ -32,6 +32,7 @@ import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.PagedList
 import me.ahoo.wow.api.query.PagedQuery
 import me.ahoo.wow.api.query.SingleQuery
+import me.ahoo.wow.api.read.FreshnessSignal
 import me.ahoo.wow.query.DefaultQueryGateway
 import me.ahoo.wow.query.ListResult
 import me.ahoo.wow.query.QueryCaller
@@ -117,6 +118,7 @@ class DefaultDatasetQueryGateway private constructor(
         entryPolicy: QueryEntryPolicy = QueryEntryPolicy.DEFAULT,
         authorizer: ReadAuthorizer = ReadAuthorizer.ALLOW_ALL,
         policyResolver: DatasetPolicyResolver = DatasetPolicyResolver.ALLOW_ALL,
+        freshness: () -> FreshnessSignal = { FreshnessSignal.UNKNOWN },
     ) : this(
         dataset = dataset,
         schemaProvider = schemaProvider,
@@ -143,6 +145,7 @@ class DefaultDatasetQueryGateway private constructor(
                 DatasetPolicyEnforcement.after(authorizer)
             },
             maskedPaths = DatasetPolicyEnforcement::maskedPaths,
+            freshness = freshness,
         ),
         policyResolver = policyResolver,
     ) {
@@ -401,6 +404,7 @@ class DatasetQueryGateways(gateways: Collection<DatasetQueryGateway>) {
             bulkhead: (AggregateType) -> QueryBulkhead? = { null },
             authorizer: ReadAuthorizer = ReadAuthorizer.ALLOW_ALL,
             policyResolver: DatasetPolicyResolver = DatasetPolicyResolver.ALLOW_ALL,
+            freshness: (QueryDataset) -> FreshnessSignal = { FreshnessSignal.UNKNOWN },
         ): DatasetQueryGateways = build(
             datasets,
             requireServable = { dataset ->
@@ -422,6 +426,7 @@ class DatasetQueryGateways(gateways: Collection<DatasetQueryGateway>) {
                 entryPolicy = entryPolicy,
                 authorizer = authorizer,
                 policyResolver = policyResolver,
+                freshness = { freshness(dataset) },
             )
         }
     }
@@ -499,6 +504,10 @@ internal class UnavailableDatasetQueryGateway(
         effective: EffectiveDataset,
         defaultListSize: Int?,
     ): String? = null
+
+    override fun freshness(): FreshnessSignal = FreshnessSignal.UNKNOWN
+
+    override suspend fun checkFreshness(): FreshnessSignal = FreshnessSignal.UNKNOWN
 
     override suspend fun effectiveDataset(caller: QueryCaller): EffectiveDataset? {
         QueryTargets.checkSubject(caller)

@@ -178,7 +178,8 @@ object DependencyRules {
         "index.QueryIndexDeclaration", "index.QueryIndexPlan", "dataset.QueryDatasets", "dataset.QueryDatasetFiles", "dataset.QueryDataset",
         "dataset.QueryDatasetChange", "dataset.QueryDatasetListener", "dataset.DatasetQueryGateways",
         "dataset.QueryDatasetProvider", "dataset.QueryDatasetConfig",
-        "dataset.RoutingDatasetBindings",
+        "dataset.QueryDatasetSources", "dataset.RoutingDatasetBindings",
+        "freshness.ReadFreshnessSource",
         // The read paths it hands out.
         "read.InProcessQueryApi", "read.ReadModels", "mask.PayloadMasks",
     ).map { "me.ahoo.wow.query.$it" }

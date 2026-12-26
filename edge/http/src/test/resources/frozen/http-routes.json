@@ -11,7 +11,7 @@
     "reveal_display" : "display",
     "if_match" : "If-Match",
     "etag" : "ETag",
-    "rebuilding" : "Wow-Rebuilding"
+    "freshness" : "Wow-Freshness"
   },
   "public_routes" : {
     "DELETE /shop/basket" : "shop.basket.wow.lifecycle.DeleteAggregate.withoutId",

@@ -86,11 +86,4 @@ fun interface SnapshotStatus {
      * is there; none is removed by default.
      */
     fun removedFrom(type: AggregateType): String? = null
-
-    @InternalWowApi
-    companion object {
-        /** Nothing is rebuilding. */
-        @JvmField
-        val NONE: SnapshotStatus = SnapshotStatus { false }
-    }
 }

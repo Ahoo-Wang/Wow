@@ -47,7 +47,7 @@ class WowHeadersTest {
         declared.assert().contains(
             WowHeaders.REQUEST_ID,
             WowHeaders.CALL,
-            WowHeaders.REBUILDING,
+            WowHeaders.FRESHNESS,
             DevelopmentHeaders.USER,
         )
         (WowHeaders.CLIENT + WowHeaders.INTERNAL + WowHeaders.RESPONSE).assert().isEqualTo(declared)
@@ -73,7 +73,7 @@ class WowHeadersTest {
             WowHeaders.SERVICE,
         )
         WowHeaders.RESPONSE.toList().assert().containsExactly(
-            WowHeaders.REBUILDING,
+            WowHeaders.FRESHNESS,
         )
     }
 

@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.mongo.query
 
+import com.mongodb.ReadPreference
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.mongo.MongoDatabases
 import me.ahoo.wow.mongo.MongoStore
@@ -38,6 +39,9 @@ internal class MongoQueries(private val store: MongoStore) : StoreQueries {
     override fun snapshots(options: StoreQueryOptions): StoreQueryBindings = MongoSnapshotQueries(store, options)
 
     override fun events(options: StoreQueryOptions): StoreQueryBindings = MongoEventQueries(store, options)
+
+    override suspend fun readsReplica(): Boolean =
+        store.queryReadPreference != null && store.queryReadPreference != ReadPreference.primary()
 }
 
 /**

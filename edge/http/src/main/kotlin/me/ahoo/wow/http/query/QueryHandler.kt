@@ -34,6 +34,7 @@ import me.ahoo.wow.api.query.CursorQuery
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.PagedQuery
 import me.ahoo.wow.api.query.SingleQuery
+import me.ahoo.wow.api.read.ReadFreshness
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.ScopeHeader
 import me.ahoo.wow.api.wire.WowHeaders
@@ -132,7 +133,6 @@ internal class QueryHandler(
                 caller,
                 eventStream,
                 lastEventId(request),
-                target.rebuilding()
             )
         }
 
@@ -143,12 +143,13 @@ internal class QueryHandler(
             val caller = targets.of(target.type, authenticator.authenticate(request)).vouchedFor(request)
             val gateway = checkNotNull(queries.gateway(target.type, target.model))
             val described = gateway.describe(QueryEntry.HTTP, caller, gateway.entryPolicy.http.listDefault())
-            tagged(request, described.version, QueryJson.mapper.writeValueAsBytes(described), target.rebuilding())
+            tagged(
+                request,
+                described.version,
+                QueryJson.mapper.writeValueAsBytes(described),
+                gateway.checkFreshness().freshness,
+            )
         }
-
-    /** Whether [this] is a snapshot model whose snapshots are being rebuilt or backfilled. */
-    private fun QueryTarget.rebuilding(): Boolean =
-        model == QueryRoutes.SNAPSHOT && queries.snapshotStatus.rebuilding(type)
 
     /**
      * `POST /wow/dataset/{context}/{dataset}/query`: the body's query on the dataset [name], as on a
@@ -173,7 +174,7 @@ internal class QueryHandler(
                 request,
                 described.version,
                 QueryJson.mapper.writeValueAsBytes(described),
-                gateway.checkRebuilding(),
+                gateway.checkFreshness().freshness,
             )
         }
 
@@ -243,26 +244,26 @@ internal class QueryHandler(
 
     /**
      * [descriptor] of [version], with the version as its `ETag` and the `Cache-Control` of a tagged answer
-     * ([EntityTags.CACHE_CONTROL]); 304 when `If-None-Match` names it. A descriptor of snapshots or a cold-starting
-     * dataset being [rebuilding] says so ([WowHeaders.REBUILDING]).
+     * ([EntityTags.CACHE_CONTROL]); 304 when `If-None-Match` names it. Model and dataset descriptors carry [freshness]
+     * in [WowHeaders.FRESHNESS]; `GET /wow/dataset` omits it (`null`).
      */
     private suspend fun tagged(
         request: ServerRequest,
         version: String,
         descriptor: ByteArray,
-        rebuilding: Boolean = false,
+        freshness: ReadFreshness? = null,
     ): ServerResponse {
         val tag = "\"$version\""
         if (DatasetListingSupport.matchesIfNoneMatch(request, tag)) {
-            return ServerResponse.status(NOT_MODIFIED).entityTag(tag).rebuilding(rebuilding).buildAndAwait()
+            return ServerResponse.status(NOT_MODIFIED).entityTag(tag).freshness(freshness).buildAndAwait()
         }
-        return ServerResponse.ok().entityTag(tag).rebuilding(rebuilding).contentType(MediaType.APPLICATION_JSON)
+        return ServerResponse.ok().entityTag(tag).freshness(freshness).contentType(MediaType.APPLICATION_JSON)
             .bodyValueAndAwait(descriptor)
     }
 
-    /** Marks an answer from snapshots that are being rebuilt or backfilled. */
-    private fun ServerResponse.BodyBuilder.rebuilding(rebuilding: Boolean): ServerResponse.BodyBuilder =
-        if (rebuilding) header(WowHeaders.REBUILDING, "true") else this
+    /** Writes `Wow-Freshness` when [freshness] is present. */
+    private fun ServerResponse.BodyBuilder.freshness(freshness: ReadFreshness?): ServerResponse.BodyBuilder =
+        if (freshness != null) header(WowHeaders.FRESHNESS, freshness.wire) else this
 
     /** The query caller of [request] for a query of [type]. */
     private suspend fun caller(request: ServerRequest, type: AggregateType): QueryCaller {
@@ -288,10 +289,9 @@ internal class QueryHandler(
         caller: QueryCaller,
         eventStream: Boolean,
         after: String?,
-        rebuilding: Boolean = false,
     ): ServerResponse {
         if (body.kind == QueryKind.LIST && eventStream) {
-            return stream(gateway, body.query as ListQuery, caller, after, rebuilding)
+            return stream(gateway, body.query as ListQuery, caller, after)
         }
         val tracker = RebuildingTracker()
         val outcome = withContext(tracker) {
@@ -304,11 +304,11 @@ internal class QueryHandler(
             }
         }
         val result = outcome.getOrThrow()
-        val marked = rebuilding || tracker.rebuilding
+        val freshness = (tracker.signal ?: gateway.freshness()).freshness
         return if (body.kind == QueryKind.SINGLE) {
-            single(result as ObjectNode?, gateway.aggregateType, marked)
+            single(result as ObjectNode?, gateway.aggregateType, freshness)
         } else {
-            json(checkNotNull(result), marked)
+            json(checkNotNull(result), freshness)
         }
     }
 
@@ -332,18 +332,20 @@ internal class QueryHandler(
     /** The list default of [queries] under [budget]: what a list naming no limit runs with (null, every match). */
     private fun QueryBudget.listDefault(): Int? = listDefault(queries.defaultListSize)
 
-    private fun json(value: Any, rebuilding: Boolean = false): ServerResponse = jsonBytesResponse(
+    private fun json(value: Any, freshness: ReadFreshness): ServerResponse = jsonBytesResponse(
         statusCode = HttpStatus.OK,
         body = QueryJson.mapper.writeValueAsBytes(value),
-        extraHeaderName = if (rebuilding) WowHeaders.REBUILDING else null,
-        extraHeaderValue = if (rebuilding) "true" else null,
+        extraHeaderName = WowHeaders.FRESHNESS,
+        extraHeaderValue = freshness.wire,
     )
 
-    private suspend fun single(record: ObjectNode?, type: AggregateType, rebuilding: Boolean = false): ServerResponse =
-        json(
-            record ?: throw problem(QueryErrors.NOT_FOUND, "No record of $type matches the query.", type),
-            rebuilding,
-        )
+    private fun single(record: ObjectNode?, type: AggregateType, freshness: ReadFreshness): ServerResponse =
+        if (record != null) {
+            json(record, freshness)
+        } else {
+            statuses.problemOf(QueryErrors.NOT_FOUND, "No record of $type matches the query.", type.context)
+                .toResponse(WowHeaders.FRESHNESS, freshness.wire)
+        }
 
     /**
      * [query] on [gateway] as server-sent events: a resumable stream when the gateway [resumes] it,
@@ -356,7 +358,6 @@ internal class QueryHandler(
         query: ListQuery,
         caller: QueryCaller,
         after: String?,
-        rebuilding: Boolean,
     ): ServerResponse {
         val context = gateway.aggregateType.context
         val streams = queries.streams
@@ -364,18 +365,18 @@ internal class QueryHandler(
             throw ProblemException(statuses.problemOf(FrameworkCodes.NODE_CLOSING, NODE_STOPPING, context))
         }
         val tracker = RebuildingTracker()
+        val resolveFreshness: () -> ReadFreshness = { (tracker.signal ?: gateway.freshness()).freshness }
         if (gateway.resumes(query, caller)) {
             val records = gateway.stream(query, caller, after, streams.chunkSize)
-            return streamed(records.map { Streamed(it.record, it.position) }, true, context, tracker) {
-                rebuilding || tracker.rebuilding
-            }
+            return streamed(records.map { Streamed(it.record, it.position) }, true, context, tracker, resolveFreshness)
         }
         return streamed(
             unresumable(gateway, query, caller, after).map { Streamed(it, null) },
             false,
             context,
             tracker,
-        ) { rebuilding || tracker.rebuilding }
+            resolveFreshness,
+        )
     }
 
     /**
@@ -405,7 +406,7 @@ internal class QueryHandler(
         resumable: Boolean,
         context: String,
         tracker: RebuildingTracker,
-        rebuilding: () -> Boolean,
+        freshness: () -> ReadFreshness,
     ): ServerResponse {
         val rows = scope.produce(requestContext() + tracker) { records.collect { send(it) } }
         val first = rows.receiveFirst()
@@ -428,7 +429,7 @@ internal class QueryHandler(
             val reclaimed = failure is QueryBusyException
             emit(if (reclaimed) end(QueryStreams.PERMIT_RECLAIMED, resumable) else error(failure, context))
         }
-        return respond(rows, events, rebuilding())
+        return respond(rows, events, freshness())
     }
 
     /**
@@ -457,9 +458,9 @@ internal class QueryHandler(
     private suspend fun respond(
         rows: ReceiveChannel<*>,
         events: Flow<ServerSentEvent<String>>,
-        rebuilding: Boolean,
+        freshness: ReadFreshness,
     ): ServerResponse = rows.handingOver(events) {
-        ServerResponse.ok().rebuilding(rebuilding).contentType(MediaType.TEXT_EVENT_STREAM).bodyAndAwait(it)
+        ServerResponse.ok().freshness(freshness).contentType(MediaType.TEXT_EVENT_STREAM).bodyAndAwait(it)
     }
 
     private fun row(record: ObjectNode, position: String?): ServerSentEvent<String> {
@@ -536,9 +537,6 @@ internal class QueryHandler(
         if (refused.errorCode != QueryErrors.MALFORMED && refused.errorCode != QueryErrors.FORBIDDEN) throw refused
         null
     }
-
-    private fun problem(code: String, detail: String, type: AggregateType) =
-        ProblemException(statuses.problemOf(code, detail, type.context))
 
     companion object {
         private const val NOT_MODIFIED = 304

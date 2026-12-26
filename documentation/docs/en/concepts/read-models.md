@@ -27,9 +27,11 @@ Write a custom `@Projection` only when a single aggregate's snapshot genuinely c
 
 Snapshots are derived state, never the source of truth. If a snapshot is missing or outdated, the write side ignores it and replays from the log. For reads, Wow rebuilds snapshots online without downtime:
 
-- **Schema or evolution logic changed**: Increment the aggregate's state revision; the new deployment rebuilds snapshots in the background while queries continue answering (marked as `rebuilding`).
+- **Schema or evolution logic changed**: Increment the aggregate's state revision; the new deployment rebuilds snapshots in the background while queries continue answering with `Wow-Freshness: rebuilding`.
 - **Targeted repair**: Trigger a system rebuild command for specific aggregate IDs.
-- **New snapshot store**: Populate a new store from the log while queries report `rebuilding` ([Rebuild and Replay](../operate/replay)).
+- **New snapshot store**: Populate a new store from the log while queries report `Wow-Freshness: rebuilding` ([Rebuild and Replay](../operate/replay)).
+
+Every snapshot, events, and dataset query response (including descriptors, `304`, SSE streams, and `single` `404`) carries the `Wow-Freshness` header (`current`, `rebuilding`, `behind`, or `unknown`), reporting lag past 1 minute, parked entries, rebuilds, and replica reads explicitly ([HTTP Reference](../reference/http#responses)).
 
 ## Three Query Models {#three-query-models}
 

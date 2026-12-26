@@ -72,7 +72,7 @@ outline: deep
 
 ### 滚动升级期间新增事件字段 {#adding-fields-during-rolling-upgrades}
 
-滚动升级时，旧节点读取新节点写入的事件会忽略新字段，并在写入快照的 `schemaFingerprint` 中追加 ` without <Event>:<class>.<field>`（超过 128 个记为 ` without *`，见[线上协议](./protocols#snapshot)）。新节点会忽略此类快照并在后台重写（重写完成前查询返回 `Wow-Rebuilding: true`）。对于非普通 Jackson 读取器，旧节点无法察觉被静默改写的字段，因此在同修订号下向以下类型新增字段属于**不可读**：
+滚动升级时，旧节点读取新节点写入的事件会忽略新字段，并在写入快照的 `schemaFingerprint` 中追加 ` without <Event>:<class>.<field>`（超过 128 个记为 ` without *`，见[线上协议](./protocols#snapshot)）。新节点会忽略此类快照并在后台重写（重写完成前查询返回 `Wow-Freshness: rebuilding`）。对于非普通 Jackson 读取器，旧节点无法察觉被静默改写的字段，因此在同修订号下向以下类型新增字段属于**不可读**：
 
 - 含 `@JsonUnwrapped`、`@JsonIncludeProperties`、`@JsonAnySetter`、`@JsonAppend` 或属性级 `@JsonIgnoreProperties` 的类；
 - 使用自定义反序列化器、转换器或构建器的类；

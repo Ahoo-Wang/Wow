@@ -81,6 +81,8 @@ internal class ElasticsearchQueries(private val store: ElasticsearchStore) : Sto
         )
     }
 
+    override suspend fun readsReplica(): Boolean = false
+
     /**
      * Warns once per store when any host query timeout is unbounded (`0`) or strictly above this store's
      * `operation-timeout`, since every Elasticsearch request ends at `operation-timeout` (#10440).

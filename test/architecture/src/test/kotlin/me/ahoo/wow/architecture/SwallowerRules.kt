@@ -112,6 +112,8 @@ object SwallowerRules {
         ("$RUNTIME/node/NodeLifecycle.kt" to "run") to "kept, and thrown once every step of the stop has run",
         ("$RUNTIME/node/NodeSampler.kt" to "read") to
             "warned of as it starts and told as it ends; the sample names what it could not read",
+        ("$RUNTIME/freshness/ReadFreshnessSampler.kt" to "read") to
+            "warned of as it starts and told as it ends; affected query models answer Wow-Freshness: unknown",
         ("$RUNTIME/snapshot/SnapshotRefreshes.kt" to "refreshed") to "reported, for the node's `loops` health to name",
         ("$RUNTIME/source/TopicIncarnations.kt" to "unadoptedAtStart") to
             "judged again before the topic is first read, and refused then",
