@@ -22,6 +22,7 @@ import me.ahoo.wow.spi.store.StoreConfig
 import me.ahoo.wow.spi.store.StorePool
 import me.ahoo.wow.spi.store.facet
 import org.junit.jupiter.api.Test
+import java.time.Duration
 
 /** The values and defaults of the store query SPI (review R3.3-1), and the bounds a store's pool gives its queries. */
 class StoreQueriesTest {
@@ -115,9 +116,22 @@ class StoreQueriesTest {
         build.hashCode().assert().isEqualTo(QueryIndexBuild("b", "pid 7", "building index", 3, 10).hashCode())
         val options = StoreQueryOptions.of(Ddl.VALIDATE)
         options.indexDdl.assert().isEqualTo(Ddl.VALIDATE)
+        options.timeouts.assert().isEmpty()
         options.assert().isEqualTo(StoreQueryOptions.of(Ddl.VALIDATE)).isNotEqualTo(StoreQueryOptions.DEFAULT)
         options.hashCode().assert().isEqualTo(StoreQueryOptions.of(Ddl.VALIDATE).hashCode())
-        options.toString().assert().isEqualTo("StoreQueryOptions(indexDdl=VALIDATE)")
+        options.toString().assert().isEqualTo("StoreQueryOptions(indexDdl=VALIDATE, timeouts={})")
         StoreQueryOptions.DEFAULT.indexDdl.assert().isEqualTo(Ddl.AUTO)
+        StoreQueryOptions.DEFAULT.timeouts.assert().isEmpty()
+        val mutable = linkedMapOf("wow.query.budgets.http.timeout" to Duration.ofMinutes(2))
+        val withTimeouts = StoreQueryOptions.of(Ddl.AUTO, mutable)
+        mutable["wow.query.unbounded-timeout"] = Duration.ZERO
+        withTimeouts.timeouts.assert().isEqualTo(mapOf("wow.query.budgets.http.timeout" to Duration.ofMinutes(2)))
+        withTimeouts.assert().isNotEqualTo(StoreQueryOptions.DEFAULT)
+        withTimeouts.hashCode().assert().isEqualTo(
+            StoreQueryOptions.of(Ddl.AUTO, mapOf("wow.query.budgets.http.timeout" to Duration.ofMinutes(2))).hashCode(),
+        )
+        withTimeouts.toString().assert().isEqualTo(
+            "StoreQueryOptions(indexDdl=AUTO, timeouts={wow.query.budgets.http.timeout=PT2M})",
+        )
     }
 }

@@ -21,6 +21,8 @@ import me.ahoo.wow.query.index.QueryIndexPlan
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.store.Store
 import me.ahoo.wow.spi.store.StorePool
+import java.time.Duration
+import java.util.Objects
 
 /**
  * The query side of a [Store]: a facet of the store ([Store.facet]) whose backend serves queries, giving the snapshot
@@ -219,30 +221,40 @@ class QueryIndexBuild(
 
 /**
  * The query settings a store's queries are opened with: [indexDdl], how the indexes the Manifest declares are managed,
- * the `ddl` of the store (`wow.stores.<name>.ddl`, else `wow.ddl`). A backend's own query settings, such as MongoDB's
- * read preference, are options of its store ([me.ahoo.wow.spi.store.StoreProvider.options]).
+ * the `ddl` of the store (`wow.stores.<name>.ddl`, else `wow.ddl`), and [timeouts], the host's query execution timeout
+ * keys and values (`Duration.ZERO` for none) so stores with a per-request bound (`operation-timeout`) can warn at start
+ * when a budget exceeds it (#10440). A backend's own query settings, such as MongoDB's read preference, are options of
+ * its store ([me.ahoo.wow.spi.store.StoreProvider.options]).
  *
  * Fields may be added: the host builds it, so the constructor is internal to Wow; a provider's test
  * builds one with [of].
  */
 @WowSpi
-class StoreQueryOptions @InternalWowApi constructor(val indexDdl: Ddl = Ddl.AUTO) {
-    override fun equals(
-        other: Any?
-    ): Boolean = this === other || other is StoreQueryOptions && indexDdl == other.indexDdl
+class StoreQueryOptions @InternalWowApi constructor(
+    val indexDdl: Ddl = Ddl.AUTO,
+    timeouts: Map<String, Duration> = emptyMap(),
+) {
+    /** The host's query execution timeout keys and values (`Duration.ZERO` = none), in declaration order. */
+    val timeouts: Map<String, Duration> = timeouts.toMap()
 
-    override fun hashCode(): Int = indexDdl.hashCode()
+    override fun equals(other: Any?): Boolean =
+        this === other || other is StoreQueryOptions && indexDdl == other.indexDdl && timeouts == other.timeouts
 
-    override fun toString(): String = "StoreQueryOptions(indexDdl=$indexDdl)"
+    override fun hashCode(): Int = Objects.hash(indexDdl, timeouts)
+
+    override fun toString(): String = "StoreQueryOptions(indexDdl=$indexDdl, timeouts=$timeouts)"
 
     companion object {
-        /** The defaults: indexes `auto`. */
+        /** The defaults: indexes `auto`, no query timeouts reported. */
         @JvmField
         val DEFAULT: StoreQueryOptions = StoreQueryOptions()
 
         /** Options of the given fields; parameters added later come last, with a default. */
         @JvmStatic
         @JvmOverloads
-        fun of(indexDdl: Ddl = Ddl.AUTO): StoreQueryOptions = StoreQueryOptions(indexDdl)
+        fun of(
+            indexDdl: Ddl = Ddl.AUTO,
+            timeouts: Map<String, Duration> = emptyMap(),
+        ): StoreQueryOptions = StoreQueryOptions(indexDdl, timeouts)
     }
 }

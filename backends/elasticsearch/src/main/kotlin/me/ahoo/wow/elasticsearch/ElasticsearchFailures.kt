@@ -135,6 +135,7 @@ internal object ElasticsearchFailures {
         operation: String,
         shards: ShardStatistics,
         timeout: java.time.Duration? = null,
+        elapsed: java.time.Duration? = null,
     ): RuntimeException {
         val message = "Elasticsearch $operation failed on [${shards.failed().toLong()}] shard(s)."
         val failures = shards.failures()
@@ -147,7 +148,7 @@ internal object ElasticsearchFailures {
         val types = causes.flatMapTo(LinkedHashSet(), ::errorCauseTypes)
         return when {
             statuses.any { it in TIMEOUT_SHARD_STATUSES } || types.any { it in TIMEOUT_TYPES } ->
-                timeout?.let { StorageTimeoutException(it) } ?: StorageUnavailableException(message)
+                timeout?.let { StorageTimeoutException(elapsed ?: it) } ?: StorageUnavailableException(message)
             statuses.any { it in BUSY_SHARD_STATUSES } || types.any { it in BUSY } ->
                 StorageBusyException(message)
             statuses.any { it in UNAVAILABLE_SHARD_STATUSES } ||

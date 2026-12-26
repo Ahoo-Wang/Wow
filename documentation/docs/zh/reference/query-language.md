@@ -484,6 +484,6 @@ outline: deep
 | `wow.query.too-many-groups` | 400 | 没有同时写明 `sort` 与 `limit` 的 `aggregate`，得到的分组多于上限（不写 `limit` 时为 100） |
 | `wow.query.busy` | 429 | 存储运行的查询已达其上限；查询未运行（`Retry-After`） |
 | `wow.storage.unavailable` | 503 | 存储无法连接或未及时应答 |
-| `wow.query.timeout` | 504 | 查询运行的时间超过了 `wow.query.budgets.http.timeout`；不会重试 |
+| `wow.query.timeout` | 504 | 查询运行的时间超过了 `wow.query.budgets.http.timeout`（在 Elasticsearch 上，单次请求也会在存储的 `operation-timeout` 时结束；需要更长查询请同时调高该键与客户端的响应超时）；不会重试 |
 
 problem 的 `violations` 中每个 violation 都有一个 `path`（请求体中的 JSON 路径，例如 `filter.operands`）、一个 `code` 和一个 `message`。

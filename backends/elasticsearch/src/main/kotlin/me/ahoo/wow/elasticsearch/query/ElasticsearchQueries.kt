@@ -14,6 +14,7 @@
 package me.ahoo.wow.elasticsearch.query
 
 import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
+import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.runBlocking
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.elasticsearch.ElasticsearchIndices
@@ -40,6 +41,8 @@ import me.ahoo.wow.spi.json.query.SnapshotFields
 import me.ahoo.wow.spi.store.StorePool
 import tools.jackson.databind.node.ObjectNode
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.time.toJavaDuration
 
 /**
  * The queries of an Elasticsearch store, its [StoreQueries] facet: its snapshot indices, each aggregate type's state
@@ -47,8 +50,11 @@ import java.util.concurrent.ConcurrentHashMap
  * as the store's `ddl` says, and its events indices ([ElasticsearchEventQueries]).
  */
 internal class ElasticsearchQueries(private val store: ElasticsearchStore) : StoreQueries {
-    override fun snapshots(options: StoreQueryOptions): StoreQueryBindings =
-        ElasticsearchSnapshotQueries(
+    private val warnedTimeouts = AtomicBoolean(false)
+
+    override fun snapshots(options: StoreQueryOptions): StoreQueryBindings {
+        warnQueryTimeouts(options)
+        return ElasticsearchSnapshotQueries(
             store.queryClient,
             store.names,
             options.indexDdl,
@@ -56,14 +62,16 @@ internal class ElasticsearchQueries(private val store: ElasticsearchStore) : Sto
             store.name,
             store.config.ddl,
         )
+    }
 
     /**
      * The `events` queries of the store: over the events indices its event search Sink writes, for the aggregate types
      * whose `events` queries the host routes to it (`wow.aggregates.[<context>.<aggregate>].query.events.store`); its
      * logs are elsewhere.
      */
-    override fun events(options: StoreQueryOptions): StoreQueryBindings =
-        ElasticsearchEventQueries(
+    override fun events(options: StoreQueryOptions): StoreQueryBindings {
+        warnQueryTimeouts(options)
+        return ElasticsearchEventQueries(
             store.queryClient,
             store.names,
             options.indexDdl,
@@ -71,7 +79,30 @@ internal class ElasticsearchQueries(private val store: ElasticsearchStore) : Sto
             store.name,
             store.sinkCheckpoints,
         )
+    }
+
+    /**
+     * Warns once per store when any host query timeout is unbounded (`0`) or strictly above this store's
+     * `operation-timeout`, since every Elasticsearch request ends at `operation-timeout` (#10440).
+     */
+    private fun warnQueryTimeouts(options: StoreQueryOptions) {
+        if (options.timeouts.isEmpty()) return
+        val limit = store.operationTimeout.toJavaDuration()
+        val exceeding = options.timeouts.entries.filter { (_, value) -> value.isZero || value > limit }
+        if (exceeding.isEmpty() || !warnedTimeouts.compareAndSet(false, true)) return
+        val listed = exceeding.joinToString(", ") { (key, value) ->
+            "$key=${if (value.isZero) "0 (unbounded)" else value}"
+        }
+        logger.warn {
+            "Elasticsearch store ${store.name} ends each query request at " +
+                "wow.stores.${store.name}.operation-timeout=$limit, below configured query timeout(s): $listed. " +
+                "Raise wow.stores.${store.name}.operation-timeout (and the client's response timeout) for longer " +
+                "single-request queries."
+        }
+    }
 }
+
+private val logger = KotlinLogging.logger {}
 
 /**
  * The HTTP pool of an Elasticsearch store, its [StorePool] facet: the per-route connections of the pool its queries

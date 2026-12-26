@@ -21,6 +21,7 @@ import co.elastic.clients.elasticsearch.core.search.ResponseBody
 import co.elastic.clients.elasticsearch.indices.RefreshResponse
 import kotlinx.coroutines.future.await
 import me.ahoo.wow.elasticsearch.ElasticsearchFailures
+import me.ahoo.wow.elasticsearch.NoAnswerException
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.spi.StorageTimeoutException
 import me.ahoo.wow.spi.StorageUnavailableException
@@ -29,8 +30,10 @@ import java.net.SocketTimeoutException
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeoutException
+import kotlin.time.toJavaDuration
 
 private const val MAX_TIMEOUT_CAUSE_DEPTH = 8
+private const val NANOS_PER_MILLI = 1_000_000L
 private val QUERY_TIMEOUT_STATUSES = setOf(408, 504)
 
 /** [timeout] in whole milliseconds, rounded up and at least 1ms, formatted for Elasticsearch's `timeout` parameter. */
@@ -56,38 +59,59 @@ internal fun isQueryTimeout(failure: Throwable): Boolean =
 
 /**
  * Awaits a query request to Elasticsearch: maps transport-level timeouts and timeout HTTP statuses under [timeout] to
- * [StorageTimeoutException], an answer longer than the client holds to a failure that names the limit, since no retry
- * gets past it, and all other transient/store failures through [ElasticsearchFailures.translate].
+ * [StorageTimeoutException] carrying the bound that fired ([NoAnswerException.timeout] when `operation-timeout` ended
+ * the wait, else the elapsed wait time, at least 1 ms, #10440), an answer longer than the client holds to a failure
+ * that names the limit, since no retry gets past it, and all other transient/store failures through
+ * [ElasticsearchFailures.translate].
  */
-internal suspend fun <T> CompletableFuture<T>.awaitElasticsearchQuery(timeout: Duration?): T = try {
-    await()
-} catch (failure: ElasticsearchException) {
-    throw queryTimeoutOf(timeout, failure) ?: ElasticsearchFailures.translate(failure)
-} catch (failure: IOException) {
-    ElasticsearchFailures.tooLarge(failure)?.let {
-        throw QueryExecutionException(
-            "Elasticsearch's answer to the query is too large to read, so ask for fewer records at a time, or read with " +
-                "a cursor: ${it.message}.",
-            it,
-        )
+@Suppress("ThrowsCount") // Three distinct transport/HTTP/timeout catches map to storage faults.
+internal suspend fun <T> CompletableFuture<T>.awaitElasticsearchQuery(timeout: Duration?): T {
+    val started = System.nanoTime()
+    return try {
+        await()
+    } catch (failure: ElasticsearchException) {
+        throw queryTimeoutOf(timeout, failure, started) ?: ElasticsearchFailures.translate(failure)
+    } catch (failure: IOException) {
+        throw ioQueryFailure(timeout, failure, started)
+    } catch (failure: TimeoutException) {
+        throw StorageTimeoutException(noAnswerTimeoutOf(failure) ?: elapsedSince(started), failure)
     }
-    throw queryTimeoutOf(timeout, failure) ?: ElasticsearchFailures.translate(failure)
-} catch (failure: TimeoutException) {
-    throw StorageTimeoutException(timeout ?: Duration.ZERO, failure)
 }
 
-private fun queryTimeoutOf(timeout: Duration?, failure: Throwable): StorageTimeoutException? =
-    if (timeout != null && isQueryTimeout(failure)) StorageTimeoutException(timeout, failure) else null
+private fun ioQueryFailure(timeout: Duration?, failure: IOException, started: Long): Throwable =
+    ElasticsearchFailures.tooLarge(failure)?.let {
+        QueryExecutionException(
+            "Elasticsearch's answer to the query is too large to read, so ask for fewer records at a time, or " +
+                "read with a cursor: ${it.message}.",
+            it,
+        )
+    } ?: queryTimeoutOf(timeout, failure, started) ?: ElasticsearchFailures.translate(failure)
+
+private fun queryTimeoutOf(timeout: Duration?, failure: Throwable, started: Long): StorageTimeoutException? =
+    if (timeout != null && isQueryTimeout(failure)) {
+        StorageTimeoutException(noAnswerTimeoutOf(failure) ?: elapsedSince(started), failure)
+    } else {
+        null
+    }
+
+private fun noAnswerTimeoutOf(failure: Throwable): Duration? =
+    generateSequence(failure) { it.cause.takeIf { cause -> cause !== it } }
+        .take(MAX_TIMEOUT_CAUSE_DEPTH)
+        .firstNotNullOfOrNull { (it as? NoAnswerException)?.timeout?.toJavaDuration() }
+
+private fun elapsedSince(startedNanos: Long): Duration =
+    Duration.ofMillis(((System.nanoTime() - startedNanos) / NANOS_PER_MILLI).coerceAtLeast(1L))
 
 internal fun <T> ResponseBody<T>.requireComplete(timeout: Duration?): ResponseBody<T> = apply {
+    val took = Duration.ofMillis(took().coerceAtLeast(1L))
     if (timedOut()) {
-        throw StorageTimeoutException(timeout ?: Duration.ZERO)
+        throw StorageTimeoutException(timeout ?: took)
     }
-    shards().requireNoFailures("search", timeout)
+    shards().requireNoFailures("search", timeout, took)
 }
 
 internal fun CountResponse.requireComplete(): CountResponse = apply {
-    shards().requireNoFailures("count", null)
+    shards().requireNoFailures("count", null, null)
 }
 
 /** Requires that no shard copy of [index] failed the refresh: a search would miss the writes of one that failed. */
@@ -98,8 +122,8 @@ internal fun RefreshResponse.requireComplete(index: String) {
     }
 }
 
-private fun ShardStatistics.requireNoFailures(operation: String, timeout: Duration?) {
+private fun ShardStatistics.requireNoFailures(operation: String, timeout: Duration?, elapsed: Duration?) {
     if (failed().toLong() > 0L) {
-        throw ElasticsearchFailures.shardFailure(operation, this, timeout)
+        throw ElasticsearchFailures.shardFailure(operation, this, timeout, elapsed)
     }
 }

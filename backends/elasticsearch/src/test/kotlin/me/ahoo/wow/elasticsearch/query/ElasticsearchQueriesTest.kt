@@ -13,6 +13,10 @@
 
 package me.ahoo.wow.elasticsearch.query
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import co.elastic.clients.transport.rest5_client.low_level.Rest5Client
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.elasticsearch.ElasticsearchStore
@@ -31,6 +35,8 @@ import me.ahoo.wow.spi.store.facet
 import org.apache.hc.core5.http.HttpHost
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import org.slf4j.LoggerFactory
+import java.time.Duration
 
 /** The bound of a store's concurrent queries, from the connection pool they draw on (decision D247). */
 class ElasticsearchQueriesTest {
@@ -114,5 +120,65 @@ class ElasticsearchQueriesTest {
             checkNotNull(queries.snapshots(options)).indexes.assert().describedAs("snapshots $ddl").isNotNull()
             checkNotNull(queries.events(options)).indexes.assert().describedAs("events $ddl").isNull()
         }
+    }
+
+    @Test
+    fun `opening queries warns once per store when any budget timeout exceeds operation-timeout or is 0 (#10440)`() {
+        val keys = listOf(
+            "wow.query.budgets.http.timeout",
+            "wow.query.budgets.in-process.timeout",
+            "wow.query.unbounded-timeout",
+        )
+        val defaults = keys.associateWith { Duration.ofSeconds(30) }
+
+        // Defaults (30s == 30s): silent.
+        captureWarnings {
+            val queries = checkNotNull(store(emptyMap(), mapOf("writes" to client())).facet<StoreQueries>())
+            queries.snapshots(StoreQueryOptions.of(Ddl.AUTO, defaults))
+            queries.events(StoreQueryOptions.of(Ddl.AUTO, defaults))
+        }.assert().isEmpty()
+
+        // Each of the three keys strictly above operation-timeout, and 0 (unbounded), warns once naming both keys/values.
+        for (key in keys) {
+            for ((value, expectedValue) in listOf(Duration.ofMinutes(2) to "PT2M", Duration.ZERO to "0 (unbounded)")) {
+                val warnings = captureWarnings {
+                    val queries = checkNotNull(store(emptyMap(), mapOf("writes" to client())).facet<StoreQueries>())
+                    val options = StoreQueryOptions.of(Ddl.AUTO, defaults + (key to value))
+                    queries.snapshots(options)
+                    // Opening events on the same store does not repeat the warning.
+                    queries.events(options)
+                }
+                warnings.assert().describedAs("$key=$value").hasSize(1)
+                warnings.single().assert()
+                    .contains("wow.stores.search.operation-timeout=PT30S")
+                    .contains("$key=$expectedValue")
+            }
+        }
+
+        // Shorter operation-timeout with default 30s budgets warns and lists all three keys.
+        val shortWarnings = captureWarnings {
+            val queries = checkNotNull(
+                store(
+                    mapOf(ElasticsearchStoreProvider.OPERATION_TIMEOUT.key to "5s"),
+                    mapOf("writes" to client()),
+                ).facet<StoreQueries>(),
+            )
+            queries.events(StoreQueryOptions.of(Ddl.AUTO, defaults))
+        }
+        shortWarnings.assert().hasSize(1)
+        shortWarnings.single().assert().contains("wow.stores.search.operation-timeout=PT5S")
+        keys.forEach { key -> shortWarnings.single().assert().contains("$key=PT30S") }
+    }
+
+    private fun captureWarnings(block: () -> Unit): List<String> {
+        val logger = LoggerFactory.getLogger("me.ahoo.wow.elasticsearch.query.ElasticsearchQueries") as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        try {
+            block()
+        } finally {
+            logger.detachAppender(appender)
+        }
+        return appender.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
     }
 }
