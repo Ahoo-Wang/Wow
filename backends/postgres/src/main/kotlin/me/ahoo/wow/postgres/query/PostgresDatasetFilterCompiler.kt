@@ -247,15 +247,24 @@ internal class PostgresDatasetFilterCompiler(
         table.column(admitted.systemPath(filter))
 
     private fun systemEqual(filter: FilterExpression, value: String): String {
-        if (value.holdsNul()) return FALSE
         val column = systemColumn(filter)
+        if (column.family == PostgresDatasetTypeFamily.INTEGER) {
+            val exact = value.toLongOrNull() ?: return FALSE
+            return "(${compared(column)} = ${parameters.bind(SqlParameter.Int8(exact))})"
+        }
+        if (value.holdsNul()) return FALSE
         return "(${compared(column)} = ${bindScalar(column, value, QueryField(column.name))})"
     }
 
     private fun systemIn(filter: FilterExpression, values: List<String>): String {
+        val column = systemColumn(filter)
+        if (column.family == PostgresDatasetTypeFamily.INTEGER) {
+            val exact = values.mapNotNull(String::toLongOrNull)
+            if (exact.isEmpty()) return FALSE
+            return "(${compared(column)} = ANY(${parameters.bind(SqlParameter.Array("int8", exact))}))"
+        }
         val held = values.filterNot { it.holdsNul() }
         if (held.isEmpty()) return FALSE
-        val column = systemColumn(filter)
         return "(${compared(column)} = ANY(${parameters.bind(SqlParameter.Array("text", held))}))"
     }
 

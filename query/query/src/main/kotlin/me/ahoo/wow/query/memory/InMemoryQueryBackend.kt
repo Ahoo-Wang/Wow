@@ -313,6 +313,7 @@ internal fun inMemoryDatasetStorageAdapter(dataset: QueryDataset): QueryStorageA
     masked = DatasetSchemaBinding.maskedColumnsOf(dataset).mapTo(hashSetOf()) {
         QueryPathTemplate.fromField(QueryField(it))
     },
+    dataset = dataset,
 )
 
 /**
@@ -324,16 +325,20 @@ internal class InMemoryStorageAdapter(
     private val dateStrings: Boolean = true,
     /** The paths a dataset's source may empty: each holds `NULL` where it does, and orders no cursor. */
     private val masked: Set<QueryPathTemplate> = emptySet(),
+    private val dataset: QueryDataset? = null,
 ) : QueryStorageAdapter {
-    override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts = QueryStorageFacts(
-        bindings = logicalSchema.values.filterKeys { it.segments.isNotEmpty() }.mapValues { (path, value) ->
-            val capabilities = capabilitiesOf(value).let {
-                if (path in masked) it - QueryCapability.CURSOR_SORT else it
-            }
-            QueryValueBindings(capabilities.associateWith { QueryFieldBindingTemplate(path, null) }, path, path)
-        },
-        storage = support,
-    )
+    override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts {
+        dataset?.let { DatasetSchemaBinding.validateDeclaredKeys(it, logicalSchema) }
+        return QueryStorageFacts(
+            bindings = logicalSchema.values.filterKeys { it.segments.isNotEmpty() }.mapValues { (path, value) ->
+                val capabilities = capabilitiesOf(value).let {
+                    if (path in masked) it - QueryCapability.CURSOR_SORT else it
+                }
+                QueryValueBindings(capabilities.associateWith { QueryFieldBindingTemplate(path, null) }, path, path)
+            },
+            storage = support,
+        )
+    }
 
     private fun capabilitiesOf(value: QueryValueSchema): Set<QueryCapability> {
         val capabilities = linkedSetOf(QueryCapability.PRESENCE)

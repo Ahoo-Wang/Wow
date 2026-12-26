@@ -129,7 +129,7 @@ class InMemoryDatasetStorage(
     }
 
     private fun ObjectNode.text(field: QueryField<*>): String? =
-        valuesAt(field).singleOrNull()?.takeIf { it.isString }?.stringValue()
+        valuesAt(field).singleOrNull()?.systemKeyText()
 
     private data class AccessKey(val aggregate: AggregateType, val tenantId: String, val aggregateId: String)
 
