@@ -89,7 +89,7 @@ internal class UnwrappedWalk(
                     }
                 }
                 owner.properties.filter { it.read != null }.forEach { walkProperty(model, owner, it, path) }
-                owner.anyGetterValue?.let { WrappedValues.entryOf(model, it) }?.let { walkNode(model, it, "$path{}") }
+                WrappedValues.readBackEntryOf(model, owner)?.let { walkNode(model, it, "$path{}") }
             }
         }
     }

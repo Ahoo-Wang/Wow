@@ -14,7 +14,6 @@
 package me.ahoo.wow.manifest.tools.probe
 
 import me.ahoo.wow.manifest.ContractShapes.Shape
-import me.ahoo.wow.manifest.tools.model.ValueClassJson
 import me.ahoo.wow.manifest.tools.model.WrittenModel
 import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.spi.json.StateJson
@@ -247,8 +246,6 @@ internal object WrittenModelRefusals {
             // direct contract shape; leave Sequence accepted while still refusing a direct java.util.Iterator.
             if (node.by == Node.DeclaredBy.CONVERTER && Sequence::class.java.isAssignableFrom(node.type.rawClass)) return
             val inside = WrappedValues.writtenIn(model, node) ?: return
-            // A value class its own `@JsonValue` function writes: no row classes the Kotlin module's serializer of it.
-            if (inside is Node.Unknown && ValueClassJson.functionOf(inside.type.rawClass) != null) return
             walkNode(model, inside, path)
         }
 
@@ -301,6 +298,9 @@ internal object WrittenModelRefusals {
                     "a supported contract type; declare the nullable supertype (for example Long? or String?) instead"
                 return
             }
+            // Growing types are owned by GrowingWalk (already run in requireEarly) and UnreadValueClasses (non-overridable);
+            // early ShapeWalk must not hijack them with an overridable schemaOverrides refusal.
+            if (earlyOnly && node.isGrowing) return
             val isEarlyCrash = node.serializer.isEmpty() || node.reason.contains("serialization order")
             if (earlyOnly && !isEarlyCrash) return
             val serializerNote = if (node.serializer.isNotEmpty()) " (${node.serializer})" else ""

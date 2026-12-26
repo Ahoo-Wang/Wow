@@ -160,7 +160,7 @@ internal object WrittenModelWalkHelpers {
     }
 
     /** Whether [serializer] writes what the `@JsonValue` member of a class gives. */
-    private fun writesMember(serializer: ValueSerializer<*>): Boolean =
+    fun writesMember(serializer: ValueSerializer<*>): Boolean =
         serializer is JsonValueSerializer || serializer.javaClass.name.startsWith(VALUE_CLASS_FUNCTION)
 
     /**

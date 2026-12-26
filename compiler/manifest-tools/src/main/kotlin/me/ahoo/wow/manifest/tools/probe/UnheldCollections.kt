@@ -121,9 +121,7 @@ internal object UnheldCollections {
         val owner = model.objectOf(node) ?: return
         if (!held.add(owner)) return
         owner.properties.filter { it.read != null }.forEach { walkReadBack(model, it.node, it, held, wrapped) }
-        owner.anyGetterValue?.takeIf { owner.anySetter != null }
-            ?.let { WrappedValues.entryOf(model, it) }
-            ?.let { walkReadBack(model, it, null, held, wrapped) }
+        WrappedValues.readBackEntryOf(model, owner)?.let { walkReadBack(model, it, null, held, wrapped) }
     }
 
     /** The failure of the vals [found]: each state's, the cause and the ways out. */

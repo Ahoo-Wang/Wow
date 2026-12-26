@@ -125,19 +125,33 @@ internal class HeldValues(
 internal class LaterValues {
     /**
      * A value of [type], by the [serializer] the writer already has for it, null for the one it finds; [nullable] tells
-     * where its Kotlin arguments take null ([KotlinArguments.nullableIn]).
+     * where its Kotlin arguments take null ([KotlinArguments.nullableIn]); [member] and [readMember] keep a holder
+     * property's contextual annotations (`@JsonIgnoreProperties`, `@JsonIncludeProperties`) apart.
      */
-    private data class Value(val type: JavaType, val serializer: ValueSerializer<*>?, val nullable: Set<String>)
+    private data class Value(
+        val type: JavaType,
+        val serializer: ValueSerializer<*>?,
+        val nullable: Set<String>,
+        val member: AnnotatedMember?,
+        val readMember: AnnotatedMember?,
+    )
 
     private val refs = HashMap<Value, Int>()
     private val walks = mutableListOf<() -> Node>()
     private val nodes = HashMap<Int, Node>()
 
     /** The value of [type] written by [serializer], [nullable] where, which [walk] walks when it is first asked for. */
-    fun of(type: JavaType, serializer: ValueSerializer<*>?, nullable: Set<String>, walk: () -> Node): Node.Later =
+    fun of(
+        type: JavaType,
+        serializer: ValueSerializer<*>?,
+        nullable: Set<String>,
+        member: AnnotatedMember? = null,
+        readMember: AnnotatedMember? = null,
+        walk: () -> Node,
+    ): Node.Later =
         Node.Later(
             type,
-            refs.getOrPut(Value(type, serializer, nullable)) {
+            refs.getOrPut(Value(type, serializer, nullable, member, readMember)) {
                 walks += walk
                 walks.lastIndex
             },

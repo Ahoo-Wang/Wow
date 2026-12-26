@@ -46,7 +46,12 @@ internal object ReachedObjects {
             while (next < reached.size) {
                 val owner = reached[next++]
                 owner.properties.forEach { walk(it.node, it) }
-                owner.anyGetterValue?.let { WrappedValues.entryOf(model, it) }?.let { walk(it, null) }
+                val entry = if (readBack) {
+                    WrappedValues.readBackEntryOf(model, owner)
+                } else {
+                    owner.anyGetterValue?.let { WrappedValues.entryOf(model, it) }
+                }
+                entry?.let { walk(it, null) }
             }
         }
 

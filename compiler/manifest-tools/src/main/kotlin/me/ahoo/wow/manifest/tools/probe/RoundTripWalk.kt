@@ -78,7 +78,13 @@ internal class RoundTripWalk(private val checkWriteRoundTrip: Boolean = true) {
         checkMapKeys: Boolean,
         property: Node.Property?,
     ) {
-        if (!wrapped.enter(node, checkMapKeys) || !WrappedValues.isReadBack(node, property)) return
+        if (!wrapped.enter(node, checkMapKeys)) return
+        if (!WrappedValues.isReadBack(node, property)) {
+            if (checkWriteRoundTrip) {
+                WrappedValues.mismatchedCreatorMessage(model, node, property, path)?.let(found::add)
+            }
+            return
+        }
         WrappedValues.insideOf(model, node)?.let { walkNode(model, it, path, checkMapKeys, null) }
     }
 
@@ -93,8 +99,7 @@ internal class RoundTripWalk(private val checkWriteRoundTrip: Boolean = true) {
         for (property in owner.properties) {
             walkNode(model, property.node, "$path.${property.name}", checkKeys, property)
         }
-        owner.anyGetterValue?.let { WrappedValues.entryOf(model, it) }
-            ?.let { walkNode(model, it, "$path{}", checkKeys, null) }
+        WrappedValues.readBackEntryOf(model, owner)?.let { walkNode(model, it, "$path{}", checkKeys, null) }
     }
 
     private fun checkRoundTrip(owner: Node.Object, raw: Class<*>, path: String) {

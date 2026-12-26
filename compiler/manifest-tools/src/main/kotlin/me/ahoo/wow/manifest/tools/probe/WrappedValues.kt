@@ -15,6 +15,7 @@ package me.ahoo.wow.manifest.tools.probe
 
 import com.fasterxml.jackson.annotation.JsonCreator
 import me.ahoo.wow.manifest.tools.model.ValueClassJson
+import me.ahoo.wow.manifest.tools.model.WireScalars
 import me.ahoo.wow.manifest.tools.model.WrittenModel
 import me.ahoo.wow.manifest.tools.model.attempt
 import me.ahoo.wow.manifest.tools.model.isValueClass
@@ -57,6 +58,54 @@ internal object WrappedValues {
     /** The node of [value], a value of an any-getter among them; null where its type grows without end. */
     fun entryOf(model: WrittenModel, value: Node.Later): Node? =
         if (depthOf(value.type) > DEEPEST) null else model.laterAt(value)
+
+    /**
+     * The `@JsonAnyGetter` entry value of [owner] that Jackson's own `@JsonAnySetter` reads back as that type: null
+     * when [owner] has no any-getter, is read by a custom deserializer, has no any-setter, or has an any-setter whose
+     * value type does not match the written entry type (such as `JsonNode`, where the owner parses entries itself).
+     */
+    fun readBackEntryOf(model: WrittenModel, owner: Node.Object): Node? {
+        if (owner.readerKind == Node.ReaderKind.CUSTOM) return null
+        if (owner.anySetter == null && owner.readerKind != Node.ReaderKind.UNREADABLE) return null
+        val written = owner.anyGetterValue ?: return null
+        val read = owner.anySetterValue
+        if (read != null && !isSame(read.type.rawClass, written.type.rawClass)) return null
+        return entryOf(model, written)
+    }
+
+    /**
+     * Refusal message when [node] (a `@JsonValue` or value-class wrapper with no custom deserializer/converter) writes
+     * a JSON object while every candidate creator takes a scalar, so Jackson always fails to read it back (#10531);
+     * null otherwise.
+     */
+    fun mismatchedCreatorMessage(
+        model: WrittenModel,
+        node: Node.Declared,
+        property: Node.Property?,
+        path: String,
+    ): String? {
+        if (property?.readWhole == true || node.by == Node.DeclaredBy.OWN) return null
+        if (node.by == Node.DeclaredBy.CONVERTER && node.held == null) return null
+        val wrapper = wrapperOf(node)
+        if (ValueClassJson.isReader(readerOf(wrapper))) return null
+        val inside = insideOf(model, node) ?: return null
+        if (inside !is Node.Bean && inside !is Node.Object) return null
+        val creators = candidateCreatorsOf(wrapper)
+        if (creators.isEmpty() || !creators.all(::takesScalar)) return null
+        return "$path (${wrapper.name}): written as a JSON object (${inside.type.rawClass.name}), " +
+            "which its creator cannot read back"
+    }
+
+    private fun candidateCreatorsOf(wrapper: Class<*>): List<Executable> {
+        val marked = markedOf(wrapper)
+        if (marked.isNotEmpty()) return marked
+        if (wrapper.isValueClass() || wrapper.isEnum || Modifier.isAbstract(wrapper.modifiers)) return emptyList()
+        return wrapper.declaredConstructors.filter { !it.isSynthetic && it.parameterCount == 1 }
+    }
+
+    private fun takesScalar(creator: Executable): Boolean = creator.parameterCount == 1 &&
+        modeOf(creator) != JsonCreator.Mode.PROPERTIES &&
+        unboxed(creator.parameterTypes.single()) in WireScalars.SCALARS
 
     private fun depthOf(type: JavaType): Int {
         val parts = (0 until type.containedTypeCount()).map(type::containedType) + listOfNotNull(type.contentType)

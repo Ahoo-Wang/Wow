@@ -106,13 +106,33 @@ internal class WrittenModelWalk(writer: JsonMapper, reader: JsonMapper) : Walked
     /**
      * The value of [type] that is written, or taken, where the model has no place of its own for it, walked when it is
      * first asked for: by the [serializer] the writer has for it as [type], or by the one it finds, with its type id;
-     * [kotlin] is its Kotlin type, as [nodeOf] takes it.
+     * [kotlin] is its Kotlin type, and [property]/[readProperty] carry a holder's contextual ignorals/inclusions.
      */
-    fun laterOf(type: JavaType, serializer: ValueSerializer<*>? = null, kotlin: KType? = null): Node.Later {
+    fun laterOf(
+        type: JavaType,
+        serializer: ValueSerializer<*>? = null,
+        kotlin: KType? = null,
+        property: BeanProperty? = null,
+        readProperty: BeanProperty? = null,
+    ): Node.Later {
         val seen = KotlinArguments.seenAs(type, kotlin)
-        return scope.laterValues.of(type, serializer, KotlinArguments.nullableIn(seen)) {
+        return scope.laterValues.of(
+            type,
+            serializer,
+            KotlinArguments.nullableIn(seen),
+            property?.member,
+            readProperty?.member,
+        ) {
             val typed = if (serializer == null) scope.typeSerializerOf(type, null) else null
-            nodeOf(type, typed, null, serializer, static = serializer != null, kotlin = seen)
+            nodeOf(
+                type,
+                typed,
+                property,
+                serializer,
+                static = serializer != null,
+                readProperty = readProperty,
+                kotlin = seen,
+            )
         }
     }
 
@@ -133,19 +153,31 @@ internal class WrittenModelWalk(writer: JsonMapper, reader: JsonMapper) : Walked
         // An enumeration's constants, by its names or a scalar `@JsonValue`; any other `@JsonValue` is its own value.
         is JsonValueSerializer, is EnumSerializer ->
             WrittenModelWalkHelpers.enumValuesOf(scope.writer, writing, type, serializer)?.let { Node.Enum(type, it) }
-                ?: jsonValueOf(type, kotlin)
+                ?: jsonValueOf(type, property, readProperty, kotlin)
         else -> rowedOf(type, serializer, property, readProperty, readMembers, checkMapKey, kotlin)
     }
 
     /** A value written as what its class's `@JsonValue` member gives. */
-    private fun jsonValueOf(type: JavaType, kotlin: KType?): Node {
+    private fun jsonValueOf(
+        type: JavaType,
+        property: BeanProperty?,
+        readProperty: BeanProperty?,
+        kotlin: KType?,
+    ): Node {
         val given = attempt { ValueClassTypes(writing.typeFactory).memberOf(type) }
         val holder = KotlinHolder(type.rawClass, KotlinArguments.seenAs(type, kotlin))
         return Node.Declared(
             type,
             "its @JsonValue",
-            written = given?.let { laterOf(it, kotlin = holder.resolved(ValueMember.of(type.rawClass)?.kotlinType)) },
-            by = Node.DeclaredBy.JSON_VALUE
+            written = given?.let {
+                laterOf(
+                    it,
+                    kotlin = holder.resolved(ValueMember.of(type.rawClass)?.kotlinType),
+                    property = property,
+                    readProperty = readProperty,
+                )
+            },
+            by = Node.DeclaredBy.JSON_VALUE,
         )
     }
 
@@ -165,7 +197,9 @@ internal class WrittenModelWalk(writer: JsonMapper, reader: JsonMapper) : Walked
         // Boxed, a value class is the one the property is declared as; another converter's says no Kotlin type.
         val given = kotlin.takeIf { base.held != null }
         // The converter's own serializer of what it gives, which it found by the type it says it gives.
-        val declared = base.copy(written = target?.let { laterOf(it, serializer.delegatee, given) })
+        val declared = base.copy(
+            written = target?.let { laterOf(it, serializer.delegatee, given, property, readProperty) },
+        )
         if (declared.held == null || !heldValues.isConvertedHeld(serializer)) return declared
         val nullable = KotlinArguments.nullableIn(KotlinArguments.seenAs(type, kotlin))
         val place = HeldValues.Place(type, property?.member, readProperty?.member, typed = false, checkMapKey, nullable)
@@ -192,10 +226,10 @@ internal class WrittenModelWalk(writer: JsonMapper, reader: JsonMapper) : Walked
             Shape.CONTAINER -> containerOf(type, serializer, property, readProperty, readMembers, checkMapKey, kotlin)
             Shape.REFERENCE -> referenceOf(type, serializer, property, readProperty, checkMapKey, kotlin)
             Shape.VALUE -> Node.Declared(type, "its serializer $name")
-            null -> if (name.startsWith(JACKSON)) {
+            null -> if (name.startsWith(JACKSON) && !WrittenModelWalkHelpers.writesMember(serializer)) {
                 Node.Unknown(type, name, "no row classes its serializer")
             } else {
-                declaredValueOf(type, serializer, checkMapKey, kotlin)
+                declaredValueOf(type, serializer, property, readProperty, checkMapKey, kotlin)
             }
             // The unknown row (a class the writer finds no property of), and a row of no value's place.
             else -> Node.Unknown(type, name, "its serializer's row is $shapeOf")
@@ -205,18 +239,44 @@ internal class WrittenModelWalk(writer: JsonMapper, reader: JsonMapper) : Walked
     private fun declaredValueOf(
         type: JavaType,
         serializer: ValueSerializer<*>,
+        property: BeanProperty?,
+        readProperty: BeanProperty?,
         checkMapKey: Boolean,
         kotlin: KType?,
     ): Node {
         val base = WrittenModelWalkHelpers.declaredOf(writing, type, serializer)
         // What the value class holds, as it declares that; a class not generic says it with no type of its value known.
         val seen = KotlinArguments.seenAs(type, kotlin) ?: KotlinArguments.plainOf(type)
-        val declared = base.copy(written = base.held?.let { laterOf(it, kotlin = seen) })
+        val writtenKotlin = if (base.by == Node.DeclaredBy.VALUE_FUNCTION) {
+            KotlinHolder(type.rawClass, seen).resolved(ValueMember.of(type.rawClass)?.kotlinType)
+        } else {
+            seen
+        }
+        val declared = base.copy(
+            written = base.held?.let {
+                laterOf(it, kotlin = writtenKotlin, property = property, readProperty = readProperty)
+            },
+        )
         val heldType = heldValues.boxedContainerHeld(type, serializer, declared) ?: return declared
         val nullable = KotlinArguments.nullableIn(KotlinArguments.seenAs(heldType, seen))
-        val place = HeldValues.Place(heldType, null, null, typed = false, checkMapKey, nullable)
+        val place = HeldValues.Place(
+            heldType,
+            property?.member,
+            readProperty?.member,
+            typed = false,
+            checkMapKey,
+            nullable,
+        )
         val ref = heldValues.refAt(place) {
-            nodeOf(heldType, null, null, null, checkMapKey = checkMapKey, kotlin = seen)
+            nodeOf(
+                heldType,
+                null,
+                property,
+                null,
+                readProperty = readProperty,
+                checkMapKey = checkMapKey,
+                kotlin = seen,
+            )
         }
         return declared.copy(ref = ref, honorsOwnOverride = true)
     }

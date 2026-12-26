@@ -119,6 +119,7 @@ class NullableTypeArgumentsTest {
     fun `a superclass's type argument that may be null is refused`() {
         assertRefused(NtSub::class.java, "")
         assertRefused(NtSubDeep::class.java, "")
+        assertRefused(JavaNtSub::class.java, "")
     }
 
     @Test

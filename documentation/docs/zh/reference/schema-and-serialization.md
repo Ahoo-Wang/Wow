@@ -58,7 +58,7 @@ outline: deep
 **事件专属规则**：
 - 事件禁止使用只写属性（`@JsonProperty(access = WRITE_ONLY)`）；命令允许使用，因为节点重写的命令体会保留只写属性。
 - 提交节点直接用内存中的事件对象演进状态，而后续重放则读取反序列化后的 JSON。因此事件同时禁止任何经构造传入或构造后赋值、但既不写出也不读回（`@JsonIgnore`、`@JsonIgnoreProperties`、`@JvmField @Transient`）或只写不读（`@JsonProperty(access = READ_ONLY)` 含构造参数、`@JsonIgnoreProperties(allowGetters = true)`、无 `@JsonAnySetter` 的 `@JsonAnyGetter`）的成员，也禁止首次访问时才赋值的缓存字段（`private var`、Java `transient`）。请改用计算属性、`by lazy` 或基于构造参数计算的 `val`。Java 构造函数计算的 `final` 字段（无排除注解时）允许通过。
-- 使用自定义反序列化器、转换器或委托创建器（delegating creator）的类将整体放行，不再深入检查。值类或 `@JsonValue` 类写出的内容按直接持有时一样检查，除非该类由自定义反序列化器读取；`@JsonAnyGetter` 的条目亦然。
+- 使用自定义反序列化器、转换器或委托创建器（delegating creator）的类将整体放行，不再深入检查。值类或 `@JsonValue` 类写出的内容在其类按该值读回时按直接持有同等检查（除非由自定义反序列化器或转换器读取）；由 `@JsonAnySetter` 按该类型读回的 `@JsonAnyGetter` 条目亦然。
 
 ### 状态与快照往返探测 {#states-and-snapshot-round-trip-probing}
 
@@ -171,7 +171,7 @@ Value classes that Wow's JSON writes and does not read back as the same value, o
 展开成员的属性会连同 `prefix`/`suffix` 展平进外层对象的 schema：
 
 - **嵌套前缀/后缀**：带 `prefix`/`suffix` 的展开成员若其类型内部又展开了成员，则构建失败（服务路由请求除外），因为 Jackson 写出内层属性时不带外层前后缀、读取时却要求携带。
-- **可空展开成员**（`Home?`、任意 Java 成员，或类型参数 `T` 被 Kotlin 子类或持有者给了可空实参，如 `Base<Home?>`）：在由 Jackson 默认反序列化器读取的状态、事件和命令中一律拒绝（即使声明 `schemaOverrides`），因为 `null` 写出时无任何键，读回时无法区分缺失与空对象。请改为不可空、提供自定义 `@JsonDeserialize(using = …)`（不得仅委托 `readTreeAsValue`，也不能是转换器），或改为普通嵌套属性（已存数据需升级事件 `@Revision` + `@Upgrade` 或状态修订号）。计算属性及 Jackson 不展开的类型（如 Map）可为空。
+- **可空展开成员**（`Home?`、任意 Java 成员，或类型参数 `T` 被 Kotlin 子类/持有者给了可空实参或由 Java 子类继承，如 `Base<Home?>`）：在由 Jackson 默认反序列化器读取的状态、事件和命令中一律拒绝（即使声明 `schemaOverrides`），因为 `null` 写出时无任何键，读回时无法区分缺失与空对象。请改为不可空、提供自定义 `@JsonDeserialize(using = …)`（不得仅委托 `readTreeAsValue`，也不能是转换器），或改为普通嵌套属性（已存数据需升级事件 `@Revision` + `@Upgrade` 或状态修订号）。计算属性及 Jackson 不展开的类型（如 Map）可为空。
 - **读写不对称的展开成员**：在状态、事件和命令中一律拒绝（仅标 `@param:JsonUnwrapped`、参数前后缀不一致、无支持属性的构造参数、属性级序列化器或非展开反序列化器、构造参数上展开标量/集合/Map、状态/事件中只写展开、`Optional`，以及命令中属性级反序列化器/转换器）。
 - 状态的展开属性会展平为 `<State>View` 的直接字段和 `<Context>Contract` 的查询常量。
 
@@ -180,7 +180,7 @@ Value classes that Wow's JSON writes and does not read back as the same value, o
 - **多态类型（`@JsonTypeInfo`）**：按 `@JsonSubTypes` 或 Kotlin/Java `sealed` 类/接口的全部子类（保留类型实参）描述。以下情况会中止构建：带 `@JsonTypeInfo` 却未列子类型的开放/抽象类或接口；含非 `final`/非 `sealed` 子类的 `sealed` 类型；`use` 不是 `NAME` 或 `CLASS`；`include = EXTERNAL_PROPERTY`；或属性单独声明 `@JsonTypeInfo` 却未列子类型。若 Wow 的 JSON 以多个类型标识读取同一子类型（`@JsonSubTypes.Type(names = …)`、同一类以两个名称列出，或 Jackson 同时读取两者时的 `@JsonSubTypes` `name` 与 `@JsonTypeName` 冲突，如 Kotlin 密封类型），或其写出的类型标识与 schema 描述不一致，同样中止构建——请在 `@JsonSubTypes.Type` 中只给一个 `name`（或在类上使用 `@JsonTypeName`），存储的事件或状态中的历史类型标识改用 `@Revision` + `@Upgrade`（或状态修订号）处理，而非 `names`。
 - **类型标识风格**：支持 `PROPERTY`/`EXISTING_PROPERTY`、`WRAPPER_OBJECT`、`WRAPPER_ARRAY`（`prefixItems` 元组）。若载荷在不符合查询路径语法的键名下持有 `@Sensitive`（例如嵌套类 `WRAPPER_OBJECT` 含 `$`、`use = CLASS` 含 `.` 或特殊字符 `@JsonProperty`），构建会中止——请改用 `@JsonTypeName` 或 `include = PROPERTY`。
 - **无类型标识的抽象/接口/密封应用类型**：应用自身的接口、抽象类或无 `@JsonTypeInfo` 的 `sealed` 类型（以及 `@JsonSerialize(as = …)` / `@JsonDeserialize(as = …)`）会中止构建，除非提供 `schemaOverrides`、补充类型标识与子类型，或改用具体类。平台类型（`CharSequence`、`Number`、`Any`、集合、Map、引用）、Jackson 树及命令中的 `me.ahoo.wow.api.query` 除外；开放具体类按自身属性描述。
-- **禁止的 Jackson 注解**：`@JsonView`、`@JsonFilter`、`@JsonIdentityInfo`、`@JsonIdentityReference`、`@JsonManagedReference`、`@JsonBackReference` 会中止构建（请调整模型或声明 `schemaOverrides`）。无法往返的类（对象上的委托创建器、写为对象的枚举、无 `@JsonAnySetter` 的 `@JsonAnyGetter`、无键反序列化器的 Map 键）即便声明 `schemaOverrides` 也会被拒绝，无论是直接持有、在值类中、在 `@JsonValue` 之后，还是作为 `@JsonAnyGetter` 的条目。
+- **禁止的 Jackson 注解**：`@JsonView`、`@JsonFilter`、`@JsonIdentityInfo`、`@JsonIdentityReference`、`@JsonManagedReference`、`@JsonBackReference` 会中止构建（请调整模型或声明 `schemaOverrides`）。无法往返的类（对象上的委托创建器、写为对象的枚举、无 `@JsonAnySetter` 的 `@JsonAnyGetter`、无键反序列化器的 Map 键，或 `@JsonValue`/值类写出 JSON 对象但全部创建器仅接收标量）即便声明 `schemaOverrides` 也会被拒绝，无论是直接持有、在值类中、按该值读回的 `@JsonValue` 之后，还是按该类型读回的 `@JsonAnyGetter` 条目。
 - **`@JsonFormat`**：当 `shape` 改变 JSON 类型（如 `Instant` 写为数字、`BigDecimal`/`Long` 写为字符串、枚举写为序号、对象写为数组）或 `pattern` 改变默认字符串格式时构建中止——请移除 `@JsonFormat` 或声明 `schemaOverrides`。
 - **Map 键**：仅允许 Wow 标量、枚举、标量值类型、带 `@JsonKey` 的类，或标有 `@JsonSerialize(keyUsing = …)` 的属性。其他键类型（数据类、接口、`Any`、包装类的对象值类）会以 `toString()` 写出，即便声明 `schemaOverrides` 也会被拒绝。敏感值类型或 `@Sensitive` 的 `@JsonKey` 成员严禁作 Map 键。
 

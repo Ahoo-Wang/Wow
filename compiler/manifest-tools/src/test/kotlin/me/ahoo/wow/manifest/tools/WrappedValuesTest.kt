@@ -212,6 +212,60 @@ class WrappedValuesTest {
         listOf(false, true).forEach { command -> refusalOf(type, command).assert().isNull() }
     }
 
+    @Test
+    fun `holder property ignorals and inclusions apply inside boxed value classes and JsonValue wrappers`() {
+        listOf(
+            WvHolderIgnoreList::class.java to "IGNORED",
+            WvHolderIgnoreOptional::class.java to "IGNORED",
+            WvHolderIgnoreMap::class.java to "IGNORED",
+            WvHolderIgnoreNullable::class.java to "IGNORED",
+            WvHolderIncludeList::class.java to "EXCLUDED",
+            WvHolderIgnoreValued::class.java to "IGNORED",
+        ).forEach { (payload, expectedWhy) ->
+            listOf(false, true).forEach { event ->
+                unheldOf(payload, WvHolderLine::class.java, event).assert()
+                    .describedAs("${payload.simpleName}, event=$event")
+                    .containsExactly("attempts" to expectedWhy)
+            }
+        }
+    }
+
+    @Test
+    fun `a value class written by its own JsonValue function is checked like other wrappers`() {
+        unheldOf(WvReadOnlyFunBoxed::class.java, WvReadOnly::class.java, event = false).assert()
+            .containsExactly("seen" to "UNREAD")
+        unheldOf(WvReadOnlyFunBoxed::class.java, WvReadOnly::class.java, event = true).assert()
+            .containsExactly("seen" to "UNREAD")
+        listOf(false, true).forEach { command ->
+            refusalOf(WvUnpairedFunBoxed::class.java, command).assert().isNotNull()
+                .contains("(${WvUnpaired::class.java.name}): declares @JsonAnyGetter without @JsonAnySetter")
+            refusalOf(WvNullFunBoxed::class.java, command).assert().isNotNull()
+                .contains("(${NuGetter::class.java.name}#home)")
+        }
+    }
+
+    @Test
+    fun `any-getter entries read back via JsonNode any-setter or custom deserializer are not falsely refused`() {
+        listOf(WvJsonNodeAnySetter::class.java, WvCustomAnyGetterOwner::class.java).forEach { type ->
+            listOf(false, true).forEach { command ->
+                refusalOf(type, command).assert().describedAs("${type.simpleName}, command=$command").isNull()
+            }
+        }
+        UnheldStateMembers.problems("s", WvJsonNodeAnySetter::class.java, WrittenModels()).assert().isEmpty()
+        UnheldEventMembers.problems("e", WvJsonNodeAnySetter::class.java, WrittenModels()).assert().isEmpty()
+    }
+
+    @Test
+    fun `a JsonValue class writing an object whose only creator takes a scalar is refused (#10531)`() {
+        val declared = setOf(WvMismatchedKind::class.java.name, S4ObjectEnum::class.java.name)
+        listOf(false, true).forEach { command ->
+            refusalOf(WvMismatchedKindHeld::class.java, command, declared).assert()
+                .describedAs("WvMismatchedKindHeld, command=$command")
+                .isNotNull()
+                .contains("(${WvMismatchedKind::class.java.name}): written as a JSON object")
+        }
+    }
+
     private companion object {
         val stored = listOf(ValueClassPayload.STATE, ValueClassPayload.EVENT, ValueClassPayload.COMMAND)
 

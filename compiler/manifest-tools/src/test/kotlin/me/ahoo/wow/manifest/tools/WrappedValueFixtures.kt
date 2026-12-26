@@ -17,12 +17,16 @@ import com.fasterxml.jackson.annotation.JsonAnyGetter
 import com.fasterxml.jackson.annotation.JsonAnySetter
 import com.fasterxml.jackson.annotation.JsonCreator
 import com.fasterxml.jackson.annotation.JsonIgnore
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+import com.fasterxml.jackson.annotation.JsonIncludeProperties
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonValue
 import tools.jackson.core.JsonParser
 import tools.jackson.databind.DeserializationContext
+import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ValueDeserializer
 import tools.jackson.databind.annotation.JsonDeserialize
+import java.util.Optional
 
 // The payloads of [WrappedValuesTest] (#11158, #10531): each class held at four places, one payload each: directly
 // (`…Direct`), in a value class (`…Boxed`), behind a class's `@JsonValue` (`…Valued`), and as an any-getter's entry
@@ -257,3 +261,112 @@ value class WvNodeBox(val node: WvNode)
 value class WvTree(val all: List<WvTree>)
 
 class WvRecursive(val node: WvNodeBox, val tree: WvTree)
+
+// F1: holder-level @JsonIgnoreProperties / @JsonIncludeProperties on boxed value classes and @JsonValue wrappers.
+class WvHolderLine(val sku: String) {
+    var attempts: Int = 0
+}
+
+@JvmInline
+value class WvHolderLineBox(val line: WvHolderLine)
+
+class WvHolderLineValue
+@JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+constructor(@get:JsonValue val line: WvHolderLine)
+
+class WvHolderIgnoreList(
+    val ok: List<WvHolderLineBox>,
+    @field:JsonIgnoreProperties("attempts") val lines: List<WvHolderLineBox>,
+)
+
+class WvHolderIgnoreOptional(@field:JsonIgnoreProperties("attempts") val line: Optional<WvHolderLineBox>)
+
+class WvHolderIgnoreMap(@field:JsonIgnoreProperties("attempts") val lines: Map<String, WvHolderLineBox>)
+
+class WvHolderIgnoreNullable(@field:JsonIgnoreProperties("attempts") val line: WvHolderLineBox?)
+
+class WvHolderIncludeList(@field:JsonIncludeProperties("sku") val lines: List<WvHolderLineBox>)
+
+class WvHolderIgnoreValued(@field:JsonIgnoreProperties("attempts") val line: WvHolderLineValue)
+
+// F2: @JvmInline value class written by its own @JsonValue function (ValueClassStaticJsonValueSerializer).
+@JvmInline
+value class WvReadOnlyFunBox(val held: WvReadOnly) {
+    @JsonValue
+    fun json(): WvReadOnly = held
+
+    companion object {
+        @JvmStatic
+        @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+        fun of(held: WvReadOnly): WvReadOnlyFunBox = WvReadOnlyFunBox(held)
+    }
+}
+
+class WvReadOnlyFunBoxed(val box: WvReadOnlyFunBox)
+
+@JvmInline
+value class WvUnpairedFunBox(val held: WvUnpaired) {
+    @JsonValue
+    fun json(): WvUnpaired = held
+
+    companion object {
+        @JvmStatic
+        @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+        fun of(held: WvUnpaired): WvUnpairedFunBox = WvUnpairedFunBox(held)
+    }
+}
+
+class WvUnpairedFunBoxed(val box: WvUnpairedFunBox)
+
+@JvmInline
+value class WvNullFunBox(val held: NuGetter) {
+    @JsonValue
+    fun json(): NuGetter = held
+
+    companion object {
+        @JvmStatic
+        @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+        fun of(held: NuGetter): WvNullFunBox = WvNullFunBox(held)
+    }
+}
+
+class WvNullFunBoxed(val box: WvNullFunBox)
+
+// F3: @JsonAnyGetter paired with a JsonNode @JsonAnySetter (owner parses entries itself) or custom deserializer.
+class WvJsonNodeAnySetter(val id: String) {
+    private val map = linkedMapOf<String, NuGetter>()
+
+    @JsonAnyGetter
+    fun entries(): Map<String, NuGetter> = map
+
+    @JsonAnySetter
+    fun put(name: String, value: JsonNode) {
+        val sku = value.get("sku")?.asString() ?: ""
+        val street = value.get("street")?.asString()
+        val zip = value.get("zip")?.asString()
+        map[name] = NuGetter(sku, if (street != null && zip != null) NuHome(street, zip) else null)
+    }
+}
+
+@JsonDeserialize(using = WvCustomAnyGetterReader::class)
+class WvCustomAnyGetterOwner(val id: String) {
+    private val map = linkedMapOf<String, WvUnpaired>()
+
+    @JsonAnyGetter
+    fun entries(): Map<String, WvUnpaired> = map
+}
+
+class WvCustomAnyGetterReader : ValueDeserializer<WvCustomAnyGetterOwner>() {
+    override fun deserialize(p: JsonParser, ctxt: DeserializationContext): WvCustomAnyGetterOwner =
+        WvCustomAnyGetterOwner(ctxt.readTree(p).get("id").asString())
+}
+
+// F4: @JsonValue writes a JSON object while the class's only @JsonCreator takes a scalar.
+class WvMismatchedKind
+@JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+constructor(val name: String) {
+    @get:JsonValue
+    val held: S4ObjectEnum = S4ObjectEnum.entries.first()
+}
+
+class WvMismatchedKindHeld(val kind: WvMismatchedKind)
