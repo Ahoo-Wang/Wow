@@ -483,7 +483,7 @@ describe("TopologyPage", () => {
     await userEvent.click(screen.getByLabelText("Async Cmds (derives)"));
     await userEvent.click(screen.getByLabelText("Receipts"));
     await userEvent.click(screen.getByLabelText("Schedules"));
-    await userEvent.click(screen.getByLabelText("System commands (wow.*)"));
+    await userEvent.click(screen.getByLabelText("Accepted system commands (wow.*)"));
 
     // Zoom in, zoom out, reset.
     await userEvent.click(screen.getByRole("button", { name: "Zoom in" }));

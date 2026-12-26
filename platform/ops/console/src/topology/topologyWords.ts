@@ -80,7 +80,7 @@ export interface TopologyWords {
   creationAllow: string;
   systemBadge: string;
   placeholderContext: string;
-  /** The placeholder of commands referred to by class: whose they are is not known, so it is not called external. */
+  /** The placeholder of commands whose context the Manifest does not name (class refs and `wow.*`), not called external. */
   unnamedContext: string;
   upstreamOnly: string;
   noSubscriptions: string;
@@ -184,7 +184,7 @@ export const TOPOLOGY_WORDS: Record<Locale, TopologyWords> = {
     protoCall: "Sync Calls (calls)",
     protoReceipt: "Receipts",
     protoSchedule: "Schedules",
-    showSystemCmds: "System commands (wow.*)",
+    showSystemCmds: "Accepted system commands (wow.*)",
     refresh: "Refresh",
     importManifest: "Import Manifest",
     clearImported: "Exit local preview",
@@ -341,7 +341,7 @@ export const TOPOLOGY_WORDS: Record<Locale, TopologyWords> = {
     protoCall: "同步调用 (calls)",
     protoReceipt: "回执",
     protoSchedule: "定时调度",
-    showSystemCmds: "显示系统命令 (wow.*)",
+    showSystemCmds: "显示聚合接受的系统命令 (wow.*)",
     refresh: "刷新",
     importManifest: "导入 Manifest",
     clearImported: "退出本地预览",

@@ -14,8 +14,9 @@
 import type { TopologyRecord, TopoSubscription } from "./topologyGraph.ts";
 
 /**
- * The one placeholder context of the commands a Manifest refers to by their class: it does not say whose they are, and
- * they may be the referring context's own. No context has this name (`NameRules.NAME_PATTERN` starts with a letter).
+ * The one placeholder context of commands whose target context the Manifest does not name — commands referred to by
+ * their class (`#/$defs/...`) and system commands (`wow.*`, which target a runtime context and may even be the
+ * referring context's own). No bounded context has this name (`ContextName` starts with a lower-case letter).
  */
 export const UNNAMED_CONTEXT = "?";
 
@@ -29,25 +30,26 @@ export interface ParsedRef {
 
 /**
  * Reads a command reference as a Manifest writes it: `context.aggregate.Command`, a system command's name (`wow.…`),
- * or its class's schema reference. The latter's key starts with the context that refers, not the one that decides, so
- * only its last segment, the class's simple name, is read.
+ * or its class's schema reference (`#/$defs/...`). System commands keep their full wire name under `UNNAMED_CONTEXT`,
+ * since no aggregate or context owns their namespace; a domain class reference's key starts with the context that
+ * refers, not the one that decides, so only its last segment, the class's simple name, is read.
  */
 export function parseFullRef(fullName: string | null | undefined): ParsedRef {
   if (typeof fullName !== "string" || !fullName) {
     return { context: null, aggregate: null, name: "" };
   }
-  if (fullName.startsWith(DEFS_PREFIX)) {
-    const key = fullName.slice(DEFS_PREFIX.length);
-    return key.startsWith("wow.")
-      ? { context: null, aggregate: null, name: key }
-      : {
-          context: UNNAMED_CONTEXT,
-          aggregate: null,
-          name: key.replace(/^.*[.$]/, ""),
-        };
+  const byClass = fullName.startsWith(DEFS_PREFIX);
+  const key = byClass ? fullName.slice(DEFS_PREFIX.length) : fullName;
+  const system = key.startsWith("wow.");
+  if (byClass || system) {
+    return {
+      context: UNNAMED_CONTEXT,
+      aggregate: null,
+      name: system ? key : key.replace(/^.*[.$]/, ""),
+    };
   }
   const parts = fullName.split(".");
-  if (parts.length < 3 || parts[0] === "wow" || fullName.startsWith("#/")) {
+  if (parts.length < 3 || fullName.startsWith("#/")) {
     return { context: null, aggregate: null, name: fullName };
   }
   return {
