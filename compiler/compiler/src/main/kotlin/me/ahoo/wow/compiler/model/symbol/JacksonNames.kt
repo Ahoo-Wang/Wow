@@ -246,13 +246,6 @@ internal fun KSClassDeclaration.beanSetter(name: String): KSFunctionDeclaration?
 private const val SET = "set"
 
 /**
- * The explicit non-empty wire name declared at this site by `@JsonProperty` (direct or via
- * `@JacksonAnnotationsInside` bundle); null when none is declared or its value is empty.
- */
-internal fun KSAnnotated.explicitJsonPropertyName(problems: MutableList<String>): String? =
-    lastJsonProperty(problems) { args -> args.string(AnnotationArguments.VALUE) }?.takeIf(String::isNotEmpty)
-
-/**
  * The result of [read] on the last `@JsonProperty` at this declaration, descending into `@JacksonAnnotationsInside`
  * bundles in declaration order (matching Jackson's annotation collector); null when there is none.
  */
