@@ -20,7 +20,7 @@ import me.ahoo.wow.spi.redacted
 
 /**
  * Consults an application's or a module's extension about a failure (a classifier, a describer: their [kind]), whose
- * own failure is its "no opinion" (#7537): whatever it throws but a fatal error ([Fatals.isFatal]), an [Error] such as
+ * own failure is its "no opinion" (#7537): whatever it throws but a fatal error ([Fatals.fatalIn]), an [Error] such as
  * a [NotImplementedError] included, is answered as null, and the flow goes on as if it had none. It never fails the
  * entry, the lane or the node it was consulted for.
  *

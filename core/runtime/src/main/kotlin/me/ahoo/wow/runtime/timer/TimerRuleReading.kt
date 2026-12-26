@@ -77,9 +77,7 @@ internal class TimerRuleReading(private val loop: TimerLoop) {
         return try {
             stepAfterSend(timer, now)
         } catch (failure: Throwable) {
-            if (Fatals.isFatal(failure)) {
-                throw failure
-            }
+            Fatals.fatalIn(failure)?.let { throw it }
             // The failure's message may quote the rule: in full at DEBUG only, its class at WARN.
             logger.debug(failure) { "Stepping the timer ${timer.id} to its next slot failed." }
             logger.warn {

@@ -42,7 +42,10 @@ import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
+import me.ahoo.wow.runtime.cancelledByFatal
+import me.ahoo.wow.runtime.carrying
 import me.ahoo.wow.runtime.ledger.SkipLedger
+import me.ahoo.wow.runtime.overflown
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.StorageUnavailableException
@@ -56,6 +59,7 @@ import org.slf4j.LoggerFactory
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
@@ -255,6 +259,53 @@ class AcceptedCommandsTest {
 
             assertThrows<OutOfMemoryError> {
                 accepted.run(model, command("fatal-1")) { throw OutOfMemoryError("fatal") }
+            }
+        }
+
+    @Test
+    fun `a fatal error below what an attempt failed with is thrown, any other failure parked`(): Unit = runBlocking {
+        val ledger = InMemoryFailureLedger()
+        val sub = SubscriptionId("vault", AcceptedCommands.SUBSCRIPTION)
+        val accepted = AcceptedCommands("vault", { SkipLedger(ledger, 2) }, options = fastOptions())
+        carrying(OutOfMemoryError("heap")).forEachIndexed { index, failure ->
+            val cmd = command("fatal-$index", ref = ref("v-fatal-$index"))
+            runCatching { accepted.run(model, cmd) { throw failure } }.exceptionOrNull().assert()
+                .describedAs(failure.toString()).isInstanceOf(OutOfMemoryError::class.java).hasMessage("heap")
+            ledger.parked(sub, cmd.ref).assert().isNull()
+        }
+        listOf(overflown(), cancelledByFatal()).forEachIndexed { index, failure ->
+            val cmd = command("harmless-$index", ref = ref("v-harmless-$index"))
+            accepted.run(model, cmd) { throw failure }
+            ledger.parked(sub, cmd.ref).assert().describedAs(failure.toString()).isNotNull()
+        }
+    }
+
+    @Test
+    fun `a fatal error below what parking a command failed with is thrown, any other failure written later`(): Unit =
+        runBlocking {
+            val backing = InMemoryFailureLedger()
+            val failures = ConcurrentLinkedQueue<Throwable>()
+            val failing = object : FailureLedger by backing {
+                override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
+                    failures.poll()?.let { throw it }
+                    return backing.replace(before, after)
+                }
+            }
+            val accepted = AcceptedCommands("vault", { SkipLedger(failing, 2) }, options = fastOptions())
+            suspend fun parking(id: String, failure: Throwable): Boolean {
+                val cmd = command(id, ref = ref("v-$id"))
+                // Whatever tries the write is given: each fails the same way before one succeeds.
+                failures.clear()
+                repeat(4) { failures += failure }
+                accepted.run(model, cmd) { failedSettlement(cmd, FrameworkCodes.COMMAND_UNDECLARED_EVENT) }
+                return backing.parked(SubscriptionId("vault", AcceptedCommands.SUBSCRIPTION), cmd.ref) != null
+            }
+            carrying(OutOfMemoryError("heap")).forEachIndexed { index, failure ->
+                runCatching { parking("fatal-$index", failure) }.exceptionOrNull().assert()
+                    .describedAs(failure.toString()).isInstanceOf(OutOfMemoryError::class.java).hasMessage("heap")
+            }
+            listOf(overflown(), cancelledByFatal()).forEachIndexed { index, failure ->
+                parking("harmless-$index", failure).assert().describedAs(failure.toString()).isTrue()
             }
         }
 

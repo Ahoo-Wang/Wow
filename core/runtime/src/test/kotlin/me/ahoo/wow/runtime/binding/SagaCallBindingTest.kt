@@ -21,6 +21,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.client.CommandRejectedException
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
@@ -49,6 +50,7 @@ import me.ahoo.wow.kernel.HandlerRetry
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.ProcessorBinding
 import me.ahoo.wow.kernel.RejectionBinding
+import me.ahoo.wow.kernel.SagaMemberBinding
 import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
@@ -133,29 +135,31 @@ class SagaCallBindingTest {
 
     private val rejections = CopyOnWriteArrayList<CommandReceipt.Rejected<*>>()
 
-    /** The mail saga with an `@OnRejected` handler of its delivery: a refused delivery leaves a note in the cart. */
-    private val compensating = ProcessorBinding.saga(
+    /** The `@OnRejected` handler of the mail saga's delivery: a refused delivery leaves a note in the cart. */
+    private val noting = RejectionBinding.of(
         "MailSaga",
-        "onOrderPlaced",
-        OrderState::class.java,
-        retry = HandlerRetry(maxAttempts = 2),
-        rejections = listOf(
-            RejectionBinding.of(
-                "MailSaga",
-                "onDeliverRejected",
-                Deliver::class.java,
-                derives = listOf(AddItems::class.java),
-            ) { rejected, _ ->
-                rejections += rejected
-                listOf(
-                    CommandRequest.to(CART.ref(rejected.ref.tenantId, rejected.ref.id), AddItems(listOf("undelivered")))
-                )
-            },
-        ),
+        "onDeliverRejected",
+        Deliver::class.java,
         derives = listOf(AddItems::class.java),
-        calls = listOf(Deliver::class.java),
-        handle = ::deliver,
-    )
+    ) { rejected, _ ->
+        rejections += rejected
+        listOf(CommandRequest.to(CART.ref(rejected.ref.tenantId, rejected.ref.id), AddItems(listOf("undelivered"))))
+    }
+
+    /** The mail saga with an `@OnRejected` handler of its delivery ([noting]), handling the order by [handle]. */
+    private fun compensatingBy(handle: suspend (StateEvent<OrderState>, SagaContext) -> List<CommandRequest<*>>) =
+        ProcessorBinding.saga(
+            "MailSaga",
+            "onOrderPlaced",
+            OrderState::class.java,
+            retry = HandlerRetry(maxAttempts = 2),
+            rejections = listOf(noting),
+            derives = listOf(AddItems::class.java),
+            calls = listOf(Deliver::class.java),
+            handle = handle,
+        )
+
+    private val compensating = compensatingBy(::deliver)
 
     /** Calls the owner's mail box without declaring the call. */
     private val undeclared = ProcessorBinding.saga(
@@ -438,6 +442,60 @@ class SagaCallBindingTest {
             ).ledger.parked(SubscriptionId(SHOP, compensating.name), ORDER.ref(TENANT, "o-6")) != null
             ).assert().isFalse()
         calls.assert().hasSize(1)
+    }
+
+    /** Runs [call], letting its rejection through with a fatal error suppressed in it, as one met in handling it is. */
+    private suspend fun fatallyRejected(call: suspend () -> Unit): List<CommandRequest<*>> {
+        try {
+            call()
+        } catch (rejected: CommandRejectedException) {
+            throw rejected.apply { addSuppressed(OutOfMemoryError("heap")) }
+        }
+        return emptyList()
+    }
+
+    /** Places an order [saga]'s delivery of which is [fatallyRejected]: the node's, neither compensated nor parked. */
+    private suspend fun assertFatalOfNode(saga: ProcessorBinding<*>) {
+        answer = { resultOf(it, CommandResult.Status.REJECTED) }
+        val node = nodeOf(saga).also { other = it }
+        node.start()
+        place("o-f", "erin", WaitPlan.COMMITTED, on = node).toList()
+        eventually { node.fatals.isFatal }
+        node.fatals.first!!.error.assert().isEqualTo(OutOfMemoryError::class.java.name)
+        rejections.assert().isEmpty()
+        val ledger = backends.opened.getValue(SHOP).ledger
+        ledger.parked(SubscriptionId(SHOP, saga.name), ORDER.ref(TENANT, "o-f")).assert().isNull()
+    }
+
+    @Test
+    fun `a call's rejection with a fatal error suppressed in it should be the node's, no @OnRejected handler's`():
+        Unit = runBlocking {
+        assertFatalOfNode(compensatingBy { event, context -> fatallyRejected { deliver(event, context) } })
+    }
+
+    @Test
+    fun `a member's call rejected with a fatal error suppressed in it should be the node's too`(): Unit = runBlocking {
+        val members = listOf("onDelivering", "onDeliveringAgain").map { function ->
+            SagaMemberBinding.of<OrderState, Placed>(
+                "MailSaga",
+                function,
+                Placed::class.java,
+                calls = listOf(Deliver::class.java),
+            ) { _, context ->
+                fatallyRejected {
+                    context.call(CommandRequest.to(BOX.ref(TENANT, "erin"), Deliver(listOf("apple"))))
+                }
+            }
+        }
+        assertFatalOfNode(
+            ProcessorBinding.sharedSaga(
+                "MailSaga",
+                "delivering",
+                OrderState::class.java,
+                members,
+                rejections = listOf(noting),
+            ),
+        )
     }
 
     @Test

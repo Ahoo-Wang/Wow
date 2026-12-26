@@ -21,11 +21,14 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
@@ -34,9 +37,11 @@ import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.runtime.health.NodeFatals
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.observation.Observation
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
 import me.ahoo.wow.spi.observation.Observer
@@ -129,6 +134,63 @@ class ExecutorTest {
         assertThrows<StackOverflowError> { recording.execute(model, command("a", Recurse(1))) }
         fatals.isFatal.assert().isFalse()
         recording.execute(model, command("a", Add(1))).assert().isInstanceOf(CommandOutcome.Committed::class.java)
+    }
+
+    /** A log no history loads from, for [failure], once it is set. */
+    private class UnreadableLog(private val delegate: EventLog = InMemoryEventLog()) : EventLog by delegate {
+        @Volatile
+        var failure: Throwable? = null
+
+        override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> {
+            val thrown = failure ?: return delegate.read(ref, fromVersion, toVersion)
+            return flow { throw thrown }
+        }
+    }
+
+    /** What [count] commands queued on one aggregate fail with when its history does not load, for [failure]. */
+    private suspend fun CoroutineScope.unloadable(
+        count: Int,
+        failure: Throwable,
+        fatals: NodeFatals,
+    ): List<Throwable?> {
+        val id = "unloadable-${sequence.incrementAndGet()}"
+        val log = UnreadableLog()
+        val failing = Executor(Kernel(log), maxBatch = 4, fatals = fatals)
+        val gate = CompletableDeferred<Unit>().also { gates[id] = it }
+        val held = async(Dispatchers.Default) { failing.execute(model, command(id, Hold(id))) }
+        withTimeout(TIMEOUT_MS) { holding.computeIfAbsent(id) { CompletableDeferred() }.await() }
+        val queued = (1..count).map { amount ->
+            async(Dispatchers.Default) { runCatching { failing.execute(model, command(id, Push(amount))) } }
+        }
+        waitQueued(failing, id, count)
+        log.failure = failure
+        gate.complete(Unit)
+        held.await().assert().isInstanceOf(CommandOutcome.Committed::class.java)
+        val failures = queued.awaitAll().map { it.exceptionOrNull() }
+        failing.activeLanes.assert().isEqualTo(0)
+        failing.commandsInFlight.assert().isEqualTo(0)
+        return failures
+    }
+
+    @Test
+    fun `a fatal error below what a command failed with is the node's, alone or in a batch`(): Unit = runBlocking {
+        val away = { cause: Throwable? -> StorageUnavailableException("away", cause) }
+        listOf(1, 2).forEach { count ->
+            carrying(OutOfMemoryError("heap"), away).forEach { failure ->
+                val fatals = NodeFatals("node-1")
+                unloadable(count, failure, fatals).forEach {
+                    it.assert().isInstanceOf(OutOfMemoryError::class.java).hasMessage("heap")
+                }
+                fatals.first!!.component.assert().isEqualTo(Component.EXECUTOR)
+                fatals.first!!.name.assert().isEqualTo(model.type.toString())
+                fatals.first!!.error.assert().isEqualTo(OutOfMemoryError::class.java.name)
+            }
+            listOf(overflown(away), cancelledByFatal()).forEach { failure ->
+                val fatals = NodeFatals("node-1")
+                unloadable(count, failure, fatals).forEach { it.assert().isInstanceOf(failure.javaClass) }
+                fatals.isFatal.assert().describedAs(failure.toString()).isFalse()
+            }
+        }
     }
 
     @Test

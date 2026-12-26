@@ -54,13 +54,13 @@ internal object OpenOutcome {
      * What an exchange whose earlier attempt left [open] ends as when a later attempt fails with [failure] outside the
      * transport's `IOException` handling (for example, a credential or endpoint resolver throwing, #11022): when
      * [open] is an open command outcome (`SAME_REQUEST`), returns it with [failure] attached as suppressed — unless
-     * [failure] is a fatal JVM error or the caller's own cancellation, each of which is rethrown. When nothing is open
-     * (or for a query), rethrows [failure]. (A resolver answering null for an unreachable context is handled outside
-     * this catch in [HttpTransport] so it still ends as `Misuse.State`.)
+     * there is a fatal JVM error in it ([Fatals.fatalIn]) or it is the caller's own cancellation, each of which is
+     * thrown. When nothing is open (or for a query), rethrows [failure]. (A resolver answering null for an unreachable
+     * context is handled outside this catch in [HttpTransport] so it still ends as `Misuse.State`.)
      */
     suspend fun endedBy(open: Answer.Problem?, failure: Throwable): Answer.Problem {
         if (open?.problem?.retry != RetryAdvice.SAME_REQUEST) throw failure
-        if (Fatals.isFatal(failure)) throw failure
+        Fatals.fatalIn(failure)?.let { throw it }
         currentCoroutineContext().ensureActive()
         return Answer.Problem(open.problem.suppressing(failure))
     }

@@ -342,6 +342,7 @@ class Kernel(
         @Suppress("TooGenericExceptionCaught") // A command's failure is its own, as execute throws it.
         failure: Exception,
     ) {
+        me.ahoo.wow.spi.Fatals.fatalIn(failure)?.let { throw it }
         BatchOutcome.Failed(failure)
     }
 

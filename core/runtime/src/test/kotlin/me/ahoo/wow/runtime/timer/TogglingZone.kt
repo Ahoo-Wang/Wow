@@ -19,6 +19,7 @@ import java.time.zone.ZoneRulesException
 import java.time.zone.ZoneRulesProvider
 import java.util.NavigableMap
 import java.util.TreeMap
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -36,6 +37,9 @@ internal object TogglingZone : ZoneRulesProvider() {
     /** How many of the next reads of the rules run out of memory, a fatal error; the reads after them go by [known]. */
     val fatalReads = AtomicInteger()
 
+    /** What the next reads of the rules throw, one a read; the reads after them go by [fatalReads] and [known]. */
+    val failures = ConcurrentLinkedQueue<Throwable>()
+
     init {
         registerProvider(this)
     }
@@ -43,6 +47,7 @@ internal object TogglingZone : ZoneRulesProvider() {
     override fun provideZoneIds(): Set<String> = setOf(ID)
 
     override fun provideRules(zoneId: String, forCaching: Boolean): ZoneRules {
+        failures.poll()?.let { throw it }
         if (fatalReads.getAndUpdate { maxOf(it - 1, 0) } > 0) {
             throw OutOfMemoryError("Reading the rules of $zoneId ran out of memory.")
         }

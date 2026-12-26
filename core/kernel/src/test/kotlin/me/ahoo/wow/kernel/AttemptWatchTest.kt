@@ -337,6 +337,24 @@ class AttemptWatchTest {
     }
 
     @Test
+    fun `a fatal error in what a lane threw with no attempt running should be thrown at once`() {
+        val slot = AttemptSlot()
+        val fatal = OutOfMemoryError("Wrapped.")
+        listOf(
+            IllegalStateException("wrapped", fatal),
+            IllegalStateException("outer").apply { addSuppressed(fatal) },
+        ).forEach { failure ->
+            runCatching { slot.ended(failure) }.exceptionOrNull().assert().isSameAs(fatal)
+        }
+        listOf(
+            IllegalStateException("wrapped", StackOverflowError("nested")),
+            CancellationException("stopped").apply { initCause(fatal) },
+        ).forEach { failure ->
+            slot.ended(failure).assert().isSameAs(failure)
+        }
+    }
+
+    @Test
     fun `an attempt should run until its children ended, and be timed out while one still runs`(): Unit = runBlocking {
         val slot = AttemptSlot()
         // Undispatched: the block has returned once async does, and the attempt waits for its child alone.

@@ -46,9 +46,12 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.schedule.ScheduleJob
 import me.ahoo.wow.kernel.schedule.ScheduleJobModel
 import me.ahoo.wow.runtime.Executor
+import me.ahoo.wow.runtime.cancelledByFatal
+import me.ahoo.wow.runtime.carrying
 import me.ahoo.wow.runtime.client.InProcessCommandClient
 import me.ahoo.wow.runtime.cluster.CommandRouter
 import me.ahoo.wow.runtime.cluster.TopicRouter
+import me.ahoo.wow.runtime.overflown
 import me.ahoo.wow.runtime.wait.LocalSignalSender
 import me.ahoo.wow.runtime.wait.Settlement
 import me.ahoo.wow.runtime.wait.StreamedWait
@@ -62,6 +65,7 @@ import me.ahoo.wow.spi.transport.TopicProducer
 import me.ahoo.wow.spi.wait.Origin
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
@@ -241,6 +245,30 @@ class ShardedJobsStreamTest {
         )
         assertThrows<OutOfMemoryError> { fatal.send(request()).toList() }
     }
+
+    @Test
+    fun `a fatal error below what a shard threw propagates, any other failure that shard's result`(): Unit =
+        runBlocking {
+            val shards = (0 until 2).map { partition ->
+                val ref = ScheduleJobModel.shardRef("shop", sweep.name, partition, 2)
+                Command("c-$partition", "r-$partition", ref, EnableJob(sweep.name))
+            }
+            val function = FunctionInfo(FunctionKind.COMMAND, "shop", ScheduleJobs.AGGREGATE, "EnableJob")
+            suspend fun firstFailing(failure: Throwable): List<CommandResult> =
+                ShardedJobs.runShards(shards[0], shards, function, Clock.systemUTC()) { shard ->
+                    if (shard === shards[0]) throw failure
+                    shardResult(shard, CommandResult.Status.SUCCEEDED)
+                }
+
+            carrying(OutOfMemoryError("heap")).forEach { failure ->
+                runCatching { firstFailing(failure) }.exceptionOrNull().assert().describedAs(failure.toString())
+                    .isInstanceOf(OutOfMemoryError::class.java).hasMessage("heap")
+            }
+            listOf(overflown(), cancelledByFatal()).forEach { failure ->
+                firstFailing(failure).map { it.status }.assert().describedAs(failure.toString())
+                    .containsExactly(CommandResult.Status.FAILED, CommandResult.Status.SUCCEEDED)
+            }
+        }
 
     @Test
     fun `a partial commit beside a missing shard answers command-unknown with counts and sanitized reason`():

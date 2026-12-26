@@ -25,7 +25,10 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
+import me.ahoo.wow.runtime.cancelledByFatal
+import me.ahoo.wow.runtime.carrying
 import me.ahoo.wow.runtime.committed
+import me.ahoo.wow.runtime.overflown
 import me.ahoo.wow.runtime.snapshot.SnapshotStoreRouter
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.Append
@@ -299,6 +302,29 @@ class LogGroupRouterTest {
             val fatal = OutOfMemoryError("not really")
             val router = LogGroupRouter(default, mapOf(invoices to failing(fatal)))
             runCatching { router.appendAll(streams("9")) }.exceptionOrNull().assert().isSameAs(fatal)
+        }
+
+    @Test
+    fun `a fatal error below what a group's log threw is thrown, and any other failure the group's`(): Unit =
+        runBlocking {
+            fun streams(id: String) =
+                listOf(orders, invoices).map { Append.of(stream(it.ref("t", id))) }
+            val fatal = OutOfMemoryError("not really")
+            val cancelled = CancellationException("The store's own.").apply { addSuppressed(fatal) }
+            (carrying(fatal) + cancelled).forEachIndexed { index, failure ->
+                val router = LogGroupRouter(default, mapOf(invoices to failing(failure)))
+                runCatching { router.appendAll(streams("fatal-$index")) }.exceptionOrNull()
+                    .assert().describedAs(failure.toString()).isSameAs(fatal)
+            }
+            listOf(overflown(), cancelledByFatal()).forEachIndexed { index, failure ->
+                val router = LogGroupRouter(default, mapOf(invoices to failing(failure)))
+                val outcomes = router.appendAll(streams("harmless-$index"))
+                outcomes[0].assert().isInstanceOf(AppendOutcome.Committed::class.java)
+                (outcomes[1] as AppendOutcome.Unknown).cause.assert().isSameAs(failure)
+                // Nothing was committed before it: thrown as it is.
+                runCatching { router.appendAll(streams("first-$index").reversed()) }.exceptionOrNull()
+                    .assert().isSameAs(failure)
+            }
         }
 
     /** A group's log whose every group commit throws [failure]. */

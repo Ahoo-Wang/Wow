@@ -59,11 +59,16 @@ internal class InstanceOutcome(
     )
 }
 
+/** Rethrows any fatal error reachable from [failure] across its cause and suppressed chains. */
+internal fun rethrowFatal(failure: Throwable) {
+    Fatals.fatalIn(failure)?.let { throw it }
+}
+
 /**
  * What [run], the manual run of [job]'s instance [ref], came to: a failure of the instance's own — including a
  * history the log does not hold whole, a non-fatal [Error], or a local cancellation while the caller stays active —
  * is its outcome, with the reason [classification] gives, and does not stop the job's other instances, which may have
- * run already (#10514). A fatal JVM error ([Fatals.isFatal]), the caller's own cancellation, and a store that is
+ * run already (#10514). A fatal JVM error ([Fatals.fatalIn]), the caller's own cancellation, and a store that is
  * unavailable are thrown.
  */
 @Suppress("TooGenericExceptionCaught") // Whatever fails an instance is that instance's outcome.
@@ -75,11 +80,10 @@ internal suspend inline fun ownOutcome(
 ): InstanceOutcome = try {
     run()
 } catch (unavailable: StorageUnavailableException) {
+    rethrowFatal(unavailable)
     throw unavailable
 } catch (failure: Throwable) {
-    if (Fatals.isFatal(failure)) {
-        throw failure
-    }
+    Fatals.fatalIn(failure)?.let { throw it }
     currentCoroutineContext().ensureActive()
     logger.warn(failure) { "The manual run of job '${job.name}' on $ref failed." }
     InstanceOutcome(TriggerStatus.FAILED, reason = "$ref failed: ${classification.reasonOf(failure)}")
@@ -178,9 +182,7 @@ private suspend inline fun runReceiptHook(
     try {
         run()
     } catch (failure: Throwable) {
-        if (Fatals.isFatal(failure)) {
-            throw failure
-        }
+        Fatals.fatalIn(failure)?.let { throw it }
         currentCoroutineContext().ensureActive()
         logger.warn(failure.redacted()) {
             "Manual run $hook hook of handler '$handler' for command $commandId on $ref failed."

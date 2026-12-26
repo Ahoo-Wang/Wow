@@ -31,9 +31,12 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
+import me.ahoo.wow.runtime.cancelledByFatal
+import me.ahoo.wow.runtime.carrying
 import me.ahoo.wow.runtime.ledger.MaintenanceSkips
 import me.ahoo.wow.runtime.ledger.SkipLedger
 import me.ahoo.wow.runtime.ledger.UnreplayableHistoryException
+import me.ahoo.wow.runtime.overflown
 import me.ahoo.wow.runtime.subscription.SubscribedEntry
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.EventRecord
@@ -499,6 +502,52 @@ class SnapshotRewriteSkipsTest {
             nextThrowable = null
             fatal().assert().isNull()
             counter.get().assert().isEqualTo(2)
+        }
+
+    @Test
+    fun `replayOnce propagates nested fatal errors without memoizing and treats stack overflow as non-fatal`(): Unit =
+        runBlocking {
+            val store = InMemorySnapshotStore()
+            val ref = type.ref("tenant", "replay-once-nested")
+            val counter = java.util.concurrent.atomic.AtomicInteger()
+            var nextThrowable: Throwable? = null
+            val throwingLog = object : me.ahoo.wow.spi.log.EventLog by log {
+                override fun read(
+                    ref: AggregateRef,
+                    fromVersion: Int,
+                    toVersion: Int,
+                ): kotlinx.coroutines.flow.Flow<EventStreamRecord> = kotlinx.coroutines.flow.flow {
+                    counter.incrementAndGet()
+                    nextThrowable?.let { throw it }
+                }
+            }
+            val m = model(2)
+            val rebuild = SnapshotTargetRebuild(
+                targets = SnapshotTargets.single(store),
+                records = RebuiltSnapshots(me.ahoo.wow.kernel.Kernel(throwingLog, codec), codec, throwingLog),
+                membership = me.ahoo.wow.runtime.access.ModelMembership(GROUP, "node", listOf(m), leases, 2.hours),
+                epochs = me.ahoo.wow.runtime.access.ClaimEpochs(),
+                tables = java.util.concurrent.ConcurrentHashMap(),
+                matchesModel = { _, _ -> true },
+            )
+            carrying(OutOfMemoryError("nested")).forEach { failure ->
+                counter.set(0)
+                nextThrowable = failure
+                val nested = rebuild.replayOnce(m, ref)
+                assertThrows<OutOfMemoryError> { runBlocking { nested() } }.message.assert().isEqualTo("nested")
+                nextThrowable = null
+                nested().assert().isNull()
+                counter.get().assert().isEqualTo(2)
+            }
+            counter.set(0)
+            nextThrowable = overflown()
+            val overflown = rebuild.replayOnce(m, ref)
+            assertThrows<IllegalStateException> { runBlocking { overflown() } }
+            nextThrowable = cancelledByFatal()
+            assertThrows<IllegalStateException> { runBlocking { overflown() } }
+            counter.get().assert().isEqualTo(1)
+            val cancelledBy = rebuild.replayOnce(m, ref)
+            assertThrows<kotlinx.coroutines.CancellationException> { runBlocking { cancelledBy() } }
         }
 
     private companion object {

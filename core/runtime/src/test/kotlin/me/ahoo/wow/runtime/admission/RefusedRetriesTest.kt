@@ -24,7 +24,12 @@ import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.kernel.RetryCheckUnknownException
 import me.ahoo.wow.runtime.Executor
+import me.ahoo.wow.runtime.cancelledByFatal
+import me.ahoo.wow.runtime.carrying
+import me.ahoo.wow.runtime.overflown
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.id.AggregateIdGenerator
 import me.ahoo.wow.spi.id.IdGenerators
 import me.ahoo.wow.spi.log.EventLog
@@ -199,6 +204,24 @@ class RefusedRetriesTest : CommandGatewayFixtures() {
             failed.error!!.message.assert().doesNotContain("corrupt record")
             failed.error!!.violations.assert().isEmpty()
         }
+
+    @Test
+    fun `a fatal error below what the lookup failed with is thrown, any other failure leaves the request unknown`():
+        Unit = runBlocking {
+        suspend fun failing(failure: Throwable): Throwable? =
+            runCatching { findOrUnknown { throw failure } }.exceptionOrNull()
+        val away = { cause: Throwable? -> StorageUnavailableException("away", cause) }
+        val fatal = OutOfMemoryError("heap")
+        (carrying(fatal) + carrying(fatal, away)).forEach { failure ->
+            failing(failure).assert().describedAs(failure.toString()).isSameAs(fatal)
+        }
+        listOf(overflown(), cancelledByFatal()).forEach { failure ->
+            failing(failure).assert().isInstanceOf(RetryCheckUnknownException::class.java)
+            failing(failure)!!.cause.assert().isSameAs(failure)
+        }
+        val unavailable = overflown(away)
+        failing(unavailable).assert().isSameAs(unavailable)
+    }
 
     private companion object {
         val REFUSING = CommandValidator { listOf(RefusingLater.VIOLATION) }

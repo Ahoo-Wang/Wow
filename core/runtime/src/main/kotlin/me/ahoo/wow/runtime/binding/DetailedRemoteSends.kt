@@ -104,7 +104,7 @@ internal object DetailedRemoteSends {
         val partitionCount = try {
             transport.partitionCountOf(topic)
         } catch (thrown: Throwable) {
-            if (Fatals.isFatal(thrown)) throw thrown
+            Fatals.fatalIn(thrown)?.let { throw it }
             currentCoroutineContext().ensureActive()
             logger.warn(thrown.redacted()) {
                 "Could not resolve partitions for command topic $topic before sending " +
@@ -120,7 +120,7 @@ internal object DetailedRemoteSends {
             val message = try {
                 transport.encodeMessage(item.type, item.command, replyTo(item.command), acting, partitionCount, trace)
             } catch (thrown: Throwable) {
-                if (Fatals.isFatal(thrown)) throw thrown
+                Fatals.fatalIn(thrown)?.let { throw it }
                 currentCoroutineContext().ensureActive()
                 logger.warn(thrown.redacted()) {
                     "Could not encode derived command ${item.command.id} (${item.type}) on ${item.command.ref} " +
@@ -148,7 +148,7 @@ internal object DetailedRemoteSends {
             transport.publish(topic, encoded.map { it.message })
             null
         } catch (thrown: Throwable) {
-            if (Fatals.isFatal(thrown)) throw thrown
+            Fatals.fatalIn(thrown)?.let { throw it }
             currentCoroutineContext().ensureActive()
             logger.warn(thrown.redacted()) {
                 "Cross-context command batch to topic $topic (${encoded.joinToString { it.item.command.id }}) " +

@@ -27,6 +27,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.health.launchLoop
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
 import java.time.Clock
 import java.util.concurrent.CopyOnWriteArraySet
@@ -54,7 +55,7 @@ import kotlin.time.TimeSource
  *
  * [rounds] counts the rounds that read the stores, for the tests of the one query per round.
  *
- * A fatal error a send meets ([NodeFatals.isFatal]: out of memory, say) is recorded as the node's ([fatals]) and ends that
+ * A fatal error a send meets ([Fatals.fatalIn]: out of memory, say) is recorded as the node's ([fatals]) and ends that
  * send, its timer left claimed: nothing sends it again here, and the next owner of its partition does once the claim
  * lapses. A [StackOverflowError] is a failed attempt, as any error.
  */
@@ -143,6 +144,7 @@ class TimerLoop(
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: Exception) {
+        Fatals.fatalIn(failure)?.let { throw it }
         logger.warn(failure) { "Failed to $action; retrying on the next poll." }
         null
     }

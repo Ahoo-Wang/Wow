@@ -43,10 +43,13 @@ import me.ahoo.wow.runtime.admission.CommittedRequests
 import me.ahoo.wow.runtime.admission.CreationIds
 import me.ahoo.wow.runtime.admission.UnprovenRefusalException
 import me.ahoo.wow.runtime.admission.admissionOf
+import me.ahoo.wow.runtime.cancelledByFatal
+import me.ahoo.wow.runtime.carrying
 import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.CommandWire
 import me.ahoo.wow.runtime.cluster.ReplyTo
 import me.ahoo.wow.runtime.node.SourceTopics
+import me.ahoo.wow.runtime.overflown
 import me.ahoo.wow.runtime.subscription.HandledEntry
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.wait.SignalSender
@@ -95,6 +98,7 @@ class IntakeRefusalsObservedTest : CommandIntakeFixtures() {
         producer: TopicProducer = topics,
         limit: InFlightLimit = InFlightLimit(),
         ledgerOnly: Boolean = false,
+        authorizer: CommandAuthorizer = this.authorizer,
     ) = CommandIntake(
         STOCK,
         listOf(stock.model),
@@ -248,6 +252,23 @@ class IntakeRefusalsObservedTest : CommandIntakeFixtures() {
             )
             cases.mapValues { (_, case) -> runCatching { case.first() }.exceptionOrNull()?.javaClass }
                 .assert().isEqualTo(cases.mapValues { (_, case) -> case.second })
+            refused.assert().isEmpty()
+        }
+
+    @Test
+    fun `a fatal error below what the authorizer failed with is thrown, any other failure no answer`(): Unit =
+        runBlocking {
+            suspend fun failing(failure: Throwable): Throwable? = runCatching {
+                execute(relayed("alice"), intake(authorizer = CommandAuthorizer { _, _ -> throw failure }))
+            }.exceptionOrNull()
+            carrying(OutOfMemoryError("heap")).forEach { failure ->
+                failing(failure).assert().describedAs(failure.toString())
+                    .isInstanceOf(OutOfMemoryError::class.java).hasMessage("heap")
+            }
+            listOf(overflown(), cancelledByFatal()).forEach { failure ->
+                failing(failure).assert().describedAs(failure.toString())
+                    .isInstanceOf(AuthorizerFailedException::class.java)
+            }
             refused.assert().isEmpty()
         }
 

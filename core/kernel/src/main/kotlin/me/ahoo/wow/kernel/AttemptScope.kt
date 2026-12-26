@@ -245,7 +245,8 @@ internal class AttemptScope(
             @Suppress("TooGenericExceptionCaught")
             failure: Throwable,
         ) {
-            if (!isFatal(failure) && !record(reservation, KeyUse.UNANSWERED, abandon)) {
+            Fatals.fatalIn(failure)?.let { throw it }
+            if (!record(reservation, KeyUse.UNANSWERED, abandon)) {
                 undoLate(reservation, abandon, failure)
             }
             throw failure
@@ -305,9 +306,9 @@ internal class AttemptScope(
         }
         if (keepForCommit) return
         val undone = withContext(NonCancellable) { isolatedFailure(abandon) } ?: return
-        if (isFatal(undone)) {
-            undone.suppress(failure)
-            throw undone
+        Fatals.fatalIn(undone)?.let { fatal ->
+            fatal.suppress(failure)
+            throw fatal
         }
         failure.suppress(undone)
     }
@@ -382,7 +383,7 @@ internal class AttemptScope(
      * own coroutine scope so a failing child launched on `currentCoroutineContext()` cannot cancel remaining
      * compensations (#11061). Failures of decide-registered compensations are counted ([CommandHookFailed]);
      * failures join [cause], or log command id, type, aggregate and [reason] when there is none. Fatal errors of the
-     * JVM ([isFatal]) are thrown once all compensations ran, [cause] joining them.
+     * JVM ([Fatals.fatalIn]) are thrown once all compensations ran, [cause] joining them.
      */
     suspend fun compensate(cause: Throwable) = runCompensations(cause = cause, reason = null)
 
@@ -401,9 +402,10 @@ internal class AttemptScope(
                 // Taken off before it runs: one it registers is then the latest, and runs next (#11164).
                 val next = synchronized(lock) { registered.removeLastOrNull().orCloseLocked() } ?: break
                 val failure = isolatedFailure(next.action) ?: continue
-                if (isFatal(failure)) {
+                val met = Fatals.fatalIn(failure)
+                if (met != null) {
                     if (next.counted) fatalCounted++
-                    if (fatal == null) fatal = failure else fatal.suppress(failure)
+                    if (fatal == null) fatal = met else fatal.suppress(met)
                 } else {
                     if (next.counted) recordHookFailure(CommandHookFailed.Kind.COMPENSATION)
                     cause?.suppress(failure) ?: logger.warn(failure) {
@@ -421,7 +423,7 @@ internal class AttemptScope(
      * #11164), each in its own coroutine scope so a failing child launched on `currentCoroutineContext()` cannot cancel
      * sibling hooks or fail the committed command (#11061): a failure of a decide-registered action is counted
      * ([CommandHookFailed]), and a non-fatal one is logged with the command and aggregate, the events being committed;
-     * a fatal error of the JVM ([isFatal]) is thrown once they all ran (including hooks registered meanwhile).
+     * a fatal error of the JVM ([Fatals.fatalIn]) is thrown once they all ran (including hooks registered meanwhile).
      */
     suspend fun afterAppend() {
         val registered = synchronized(lock) {
@@ -434,9 +436,10 @@ internal class AttemptScope(
             while (true) {
                 val next = synchronized(lock) { registered.removeFirstOrNull().orCloseLocked() } ?: break
                 val failure = isolatedFailure(next.action) ?: continue
-                if (isFatal(failure)) {
+                val met = Fatals.fatalIn(failure)
+                if (met != null) {
                     if (next.counted) fatalCounted++
-                    if (fatal == null) fatal = failure else fatal.suppress(failure)
+                    if (fatal == null) fatal = met else fatal.suppress(met)
                 } else {
                     if (next.counted) recordHookFailure(CommandHookFailed.Kind.AFTER_APPEND)
                     logger.warn(failure) {
@@ -466,9 +469,6 @@ internal class AttemptScope(
         throw fatal
     }
 }
-
-/** Whether [failure] is a fatal error of the JVM, the node's to handle rather than the attempt's ([Fatals.isFatal]). */
-internal fun isFatal(failure: Throwable): Boolean = Fatals.isFatal(failure)
 
 /** The kernel's logger: an attempt's warnings are the kernel's. */
 private val logger = KotlinLogging.logger(Kernel::class.java.name)

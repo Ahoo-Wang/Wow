@@ -31,6 +31,7 @@ import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.ManifestFragment
 import me.ahoo.wow.manifest.StateManifest
+import me.ahoo.wow.runtime.carrying
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
 import me.ahoo.wow.runtime.command.CommandSender
 import me.ahoo.wow.runtime.contract.ContractDirectory
@@ -213,10 +214,25 @@ class DetailedRemoteSendsTest {
         assertThrows<OutOfMemoryError> {
             runBlocking { derivedWith(source = fatalSource).executeDetailed(listOf(cmd), acting = "t1") }
         }
+        carrying(OutOfMemoryError("nested partitions")).forEach { wrapped ->
+            val nestedSource = object : PartitionedSource by InMemoryTopics() {
+                override suspend fun partitions(topic: String): List<Int> = throw wrapped
+            }
+            assertThrows<OutOfMemoryError> {
+                runBlocking { derivedWith(source = nestedSource).executeDetailed(listOf(cmd), acting = "t1") }
+            }.message.assert().isEqualTo("nested partitions")
+        }
         assertThrows<OutOfMemoryError> {
             runBlocking {
                 derivedWith().executeDetailed(listOf(cmd), acting = "t1") { throw OutOfMemoryError("fatal encode") }
             }
+        }
+        carrying(OutOfMemoryError("nested encode")).forEach { wrapped ->
+            assertThrows<OutOfMemoryError> {
+                runBlocking {
+                    derivedWith().executeDetailed(listOf(cmd), acting = "t1") { throw wrapped }
+                }
+            }.message.assert().isEqualTo("nested encode")
         }
 
         val entered = CompletableDeferred<Unit>()

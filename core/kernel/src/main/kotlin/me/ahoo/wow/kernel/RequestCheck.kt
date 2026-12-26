@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.firstOrNull
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.AggregateTail
 import me.ahoo.wow.spi.log.EventLog
@@ -114,7 +115,7 @@ internal class RequestCheck(
                 log.findByRequestId(command.ref, command.requestId)
             }
         } catch (cancelled: CancellationException) {
-            throw cancelled
+            throw Fatals.fatalIn(cancelled) ?: cancelled
         } catch (unavailable: StorageUnavailableException) {
             if (suppress != null) {
                 unavailable.suppress(suppress)
@@ -139,15 +140,13 @@ internal class RequestCheck(
         }
     }
 
-    /** Answers [CommandOutcome.Unknown] for a non-fatal lookup failure, rethrowing fatal errors unchanged. */
+    /** Answers [CommandOutcome.Unknown] for a non-fatal lookup failure, throwing a fatal error in it instead. */
     private fun unknownLookup(lookupFailure: Throwable, suppress: Throwable?): CommandOutcome.Unknown =
         unknown(lookupFailure, suppress, "Looking up the request of $ref's command ${command.id} failed.")
 
-    /** Answers [CommandOutcome.Unknown] for [failure], logged as [what] says; a fatal error is rethrown unchanged. */
+    /** Answers [CommandOutcome.Unknown] for [failure], logged as [what] says; a fatal error in it is thrown instead. */
     private fun unknown(failure: Throwable, suppress: Throwable?, what: String): CommandOutcome.Unknown {
-        if (isFatal(failure)) {
-            throw failure
-        }
+        Fatals.fatalIn(failure)?.let { throw it }
         suppress?.let(failure::suppress)
         logger.warn(failure) { what }
         return CommandOutcome.Unknown(failure)
@@ -219,7 +218,7 @@ internal class RequestCheck(
     private inline fun decisive(suppress: Throwable?, check: () -> CommandOutcome): CommandOutcome = try {
         check()
     } catch (cancelled: CancellationException) {
-        throw cancelled
+        throw Fatals.fatalIn(cancelled) ?: cancelled
     } catch (unavailable: StorageUnavailableException) {
         suppress?.let(unavailable::suppress)
         throw unavailable
@@ -331,9 +330,10 @@ internal class RequestCheck(
      * [failure], which this execution's command failed with, its attempt compensated and nothing of it appended (its
      * decision threw, its late slot wait was refused, or the log said its append wrote nothing): thrown, or the
      * duplicate answer instead when the request is committed, or the voided answer when it was voided
-     * ([failedDuplicate]).
+     * ([failedDuplicate]). A fatal error in it ([Fatals.fatalIn]) is thrown in its place.
      */
-    suspend fun failed(failure: Throwable): CommandOutcome = failedDuplicate(failure) ?: throw failure
+    suspend fun failed(failure: Throwable): CommandOutcome =
+        failedDuplicate(failure) ?: throw Fatals.fatalIn(failure) ?: failure
 
     /**
      * The duplicate answer to [failure], as [failed] answers it, when a lookup finds the request committed (the voided
@@ -347,7 +347,7 @@ internal class RequestCheck(
      * failure may have evolved is not cached again ([lookUp] caches nothing): the next command reloads it.
      */
     suspend fun failedDuplicate(failure: Throwable, suppressFailure: Boolean = true): CommandOutcome? {
-        if (lookedUp || failure is CancellationException || isFatal(failure)) {
+        if (lookedUp || failure is CancellationException || Fatals.fatalIn(failure) != null) {
             return null
         }
         val outcome = lookUp(suppress = failure.takeIf { suppressFailure })

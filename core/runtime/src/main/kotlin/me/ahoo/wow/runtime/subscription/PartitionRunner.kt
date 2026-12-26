@@ -26,9 +26,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
-import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.health.launchWorker
 import me.ahoo.wow.runtime.sink.SinkHistory
+import me.ahoo.wow.spi.Fatals
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.milliseconds
@@ -446,14 +446,13 @@ internal class PartitionRunner(
             try {
                 preparation.ensure()
             } catch (cancelled: CancellationException) {
+                Fatals.fatalIn(cancelled)?.let { throw it }
                 currentCoroutineContext().ensureActive()
                 attempt++
                 worker.pause.failedPreparation(cancelled)
                 delay(options.systemic.backoff(attempt))
             } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
-                if (NodeFatals.isFatal(failure)) {
-                    throw failure
-                }
+                Fatals.fatalIn(failure)?.let { throw it }
                 attempt++
                 worker.pause.failedPreparation(failure)
                 delay(options.systemic.backoff(attempt))

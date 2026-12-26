@@ -30,7 +30,6 @@ import me.ahoo.wow.kernel.schedule.ScheduleSlots
 import me.ahoo.wow.kernel.schedule.UnreadableScheduleRuleException
 import me.ahoo.wow.runtime.CommandBusyException
 import me.ahoo.wow.runtime.cluster.PartitionWork
-import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.node.TimerTriggerResult
 import me.ahoo.wow.runtime.subscription.RuntimeFailures
 import me.ahoo.wow.spi.Fatals
@@ -333,7 +332,7 @@ class TimerRunner(
 
     /**
      * Claims [timer], due, sends it once claimed, and queues its outcome for the next [flush]. Whatever ends the attempt
-     * unsettled leaves the timer to the next load, not stuck as being sent; a fatal error ([NodeFatals.isFatal]) is the
+     * unsettled leaves the timer to the next load, not stuck as being sent; a fatal error ([Fatals.fatalIn]) is the
      * node's ([TimerLoop.fatals]), which nothing retries here: the timer stays marked as being sent, so no load of this
      * node sends it again, and the next owner of the partition sends it once its claim lapses.
      */
@@ -341,14 +340,11 @@ class TimerRunner(
     private suspend fun fire(part: Part, timer: Timer) {
         try {
             attempt(part, timer)
-        } catch (fatal: VirtualMachineError) {
-            if (NodeFatals.isFatal(fatal)) {
-                loop.fatals.record(Component.TIMER, context, fatal, part.partition)
-            } else {
-                part.sending.remove(timer.id)
-            }
-            throw fatal
         } catch (escaped: Throwable) {
+            (Fatals.fatalIn(escaped) as? VirtualMachineError)?.let { fatal ->
+                loop.fatals.record(Component.TIMER, context, fatal, part.partition)
+                throw fatal
+            }
             part.sending.remove(timer.id)
             throw escaped
         }
@@ -370,9 +366,7 @@ class TimerRunner(
         val slots = try {
             ruleReading.slotsOf(timer, now)
         } catch (failure: Throwable) {
-            if (Fatals.isFatal(failure)) {
-                throw failure
-            }
+            Fatals.fatalIn(failure)?.let { throw it }
             failedUnreadable(part, timer, UnreadableScheduleRuleException.of(timer.key, timer.rule, failure), now)
             return
         }
@@ -394,9 +388,7 @@ class TimerRunner(
             unknownJobs.retry(part, current, claimed, unknown, loop.clock.millis())
             return
         } catch (failure: Throwable) {
-            if (NodeFatals.isFatal(failure)) {
-                throw failure
-            }
+            Fatals.fatalIn(failure)?.let { throw it }
             // Only this runner's own cancellation stops the attempt: a cancellation the sending threw itself, or an
             // Error such as a missing class or a stack overflow, is a failed attempt, retried and then parked.
             currentCoroutineContext().ensureActive()
@@ -542,6 +534,7 @@ class TimerRunner(
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: Exception) {
+        Fatals.fatalIn(failure)?.let { throw it }
         logger.warn(failure) { "Failed to $action in $context." }
         null
     }

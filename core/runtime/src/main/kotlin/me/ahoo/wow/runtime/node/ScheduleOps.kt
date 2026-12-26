@@ -233,12 +233,11 @@ class ScheduleOps internal constructor(
                 }
             }
         } catch (lost: ManualClaimLostException) {
+            rethrowFatal(lost)
             logger.warn { "Manual due-slot tick of job '${job.name}' on $instanceRef lost the claim of ${lost.timerId}." }
             InstanceOutcome(TriggerStatus.FAILED, reason = ManualRunReasons.lostTick(job, instanceRef))
         } catch (failure: Throwable) {
-            if (Fatals.isFatal(failure)) {
-                throw failure
-            }
+            Fatals.fatalIn(failure)?.let { throw it }
             val reason = classification.reasonOf(failure)
             putBackReason = reason
             currentCoroutineContext().ensureActive()
@@ -278,9 +277,7 @@ class ScheduleOps internal constructor(
         ScheduleSlots.afterFired(timer, realNow)
         null
     } catch (failure: Throwable) {
-        if (Fatals.isFatal(failure)) {
-            throw failure
-        }
+        Fatals.fatalIn(failure)?.let { throw it }
         failure
     }
 
@@ -346,15 +343,15 @@ class ScheduleOps internal constructor(
                 }
             }
         } catch (lost: ManualClaimLostException) {
+            rethrowFatal(lost)
             logger.warn { "Manual run of job '${job.name}' on $instanceRef lost the claim of ${lost.timerId}." }
             val reason = ManualRunReasons.lost(job, instanceRef)
             InstanceOutcome(TriggerStatus.FAILED, runs.commands(), runs.filteredOut(), reason)
         } catch (unavailable: StorageUnavailableException) {
+            rethrowFatal(unavailable)
             if (ran) failedBy(unavailable) else throw unavailable // Before the handlers: the instance has not run.
         } catch (failure: Throwable) {
-            if (Fatals.isFatal(failure)) {
-                throw failure
-            }
+            Fatals.fatalIn(failure)?.let { throw it }
             currentCoroutineContext().ensureActive()
             failedBy(failure)
         } finally {
@@ -370,13 +367,11 @@ class ScheduleOps internal constructor(
         tick: StateEvent<JobState>,
         runs: HandlerRuns,
         scope: RunScope,
-    ) {
-        bindings.forEach { binding -> runs.add(binding, runHandler(context, binding, tick, scope)) }
-    }
+    ) = bindings.forEach { binding -> runs.add(binding, runHandler(context, binding, tick, scope)) }
 
     /**
      * One handler's run of [tick]: a failure of its own — including a non-fatal [Error] or its own timeout — is its
-     * outcome, and does not stop the job's other handlers (#10514). A fatal JVM error ([Fatals.isFatal]), the caller's
+     * outcome, and does not stop the job's other handlers (#10514). A fatal JVM error ([Fatals.fatalIn]), the caller's
      * own cancellation, and a claim found lost ([me.ahoo.wow.runtime.timer.ManualJobClaims.withClaim]) still pass.
      */
     @Suppress("TooGenericExceptionCaught")
@@ -388,9 +383,7 @@ class ScheduleOps internal constructor(
     ): InstanceOutcome = try {
         executeSyntheticTick(context, binding, tick, scope)
     } catch (failure: Throwable) {
-        if (Fatals.isFatal(failure)) {
-            throw failure
-        }
+        Fatals.fatalIn(failure)?.let { throw it }
         currentCoroutineContext().ensureActive()
         logger.warn(failure) { "Manual run of handler '${binding.name}' on ${tick.ref} failed." }
         InstanceOutcome(TriggerStatus.FAILED, reason = classification.reasonOf(failure))
@@ -442,16 +435,13 @@ class ScheduleOps internal constructor(
         val rawCommands = try {
             SubscriptionBindings.call(binding, stateEvent, execution)
         } catch (rejected: CommandRejectedException) {
+            rethrowFatal(rejected)
             calls.receiptOf(rejected, execution.executionId)?.let { receipts.rejected(it.first, it.second) }
-            return InstanceOutcome(
-                status = TriggerStatus.FAILED,
-                reason = rejected.result.error?.message ?: rejected.message ?: "Synchronous call was rejected.",
-            )
+            val reason = rejected.result.error?.message ?: rejected.message ?: "Synchronous call was rejected."
+            return InstanceOutcome(status = TriggerStatus.FAILED, reason = reason)
         }
         val (kept, filtered) = filterCommands(rawCommands.map(derived::addressed), context, effectiveTenant, scope)
-        if (kept.isEmpty()) {
-            return InstanceOutcome(TriggerStatus.NO_WORK, filteredOut = filtered)
-        }
+        if (kept.isEmpty()) return InstanceOutcome(TriggerStatus.NO_WORK, filteredOut = filtered)
         return dispatchDerivedCommands(
             context,
             binding,

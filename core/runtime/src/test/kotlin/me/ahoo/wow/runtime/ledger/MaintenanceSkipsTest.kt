@@ -20,6 +20,9 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.decide.RejectedException
 import me.ahoo.wow.api.decide.Rejection
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
+import me.ahoo.wow.runtime.cancelledByFatal
+import me.ahoo.wow.runtime.carrying
+import me.ahoo.wow.runtime.overflown
 import me.ahoo.wow.runtime.subscription.RuntimeFailures
 import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.StorageUnavailableException
@@ -78,6 +81,30 @@ class MaintenanceSkipsTest {
             skips.retry(ref) { true }.assert().isTrue()
             (ledger.parked(parked, ref) != null).assert().isFalse()
         }
+
+    @Test
+    fun `a fatal error below a failure is thrown, and skips nothing`(): Unit = runBlocking {
+        val ref = type.ref("tenant", "a")
+        val refused = { cause: Throwable? -> StorageRefusedException("refused", cause) }
+        val fatal = OutOfMemoryError("heap")
+        (carrying(fatal, refused) + UnreplayableHistoryException(ref, fatal)).forEach { failure ->
+            skips.skippable(failure).assert().describedAs(failure.toString()).isFalse()
+            runCatching { skips.attempt(ref) { throw failure } }.exceptionOrNull().assert().isSameAs(fatal)
+            runCatching { skips.retry(ref) { throw failure } }.exceptionOrNull().assert().isSameAs(fatal)
+            (ledger.parked(parked, ref) != null).assert().isFalse()
+        }
+
+        val cancelled = cancelledByFatal()
+        runCatching { skips.attempt(ref) { throw cancelled } }.exceptionOrNull().assert().isSameAs(cancelled)
+        runCatching { skips.retry(ref) { throw cancelled } }.exceptionOrNull().assert().isSameAs(cancelled)
+        (ledger.parked(parked, ref) != null).assert().isFalse()
+
+        // A stack overflow is the aggregate's, however deep it is.
+        val overflown = overflown(refused)
+        skips.attempt(ref) { throw overflown }.assert().isFalse()
+        (ledger.parked(parked, ref) != null).assert().isTrue()
+        skips.retry(ref) { throw overflown }.assert().isFalse()
+    }
 
     @Test
     fun `a success resolves the entry that stood before it began, never one made while it ran`(): Unit = runBlocking {

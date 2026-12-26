@@ -94,9 +94,7 @@ open class AttemptSlot {
     @PublishedApi
     internal fun ended(failure: Throwable): Throwable {
         val ended = attempt?.let { failureOf(it, failure) } ?: failure
-        if (Fatals.isFatal(ended)) {
-            throw ended
-        }
+        Fatals.fatalIn(ended)?.let { throw it }
         return ended
     }
 

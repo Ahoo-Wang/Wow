@@ -38,6 +38,9 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.runtime.LoggedEvents
+import me.ahoo.wow.runtime.cancelledByFatal
+import me.ahoo.wow.runtime.carrying
+import me.ahoo.wow.runtime.overflown
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
@@ -398,6 +401,43 @@ class PartitionAppendQueueTest {
             caller.isCancelled.assert().isTrue()
             gatedCancel.release.complete(Unit)
             cancelQueue.close()
+        }
+
+    @Test
+    fun `appendAll throws a fatal error below what a unit failed with, any other failure the unit's`(): Unit =
+        runBlocking {
+            val p0 = refIn(0)
+            val p1 = refIn(1)
+            var thrown: Throwable = overflown()
+            val inner = InMemoryEventLog(PARTITIONS)
+            val log = object : EventLog by inner {
+                override val appendsAcrossPartitions: Boolean = false
+
+                override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> =
+                    if (streams.any { partitionOf(it.stream) == 1 }) throw thrown else inner.appendAll(streams)
+            }
+            val queue = PartitionAppendQueue(log, AppendQueueOptions())
+            var version = 0
+            suspend fun append(failure: Throwable): List<AppendOutcome> {
+                thrown = failure
+                version++
+                return queue.appendAll(listOf(Append.of(stream(p0, version)), Append.of(stream(p1, 1))))
+            }
+            try {
+                listOf(overflown(), cancelledByFatal()).forEach { failure ->
+                    val outcomes = append(failure)
+                    outcomes[0].assert().isInstanceOf(AppendOutcome.Committed::class.java)
+                    (outcomes[1] as AppendOutcome.Unknown).cause.assert().isInstanceOf(failure.javaClass)
+                }
+                val fatal = OutOfMemoryError("synthetic fatal")
+                val cancelled = CancellationException("backend cancelled p1").apply { addSuppressed(fatal) }
+                (carrying(fatal) + cancelled).forEach { failure ->
+                    runCatching { append(failure) }.exceptionOrNull().assert().describedAs(failure.toString())
+                        .isInstanceOf(OutOfMemoryError::class.java).hasMessage("synthetic fatal")
+                }
+            } finally {
+                queue.close()
+            }
         }
 
     @Test

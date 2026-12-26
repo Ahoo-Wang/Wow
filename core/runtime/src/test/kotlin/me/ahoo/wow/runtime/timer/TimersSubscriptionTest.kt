@@ -36,6 +36,9 @@ import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryTimerStore
 import me.ahoo.wow.kernel.schedule.UnreadableScheduleRuleException
 import me.ahoo.wow.runtime.LoggedEvents
+import me.ahoo.wow.runtime.cancelledByFatal
+import me.ahoo.wow.runtime.carrying
+import me.ahoo.wow.runtime.overflown
 import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.runtime.subscription.SubscribedEntry
 import me.ahoo.wow.runtime.subscription.Subscription
@@ -339,6 +342,29 @@ class TimersSubscriptionTest {
                 logged.events.filter { it.level.isGreaterOrEqual(Level.WARN) }.assert().isEmpty()
                 logged.events.count { it.level == Level.DEBUG && it.throwableProxy != null }.assert().isEqualTo(2)
             }
+        }
+
+    @Test
+    fun `a fatal error below what reading a rule failed with is thrown, any other failure the rule's`(): Unit =
+        runBlocking {
+            val scheduling = stream(1, put("report", ScheduleRule.Cron("0 0 9 * * *", TogglingZone.ID)))
+            suspend fun failing(failure: Throwable): Throwable? {
+                TogglingZone.failures += failure
+                return runCatching { handle(scheduling) }.exceptionOrNull()
+            }
+            try {
+                carrying(OutOfMemoryError("heap")).forEach { failure ->
+                    failing(failure).assert().describedAs(failure.toString())
+                        .isInstanceOf(OutOfMemoryError::class.java).hasMessage("heap")
+                }
+                listOf(overflown(), cancelledByFatal()).forEach { failure ->
+                    failing(failure).assert().describedAs(failure.toString())
+                        .isInstanceOf(UnreadableScheduleRuleException::class.java)
+                }
+            } finally {
+                TogglingZone.failures.clear()
+            }
+            store.find(owner, "report").assert().isNull()
         }
 
     @Test

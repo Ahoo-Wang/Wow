@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.kernel.schedule
 
+import kotlinx.coroutines.CancellationException
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.kernel.FailureReasons
@@ -56,6 +57,20 @@ class UnreadableScheduleRuleExceptionTest {
     }
 
     @Test
+    fun `a fatal error in what reading the zone threw is thrown itself, and any other failure is the zone's`() {
+        listOf(FatalZone.CAUSED, FatalZone.SUPPRESSED).forEach { zone ->
+            val rule = ScheduleRule.Cron("0 0 0 1 * *", zone)
+            assertThrows<OutOfMemoryError> { UnreadableScheduleRuleException.of("remind", rule, ArithmeticException()) }
+                .message.assert().isEqualTo("Reading the rules of $zone ran out of memory.")
+        }
+        listOf(FatalZone.OVERFLOWN, FatalZone.CANCELLED).forEach { zone ->
+            val rule = ScheduleRule.Cron("0 0 0 1 * *", zone)
+            UnreadableScheduleRuleException.of("remind", rule, ArithmeticException()).part
+                .assert().describedAs(zone).isEqualTo(Part.TIME_ZONE)
+        }
+    }
+
+    @Test
     fun `the reason names the key and the part, and the causes by their classes only`() {
         val unknownZone = ScheduleRule.Cron("0 0 0 1 * *", "Mars/Olympus")
         val reason = reasons.reasonOf(UnreadableScheduleRuleException.of("remind", unknownZone, failureOf(unknownZone)))
@@ -78,21 +93,35 @@ class UnreadableScheduleRuleExceptionTest {
     }
 
     /**
-     * A region whose rules run out of memory as they are read: a fatal error. Registered for the test JVM's life (a
-     * provider cannot be unregistered): a test that reads the rules of every available zone would meet it.
+     * Regions whose rules run out of memory as they are read: a fatal error, thrown as it is ([ID]), in another failure
+     * ([CAUSED], [SUPPRESSED]) or as what cancelled the reading ([CANCELLED]); [OVERFLOWN] overflows the stack only.
+     * Registered for the test JVM's life (a provider cannot be unregistered): a test that reads the rules of every
+     * available zone would meet them.
      */
+    @Suppress("MayBeConst") // Not inlined: reading one initializes the object, which registers the provider.
     private object FatalZone : ZoneRulesProvider() {
-        @Suppress("MayBeConst") // Not inlined: reading it initializes the object, which registers the provider.
         val ID = "Wow/Fatal-7537"
+        val CAUSED = "Wow/Caused-11233"
+        val SUPPRESSED = "Wow/Suppressed-11233"
+        val CANCELLED = "Wow/Cancelled-11233"
+        val OVERFLOWN = "Wow/Overflown-11233"
 
         init {
             registerProvider(this)
         }
 
-        override fun provideZoneIds(): Set<String> = setOf(ID)
+        override fun provideZoneIds(): Set<String> = setOf(ID, CAUSED, SUPPRESSED, CANCELLED, OVERFLOWN)
 
-        override fun provideRules(zoneId: String, forCaching: Boolean): ZoneRules =
-            throw OutOfMemoryError("Reading the rules of $zoneId ran out of memory.")
+        override fun provideRules(zoneId: String, forCaching: Boolean): ZoneRules {
+            val fatal = OutOfMemoryError("Reading the rules of $zoneId ran out of memory.")
+            throw when (zoneId) {
+                CAUSED -> IllegalStateException("not read", fatal)
+                SUPPRESSED -> IllegalStateException("not read").apply { addSuppressed(fatal) }
+                CANCELLED -> CancellationException("stopped").apply { initCause(fatal) }
+                OVERFLOWN -> IllegalStateException("not read", StackOverflowError("nested"))
+                else -> fatal
+            }
+        }
 
         override fun provideVersions(zoneId: String): NavigableMap<String, ZoneRules> = TreeMap()
     }

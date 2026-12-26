@@ -51,7 +51,7 @@ object BlockingDispatcher {
      *
      * Whatever the interrupt made the call throw, an `InterruptedException` or a socket's "closed by interrupt", the
      * caller's cancellation is thrown in its place: a timeout is the attempt's timeout, never a failure of the network.
-     * Only a fatal error ([Fatals.isFatal]) comes before it: that one stops the caller, timed out or not.
+     * Only a fatal error ([Fatals.fatalIn]) comes before it: that one stops the caller, timed out or not.
      * Any other failure leaves as [block], or a coroutine it launched on its context (#10761), threw it ([failureOf]),
      * not as the copy coroutines' stack-trace recovery (on with assertions) makes of it as it leaves the thread, the
      * original its cause.
@@ -86,7 +86,7 @@ object BlockingDispatcher {
                 }
             }
         } catch (failure: Throwable) {
-            val ended = thrown ?: failure
+            val ended = (thrown ?: failure).let { Fatals.fatalIn(it) ?: it }
             if (!Fatals.isFatal(ended)) {
                 currentCoroutineContext().ensureActive()
             }

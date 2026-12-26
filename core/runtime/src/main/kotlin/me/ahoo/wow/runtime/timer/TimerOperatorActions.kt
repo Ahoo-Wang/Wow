@@ -92,9 +92,7 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
     private fun probeNextSlot(loaded: Timer, realNow: Long): Result<Timer?> = try {
         Result.success(ScheduleSlots.afterFired(loaded, realNow))
     } catch (failure: Throwable) {
-        if (Fatals.isFatal(failure)) {
-            throw failure
-        }
+        Fatals.fatalIn(failure)?.let { throw it }
         Result.failure(failure)
     }
 
@@ -158,10 +156,11 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
                 commands = listOf(firedResult.command),
             )
         } catch (cancelled: CancellationException) {
-            claimed?.let { runCatching { putBack(it, restored, runner.classification.reasonOf(cancelled)) } }
+            claimed?.let { putBackAfter(cancelled, it, restored) }
             throw cancelled
         } catch (failure: Exception) {
-            claimed?.let { runCatching { putBack(it, restored, runner.classification.reasonOf(failure)) } }
+            Fatals.fatalIn(failure)?.let { throw it }
+            claimed?.let { putBackAfter(failure, it, restored) }
             return TimerTriggerResult(
                 status = TriggerStatus.FAILED,
                 owner = owner,
@@ -191,6 +190,12 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
         restored.copyWith(outcome = reason).also {
             withContext(NonCancellable) { runner.store.settle(listOf(TimerChange(claimed, it))) }
         }
+
+    /** [putBack] after [failure], which the fire ends with whatever this one fails with but a fatal error. */
+    private suspend fun putBackAfter(failure: Exception, claimed: Timer, restored: Timer) {
+        runCatching { putBack(claimed, restored, runner.classification.reasonOf(failure)) }
+            .onFailure { failed -> Fatals.fatalIn(failed)?.let { throw it } }
+    }
 
     /** Why a fire failed: its command's error, else its failure as the node classifies it. */
     private fun reasonOf(fired: TimerFireResult): String =

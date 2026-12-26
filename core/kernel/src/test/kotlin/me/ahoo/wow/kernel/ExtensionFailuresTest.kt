@@ -17,10 +17,12 @@ import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
+import kotlinx.coroutines.CancellationException
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.spi.RepeatedWarnings
 import me.ahoo.wow.spi.subscription.FailureClassifier
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.slf4j.LoggerFactory
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.TestTimeSource
@@ -34,6 +36,25 @@ class ExtensionFailuresTest {
     @Test
     fun `an extension that throws answers null`() {
         lines { extensions.consulted(throwing) { it.classify(RuntimeException()) }.assert().isNull() }
+    }
+
+    @Test
+    fun `a fatal error in what an extension throws is thrown, a stack overflow in it or a cancelling one is not`() {
+        fun consulted(failure: Throwable) =
+            extensions.consulted(FailureClassifier { throw failure }) { it.classify(RuntimeException()) }
+        val fatal = OutOfMemoryError("heap")
+        listOf(
+            RuntimeException("wrapped", fatal),
+            RuntimeException("outer").apply { addSuppressed(fatal) },
+        ).forEach { failure ->
+            assertThrows<OutOfMemoryError> { consulted(failure) }.assert().isSameAs(fatal)
+        }
+        listOf(
+            RuntimeException("wrapped", StackOverflowError("nested")),
+            CancellationException("stopped").apply { initCause(fatal) },
+        ).forEach { failure ->
+            consulted(failure).assert().describedAs("$failure").isNull()
+        }
     }
 
     @Test

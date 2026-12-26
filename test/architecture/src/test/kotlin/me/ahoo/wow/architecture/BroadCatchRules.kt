@@ -92,11 +92,11 @@ object BroadCatchRules {
         ("core/spi/src/main/kotlin/me/ahoo/wow/spi/Closing.kt" to "onFailure") to
             AllowedSite(1, "attaches close failure as suppressed onto the outer failure which is immediately rethrown"),
         ("core/kernel/src/main/kotlin/me/ahoo/wow/kernel/Appends.kt" to "append") to
-            AllowedSite(1, "delegates to unknownOf which checks Fatals.isFatal and rethrows fatal errors"),
+            AllowedSite(1, "delegates to unknownOf which checks Fatals.fatalIn and rethrows fatal errors"),
         ("core/kernel/src/main/kotlin/me/ahoo/wow/kernel/AttemptWatch.kt" to "isolatedFailure") to
             AllowedSite(1, "returns failureOf which surfaces Fatals.fatalIn first for its caller"),
         ("core/kernel/src/main/kotlin/me/ahoo/wow/kernel/AttemptWatch.kt" to "watched") to
-            AllowedSite(1, "calls slot.ended(failure) which checks Fatals.isFatal and throws fatal errors immediately"),
+            AllowedSite(1, "calls slot.ended(failure) which checks Fatals.fatalIn and throws fatal errors immediately"),
         ("core/kernel/src/main/kotlin/me/ahoo/wow/kernel/BoundedEventLog.kt" to "drain") to
             AllowedSite(1, "boxes thrown instance in Outcome.Thrown to preserve identity across coroutineScope"),
         ("core/kernel/src/main/kotlin/me/ahoo/wow/kernel/BoundedEventLog.kt" to "launchReader") to
@@ -104,23 +104,23 @@ object BroadCatchRules {
         ("core/kernel/src/main/kotlin/me/ahoo/wow/kernel/BoundedEventLog.kt" to "bounded") to
             AllowedSite(1, "boxes thrown instance in Outcome.Thrown across withTimeoutOrNull and rethrows via unwrap"),
         ("core/kernel/src/main/kotlin/me/ahoo/wow/kernel/Kernel.kt" to "runAdmitted") to
-            AllowedSite(3, "delegates to requests.loadFailed/failed which check Fatals.isFatal and rethrow fatals"),
+            AllowedSite(3, "delegates to requests.loadFailed/failed which check Fatals.fatalIn and rethrow fatals"),
         ("core/kernel/src/main/kotlin/me/ahoo/wow/kernel/KernelBatch.kt" to "decided") to
-            AllowedSite(1, "calls statically imported Fatals.isFatal and abandons/rethrows on fatal errors"),
+            AllowedSite(1, "checks Fatals.fatalIn and abandons the batch with the fatal error"),
         ("core/kernel/src/main/kotlin/me/ahoo/wow/kernel/KernelBatch.kt" to "appendedOf") to
-            AllowedSite(1, "delegates to appends.unknownOf which checks Fatals.isFatal and rethrows fatal errors"),
+            AllowedSite(1, "delegates to appends.unknownOf which checks Fatals.fatalIn and rethrows fatal errors"),
         ("core/kernel/src/main/kotlin/me/ahoo/wow/kernel/RequestCheck.kt" to "lookUp") to
-            AllowedSite(1, "delegates to unknownLookup which checks Fatals.isFatal and rethrows fatal errors"),
+            AllowedSite(1, "delegates to unknownLookup which checks Fatals.fatalIn and rethrows fatal errors"),
         ("core/kernel/src/main/kotlin/me/ahoo/wow/kernel/RequestCheck.kt" to "beforeDeciding") to
-            AllowedSite(1, "delegates to unknownLookup which checks Fatals.isFatal and rethrows fatal errors"),
+            AllowedSite(1, "delegates to unknownLookup which checks Fatals.fatalIn and rethrows fatal errors"),
         ("core/kernel/src/main/kotlin/me/ahoo/wow/kernel/RequestCheck.kt" to "decisive") to
-            AllowedSite(1, "delegates to unknown which checks Fatals.isFatal and rethrows fatal errors"),
+            AllowedSite(1, "delegates to unknown which checks Fatals.fatalIn and rethrows fatal errors"),
         ("core/runtime/src/main/kotlin/me/ahoo/wow/runtime/health/NodeFatals.kt" to "quietly") to
             AllowedSite(1, "best-effort logging/observer/listener dispatch after the node is already recorded fatal"),
         ("core/runtime/src/main/kotlin/me/ahoo/wow/runtime/log/PartitionAppendQueue.kt" to "commitAll") to
             AllowedSite(1, "completes every waiting caller's CompletableDeferred exceptionally with the failure"),
         ("edge/client/src/main/kotlin/me/ahoo/wow/client/HttpTransport.kt" to "withRetries") to
-            AllowedSite(1, "delegates to OpenOutcome.endedBy which checks Fatals.isFatal and rethrows fatal errors"),
+            AllowedSite(1, "delegates to OpenOutcome.endedBy which checks Fatals.fatalIn and rethrows fatal errors"),
         ("migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/Blocking.kt" to "blockingUse") to
             AllowedSite(1, "attaches close failure via addSuppressed onto the outer failure which is rethrown"),
         ("migration/migrate-data/src/main/kotlin/me/ahoo/wow/migrate/CheckpointLocks.kt" to "lock") to
