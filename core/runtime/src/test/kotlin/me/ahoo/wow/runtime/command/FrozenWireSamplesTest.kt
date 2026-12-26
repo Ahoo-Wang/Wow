@@ -617,8 +617,6 @@ class FrozenWireSamplesTest {
             "committed_receipt_message.value.payload.result.error",
             "committed_receipt_message.value.payload.result.hop.subscription",
             "rejected_receipt_message.value.transport",
-            "rejected_receipt_message.partition",
-            "committed_receipt_message.partition",
             // Computed / in-memory-only properties not serialized on the wire.
             "command_message.value.payload.ref.isAssigned",
             "command_message.value.transport.wait.nextHandled",

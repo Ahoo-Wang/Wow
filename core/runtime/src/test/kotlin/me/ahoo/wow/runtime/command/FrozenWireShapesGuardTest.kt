@@ -206,7 +206,10 @@ class FrozenWireShapesGuardTest {
             version = 4,
         )
 
-        fun sampleRejectedReceiptMessage(): TopicMessage = CommandMessages.receipt(sampleRejectedReceipt(), partition = 3)
+        fun sampleRejectedReceiptMessage(): TopicMessage = CommandMessages.receipt(
+            rejected = sampleRejectedReceipt(),
+            partition = 3,
+        )
 
         fun sampleStateEventRecord(): StateEventRecord = StateEventRecord(
             ref = REF,
