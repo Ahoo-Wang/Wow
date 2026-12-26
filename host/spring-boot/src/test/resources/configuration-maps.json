@@ -38,7 +38,7 @@
   }, {
     "name" : "wow.aggregates.[<context>.<aggregate>].allow-other-tenants",
     "type" : "java.lang.Boolean",
-    "description" : "Whether the node starts although the type's log holds commits in other tenants than the `tenant` it is fixed to, which its commands and reads no longer reach: the start is refused by default, and with `true` it warns of them each time. Refused without a `tenant`.",
+    "description" : "Whether the node starts although the type's log holds commits in other tenants than the `tenant` it is fixed to, which its commands and reads no longer reach: the start is refused by default, and with `true` it warns of them each time. Refused without a `tenant`. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.AggregateProperties",
     "defaultValue" : false
   }, {
@@ -112,12 +112,12 @@
   }, {
     "name" : "wow.stores.<name>.query.adaptive.ceiling",
     "type" : "java.lang.Integer",
-    "description" : "The most the store's adaptive query bound goes up to, over `wow.query.adaptive.ceiling`.",
+    "description" : "The most the store's adaptive query bound goes up to, over `wow.query.adaptive.ceiling`. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.store.StoreAdaptiveProperties"
   }, {
     "name" : "wow.stores.<name>.query.adaptive.floor",
     "type" : "java.lang.Integer",
-    "description" : "The least the store's adaptive query bound goes down to, over `wow.query.adaptive.floor`; above the store's ceiling it refuses the start.",
+    "description" : "The least the store's adaptive query bound goes down to, over `wow.query.adaptive.floor`; above the store's ceiling it refuses the start. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.store.StoreAdaptiveProperties"
   }, {
     "name" : "wow.stores.<name>.query.events.unpinned",
@@ -127,17 +127,17 @@
   }, {
     "name" : "wow.stores.<name>.query.max-concurrent",
     "type" : "java.lang.Integer",
-    "description" : "How many of the store's queries run at once, over `wow.query.max-concurrent`; `0` for no bound.",
+    "description" : "How many of the store's queries run at once, over `wow.query.max-concurrent`; `0` for no bound. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.store.StoreQueryProperties"
   }, {
     "name" : "wow.stores.<name>.query.max-queued",
     "type" : "java.lang.Integer",
-    "description" : "How many queries beyond the bound wait for a permit, over `wow.query.max-queued`.",
+    "description" : "How many queries beyond the bound wait for a permit, over `wow.query.max-queued`. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.store.StoreQueryProperties"
   }, {
     "name" : "wow.stores.<name>.query.max-wait",
     "type" : "java.time.Duration",
-    "description" : "How long a query beyond the bound waits for a permit, over `wow.query.max-wait`.",
+    "description" : "How long a query beyond the bound waits for a permit, over `wow.query.max-wait`. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.store.StoreQueryProperties"
   }, {
     "name" : "wow.stores.<name>.type",
@@ -168,7 +168,7 @@
   }, {
     "name" : "wow.stores.<name>.reindex-requests-per-second",
     "type" : "java.lang.Integer",
-    "description" : "On elasticsearch: how many documents a second the store indexes again when its queries map a field an index lacks, so that the documents written before it are found by it too; a search of the field misses them until the rewrite ends. 1000 by default (a million documents in about 17 minutes); 0 for no limit.",
+    "description" : "On elasticsearch: how many documents a second the store indexes again when its queries map a field an index lacks, so that the documents written before it are found by it too; a search of the field misses them until the rewrite ends. 1000 by default (a million documents in about 17 minutes); 0 for no limit. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.elasticsearch.ElasticsearchStoreProvider",
     "defaultValue" : 1000
   }, {
@@ -192,7 +192,7 @@
   }, {
     "name" : "wow.stores.<name>.append-timeout",
     "type" : "java.time.Duration",
-    "description" : "On mongo: how long an append may take, all its round trips together (a block's reservation, the read of the aggregate's previous stream, the insert and what follows a refusal): below the default wait timeout, so a command appending during an outage is answered before its wait ends. On postgres: how long an append may take, all of it (its wait for a connection, its statement and the locks it waits for): below the default wait timeout, so a command appending while the database is stalled is answered before its wait ends. The server cancels the statement at the bound, so it commits nothing.",
+    "description" : "On mongo: how long an append may take, all its round trips together (a block's reservation, the read of the aggregate's previous stream, the insert and what follows a refusal): below the default wait timeout, so a command appending during an outage is answered before its wait ends. On postgres: how long an append may take, all of it (its wait for a connection, its statement and the locks it waits for): below the default wait timeout, so a command appending while the database is stalled is answered before its wait ends. The server cancels the statement at the bound, so it commits nothing. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.mongo.MongoStoreProvider",
     "defaultValue" : "PT5S"
   }, {
@@ -224,7 +224,7 @@
   }, {
     "name" : "wow.subscriptions.[<context>.<name>].parked.claim-ttl",
     "type" : "java.time.Duration",
-    "description" : "How long a claim on the entry holds (a retry's, an operator's request's), over `wow.subscription.parked`'s.",
+    "description" : "How long a claim on the entry holds (a retry's, an operator's request's), over `wow.subscription.parked`'s. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.ParkedSpecProperties"
   }, {
     "name" : "wow.subscriptions.[<context>.<name>].parked.initial-backoff",
@@ -239,7 +239,7 @@
   }, {
     "name" : "wow.subscriptions.[<context>.<name>].retry.initial-backoff",
     "type" : "java.time.Duration",
-    "description" : "The wait after the first failure.",
+    "description" : "The wait after the first failure. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.RetrySpecProperties"
   }, {
     "name" : "wow.subscriptions.[<context>.<name>].retry.max-attempts",
@@ -249,17 +249,17 @@
   }, {
     "name" : "wow.subscriptions.[<context>.<name>].retry.max-backoff",
     "type" : "java.time.Duration",
-    "description" : "The longest wait between two attempts.",
+    "description" : "The longest wait between two attempts. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.RetrySpecProperties"
   }, {
     "name" : "wow.subscriptions.[<context>.<name>].retry.max-in-place-duration",
     "type" : "java.time.Duration",
-    "description" : "How long an entry may spend retrying in place before its aggregate parks; `0`, no time bound.",
+    "description" : "How long an entry may spend retrying in place before its aggregate parks; `0`, no time bound. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.RetrySpecProperties"
   }, {
     "name" : "wow.subscriptions.[<context>.<name>].retry.multiplier",
     "type" : "java.lang.Double",
-    "description" : "How many times longer each wait is than the one before; at least 1.",
+    "description" : "How many times longer each wait is than the one before; at least 1. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.RetrySpecProperties"
   }, {
     "name" : "wow.subscriptions.[<context>.<name>].retry.timeout",
@@ -269,7 +269,7 @@
   }, {
     "name" : "wow.subscriptions.[<context>.<name>].stalled-after",
     "type" : "java.time.Duration",
-    "description" : "How long one of its attempts runs before its partition is reported stalled, over `wow.subscription.stalled-after`.",
+    "description" : "How long one of its attempts runs before its partition is reported stalled, over `wow.subscription.stalled-after`. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.SubscriptionSettingsProperties"
   }, {
     "name" : "wow.subscriptions.[<context>.<name>].start",
@@ -295,7 +295,7 @@
   }, {
     "name" : "wow.schedules.<name>.parked.claim-ttl",
     "type" : "java.time.Duration",
-    "description" : "How long a claim on the entry holds (a retry's, an operator's request's), over `wow.subscription.parked`'s.",
+    "description" : "How long a claim on the entry holds (a retry's, an operator's request's), over `wow.subscription.parked`'s. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.ParkedSpecProperties"
   }, {
     "name" : "wow.schedules.<name>.parked.initial-backoff",
@@ -310,7 +310,7 @@
   }, {
     "name" : "wow.schedules.<name>.retry.initial-backoff",
     "type" : "java.time.Duration",
-    "description" : "The wait after the first failure.",
+    "description" : "The wait after the first failure. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.RetrySpecProperties"
   }, {
     "name" : "wow.schedules.<name>.retry.max-attempts",
@@ -320,17 +320,17 @@
   }, {
     "name" : "wow.schedules.<name>.retry.max-backoff",
     "type" : "java.time.Duration",
-    "description" : "The longest wait between two attempts.",
+    "description" : "The longest wait between two attempts. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.RetrySpecProperties"
   }, {
     "name" : "wow.schedules.<name>.retry.max-in-place-duration",
     "type" : "java.time.Duration",
-    "description" : "How long an entry may spend retrying in place before its aggregate parks; `0`, no time bound.",
+    "description" : "How long an entry may spend retrying in place before its aggregate parks; `0`, no time bound. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.RetrySpecProperties"
   }, {
     "name" : "wow.schedules.<name>.retry.multiplier",
     "type" : "java.lang.Double",
-    "description" : "How many times longer each wait is than the one before; at least 1.",
+    "description" : "How many times longer each wait is than the one before; at least 1. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.RetrySpecProperties"
   }, {
     "name" : "wow.schedules.<name>.retry.timeout",
@@ -340,7 +340,7 @@
   }, {
     "name" : "wow.schedules.<name>.stalled-after",
     "type" : "java.time.Duration",
-    "description" : "How long one run of the job runs before its partition is reported stalled, over `wow.subscription.stalled-after`: a batch job that legitimately runs longer raises it with its `retry.timeout`.",
+    "description" : "How long one run of the job runs before its partition is reported stalled, over `wow.subscription.stalled-after`: a batch job that legitimately runs longer raises it with its `retry.timeout`. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.ScheduleProperties"
   }, {
     "name" : "wow.schedules.<name>.time-zone",

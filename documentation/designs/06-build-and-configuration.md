@@ -41,6 +41,15 @@
 - 一个键只有一个读者、一份默认值，都在属性类里；宿主与平台服务要用，读同一个 bean。例外有两种：提供者的选项，默认值在它的 `ProviderOption`；不引 Spring Boot 的扩展（`cosid`、`cocache`）没有它的绑定器可用，自己的键自己从 `Environment` 读，默认值在自己的属性类里。守 `ConfigurationReadersTest`（例外列在里面）`ConditionalKeysTest`。
 - 没人读的 `wow.*` 键拒绝启动：Spring 对它一声不响，拼错一个授权的键，放行一切的授权器就留在那里。10.0.0 前改名也不留别名，旧键照样拒绝，报错指向迁移指南。认得哪些，取自类路径上各模块的元数据与提供者声明的选项，所以不引 Spring Boot 的模块也自带元数据。守 `ConfigurationKeysTest`；仓库自带的配置文件守 `PositiveRulesTest`。
 - 每个键都有说明，元数据与属性类一致，配置参考由它生成。守 `ConfigurationMetadataTest`。
+- 每个键都有兼容级别，由 `ConfigurationKeyLevels` 分类并由元数据生成器写入：列进清单并写明理由（定位/身份/凭据/持久化值、运维开关或策略、调用方/处理函数/停机界限三者之一）的键为承诺键，元数据不加标记，10.x 内不变；属于实验特性或实验模块的标为实验键；其余一律自动标为调优键，10.x 次版本可改名、移除或改默认值（发布说明列出；移除调优或实验键的次版本登记到 `RetiredConfigurationKeys`，启动告警而不拒启，拼写错误的未知键仍拒启）。未归类的键默认落为调优键，不会意外冻结；`deploy/`、`examples/`、`platform/` 随仓库发布的配置不得设置调优键。守 `KeyLevelTest` `RetiredConfigurationKeysTest`。
+
+### 配置键按承诺、调优、实验三级分类，而非按前缀拆树
+
+正式版之后，未标记的键整个主版本内都不能改名、移除或改变语义；若把批次大小、轮询间隔这类内部调优参数一并冻结，整个 10.x 都无法随实现演进调整。所以把每个键分为承诺、调优、实验三级：只有清单里写明理由的键是承诺键，生成器自动给调优与实验键加上标记，避免漏分的键被意外锁死，并在文档站两份配置参考页展示级别。
+
+- 没取：拆出 `wow.tuning.*` 前缀：会打断 `wow.subscription.*` 与 `wow.subscriptions.[<context>.<name>].*` 逐级覆盖的对称结构；在公开 API 里加注解或元数据新字段：清单放在不发布的 `testFixtures` 中不增公开面，标记写在标准 `description` 中可直接在 IDE 提示中展示，且不偏离 Spring Boot 元数据格式
+- 守住：`KeyLevelTest` `ConfigurationMetadataTest`
+- 来历：#10497
 
 ### 能推导的不设键，只影响快慢的优化不留总开关
 

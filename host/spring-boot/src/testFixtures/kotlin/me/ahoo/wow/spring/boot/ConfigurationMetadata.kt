@@ -49,6 +49,7 @@ class ConfigurationMetadata(
     private val sources: Path = Path.of("src/main/kotlin"),
     private val groupPackage: String = roots.first().first.packageName + ".",
     private val providers: List<ProviderOptions> = emptyList(),
+    private val levels: ConfigurationKeyLevels = ConfigurationKeyLevels.DEFAULT,
 ) {
     /**
      * The options a provider of [type] declares ([source], the provider's class), and the description of their group
@@ -166,11 +167,15 @@ class ConfigurationMetadata(
                 val declared = stores.flatMap { provider -> provider.options.map { provider to it } }
                 declared.groupBy { (_, option) -> option.key }.forEach { (key, byType) ->
                     val (provider, option) = byType.first()
+                    val name = "$prefix.$key"
+                    val description = byType.joinToString(" ") { (type, it) ->
+                        "On ${type.type}: ${it.description.removeSuffix(".")}."
+                    }
                     properties += entry(
-                        "$prefix.$key",
+                        name,
                         OPTION_TYPES[option.type] ?: option.type.name,
                         provider.source.name,
-                        byType.joinToString(" ") { (type, it) -> "On ${type.type}: ${it.description.removeSuffix(".")}." },
+                        levels.markDescription(name, description),
                     ) + defaultEntry(option)
                 }
             }
@@ -225,7 +230,7 @@ class ConfigurationMetadata(
                 val nested = value ?: classifier.getDeclaredConstructor().newInstance()
                 walk(classifier, nested, name, docs, groups, properties)
             } else {
-                properties += entry(name, typeName(property), type.name, description) +
+                properties += entry(name, typeName(property), type.name, levels.markDescription(name, description)) +
                     listOfNotNull(defaultOf(value)?.let { "defaultValue" to it })
             }
         }
@@ -248,17 +253,18 @@ class ConfigurationMetadata(
         groups += entry(prefix, source, null, provider.description)
         typeOptions.forEach { option ->
             val default = defaultEntry(option)
+            val name = "$prefix.${option.key}"
             if (option.values.isNotEmpty()) {
                 hints += linkedMapOf(
-                    "name" to "$prefix.${option.key}",
+                    "name" to name,
                     "values" to option.values.map { mapOf("value" to it) },
                 )
             }
             properties += entry(
-                "$prefix.${option.key}",
+                name,
                 OPTION_TYPES[option.type] ?: option.type.name,
                 source,
-                option.description.replaceFirstChar(Char::uppercase),
+                levels.markDescription(name, option.description.replaceFirstChar(Char::uppercase)),
             ) + default
         }
     }

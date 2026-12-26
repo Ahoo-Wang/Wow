@@ -26,8 +26,8 @@ const SINK =
   'backends/clickhouse/src/main/kotlin/me/ahoo/wow/clickhouse/sink/ClickHouseSink.kt';
 const OPTIONS = SINK.replace('Sink.kt', 'SinkOptions.kt');
 const PAGE = 'documentation/docs/en/reference/configuration.md';
-const row = (key, value, words = 'x') =>
-  `| \`${key}\` | \`Duration\` | ${value && `\`${value}\``} | ${words} |`;
+const row = (key, value, words = 'x', level = 'Promised') =>
+  `| \`${key}\` | ${level} | \`Duration\` | ${value && `\`${value}\``} | ${words} |`;
 
 test('a duration that main code names is told when its value, its name or itself goes', () => {
   for (const [files, names] of [
@@ -109,8 +109,8 @@ test('a key is new or has another default; other words of its row are none', () 
   assert.deepEqual(changedKeys(files), {
     added: ['wow.stores.<name>.new'],
     defaults: [
-      { name: 'wow.a', was: 'PT1S' },
-      { name: 'wow.c', was: 'none' },
+      { name: 'wow.a', was: 'PT1S', level: 'Promised' },
+      { name: 'wow.c', was: 'none', level: 'Promised' },
     ],
   });
   // As the page writes them.
@@ -119,6 +119,17 @@ test('a key is new or has another default; other words of its row are none', () 
   assert.equal(
     changedKeys([file(PAGE, ...page.map(line => `+${line}`))]).added.length,
     page.length,
+  );
+  // Adding the Level column without changing any key's default reports no added key or changed default.
+  assert.deepEqual(
+    changedKeys([
+      file(
+        PAGE,
+        '-| `wow.d` | `Duration` | `PT5S` | desc |',
+        '+| `wow.d` | Tuning | `Duration` | `PT5S` | desc |',
+      ),
+    ]),
+    { added: [], defaults: [] },
   );
 });
 
@@ -170,6 +181,25 @@ test('the body says of each limit what it guards, and of each key where its gain
     unsaidLimits([other], 'Limit: wow.y; guards nothing, x'),
     [],
   );
+  // A Tuning key default change needs no owner word (#10497), unless it was or becomes Promised.
+  const tuningOnly = file(
+    PAGE,
+    `-${row('wow.tune', 'PT1S', 'x', 'Tuning')}`,
+    `+${row('wow.tune', 'PT3S', 'x', 'Tuning')}`,
+  );
+  assert.deepEqual(unsaidLimits([tuningOnly], ''), []);
+  const demotedDefault = file(
+    PAGE,
+    `-${row('wow.demoted', 'PT1S', 'x', 'Promised')}`,
+    `+${row('wow.demoted', 'PT3S', 'x', 'Tuning')}`,
+  );
+  assert.equal(unsaidLimits([demotedDefault], '').length, 1);
+  const promotedDefault = file(
+    PAGE,
+    `-${row('wow.promoted', 'PT1S', 'x', 'Tuning')}`,
+    `+${row('wow.promoted', 'PT3S', 'x', 'Promised')}`,
+  );
+  assert.equal(unsaidLimits([promotedDefault], '').length, 1);
   // What is asked for, copied and filled in, is enough.
   const asked = unsaidLimits(files, '')
     .join('\n')

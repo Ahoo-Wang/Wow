@@ -22,71 +22,71 @@
   "properties" : [ {
     "name" : "wow.analytics.catalog.connection",
     "type" : "java.lang.String",
-    "description" : "The name of the warehouse connection, the first part of each source's id.",
+    "description" : "The name of the warehouse connection, the first part of each source's id. Experimental: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.analytics.catalog.server.AnalyticsCatalogProperties",
     "defaultValue" : "default"
   }, {
     "name" : "wow.analytics.catalog.databases",
     "type" : "java.util.List<java.lang.String>",
-    "description" : "The databases whose tables and views are sources; `wow.clickhouse.database` when empty.",
+    "description" : "The databases whose tables and views are sources; `wow.clickhouse.database` when empty. Experimental: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.analytics.catalog.server.AnalyticsCatalogProperties"
   }, {
     "name" : "wow.analytics.catalog.datasets.database",
     "type" : "java.lang.String",
-    "description" : "The warehouse database the datasets' views are created in.",
+    "description" : "The warehouse database the datasets' views are created in. Experimental: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.analytics.catalog.server.AnalyticsCatalogProperties$Datasets",
     "defaultValue" : "wow_datasets"
   }, {
     "name" : "wow.analytics.catalog.datasets.reconcile-interval",
     "type" : "java.time.Duration",
-    "description" : "How often this node reads every published dataset.",
+    "description" : "How often this node reads every published dataset. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.analytics.catalog.server.AnalyticsCatalogProperties$Datasets",
     "defaultValue" : "PT5M"
   }, {
     "name" : "wow.analytics.catalog.datasets.refresh-interval",
     "type" : "java.time.Duration",
-    "description" : "How often this node reads which published datasets changed.",
+    "description" : "How often this node reads which published datasets changed. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.analytics.catalog.server.AnalyticsCatalogProperties$Datasets",
     "defaultValue" : "PT5S"
   }, {
     "name" : "wow.analytics.catalog.datasets.retention",
     "type" : "java.time.Duration",
-    "description" : "How long a retired dataset's views are kept before they are dropped.",
+    "description" : "How long a retired dataset's views are kept before they are dropped. Experimental: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.analytics.catalog.server.AnalyticsCatalogProperties$Datasets",
     "defaultValue" : "PT168H"
   }, {
     "name" : "wow.analytics.catalog.datasets.serving.enabled",
     "type" : "java.lang.Boolean",
-    "description" : "Whether this node serves the published datasets' queries.",
+    "description" : "Whether this node serves the published datasets' queries. Experimental: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.analytics.catalog.server.AnalyticsCatalogProperties$Serving",
     "defaultValue" : true
   }, {
     "name" : "wow.analytics.catalog.refresh-interval",
     "type" : "java.time.Duration",
-    "description" : "How often the catalog compares `system.tables` and `wow_catalog` with what it saw last and brings each changed table's source up to date.",
+    "description" : "How often the catalog compares `system.tables` and `wow_catalog` with what it saw last and brings each changed table's source up to date. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.analytics.catalog.server.AnalyticsCatalogProperties",
     "defaultValue" : "PT30S"
   }, {
     "name" : "wow.analytics.catalog.require-publication-approval",
     "type" : "java.lang.Boolean",
-    "description" : "Whether every publication takes an approver (`ApproveDatasetPublication`); a publication that reads sensitive values other than into a column that masks them, joins a source without its access policy (`REFERENCE_ONLY`), or lowers a protection, takes one either way.",
+    "description" : "Whether every publication takes an approver (`ApproveDatasetPublication`); a publication that reads sensitive values other than into a column that masks them, joins a source without its access policy (`REFERENCE_ONLY`), or lowers a protection, takes one either way. Experimental: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.analytics.catalog.server.AnalyticsCatalogProperties",
     "defaultValue" : false
   }, {
     "name" : "wow.analytics.catalog.require-source-approval",
     "type" : "java.lang.Boolean",
-    "description" : "Whether a dataset reads only the sources an approver approved (`ApproveSource`).",
+    "description" : "Whether a dataset reads only the sources an approver approved (`ApproveSource`). Experimental: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.analytics.catalog.server.AnalyticsCatalogProperties",
     "defaultValue" : false
   }, {
     "name" : "wow.analytics.catalog.trusted-writers",
     "type" : "java.util.Map<java.lang.String,java.util.List<java.lang.String>>",
-    "description" : "By warehouse account, the contexts whose tables the `wow_catalog` rows of that account are trusted to describe: the account each context's Sink inserts as. Nobody is trusted by default.",
+    "description" : "By warehouse account, the contexts whose tables the `wow_catalog` rows of that account are trusted to describe: the account each context's Sink inserts as. Nobody is trusted by default. Experimental: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.analytics.catalog.server.AnalyticsCatalogProperties"
   }, {
     "name" : "wow.analytics.catalog.watch.enabled",
     "type" : "java.lang.Boolean",
-    "description" : "Whether the catalog watches the warehouse for changed tables at all.",
+    "description" : "Whether the catalog watches the warehouse for changed tables at all. Experimental: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.analytics.catalog.server.AnalyticsCatalogProperties$Watch",
     "defaultValue" : true
   } ]

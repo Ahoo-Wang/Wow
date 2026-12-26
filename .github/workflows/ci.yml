@@ -381,10 +381,11 @@ jobs:
       - name: Check the documented query examples
         if: needs.scope.outputs.documented-queries == 'true'
         run: ./gradlew :http:test --tests '*DocumentedQueriesTest' "-Pwow.test.java=25" "-Porg.gradle.java.installations.fromEnv=JAVA_HOME_25_X64" --stacktrace
-      # The WOW_ variables of deploy/ (the chart's templates, the services' values) are keys the host knows.
+      # The WOW_ variables of deploy/ (the chart's templates, the services' values) are keys the host knows,
+      # and shipped configurations do not rely on Tuning keys.
       - name: Check the deployment keys
         if: needs.scope.outputs.deploy-keys == 'true'
-        run: ./gradlew :spring-boot:test --tests '*ConfigurationKeysTest' "-Pwow.test.java=25" "-Porg.gradle.java.installations.fromEnv=JAVA_HOME_25_X64" --stacktrace
+        run: ./gradlew :spring-boot:test --tests '*ConfigurationKeysTest' --tests '*KeyLevelTest' "-Pwow.test.java=25" "-Porg.gradle.java.installations.fromEnv=JAVA_HOME_25_X64" --stacktrace
 
   integration:
     name: Integration Test (${{ matrix.shard }})${{ matrix.java != '25' && format(' / JDK {0}', matrix.java) || '' }}

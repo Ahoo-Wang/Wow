@@ -29,10 +29,11 @@ import { isBreaking } from './release-admission.mjs';
 // is a `-` line and a changed signature is a `-`/`+` pair; a pure addition is
 // `+` lines only. See `removedSurfaceLines` for the lines that do not count.
 //
-// And one whose diff takes out a configuration key: the host's from the page
-// generated of them, which has those below a map too, another module's from
-// its metadata. A key whose type or default changed is not seen, nor is one
-// below a map of another module: whoever changes these says so in the body.
+// And one whose diff takes out a configuration key or demotes a `Promised`
+// key to `Tuning` or `Experimental`: the host's from the page generated of
+// them, which has those below a map too, another module's from its metadata.
+// A key whose type or default changed is not seen, nor is one below a map of
+// another module: whoever changes these says so in the body.
 //
 // The ABI dumps (decision D216) get the same label. Until 10.0.0 a removed
 // line is allowed, so the label is how such a pull request is marked, and its
@@ -192,6 +193,113 @@ function keysOf(patch, sign) {
   ].map(([, row, name]) => row ?? name);
 }
 
+const LEVEL_MARK =
+  /\b(Tuning|Experimental): may change or be removed in a 10\.x minor release\.$/;
+
+/**
+ * Property key -> compatibility level parsed from `-` or `+` description lines
+ * in a module `spring-configuration-metadata.json` unified diff.
+ */
+function metadataDescriptionLevels(patch) {
+  const before = new Map();
+  const after = new Map();
+  let beforeName = null;
+  let afterName = null;
+  let beforeGroup = false;
+  let afterGroup = false;
+  for (const line of patch.split('\n')) {
+    if (line.startsWith('@@')) {
+      beforeName = afterName = null;
+      beforeGroup = afterGroup = false;
+      continue;
+    }
+    const sign = line[0];
+    const text = line.slice(1);
+    if (/^\s*\}/.test(text)) {
+      if (sign !== '+') {
+        beforeName = null;
+        beforeGroup = false;
+      }
+      if (sign !== '-') {
+        afterName = null;
+        afterGroup = false;
+      }
+      continue;
+    }
+    const name = /^\s*"name" : "([^"]+)"/.exec(text)?.[1];
+    if (name) {
+      if (sign !== '+') {
+        beforeName = name;
+        beforeGroup = false;
+      }
+      if (sign !== '-') {
+        afterName = name;
+        afterGroup = false;
+      }
+      continue;
+    }
+    const type = /^\s*"type" : "([^"]+)"/.exec(text)?.[1];
+    if (type && /^[^<]*Properties/.test(type)) {
+      if (sign !== '+') beforeGroup = true;
+      if (sign !== '-') afterGroup = true;
+      continue;
+    }
+    const desc = /^\s*"description" : "(.*)",?$/.exec(text)?.[1];
+    if (desc !== undefined) {
+      const level = LEVEL_MARK.exec(desc)?.[1] ?? 'Promised';
+      if (sign === '-' && beforeName && !beforeGroup)
+        before.set(beforeName, level);
+      if (sign === '+' && afterName && !afterGroup) after.set(afterName, level);
+    }
+  }
+  return { before, after };
+}
+
+/** All non-Promised (`Tuning` / `Experimental`) keys on `+` lines across `KEY_FILES`. */
+function nonPromisedAfter(files) {
+  const result = new Map();
+  for (const { filename, patch } of files) {
+    if (
+      !KEY_FILES.some(pattern => pattern.test(filename ?? '')) ||
+      typeof patch !== 'string'
+    )
+      continue;
+    if (filename.endsWith('.md')) {
+      for (const [, key, level] of patch.matchAll(
+        /^\+\| `([^`]+)` \| (Tuning|Experimental) \|/gm,
+      ))
+        result.set(key, level);
+    } else {
+      for (const [key, level] of metadataDescriptionLevels(patch).after)
+        if (level !== 'Promised') result.set(key, level);
+    }
+  }
+  return result;
+}
+
+/**
+ * Configuration keys whose compatibility level was demoted from `Promised` to
+ * `Tuning` or `Experimental` in `file` (including across a host/module move in
+ * the same PR). A 4-column -> 5-column transition in `configuration.md` and
+ * promotions (`Tuning|Experimental -> Promised`) return nothing.
+ */
+function demotedKeysOf(file, files) {
+  const isMarkdown = path => (path ?? '').endsWith('.md');
+  const wasPromised =
+    isMarkdown(file.filename) || isMarkdown(file.previous_filename)
+      ? [...file.patch.matchAll(/^-\| `([^`]+)` \| Promised \|/gm)].map(
+          ([, key]) => key,
+        )
+      : [...metadataDescriptionLevels(file.patch).before.entries()]
+          .filter(([, level]) => level === 'Promised')
+          .map(([key]) => key);
+  if (wasPromised.length === 0) return [];
+  const after = nonPromisedAfter(files);
+  return wasPromised
+    .filter(key => after.has(key))
+    .map(key => `${key} (Promised -> ${after.get(key)})`);
+}
+
 /**
  * The removed lines of one changed file (an entry of the REST API's
  * "list pull request files") that take something out of the public surface.
@@ -222,7 +330,8 @@ export function removedSurfaceLines(file, files = [file]) {
     const there = files.flatMap(({ filename, patch }) =>
       names(filename) ? keysOf(patch ?? '', '+') : [],
     );
-    return keysOf(file.patch, '-').filter(key => !there.includes(key));
+    const removed = keysOf(file.patch, '-').filter(key => !there.includes(key));
+    return [...removed, ...demotedKeysOf(file, files)];
   }
   const removed = [];
   const added = new Map();

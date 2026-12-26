@@ -158,11 +158,12 @@ const VIEW_STORE_CONTRACT_PATH =
 const HELM = 'helm';
 const HELM_PATH =
   /^(?:deploy\/helm\/|\.github\/helm\/|\.github\/workflows\/ci\.yml$|deploy\/[^/]+\/values[^/]*\.yaml$)/;
-// The WOW_ variables the files of deploy/ set (the chart's templates, the
-// services' values) are keys the host knows: ConfigurationKeysTest, which the
-// JVM jobs run, and the architecture job runs on their behalf otherwise.
+// The WOW_ variables and configuration keys of deploy/ (the chart's templates,
+// the services' values, helper templates, properties) are checked by
+// ConfigurationKeysTest and KeyLevelTest, which the JVM jobs run, and the
+// architecture job runs on their behalf otherwise.
 const DEPLOY_KEYS = 'deployKeys';
-const DEPLOY_KEYS_PATH = /^deploy\/.+\.yaml$/;
+const DEPLOY_KEYS_PATH = /^deploy\/.+\.(?:ya?ml|tpl|properties)$/;
 // OPS_CONSOLE_PATH: the console, the ops service (its Manifest the console's
 // client is generated from, its routes the suite runs against), the workspace
 // packages and files the console builds with, and the workflow itself.
@@ -861,7 +862,16 @@ export function jvmShards(paths, { fullShards = false } = {}) {
   };
 
   for (const path of paths) {
-    if (!scopes([path])[JVM]) continue;
+    if (!scopes([path])[JVM]) {
+      // When JVM jobs run alongside a non-JVM deploy/ file, deployKeys is off
+      // because the JVM jobs own ConfigurationKeysTest and KeyLevelTest; ensure
+      // `:spring-boot`'s check shard runs them.
+      if (DEPLOY_KEYS_PATH.test(path)) {
+        const hostShard = graph.checkShardOf.get(':spring-boot');
+        if (hostShard) selectedCheck.add(hostShard);
+      }
+      continue;
+    }
     const tsFixtureProjects = KOTLIN_TS_FIXTURES.get(path);
     if (tsFixtureProjects) {
       for (const proj of tsFixtureProjects) {
@@ -906,6 +916,17 @@ export function jvmShards(paths, { fullShards = false } = {}) {
       continue;
     }
     addMainImpact(proj);
+    // `:spring-boot`'s KeyLevelTest audits every module's configuration metadata
+    // and every shipped application config under examples/ and platform/.
+    if (
+      rel ===
+        'src/main/resources/META-INF/spring-configuration-metadata.json' ||
+      ((path.startsWith('examples/') || path.startsWith('platform/')) &&
+        /^src\/main\/resources\/.+\.(?:ya?ml|properties)$/.test(rel))
+    ) {
+      const hostShard = graph.checkShardOf.get(':spring-boot');
+      if (hostShard) selectedCheck.add(hostShard);
+    }
     // Module build script or ABI dump changes must always run `:architecture:test` and `publicationCheck` (in `rest`).
     if (rel === 'build.gradle.kts' || rel.startsWith('api/')) {
       selectedCheck.add('rest');

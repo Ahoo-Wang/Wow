@@ -95,22 +95,29 @@ configurations.matching { it.name.startsWith("integrationTest") }.configureEach 
     exclude(group = "org.springframework.boot", module = "spring-boot-mongodb")
 }
 
-// ConfigurationKeysTest reads the manifests of deploy/ (#6983): a change of them alone runs the tests again, rather than
-// leaving the cached result of the manifests before it.
+// ConfigurationKeysTest and KeyLevelTest read shipped manifests and configs (#6983, #10497): a change of them alone
+// runs the tests again, rather than leaving the cached result of the files before it.
 tasks.named<Test>("test") {
-    inputs.files(rootProject.fileTree("deploy") { include("**/*.yaml") })
+    inputs.files(rootProject.fileTree("deploy") { include("**/*.yaml", "**/*.yml", "**/*.tpl", "**/*.properties") })
         .withPropertyName("deployManifests").withPathSensitivity(PathSensitivity.RELATIVE).ignoreEmptyDirectories()
-    // KeyNamingTest reads the configuration metadata of the modules that ship their own keys, none of which is on these
-    // tests' classpath (#6984): committed files, not a build's outputs, so declared as files.
+    val shippedResourceDirs = rootProject.subprojects
+        .filter { sub ->
+            val rel = sub.projectDir.relativeTo(rootProject.projectDir).invariantSeparatorsPath
+            rel.startsWith("examples/") || rel.startsWith("platform/")
+        }
+        .map { it.layout.projectDirectory.dir("src/main/resources") }
     inputs.files(
-        listOf(
-            "platform/analytics/catalog/client",
-            "platform/analytics/catalog/server",
-            "platform/view-store/view-store-server",
-            "extensions/cosid",
-            "extensions/cocache",
-        ).map { rootProject.file("$it/src/main/resources/META-INF/spring-configuration-metadata.json") },
-    ).withPropertyName("moduleMetadata").withPathSensitivity(PathSensitivity.RELATIVE)
+        shippedResourceDirs.map { dir ->
+            fileTree(dir) { include("**/*.yaml", "**/*.yml", "**/*.properties") }
+        },
+    ).withPropertyName("shippedConfigs").withPathSensitivity(PathSensitivity.RELATIVE).ignoreEmptyDirectories()
+    // KeyNamingTest and KeyLevelTest read the configuration metadata of the modules that ship their own keys, none of
+    // which is on these tests' classpath (#6984): committed files, not a build's outputs, so declared as files.
+    val metadataFiles = rootProject.subprojects
+        .filter { it != project }
+        .map { it.file("src/main/resources/META-INF/spring-configuration-metadata.json") }
+        .filter { it.isFile }
+    inputs.files(metadataFiles).withPropertyName("moduleMetadata").withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
 // Every test class in :spring-boot:integrationTest owns ephemeral Testcontainers (random ports, no reuse),

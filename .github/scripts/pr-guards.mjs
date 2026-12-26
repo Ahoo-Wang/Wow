@@ -30,7 +30,7 @@ const NAMED_DURATION =
   /\b(\w+)(?:: *(?:java\.time\.)?Duration\??)? *= *(\d[\d_]*\.(?:milliseconds|seconds|minutes|hours|days)|(?:java\.time\.)?Duration\.(?:ZERO|of(?:Millis|Seconds|Minutes|Hours|Days)\([\d_]+L?\)))/g;
 const ASSERTS =
   /\.assert\(\)|\bassert\w*[(<]|\bexpect\(|\bfun `|^(?:it|test)(?:\.\w+)*\(/;
-const KEY_ROW = /^\| `(wow\.[^`]+)` \| `[^`]*` \| (.*?) \| /;
+const KEY_ROW = /^\| `(wow\.[^`]+)` \| (?:([^|`]+) \| )?`[^`]*` \| (.*?) \| /;
 
 /** The lines a patch takes out or brings in; none for a file GitHub gives no patch of. */
 const lines = ({ patch = '' }, sign) =>
@@ -75,8 +75,18 @@ export function changedKeys(files) {
         .filter(({ filename }) => KEYS.test(filename))
         .flatMap(file => lines(file, sign))
         .flatMap(line => {
-          const [, key, value] = KEY_ROW.exec(line) ?? [];
-          return key ? [[key, value.replaceAll('`', '') || 'none']] : [];
+          const [, key, level, value] = KEY_ROW.exec(line) ?? [];
+          return key
+            ? [
+                [
+                  key,
+                  {
+                    level: level?.trim() ?? 'Promised',
+                    value: value.replaceAll('`', '') || 'none',
+                  },
+                ],
+              ]
+            : [];
         }),
     );
   const before = rows('-');
@@ -84,8 +94,19 @@ export function changedKeys(files) {
   return {
     added: after.filter(([key]) => !before.has(key)).map(([key]) => key),
     defaults: after
-      .filter(([key, now]) => before.has(key) && before.get(key) !== now)
-      .map(([key]) => ({ name: key, was: before.get(key) })),
+      .filter(
+        ([key, now]) => before.has(key) && before.get(key).value !== now.value,
+      )
+      .map(([key, now]) => {
+        const wasLevel = before.get(key).level;
+        const level =
+          wasLevel === now.level
+            ? now.level
+            : wasLevel === 'Promised' || now.level === 'Promised'
+              ? 'Promised'
+              : now.level;
+        return { name: key, was: before.get(key).value, level };
+      }),
   };
 }
 
@@ -125,7 +146,10 @@ export function unsaidLimits(files, body) {
   const limits = said(body, 'Limit');
   const keys = said(body, 'Key');
   return [
-    ...[...changedDurations(files), ...defaults]
+    ...[
+      ...changedDurations(files),
+      ...defaults.filter(({ level }) => level !== 'Tuning'),
+    ]
       .filter(
         ({ name }) =>
           !limits.some(

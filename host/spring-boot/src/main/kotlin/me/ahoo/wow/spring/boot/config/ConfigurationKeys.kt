@@ -76,18 +76,26 @@ class ConfigurationKeys(
     private val keys: Map<ConfigurationPropertyName, Bindable<*>>,
     private val owned: List<ConfigurationPropertyName> = emptyList(),
     private val storeOptions: Collection<ProviderOption<*>> = emptyList(),
+    private val retired: RetiredConfigurationKeys = RetiredConfigurationKeys.DEFAULT,
 ) {
-    /** The groups of Wow's keys: `wow.<first element>` of the keys and owned prefixes, and the [MODULES] prefixes. */
+    /** The groups of Wow's keys: `wow.<first element>` of the keys, owned prefixes, retired keys and [MODULES]. */
     private val groups: Set<ConfigurationPropertyName> = (keys.keys + owned).filter { it.numberOfElements > 1 }
         .map { it.chop(2) }
-        .toSet() + MODULES.keys.map { ConfigurationPropertyName.of(it.trimEnd('.')) }
+        .toSet() + retired.groups + MODULES.keys.map { ConfigurationPropertyName.of(it.trimEnd('.')) }
 
     /**
      * The keys and variables of [environment] under `wow` that nothing reads, as far as the check can tell for how
-     * they are written, in the order it lists them.
+     * they are written, in the order it lists them. Retired keys in [retired] are warned on and excluded.
      */
     fun unknown(environment: ConfigurableEnvironment): List<String> =
         refusals(environment).filter { it.kind == Kind.UNKNOWN }.map { it.key }
+
+    /** The retired 10.x keys and variables of [environment] that [check] logs as warnings without refusing startup. */
+    fun retired(environment: ConfigurableEnvironment): List<String> {
+        val matches = mutableListOf<RetiredConfigurationKeys.Match>()
+        refusals(environment, onRetired = { matches += it })
+        return matches.map { it.configuredKey }.distinct()
+    }
 
     /**
      * Every key and variable of [environment] the check refuses, in the order it lists them: those nothing reads
@@ -108,12 +116,18 @@ class ConfigurationKeys(
      * variables of Kubernetes' Services it leaves alone are logged once.
      */
     fun check(environment: ConfigurableEnvironment) {
-        val refusals = refusals(environment) { links ->
-            logger.info {
-                "Wow leaves alone the variables Kubernetes gives for the Services ${links.keys}: " +
-                    "${links.values.flatten().sorted()}. A pod that sets enableServiceLinks: false has none."
-            }
-        }
+        val retiredMatches = mutableListOf<RetiredConfigurationKeys.Match>()
+        val refusals = refusals(
+            environment,
+            leftAlone = { links ->
+                logger.info {
+                    "Wow leaves alone the variables Kubernetes gives for the Services ${links.keys}: " +
+                        "${links.values.flatten().sorted()}. A pod that sets enableServiceLinks: false has none."
+                }
+            },
+            onRetired = { retiredMatches += it },
+        )
+        retired.formatWarning(retiredMatches)?.let { logger.warn { it } }
         if (refusals.isEmpty()) {
             return
         }
@@ -192,6 +206,7 @@ class ConfigurationKeys(
     private fun refusals(
         environment: ConfigurableEnvironment,
         leftAlone: (Map<String, Set<String>>) -> Unit = {},
+        onRetired: (List<RetiredConfigurationKeys.Match>) -> Unit = {},
     ): List<Refusal> {
         val bound = BoundKeys.of(environment, keys, storeOptions)
         val sources = environment.propertySources.filterIsInstance<EnumerablePropertySource<*>>()
@@ -202,9 +217,12 @@ class ConfigurationKeys(
                 single.any { WOW.isAncestorOf(it) } && (!isVariable(source, key) || isGroupVariable(single))
             }
             val links = if (variables) linksOf(source, checked, bound, leftAlone) else emptyMap()
-            val unknown = checked.filterNot { key ->
+            val unread = checked.filterNot { key ->
                 key in links || bound.isRead(source, key) || isOwned(source, key)
-            }.map { key -> unknownOf(source, key, bound) }
+            }
+            val (matchedRetired, remaining) = retired.partition(source, unread)
+            if (matchedRetired.isNotEmpty()) onRetired(matchedRetired)
+            val unknown = remaining.map { key -> unknownOf(source, key, bound) }
             val serviceLinks = links.filterKeys { bound.isRead(source, it) }.map { (key, service) ->
                 Refusal(key, BoundKeys.nameOf(source, key), serviceLink(service), Kind.MISREAD)
             }
@@ -508,6 +526,7 @@ class ConfigurationKeys(
             prefixes: Collection<String> = emptyList(),
             declared: Collection<Pair<String, ProviderOption<*>>> = emptyList(),
             storeOptions: Collection<ProviderOption<*>> = emptyList(),
+            retired: RetiredConfigurationKeys = RetiredConfigurationKeys.DEFAULT,
         ): ConfigurationKeys {
             val resolver = PathMatchingResourcePatternResolver(classLoader)
             val resources = resolver.getResources("classpath*:$METADATA") +
@@ -526,7 +545,7 @@ class ConfigurationKeys(
                 .filter { it.startsWith(ROOT) }
                 .map { ConfigurationPropertyName.adapt(it, '.') }
                 .filterNot { prefix -> keys.keys.any { prefix == it || prefix.isAncestorOf(it) } }
-            return ConfigurationKeys(keys, owned, storeOptions)
+            return ConfigurationKeys(keys, owned, storeOptions, retired)
         }
 
         /**

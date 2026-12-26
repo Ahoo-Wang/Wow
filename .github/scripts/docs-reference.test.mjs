@@ -11,9 +11,11 @@ import { fileURLToPath } from 'node:url';
 import {
   annotationsPage,
   configurationGroups,
+  configurationPage,
   firstSentence,
   frameworkErrors,
   javaType,
+  keyLevelOf,
   plain,
   queryErrorCodes,
   referencePages,
@@ -71,6 +73,80 @@ test('a property belongs to the group of its source type, else to the longest gr
       ['wow', ['wow.aggregates', 'wow.backend']],
       ['wow.calls', ['wow.calls.contexts', 'wow.calls.timeout']],
     ],
+  );
+});
+
+test('keyLevelOf reads tuning and experimental marks and configurationPage renders the Level column in both locales', () => {
+  assert.deepEqual(keyLevelOf('Default backend.'), {
+    level: 'promised',
+    description: 'Default backend.',
+  });
+  assert.deepEqual(
+    keyLevelOf(
+      'Batch size. Tuning: may change or be removed in a 10.x minor release.',
+    ),
+    { level: 'tuning', description: 'Batch size.' },
+  );
+  assert.deepEqual(
+    keyLevelOf(
+      'CoSec mode. Experimental: may change or be removed in a 10.x minor release.',
+    ),
+    { level: 'experimental', description: 'CoSec mode.' },
+  );
+  const metadata = {
+    groups: [{ name: 'wow', type: 'W' }],
+    properties: [
+      {
+        name: 'wow.backend',
+        type: 'java.lang.String',
+        sourceType: 'W',
+        defaultValue: 'auto',
+        description: 'Default backend.',
+      },
+      {
+        name: 'wow.batch',
+        type: 'java.lang.Integer',
+        sourceType: 'W',
+        defaultValue: 16,
+        description:
+          'Batch size. Tuning: may change or be removed in a 10.x minor release.',
+      },
+      {
+        name: 'wow.cosec.mode',
+        type: 'java.lang.String',
+        sourceType: 'W',
+        description:
+          'CoSec mode. Experimental: may change or be removed in a 10.x minor release.',
+      },
+    ],
+  };
+  const en = configurationPage('en', metadata);
+  assert.match(en, /\| Key \| Level \| Type \| Default \| Description \|/);
+  assert.match(
+    en,
+    /\| `wow\.backend` \| Promised \| `String` \| `auto` \| Default backend\. \|/,
+  );
+  assert.match(
+    en,
+    /\| `wow\.batch` \| Tuning \| `Integer` \| `16` \| Batch size\. \|/,
+  );
+  assert.match(
+    en,
+    /\| `wow\.cosec\.mode` \| Experimental \| `String` \|  \| CoSec mode\. \|/,
+  );
+  const zh = configurationPage('zh', metadata);
+  assert.match(zh, /\| 键 \| 级别 \| 类型 \| 默认值 \| 说明 \|/);
+  assert.match(
+    zh,
+    /\| `wow\.backend` \| 承诺 \| `String` \| `auto` \| Default backend\. \|/,
+  );
+  assert.match(
+    zh,
+    /\| `wow\.batch` \| 调优 \| `Integer` \| `16` \| Batch size\. \|/,
+  );
+  assert.match(
+    zh,
+    /\| `wow\.cosec\.mode` \| 实验性 \| `String` \|  \| CoSec mode\. \|/,
   );
 });
 

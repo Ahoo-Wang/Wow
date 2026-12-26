@@ -323,31 +323,31 @@
   "properties" : [ {
     "name" : "wow.access.capacity",
     "type" : "java.lang.Integer",
-    "description" : "The aggregates whose last stamped attributes the subscription remembers, sparing it a read of the stream before.",
+    "description" : "The aggregates whose last stamped attributes the subscription remembers, sparing it a read of the stream before. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.store.AccessProperties",
     "defaultValue" : 100000
   }, {
     "name" : "wow.access.stamp-batch",
     "type" : "java.lang.Integer",
-    "description" : "The most streams one stamp writes: a long history is stamped in statements of at most this many.",
+    "description" : "The most streams one stamp writes: a long history is stamped in statements of at most this many. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.store.AccessProperties",
     "defaultValue" : 1000
   }, {
     "name" : "wow.access.walk-batch",
     "type" : "java.lang.Integer",
-    "description" : "The most aggregates a page of an access walk stamps; the walk records how far it is after each page, about every five seconds at its pace.",
+    "description" : "The most aggregates a page of an access walk stamps; the walk records how far it is after each page, about every five seconds at its pace. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.store.AccessProperties",
     "defaultValue" : 100
   }, {
     "name" : "wow.access.walk-rate",
     "type" : "java.lang.Integer",
-    "description" : "The most aggregates an access walk stamps a second, each one's whole history and its snapshot, however large its share.",
+    "description" : "The most aggregates an access walk stamps a second, each one's whole history and its snapshot, however large its share. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.store.AccessProperties",
     "defaultValue" : 500
   }, {
     "name" : "wow.access.walk-share",
     "type" : "java.lang.Double",
-    "description" : "The most of the time an access walk takes, as a share of one connection of the log store's, above 0 and at most 1: after each aggregate it waits so its stamping took at most this share. While the store's writes press it gives way, down to an eighth of it. Raise it in a maintenance window to walk faster.",
+    "description" : "The most of the time an access walk takes, as a share of one connection of the log store's, above 0 and at most 1: after each aggregate it waits so its stamping took at most this share. While the store's writes press it gives way, down to an eighth of it. Raise it in a maintenance window to walk faster. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.store.AccessProperties",
     "defaultValue" : 0.25
   }, {
@@ -369,7 +369,7 @@
   }, {
     "name" : "wow.clickhouse.connection-ttl",
     "type" : "java.time.Duration",
-    "description" : "Maximum total lifetime of a pooled HTTP connection of a ClickHouse client Wow builds (connection_ttl): bounds how long even active connections stay open before the pool replaces them.",
+    "description" : "Maximum total lifetime of a pooled HTTP connection of a ClickHouse client Wow builds (connection_ttl): bounds how long even active connections stay open before the pool replaces them. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.clickhouse.sink.ClickHouseSinkProvider",
     "defaultValue" : "PT1M"
   }, {
@@ -391,7 +391,7 @@
   }, {
     "name" : "wow.clickhouse.keep-alive-timeout",
     "type" : "java.time.Duration",
-    "description" : "How long an idle pooled HTTP connection of a ClickHouse client Wow builds may be reused (http_keep_alive_timeout): kept below ClickHouse's server keep_alive_timeout so idle connections expire locally before the server drops them.",
+    "description" : "How long an idle pooled HTTP connection of a ClickHouse client Wow builds may be reused (http_keep_alive_timeout): kept below ClickHouse's server keep_alive_timeout so idle connections expire locally before the server drops them. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.clickhouse.sink.ClickHouseSinkProvider",
     "defaultValue" : "PT5S"
   }, {
@@ -421,7 +421,7 @@
   }, {
     "name" : "wow.clickhouse.query.metadata-ttl",
     "type" : "java.time.Duration",
-    "description" : "How long a dataset table's columns and engine are reused before system.columns is read again.",
+    "description" : "How long a dataset table's columns and engine are reused before system.columns is read again. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.clickhouse.query.ClickHouseDatasetProvider",
     "defaultValue" : "PT1M"
   }, {
@@ -432,7 +432,7 @@
   }, {
     "name" : "wow.clickhouse.sink.batch-size",
     "type" : "java.lang.Integer",
-    "description" : "The most records one insert carries.",
+    "description" : "The most records one insert carries. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.clickhouse.sink.ClickHouseSinkProvider",
     "defaultValue" : 1000
   }, {
@@ -462,13 +462,13 @@
   }, {
     "name" : "wow.clickhouse.sink.insert-interval",
     "type" : "java.time.Duration",
-    "description" : "The least time between the starts of two inserts of one aggregate type's Sink on a node, unless batch-size records are waiting, or the commits waiting leave no room for another in the Sink's share of the heap; the commits arriving meanwhile join the next insert. At most half the subscription's handler timeout; 0 inserts as often as one returns.",
+    "description" : "The least time between the starts of two inserts of one aggregate type's Sink on a node, unless batch-size records are waiting, or the commits waiting leave no room for another in the Sink's share of the heap; the commits arriving meanwhile join the next insert. At most half the subscription's handler timeout; 0 inserts as often as one returns. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.clickhouse.sink.ClickHouseSinkProvider",
     "defaultValue" : "PT1S"
   }, {
     "name" : "wow.clickhouse.sink.max-batch-bytes",
     "type" : "java.lang.Integer",
-    "description" : "The most bytes one insert's JSONEachRow body carries before splitting; a single record larger than this still inserts on its own.",
+    "description" : "The most bytes one insert's JSONEachRow body carries before splitting; a single record larger than this still inserts on its own. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.clickhouse.sink.ClickHouseSinkProvider",
     "defaultValue" : 16777216
   }, {
@@ -486,60 +486,60 @@
   }, {
     "name" : "wow.cluster.forward-timeout",
     "type" : "java.time.Duration",
-    "description" : "Explicit upper bound on how long a forward waits for the owner's reply, capped by the command's own deadline. When not set, a forward follows the command's wait deadline (at most `wow.wait.max-timeout` of the node the wait started on), or `wow.wait.default-timeout` for a command without a wait. Setting a value below callers' waits caps every forward and makes slow commands answer unknown (`wow.command.unknown`) sooner on non-owner nodes. A forward the owner received and did not answer by its deadline is reported unknown, not run here, so the command never runs twice and a retry with the same request id is safe.",
+    "description" : "Explicit upper bound on how long a forward waits for the owner's reply, capped by the command's own deadline. When not set, a forward follows the command's wait deadline (at most `wow.wait.max-timeout` of the node the wait started on), or `wow.wait.default-timeout` for a command without a wait. Setting a value below callers' waits caps every forward and makes slow commands answer unknown (`wow.command.unknown`) sooner on non-owner nodes. A forward the owner received and did not answer by its deadline is reported unknown, not run here, so the command never runs twice and a retry with the same request id is safe. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.ClusterProperties"
   }, {
     "name" : "wow.cluster.heartbeat-interval",
     "type" : "java.time.Duration",
-    "description" : "How often a node sends its heartbeat; less than half of `member-ttl`, so one late heartbeat is harmless.",
+    "description" : "How often a node sends its heartbeat; less than half of `member-ttl`, so one late heartbeat is harmless. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.ClusterProperties",
     "defaultValue" : "PT3S"
   }, {
     "name" : "wow.cluster.lease-parallelism",
     "type" : "java.lang.Integer",
-    "description" : "The most lease calls a node runs at a time for one lease group: its acquisitions and the releases its hand-offs end with, one bound for both.",
+    "description" : "The most lease calls a node runs at a time for one lease group: its acquisitions and the releases its hand-offs end with, one bound for both. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.ClusterProperties",
     "defaultValue" : 16
   }, {
     "name" : "wow.cluster.lease-ttl",
     "type" : "java.time.Duration",
-    "description" : "How long a partition stays with a node that stopped renewing its lease.",
+    "description" : "How long a partition stays with a node that stopped renewing its lease. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.ClusterProperties",
     "defaultValue" : "PT10S"
   }, {
     "name" : "wow.cluster.max-in-flight-per-node",
     "type" : "java.lang.Integer",
-    "description" : "The forwards one node may have outstanding with another; one more is refused busy (`wow.command.busy`), not run here.",
+    "description" : "The forwards one node may have outstanding with another; one more is refused busy (`wow.command.busy`), not run here. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.ClusterProperties",
     "defaultValue" : 1024
   }, {
     "name" : "wow.cluster.member-ttl",
     "type" : "java.time.Duration",
-    "description" : "How long a node stays a member of the cluster after its last heartbeat.",
+    "description" : "How long a node stays a member of the cluster after its last heartbeat. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.ClusterProperties",
     "defaultValue" : "PT10S"
   }, {
     "name" : "wow.cluster.reconcile-interval",
     "type" : "java.time.Duration",
-    "description" : "How often a node compares the partitions it holds with those it should hold; a change of the members it notices reconciles at once.",
+    "description" : "How often a node compares the partitions it holds with those it should hold; a change of the members it notices reconciles at once. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.ClusterProperties",
     "defaultValue" : "PT1S"
   }, {
     "name" : "wow.cluster.reconcile-timeout",
     "type" : "java.time.Duration",
-    "description" : "How long one reconcile may go without finishing a step for a partition before the node takes itself as stuck: it leaves the members and gives up its leases until the reconcile moves again, so the other nodes take the partitions it cannot run. Longer than `drain-timeout` and than `lease-ttl`, or the node does not start. One finishing no step for `wow.health.liveness.stall-timeout` fails the node's liveness.",
+    "description" : "How long one reconcile may go without finishing a step for a partition before the node takes itself as stuck: it leaves the members and gives up its leases until the reconcile moves again, so the other nodes take the partitions it cannot run. Longer than `drain-timeout` and than `lease-ttl`, or the node does not start. One finishing no step for `wow.health.liveness.stall-timeout` fails the node's liveness. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.ClusterProperties",
     "defaultValue" : "PT1M"
   }, {
     "name" : "wow.cluster.renew-interval",
     "type" : "java.time.Duration",
-    "description" : "How often a node renews its leases; less than half of `lease-ttl`, or every lease is lost between rounds.",
+    "description" : "How often a node renews its leases; less than half of `lease-ttl`, or every lease is lost between rounds. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.ClusterProperties",
     "defaultValue" : "PT3S"
   }, {
     "name" : "wow.cluster.route-refresh-interval",
     "type" : "java.time.Duration",
-    "description" : "How often the route table is read from the leases and members; a failed forward refreshes it at once.",
+    "description" : "How often the route table is read from the leases and members; a failed forward refreshes it at once. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.ClusterProperties",
     "defaultValue" : "PT1S"
   }, {
@@ -555,29 +555,29 @@
   }, {
     "name" : "wow.cosec.authorizer.enabled",
     "type" : "java.lang.Boolean",
-    "description" : "Whether CoSec authorizes every command and service route call of a request as its caller (`CoSecCommandAuthorizer`, `<context>:<command>` on `<aggregate>/<id>`), not only the public routes, where CoSec decides itself. A request-less command gets no objection; a caller of a request that is not the principal CoSec authenticated for it is denied. True where CoSec does not decide the requests in the service (behind a CoSec gateway, or with CoSec off), the node refuses to start. Off, and without a `CommandAuthorizer` of the application's, the command gateway allows every command that passed its route, where such a node starts: where CoSec decides the requests, at the service's entrance or at a CoSec gateway, and in development.",
+    "description" : "Whether CoSec authorizes every command and service route call of a request as its caller (`CoSecCommandAuthorizer`, `<context>:<command>` on `<aggregate>/<id>`), not only the public routes, where CoSec decides itself. A request-less command gets no objection; a caller of a request that is not the principal CoSec authenticated for it is denied. True where CoSec does not decide the requests in the service (behind a CoSec gateway, or with CoSec off), the node refuses to start. Off, and without a `CommandAuthorizer` of the application's, the command gateway allows every command that passed its route, where such a node starts: where CoSec decides the requests, at the service's entrance or at a CoSec gateway, and in development. Experimental: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.security.CoSecProperties$Authorizer",
     "defaultValue" : false
   }, {
     "name" : "wow.cosec.cross-scope.roles",
     "type" : "java.util.Set<java.lang.String>",
-    "description" : "The CoSec roles of these callers.",
+    "description" : "The CoSec roles of these callers. Experimental: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.security.CoSecProperties$Principals"
   }, {
     "name" : "wow.cosec.mode",
     "type" : "me.ahoo.wow.spring.boot.security.CoSecProperties$CoSecMode",
-    "description" : "How CoSec runs in this service, as defaults its own `cosec.*` keys override (CoSecModeEnvironmentPostProcessor): `gateway`, behind a CoSec gateway (`cosec.pipeline.mode=gateway`: the caller read from the `CoSec-Identity` the gateway verified, with its app and space, and no token verified here); `disabled`, CoSec off (`cosec.enabled=false`). Unset, CoSec's own defaults: CoSec decides the requests itself, the Manifest's routes its route map.",
+    "description" : "How CoSec runs in this service, as defaults its own `cosec.*` keys override (CoSecModeEnvironmentPostProcessor): `gateway`, behind a CoSec gateway (`cosec.pipeline.mode=gateway`: the caller read from the `CoSec-Identity` the gateway verified, with its app and space, and no token verified here); `disabled`, CoSec off (`cosec.enabled=false`). Unset, CoSec's own defaults: CoSec decides the requests itself, the Manifest's routes its route map. Experimental: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.security.CoSecProperties"
   }, {
     "name" : "wow.cosec.problems",
     "type" : "me.ahoo.wow.spring.boot.security.CoSecProperties$Problems",
-    "description" : "How the body of CoSec's refusals is written: `cosec`, CoSec's own problems, as they are; `wow`, Wow's problems, their type and code Wow's (`wow.auth.unauthenticated`, `wow.auth.forbidden`, `wow.request.malformed`, `wow.request.rate-limited`, `wow.auth.unavailable`), CoSec's own in their member `cosec`, the status and the headers CoSec's. For a service that decides its requests itself: behind a CoSec gateway, the gateway's refusals keep CoSec's bodies. An application's own `ProblemRenderer` writes them instead, either way.",
+    "description" : "How the body of CoSec's refusals is written: `cosec`, CoSec's own problems, as they are; `wow`, Wow's problems, their type and code Wow's (`wow.auth.unauthenticated`, `wow.auth.forbidden`, `wow.request.malformed`, `wow.request.rate-limited`, `wow.auth.unavailable`), CoSec's own in their member `cosec`, the status and the headers CoSec's. For a service that decides its requests itself: behind a CoSec gateway, the gateway's refusals keep CoSec's bodies. An application's own `ProblemRenderer` writes them instead, either way. Experimental: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.security.CoSecProperties",
     "defaultValue" : "cosec"
   }, {
     "name" : "wow.cosec.tenant-level.roles",
     "type" : "java.util.Set<java.lang.String>",
-    "description" : "The CoSec roles of these callers.",
+    "description" : "The CoSec roles of these callers. Experimental: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.security.CoSecProperties$Principals"
   }, {
     "name" : "wow.ddl",
@@ -611,7 +611,7 @@
   }, {
     "name" : "wow.elasticsearch.reindex-requests-per-second",
     "type" : "java.lang.Integer",
-    "description" : "How many documents a second the store indexes again when its queries map a field an index lacks, so that the documents written before it are found by it too; a search of the field misses them until the rewrite ends. 1000 by default (a million documents in about 17 minutes); 0 for no limit.",
+    "description" : "How many documents a second the store indexes again when its queries map a field an index lacks, so that the documents written before it are found by it too; a search of the field misses them until the rewrite ends. 1000 by default (a million documents in about 17 minutes); 0 for no limit. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.elasticsearch.ElasticsearchStoreProvider",
     "defaultValue" : 1000
   }, {
@@ -623,19 +623,19 @@
   }, {
     "name" : "wow.executor.lane-capacity",
     "type" : "java.lang.Integer",
-    "description" : "The commands one aggregate may have waiting in the executor.",
+    "description" : "The commands one aggregate may have waiting in the executor. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.ExecutorProperties",
     "defaultValue" : 1024
   }, {
     "name" : "wow.executor.max-batch",
     "type" : "java.lang.Integer",
-    "description" : "The most of one aggregate's queued commands the executor decides in turn and commits with one append; 1 runs each alone. It never waits to fill a batch.",
+    "description" : "The most of one aggregate's queued commands the executor decides in turn and commits with one append; 1 runs each alone. It never waits to fill a batch. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.ExecutorProperties",
     "defaultValue" : 32
   }, {
     "name" : "wow.executor.max-in-flight",
     "type" : "java.lang.Integer",
-    "description" : "The commands the node may have in flight, all contexts together: beyond it a command is refused as `wow.command.busy` (429, with `Retry-After`) instead of queued.",
+    "description" : "The commands the node may have in flight, all contexts together: beyond it a command is refused as `wow.command.busy` (429, with `Retry-After`) instead of queued. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.ExecutorProperties",
     "defaultValue" : 4096
   }, {
@@ -647,43 +647,43 @@
   }, {
     "name" : "wow.health.executor.saturation",
     "type" : "java.lang.Double",
-    "description" : "The share of `wow.executor.max-in-flight` in flight at which the executor is degraded.",
+    "description" : "The share of `wow.executor.max-in-flight` in flight at which the executor is degraded. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.observability.HealthExecutorProperties",
     "defaultValue" : 0.9
   }, {
     "name" : "wow.health.liveness.stall-timeout",
     "type" : "java.time.Duration",
-    "description" : "How long the node's dispatcher or its backends' driver threads may not tick, one reconcile finish no step for a partition, or commands in flight not finish while every log answers, before the node is not live; longer than `wow.cluster.reconcile-timeout`, so a stuck node leaves the members before it restarts.",
+    "description" : "How long the node's dispatcher or its backends' driver threads may not tick, one reconcile finish no step for a partition, or commands in flight not finish while every log answers, before the node is not live; longer than `wow.cluster.reconcile-timeout`, so a stuck node leaves the members before it restarts. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.observability.HealthLivenessProperties",
     "defaultValue" : "PT3M"
   }, {
     "name" : "wow.health.ownership.handover-grace",
     "type" : "java.time.Duration",
-    "description" : "How long the owned partitions may differ from the node's share (a hand-over) before the group is degraded, and down (the node not ready) when it owns none of a share that is not empty.",
+    "description" : "How long the owned partitions may differ from the node's share (a hand-over) before the group is degraded, and down (the node not ready) when it owns none of a share that is not empty. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.observability.HealthOwnershipProperties",
     "defaultValue" : "PT1M"
   }, {
     "name" : "wow.health.stores.down-after",
     "type" : "java.time.Duration",
-    "description" : "How long a log must keep failing, with no success since, before it is down and the node not ready: a failed call or probe, or a probe that timed out (after this long, at least a second); a probe still under way is no failure. `0s` is down at the first failure.",
+    "description" : "How long a log must keep failing, with no success since, before it is down and the node not ready: a failed call or probe, or a probe that timed out (after this long, at least a second); a probe still under way is no failure. `0s` is down at the first failure. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.observability.HealthStoresProperties",
     "defaultValue" : "PT15S"
   }, {
     "name" : "wow.health.stores.window",
     "type" : "java.time.Duration",
-    "description" : "A log with a failure this recent is degraded.",
+    "description" : "A log with a failure this recent is degraded. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.observability.HealthStoresProperties",
     "defaultValue" : "PT1M"
   }, {
     "name" : "wow.health.subscriptions.lag-degraded-at",
     "type" : "java.lang.Long",
-    "description" : "The entries a subscription may be behind the head of its log or topic before it is degraded.",
+    "description" : "The entries a subscription may be behind the head of its log or topic before it is degraded. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.observability.HealthSubscriptionsProperties",
     "defaultValue" : 10000
   }, {
     "name" : "wow.health.subscriptions.parked-degraded-at",
     "type" : "java.lang.Integer",
-    "description" : "The parked entries of a subscription, counted up to this, at which it is degraded (as when they grow).",
+    "description" : "The parked entries of a subscription, counted up to this, at which it is degraded (as when they grow). Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.observability.HealthSubscriptionsProperties",
     "defaultValue" : 100
   }, {
@@ -758,13 +758,13 @@
   }, {
     "name" : "wow.http.route-hint.enabled",
     "type" : "java.lang.Boolean",
-    "description" : "Whether the public port attaches the `Wow-Route-Hint` response header on forwarded `200 OK` command responses so an upstream partition-aware gateway can learn the authoritative partition owner. Off by default; turn it on only behind a gateway that strips `Wow-Route-Hint` from responses before returning them to external clients.",
+    "description" : "Whether the public port attaches the `Wow-Route-Hint` response header on forwarded `200 OK` command responses so an upstream partition-aware gateway can learn the authoritative partition owner. Off by default; turn it on only behind a gateway that strips `Wow-Route-Hint` from responses before returning them to external clients. Experimental: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.http.HttpProperties$RouteHint",
     "defaultValue" : false
   }, {
     "name" : "wow.internal.connect-timeout",
     "type" : "java.time.Duration",
-    "description" : "How long a peer has to accept a connection of the cluster channel or the signal sender.",
+    "description" : "How long a peer has to accept a connection of the cluster channel or the signal sender. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.InternalProperties",
     "defaultValue" : "PT2S"
   }, {
@@ -781,7 +781,7 @@
   }, {
     "name" : "wow.internal.signal-queue-capacity",
     "type" : "java.lang.Integer",
-    "description" : "The wait signals queued per origin node before they are dropped, so a slow or unreachable node cannot hold the sender's memory.",
+    "description" : "The wait signals queued per origin node before they are dropped, so a slow or unreachable node cannot hold the sender's memory. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.InternalProperties",
     "defaultValue" : 4096
   }, {
@@ -809,7 +809,7 @@
   }, {
     "name" : "wow.kafka.poll-timeout",
     "type" : "java.time.Duration",
-    "description" : "The longest a consumer's poll waits; a read that is cancelled, and a partition that joins or leaves a topic's shared consumer, take effect within it.",
+    "description" : "The longest a consumer's poll waits; a read that is cancelled, and a partition that joins or leaves a topic's shared consumer, take effect within it. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.kafka.KafkaTransportProvider",
     "defaultValue" : "PT0.200S"
   }, {
@@ -836,7 +836,7 @@
   }, {
     "name" : "wow.kafka.topics.partition-refresh-interval",
     "type" : "java.time.Duration",
-    "description" : "How often the node looks for partitions added to the topics it reads (new partitions of state and receipts topics are read within about twice this) and checks that its command topics still have their log's partitions (added partitions on a command topic are reported, not read).",
+    "description" : "How often the node looks for partitions added to the topics it reads (new partitions of state and receipts topics are read within about twice this) and checks that its command topics still have their log's partitions (added partitions on a command topic are reported, not read). Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.kafka.KafkaTransportProvider",
     "defaultValue" : "PT30S"
   }, {
@@ -853,7 +853,7 @@
   }, {
     "name" : "wow.log.max-poll-interval",
     "type" : "java.time.Duration",
-    "description" : "How late an idle tail may see an entry another node appended through a block or reservation the node has not seen: the node probes all its tails' partitions at once every half of it, one call of the log, and a tail named reads the store once idle half of it. An entry appended into a block already seen, by a node that went on writing after the partition moved, is read within the backstop's exact read of the heads, every 10 s (or this interval when longer). This node's own commits reach its tails at once, whatever it is.",
+    "description" : "How late an idle tail may see an entry another node appended through a block or reservation the node has not seen: the node probes all its tails' partitions at once every half of it, one call of the log, and a tail named reads the store once idle half of it. An entry appended into a block already seen, by a node that went on writing after the partition moved, is read within the backstop's exact read of the heads, every 10 s (or this interval when longer). This node's own commits reach its tails at once, whatever it is. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.store.LogProperties",
     "defaultValue" : "PT1S"
   }, {
@@ -865,13 +865,13 @@
   }, {
     "name" : "wow.log.poll-interval",
     "type" : "java.time.Duration",
-    "description" : "How often the tail of a PostgreSQL or MongoDB log polls while it finds entries.",
+    "description" : "How often the tail of a PostgreSQL or MongoDB log polls while it finds entries. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.store.LogProperties",
     "defaultValue" : "PT0.05S"
   }, {
     "name" : "wow.log.read-timeout",
     "type" : "java.time.Duration",
-    "description" : "How long an event log read waits: below `wow.wait.default-timeout`, so a slow or hung log store fails within the caller's wait. For a command's load of a state (its tail, the rest of a long one, a replay, all together) and for a `/state` or trace read, it bounds the total wait: a load whose log answered before the time ran out fails with `wow.command.decide-timeout` (504), and a log that gave no answer with `wow.storage.unavailable` (503). When a subscription rebuilds a state, it bounds the wait for each answer: a long replay finishes within the handler's `retry.timeout`, while a hung log still fails and pauses the partition. When unset, defaults to 5 seconds or half of `wow.wait.default-timeout`, whichever is shorter.",
+    "description" : "How long an event log read waits: below `wow.wait.default-timeout`, so a slow or hung log store fails within the caller's wait. For a command's load of a state (its tail, the rest of a long one, a replay, all together) and for a `/state` or trace read, it bounds the total wait: a load whose log answered before the time ran out fails with `wow.command.decide-timeout` (504), and a log that gave no answer with `wow.storage.unavailable` (503). When a subscription rebuilds a state, it bounds the wait for each answer: a long replay finishes within the handler's `retry.timeout`, while a hung log still fails and pauses the partition. When unset, defaults to 5 seconds or half of `wow.wait.default-timeout`, whichever is shorter. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.store.LogProperties"
   }, {
     "name" : "wow.log.store",
@@ -881,13 +881,13 @@
   }, {
     "name" : "wow.memory.topic-retention",
     "type" : "java.lang.Integer",
-    "description" : "The messages each partition of the topics in the JVM keeps (`wow.transport` `memory`, or `auto` in development without a transport), at least one: past it, a partition drops its oldest, as a broker's retention does, and a subscription behind them reads on from the oldest kept, an offset gap. The topics stay bounded however long the node runs.",
+    "description" : "The messages each partition of the topics in the JVM keeps (`wow.transport` `memory`, or `auto` in development without a transport), at least one: past it, a partition drops its oldest, as a broker's retention does, and a subscription behind them reads on from the oldest kept, an offset gap. The topics stay bounded however long the node runs. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.store.MemoryProperties",
     "defaultValue" : 1000
   }, {
     "name" : "wow.mongo.append-timeout",
     "type" : "java.time.Duration",
-    "description" : "How long an append may take, all its round trips together (a block's reservation, the read of the aggregate's previous stream, the insert and what follows a refusal): below the default wait timeout, so a command appending during an outage is answered before its wait ends.",
+    "description" : "How long an append may take, all its round trips together (a block's reservation, the read of the aggregate's previous stream, the insert and what follows a refusal): below the default wait timeout, so a command appending during an outage is answered before its wait ends. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.mongo.MongoStoreProvider",
     "defaultValue" : "PT5S"
   }, {
@@ -926,13 +926,13 @@
   }, {
     "name" : "wow.node.max-parked",
     "type" : "java.lang.Integer",
-    "description" : "How many parked entries of one subscription a sample counts at most: a count past it reads as the cap, so a flood of parked entries costs one bounded read per sample. The health's `parked-degraded-at` is at most it.",
+    "description" : "How many parked entries of one subscription a sample counts at most: a count past it reads as the cap, so a flood of parked entries costs one bounded read per sample. The health's `parked-degraded-at` is at most it. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.NodeProperties",
     "defaultValue" : 10000
   }, {
     "name" : "wow.node.sample-interval",
     "type" : "java.time.Duration",
-    "description" : "How often the node samples what is read rather than heard: for its health, the logs' heads, the subscriptions' lag and parked entries, and a probe of the stores it has not called since; for its gauges (wow-observability), the parked entries, the subscriptions' positions and a rebuild's progress.",
+    "description" : "How often the node samples what is read rather than heard: for its health, the logs' heads, the subscriptions' lag and parked entries, and a probe of the stores it has not called since; for its gauges (wow-observability), the parked entries, the subscriptions' positions and a rebuild's progress. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.NodeProperties",
     "defaultValue" : "PT10S"
   }, {
@@ -962,7 +962,7 @@
   }, {
     "name" : "wow.ops.publish.interval",
     "type" : "java.time.Duration",
-    "description" : "How often the node scans its ledger for new, changed, resolved, or unacknowledged entries (new or changed entries get a one-shot 5-minute confirmation re-send, and unchanged delivered entries are re-sent once every 24 hours for drift reconciliation); an entry is also published at once when it parks.",
+    "description" : "How often the node scans its ledger for new, changed, resolved, or unacknowledged entries (new or changed entries get a one-shot 5-minute confirmation re-send, and unchanged delivered entries are re-sent once every 24 hours for drift reconciliation); an entry is also published at once when it parks. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.PublishProperties",
     "defaultValue" : "PT30S"
   }, {
@@ -985,7 +985,7 @@
   }, {
     "name" : "wow.ops.webhook.timeout",
     "type" : "java.time.Duration",
-    "description" : "How long one post may take.",
+    "description" : "How long one post may take. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.WebhookProperties",
     "defaultValue" : "PT5S"
   }, {
@@ -996,7 +996,7 @@
   }, {
     "name" : "wow.peer.connect-timeout",
     "type" : "java.time.Duration",
-    "description" : "How long a request may take to connect.",
+    "description" : "How long a request may take to connect. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.http.PeerProperties",
     "defaultValue" : "PT2S"
   }, {
@@ -1036,19 +1036,19 @@
   }, {
     "name" : "wow.peer.retry.initial-backoff",
     "type" : "java.time.Duration",
-    "description" : "The wait before the first retry when the peer gives no `Retry-After`; it doubles at each next one.",
+    "description" : "The wait before the first retry when the peer gives no `Retry-After`; it doubles at each next one. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.http.PeerRetryProperties",
     "defaultValue" : "PT0.2S"
   }, {
     "name" : "wow.peer.retry.max-attempts",
     "type" : "java.lang.Integer",
-    "description" : "The most attempts of a request in all; 1 never retries.",
+    "description" : "The most attempts of a request in all; 1 never retries. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.http.PeerRetryProperties",
     "defaultValue" : 5
   }, {
     "name" : "wow.peer.retry.max-retry-after",
     "type" : "java.time.Duration",
-    "description" : "The longest `Retry-After` of a peer that is waited out; a peer that asks for longer is not retried.",
+    "description" : "The longest `Retry-After` of a peer that is waited out; a peer that asks for longer is not retried. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.http.PeerRetryProperties",
     "defaultValue" : "PT5S"
   }, {
@@ -1070,7 +1070,7 @@
   }, {
     "name" : "wow.postgres.append-timeout",
     "type" : "java.time.Duration",
-    "description" : "How long an append may take, all of it (its wait for a connection, its statement and the locks it waits for): below the default wait timeout, so a command appending while the database is stalled is answered before its wait ends. The server cancels the statement at the bound, so it commits nothing.",
+    "description" : "How long an append may take, all of it (its wait for a connection, its statement and the locks it waits for): below the default wait timeout, so a command appending while the database is stalled is answered before its wait ends. The server cancels the statement at the bound, so it commits nothing. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.postgres.PostgresStoreProvider",
     "defaultValue" : "PT5S"
   }, {
@@ -1087,7 +1087,7 @@
   }, {
     "name" : "wow.postgres.dataset.fetch-size",
     "type" : "java.lang.Integer",
-    "description" : "How many rows a streamed PostgreSQL dataset list fetches at a time.",
+    "description" : "How many rows a streamed PostgreSQL dataset list fetches at a time. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.postgres.query.PostgresDatasetProvider",
     "defaultValue" : 256
   }, {
@@ -1099,7 +1099,7 @@
   }, {
     "name" : "wow.postgres.dataset.metadata-ttl",
     "type" : "java.time.Duration",
-    "description" : "How long a PostgreSQL dataset relation's columns are reused before pg_catalog is read again.",
+    "description" : "How long a PostgreSQL dataset relation's columns are reused before pg_catalog is read again. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.postgres.query.PostgresDatasetProvider",
     "defaultValue" : "PT1M"
   }, {
@@ -1117,12 +1117,12 @@
   }, {
     "name" : "wow.query.adaptive.ceiling",
     "type" : "java.lang.Integer",
-    "description" : "The highest bound the adaptation raises up to; not set, the provider's: PostgreSQL half a pool the appends share, or all of a `query-data-source`'s.",
+    "description" : "The highest bound the adaptation raises up to; not set, the provider's: PostgreSQL half a pool the appends share, or all of a `query-data-source`'s. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.query.QueryProperties$Adaptive"
   }, {
     "name" : "wow.query.adaptive.floor",
     "type" : "java.lang.Integer",
-    "description" : "The lowest bound the adaptation halves down to; above a store's ceiling it refuses the start.",
+    "description" : "The lowest bound the adaptation halves down to; above a store's ceiling it refuses the start. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.query.QueryProperties$Adaptive",
     "defaultValue" : 1
   }, {
@@ -1278,7 +1278,7 @@
   }, {
     "name" : "wow.query.count-cache.capacity",
     "type" : "java.lang.Integer",
-    "description" : "The most counts the cache holds.",
+    "description" : "The most counts the cache holds. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.query.QueryProperties$CountCache",
     "defaultValue" : 10000
   }, {
@@ -1308,24 +1308,24 @@
   }, {
     "name" : "wow.query.dataset.config-directory",
     "type" : "java.lang.String",
-    "description" : "The working directory whose `wow/dataset/` holds dataset files, `{context}.{dataset}.json`; each takes precedence over the class path's `META-INF/wow/dataset/` file of the same dataset.",
+    "description" : "The working directory whose `wow/dataset/` holds dataset files, `{context}.{dataset}.json`; each takes precedence over the class path's `META-INF/wow/dataset/` file of the same dataset. Experimental: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.query.QueryProperties$Dataset",
     "defaultValue" : "config"
   }, {
     "name" : "wow.query.dataset.max-concurrent",
     "type" : "java.lang.Integer",
-    "description" : "How many dataset queries the node runs at once, so analytics queries do not overload a warehouse the Sink writes to; `0` for no bound. The bound is fixed: the warehouse's writes give the node no pressure to adapt to.",
+    "description" : "How many dataset queries the node runs at once, so analytics queries do not overload a warehouse the Sink writes to; `0` for no bound. The bound is fixed: the warehouse's writes give the node no pressure to adapt to. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.query.QueryProperties$Dataset",
     "defaultValue" : 8
   }, {
     "name" : "wow.query.dataset.max-queued",
     "type" : "java.lang.Integer",
-    "description" : "How many dataset queries may wait for a permit before the next one is refused; `wow.query.max-queued` when not set.",
+    "description" : "How many dataset queries may wait for a permit before the next one is refused; `wow.query.max-queued` when not set. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.query.QueryProperties$Dataset"
   }, {
     "name" : "wow.query.dataset.max-wait",
     "type" : "java.time.Duration",
-    "description" : "How long a dataset query beyond `max-concurrent` waits for a permit; `wow.query.max-wait` when not set.",
+    "description" : "How long a dataset query beyond `max-concurrent` waits for a permit; `wow.query.max-wait` when not set. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.query.QueryProperties$Dataset"
   }, {
     "name" : "wow.query.enabled",
@@ -1342,17 +1342,17 @@
   }, {
     "name" : "wow.query.max-concurrent",
     "type" : "java.lang.Integer",
-    "description" : "How many snapshot and `events` queries each store runs at once, whichever entry asks; beyond it a query waits, then is `wow.query.busy` (429, with `Retry-After`). Not set, each store derives one from the pool it reports: a quarter of a pool its queries share with the appends, at least 2 (MongoDB's, and PostgreSQL's or Elasticsearch's own pool), or the whole of a pool of their own (PostgreSQL's `query-data-source`, Elasticsearch's `query-client`); 16 for a store that reports none. That bound then adapts to the store's write pressure (`adaptive`). `0` for no bound; `wow.stores.<name>.query.max-concurrent` overrides it for one store.",
+    "description" : "How many snapshot and `events` queries each store runs at once, whichever entry asks; beyond it a query waits, then is `wow.query.busy` (429, with `Retry-After`). Not set, each store derives one from the pool it reports: a quarter of a pool its queries share with the appends, at least 2 (MongoDB's, and PostgreSQL's or Elasticsearch's own pool), or the whole of a pool of their own (PostgreSQL's `query-data-source`, Elasticsearch's `query-client`); 16 for a store that reports none. That bound then adapts to the store's write pressure (`adaptive`). `0` for no bound; `wow.stores.<name>.query.max-concurrent` overrides it for one store. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.query.QueryProperties"
   }, {
     "name" : "wow.query.max-queued",
     "type" : "java.lang.Integer",
-    "description" : "How many queries may wait for a permit before the next one is refused at once; 4 per permit when not set. `wow.stores.<name>.query.max-queued` overrides it for one store.",
+    "description" : "How many queries may wait for a permit before the next one is refused at once; 4 per permit when not set. `wow.stores.<name>.query.max-queued` overrides it for one store. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.query.QueryProperties"
   }, {
     "name" : "wow.query.max-wait",
     "type" : "java.time.Duration",
-    "description" : "How long a query beyond `max-concurrent` waits in a FIFO queue for a permit before it is refused; `wow.stores.<name>.query.max-wait` overrides it for one store.",
+    "description" : "How long a query beyond `max-concurrent` waits in a FIFO queue for a permit before it is refused; `wow.stores.<name>.query.max-wait` overrides it for one store. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.query.QueryProperties",
     "defaultValue" : "PT0.2S"
   }, {
@@ -1394,7 +1394,7 @@
   }, {
     "name" : "wow.query.stream.chunk-size",
     "type" : "java.lang.Integer",
-    "description" : "The records of one keyset chunk; each chunk takes a query permit.",
+    "description" : "The records of one keyset chunk; each chunk takes a query permit. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.query.QueryProperties$Stream",
     "defaultValue" : 500
   }, {
@@ -1428,43 +1428,43 @@
   }, {
     "name" : "wow.shared-states.capacity",
     "type" : "java.lang.Integer",
-    "description" : "The most shared states a context keeps.",
+    "description" : "The most shared states a context keeps. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.SharedStatesProperties",
     "defaultValue" : 65536
   }, {
     "name" : "wow.shared-states.max-bytes",
     "type" : "org.springframework.util.unit.DataSize",
-    "description" : "The most serialized state a context's views hold, counting two bytes a character (`64MB`).",
+    "description" : "The most serialized state a context's views hold, counting two bytes a character (`64MB`). Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.SharedStatesProperties",
     "defaultValue" : "64MB"
   }, {
     "name" : "wow.shared-states.ttl",
     "type" : "java.time.Duration",
-    "description" : "How long a shared state is kept at most.",
+    "description" : "How long a shared state is kept at most. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.SharedStatesProperties",
     "defaultValue" : "PT1M"
   }, {
     "name" : "wow.snapshot.load-timeout",
     "type" : "java.time.Duration",
-    "description" : "How long a command's cache miss waits for its snapshot before it takes the load as failed and replays the log, counted in `wow.store.fallbacks` as `timed-out`: a snapshot is only a cache, so a store that stops answering costs a replay, not the command's wait. Below `wow.wait.default-timeout`, so such a command still answers at its commit.",
+    "description" : "How long a command's cache miss waits for its snapshot before it takes the load as failed and replays the log, counted in `wow.store.fallbacks` as `timed-out`: a snapshot is only a cache, so a store that stops answering costs a replay, not the command's wait. Below `wow.wait.default-timeout`, so such a command still answers at its commit. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.store.SnapshotProperties",
     "defaultValue" : "PT2S"
   }, {
     "name" : "wow.snapshot.maintenance-interval",
     "type" : "java.time.Duration",
-    "description" : "How often the snapshot maintenance runs: state revision claims, in-place rebuilds and backfill checks.",
+    "description" : "How often the snapshot maintenance runs: state revision claims, in-place rebuilds and backfill checks. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.store.SnapshotProperties",
     "defaultValue" : "PT5S"
   }, {
     "name" : "wow.snapshot.rebuild.max-pages",
     "type" : "java.lang.Integer",
-    "description" : "The most pages a rebuild rewrites in one maintenance run.",
+    "description" : "The most pages a rebuild rewrites in one maintenance run. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.store.SnapshotRebuildProperties",
     "defaultValue" : 10
   }, {
     "name" : "wow.snapshot.rebuild.page-size",
     "type" : "java.lang.Integer",
-    "description" : "How many snapshots a rebuild rewrites per page.",
+    "description" : "How many snapshots a rebuild rewrites per page. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.store.SnapshotRebuildProperties",
     "defaultValue" : 100
   }, {
@@ -1475,18 +1475,18 @@
   }, {
     "name" : "wow.snapshot.write-batch",
     "type" : "java.lang.Integer",
-    "description" : "How many snapshots of a partition the snapshot subscriptions write together at most.",
+    "description" : "How many snapshots of a partition the snapshot subscriptions write together at most. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.store.SnapshotProperties",
     "defaultValue" : 256
   }, {
     "name" : "wow.state-cache.capacity",
     "type" : "java.lang.Integer",
-    "description" : "The aggregate states kept per context between commands; 0 keeps none. Not set (the default), each context's cache is bounded by bytes instead: a tenth of the maximum heap (`-Xmx`), split between the node's contexts, each state weighed at an estimated 1 KB plus 12 bytes per recent request it holds (its rings grow with the requests the aggregate commits, up to `recent-requests`), and at least 4096 states with full rings. Most aggregates commit few requests, so the default holds several times as many of them as a count sized for full rings. A miss costs a snapshot and a tail read before the command is decided, so the cache should hold the aggregates written often: set a capacity when states are much larger than 1 KB (a capacity times the average state size should stay well within the heap). The counters `wow.state_cache.lookups` (`hit`, `miss`) and `wow.state_cache.evictions` show the fit.",
+    "description" : "The aggregate states kept per context between commands; 0 keeps none. Not set (the default), each context's cache is bounded by bytes instead: a tenth of the maximum heap (`-Xmx`), split between the node's contexts, each state weighed at an estimated 1 KB plus 12 bytes per recent request it holds (its rings grow with the requests the aggregate commits, up to `recent-requests`), and at least 4096 states with full rings. Most aggregates commit few requests, so the default holds several times as many of them as a count sized for full rings. A miss costs a snapshot and a tail read before the command is decided, so the cache should hold the aggregates written often: set a capacity when states are much larger than 1 KB (a capacity times the average state size should stay well within the heap). The counters `wow.state_cache.lookups` (`hit`, `miss`) and `wow.state_cache.evictions` show the fit. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.StateCacheProperties"
   }, {
     "name" : "wow.state-cache.recent-requests",
     "type" : "java.lang.Integer",
-    "description" : "The requests each cached aggregate keeps of those it committed last, derived from the log, so that most commands skip looking their request id up; 0 looks every request id up.",
+    "description" : "The requests each cached aggregate keeps of those it committed last, derived from the log, so that most commands skip looking their request id up; 0 looks every request id up. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.StateCacheProperties",
     "defaultValue" : 32
   }, {
@@ -1497,13 +1497,13 @@
   }, {
     "name" : "wow.subscription.backpressure.initial-backoff",
     "type" : "java.time.Duration",
-    "description" : "The wait before the first retry; it doubles at each next one.",
+    "description" : "The wait before the first retry; it doubles at each next one. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.BackpressureProperties",
     "defaultValue" : "PT0.1S"
   }, {
     "name" : "wow.subscription.backpressure.jitter",
     "type" : "java.lang.Double",
-    "description" : "The share of each wait, 0 to 1, by which it is shortened at random, so that retries do not come in step.",
+    "description" : "The share of each wait, 0 to 1, by which it is shortened at random, so that retries do not come in step. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.BackpressureProperties",
     "defaultValue" : 0.5
   }, {
@@ -1515,37 +1515,37 @@
   }, {
     "name" : "wow.subscription.backpressure.max-backoff",
     "type" : "java.time.Duration",
-    "description" : "The longest wait between two retries; a downstream's longer `Retry-After` still counts.",
+    "description" : "The longest wait between two retries; a downstream's longer `Retry-After` still counts. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.BackpressureProperties",
     "defaultValue" : "PT10S"
   }, {
     "name" : "wow.subscription.backpressure.min-concurrency",
     "type" : "java.lang.Integer",
-    "description" : "The fewest live handlings, and separately parked retries, a throttled partition runs at once.",
+    "description" : "The fewest live handlings, and separately parked retries, a throttled partition runs at once. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.BackpressureProperties",
     "defaultValue" : 1
   }, {
     "name" : "wow.subscription.checkpoint-interval",
     "type" : "java.time.Duration",
-    "description" : "How often each subscription saves its checkpoint; a stop saves it too.",
+    "description" : "How often each subscription saves its checkpoint; a stop saves it too. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.SubscriptionProperties",
     "defaultValue" : "PT1S"
   }, {
     "name" : "wow.subscription.max-catch-ups",
     "type" : "java.lang.Integer",
-    "description" : "The partitions the node catches up at once, all its subscriptions together; 0 for no bound. A partition whose subscriptions start behind the head by more than 512 entries (a history migrate-data imported, a long stop) waits for one before it reads, so the node keeps its store for its commands while it catches up; one behind by less, as a hand-over leaves it, reads at once. More do not catch up sooner on one store, and raise the latency of the commands meanwhile.",
+    "description" : "The partitions the node catches up at once, all its subscriptions together; 0 for no bound. A partition whose subscriptions start behind the head by more than 512 entries (a history migrate-data imported, a long stop) waits for one before it reads, so the node keeps its store for its commands while it catches up; one behind by less, as a hand-over leaves it, reads at once. More do not catch up sooner on one store, and raise the latency of the commands meanwhile. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.SubscriptionProperties",
     "defaultValue" : 2
   }, {
     "name" : "wow.subscription.max-in-flight",
     "type" : "java.lang.Integer",
-    "description" : "The live entries one subscription may hold in one partition from the first it has not finished to the last it took (a crash replays them, and those finished since the checkpoint was last saved), and the separate cap on concurrent automatic or requested parked retries in that partition (each streaming its aggregate's entries in a bounded 512-entry window, not its whole history).",
+    "description" : "The live entries one subscription may hold in one partition from the first it has not finished to the last it took (a crash replays them, and those finished since the checkpoint was last saved), and the separate cap on concurrent automatic or requested parked retries in that partition (each streaming its aggregate's entries in a bounded 512-entry window, not its whole history). Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.SubscriptionProperties",
     "defaultValue" : 1024
   }, {
     "name" : "wow.subscription.parked.claim-ttl",
     "type" : "java.time.Duration",
-    "description" : "How long a claim on the entry holds before another owner may act on it, such as the partition's next owner: a retry's, before another retry may start, and that of an operator's request the owner took, before it is run again. It cancels nothing.",
+    "description" : "How long a claim on the entry holds before another owner may act on it, such as the partition's next owner: a retry's, before another retry may start, and that of an operator's request the owner took, before it is run again. It cancels nothing. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.ParkedProperties",
     "defaultValue" : "PT2M"
   }, {
@@ -1563,37 +1563,37 @@
   }, {
     "name" : "wow.subscription.parked.scan-interval",
     "type" : "java.time.Duration",
-    "description" : "How often each node scans its subscriptions' parked entries for retries that are due.",
+    "description" : "How often each node scans its subscriptions' parked entries for retries that are due. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.ParkedProperties",
     "defaultValue" : "PT10S"
   }, {
     "name" : "wow.subscription.read-retry.error-after-attempts",
     "type" : "java.lang.Integer",
-    "description" : "The attempts after which each failure is logged as an error, and retried at `max-backoff`.",
+    "description" : "The attempts after which each failure is logged as an error, and retried at `max-backoff`. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.ReadRetryProperties",
     "defaultValue" : 5
   }, {
     "name" : "wow.subscription.read-retry.initial-backoff",
     "type" : "java.time.Duration",
-    "description" : "The wait after the first failure.",
+    "description" : "The wait after the first failure. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.ReadRetryProperties",
     "defaultValue" : "PT0.1S"
   }, {
     "name" : "wow.subscription.read-retry.max-backoff",
     "type" : "java.time.Duration",
-    "description" : "The longest wait between two attempts.",
+    "description" : "The longest wait between two attempts. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.ReadRetryProperties",
     "defaultValue" : "PT5S"
   }, {
     "name" : "wow.subscription.read-retry.multiplier",
     "type" : "java.lang.Double",
-    "description" : "How many times longer each wait is than the one before; at least 1.",
+    "description" : "How many times longer each wait is than the one before; at least 1. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.ReadRetryProperties",
     "defaultValue" : 2.0
   }, {
     "name" : "wow.subscription.retry.initial-backoff",
     "type" : "java.time.Duration",
-    "description" : "The wait after the first failure.",
+    "description" : "The wait after the first failure. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.RetryProperties",
     "defaultValue" : "PT0.1S"
   }, {
@@ -1605,19 +1605,19 @@
   }, {
     "name" : "wow.subscription.retry.max-backoff",
     "type" : "java.time.Duration",
-    "description" : "The longest wait between two attempts.",
+    "description" : "The longest wait between two attempts. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.RetryProperties",
     "defaultValue" : "PT5S"
   }, {
     "name" : "wow.subscription.retry.max-in-place-duration",
     "type" : "java.time.Duration",
-    "description" : "How long an entry may spend retrying in place before its aggregate parks (its own attempts and backoffs, including `Retry-After`, and its systemic attempts plus capped share of pauses other aggregates keep ending; waiting for a real outage, a probe or the throttle does not count); `0`, no time bound. Not set, or set empty, 5 minutes: a hanging attempt parks after one timeout rather than five.",
+    "description" : "How long an entry may spend retrying in place before its aggregate parks (its own attempts and backoffs, including `Retry-After`, and its systemic attempts plus capped share of pauses other aggregates keep ending; waiting for a real outage, a probe or the throttle does not count); `0`, no time bound. Not set, or set empty, 5 minutes: a hanging attempt parks after one timeout rather than five. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.RetryProperties",
     "defaultValue" : "PT5M"
   }, {
     "name" : "wow.subscription.retry.multiplier",
     "type" : "java.lang.Double",
-    "description" : "How many times longer each wait is than the one before; at least 1.",
+    "description" : "How many times longer each wait is than the one before; at least 1. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.RetryProperties",
     "defaultValue" : 2.0
   }, {
@@ -1629,7 +1629,7 @@
   }, {
     "name" : "wow.subscription.stalled-after",
     "type" : "java.time.Duration",
-    "description" : "How long one attempt of a handler runs before its partition is reported stalled: `wow.subscription.stalled` gives how long, the health a `stalled` detail, and the log one line as it starts and one as it clears. `wow.subscriptions.[<context>.<name>].stalled-after`, and a job's `wow.schedules.<job>.stalled-after`, give it apart.",
+    "description" : "How long one attempt of a handler runs before its partition is reported stalled: `wow.subscription.stalled` gives how long, the health a `stalled` detail, and the log one line as it starts and one as it clears. `wow.subscriptions.[<context>.<name>].stalled-after`, and a job's `wow.schedules.<job>.stalled-after`, give it apart. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.SubscriptionProperties",
     "defaultValue" : "PT1M"
   }, {
@@ -1641,31 +1641,31 @@
   }, {
     "name" : "wow.subscription.systemic.failing-aggregates",
     "type" : "java.lang.Integer",
-    "description" : "How many different aggregates failing within `window` pause the partition, a handler's timeout not counted; 0 turns that off.",
+    "description" : "How many different aggregates failing within `window` pause the partition, a handler's timeout not counted; 0 turns that off. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.SystemicProperties",
     "defaultValue" : 3
   }, {
     "name" : "wow.subscription.systemic.initial-backoff",
     "type" : "java.time.Duration",
-    "description" : "The wait before the first probe of a paused partition; it doubles at each next one.",
+    "description" : "The wait before the first probe of a paused partition; it doubles at each next one. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.SystemicProperties",
     "defaultValue" : "PT1S"
   }, {
     "name" : "wow.subscription.systemic.max-backoff",
     "type" : "java.time.Duration",
-    "description" : "The longest wait between two probes of a paused partition.",
+    "description" : "The longest wait between two probes of a paused partition. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.SystemicProperties",
     "defaultValue" : "PT30S"
   }, {
     "name" : "wow.subscription.systemic.max-inferred-pause",
     "type" : "java.time.Duration",
-    "description" : "How long a paused partition waits with no handling succeeding and no failure classified systemic: the next failure past it ends the pause, and each failure is then charged to its aggregate, which parks once its budget is spent, until a handling succeeds. An outage whose probes keep failing systemic stays paused.",
+    "description" : "How long a paused partition waits with no handling succeeding and no failure classified systemic: the next failure past it ends the pause, and each failure is then charged to its aggregate, which parks once its budget is spent, until a handling succeeds. An outage whose probes keep failing systemic stays paused. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.SystemicProperties",
     "defaultValue" : "PT1M"
   }, {
     "name" : "wow.subscription.systemic.window",
     "type" : "java.time.Duration",
-    "description" : "The window in which `failing-aggregates` failures pause the partition.",
+    "description" : "The window in which `failing-aggregates` failures pause the partition. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.SystemicProperties",
     "defaultValue" : "PT10S"
   }, {
@@ -1682,7 +1682,7 @@
   }, {
     "name" : "wow.timers.claim-ttl",
     "type" : "java.time.Duration",
-    "description" : "How long the claim on a timer being sent holds: when its node dies, the next owner of the partition sends the timer again after it. Longer than a send takes.",
+    "description" : "How long the claim on a timer being sent holds: when its node dies, the next owner of the partition sends the timer again after it. Longer than a send takes. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.TimersProperties",
     "defaultValue" : "PT30S"
   }, {
@@ -1693,7 +1693,7 @@
   }, {
     "name" : "wow.timers.lookahead",
     "type" : "java.time.Duration",
-    "description" : "How far ahead each read loads the timers that fall due; a longer lookahead reads more timers at once.",
+    "description" : "How far ahead each read loads the timers that fall due; a longer lookahead reads more timers at once. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.TimersProperties",
     "defaultValue" : "PT30S"
   }, {
@@ -1705,24 +1705,24 @@
   }, {
     "name" : "wow.timers.max-early-wait",
     "type" : "java.time.Duration",
-    "description" : "How long a scheduled command waits in its target for its due time on the target node's clock; one that arrives earlier than that fails and is sent again later.",
+    "description" : "How long a scheduled command waits in its target for its due time on the target node's clock; one that arrives earlier than that fails and is sent again later. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.TimersProperties",
     "defaultValue" : "PT5S"
   }, {
     "name" : "wow.timers.max-fire-rate",
     "type" : "java.lang.Double",
-    "description" : "The most commands of timers a partition sends a second, so a backlog of overdue timers drains at that rate; `0` or not set, as fast as `parallelism` allows.",
+    "description" : "The most commands of timers a partition sends a second, so a backlog of overdue timers drains at that rate; `0` or not set, as fast as `parallelism` allows. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.TimersProperties"
   }, {
     "name" : "wow.timers.parallelism",
     "type" : "java.lang.Integer",
-    "description" : "The most commands of timers a partition sends at once.",
+    "description" : "The most commands of timers a partition sends at once. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.TimersProperties",
     "defaultValue" : 64
   }, {
     "name" : "wow.timers.poll-interval",
     "type" : "java.time.Duration",
-    "description" : "How often the loop reads the timers due within `lookahead`, with one query per timer store over every partition the node owns; a timer is sent up to this late.",
+    "description" : "How often the loop reads the timers due within `lookahead`, with one query per timer store over every partition the node owns; a timer is sent up to this late. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.TimersProperties",
     "defaultValue" : "PT1S"
   }, {
@@ -1746,7 +1746,7 @@
   }, {
     "name" : "wow.wait.max-registered",
     "type" : "java.lang.Integer",
-    "description" : "The most waits the node holds at once, which bounds their memory: beyond it a command whose plan waits past ACCEPTED is not run and is answered `wow.command.busy` (429, with `Retry-After`), FAILED at ACCEPTED. It also bounds, apart, the sends to command topics that outlived their waits while the broker did not answer: beyond it a command for a command topic is answered the same way, and no other.",
+    "description" : "The most waits the node holds at once, which bounds their memory: beyond it a command whose plan waits past ACCEPTED is not run and is answered `wow.command.busy` (429, with `Retry-After`), FAILED at ACCEPTED. It also bounds, apart, the sends to command topics that outlived their waits while the broker did not answer: beyond it a command for a command topic is answered the same way, and no other. Tuning: may change or be removed in a 10.x minor release.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.WaitProperties",
     "defaultValue" : 16384
   }, {
