@@ -28,6 +28,7 @@ import me.ahoo.wow.mongo.MongoNames
 import me.ahoo.wow.mongo.MongoStore
 import me.ahoo.wow.mongo.MongoStoreProvider
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.RequestLookup
@@ -241,6 +242,39 @@ class MongoHeldLogsTest : MongoLogFixtures() {
         val stats = explained.get("executionStats", Document::class.java)
         stats.getInteger("totalDocsExamined").assert().isEqualTo(0)
         return stats.getInteger("totalKeysExamined")
+    }
+
+    @Test
+    fun `voided requests in other tenants do not count as commits or hide a commit behind them`() {
+        val log = log("order")
+        runBlocking {
+            repeat(FEW) { n ->
+                log.voidRequest(order.ref("A", "a-$n"), "v-a-$n").assert().isEqualTo(RequestLookup.Voided)
+                log.voidRequest(order.ref("y-void", "y-$n"), "v-y-$n").assert().isEqualTo(RequestLookup.Voided)
+            }
+        }
+        log.commit(order, SHARED, "s-1")
+
+        store().outside(order, SHARED).assert().describedAs("only voids outside").isNull()
+        MongoHeldLogs.firstOutside(collectionOf(order), PARTITIONS, SHARED)
+            .explain(ExplainVerbosity.EXECUTION_STATS).toJson().assert()
+            .contains("\"indexName\": \"${MongoEventLog.REQUEST_KEY}\"")
+            .doesNotContain("COLLSCAN")
+
+        log.commit(order, "zone", "z-1")
+        store().outside(order, SHARED).assert().isEqualTo(order.ref("zone", "z-1"))
+    }
+
+    @Test
+    fun `a log collection missing its request key refuses the fixed-tenant check directly by name`() {
+        log("order").commit(order, SHARED, "s-1")
+        collectionOf(order).dropIndex(MongoEventLog.REQUEST_KEY)
+
+        val refusal = assertThrows<StorageRefusedException> { store().outside(order, SHARED) }
+        refusal.message.assert().contains(
+            MongoNames.of(MongoEventLog.PREFIX, CONTEXT, "order"),
+            MongoEventLog.REQUEST_KEY,
+        )
     }
 
     @Test

@@ -14,11 +14,13 @@
 package me.ahoo.wow.runtime.node
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.store.HeldLogs
-import me.ahoo.wow.spi.tenant.TenantPolicy
+import me.ahoo.wow.spi.store.HeldLogsDeniedException
 
 /** The commits of [type] that [store] holds outside the [tenant] the type is fixed to, those of [found] among them. */
 internal data class HiddenCommits(
@@ -51,11 +53,12 @@ internal object FixedTenants {
 
     /**
      * Refuses the start, every type of [contexts] that hides commits named, to be decided in one stop. One that
-     * [admission] lets have them ([AdmissionPlugins.otherTenants]) is warned of instead, at every start.
+     * [admission] lets have them ([AdmissionPlugins.otherTenants]) is warned of instead, at every start, and starts
+     * with a warning even when the probe cannot finish.
      */
     suspend fun requireNoneHidden(contexts: Collection<ContextNode>, admission: AdmissionPlugins) {
         val unasked = LinkedHashMap<String, MutableList<AggregateType>>()
-        val (allowed, refused) = contexts.flatMap { hiddenIn(it, admission.tenants, unasked) }
+        val (allowed, refused) = contexts.flatMap { hiddenIn(it, admission, unasked) }
             .partition { it.type in admission.otherTenants }
         unasked.forEach { (store, types) ->
             logger.info {
@@ -77,17 +80,51 @@ internal object FixedTenants {
     /** The types of [context] that hide commits; a fixed one whose store cannot be asked goes to [unasked], by store. */
     private suspend fun hiddenIn(
         context: ContextNode,
-        tenants: TenantPolicy,
+        admission: AdmissionPlugins,
         unasked: MutableMap<String, MutableList<AggregateType>>,
     ): List<HiddenCommits> {
-        val placements = context.backends.placements ?: return emptyList()
-        return context.logGroups.flatMap { it.types }.mapNotNull { type ->
-            val tenant = tenants.fixedTenant(type) ?: return@mapNotNull null
+        val types = context.logGroups.flatMap { it.types }
+        val placements = context.backends.placements
+        if (placements == null) {
+            val fixed = types.filter { admission.tenants.fixedTenant(it) != null }
+            if (fixed.isNotEmpty()) {
+                logger.info {
+                    "The context ${context.context} has no store placements, so the fixed tenants of $fixed were not " +
+                        "checked against its logs."
+                }
+            }
+            return emptyList()
+        }
+        return types.mapNotNull { type ->
+            val tenant = admission.tenants.fixedTenant(type) ?: return@mapNotNull null
             val store = placements.logStoreOf(type)
             if (store.facet(HeldLogs::class.java) == null) {
                 unasked.getOrPut(store.name) { ArrayList() } += type
             }
-            placements.outside(type, tenant)?.let { HiddenCommits(type, tenant, store.name, it) }
+            val found = probe(placements, store.name, type, tenant, allowed = type in admission.otherTenants)
+            found?.let { HiddenCommits(type, tenant, store.name, it) }
         }
+    }
+
+    private suspend fun probe(
+        placements: LogPlacements,
+        store: String,
+        type: AggregateType,
+        tenant: String,
+        allowed: Boolean,
+    ): AggregateRef? = try {
+        placements.outside(type, tenant)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: IllegalStateException) {
+        if (!allowed) throw failure
+        val reason = when (failure.cause) {
+            is HeldLogsDeniedException, is StorageRefusedException -> failure.message
+            else -> "The store $store did not answer whether it holds commits of $type outside the tenant $tenant."
+        }
+        logger.warn {
+            "$reason The node starts all the same: wow.aggregates.[$type].allow-other-tenants=true."
+        }
+        null
     }
 }

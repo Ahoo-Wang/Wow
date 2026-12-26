@@ -16,6 +16,7 @@ package me.ahoo.wow.spi.store
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.spi.StorageRefusedException
 
 /**
  * Which logs a store holds, asked without opening one there: a facet of a [Store] ([Store.facet]).
@@ -48,8 +49,10 @@ interface HeldLogs {
 
     /**
      * One aggregate of [type] whose log holds a commit in a tenant other than [tenant], or null when there is none, no
-     * log of the type too; a void is no commit. Its cost does not grow with the log. It creates nothing. An account
-     * that may not read what tells is a [HeldLogsDeniedException].
+     * log of the type, or no registry record of it; a void is no commit. Its cost does not grow with committed streams
+     * (PostgreSQL steps over void-only tenants by tenant; MongoDB still examines void entries of a void-only tenant on
+     * `request_key` within the store's operation timeout). It creates nothing. An account that may not read what tells
+     * is a [HeldLogsDeniedException]; a missing required index is a [StorageRefusedException].
      */
     suspend fun outside(type: AggregateType, tenant: String): AggregateRef?
 }

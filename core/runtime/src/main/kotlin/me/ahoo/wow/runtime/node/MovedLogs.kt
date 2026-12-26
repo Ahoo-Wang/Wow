@@ -17,6 +17,7 @@ import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.store.HeldLogs
 import me.ahoo.wow.spi.store.HeldLogsDeniedException
@@ -88,6 +89,11 @@ class LogPlacements(
         throw IllegalStateException(
             "The store $name cannot say whether it holds $what, which a start asks of $whom. ${denied.message}",
             denied,
+        )
+    } catch (refused: StorageRefusedException) {
+        throw IllegalStateException(
+            "The store $name cannot say whether it holds $what, which a start asks of $whom. ${refused.message}",
+            refused,
         )
     } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
         throw IllegalStateException(

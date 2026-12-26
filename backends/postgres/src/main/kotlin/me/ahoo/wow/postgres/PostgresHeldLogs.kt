@@ -125,7 +125,8 @@ internal class PostgresHeldLogs(
     /**
      * The first aggregate of [table] in a tenant below [tenant], else above it ([firstOutsideOf]), read along the version
      * key whatever the planner's costs ([PostgresSnapshotTables.KEY_ORDER_ONLY]): where the table's statistics are stale
-     * or missing it may rather scan the whole of it, and every such plan sorts.
+     * or missing it may rather scan the whole of it, and every such plan sorts. Void-only tenants are stepped over by
+     * tenant (`aggregate_id IS NULL`) so cost stays O(void-only tenants), independent of void count.
      */
     private fun firstOutside(
         connection: Connection,
@@ -137,6 +138,7 @@ internal class PostgresHeldLogs(
         bound.prepareStatement(firstOutsideOf(table)).use { query ->
             query.setString(1, tenant)
             query.setString(2, tenant)
+            query.setString(3, tenant)
             query.executeQuery().use { rows ->
                 if (rows.next()) type.ref(rows.getString(1), rows.getString(2)) else null
             }
@@ -145,15 +147,33 @@ internal class PostgresHeldLogs(
 
     internal companion object {
         /**
-         * One aggregate of [table] in another tenant, given twice: a descent of the version key `(tenant_id,
-         * aggregate_id, version)` below the tenant and one above it, as `<>` is no condition of a B-tree. Every
-         * aggregate has a version 1, and a void has none.
+         * One aggregate of [table] in another tenant, bound by two loose index scans of the version key `(tenant_id,
+         * aggregate_id, version)` (`NULLS LAST`): below [tenant] (`?1`, `?2`) and above it (`?3`). Any tenant with a
+         * stream sorts its non-null `aggregate_id` before any void, so it returns on the first seek; a void-only tenant
+         * (`aggregate_id IS NULL`) advances directly to `tenant_id > prev` without scanning its remaining voids.
          */
         fun firstOutsideOf(table: AggregateLogTable): String =
-            "(SELECT tenant_id, aggregate_id FROM ${table.log} WHERE tenant_id < ? AND version = 1 " +
-                "ORDER BY tenant_id, aggregate_id LIMIT 1) UNION ALL " +
-                "(SELECT tenant_id, aggregate_id FROM ${table.log} WHERE tenant_id > ? AND version = 1 " +
-                "ORDER BY tenant_id, aggregate_id LIMIT 1) LIMIT 1"
+            "WITH RECURSIVE below(tenant_id, aggregate_id) AS (" +
+                "(SELECT tenant_id, aggregate_id FROM ${table.log} " +
+                "WHERE tenant_id < ? ORDER BY tenant_id, aggregate_id LIMIT 1) " +
+                "UNION ALL " +
+                "(SELECT l.tenant_id, l.aggregate_id FROM below b CROSS JOIN LATERAL (" +
+                "SELECT tenant_id, aggregate_id FROM ${table.log} " +
+                "WHERE tenant_id > b.tenant_id AND tenant_id < ? ORDER BY tenant_id, aggregate_id LIMIT 1" +
+                ") l WHERE b.aggregate_id IS NULL)" +
+                "), above(tenant_id, aggregate_id) AS (" +
+                "(SELECT tenant_id, aggregate_id FROM ${table.log} " +
+                "WHERE tenant_id > ? ORDER BY tenant_id, aggregate_id LIMIT 1) " +
+                "UNION ALL " +
+                "(SELECT l.tenant_id, l.aggregate_id FROM above a CROSS JOIN LATERAL (" +
+                "SELECT tenant_id, aggregate_id FROM ${table.log} " +
+                "WHERE tenant_id > a.tenant_id ORDER BY tenant_id, aggregate_id LIMIT 1" +
+                ") l WHERE a.aggregate_id IS NULL)" +
+                ") " +
+                "(SELECT tenant_id, aggregate_id FROM below WHERE aggregate_id IS NOT NULL LIMIT 1) " +
+                "UNION ALL " +
+                "(SELECT tenant_id, aggregate_id FROM above WHERE aggregate_id IS NOT NULL LIMIT 1) " +
+                "LIMIT 1"
 
         private const val PLACE = "SELECT (extract(epoch FROM pg_postmaster_start_time()) * 1000000)::bigint, " +
             "(SELECT oid FROM pg_database WHERE datname = current_database())::bigint, held.log::bigint " +

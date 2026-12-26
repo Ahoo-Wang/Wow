@@ -40,6 +40,7 @@ import me.ahoo.wow.mongo.log.MongoEventLog.Companion.TENANT_ID
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.VERSION
 import me.ahoo.wow.mongo.mapClosing
 import me.ahoo.wow.mongo.mongo
+import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.VirtualThreads
 import me.ahoo.wow.spi.store.HeldLogs
 import me.ahoo.wow.spi.store.HeldLogsDeniedException
@@ -122,8 +123,20 @@ internal class MongoHeldLogs(
         val partitions = records[counters]?.getInteger(PARTITIONS)
         if (registered != true || partitions == null) return@mongo null
         granted(why, "read the log collection $name", "find on $name") {
-            firstOutside(committed(database.getCollection(name)), partitions, tenant).first()
+            hinted(name) { firstOutside(committed(database.getCollection(name)), partitions, tenant).first() }
         }?.let { type.ref(it.getString(TENANT_ID), it.getString(AGGREGATE_ID)) }
+    }
+
+    /** [read], refusing a missing [REQUEST_KEY] index directly rather than as a transient failure. */
+    private inline fun <T> hinted(name: String, read: () -> T): T = try {
+        read()
+    } catch (failure: MongoException) {
+        if (!MongoFailures.isHintRefused(failure)) throw failure
+        throw StorageRefusedException(
+            "The log collection $name has no index $REQUEST_KEY, which the fixed-tenant start check needs. " +
+                "Create the index $REQUEST_KEY on $name (Operate › MongoDB).",
+            failure,
+        )
     }
 
     /** [read], its `Unauthorized` refusal to do [what] thrown as the one that names the [grant]. */
@@ -161,9 +174,10 @@ internal class MongoHeldLogs(
         /**
          * A stream of [log] in a tenant other than [tenant]: the ranges of the request key `(partition, tenant_id,
          * request_id)` below and above the tenant in each of the [partitions], so what it reads grows with the
-         * partitions, not with the log. Every partition is named, for the index to be sought in each, and `request_id`
-         * is asked for, for the partial index to serve the query. The key holds the voids of requests too, which have
-         * no version: one it meets is stepped over.
+         * partitions, not with the log's streams. Every partition is named, for the index to be sought in each, and
+         * `request_id` is asked for, for the partial index to serve the query. Because `request_key` holds voided
+         * requests too (which have no `version`), a tenant holding only voids examines those void entries; operators
+         * can bypass an unfinishable probe with `allow-other-tenants=true`.
          */
         fun firstOutside(log: MongoCollection<Document>, partitions: Int, tenant: String): FindIterable<Document> =
             log.find(

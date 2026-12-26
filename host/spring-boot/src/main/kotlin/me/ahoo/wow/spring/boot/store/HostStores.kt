@@ -97,7 +97,7 @@ internal class MemoryStore(
             openedLogs.flatMapTo(LinkedHashSet()) { it.recordedTypes() }
 
         override suspend fun outside(type: AggregateType, tenant: String): AggregateRef? =
-            openedLogs.firstNotNullOfOrNull { it.outside(type, tenant) }
+            (openedLog(type.context) as? InMemoryEventLog)?.outside(type, tenant)
     }
 
     /**

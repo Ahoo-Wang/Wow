@@ -37,6 +37,7 @@ import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
 import me.ahoo.wow.runtime.store.AggregatePlacement
 import me.ahoo.wow.runtime.store.StoreLayout
 import me.ahoo.wow.runtime.store.StorePlacements
+import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.log.AppendOutcome
@@ -332,19 +333,82 @@ class FixedTenantsTest {
     }
 
     @Test
-    fun `a store that does not answer refuses the start, though the type may have commits in other tenants`() {
+    fun `a store that does not answer refuses the start`() {
         val down = object : LogStore("main") {
             override suspend fun outside(type: AggregateType, tenant: String): AggregateRef? =
                 error("no route to 10.0.0.1")
         }
         val failure = assertThrows<IllegalStateException> {
-            runBlocking { node(down, otherTenants = setOf(ACCOUNT)).start() }
+            runBlocking { node(down).start() }
         }
         failure.message.assert()
             .contains("The store main cannot say", "bank.account", "tenant shared", "Start again once it answers.")
             .doesNotContain("10.0.0.1")
         failure.cause!!.message.assert().contains("no route")
         down.created.assert().isEmpty()
+    }
+
+    @Test
+    fun `a type let have commits in other tenants starts with a warning when the store does not answer`(): Unit =
+        runBlocking {
+            val down = object : LogStore("main") {
+                override suspend fun outside(type: AggregateType, tenant: String): AggregateRef? =
+                    error("no route to 10.0.0.1")
+            }
+            val node = node(down, otherTenants = setOf(ACCOUNT))
+            LoggedEvents.of<ServiceNode>().use { logged ->
+                node.start()
+                val warning = logged.events.single {
+                    it.level == Level.WARN && "allow-other-tenants=true" in it.formattedMessage
+                }
+                warning.formattedMessage.assert()
+                    .contains("The store main", "bank.account", "tenant shared", "allow-other-tenants=true")
+                    .doesNotContain("10.0.0.1", "Start again once it answers.")
+            }
+            node.state.assert().isEqualTo(ServiceNode.State.RUNNING)
+        }
+
+    @Test
+    fun `a store whose log lacks a required index refuses the start without calling it transient`() {
+        val refusal = StorageRefusedException("The log collection wow_log__bank__account has no index request_key.")
+        val missing = object : LogStore("main") {
+            override suspend fun outside(type: AggregateType, tenant: String): AggregateRef? = throw refusal
+        }
+        val failure = assertThrows<IllegalStateException> { runBlocking { node(missing).start() } }
+        failure.message.assert()
+            .contains("The store main cannot say", "bank.account", "tenant shared", "request_key")
+            .doesNotContain("Start again once it answers.")
+        failure.cause.assert().isSameAs(refusal)
+    }
+
+    @Test
+    fun `a context with no store placements is told of when it fixes a tenant, and starts`(): Unit = runBlocking {
+        val node = ServiceNode(
+            NODE_SERVICE,
+            "node-${nodes.size}",
+            "node-${nodes.size}.internal:9090",
+            listOf(accountModel(BANK)),
+            accountsManifest(BANK),
+            {
+                ContextBackends(
+                    InMemoryEventLog(PARTITIONS, it),
+                    InMemoryCheckpointStore(),
+                    InMemoryLeaseStore(),
+                    InMemoryFailureLedger(),
+                )
+            },
+            LoopbackClusterChannel(),
+            options = fastNodeOptions(),
+            admission = AdmissionPlugins(tenants = TenantPolicy.fixed(mapOf(ACCOUNT to SHARED))),
+        ).also { nodes += it }
+
+        LoggedEvents.of<ServiceNode>().use { logged ->
+            node.start()
+            val skipped = logged.events.single { "has no store placements" in it.formattedMessage }
+            skipped.level.assert().isEqualTo(Level.INFO)
+            skipped.formattedMessage.assert().contains("The context bank", "bank.account")
+        }
+        node.state.assert().isEqualTo(ServiceNode.State.RUNNING)
     }
 
     @Test
