@@ -51,8 +51,9 @@ class CommandIndex(manifests: List<Manifest>) {
 
     init {
         manifests.forEach { manifest ->
-            manifest.defs.forEach { (key, _) ->
-                classNameOf(key, manifest.defs)?.let { classesBySchema.putIfAbsent(Manifest.schemaRef(key), it) }
+            val schemas = manifest.schemas
+            schemas.keys.forEach { key ->
+                schemas.classNameOf(key)?.let { classesBySchema.putIfAbsent(Manifest.schemaRef(key), it) }
             }
             manifest.contexts.forEach { context ->
                 context.aggregates.forEach { aggregate ->
@@ -69,7 +70,7 @@ class CommandIndex(manifests: List<Manifest>) {
                         if (command.internal) internalCommands += type
                         commandsBySchema.getOrPut(command.schema, ::LinkedHashMap).putIfAbsent(target, type)
                         schemasByCommand.putIfAbsent(type, command.schema)
-                        schemaClassName(command.schema, manifest.defs)?.let { binary ->
+                        schemas.classNameAt(command.schema)?.let { binary ->
                             commandsByClass.getOrPut(binary, ::LinkedHashMap).putIfAbsent(target, type)
                             val derived = command.aliases.firstOrNull()?.let { alias ->
                                 if ('.' in alias) alias else "$target.$alias"
