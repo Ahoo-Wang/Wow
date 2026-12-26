@@ -1040,6 +1040,26 @@ describe('memorySource', () => {
       expect(byMixed).toEqual([
         { any: 'missing-id', first: 'missing-id', last: 'has-id' },
       ]);
+
+      const digitIds = [
+        { aggregateId: '999999999999999999', commitTime: 10, label: 'nines' },
+        {
+          aggregateId: '1000000000000000000',
+          commitTime: 10,
+          label: 'one-e18',
+        },
+        { aggregateId: '1001', commitTime: 10, label: 'short' },
+      ];
+      const { rows: byDigitIds } = await memoryRecords(digitIds).aggregate(
+        query([
+          { type: AggregationMetricType.ANY, field: 'label', alias: 'any' },
+          { type: AggregationMetricType.FIRST, field: 'label', alias: 'first' },
+          { type: AggregationMetricType.LAST, field: 'label', alias: 'last' },
+        ]),
+      );
+      expect(byDigitIds).toEqual([
+        { any: 'one-e18', first: 'one-e18', last: 'nines' },
+      ]);
     });
 
     it('compares text ranges by code point inside ELEMENT_MATCH predicates and requires an array', async () => {

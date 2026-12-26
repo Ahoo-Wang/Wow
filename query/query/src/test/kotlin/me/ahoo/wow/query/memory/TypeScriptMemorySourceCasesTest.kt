@@ -55,15 +55,15 @@ import kotlin.time.toKotlinDuration
  * `memorySource` (#10459).
  *
  * Every case is executed through [DefaultQueryGateway] at [QueryEntry.HTTP] backed by [InMemoryQueryStorage] — storing
- * the records (with numbers a double cannot hold as their exact decimal text), the HTTP query JSON *before* admission,
- * and the exact rows, ids, or refusal code/violation returned by the reference.
+ * the records (with numbers a double or JS safe integer cannot hold as their exact decimal text), the HTTP query JSON
+ * *before* admission, and the exact rows, ids, or refusal code/violation returned by the reference.
  *
  * Regenerate the fixture, never edit it by hand:
  * `./gradlew :query:test --tests "*TypeScriptMemorySourceCasesTest" --rerun -Dwow-test.snapshot.update=true`.
  */
 class TypeScriptMemorySourceCasesTest {
     @Test
-    fun `every TCK case is either covered in the shared fixture catalog or explicitly excluded`() {
+    fun `every SnapshotAggregationCases, SnapshotDateBucketCases, SnapshotMatrixCases and SnapshotValueComparisonCases test is covered or explicitly excluded`() {
         val catalog = TypeScriptMemorySourceCaseCatalog.build()
         val coveredBySource = catalog.cases
             .filter { it.tckTest != null }

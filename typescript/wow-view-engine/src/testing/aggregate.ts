@@ -50,6 +50,7 @@ import {
   compareValues,
   histogramBucket,
   instantOf,
+  isExactNumberColumn,
   valueAt,
 } from './values.js';
 import type { RecordData } from '../model/record.js';
@@ -483,11 +484,19 @@ function sorted(
       .map(({ alias }) => ({ field: alias, sign: 1 })),
   ];
   if (order.length === 0) return [...rows];
+  const specs = order.map(({ field, sign }) => ({
+    field,
+    sign,
+    exactMetric: exactMetrics.has(field),
+    exactNumbers:
+      !exactMetrics.has(field) &&
+      isExactNumberColumn(rows.map(row => row[field])),
+  }));
   return [...rows].sort((left, right) => {
-    for (const { field, sign } of order) {
-      const by = exactMetrics.has(field)
+    for (const { field, sign, exactMetric, exactNumbers } of specs) {
+      const by = exactMetric
         ? compareNumericValues(left[field], right[field])
-        : compareValues(left[field], right[field]);
+        : compareValues(left[field], right[field], exactNumbers);
       if (by !== 0) return by * sign;
     }
     return 0;

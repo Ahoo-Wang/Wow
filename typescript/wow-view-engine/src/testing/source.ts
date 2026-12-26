@@ -31,7 +31,14 @@ import {
   checkPagedBudget,
   invalidCursor,
 } from './refusal.js';
-import { compareValues, sortKeyOf, valueAt } from './values.js';
+import {
+  compareValues,
+  flattened,
+  isExactNumberColumn,
+  sortKeyOf,
+  valueAt,
+  valuesAt,
+} from './values.js';
 
 /**
  * How `memorySource` keeps and reads its documents. None of it changes an
@@ -205,12 +212,19 @@ function matchedIn(
     withDeletionDefault(filter),
   ).all();
   if (sort.length === 0) return matched;
+  const specs = sort.map(({ field, direction }) => ({
+    field,
+    ascending: direction !== SortDirection.DESC,
+    exactNumbers: isExactNumberColumn(
+      matched.flatMap(document => flattened(valuesAt(document, field))),
+    ),
+  }));
   return [...matched].sort((left, right) => {
-    for (const { field, direction } of sort) {
-      const ascending = direction !== SortDirection.DESC;
+    for (const { field, ascending, exactNumbers } of specs) {
       const by = compareValues(
-        sortKeyOf(left, field, ascending),
-        sortKeyOf(right, field, ascending),
+        sortKeyOf(left, field, ascending, exactNumbers),
+        sortKeyOf(right, field, ascending, exactNumbers),
+        exactNumbers,
       );
       if (by !== 0) return ascending ? by : -by;
     }

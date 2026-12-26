@@ -4351,6 +4351,58 @@
         "name" : "B"
       }
     } ],
+    "long-digit-text-codes" : [ {
+      "tenantId" : "tenant",
+      "aggregateId" : "c1",
+      "version" : 1,
+      "ownerId" : "owner-1",
+      "spaceId" : null,
+      "deleted" : false,
+      "access" : { },
+      "firstEventTime" : 1767484800000,
+      "lastEventTime" : 1767571200000,
+      "operator" : null,
+      "firstOperator" : null,
+      "schedules" : { },
+      "state" : {
+        "status" : "1001",
+        "name" : "short"
+      }
+    }, {
+      "tenantId" : "tenant",
+      "aggregateId" : "c2",
+      "version" : 1,
+      "ownerId" : "owner-1",
+      "spaceId" : null,
+      "deleted" : false,
+      "access" : { },
+      "firstEventTime" : 1767484800000,
+      "lastEventTime" : 1767571200000,
+      "operator" : null,
+      "firstOperator" : null,
+      "schedules" : { },
+      "state" : {
+        "status" : "A1",
+        "name" : "alpha"
+      }
+    }, {
+      "tenantId" : "tenant",
+      "aggregateId" : "c3",
+      "version" : 1,
+      "ownerId" : "owner-1",
+      "spaceId" : null,
+      "deleted" : false,
+      "access" : { },
+      "firstEventTime" : 1767484800000,
+      "lastEventTime" : 1767571200000,
+      "operator" : null,
+      "firstOperator" : null,
+      "schedules" : { },
+      "state" : {
+        "status" : "202601010000000001",
+        "name" : "long"
+      }
+    } ],
     "exact-held-numbers" : [ {
       "tenantId" : "tenant",
       "aggregateId" : "neg",
@@ -14574,6 +14626,119 @@
       "last" : "B"
     } ]
   }, {
+    "id" : "contract/long-digit-text-sort-asc",
+    "source" : "MemorySourceContract",
+    "records" : "long-digit-text-codes",
+    "kind" : "list",
+    "query" : {
+      "filter" : {
+        "state" : "all",
+        "op" : "deletion"
+      },
+      "projection" : { },
+      "sort" : [ {
+        "field" : "state.status",
+        "direction" : "asc"
+      } ],
+      "limit" : 100
+    },
+    "ids" : [ "c1", "c3", "c2" ]
+  }, {
+    "id" : "contract/long-digit-text-sort-desc",
+    "source" : "MemorySourceContract",
+    "records" : "long-digit-text-codes",
+    "kind" : "list",
+    "query" : {
+      "filter" : {
+        "state" : "all",
+        "op" : "deletion"
+      },
+      "projection" : { },
+      "sort" : [ {
+        "field" : "state.status",
+        "direction" : "desc"
+      } ],
+      "limit" : 100
+    },
+    "ids" : [ "c2", "c3", "c1" ]
+  }, {
+    "id" : "contract/long-digit-text-range-gte",
+    "source" : "MemorySourceContract",
+    "records" : "long-digit-text-codes",
+    "kind" : "list",
+    "query" : {
+      "filter" : {
+        "operands" : [ {
+          "state" : "all",
+          "op" : "deletion"
+        }, {
+          "field" : "state.status",
+          "value" : "20260101",
+          "op" : "gte"
+        } ],
+        "op" : "and"
+      },
+      "projection" : { },
+      "sort" : [ {
+        "field" : "state.status",
+        "direction" : "asc"
+      } ],
+      "limit" : 100
+    },
+    "ids" : [ "c3", "c2" ]
+  }, {
+    "id" : "contract/long-digit-text-range-between",
+    "source" : "MemorySourceContract",
+    "records" : "long-digit-text-codes",
+    "kind" : "list",
+    "query" : {
+      "filter" : {
+        "operands" : [ {
+          "state" : "all",
+          "op" : "deletion"
+        }, {
+          "field" : "state.status",
+          "lowerBound" : "20260101",
+          "upperBound" : "20260102",
+          "op" : "between"
+        } ],
+        "op" : "and"
+      },
+      "projection" : { },
+      "sort" : [ {
+        "field" : "state.status",
+        "direction" : "asc"
+      } ],
+      "limit" : 100
+    },
+    "ids" : [ "c3" ]
+  }, {
+    "id" : "contract/long-digit-text-first-last-order-by",
+    "source" : "MemorySourceContract",
+    "records" : "long-digit-text-codes",
+    "kind" : "aggregate",
+    "query" : {
+      "filter" : {
+        "state" : "all",
+        "op" : "deletion"
+      },
+      "metrics" : [ {
+        "type" : "first",
+        "field" : "state.name",
+        "alias" : "first",
+        "orderBy" : "state.status"
+      }, {
+        "type" : "last",
+        "field" : "state.name",
+        "alias" : "last",
+        "orderBy" : "state.status"
+      } ]
+    },
+    "rows" : [ {
+      "first" : "short",
+      "last" : "alpha"
+    } ]
+  }, {
     "id" : "contract/exact-number-quantity-sort-asc",
     "source" : "MemorySourceContract",
     "records" : "exact-held-numbers",
@@ -14745,8 +14910,7 @@
       "metrics" : [ {
         "type" : "first",
         "field" : "state.amount",
-        "alias" : "a",
-        "orderBy" : "state.createdAt"
+        "alias" : "a"
       } ],
       "sort" : [ {
         "field" : "a",
@@ -14755,14 +14919,14 @@
       "limit" : 3
     },
     "rows" : [ {
-      "status" : "S0",
-      "a" : null
-    }, {
       "status" : "S1",
-      "a" : null
+      "a" : 5
+    }, {
+      "status" : "S0",
+      "a" : 29
     }, {
       "status" : "S2",
-      "a" : null
+      "a" : 29.9999999999999999
     } ]
   }, {
     "id" : "contract/exact-number-range-gt",

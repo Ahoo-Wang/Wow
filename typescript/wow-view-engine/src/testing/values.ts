@@ -117,6 +117,7 @@ export function instantOf(at: unknown): number | null {
 export function orderValueOf(
   unit: unknown,
   orderBy?: string,
+  exactAsNumbers = false,
 ): number | string | boolean | null {
   if (orderBy === undefined) {
     return instantOf(
@@ -125,8 +126,12 @@ export function orderValueOf(
   }
   const raw = valueAt(unit, orderBy);
   if (raw === null || raw === undefined) return null;
-  const exact = exactHeldNumber(raw);
-  if (exact !== null) return exact;
+  if (exactAsNumbers) {
+    const exact = exactHeldNumber(raw);
+    if (exact !== null) return exact;
+  } else if (typeof raw === 'number') {
+    return Number.isFinite(raw) ? raw : null;
+  }
   if (typeof raw === 'string')
     return ISO_DATE.test(raw) ? (instantOf(raw) ?? raw) : raw;
   if (typeof raw === 'boolean') return raw;
@@ -148,6 +153,30 @@ export function exactHeldNumber(value: unknown): number | `${number}` | null {
   return !value.includes('.') && !Number.isSafeInteger(Number(value))
     ? value
     : null;
+}
+
+/**
+ * Whether a column's values represent exact-held numbers (numbers and/or
+ * exact number texts past double or safe-integer precision, with at least one
+ * such text and no plain non-exact string). A text column holding `'1001'`
+ * beside an 18-digit code `'202601010000000001'` contains a plain string and
+ * returns `false`, keeping every value in Unicode code-point order.
+ */
+export function isExactNumberColumn(values: Iterable<unknown>): boolean {
+  let hasExactText = false;
+  for (const raw of values) {
+    const items = Array.isArray(raw) ? raw : [raw];
+    for (const value of items) {
+      if (value === null || value === undefined || typeof value === 'number')
+        continue;
+      if (typeof value === 'string' && exactHeldNumber(value) !== null) {
+        hasExactText = true;
+        continue;
+      }
+      return false;
+    }
+  }
+  return hasExactText;
 }
 
 /** Order of two finite numbers or exact-held number texts, fast-pathing doubles. */
@@ -191,9 +220,13 @@ export function exactNumberOf(value: unknown): number | `${number}` | null {
 }
 
 /** MongoDB's order of the BSON types a JSON document holds: null first. */
-function typeRank(value: unknown): number {
+function typeRank(value: unknown, exactAsNumbers: boolean): number {
   if (value === null || value === undefined) return 0;
-  if (exactHeldNumber(value) !== null) return 1;
+  if (
+    typeof value === 'number' ||
+    (exactAsNumbers && exactHeldNumber(value) !== null)
+  )
+    return 1;
   if (typeof value === 'string') return 2;
   if (Array.isArray(value)) return 4;
   if (typeof value === 'object') return 3;
@@ -201,24 +234,36 @@ function typeRank(value: unknown): number {
 }
 
 /**
- * Two values in Wow's total order: BSON type rank (null first, numbers —
- * including exact number texts past double precision — before strings),
- * numbers by exact decimal value, and strings by Unicode code point.
+ * Two values in Wow's total order: BSON type rank (null first, numbers before
+ * strings), numbers by value, and strings by Unicode code point. When
+ * `exactAsNumbers` is true (a numeric column carrying exact number text past
+ * double or safe-integer precision), exact number texts join the number rank
+ * and compare as exact decimals.
  */
-export function compareValues(left: unknown, right: unknown): number {
-  const ranks = typeRank(left) - typeRank(right);
+export function compareValues(
+  left: unknown,
+  right: unknown,
+  exactAsNumbers = false,
+): number {
+  const ranks =
+    typeRank(left, exactAsNumbers) - typeRank(right, exactAsNumbers);
   if (ranks !== 0) return ranks;
   if (left === null || left === undefined) return 0;
-  const leftNum = exactHeldNumber(left);
-  if (leftNum !== null)
-    return compareHeldNumbers(leftNum, exactHeldNumber(right)!);
+  if (exactAsNumbers) {
+    const leftNum = exactHeldNumber(left);
+    if (leftNum !== null)
+      return compareHeldNumbers(leftNum, exactHeldNumber(right)!);
+  } else if (typeof left === 'number') {
+    const b = right as number;
+    return left < b ? -1 : left > b ? 1 : 0;
+  }
   if (typeof left === 'string') return compareCodePoints(left, right as string);
   if (typeof left === 'boolean') return Number(left) - Number(right);
   if (Array.isArray(left)) {
     const other = right as unknown[];
     const shorter = Math.min(left.length, other.length);
     for (let index = 0; index < shorter; index += 1) {
-      const by = compareValues(left[index], other[index]);
+      const by = compareValues(left[index], other[index], exactAsNumbers);
       if (by !== 0) return by;
     }
     return left.length - other.length;
@@ -236,6 +281,7 @@ export function compareValues(left: unknown, right: unknown): number {
       const byVal = compareValues(
         leftEntries[index][1],
         rightEntries[index][1],
+        exactAsNumbers,
       );
       if (byVal !== 0) return byVal;
     }
@@ -272,6 +318,7 @@ export function sortKeyOf(
   document: RecordData,
   path: string,
   ascending: boolean,
+  exactAsNumbers = false,
 ): unknown {
   const elements = flattened(valuesAt(document, path));
   if (
@@ -286,20 +333,25 @@ export function sortKeyOf(
   let best = present[0];
   for (let index = 1; index < present.length; index += 1) {
     const next = present[index];
-    const order = compareValues(next, best);
+    const order = compareValues(next, best, exactAsNumbers);
     if (ascending ? order < 0 : order > 0) best = next;
   }
   return best;
 }
 
-const TIE_KEY_FIELDS = ['aggregateId', 'tenantId', 'version'] as const;
+function compareOptionalText(left: unknown, right: unknown): number {
+  if (typeof left === 'string' && typeof right === 'string')
+    return compareCodePoints(left, right);
+  return compareValues(left, right);
+}
 
 /**
  * Record-key tie order for `ANY`, `FIRST`, and `LAST` (#10459): compares
- * `aggregateId`, then `tenantId`, then `version` (whenever present on a
- * snapshot or event stream), read from each unit's root record. Missing key
- * fields sort null-first by {@link compareValues}; returns `0` when all three
- * tie (or are absent on both records), leaving input array order to decide.
+ * `aggregateId` and `tenantId` strictly as text by Unicode code point (never
+ * numerically), then `version` (whenever present on a snapshot or event
+ * stream), read from each unit's root record. Missing key fields sort
+ * null-first; returns `0` when all three tie (or are absent on both records),
+ * leaving input array order to decide.
  */
 export function tieOrder(
   left: RecordData,
@@ -309,11 +361,17 @@ export function tieOrder(
   const leftRecord = rootOf.get(left) ?? left;
   const rightRecord = rootOf.get(right) ?? right;
   if (leftRecord === rightRecord) return 0;
-  for (const field of TIE_KEY_FIELDS) {
-    const by = compareValues(leftRecord[field], rightRecord[field]);
-    if (by !== 0) return by;
-  }
-  return 0;
+  const byAggregate = compareOptionalText(
+    leftRecord.aggregateId,
+    rightRecord.aggregateId,
+  );
+  if (byAggregate !== 0) return byAggregate;
+  const byTenant = compareOptionalText(
+    leftRecord.tenantId,
+    rightRecord.tenantId,
+  );
+  if (byTenant !== 0) return byTenant;
+  return compareValues(leftRecord.version, rightRecord.version);
 }
 
 /**

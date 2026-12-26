@@ -22,6 +22,7 @@ import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.BetweenFilter
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.GreaterThanFilter
+import me.ahoo.wow.api.query.GreaterThanOrEqualFilter
 import me.ahoo.wow.api.query.LessThanFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.QueryField
@@ -62,6 +63,7 @@ internal object TypeScriptMemorySourceTextCatalog {
         addOtherKindAnyEdgeCase(cases, records)
         addFirstLastWithoutOrderByCase(cases, records)
         addDigitTextOrderByCase(cases, records)
+        addLongDigitTextCases(cases, records)
         addExactHeldNumberCases(cases, records)
         addNonDenseDateMissingTimeCases(cases, records)
     }
@@ -323,6 +325,56 @@ internal object TypeScriptMemorySourceTextCatalog {
         )
     }
 
+    private fun addLongDigitTextCases(
+        cases: MutableList<CaseSpec>,
+        records: (String, List<SnapshotRecord>) -> String,
+    ) {
+        val codeRecs = records(
+            "long-digit-text-codes",
+            listOf(
+                snapshot("c1", """{"status":"1001","name":"short"}"""),
+                snapshot("c2", """{"status":"A1","name":"alpha"}"""),
+                snapshot("c3", """{"status":"202601010000000001","name":"long"}"""),
+            ),
+        )
+        Sort.Direction.entries.forEach { dir ->
+            cases += ListCase(
+                "contract/long-digit-text-sort-${dir.name.lowercase()}",
+                CONTRACT_SRC,
+                null,
+                codeRecs,
+                ListQuery(ALL, sort = listOf(Sort(STATUS, dir)), limit = 100),
+            )
+        }
+        cases += ListCase(
+            "contract/long-digit-text-range-gte",
+            CONTRACT_SRC,
+            null,
+            codeRecs,
+            ListQuery(allOf(GreaterThanOrEqualFilter(STATUS, "20260101")), sort = listOf(Sort(STATUS, Sort.Direction.ASC)), limit = 100),
+        )
+        cases += ListCase(
+            "contract/long-digit-text-range-between",
+            CONTRACT_SRC,
+            null,
+            codeRecs,
+            ListQuery(allOf(BetweenFilter(STATUS, "20260101", "20260102")), sort = listOf(Sort(STATUS, Sort.Direction.ASC)), limit = 100),
+        )
+        cases += AggregateCase(
+            "contract/long-digit-text-first-last-order-by",
+            CONTRACT_SRC,
+            null,
+            codeRecs,
+            AggregationQuery(
+                filter = ALL,
+                metrics = listOf(
+                    AggregationMetric.First(NAME, "first", orderBy = STATUS),
+                    AggregationMetric.Last(NAME, "last", orderBy = STATUS),
+                ),
+            ),
+        )
+    }
+
     private fun addExactHeldNumberCases(
         cases: MutableList<CaseSpec>,
         records: (String, List<SnapshotRecord>) -> String,
@@ -389,7 +441,7 @@ internal object TypeScriptMemorySourceTextCatalog {
             AggregationQuery(
                 filter = ALL,
                 groupBy = listOf(AggregationGroup.Terms(STATUS, "status")),
-                metrics = listOf(AggregationMetric.First(AMOUNT, "a", orderBy = CREATED_AT)),
+                metrics = listOf(AggregationMetric.First(AMOUNT, "a")),
                 sort = listOf(Sort(QueryField("a"), Sort.Direction.ASC)),
                 limit = 3,
             ),

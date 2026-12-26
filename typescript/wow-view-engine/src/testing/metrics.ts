@@ -25,6 +25,7 @@ import {
   avgField,
   compareValues,
   extremeField,
+  isExactNumberColumn,
   orderValueOf,
   sumField,
   tieOrder,
@@ -112,18 +113,23 @@ export function metricOf(
     case AggregationMetricType.FIRST:
     case AggregationMetricType.LAST: {
       const first = metric.type === AggregationMetricType.FIRST;
+      const exactNumbers =
+        metric.orderBy !== undefined &&
+        isExactNumberColumn(
+          members.map(unit => valueAt(unit, metric.orderBy!)),
+        );
       let best:
         | { unit: RecordData; at: number | string | boolean; value: unknown }
         | undefined;
       for (const unit of members) {
-        const at = orderValueOf(unit, metric.orderBy);
+        const at = orderValueOf(unit, metric.orderBy, exactNumbers);
         const value = valueAt(unit, metric.field);
         if (at === null || value === null || value === undefined) continue;
         if (!best) {
           best = { unit, at, value };
           continue;
         }
-        const byOrder = compareValues(at, best.at);
+        const byOrder = compareValues(at, best.at, exactNumbers);
         const cmp = byOrder !== 0 ? byOrder : tieOrder(unit, best.unit, rootOf);
         if (first ? cmp < 0 : cmp > 0) best = { unit, at, value };
       }

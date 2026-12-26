@@ -274,7 +274,7 @@ function comparisonCriteria(
   value: unknown,
 ): AnyObject {
   const numeric = exactHeldNumber(value);
-  if (numeric !== null) {
+  if (typeof value === 'number' && numeric !== null) {
     return {
       $where: function (this: unknown) {
         return flattened(valuesAt(this, field)).some(candidate => {
@@ -287,13 +287,27 @@ function comparisonCriteria(
       },
     };
   }
+  if (typeof value === 'string' && numeric !== null) {
+    return {
+      $where: function (this: unknown) {
+        return flattened(valuesAt(this, field)).some(candidate => {
+          const held = exactHeldNumber(candidate);
+          if (held !== null)
+            return compares(operator, compareHeldNumbers(held, numeric), 0);
+          return (
+            typeof candidate === 'string' &&
+            compares(operator, compareCodePoints(candidate, value), 0)
+          );
+        });
+      },
+    };
+  }
   if (typeof value === 'string') {
     return {
       $where: function (this: unknown) {
         return flattened(valuesAt(this, field)).some(
           candidate =>
             typeof candidate === 'string' &&
-            exactHeldNumber(candidate) === null &&
             compares(operator, compareCodePoints(candidate, value), 0),
         );
       },
@@ -309,7 +323,14 @@ function betweenCriteria(
 ): AnyObject {
   const lowerNum = exactHeldNumber(lowerBound);
   const upperNum = exactHeldNumber(upperBound);
-  if (lowerNum !== null && upperNum !== null) {
+  const numericBounds =
+    lowerNum !== null &&
+    upperNum !== null &&
+    (typeof lowerBound === 'number' ||
+      typeof upperBound === 'number' ||
+      (typeof lowerBound === 'string' && lowerBound.includes('.')) ||
+      (typeof upperBound === 'string' && upperBound.includes('.')));
+  if (numericBounds) {
     return {
       $where: function (this: unknown) {
         return flattened(valuesAt(this, field)).some(candidate => {
@@ -323,18 +344,12 @@ function betweenCriteria(
       },
     };
   }
-  if (
-    typeof lowerBound === 'string' &&
-    typeof upperBound === 'string' &&
-    lowerNum === null &&
-    upperNum === null
-  ) {
+  if (typeof lowerBound === 'string' && typeof upperBound === 'string') {
     return {
       $where: function (this: unknown) {
         return flattened(valuesAt(this, field)).some(
           candidate =>
             typeof candidate === 'string' &&
-            exactHeldNumber(candidate) === null &&
             compareCodePoints(candidate, lowerBound) >= 0 &&
             compareCodePoints(candidate, upperBound) <= 0,
         );

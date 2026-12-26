@@ -17,11 +17,11 @@
  * committed in `test/fixtures/memory-source-cases.json`, #10459).
  *
  * Every case sends the exact HTTP query JSON (before admission) against the
- * exact snapshot records (with numbers a double cannot hold as exact decimal
- * text) and compares the returned rows as `@ahoo-wang/wow-client` reads them
- * (`rowNumbers` via `QueryModelClient`), the ordered list ids, or the refusal's
- * code and violation. Any case `memorySource` refuses today or answers
- * otherwise on purpose stands in `DIVERGENCES` with its factual reason.
+ * exact snapshot records (with numbers a double or JS safe integer cannot hold
+ * as exact decimal text) and compares the returned rows as `@ahoo-wang/wow-client`
+ * reads them (`rowNumbers` via `QueryModelClient`), the ordered list ids, or
+ * the refusal's code and violation. Any case `memorySource` refuses today or
+ * answers otherwise on purpose stands in `DIVERGENCES` with its factual reason.
  */
 
 import { readFileSync } from 'node:fs';
