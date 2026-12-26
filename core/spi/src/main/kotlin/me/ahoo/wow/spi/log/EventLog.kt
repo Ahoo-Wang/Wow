@@ -20,9 +20,11 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.toList
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.access.AccessWalks
 
 /**
  * The log of one bounded context: the only place a fact is written.
@@ -62,6 +64,16 @@ interface EventLog {
      * context's lifetime.
      */
     val partitions: Int
+
+    /**
+     * The access-walk capability of this log, or null when this log keeps no access walks. Returns the same instance on
+     * every call. Exposing it on [EventLog] lets non-transforming delegating wrappers (`EventLog by inner`) forward it
+     * without downcasts; a wrapper that transforms or intercepts [read] or [positionOf] must either wrap [accessWalks]
+     * so [me.ahoo.wow.spi.access.ClaimedLog] routes through it, return null, or implement [EventLog] explicitly rather
+     * than delegating with `by`.
+     */
+    @InternalWowApi
+    val accessWalks: AccessWalks? get() = null
 
     /**
      * Appends [stream] atomically, with [transport] stored beside it as the opaque bytes they are:

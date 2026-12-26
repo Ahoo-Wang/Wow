@@ -17,7 +17,6 @@ import kotlinx.coroutines.flow.first
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AccessWalk.Companion.IMPORTING
-import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
@@ -371,7 +370,7 @@ internal class InstanceAppends(
         if (!importing.add(type)) {
             return
         }
-        val walks = logOf(type.context) as? AccessWalks ?: return
+        val walks = logOf(type.context)?.accessWalks ?: return
         if (!walks.holds(type)) {
             return
         }

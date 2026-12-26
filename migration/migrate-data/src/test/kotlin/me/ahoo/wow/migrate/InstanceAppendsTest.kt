@@ -14,6 +14,7 @@
 package me.ahoo.wow.migrate
 
 import io.mockk.coEvery
+import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
@@ -289,6 +290,7 @@ internal class InstanceAppendsTest : EventStreamImporterFixtures() {
 
     /** [log] answering a group commit as the log's own default does: one append after another. */
     private fun appendsOneByOne(log: EventLog) {
+        every { log.accessWalks } returns null
         coEvery { log.appendAll(any()) } coAnswers {
             firstArg<List<Append>>().map { log.append(it.stream, it.transport) }
         }

@@ -29,7 +29,6 @@ import me.ahoo.wow.runtime.state.ReplayGate
 import me.ahoo.wow.runtime.subscription.RuntimeFailures
 import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.access.AccessWalk
-import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.observation.ObservedEvent
@@ -172,7 +171,7 @@ class AccessWalkPressureTest : AccessWalkingFixtures() {
         )
         walking.maintain().assert().isFalse()
         gate.replayed.assert().containsExactly("d-1", "d-2")
-        log.walk(type)!!.let {
+        log.accessWalks.walk(type)!!.let {
             it.completed.assert().isTrue()
             it.walked.assert().isEqualTo(2)
         }
@@ -189,7 +188,7 @@ class AccessWalkPressureTest : AccessWalkingFixtures() {
             override suspend fun <T> replay(ref: AggregateRef, read: suspend () -> T): T = error("The log is down.")
         }
         assertThrows<IllegalStateException> { gated(log, broken).maintain() }
-        log.walk(type)!!.walked.assert().isEqualTo(0)
+        log.accessWalks.walk(type)!!.walked.assert().isEqualTo(0)
     }
 
     @Test
@@ -206,7 +205,7 @@ class AccessWalkPressureTest : AccessWalkingFixtures() {
             testScheduler.timeSource,
         )
         withTimeout(10.seconds) {
-            while (log.walk(type)?.completed != true) walking.maintain()
+            while (log.accessWalks.walk(type)?.completed != true) walking.maintain()
         }
         walking.share(type)!!.assert().isBetween(1.0 / 8, 0.5)
         ids.forEach { history(log, it).assert().containsExactly(access("sales")) }
@@ -220,7 +219,7 @@ class AccessWalkPressureTest : AccessWalkingFixtures() {
         val clock = testScheduler.timeSource
         var looked: TimeMark? = null
         var waited: Duration? = null
-        val looking = object : EventLog by log, AccessWalks by log {
+        val looking = object : WalkLog(log) {
             override suspend fun positionOf(ref: AggregateRef, version: Int): LogPosition? {
                 delay(took)
                 looked = clock.markNow()
@@ -231,7 +230,7 @@ class AccessWalkPressureTest : AccessWalkingFixtures() {
                 if (before != null && after.epoch == before.epoch && after.crossings == before.crossings) {
                     waited = checkNotNull(looked).elapsedNow()
                 }
-                return log.replace(type, before, after)
+                return super.replace(type, before, after)
             }
         }
         // An aggregate stamped would wait out its second; a look waits its share alone.
@@ -266,7 +265,7 @@ class AccessWalkPressureTest : AccessWalkingFixtures() {
         withTimeout(10.seconds) {
             while (walking.maintain()) continue
         }
-        log.walk(type)!!.completed.assert().isTrue()
+        log.accessWalks.walk(type)!!.completed.assert().isTrue()
         // Pages of one and two end at one and three aggregates: a renewal at two is within the page.
         renewals.assert().contains(2)
     }

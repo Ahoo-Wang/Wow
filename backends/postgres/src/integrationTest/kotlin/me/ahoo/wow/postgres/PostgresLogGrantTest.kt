@@ -78,7 +78,7 @@ class PostgresLogGrantTest {
             executeAsAdmin("GRANT UPDATE ON TABLE $schema.\"$orderTable\" TO ${account.role}")
             val started = account.open(walking = true, ddl = Ddl.VALIDATE)
             runBlocking {
-                started.stamp(
+                started.accessWalks.stamp(
                     AccessStamp(AggregateType(CONTEXT, ORDER).ref("t", "o-1"), mapOf("owner" to "u1"), 2, 1, 1, 2)
                 )
             }
@@ -98,9 +98,15 @@ class PostgresLogGrantTest {
             val order = AggregateType(CONTEXT, ORDER)
             runBlocking {
                 val walk = AccessWalk.first("s1", mapOf(0 to 1L))
-                log.replace(order, before = null, after = walk).assert().isTrue()
-                log.replace(order, before = walk, after = walk.copy(walked = 1, completed = true)).assert().isTrue()
-                log.stamp(AccessStamp(order.ref("t", "o-1"), mapOf("owner" to "u1"), 2, 1, 1, 2)).assert().isEqualTo(1)
+                log.accessWalks.replace(order, before = null, after = walk).assert().isTrue()
+                log.accessWalks.replace(
+                    order,
+                    before = walk,
+                    after = walk.copy(walked = 1, completed = true)
+                ).assert().isTrue()
+                log.accessWalks.stamp(
+                    AccessStamp(order.ref("t", "o-1"), mapOf("owner" to "u1"), 2, 1, 1, 2)
+                ).assert().isEqualTo(1)
             }
         }
     }
@@ -132,20 +138,22 @@ class PostgresLogGrantTest {
             val logRefused = "This store's account may not update the log table $orderTable"
 
             assertThrownBy<IllegalStateException> {
-                runBlocking { log.replace(order, null, AccessWalk.first("s1", emptyMap())) }
+                runBlocking { log.accessWalks.replace(order, null, AccessWalk.first("s1", emptyMap())) }
             }.hasMessageContaining(registryRefused).hasMessageContaining("[$CONTEXT.$ORDER]")
                 .hasRootCauseInstanceOf(SQLException::class.java)
 
             assertThrownBy<IllegalStateException> {
                 runBlocking {
-                    log.stamp(AccessStamp(order.ref("t", "o-1"), mapOf("owner" to "u1"), 2, 1, 1, 2))
+                    log.accessWalks.stamp(AccessStamp(order.ref("t", "o-1"), mapOf("owner" to "u1"), 2, 1, 1, 2))
                 }
             }.hasMessageContaining(logRefused).hasMessageContaining("$CONTEXT.$ORDER")
                 .hasRootCauseInstanceOf(SQLException::class.java)
 
             assertThrownBy<IllegalStateException> {
                 runBlocking {
-                    log.stampAll(listOf(AccessStamp(order.ref("t", "o-1"), mapOf("owner" to "u1"), 2, 1, 1, 2)))
+                    log.accessWalks.stampAll(
+                        listOf(AccessStamp(order.ref("t", "o-1"), mapOf("owner" to "u1"), 2, 1, 1, 2))
+                    )
                 }
             }.hasMessageContaining(logRefused).hasMessageContaining("$CONTEXT.$ORDER")
                 .hasRootCauseInstanceOf(SQLException::class.java)
@@ -214,7 +222,11 @@ class PostgresLogGrantTest {
         fun open(walking: Boolean, ddl: Ddl): PostgresEventLog =
             PostgresEventLog(dataSource, CONTEXT, PARTITIONS, options = PostgresEventLogOptions(ddl = ddl))
                 .also { log ->
-                    if (walking) log.serve(listOf(ORDER, CART).associate { AggregateType(CONTEXT, it) to "" })
+                    if (walking) {
+                        log.accessWalks.serve(
+                            listOf(ORDER, CART).associate { AggregateType(CONTEXT, it) to "" }
+                        )
+                    }
                     log.createSchema()
                 }
 

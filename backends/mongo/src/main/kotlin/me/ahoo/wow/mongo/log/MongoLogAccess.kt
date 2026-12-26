@@ -133,18 +133,18 @@ internal class MongoLogAccess(
     )
 
     /**
-     * Partition by partition, each by the version key (its aggregates' first streams); the cursor is the partition,
-     * then [AggregatePage.cursorOf] within it. Consumes [MongoReadPoint] from the coroutine context when present so
-     * reads inside [MongoEventLog.afterClaim] are causally ordered after the linearizable claim read.
+     * Partition by partition, each by the version key (its aggregates' first streams, read majority-committed); the
+     * cursor is the partition, then [AggregatePage.cursorOf] within it. When [point] is non-null, opens a short-lived
+     * causal session so reads inside [MongoClaimedLog] are ordered at or after the linearizable claim read.
      */
-    suspend fun aggregates(type: AggregateType, after: String?, limit: Int): AggregatePage {
+    suspend fun aggregates(type: AggregateType, after: String?, limit: Int, point: MongoReadPoint?): AggregatePage {
         require(limit > 0) { "A page holds at least one aggregate." }
         return dispatcher.mongo {
             val existing = collections.existing(type) ?: return@mongo AggregatePage(emptyList(), null)
             var partition = after?.substringBefore(CURSOR_PARTITION)?.toInt() ?: 0
             var key = after?.substringAfter(CURSOR_PARTITION)?.let(AggregatePage::keyOf)
             val refs = ArrayList<AggregateRef>(limit)
-            coroutineContext.readingAfter(client, standalone) { session ->
+            point.withCausalSession(client, standalone) { session ->
                 while (partition < partitions) {
                     val filters = mutableListOf(Filters.eq(PARTITION, partition), Filters.eq(VERSION, 1))
                     key?.let { (id, tenant) ->
@@ -155,7 +155,7 @@ internal class MongoLogAccess(
                     }
                     val filter = Filters.and(filters)
                     val found = if (session == null) {
-                        existing.log.find(filter)
+                        existing.committed.find(filter)
                     } else {
                         existing.committed.find(session, filter)
                     }
@@ -211,7 +211,7 @@ internal class MongoLogAccess(
                 .first()
                 ?.get(ACCESS_WALK, Document::class.java)
                 ?.let(::walkOf)
-            walk to MongoReadPoint(client, session.clusterTime, session.operationTime)
+            walk to MongoReadPoint(session.clusterTime, session.operationTime)
         }
     }
 

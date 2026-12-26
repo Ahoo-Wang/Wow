@@ -65,8 +65,11 @@ interface AccessWalks : AccessStamps {
      */
     fun serve(schemas: Map<AggregateType, String>)
 
-    /** Runs [block] with no read of this log older than the linearizable claim read it is given. */
-    suspend fun <T> afterClaim(type: AggregateType, block: suspend (AccessWalk?) -> T): T = block(walk(type))
+    /**
+     * Runs [block] with a [ClaimedLog] bound to a linearizable claim read of [type]: every read through that handle is
+     * causally ordered at or after the claim read.
+     */
+    suspend fun <T> afterClaim(type: AggregateType, block: suspend (ClaimedLog) -> T): T
 }
 
 /** A page of a type's aggregates ([AccessWalks.aggregates]), and the cursor of the next one; null after the last. */

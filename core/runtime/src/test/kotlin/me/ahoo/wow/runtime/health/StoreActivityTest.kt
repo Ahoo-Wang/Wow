@@ -29,7 +29,6 @@ import me.ahoo.wow.runtime.subscription.Appender
 import me.ahoo.wow.runtime.subscription.testLeaseGroup
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.access.AccessWalk
-import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
@@ -327,9 +326,9 @@ class StoreActivityTest {
             val memory = InMemoryEventLog(2)
             val tracked = trackedLog(memory, StoreActivity(StoreActivity.LOG, "bank"))
             val ref = me.ahoo.wow.runtime.subscription.cart("c-1")
-            (tracked as AccessWalks).serve(mapOf(ref.type to "region:string"))
+            checkNotNull(tracked.accessWalks).serve(mapOf(ref.type to "region:string"))
             Appender(tracked).append("c-1")
-            memory.walk(ref.type).assert().isEqualTo(AccessWalk.created("region:string"))
+            memory.accessWalks.walk(ref.type).assert().isEqualTo(AccessWalk.created("region:string"))
         }
 
     @Test

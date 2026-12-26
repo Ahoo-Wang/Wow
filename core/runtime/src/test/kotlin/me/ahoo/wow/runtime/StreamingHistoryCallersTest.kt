@@ -36,8 +36,8 @@ import me.ahoo.wow.runtime.access.AccessWalking
 import me.ahoo.wow.runtime.ledger.UnreplayableHistoryException
 import me.ahoo.wow.runtime.snapshot.RebuiltSnapshots
 import me.ahoo.wow.spi.StorageUnavailableException
-import me.ahoo.wow.spi.access.AccessStamps
 import me.ahoo.wow.spi.access.AccessWalks
+import me.ahoo.wow.spi.access.ClaimedLog
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.observation.ObservedEvent.AccessStamped.Cause
@@ -141,12 +141,21 @@ class StreamingHistoryCallersTest {
 
         val emitted = AtomicInteger(0)
         val atEvolve = ArrayList<Int>()
-        val streamingLog = object : EventLog by backing, AccessWalks by backing {
+        val streamingLog = object : EventLog by backing {
+            private val self = this
+
             override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> = flow {
                 backing.read(ref, fromVersion, toVersion).collect { stream ->
                     emitted.incrementAndGet()
                     emit(stream)
                 }
+            }
+
+            override val accessWalks: AccessWalks = object : AccessWalks by backing.accessWalks {
+                override suspend fun <T> afterClaim(
+                    type: me.ahoo.wow.api.aggregate.AggregateType,
+                    block: suspend (ClaimedLog) -> T,
+                ): T = block(ClaimedLog.of(self, this, type, walk(type)))
             }
         }
 
@@ -167,9 +176,18 @@ class StreamingHistoryCallersTest {
         stamped.version.assert().isEqualTo(4)
 
         // Walk path also streams and keeps store failures raw rather than wrapping in UnreplayableHistoryException.
-        val offlineLog = object : EventLog by backing, AccessStamps by backing {
+        val offlineLog = object : EventLog by backing {
+            private val self = this
+
             override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> = flow {
                 throw StorageUnavailableException("log offline")
+            }
+
+            override val accessWalks: AccessWalks = object : AccessWalks by backing.accessWalks {
+                override suspend fun <T> afterClaim(
+                    type: me.ahoo.wow.api.aggregate.AggregateType,
+                    block: suspend (ClaimedLog) -> T,
+                ): T = block(ClaimedLog.of(self, this, type, walk(type)))
             }
         }
         val offlineWalking = AccessWalking(

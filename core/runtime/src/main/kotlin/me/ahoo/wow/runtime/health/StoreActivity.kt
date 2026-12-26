@@ -27,6 +27,7 @@ import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.access.AggregatePage
+import me.ahoo.wow.spi.access.ClaimedLog
 import me.ahoo.wow.spi.log.AggregateTail
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendConcurrency
@@ -262,18 +263,15 @@ private fun outageOf(outcome: AppendOutcome): Throwable? = when (outcome) {
 private fun anyFailure(failure: Throwable): Boolean = failure !is CancellationException
 
 /**
- * [log], every call recorded in [activity], and each append's latency in [pressure] when there is one. A log that
- * stamps and walks its histories ([AccessWalks]) stays one, so the access stamping finds it behind the tracking.
+ * [log], every call recorded in [activity], and each append's latency in [pressure] when there is one. When [log]
+ * exposes [EventLog.accessWalks], the tracked log exposes a tracked [AccessWalks] whose [ClaimedLog] reads are tracked
+ * too.
  */
 internal fun trackedLog(
     log: EventLog,
     activity: StoreActivity,
     pressure: StoreWritePressure? = null,
-): EventLog = if (log is AccessWalks) {
-    TrackedWalksLog(log, activity, pressure)
-} else {
-    TrackedEventLog(log, activity, pressure)
-}
+): EventLog = TrackedEventLog(log, activity, pressure)
 
 /** [leases], every call recorded in [activity]. */
 internal fun trackedLeases(
@@ -294,7 +292,7 @@ internal fun activityOf(leases: LeaseStore): StoreActivity? = (leases as? Tracke
 /** The lease store [leases] tracks, or [leases] itself: what two contexts' tracked lease stores share. */
 internal fun untracked(leases: LeaseStore): LeaseStore = (leases as? TrackedLeaseStore)?.leases ?: leases
 
-private open class TrackedEventLog(
+private class TrackedEventLog(
     private val log: EventLog,
     val activity: StoreActivity,
     private val pressure: StoreWritePressure?,
@@ -306,6 +304,8 @@ private open class TrackedEventLog(
 
     override val catchUpAppendsInFlight: Int
         get() = (log as? AppendConcurrency)?.catchUpAppendsInFlight ?: 0
+
+    override val accessWalks: AccessWalks? = log.accessWalks?.let { TrackedAccessWalks(it, activity) }
 
     override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome =
         timed { activity.failing(::unavailable) { log.append(stream, transport) } }.also { record(listOf(it)) }
@@ -337,13 +337,13 @@ private open class TrackedEventLog(
     }
 
     override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
-        log.read(ref, fromVersion, toVersion).tracked()
+        log.read(ref, fromVersion, toVersion).tracked(activity)
 
     override suspend fun readTail(ref: AggregateRef, fromVersion: Int, earlier: Int): AggregateTail =
         activity.call(::unavailable) { log.readTail(ref, fromVersion, earlier) }
 
     override fun readEntries(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<LogEntry> =
-        log.readEntries(ref, fromVersion, toVersion).tracked()
+        log.readEntries(ref, fromVersion, toVersion).tracked(activity)
 
     override suspend fun positionOf(ref: AggregateRef, version: Int): LogPosition? =
         activity.call(::unavailable) { log.positionOf(ref, version) }
@@ -364,7 +364,7 @@ private open class TrackedEventLog(
         claim: CreationClaim,
     ): CreationClaim = activity.call(::unavailable) { log.claimCreation(type, tenantId, requestId, claim) }
 
-    override fun tail(partition: Int, after: Long?): Flow<LogEntry> = log.tail(partition, after).tracked()
+    override fun tail(partition: Int, after: Long?): Flow<LogEntry> = log.tail(partition, after).tracked(activity)
 
     override suspend fun head(partition: Int): Long? = activity.call(::unavailable) { log.head(partition) }
 
@@ -378,26 +378,24 @@ private open class TrackedEventLog(
 
     override suspend fun handedOff(partition: Int) = activity.call(::unavailable) { log.handedOff(partition) }
 
-    /** Each element read, and the end of the read, is a success; an unavailable store's failure is recorded. */
-    private fun <T> Flow<T>.tracked(): Flow<T> = onEach { activity.succeeded() }
-        .onCompletion { if (it == null) activity.succeeded() }
-        .catch { failure ->
-            if (unavailable(failure)) {
-                activity.failed(failure)
-            }
-            throw failure
-        }
-
     override fun toString(): String = log.toString()
 }
 
-/** A tracked log that stamps and walks its histories, each call recorded as the others are. */
-private class TrackedWalksLog<L>(
-    private val walks: L,
-    activity: StoreActivity,
-    pressure: StoreWritePressure?,
-) : TrackedEventLog(walks, activity, pressure),
-    AccessWalks where L : EventLog, L : AccessWalks {
+/** Each element read, and the end of the read, is a success; an unavailable store's failure is recorded. */
+private fun <T> Flow<T>.tracked(activity: StoreActivity): Flow<T> = onEach { activity.succeeded() }
+    .onCompletion { if (it == null) activity.succeeded() }
+    .catch { failure ->
+        if (unavailable(failure)) {
+            activity.failed(failure)
+        }
+        throw failure
+    }
+
+/** A tracked [AccessWalks], recording each call and tracking every read performed through [ClaimedLog]. */
+private class TrackedAccessWalks(
+    private val walks: AccessWalks,
+    private val activity: StoreActivity,
+) : AccessWalks {
     override suspend fun stamp(stamp: AccessStamp): Int =
         activity.call(::unavailable) { walks.stamp(stamp) }
 
@@ -418,13 +416,13 @@ private class TrackedWalksLog<L>(
     override fun serve(schemas: Map<AggregateType, String>) = walks.serve(schemas)
 
     @Suppress("TooGenericExceptionCaught") // Recorded before block starts, then rethrown unchanged.
-    override suspend fun <T> afterClaim(type: AggregateType, block: suspend (AccessWalk?) -> T): T {
+    override suspend fun <T> afterClaim(type: AggregateType, block: suspend (ClaimedLog) -> T): T {
         var insideBlock = false
         return try {
-            walks.afterClaim(type) { walk ->
+            walks.afterClaim(type) { claimed ->
                 activity.succeeded()
                 insideBlock = true
-                block(walk)
+                block(TrackedClaimedLog(claimed, activity))
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -435,6 +433,21 @@ private class TrackedWalksLog<L>(
             throw failure
         }
     }
+}
+
+private class TrackedClaimedLog(
+    private val claimed: ClaimedLog,
+    private val activity: StoreActivity,
+) : ClaimedLog {
+    override val walk: AccessWalk? get() = claimed.walk
+
+    override fun read(ref: AggregateRef): Flow<EventStreamRecord> = claimed.read(ref).tracked(activity)
+
+    override suspend fun positionOf(ref: AggregateRef, version: Int): LogPosition? =
+        activity.call(::unavailable) { claimed.positionOf(ref, version) }
+
+    override suspend fun aggregates(after: String?, limit: Int): AggregatePage =
+        activity.call(::unavailable) { claimed.aggregates(after, limit) }
 }
 
 private class TrackedLeaseStore(val leases: LeaseStore, val activity: StoreActivity) : LeaseStore {

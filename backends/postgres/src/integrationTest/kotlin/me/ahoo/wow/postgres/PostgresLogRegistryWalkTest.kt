@@ -32,13 +32,13 @@ class PostgresLogRegistryWalkTest : PostgresLogFixtures() {
         val context = PostgresFixture.newContext("walk-new")
         val order = AggregateType(context, ORDER)
         val log = PostgresEventLog(PostgresFixture.dataSource, context, 1)
-        log.serve(mapOf(order to SCHEMA))
+        log.accessWalks.serve(mapOf(order to SCHEMA))
         log.createSchema()
 
         log.append(stream("o-1", 1, aggregate = order))
             .assert().isInstanceOf(AppendOutcome.Committed::class.java)
 
-        log.walk(order).assert().isEqualTo(AccessWalk.created(SCHEMA))
+        log.accessWalks.walk(order).assert().isEqualTo(AccessWalk.created(SCHEMA))
     }
 
     @Test
@@ -67,11 +67,11 @@ class PostgresLogRegistryWalkTest : PostgresLogFixtures() {
                 1,
                 options = PostgresEventLogOptions(ddl = Ddl.AUTO),
             )
-            restarted.serve(mapOf(order to SCHEMA))
+            restarted.accessWalks.serve(mapOf(order to SCHEMA))
             restarted.createSchema()
             restarted.createTable(ORDER)
 
-            restarted.walk(order).assert().isNull()
+            restarted.accessWalks.walk(order).assert().isNull()
         }
 
     private fun reRecordLeavesWalkNull(ddl: Ddl): Unit = runBlocking {
@@ -88,15 +88,15 @@ class PostgresLogRegistryWalkTest : PostgresLogFixtures() {
             1,
             options = PostgresEventLogOptions(ddl = ddl),
         )
-        restarted.serve(mapOf(order to SCHEMA))
+        restarted.accessWalks.serve(mapOf(order to SCHEMA))
         restarted.createSchema()
         restarted.append(stream("o-2", 1, aggregate = order))
             .assert().isInstanceOf(AppendOutcome.Committed::class.java)
 
-        restarted.walk(order).assert().isNull()
+        restarted.accessWalks.walk(order).assert().isNull()
         val claimed = AccessWalk.first(SCHEMA, mapOf(0 to (restarted.head(0) ?: 0L)))
-        restarted.replace(order, before = null, after = claimed).assert().isTrue()
-        restarted.walk(order).assert().isEqualTo(claimed)
+        restarted.accessWalks.replace(order, before = null, after = claimed).assert().isTrue()
+        restarted.accessWalks.walk(order).assert().isEqualTo(claimed)
     }
 
     private fun deleteRegistryRow(context: String, aggregate: String) {

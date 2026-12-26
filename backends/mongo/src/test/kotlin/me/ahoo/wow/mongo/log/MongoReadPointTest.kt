@@ -35,6 +35,7 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.LogPosition
 import org.bson.BsonDocument
 import org.bson.BsonTimestamp
 import org.bson.Document
@@ -42,10 +43,10 @@ import org.bson.conversions.Bson
 import org.junit.jupiter.api.Test
 
 /**
- * Verifies the MongoDB causal read seam ([MongoReadPoint]): a linearizable claim read captures an immutable cluster
- * and operation time in the coroutine context, survives coroutine suspension and dispatcher hops (as through a replay
- * gate), and advances short-lived causal sessions on both [MongoLogAccess.aggregates] and [MongoAggregateReads.read]
- * while falling back cleanly on a standalone development server.
+ * Verifies the MongoDB causal read seam ([MongoReadPoint] + [MongoClaimedLog]): a linearizable claim read captures
+ * an immutable cluster and operation time and threads it explicitly through [MongoClaimedLog] into [MongoLogAccess.aggregates],
+ * [MongoAggregateReads.read], and [MongoAggregateReads.positionOf] across suspension and dispatcher hops, while
+ * falling back cleanly on a standalone development server or when read outside a claim.
  */
 class MongoReadPointTest {
     private val context = "shop"
@@ -54,7 +55,7 @@ class MongoReadPointTest {
     private val documents = MongoLogDocuments(context)
 
     @Test
-    fun `claimPoint captures immutable timestamps and propagates through suspension to aggregates and read`(): Unit =
+    fun `MongoClaimedLog propagates immutable claimPoint explicitly to aggregates, read, and positionOf`(): Unit =
         runBlocking {
             val clusterTime = BsonDocument("clusterTime", BsonTimestamp(1_700_000_000, 7))
             val operationTime = BsonTimestamp(1_700_000_000, 5)
@@ -64,15 +65,23 @@ class MongoReadPointTest {
             }
             val aggregatesSession = mockk<ClientSession>(relaxed = true)
             val readSession = mockk<ClientSession>(relaxed = true)
+            val positionSession = mockk<ClientSession>(relaxed = true)
             val client = mockk<MongoClient> {
                 every { startSession(any<ClientSessionOptions>()) } returnsMany
-                    listOf(claimSession, aggregatesSession, readSession)
+                    listOf(claimSession, aggregatesSession, readSession, positionSession)
             }
             val walk = AccessWalk.first("region:string", mapOf(0 to 4L))
-            val (access, reads) = replicatedHarness(client, walk, claimSession, aggregatesSession, readSession)
+            val (access, reads) = replicatedHarness(
+                client,
+                walk,
+                claimSession,
+                aggregatesSession,
+                readSession,
+                positionSession,
+            )
 
-            val (claimed, point) = access.claimPoint(type)
-            claimed.assert().isEqualTo(walk)
+            val (claimedWalk, point) = access.claimPoint(type)
+            claimedWalk.assert().isEqualTo(walk)
             checkNotNull(point)
             verify(exactly = 1) { claimSession.close() }
 
@@ -81,20 +90,19 @@ class MongoReadPointTest {
             val expectedCluster = BsonDocument("clusterTime", BsonTimestamp(1_700_000_000, 7))
             point.clusterTime.assert().isEqualTo(expectedCluster)
 
-            // Simulate afterClaim + ReplayGate suspension and dispatcher switch.
-            withContext(point) {
-                val gate = suspend { block: suspend () -> List<EventStreamRecord> ->
-                    delay(5)
-                    withContext(Dispatchers.Default) { block() }
-                }
-                access.aggregates(type, after = null, limit = 10).refs.assert().containsExactly(ref)
-                gate { reads.read(ref, 1, Int.MAX_VALUE).toList() }.map { it.version }.assert().containsExactly(1)
+            val claimed = MongoClaimedLog(type, claimedWalk, point, reads, access)
+            val gate = suspend { block: suspend () -> List<EventStreamRecord> ->
+                delay(5)
+                withContext(Dispatchers.Default) { block() }
             }
+            claimed.aggregates(after = null, limit = 10).refs.assert().containsExactly(ref)
+            gate { claimed.read(ref).toList() }.map { it.version }.assert().containsExactly(1)
+            claimed.positionOf(ref, 1).assert().isEqualTo(LogPosition(0, 1L))
 
-            verify(exactly = 3) {
+            verify(exactly = 4) {
                 client.startSession(match<ClientSessionOptions> { it.isCausallyConsistent == true })
             }
-            listOf(aggregatesSession, readSession).forEach { session ->
+            listOf(aggregatesSession, readSession, positionSession).forEach { session ->
                 verify(exactly = 1) {
                     session.advanceClusterTime(expectedCluster)
                     session.advanceOperationTime(operationTime)
@@ -109,6 +117,7 @@ class MongoReadPointTest {
         claimSession: ClientSession,
         aggregatesSession: ClientSession,
         readSession: ClientSession,
+        positionSession: ClientSession,
     ): Pair<MongoLogAccess, MongoAggregateReads> {
         val walkDoc = Document(MongoEventLog.ACCESS_WALK, MongoLogAccess.documentOf(walk))
         val linearizableWalks = mockk<MongoCollection<Document>> {
@@ -118,6 +127,7 @@ class MongoReadPointTest {
             every { withReadConcern(ReadConcern.LINEARIZABLE) } returns linearizableWalks
         }
         val keyDoc = Document(MongoEventLog.TENANT_ID, ref.tenantId).append(MongoEventLog.AGGREGATE_ID, ref.id)
+        val posDoc = Document(MongoEventLog.PARTITION, 0).append(MongoEventLog.SEQUENCE, 1L)
         val streamDoc = documents.documentOf(
             0,
             EventStreamRecord(
@@ -135,6 +145,7 @@ class MongoReadPointTest {
         val committed = mockk<MongoCollection<Document>> {
             every { find(aggregatesSession, any<Bson>()) } returns findIterableOf(listOf(keyDoc))
             every { find(readSession, any<Bson>()) } returns findIterableOf(listOf(streamDoc))
+            every { find(positionSession, any<Bson>()) } returns findIterableOf(listOf(posDoc))
         }
         val aggCollection = mockk<AggregateCollection> {
             every { aggregate } returns type.name
@@ -181,17 +192,15 @@ class MongoReadPointTest {
     }
 
     @Test
-    fun `readingAfter ignores a read point captured for another client`() {
-        val firstClient = mockk<MongoClient>()
-        val secondClient = mockk<MongoClient>()
-        val point = MongoReadPoint(
-            firstClient,
-            BsonDocument("clusterTime", BsonTimestamp(1, 1)),
-            BsonTimestamp(1, 1),
-        )
-        val usedSession = point.readingAfter(secondClient) { it != null }
-        usedSession.assert().isFalse()
-        verify(exactly = 0) { secondClient.startSession(any<ClientSessionOptions>()) }
+    fun `withCausalSession skips session when point is null, empty, or standalone`() {
+        val client = mockk<MongoClient>()
+        val nonEmpty = MongoReadPoint(BsonDocument("clusterTime", BsonTimestamp(1, 1)), BsonTimestamp(1, 1))
+        val empty = MongoReadPoint(clusterTime = null, operationTime = null)
+
+        (null as MongoReadPoint?).withCausalSession(client, standalone = false) { it != null }.assert().isFalse()
+        empty.withCausalSession(client, standalone = false) { it != null }.assert().isFalse()
+        nonEmpty.withCausalSession(client, standalone = true) { it != null }.assert().isFalse()
+        verify(exactly = 0) { client.startSession(any<ClientSessionOptions>()) }
     }
 
     private fun findIterableOf(docs: List<Document>): FindIterable<Document> {

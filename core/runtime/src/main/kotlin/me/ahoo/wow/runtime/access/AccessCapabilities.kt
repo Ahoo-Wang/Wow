@@ -67,13 +67,15 @@ object AccessCapabilities {
         val type = place.type
         when (val source = sources.of(type)) {
             null -> null
-            EventsSource.Log -> missing(place.log)?.let { capability ->
+            EventsSource.Log -> if (place.log.accessWalks == null) {
                 "$type serves its events model from its log on the store '${place.store}', which does not keep its " +
-                    "history's access attributes current (no $capability)"
+                    "history's access attributes current (no ${AccessWalks::class.simpleName})"
+            } else {
+                null
             }
 
             is EventsSource.Store -> when {
-                place.log !is AccessWalks ->
+                place.log.accessWalks == null ->
                     "$type serves its events model from the store '${source.store}', but its log on the store " +
                         "'${place.store}' does not walk its history's access attributes (no ${AccessWalks::class.simpleName})"
 
@@ -84,12 +86,5 @@ object AccessCapabilities {
                 else -> null
             }
         }
-    }
-
-    /** The capability [log] lacks to keep a history's attributes current, the first one; null when it has both. */
-    private fun missing(log: EventLog): String? = when {
-        log !is AccessStamps -> AccessStamps::class.simpleName
-        log !is AccessWalks -> AccessWalks::class.simpleName
-        else -> null
     }
 }

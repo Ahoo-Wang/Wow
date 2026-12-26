@@ -382,7 +382,7 @@ class PostgresDerivedNamesTest {
                         PARTITIONS,
                         options = PostgresEventLogOptions(ddl = Ddl.VALIDATE),
                     )
-                    validating.serve(mapOf(firstRef.type to "s", secondRef.type to "s"))
+                    validating.accessWalks.serve(mapOf(firstRef.type to "s", secondRef.type to "s"))
                     validating.createSchema()
                     val firstPart = Partitioner.partitionOf(firstRef, PARTITIONS)
                     val secondPart = Partitioner.partitionOf(secondRef, PARTITIONS)

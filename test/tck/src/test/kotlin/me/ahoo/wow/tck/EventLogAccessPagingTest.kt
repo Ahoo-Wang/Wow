@@ -22,6 +22,7 @@ import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.access.AggregatePage
+import me.ahoo.wow.spi.access.ClaimedLog
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.CreationClaim
 import me.ahoo.wow.spi.log.EventLog
@@ -34,6 +35,7 @@ import me.ahoo.wow.tck.log.EventLogSpec
 import me.ahoo.wow.tck.log.HooklessLogSpec
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.opentest4j.TestAbortedException
 
 /**
  * Verifies the [EventLogSpec] access-walk paging case (#9111): compliant logs using their own ascending key orders
@@ -55,7 +57,7 @@ class EventLogAccessPagingTest {
     private class FakeWalkLog(
         override val partitions: Int,
         private val mode: Mode,
-    ) : EventLog, AccessWalks {
+    ) : EventLog {
         private val entries = mutableListOf<LogEntry>()
         private val latestOrder = LinkedHashSet<AggregateRef>()
 
@@ -98,11 +100,25 @@ class EventLogAccessPagingTest {
 
         override suspend fun handedOff(partition: Int) = Unit
 
-        override suspend fun stamp(stamp: AccessStamp): Int = 0
+        override val accessWalks: AccessWalks = object : AccessWalks {
+            override suspend fun stamp(stamp: AccessStamp): Int = 0
 
-        override suspend fun holds(type: AggregateType): Boolean = entries.any { it.stream.ref.type == type }
+            override suspend fun holds(type: AggregateType): Boolean = entries.any { it.stream.ref.type == type }
 
-        override suspend fun aggregates(type: AggregateType, after: String?, limit: Int): AggregatePage {
+            override suspend fun aggregates(type: AggregateType, after: String?, limit: Int): AggregatePage =
+                pageAggregates(type, after, limit)
+
+            override suspend fun walk(type: AggregateType): AccessWalk? = null
+
+            override suspend fun replace(type: AggregateType, before: AccessWalk?, after: AccessWalk): Boolean = false
+
+            override fun serve(schemas: Map<AggregateType, String>) = Unit
+
+            override suspend fun <T> afterClaim(type: AggregateType, block: suspend (ClaimedLog) -> T): T =
+                block(ClaimedLog.of(this@FakeWalkLog, this, type, null))
+        }
+
+        private fun pageAggregates(type: AggregateType, after: String?, limit: Int): AggregatePage {
             val refs = entries.map { it.stream.ref }.filter { it.type == type }.distinct()
             if (refs.isEmpty()) return AggregatePage(emptyList(), null)
             return when (mode) {
@@ -170,12 +186,6 @@ class EventLogAccessPagingTest {
             val page = rested.take(limit)
             return AggregatePage(page, page.takeIf { it.size >= limit }?.last()?.let(::cursor))
         }
-
-        override suspend fun walk(type: AggregateType): AccessWalk? = null
-
-        override suspend fun replace(type: AggregateType, before: AccessWalk?, after: AccessWalk): Boolean = false
-
-        override fun serve(schemas: Map<AggregateType, String>) = Unit
     }
 
     private fun spec(mode: Mode): EventLogSpec = object : HooklessLogSpec() {
@@ -202,5 +212,27 @@ class EventLogAccessPagingTest {
                 spec(mode).`a type's aggregates are paged once each, in the log's order, whatever their tenants`()
             }
         }
+    }
+
+    @Test
+    fun `access-walk TCK cases skip cleanly when an EventLog exposes null accessWalks`() {
+        val noWalks = object : HooklessLogSpec() {
+            override fun createLog(context: String, partitions: Int): EventLog =
+                object : EventLog by FakeWalkLog(partitions, Mode.ID_TENANT) {
+                    override val accessWalks: AccessWalks? get() = null
+                }
+        }
+        val cases = listOf<() -> Unit>(
+            noWalks::`a stamp writes the attributes over its range but the streams stamped later, however often it runs`,
+            noWalks::`of two stamps of one version, the later claim's stays`,
+            noWalks::`a page's stamps are written together, each under its own guard, the later of two that overlap kept`,
+            noWalks::`a type's aggregates are paged once each, in the log's order, whatever their tenants`,
+            noWalks::`an aggregate whose first append conflicted is none of its type's aggregates`,
+            noWalks::`a type the log holds no history of has no walk and claims none, and its first append creates its store`,
+            noWalks::`a log told its node's schema records the walk completed as it creates a type's store, an existing one kept`,
+            noWalks::`a walk is replaced atomically across all fields, once among concurrent first claims`,
+            noWalks::`replace refuses any stale field of the expected walk`,
+        )
+        cases.forEach { run -> assertThrows<TestAbortedException>(run) }
     }
 }

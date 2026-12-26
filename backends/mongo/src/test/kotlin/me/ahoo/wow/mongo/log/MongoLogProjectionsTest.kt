@@ -96,12 +96,12 @@ class MongoLogProjectionsTest {
         val pageDocs = listOf(
             Document(MongoEventLog.AGGREGATE_ID, "order-1").append(MongoEventLog.TENANT_ID, "tenant-1"),
         )
-        val log = mockk<MongoCollection<Document>>()
-        every { log.find(any<Bson>()) } answers {
+        val committed = mockk<MongoCollection<Document>>()
+        every { committed.find(any<Bson>()) } answers {
             iterableOf(pageDocs, aggProjections)
         }
         val aggregateCollection = mockk<AggregateCollection> {
-            every { this@mockk.log } returns log
+            every { this@mockk.committed } returns committed
         }
         val collections = mockk<MongoLogCollections> {
             every { existing(type) } returns aggregateCollection
@@ -126,7 +126,7 @@ class MongoLogProjectionsTest {
             walks,
             partitions = 1,
         )
-        access.aggregates(type, after = null, limit = 5).refs.assert().containsExactly(ref)
+        access.aggregates(type, after = null, limit = 5, point = null).refs.assert().containsExactly(ref)
         aggProjections.single().toBsonDocument(Document::class.java, CODEC_REGISTRY).assert().isEqualTo(
             BsonDocument(MongoEventLog.AGGREGATE_ID, BsonInt32(1))
                 .append(MongoEventLog.TENANT_ID, BsonInt32(1))

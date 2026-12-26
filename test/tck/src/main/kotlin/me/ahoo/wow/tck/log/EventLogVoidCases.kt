@@ -22,7 +22,6 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.annotation.WowSpi
-import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -55,7 +54,7 @@ abstract class EventLogVoidCases internal constructor() : EventLogWriterCases() 
         log.readEntries(stream.ref).toList().assert().isEmpty()
         log.positionOf(stream.ref, 1).assert().isNull()
         log.readTail(stream.ref, 1, 1).streams.assert().isEmpty()
-        (log as? AccessWalks)?.aggregates(type, null, limit = 3)?.refs?.assert()?.isEmpty()
+        log.accessWalks?.aggregates(type, null, limit = 3)?.refs?.assert()?.isEmpty()
     }
 
     @Test

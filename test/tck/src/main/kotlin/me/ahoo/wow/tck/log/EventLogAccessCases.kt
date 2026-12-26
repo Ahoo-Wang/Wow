@@ -24,7 +24,6 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.spi.access.AccessStamp
-import me.ahoo.wow.spi.access.AccessStamps
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.access.AggregatePage
@@ -45,8 +44,9 @@ abstract class EventLogAccessCases internal constructor() : EventLogRecordCases(
     fun `a stamp writes the attributes over its range but the streams stamped later, however often it runs`(): Unit =
         runBlocking {
             val log = createLog()
-            Assumptions.assumeTrue(log is AccessStamps, "This log keeps no stamps.")
-            val stamps = log as AccessStamps
+            val stamps = log.accessWalks
+            Assumptions.assumeTrue(stamps != null, "This log keeps no stamps.")
+            checkNotNull(stamps)
             fun access(region: String) = linkedMapOf<String, Any?>(
                 "owner" to "owner",
                 "space" to null,
@@ -103,8 +103,9 @@ abstract class EventLogAccessCases internal constructor() : EventLogRecordCases(
     @Test
     fun `of two stamps of one version, the later claim's stays`(): Unit = runBlocking {
         val log = createLog()
-        Assumptions.assumeTrue(log is AccessStamps, "This log keeps no stamps.")
-        val stamps = log as AccessStamps
+        val stamps = log.accessWalks
+        Assumptions.assumeTrue(stamps != null, "This log keeps no stamps.")
+        checkNotNull(stamps)
         fun access(region: String) = linkedMapOf<String, Any?>(
             "owner" to "owner",
             "space" to null,
@@ -136,8 +137,9 @@ abstract class EventLogAccessCases internal constructor() : EventLogRecordCases(
     fun `a page's stamps are written together, each under its own guard, the later of two that overlap kept`(): Unit =
         runBlocking {
             val log = createLog()
-            Assumptions.assumeTrue(log is AccessStamps, "This log keeps no stamps.")
-            val stamps = log as AccessStamps
+            val stamps = log.accessWalks
+            Assumptions.assumeTrue(stamps != null, "This log keeps no stamps.")
+            checkNotNull(stamps)
             fun access(
                 region: String
             ) = linkedMapOf<String, Any?>("owner" to "owner", "space" to null, "region" to region)
@@ -181,8 +183,9 @@ abstract class EventLogAccessCases internal constructor() : EventLogRecordCases(
     fun `a type's aggregates are paged once each, in the log's order, whatever their tenants`(): Unit =
         runBlocking {
             val log = createLog(partitions = 4)
-            Assumptions.assumeTrue(log is AccessWalks, "This log keeps no walks.")
-            val walks = log as AccessWalks
+            val walks = log.accessWalks
+            Assumptions.assumeTrue(walks != null, "This log keeps no walks.")
+            checkNotNull(walks)
             val refs = (1..7).flatMap { listOf(type.ref("tenant", "a-$it"), type.ref("tenant ü", "a-$it")) }
             refs.forEach { ref ->
                 log.append(stream(ref.id, 1, tenant = ref.tenantId))
@@ -261,8 +264,9 @@ abstract class EventLogAccessCases internal constructor() : EventLogRecordCases(
     @Test
     fun `an aggregate whose first append conflicted is none of its type's aggregates`(): Unit = runBlocking {
         val log = createLog()
-        Assumptions.assumeTrue(log is AccessWalks, "This log keeps no walks.")
-        val walks = log as AccessWalks
+        val walks = log.accessWalks
+        Assumptions.assumeTrue(walks != null, "This log keeps no walks.")
+        checkNotNull(walks)
         log.append(stream("ghost", 2)).assert().isEqualTo(AppendOutcome.Conflict(0))
         walks.aggregates(type, null, limit = 3).assert().isEqualTo(AggregatePage(emptyList(), null))
         log.append(stream("a-1", 1)).assert().isInstanceOf(AppendOutcome.Committed::class.java)
@@ -273,8 +277,10 @@ abstract class EventLogAccessCases internal constructor() : EventLogRecordCases(
     fun `a type the log holds no history of has no walk and claims none, and its first append creates its store`(): Unit =
         runBlocking {
             val log = createLog()
-            Assumptions.assumeTrue(log is AccessWalks, "This log keeps no walks.")
-            val walks = log as AccessWalks
+            val walks = log.accessWalks
+            Assumptions.assumeTrue(walks != null, "This log keeps no walks.")
+            checkNotNull(walks)
+            (log.accessWalks === walks).assert().isTrue()
             val walk = AccessWalk.first("", mapOf(0 to 1L))
             walks.holds(type).assert().isFalse()
             walks.walk(type).assert().isNull()
@@ -289,20 +295,28 @@ abstract class EventLogAccessCases internal constructor() : EventLogRecordCases(
             walks.holds(other).assert().isFalse()
             if (opensOneStorePerContext) {
                 // Another node of the service finds the store its first append created.
-                (createLog() as AccessWalks).holds(type).assert().isTrue()
+                checkNotNull(createLog().accessWalks).holds(type).assert().isTrue()
             }
             walks.replace(type, before = null, after = walk).assert().isTrue()
             walks.walk(type).assert().isEqualTo(walk)
-            walks.afterClaim(type) { it.assert().isEqualTo(walk) }
-            walks.aggregates(type, null, limit = 3).refs.assert().containsExactly(type.ref("tenant", "a-1"))
+            val ref = type.ref("tenant", "a-1")
+            val expectedPosition = checkNotNull(log.positionOf(ref, 1))
+            walks.afterClaim(type) { claimed ->
+                claimed.walk.assert().isEqualTo(walk)
+                claimed.read(ref).toList().map { it.version }.assert().containsExactly(1)
+                claimed.positionOf(ref, 1).assert().isEqualTo(expectedPosition)
+                claimed.aggregates(null, limit = 3).refs.assert().containsExactly(ref)
+            }
+            walks.aggregates(type, null, limit = 3).refs.assert().containsExactly(ref)
         }
 
     @Test
     fun `a log told its node's schema records the walk completed as it creates a type's store, an existing one kept`(): Unit =
         runBlocking {
             val log = createLog()
-            Assumptions.assumeTrue(log is AccessWalks, "This log keeps no walks.")
-            val walks = log as AccessWalks
+            val walks = log.accessWalks
+            Assumptions.assumeTrue(walks != null, "This log keeps no walks.")
+            checkNotNull(walks)
             walks.serve(mapOf(type to "region:string"))
             walks.walk(type).assert().isNull()
             log.append(stream("a-1", 1)).assert().isInstanceOf(AppendOutcome.Committed::class.java)
@@ -313,7 +327,7 @@ abstract class EventLogAccessCases internal constructor() : EventLogRecordCases(
             if (opensOneStorePerContext) {
                 // Another node, of another schema, makes sure of the store the first created: the walk stays.
                 val second = createLog()
-                val secondWalks = second as AccessWalks
+                val secondWalks = checkNotNull(second.accessWalks)
                 secondWalks.serve(mapOf(type to "teams:string[]"))
                 second.append(stream("a-2", 1))
                 secondWalks.walk(type).assert().isEqualTo(AccessWalk.created("region:string"))
@@ -324,14 +338,15 @@ abstract class EventLogAccessCases internal constructor() : EventLogRecordCases(
     fun `a walk is replaced atomically across all fields, once among concurrent first claims`(): Unit =
         runBlocking {
             val log = createLog()
-            Assumptions.assumeTrue(log is AccessWalks, "This log keeps no walks.")
-            val walks = log as AccessWalks
+            val walks = log.accessWalks
+            Assumptions.assumeTrue(walks != null, "This log keeps no walks.")
+            checkNotNull(walks)
             log.append(stream("a-1", 1))
             walks.walk(type).assert().isNull()
             val first = AccessWalk.first("region:string", mapOf(0 to 4L, 1 to 0L))
             walks.replace(type, before = first, after = first.copy(completed = true)).assert().isFalse()
             // Of two nodes where the backend opens one store per context: the store decides the claim.
-            val claimants = writers(log).map { it as AccessWalks }
+            val claimants = writers(log).map { checkNotNull(it.accessWalks) }
             val claims = (1..4).map { async { claimants[it % claimants.size].replace(type, null, first) } }
                 .awaitAll()
             claims.count { it }.assert().isEqualTo(1)
@@ -365,8 +380,9 @@ abstract class EventLogAccessCases internal constructor() : EventLogRecordCases(
     @Test
     fun `replace refuses any stale field of the expected walk`(): Unit = runBlocking {
         val log = createLog()
-        Assumptions.assumeTrue(log is AccessWalks, "This log keeps no walks.")
-        val walks = log as AccessWalks
+        val walks = log.accessWalks
+        Assumptions.assumeTrue(walks != null, "This log keeps no walks.")
+        checkNotNull(walks)
         log.append(stream("a-1", 1))
         val initial = AccessWalk.first("region:string", mapOf(0 to 4L, 1 to 0L))
         walks.replace(type, null, initial).assert().isTrue()

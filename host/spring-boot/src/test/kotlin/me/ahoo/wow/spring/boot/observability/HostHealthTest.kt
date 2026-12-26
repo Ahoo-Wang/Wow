@@ -32,6 +32,7 @@ import me.ahoo.wow.runtime.node.BackendFactory
 import me.ahoo.wow.runtime.node.ContextBackends
 import me.ahoo.wow.runtime.snapshot.SnapshotTargets
 import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
@@ -287,6 +288,8 @@ class HostHealthTest {
         }
 
         private inner class FlakyLog(private val log: EventLog) : EventLog by log {
+            override val accessWalks: AccessWalks? get() = null
+
             override suspend fun head(partition: Int): Long? {
                 checkLog()
                 return log.head(partition)

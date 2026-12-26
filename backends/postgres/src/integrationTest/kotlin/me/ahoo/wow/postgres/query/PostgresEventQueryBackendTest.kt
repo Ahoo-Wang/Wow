@@ -48,7 +48,7 @@ class PostgresEventQueryBackendTest : EventQueryBackendSpec() {
         until: Int,
     ): Boolean {
         PostgresFixture.log(PARTITIONS, type.context, listOf(type.name))
-            .stamp(AccessStamp(ref, access, asOf, epoch = 1, from = from, until = until))
+            .accessWalks.stamp(AccessStamp(ref, access, asOf, epoch = 1, from = from, until = until))
         return true
     }
 

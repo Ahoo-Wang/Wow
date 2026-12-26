@@ -103,11 +103,11 @@ class PostgresCollationTest {
                 log.append(stream(type, tenant, id))
             }
             // By code point, `B` (66) before `_` (95) before `a` (97); ICU's en-US orders `_ a B`.
-            val all = log.aggregates(type, null, 10).refs.map { it.tenantId to it.id }
+            val all = log.accessWalks.aggregates(type, null, 10).refs.map { it.tenantId to it.id }
             all.assert().containsExactly("B" to "x", "B" to "y", "_" to "x", "a" to "x")
             // Page by page, each cursor resumes in the same order.
-            val first = log.aggregates(type, null, 2)
-            val rest = log.aggregates(type, first.next, 10)
+            val first = log.accessWalks.aggregates(type, null, 2)
+            val rest = log.accessWalks.aggregates(type, first.next, 10)
             (first.refs + rest.refs).map { it.tenantId to it.id }.assert().containsExactlyElementsOf(all)
         }
 

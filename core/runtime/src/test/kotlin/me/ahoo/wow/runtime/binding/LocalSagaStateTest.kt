@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.client.CommandRequest
@@ -47,6 +48,7 @@ import me.ahoo.wow.runtime.snapshot.SnapshotTargets
 import me.ahoo.wow.runtime.state.SharedStateOptions
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.access.AccessWalks
+import me.ahoo.wow.spi.access.ClaimedLog
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
@@ -220,8 +222,7 @@ private object SlowReturns : Observer {
 
 /** A log recording each stream read of an aggregate; it keeps stamps and walks, as every store does. */
 private class CountingLog(private val delegate: InMemoryEventLog) :
-    EventLog by delegate,
-    AccessWalks by delegate {
+    EventLog by delegate {
     val streams: MutableList<String> = CopyOnWriteArrayList()
 
     fun reset() = streams.clear()
@@ -231,6 +232,11 @@ private class CountingLog(private val delegate: InMemoryEventLog) :
 
     override fun readEntries(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<LogEntry> =
         delegate.readEntries(ref, fromVersion, toVersion).onEach { streams += "${it.stream.ref}@${it.stream.version}" }
+
+    override val accessWalks: AccessWalks = object : AccessWalks by delegate.accessWalks {
+        override suspend fun <T> afterClaim(type: AggregateType, block: suspend (ClaimedLog) -> T): T =
+            block(ClaimedLog.of(this@CountingLog, this, type, walk(type)))
+    }
 }
 
 /** A snapshot store counting its loads, by aggregate. */

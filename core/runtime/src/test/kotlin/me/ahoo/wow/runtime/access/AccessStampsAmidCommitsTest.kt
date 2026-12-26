@@ -52,7 +52,6 @@ import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessStamps
 import me.ahoo.wow.spi.access.AccessWalk
-import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.log.EventLog
@@ -191,11 +190,11 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
         /** What comes right before the next look. */
         val beforeLook = Meanwhile()
 
-        private val walked = object : EventLog by log, AccessWalks by log {
+        private val walked = object : WalkLog(log) {
             override suspend fun stamp(stamp: AccessStamp): Int {
                 beforeLog.comes()
                 logStamps += "${stamp.ref.id}@${stamp.asOf}"
-                return log.stamp(stamp)
+                return super.stamp(stamp)
             }
 
             override suspend fun positionOf(ref: AggregateRef, version: Int): LogPosition? {
@@ -220,7 +219,14 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
             time = walkTime,
             skips = MaintenanceSkips("office", Work.ACCESS_WALK, { SkipLedger(ledger, 4) }),
         ).also { it.target(type, index) }
-        val stamping = AccessStamping("office", listOf(serves), kernel, { log }, options, walking).subscription
+        val stamping = AccessStamping(
+            "office",
+            listOf(serves),
+            kernel,
+            { log.accessWalks },
+            options,
+            walking
+        ).subscription
         val sink = SinkSubscription(
             SINK,
             type,
@@ -249,7 +255,7 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
             val written = InMemoryEventLog()
             log.read(ref).toList().forEach { written.append(it) }
             val command = Command("c-${++commands}", "r-$commands", ref, Move(department), scope = Scope("alice"))
-            val epoch = if (model === serves) log.walk(ref.type)?.epoch ?: 0 else 0
+            val epoch = if (model === serves) log.accessWalks.walk(ref.type)?.epoch ?: 0 else 0
             Kernel(written, snapshots = snapshots, accessEpochs = { epoch }).execute(model, command)
             val stream = written.read(ref).toList().last()
             log.append(if (bare) stream.copyWith(access = null) else stream)
@@ -372,7 +378,7 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
         /** The walk of [model]'s access schema is completed, before the first stream. */
         suspend fun walkedAs(model: AggregateModel<*>) {
             val walk = AccessWalk.first(AccessSchema.of(model), mapOf(0 to 0L), completed = true)
-            log.replace(type, null, walk).assert().isTrue()
+            log.accessWalks.replace(type, null, walk).assert().isTrue()
         }
 
         /** Both copies of [id]'s history hold [departments], the attributes of its streams in turn. */
@@ -415,7 +421,7 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
             service.index.stamps.assert().containsExactly(listOf("d-1@2"), listOf("d-1@3"), listOf("d-2@2"))
             // Counted once, though stamped twice.
             walked().assert().isEqualTo(2)
-            service.log.walk(type)!!.let {
+            service.log.accessWalks.walk(type)!!.let {
                 it.walked.assert().isEqualTo(2)
                 it.completed.assert().isTrue()
             }
@@ -528,14 +534,14 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
                 }
                 service.walking.maintain().assert().describedAs(lostAt).isFalse()
                 // The page is not recorded: the next run stamps its aggregate again.
-                service.log.walk(type)!!.let {
+                service.log.accessWalks.walk(type)!!.let {
                     it.schema.assert().isEqualTo(AccessSchema.of(raised))
                     it.cursor.assert().describedAs(lostAt).isNull()
                     it.walked.assert().describedAs(lostAt).isEqualTo(0)
                     it.completed.assert().describedAs(lostAt).isFalse()
                 }
                 service.walking.maintain()
-                service.log.walk(type)!!.completed.assert().describedAs(lostAt).isTrue()
+                service.log.accessWalks.walk(type)!!.completed.assert().describedAs(lostAt).isTrue()
                 service.holds("d-1", "sales", "sales", "sales")
             }
         }
@@ -650,7 +656,7 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
                 service.walkSkips("d-1").assert().isTrue()
             }
             service.walking.maintain().assert().isFalse()
-            service.log.walk(type)!!.completed.assert().isTrue()
+            service.log.accessWalks.walk(type)!!.completed.assert().isTrue()
             service.walkSkips("d-1").assert().isTrue()
             service.walking.retry(ref("d-1")).assert().isTrue()
             service.walkSkips("d-1").assert().isFalse()
@@ -677,7 +683,9 @@ class AccessStampsAmidCommitsTest : AccessWalkingFixtures() {
             val service = Service()
             repeat(3) { service.followed("d-1", "sales") }
             service.walkedAs(raised)
-            service.log.stamp(AccessStamp(ref("d-1"), access("eng"), asOf = 3, epoch = 1, from = 1, until = 4))
+            service.log.accessWalks.stamp(
+                AccessStamp(ref("d-1"), access("eng"), asOf = 3, epoch = 1, from = 1, until = 4)
+            )
             service.retries(service.stamping, "d-1")
             service.logStamps.assert().isEmpty()
 

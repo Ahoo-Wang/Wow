@@ -66,7 +66,7 @@ class AccessRevisionWalkTest : AccessWalkingFixtures() {
         val log = InMemoryEventLog()
         unstamped(log, listOf("d-1", "d-2"), "sales", "legal")
         node(log, model, leases = leases).maintain()
-        log.walk(type)!!.completed.assert().isTrue()
+        log.accessWalks.walk(type)!!.completed.assert().isTrue()
         history(log, "d-1").assert().containsExactly(access("legal"), access("legal"))
         log
     }
@@ -75,9 +75,9 @@ class AccessRevisionWalkTest : AccessWalkingFixtures() {
     fun `a derivation changed under the same revision claims no walk, and the history keeps the earlier values`(): Unit =
         runBlocking {
             val log = walkedAsWritten()
-            val before = log.walk(type)
+            val before = log.accessWalks.walk(type)
             node(log, upperCased(revision = 1)).maintain()
-            log.walk(type).assert().isEqualTo(before)
+            log.accessWalks.walk(type).assert().isEqualTo(before)
             history(log, "d-1").assert().containsExactly(access("legal"), access("legal"))
         }
 
@@ -87,7 +87,7 @@ class AccessRevisionWalkTest : AccessWalkingFixtures() {
             val log = walkedAsWritten()
             val raised = upperCased(revision = 2)
             node(log, raised).maintain()
-            log.walk(type)!!.let {
+            log.accessWalks.walk(type)!!.let {
                 it.schema.assert().isEqualTo("department:string;revision=2")
                 it.walked.assert().isEqualTo(2)
                 it.completed.assert().isTrue()
@@ -110,12 +110,12 @@ class AccessRevisionWalkTest : AccessWalkingFixtures() {
                 later.maintain()
                 earlier.maintain()
             }
-            log.walk(type)!!.schema.assert().isEqualTo("department:string")
+            log.accessWalks.walk(type)!!.schema.assert().isEqualTo("department:string")
             history(log, "d-1").assert().containsExactly(access("legal"), access("legal"))
 
             earlier.stop()
             later.maintain()
-            log.walk(type)!!.let {
+            log.accessWalks.walk(type)!!.let {
                 it.schema.assert().isEqualTo("department:string;revision=2")
                 it.completed.assert().isTrue()
             }
@@ -129,22 +129,22 @@ class AccessRevisionWalkTest : AccessWalkingFixtures() {
                 val leases = InMemoryLeaseStore()
                 val log = walkedAsWritten(leases)
                 val schema = AccessSchema.of(upperCased(revision = 2))
-                val current = checkNotNull(log.walk(type))
+                val current = checkNotNull(log.accessWalks.walk(type))
                 val before = current.claimed(schema, mapOf(0 to 4L), completed = completed)
-                log.replace(type, current, before).assert().isTrue()
+                log.accessWalks.replace(type, current, before).assert().isTrue()
                 val earlier = node(log, upperCased(revision = 2), "n-2", leases)
                 earlier.enter(noHeartbeats)
 
                 val raised = node(log, upperCased(revision = 3), "n-3", leases)
                 raised.enter(noHeartbeats)
                 raised.maintain()
-                log.walk(type)!!.schema.assert().isEqualTo(schema)
+                log.accessWalks.walk(type)!!.schema.assert().isEqualTo(schema)
                 raised.pending(type).assert().isTrue()
 
                 earlier.stop()
                 raised.maintain()
                 raised.pending(type).assert().isFalse()
-                log.walk(type)!!.let {
+                log.accessWalks.walk(type)!!.let {
                     it.schema.assert().isEqualTo("department:string;revision=3")
                     it.walked.assert().isEqualTo(2)
                     it.completed.assert().isTrue()
@@ -168,12 +168,12 @@ class AccessRevisionWalkTest : AccessWalkingFixtures() {
             val rolledBack = node(log, model, "n-3", leases)
             rolledBack.enter(noHeartbeats)
             rolledBack.maintain()
-            log.walk(type)!!.schema.assert().isEqualTo("department:string;revision=2")
+            log.accessWalks.walk(type)!!.schema.assert().isEqualTo("department:string;revision=2")
             history(log, "d-1").assert().containsExactly(access("LEGAL"), access("LEGAL"))
 
             later.stop()
             rolledBack.maintain()
-            log.walk(type)!!.let {
+            log.accessWalks.walk(type)!!.let {
                 it.schema.assert().isEqualTo("department:string")
                 it.completed.assert().isTrue()
             }
@@ -222,7 +222,7 @@ class AccessRevisionWalkTest : AccessWalkingFixtures() {
 
             // Sink failure must fail closed: walk does not complete or advance its cursor.
             assertThrows<StorageUnavailableException> { walking.maintain() }
-            log.walk(type)!!.let {
+            log.accessWalks.walk(type)!!.let {
                 it.completed.assert().isFalse()
                 it.walked.assert().isEqualTo(0)
             }
@@ -231,7 +231,7 @@ class AccessRevisionWalkTest : AccessWalkingFixtures() {
             // Once the sink recovers, the next run pushes all re-stamped records and completes the walk.
             failSink = false
             walking.maintain()
-            log.walk(type)!!.let {
+            log.accessWalks.walk(type)!!.let {
                 it.schema.assert().isEqualTo("department:string;revision=2")
                 it.walked.assert().isEqualTo(2)
                 it.completed.assert().isTrue()

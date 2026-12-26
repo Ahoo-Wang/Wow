@@ -35,8 +35,6 @@ import me.ahoo.wow.runtime.timer.TestClock
 import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessWalk
-import me.ahoo.wow.spi.access.AccessWalks
-import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.subscription.Lease
 import me.ahoo.wow.spi.subscription.LeaseGroup
@@ -58,20 +56,19 @@ import kotlin.time.Duration.Companion.seconds
 class AccessWalkLeaseTest : AccessWalkingFixtures() {
     /** [log], recording what [node] stamps and the progress it records for the walk. */
     private class Recorded(
-        val log: InMemoryEventLog,
+        log: InMemoryEventLog,
         private val node: String,
         private val calls: MutableList<String>,
         private val recorded: () -> Unit = {},
-    ) : EventLog by log,
-        AccessWalks by log {
+    ) : WalkLog(log) {
         override suspend fun stamp(stamp: AccessStamp): Int =
-            log.stamp(stamp).also { calls += "$node stamped ${stamp.ref.id}" }
+            super.stamp(stamp).also { calls += "$node stamped ${stamp.ref.id}" }
 
         override suspend fun stampAll(stamps: List<AccessStamp>): Int =
-            log.stampAll(stamps).also { stamps.forEach { calls += "$node stamped ${it.ref.id}" } }
+            super.stampAll(stamps).also { stamps.forEach { calls += "$node stamped ${it.ref.id}" } }
 
         override suspend fun replace(type: AggregateType, before: AccessWalk?, after: AccessWalk): Boolean =
-            log.replace(type, before, after).also {
+            super.replace(type, before, after).also {
                 if (before != null && after.epoch == before.epoch && after.crossings == before.crossings) {
                     calls += "$node recorded ${after.walked}"
                     recorded()
@@ -81,8 +78,7 @@ class AccessWalkLeaseTest : AccessWalkingFixtures() {
 
     /** [Recorded], whose history reads the log store refuses (`StorageBusyException`), as its bulkhead does. */
     private class Refusing(log: InMemoryEventLog, node: String, calls: MutableList<String>) :
-        EventLog by Recorded(log, node, calls),
-        AccessWalks by Recorded(log, node, calls) {
+        WalkLog(Recorded(log, node, calls)) {
         override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
             flow { throw StorageBusyException("The log store's query bulkhead is full.") }
     }
@@ -149,7 +145,7 @@ class AccessWalkLeaseTest : AccessWalkingFixtures() {
         leases.lost = true
         run.join()
         calls.assert().containsExactly("n-1 stamped d-1")
-        log.walk(type)!!.walked.assert().isEqualTo(0)
+        log.accessWalks.walk(type)!!.walked.assert().isEqualTo(0)
     }
 
     @Test
@@ -175,7 +171,7 @@ class AccessWalkLeaseTest : AccessWalkingFixtures() {
             leases.lost = true
             walking.maintain().assert().isFalse()
             calls.assert().isEmpty()
-            log.walk(type)!!.walked.assert().isEqualTo(0)
+            log.accessWalks.walk(type)!!.walked.assert().isEqualTo(0)
         }
 
     @Test
@@ -206,7 +202,7 @@ class AccessWalkLeaseTest : AccessWalkingFixtures() {
             )
             walking.maintain().assert().isFalse()
             calls.assert().containsExactly("n-1 stamped d-1", "n-1 recorded 1")
-            log.walk(type)!!.completed.assert().isFalse()
+            log.accessWalks.walk(type)!!.completed.assert().isFalse()
         }
 
     @Test
@@ -286,13 +282,13 @@ class AccessWalkLeaseTest : AccessWalkingFixtures() {
             val reachedAdvance = CompletableDeferred<Unit>()
             val releaseAdvance = CompletableDeferred<Unit>()
 
-            val stalled = object : EventLog by log, AccessWalks by log {
+            val stalled = object : WalkLog(log) {
                 override suspend fun replace(type: AggregateType, before: AccessWalk?, after: AccessWalk): Boolean {
                     if (before != null && after.epoch == before.epoch && after.crossings == before.crossings) {
                         reachedAdvance.complete(Unit)
                         releaseAdvance.await()
                     }
-                    return log.replace(type, before, after)
+                    return super.replace(type, before, after)
                 }
             }
             val stalledNode = AccessWalking(
@@ -315,7 +311,7 @@ class AccessWalkLeaseTest : AccessWalkingFixtures() {
                 }
             }
             withTimeout(10.seconds) { reachedAdvance.await() }
-            log.walk(type)!!.completed.assert().isFalse()
+            log.accessWalks.walk(type)!!.completed.assert().isFalse()
 
             clock.advance(options.leaseTtl + 1.milliseconds)
             val taking = AccessWalking(
@@ -330,7 +326,7 @@ class AccessWalkLeaseTest : AccessWalkingFixtures() {
                 time = walkTime,
             )
             withTimeout(10.seconds) { while (taking.maintain()) continue }
-            val completed = log.walk(type)!!
+            val completed = log.accessWalks.walk(type)!!
             completed.completed.assert().isTrue()
             completed.walked.assert().isEqualTo(4)
             completed.cursor.assert().isNotNull()
@@ -338,7 +334,7 @@ class AccessWalkLeaseTest : AccessWalkingFixtures() {
             releaseAdvance.complete(Unit)
             withTimeout(10.seconds) { finished.await() }.assert().isFalse()
 
-            val after = log.walk(type)!!
+            val after = log.accessWalks.walk(type)!!
             after.completed.assert().isTrue()
             after.walked.assert().isEqualTo(4)
             after.cursor.assert().isEqualTo(completed.cursor)
@@ -356,13 +352,13 @@ class AccessWalkLeaseTest : AccessWalkingFixtures() {
             val reachedAdvance = CompletableDeferred<Unit>()
             val releaseAdvance = CompletableDeferred<Unit>()
 
-            val stalled = object : EventLog by log, AccessWalks by log {
+            val stalled = object : WalkLog(log) {
                 override suspend fun replace(type: AggregateType, before: AccessWalk?, after: AccessWalk): Boolean {
                     if (before != null && after.epoch == before.epoch && after.crossings == before.crossings) {
                         reachedAdvance.complete(Unit)
                         releaseAdvance.await()
                     }
-                    return log.replace(type, before, after)
+                    return super.replace(type, before, after)
                 }
             }
             val stalledNode = AccessWalking(
@@ -387,16 +383,16 @@ class AccessWalkLeaseTest : AccessWalkingFixtures() {
             withTimeout(10.seconds) { reachedAdvance.await() }
 
             clock.advance(options.leaseTtl + 1.milliseconds)
-            val current = log.walk(type)!!
-            val page2 = log.aggregates(type, null, limit = 3)
-            log.replace(type, current, current.copy(cursor = page2.next, walked = 3, completed = false))
+            val current = log.accessWalks.walk(type)!!
+            val page2 = log.accessWalks.aggregates(type, null, limit = 3)
+            log.accessWalks.replace(type, current, current.copy(cursor = page2.next, walked = 3, completed = false))
                 .assert().isTrue()
-            val partway = log.walk(type)!!
+            val partway = log.accessWalks.walk(type)!!
 
             releaseAdvance.complete(Unit)
             withTimeout(10.seconds) { finished.await() }.assert().isFalse()
 
-            log.walk(type).assert().isEqualTo(partway)
+            log.accessWalks.walk(type).assert().isEqualTo(partway)
             stalledNode.ownWalk(type).assert().isEqualTo(partway)
             walkJob.cancel()
         }
@@ -410,8 +406,8 @@ class AccessWalkLeaseTest : AccessWalkingFixtures() {
             val backing1 = InMemoryLeaseStore()
             val completingOnAcquire = object : LeaseStore by backing1 {
                 override suspend fun acquire(group: LeaseGroup, partition: Int, owner: String, ttl: Duration): Lease? {
-                    val existing = log1.walk(type)!!
-                    log1.replace(type, existing, existing.copy(cursor = null, walked = 2, completed = true))
+                    val existing = log1.accessWalks.walk(type)!!
+                    log1.accessWalks.replace(type, existing, existing.copy(cursor = null, walked = 2, completed = true))
                     return backing1.acquire(group, partition, owner, ttl)
                 }
             }
@@ -428,8 +424,8 @@ class AccessWalkLeaseTest : AccessWalkingFixtures() {
             val backing2 = InMemoryLeaseStore()
             val changingSchemaOnAcquire = object : LeaseStore by backing2 {
                 override suspend fun acquire(group: LeaseGroup, partition: Int, owner: String, ttl: Duration): Lease? {
-                    val existing = log2.walk(type)!!
-                    log2.replace(type, existing, existing.claimed("other", existing.heads))
+                    val existing = log2.accessWalks.walk(type)!!
+                    log2.accessWalks.replace(type, existing, existing.claimed("other", existing.heads))
                     return backing2.acquire(group, partition, owner, ttl)
                 }
             }
@@ -443,9 +439,9 @@ class AccessWalkLeaseTest : AccessWalkingFixtures() {
             val log3 = InMemoryEventLog()
             unstamped(log3, listOf("d-1"), "sales")
             var hideWalk = false
-            val disappearing = object : EventLog by log3, AccessWalks by log3 {
+            val disappearing = object : WalkLog(log3) {
                 override suspend fun walk(type: AggregateType): AccessWalk? =
-                    if (hideWalk) null else log3.walk(type)
+                    if (hideWalk) null else super.walk(type)
             }
             val backing3 = InMemoryLeaseStore()
             val hidingOnAcquire = object : LeaseStore by backing3 {

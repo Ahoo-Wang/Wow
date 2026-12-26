@@ -28,6 +28,7 @@ import me.ahoo.wow.spi.access.AccessStamps
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.access.AggregatePage
+import me.ahoo.wow.spi.access.ClaimedLog
 import me.ahoo.wow.spi.log.AggregateTail
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendConcurrency
@@ -94,7 +95,6 @@ class PostgresEventLog(
     /** Its settings: how its tails poll, and how it manages its tables. */
     options: PostgresEventLogOptions = PostgresEventLogOptions(),
 ) : EventLog,
-    AccessWalks,
     AppendConcurrency {
     private val ddl = options.ddl
 
@@ -141,6 +141,9 @@ class PostgresEventLog(
 
     /** The access attributes: the stamps of the streams, the pages of aggregates, and the access walks. */
     private val logAccess = PostgresLogAccess(dataSource, dispatcher, context, catalog, tables)
+
+    /** The walk and stamp capability of this log, stored once so callers observe a single instance. */
+    override val accessWalks: AccessWalks = Walks()
 
     /**
      * Creates the partition counters and the registry when missing; refuses a different partition count, missing or
@@ -255,36 +258,39 @@ class PostgresEventLog(
     override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
         aggregateReads.read(ref, fromVersion, toVersion)
 
-    @InternalWowApi
-    override suspend fun stamp(stamp: AccessStamp): Int = logAccess.stamp(stamp)
+    private inner class Walks : AccessWalks {
+        override suspend fun stamp(stamp: AccessStamp): Int = logAccess.stamp(stamp)
 
-    override suspend fun aggregates(type: AggregateType, after: String?, limit: Int): AggregatePage =
-        logAccess.aggregates(type, after, limit)
+        override suspend fun aggregates(type: AggregateType, after: String?, limit: Int): AggregatePage =
+            logAccess.aggregates(type, after, limit)
 
-    /**
-     * One statement of the stamps of distinct streams ([PostgresEventLogTables] `stampRows`), autocommitted, per
-     * aggregate type; stamps that overlap are written one at a time, so the later version of two wins. MongoDB's log
-     * writes overlapping stamps in its one bulk write instead, each update guarded by the version it stamps: both leave
-     * the later version's attributes.
-     */
-    @InternalWowApi
-    override suspend fun stampAll(stamps: List<AccessStamp>): Int {
-        val ranges = stamps.filter { it.from < it.until }
-        if (!AccessStamps.disjoint(ranges)) {
-            return super.stampAll(ranges)
+        /**
+         * One statement of the stamps of distinct streams ([PostgresEventLogTables] `stampRows`), autocommitted, per
+         * aggregate type; stamps that overlap are written one at a time, so the later version of two wins. MongoDB's
+         * log writes overlapping stamps in its one bulk write instead, each update guarded by the version it stamps:
+         * both leave the later version's attributes.
+         */
+        override suspend fun stampAll(stamps: List<AccessStamp>): Int {
+            val ranges = stamps.filter { it.from < it.until }
+            if (!AccessStamps.disjoint(ranges)) {
+                return super.stampAll(ranges)
+            }
+            return logAccess.stampAll(ranges)
         }
-        return logAccess.stampAll(ranges)
-    }
 
-    override suspend fun holds(type: AggregateType): Boolean = logAccess.holds(type)
+        override suspend fun holds(type: AggregateType): Boolean = logAccess.holds(type)
 
-    override suspend fun walk(type: AggregateType): AccessWalk? = logAccess.walk(type)
+        override suspend fun walk(type: AggregateType): AccessWalk? = logAccess.walk(type)
 
-    override suspend fun replace(type: AggregateType, before: AccessWalk?, after: AccessWalk): Boolean =
-        logAccess.replace(type, before, after)
+        override suspend fun replace(type: AggregateType, before: AccessWalk?, after: AccessWalk): Boolean =
+            logAccess.replace(type, before, after)
 
-    override fun serve(schemas: Map<AggregateType, String>) {
-        catalog.served = schemas.filterKeys { it.context == context }.mapKeys { (type, _) -> type.name }
+        override fun serve(schemas: Map<AggregateType, String>) {
+            catalog.served = schemas.filterKeys { it.context == context }.mapKeys { (type, _) -> type.name }
+        }
+
+        override suspend fun <T> afterClaim(type: AggregateType, block: suspend (ClaimedLog) -> T): T =
+            block(ClaimedLog.of(this@PostgresEventLog, this, type, walk(type)))
     }
 
     override suspend fun readTail(ref: AggregateRef, fromVersion: Int, earlier: Int): AggregateTail =

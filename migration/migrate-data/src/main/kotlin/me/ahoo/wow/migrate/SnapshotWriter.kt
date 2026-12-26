@@ -34,7 +34,6 @@ import me.ahoo.wow.spi.access.AccessStamps
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AccessWalk.Companion.IMPORTING
-import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import java.util.concurrent.atomic.AtomicLong
@@ -476,7 +475,7 @@ internal class SnapshotWriter(
     }
 
     private suspend fun recordWalk(type: AggregateType, walked: Long) {
-        val walks = logOf(type.context) as? AccessWalks ?: return
+        val walks = logOf(type.context)?.accessWalks ?: return
         if (!walks.holds(type)) {
             return
         }
@@ -509,7 +508,7 @@ internal class SnapshotWriter(
      * schema, or `0` when another access schema owns the walk (never stamping at a foreign schema's epoch).
      */
     private suspend fun stampEpochOf(log: EventLog, model: AggregateModel<*>): Int {
-        val walks = log as? AccessWalks ?: return 0
+        val walks = log.accessWalks ?: return 0
         val current = walks.walk(model.type) ?: return 1
         return when (current.schema) {
             IMPORTING -> current.epoch + 1
@@ -530,7 +529,7 @@ internal class SnapshotWriter(
         val kernel = Kernel(log, codec)
 
         /** Where the log's history is stamped; none for a log that keeps no access attributes. */
-        val stamps: AccessStamps? = log as? AccessStamps
+        val stamps: AccessStamps? = log.accessWalks
     }
 
     private fun progressOf(

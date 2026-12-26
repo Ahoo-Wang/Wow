@@ -38,7 +38,7 @@ import me.ahoo.wow.runtime.ledger.UnreplayableHistoryException
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessWalk
-import me.ahoo.wow.spi.access.AccessWalks
+import me.ahoo.wow.spi.access.ClaimedLog
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.observation.ObservedEvent
@@ -108,17 +108,17 @@ class AccessEpochFenceTest : AccessWalkingFixtures() {
             unstamped(log, listOf("d-1"), "sales")
 
             val replaceCalls = AtomicInteger()
-            val counted = object : EventLog by log, AccessWalks by log {
+            val counted = object : WalkLog(log) {
                 override suspend fun replace(type: AggregateType, before: AccessWalk?, after: AccessWalk): Boolean {
                     replaceCalls.incrementAndGet()
-                    return log.replace(type, before, after)
+                    return super.replace(type, before, after)
                 }
             }
 
             val oldNode = walkingNode("old-1", model, counted, leases)
             oldNode.enter(noHeartbeats)
             oldNode.maintain().assert().isFalse()
-            log.walk(type)!!.let {
+            log.accessWalks.walk(type)!!.let {
                 it.completed.assert().isTrue()
                 it.crossings.assert().isEqualTo(0)
             }
@@ -128,7 +128,7 @@ class AccessEpochFenceTest : AccessWalkingFixtures() {
             replaceCalls.set(0)
             newNode.enter(noHeartbeats)
             replaceCalls.get().assert().isEqualTo(1)
-            log.walk(type)!!.crossings.assert().isEqualTo(1)
+            log.accessWalks.walk(type)!!.crossings.assert().isEqualTo(1)
 
             // Repeated maintenance ticks from BOTH nodes while co-deployed perform ZERO further replace CAS writes.
             repeat(5) {
@@ -136,12 +136,12 @@ class AccessEpochFenceTest : AccessWalkingFixtures() {
                 newNode.maintain().assert().isFalse()
             }
             replaceCalls.get().assert().isEqualTo(1)
-            log.walk(type)!!.crossings.assert().isEqualTo(1)
+            log.accessWalks.walk(type)!!.crossings.assert().isEqualTo(1)
 
             // A second new node booting still bumps crossings once on startup to break any in-flight seal.
             walkingNode("new-2", accessRev2Model, counted, leases).enter(noHeartbeats)
             replaceCalls.get().assert().isEqualTo(2)
-            log.walk(type)!!.crossings.assert().isEqualTo(2)
+            log.accessWalks.walk(type)!!.crossings.assert().isEqualTo(2)
         }
 
     @Test
@@ -149,14 +149,14 @@ class AccessEpochFenceTest : AccessWalkingFixtures() {
         runBlocking {
             val backing = InMemoryEventLog()
             var seenInBlock: String? = null
-            val contextLog = object : EventLog by backing, AccessWalks by backing {
-                override suspend fun <T> afterClaim(type: AggregateType, block: suspend (AccessWalk?) -> T): T =
+            val contextLog = object : WalkLog(backing) {
+                override suspend fun <T> afterClaim(type: AggregateType, block: suspend (ClaimedLog) -> T): T =
                     withContext(MarkerElement("causal-session")) {
-                        block(backing.walk(type))
+                        super.afterClaim(type, block)
                     }
             }
             val activity = StoreActivity(StoreActivity.LOG, "office")
-            val tracked = trackedLog(contextLog, activity) as AccessWalks
+            val tracked = checkNotNull(trackedLog(contextLog, activity).accessWalks)
             val result = tracked.afterClaim(type) { _ ->
                 seenInBlock = currentCoroutineContext()[MarkerElement]?.id
                 42
@@ -192,24 +192,26 @@ class AccessEpochFenceTest : AccessWalkingFixtures() {
             val ref = type.ref("tenant", "d-1")
             val stamps = AtomicInteger()
             var moveClaim = false
-            val hooked = object : EventLog by backing, AccessWalks by backing {
+            val hooked = object : WalkLog(backing) {
                 override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
                     backing.read(ref, fromVersion, toVersion).onCompletion {
                         if (moveClaim) {
                             moveClaim = false
-                            val current = checkNotNull(backing.walk(type))
-                            backing.replace(
+                            val current = checkNotNull(backing.accessWalks.walk(type))
+                            backing.accessWalks.replace(
                                 type,
                                 current,
                                 current.claimed(AccessSchema.of(accessRev2Model), current.heads)
                             )
-                            backing.stamp(AccessStamp(ref, access("SALES"), asOf = 1, epoch = 2, from = 1, until = 2))
+                            backing.accessWalks.stamp(
+                                AccessStamp(ref, access("SALES"), asOf = 1, epoch = 2, from = 1, until = 2),
+                            )
                         }
                     }
 
                 override suspend fun stamp(stamp: AccessStamp): Int {
                     stamps.incrementAndGet()
-                    return backing.stamp(stamp)
+                    return super.stamp(stamp)
                 }
             }
             val walker = walkingNode("old-1", model, hooked, leases)
@@ -230,8 +232,13 @@ class AccessEpochFenceTest : AccessWalkingFixtures() {
             val leases = InMemoryLeaseStore()
             unstamped(log, listOf("d-1"), "sales")
             val ref = type.ref("tenant", "d-1")
-            log.stamp(AccessStamp(ref, access("sales"), asOf = 1, epoch = 0, from = 1, until = 2)).assert().isEqualTo(1)
-            log.replace(type, null, AccessWalk.first(AccessSchema.of(model), mapOf(0 to 1L), completed = true))
+            log.accessWalks.stamp(AccessStamp(ref, access("sales"), asOf = 1, epoch = 0, from = 1, until = 2))
+                .assert().isEqualTo(1)
+            log.accessWalks.replace(
+                type,
+                null,
+                AccessWalk.first(AccessSchema.of(model), mapOf(0 to 1L), completed = true)
+            )
                 .assert().isTrue()
             val walker = walkingNode("n-1", model, log, leases)
             walker.enter(noHeartbeats)
@@ -244,7 +251,7 @@ class AccessEpochFenceTest : AccessWalkingFixtures() {
         runBlocking {
             val backing = InMemoryEventLog()
             val activity = StoreActivity(StoreActivity.LOG, "office")
-            val tracked = trackedLog(backing, activity) as AccessWalks
+            val tracked = checkNotNull(trackedLog(backing, activity).accessWalks)
             assertThrows<StorageUnavailableException> {
                 tracked.afterClaim(type) { throw StorageUnavailableException("Target sink is down.") }
             }
@@ -275,7 +282,11 @@ class AccessEpochFenceTest : AccessWalkingFixtures() {
                 time = clock,
             )
             walker.enter(noHeartbeats)
-            log.replace(type, null, AccessWalk.first(AccessSchema.of(model), mapOf(0 to 1L), completed = true))
+            log.accessWalks.replace(
+                type,
+                null,
+                AccessWalk.first(AccessSchema.of(model), mapOf(0 to 1L), completed = true)
+            )
                 .assert().isTrue()
 
             // Park d-1 in the skip ledger via a simulated domain failure.

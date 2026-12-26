@@ -16,8 +16,7 @@ package me.ahoo.wow.runtime.access
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
-import me.ahoo.wow.spi.access.AccessStamp
-import me.ahoo.wow.spi.access.AccessStamps
+import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.log.EventLog
 import org.junit.jupiter.api.Test
 
@@ -28,12 +27,9 @@ import org.junit.jupiter.api.Test
 class AccessCapabilitiesTest {
     private val cart = AggregateType("shop", "cart")
 
-    /** Every port of a log, neither access capability: a log written outside Wow. */
-    private val plain: EventLog = object : EventLog by InMemoryEventLog(1) {}
-
-    /** A log that stamps but does not walk. */
-    private val stampsOnly: EventLog = object : EventLog by InMemoryEventLog(1), AccessStamps {
-        override suspend fun stamp(stamp: AccessStamp) = 0
+    /** Every port of a log, no access capability: a log written outside Wow. */
+    private val plain: EventLog = object : EventLog by InMemoryEventLog(1) {
+        override val accessWalks: AccessWalks? get() = null
     }
 
     /** Wow's own log: it stamps and walks. */
@@ -54,8 +50,7 @@ class AccessCapabilitiesTest {
     fun `events served from the log need a log that stamps and walks`() {
         refusals(wow, EventsSource.Log).assert().isEmpty()
         refusals(plain, EventsSource.Log).single().assert()
-            .contains("shop.cart", "its log on the store 'outside'", "no AccessStamps")
-        refusals(stampsOnly, EventsSource.Log).single().assert().contains("no AccessWalks")
+            .contains("shop.cart", "its log on the store 'outside'", "no AccessWalks")
     }
 
     @Test

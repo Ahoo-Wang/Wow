@@ -31,7 +31,6 @@ import me.ahoo.wow.mongo.log.MongoEventLog
 import me.ahoo.wow.postgres.PostgresEventLog
 import me.ahoo.wow.runtime.access.AccessStampOptions
 import me.ahoo.wow.runtime.access.AccessWalking
-import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.tck.containers.WowContainers
@@ -108,7 +107,7 @@ abstract class AccessRevisionWalkSpec {
             }
         }
         walking(log, asWritten).maintain()
-        checkNotNull((log as AccessWalks).walk(type)).completed.assert().isTrue()
+        checkNotNull(checkNotNull(log.accessWalks).walk(type)).completed.assert().isTrue()
         departments(log, "d-1").assert().containsExactly("legal", "legal")
         return log
     }
@@ -117,7 +116,7 @@ abstract class AccessRevisionWalkSpec {
     fun `a derivation changed under the same revision claims no walk, and the history keeps the earlier values`(): Unit =
         runBlocking {
             val log = walkedAsWritten()
-            val walks = log as AccessWalks
+            val walks = checkNotNull(log.accessWalks)
             val before = walks.walk(type)
             walking(log, model(revision = 1) { it.department?.uppercase() }).maintain()
             walks.walk(type).assert().isEqualTo(before)
@@ -129,7 +128,7 @@ abstract class AccessRevisionWalkSpec {
         runBlocking {
             val log = walkedAsWritten()
             walking(log, model(revision = 2) { it.department?.uppercase() }).maintain()
-            checkNotNull((log as AccessWalks).walk(type)).let {
+            checkNotNull(checkNotNull(log.accessWalks).walk(type)).let {
                 it.schema.assert().isEqualTo("department:string;revision=2")
                 it.walked.assert().isEqualTo(2)
                 it.completed.assert().isTrue()

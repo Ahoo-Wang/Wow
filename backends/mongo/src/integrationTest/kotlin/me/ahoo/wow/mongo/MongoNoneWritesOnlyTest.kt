@@ -106,7 +106,7 @@ class MongoNoneWritesOnlyTest {
             CountedMongo.since(mark).filterNot { it.collection == MongoFormat.COLLECTION }.assert().isEmpty()
 
             val starting = MongoEventLog(counted, database, context, 1, options = MongoEventLogOptions(ddl = Ddl.NONE))
-            starting.serve(mapOf(type to "schema"))
+            starting.accessWalks.serve(mapOf(type to "schema"))
             val started = CountedMongo.commandsOf { starting.createSchema() }.second
             started.filter { it.name == LIST_INDEXES }.assert().isEmpty()
             // Its one read of the registry is its partition count's: no type's record is read.

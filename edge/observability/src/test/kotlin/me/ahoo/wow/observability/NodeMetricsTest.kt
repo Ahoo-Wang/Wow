@@ -37,6 +37,7 @@ import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AccessWalks
+import me.ahoo.wow.spi.access.ClaimedLog
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.log.EventLog
@@ -73,24 +74,26 @@ class NodeMetricsTest {
         val ledger = opened.ledger
         val log = opened.log
         // Still the log whose aggregates the node walks: a log that is not leaves the access walk undone.
-        val walks = log as AccessWalks
+        val walks = checkNotNull(log.accessWalks)
         opened.copyWith(
-            log = object : EventLog by log, AccessWalks by walks {
+            log = object : EventLog by log {
                 override suspend fun heads(partitions: Collection<Int>): Map<Int, Long?> {
                     check(!headsDown) { "The log is unreachable." }
                     return log.heads(partitions)
                 }
 
-                override suspend fun walk(type: AggregateType): AccessWalk? = foreign ?: walks.walk(type)
+                override val accessWalks: AccessWalks = object : AccessWalks by walks {
+                    override suspend fun walk(type: AggregateType): AccessWalk? = foreign ?: walks.walk(type)
 
-                override suspend fun replace(
-                    type: AggregateType,
-                    before: AccessWalk?,
-                    after: AccessWalk,
-                ): Boolean = foreign == null && walks.replace(type, before, after)
+                    override suspend fun replace(
+                        type: AggregateType,
+                        before: AccessWalk?,
+                        after: AccessWalk,
+                    ): Boolean = foreign == null && walks.replace(type, before, after)
 
-                override suspend fun <T> afterClaim(type: AggregateType, block: suspend (AccessWalk?) -> T): T =
-                    block(walk(type))
+                    override suspend fun <T> afterClaim(type: AggregateType, block: suspend (ClaimedLog) -> T): T =
+                        block(ClaimedLog.of(log, this, type, walk(type)))
+                }
             },
             ledger = object : FailureLedger by ledger {
                 override suspend fun list(

@@ -115,8 +115,9 @@ internal object HostDatasets {
             val context = service?.contexts?.get(type.context) ?: return@AggregateLogPresence false
             if (context.models.none { it.type == type }) return@AggregateLogPresence false
             val log = context.backends.groups.firstOrNull { type in it.types }?.log ?: context.backends.log
-            if (log is AccessWalks) {
-                log.aggregates(type, after = null, limit = 1).refs.isNotEmpty()
+            val walks = log.accessWalks
+            if (walks != null) {
+                walks.aggregates(type, after = null, limit = 1).refs.isNotEmpty()
             } else {
                 log.heads((0 until log.partitions).toList()).values.any { it != null }
             }

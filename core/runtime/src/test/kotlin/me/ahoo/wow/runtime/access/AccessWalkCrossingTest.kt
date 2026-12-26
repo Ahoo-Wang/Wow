@@ -23,9 +23,7 @@ import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.access.AccessWalk
-import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.access.AggregatePage
-import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.Test
@@ -62,7 +60,7 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
             val walking = walking(log, leases)
 
             walking.maintain().assert().isFalse()
-            log.walk(type)!!.let {
+            log.accessWalks.walk(type)!!.let {
                 it.completed.assert().isTrue()
                 it.walked.assert().isEqualTo(2L)
             }
@@ -74,13 +72,13 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
             walking.maintain().assert().isFalse()
             // From the crossing until the second walk completes, pending() is true (driving wow.access.walk.pending = 1).
             walking.pending(type).assert().isTrue()
-            log.walk(type)!!.walked.assert().isEqualTo(2L)
+            log.accessWalks.walk(type)!!.walked.assert().isEqualTo(2L)
 
             // Once the older node leaves, the next run re-claims over the new heads and walks all 3 aggregates.
             leases.leave("service", "n-0", members)
             walking.maintain().assert().isFalse()
             walking.pending(type).assert().isFalse()
-            log.walk(type)!!.let {
+            log.accessWalks.walk(type)!!.let {
                 it.schema.assert().isEqualTo(schema)
                 it.completed.assert().isTrue()
                 it.walked.assert().isEqualTo(3L)
@@ -96,9 +94,9 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
             val time = TestTimeSource()
             unstamped(log, listOf("d-1", "d-2", "d-3"), "sales")
             // A run walks a page of one aggregate, then its deadline passed.
-            val stepping = object : EventLog by log, AccessWalks by log {
+            val stepping = object : WalkLog(log) {
                 override suspend fun aggregates(type: AggregateType, after: String?, limit: Int): AggregatePage =
-                    log.aggregates(type, after, limit).also { time += 2.seconds }
+                    super.aggregates(type, after, limit).also { time += 2.seconds }
             }
             fun node(id: String) = AccessWalking(
                 "office",
@@ -115,21 +113,21 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
 
             val staying = node("n-1")
             staying.maintain().assert().isTrue()
-            val crossed = log.walk(type)!!
+            val crossed = log.accessWalks.walk(type)!!
 
             // While the walk is under way, an older node joins, appends an aggregate it has passed, is seen, and leaves.
             leases.olderNode()
             unstamped(log, listOf("d-0"), "hr")
             staying.maintain().assert().isTrue()
             leases.leave("service", "n-0", members)
-            log.walk(type)!!.let {
+            log.accessWalks.walk(type)!!.let {
                 it.heads.assert().isEqualTo(crossed.heads)
                 it.completed.assert().isFalse()
             }
 
             // The next run claims it again, over the heads by now, with an aggregate of the first left to walk.
             staying.maintain().assert().isTrue()
-            log.walk(type)!!.let {
+            log.accessWalks.walk(type)!!.let {
                 it.schema.assert().isEqualTo(schema)
                 it.heads.assert().isNotEqualTo(crossed.heads)
                 it.walked.assert().isEqualTo(1L)
@@ -142,7 +140,7 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
             val successor = node("n-2")
             repeat(4) { successor.maintain() }
             successor.pending(type).assert().isFalse()
-            log.walk(type)!!.let {
+            log.accessWalks.walk(type)!!.let {
                 it.completed.assert().isTrue()
                 it.walked.assert().isEqualTo(4L)
             }
@@ -159,13 +157,13 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
             unstamped(log, ids, "sales")
             var ended = 0
             // A run walks a page of one aggregate, then its deadline passed.
-            val stepping = object : EventLog by log, AccessWalks by log {
+            val stepping = object : WalkLog(log) {
                 override suspend fun aggregates(type: AggregateType, after: String?, limit: Int): AggregatePage =
-                    log.aggregates(type, after, limit).also { time += 2.seconds }
+                    super.aggregates(type, after, limit).also { time += 2.seconds }
 
                 override suspend fun replace(type: AggregateType, before: AccessWalk?, after: AccessWalk): Boolean {
                     if (before != null && after.completed && !before.completed) ended++
-                    return log.replace(type, before, after)
+                    return super.replace(type, before, after)
                 }
             }
             val walking = walkingOf(
@@ -175,7 +173,7 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
                 time,
             )
             walking.maintain().assert().isTrue()
-            log.walk(type)!!.walked.assert().isEqualTo(1L)
+            log.accessWalks.walk(type)!!.walked.assert().isEqualTo(1L)
 
             // It comes for one run and is gone for the next: the walk starts over once, then ends before it is repeated.
             suspend fun comesAndGoes(times: Int) = repeat(times) {
@@ -186,7 +184,7 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
                 walking.pending(type).assert().isTrue()
             }
             comesAndGoes(1)
-            log.walk(type)!!.walked.assert().isEqualTo(1L)
+            log.accessWalks.walk(type)!!.walked.assert().isEqualTo(1L)
             comesAndGoes(3)
             ended.assert().isEqualTo(1)
             ids.forEach { history(log, it).assert().containsExactly(access("sales")) }
@@ -240,7 +238,7 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
             second.maintain().assert().isFalse()
             first.pending(type).assert().isFalse()
             second.pending(type).assert().isFalse()
-            log.walk(type)!!.walked.assert().isEqualTo(3L)
+            log.accessWalks.walk(type)!!.walked.assert().isEqualTo(3L)
             second.ownWalk(type)!!.walked.assert().isEqualTo(3L)
             // First walked W1 (2) and W2 (3); second adopted W2 and did not claim W3.
             stampedCount().assert().isEqualTo(5)
@@ -252,12 +250,12 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
         val leases = InMemoryLeaseStore()
         unstamped(log, listOf("d-1"), "sales")
         var failClaim = false
-        val flaky = object : EventLog by log, AccessWalks by log {
+        val flaky = object : WalkLog(log) {
             override suspend fun replace(type: AggregateType, before: AccessWalk?, after: AccessWalk): Boolean {
                 if (failClaim && before != null && after.epoch > before.epoch) {
                     throw StorageUnavailableException("temporarily unavailable")
                 }
-                return log.replace(type, before, after)
+                return super.replace(type, before, after)
             }
         }
         val walking = walkingOf(flaky, leases)
@@ -280,7 +278,7 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
         failClaim = false
         walking.maintain().assert().isFalse()
         walking.pending(type).assert().isFalse()
-        log.walk(type)!!.let {
+        log.accessWalks.walk(type)!!.let {
             it.completed.assert().isTrue()
             it.walked.assert().isEqualTo(2L)
         }
@@ -297,7 +295,11 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
             LoggedEvents.of<AccessWalking>().use { logged ->
                 val warnings = { logged.events.filter { it.level == Level.WARN }.map { it.formattedMessage } }
                 // The log records the other schema's walk, whose node is up: a rolling deployment under way.
-                log.replace(type, null, AccessWalk.first(older, mapOf(0 to 0L), completed = true)).assert().isTrue()
+                log.accessWalks.replace(
+                    type,
+                    null,
+                    AccessWalk.first(older, mapOf(0 to 0L), completed = true)
+                ).assert().isTrue()
                 leases.olderNode()
                 walking.maintain().assert().isFalse()
                 warnings().assert().isEmpty()
@@ -342,7 +344,7 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
             // The second claims the walk again, completes it and stops, before the first's next run.
             second.maintain().assert().isFalse()
             second.stop()
-            log.walk(type)!!.walked.assert().isEqualTo(2L)
+            log.accessWalks.walk(type)!!.walked.assert().isEqualTo(2L)
 
             // The first sees the next one with that walk recorded.
             leases.olderNode()
@@ -351,7 +353,7 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
             leases.leave("service", "n-0", members)
             first.maintain().assert().isFalse()
             first.pending(type).assert().isFalse()
-            log.walk(type)!!.walked.assert().isEqualTo(3L)
+            log.accessWalks.walk(type)!!.walked.assert().isEqualTo(3L)
             history(log, "d-3").assert().containsExactly(access("legal"))
         }
 
@@ -362,9 +364,9 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
         val time = TestTimeSource()
         unstamped(log, listOf("d-1"), "sales")
         var expireAfterPage = false
-        val stepping = object : EventLog by log, AccessWalks by log {
+        val stepping = object : WalkLog(log) {
             override suspend fun aggregates(type: AggregateType, after: String?, limit: Int): AggregatePage {
-                val page = log.aggregates(type, after, limit)
+                val page = super.aggregates(type, after, limit)
                 if (expireAfterPage) {
                     time += 2.seconds
                 }
@@ -407,7 +409,7 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
         leases.leave("service", "n-0", members)
         expireAfterPage = true
         first.maintain().assert().isTrue()
-        log.walk(type)!!.completed.assert().isFalse()
+        log.accessWalks.walk(type)!!.completed.assert().isFalse()
 
         // Second sees no older node left and adopts first's in-flight W2; stays pending and does not re-claim.
         second.maintain().assert().isFalse()
@@ -440,8 +442,8 @@ class AccessWalkCrossingTest : AccessWalkingFixtures() {
                 setOf(ModelMembership.groupOf(type, 1, newer)),
                 members,
             )
-            val current = checkNotNull(log.walk(type))
-            log.replace(type, current, current.claimed(newer, mapOf(0 to 2L))).assert().isTrue()
+            val current = checkNotNull(log.accessWalks.walk(type))
+            log.accessWalks.replace(type, current, current.claimed(newer, mapOf(0 to 2L))).assert().isTrue()
 
             walking.maintain().assert().isFalse()
             walking.walks()[type]!!.schema.assert().isEqualTo(newer)

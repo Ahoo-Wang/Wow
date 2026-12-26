@@ -94,7 +94,11 @@ class ImportWalkTest {
 
         /** Whether each of the order's streams carries attributes. */
         suspend fun stamped(): List<Boolean> =
-            log.aggregates(type, null, 10).refs.flatMap { ref -> log.read(ref).toList().map { it.access != null } }
+            log.accessWalks.aggregates(
+                type,
+                null,
+                10
+            ).refs.flatMap { ref -> log.read(ref).toList().map { it.access != null } }
     }
 
     @Test
@@ -106,12 +110,12 @@ class ImportWalkTest {
             // The node serves the log, so the import's first append records the walk completed for its schema: the
             // import claims it in that one's place, its streams carrying no attributes.
             service.imported()
-            service.log.walk(type).assert().isEqualTo(AccessWalk(IMPORTING, epoch = 2, heads = emptyMap()))
+            service.log.accessWalks.walk(type).assert().isEqualTo(AccessWalk(IMPORTING, epoch = 2, heads = emptyMap()))
             service.stamped().assert().isNotEmpty().containsOnly(false)
             // The run after the first is not due; the third claims the walk in the import's place and walks it.
             walking.maintain()
             walking.maintain()
-            service.log.walk(type)!!.let {
+            service.log.accessWalks.walk(type)!!.let {
                 it.schema.assert().isEqualTo(schema)
                 it.walked.assert().isEqualTo(1)
                 it.completed.assert().isTrue()
@@ -125,7 +129,7 @@ class ImportWalkTest {
             val walked = Service()
             walked.imported()
             walked.node().maintain().assert().isFalse()
-            walked.log.walk(type)!!.let {
+            walked.log.accessWalks.walk(type)!!.let {
                 it.schema.assert().isEqualTo(schema)
                 it.walked.assert().isEqualTo(1)
                 it.completed.assert().isTrue()
@@ -136,7 +140,7 @@ class ImportWalkTest {
             val snapshotted = Service()
             snapshotted.imported()
             snapshotted.snapshots()
-            snapshotted.log.walk(type).assert()
+            snapshotted.log.accessWalks.walk(type).assert()
                 .isEqualTo(AccessWalk(schema, epoch = 2, heads = emptyMap(), walked = 1, completed = true))
             snapshotted.node().maintain().assert().isFalse()
             snapshotted.walked.assert().isEmpty()
@@ -149,20 +153,20 @@ class ImportWalkTest {
             val service = Service()
             service.imported()
             // A walk completed with nothing stamped, as a store's creation records it: an import takes its place.
-            val first = checkNotNull(service.log.walk(type))
+            val first = checkNotNull(service.log.accessWalks.walk(type))
             val created = first.claimed(schema, emptyMap(), completed = true)
-            service.log.replace(type, first, created).assert().isTrue()
+            service.log.accessWalks.replace(type, first, created).assert().isTrue()
             service.imported(InMemoryCheckpointRepository())
             val reclaimed = created.claimed(IMPORTING, emptyMap())
-            service.log.walk(type).assert().isEqualTo(reclaimed)
+            service.log.accessWalks.walk(type).assert().isEqualTo(reclaimed)
             // The import's own walk, not completed, stays as it is when an import from its start appends again.
             service.imported(InMemoryCheckpointRepository())
-            service.log.walk(type).assert().isEqualTo(reclaimed)
+            service.log.accessWalks.walk(type).assert().isEqualTo(reclaimed)
             // One that stamped aggregates stays: an import from its start appends the same streams again.
             val walked = reclaimed.claimed(schema, emptyMap(), completed = true).copy(walked = 1)
-            service.log.replace(type, reclaimed, walked).assert().isTrue()
+            service.log.accessWalks.replace(type, reclaimed, walked).assert().isTrue()
             service.imported(InMemoryCheckpointRepository())
-            service.log.walk(type).assert().isEqualTo(walked)
+            service.log.accessWalks.walk(type).assert().isEqualTo(walked)
         }
 
     @Test
@@ -190,12 +194,14 @@ class ImportWalkTest {
     fun `an import into a log that holds no store of the type claims no walk`(): Unit = runBlocking {
         val service = Service()
         // A log that says it holds none: a type it holds no store of has no walk, and claims none.
-        val holdsNone = object : EventLog by service.log, AccessWalks by service.log {
-            override suspend fun holds(type: AggregateType): Boolean = false
+        val holdsNone = object : EventLog by service.log {
+            override val accessWalks: AccessWalks = object : AccessWalks by service.log.accessWalks {
+                override suspend fun holds(type: AggregateType): Boolean = false
+            }
         }
         EventStreamImporter(service.events, NineXExample.plan, { holdsNone }, service.checkpoints).importAll(order)
         service.stamped().assert().isNotEmpty()
-        service.log.walk(type).assert().isNull()
+        service.log.accessWalks.walk(type).assert().isNull()
     }
 
     @Test
@@ -204,8 +210,10 @@ class ImportWalkTest {
         // #7622: the type's store is there but refused as it stands: each stream is answered Unwritable. The import
         // fails before it claims the walk.
         val refusal = IllegalStateException("The collection does not exist.")
-        val refusing = object : EventLog by service.log, AccessWalks by service.log {
-            override suspend fun holds(type: AggregateType): Boolean = true
+        val refusing = object : EventLog by service.log {
+            override val accessWalks: AccessWalks = object : AccessWalks by service.log.accessWalks {
+                override suspend fun holds(type: AggregateType): Boolean = true
+            }
 
             override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome =
                 AppendOutcome.Unwritable.of(refusal)
@@ -217,7 +225,7 @@ class ImportWalkTest {
         // The refusal itself, or its copy under coroutine stack-trace recovery.
         assertThrows<IllegalStateException> { runBlocking { importer.importAll(order) } }.message
             .assert().isEqualTo(refusal.message)
-        service.log.walk(type).assert().isNull()
+        service.log.accessWalks.walk(type).assert().isNull()
     }
 
     @Test
@@ -227,7 +235,7 @@ class ImportWalkTest {
             .importAll(order).imported
         val service = Service()
         var cut = 0
-        val losing = object : EventLog by service.log, AccessWalks by service.log {
+        val losing = object : EventLog by service.log {
             override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> {
                 if (cut > 0 || streams.size < 2) return service.log.appendAll(streams)
                 val sent = streams.size / 2
@@ -242,6 +250,6 @@ class ImportWalkTest {
         progress.imported.assert().isEqualTo(streams)
         progress.skipped.assert().isZero()
         service.stamped().size.assert().isEqualTo(expected.stamped().size)
-        service.log.walk(type).assert().isEqualTo(AccessWalk.first(IMPORTING, emptyMap()))
+        service.log.accessWalks.walk(type).assert().isEqualTo(AccessWalk.first(IMPORTING, emptyMap()))
     }
 }

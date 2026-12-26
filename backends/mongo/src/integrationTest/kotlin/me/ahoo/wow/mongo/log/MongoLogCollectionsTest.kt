@@ -54,8 +54,9 @@ class MongoLogCollectionsTest : MongoLogFixtures() {
             assertThrownBy<IllegalArgumentException> { runBlocking { log.appendAll(group) } }
                 .hasMessage("A group commit appends streams of $context.")
             // The checks of a type's collection, which create none.
-            assertThrownBy<IllegalArgumentException> { runBlocking { log.holds(elsewhere) } }.hasMessage(refused)
-            assertThrownBy<IllegalArgumentException> { runBlocking { log.aggregates(elsewhere, null, 1) } }
+            assertThrownBy<IllegalArgumentException> { runBlocking { log.accessWalks.holds(elsewhere) } }
+                .hasMessage(refused)
+            assertThrownBy<IllegalArgumentException> { runBlocking { log.accessWalks.aggregates(elsewhere, null, 1) } }
                 .hasMessage(refused)
         }
 

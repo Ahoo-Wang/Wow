@@ -98,12 +98,12 @@ class AccessWalkMembershipTest : AccessWalkingFixtures() {
             val earlier = node(log, model, "n-1", leases)
             earlier.enter(backgroundScope)
             earlier.maintain()
-            val recorded = log.walk(type)!!
+            val recorded = log.accessWalks.walk(type)!!
             recorded.schema.assert().isEqualTo(AccessSchema.of(model))
             val later = node(log, raised, "n-2", leases)
             later.enter(backgroundScope)
             later.maintain()
-            log.walk(type).assert().isEqualTo(recorded.joined())
+            log.accessWalks.walk(type).assert().isEqualTo(recorded.joined())
 
             // n-1 sits inside one store call (a command's append, say) for 35 s; n-2 runs a round every interval.
             repeat(7) {
@@ -111,7 +111,7 @@ class AccessWalkMembershipTest : AccessWalkingFixtures() {
                 later.maintain()
             }
             // n-1 was a member throughout: its schema's walk stays (marked crossed once by n-2's startup).
-            log.walk(type).assert().isEqualTo(recorded.joined())
+            log.accessWalks.walk(type).assert().isEqualTo(recorded.joined())
 
             // n-1's call returns: its command commits d-1's next stream with its own schema's attributes.
             val ref = type.ref("tenant", "d-1")
@@ -119,7 +119,7 @@ class AccessWalkMembershipTest : AccessWalkingFixtures() {
             // The deployment ends: n-1 stops, and n-2's next round claims the walk over heads that reach that stream.
             earlier.stop()
             later.maintain()
-            log.walk(type)!!.let {
+            log.accessWalks.walk(type)!!.let {
                 it.schema.assert().isEqualTo(AccessSchema.of(raised))
                 it.completed.assert().isTrue()
             }
@@ -151,7 +151,7 @@ class AccessWalkMembershipTest : AccessWalkingFixtures() {
                         node.stop()
                         delay(apart)
                     }
-                    log.walk(type)!!.let {
+                    log.accessWalks.walk(type)!!.let {
                         it.schema.assert().isEqualTo(AccessSchema.of(model))
                         it.completed.assert().isTrue()
                     }

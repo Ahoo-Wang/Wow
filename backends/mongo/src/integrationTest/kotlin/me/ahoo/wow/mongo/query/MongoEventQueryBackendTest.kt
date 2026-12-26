@@ -60,7 +60,7 @@ class MongoEventQueryBackendTest : EventQueryBackendSpec() {
         until: Int,
     ): Boolean {
         MongoLogFixture.log(PARTITIONS, type.context, listOf(type.name))
-            .stamp(AccessStamp(ref, access, asOf, epoch = 0, from = from, until = until))
+            .accessWalks.stamp(AccessStamp(ref, access, asOf, epoch = 0, from = from, until = until))
         return true
     }
 

@@ -38,7 +38,7 @@ import me.ahoo.wow.runtime.subscription.SubscribedEntry
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessWalk
-import me.ahoo.wow.spi.access.AccessWalks
+import me.ahoo.wow.spi.access.ClaimedLog
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.ObservedEvent.MaintenanceSkipped.Work
@@ -111,15 +111,15 @@ class AccessEpochFenceEdgeTest : AccessWalkingFixtures() {
             unstamped(backing, listOf("d-1"), "sales")
             val failWalk = AtomicBoolean(true)
             val failFirstClaim = AtomicInteger(1)
-            val flaky = object : EventLog by backing, AccessWalks by backing {
+            val flaky = object : WalkLog(backing) {
                 override suspend fun walk(type: AggregateType): AccessWalk? {
                     if (failWalk.get()) throw StorageUnavailableException("walk store down")
-                    return backing.walk(type)
+                    return super.walk(type)
                 }
 
                 override suspend fun replace(type: AggregateType, before: AccessWalk?, after: AccessWalk): Boolean {
                     if (failFirstClaim.getAndDecrement() > 0) return false
-                    return backing.replace(type, before, after)
+                    return super.replace(type, before, after)
                 }
             }
             val walker = walkingNode("n-1", model, flaky, leases)
@@ -128,7 +128,7 @@ class AccessEpochFenceEdgeTest : AccessWalkingFixtures() {
             assertThrows<StorageUnavailableException> { walker.bumpForeign(throwOnFailure = true) }
 
             // CancellationException always propagates out of bumpForeign.
-            val cancellingLog = object : EventLog by backing, AccessWalks by backing {
+            val cancellingLog = object : WalkLog(backing) {
                 override suspend fun walk(type: AggregateType): AccessWalk? = throw CancellationException("cancelled")
             }
             assertThrows<CancellationException> {
@@ -139,35 +139,35 @@ class AccessEpochFenceEdgeTest : AccessWalkingFixtures() {
             failWalk.set(false)
             walker.enter(noHeartbeats)
             walker.maintain().assert().isFalse()
-            backing.walk(type).assert().isNull()
+            backing.accessWalks.walk(type).assert().isNull()
 
             // Second maintain succeeds and completes the walk.
             walker.maintain().assert().isFalse()
-            backing.walk(type)!!.completed.assert().isTrue()
+            backing.accessWalks.walk(type)!!.completed.assert().isTrue()
 
             // Foreign node sees live own walk at crossings == 0, bumpOnce loses CAS while another bumps it, then
             // once old node leaves, claimOver loses CAS once before succeeding.
             val foreignFail = AtomicInteger(2)
-            val foreignLog = object : EventLog by backing, AccessWalks by backing {
+            val foreignLog = object : WalkLog(backing) {
                 override suspend fun replace(type: AggregateType, before: AccessWalk?, after: AccessWalk): Boolean {
                     val left = foreignFail.getAndDecrement()
                     if (left == 2) {
-                        backing.replace(type, before, after)
+                        super.replace(type, before, after)
                         return false
                     }
                     if (left == 1) return false
-                    return backing.replace(type, before, after)
+                    return super.replace(type, before, after)
                 }
             }
             val walkerRev2 = walkingNode("n-2", accessRev2Model, foreignLog, leases)
             walkerRev2.membership.heartbeat()
             walkerRev2.maintain().assert().isFalse()
-            backing.walk(type)!!.crossings.assert().isEqualTo(1)
+            backing.accessWalks.walk(type)!!.crossings.assert().isEqualTo(1)
             walker.membership.leave()
             // First claimOver loses CAS; second succeeds.
             walkerRev2.maintain().assert().isFalse()
             walkerRev2.maintain().assert().isFalse()
-            backing.walk(type)!!.schema.assert().isEqualTo(AccessSchema.of(accessRev2Model))
+            backing.accessWalks.walk(type)!!.schema.assert().isEqualTo(AccessSchema.of(accessRev2Model))
         }
 
     @Test
@@ -184,19 +184,19 @@ class AccessEpochFenceEdgeTest : AccessWalkingFixtures() {
                 30.seconds
             )
             val joinOnStamp = AtomicBoolean(true)
-            val hooked = object : EventLog by backing, AccessWalks by backing {
+            val hooked = object : WalkLog(backing) {
                 override suspend fun stamp(stamp: AccessStamp): Int {
                     if (joinOnStamp.compareAndSet(true, false)) {
                         foreign.heartbeat()
                     }
-                    return backing.stamp(stamp)
+                    return super.stamp(stamp)
                 }
             }
             val walker = walkingNode("n-1", model, hooked, leases)
             walker.enter(noHeartbeats)
             // Foreign member joins during stamping: advance sees foreignAccess == true, bumps crossings instead of completing.
             walker.maintain().assert().isFalse()
-            backing.walk(type)!!.let {
+            backing.accessWalks.walk(type)!!.let {
                 it.completed.assert().isFalse()
                 it.crossings.assert().isEqualTo(1)
             }
@@ -204,16 +204,16 @@ class AccessEpochFenceEdgeTest : AccessWalkingFixtures() {
             // Now foreign leaves; on next advance, replace loses CAS -> walker re-reads walk and exits cleanly.
             foreign.leave()
             val failComplete = AtomicBoolean(true)
-            val casLost = object : EventLog by backing, AccessWalks by backing {
+            val casLost = object : WalkLog(backing) {
                 override suspend fun replace(type: AggregateType, before: AccessWalk?, after: AccessWalk): Boolean {
                     if (after.completed && failComplete.compareAndSet(true, false)) return false
-                    return backing.replace(type, before, after)
+                    return super.replace(type, before, after)
                 }
             }
             val walker2 = walkingNode("n-2", model, casLost, leases)
             walker2.enter(noHeartbeats)
             walker2.maintain().assert().isFalse()
-            backing.walk(type)!!.completed.assert().isFalse()
+            backing.accessWalks.walk(type)!!.completed.assert().isFalse()
 
             // retry without skips returns false cleanly, and enter() with ownsMembership=false skips membership.enter.
             walker2.retry(type.ref("tenant", "d-1")).assert().isFalse()
@@ -251,9 +251,9 @@ class AccessEpochFenceEdgeTest : AccessWalkingFixtures() {
         val skips = MaintenanceSkips("office", Work.ACCESS_WALK, { SkipLedger(ledger, backing.partitions) })
         val clock = TestTimeSource()
         val stampCalls = AtomicInteger()
-        val hooked = object : EventLog by backing, AccessWalks by backing {
+        val hooked = object : WalkLog(backing) {
             override suspend fun stamp(stamp: AccessStamp): Int {
-                val res = backing.stamp(stamp)
+                val res = super.stamp(stamp)
                 if (stampCalls.incrementAndGet() == 1) {
                     // Append a second stream so movedOn() returns true, then lapse membership before the restamp.
                     Kernel(backing).execute(model, Command("c-2", "r-2", ref, Move("ops")))
@@ -264,7 +264,11 @@ class AccessEpochFenceEdgeTest : AccessWalkingFixtures() {
         }
         val walker = walkingNode("n-1", model, hooked, leases, skips = skips, time = clock)
         walker.enter(noHeartbeats)
-        backing.replace(type, null, AccessWalk.first(AccessSchema.of(model), mapOf(0 to 1L), completed = true))
+        backing.accessWalks.replace(
+            type,
+            null,
+            AccessWalk.first(AccessSchema.of(model), mapOf(0 to 1L), completed = true)
+        )
             .assert().isTrue()
         // Empty aggregate returns null from stampCurrent.
         walker.stampCurrent(model, type.ref("tenant", "missing"), ObservedEvent.AccessStamped.Cause.CATCH_UP)
@@ -297,7 +301,7 @@ class AccessEpochFenceEdgeTest : AccessWalkingFixtures() {
                 "office",
                 listOf(model),
                 kernel,
-                { log },
+                { log.accessWalks },
                 options,
                 walking = walking,
                 epochs = walking.epochs,
@@ -325,7 +329,7 @@ class AccessEpochFenceEdgeTest : AccessWalkingFixtures() {
                 position = me.ahoo.wow.spi.log.LogPosition(0, 999L),
             )
 
-            val failingLog = object : EventLog by log, AccessWalks by log {
+            val failingLog = object : WalkLog(log) {
                 override suspend fun walk(type: AggregateType): AccessWalk? =
                     throw StorageUnavailableException("walk failed")
             }
@@ -334,7 +338,7 @@ class AccessEpochFenceEdgeTest : AccessWalkingFixtures() {
                 "office",
                 listOf(model),
                 Kernel(failingLog),
-                { failingLog },
+                { failingLog.accessWalks },
                 options,
                 walking = failingWalking,
                 epochs = failingWalking.epochs,
@@ -345,7 +349,7 @@ class AccessEpochFenceEdgeTest : AccessWalkingFixtures() {
             handled.done.assert().isEqualTo(0)
             handled.failure.assert().isInstanceOf(StorageUnavailableException::class.java)
 
-            val cancellingLog = object : EventLog by log, AccessWalks by log {
+            val cancellingLog = object : WalkLog(log) {
                 override suspend fun walk(
                     type: AggregateType
                 ): AccessWalk? = throw CancellationException("entry cancel")
@@ -355,7 +359,7 @@ class AccessEpochFenceEdgeTest : AccessWalkingFixtures() {
                 "office",
                 listOf(model),
                 Kernel(cancellingLog),
-                { cancellingLog },
+                { cancellingLog.accessWalks },
                 options,
                 walking = cancelWalking,
                 epochs = cancelWalking.epochs,
@@ -373,12 +377,12 @@ class AccessEpochFenceEdgeTest : AccessWalkingFixtures() {
             val backing = InMemoryEventLog()
             unstamped(backing, listOf("d-1"), "sales")
             val ref = type.ref("tenant", "d-1")
-            val failBeforeBlock = object : EventLog by backing, AccessWalks by backing {
-                override suspend fun <T> afterClaim(type: AggregateType, block: suspend (AccessWalk?) -> T): T =
+            val failBeforeBlock = object : WalkLog(backing) {
+                override suspend fun <T> afterClaim(type: AggregateType, block: suspend (ClaimedLog) -> T): T =
                     throw StorageUnavailableException("claim read down")
             }
             val activity = StoreActivity(StoreActivity.LOG, "office")
-            val tracked = trackedLog(failBeforeBlock, activity) as AccessWalks
+            val tracked = checkNotNull(trackedLog(failBeforeBlock, activity).accessWalks)
             assertThrows<StorageUnavailableException> { tracked.afterClaim(type) { Unit } }
             activity.failingSince.assert().isNotEqualTo(StoreActivity.NONE)
             tracked.stampAll(listOf(AccessStamp(ref, access("sales"), asOf = 1, epoch = 1, from = 1, until = 2)))
