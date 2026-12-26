@@ -50,7 +50,12 @@ import me.ahoo.wow.manifest.tools.model.WrittenNode as Node
  * [EventRead][me.ahoo.wow.manifest.tools.compat.EventRead] refuses to change.
  */
 internal object PassedOverNames {
-    private data class UnreadWritten(val name: String, val appended: Boolean, val ownerType: Class<*>)
+    private data class UnreadWritten(
+        val name: String,
+        val appended: Boolean,
+        val ownerType: Class<*>,
+        val hasAnySetter: Boolean,
+    )
 
     private data class UnwrappedMember(
         val ownerType: Class<*>,
@@ -88,8 +93,8 @@ internal object PassedOverNames {
         val recordIgnored = properties.map { it.name }.filter { type.isRecord && owner.property(it) == null }
         val unread = unreadWrittenOf(owner, model)
         val unwrapped = readUnwrappedOf(owner, model)
-        val former = ownFormerProblems(owner, type, described, lists, recordIgnored, unread) +
-            unwrappedFormerComputed(owner, unwrapped.members, unread)
+        val former = ownFormerProblems(type, described, lists, recordIgnored, unread) +
+            unwrappedFormerComputed(unwrapped.members, unread)
         val unwrappedListed = if (lists.isNotEmpty()) unwrappedLeftOut(unwrapped, lists) else emptyList()
         val hiddenByAnySetter =
             if (owner.anySetter != null) hiddenBesideAnySetter(owner, type, described) else emptyList()
@@ -103,18 +108,27 @@ internal object PassedOverNames {
     private fun unreadWrittenOf(owner: Node.Object, model: WrittenModel): Map<String, UnreadWritten> =
         model.writtenOf(owner).mapNotNull { placed ->
             when {
-                placed.kind == Node.Placed.Kind.APPENDED ->
-                    UnreadWritten(placed.name, appended = true, ownerType = owner.type.rawClass)
+                placed.kind == Node.Placed.Kind.APPENDED -> UnreadWritten(
+                    placed.name,
+                    appended = true,
+                    ownerType = placed.owner.type.rawClass,
+                    hasAnySetter = placed.owner.anySetter != null,
+                )
                 placed.property != null && (placed.property.read == null || placed.through.any { it.read == null }) -> {
-                    val holder = placed.through.firstOrNull { it.read == null }?.owner ?: placed.owner.type.rawClass
-                    UnreadWritten(placed.name, appended = false, ownerType = holder)
+                    val unreadThrough = placed.through.firstOrNull { it.read == null }
+                    val holder = unreadThrough?.owner ?: placed.owner.type.rawClass
+                    val holderOpen = if (unreadThrough != null) {
+                        unreadThrough.owner == owner.type.rawClass && owner.anySetter != null
+                    } else {
+                        placed.owner.anySetter != null
+                    }
+                    UnreadWritten(placed.name, appended = false, ownerType = holder, hasAnySetter = holderOpen)
                 }
                 else -> null
             }
         }.associateBy { it.name }
 
     private fun ownFormerProblems(
-        owner: Node.Object,
         type: Class<*>,
         described: DescribedClass,
         lists: List<Set<String>>,
@@ -128,25 +142,16 @@ internal object PassedOverNames {
                 "'$it' of ${type.name}.$property, which the record has as a property it ignores: drop that one"
             } +
             remaining.mapNotNull { name ->
-                unread[name]?.let { writtenConflict(type, property, name, it, owner.anySetter != null) }
+                unread[name]?.let { writtenConflict(type, property, name, it) }
             }
     }
 
     private fun unwrappedFormerComputed(
-        owner: Node.Object,
         members: List<UnwrappedMember>,
         unread: Map<String, UnreadWritten>,
     ): List<String> = members.flatMap { member ->
         member.aliases.mapNotNull { alias ->
-            unread[alias]?.let {
-                writtenConflict(
-                    member.ownerType,
-                    member.property,
-                    alias,
-                    it,
-                    owner.anySetter != null,
-                )
-            }
+            unread[alias]?.let { writtenConflict(member.ownerType, member.property, alias, it) }
         }
     }
 
@@ -155,11 +160,10 @@ internal object PassedOverNames {
         property: String,
         alias: String,
         written: UnreadWritten,
-        hasAnySetter: Boolean,
     ): String {
         val fix = when {
             written.appended -> "drop or rename the @JsonAppend attribute"
-            written.ownerType.isRecord || hasAnySetter -> "drop that getter"
+            written.ownerType.isRecord || written.hasAnySetter -> "drop that getter"
             else -> "mark its getter @get:JsonIgnore or drop it"
         }
         return "'$alias' of ${propertyOwner.name}.$property, which ${written.ownerType.name} also writes and does not " +
@@ -172,22 +176,27 @@ internal object PassedOverNames {
         val members = mutableListOf<UnwrappedMember>()
         val anySetters = mutableListOf<Class<*>>()
         val seen = Collections.newSetFromMap(IdentityHashMap<Node.Object, Boolean>())
-        fun collect(current: Node.Object, prefix: String, suffix: String) {
+        fun collect(current: Node.Object, prefix: String, suffix: String, pathWritten: Boolean) {
             current.properties.filter { it.unwrapped != null && it.read != null }.forEach { prop ->
                 val unwrapping = checkNotNull(prop.unwrapped)
                 val inner = model.objectOf(prop.node) ?: return@forEach
                 if (!seen.add(inner)) return@forEach
                 val nextPrefix = prefix + unwrapping.prefix
                 val nextSuffix = unwrapping.suffix + suffix
+                val nextWritten = pathWritten && prop.written
                 if (inner.anySetter != null) anySetters += inner.type.rawClass
                 inner.properties.filter { it.unwrapped == null && it.read != null }.forEach { member ->
-                    val wireName = if (member.written) member.name else nextPrefix + member.name + nextSuffix
+                    val wireName = if (nextWritten && member.written) {
+                        member.name
+                    } else {
+                        nextPrefix + member.name + nextSuffix
+                    }
                     members += UnwrappedMember(inner.type.rawClass, member.name, wireName, member.aliases)
                 }
-                collect(inner, nextPrefix, nextSuffix)
+                collect(inner, nextPrefix, nextSuffix, nextWritten)
             }
         }
-        collect(owner, "", "")
+        collect(owner, "", "", pathWritten = true)
         return ReadUnwrapped(members, anySetters)
     }
 
@@ -228,45 +237,71 @@ internal object PassedOverNames {
         described: DescribedClass,
     ): IgnoralTarget {
         val introspector = readConfig.annotationIntrospector
-        val builder = introspector.findPOJOBuilder(readConfig, described.reading.classInfo)
+        val reading = StateJson.mapper._deserializationContext()
+        val built = reading.introspectBeanDescription(owner.type)
+        val readAs = introspector.refineDeserializationType(readConfig, built.classInfo, owner.type)
+        val readAsDesc = if (readAs == owner.type) built else reading.introspectBeanDescription(readAs)
+        val builder = introspector.findPOJOBuilder(readConfig, readAsDesc.classInfo)
         if (builder != null) {
-            val reading = StateJson.mapper._deserializationContext()
-            val built = reading.introspectBeanDescription(owner.type)
-            val builderDesc = reading.introspectBeanDescriptionForBuilder(reading.constructType(builder), built)
+            val builderDesc = reading.introspectBeanDescriptionForBuilder(reading.constructType(builder), readAsDesc)
             return IgnoralTarget(
                 builder,
                 builderDesc.classInfo,
                 builderDesc.ignoredPropertyNames,
-                readConfig.accessorNaming.forBuilder(readConfig, builderDesc.classInfo, built),
+                readConfig.accessorNaming.forBuilder(readConfig, builderDesc.classInfo, readAsDesc),
             )
         }
+        val targetType = checkNotNull(owner.anySetter)
+        val targetDesc = if (targetType == type) described else DescribedClass(targetType, StateJson.mapper)
         return IgnoralTarget(
-            type,
-            described.reading.classInfo,
-            described.reading.ignoredPropertyNames + described.writing.ignoredPropertyNames,
-            readConfig.accessorNaming.forPOJO(readConfig, described.reading.classInfo),
+            targetType,
+            targetDesc.reading.classInfo,
+            targetDesc.reading.ignoredPropertyNames + targetDesc.writing.ignoredPropertyNames,
+            readConfig.accessorNaming.forPOJO(readConfig, targetDesc.reading.classInfo),
         )
+    }
+
+    private class PropertyAccessors {
+        var ignored: Boolean = false
+        var visible: Boolean = false
+        val explicitNames = LinkedHashSet<String>()
     }
 
     private fun ignoredVisibleNames(config: DeserializationConfig, target: IgnoralTarget): Set<String> {
         val introspector = config.annotationIntrospector
         val visibility = config.getDefaultVisibilityChecker(target.type, target.classInfo)
-        val ignored = HashSet<String>()
-        val visible = HashSet<String>()
-        fun record(name: String, member: AnnotatedMember, isVisible: Boolean) {
-            if (introspector.hasIgnoreMarker(config, member)) ignored += name
-            if (isVisible) visible += name
+        val byImplicit = LinkedHashMap<String, PropertyAccessors>()
+        fun record(implicitName: String, explicitName: String?, member: AnnotatedMember, isVisible: Boolean) {
+            val acc = byImplicit.getOrPut(implicitName, ::PropertyAccessors)
+            if (introspector.hasIgnoreMarker(config, member)) acc.ignored = true
+            if (isVisible) acc.visible = true
+            if (explicitName != null) acc.explicitNames += explicitName
         }
-        target.classInfo.fields().filter { !it.isStatic }.forEach { field ->
+        target.classInfo.fields().filter { !isSpecialMember(config, it) }.forEach { field ->
             val explicitName = explicitNameOf(config, field)
-            record(explicitName ?: field.name, field, explicitName != null || visibility.isFieldVisible(field))
+            record(field.name, explicitName, field, explicitName != null || visibility.isFieldVisible(field))
         }
-        target.classInfo.memberMethods().forEach { method ->
-            methodPropertyOf(config, target.naming, visibility, method)?.let { (name, isVisible) ->
-                record(name, method, isVisible)
+        target.classInfo.memberMethods().filter { !isSpecialMember(config, it) }.forEach { method ->
+            methodAccessorOf(config, target.naming, visibility, method)?.let { acc ->
+                record(acc.first, acc.second, method, acc.third)
             }
         }
-        return ignored.intersect(visible)
+        return byImplicit.entries.filter { (_, acc) -> acc.ignored && acc.visible }
+            .flatMapTo(LinkedHashSet()) { (implicitName, acc) ->
+                acc.explicitNames.ifEmpty { listOf(implicitName) }
+            }
+    }
+
+    /**
+     * Special members that Jackson does not treat as properties during deserialization. Note: Jackson 3.1 still sees
+     * `@JsonAnyGetter` methods during deserialization (dropping their name when the matching field carries
+     * `@JsonIgnore` while 3.2 routes it to the any-setter), so `@JsonAnyGetter` is intentionally not excluded.
+     */
+    private fun isSpecialMember(config: DeserializationConfig, member: AnnotatedMember): Boolean {
+        val introspector = config.annotationIntrospector
+        return introspector.hasAnySetter(config, member) == true ||
+            introspector.hasAsValue(config, member) == true ||
+            introspector.hasAsKey(config, member) == true
     }
 
     private fun explicitNameOf(config: DeserializationConfig, member: AnnotatedMember): String? {
@@ -276,32 +311,43 @@ internal object PassedOverNames {
         return name?.simpleName?.ifEmpty { null }
     }
 
-    private fun methodPropertyOf(
+    private fun methodAccessorOf(
         config: DeserializationConfig,
         naming: AccessorNamingStrategy,
         visibility: VisibilityChecker,
         method: AnnotatedMethod,
-    ): Pair<String, Boolean>? {
+    ): Triple<String, String?, Boolean>? {
         val explicitName = explicitNameOf(config, method)
         return when {
             method.parameterCount == 0 && method.rawReturnType != Void.TYPE ->
-                (
-                    explicitName
-                        ?: naming.findNameForRegularGetter(method, method.name)
-                        ?: naming.findNameForIsGetter(method, method.name)
-                    )?.let { name ->
+                getterImplicitName(config, naming, method)?.let { name ->
                     val visible = explicitName != null ||
                         visibility.isGetterVisible(method) ||
                         visibility.isIsGetterVisible(method)
-                    name to visible
+                    Triple(name, explicitName, visible)
                 }
             method.parameterCount == 1 ->
-                (explicitName ?: naming.findNameForMutator(method, method.name))?.let { name ->
-                    name to (explicitName != null || visibility.isSetterVisible(method))
+                mutatorImplicitName(config, naming, method)?.let { name ->
+                    Triple(name, explicitName, explicitName != null || visibility.isSetterVisible(method))
                 }
             else -> null
         }
     }
+
+    private fun getterImplicitName(
+        config: DeserializationConfig,
+        naming: AccessorNamingStrategy,
+        method: AnnotatedMethod,
+    ): String? = config.annotationIntrospector.findImplicitPropertyName(config, method)
+        ?: naming.findNameForRegularGetter(method, method.name)
+        ?: naming.findNameForIsGetter(method, method.name)
+
+    private fun mutatorImplicitName(
+        config: DeserializationConfig,
+        naming: AccessorNamingStrategy,
+        method: AnnotatedMethod,
+    ): String? = config.annotationIntrospector.findImplicitPropertyName(config, method)
+        ?: naming.findNameForMutator(method, method.name)
 
     private class MapWalk(private val model: WrittenModel) {
         val maps = LinkedHashSet<Class<*>>()
