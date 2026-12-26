@@ -896,15 +896,5 @@
       "required": ["ids"],
       "x-wow-class": "me.ahoo.wow.spi.snapshot.RebuildSnapshot"
     }
-  },
-  "eventTombstones": {
-    "eshop-payment.payment.PaymentRefunded": {
-      "revision": 1,
-      "fields": {
-        "disputeId": {
-          "type": ["string", "null"]
-        }
-      }
-    }
   }
 }

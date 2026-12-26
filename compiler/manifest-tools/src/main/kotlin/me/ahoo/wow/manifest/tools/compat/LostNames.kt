@@ -16,6 +16,7 @@ package me.ahoo.wow.manifest.tools.compat
 import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.SchemaWalk
+import me.ahoo.wow.manifest.tools.ManifestChange
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes
 import java.io.File
 
@@ -38,6 +39,9 @@ internal data class LostNames(
     fun classesOf(className: String): Set<String> = classes[className].orEmpty()
 
     fun subtypesOf(baseClass: String): Map<String, Set<String>> = subtypes[baseClass].orEmpty()
+
+    /** Result of checking and pruning [LostNames] + old `x-wow-given-up` across an uncompared generator revision. */
+    data class UncomparedCheck(val lostNames: LostNames, val refusals: List<ManifestChange>)
 
     /** Mutable accumulator filled during a [SchemaCompatibility.Comparison] and merged across matched alternatives. */
     class Collector {
@@ -77,7 +81,6 @@ internal data class LostNames(
         private val ALLOWED_KEYS = setOf(CLASSES, SUBTYPES)
 
         fun read(file: File, raw: Any?): LostNames {
-            if (raw == null) return EMPTY
             val map = raw as? Map<*, *> ?: unreadable(
                 file,
                 "at ${Baseline.LOST_NAMES}: expected a JSON object, got ${SchemaShapes.jsonTypeName(raw)}",
@@ -92,13 +95,12 @@ internal data class LostNames(
                 }
             }
             return LostNames(
-                classes = readClasses(file, map[CLASSES]),
-                subtypes = readSubtypes(file, map[SUBTYPES]),
+                classes = if (CLASSES in map) readClasses(file, map[CLASSES]) else emptyMap(),
+                subtypes = if (SUBTYPES in map) readSubtypes(file, map[SUBTYPES]) else emptyMap(),
             )
         }
 
         private fun readClasses(file: File, raw: Any?): Map<String, Set<String>> {
-            if (raw == null) return emptyMap()
             val map = raw as? Map<*, *> ?: unreadable(
                 file,
                 "at ${Baseline.LOST_NAMES}.$CLASSES: expected a JSON object, got ${SchemaShapes.jsonTypeName(raw)}",
@@ -110,7 +112,6 @@ internal data class LostNames(
         }
 
         private fun readSubtypes(file: File, raw: Any?): Map<String, Map<String, Set<String>>> {
-            if (raw == null) return emptyMap()
             val map = raw as? Map<*, *> ?: unreadable(
                 file,
                 "at ${Baseline.LOST_NAMES}.$SUBTYPES: expected a JSON object, got ${SchemaShapes.jsonTypeName(raw)}",
@@ -159,62 +160,137 @@ internal data class LostNames(
             }
         }
 
+        private data class KeptBody(val path: String, val oldSchema: String, val newSchema: String, val held: HeldBy)
+
         /**
-         * Carries [lost] across an uncompared schema generator revision change (`!existing.isCompared`), pruning
-         * entries whose class is no longer reachable from any kept same-revision event or kept stored command.
+         * Across an uncompared schema generator revision change (`!existing.isCompared`), verifies by name that no
+         * surviving same-revision event or stored/scheduled command class reuses any name from [existing]'s
+         * [Baseline.lostNames] or `$defs` `x-wow-given-up`, nor drops an earlier `x-wow-given-up`, and prunes
+         * [Baseline.lostNames] to the still-absent names of surviving classes (#10491).
          */
-        fun prune(
-            lost: LostNames,
-            existing: Manifest,
+        fun checkAndPruneUncompared(
+            existing: Baseline,
             current: Manifest,
             peers: List<Manifest>,
-            existingStoredCommands: Set<String>,
-        ): LostNames {
-            if (lost.isEmpty()) return EMPTY
-            val keptRefs = keptSchemaRefs(existing, current, peers, existingStoredCommands)
-            val reachable = SchemaWalk.reachable(keptRefs.map(Manifest::schemaKey), existing.defs)
-            val liveClasses = linkedSetOf<String>()
-            reachable.values.forEach { collectClassNames(it, liveClasses) }
-            return LostNames(
-                classes = lost.classes.filterKeys { it in liveClasses }.toSortedMap(),
-                subtypes = lost.subtypes.filterKeys { it in liveClasses }.toSortedMap(),
-            )
+        ): UncomparedCheck {
+            val kept = keptBodies(existing.manifest, current, peers, existing.storedCommands)
+            if (kept.isEmpty()) return UncomparedCheck(EMPTY, emptyList())
+            val oldGivenUp = collectOldGivenUp(kept, existing.manifest.defs)
+            val currentObjects = collectCurrentObjects(kept, current.defs)
+            val currentClasses = collectAllReachableClasses(kept.map { it.newSchema }, current.defs)
+            val refusals = mutableListOf<ManifestChange>()
+            val nextClasses = sortedMapOf<String, Set<String>>()
+            currentObjects.forEach { (cls, entry) ->
+                val (at, held, reads) = entry
+                val eventRead = EventRead(held)
+                val keptLost = checkClassLostNames(
+                    cls,
+                    at,
+                    reads,
+                    eventRead,
+                    existing.lostNames.classesOf(cls),
+                    refusals
+                )
+                if (keptLost.isNotEmpty()) nextClasses[cls] = keptLost
+                checkClassGivenUp(cls, at, reads, eventRead, oldGivenUp[cls].orEmpty(), refusals)
+            }
+            val nextSubtypes = existing.lostNames.subtypes
+                .filterKeys { it.substringBefore('#') in currentClasses }
+                .toSortedMap()
+            return UncomparedCheck(LostNames(nextClasses, nextSubtypes), refusals)
         }
 
-        private fun keptSchemaRefs(
+        private fun checkClassLostNames(
+            cls: String,
+            at: String,
+            reads: ObjectReads,
+            eventRead: EventRead,
+            priorLost: Set<String>,
+            refusals: MutableList<ManifestChange>,
+        ): Set<String> {
+            val remaining = sortedSetOf<String>()
+            priorLost.forEach { name ->
+                when {
+                    reads.of(name).by.isNotEmpty() ->
+                        refusals += eventRead.refusal("$at.$name", "'$name' of $cls ${eventRead.held.rule}")
+                    name !in reads.givenUp -> remaining += name
+                }
+            }
+            return remaining
+        }
+
+        private fun checkClassGivenUp(
+            cls: String,
+            at: String,
+            reads: ObjectReads,
+            eventRead: EventRead,
+            priorGivenUp: Set<String>,
+            refusals: MutableList<ManifestChange>,
+        ) {
+            priorGivenUp.forEach { name ->
+                when {
+                    reads.of(name).by.isNotEmpty() ->
+                        refusals += eventRead.refusal("$at.$name", "'$name' of $cls ${eventRead.held.rule}")
+                    name !in reads.givenUp ->
+                        refusals += eventRead.refusal(
+                            "$at.$name",
+                            "'$name' of $cls was given up before and ${eventRead.held.rule}",
+                        )
+                }
+            }
+        }
+
+        private fun keptBodies(
             existing: Manifest,
             current: Manifest,
             peers: List<Manifest>,
             existingStoredCommands: Set<String>,
-        ): Set<String> {
+        ): List<KeptBody> {
             val scheduledBefore = ScheduledCommands(existing, peers)
-            val refs = linkedSetOf<String>()
+            val bodies = mutableListOf<KeptBody>()
             current.contexts.forEach { currentContext ->
                 val oldContext = existing.contexts.firstOrNull { it.name == currentContext.name } ?: return@forEach
                 currentContext.aggregates.forEach { currentAgg ->
                     val oldAgg = oldContext.aggregates.firstOrNull { it.name == currentAgg.name } ?: return@forEach
                     val scope = "${currentContext.name}.${currentAgg.name}"
-                    collectAggregateRefs(oldAgg, currentAgg, scope, scheduledBefore, existingStoredCommands, refs)
+                    val basePath = "contexts[${currentContext.name}].aggregates[${currentAgg.name}]"
+                    collectAggregateBodies(
+                        oldAgg,
+                        currentAgg,
+                        scope,
+                        basePath,
+                        scheduledBefore,
+                        existingStoredCommands,
+                        bodies
+                    )
                 }
             }
-            return refs
+            return bodies
         }
 
         @Suppress("LongParameterList")
-        private fun collectAggregateRefs(
+        private fun collectAggregateBodies(
             oldAgg: me.ahoo.wow.manifest.AggregateManifest,
             currentAgg: me.ahoo.wow.manifest.AggregateManifest,
             scope: String,
+            basePath: String,
             scheduledBefore: ScheduledCommands,
             existingStoredCommands: Set<String>,
-            refs: MutableSet<String>,
+            bodies: MutableList<KeptBody>,
         ) {
             val same = { left: String, right: String -> sameStoredName(scope, left, right) }
             currentAgg.events.forEach { currentEvent ->
                 val oldEvent = oldAgg.events.firstOrNull { it.name == currentEvent.name }
                     ?: oldAgg.events.firstOrNull { old -> currentEvent.aliases.any { same(old.name, it) } }
                     ?: return@forEach
-                if (currentEvent.revision == oldEvent.revision) refs += oldEvent.schema
+                if (currentEvent.revision == oldEvent.revision) {
+                    bodies += KeptBody(
+                        "$basePath.events[${currentEvent.name}].schema",
+                        oldEvent.schema,
+                        currentEvent.schema,
+                        HeldBy.records(oldEvent.revision),
+                    )
+                }
             }
             currentAgg.commands.forEach { currentCommand ->
                 val oldCommand = oldAgg.commands.firstOrNull { it.name == currentCommand.name }
@@ -222,7 +298,62 @@ internal data class LostNames(
                     ?: return@forEach
                 val wasStored = "$scope.${oldCommand.name}" in existingStoredCommands ||
                     scheduledBefore.isScheduled(scope, oldCommand)
-                if (wasStored) refs += oldCommand.schema
+                if (wasStored) {
+                    bodies += KeptBody(
+                        "$basePath.commands[${currentCommand.name}].schema",
+                        oldCommand.schema,
+                        currentCommand.schema,
+                        HeldBy.timers("$scope.${currentCommand.name}"),
+                    )
+                }
+            }
+        }
+
+        private fun collectOldGivenUp(kept: List<KeptBody>, defs: Map<String, Any?>): Map<String, Set<String>> {
+            val reachable = SchemaWalk.reachable(kept.map { Manifest.schemaKey(it.oldSchema) }, defs)
+            val result = linkedMapOf<String, MutableSet<String>>()
+            reachable.values.forEach { node ->
+                collectObjectSchemas(node, defs) { reads ->
+                    val cls = reads.className ?: return@collectObjectSchemas
+                    if (reads.givenUp.isNotEmpty()) result.getOrPut(cls) { linkedSetOf() } += reads.givenUp
+                }
+            }
+            return result
+        }
+
+        private fun collectCurrentObjects(
+            kept: List<KeptBody>,
+            defs: Map<String, Any?>,
+        ): Map<String, Triple<String, HeldBy, ObjectReads>> {
+            val result = linkedMapOf<String, Triple<String, HeldBy, ObjectReads>>()
+            kept.forEach { body ->
+                val reachable = SchemaWalk.reachable(listOf(Manifest.schemaKey(body.newSchema)), defs)
+                reachable.values.forEach { node ->
+                    collectObjectSchemas(node, defs) { reads ->
+                        val cls = reads.className ?: return@collectObjectSchemas
+                        result.putIfAbsent(cls, Triple(body.path, body.held, reads))
+                    }
+                }
+            }
+            return result
+        }
+
+        private fun collectAllReachableClasses(refs: List<String>, defs: Map<String, Any?>): Set<String> {
+            val reachable = SchemaWalk.reachable(refs.map(Manifest::schemaKey), defs)
+            val classes = linkedSetOf<String>()
+            reachable.values.forEach { collectClassNames(it, classes) }
+            return classes
+        }
+
+        private fun collectObjectSchemas(node: Any?, defs: Map<String, Any?>, onObject: (ObjectReads) -> Unit) {
+            when (node) {
+                is Map<*, *> -> {
+                    @Suppress("UNCHECKED_CAST")
+                    val map = node as Map<String, Any?>
+                    if (CLASS_KEYWORD in map) onObject(ObjectReads(map, defs))
+                    map.values.forEach { collectObjectSchemas(it, defs, onObject) }
+                }
+                is List<*> -> node.forEach { collectObjectSchemas(it, defs, onObject) }
             }
         }
 
@@ -294,9 +425,9 @@ internal data class LegacyRemovedFields(
         private const val DEFS = "\$defs"
 
         fun read(file: File, tree: Map<*, *>): LegacyRemovedFields? {
-            val hasEvents = Baseline.LEGACY_EVENT_TOMBSTONES in tree && tree[Baseline.LEGACY_EVENT_TOMBSTONES] != null
+            val hasEvents = Baseline.LEGACY_EVENT_TOMBSTONES in tree
             val events = if (hasEvents) readEvents(file, tree[Baseline.LEGACY_EVENT_TOMBSTONES]) else emptyMap()
-            val commands = readCommandLegacy(tree[Baseline.STORED_COMMANDS])
+            val commands = readCommandLegacy(file, tree[Baseline.STORED_COMMANDS])
             if (!hasEvents && commands.isEmpty()) return null
             return LegacyRemovedFields(events, commands)
         }
@@ -308,32 +439,51 @@ internal data class LegacyRemovedFields(
             )
             return entries.entries.associate { (key, value) ->
                 val entryKey = key.toString()
+                val at = "${Baseline.LEGACY_EVENT_TOMBSTONES}.$entryKey"
                 val entry = value as? Map<*, *> ?: throw UnreadableBaselineException(
                     file,
-                    "at ${Baseline.LEGACY_EVENT_TOMBSTONES}.$entryKey: expected a JSON object, got " +
-                        SchemaShapes.jsonTypeName(value),
+                    "at $at: expected a JSON object, got ${SchemaShapes.jsonTypeName(value)}",
                 )
                 val rev = (entry[REVISION] as? Number)?.toInt()
-                val defs = (entry[DEFS] as? Map<*, *>).orEmpty().entries.associate { it.key.toString() to it.value }
-                val fields = readFields(entry[FIELDS], defs)
+                val defs = readLegacyObject(file, "$at.$DEFS", entry, DEFS)
+                val fields = readFields(file, "$at.$FIELDS", entry, defs)
                 entryKey to LegacyEvent(rev, fields)
             }.toSortedMap()
         }
 
-        private fun readCommandLegacy(raw: Any?): Map<String, List<LegacyField>> {
+        private fun readCommandLegacy(file: File, raw: Any?): Map<String, List<LegacyField>> {
             val entries = raw as? Map<*, *> ?: return emptyMap()
             val result = sortedMapOf<String, List<LegacyField>>()
             entries.forEach { (key, value) ->
                 val entry = value as? Map<*, *> ?: return@forEach
                 if (FIELDS !in entry && DEFS !in entry) return@forEach
-                val defs = (entry[DEFS] as? Map<*, *>).orEmpty().entries.associate { it.key.toString() to it.value }
-                result[key.toString()] = readFields(entry[FIELDS], defs)
+                val at = "${Baseline.STORED_COMMANDS}.$key"
+                val defs = readLegacyObject(file, "$at.$DEFS", entry, DEFS)
+                result[key.toString()] = readFields(file, "$at.$FIELDS", entry, defs)
             }
             return result
         }
 
-        private fun readFields(raw: Any?, defs: Map<String, Any?>): List<LegacyField> {
-            val fields = raw as? Map<*, *> ?: return emptyList()
+        private fun readLegacyObject(file: File, at: String, entry: Map<*, *>, key: String): Map<String, Any?> {
+            if (key !in entry) return emptyMap()
+            val raw = entry[key] as? Map<*, *> ?: throw UnreadableBaselineException(
+                file,
+                "at $at: expected a JSON object, got ${SchemaShapes.jsonTypeName(entry[key])}",
+            )
+            return raw.entries.associate { it.key.toString() to it.value }
+        }
+
+        private fun readFields(
+            file: File,
+            at: String,
+            entry: Map<*, *>,
+            defs: Map<String, Any?>,
+        ): List<LegacyField> {
+            if (FIELDS !in entry) return emptyList()
+            val fields = entry[FIELDS] as? Map<*, *> ?: throw UnreadableBaselineException(
+                file,
+                "at $at: expected a JSON object, got ${SchemaShapes.jsonTypeName(entry[FIELDS])}",
+            )
             return fields.entries.sortedBy { it.key.toString() }.map { (key, schema) ->
                 val path = key.toString()
                 val note = when {

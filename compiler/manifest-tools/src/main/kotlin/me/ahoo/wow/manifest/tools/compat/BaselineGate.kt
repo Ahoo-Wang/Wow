@@ -186,8 +186,11 @@ internal object BaselineGate {
         )
         val result = comparison?.report
         val replacedUnreadable = unreadableReason ?: malformedReason
+        val carried = carried(existing, replacedUnreadable)
+        val uncompared = carried?.takeUnless { it.isCompared }
+            ?.let { LostNames.checkAndPruneUncompared(it, recordedBase.manifest, peers) }
         val within = result?.breaking.orEmpty().takeUnless { Baseline.allowsBreaking(existing?.line, version) }
-        val unreadable = result?.unreadable.orEmpty()
+        val unreadable = result?.unreadable.orEmpty() + uncompared?.refusals.orEmpty()
         val refusedWithin = within.orEmpty().takeUnless { allowBreaking }.orEmpty()
         val refusedUnreadable = refused(unreadable, discardHistory)
         check(refusedUnreadable.isEmpty() && refusedWithin.isEmpty()) {
@@ -197,9 +200,8 @@ internal object BaselineGate {
                     "-P$ALLOW_BREAKING.\n"
             }.orEmpty() + unreadableText("$owner refuses to record", refusedUnreadable, null)
         }
-        val carried = carried(existing, replacedUnreadable)
         val recorded = recordedBase.copy(
-            lostNames = nextLostNames(carried, comparison, recordedBase.manifest, peers),
+            lostNames = nextLostNames(carried, comparison, uncompared),
             storedCommands = StoredCommands.next(carried, recordedBase.manifest, peers),
             eventUpgrades = EventUpgrades.of(recordedBase.manifest, floors),
         )
@@ -210,12 +212,11 @@ internal object BaselineGate {
     private fun nextLostNames(
         carried: Baseline?,
         comparison: BaselineComparison?,
-        current: Manifest,
-        peers: List<Manifest>,
+        uncompared: LostNames.UncomparedCheck?,
     ): LostNames = when {
         carried == null -> LostNames.EMPTY
         carried.isCompared -> comparison?.lostNames ?: LostNames.EMPTY
-        else -> LostNames.prune(carried.lostNames, carried.manifest, current, peers, carried.storedCommands)
+        else -> uncompared?.lostNames ?: LostNames.EMPTY
     }
 
     @Suppress("LongParameterList")
@@ -383,10 +384,10 @@ internal object BaselineGate {
     }
 
     /**
-     * The baseline whose removed-field tombstones and stored-command records a record carries: [existing], unless an
-     * unreadable baseline replaced ([replacedUnreadable]) left nothing readable to carry. A schema generator revision
-     * change that skips schema comparison ([Baseline.isCompared]) still carries prior tombstones and stored-command
-     * entries (#8944).
+     * The baseline whose `lostNames` and stored-command records a record carries: [existing], unless an unreadable
+     * baseline replaced ([replacedUnreadable]) left nothing readable to carry. A schema generator revision change that
+     * skips schema comparison ([Baseline.isCompared]) still checks and carries prior `lostNames`, `x-wow-given-up`, and
+     * stored-command entries (#8944, #10491).
      */
     private fun carried(existing: Baseline?, replacedUnreadable: String?): Baseline? =
         existing.takeUnless { replacedUnreadable != null }

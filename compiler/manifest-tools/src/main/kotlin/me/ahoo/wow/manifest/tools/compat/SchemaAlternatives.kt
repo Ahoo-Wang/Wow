@@ -145,8 +145,17 @@ internal fun Comparison.compareAlternatives(
     // ends instead of looping. A rollout break does not keep an alternative from matching. The changes of the one
     // matched and its rollout breaks are reported at its index.
     val attempt = { at: String, old: Any?, new: Any? ->
-        schemas.Comparison(direction, commandBody, comparing.toMutableSet(), rewriteRevision, event, scheduled)
-            .also { it.compare(at, old, new, queryPath) }
+        schemas.Comparison(
+            direction,
+            commandBody,
+            comparing.toMutableSet(),
+            rewriteRevision,
+            event,
+            scheduled,
+            enclosingOldClass,
+            enclosingNewClass,
+            enclosingPath,
+        ).also { it.compare(at, old, new, queryPath) }
     }
     if (direction == SchemaDirection.OUTPUT) {
         val paired = if (queryPath != null) sameSubtypes(old, oldAlternatives, new, newAlternatives) else null

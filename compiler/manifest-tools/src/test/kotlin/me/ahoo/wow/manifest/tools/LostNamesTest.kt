@@ -283,10 +283,17 @@ class LostNamesTest {
         // Unchanged build over 1-subtype `allOf[Card]` must carry `lostNames.subtypes` with zero drift!
         build.check().assert().isZero()
 
-        // Bringing `bank` back with `iban` fails as UNREADABLE!
+        // Bringing `bank` back with `iban` fails as UNREADABLE (pinned: discardHistory cannot override, single way-out)!
         build.write(Member.EVENT.manifest(GrowPairLessHolder::class.java, "12.0.0"))
         assertThrows<IllegalStateException> { build.check() }.message.assert()
             .contains("${Member.EVENT.path}.schema.payment.anyOf[0].iban")
+        val pinnedFailure = assertThrows<IllegalStateException> {
+            build.record(
+                discardHistory = true
+            )
+        }.message.orEmpty()
+        pinnedFailure.assert().contains("which no version and no flag allows")
+        pinnedFailure.split("Raise the event's @Revision").size.assert().isEqualTo(2)
     }
 
     @Test
@@ -302,16 +309,23 @@ class LostNamesTest {
         val head = """{"format":1,"line":10,"generatorRevision":2,"contexts":[]"""
         mapOf(
             "non-object lostNames" to """$head,"lostNames":[]}""",
+            "null lostNames" to """$head,"lostNames":null}""",
             "unexpected key" to """$head,"lostNames":{"other":{}}}""",
             "non-object classes" to """$head,"lostNames":{"classes":[]}}""",
+            "null classes" to """$head,"lostNames":{"classes":null}}""",
             "non-array class names" to """$head,"lostNames":{"classes":{"a":{}}}}""",
             "blank class name" to """$head,"lostNames":{"classes":{"a":[" "]}}}""",
             "non-string class name" to """$head,"lostNames":{"classes":{"a":[1]}}}""",
             "non-object subtypes" to """$head,"lostNames":{"subtypes":[]}}""",
+            "null subtypes" to """$head,"lostNames":{"subtypes":null}}""",
             "non-object subtype base" to """$head,"lostNames":{"subtypes":{"p":[]}}}""",
             "non-array subtype names" to """$head,"lostNames":{"subtypes":{"p":{"card":"x"}}}}""",
             "non-object legacy eventTombstones" to """$head,"eventTombstones":[]}""",
+            "null legacy eventTombstones" to """$head,"eventTombstones":null}""",
             "non-object legacy eventTombstones entry" to """$head,"eventTombstones":{"a":1}}""",
+            "non-object legacy eventTombstones fields" to """$head,"eventTombstones":{"a":{"fields":3}}}""",
+            "non-object legacy storedCommands fields" to """$head,"storedCommands":{"a":{"fields":3}}}""",
+            "non-object legacy storedCommands defs" to """$head,"storedCommands":{"a":{"${'$'}defs":3}}}""",
         ).forEach { (kind, json) ->
             file.writeText(json)
             assertThrows<UnreadableBaselineException> { Baseline.read(file) }
@@ -407,17 +421,17 @@ class LostNamesTest {
 
         val noBaseBefore = BASELINE.def(
             "shop.ItemAdded",
-            schema("payment" to mapOf("anyOf" to listOf(branch("card", "number" to STRING), branch("bank")))) +
-                (CLASS_KEYWORD to "shop.ItemAdded"),
+            schema("payment" to mapOf("anyOf" to listOf(branch("card", "number" to STRING), branch("bank")))),
         )
         val noBaseAfter = BASELINE.def(
             "shop.ItemAdded",
-            schema("payment" to mapOf("anyOf" to listOf(branch("bank"), branch("cash")))) +
-                (CLASS_KEYWORD to "shop.ItemAdded"),
+            schema("payment" to mapOf("anyOf" to listOf(branch("bank"), branch("cash")))),
         )
         val report = ManifestCompatibility.compare(noBaseBefore, noBaseAfter)
         report.unreadable.map { it.description }.joinToString("\n").assert()
-            .contains("cannot keep lost names of removed subtype 'card' because the union has no $CLASS_KEYWORD")
+            .contains(
+                "cannot keep lost names of removed subtype 'card' because neither the union nor its enclosing object has $CLASS_KEYWORD"
+            )
 
         // Returning classless subtype without its previously lost field keeps lostNames under `subtypes`.
         val baseline = File(directory, "baseline.json")
@@ -477,7 +491,7 @@ class LostNamesTest {
             "storedCommands of shop.cart.AddItem: (legacy \$defs)",
         )
 
-        // Event renamed with @Alias keeps its lostNames across pruning.
+        // Event renamed with @Alias keeps its lostNames across uncompared generator-revision pruning.
         val aliasDir = File(directory, "alias")
         val aliasBaseline = File(aliasDir, "baseline.json")
         val aliasCurrent = File(aliasDir, "manifest.json")
@@ -486,13 +500,18 @@ class LostNamesTest {
             "shop.ItemAdded",
             schema("productId" to STRING, required = listOf("productId")) + (CLASS_KEYWORD to "shop.ItemAdded"),
         ).copyWith(service = ServiceInfo("shop-service", "10.1.0"))
-        Baseline.of(v1, 10, lostNames = LostNames(classes = mapOf("shop.ItemAdded" to setOf("summary"))))
-            .write(aliasBaseline)
+        Baseline.of(
+            v1,
+            10,
+            generatorRevision = 99,
+            lostNames = LostNames(classes = mapOf("shop.ItemAdded" to setOf("summary"))),
+        ).write(aliasBaseline)
         val v2 = v1.itemAdded { it.copyWith(name = "LineAdded", aliases = listOf("ItemAdded")) }
             .copyWith(service = ServiceInfo("shop-service", "11.0.0"))
         ManifestJson.write(v2, aliasCurrent)
         ManifestTools.recordBaseline(aliasCurrent, aliasBaseline, allowBreaking = true, aliasReport, owner)
         Baseline.read(aliasBaseline).lostNames.classes.assert().isEqualTo(mapOf("shop.ItemAdded" to setOf("summary")))
+        ManifestTools.checkCompatibility(aliasBaseline, aliasCurrent, aliasReport, owner).assert().isZero()
     }
 }
 

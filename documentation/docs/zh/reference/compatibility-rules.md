@@ -1,6 +1,6 @@
 ---
 title: Manifest 兼容性规则
-description: checkWowManifest 强制执行的增量、破坏性与不可读变更完整目录，涵盖基线工作流、滚动升级规则、数值宽度以及事件与定时命令墓碑。
+description: checkWowManifest 强制执行的增量、破坏性与不可读变更完整目录，涵盖基线工作流、滚动升级规则、数值宽度以及已放弃与已失字段名。
 outline: deep
 ---
 
@@ -35,7 +35,7 @@ outline: deep
 | --- | --- | --- |
 | **增量（Additive）** | 新增上下文、聚合、命令、事件或服务路由；新增可选字段（命令上仅限默认值为 `null` 的可空字段）；新增计算属性（`readOnly`）；放宽命令校验约束或拓宽数值范围；收紧状态/事件校验约束；用 `@Alias` 重命名命令（旧 HTTP 路由移除仍属破坏性）；移除 `requires` 标记；将独立 Saga 处理器合并进全新的共享订阅 | 失败，直到运行 `updateWowManifestBaseline` 记录 |
 | **破坏性（Breaking）** | 移除上下文、聚合、命令、订阅或定时作业命令；新增必填字段；命令新增带非 `null` 默认值的字段；修改领域命令（含挂载命令）的首个 `@Alias`；移除、改类型或收窄字段；收紧命令校验约束；状态/事件在任意修订号下移除、改类型、拓宽或改为必填字段；放宽状态/事件校验约束；移动或移除命令的 `@AggregateId`（`idProperty`）；重命名状态字段（即使带 `@QueryAlias`）；重命名事件（即使带 `@Alias`）；同修订号下为已发布流的事件新增/修改 `@Sensitive` 或 `writeOnly`；提高已发布事件类可升级的最早修订号；修改聚合归属或移除/重命名/改类型/改单多值的 `@Access` 属性；重命名或互换服务路由路径变量；响应/状态/事件的封闭对象变为开放，或命令/请求/事件/状态的开放对象变为封闭；新增 `requires` 标记；将 Saga 处理器移入*已存在*的共享订阅或移出共享订阅 | 同主版本线内失败；需升级下一主版本（或使用 `-Pwow.manifest.allowBreaking`） |
-| **不可读（Unreadable）** | 移除事件却未将其名称列入 `@AggregateRoot(retiredEvents)`；移除 `@Alias` 或取消退役名称；降低事件 `@Revision`；同修订号下事件字段改类型、收窄、改为必填或新增必填字段；同修订号下移除枚举值或变更字符串对应的类型（如 `OffsetDateTime` 改为 `LocalDateTime`，含 Map 键）；同修订号下事件类不再读取已存字段却未用 `@JsonIgnoreProperties` 放弃或 `@JsonAlias` 重命名；同修订号下向非普通 Jackson 类新增事件字段；移除/收窄定时（或曾定时）命令、删除其别名，或它不再读取已存字段却未如此放弃或重命名；复用已移除字段（墓碑）名称且类型不兼容；移除或重命名聚合或上下文 | **任何版本和主版本线均失败**；仅在明确放弃历史数据时用 `-Pwow.manifest.discardHistory` 放行，但改变存储的事件或定时器持有的命令读取什么的除外 |
+| **不可读（Unreadable）** | 移除事件却未将其名称列入 `@AggregateRoot(retiredEvents)`；移除 `@Alias` 或取消退役名称；降低事件 `@Revision`；同修订号下事件字段改类型、收窄、改为必填或新增必填字段；同修订号下移除枚举值或变更字符串对应的类型（如 `OffsetDateTime` 改为 `LocalDateTime`，含 Map 键）；同修订号下事件类不再读取已存字段却未用 `@JsonIgnoreProperties` 放弃或 `@JsonAlias` 重命名；同修订号下向非普通 Jackson 类新增事件字段；移除/收窄定时（或曾定时）命令、删除其别名，或它不再读取已存字段却未如此放弃或重命名；按任意类型复用已放弃（`x-wow-given-up`）或 `lostNames` 中的字段名；移除或重命名聚合或上下文 | **任何版本和主版本线均失败**；仅在明确放弃历史数据时用 `-Pwow.manifest.discardHistory` 放行，但改变存储的事件或定时器持有的命令读取什么的除外 |
 
 ### 方向反转：命令 vs 状态与事件 {#polarity-reversal-commands-vs-states-and-events}
 
@@ -123,5 +123,5 @@ outline: deep
 
 - **聚合名与上下文名**：无别名机制（直接作为存储键），移除或改名属于**不可读**（请用 `@Name` / `@BoundedContext(name)` 保持存储名）。运行时改名后的聚合会加载为空且不报错，但节点启动时会告警点名日志存储里登记过、而服务模型不认识的聚合类型，并持续列在节点健康详情 `unmodelledLogTypes` 中。
 - **定时命令（`storedCommands`）**：定时器存储的命令体无修订号、无 `@Upgrade`，因此移除定时命令、删除其 `@Alias` 或收窄命令体属于**不可读**。它读取什么也是固定的，规则与存储的事件相同，而且一直有效：类不再读取的字段，要么由类点名放弃（`@JsonIgnoreProperties("note")`，字段改为计算属性时加上 `allowGetters = true`），要么由唯一一个同类型的新属性接管（`@JsonAlias("note")`）；其他改变已存名称读法的做法，都需要为新的结构使用一个新命令，没有标志能以别的方式记录它。给本服务 Manifest 当前调度的命令新增字段不归这条拒绝，构建会在报告与控制台打印一条滚动升级提醒（请等滚动完成后再以新值预约）。即使命令不再出现在 `schedules` 中，`baseline.json` 仍会在 `storedCommands` 中为它保留一条空条目（`{}`）以保护尚未触发的历史定时器，并且只要命令还在，就把它当作曾被调度的命令按以上全部规则判定；出路是为新的结构使用一个新命令，并在确认没有定时器持有旧命令后，带上 `-Pwow.manifest.discardHistory` 删除旧命令。
-- **已放弃字段名（`x-wow-given-up`）与 `lostNames`**：事件或定时命令类通过 `@JsonIgnoreProperties` 点名放弃的字段，会随 Manifest 写在 `$defs` 的 `x-wow-given-up` 中并保留在 `baseline.json` 里。类放弃的名称完全不能再用，按原来的类型也不行：事件是在该修订号下（提升 `@Revision` 并编写 `@Upgrade` 后清空），定时命令是只要命令还在。类无法点名的三类已失名称改记在 `baseline.json` 的 `lostNames` 中：已删除的计算属性（`readOnly`）、多态类型降为普通类后丢失的类型标识、整支移除的子类型字段；未升事件修订号或另立新命令前，这些名称同样不得复用（即使按原类型）。
+- **已放弃字段名（`x-wow-given-up`）与 `lostNames`**：事件或定时命令类通过 `@JsonIgnoreProperties` 点名放弃的字段，会随 Manifest 写在 `$defs` 的 `x-wow-given-up` 中并保留在 `baseline.json` 里。类放弃的名称完全不能再用，按原来的类型也不行：事件是在该修订号下（提升 `@Revision` 并编写 `@Upgrade` 后清空），定时命令是只要命令还在。类无法点名的三类已失名称改记在 `baseline.json` 的 `lostNames` 中：已删除的计算属性（`readOnly`）、多态类型降为普通类后丢失的类型标识、整支移除的子类型字段；未升事件修订号或另立新命令前，这些名称同样不得复用（即使按原类型）。与 `x-wow-given-up` 一样，`lostNames` 按 JVM 类记录，因此共用该类的每个事件或定时命令共享该守卫，直至各自提升 `@Revision`。
 - **多态类型与旧基线迁移**：整支移除的 `@JsonTypeInfo` 子类型字段按基类与类型标识记在 `lostNames.subtypes` 下，新增或改动兄弟子类型不会与之冲突，而该子类型恢复后不得再复用这些名称。多态类型降为普通类时，其子类型字段与类型标识会延续到该普通类；普通类扩展为多态时，其 `lostNames` 跟随匹配的子类型（无匹配时覆盖全部子类型）。为多态类型新增子类型对日志可读，但对同主版本线的事件读取方仍属**破坏性**。仍含旧式 `eventTombstones` 或 `storedCommands` 字段结构（`fields` / `$defs`）的基线会被 `checkWowManifest` 与 `updateWowManifestBaseline` 拒绝，并列出全部记录过的字段及分步迁移说明。

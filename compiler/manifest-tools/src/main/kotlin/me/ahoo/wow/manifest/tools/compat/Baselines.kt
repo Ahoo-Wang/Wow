@@ -113,7 +113,7 @@ internal data class Baseline(
                 else -> unreadable(file, "at $LINE: expected an integer, got ${SchemaShapes.jsonTypeName(raw)}")
             }
             val generatorRevision = readGeneratorRevision(file, tree[GENERATOR_REVISION])
-            val lostNames = LostNames.read(file, tree[LOST_NAMES])
+            val lostNames = if (LOST_NAMES in tree) LostNames.read(file, tree[LOST_NAMES]) else LostNames.EMPTY
             val storedCommands = StoredCommands.read(file, tree[STORED_COMMANDS])
             val eventUpgrades = EventUpgrades.read(file, tree[EVENT_UPGRADES])
             val legacy = LegacyRemovedFields.read(file, tree)
