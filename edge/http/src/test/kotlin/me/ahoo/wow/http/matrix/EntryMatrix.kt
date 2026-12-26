@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.runBlocking
 import me.ahoo.wow.api.access.AccessPolicy
 import me.ahoo.wow.api.access.accessPolicy
+import me.ahoo.wow.api.aggregate.AggregateIdSource
 import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
@@ -152,7 +153,15 @@ object MatrixCallers {
     val gadmin: Caller =
         Caller.of(tenantId = OTHER_TENANT, scope = Scope("gadmin"), subject = "gadmin", crossScope = true)
 
+    /** The caller `guest` of [TENANT], who has no owner and whose resolver states no reach over the tenant. */
+    val guest: Caller = Caller.of(tenantId = TENANT, subject = "guest")
+
+    /** The caller `clerk` of [TENANT], who has no owner and whose resolver states that they reach the whole tenant. */
+    val clerk: Caller = Caller.of(tenantId = TENANT, subject = "clerk", tenantLevel = true)
+
     val all: Map<String, Caller> = mapOf(
+        "guest" to guest,
+        "clerk" to clerk,
         "alice" to alice,
         "admin" to admin,
         "ops" to ops,
@@ -182,8 +191,11 @@ class EntryCase(
     val expected: EntryAnswer,
     /** The tenant the cart is fixed to, on the node and in the DSL; none when null. */
     val fixedTenant: String? = null,
-    /** The owner of the cart the node holds before the case's command ([matrixNode]); no cart yet when null. */
-    val seededOwner: String? = null,
+    /**
+     * The scope of the cart the node holds before the case's command ([matrixNode]), [Scope.NONE] for one that records
+     * no owner; no cart yet when null.
+     */
+    val seeded: Scope? = null,
     /** The cells of the case the matrix does not judge, by column, each saying what holds it. */
     val outside: Map<EntryColumn, Outside> = emptyMap(),
     /**
@@ -198,6 +210,8 @@ class EntryCase(
      * and in the DSL, decided by the policy instead of the default rule (#8499).
      */
     val access: AccessPolicy<Cart>? = null,
+    /** Where the cart's id comes from, on the node, in its Manifest and in the DSL (#10304). */
+    val idSource: AggregateIdSource = AggregateIdSource.ASSIGNED,
 ) : MatrixKey {
     val sender: Caller get() = MatrixCallers.all.getValue(caller)
 
@@ -259,30 +273,32 @@ val RESERVED: List<TargetScope> = listOf(
 )
 
 /**
- * A node of [tenants] serving the cart of [ownership], governed by [access] or not, and the service route
+ * A node of [tenants] serving the cart of [ownership] and [idSource], governed by [access] or not, and the service route
  * `relay`, whose handler sends the case's command through `call.commands` (`/relay/plain/{id}`) or through
  * `call.commands.of(call.caller)` (`/relay/as-caller/{id}`), its commands going through the node's own client, as the
- * host gives its service routes one. With a [seededOwner], its log holds the cart `c-1` of [TENANT] already, at version
- * 1, owned by that owner. Its edge holds every caller to [platformRoles].
+ * host gives its service routes one. When [seeded], its log holds the cart `c-1` of [TENANT] already, at version 1, in
+ * that scope. Its edge holds every caller to [platformRoles].
  */
 fun matrixNode(
     tenants: TenantPolicy = TenantPolicy.CALLERS,
-    seededOwner: String? = null,
+    seeded: Scope? = null,
     platformRoles: PlatformRoles = PlatformRoles.NONE,
     ownership: Ownership = Ownership.OWNER,
     access: AccessPolicy<Cart>? = null,
+    idSource: AggregateIdSource = AggregateIdSource.ASSIGNED,
 ): HttpNode {
     lateinit var node: HttpNode
     node = HttpNode(
-        manifest = relayManifestOf(ownership),
+        manifest = relayManifestOf(ownership, idSource),
         ownership = ownership,
+        cart = { commands -> cartModel(commands, ownership = ownership, idSource = idSource) },
         writePolicies = writePoliciesOf(access),
         callers = MatrixCallers.resolver,
         options = WowHttpOptions(platformRoles = platformRoles),
         tenants = tenants,
         serviceRoutes = ServiceRoutes(listOf(relay), commands = NodeCommands { node }),
     )
-    seededOwner?.let { owner ->
+    seeded?.let { scope ->
         runBlocking {
             node.log.append(
                 EventStreamRecord(
@@ -293,7 +309,7 @@ fun matrixNode(
                     commandType = "shop.cart.AddItem",
                     commitTime = 1000L,
                     events = listOf(EventCodec().encode(cartModel, ItemAdded("pear", 1))),
-                    scope = Scope(owner),
+                    scope = scope,
                 ),
             )
         }
@@ -301,7 +317,14 @@ fun matrixNode(
     return node
 }
 
-private fun relayManifestOf(ownership: Ownership): Manifest = cartManifest(ownership = ownership).let { manifest ->
+/** The node [case] is sent to: its tenant policy, its cart as [EntryCase] describes it and its platform roles. */
+fun matrixNode(case: EntryCase): HttpNode =
+    matrixNode(case.tenants, case.seeded, case.platformRoles, case.ownership, case.access, case.idSource)
+
+private fun relayManifestOf(
+    ownership: Ownership,
+    idSource: AggregateIdSource,
+): Manifest = cartManifest(ownership = ownership, idSource = idSource).let { manifest ->
     val context = manifest.contexts.single()
     manifest.copyWith(
         contexts = listOf(

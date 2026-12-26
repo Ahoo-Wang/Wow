@@ -14,6 +14,7 @@
 package me.ahoo.wow.kernel
 
 import me.ahoo.wow.api.aggregate.Creation
+import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.decide.Decision
 
 data class CreateCart(val owner: String)
@@ -30,6 +31,9 @@ class CartState(val id: String) {
 }
 
 const val MAX_ITEMS = 2
+
+/** An employee, whose resolver states that they reach the whole tenant ([Caller.tenantLevel]): every owner's cart. */
+val clerk: Caller = Caller.of("tenant", subject = "clerk", tenantLevel = true)
 
 /** A cart with mutable state, the default style (D7). */
 val cartModel = aggregate<CartState>("example", "cart") {

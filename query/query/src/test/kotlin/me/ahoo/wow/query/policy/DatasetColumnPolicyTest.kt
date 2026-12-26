@@ -149,7 +149,7 @@ class DatasetColumnPolicyTest {
             .build().datasets[name]!!
     }
 
-    private val ann = QueryCaller.of(Caller.of(subject = "ann", tenantId = "t1"))
+    private val ann = QueryCaller.of(Caller.of(subject = "ann", tenantId = "t1", tenantLevel = true))
     private val byId = listOf(Sort(QueryField("order_id"), Sort.Direction.ASC))
     private val count = listOf(AggregationMetric.Count("n"))
 
@@ -281,7 +281,8 @@ class DatasetColumnPolicyTest {
             }
         gateway(mapOf("region" to ColumnAction.DENY), refuse = setOf("sam")).let {
             it.allowsDescribe(ann).assert().isTrue()
-            it.allowsDescribe(QueryCaller.of(Caller.of(subject = "sam", tenantId = "t1"))).assert().isFalse()
+            val sam = QueryCaller.of(Caller.of(subject = "sam", tenantId = "t1", tenantLevel = true))
+            it.allowsDescribe(sam).assert().isFalse()
         }
     }
 
@@ -395,7 +396,7 @@ class DatasetColumnPolicyTest {
         val asked = mutableListOf<String>()
         val gateway =
             gateway(mapOf("region" to ColumnAction.DENY), minGroupCount = 2, asked = asked, refuse = setOf("sam"))
-        val sam = QueryCaller.of(Caller.of(subject = "sam", tenantId = "t1"))
+        val sam = QueryCaller.of(Caller.of(subject = "sam", tenantId = "t1", tenantLevel = true))
         val filter = EqualFilter(QueryField("region"), "east")
         val list = ListQuery(filter)
         val reads: List<suspend (QueryCaller) -> Any?> = listOf(

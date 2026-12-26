@@ -41,7 +41,7 @@ Annotations of `wow-query-api` (`me.ahoo.wow.api.query.annotation`) on state fie
 
 Three layers, each with one job: a `ReadAuthorizer` bean decides whether a caller may read a model at all (a role, an application: 403 `wow.auth.forbidden`, before anything is read); the aggregate's access policy decides which aggregates it reads and changes; the masks (`@Sensitive`) which fields it sees. Guide: https://wow.ahoo.me/guide/ownership.
 
-- **The default rule**, without a policy: the caller's owner and space (the owner only on an `Ownership.OWNER` aggregate; a part the caller has none of is not compared, so a tenant-level caller reads its tenant). An aggregate of its tenant is read by every caller of the tenant: keep it to some roles with a `ReadAuthorizer`, not a policy.
+- **The default rule**, without a policy: the caller's owner and space (the owner only on an `Ownership.OWNER` aggregate; no space is not compared). A caller with no owner reads its whole tenant only when its resolver states it (`Caller.of(..., tenantLevel = true)`), or as a service acting as itself or a cross-scope caller; otherwise it reads only what records no owner. An aggregate of its tenant is read by every caller of the tenant: keep it to some roles with a `ReadAuthorizer`, not a policy.
 - **An access policy** is a bean `AccessPolicy<S>` of the aggregate's state, built by `accessPolicy { … }` (`me.ahoo.wow.api.access`), and replaces the default rule for that aggregate, reads and commands alike:
 
 <!-- sample: platform/view-store/view-store-server/src/main/kotlin/me/ahoo/wow/viewstore/server/ViewStoreConfiguration.kt#access -->

@@ -14,6 +14,7 @@
 package me.ahoo.wow.spring.boot.query
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.wire.DevelopmentHeaders
 import me.ahoo.wow.clickhouse.query.ClickHouseDatasetSources
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.ServiceInfo
@@ -36,6 +37,9 @@ import java.nio.file.Path
 
 /** A list of every row. */
 private const val LIST = """{"kind":"list","filter":{"op":"match-all"}}"""
+
+/** A user without an owner, who reaches the whole tenant, as a dataset without an owner column takes (#10304). */
+private val CLERK = mapOf(DevelopmentHeaders.USER to "clerk")
 
 /** The flat table of `bank.account`, as the ClickHouse Sink names it. */
 private const val ACCOUNT_FLAT = "bank__account__state_flat"
@@ -110,13 +114,14 @@ class HostDatasetLineageTest {
             host.post("/bank/account/a-1/open-account", """{"owner":"Alice Smith"}""").status.assert().isEqualTo(200)
             val snapshot = host.post("/bank/account/snapshot/query", LIST)
             snapshot.body!!["list"][0]["state"]["owner"].asString().assert().isEqualTo("***********")
-            val listed = host.post("/wow/dataset/bank/accounts/query", LIST)
+            val listed = host.post("/wow/dataset/bank/accounts/query", LIST, CLERK)
             listed.status.assert().isEqualTo(200)
             listed.body!!["list"][0]["owner"].asString().assert().isEqualTo("***********")
             // Nor compared by its value.
             host.post(
                 "/wow/dataset/bank/accounts/query",
                 """{"kind":"count","filter":{"op":"eq","field":"owner","value":"Alice Smith"}}""",
+                CLERK,
             ).status.assert().isEqualTo(400)
         }
     }
@@ -138,11 +143,11 @@ class HostDatasetLineageTest {
             "bank.ledger" to accountsFile("ledger"),
             "bank.ledger-none" to accountsFile("ledger", lineage = "none"),
         ).use { host ->
-            val unknown = host.post("/wow/dataset/bank/ledger/query", LIST)
+            val unknown = host.post("/wow/dataset/bank/ledger/query", LIST, CLERK)
             unknown.status.assert().isEqualTo(409)
             unknown.body!!["code"].asString().assert().isEqualTo(QueryErrors.DATASET_UNAVAILABLE)
             unknown.body!!["detail"].asString().assert().contains("lineage")
-            val none = host.post("/wow/dataset/bank/ledger-none/query", LIST)
+            val none = host.post("/wow/dataset/bank/ledger-none/query", LIST, CLERK)
             none.status.assert().isEqualTo(200)
             none.body!!["list"][0]["owner"].asString().assert().isEqualTo("Alice Smith")
         }

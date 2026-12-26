@@ -127,8 +127,8 @@ spring:
 wow:
   cosec:
     mode: gateway
-    # An employee is a tenant-level caller: no owner, so it reaches every aggregate of the tenant. Any
-    # other principal is a buyer, an owner-level caller that reaches its own.
+    # The role states that an employee is a tenant-level caller, without an owner: it reaches every aggregate of the
+    # tenant. Any other principal is a buyer, an owner-level caller that reaches its own.
     tenant-level:
       roles: employee
 # endregion

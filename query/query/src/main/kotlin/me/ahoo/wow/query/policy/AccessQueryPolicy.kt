@@ -17,11 +17,11 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.access.AccessAttribute
 import me.ahoo.wow.api.access.AccessPolicy
 import me.ahoo.wow.api.access.AccessPredicate
+import me.ahoo.wow.api.access.ScopeAccess
 import me.ahoo.wow.api.access.resolveAccessPolicies
 import me.ahoo.wow.api.access.ungovernedAccess
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Ownership
-import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
@@ -139,7 +139,7 @@ class AccessPolicies private constructor(
      * - a dataset whose primary source decides its rows' owner ([primarySources]) by that source's predicate
      *   ([readOf]). When this node does not know the predicate, the target does not open the dataset;
      * - any other dataset whose rows are bound to a governed aggregate by that aggregate's policy;
-     * - any other type by its ownership, as [scopeOf] holds it.
+     * - any other type by its ownership, as [defaultRuleOf] holds it.
      *
      * [datasetOf] gives the datasets as they stand when asked: they join and change at run time.
      */
@@ -188,12 +188,13 @@ class AccessPolicies private constructor(
     }
 
     /**
-     * The owner and space of [scope], a caller's, that every read of [type] holds the caller to (its snapshot and
-     * events queries, its state reads, in process and over HTTP): none where a policy of its own governs [type], which
-     * decides them instead; otherwise the part of [scope] [ownership], [type]'s, keeps.
+     * The default rule ([ScopeAccess]) every read of [type], of [ownership], holds [caller] to (its snapshot and events
+     * queries, its state reads, in process and over HTTP). It restricts nothing where a policy of its own governs
+     * [type], which decides the owner and the space instead, nor for trusted in-process code, which has no [caller]:
+     * neither is a caller without an owner.
      */
-    fun scopeOf(type: AggregateType, ownership: Ownership, scope: Scope): Scope =
-        if (governs(type)) Scope.NONE else ownership.scopeOf(scope)
+    fun defaultRuleOf(type: AggregateType, ownership: Ownership, caller: Caller?): AccessPredicate =
+        if (caller == null || governs(type)) AccessPredicate.Allowed else ScopeAccess.of(caller, ownership)
 
     /**
      * Refuses a read of [type] when it declares access attributes and has no policy, which the engine was built to

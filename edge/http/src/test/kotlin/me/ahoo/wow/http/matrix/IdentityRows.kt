@@ -14,6 +14,7 @@
 package me.ahoo.wow.http.matrix
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.http.matrix.EntryAnswer.Admitted
 import me.ahoo.wow.http.matrix.EntryAnswer.Refused
@@ -207,7 +208,7 @@ object IdentityRows {
         "other-owner-aggregate",
         caller = "alice",
         scope = null,
-        seededOwner = "bob",
+        seeded = Scope("bob"),
         expected = Refused(
             FrameworkCodes.AGGREGATE_FORBIDDEN,
             "The command's caller may not change shop.cart/acme/c-1."
@@ -246,7 +247,7 @@ internal val FIXED_SPEC_CANNOT_SEND = Outside(
 }
 
 /** An entry that starts from no cart: it sends the case to a cart of its own, which it admits. */
-private val STARTS_WITH_NO_CART = Outside(
+internal val STARTS_WITH_NO_CART = Outside(
     "the entry starts from no cart (a fake client, the DSL's own aggregate, the relay's own nodes): it cannot hold " +
         "the cart another owner has",
 ) { case, column ->

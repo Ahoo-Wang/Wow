@@ -78,7 +78,7 @@ class TenantPolicyTest {
         // A policy: its predicate requires the owner, itself, as a conjunct at any depth, or in every branch.
         val required = listOf(
             owner,
-            ScopeAccess.of(Scope("(team)", "s-1")),
+            ScopeAccess.of(Caller.of(scope = Scope("(team)", "s-1")), Ownership.OWNER),
             AccessPredicate.AllOf(listOf(claim, AccessPredicate.AllOf(listOf(AccessPredicate.Allowed, owner)))),
             AccessPredicate.AnyOf(listOf(owner, AccessPredicate.AllOf(listOf(claim, owner)))),
         )

@@ -19,6 +19,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.client.CommandRequest
+import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
@@ -83,5 +84,22 @@ class RecordedCallerRootsTest {
         root.operator.assert().isNull()
         root.tenantId.assert().isEqualTo("t1")
         Scope(root.ownerId, root.spaceId).assert().isEqualTo(Scope("alice"))
+        root.request!!.tenantLevel.assert().isFalse()
     }
+
+    /** #10304: a timer's command of no owner reaches the whole tenant, and its reads of a peer say so. */
+    @Test
+    fun `a read as the recorded caller of a derived command without an owner states its tenant level, and one of a command nothing derived does not`(): Unit =
+        runBlocking {
+            val unowned = fired.copyWith(scope = Scope.NONE)
+            for (derived in listOf(true, false)) {
+                val command = unowned.copyWith(causation = Causation("root-1", "root-1").takeIf { derived })
+                peer.reply(Reply.json(mapOf("list" to emptyList<Any>(), "limited" to false)))
+                client.queries.of(command.recordedCaller).snapshots(BOX).list(ListQuery(MatchAllFilter)).toList()
+                val root = rootOfLast()
+                root.operator.assert().isNull()
+                root.ownerId.assert().isNull()
+                root.request!!.tenantLevel.assert().describedAs("derived: $derived").isEqualTo(derived)
+            }
+        }
 }

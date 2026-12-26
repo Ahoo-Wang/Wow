@@ -19,7 +19,6 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.Operator
-import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.WowHeaders
@@ -44,6 +43,7 @@ import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.runtime.admission.CallContext
 import me.ahoo.wow.runtime.admission.CallHeaders
+import me.ahoo.wow.runtime.admission.CallRequest
 import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
@@ -100,13 +100,15 @@ class PeerDatasetListingTest {
         }
     }
 
+    /** The root of a request of [subject], a tenant-level caller: no dataset here says whose its rows are. */
     private fun callHeader(tenantId: String = "acme", subject: String = "alice"): String = CallHeaders.format(
-        CallContext.of(
+        CallContext(
             commandId = "req-1",
             tenantId = tenantId,
             scope = Scope.NONE,
-            causation = Causation("req-1", "req-1"),
+            causation = null,
             operator = Operator(subject, tenantId),
+            request = CallRequest(tenantLevel = true),
         ),
     )
 
@@ -294,7 +296,10 @@ class PeerDatasetListingTest {
             InternalServer(routes).use { server ->
                 val endpoints = EndpointResolver.of(emptyMap(), mapOf("shop" to URI.create("http://${server.address}")))
                 WowClient.service("bff", endpoints).use { client ->
-                    val directory = client.datasetsOf("shop", Caller.of(tenantId = "acme", subject = "alice"))
+                    val directory = client.datasetsOf(
+                        "shop",
+                        Caller.of(tenantId = "acme", subject = "alice", tenantLevel = true),
+                    )
                     val listing = directory.list()
                     listing.missing.assert().isEmpty()
                     val listed = listing.datasets

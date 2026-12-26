@@ -68,6 +68,7 @@ outline: deep
 - **Manifest Schema 一致性**：类路径含补全后的 Manifest 时，逐次校验提交的状态与事件是否符合 schema，且无 `@Sensitive` 值漏出标记路径。
 - **`@WowTestDsl` 接收者作用域**：内层块不能隐式访问外层接收者（请先绑定 `val` 或使用 `this@whenEvent`）。在 `expectEvent<E> { }` 内，事件字段名会遮蔽测试类的同名属性。
 - **定时器模拟**：沿用节点默认设置（`wow.timers.max-attempts = 10`、退避、跨上下文目标直接记为 `FIRED`，跳过准入校验器与租户拒绝；同上下文跨聚合定时会按名报错——请用 `expectScheduled` 校验并在目标聚合自己的 spec 中测试）。
+- **没有所有者的调用方**：不带调用方发送的命令，或调用方没有所有者的命令，只够得着不记录所有者的聚合，与节点一致。要表示员工，请给出 `Caller.of(..., tenantLevel = true)`。
 - **准入与超时边界**：`aggregateSpec` **不运行** Bean Validation（`@Positive`、`@NotBlank`）、`\u0000` 检查、保留 `Wow-*` 头检查、命令 JSON 往返、匿名默认租户或 `wow.executor.decide-timeout`（潜在挂起请加 JUnit `@Timeout`，单元测试约束请搭配 Hibernate Validator + `ParameterMessageInterpolator`，完整准入请在服务测试中用 `wowServer` 验证）。
 
 ## `sagaSpec`、`projectionSpec` 与 `reactorSpec` {#sagaspec-projectionspec-and-reactorspec}

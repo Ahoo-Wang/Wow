@@ -75,10 +75,10 @@ spring:
 wow:
   cosec:
     mode: gateway
-    # An employee is a tenant-level caller: no owner, so it reaches every aggregate of the tenant. Any
-    # other principal is a buyer, an owner-level caller that reaches its own. The payment gateway's own principal is
-    # tenant-level too, since its chargeback callback names the payment of any buyer: PaymentAuthorization keeps it to
-    # the callback, and the CoSec gateway's documents should let it call no other route, the reads included.
+    # The role states that an employee is a tenant-level caller, without an owner: it reaches every aggregate of the
+    # tenant. Any other principal is a buyer, an owner-level caller that reaches its own. The payment gateway's own
+    # principal is tenant-level too, since its chargeback callback names the payment of any buyer: PaymentAuthorization
+    # keeps it to the callback, and the CoSec gateway's documents should let it call no other route, the reads included.
     tenant-level:
       roles: employee,payment-gateway
 # endregion

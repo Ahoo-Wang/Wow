@@ -15,6 +15,7 @@ package me.ahoo.wow.spring.boot
 
 import com.clickhouse.client.api.Client
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.wire.DevelopmentHeaders
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.PublishedManifest
 import me.ahoo.wow.manifest.ServiceInfo
@@ -72,8 +73,10 @@ class ClickHouseSinkStateTest {
         }
     }
 
+    /** What the dataset answers a user without an owner, as a dataset without an owner column takes. */
     private fun Host.accounts(query: String): JsonNode? =
-        post("/wow/dataset/bank/accounts/query", query).takeIf { it.status == OK }?.body
+        post("/wow/dataset/bank/accounts/query", query, mapOf(DevelopmentHeaders.USER to "clerk"))
+            .takeIf { it.status == OK }?.body
 
     private fun eventually(condition: () -> Boolean) {
         val deadline = System.nanoTime() + TIMEOUT_NANOS

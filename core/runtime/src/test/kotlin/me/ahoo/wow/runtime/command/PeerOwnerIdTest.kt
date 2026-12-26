@@ -386,7 +386,7 @@ class PeerOwnerIdTest {
         val INTAKE = SubscriptionId(STOCK, CommandIntake.NAME)
         val alice = Caller(TENANT, Scope("alice"), subject = "alice")
         val bob = Caller(TENANT, Scope("bob"), subject = "bob")
-        val clerk = Caller(TENANT, subject = "clerk")
+        val clerk = Caller(TENANT, subject = "clerk", tenantLevel = true)
         val anonymous = Caller(TENANT)
     }
 }

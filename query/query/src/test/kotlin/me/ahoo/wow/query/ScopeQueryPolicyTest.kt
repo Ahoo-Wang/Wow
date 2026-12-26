@@ -31,6 +31,7 @@ import me.ahoo.wow.api.query.CrossTenant
 import me.ahoo.wow.api.query.DeletionFilter
 import me.ahoo.wow.api.query.DeletionState
 import me.ahoo.wow.api.query.FilterExpression
+import me.ahoo.wow.api.query.IsNullFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.OrFilter
@@ -100,14 +101,38 @@ class ScopeQueryPolicyTest {
         runTest {
             val policy =
                 ScopeQueryPolicy(ownerships = QueryOwnership.OWNERS, restrictions = OwnerRestrictions.BY_OWNERSHIP)
-            policy.evaluate(QueryCaller(Caller(tenantId = "t1")), context()).assert()
+            policy.evaluate(QueryCaller(tenantLevel("t1")), context()).assert()
                 .isEqualTo(AndFilter(listOf(TenantIdFilter("t1"), DeletionFilter(DeletionState.ACTIVE))))
-            policy.evaluate(QueryCaller(Caller(tenantId = "t1", scope = Scope(spaceId = "s1"))), context()).assert()
+            policy.evaluate(QueryCaller(tenantLevel("t1", Scope(spaceId = "s1"))), context()).assert()
                 .isEqualTo(
                     AndFilter(listOf(TenantIdFilter("t1"), SpaceIdFilter("s1"), DeletionFilter(DeletionState.ACTIVE))),
                 )
             // Trusted in-process code is restricted by nothing but the deletion default.
             policy.evaluate(QueryCaller.IN_PROCESS, context()).assert().isEqualTo(DeletionFilter(DeletionState.ACTIVE))
+        }
+    }
+
+    /** A caller of [tenantId] in [scope], which names no owner, that its resolver states to reach the whole tenant. */
+    private fun tenantLevel(tenantId: String, scope: Scope = Scope.NONE) =
+        Caller(tenantId = tenantId, scope = scope, tenantLevel = true)
+
+    @Test
+    fun `a caller with no owner is restricted to what records none, unless it reaches its whole tenant`() {
+        runTest {
+            val policy =
+                ScopeQueryPolicy(ownerships = QueryOwnership.OWNERS, restrictions = OwnerRestrictions.BY_OWNERSHIP)
+            val tenant = TenantIdFilter("t1")
+            val ownerless = IsNullFilter(QueryField("ownerId"))
+            val active = DeletionFilter(DeletionState.ACTIVE)
+            suspend fun filterOf(caller: Caller) = policy.evaluate(QueryCaller(caller), context())
+            filterOf(Caller(tenantId = "t1", subject = "guest")).assert()
+                .isEqualTo(AndFilter(listOf(tenant, ownerless, active)))
+            filterOf(Caller(tenantId = "t1", scope = Scope(spaceId = "s1"))).assert()
+                .isEqualTo(AndFilter(listOf(tenant, ownerless, SpaceIdFilter("s1"), active)))
+            // A service acting as itself, and a caller that may act across scopes, reach it without saying so.
+            filterOf(Caller.ofService("billing", "t1")).assert().isEqualTo(AndFilter(listOf(tenant, active)))
+            filterOf(Caller(tenantId = "t1", subject = "ops", crossScope = true)).assert()
+                .isEqualTo(AndFilter(listOf(tenant, active)))
         }
     }
 
@@ -151,7 +176,7 @@ class ScopeQueryPolicyTest {
                 ScopeQueryPolicy(ownerships = QueryOwnership.OWNERS, restrictions = OwnerRestrictions.BY_OWNERSHIP)
             policy.evaluate(QueryCaller.IN_PROCESS, context(DeletionFilter(DeletionState.DELETED))).assert()
                 .isEqualTo(MatchAllFilter)
-            policy.evaluate(QueryCaller(Caller(tenantId = "t1")), context(DeletionFilter(DeletionState.ALL))).assert()
+            policy.evaluate(QueryCaller(tenantLevel("t1")), context(DeletionFilter(DeletionState.ALL))).assert()
                 .isEqualTo(TenantIdFilter("t1"))
         }
     }
@@ -166,7 +191,7 @@ class ScopeQueryPolicyTest {
             ScopeQueryPolicy(
                 ownerships = QueryOwnership.OWNERS,
                 restrictions = OwnerRestrictions.BY_OWNERSHIP,
-            ).evaluate(QueryCaller(Caller(tenantId = "t1")), context(schema = schema))
+            ).evaluate(QueryCaller(tenantLevel("t1")), context(schema = schema))
                 .assert().isEqualTo(TenantIdFilter("t1"))
         }
     }
@@ -182,7 +207,7 @@ class ScopeQueryPolicyTest {
                     restrictions = OwnerRestrictions.BY_OWNERSHIP
                 )
             policy.order.assert().isEqualTo(ScopeQueryPolicy.ORDER)
-            policy.evaluate(QueryCaller(Caller(tenantId = "t1")), context(DeletionFilter(DeletionState.ALL))).assert()
+            policy.evaluate(QueryCaller(tenantLevel("t1")), context(DeletionFilter(DeletionState.ALL))).assert()
                 .isEqualTo(TenantIdFilter("fixed"))
             TenantPolicy.CALLERS.queryTenantOf(AggregateType("a", "b"), QueryCaller(Caller(tenantId = "t2")))
                 .assert().isEqualTo("t2")
@@ -215,6 +240,7 @@ class ScopeQueryPolicyTest {
                 snapshot("c", "t2", Scope("o1", "s1")),
                 snapshot("d", "t1", Scope("o1", "s2")),
                 snapshot("e", "t1", Scope("o1", "s1"), deleted = true),
+                snapshot("f", "t1", Scope.NONE),
             ).forEach(storage::save)
             val gateway = DefaultQueryGateway(
                 ManifestFixtures.ORDER,
@@ -230,27 +256,30 @@ class ScopeQueryPolicyTest {
                     caller,
                 )
                     .toList().map { it.path("aggregateId").stringValue() }
-            ids(QueryCaller(Caller(tenantId = "t1"), entry = QueryEntry.HTTP)).assert().containsExactly("a", "b", "d")
+            ids(QueryCaller(tenantLevel("t1"), entry = QueryEntry.HTTP)).assert().containsExactly("a", "b", "d", "f")
+            // A caller with no owner that states no tenant level: what records no owner alone.
+            ids(QueryCaller(Caller(tenantId = "t1", subject = "guest"), entry = QueryEntry.HTTP)).assert()
+                .containsExactly("f")
             ids(
                 QueryCaller(Caller(tenantId = "t1", scope = Scope("o1")), entry = QueryEntry.HTTP)
             ).assert().containsExactly("a", "d")
             ids(
                 QueryCaller(Caller(tenantId = "t1", scope = Scope("o1", "s1")), entry = QueryEntry.HTTP)
             ).assert().containsExactly("a")
-            ids(QueryCaller(Caller(tenantId = "t2"), entry = QueryEntry.HTTP)).assert().containsExactly("c")
-            ids(QueryCaller(Caller(tenantId = "t1"), entry = QueryEntry.HTTP), DeletionFilter(DeletionState.DELETED))
+            ids(QueryCaller(tenantLevel("t2"), entry = QueryEntry.HTTP)).assert().containsExactly("c")
+            ids(QueryCaller(tenantLevel("t1"), entry = QueryEntry.HTTP), DeletionFilter(DeletionState.DELETED))
                 .assert().containsExactly("e")
-            ids(QueryCaller.IN_PROCESS).assert().containsExactly("a", "b", "c", "d")
+            ids(QueryCaller.IN_PROCESS).assert().containsExactly("a", "b", "c", "d", "f")
             // A caller cannot widen its scope by naming another tenant in its own filter.
-            ids(QueryCaller(Caller(tenantId = "t1"), entry = QueryEntry.HTTP), TenantIdFilter("t2")).assert().isEmpty()
+            ids(QueryCaller(tenantLevel("t1"), entry = QueryEntry.HTTP), TenantIdFilter("t2")).assert().isEmpty()
             gateway.count(
                 CountQuery(MatchAllFilter),
-                QueryCaller(Caller(tenantId = "t2"), entry = QueryEntry.HTTP)
+                QueryCaller(tenantLevel("t2"), entry = QueryEntry.HTTP)
             ).count
                 .assert().isEqualTo(1L)
             gateway.single(
                 SingleQuery(AggregateIdFilter("c")),
-                QueryCaller(Caller(tenantId = "t1"), entry = QueryEntry.HTTP)
+                QueryCaller(tenantLevel("t1"), entry = QueryEntry.HTTP)
             ).assert().isNull()
         }
     }

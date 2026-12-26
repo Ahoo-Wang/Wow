@@ -72,7 +72,7 @@ class KernelSnapshotTest {
     private val owned = Scope("alice", "space")
 
     private suspend fun send(kernel: Kernel, body: Any, scope: Scope = Scope.NONE): CommandOutcome =
-        kernel.execute(cartModel, Command("c-${++sequence}", "r-$sequence", ref, body, scope = scope))
+        kernel.execute(cartModel, Command("c-${++sequence}", "r-$sequence", ref, body, scope = scope, caller = clerk))
 
     /** Commits five streams and snapshots the state at version 3. */
     private suspend fun history() {
@@ -126,7 +126,7 @@ class KernelSnapshotTest {
         log.streamsRead = 0
         val outcome = Kernel(log, codec, snapshots = normalised).execute(
             cartModel,
-            Command("c-normalised", "r-normalised", ref, AddItem("apple", 10)),
+            Command("c-normalised", "r-normalised", ref, AddItem("apple", 10), caller = clerk),
         )
         outcome.cart().items.assert().isEqualTo(mapOf("apple" to 14, "pear" to 6))
         outcome.cart().owner.assert().isEqualTo("ahoo")
@@ -292,7 +292,7 @@ class KernelSnapshotTest {
         history()
         log.streamsRead = 0
         val failing = Kernel(log, codec, snapshots = FailingStore(IllegalStateException("store down")))
-        val outcome = failing.execute(cartModel, Command("c-down", "r-down", ref, AddItem("apple", 10)))
+        val outcome = failing.execute(cartModel, Command("c-down", "r-down", ref, AddItem("apple", 10), caller = clerk))
         outcome.cart().items.assert().isEqualTo(mapOf("apple" to 14, "pear" to 6))
         log.streamsRead.assert().isEqualTo(5)
     }
@@ -308,7 +308,7 @@ class KernelSnapshotTest {
         }
         val down = FailingStore(IllegalStateException("store down"))
         val failing = Kernel(log, codec, snapshots = down, observer = observer)
-        failing.execute(cartModel, Command("c-down", "r-down", ref, AddItem("apple", 10))).cart()
+        failing.execute(cartModel, Command("c-down", "r-down", ref, AddItem("apple", 10), caller = clerk)).cart()
         // A state consumer reads the store as the kernel's cache-miss load does.
         val tolerant = failing.tolerant(down) { cartModel }
         tolerant.load(ref).assert().isNull()
@@ -364,7 +364,7 @@ class KernelSnapshotTest {
         history()
         val cancelling = Kernel(log, codec, snapshots = FailingStore(CancellationException("cancelled")))
         assertThrows<CancellationException> {
-            cancelling.execute(cartModel, Command("c-cancel", "r-cancel", ref, AddItem("apple", 10)))
+            cancelling.execute(cartModel, Command("c-cancel", "r-cancel", ref, AddItem("apple", 10), caller = clerk))
         }
     }
 
@@ -469,7 +469,7 @@ class KernelSnapshotTest {
         log.streamsRead = 0
         val outcome = Kernel(log, lossy, snapshots = snapshots).execute(
             cartModel,
-            Command("c-lossy", "r-lossy", ref, AddItem("apple", 10)),
+            Command("c-lossy", "r-lossy", ref, AddItem("apple", 10), caller = clerk),
         )
         outcome.cart().items.assert().isEqualTo(mapOf("apple" to 14, "pear" to 6))
         // The tail from the snapshot's version 3, read with it (D268), then the whole log.

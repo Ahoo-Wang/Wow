@@ -70,7 +70,7 @@ import tools.jackson.databind.node.ObjectNode
  */
 class DatasetPolicyMergedSchemaTest {
     private val name = AggregateType("hr", "payroll")
-    private val ann = QueryCaller.of(Caller.of(subject = "ann", tenantId = "t1"))
+    private val ann = QueryCaller.of(Caller.of(subject = "ann", tenantId = "t1", tenantLevel = true))
 
     private val dataset = QueryDataset.of(name) {
         tenant("tenant_id")

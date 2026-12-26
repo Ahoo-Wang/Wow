@@ -85,7 +85,7 @@ class ContextQueriesTest {
             read.datasets(sales, Map::class.java).assert().isSameAs(rows)
             read.trusted().assert().isSameAs(trusted)
         }
-        caller.captured.assert().isEqualTo(Caller.of(tenantId = "acme"))
+        caller.captured.assert().isEqualTo(Caller.of(tenantId = "acme", tenantLevel = true))
     }
 
     @Test

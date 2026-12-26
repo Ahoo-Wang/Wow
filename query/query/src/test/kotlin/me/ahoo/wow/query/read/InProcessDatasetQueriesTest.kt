@@ -103,7 +103,7 @@ class InProcessDatasetQueriesTest {
     fun `InProcessQueryApi returns DatasetQueries with name and dynamic across scoped, targeted, and trusted entries`(): Unit =
         runTest {
             val (_, api) = fixture()
-            val caller = Caller.of(tenantId = "t-1")
+            val caller = Caller.of(tenantId = "t-1", tenantLevel = true)
             val admin = Caller.of(tenantId = "t-1", crossScope = true)
 
             val scoped: DatasetQueries<SalesRow> = api.of(caller).datasets(salesName)

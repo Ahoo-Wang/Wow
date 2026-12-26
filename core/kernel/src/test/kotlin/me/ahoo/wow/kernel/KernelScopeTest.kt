@@ -23,6 +23,7 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
@@ -60,9 +61,18 @@ class KernelScopeTest {
         requestId: String? = null,
         expectedVersion: Int? = null,
         kernel: Kernel = this.kernel,
+        caller: Caller? = null,
     ): CommandOutcome {
         sequence++
-        val command = Command("c-$sequence", requestId ?: "r-$sequence", ref, body, expectedVersion, scope = scope)
+        val command = Command(
+            "c-$sequence",
+            requestId ?: "r-$sequence",
+            ref,
+            body,
+            expectedVersion,
+            scope = scope,
+            caller = caller,
+        )
         return kernel.execute(cartModel, command)
     }
 
@@ -111,12 +121,50 @@ class KernelScopeTest {
     }
 
     @Test
-    fun `the parts absent from the command's scope are not checked`(): Unit = runTest {
-        created()
-        send(AddItem("apple", 1), Scope.NONE).committed().stream.scope.assert().isEqualTo(owned)
-        send(AddItem("pear", 1), Scope(ownerId = "alice")).committed()
-        send(AddItem("plum", 1), Scope(spaceId = "space-a")).rejection().assert().isEqualTo("cart.full")
-        send(AddItem("apple", 1), owned).committed().stream.version.assert().isEqualTo(4)
+    fun `the parts absent from a tenant-level caller's scope are not checked, nor an absent space of any`(): Unit =
+        runTest {
+            created()
+            send(AddItem("apple", 1), Scope.NONE, caller = clerk).committed().stream.scope.assert().isEqualTo(owned)
+            send(AddItem("pear", 1), Scope(ownerId = "alice")).committed()
+            send(AddItem("plum", 1), Scope(spaceId = "space-a"), caller = clerk).rejection()
+                .assert().isEqualTo("cart.full")
+            send(AddItem("apple", 1), owned).committed().stream.version.assert().isEqualTo(4)
+        }
+
+    @Test
+    fun `a caller with no owner that states no tenant level reaches what records no owner alone (#10304)`(): Unit =
+        runTest {
+            val guest = Caller.of("tenant", subject = "guest")
+            created()
+            // An owner's aggregate: out of its reach, as of a command without a caller, in any space.
+            for (caller in listOf(guest, null)) {
+                for (scope in listOf(Scope.NONE, Scope(spaceId = "space-a"))) {
+                    send(AddItem("apple", 1), scope, caller = caller).rejection().assert()
+                        .describedAs("$caller in $scope").isEqualTo(FrameworkCodes.AGGREGATE_NOT_FOUND)
+                    send(CreateCart("ahoo"), scope, caller = caller).rejection().assert()
+                        .describedAs("$caller in $scope").isEqualTo(FrameworkCodes.AGGREGATE_FORBIDDEN)
+                }
+            }
+            // A service acting as itself and a caller that may act across scopes reach it, as an employee does.
+            listOf(
+                clerk,
+                Caller.ofService("shipping", "tenant"),
+                Caller.of("tenant", subject = "admin", crossScope = true),
+            ).forEach { send(AddItem("apple", 1), Scope.NONE, caller = it).committed() }
+            versions().assert().containsExactly(1, 2, 3, 4)
+        }
+
+    @Test
+    fun `an aggregate created without an owner takes the commands of callers without one`(): Unit = runTest {
+        val guest = Caller.of("tenant", subject = "guest")
+        send(CreateCart("ahoo"), Scope(spaceId = "space-a"), caller = guest).committed()
+            .stream.scope.assert().isEqualTo(Scope(spaceId = "space-a"))
+        send(AddItem("apple", 1), Scope.NONE, caller = guest).committed()
+        send(AddItem("pear", 1), Scope(spaceId = "space-a")).committed()
+        send(AddItem("apple", 1), Scope(spaceId = "space-b"), caller = guest)
+            .rejection().assert().isEqualTo(FrameworkCodes.AGGREGATE_NOT_FOUND)
+        send(AddItem("apple", 1), Scope("alice"))
+            .rejection().assert().isEqualTo(FrameworkCodes.AGGREGATE_NOT_FOUND)
     }
 
     @Test
@@ -159,9 +207,11 @@ class KernelScopeTest {
         }
 
     @Test
-    fun `a transfer by a command without a scope is not guarded`(): Unit = runTest {
+    fun `a transfer by a tenant-level caller is not guarded, and one that names no caller is`(): Unit = runTest {
         created()
-        send(TransferOwner("bob"), Scope.NONE).committed().stream.scope.assert().isEqualTo(Scope("bob", "space-a"))
+        send(TransferOwner("bob"), Scope.NONE).rejection().assert().isEqualTo(FrameworkCodes.AGGREGATE_NOT_FOUND)
+        send(TransferOwner("bob"), Scope.NONE, caller = clerk).committed().stream.scope
+            .assert().isEqualTo(Scope("bob", "space-a"))
     }
 
     @Test
@@ -199,8 +249,10 @@ class KernelScopeTest {
         val creation = created()
         send(CreateCart("ahoo"), owned, requestId = "create").assert()
             .isEqualTo(CommandOutcome.AlreadyCommitted(creation.stream))
-        send(CreateCart("ahoo"), Scope.NONE, requestId = "create").assert()
+        send(CreateCart("ahoo"), Scope.NONE, requestId = "create", caller = clerk).assert()
             .isEqualTo(CommandOutcome.AlreadyCommitted(creation.stream))
+        send(CreateCart("ahoo"), Scope.NONE, requestId = "create")
+            .rejection().assert().isEqualTo(FrameworkCodes.AGGREGATE_NOT_FOUND)
         send(CreateCart("ahoo"), Scope("bob", "space-a"), requestId = "create")
             .rejection().assert().isEqualTo(FrameworkCodes.AGGREGATE_NOT_FOUND)
         // Outside the scope, the reuse by another command type is not told apart either.
@@ -249,8 +301,8 @@ class KernelScopeTest {
             send(AddItem("apple", 1), scope, requestId).rejection().assert().describedAs("$scope $requestId")
                 .isEqualTo(FrameworkCodes.AGGREGATE_NOT_FOUND)
         }
-        // A caller with no owner of its own, such as an employee, is not checked on it.
-        send(TransferOwner("bob"), Scope(spaceId = "space-a"), "to-bob").assert()
+        // An employee, who reaches the whole tenant, is not checked on it.
+        send(TransferOwner("bob"), Scope(spaceId = "space-a"), "to-bob", caller = clerk).assert()
             .isInstanceOf(CommandOutcome.AlreadyCommitted::class.java)
     }
 
@@ -287,14 +339,17 @@ class KernelScopeTest {
             evolve<CartCreated> { owner = it.owner }
         }
         val gift = model.type.ref("tenant", "gift-1")
-        suspend fun create(scope: Scope): CommandOutcome =
-            kernel.execute(model, Command("c-${sequence++}", "create", gift, CreateCart("ahoo"), scope = scope))
+        suspend fun create(scope: Scope, caller: Caller? = null): CommandOutcome = kernel.execute(
+            model,
+            Command("c-${sequence++}", "create", gift, CreateCart("ahoo"), scope = scope, caller = caller),
+        )
 
         create(owned).rejection().assert().isEqualTo(FrameworkCodes.AGGREGATE_FORBIDDEN)
-        // An employee, who acts as no owner, creates it for another.
-        val employee = Scope(spaceId = "space-a")
-        create(employee).committed().stream.scope.assert().isEqualTo(Scope("bob", "space-a"))
-        create(employee).assert().isInstanceOf(CommandOutcome.AlreadyCommitted::class.java)
+        // An employee, who acts as no owner, creates it for another; one who states no such reach does not.
+        val shop = Scope(spaceId = "space-a")
+        create(shop).rejection().assert().isEqualTo(FrameworkCodes.AGGREGATE_FORBIDDEN)
+        create(shop, clerk).committed().stream.scope.assert().isEqualTo(Scope("bob", "space-a"))
+        create(shop, clerk).assert().isInstanceOf(CommandOutcome.AlreadyCommitted::class.java)
         listOf(Scope("mallory", "space-a"), Scope("bob", "space-x")).forEach { scope ->
             create(scope).rejection().assert().describedAs("$scope").isEqualTo(FrameworkCodes.AGGREGATE_NOT_FOUND)
         }

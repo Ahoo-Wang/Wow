@@ -35,6 +35,7 @@ import me.ahoo.wow.api.query.ElementMatchFilter
 import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.InFilter
+import me.ahoo.wow.api.query.IsNullFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.MatchNoneFilter
@@ -86,7 +87,7 @@ internal class DatasetQueryGatewayTest : DatasetQueryGatewayFixtures() {
     @Test
     fun `the caller's tenant pins the dataset's tenant column`() = runTest {
         val backend = RecordingBackend()
-        val caller = QueryCaller(Caller(tenantId = "t1"), entry = QueryEntry.HTTP)
+        val caller = QueryCaller(Caller(tenantId = "t1", tenantLevel = true), entry = QueryEntry.HTTP)
         gateway(
             backend,
             policies = listOf(scopePolicy())
@@ -303,6 +304,26 @@ internal class DatasetQueryGatewayTest : DatasetQueryGatewayFixtures() {
     }
 
     @Test
+    fun `a caller with no owner reads the rows that record none, and no dataset that does not say`() = runTest {
+        val guest = QueryCaller(Caller(tenantId = "t1", subject = "guest"), entry = QueryEntry.HTTP)
+        val backend = RecordingBackend()
+        gateway(backend, policies = listOf(scopePolicy())).count(CountQuery(MatchAllFilter), guest)
+        val owner = checkNotNull(orders.scope.owner)
+        ((backend.admitted.single().query as CountQuery).filter as AndFilter).operands.assert()
+            .contains(OrFilter(listOf(IsNullFilter(owner), EqualFilter(owner, ""))))
+        val withoutOwner = QueryDataset.of(orders.name) {
+            tenant("tenant_id")
+            identity("id")
+            listOf("id", "tenant_id").forEach { field(it) { types(QueryValueType.STRING) } }
+        }
+        val refusing = gateway(RecordingBackend(), withoutOwner, listOf(scopePolicy()))
+        assertThrows<QuerySchemaValidationException> { refusing.count(CountQuery(MatchAllFilter), guest) }
+            .message.assert().contains("[ownerId]")
+        val clerk = QueryCaller(Caller(tenantId = "t1", subject = "clerk", tenantLevel = true), QueryEntry.HTTP)
+        refusing.count(CountQuery(MatchAllFilter), clerk).assert().isEqualTo(CountResult(1, exact = true))
+    }
+
+    @Test
     fun `a system field the dataset does not carry names an unknown field`() = runTest {
         assertThrows<QuerySchemaValidationException> {
             gateway().count(CountQuery(AggregateIdFilter("o1")), QueryCaller.IN_PROCESS)
@@ -383,12 +404,13 @@ internal class DatasetQueryGatewayTest : DatasetQueryGatewayFixtures() {
         val backend = RecordingBackend()
         val city = EqualFilter(QueryField("city"), "Hangzhou")
         suspend fun count(tenant: String) {
+            val caller = QueryCaller(Caller(tenantId = tenant, tenantLevel = true), entry = QueryEntry.HTTP)
             gateway(
                 backend,
                 tenantless,
                 listOf(scopePolicy())
             )
-                .count(CountQuery(city), QueryCaller(Caller(tenantId = tenant), entry = QueryEntry.HTTP))
+                .count(CountQuery(city), caller)
                 .assert().isEqualTo(CountResult(1, exact = true))
         }
         count(Caller.DEFAULT_TENANT)

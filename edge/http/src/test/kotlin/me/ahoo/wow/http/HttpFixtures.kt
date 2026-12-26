@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.transform
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateIdSource
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
@@ -154,19 +155,32 @@ const val CART_LOCKED = "cart.locked"
 
 val cartModel = cartModel(CopyOnWriteArrayList())
 
-/** The lifecycle commands [cartModel] and [cartManifest] enable for [ownership]: a tenant aggregate has no owner to transfer. */
-fun cartLifecycle(ownership: Ownership = Ownership.OWNER): List<String> =
-    Lifecycle.COMMANDS.keys.filter { ownership == Ownership.OWNER || it != Lifecycle.TRANSFER_OWNER }.sorted()
+/**
+ * The lifecycle commands [cartModel] and [cartManifest] enable for [ownership] and [idSource]: a tenant aggregate has no
+ * owner to transfer, and one whose id is its owner's keeps it.
+ */
+fun cartLifecycle(
+    ownership: Ownership = Ownership.OWNER,
+    idSource: AggregateIdSource = AggregateIdSource.ASSIGNED,
+): List<String> {
+    val transfers = ownership == Ownership.OWNER && idSource == AggregateIdSource.ASSIGNED
+    return Lifecycle.COMMANDS.keys.filter { transfers || it != Lifecycle.TRANSFER_OWNER }.sorted()
+}
 
-/** The cart model, recording the commands it decides into [commands], with [ImportCart] mounted when [mounted]. */
+/**
+ * The cart model, recording the commands it decides into [commands], with [ImportCart] mounted when [mounted], its id
+ * from [idSource].
+ */
 fun cartModel(
     commands: MutableList<Command<*>>,
     mounted: Boolean = false,
     ownership: Ownership = Ownership.OWNER,
-    lifecycle: Collection<String> = cartLifecycle(ownership),
+    idSource: AggregateIdSource = AggregateIdSource.ASSIGNED,
+    lifecycle: Collection<String> = cartLifecycle(ownership, idSource),
     name: String = "cart",
 ) = aggregate<Cart>(CONTEXT, name) {
     ownership(ownership)
+    id(idSource)
     lifecycle(*lifecycle.mapNotNull(Lifecycle.COMMANDS::get).toTypedArray())
     initial { Cart() }
     decide<OpenCart>(Creation.REQUIRED) { _, body ->
@@ -199,7 +213,7 @@ fun cartModel(
     evolve<ItemAdded> { items += it.quantity }
 }
 
-/** The cart's Manifest (`[cartModel]`), with [lifecycle], [mounted], [unaddressed], [internal], and [ownership]. */
+/** The cart's Manifest (`[cartModel]`), with [lifecycle], [mounted], [unaddressed], [internal], [ownership], [idSource]. */
 private val CART_EVENTS = listOf("CartOpened", "ItemAdded")
 
 fun cartManifest(
@@ -208,12 +222,14 @@ fun cartManifest(
     unaddressed: Set<String> = emptySet(),
     internal: Set<String> = emptySet(),
     ownership: Ownership = Ownership.OWNER,
+    idSource: AggregateIdSource = AggregateIdSource.ASSIGNED,
 ): Manifest {
+    val owned = idSource == AggregateIdSource.OWNER
     fun command(name: String, creation: Creation, aliases: List<String> = emptyList()) = CommandManifest(
         name = name,
         schema = Manifest.schemaRef(name),
         creation = creation,
-        routes = CommandRoutes.of(CONTEXT, "cart", name, creation, name in unaddressed),
+        routes = CommandRoutes.of(CONTEXT, "cart", name, creation, owned || name in unaddressed),
         aliases = aliases,
         internal = name in internal,
     )
@@ -239,11 +255,13 @@ fun cartManifest(
                                 mounted = true,
                                 transformsTo = listOf("$CONTEXT.cart.OpenCart"),
                             ).takeIf { mounted },
-                        ) + (lifecycle ?: cartLifecycle(ownership)).map { SystemCommands.lifecycle(CONTEXT, "cart", it) } +
-                            SystemCommands.rebuild(CONTEXT, "cart"),
+                        ) + (lifecycle ?: cartLifecycle(ownership, idSource)).map {
+                            SystemCommands.lifecycle(CONTEXT, "cart", it, owned)
+                        } + SystemCommands.rebuild(CONTEXT, "cart"),
                         // The node's events, as a generated Manifest lists them: an event it does not know is masked
                         // whole on a read.
                         events = CART_EVENTS.map { EventManifest(it, schema = Manifest.schemaRef(it)) },
+                        idSource = idSource,
                     ),
                 ),
                 errors = listOf(ErrorManifest(CART_EMPTY, 409, "The cart has no item.")),
@@ -264,12 +282,14 @@ val headerCallers = CallerResolver { request ->
     val user = request.headers().firstHeader("X-User") ?: return@CallerResolver null
     val spaces = request.headers().firstHeader("X-Spaces")?.split(',').orEmpty()
     val space = request.headers().firstHeader(WowHeaders.SPACE)?.takeIf { it in spaces }
+    val tenantLevel = request.headers().firstHeader("X-Tenant-Level") != null
     Caller(
         tenantId = request.headers().firstHeader("X-Tenant") ?: TENANT,
         // A tenant-level caller (decision D189) has no owner: it reads and writes every aggregate of its tenant.
-        scope = Scope(user.takeUnless { request.headers().firstHeader("X-Tenant-Level") != null }, space),
+        scope = Scope(user.takeUnless { tenantLevel }, space),
         subject = user,
         crossScope = request.headers().firstHeader("X-Admin") != null,
+        tenantLevel = tenantLevel,
     )
 }
 
@@ -510,7 +530,7 @@ class HttpNode(
         checkNotNull(deadlines).passOn(checkNotNull(waits))
     }
     private val domainModels =
-        listOf(cart?.invoke(commands) ?: cartModel(commands, mounted, ownership, lifecycle)) + aggregates
+        listOf(cart?.invoke(commands) ?: cartModel(commands, mounted, ownership, lifecycle = lifecycle)) + aggregates
     private val models = ModelRegistry(
         domainModels +
             listOfNotNull(jobs.takeIf { it.isNotEmpty() }?.let { ScheduleJobModel.model(CONTEXT, it) }) +

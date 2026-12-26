@@ -13,25 +13,46 @@
 
 package me.ahoo.wow.api.access
 
+import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.caller.Caller
 
 /**
- * The default rule: who reads and changes an aggregate that no access policy of its own governs ([AccessPolicy]). A
- * caller acting in a scope reads and changes the aggregates whose owner is the scope's owner and whose space is its
- * space, each part compared only when the scope names it: a caller with neither, of its tenant or acting across scopes
- * without naming one, reads and changes every aggregate of its tenant. The aggregate's ownership narrows the scope
- * first ([me.ahoo.wow.api.aggregate.Ownership.scopeOf]): no owner is compared for an aggregate of its tenant.
+ * The default rule: who reads and changes an aggregate that no access policy of its own governs ([AccessPolicy]), by the
+ * owner and the space of the scope its caller acts in.
+ *
+ * - **Owner.** Not compared for an aggregate that belongs to its tenant ([Ownership.TENANT]). For one that belongs to
+ *   its owner, a scope that names an owner reaches that owner's. A scope that names none reaches every one only when
+ *   the caller reaches the whole tenant: its resolver states so ([Caller.tenantLevel]), or it is a service acting as
+ *   itself or a caller that may act across scopes. Any other caller without an owner reaches the aggregates that record
+ *   none.
+ * - **Space.** Compared only when the scope names one.
  *
  * It is one rule on every path, over the built-in attributes [AccessAttribute.OWNER] and [AccessAttribute.SPACE]: the
  * kernel evaluates it on the aggregate a command changes ([allows]), a state read on the state it reads, and the
  * query side compiles it to a filter of the records it reads.
  */
 object ScopeAccess {
-    /** The rule of a caller acting in [scope]: each part [scope] names is the aggregate's. */
+    /** The rule of [caller], acting in its own [Caller.scope], on the aggregates of [ownership]. */
     @JvmStatic
-    fun of(scope: Scope): AccessPredicate {
-        val owner = scope.ownerId?.let { equal(AccessAttribute.OWNER, it) }
+    fun of(caller: Caller, ownership: Ownership): AccessPredicate =
+        of(caller.scope, ownership, caller.reachesWholeTenant())
+
+    /**
+     * The rule of a command sent in [scope] on the aggregates of [ownership], [wholeTenant] when it reaches every owner's
+     * where [scope] names none ([Caller.reachesWholeTenant], or a command the server's own code derived).
+     */
+    @InternalWowApi
+    @JvmStatic
+    fun of(scope: Scope, ownership: Ownership, wholeTenant: Boolean): AccessPredicate {
+        val ownerId = scope.ownerId
+        val owner = when {
+            ownership == Ownership.TENANT -> null
+            ownerId != null -> equal(AccessAttribute.OWNER, ownerId)
+            wholeTenant -> null
+            else -> AccessPredicate.Comparison(AccessAttribute.OWNER, AccessOperator.IS_NULL)
+        }
         val space = scope.spaceId?.let { equal(AccessAttribute.SPACE, it) }
         return when {
             owner == null && space == null -> AccessPredicate.Allowed

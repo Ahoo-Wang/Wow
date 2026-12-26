@@ -82,7 +82,8 @@ class LifecycleEventsTest {
     private suspend fun send(id: String, body: Any, requestId: String? = null): CommandOutcome {
         sequence++
         val ref = model.type.ref("tenant", id)
-        return kernel.execute(model, Command("c-$sequence", requestId ?: "r-$sequence", ref, body))
+        // Sent by an employee, who reaches a cart whoever it was given to.
+        return kernel.execute(model, Command("c-$sequence", requestId ?: "r-$sequence", ref, body, caller = clerk))
     }
 
     private suspend fun created(id: String): CommandOutcome = send(id, CreateCart("ahoo"))

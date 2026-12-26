@@ -256,7 +256,7 @@ class AccessEpochFenceEdgeTest : AccessWalkingFixtures() {
                 val res = super.stamp(stamp)
                 if (stampCalls.incrementAndGet() == 1) {
                     // Append a second stream so movedOn() returns true, then lapse membership before the restamp.
-                    Kernel(backing).execute(model, Command("c-2", "r-2", ref, Move("ops")))
+                    Kernel(backing).execute(model, Command("c-2", "r-2", ref, Move("ops"), scope = Scope("alice")))
                     clock += options.memberTtl
                 }
                 return res

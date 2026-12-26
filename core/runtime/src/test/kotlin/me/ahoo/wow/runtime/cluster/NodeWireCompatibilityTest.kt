@@ -318,6 +318,8 @@ class NodeWireCompatibilityTest {
         callerCall.request.assert().isEqualTo(
             CallRequest(crossScope = true, target = TargetScope.of("t2", Scope("u-2")), frameworkRequestId = true),
         )
+        // A writer that does not say the root's tenant level says none.
+        callerCall.request!!.tenantLevel.assert().isFalse()
     }
 
     @Test
@@ -336,7 +338,7 @@ class NodeWireCompatibilityTest {
             "operator", "wait", "facts", "actingTenant", "request",
         )
         tree["request"].propertyNames().toSet().assert()
-            .containsExactlyInAnyOrder("crossScope", "target", "frameworkRequestId")
+            .containsExactlyInAnyOrder("crossScope", "target", "frameworkRequestId", "tenantLevel")
         tree["wait"].propertyNames().toSet().assert()
             .containsExactlyInAnyOrder("waitId", "origin", "remaining", "deadline")
 

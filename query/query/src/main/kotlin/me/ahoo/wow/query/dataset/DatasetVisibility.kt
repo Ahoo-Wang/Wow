@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.query.dataset
 
+import me.ahoo.wow.api.access.AccessAttribute
+import me.ahoo.wow.api.access.AccessPredicate
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.query.QueryCaller
@@ -32,9 +34,10 @@ fun interface DatasetVisibility {
         /**
          * What the scope policy lets the caller read without aggregate access policies: a tenantless dataset is seen
          * only by callers of its fixed tenant ([Caller.DEFAULT_TENANT], not the platform tenant) or cross-tenant
-         * callers covering it, since any other tenant's queries of it match nothing; and a caller whose principal sets
-         * an owner or a space sees only datasets with that column — or datasets whose governed primary source decides
-         * their rows' owner and space — since its queries of any other fail closed (`UNKNOWN_FIELD`). A
+         * callers covering it, since any other tenant's queries of it match nothing; and a caller the default rule holds
+         * to an owner or a space, or to rows that record no owner, sees only datasets with that column — or datasets
+         * whose governed primary source decides their rows' owner and space — since its queries of any other fail closed
+         * (`UNKNOWN_FIELD`). A
          * [me.ahoo.wow.query.engine.QueryEngine] resolves visibility with its [AccessPolicies] and [QueryOwnership]
          * ([of]), so a dataset bound to an aggregate governed by a policy or owned by its tenant is visible when its
          * queries succeed and hidden when they would fail.
@@ -46,7 +49,7 @@ fun interface DatasetVisibility {
          * What the scope policy lets the caller read under [access] and [ownerships], matching
          * [me.ahoo.wow.query.policy.ScopeQueryPolicy]: a dataset whose governed primary source decides its rows' owner
          * and space ([AccessPolicies.primarySources]) needs no literal `owner` or `space` column; any other dataset
-         * needs the `owner` and `space` columns required by [AccessPolicies.scopeOf] for its bound aggregate (or for
+         * needs the `owner` and `space` columns [AccessPolicies.defaultRuleOf] compares for its bound aggregate (or for
          * the dataset itself when unbound).
          */
         @InternalWowApi
@@ -65,9 +68,17 @@ fun interface DatasetVisibility {
             } else {
                 val ownerType = scope.access?.aggregate ?: dataset.name
                 val ownership = access.ownershipOrNull(ownerType) ?: ownerships.ownershipOf(ownerType)
-                val required = access.scopeOf(ownerType, ownership, caller.principal)
-                (required.ownerId == null || scope.owner != null) && (required.spaceId == null || scope.space != null)
+                val rule = access.defaultRuleOf(ownerType, ownership, caller.caller)
+                (scope.owner != null || !rule.compares(AccessAttribute.OWNER)) &&
+                    (scope.space != null || !rule.compares(AccessAttribute.SPACE))
             }
         }
     }
+}
+
+/** Whether this default rule ([me.ahoo.wow.api.access.ScopeAccess]) compares [attribute], for a value or for none. */
+private fun AccessPredicate.compares(attribute: AccessAttribute<*, *>): Boolean = when (this) {
+    is AccessPredicate.Comparison -> this.attribute == attribute
+    is AccessPredicate.AllOf -> predicates.any { it.compares(attribute) }
+    else -> false
 }

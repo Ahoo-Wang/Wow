@@ -17,9 +17,10 @@ package me.ahoo.wow.api.aggregate
  * Who an aggregate belongs to besides its tenant, as `@AggregateRoot(ownership)` declares it.
  *
  * Every aggregate belongs to its tenant. Callers come at two levels: an owner-level caller (its scope has an owner)
- * reads and writes only its own aggregates; a tenant-level caller (no owner) reads and writes every aggregate of its
- * tenant, each action protected by action-level authorization (a part absent from the caller's
- * scope is not checked).
+ * reads and writes only its own aggregates; a tenant-level caller, one its resolver states to be so
+ * ([me.ahoo.wow.api.caller.Caller.tenantLevel]), reads and writes every aggregate of its tenant, each action protected by
+ * action-level authorization. A caller with neither an owner nor that statement reads and writes the aggregates that
+ * record no owner ([me.ahoo.wow.api.access.ScopeAccess]).
  *
  * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.
  */
@@ -40,7 +41,8 @@ enum class Ownership {
 
     /**
      * The part of [scope] this ownership keeps: all of it for [OWNER], its space alone for [TENANT]. It is what an
-     * aggregate created in [scope] records, and what a caller in [scope] is checked against.
+     * aggregate created in [scope] records. What a caller in [scope] reaches is the default rule's to say
+     * ([me.ahoo.wow.api.access.ScopeAccess]): the owner missing here for [TENANT] is not a caller without one.
      */
     fun scopeOf(scope: Scope): Scope = when {
         this == TENANT && scope.ownerId != null -> scope.copy(ownerId = null)

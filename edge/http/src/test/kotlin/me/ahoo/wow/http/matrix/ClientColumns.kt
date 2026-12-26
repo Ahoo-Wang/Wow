@@ -55,7 +55,7 @@ fun serviceOf(sender: Caller): String = sender.takeIf { it.service }?.let(Declar
  * the contract it sends by.
  */
 fun kotlinClient(case: EntryCase, user: Boolean): EntryAnswer {
-    val node = matrixNode(case.tenants, case.seededOwner, case.platformRoles, case.ownership, case.access)
+    val node = matrixNode(case)
     InternalServer(node.routes).use { public ->
         InternalServer(callRoutes(node.manifest, node.gateway, DeclaredServices.resolver(TENANT))).use { internal ->
             val endpoints = EndpointResolver.of(
@@ -146,7 +146,7 @@ fun aggregateSpecOf(case: EntryCase): EntryAnswer {
     val target = case.target
     return try {
         aggregateSpec(
-            cartModel(recorded, ownership = case.ownership),
+            cartModel(recorded, ownership = case.ownership, idSource = case.idSource),
             id = CART,
             caller = case.sender,
             fixedTenant = case.fixedTenant,
@@ -166,7 +166,8 @@ fun aggregateSpecOf(case: EntryCase): EntryAnswer {
         EntryAnswer.Refused(answer.groupValues[1], answer.groupValues[2])
     } catch (rejected: AssertionError) {
         // The kernel rejected what the specification admitted: answered as the rejection it is, not a failure.
+        // The specification quotes its message inside a sentence, without its full stop: given back here.
         val answer = SPEC_REJECTION.find(rejected.message.orEmpty()) ?: throw rejected
-        EntryAnswer.Refused(answer.groupValues[1], answer.groupValues[2])
+        EntryAnswer.Refused(answer.groupValues[1], answer.groupValues[2] + ".")
     }
 }

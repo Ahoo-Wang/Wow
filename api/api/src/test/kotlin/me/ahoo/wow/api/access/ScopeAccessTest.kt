@@ -22,29 +22,60 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import org.junit.jupiter.api.Test
 
-/** The default rule: each part of the caller's scope is the aggregate's, a part it does not name unchecked. */
+/**
+ * The default rule: each part of the caller's scope is the aggregate's, a space it does not name unchecked, and an owner
+ * it does not name read as none unless the caller reaches its whole tenant.
+ */
 class ScopeAccessTest {
     private val owner = Comparison(AccessAttribute.OWNER, AccessOperator.EQUAL, listOf("alice"))
+    private val noOwner = Comparison(AccessAttribute.OWNER, AccessOperator.IS_NULL)
     private val space = Comparison(AccessAttribute.SPACE, AccessOperator.EQUAL, listOf("s1"))
 
+    /** The rule of a caller acting in [scope] that states nothing beside it. */
+    private fun ruleOf(scope: Scope, ownership: Ownership = Ownership.OWNER): AccessPredicate =
+        ScopeAccess.of(Caller.of(scope = scope), ownership)
+
     @Test
-    fun `the rule compares each part the scope names`() {
-        ScopeAccess.of(Scope.NONE).assert().isSameAs(Allowed)
-        ScopeAccess.of(Scope("alice")).assert().isEqualTo(owner)
-        ScopeAccess.of(Scope(spaceId = "s1")).assert().isEqualTo(space)
-        ScopeAccess.of(Scope("alice", "s1")).assert().isEqualTo(AllOf(listOf(owner, space)))
+    fun `the rule compares each part the scope names, and that no owner is recorded where it names none`() {
+        ruleOf(Scope.NONE).assert().isEqualTo(noOwner)
+        ruleOf(Scope("alice")).assert().isEqualTo(owner)
+        ruleOf(Scope(spaceId = "s1")).assert().isEqualTo(AllOf(listOf(noOwner, space)))
+        ruleOf(Scope("alice", "s1")).assert().isEqualTo(AllOf(listOf(owner, space)))
+    }
+
+    @Test
+    fun `no owner is compared for a caller that reaches its whole tenant, nor for an aggregate of its tenant`() {
+        val inSpace = Scope(spaceId = "s1")
+        listOf<(Scope) -> Caller>(
+            { Caller.of(scope = it, subject = "clerk", tenantLevel = true) },
+            { Caller.of(scope = it, subject = "admin", crossScope = true) },
+            { Caller.of(scope = it, subject = "service:shipping", service = true) },
+        ).forEach { caller ->
+            ScopeAccess.of(caller(Scope.NONE), Ownership.OWNER).assert().isSameAs(Allowed)
+            ScopeAccess.of(caller(inSpace), Ownership.OWNER).assert().isEqualTo(space)
+        }
+        ruleOf(Scope.NONE, Ownership.TENANT).assert().isSameAs(Allowed)
+        ruleOf(inSpace, Ownership.TENANT).assert().isEqualTo(space)
+        ruleOf(Scope("alice", "s1"), Ownership.TENANT).assert().isEqualTo(space)
+        // Naming an owner confines each of them to it, as it does any caller.
+        ScopeAccess.of(Caller.of(scope = Scope("alice"), subject = "admin", crossScope = true), Ownership.OWNER)
+            .assert().isEqualTo(owner)
     }
 
     @Test
     fun `an aggregate is reached when it has each part the scope names`() {
-        val rule = ScopeAccess.of(Scope("alice", "s1"))
+        val rule = ruleOf(Scope("alice", "s1"))
         ScopeAccess.allows(rule, Scope("alice", "s1")).assert().isTrue()
         ScopeAccess.allows(rule, Scope("alice", "s2")).assert().isFalse()
         ScopeAccess.allows(rule, Scope("bob", "s1")).assert().isFalse()
         // A part the aggregate lacks is not the caller's.
         ScopeAccess.allows(rule, Scope("alice")).assert().isFalse()
-        ScopeAccess.allows(ScopeAccess.of(Scope("alice")), Scope("alice", "s2")).assert().isTrue()
-        ScopeAccess.allows(ScopeAccess.of(Scope.NONE), Scope.NONE).assert().isTrue()
+        ScopeAccess.allows(ruleOf(Scope("alice")), Scope("alice", "s2")).assert().isTrue()
+        // No owner named: the aggregates that record none, in any space, and no owner's.
+        ScopeAccess.allows(ruleOf(Scope.NONE), Scope.NONE).assert().isTrue()
+        ScopeAccess.allows(ruleOf(Scope.NONE), Scope(spaceId = "s1")).assert().isTrue()
+        ScopeAccess.allows(ruleOf(Scope.NONE), Scope("alice")).assert().isFalse()
+        ScopeAccess.allows(ruleOf(Scope(spaceId = "s1")), Scope(spaceId = "s2")).assert().isFalse()
     }
 
     @Test
@@ -60,11 +91,14 @@ class ScopeAccessTest {
     fun `a policy keeps the default rule by saying so, as the aggregate's ownership keeps the scope`() {
         val policy = accessPolicy<Note> { readWrite { caller -> ownerAndSpace(caller) } }
         val caller = Caller.of(scope = Scope("alice", "s1"), subject = "alice")
-        policy.read(caller, Ownership.OWNER).assert().isEqualTo(ScopeAccess.of(Scope("alice", "s1")))
-        policy.write(caller, Ownership.OWNER).assert().isEqualTo(ScopeAccess.of(Scope("alice", "s1")))
+        policy.read(caller, Ownership.OWNER).assert().isEqualTo(AllOf(listOf(owner, space)))
+        policy.write(caller, Ownership.OWNER).assert().isEqualTo(AllOf(listOf(owner, space)))
         // An aggregate of its tenant records no owner: the space alone is compared, for reads and changes alike.
-        policy.read(caller, Ownership.TENANT).assert().isEqualTo(ScopeAccess.of(Scope(spaceId = "s1")))
-        policy.write(caller, Ownership.TENANT).assert().isEqualTo(ScopeAccess.of(Scope(spaceId = "s1")))
+        policy.read(caller, Ownership.TENANT).assert().isEqualTo(space)
+        policy.write(caller, Ownership.TENANT).assert().isEqualTo(space)
+        // The policy reads the caller itself, so it tells one that states its tenant level from one that has no owner.
+        policy.read(Caller.of(subject = "guest"), Ownership.OWNER).assert().isEqualTo(noOwner)
+        policy.read(Caller.of(subject = "clerk", tenantLevel = true), Ownership.OWNER).assert().isSameAs(Allowed)
     }
 
     @Test

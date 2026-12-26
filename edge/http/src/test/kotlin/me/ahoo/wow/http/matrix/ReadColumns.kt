@@ -13,8 +13,10 @@
 
 package me.ahoo.wow.http.matrix
 
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
+import me.ahoo.wow.api.aggregate.AggregateIdSource
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.aggregate.Scope
@@ -33,6 +35,7 @@ import me.ahoo.wow.api.query.Queryable
 import me.ahoo.wow.api.query.SpaceIdFilter
 import me.ahoo.wow.api.query.TenantIdFilter
 import me.ahoo.wow.api.read.Queries
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.route.RouteCall
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.client.EndpointResolver
@@ -50,6 +53,7 @@ import me.ahoo.wow.http.cartType
 import me.ahoo.wow.http.get
 import me.ahoo.wow.http.internal.InternalServer
 import me.ahoo.wow.http.matrix.ReadAnswer.Allowed
+import me.ahoo.wow.http.matrix.ReadAnswer.NotReached
 import me.ahoo.wow.http.matrix.ReadAnswer.Refused
 import me.ahoo.wow.http.peerReadRoutes
 import me.ahoo.wow.http.post
@@ -80,10 +84,12 @@ import me.ahoo.wow.query.read.InProcessQueryApi
 import me.ahoo.wow.query.read.ReadModels
 import me.ahoo.wow.spi.json.query.SnapshotFields
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.test.matrix.MatrixKey
 import me.ahoo.wow.test.routeCall
 import java.net.URI
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * The entries a read comes in by (#7610), each driven as its users drive it. The state read reads the cart `c-1`;
@@ -150,6 +156,7 @@ enum class ReadColumn(override val key: String) : MatrixKey {
  *   the caller admitted: the state read reads where the state it answered is. The cart is seeded where [case] expects
  *   the read to land, so that a state is there to admit; an entry that reads elsewhere finds none, or another
  *   scope's, and answers not found.
+ * - A cart the read does not reach is [NotReached]: a list that does not hold it, a state that is not found (#10304).
  * - A refusal is its code and message, as the entry answers them.
  */
 fun readOf(case: ReadCase, column: ReadColumn): ReadAnswer {
@@ -174,7 +181,7 @@ fun readOf(case: ReadCase, column: ReadColumn): ReadAnswer {
         }
         ReadColumn.PEER_STATE_READ_WITHOUT_ENGINE -> ReadNode(case, withEngine = false).overClient(case, user = false) {
             val state = runBlocking { it.snapshots(cartType).state(CART) }
-                ?: return@overClient Refused("not-found", "no state")
+                ?: return@overClient NotReached
             Allowed(state.ref.tenantId, state.scope.ownerId, state.scope.spaceId)
         }
         ReadColumn.TEST_DSL_ROUTE_CALL -> node.routeCallListing(case)
@@ -190,18 +197,19 @@ private fun headersOf(case: ReadCase): Map<String, String> =
 
 /**
  * A node of [case]'s tenant policy whose cart is read: its snapshots from a store in memory, whose backend keeps the
- * filter of every query it is asked ([asked]), through one query engine the routes, the service route `reads`
- * (`call.queries`) and the node's own [api] share, with a policy of the cart's snapshots that keeps every query caller
- * it admits ([admitted]); its log holds the cart where [case] expects a read to land.
+ * filter of every query it is asked and counts the carts it lists ([asked]), through one query engine the routes, the
+ * service route `reads` (`call.queries`) and the node's own [api] share, with a policy of the cart's snapshots that keeps
+ * every query caller it admits ([admitted]); its log and its store hold the cart where [case] expects a read to land.
  */
 private class ReadNode(case: ReadCase, withEngine: Boolean = true) {
     private val filters = CopyOnWriteArrayList<FilterExpression>()
+    private val listed = AtomicInteger()
     val admitted = CopyOnWriteArrayList<QueryCaller>()
 
     private val storage = InMemoryQueryStorage()
-    private val manifest = readManifestOf(case.row.ownership)
+    private val manifest = readManifestOf(case.row.ownership, case.row.idSource)
     private val engine = QueryEngine.Builder(manifest)
-        .snapshots(QueryBindings<AggregateType> { type -> storage.binding(type).recording(filters) })
+        .snapshots(QueryBindings<AggregateType> { type -> storage.binding(type).recording(filters, listed) })
         .tenants(case.row.tenants)
         .accessPolicies(
             listOfNotNull(case.row.access),
@@ -223,6 +231,7 @@ private class ReadNode(case: ReadCase, withEngine: Boolean = true) {
         tenants = case.row.tenants,
         serviceRoutes = ServiceRoutes(listOf(reads), queries = api),
         ownership = case.row.ownership,
+        cart = { cartModel(it, ownership = case.row.ownership, idSource = case.row.idSource) },
         writePolicies = writePoliciesOf(case.row.access),
     ) { if (withEngine) HttpQueries.of(engine, displayShared = true) else HttpQueries.NONE }
 
@@ -246,14 +255,19 @@ private class ReadNode(case: ReadCase, withEngine: Boolean = true) {
             }
         }
 
-    /** Where the one query the store was asked reads. */
-    fun asked(): Allowed = scopeOf(filters.single())
+    /** Where the one query the store was asked reads; [NotReached] when its answer does not hold the cart. */
+    fun asked(): ReadAnswer = scopeOf(filters.single()).let { where -> if (listed.get() == 0) NotReached else where }
 
-    /** [answer] read as a list or a state, by [allowed]; its problem's code and detail otherwise. */
-    fun overHttp(answer: Answer, allowed: (Answer) -> Allowed): ReadAnswer = if (answer.status == 200) {
+    /**
+     * [answer] read as a list or a state, by [allowed]; [NotReached] for a state it does not find; its problem's code
+     * and detail otherwise.
+     */
+    fun overHttp(answer: Answer, allowed: (Answer) -> ReadAnswer): ReadAnswer = if (answer.status == 200) {
         allowed(answer)
+    } else if (answer.body!!["code"].asString() == FrameworkCodes.AGGREGATE_NOT_FOUND) {
+        NotReached
     } else {
-        Refused(answer.body!!["code"].asString(), answer.body["detail"].asString())
+        Refused(answer.body["code"].asString(), answer.body["detail"].asString())
     }
 
     /**
@@ -323,11 +337,23 @@ private class ReadNode(case: ReadCase, withEngine: Boolean = true) {
         }
     }
 
-    /** The cart, committed once in [where]'s tenant and scope, as the kernel would append it. */
+    /** The cart, committed once in [where]'s tenant and scope, as the kernel would append it, and its snapshot. */
     private fun seed(where: Allowed) = runBlocking {
+        val ref = cartType.ref(checkNotNull(where.tenant), CART)
+        storage.save(
+            SnapshotRecord(
+                ref = ref,
+                version = 1,
+                schemaFingerprint = "fp",
+                state = """{"items":1,"note":""}""",
+                scope = Scope(where.owner, where.space),
+                firstEventTime = 1000L,
+                lastEventTime = 1000L,
+            ),
+        )
         http.log.append(
             EventStreamRecord(
-                ref = cartType.ref(checkNotNull(where.tenant), CART),
+                ref = ref,
                 version = 1,
                 commandId = "cmd-1",
                 requestId = "req-1",
@@ -340,8 +366,11 @@ private class ReadNode(case: ReadCase, withEngine: Boolean = true) {
     }
 }
 
-/** [queryManifest] of a cart of [ownership] with the service route `reads`, `POST /shop/reads`. */
-private fun readManifestOf(ownership: Ownership): Manifest = queryManifest(ownership).let { manifest ->
+/** [queryManifest] of a cart of [ownership] and [idSource] with the service route `reads`, `POST /shop/reads`. */
+private fun readManifestOf(
+    ownership: Ownership,
+    idSource: AggregateIdSource,
+): Manifest = queryManifest(ownership, idSource).let { manifest ->
     val context = manifest.contexts.single()
     manifest.copyWith(
         contexts = listOf(
@@ -361,13 +390,22 @@ private val reads = object : ServiceRouteHandler {
         call.queries.snapshots(cartType).list(ListQuery(MatchAllFilter)).toList().size
 }
 
-/** This binding, its backend keeping in [filters] the filter of every query it is asked. */
-private fun QueryBackendBinding<QueryBackend>.recording(filters: MutableList<FilterExpression>) =
-    QueryBackendBinding(Recording(backend, filters), storage)
+/**
+ * This binding, its backend keeping in [filters] the filter of every query it is asked, and counting in [listed] the
+ * records its lists hold.
+ */
+private fun QueryBackendBinding<QueryBackend>.recording(
+    filters: MutableList<FilterExpression>,
+    listed: AtomicInteger,
+) = QueryBackendBinding(Recording(backend, filters, listed), storage)
 
-private class Recording(private val backend: QueryBackend, private val filters: MutableList<FilterExpression>) :
-    QueryBackend by backend {
-    override fun stream(query: AdmittedQuery<ListQuery>) = backend.stream(query.also { filters += it.query.filter })
+private class Recording(
+    private val backend: QueryBackend,
+    private val filters: MutableList<FilterExpression>,
+    private val listed: AtomicInteger,
+) : QueryBackend by backend {
+    override fun stream(query: AdmittedQuery<ListQuery>) =
+        backend.stream(query.also { filters += it.query.filter }).onEach { listed.incrementAndGet() }
 
     override suspend fun page(query: AdmittedQuery<Queryable<*>>, window: PageWindow): BackendPage =
         backend.page(query.also { filters += it.query.filter }, window)

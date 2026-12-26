@@ -65,7 +65,8 @@ class KernelLifecycleTest {
         kernel: Kernel = this.kernel,
     ): CommandOutcome {
         sequence++
-        return kernel.execute(model, Command("c-$sequence", requestId ?: "r-$sequence", ref, body, scope = scope))
+        val command = Command("c-$sequence", requestId ?: "r-$sequence", ref, body, scope = scope, caller = clerk)
+        return kernel.execute(model, command)
     }
 
     private suspend fun created(): CommandOutcome = send(CreateCart("ahoo"), owned)
@@ -192,7 +193,7 @@ class KernelLifecycleTest {
         val cache = RecordingCache()
         Kernel(log, codec, states = cache, snapshots = snapshots).execute(
             cartModel,
-            Command("c-last", "r-last", ref, AddItem("apple", 1)),
+            Command("c-last", "r-last", ref, AddItem("apple", 1), caller = clerk),
         ).committed().stream.version.assert().isEqualTo(5)
         cache.last!!.deleted.assert().isFalse()
         cache.last!!.scope.assert().isEqualTo(Scope("bob", "space-a"))

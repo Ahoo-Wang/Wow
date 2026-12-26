@@ -78,8 +78,8 @@ object ViewFixtures {
     fun crossing(id: String, app: String? = APP): Caller =
         Caller.of(tenantId = TENANT, scope = owner(id), subject = id, crossScope = true, attributes = appOf(app))
 
-    /** The saga's derived command, sent by no caller: an anonymous one of [TENANT], from no application. */
-    val SAGA: Caller = Caller.of(tenantId = TENANT)
+    /** The saga's derived command, reaching the whole [TENANT], from no application. */
+    val SAGA: Caller = Caller.of(tenantId = TENANT, tenantLevel = true)
 
     private fun appOf(app: String?): Map<String, List<String>> = app?.let { mapOf(Caller.APP to listOf(it)) }.orEmpty()
 

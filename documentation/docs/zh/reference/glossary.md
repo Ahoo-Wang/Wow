@@ -96,7 +96,7 @@ description: Wow 的术语，每条一句定义，附英文原词和解释它的
 | Synchronous call | 同步调用 | Saga 发往另一个服务内部端口、返回目标结果的命令。见[上下文之间](../concepts/cross-context#synchronous-calls)。 |
 | Systemic failure | 系统性故障 | 不是某个聚合的错的故障，例如存储不可用；它暂停一个分区，而不是停放聚合。 |
 | Tenant | 租户 | 数据最上层的所有者；每个聚合身份的一部分。 |
-| Tenant-level caller | 租户级调用方 | 作用域里没有所有者、读写它租户所有聚合的调用方。 |
+| Tenant-level caller | 租户级调用方 | 作用域里没有所有者、由解析器说明可读写它租户所有聚合的调用方（`Caller.tenantLevel`）。 |
 | Transport data | 传输段 | 只为帮助投递而随条目或消息传递的数据，例如一个未结束的等待；从不是事实的一部分。见[日志就是总线](../concepts/event-log#one-log-per-bounded-context)。 |
 | Upgrade function | 升级函数 | 读取时把事件的 JSON 从一个修订号升到下一个的函数。 |
 | Version | 版本 | 一个聚合的提交次数；从 1 开始，每次提交加一。 |

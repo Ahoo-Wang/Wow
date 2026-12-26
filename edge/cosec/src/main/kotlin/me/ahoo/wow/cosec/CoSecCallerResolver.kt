@@ -34,9 +34,9 @@ import org.springframework.web.reactive.function.server.ServerRequest
  *   resolved for its request and is of the platform tenant ([Caller.PLATFORM_TENANT]): a cross-scope role held in
  *   any other tenant grants nothing (#7346). The host contributes them as platform roles
  *   ([me.ahoo.wow.api.caller.PlatformRoles]), so the edge refuses a caller of another tenant that holds one.
- * - A principal is a tenant-level caller when it has one of [tenantRoles] there: its caller has no owner, so it reads
- *   and writes every aggregate of its tenant, each action still authorized by CoSec. Any other principal is an
- *   owner-level caller, its own owner.
+ * - A principal is a tenant-level caller ([Caller.tenantLevel]) when it has one of [tenantRoles] there: its caller has
+ *   no owner and states so, so it reads and writes every aggregate of its tenant, each action still authorized by
+ *   CoSec. Any other principal is an owner-level caller, its own owner.
  *
  * Roles alone: CoSec 8 tells an application a principal's roles in the request's scope, never the policies it
  * attaches.
@@ -68,8 +68,8 @@ class CoSecCallerOptions @InternalWowApi constructor(
  *   trimmed: ` a ` is an id.
  * - **Tenant**: the security context's; CoSec's default tenant `(0)` is [CoSecCallerOptions.defaultTenant].
  * - **Owner and subject**: the principal's id, the subject always. The owner is the principal's id for an owner-level
- *   caller, and none for a tenant-level one ([CoSecCallerOptions.tenantRoles]),
- *   such as an employee who ships every buyer's orders: the parts absent from a caller's scope are not checked.
+ *   caller, and none for a tenant-level one ([CoSecCallerOptions.tenantRoles], [Caller.tenantLevel]), such as an
+ *   employee who ships every buyer's orders. Its role states the tenant level, the absent owner does not.
  * - **Space**: the space of CoSec's scope, which CoSec validated (`CoSec-Space-Id`, a space the principal has a role
  *   in); its default space is none. On a CoSec host `CoSec-Space-Id` is the host's space header ([CoSecSpaceHeader]),
  *   which the OpenAPI document lists in place of `Wow-Space`, and the public port refuses `Wow-Space` naming it.
@@ -211,6 +211,7 @@ class CoSecCallerResolver(private val options: CoSecCallerOptions = CoSecCallerO
                 crossScope = crossScope,
                 attributes = attributes,
                 service = false,
+                tenantLevel = tenantLevel,
             )
         }
 

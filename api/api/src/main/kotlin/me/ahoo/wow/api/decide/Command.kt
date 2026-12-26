@@ -109,6 +109,10 @@ class Command<C : Any> @InternalWowApi constructor(
      * `queries.of(scope.command.recordedCaller)` reads what the command's caller sees, in the tenant and scope the
      * command acts in.
      *
+     * Where the command acts without an owner, it reaches the whole tenant ([Caller.tenantLevel]) as the command does: one
+     * the server's own code derived ([causation]), or one whose [caller] reaches it ([Caller.reachesWholeTenant]). Any
+     * other command without an owner records a caller that reads only what records no owner.
+     *
      * A command no end user sent, whose operator's id the framework reserves for its own (a service's own command, a
      * timer's or a job's, `service:` and `system:` in any letter case, [Caller.reservedPrefixOf]), records no subject:
      * it acts for no end user, and a caller that is no service carries no reserved subject, which the read side and
@@ -123,6 +127,7 @@ class Command<C : Any> @InternalWowApi constructor(
             tenantId = ref.tenantId,
             scope = scope,
             subject = operator?.id?.takeUnless { Caller.reservedPrefixOf(it) != null },
+            tenantLevel = scope.ownerId == null && (causation != null || caller?.reachesWholeTenant(scope) == true),
         )
 
     /** This Command with the given fields replaced: Wow's own copy, left out of the ABI. */

@@ -19,9 +19,9 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import me.ahoo.wow.api.access.ScopeAccess
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
@@ -436,14 +436,12 @@ class InProcessQueryApi @InternalWowApi constructor(
         private fun tenantOf(caller: QueryCaller): String? = tenantId ?: engine.tenants.queryTenantOf(type, caller)
 
         /**
-         * The read of [ref] as the public port's: in the owner and space its type holds the caller to
-         * ([AccessPolicies.scopeOf]), else not found (tenant is checked before any state is read in [read]).
+         * The read of [ref] as the public port's: by the default rule its type holds the caller to
+         * ([AccessPolicies.defaultRuleOf]), else not found (tenant is checked before any state is read in [read]).
          */
         private fun checkScope(ref: AggregateRef, state: Snapshot<JsonNode>, caller: QueryCaller) {
-            val scope = caller.caller?.let {
-                engine.access.scopeOf(type, engine.ownerships.ownershipOf(type), it.scope)
-            } ?: Scope.NONE
-            if (!scope.covers(state.scope)) {
+            val rule = engine.access.defaultRuleOf(type, engine.ownerships.ownershipOf(type), caller.caller)
+            if (!ScopeAccess.allows(rule, state.scope)) {
                 throw StateNotFoundException(ref, Reason.OUT_OF_SCOPE)
             }
         }
@@ -536,9 +534,5 @@ class InProcessQueryApi @InternalWowApi constructor(
                 "A typed query reads whole records: run a projection through dynamic()."
             }
         }
-
-        /** Whether this scope, the reader's, admits a state of [scope]: a field it names, the state has too. */
-        private fun Scope.covers(scope: Scope): Boolean =
-            (ownerId == null || ownerId == scope.ownerId) && (spaceId == null || spaceId == scope.spaceId)
     }
 }

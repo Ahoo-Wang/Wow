@@ -233,7 +233,7 @@ class AccessRuleTest {
             Comparison(DocumentStateAccess.LEVEL, AccessOperator.EQUAL, listOf(Level.HIGH)),
             Comparison(DocumentStateAccess.TIERS, AccessOperator.CONTAINS, listOf(2)),
             Not(Unknown),
-            ScopeAccess.of(Scope("bob", "s-1")),
+            ScopeAccess.of(bob, Ownership.OWNER),
             Allowed,
             Denied,
         )
@@ -248,8 +248,14 @@ class AccessRuleTest {
         levelOnly.read(bob, Ownership.OWNER).allows { Level.LOW }.assert().isFalse()
 
         val scoped = accessPolicy<DocumentState> { readWrite(ownerAndSpace()) }
-        scoped.read(bob, Ownership.TENANT).assert().isEqualTo(ScopeAccess.of(Scope(spaceId = "s-1")))
-        scoped.read(bob, Ownership.OWNER).assert().isEqualTo(ScopeAccess.of(Scope("bob", "s-1")))
+        val owner = Comparison(AccessAttribute.OWNER, AccessOperator.EQUAL, listOf("bob"))
+        val space = Comparison(AccessAttribute.SPACE, AccessOperator.EQUAL, listOf("s-1"))
+        scoped.read(bob, Ownership.TENANT).assert().isEqualTo(space)
+        scoped.read(bob, Ownership.OWNER).assert().isEqualTo(AllOf(listOf(owner, space)))
+        // The declared rule asks the caller too: one with no owner reaches its whole tenant when it is stated.
+        scoped.read(Caller.of(subject = "guest"), Ownership.OWNER).assert()
+            .isEqualTo(Comparison(AccessAttribute.OWNER, AccessOperator.IS_NULL))
+        scoped.read(Caller.of(subject = "clerk", tenantLevel = true), Ownership.OWNER).assert().isEqualTo(Allowed)
     }
 
     @Test

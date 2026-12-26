@@ -60,7 +60,7 @@ import java.util.UUID
 class PostgresDatasetPolicyIntegrationTest {
     private val schema = "ds_policy_" + UUID.randomUUID().toString().replace("-", "").take(10)
     private val orderIdAsc = listOf(Sort(QueryField("order_id"), Sort.Direction.ASC))
-    private val alice = QueryCaller.of(Caller.of(subject = "alice", tenantId = "t1"))
+    private val alice = QueryCaller.of(Caller.of(subject = "alice", tenantId = "t1", tenantLevel = true))
 
     @BeforeAll
     fun createFixtureTable() {

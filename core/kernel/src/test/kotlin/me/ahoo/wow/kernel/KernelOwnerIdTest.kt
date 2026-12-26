@@ -21,6 +21,7 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
@@ -46,11 +47,16 @@ class KernelOwnerIdTest {
     private val derivation = Causation("bob-order", "example.order/tenant/o-1@1")
     private var sequence = 0
 
-    private suspend fun send(body: Any, scope: Scope, causation: Causation? = null): CommandOutcome {
+    private suspend fun send(
+        body: Any,
+        scope: Scope,
+        causation: Causation? = null,
+        caller: Caller? = null,
+    ): CommandOutcome {
         sequence++
         return kernel.execute(
             model,
-            Command("c-$sequence", "r-$sequence", alice, body, scope = scope, causation = causation)
+            Command("c-$sequence", "r-$sequence", alice, body, scope = scope, causation = causation, caller = caller)
         )
     }
 
@@ -92,14 +98,30 @@ class KernelOwnerIdTest {
     }
 
     @Test
-    fun `a caller with no owner creates the aggregate, which records its id as its owner`(): Unit = runTest {
-        send(CreateCart("alice"), Scope.NONE).committed().stream.scope.assert().isEqualTo(Scope(ownerId = "alice"))
+    fun `a tenant-level caller creates the aggregate, which records its id as its owner`(): Unit = runTest {
+        send(CreateCart("alice"), Scope.NONE, caller = clerk).committed().stream.scope
+            .assert().isEqualTo(Scope(ownerId = "alice"))
         // The owner then sends its own commands.
         send(AddItem("apple", 1), Scope(ownerId = "alice")).committed().stream.version.assert().isEqualTo(2)
-        // A caller with no owner still addresses it by its id.
-        send(AddItem("pear", 1), Scope.NONE).committed().stream.scope.assert().isEqualTo(Scope(ownerId = "alice"))
+        // A tenant-level caller still addresses it by its id.
+        send(AddItem("pear", 1), Scope.NONE, caller = clerk).committed().stream.scope
+            .assert().isEqualTo(Scope(ownerId = "alice"))
         log.read(alice).toList().map { it.version }.assert().containsExactly(1, 2, 3)
     }
+
+    @Test
+    fun `a caller with no owner that states no tenant level neither creates nor changes one (#10304)`(): Unit =
+        runTest {
+            val guest = Caller.of("tenant", subject = "guest")
+            // Its id is an owner's, which the caller is not: as a caller of another owner.
+            send(CreateCart("alice"), Scope.NONE, caller = guest).rejection()
+                .assert().isEqualTo(FrameworkCodes.AGGREGATE_FORBIDDEN)
+            send(CreateCart("alice"), Scope.NONE).rejection().assert().isEqualTo(FrameworkCodes.AGGREGATE_FORBIDDEN)
+            send(CreateCart("alice"), Scope(ownerId = "alice")).committed()
+            send(AddItem("apple", 1), Scope.NONE, caller = guest).rejection()
+                .assert().isEqualTo(FrameworkCodes.AGGREGATE_NOT_FOUND)
+            log.read(alice).toList().map { it.version }.assert().containsExactly(1)
+        }
 
     @Test
     fun `a derived command records the aggregate's id as its owner, whoever's saga sent it`(): Unit = runTest {

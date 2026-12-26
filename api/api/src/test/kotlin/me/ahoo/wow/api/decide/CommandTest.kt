@@ -87,6 +87,25 @@ class CommandTest {
     }
 
     @Test
+    fun `the recorded caller reaches the whole tenant only where the command does`() {
+        fun recorded(scope: Scope = Scope.NONE, caller: Caller? = null, causation: Causation? = null) =
+            Command("c-10", "r-10", ref, "body", scope = scope, caller = caller, causation = causation)
+                .recordedCaller.tenantLevel
+        val derived = Causation("root", "sales.order/tenant/o-1@3")
+        // The server's own code derived it, or its caller reaches the tenant.
+        recorded(causation = derived).assert().isTrue()
+        recorded(caller = Caller.of("tenant", subject = "clerk", tenantLevel = true)).assert().isTrue()
+        recorded(caller = Caller.of("tenant", subject = "admin", crossScope = true)).assert().isTrue()
+        recorded(caller = Caller.ofService("billing", "tenant")).assert().isTrue()
+        // No caller at all, or one that states nothing.
+        recorded().assert().isFalse()
+        recorded(caller = Caller.of("tenant", subject = "guest")).assert().isFalse()
+        // Acting for an owner, it reads as that owner.
+        recorded(Scope("alice"), causation = derived).assert().isFalse()
+        recorded(Scope("alice"), caller = Caller.of("tenant", subject = "admin", crossScope = true)).assert().isFalse()
+    }
+
+    @Test
     fun `a causation names its root and its direct upstream`() {
         val causation = Causation("root", "sales.order/tenant/o-1@3")
         Command("c-2", "r-2", ref, "body", causation = causation).causation.assert().isEqualTo(causation)

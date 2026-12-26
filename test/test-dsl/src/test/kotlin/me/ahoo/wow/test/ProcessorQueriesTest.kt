@@ -76,7 +76,7 @@ class ProcessorQueriesTest {
             }
         }
         val tenant = mockk<me.ahoo.wow.api.read.Queries> { every { snapshots(Stock::class.java) } returns stocks }
-        return mockk { every { of(Caller.of(tenantId = "acme")) } returns tenant }
+        return mockk { every { of(Caller.of(tenantId = "acme", tenantLevel = true)) } returns tenant }
     }
 
     @Test

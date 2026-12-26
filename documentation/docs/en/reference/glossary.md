@@ -96,7 +96,7 @@ Each term has one meaning across these pages. The second column is the term the 
 | Synchronous call | 同步调用 | A saga's command sent to another service's internal port that returns the target's result. See [Between contexts](../concepts/cross-context#synchronous-calls). |
 | Systemic failure | 系统性故障 | An outage that is not one aggregate's fault, such as an unavailable store, which pauses a partition instead of parking aggregates. |
 | Tenant | 租户 | The top-level owner of data; part of every aggregate's identity. |
-| Tenant-level caller | 租户级调用方 | A caller whose scope has no owner and who reads and writes every aggregate of its tenant. |
+| Tenant-level caller | 租户级调用方 | A caller whose scope has no owner and whose resolver states that it reads and writes every aggregate of its tenant (`Caller.tenantLevel`). |
 | Transport data | 传输段 | Data that travels with an entry or a message only to help delivery, such as an open wait; never part of the facts. See [The log is the bus](../concepts/event-log#one-log-per-bounded-context). |
 | Upgrade function | 升级函数 | A function that moves an event's JSON from one revision to the next when it is read. |
 | Version | 版本 | The number of commits an aggregate has; it starts at 1 and grows by one per commit. |

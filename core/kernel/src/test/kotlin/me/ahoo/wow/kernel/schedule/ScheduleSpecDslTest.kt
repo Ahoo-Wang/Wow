@@ -243,7 +243,8 @@ class ScheduleSpecDslTest {
             }
         }
         val tenant = mockk<Queries> { every { snapshots(Account::class.java) } returns accounts }
-        return mockk { every { of(Caller.of(tenantId = "acme")) } returns tenant }
+        // A job's command is the server's own, so what it reads as reaches the whole tenant (Command.recordedCaller).
+        return mockk { every { of(Caller.of(tenantId = "acme", tenantLevel = true)) } returns tenant }
     }
 
     @Test

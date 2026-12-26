@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.http.read
 
+import me.ahoo.wow.api.access.AccessPredicate
 import me.ahoo.wow.api.access.ScopeAccess
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -107,8 +108,9 @@ import java.time.format.DateTimeParseException
  * #8499; a node without the query engine reads no policy, and holds its state reads to the default rule), unless
  * the aggregate type's tenant is fixed: then it is that tenant, and a `Wow-Scope` that names another
  * is 400 `wow.query.malformed`, as on the query routes. Whatever the caller may not see is 404 `wow.aggregate.not-found`, as a missing state is:
- * a state outside the caller's scope (an owner or a space it names and the state does not have; the
- * caller's owner is not checked for an aggregate of its tenant, as [targets] say ([QueryTargets.ownershipOf], the one
+ * a state outside the caller's scope (an owner or a space it names and the state does not have, or a state with an
+ * owner when it names none and does not reach its whole tenant, [ScopeAccess]; the caller's owner is not checked for an
+ * aggregate of its tenant, as [targets] say ([QueryTargets.ownershipOf], the one
  * answer their reserved targets' rule reads too), and neither is checked for one
  * an access policy of its own governs, whose policy decides them), and one the
  * snapshot queries of its type hide from the caller (its access policy, the application's query policies). A state
@@ -228,7 +230,7 @@ internal class StateHandler(
         val queryCaller = answering(type) { targets.of(type, caller, target) }.revealedFor(request).vouchedFor(request)
         val acting = checkNotNull(queryCaller.caller)
         // An aggregate's own access policy decides its owner and space, as its snapshot queries' policy does.
-        val scope = queries.access.scopeOf(type, targets.ownershipOf(type), acting.scope)
+        val rule = queries.access.defaultRuleOf(type, targets.ownershipOf(type), acting)
         val tenant = acting.tenantId
         // By no id, the caller's own aggregate of a type whose id is its owner's.
         val id = request.pathVariables()[CommandHandler.ID] ?: acting.scope.ownerId ?: throw ProblemException(
@@ -244,17 +246,17 @@ internal class StateHandler(
         if (id.isBlank()) {
             throw problem(FrameworkCodes.QUERY_MALFORMED, "A ${type.name} is read by an id that is not blank.", type)
         }
-        return Reader(scope, type.ref(tenant, id), queryCaller)
+        return Reader(rule, type.ref(tenant, id), queryCaller)
     }
 
-    /** Who reads which state: the [scope] it reads in, the [ref] it reads and the [caller] its queries are admitted as. */
-    private inner class Reader(val scope: Scope, val ref: AggregateRef, val caller: QueryCaller) {
-        /** The default rule of [scope] ([ScopeAccess]), a command's too: each part it names, the state has too. */
-        private val rule = ScopeAccess.of(scope)
-
+    /**
+     * Who reads which state: the default rule it is held to ([rule], a command's too, [ScopeAccess]), the [ref] it reads
+     * and the [caller] its queries are admitted as.
+     */
+    private inner class Reader(val rule: AccessPredicate, val ref: AggregateRef, val caller: QueryCaller) {
         /**
-         * The state [load] reads, as [caller] sees it: [StateNotFoundException] when there is none, when it is
-         * outside the caller's [scope] or when the query policies of its type hide it, each answered alike.
+         * The state [load] reads, as [caller] sees it: [StateNotFoundException] when there is none, when its owner and
+         * space are not those [rule] admits or when the query policies of its type hide it, each answered alike.
          */
         suspend fun visible(load: suspend () -> Snapshot<JsonNode>?): Pair<Snapshot<JsonNode>, JsonNode> =
             when (val read = facade.read(caller, load, { it }) { checkScope(it.scope) }) {

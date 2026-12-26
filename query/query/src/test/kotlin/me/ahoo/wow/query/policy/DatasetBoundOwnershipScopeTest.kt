@@ -22,9 +22,14 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.query.AndFilter
+import me.ahoo.wow.api.query.CountQuery
+import me.ahoo.wow.api.query.EqualFilter
+import me.ahoo.wow.api.query.IsNullFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.OwnerIdFilter
+import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.SpaceIdFilter
 import me.ahoo.wow.api.query.TenantIdFilter
 import me.ahoo.wow.manifest.AggregateManifest
@@ -153,6 +158,26 @@ class DatasetBoundOwnershipScopeTest {
         ownerRestriction.assert().isEqualTo(
             AndFilter(listOf(TenantIdFilter("acme"), OwnerIdFilter("alice"), SpaceIdFilter("sp-1"))),
         )
+
+        // The bound aggregate decides too for a caller with no owner, which reaches the rows that record none.
+        suspend fun restriction(caller: Caller, rows: AggregateType) = policy.evaluate(
+            QueryCaller(caller, QueryEntry.HTTP),
+            QueryContext(
+                ListQuery(MatchAllFilter),
+                rows,
+                catalog.schema(rows, QueryModel.DATASET),
+                QueryType.LIST,
+                QueryEntry.HTTP,
+            ),
+        )
+        val guest = Caller.of("acme", subject = "guest")
+        val clerk = Caller.of("acme", subject = "clerk", tenantLevel = true)
+        val owner = QueryField("owner_id")
+        restriction(guest, productRows).assert().isEqualTo(TenantIdFilter("acme"))
+        restriction(guest, orderRows).assert().isEqualTo(
+            AndFilter(listOf(TenantIdFilter("acme"), OrFilter(listOf(IsNullFilter(owner), EqualFilter(owner, ""))))),
+        )
+        restriction(clerk, orderRows).assert().isEqualTo(TenantIdFilter("acme"))
     }
 
     @Test
@@ -188,6 +213,10 @@ class DatasetBoundOwnershipScopeTest {
                 .map { it["row_id"].asString() }
                 .assert()
                 .containsExactlyInAnyOrder("r-1", "r-2")
+            // So does a caller with no owner, which needs no tenant level for rows of the tenant's.
+            engine.datasets[productRows]!!
+                .count(CountQuery(MatchAllFilter), engine.targets.of(productRows, Caller.of("acme", subject = "guest")))
+                .count.assert().isEqualTo(2)
 
             // A reserved target of another tenant must NOT open a TENANT-owned bound dataset to another tenant's caller.
             val gina = Caller.of("globex", Scope(ownerId = "gina"), "gina")

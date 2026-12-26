@@ -141,7 +141,7 @@ class DatasetMinimumGroupTest {
     private fun query(expression: DerivedExpression) =
         AggregationQuery(groupBy = listOf(day), metrics = listOf(amount, derived(expression)), sort = listOf(byDay))
 
-    private val ann = QueryCaller.of(Caller.of(subject = "ann", tenantId = "t1"))
+    private val ann = QueryCaller.of(Caller.of(subject = "ann", tenantId = "t1", tenantLevel = true))
 
     @Test
     fun `a window is refused while small groups are hidden, since a row left would hold their values`(): Unit = runTest {
@@ -427,7 +427,7 @@ class DatasetMinimumGroupTest {
                 inProcess = QueryBudget(QueryBudget.IN_PROCESS_LABEL, countLimit = 1),
             )
             val gw = gateway({ _, _, _ -> DatasetPolicyDecision.of(minGroupCount = 3) }, budget)
-            val http = QueryCaller.of(Caller.of(subject = "ann", tenantId = "t1"), QueryEntry.HTTP)
+            val http = QueryCaller.of(Caller.of(subject = "ann", tenantId = "t1", tenantLevel = true), QueryEntry.HTTP)
             val filters = listOf(
                 MatchAllFilter, // 3 matches
                 EqualFilter(QueryField("order_id"), "o1"), // 1 match
@@ -451,7 +451,10 @@ class DatasetMinimumGroupTest {
             httpMessages.distinct().assert().hasSize(1)
 
             // In-process budget below minimum refuses with its own label and values.
-            val inProcess = QueryCaller.of(Caller.of(subject = "ann", tenantId = "t1"), QueryEntry.IN_PROCESS)
+            val inProcess = QueryCaller.of(
+                Caller.of(subject = "ann", tenantId = "t1", tenantLevel = true),
+                QueryEntry.IN_PROCESS,
+            )
             val inProcessRefused = assertThrows<QueryExecutionException> {
                 gw.count(CountQuery(MatchAllFilter), inProcess)
             }
@@ -461,7 +464,10 @@ class DatasetMinimumGroupTest {
                 .contains("In-process budget countLimit[1]")
 
             // Unbounded entry and an entry with countLimit = 0 (unlimited) are not contradicted and answer normally.
-            val unbounded = QueryCaller.of(Caller.of(subject = "ann", tenantId = "t1"), QueryEntry.UNBOUNDED)
+            val unbounded = QueryCaller.of(
+                Caller.of(subject = "ann", tenantId = "t1", tenantLevel = true),
+                QueryEntry.UNBOUNDED,
+            )
             gw.count(CountQuery(MatchAllFilter), unbounded).assert().isEqualTo(CountResult(3, exact = true))
             val unlimited = gateway(
                 { _, _, _ -> DatasetPolicyDecision.of(minGroupCount = 3) },
@@ -510,7 +516,7 @@ class DatasetMinimumGroupTest {
 
     @Test
     fun `a count whose minimum is at or below the entry budget answers as before (#10346)`(): Unit = runTest {
-        val http = QueryCaller.of(Caller.of(subject = "ann", tenantId = "t1"), QueryEntry.HTTP)
+        val http = QueryCaller.of(Caller.of(subject = "ann", tenantId = "t1", tenantLevel = true), QueryEntry.HTTP)
         val atLimit = gateway(
             { _, _, _ -> DatasetPolicyDecision.of(minGroupCount = 2) },
             QueryEntryPolicy(http = QueryBudget(QueryBudget.HTTP_LABEL, countLimit = 2)),

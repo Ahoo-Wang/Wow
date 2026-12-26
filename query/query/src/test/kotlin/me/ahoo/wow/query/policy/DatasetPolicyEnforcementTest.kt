@@ -128,7 +128,7 @@ class DatasetPolicyEnforcementTest {
     }
 
     private fun callerWithRoles(subject: String, vararg roles: String): QueryCaller = QueryCaller.of(
-        Caller.of(subject = subject, tenantId = "t1", roles = roles.toSet()),
+        Caller.of(subject = subject, tenantId = "t1", roles = roles.toSet(), tenantLevel = true),
     )
 
     @Test

@@ -49,10 +49,14 @@ class OrderingAuthorizationTest {
     }
     private val type = AggregateType("eshop-ordering", "order")
 
-    /** The callers of the tenant `acme`: a buyer acts in its own scope, the others in the tenant's. */
+    /**
+     * The callers of the tenant `acme`: a buyer acts in its own scope, the others in the tenant's; the guest is signed
+     * in, with no owner and not tenant-level.
+     */
     private val callers: Map<String, Caller> = mapOf(
         "buyer" to Caller.owner("alice", "acme"),
-        "employee" to Caller.of("acme", subject = "emma"),
+        "employee" to Caller.of("acme", subject = "emma", tenantLevel = true),
+        "guest" to Caller.of("acme", subject = "gina"),
         "service" to Caller.ofService("eshop-basket", "acme"),
         "anonymous" to Caller.of("acme"),
     )
@@ -90,13 +94,13 @@ class OrderingAuthorizationTest {
     fun `a buyer is refused the operational commands and keeps its own aggregate's, the rest as before`() {
         allowed().assert().isEqualTo(
             mapOf(
-                "submit" to setOf("buyer", "employee", "service", "anonymous"),
+                "submit" to setOf("buyer", "employee", "guest", "service", "anonymous"),
                 "await-stock-validation" to setOf("employee", "service", "anonymous"),
                 "confirm-order-stock" to setOf("employee", "service", "anonymous"),
                 "pay" to setOf("employee", "service", "anonymous"),
                 "ship" to setOf("employee", "service", "anonymous"),
-                "delete" to setOf("buyer", "employee", "service", "anonymous"),
-                "set-schedule" to setOf("buyer", "employee", "service", "anonymous"),
+                "delete" to setOf("buyer", "employee", "guest", "service", "anonymous"),
+                "set-schedule" to setOf("buyer", "employee", "guest", "service", "anonymous"),
                 "enable-job" to setOf("employee", "service"),
                 "rebuild" to setOf("employee", "service"),
                 "ledger-retry" to setOf("employee", "service"),

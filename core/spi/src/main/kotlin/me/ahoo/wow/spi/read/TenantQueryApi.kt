@@ -29,8 +29,8 @@ import me.ahoo.wow.api.read.SubscriptionQueries
  *
  * The node's own API implements it, pinning the tenant of the commit as trusted code, and so does a test's
  * [QueryApi] that must read as the node does (`:test-query`'s memory queries). Any other [QueryApi], a test's fake
- * say, serves a handler as a caller of the commit's tenant with no owner, space or subject, the rest
- * [NodeQueryApi.trusted].
+ * say, serves a handler as a tenant-level caller ([me.ahoo.wow.api.caller.Caller.tenantLevel]) of the commit's tenant
+ * with no space or subject, the rest [NodeQueryApi.trusted].
  */
 @WowSpi
 interface TenantQueryApi : NodeQueryApi {

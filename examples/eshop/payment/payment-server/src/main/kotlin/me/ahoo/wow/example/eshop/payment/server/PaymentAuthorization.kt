@@ -52,7 +52,7 @@ class PaymentAuthorization {
         val callback = action.commandIs<ChargebackNotified>()
         val chargeback = callback || action.commandIs<RecordChargeback>()
         val shops = action.commandIs<RequestPayment>() || action.commandIs<RefundPayment>()
-        val buyer = caller.scope.ownerId != null
+        val buyer = !caller.tenantLevel
         when {
             caller.service -> Authorization.Allowed
 

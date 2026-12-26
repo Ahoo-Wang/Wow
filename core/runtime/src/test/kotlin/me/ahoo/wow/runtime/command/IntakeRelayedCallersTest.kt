@@ -289,10 +289,10 @@ class IntakeRelayedCallersTest {
                 .assert().containsExactly(false, false)
         }
 
-    /** A seal of box `b-1`, sent by [caller], none for the service's own code; [relayed] as a relaying node marks it. */
-    private fun seal(id: String, caller: Caller?, relayed: Boolean) = ClusterCodec.wire(
+    /** A seal of [of], sent by [caller], none for the service's own code; [relayed] as a relaying node marks it. */
+    private fun seal(id: String, caller: Caller?, relayed: Boolean, of: String = "b-1") = ClusterCodec.wire(
         "shop.box.Seal",
-        Command(id, id, box.ref("acme", "b-1"), Seal("audit"), caller = caller),
+        Command(id, id, box.ref("acme", of), Seal("audit"), caller = caller),
         actingTenant = "acme",
         relayed = relayed,
     )
@@ -302,7 +302,8 @@ class IntakeRelayedCallersTest {
      * context does not have, as its public port answers it: `wow.command.unhandled` with its REJECTED result, as an
      * unknown command type, by the resolved command's own mark. The intake knows such a record by the mark the relaying
      * node writes (`CommandWire.relayed`), not by its caller's kind: a record no relaying node marked, the service's own
-     * topic-routed command or an older relaying node's, runs as before, with a caller or without one.
+     * topic-routed command or an older relaying node's, runs as before, with a caller or without one. One without a
+     * caller that no command derived reaches what records no owner alone (#10304): not the box alice's command made.
      */
     @Test
     fun `a relayed caller's request for an internal command is unhandled, and an unmarked record runs`(): Unit =
@@ -314,8 +315,12 @@ class IntakeRelayedCallersTest {
             refused.message.assert().isEqualTo("shop.box has no command type shop.box.Seal.")
             log.read(box.ref("acme", "b-1")).toList().assert().isEmpty()
             intake.execute(seal("c-2", alice, relayed = false), null)
-            intake.execute(seal("c-3", null, relayed = false), null)
-            log.read(box.ref("acme", "b-1")).toList().assert().hasSize(2)
+            log.read(box.ref("acme", "b-1")).toList().single().scope.assert().isEqualTo(Scope("alice"))
+            intake.execute(seal("c-3", null, relayed = false, of = "b-2"), null)
+            log.read(box.ref("acme", "b-2")).toList().single().scope.assert().isEqualTo(Scope.NONE)
+            intake.execute(seal("c-4", null, relayed = false), null)
+            refusals().last().code.assert().isEqualTo(FrameworkCodes.AGGREGATE_FORBIDDEN)
+            log.read(box.ref("acme", "b-1")).toList().assert().hasSize(1)
         }
 
     /**

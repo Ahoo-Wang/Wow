@@ -73,7 +73,8 @@ class DatasetProtectedTenantTest {
         return builder.build().datasets[name]!!
     }
 
-    private val operator = QueryCaller(Caller.of(subject = "ann", tenantId = "t1"), crossTenant = CrossTenant.ALL)
+    private val operator =
+        QueryCaller(Caller.of(subject = "ann", tenantId = "t1", tenantLevel = true), crossTenant = CrossTenant.ALL)
 
     private suspend fun DatasetQueryGateway.requireOrderedByAHiddenTenant(case: String, refused: Class<*>) {
         fun by(field: String) = listOf(Sort(QueryField(field), Sort.Direction.DESC))

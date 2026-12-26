@@ -91,7 +91,7 @@ fun answer(case: EntryCase, column: EntryColumn): EntryAnswer =
     }
 
 private fun overHttp(case: EntryCase, path: String, body: String?): EntryAnswer {
-    val node = matrixNode(case.tenants, case.seededOwner, case.platformRoles, case.ownership, case.access)
+    val node = matrixNode(case)
     val headers = mapOf(MatrixCallers.HEADER to case.caller) +
         case.scope?.let { mapOf(WowHeaders.SCOPE to it) }.orEmpty()
     return node.answerOf(node.post(path, body, user = null, headers = headers))
@@ -104,7 +104,7 @@ private fun HttpNode.answerOf(answer: Answer): EntryAnswer = if (answer.status i
 }
 
 private fun nodeClient(case: EntryCase): EntryAnswer {
-    val node = matrixNode(case.tenants, case.seededOwner, case.platformRoles, case.ownership, case.access)
+    val node = matrixNode(case)
     val request = CommandRequest.builder(AddItem("apple")).aggregateId(CART)
         .let { builder -> case.target?.let { builder.targetScope(it) } ?: builder }.build()
     return try {

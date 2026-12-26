@@ -189,7 +189,9 @@ class AccessQueryEngineTest {
     fun `an aggregate without a policy should still be read by its caller's owner and space`(): Unit = runBlocking {
         val engine = engine(documents)
         engine.ids(NOTE, alice).assert().containsExactly("n-alice")
-        engine.ids(NOTE, caller("emma", scope = Scope.NONE)).assert().containsExactlyInAnyOrder("n-alice", "n-zed")
+        engine.ids(NOTE, caller("emma", scope = Scope.NONE, tenantLevel = true)).assert()
+            .containsExactlyInAnyOrder("n-alice", "n-zed")
+        engine.ids(NOTE, caller("emma", scope = Scope.NONE)).assert().isEmpty()
     }
 
     @Test
@@ -272,10 +274,13 @@ class AccessQueryEngineTest {
         engine.streams(NOTE, caller("alice")).assert().containsExactlyInAnyOrder("n-alice", "n-moved")
         // Its committer no longer owns it; a stream not stamped yet shows to no owner.
         engine.streams(NOTE, caller("zed")).assert().containsExactlyInAnyOrder("n-zed", "n-space")
-        engine.streams(NOTE, caller("emma", scope = Scope(spaceId = "s1"))).assert().containsExactly("n-space")
+        engine.streams(NOTE, caller("emma", scope = Scope(spaceId = "s1"), tenantLevel = true)).assert()
+            .containsExactly("n-space")
         // A filter of the query's own on the owner reads the one recorded at the commit.
         engine.streams(NOTE, caller("alice"), OwnerIdFilter("zed")).assert().containsExactly("n-moved")
-        engine.streams(NOTE, caller("emma", scope = Scope.NONE)).assert().hasSize(5)
+        engine.streams(NOTE, caller("emma", scope = Scope.NONE, tenantLevel = true)).assert().hasSize(5)
+        // Nor does a stream not stamped yet show as one of an aggregate without an owner.
+        engine.streams(NOTE, caller("emma", scope = Scope.NONE)).assert().isEmpty()
     }
 
     @Test

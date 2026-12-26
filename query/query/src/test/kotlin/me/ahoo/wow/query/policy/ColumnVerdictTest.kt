@@ -227,11 +227,12 @@ class ColumnVerdictTest {
                 ),
             )
             .build()
+        val ann = me.ahoo.wow.api.caller.Caller.of(subject = "ann", tenantId = "t1", tenantLevel = true)
         assertThrows<QuerySchemaValidationException> {
             kotlinx.coroutines.runBlocking {
                 engine.datasets[ds.name]!!.listResult(
                     ListQuery(EqualFilter(QueryField("secret"), "x")),
-                    QueryCaller.of(me.ahoo.wow.api.caller.Caller.of(subject = "ann", tenantId = "t1")),
+                    QueryCaller.of(ann),
                 )
             }
         }

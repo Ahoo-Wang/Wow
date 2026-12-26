@@ -45,10 +45,14 @@ class CatalogAuthorizationTest {
     }
     private val type = AggregateType("eshop-catalog", "brand")
 
-    /** The callers of the tenant `acme`: a buyer acts in its own scope, the others in the tenant's. */
+    /**
+     * The callers of the tenant `acme`: a buyer acts in its own scope, the others in the tenant's; the guest is signed
+     * in, with no owner and not tenant-level, and changes nothing.
+     */
     private val callers: Map<String, Caller> = mapOf(
         "buyer" to Caller.owner("alice", "acme"),
-        "employee" to Caller.of("acme", subject = "emma"),
+        "employee" to Caller.of("acme", subject = "emma", tenantLevel = true),
+        "guest" to Caller.of("acme", subject = "gina"),
         "service" to Caller.ofService("eshop-basket", "acme"),
         "anonymous" to Caller.of("acme"),
     )

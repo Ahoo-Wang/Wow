@@ -47,10 +47,17 @@ class PaymentAuthorizationTest {
     }
     private val type = AggregateType("eshop-payment", "payment")
 
+    /** The callers of the tenant `acme`; the guest is signed in, with no owner and not tenant-level. */
     private val callers: Map<String, Caller> = mapOf(
         "buyer" to Caller.owner("alice", "acme"),
-        "employee" to Caller.of("acme", subject = "emma"),
-        "gateway" to Caller.of("acme", subject = "acme-pay", roles = listOf(PaymentAuthorization.PAYMENT_GATEWAY)),
+        "employee" to Caller.of("acme", subject = "emma", tenantLevel = true),
+        "guest" to Caller.of("acme", subject = "gina"),
+        "gateway" to Caller.of(
+            "acme",
+            subject = "acme-pay",
+            roles = listOf(PaymentAuthorization.PAYMENT_GATEWAY),
+            tenantLevel = true,
+        ),
         "service" to Caller.ofService("eshop-ordering", "acme"),
         "anonymous" to Caller.of("acme"),
     )
@@ -89,7 +96,7 @@ class PaymentAuthorizationTest {
                 "chargeback" to setOf("gateway", "service", "anonymous"),
                 "record-chargeback" to setOf("gateway", "service", "anonymous"),
                 "delete" to setOf("employee", "service", "anonymous"),
-                "set-schedule" to setOf("buyer", "employee", "service", "anonymous"),
+                "set-schedule" to setOf("buyer", "employee", "guest", "service", "anonymous"),
                 "enable-job" to setOf("employee", "service"),
                 "rebuild" to setOf("employee", "service"),
                 "ledger-retry" to setOf("employee", "service"),

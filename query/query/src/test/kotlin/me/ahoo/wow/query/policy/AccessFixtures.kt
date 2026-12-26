@@ -111,13 +111,16 @@ internal object AccessFixtures {
         vararg claims: Pair<String, List<String>>,
         scope: Scope = Scope(subject),
         tenantId: String = "acme",
-    ): QueryCaller = QueryCaller(Caller.of(tenantId, scope, subject, attributes = claims.toMap()))
+        tenantLevel: Boolean = false,
+    ): QueryCaller = QueryCaller(
+        Caller.of(tenantId, scope, subject, attributes = claims.toMap(), tenantLevel = tenantLevel),
+    )
 
     fun record(
         type: AggregateType,
         id: String,
         access: Map<String, Any?> = emptyMap(),
-        owner: String = "zed",
+        owner: String? = "zed",
         tenantId: String = "acme",
         space: String? = null,
     ) = SnapshotRecord(
@@ -139,7 +142,7 @@ internal object AccessFixtures {
         type: AggregateType,
         id: String,
         access: Map<String, Any?>?,
-        owner: String = "zed",
+        owner: String? = "zed",
         space: String? = null,
         committed: Scope = Scope(owner, space),
         tenantId: String = "acme",

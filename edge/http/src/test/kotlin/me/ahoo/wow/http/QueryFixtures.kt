@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.http
 
+import me.ahoo.wow.api.aggregate.AggregateIdSource
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.aggregate.Scope
@@ -57,8 +58,11 @@ import tools.jackson.databind.JsonNode
 val cartType = AggregateType(CONTEXT, "cart")
 
 /** [cartManifest] with the cart's query models (decision D128) and its state schema. */
-fun queryManifest(ownership: Ownership = Ownership.OWNER): Manifest {
-    val manifest = cartManifest(ownership = ownership)
+fun queryManifest(
+    ownership: Ownership = Ownership.OWNER,
+    idSource: AggregateIdSource = AggregateIdSource.ASSIGNED,
+): Manifest {
+    val manifest = cartManifest(ownership = ownership, idSource = idSource)
     return manifest.copyWith(
         contexts = manifest.contexts.map { context ->
             context.copyWith(

@@ -19,7 +19,7 @@ outline: deep
 | `GET …/state?minVersion=n` | 达到版本 `n` 或更新的最新状态（写后即可查） |
 | `GET …/state/trace?from=&to=&limit=` | 从版本 `from`（默认 `1`）到 `to`（最新）的提交列表，最多 `limit` 条，每条包含事件与提交后状态 |
 
-- **以所有者 ID 为聚合 ID 的聚合：** 所有读取端点（含 `?version=`、`?at=`、`?minVersion=` 与 `/state/trace`）均可省略 `{id}`，默认取调用方作用域的所有者作为聚合 ID。无所有者的租户级调用方必须显式提供 `{id}`（否则返回 `400 wow.query.malformed`），未认证请求返回 `401 wow.auth.unauthenticated`（[每个所有者一个聚合](./ownership#one-aggregate-per-owner)）。
+- **以所有者 ID 为聚合 ID 的聚合：** 所有读取端点（含 `?version=`、`?at=`、`?minVersion=` 与 `/state/trace`）均可省略 `{id}`，默认取调用方作用域的所有者作为聚合 ID。无所有者的调用方必须显式提供 `{id}`（否则返回 `400 wow.query.malformed`），未认证请求返回 `401 wow.auth.unauthenticated`（[每个所有者一个聚合](./ownership#one-aggregate-per-owner)）。
 - **状态响应结构：** 与快照查询记录一致，包含 `tenantId`、`aggregateId`、`version`、`ownerId`/`spaceId`（无时为 `null`）、`deleted`、本次读取校验所依据的声明式 `access` 属性（[见下文](#who-sees-a-state)；快照查询需待访问遍历完成后才持有）、`firstEventTime`、`lastEventTime`、`operator`、`firstOperator`、`schedules` 以及 `state`（[查询语言](../reference/query-language#field-paths)）。
 - **轨迹响应结构：** 返回 `{"ref", "commits", "next"}`。每条提交与事件查询记录一致（`aggregateId`、`tenantId`、`version`、`commitTime`、`commandId`、`requestId`、`commandType`、`ownerId`、`spaceId`、`operator`、含提交时刻内置 `owner`/`space` 的 `access` 及 `events`），外加提交后的 `deleted` 与 `state`；`next` 为下一页起始 `from` 版本，到达末尾（聚合头部或更早的 `to`）时为 `null`。对可见聚合，`from` 超出头部返回 `200`、`commits: []` 与 `next: null`，以区分历史末尾与不存在/被隐藏的聚合（`404 wow.aggregate.not-found`）。
 - **快照与日志重放：** 最新状态优先读快照；在首个快照生成前、关闭快照时，或快照由旧节点写入且略过了本节点认识的事件字段时（[旧节点怎样对待新字段](./event-evolution#what-an-older-node-does-with-a-new-field)），则重放日志并触发后台重写快照。已删除聚合仍可读出，且 `deleted` 为 `true`。

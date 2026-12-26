@@ -16,6 +16,7 @@ package me.ahoo.wow.spring.boot.query
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.wire.DevelopmentHeaders
 import me.ahoo.wow.http.query.HttpQueries
 import me.ahoo.wow.query.admission.QueryBulkhead
 import me.ahoo.wow.query.backend.CachedQueryBindings
@@ -44,6 +45,12 @@ import java.nio.file.Path
 import kotlin.time.Duration.Companion.seconds
 
 private val LEDGER = AggregateType(BANK, "ledger")
+
+/** The development headers of a user without an owner: a caller who reaches the whole default tenant. */
+private val CLERK = mapOf(DevelopmentHeaders.USER to "clerk")
+
+/** A count of every row. */
+private const val COUNT = """{"kind":"count","filter":{"op":"match-all"}}"""
 
 /** A dataset file of `bank.ledger` over the in-memory table [table], titled [title]. */
 private fun ledgerFile(table: String = "ledger", title: String = "Ledger"): String =
@@ -97,26 +104,31 @@ class HostDatasetQueryTest {
             val queries = host.context.getBean(HttpQueries::class.java)
             queries.datasets[LEDGER].assert().isNotNull()
 
-            val listed = host.get("/wow/dataset")
+            val listed = host.get("/wow/dataset", CLERK)
             listed.status.assert().isEqualTo(200)
             listed.body!!["datasets"].values().map { it["name"].asString() }.assert().containsExactly("bank.ledger")
             listed.body!!["datasets"][0]["path"].asString().assert().isEqualTo("/wow/dataset/bank/ledger/query")
 
-            // The anonymous caller is in the default tenant: the other tenant's row is not read.
+            // The clerk is in the default tenant: the other tenant's row is not read.
             val sum = host.post(
                 "/wow/dataset/bank/ledger/query",
                 """{"kind":"aggregate","filter":{"op":"match-all"},"metrics":[{"type":"numeric","function":"sum","expression":{"type":"field","field":"amount"},"alias":"total"}]}""",
+                CLERK,
             )
             sum.status.assert().isEqualTo(200)
             sum.body!!["rows"][0]["total"].asLong().assert().isEqualTo(7)
-            val described = host.get("/wow/dataset/bank/ledger/query")
+            val described = host.get("/wow/dataset/bank/ledger/query", CLERK)
             described.status.assert().isEqualTo(200)
             described.headers.eTag.assert().isEqualTo("\"${described.body!!["version"].asString()}\"")
 
+            // The dataset has no owner column, so a caller who does not reach the whole tenant sees none of it (#10304).
+            host.get("/wow/dataset").body!!["datasets"].values().assert().isEmpty()
+            host.post("/wow/dataset/bank/ledger/query", COUNT).status.assert().isEqualTo(404)
+
             // A dataset that leaves is no longer served, and its binding is evicted.
+            host.post("/wow/dataset/bank/ledger/query", COUNT, CLERK).status.assert().isEqualTo(200)
             host.context.getBean(QueryDatasets::class.java).remove(LEDGER).assert().isTrue()
-            host.post("/wow/dataset/bank/ledger/query", """{"kind":"count","filter":{"op":"match-all"}}""")
-                .status.assert().isEqualTo(404)
+            host.post("/wow/dataset/bank/ledger/query", COUNT, CLERK).status.assert().isEqualTo(404)
         }
     }
 
@@ -143,12 +155,11 @@ class HostDatasetQueryTest {
             sources = listOf(HostTestApp::class.java, MemoryDatasets::class.java),
         ).use { host ->
             val bulkhead = checkNotNull(host.context.getBean(QueryStores::class.java).datasets)
-            val count = """{"kind":"count","filter":{"op":"match-all"}}"""
-            host.post("/wow/dataset/bank/ledger/query", count).status.assert().isEqualTo(200)
+            host.post("/wow/dataset/bank/ledger/query", COUNT, CLERK).status.assert().isEqualTo(200)
             // Its one permit taken: the next dataset query is refused at once.
             runBlocking { bulkhead.acquire() }
             try {
-                val busy = host.post("/wow/dataset/bank/ledger/query", count)
+                val busy = host.post("/wow/dataset/bank/ledger/query", COUNT, CLERK)
                 busy.status.assert().isEqualTo(429)
                 busy.body!!["code"].asString().assert().isEqualTo("wow.query.busy")
             } finally {
@@ -247,8 +258,9 @@ class HostDatasetQueryTest {
             "wow.query.dataset.config-directory" to config.toString(),
             sources = listOf(HostTestApp::class.java, MemoryDatasets::class.java, HiddenDatasets::class.java),
         ).use { host ->
-            host.get("/wow/dataset").body!!["datasets"].values().assert().isEmpty()
-            host.get("/wow/dataset/bank/ledger/query").status.assert().isEqualTo(404)
+            // The clerk reaches the whole tenant, so the visibility alone hides the dataset.
+            host.get("/wow/dataset", CLERK).body!!["datasets"].values().assert().isEmpty()
+            host.get("/wow/dataset/bank/ledger/query", CLERK).status.assert().isEqualTo(404)
         }
     }
 

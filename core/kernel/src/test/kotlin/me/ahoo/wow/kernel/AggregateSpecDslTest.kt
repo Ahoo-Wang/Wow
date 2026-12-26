@@ -125,10 +125,13 @@ class AggregateSpecDslTest {
             expectEvent<Closed> { reason.assert().isEqualTo("done") }
             expectScope(Scope("ahoo", null))
         }
-        whenCommand(Close("again")) {
+        whenCommand(Close("again"), caller = Caller.owner("ahoo")) {
             expectUnchanged()
             expectState { closed.assert().isTrue() }
         }
+        // Without an owner, only a caller that states its tenant level reaches it.
+        whenCommand(Close("again")) { expectRejected(FrameworkCodes.AGGREGATE_NOT_FOUND) }
+        whenCommand(Close("again"), caller = Caller.of(subject = "clerk", tenantLevel = true)) { expectUnchanged() }
     }
 
     @Test

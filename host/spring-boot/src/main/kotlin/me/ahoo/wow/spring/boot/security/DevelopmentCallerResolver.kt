@@ -32,10 +32,11 @@ import org.springframework.web.reactive.function.server.ServerRequest
  * service runs and is tried out at every caller level without an identity provider. Any client sets these headers, so
  * the host wires it only when a development profile is active: outside one, it never does.
  *
- * - [USER]: the caller's subject. Without it, the request is the anonymous caller of [defaultTenant], and the other
- *   identity headers are ignored but [APP].
+ * - [USER]: the caller's subject. Without it, the request is the anonymous caller of [defaultTenant], which has no owner
+ *   and is not tenant-level, and the other identity headers are ignored but [APP].
  * - [OWNER]: the owner of its scope, an owner-level caller that reads and writes its own aggregates alone; without it,
- *   a tenant-level caller. The owner is never the user unless the header says so.
+ *   this resolver states a tenant-level caller ([Caller.tenantLevel]). The owner is never the user unless the header
+ *   says so.
  * - [ROLES]: its roles, comma-separated, its [Caller.roles].
  * - [TENANT]: its tenant; [defaultTenant] (`wow.tenant.default`) without it.
  * - [APP]: the application it calls in, its standard attribute [Caller.APP], which the edge records as each command's
@@ -64,12 +65,14 @@ class DevelopmentCallerResolver @InternalWowApi constructor(
             return if (app.isEmpty()) anonymous else Caller.of(tenantId = defaultTenant, attributes = app)
         }
         val roles = headers.firstHeader(ROLES)?.split(',')?.mapNotNull { it.value() }.orEmpty()
+        val owner = headers.firstHeader(OWNER).value()
         return Caller.of(
             tenantId = headers.firstHeader(TENANT).value() ?: defaultTenant,
-            scope = headers.firstHeader(OWNER).value()?.let { Scope(ownerId = it) } ?: Scope.NONE,
+            scope = owner?.let { Scope(ownerId = it) } ?: Scope.NONE,
             subject = user,
             attributes = app,
             roles = roles,
+            tenantLevel = owner == null,
         )
     }
 

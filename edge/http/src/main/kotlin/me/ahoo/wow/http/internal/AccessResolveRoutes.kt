@@ -15,7 +15,6 @@ package me.ahoo.wow.http.internal
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.access.AccessPredicate
-import me.ahoo.wow.api.access.ScopeAccess
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
@@ -195,7 +194,7 @@ private class AccessResolveHandler(
             return deniedResult(item.aggregate, auth.code, version, ttl)
         }
         val predicate: AccessPredicate = access.of(item.aggregate)?.read(caller, manifest.ownership)
-            ?: ScopeAccess.of(manifest.ownership.scopeOf(caller.scope))
+            ?: access.defaultRuleOf(item.aggregate, manifest.ownership, caller)
         return WowJson.mapper.createObjectNode().apply {
             put("aggregate", item.aggregate.toString())
             put("authorized", true)

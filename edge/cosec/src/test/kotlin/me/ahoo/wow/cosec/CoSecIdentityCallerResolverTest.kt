@@ -146,6 +146,7 @@ class CoSecIdentityCallerResolverTest {
         val bob = resolver.resolve(requestWith(tenantAdmin))!!
         bob.tenantId.assert().isEqualTo("default-t")
         bob.scope.ownerId.assert().isNull()
+        bob.tenantLevel.assert().isTrue()
         bob.crossScope.assert().isFalse()
 
         // Role identifiers are matched verbatim without trimming.
@@ -156,6 +157,7 @@ class CoSecIdentityCallerResolverTest {
         ).header()
         val ownerCaller = resolver.resolve(requestWith(paddedRole))!!
         ownerCaller.scope.ownerId.assert().isEqualTo("bob")
+        ownerCaller.tenantLevel.assert().isFalse()
         ownerCaller.roles.assert().containsExactly(" tenant-admin ")
 
         val platformOps = CoSecIdentity(

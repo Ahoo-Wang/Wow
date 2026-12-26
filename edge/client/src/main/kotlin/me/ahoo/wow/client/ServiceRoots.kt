@@ -31,8 +31,9 @@ import me.ahoo.wow.api.wire.TargetWire
  *   when it names one. The peer takes it as the service's own derived command, as a saga's call.
  * - Any other caller's request, the anonymous caller and another service's identity included: the caller as this
  *   service vouches for it (its tenant and scope, its subject as the operator, its application as `app_id`), no
- *   causation, and, apart, its request (#7509): whether it may act across scopes, and the [target] it names, null for
- *   none, its scope in full (the caller's own owner and space where it names none). The peer decides it as that
+ *   causation, and, apart, its request (#7509): whether it may act across scopes, whether it reaches its whole tenant
+ *   ([Caller.tenantLevel]), and the [target] it names, null for none, its scope in full (the caller's own owner and
+ *   space where it names none). The peer decides it as that
  *   caller's request by its own rules: where it may land, the aggregate's owner and space, its access policy, its
  *   authorizer and its public port's refusals. A read runs as that caller, the peer's scope and access policies
  *   restricting it.
@@ -60,7 +61,11 @@ internal fun Caller.rootOf(commandId: String, target: TargetScope?, service: Str
         spaceId = scope.spaceId,
         operator = operator,
         facts = facts,
-        request = RequestWire(crossScope, target?.let { targetOf(it.tenantId, it.scopeFor(scope)) }),
+        request = RequestWire(
+            crossScope = crossScope,
+            target = target?.let { targetOf(it.tenantId, it.scopeFor(scope)) },
+            tenantLevel = tenantLevel,
+        ),
     )
 }
 

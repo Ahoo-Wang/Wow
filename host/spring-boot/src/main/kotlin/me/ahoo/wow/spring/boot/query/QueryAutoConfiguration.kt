@@ -580,7 +580,7 @@ class QueryAutoConfiguration {
 
         /**
          * The queries of the subscription handlers ([ContextQueries.of]): the node's [NodeQueryApi] pinned to the tenant
-         * of each commit, as trusted code; an application's own [NodeQueryApi] bean as a caller of that tenant.
+         * of each commit, as trusted code; an application's own [NodeQueryApi] bean as a tenant-level caller of it.
          */
         @Bean
         @ConditionalOnMissingBean

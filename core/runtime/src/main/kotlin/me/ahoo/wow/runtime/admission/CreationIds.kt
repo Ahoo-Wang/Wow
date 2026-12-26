@@ -14,6 +14,7 @@
 package me.ahoo.wow.runtime.admission
 
 import kotlinx.coroutines.withTimeoutOrNull
+import me.ahoo.wow.api.access.ScopeAccess
 import me.ahoo.wow.api.aggregate.AggregateIdSource
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -26,6 +27,7 @@ import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.kernel.AggregateIds
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.KernelOptions
+import me.ahoo.wow.kernel.reachesWholeTenant
 import me.ahoo.wow.kernel.voidedMessage
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.id.IdGenerators
@@ -167,7 +169,8 @@ class CreationIds(
      * The id of the aggregate of [type] that a creation command of request [requestId] in [tenantId], in [scope],
      * targets: that of the stream its request committed, else a new one aimed at the request's partition, else that of
      * the request's claim, else a new one, claimed.
-     * An aggregate of [ownership] checks only that part of the scope.
+     * Whether the command reaches that stream or claim is the default rule's to say ([ScopeAccess]), on [scope], the
+     * type's [ownership] and [wholeTenant], whether it reaches every owner's aggregates where [scope] names none.
      *
      * Null when the request was voided ([RequestLookup.Voided]): it never commits, so nothing is drawn or claimed for
      * it, and its caller refuses it with [voided], as the kernel answers every other attempt of it. A void says nothing
@@ -179,13 +182,15 @@ class CreationIds(
         requestId: String,
         scope: Scope = Scope.NONE,
         ownership: Ownership = Ownership.OWNER,
+        wholeTenant: Boolean = false,
     ): String? {
-        val caller = ownership.scopeOf(scope)
+        // A claim keeps the scope it was made in, a tenant type's owner included, which the rule then does not compare.
+        val admits = { held: Scope -> ScopeAccess.allows(ScopeAccess.of(scope, ownership, wholeTenant), held) }
         val aimed = aimedAt(type, tenantId, requestId)
         return when (val held = held(type, tenantId, requestId, aimed)) {
-            is EventStreamRecord -> if (admits(held.scope, caller)) held.ref.id else besides(held.ref)
+            is EventStreamRecord -> if (admits(held.scope)) held.ref.id else besides(held.ref)
             RequestLookup.Voided -> null
-            null -> aimed ?: claimed(type, tenantId, requestId, scope, caller)
+            null -> aimed ?: claimed(type, tenantId, requestId, scope, admits)
         }
     }
 
@@ -207,19 +212,22 @@ class CreationIds(
             committed.find(type, tenantId, requestId)
         }
 
-    /** A new id for [requestId]'s aggregate of [type] in [scope], drawn and claimed: the request's first claim holds. */
+    /**
+     * A new id for [requestId]'s aggregate of [type] in [scope], drawn and claimed: the request's first claim holds, for
+     * a command its scope [admits].
+     */
     private suspend fun claimed(
         type: AggregateType,
         tenantId: String,
         requestId: String,
         scope: Scope,
-        caller: Scope,
+        admits: (Scope) -> Boolean,
     ): String {
         val drawn = generated(type, ids.aggregates.next(type))
         val claim = committed.claim(type, tenantId, requestId, CreationClaim(drawn, scope))
         return when {
             claim.aggregateId == drawn -> drawn
-            admits(claim.scope, caller) -> claim.aggregateId
+            admits(claim.scope) -> claim.aggregateId
             else -> besides(type.ref(tenantId, claim.aggregateId))
         }
     }
@@ -287,7 +295,14 @@ class CreationIds(
             "The command ${command.id} names no ${ref.type} to act on: only a command that creates its aggregate may " +
                 "leave its id to admission."
         }
-        val id = idOf(ref.type, ref.tenantId, command.requestId, command.scope, model.ownership) ?: return null
+        val id = idOf(
+            ref.type,
+            ref.tenantId,
+            command.requestId,
+            command.scope,
+            model.ownership,
+            wholeTenant = command.reachesWholeTenant,
+        ) ?: return null
         return command.copyWith(ref = ref.type.ref(ref.tenantId, id), assigned = true)
     }
 
@@ -314,10 +329,5 @@ class CreationIds(
          * [Partitioner.SLOTS] partitions this often with a chance below e^-16.
          */
         private const val MAX_DRAWS = 16 * Partitioner.SLOTS
-
-        /** Whether a stream in scope [aggregate] answers a command in scope [caller]: each part the caller has matches. */
-        private fun admits(aggregate: Scope, caller: Scope): Boolean =
-            (caller.ownerId == null || caller.ownerId == aggregate.ownerId) &&
-                (caller.spaceId == null || caller.spaceId == aggregate.spaceId)
     }
 }

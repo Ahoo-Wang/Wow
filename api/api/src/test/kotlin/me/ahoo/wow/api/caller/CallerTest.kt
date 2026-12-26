@@ -131,6 +131,38 @@ class CallerTest {
     }
 
     @Test
+    fun `a caller reaches its whole tenant without an owner, and only when that is stated`() {
+        val guest = Caller.of("t1", subject = "guest")
+        val clerk = Caller.of("t1", subject = "clerk", tenantLevel = true)
+        Caller.ANONYMOUS.reachesWholeTenant().assert().isFalse()
+        guest.tenantLevel.assert().isFalse()
+        guest.reachesWholeTenant().assert().isFalse()
+        clerk.reachesWholeTenant().assert().isTrue()
+        clerk.reachesWholeTenant(Scope(spaceId = "s1")).assert().isTrue()
+        // A service acting as itself and a caller that may act across scopes state it by what they are.
+        Caller.ofService("shipping", "t1").reachesWholeTenant().assert().isTrue()
+        Caller.of("t1", subject = "admin", crossScope = true).reachesWholeTenant().assert().isTrue()
+        // Acting in an owner's scope, none of them does.
+        listOf(clerk, Caller.ofService("shipping"), Caller.of(subject = "admin", crossScope = true)).forEach {
+            it.reachesWholeTenant(Scope("alice")).assert().describedAs("$it").isFalse()
+        }
+        // Two callers that differ in it are not one, and no claim of its name grants it.
+        clerk.assert().isNotEqualTo(Caller.of("t1", subject = "clerk"))
+        clerk.toString().assert().contains("tenantLevel=true")
+        Caller.of(attributes = mapOf("tenantLevel" to listOf("true"))).tenantLevel.assert().isFalse()
+    }
+
+    @Test
+    fun `an owner rules the tenant level out`() {
+        assertThrownBy<IllegalArgumentException> { Caller.of(scope = Scope("alice"), tenantLevel = true) }
+        val clerk = Caller.of(subject = "clerk", tenantLevel = true)
+        clerk.copyWith(scope = Scope("alice")).tenantLevel.assert().isFalse()
+        clerk.copyWith(scope = Scope(spaceId = "s1")).tenantLevel.assert().isTrue()
+        // What the owner dropped does not come back with the next scope.
+        clerk.copyWith(scope = Scope("alice")).copyWith(scope = Scope.NONE).tenantLevel.assert().isFalse()
+    }
+
+    @Test
     fun `a subject the framework reserves is refused in any ASCII letter case, wider than what trusts it`() {
         Caller.RESERVED_SUBJECT_PREFIXES.assert().containsExactly("service:", "system:")
         listOf("service:x", "system:x", "SERVICE:x", "System:X", "sYsTeM:").forEach { subject ->

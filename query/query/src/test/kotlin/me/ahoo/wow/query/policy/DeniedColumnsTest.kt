@@ -159,7 +159,8 @@ class DeniedColumnsTest {
             )
             .build().datasets[name]!!
 
-    private fun caller(subject: String) = QueryCaller.of(Caller.of(subject = subject, tenantId = "t1"))
+    private fun caller(subject: String) =
+        QueryCaller.of(Caller.of(subject = subject, tenantId = "t1", tenantLevel = true))
 
     private suspend fun semantics(vararg denied: String) =
         gateway(dataset, *denied).describe(QueryEntry.HTTP, caller("ann")).fields.associate { it.path to it.semantic }
