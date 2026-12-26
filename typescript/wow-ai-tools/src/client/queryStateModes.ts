@@ -368,8 +368,22 @@ export async function executeDirectStateMode(params: {
   const { payload } = truncateListToBudget(
     commits,
     (sliced, outputTruncated) => {
+      const commitsCut =
+        outputTruncated && sliced.length < trace.commits.length;
+      const skippedVersion =
+        commitsCut && sliced.length === 0
+          ? trace.commits[0].version
+          : undefined;
+      const next = !commitsCut
+        ? trace.next
+        : sliced.length > 0
+          ? trace.commits[sliced.length].version
+          : trace.commits.length > 1
+            ? trace.commits[1].version
+            : trace.next;
       const warnings = buildQueryWarnings({
         outputTruncated,
+        traceSkippedVersion: skippedVersion,
         traceOmittedState: !includeState && commits.length > 0,
         redacted: containsRedactedMarker(sliced, REDACTED_VALUE),
       });
@@ -380,9 +394,10 @@ export async function executeDirectStateMode(params: {
         mode: queryMode,
         data: {
           ref: toToolJsonValue(trace.ref),
-          next: trace.next,
+          next,
           includeState,
           commitCount: commits.length,
+          returnedCount: sliced.length,
           commits: sliced,
         },
         ...(warnings.length > 0 ? { warnings } : {}),

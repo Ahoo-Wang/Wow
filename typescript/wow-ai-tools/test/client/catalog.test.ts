@@ -1228,4 +1228,60 @@ describe('createWowCatalogProvider & catalog_discover', () => {
       'matching fields shown, 63 total',
     );
   });
+
+  it('counts every found entry per section after canAccess and keyword, and warns when limit cuts a section (#10460)', async () => {
+    const manyCommands = Array.from({ length: 32 }, (_, idx) => ({
+      name: `Command${idx + 1}`,
+      aliases: [],
+      description: `Run command ${idx + 1}`,
+      creation: 'none' as const,
+      idProperty: 'id',
+      routes: [{ method: 'POST', path: `/cmd-${idx + 1}` }],
+      schema: '#/schemas/Command',
+    }));
+    const manifestWithMany = {
+      ...TEST_MANIFEST,
+      contexts: [
+        {
+          ...TEST_MANIFEST.contexts[0],
+          aggregates: [
+            {
+              ...TEST_MANIFEST.contexts[0].aggregates[0],
+              commands: manyCommands,
+            },
+          ],
+          commands: [],
+        },
+      ],
+    };
+
+    const provider = createWowCatalogProvider({
+      services: {
+        crm: { fetcher: testFetcher(), manifest: manifestWithMany },
+      },
+      defaultService: 'crm',
+      // Hide Command32 via canAccess: 31 accessible commands remain (1 more than default limit 30).
+      canAccess: subject =>
+        subject.kind !== 'command' || subject.id !== 'crm.customer.Command32',
+    });
+
+    const out = await provider.listCatalog({ scope: 'commands' });
+    expect(out.ok).toBe(true);
+    expect((out.commands as unknown[]).length).toBe(30);
+    expect(out.counts).toEqual({ commands: 31 });
+    expect(out.outputTruncated).toBe(false);
+    expect(
+      (out.warnings as string[]).some(w => w.includes('commands: 30/31')),
+    ).toBe(true);
+
+    // Narrowing with keyword updates counts to matched entries and drops the cut warning when all fit.
+    const narrowed = await provider.listCatalog({
+      scope: 'commands',
+      keyword: 'Command1',
+      limit: 20,
+    });
+    expect(narrowed.counts).toEqual({ commands: 11 });
+    expect((narrowed.commands as unknown[]).length).toBe(11);
+    expect(narrowed.warnings).toBeUndefined();
+  });
 });

@@ -461,10 +461,11 @@ export async function handleAnalysisQuery(
   }
 
   const finalState = runtime.getSnapshot();
-  const rowCount =
+  const analysisView =
     finalState.result?.data.kind === 'analysis'
-      ? finalState.result.data.view.rows.length
-      : 0;
+      ? finalState.result.data.view
+      : null;
+  const rowCount = analysisView ? analysisView.rows.length : 0;
   return toToolJsonObject({
     ok: true,
     targetId: binding.targetId,
@@ -478,6 +479,12 @@ export async function handleAnalysisQuery(
       ? { queryError: finalState.query.error.code }
       : {}),
     rowCount,
+    ...(analysisView
+      ? {
+          truncated: analysisView.truncated,
+          atLimit: analysisView.atLimit ?? null,
+        }
+      : {}),
     ...withheldChanges(snap.draft, finalState.draft, withholds, {
       said: filterWarnings,
       given: [args.filter, args.analysis],

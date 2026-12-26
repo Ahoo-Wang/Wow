@@ -575,4 +575,57 @@ describe('createPendingActionHandle edge paths', () => {
     expect(stillMissing.valid).toBe(false);
     expect(stillMissing.fieldErrors).toEqual({ status: 'Required' });
   });
+
+  it('rejects searchOptions when dynamic options are loading or failed while keeping unknown fields and closed forms empty (#10460)', async () => {
+    const pending = makePending({
+      action: {
+        id: 'assign',
+        label: 'Assign',
+        form: {
+          loadingField: {
+            label: 'Loading Field',
+            optionsFor: () => Promise.resolve([]),
+          },
+          errorField: {
+            label: 'Error Field',
+            optionsFor: () => Promise.resolve([]),
+          },
+          errorNoReason: {
+            label: 'Error Without Reason',
+            optionsFor: () => Promise.resolve([]),
+          },
+        },
+        run: () => Promise.resolve(),
+      },
+      fieldOptions: {
+        loadingField: { status: 'loading' },
+        errorField: { status: 'error', reason: 'Directory offline' },
+        errorNoReason: { status: 'error', reason: null },
+      },
+    });
+    const controller = makeController(pending);
+    const { refs, controllerBox } = makeRefs(controller);
+    const handle = createPendingActionHandle('action:assign:row', refs);
+
+    await expect(handle.searchOptions?.('loadingField', '')).rejects.toThrow(
+      'Options for "loadingField" are still loading.',
+    );
+    await expect(handle.searchOptions?.('errorField', '')).rejects.toThrow(
+      'Directory offline',
+    );
+    await expect(handle.searchOptions?.('errorNoReason', '')).rejects.toThrow(
+      'Failed to load options for "errorNoReason".',
+    );
+
+    // Unknown field and closed form stay empty
+    expect(await handle.searchOptions?.('unknownField', '')).toEqual({
+      items: [],
+      nextCursor: null,
+    });
+    controllerBox.current = null;
+    expect(await handle.searchOptions?.('loadingField', '')).toEqual({
+      items: [],
+      nextCursor: null,
+    });
+  });
 });

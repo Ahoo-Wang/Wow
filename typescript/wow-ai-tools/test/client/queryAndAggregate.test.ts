@@ -1320,4 +1320,201 @@ describe('wow_aggregate', () => {
     expect(answer).toMatchObject({ ok: true });
     expect(sentLimit).toBe(500);
   });
+
+  it('omits nextCursor when a cursor page exceeds the byte budget and keeps it when the page fits (#10460)', async () => {
+    const bigText = 'x'.repeat(900);
+    stubFetch(req => {
+      if (req.method === 'GET' && req.url.endsWith('/query')) {
+        return jsonResponse(TEST_DESCRIPTOR);
+      }
+      if (req.method === 'POST' && req.url.endsWith('/query')) {
+        const body = req.body as Record<string, unknown>;
+        if (body.kind === 'cursor') {
+          const size = Number(body.size ?? 20);
+          return jsonResponse({
+            nextCursor: 'cur-page-2',
+            list: Array.from({ length: size }, (_, i) => ({
+              aggregateId: `c${i + 1}`,
+              state: { name: `Row ${i + 1} ${bigText}` },
+            })),
+          });
+        }
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const tools = createWowClientTools({
+      services: { crm: { fetcher: testFetcher(), manifest: TEST_MANIFEST } },
+      defaultService: 'crm',
+      maxOutputBytes: 2_500,
+    });
+    const query = tools.find(t => t.name === 'wow_query')!;
+    const signal = new AbortController().signal;
+    const target = { kind: 'snapshot', context: 'crm', name: 'customer' };
+
+    // 5 large rows exceed 2,500 B -> rows cut, nextCursor omitted, warning tells to re-run from same cursor
+    const cut = (await query.execute(
+      { target, mode: 'cursor', pagination: { size: 5 } },
+      { signal },
+    )) as Record<string, unknown>;
+    expect(cut.ok).toBe(true);
+    expect(cut.outputTruncated).toBe(true);
+    const cutData = cut.data as Record<string, unknown>;
+    expect('nextCursor' in cutData).toBe(false);
+    expect((cutData.list as unknown[]).length).toBeLessThan(5);
+    expect(
+      (cut.warnings as string[]).some(
+        w => w.includes('same cursor') && w.includes('nextCursor'),
+      ),
+    ).toBe(true);
+
+    // 1 row fits cleanly -> nextCursor preserved
+    const fits = (await query.execute(
+      { target, mode: 'cursor', pagination: { size: 1 } },
+      { signal },
+    )) as Record<string, unknown>;
+    expect(fits.ok).toBe(true);
+    expect(fits.outputTruncated).toBe(false);
+    expect((fits.data as Record<string, unknown>).nextCursor).toBe(
+      'cur-page-2',
+    );
+  });
+
+  it('advances trace next to the first omitted commit and passes over a single commit larger than the budget (#10460)', async () => {
+    const makeCommit = (version: number, payloadSize: number) => ({
+      aggregateId: 'c1',
+      tenantId: 't1',
+      version,
+      commitTime: 1000 * version,
+      commandId: `cmd-${version}`,
+      requestId: `req-${version}`,
+      commandType: 'crm.customer.UpdateCustomer',
+      ownerId: 'u1',
+      spaceId: null,
+      operator: null,
+      access: {},
+      deleted: false,
+      events: [{ name: 'Updated', body: { note: 'a'.repeat(payloadSize) } }],
+    });
+    const allCommits = [1, 2, 3, 4].map(v => makeCommit(v, 500));
+
+    stubFetch(req => {
+      if (req.method === 'GET' && req.url.endsWith('/query')) {
+        return jsonResponse(TEST_DESCRIPTOR);
+      }
+      if (
+        req.method === 'GET' &&
+        req.url.includes('/crm/customer/c1/state/trace')
+      ) {
+        const url = new URL(req.url);
+        const from = Number(url.searchParams.get('from') ?? 1);
+        const slice = allCommits.filter(c => c.version >= from);
+        return jsonResponse({
+          ref: {
+            type: { context: 'crm', name: 'customer' },
+            tenantId: 't1',
+            id: 'c1',
+          },
+          next: null,
+          commits: slice,
+        });
+      }
+      if (
+        req.method === 'GET' &&
+        req.url.includes('/crm/customer/huge/state/trace')
+      ) {
+        return jsonResponse({
+          ref: {
+            type: { context: 'crm', name: 'customer' },
+            tenantId: 't1',
+            id: 'huge',
+          },
+          next: 9,
+          commits: [makeCommit(5, 4_000), makeCommit(6, 50)],
+        });
+      }
+      if (
+        req.method === 'GET' &&
+        req.url.includes('/crm/customer/huge-only/state/trace')
+      ) {
+        return jsonResponse({
+          ref: {
+            type: { context: 'crm', name: 'customer' },
+            tenantId: 't1',
+            id: 'huge-only',
+          },
+          next: 12,
+          commits: [makeCommit(11, 4_000)],
+        });
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const tools = createWowClientTools({
+      services: { crm: { fetcher: testFetcher(), manifest: TEST_MANIFEST } },
+      defaultService: 'crm',
+      maxOutputBytes: 2_300,
+    });
+    const query = tools.find(t => t.name === 'wow_query')!;
+    const signal = new AbortController().signal;
+    const target = { kind: 'snapshot', context: 'crm', name: 'customer' };
+
+    // Walk all 4 commits by following data.next -> every version delivered once
+    const seen: number[] = [];
+    let fromVersion: number | null = 1;
+    let steps = 0;
+    while (fromVersion !== null && steps < 5) {
+      steps += 1;
+      const res = (await query.execute(
+        {
+          target,
+          mode: 'trace',
+          aggregateId: 'c1',
+          stateOptions: { fromVersion },
+        },
+        { signal },
+      )) as Record<string, unknown>;
+      expect(res.ok).toBe(true);
+      const data = res.data as {
+        next: number | null;
+        commits: Array<{ version: number }>;
+      };
+      for (const c of data.commits) seen.push(c.version);
+      fromVersion = data.next;
+    }
+    expect(steps).toBeGreaterThan(1);
+    expect(seen).toEqual([1, 2, 3, 4]);
+
+    // First commit alone exceeds budget, followed by commit 6 -> next is 6 and warning names version 5
+    const skippedWithNext = (await query.execute(
+      { target, mode: 'trace', aggregateId: 'huge' },
+      { signal },
+    )) as Record<string, unknown>;
+    expect(skippedWithNext.ok).toBe(true);
+    expect(skippedWithNext.outputTruncated).toBe(true);
+    expect(skippedWithNext.data).toMatchObject({
+      next: 6,
+      returnedCount: 0,
+      commits: [],
+    });
+    expect(
+      (skippedWithNext.warnings as string[]).some(w => w.includes('version 5')),
+    ).toBe(true);
+
+    // Only commit on page exceeds budget -> next falls back to service's trace.next (12) and warning names 11
+    const skippedOnly = (await query.execute(
+      { target, mode: 'trace', aggregateId: 'huge-only' },
+      { signal },
+    )) as Record<string, unknown>;
+    expect(skippedOnly.ok).toBe(true);
+    expect(skippedOnly.outputTruncated).toBe(true);
+    expect(skippedOnly.data).toMatchObject({
+      next: 12,
+      returnedCount: 0,
+      commits: [],
+    });
+    expect(
+      (skippedOnly.warnings as string[]).some(w => w.includes('version 11')),
+    ).toBe(true);
+  });
 });

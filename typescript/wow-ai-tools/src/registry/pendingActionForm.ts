@@ -349,6 +349,13 @@ function searchPendingOptions(
   if (!activePending || !field) {
     return { items: [], nextCursor: null };
   }
+  const dynamic = activePending.fieldOptions?.[path];
+  if (dynamic?.status === 'loading') {
+    throw new Error(`Options for "${path}" are still loading.`);
+  }
+  if (dynamic?.status === 'error') {
+    throw new Error(dynamic.reason ?? `Failed to load options for "${path}".`);
+  }
   const rawOptions = resolveFieldOptions(path, field, activePending) ?? [];
   const needle = query.trim().toLowerCase();
   const filtered: FormOptionCandidate[] = rawOptions
@@ -413,15 +420,8 @@ export function createPendingActionHandle(
     validate: () =>
       Promise.resolve(validatePendingAction(refs.controllerRef.current)),
     prefill: patch => prefillPendingAction(refs.controllerRef.current, patch),
-    searchOptions: (path, query, searchOpts) =>
-      Promise.resolve(
-        searchPendingOptions(
-          refs.controllerRef.current,
-          path,
-          query,
-          searchOpts,
-        ),
-      ),
+    searchOptions: async (path, query, searchOpts) =>
+      searchPendingOptions(refs.controllerRef.current, path, query, searchOpts),
     submit: ({ signal }) => {
       const current = refs.controllerRef.current;
       const activePending = current?.pending;

@@ -178,7 +178,8 @@ describe('field_lookup_values coverage', () => {
 
     const lookup = createFieldLookupValuesTool({ registry });
 
-    // Auto source resolves to open form when field exists on form, passing cursor and floored limit
+    // Auto source resolves to open form when field exists on form, passing cursor and floored limit.
+    // Because searchOptions returned 3 items for limit 2, nextCursor is omitted and complete is false.
     const autoForm = (await lookup.execute(
       { field: 'assigneeId', query: 'alice', cursor: 'cur-1', limit: 2.9 },
       callCtx(),
@@ -186,13 +187,26 @@ describe('field_lookup_values coverage', () => {
     expect(autoForm.ok).toBe(true);
     expect(autoForm.source).toBe('form');
     expect(autoForm.mode).toBe('remote_options');
-    expect(autoForm.nextCursor).toBe('next-2');
+    expect(autoForm.complete).toBe(false);
+    expect('nextCursor' in autoForm).toBe(false);
     expect((autoForm.items as unknown[]).length).toBe(2);
+    expect(
+      (autoForm.warnings as string[]).some(w => w.includes('nextCursor')),
+    ).toBe(true);
     expect(searchOptions).toHaveBeenCalledWith(
       'assigneeId',
       'alice',
       expect.objectContaining({ cursor: 'cur-1', limit: 2 }),
     );
+
+    // When the form page fits within limit, nextCursor is preserved
+    const autoFormFits = (await lookup.execute(
+      { field: 'assigneeId', query: 'alice', cursor: 'cur-1', limit: 3 },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(autoFormFits.ok).toBe(true);
+    expect(autoFormFits.nextCursor).toBe('next-2');
+    expect((autoFormFits.items as unknown[]).length).toBe(3);
 
     // Explicit formId that does not exist returns named form not_found error
     const missingForm = (await lookup.execute(
@@ -466,14 +480,18 @@ describe('field_lookup_values coverage', () => {
     });
     const lookup = createFieldLookupValuesTool({ registry });
 
-    // Empty query lists all static options (up to limit)
+    // Empty query lists static options up to limit: cut at 2 of 3 -> complete: false, no nextCursor, warning
     const allStatic = (await lookup.execute(
       { field: 'regionCode', mode: 'value_candidates', limit: 2 },
       callCtx(),
     )) as ToolJsonObject;
     expect(allStatic.ok).toBe(true);
     expect(allStatic.mode).toBe('static_options');
-    expect(allStatic.nextCursor).toBeNull();
+    expect(allStatic.complete).toBe(false);
+    expect('nextCursor' in allStatic).toBe(false);
+    expect(
+      (allStatic.warnings as string[]).some(w => w.includes('complete: false')),
+    ).toBe(true);
     expect(allStatic.items).toEqual([
       { value: 'EAST', label: 'Eastern Region' },
       { value: 'WEST', label: 'Western Hub' },
@@ -580,5 +598,246 @@ describe('field_lookup_values coverage', () => {
     expect(panelLookup.mode).toBe('static_options');
     expect(panelLookup.nextCursor).toBeNull();
     expect((panelLookup.items as unknown[]).length).toBe(3);
+  });
+
+  it('marks complete: false whenever a declared list, data candidates, dashboard filter, or form list is cut, and returns an error when form options are loading or failed (#10460)', async () => {
+    const manyOptions = Array.from({ length: 25 }, (_, i) => ({
+      value: `OPT_${i + 1}`,
+      label: `Option ${i + 1}`,
+    }));
+    const def = ordersDefinition({
+      fields: [
+        ...ordersDefinition().fields,
+        { name: 'tag', label: 'Tag', kind: 'enum', options: manyOptions },
+      ],
+    });
+    const rows = Array.from({ length: 10 }, (_, i) => ({
+      id: `${i + 1}`,
+      warehouse: `WH-${i + 1}`,
+      status: 'PAID',
+      amount: 100,
+    }));
+    const engine = new ViewEngine({
+      resources: [
+        { definition: def, source: memorySource(rows) },
+        {
+          definition: {
+            id: 'board',
+            title: 'Board',
+            kind: 'dashboard',
+            views: [
+              { id: 'main', title: 'Main', config: emptyDashboardConfig() },
+            ],
+          },
+        },
+      ],
+      store: new MemoryViewStore(),
+    });
+    const recRt = await engine.open('system:orders:all');
+    const dashRt = await engine.open('system:board:main');
+    if (recRt.kind !== 'record' || dashRt.kind !== 'dashboard') {
+      throw new Error('expected runtimes');
+    }
+    dashRt.setBuilding(true);
+    const panelId = dashRt.addPanel({
+      kind: 'view',
+      instanceId: 'system:orders:all',
+      title: 'Orders Panel',
+    })!;
+    for (let i = 0; i < 20 && !dashRt.panelRuntime(panelId); i += 1) {
+      await new Promise(resolve => setTimeout(resolve, 5));
+    }
+    const boardTagFilter = dashRt.addFilter({
+      label: 'Board Tag',
+      type: 'text',
+    })!;
+    dashRt.bindPanel(boardTagFilter, panelId, 'tag');
+    const boardWhFilter = dashRt.addFilter({
+      label: 'Warehouse',
+      type: 'text',
+    })!;
+    dashRt.bindPanel(boardWhFilter, panelId, 'warehouse');
+    dashRt.setBuilding(false);
+
+    const registry = createViewToolRegistry();
+    registry.registerSurface({
+      kind: 'record',
+      targetId: 'rec-1',
+      surfaceRole: 'workbench',
+      engine,
+      runtime: recRt,
+    });
+    registry.registerSurface({
+      kind: 'dashboard',
+      targetId: 'board-1',
+      surfaceRole: 'embed',
+      engine,
+      runtime: dashRt,
+    });
+
+    // 1) Declared list > default 20 options -> complete: false, no nextCursor, warning
+    const lookup = createFieldLookupValuesTool({ registry });
+    const cutDeclared = (await lookup.execute(
+      { targetId: 'rec-1', field: 'tag' },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(cutDeclared.ok).toBe(true);
+    expect(cutDeclared.complete).toBe(false);
+    expect('nextCursor' in cutDeclared).toBe(false);
+    expect((cutDeclared.items as unknown[]).length).toBe(20);
+    expect((cutDeclared.warnings as string[]).length).toBeGreaterThan(0);
+
+    // 2) Data value_candidates cut at caller limit -> complete: false even when source returned complete: true
+    const cutCandidates = (await lookup.execute(
+      {
+        targetId: 'rec-1',
+        field: 'warehouse',
+        mode: 'value_candidates',
+        limit: 3,
+      },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(cutCandidates.ok).toBe(true);
+    expect(cutCandidates.mode).toBe('value_candidates');
+    expect(cutCandidates.complete).toBe(false);
+    expect((cutCandidates.values as unknown[]).length).toBe(3);
+    expect((cutCandidates.warnings as string[]).length).toBeGreaterThan(0);
+
+    // 3) Dashboard filter (declared list > 20 and value_candidates > limit)
+    const cutBoardStatic = (await lookup.execute(
+      {
+        targetId: 'board-1',
+        source: 'dashboard_filter',
+        field: boardTagFilter,
+      },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(cutBoardStatic.ok).toBe(true);
+    expect(cutBoardStatic.complete).toBe(false);
+    expect('nextCursor' in cutBoardStatic).toBe(false);
+
+    const cutBoardCandidates = (await lookup.execute(
+      {
+        targetId: 'board-1',
+        source: 'dashboard_filter',
+        field: boardWhFilter,
+        mode: 'value_candidates',
+        limit: 3,
+      },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(cutBoardCandidates.ok).toBe(true);
+    expect(cutBoardCandidates.complete).toBe(false);
+    expect((cutBoardCandidates.values as unknown[]).length).toBe(3);
+
+    // 4) Form static options > limit -> complete: false, no nextCursor
+    registry.registerForm(
+      makeFormHandle(
+        [
+          {
+            path: 'reason',
+            label: 'Reason',
+            type: 'enum',
+            required: false,
+            visible: true,
+            disabled: false,
+            readOnly: false,
+            options: manyOptions,
+          },
+          {
+            path: 'loadingOpt',
+            label: 'Loading',
+            type: 'enum',
+            searchable: true,
+            required: false,
+            visible: true,
+            disabled: true,
+            readOnly: false,
+          },
+          {
+            path: 'failedOpt',
+            label: 'Failed',
+            type: 'enum',
+            searchable: true,
+            required: false,
+            visible: true,
+            disabled: false,
+            readOnly: false,
+          },
+        ],
+        async field => {
+          if (field === 'loadingOpt') {
+            throw new Error('Options for "loadingOpt" are still loading.');
+          }
+          if (field === 'failedOpt') {
+            throw new Error('Upstream directory unreachable');
+          }
+          return { items: [], nextCursor: null };
+        },
+      ),
+    );
+
+    const cutFormStatic = (await lookup.execute(
+      { source: 'form', formId: 'order-form', field: 'reason', limit: 5 },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(cutFormStatic.ok).toBe(true);
+    expect(cutFormStatic.complete).toBe(false);
+    expect('nextCursor' in cutFormStatic).toBe(false);
+    expect((cutFormStatic.items as unknown[]).length).toBe(5);
+
+    // 5) Form dynamic options in loading and error states return structured errors with their reason
+    const loadingRes = (await lookup.execute(
+      { source: 'form', formId: 'order-form', field: 'loadingOpt' },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(loadingRes.ok).toBe(false);
+    expect(loadingRes.code).toBe('failed');
+    expect(loadingRes.message).toContain('still loading');
+
+    const errorRes = (await lookup.execute(
+      { source: 'form', formId: 'order-form', field: 'failedOpt' },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(errorRes.ok).toBe(false);
+    expect(errorRes.code).toBe('failed');
+    expect(errorRes.message).toContain('Upstream directory unreachable');
+
+    // resolve_ids also surfaces the loading/error reason instead of silently echoing raw IDs
+    const resolveLoading = (await lookup.execute(
+      {
+        source: 'form',
+        formId: 'order-form',
+        field: 'loadingOpt',
+        mode: 'resolve_ids',
+        ids: ['u1'],
+      },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(resolveLoading.ok).toBe(false);
+    expect(resolveLoading.code).toBe('failed');
+    expect(resolveLoading.message).toContain('still loading');
+
+    // 6) Byte-budget truncation also flips complete to false, omits nextCursor, and warns
+    const tightLookup = createFieldLookupValuesTool({
+      registry,
+      maxOutputBytes: 512,
+    });
+    const budgetCut = (await tightLookup.execute(
+      {
+        source: 'form',
+        formId: 'order-form',
+        field: 'reason',
+        limit: 20,
+      },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(budgetCut.ok).toBe(true);
+    expect(budgetCut.outputTruncated).toBe(true);
+    expect(budgetCut.complete).toBe(false);
+    expect('nextCursor' in budgetCut).toBe(false);
+    expect((budgetCut.warnings as string[]).join(' ')).toMatch(/byte budget/i);
+
+    engine.dispose();
   });
 });

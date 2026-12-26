@@ -328,19 +328,25 @@ export function buildWowCatalogProvider(
       }
 
       const sections: Record<string, readonly ToolJsonObject[]> = {};
+      const counts: Record<string, number> = {};
       if (scope === 'all' || scope === 'contexts') {
+        counts.contexts = contexts.length;
         sections.contexts = contexts.slice(0, limit);
       }
       if (scope === 'all' || scope === 'aggregates') {
+        counts.aggregates = aggregates.length;
         sections.aggregates = aggregates.slice(0, limit);
       }
       if (scope === 'all' || scope === 'commands') {
+        counts.commands = commands.length;
         sections.commands = commands.slice(0, limit);
       }
       if (scope === 'all' || scope === 'datasets') {
+        counts.datasets = datasets.length;
         sections.datasets = datasets.slice(0, limit);
       }
       if (scope === 'all' || scope === 'routes') {
+        counts.routes = routes.length;
         sections.routes = routes.slice(0, limit);
       }
 
@@ -348,15 +354,24 @@ export function buildWowCatalogProvider(
         trimmed: Record<string, readonly ToolJsonObject[]>,
         outputTruncated: boolean,
       ): ToolJsonObject => {
-        const effectiveWarnings = outputTruncated
-          ? [
-              ...warnings,
-              'Catalog output was truncated to fit the response byte budget. Narrow the query with scope, context, keyword, tag, or a smaller limit.',
-            ]
-          : warnings;
+        const cutByLimit = Object.entries(counts)
+          .filter(([name, total]) => (trimmed[name]?.length ?? 0) < total)
+          .map(([name, total]) => `${name}: ${trimmed[name].length}/${total}`);
+        const effectiveWarnings = [...warnings];
+        if (!outputTruncated && cutByLimit.length > 0) {
+          effectiveWarnings.push(
+            `Catalog listing was cut by limit (${cutByLimit.join(', ')}). Narrow with context, keyword, tag, or pass a higher limit (up to 100).`,
+          );
+        }
+        if (outputTruncated) {
+          effectiveWarnings.push(
+            'Catalog output was truncated to fit the response byte budget. Narrow the query with scope, context, keyword, tag, or a smaller limit.',
+          );
+        }
         return {
           ok: true,
           scope,
+          counts,
           ...trimmed,
           ...(degraded.length > 0
             ? { degraded: toToolJsonValue(degraded) }

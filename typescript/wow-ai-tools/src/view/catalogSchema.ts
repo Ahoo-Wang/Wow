@@ -12,7 +12,11 @@
  */
 
 import { jsonByteLength } from '../core/budget.js';
-import type { ToolJsonObject, ToolJsonValue } from '../core/contract.js';
+import type {
+  ToolJsonObject,
+  ToolJsonValue,
+  ToolSchemaObject,
+} from '../core/contract.js';
 import { maskConditions } from '../core/maskConditions.js';
 import type {
   DataViewDefinition,
@@ -39,6 +43,102 @@ import {
   toToolJsonObject,
 } from './text.js';
 
+export const CATALOG_SCOPES = [
+  'all',
+  'definitions',
+  'datasets',
+  'dashboards',
+  'views',
+  'contexts',
+  'aggregates',
+  'commands',
+  'routes',
+] as const;
+export const CATALOG_SCOPE_SET = new Set<string>(CATALOG_SCOPES);
+export const MODEL_KINDS = ['snapshot', 'events', 'dataset'] as const;
+export const MODEL_KIND_SET = new Set<string>(MODEL_KINDS);
+export const MAX_CATALOG_LIMIT = 100;
+
+export const CATALOG_DISCOVER_SCHEMA: ToolSchemaObject = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['action'],
+  properties: {
+    action: {
+      type: 'string',
+      enum: [
+        'list',
+        'view_schema',
+        'model_descriptor',
+        'command_schema',
+        'routes',
+      ],
+      description:
+        'list: discover definitions, datasets, dashboards, views, aggregates, and commands; view_schema: expand one view definition; model_descriptor: fetch one QueryModelDescriptor; command_schema: expand one command schema; routes: list custom service routes.',
+    },
+    scope: {
+      type: 'string',
+      enum: [
+        'all',
+        'definitions',
+        'datasets',
+        'dashboards',
+        'views',
+        'contexts',
+        'aggregates',
+        'commands',
+        'routes',
+      ],
+      description: 'Listing scope when action=list; defaults to all.',
+    },
+    keyword: {
+      type: 'string',
+      maxLength: 100,
+      description:
+        'Optional case-insensitive filter across id, title, tags, and description (for action="list") or across descriptor field path, title, description, and type (for action="model_descriptor").',
+    },
+    tag: {
+      type: 'string',
+      maxLength: 64,
+      description: 'Optional dataset topic tag filter.',
+    },
+    service: {
+      type: 'string',
+      description: 'Optional service key for multi-service setups.',
+    },
+    context: {
+      type: 'string',
+      description: 'Optional bounded context filter.',
+    },
+    definitionId: {
+      type: 'string',
+      description:
+        'Target view or dataset definition ID for view_schema or list(scope=views).',
+    },
+    model: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['kind', 'context', 'name'],
+      properties: {
+        kind: { type: 'string', enum: ['snapshot', 'events', 'dataset'] },
+        context: { type: 'string' },
+        name: { type: 'string' },
+      },
+      description: 'Target query model for action=model_descriptor.',
+    },
+    command: {
+      type: 'string',
+      description: 'Fully qualified command name for action=command_schema.',
+    },
+    limit: {
+      type: 'integer',
+      minimum: 1,
+      maximum: MAX_CATALOG_LIMIT,
+      description: 'Maximum items returned per section; defaults to 30.',
+    },
+  },
+};
+
 /** Halves the longest list inside `protocol` until `current` fits `maxBytes`. */
 export function shrinkProtocolLists(
   current: ToolJsonObject,
@@ -52,6 +152,7 @@ export function shrinkProtocolLists(
     let longestKey: string | null = null;
     let longestLen = 0;
     for (const [key, value] of Object.entries(protocol)) {
+      if (key === 'warnings' || key === 'degraded') continue;
       if (Array.isArray(value) && value.length > longestLen) {
         longestKey = key;
         longestLen = value.length;

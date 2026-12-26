@@ -14,7 +14,6 @@
 import type {
   ToolJsonObject,
   ToolJsonValue,
-  ToolSchemaObject,
   WowCatalogModelKind,
   WowCatalogProvider,
   WowCatalogScope,
@@ -36,7 +35,13 @@ import { safeListedTitle } from './withheldTitles.js';
 import { applyOutputBudget, DEFAULT_MAX_OUTPUT_BYTES } from '../core/budget.js';
 import { missingListingNote } from '../core/textUtils.js';
 import {
+  CATALOG_DISCOVER_SCHEMA,
+  CATALOG_SCOPES,
+  CATALOG_SCOPE_SET,
   describeViewSchemaPayload,
+  MAX_CATALOG_LIMIT,
+  MODEL_KINDS,
+  MODEL_KIND_SET,
   shrinkProtocolLists,
   summarizeDefinition,
 } from './catalogSchema.js';
@@ -52,103 +57,8 @@ import {
 } from './text.js';
 
 const DEFAULT_LIMIT = 30;
-const MAX_LIMIT = 100;
 /** How many definitions are asked for their views when none is named. */
 const MAX_LISTED_DEFINITIONS = 5;
-const CATALOG_SCOPES = [
-  'all',
-  'definitions',
-  'datasets',
-  'dashboards',
-  'views',
-  'contexts',
-  'aggregates',
-  'commands',
-  'routes',
-] as const;
-const CATALOG_SCOPE_SET = new Set<string>(CATALOG_SCOPES);
-const MODEL_KINDS = ['snapshot', 'events', 'dataset'] as const;
-const MODEL_KIND_SET = new Set<string>(MODEL_KINDS);
-
-const CATALOG_DISCOVER_SCHEMA: ToolSchemaObject = {
-  type: 'object',
-  additionalProperties: false,
-  required: ['action'],
-  properties: {
-    action: {
-      type: 'string',
-      enum: [
-        'list',
-        'view_schema',
-        'model_descriptor',
-        'command_schema',
-        'routes',
-      ],
-      description:
-        'list: discover definitions, datasets, dashboards, views, aggregates, and commands; view_schema: expand one view definition; model_descriptor: fetch one QueryModelDescriptor; command_schema: expand one command schema; routes: list custom service routes.',
-    },
-    scope: {
-      type: 'string',
-      enum: [
-        'all',
-        'definitions',
-        'datasets',
-        'dashboards',
-        'views',
-        'contexts',
-        'aggregates',
-        'commands',
-        'routes',
-      ],
-      description: 'Listing scope when action=list; defaults to all.',
-    },
-    keyword: {
-      type: 'string',
-      maxLength: 100,
-      description:
-        'Optional case-insensitive filter across id, title, tags, and description (for action="list") or across descriptor field path, title, description, and type (for action="model_descriptor").',
-    },
-    tag: {
-      type: 'string',
-      maxLength: 64,
-      description: 'Optional dataset topic tag filter.',
-    },
-    service: {
-      type: 'string',
-      description: 'Optional service key for multi-service setups.',
-    },
-    context: {
-      type: 'string',
-      description: 'Optional bounded context filter.',
-    },
-    definitionId: {
-      type: 'string',
-      description:
-        'Target view or dataset definition ID for view_schema or list(scope=views).',
-    },
-    model: {
-      type: 'object',
-      additionalProperties: false,
-      required: ['kind', 'context', 'name'],
-      properties: {
-        kind: { type: 'string', enum: ['snapshot', 'events', 'dataset'] },
-        context: { type: 'string' },
-        name: { type: 'string' },
-      },
-      description: 'Target query model for action=model_descriptor.',
-    },
-    command: {
-      type: 'string',
-      description: 'Fully qualified command name for action=command_schema.',
-    },
-    limit: {
-      type: 'integer',
-      minimum: 1,
-      maximum: MAX_LIMIT,
-      description: 'Maximum items returned per section; defaults to 30.',
-    },
-  },
-};
 
 export interface CatalogToolDeps {
   readonly registry: ViewToolRegistry;
@@ -194,7 +104,7 @@ async function executeCatalogList(
   const hostCtx = deps.registry.getHostContext();
   const resolver = buildTextResolver(deps.textWords, hostCtx.textWords, engine);
   const limit = Math.min(
-    MAX_LIMIT,
+    MAX_CATALOG_LIMIT,
     Math.max(
       1,
       typeof args.limit === 'number' ? Math.floor(args.limit) : DEFAULT_LIMIT,
@@ -217,6 +127,8 @@ async function executeCatalogList(
     );
   }
   const out: Record<string, ToolJsonValue> = { ok: true, scope };
+  const counts: Record<string, number> = {};
+  const cutByLimit: string[] = [];
   const warnings: string[] = [];
 
   if (
@@ -229,26 +141,38 @@ async function executeCatalogList(
         resolveText(def.title, deps.textWords, hostCtx.textWords, engine),
       ]),
     );
+    const matchedDashboards = matched.filter(def => def.kind === 'dashboard');
     if (scope === 'dashboards') {
-      out.dashboards = matched
-        .filter(def => def.kind === 'dashboard')
-        .slice(0, limit)
-        .map(def =>
-          summarizeDefinition(def, deps.textWords, hostCtx.textWords, engine),
+      const sliced = matchedDashboards.slice(0, limit);
+      counts.dashboards = matchedDashboards.length;
+      if (sliced.length < matchedDashboards.length) {
+        cutByLimit.push(
+          `dashboards: ${sliced.length}/${matchedDashboards.length}`,
         );
+      }
+      out.dashboards = sliced.map(def =>
+        summarizeDefinition(def, deps.textWords, hostCtx.textWords, engine),
+      );
     } else {
-      out.definitions = matched
-        .slice(0, limit)
-        .map(def =>
+      const slicedDefs = matched.slice(0, limit);
+      counts.definitions = matched.length;
+      if (slicedDefs.length < matched.length) {
+        cutByLimit.push(`definitions: ${slicedDefs.length}/${matched.length}`);
+      }
+      out.definitions = slicedDefs.map(def =>
+        summarizeDefinition(def, deps.textWords, hostCtx.textWords, engine),
+      );
+      if (scope === 'all') {
+        const slicedBoards = matchedDashboards.slice(0, limit);
+        counts.dashboards = matchedDashboards.length;
+        if (slicedBoards.length < matchedDashboards.length) {
+          cutByLimit.push(
+            `dashboards: ${slicedBoards.length}/${matchedDashboards.length}`,
+          );
+        }
+        out.dashboards = slicedBoards.map(def =>
           summarizeDefinition(def, deps.textWords, hostCtx.textWords, engine),
         );
-      if (scope === 'all') {
-        out.dashboards = matched
-          .filter(def => def.kind === 'dashboard')
-          .slice(0, limit)
-          .map(def =>
-            summarizeDefinition(def, deps.textWords, hostCtx.textWords, engine),
-          );
       }
     }
   }
@@ -268,7 +192,7 @@ async function executeCatalogList(
     );
   else if (missing.length > 0) warnings.push(missingListingNote(missing));
   if (listed) {
-    out.datasets = listed.datasets
+    const matchedDatasets = listed.datasets
       .filter(item => (!tag ? true : (item.tags ?? []).includes(tag)))
       .filter(item =>
         matchesKeyword(keyword, [
@@ -277,28 +201,39 @@ async function executeCatalogList(
           item.description,
           ...(item.tags ?? []),
         ]),
-      )
-      .slice(0, limit)
-      .map(item =>
-        toToolJsonObject({
-          id: item.id,
-          title: resolveText(
-            item.title,
-            deps.textWords,
-            hostCtx.textWords,
-            engine,
-          ),
-          tags: item.tags ?? [],
-          description: item.description
-            ? resolveText(
-                item.description,
-                deps.textWords,
-                hostCtx.textWords,
-                engine,
-              )
-            : undefined,
-        }),
       );
+    const slicedDatasets = matchedDatasets.slice(0, limit);
+    counts.datasets = matchedDatasets.length;
+    if (slicedDatasets.length < matchedDatasets.length) {
+      cutByLimit.push(
+        `datasets: ${slicedDatasets.length}/${matchedDatasets.length}`,
+      );
+    }
+    out.datasets = slicedDatasets.map(item =>
+      toToolJsonObject({
+        id: item.id,
+        title: resolveText(
+          item.title,
+          deps.textWords,
+          hostCtx.textWords,
+          engine,
+        ),
+        tags: item.tags ?? [],
+        description: item.description
+          ? resolveText(
+              item.description,
+              deps.textWords,
+              hostCtx.textWords,
+              engine,
+            )
+          : undefined,
+      }),
+    );
+  }
+  if (cutByLimit.length > 0) {
+    warnings.push(
+      `Catalog listing was cut by limit (${cutByLimit.join(', ')}). Narrow with keyword, tag, or pass a higher limit (up to 100).`,
+    );
   }
 
   if (engine && (scope === 'views' || (scope === 'all' && definitionId))) {
@@ -310,6 +245,7 @@ async function executeCatalogList(
     const cut: { definitionId: string; at: number }[] = [];
     const beyondLimit: { definitionId: string; found: number }[] = [];
     const views: ToolJsonObject[] = [];
+    let totalViewsFound = 0;
     const definitions = await Promise.all(
       targetDefs.map(defId => definitionOnceDescribed(engine, defId)),
     );
@@ -354,9 +290,11 @@ async function executeCatalogList(
           }),
         );
       }
+      totalViewsFound += found;
       if (views.length - held < found)
         beyondLimit.push({ definitionId: defId, found });
     }
+    counts.views = totalViewsFound;
     const gaps = {
       notAsked: definitionId ? [] : all.slice(MAX_LISTED_DEFINITIONS),
       failed,
@@ -365,6 +303,10 @@ async function executeCatalogList(
     };
     Object.assign(out, { views }, viewListingFields(gaps));
     warnings.push(...viewListingWarnings(gaps));
+  }
+
+  if (Object.keys(counts).length > 0) {
+    out.counts = counts;
   }
 
   const protocolScopes = new Set<string>([

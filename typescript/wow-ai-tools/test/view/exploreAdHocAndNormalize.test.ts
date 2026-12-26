@@ -946,4 +946,385 @@ describe('#9659: partial config defaults, date normalization in open_ad_hoc & vi
 
     engine.dispose();
   });
+
+  it('reports paging, analysis limits, queryError, and sensitive-kanban null paging on view_explore(open_ad_hoc) and view_query (#10460)', async () => {
+    const def = makeOrdersDef();
+    const rows = Array.from({ length: 5 }, (_, i) => ({
+      id: `o${i + 1}`,
+      warehouse: `W${i + 1}`,
+      status: 'PAID',
+      amount: (i + 1) * 10,
+      createdAt: '2026-01-01T00:00:00Z',
+    }));
+    const engine = new ViewEngine({
+      resources: [{ definition: def, source: memorySource(rows) }],
+      store: new MemoryViewStore(),
+    });
+    const recordRt = (await engine.open(
+      'system:orders:all',
+    )) as RecordViewRuntime;
+    const analysisRt = engine.create('orders', {
+      title: 'By Status',
+      audience: 'personal',
+      config: analysisConfig(),
+    }) as AnalysisViewRuntime;
+    const registry = createViewToolRegistry();
+    registry.setHostContext({ engine });
+    registry.registerSurface({
+      kind: 'record',
+      targetId: 'rec-main',
+      surfaceRole: 'workbench',
+      engine,
+      runtime: recordRt,
+    });
+    registry.registerSurface({
+      kind: 'analysis',
+      targetId: 'ana-main',
+      surfaceRole: 'embed',
+      engine,
+      runtime: analysisRt,
+    });
+    const tools = createViewEngineTools({ registry });
+    const explore = tools.find(t => t.name === 'view_explore')!;
+    const query = tools.find(t => t.name === 'view_query')!;
+
+    // Record view with more matches than one page: both open_ad_hoc and view_query report total & hasNext
+    const adHocRec = (await explore.execute(
+      {
+        action: 'open_ad_hoc',
+        targetDefinitionId: 'orders',
+        adHoc: {
+          kind: 'record',
+          showInWorkbench: false,
+          config: recordConfig({ pageSize: 2 }) as unknown as ToolJsonObject,
+        },
+      },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(adHocRec.ok).toBe(true);
+    expect(adHocRec.rowCount).toBe(2);
+    expect(adHocRec.paging).toMatchObject({
+      mode: 'paged',
+      total: 5,
+      hasNext: true,
+      size: 2,
+    });
+
+    const queriedRec = (await query.execute(
+      { targetId: 'rec-main', record: { page: { size: 2 } } },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(queriedRec.ok).toBe(true);
+    expect(queriedRec.rowCount).toBe(2);
+    expect(queriedRec.paging).toMatchObject({
+      mode: 'paged',
+      total: 5,
+      hasNext: true,
+      size: 2,
+    });
+
+    // Analysis view hitting its group limit: both open_ad_hoc and view_query report truncated
+    // (and atLimit when limit reaches maxAnalysisRows ceiling)
+    const adHocAna = (await explore.execute(
+      {
+        action: 'open_ad_hoc',
+        targetDefinitionId: 'orders',
+        adHoc: {
+          kind: 'analysis',
+          showInWorkbench: false,
+          config: analysisConfig({
+            groups: [
+              {
+                type: AggregationGroupType.TERMS,
+                field: 'warehouse',
+                alias: 'warehouse',
+              },
+            ],
+            metrics: [{ type: AggregationMetricType.COUNT, alias: 'cnt' }],
+            limit: 2,
+          }) as unknown as ToolJsonObject,
+        },
+      },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(adHocAna.ok).toBe(true);
+    expect(adHocAna.rowCount).toBe(2);
+    expect(adHocAna.truncated).toBe(true);
+    expect(adHocAna.atLimit).toBeNull();
+
+    const queriedAna = (await query.execute(
+      {
+        targetId: 'ana-main',
+        analysis: {
+          groups: [
+            {
+              type: AggregationGroupType.TERMS,
+              field: 'warehouse',
+              alias: 'warehouse',
+            },
+          ],
+          metrics: [{ type: AggregationMetricType.COUNT, alias: 'cnt' }],
+          limit: 2,
+        },
+      },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(queriedAna.ok).toBe(true);
+    expect(queriedAna.rowCount).toBe(2);
+    expect(queriedAna.truncated).toBe(true);
+    expect(queriedAna.atLimit).toBeNull();
+
+    // At the maxAnalysisRows ceiling, both open_ad_hoc and view_query report atLimit: 2
+    const ceilingEngine = new ViewEngine({
+      resources: [
+        {
+          definition: { ...def, views: [] },
+          source: memorySource(rows),
+        },
+      ],
+      store: new MemoryViewStore(),
+      limits: { maxAnalysisRows: 2 },
+    });
+    const ceilingAnaRt = ceilingEngine.create('orders', {
+      title: 'Ceiling',
+      audience: 'personal',
+      config: analysisConfig({ limit: 2 }),
+    }) as AnalysisViewRuntime;
+    const ceilingReg = createViewToolRegistry();
+    ceilingReg.setHostContext({ engine: ceilingEngine });
+    ceilingReg.registerSurface({
+      kind: 'analysis',
+      targetId: 'ceil-ana',
+      surfaceRole: 'workbench',
+      engine: ceilingEngine,
+      runtime: ceilingAnaRt,
+    });
+    const ceilingTools = createViewEngineTools({ registry: ceilingReg });
+    const ceilingExplore = ceilingTools.find(t => t.name === 'view_explore')!;
+    const ceilingQuery = ceilingTools.find(t => t.name === 'view_query')!;
+    const ceilingAdHoc = (await ceilingExplore.execute(
+      {
+        action: 'open_ad_hoc',
+        targetDefinitionId: 'orders',
+        adHoc: {
+          kind: 'analysis',
+          showInWorkbench: false,
+          config: analysisConfig({
+            groups: [
+              {
+                type: AggregationGroupType.TERMS,
+                field: 'warehouse',
+                alias: 'warehouse',
+              },
+            ],
+            metrics: [{ type: AggregationMetricType.COUNT, alias: 'cnt' }],
+            limit: 2,
+          }) as unknown as ToolJsonObject,
+        },
+      },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(ceilingAdHoc.ok).toBe(true);
+    expect(ceilingAdHoc.atLimit).toBe(2);
+    const ceilingQueried = (await ceilingQuery.execute(
+      {
+        targetId: 'ceil-ana',
+        analysis: {
+          groups: [
+            {
+              type: AggregationGroupType.TERMS,
+              field: 'warehouse',
+              alias: 'warehouse',
+            },
+          ],
+          metrics: [{ type: AggregationMetricType.COUNT, alias: 'cnt' }],
+          limit: 2,
+        },
+      },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(ceilingQueried.ok).toBe(true);
+    expect(ceilingQueried.atLimit).toBe(2);
+    ceilingEngine.dispose();
+
+    // Failing source on open_ad_hoc reports queryStatus: 'error' and queryError code
+    const failingEngine = new ViewEngine({
+      resources: [
+        {
+          definition: def,
+          source: {
+            paged: () => Promise.reject(new Error('backend down')),
+            cursor: () => Promise.reject(new Error('backend down')),
+            aggregate: () => Promise.reject(new Error('backend down')),
+          },
+        },
+      ],
+      store: new MemoryViewStore(),
+    });
+    const failRegistry = createViewToolRegistry();
+    failRegistry.setHostContext({ engine: failingEngine });
+    const failExplore = createViewEngineTools({ registry: failRegistry }).find(
+      t => t.name === 'view_explore',
+    )!;
+    const failedAdHoc = (await failExplore.execute(
+      {
+        action: 'open_ad_hoc',
+        targetDefinitionId: 'orders',
+        adHoc: {
+          kind: 'record',
+          showInWorkbench: false,
+          config: recordConfig({ pageSize: 2 }) as unknown as ToolJsonObject,
+        },
+      },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(failedAdHoc.ok).toBe(true);
+    expect(failedAdHoc.queryStatus).toBe('error');
+    expect(typeof failedAdHoc.queryError).toBe('string');
+    expect(failedAdHoc.rowCount).toBe(0);
+    expect(failedAdHoc.paging).toBeNull();
+
+    // Sensitive kanban on view_query keeps paging null (sensitive by name so engine admits the kanban and tools guard it)
+    const baseDef = ordersDefinition();
+    const sensitiveDef = {
+      ...baseDef,
+      id: 'sensitive-orders',
+      record: {
+        rowKey: 'id',
+        paging: 'paged' as const,
+        layouts: ['table' as const, 'kanban' as const],
+      },
+      fields: [
+        ...baseDef.fields,
+        {
+          name: 'secretTier',
+          label: 'Tier',
+          kind: 'enum' as const,
+          options: [
+            { value: 'GOLD', label: 'Gold' },
+            { value: 'SILVER', label: 'Silver' },
+          ],
+        },
+      ],
+      views: [
+        {
+          id: 'board',
+          title: 'Board',
+          config: recordConfig({
+            layout: 'kanban',
+            kanban: { lane: 'secretTier' },
+          }),
+        },
+      ],
+    };
+    const sensEngine = new ViewEngine({
+      resources: [
+        {
+          definition: sensitiveDef,
+          source: memorySource([
+            {
+              id: '1',
+              status: 'NEW',
+              warehouse: 'W1',
+              amount: 10,
+              createdAt: '2026-01-01T00:00:00Z',
+              secretTier: 'GOLD',
+            },
+            {
+              id: '2',
+              status: 'PAID',
+              warehouse: 'W1',
+              amount: 20,
+              createdAt: '2026-01-02T00:00:00Z',
+              secretTier: 'SILVER',
+            },
+          ]),
+        },
+      ],
+      store: new MemoryViewStore(),
+    });
+    const sensRt = (await sensEngine.open(
+      'system:sensitive-orders:board',
+    )) as RecordViewRuntime;
+    const sensReg = createViewToolRegistry();
+    sensReg.registerSurface({
+      kind: 'record',
+      targetId: 'sens-kb',
+      surfaceRole: 'workbench',
+      engine: sensEngine,
+      runtime: sensRt,
+    });
+    const sensQuery = createViewEngineTools({ registry: sensReg }).find(
+      t => t.name === 'view_query',
+    )!;
+    // Reading with no config change on a closed kanban is refused; switching away to table succeeds with paging
+    const refusedClosed = (await sensQuery.execute(
+      { targetId: 'sens-kb' },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(refusedClosed.ok).toBe(false);
+    const openedTable = (await sensQuery.execute(
+      { targetId: 'sens-kb', record: { layout: 'table' } },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(openedTable.ok).toBe(true);
+    expect(openedTable.paging).toMatchObject({ total: 2 });
+
+    // Even when leaving a sensitive kanban fails to query, paging stays null while the kanban result is still on hand
+    let failTable = false;
+    const failKbBase = memorySource([
+      {
+        id: '1',
+        status: 'NEW',
+        warehouse: 'W1',
+        amount: 10,
+        createdAt: '2026-01-01T00:00:00Z',
+        secretTier: 'GOLD',
+      },
+    ]);
+    const failKbEngine = new ViewEngine({
+      resources: [
+        {
+          definition: sensitiveDef,
+          source: {
+            ...failKbBase,
+            paged(req, opts) {
+              if (failTable) return Promise.reject(new Error('table failed'));
+              return failKbBase.paged!(req, opts);
+            },
+          },
+        },
+      ],
+      store: new MemoryViewStore(),
+    });
+    const failKbRt = (await failKbEngine.open(
+      'system:sensitive-orders:board',
+    )) as RecordViewRuntime;
+    failTable = true;
+    const failKbReg = createViewToolRegistry();
+    failKbReg.registerSurface({
+      kind: 'record',
+      targetId: 'sens-kb-fail',
+      surfaceRole: 'workbench',
+      engine: failKbEngine,
+      runtime: failKbRt,
+    });
+    const failKbQuery = createViewEngineTools({ registry: failKbReg }).find(
+      t => t.name === 'view_query',
+    )!;
+    const leftFailed = (await failKbQuery.execute(
+      { targetId: 'sens-kb-fail', record: { layout: 'table' } },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(leftFailed.ok).toBe(true);
+    expect(leftFailed.queryStatus).toBe('error');
+    expect(leftFailed.rowCount).toBe(0);
+    expect(leftFailed.paging).toBeNull();
+
+    engine.dispose();
+    failingEngine.dispose();
+    sensEngine.dispose();
+    failKbEngine.dispose();
+    sensEngine.dispose();
+  });
 });

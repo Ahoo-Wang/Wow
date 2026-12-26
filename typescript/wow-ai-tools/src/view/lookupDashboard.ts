@@ -42,6 +42,43 @@ import {
 
 const MAX_FORM_RESOLVE_LIMIT = 50;
 
+async function searchFormOptions(
+  searchOptions: NonNullable<FormRegistrationEntry['handle']['searchOptions']>,
+  field: string,
+  query: string,
+  opts: {
+    readonly cursor?: string;
+    readonly limit: number;
+    readonly signal: AbortSignal;
+  },
+): Promise<
+  | {
+      readonly ok: true;
+      readonly page: Awaited<
+        ReturnType<
+          NonNullable<FormRegistrationEntry['handle']['searchOptions']>
+        >
+      >;
+    }
+  | { readonly ok: false; readonly error: ToolJsonObject }
+> {
+  try {
+    return { ok: true, page: await searchOptions(field, query, opts) };
+  } catch (error) {
+    if (opts.signal.aborted) throw error;
+    return {
+      ok: false,
+      error: toolError(
+        'failed',
+        error instanceof Error ? error.message : String(error),
+        {
+          hint: 'Inspect the form via form_inspect or wait for options to finish loading before retrying.',
+        },
+      ),
+    };
+  }
+}
+
 async function resolveDashboardFilterIds(params: {
   readonly runtime: DashboardRuntime;
   readonly engine: ViewEngine;
@@ -405,11 +442,16 @@ export async function lookupFromForm(
         continue;
       }
       if (entry.handle.searchOptions && descriptor.searchable) {
-        const page = await entry.handle.searchOptions(field, String(id), {
-          limit: MAX_FORM_RESOLVE_LIMIT,
-          signal,
-        });
-        const remoteMatch = page.items.find(item => Object.is(item.value, id));
+        const res = await searchFormOptions(
+          entry.handle.searchOptions,
+          field,
+          String(id),
+          { limit: MAX_FORM_RESOLVE_LIMIT, signal },
+        );
+        if (!res.ok) return res.error;
+        const remoteMatch = res.page.items.find(item =>
+          Object.is(item.value, id),
+        );
         items.push({ id, label: remoteMatch?.label ?? String(id) });
         continue;
       }
@@ -425,11 +467,16 @@ export async function lookupFromForm(
     });
   }
   if (entry.handle.searchOptions && descriptor.searchable) {
-    const page = await entry.handle.searchOptions(field, query, {
-      ...(cursor ? { cursor } : {}),
-      limit,
-      signal,
-    });
+    const res = await searchFormOptions(
+      entry.handle.searchOptions,
+      field,
+      query,
+      { ...(cursor ? { cursor } : {}), limit, signal },
+    );
+    if (!res.ok) return res.error;
+    const page = res.page;
+    const cut = page.items.length > limit;
+    const complete = !cut && page.nextCursor == null;
     return toToolJsonObject({
       ok: true,
       source: 'form',
@@ -437,7 +484,15 @@ export async function lookupFromForm(
       field,
       mode: 'remote_options',
       items: page.items.slice(0, limit),
-      nextCursor: page.nextCursor,
+      complete,
+      ...(cut ? {} : { nextCursor: page.nextCursor }),
+      ...(cut
+        ? {
+            warnings: [
+              `Form options page was cut at limit ${limit} (${limit} of ${page.items.length}; complete: false), so nextCursor was omitted to avoid skipping options. Pass a narrower query string or a higher limit.`,
+            ],
+          }
+        : {}),
     });
   }
   if (descriptor.options) {

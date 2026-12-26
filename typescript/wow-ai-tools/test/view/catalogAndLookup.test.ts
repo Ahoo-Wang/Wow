@@ -470,4 +470,46 @@ describe('catalog_discover and field_lookup_values', () => {
 
     engine.dispose();
   });
+
+  it('reports per-section counts and warns when definitions, dashboards, or datasets are cut by limit (#10460)', async () => {
+    const engine = new ViewEngine({
+      resources: Array.from({ length: 4 }, (_, i) => ({
+        definition: ordersDefinition({
+          id: `orders-${i + 1}`,
+          title: `Orders ${i + 1}`,
+        }),
+        source: memorySource([]),
+      })),
+      store: new MemoryViewStore(),
+    });
+    const registry = createViewToolRegistry();
+    registry.setHostContext({
+      engine,
+      listDatasets: async () => ({
+        datasets: Array.from({ length: 3 }, (_, i) => ({
+          id: `ds-${i + 1}`,
+          title: `Dataset ${i + 1}`,
+        })),
+      }),
+    });
+    const discover = createViewEngineTools({ registry }).find(
+      t => t.name === 'catalog_discover',
+    )!;
+
+    const out = (await discover.execute(
+      { action: 'list', scope: 'all', limit: 2 },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(out.ok).toBe(true);
+    expect((out.definitions as unknown[]).length).toBe(2);
+    expect((out.datasets as unknown[]).length).toBe(2);
+    expect(out.counts).toEqual({ definitions: 4, dashboards: 0, datasets: 3 });
+    expect(
+      (out.warnings as string[]).some(
+        w => w.includes('definitions: 2/4') && w.includes('datasets: 2/3'),
+      ),
+    ).toBe(true);
+
+    engine.dispose();
+  });
 });

@@ -453,6 +453,8 @@ export function enrichClientError(
 /** Builds structured `warnings` for `wow_query` responses when caveats apply. */
 export function buildQueryWarnings(options: {
   readonly outputTruncated: boolean;
+  readonly cursorTruncated?: boolean;
+  readonly traceSkippedVersion?: number;
   readonly exact?: boolean;
   readonly limited?: boolean;
   readonly limit?: number;
@@ -460,7 +462,15 @@ export function buildQueryWarnings(options: {
   readonly redacted?: boolean;
 }): readonly string[] {
   const warnings: string[] = [];
-  if (options.outputTruncated) {
+  if (options.cursorTruncated === true) {
+    warnings.push(
+      'Output was truncated to fit the response byte budget, so nextCursor was omitted to avoid skipping rows. Re-run from the same cursor with a smaller pagination.size or fewer fields in projection.include.',
+    );
+  } else if (options.traceSkippedVersion !== undefined) {
+    warnings.push(
+      `Commit version ${options.traceSkippedVersion} alone exceeded the response byte budget and was passed over; continue from data.next or inspect version ${options.traceSkippedVersion} with includeState: false.`,
+    );
+  } else if (options.outputTruncated) {
     warnings.push(
       'Output was truncated to fit the response byte budget. Narrow the filter, reduce pagination.size, or select fewer fields with projection.include.',
     );
