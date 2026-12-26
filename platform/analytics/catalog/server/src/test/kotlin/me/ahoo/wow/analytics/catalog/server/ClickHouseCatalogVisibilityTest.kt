@@ -158,7 +158,8 @@ class ClickHouseCatalogVisibilityTest {
                     else -> responseOf("")
                 }
             }
-            val watcher = CatalogInserterWatcher(client, listOf("hidden_db", "good_db"), setOf("sink"))
+            val watcher =
+                CatalogInserterWatcher(client, listOf("hidden_db", "good_db"), setOf("sink"), testCatalogServerLaunch)
             val warnings = watcher.look()
             warnings.any { "hidden_db.wow_catalog" in it && "SELECT" in it }.assert().isTrue()
             warnings.any { "good_db.wow_catalog" in it && "[etl]" in it }.assert().isTrue()
@@ -193,7 +194,7 @@ class ClickHouseCatalogVisibilityTest {
                     else -> responseOf("")
                 }
             }
-            val watcher = CatalogInserterWatcher(client, listOf("only_db"), setOf("sink"))
+            val watcher = CatalogInserterWatcher(client, listOf("only_db"), setOf("sink"), testCatalogServerLaunch)
             watcher.look().single().assert().contains("only_db.wow_catalog", "SELECT")
             watcher.healthSnapshot().hiddenCatalogDatabases.assert().containsExactly("only_db")
             AnalyticsCatalogConfiguration.catalogWatchHealth(
@@ -451,7 +452,8 @@ class ClickHouseCatalogVisibilityTest {
                     else -> responseOf("")
                 }
             }
-            val watcher = CatalogInserterWatcher(client, listOf("broken_db", "good_db"), setOf("sink"))
+            val watcher =
+                CatalogInserterWatcher(client, listOf("broken_db", "good_db"), setOf("sink"), testCatalogServerLaunch)
             val warnings = watcher.look()
             warnings.any { "broken_db.wow_catalog" in it }.assert().isTrue()
             warnings.any { "good_db.wow_catalog" in it && "evil" in it }.assert().isTrue()

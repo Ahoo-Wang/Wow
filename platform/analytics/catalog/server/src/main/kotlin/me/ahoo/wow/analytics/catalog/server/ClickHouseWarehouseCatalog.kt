@@ -11,6 +11,8 @@
  * limitations under the License.
  */
 
+@file:OptIn(WowSpi::class)
+
 package me.ahoo.wow.analytics.catalog.server
 
 import com.clickhouse.client.api.Client
@@ -25,10 +27,10 @@ import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTable
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTableInfo
 import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTableName
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.clickhouse.ClickHouseFailures
-import me.ahoo.wow.clickhouse.ClickHouseJsonRows
 import me.ahoo.wow.clickhouse.ClickHouseMetadata
 import me.ahoo.wow.clickhouse.ClickHouseSql
 import me.ahoo.wow.clickhouse.DistributedFinal
@@ -36,6 +38,7 @@ import me.ahoo.wow.clickhouse.ObjectLookup
 import me.ahoo.wow.clickhouse.sink.ClickHouseCatalog
 import me.ahoo.wow.clickhouse.sink.ClickHouseCatalogProtocol
 import me.ahoo.wow.clickhouse.sink.ClickHouseSinkSchema
+import me.ahoo.wow.spi.Fatals
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 import java.time.Duration
@@ -329,6 +332,7 @@ class ClickHouseWarehouseCatalog(
                 @Suppress("TooGenericExceptionCaught") // One unreadable wow_catalog never stalls healthy databases.
                 failure: Exception,
             ) {
+                rethrowIfFatal(failure)
                 failuresByDb[database] = failure
             }
         }
@@ -343,6 +347,7 @@ class ClickHouseWarehouseCatalog(
         @Suppress("TooGenericExceptionCaught") // Fall back per database so one broken db never stalls healthy ones.
         failure: Exception,
     ) {
+        rethrowIfFatal(failure)
         logger.warn(failure) {
             "Batched warehouse watch scan failed for $databases; falling back per database."
         }
@@ -355,6 +360,7 @@ class ClickHouseWarehouseCatalog(
                 @Suppress("TooGenericExceptionCaught") // One unreadable database never stalls healthy ones.
                 dbFailure: Exception,
             ) {
+                rethrowIfFatal(dbFailure)
                 failuresByDb[database] = dbFailure
                 emptyList()
             }
@@ -391,6 +397,7 @@ class ClickHouseWarehouseCatalog(
         @Suppress("TooGenericExceptionCaught") // One failing table inspection never stalls healthy databases.
         failure: Exception,
     ) {
+        rethrowIfFatal(failure)
         failuresByDb[database] = failure
         null
     }
@@ -409,6 +416,7 @@ class ClickHouseWarehouseCatalog(
                 @Suppress("TooGenericExceptionCaught") // One unreadable wow_catalog never stalls healthy databases.
                 failure: Exception,
             ) {
+                rethrowIfFatal(failure)
                 failuresByDb[database] = failure
             }
         }
@@ -487,7 +495,11 @@ class ClickHouseWarehouseCatalog(
         engine != MATERIALIZED_VIEW_ENGINE && name != CATALOG && !name.startsWith('.')
 
     private suspend fun rows(sql: String, parameters: Map<String, Any>): List<JsonNode> =
-        ClickHouseJsonRows.list(client, sql, parameters, ClickHouseCatalogProtocol.READ_SETTINGS)
+        ClickHouseDatasetWarehouse.readJsonRows(client, sql, parameters)
+
+    private fun rethrowIfFatal(failure: Throwable) {
+        Fatals.fatalIn(failure)?.let { throw it }
+    }
 
     override fun toString(): String = "ClickHouseWarehouseCatalog($connection, $databases)"
 

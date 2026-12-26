@@ -29,9 +29,20 @@ import java.io.File
  *   record its end.
  */
 object BackgroundLoopRules {
-    /** Projects governed by background-loop and scope-handler discipline: runtime, query, host, edge, and catalog client. */
+    /** Projects governed by background-loop and scope-handler discipline: runtime, query, host, edge, and catalog. */
     val PROJECTS: List<WowProject> = with(ArchitectureRules) {
-        listOf(RUNTIME, QUERY, SPRING_BOOT, HTTP, CLIENT, COSEC, OBSERVABILITY, OPENAPI, ANALYTICS_CATALOG_CLIENT)
+        listOf(
+            RUNTIME,
+            QUERY,
+            SPRING_BOOT,
+            HTTP,
+            CLIENT,
+            COSEC,
+            OBSERVABILITY,
+            OPENAPI,
+            ANALYTICS_CATALOG_CLIENT,
+            ANALYTICS_CATALOG_SERVER,
+        )
     }
 
     private const val RUNTIME = "core/runtime/src/main/kotlin/me/ahoo/wow/runtime"

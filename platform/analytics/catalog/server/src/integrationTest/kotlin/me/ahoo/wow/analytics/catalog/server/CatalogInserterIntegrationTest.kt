@@ -78,8 +78,12 @@ class CatalogInserterIntegrationTest {
                 "GRANT team TO member",
             )
             clientOf("reader", "reader").use { reader ->
-                val watcher =
-                    CatalogInserterWatcher(reader, listOf("dw", "other"), setOf("sink", container.username))
+                val watcher = CatalogInserterWatcher(
+                    reader,
+                    listOf("dw", "other"),
+                    setOf("sink", container.username),
+                    testCatalogServerLaunch,
+                )
                 watcher.look().single().assert().contains("checks nothing")
                 execute("GRANT SELECT ON system.grants TO reader", "GRANT SELECT ON system.role_grants TO reader")
                 watcher.look().single().assert()

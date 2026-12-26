@@ -40,9 +40,11 @@ import me.ahoo.wow.clickhouse.ClickHouseSql
 import me.ahoo.wow.clickhouse.sink.ClickHouseCatalogProtocol
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.VirtualThreads
+import tools.jackson.databind.node.ObjectNode
 import java.io.InputStream
 import java.io.InterruptedIOException
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionException
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration
@@ -148,18 +150,6 @@ class ClickHouseDatasetWarehouse(
         }
     }
 
-    private fun <R : AutoCloseable> awaitFuture(future: CompletableFuture<R>): R = try {
-        future.get()
-    } catch (interrupted: InterruptedException) {
-        // Close any late response that arrives after interruption so its pooled connection is released.
-        future.whenComplete { late, failure ->
-            if (failure == null) runCatching { late?.close() }
-        }
-        throw interrupted
-    } catch (execution: ExecutionException) {
-        throw execution.cause ?: execution
-    }
-
     private suspend fun <T> warehouseOperation(block: suspend () -> T): T {
         val outerContext = currentCoroutineContext()
         val timedOut = AtomicBoolean(false)
@@ -225,6 +215,58 @@ class ClickHouseDatasetWarehouse(
         val DEFAULT_CALL_TIMEOUT: Duration = 30.seconds
 
         private const val MAX_CAUSES = 8
+
+        /**
+         * Reads bounded `JSONEachRow` rows from [client] on a virtual thread that interrupts blocking calls (such as
+         * `client-v2`'s synchronous `client.query`) on coroutine cancellation and closes any late response so pooled
+         * connections never leak.
+         */
+        internal suspend fun readJsonRows(
+            client: Client,
+            sql: String,
+            parameters: Map<String, Any>,
+        ): List<ObjectNode> = try {
+            runInterruptible(VirtualThreads.dispatcher) {
+                val settings = ClickHouseMetadata.querySettings(
+                    ClickHouseFormat.JSONEachRow,
+                    ClickHouseCatalogProtocol.READ_SETTINGS + ClickHouseJsonRows.SETTINGS,
+                )
+                awaitFuture(client.query(sql, parameters, settings)).use { response ->
+                    collectJsonRows(response.inputStream)
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // Any client failure is translated, matching ClickHouseJsonRows.
+            failure: Exception,
+        ) {
+            throw ClickHouseFailures.translate(failure)
+        }
+
+        private fun collectJsonRows(body: InputStream): List<ObjectNode> {
+            val rows = ArrayList<ObjectNode>()
+            ClickHouseJsonRows.objects(body).forEach { row ->
+                if (Thread.currentThread().isInterrupted) {
+                    throw InterruptedException("ClickHouse row read cancelled")
+                }
+                rows.add(row)
+            }
+            return rows
+        }
+
+        private fun <R : AutoCloseable> awaitFuture(future: CompletableFuture<R>): R = try {
+            future.get()
+        } catch (interrupted: InterruptedException) {
+            // Close any late response that arrives after interruption so its pooled connection is released.
+            future.whenComplete { late, failure ->
+                if (failure == null) runCatching { late?.close() }
+            }
+            throw interrupted
+        } catch (execution: ExecutionException) {
+            val cause = execution.cause ?: execution
+            throw (cause as? CompletionException)?.cause ?: cause
+        }
 
         /**
          * Server error codes for which ClickHouse did not decide whether a view or query is valid: treated as

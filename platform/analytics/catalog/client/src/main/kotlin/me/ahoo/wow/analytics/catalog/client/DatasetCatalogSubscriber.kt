@@ -17,12 +17,16 @@ package me.ahoo.wow.analytics.catalog.client
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.read.DatasetName
@@ -247,11 +251,14 @@ internal class DatasetCatalogSubscriber(
     private fun serve(publication: Publication): Boolean =
         when (val decoded = PublicationCodec.decode(publication)) {
             is DecodedPublication.Servable -> put(publication, decoded.dataset)
-            is DecodedPublication.Withheld -> withhold(
-                publication,
-                decoded.cause as? RuntimeException ?: IllegalArgumentException(decoded.reason, decoded.cause),
-                protection = decoded.protection,
-            )
+            is DecodedPublication.Withheld -> {
+                Fatals.fatalIn(decoded.cause)?.let { throw it }
+                withhold(
+                    publication,
+                    decoded.cause as? RuntimeException ?: IllegalArgumentException(decoded.reason, decoded.cause),
+                    protection = decoded.protection,
+                )
+            }
         }
 
     private fun put(publication: Publication, dataset: QueryDataset): Boolean {
@@ -392,9 +399,8 @@ internal class DatasetCatalogSubscriber(
     private suspend fun pollOnce() {
         try {
             sync()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
         } catch (failure: Exception) {
+            currentCoroutineContext().ensureActive()
             Fatals.fatalIn(failure)?.let { throw it }
             degraded = DEGRADED_CATALOG_UNREACHABLE
             logger.warn(failure) {
@@ -408,7 +414,7 @@ internal class DatasetCatalogSubscriber(
         runBlocking { initialSync() }
         job = launch(WORKER) {
             delay(options.pollInterval.toMillis())
-            pollOnce()
+            withContext(Dispatchers.IO) { pollOnce() }
             true
         }
     }

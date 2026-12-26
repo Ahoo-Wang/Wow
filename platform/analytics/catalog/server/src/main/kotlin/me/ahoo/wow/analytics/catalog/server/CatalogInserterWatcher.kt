@@ -11,24 +11,25 @@
  * limitations under the License.
  */
 
+@file:OptIn(WowSpi::class)
+
 package me.ahoo.wow.analytics.catalog.server
 
 import com.clickhouse.client.api.Client
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.clickhouse.ClickHouseFailures
-import me.ahoo.wow.clickhouse.ClickHouseJsonRows
 import me.ahoo.wow.clickhouse.sink.ClickHouseCatalog
 import me.ahoo.wow.clickhouse.sink.ClickHouseCatalogProtocol
+import me.ahoo.wow.spi.Fatals
 import org.springframework.context.SmartLifecycle
 import tools.jackson.databind.JsonNode
 import java.time.Duration
@@ -45,12 +46,27 @@ import java.time.Duration
  * nothing to check.
  */
 @OptIn(InternalWowApi::class)
-class CatalogInserterWatcher(
-    private val client: Client,
+class CatalogInserterWatcher internal constructor(
     private val databases: List<String>,
     private val trusted: Set<String>,
-    private val interval: Duration = DEFAULT_INTERVAL,
+    private val launch: (loop: String, round: suspend () -> Boolean) -> Job,
+    private val interval: Duration,
+    private val readRows: suspend (sql: String, parameters: Map<String, Any>) -> List<JsonNode>,
 ) : SmartLifecycle {
+    constructor(
+        client: Client,
+        databases: List<String>,
+        trusted: Set<String>,
+        launch: (loop: String, round: suspend () -> Boolean) -> Job,
+        interval: Duration = DEFAULT_INTERVAL,
+    ) : this(
+        databases = databases,
+        trusted = trusted,
+        launch = launch,
+        interval = interval,
+        readRows = { sql, params -> ClickHouseDatasetWarehouse.readJsonRows(client, sql, params) },
+    )
+
     /** Health state of the insert-grants watcher, read concurrently by Actuator without querying ClickHouse. */
     data class HealthSnapshot(
         /** Whether `system.grants` and `system.role_grants` could be read, or null when grants were not read yet. */
@@ -86,7 +102,8 @@ class CatalogInserterWatcher(
     private var health: HealthSnapshot = HealthSnapshot()
 
     private enum class Unread { DENIED, FAILED }
-    private var scope: CoroutineScope? = null
+
+    @Volatile
     private var job: Job? = null
 
     /** Returns the latest immutable health snapshot of this watcher. */
@@ -106,6 +123,7 @@ class CatalogInserterWatcher(
             @Suppress("TooGenericExceptionCaught") // The client raises the server's refusal as any exception.
             failure: Exception,
         ) {
+            Fatals.fatalIn(failure)?.let { throw it }
             prefixWarnings + recordUnreadFailure(failure)
         }
         said.forEach { logger.warn { it } }
@@ -203,6 +221,7 @@ class CatalogInserterWatcher(
                 @Suppress("TooGenericExceptionCaught") // One failing database probe never skips healthy ones.
                 failure: Exception,
             ) {
+                Fatals.fatalIn(failure)?.let { throw it }
                 failed[database] = failure
             }
         }
@@ -252,31 +271,42 @@ class CatalogInserterWatcher(
 
     private suspend fun rows(sql: String, parameters: Map<String, Any> = emptyMap()): List<JsonNode> =
         // A profile that cut the list short would leave an account out.
-        ClickHouseJsonRows.list(client, sql, parameters, ClickHouseCatalogProtocol.READ_SETTINGS)
+        readRows(sql, parameters)
 
     /** The text of [field], null when the row has none. */
     private fun JsonNode.name(field: String): String? = get(field)?.takeUnless { it.isNull }?.asString()
 
+    @Synchronized
     override fun start() {
-        val started = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        scope = started
-        job = started.launch {
-            while (isActive) {
-                look()
-                delay(interval.toMillis())
+        if (isRunning) return
+        job = launch(WORKER) {
+            withContext(Dispatchers.IO) {
+                try {
+                    look()
+                } catch (cancelled: CancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    logger.warn {
+                        "The catalog inserter check was cancelled before finishing " +
+                            "(${cancelled.javaClass.simpleName}); it looks again in $interval."
+                    }
+                }
             }
+            delay(interval.toMillis())
+            true
         }
     }
 
+    @Synchronized
     override fun stop() {
-        scope?.cancel()
-        scope = null
+        job?.cancel()
         job = null
     }
 
     override fun isRunning(): Boolean = job?.isActive == true
 
     companion object {
+        const val WORKER: String = "catalog inserters"
+
         /** How often the grants are read. */
         @JvmField
         val DEFAULT_INTERVAL: Duration = Duration.ofMinutes(5)

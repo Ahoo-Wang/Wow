@@ -15,6 +15,9 @@
 
 package me.ahoo.wow.analytics.catalog.client
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
@@ -29,9 +32,50 @@ import java.io.IOException
 import java.time.Duration
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.ContinuationInterceptor
 
 /** Worker-liveness, fatal-propagation, and start idempotency tests for [DatasetCatalogSubscriber]. */
 class DatasetCatalogLifecycleTest {
+    @Test
+    fun `a poll round runs on Dispatchers IO and a LinkageError marks node liveness DOWN naming the loop`(): Unit =
+        runBlocking {
+            startHost().use { host ->
+                val health = host.context.getBean(NodeHealth::class.java)
+                val firstSync = AtomicBoolean(true)
+                val pollDispatcher = AtomicReference<ContinuationInterceptor?>()
+                val subscriber = DatasetCatalogSubscriber(
+                    QueryDatasets(),
+                    DatasetCatalogOptions(endpoint = "http://catalog", pollInterval = Duration.ofMillis(10)),
+                    launch = host.node::launchWorker,
+                    client = CatalogFeedClient {
+                        if (firstSync.compareAndSet(true, false)) {
+                            CatalogFeedReading.Read(PublicationFeed(cursor = 1L))
+                        } else {
+                            pollDispatcher.set(currentCoroutineContext()[ContinuationInterceptor])
+                            throw LinkageError("catalog poll linkage")
+                        }
+                    },
+                )
+                subscriber.start()
+                try {
+                    val deadline = System.currentTimeMillis() + 5_000L
+                    while (health.liveness().status == HealthStatus.UP && System.currentTimeMillis() < deadline) {
+                        delay(10)
+                    }
+                    pollDispatcher.get().assert().isEqualTo(Dispatchers.IO)
+                    val liveness = health.liveness()
+                    liveness.status.assert().isEqualTo(HealthStatus.DOWN)
+                    @Suppress("UNCHECKED_CAST")
+                    val ended = liveness.details["ended"] as Map<String, Any?>
+                    ended["loop"].assert().isEqualTo(DatasetCatalogSubscriber.WORKER)
+                    ended["error"].assert().isEqualTo(LinkageError::class.java.name)
+                } finally {
+                    subscriber.stop()
+                }
+            }
+        }
+
     @Test
     fun `a non-Exception failure in a catalog poll round marks node liveness DOWN naming the loop`(): Unit =
         runBlocking {
@@ -123,6 +167,38 @@ class DatasetCatalogLifecycleTest {
                         delay(10)
                     }
                     health.liveness().status.assert().isEqualTo(HealthStatus.DOWN)
+                } finally {
+                    subscriber.stop()
+                }
+            }
+        }
+
+    @Test
+    fun `foreign CancellationException in a catalog poll round retries without marking liveness DOWN`(): Unit =
+        runBlocking {
+            startHost().use { host ->
+                val health = host.context.getBean(NodeHealth::class.java)
+                val attempts = AtomicInteger(0)
+                val subscriber = DatasetCatalogSubscriber(
+                    QueryDatasets(),
+                    DatasetCatalogOptions(endpoint = "http://catalog", pollInterval = Duration.ofMillis(10)),
+                    launch = host.node::launchWorker,
+                    client = CatalogFeedClient {
+                        when (attempts.incrementAndGet()) {
+                            1 -> CatalogFeedReading.Read(PublicationFeed(cursor = 1L))
+                            2 -> throw CancellationException("downstream timeout")
+                            else -> CatalogFeedReading.Read(PublicationFeed(cursor = 2L))
+                        }
+                    },
+                )
+                subscriber.start()
+                try {
+                    val deadline = System.currentTimeMillis() + 5_000L
+                    while (attempts.get() < 3 && System.currentTimeMillis() < deadline) {
+                        delay(10)
+                    }
+                    attempts.get().assert().isGreaterThanOrEqualTo(3)
+                    health.liveness().status.assert().isEqualTo(HealthStatus.UP)
                 } finally {
                     subscriber.stop()
                 }
