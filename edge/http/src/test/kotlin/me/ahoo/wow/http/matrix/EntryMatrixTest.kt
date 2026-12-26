@@ -27,7 +27,8 @@ import org.junit.jupiter.api.TestFactory
  */
 class EntryMatrixTest {
     private val matrix = Matrix(
-        rows = TargetRows.ALL + ReservedRows.ALL + PlatformRows.ALL + IdentityRows.ALL + TenantTypeRows.ALL,
+        rows = TargetRows.ALL + ReservedRows.ALL + PlatformRows.ALL + IdentityRows.ALL + TenantTypeRows.ALL +
+            OwnerlessRows.ALL,
         columns = EntryColumn.entries,
         known = KnownDifferences.ALL,
         rule = { row, column, answer ->

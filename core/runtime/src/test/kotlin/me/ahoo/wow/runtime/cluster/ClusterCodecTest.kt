@@ -132,9 +132,22 @@ class ClusterCodecTest {
         val wire = ClusterCodec.wire(model, sent)
         val json = ClusterCodec.mapper.readTree(ClusterCodec.encode(ForwardCommand(command = wire, deadline = 500L)))
         json["command"]["caller"].propertyNames().toList().assert()
-            .containsExactlyInAnyOrder("tenantId", "scope", "subject", "crossScope", "attributes", "service")
+            .containsExactlyInAnyOrder(
+                "tenantId",
+                "scope",
+                "subject",
+                "crossScope",
+                "attributes",
+                "service",
+                "tenantLevel",
+            )
         val read = ClusterCodec.decodeCommand(ClusterCodec.encode(ForwardCommand(command = wire, deadline = 500L)))
         read.command.read().caller.assert().isEqualTo(caller)
+        // So does its tenant level (#10304).
+        val clerk = Caller.of("t1", subject = "clerk", tenantLevel = true)
+        val clerks = ClusterCodec.wire(model, sent.copyWith(scope = Scope.NONE, caller = clerk))
+        ClusterCodec.decodeCommand(ClusterCodec.encode(ForwardCommand(command = clerks, deadline = 500L)))
+            .command.read().caller.assert().isEqualTo(clerk)
         // A writer of the version before sends no caller: the command arrives without one.
         wire.copyWith(caller = null).read().caller.assert().isNull()
         // Read and written as a value, its claims left out of what is logged.

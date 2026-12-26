@@ -249,7 +249,7 @@ internal class DatasetChangesTest : DatasetQueryGatewayFixtures() {
         )
         gateways[orders.name]!!.count(
             CountQuery(MatchAllFilter),
-            QueryCaller(Caller(tenantId = "t1"), entry = QueryEntry.HTTP)
+            QueryCaller(Caller(tenantId = "t1", tenantLevel = true), entry = QueryEntry.HTTP)
         )
             .assert().isEqualTo(CountResult(1, exact = true))
         assertThrows<IllegalArgumentException> { datasets.add(orders.with(name = OTHER, title = "unbound")) }

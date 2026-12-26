@@ -49,8 +49,8 @@ fun interface ContextQueries {
         /**
          * The queries of [api] by tenant, as a node and a test alike build them: those of a [TenantQueryApi], the
          * node's, which pins the tenant as trusted code ([TenantQueryApi.tenant]); for any other API, a test's fake
-         * say, [QueryApi.of] a caller of that tenant with no owner, space, subject or attribute, the rest
-         * [NodeQueryApi.trusted].
+         * say, [QueryApi.of] a tenant-level caller ([Caller.tenantLevel]) of that tenant with no space, subject or
+         * attribute, the rest [NodeQueryApi.trusted].
          */
         @JvmStatic
         fun of(api: NodeQueryApi): ContextQueries = if (api is TenantQueryApi) {
@@ -61,9 +61,10 @@ fun interface ContextQueries {
     }
 }
 
-/** [api]'s queries in [tenantId], as a caller of that tenant; see [ContextQueries.of]. */
+/** [api]'s queries in [tenantId], as a tenant-level caller of that tenant; see [ContextQueries.of]. */
 private class TenantQueries(private val api: NodeQueryApi, override val tenantId: String) : SubscriptionQueries {
-    private val queries by lazy { api.of(Caller.of(tenantId = tenantId)) }
+    // Stated, since a handler reads its commit's whole tenant: a caller with no owner does not reach it by itself.
+    private val queries by lazy { api.of(Caller.of(tenantId = tenantId, tenantLevel = true)) }
 
     override fun <S : Any> snapshots(stateType: Class<S>): TenantSnapshotQueries<S> = queries.snapshots(stateType)
 

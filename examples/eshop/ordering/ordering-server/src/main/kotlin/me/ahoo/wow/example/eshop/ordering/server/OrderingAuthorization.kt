@@ -53,7 +53,7 @@ class OrderingAuthorization {
      */
     @Bean
     fun orderingAuthorizer(development: DevelopmentMode): CommandAuthorizer = CommandAuthorizer { caller, action ->
-        val buyer = !caller.service && caller.scope.ownerId != null
+        val buyer = !caller.service && !caller.tenantLevel && caller.subject != null
         when {
             caller.subject == null && !development.active ->
                 Authorization.Denied.of("Sign in to ${action.type.name}.")

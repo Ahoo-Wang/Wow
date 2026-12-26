@@ -41,7 +41,7 @@ The host's caller resolver (such as CoSec) translates the authenticated principa
 - **Attributes (claims)**: roles, departments, or groups evaluated by custom access policies.
 - **Service flag**: distinguishes internal services from human users.
 
-Callers come in two levels: **owner-level** callers (whose scope includes an owner) read and modify only their own `OWNER` aggregates; **tenant-level** callers (such as support staff, with no owner in scope) act across their tenant. Both are narrowed by space if present.
+What a caller reaches of the `OWNER` aggregates depends on its owner and on what its resolver states. **Owner-level** callers (whose scope includes an owner) read and modify only their own. **Tenant-level** callers (such as support staff) have no owner, and their resolver states that they act across their tenant (`Caller.tenantLevel`). A caller with no owner and no such statement, the anonymous caller among them, reaches only the aggregates that record no owner. All are narrowed by space if present.
 
 Only minimal audit identity—the **operator** (subject, operator's own tenant, and whether they acted cross-scope)—is persisted in the log. Roles, claims, and personal profile data never enter the event log.
 

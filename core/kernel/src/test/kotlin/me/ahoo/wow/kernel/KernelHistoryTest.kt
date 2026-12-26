@@ -53,8 +53,8 @@ class KernelHistoryTest {
 
     private suspend fun send(body: Any, at: Long, scope: Scope = Scope.NONE): CommandOutcome.Committed {
         now = at
-        return kernel.execute(cartModel, Command("c-${++sequence}", "r-$sequence", ref, body, scope = scope))
-            as CommandOutcome.Committed
+        val command = Command("c-${++sequence}", "r-$sequence", ref, body, scope = scope, caller = clerk)
+        return kernel.execute(cartModel, command) as CommandOutcome.Committed
     }
 
     /** Versions 1 to 4 committed at 1000, 2000, 3000 and 4000 ms; returns the snapshot of version 2. */

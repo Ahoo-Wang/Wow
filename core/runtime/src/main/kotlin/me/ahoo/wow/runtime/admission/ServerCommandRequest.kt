@@ -283,10 +283,10 @@ class CallContext @InternalWowApi constructor(
 
     /**
      * The caller this call's root is, as [service], the identity of the calling service, asserts it: of [tenantId] and
-     * [scope], its subject [operator]'s id, its application the `app_id` of [facts], acting across scopes as [request]
-     * says; a [service][Caller.service] identity only when its subject is [service]'s own, since a service asserts no
-     * other service as a root (#7509). A subject the framework reserves that is not [service]'s is then an ordinary
-     * caller's, which admission refuses ([Caller.reservedSubjectRefusal]).
+     * [scope], its subject [operator]'s id, its application the `app_id` of [facts], acting across scopes and reaching its
+     * whole tenant ([Caller.tenantLevel]) as [request] says; a [service][Caller.service] identity only when its subject
+     * is [service]'s own, since a service asserts no other service as a root (#7509). A subject the framework reserves
+     * that is not [service]'s is then an ordinary caller's, which admission refuses ([Caller.reservedSubjectRefusal]).
      */
     @InternalWowApi
     fun callerOf(service: Caller): Caller {
@@ -298,6 +298,7 @@ class CallContext @InternalWowApi constructor(
             crossScope = request?.crossScope == true,
             attributes = facts[RequestFacts.APP_ID]?.let { mapOf(Caller.APP to listOf(it)) }.orEmpty(),
             service = subject != null && subject == service.subject,
+            tenantLevel = request?.tenantLevel == true,
         )
     }
 
@@ -317,6 +318,11 @@ class CallContext @InternalWowApi constructor(
         // A reach across scopes is an authenticated caller's: one with no subject has none to claim (#7509).
         require(request?.crossScope != true || operator != null) {
             "A call's root that names no operator, an anonymous caller, may not act across scopes."
+        }
+        // An owner rules a reach over the tenant out: refused here, as the header is parsed. A root with no operator may
+        // state it: a command the server derived records its caller with no subject (Command.recordedCaller, #10304).
+        require(request?.tenantLevel != true || scope.ownerId == null) {
+            "A call's root that names an owner is not tenant-level."
         }
     }
 
@@ -357,7 +363,8 @@ class CallContext @InternalWowApi constructor(
  * scopes ([crossScope]), as the calling service authenticated it, and the [target] scope the request named, null for
  * none. Whether the caller may name it is the target's to decide: it alone knows the targets it reserves.
  * [frameworkRequestId] says that the call's request id is one the framework derived for a call a decide function sent
- * without one ([ServerCommandRequest.frameworkRequestId]).
+ * without one ([ServerCommandRequest.frameworkRequestId]). [tenantLevel] says that the caller reaches its whole tenant
+ * ([Caller.tenantLevel]), as its resolver stated it to the calling service.
  */
 @InternalWowApi
 @Poko
@@ -365,4 +372,5 @@ class CallRequest(
     val crossScope: Boolean = false,
     val target: TargetScope? = null,
     val frameworkRequestId: Boolean = false,
+    val tenantLevel: Boolean = false,
 )

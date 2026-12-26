@@ -216,9 +216,12 @@ class StateFlatDatasetTest {
         gateway.list(ListQuery(MatchAllFilter, limit = 10), owner2).toList()
             .map { it.get("aggregate_id").stringValue() }
             .assert().containsExactly("order-2")
-        val tenant1 = QueryCaller(Caller(tenantId = "tenant-1"), entry = QueryEntry.HTTP)
+        val tenant1 = QueryCaller(Caller(tenantId = "tenant-1", tenantLevel = true), entry = QueryEntry.HTTP)
         gateway.count(CountQuery(MatchAllFilter), tenant1).count
             .assert().isEqualTo(2L)
+        val unstated = QueryCaller(Caller(tenantId = "tenant-1", subject = "guest"), entry = QueryEntry.HTTP)
+        gateway.count(CountQuery(MatchAllFilter), unstated).count
+            .assert().isEqualTo(0L)
         val tenant2 = QueryCaller(Caller(tenantId = "tenant-2", scope = Scope("owner-2")), entry = QueryEntry.HTTP)
         gateway.count(CountQuery(MatchAllFilter), tenant2)
             .count.assert().isEqualTo(0L)

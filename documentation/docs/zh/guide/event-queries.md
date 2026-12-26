@@ -68,7 +68,7 @@ perEvent.values().map { it["event"].asString() to it["n"].asLong() }.assert().co
 
 - **访问策略：** 仅展示聚合访问策略 `read` 允许当前调用方读取的事件流（[策略在哪里生效](./ownership#where-a-policy-applies)）。
 - **常规作用域：** 限定在调用方所属租户内；对所有者级或空间级调用方，按聚合**当前**的 `access.owner` 与 `access.space` 判定。所有权转移后，新所有者可见全部历史，原所有者一条不可见。查询条件中显式过滤 `ownerId` 或 `spaceId` 时，比对的是提交时刻记录的值。
-- **未盖章的事件流（`access == null`）：** 从 9.x 导入追加的事件流，在 `migrate-data snapshot` 或对应类型的访问遍历为其盖章前，在访问策略及所有者/空间作用域下均不可见（[重建与重放](../operate/replay#access-attributes)）。
+- **未盖章的事件流（`access == null`）：** 从 9.x 导入追加的事件流，在 `migrate-data snapshot` 或对应类型的访问遍历为其盖章前，在访问策略、所有者/空间作用域以及未声明租户级的无所有者调用方下均不可见（[重建与重放](../operate/replay#access-attributes)）。
 - **重新盖章与时效性：** 聚合访问属性变更后，Wow 内置后端日志与 Elasticsearch 事件存储会自动为历史流重新盖章（通常在数秒内完成；Elasticsearch 在下一次索引刷新后生效，见[事件检索](../operate/elasticsearch#event-search)）。若某存储不支持重新盖章却试图承载事件查询模型，节点将拒绝启动。自定义 `EventQueryBackend` Bean 绕过宿主校验，需由应用自行维护历史盖章属性。单聚合状态读取与轨迹始终在追平日志后的最新状态上鉴权，不存在滞后（[谁能看到状态](./reading-state#who-sees-a-state)）。
 - **读取授权器与脱敏：** 读取授权器会在扫描数据前拦截无权调用方（[授权读取](../operate/security#authorize-reads)），且 `@Sensitive` 字段统一脱敏（[脱敏与可见性](../reference/masking-and-visibility)）。
 

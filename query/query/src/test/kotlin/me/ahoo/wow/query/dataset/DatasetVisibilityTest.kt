@@ -151,7 +151,8 @@ class DatasetVisibilityTest {
         val expected: Boolean,
     )
 
-    private val tenantLevel = QueryCaller(Caller.of("acme"), QueryEntry.HTTP)
+    private val tenantLevel = QueryCaller(Caller.of("acme", tenantLevel = true), QueryEntry.HTTP)
+    private val guest = QueryCaller(Caller.of("acme", subject = "guest"), QueryEntry.HTTP)
     private val ownerScoped = QueryCaller(Caller.of("acme", Scope(ownerId = "alice")), QueryEntry.HTTP)
     private val spaceScoped = QueryCaller(Caller.of("acme", Scope(spaceId = "sp-1")), QueryEntry.HTTP)
     private val ownerAndSpace = QueryCaller(Caller.of("acme", Scope("alice", "sp-1")), QueryEntry.HTTP)
@@ -233,6 +234,8 @@ class DatasetVisibilityTest {
             ),
             VisibilityCase("tenant-owned bound + owner caller", tenantOwnedBound, ownerScoped, true),
             VisibilityCase("tenant-owned bound + space caller", tenantOwnedBound, spaceScoped, false),
+            VisibilityCase("governed bound + caller without an owner", accessGoverned, guest, true),
+            VisibilityCase("tenant-owned bound + caller without an owner", tenantOwnedBound, guest, true),
             VisibilityCase("hosted ungoverned + same primary", hostedUngovernedSamePrimary, ownerScoped, false),
             VisibilityCase("remote bound + same primary", remoteSamePrimary, ownerAndSpace, true),
         )
@@ -243,6 +246,7 @@ class DatasetVisibilityTest {
     fun `DEFAULT visibility hides bound datasets without a policy when owner or space columns are missing`() {
         val cases = listOf(
             VisibilityCase("ungoverned bound + tenant-level caller", accessGoverned, tenantLevel, true),
+            VisibilityCase("ungoverned bound + caller without an owner", accessGoverned, guest, false),
             VisibilityCase("ungoverned bound + owner caller", accessGoverned, ownerScoped, false),
             VisibilityCase("ungoverned bound + space caller", accessGoverned, spaceScoped, false),
             VisibilityCase("ungoverned bound + owner+space caller", accessGoverned, ownerAndSpace, false),
@@ -262,6 +266,8 @@ class DatasetVisibilityTest {
     fun `DEFAULT visibility keeps owner and space column requirements for unbound datasets`() {
         val cases = listOf(
             VisibilityCase("unbound tenant-only + tenant-level caller is visible", tenantOnly, tenantLevel, true),
+            VisibilityCase("unbound tenant-only + caller without an owner is hidden", tenantOnly, guest, false),
+            VisibilityCase("unbound owner-only + caller without an owner is visible", ownerOnly, guest, true),
             VisibilityCase("unbound tenant-only + owner caller stays hidden", tenantOnly, ownerScoped, false),
             VisibilityCase("unbound tenant-only + space caller stays hidden", tenantOnly, spaceScoped, false),
             VisibilityCase("unbound owner-only + owner caller stays visible", ownerOnly, ownerScoped, true),

@@ -182,8 +182,10 @@ class KernelFixedOwnerTest {
             }
             evolve<CartCreated> { owner = it.owner }
         }
-        // Sent by trusted code (no caller's scope), which the transfer leaves in reach.
-        send(before, CreateCart("alice"), Scope.NONE).assert().isInstanceOf(CommandOutcome.Committed::class.java)
+        // Sent by an employee, who reaches the whole tenant, so the transfer leaves it in reach.
+        val command =
+            Command("c-e", "r-e", before.type.ref("tenant", "alice"), CreateCart("alice"), caller = clerk)
+        kernel.execute(before, command).assert().isInstanceOf(CommandOutcome.Committed::class.java)
         val model = basket(tenant = true) {
             decide<AddItem> { _, command -> Decision.events(ItemAdded(command.productId, command.quantity)) }
         }

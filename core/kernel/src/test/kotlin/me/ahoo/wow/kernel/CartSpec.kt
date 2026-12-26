@@ -79,7 +79,7 @@ class CartSpec {
     fun `given events keep the aggregate's scope unless they set one`() = aggregateSpec(cartModel) {
         given(CartCreated("ahoo"), scope = Scope("ahoo", null))
         given(ItemAdded("a", 1))
-        whenCommand(AddItem("b", 1)) { expectScope(Scope("ahoo", null)) }
+        whenCommand(AddItem("b", 1), caller = Caller.owner("ahoo")) { expectScope(Scope("ahoo", null)) }
     }
 
     @Test

@@ -16,6 +16,7 @@ package me.ahoo.wow.http.matrix
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.http.matrix.ReadAnswer.Allowed
+import me.ahoo.wow.http.matrix.ReadAnswer.NotReached
 import me.ahoo.wow.http.matrix.ReadAnswer.Refused
 import me.ahoo.wow.test.matrix.MatrixKey
 
@@ -23,6 +24,9 @@ import me.ahoo.wow.test.matrix.MatrixKey
 sealed interface ReadAnswer {
     /** Read in [tenant], restricted to the owner [owner] and the space [space] where they are not null. */
     data class Allowed(val tenant: String?, val owner: String?, val space: String?) : ReadAnswer
+
+    /** The cart is there and the read does not reach it: a list does not hold it, a state is not found (#10304). */
+    data object NotReached : ReadAnswer
 
     /** Refused with [code] and [detail], as the entry answers them. */
     data class Refused(val code: String, val detail: String) : ReadAnswer
@@ -41,7 +45,8 @@ class ReadCase(
     val outside: Map<ReadColumn, ReadOutside> = emptyMap(),
     /**
      * Where the node holds the cart before the read: where [expected] reads, by default; for a refusal, where a read
-     * that should have been refused would find it, so that such a read answers it instead of not finding it.
+     * that should have been refused would find it, so that such a read answers it instead of not finding it; and where
+     * the cart lies that a read does not reach.
      */
     val seededAt: Allowed? = expected as? Allowed,
 ) : MatrixKey {
@@ -200,15 +205,15 @@ object ReadRows {
     private val READS_BY_DEFAULT_RULE = ReadOutside(
         "a node without the query engine reads no access policy: the default rule decides its state reads, and the " +
             "owner the target names restricts them",
-    ) { case, column ->
-        val notFound = if (column == ReadColumn.STATE_READ_WITHOUT_ENGINE) {
-            Refused(FrameworkCodes.AGGREGATE_NOT_FOUND, "No state of shop.cart/acme/c-1.")
-        } else {
-            // The Kotlin client answers a state it is not found as none.
-            Refused("not-found", "no state")
-        }
-        readOf(case, column).assert().isEqualTo(notFound)
-    }
+    ) { case, column -> readOf(case, column).assert().isEqualTo(NotReached) }
+
+    /** Where the cart `bob` owns lies, which a caller that reaches the whole tenant reads. */
+    private val BOBS_CART = Allowed("acme", "bob", null)
+
+    /** Without the query engine nothing records the caller admitted: the cell answers the owner the cart records. */
+    private val ANSWERS_WHERE_THE_STATE_IS = ReadOutside(
+        "a node without the query engine records no caller admitted: its state read answers where the state is",
+    ) { case, column -> readOf(case, column).assert().isEqualTo(BOBS_CART) }
 
     private val WITHOUT_ENGINE =
         listOf(ReadColumn.STATE_READ_WITHOUT_ENGINE, ReadColumn.PEER_STATE_READ_WITHOUT_ENGINE)
@@ -231,5 +236,23 @@ object ReadRows {
         ReadCase(TenantTypeRows.OTHER_TENANT_READ_OWNER_POLICY, TEAM_CART),
     )
 
-    val ALL: List<ReadCase> = TARGETS + RESERVED + PLATFORM + IDENTITY + TENANT_TYPE + GOVERNED
+    /**
+     * A caller that has no owner (#10304): one its resolver does not name as reaching the whole tenant reads the carts
+     * that record no owner and those that belong to their tenant, never one that belongs to a person.
+     */
+    private val OWNERLESS = listOf(
+        ReadCase(OwnerlessRows.GUEST_ON_OWNED, NotReached, seededAt = Allowed("acme", "bob", null)),
+        ReadCase(OwnerlessRows.GUEST_ON_OWN_ID, NotReached, seededAt = Allowed("acme", CART, null)),
+        ReadCase(OwnerlessRows.GUEST_ON_OWNERLESS, TENANT_CART),
+        ReadCase(OwnerlessRows.GUEST_ON_TENANT, TENANT_CART),
+        ReadCase(
+            OwnerlessRows.CLERK_ON_OWNED,
+            TENANT_CART,
+            listOf(ReadColumn.STATE_READ_WITHOUT_ENGINE, ReadColumn.PEER_STATE_READ_WITHOUT_ENGINE)
+                .associateWith { ANSWERS_WHERE_THE_STATE_IS },
+            seededAt = BOBS_CART,
+        ),
+    )
+
+    val ALL: List<ReadCase> = TARGETS + RESERVED + PLATFORM + IDENTITY + TENANT_TYPE + GOVERNED + OWNERLESS
 }

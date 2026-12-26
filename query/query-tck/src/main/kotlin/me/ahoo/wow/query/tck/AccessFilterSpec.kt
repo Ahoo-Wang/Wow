@@ -31,6 +31,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.ExistsFilter
@@ -436,6 +437,10 @@ abstract class AccessFilterSpec {
             else -> value
         }
 
+        /** The default rule on the aggregates of [ownership] of a caller acting in [scope] that states no tenant level. */
+        private fun defaultRule(ownership: Ownership, scope: Scope): AccessPredicate =
+            ScopeAccess.of(Caller.of("acme", scope), ownership)
+
         private val SALES = eq(Attributes.DEPARTMENT, "sales")
         private val SHARED_WITH_BOB = Comparison(Attributes.SHARED_WITH, AccessOperator.CONTAINS, listOf("bob"))
 
@@ -474,9 +479,11 @@ abstract class AccessFilterSpec {
             "space in" to Comparison(AccessAttribute.SPACE, AccessOperator.IN, listOf("s1")),
             "space is null" to Comparison(AccessAttribute.SPACE, AccessOperator.IS_NULL),
             // The default rule a policy restates (`ownerAndSpace`), of an owner's aggregate and of a tenant's.
-            "owner and space of an owner's aggregate" to ScopeAccess.of(Ownership.OWNER.scopeOf(Scope("alice", "s1"))),
+            "owner and space of an owner's aggregate" to defaultRule(Ownership.OWNER, Scope("alice", "s1")),
             "owner and space of a tenant's aggregate: the space alone" to
-                ScopeAccess.of(Ownership.TENANT.scopeOf(Scope("alice", "s1"))),
+                defaultRule(Ownership.TENANT, Scope("alice", "s1")),
+            "no owner of an owner's aggregate: what records none" to defaultRule(Ownership.OWNER, Scope.NONE),
+            "no owner of an owner's aggregate, in a space" to defaultRule(Ownership.OWNER, Scope(spaceId = "s1")),
             "all of" to AllOf(listOf(SALES, SHARED_WITH_BOB)),
             "all of none" to AllOf(emptyList()),
             "any of" to AnyOf(listOf(SALES, SHARED_WITH_BOB, Unknown)),

@@ -102,7 +102,7 @@ abstract class DatasetQueryBackendSpec : DatasetKeyCases() {
             )
         )
         val gateway = checkNotNull(gateways[orders.dataset.name])
-        val t2 = QueryCaller(Caller(tenantId = "t2"), entry = QueryEntry.HTTP)
+        val t2 = QueryCaller(Caller(tenantId = "t2", tenantLevel = true), entry = QueryEntry.HTTP)
         gateway.count(CountQuery(MatchAllFilter), t2).assert().isEqualTo(CountResult(1, exact = true))
         gateway.list(ListQuery(MatchAllFilter, limit = 10), t2).toList().map { it.path(ID).stringValue() }
             .assert().containsExactly("o6")

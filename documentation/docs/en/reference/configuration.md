@@ -157,7 +157,7 @@ The callers that may act across scopes: by CoSec role.
 
 ## `wow.cosec.tenant-level`
 
-The tenant-level callers, who read and write every aggregate of their tenant.
+The tenant-level callers, by CoSec role: a principal with one of them acts without an owner and reaches every aggregate of its tenant. Nothing else states it.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |

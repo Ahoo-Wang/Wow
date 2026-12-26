@@ -99,7 +99,7 @@ class DatasetPolicyAuditTest {
             .build().datasets[name]!!
     }
 
-    private val ann = QueryCaller.of(Caller.of(subject = "ann", tenantId = "t1"))
+    private val ann = QueryCaller.of(Caller.of(subject = "ann", tenantId = "t1", tenantLevel = true))
     private val actions = mapOf(
         "email" to ColumnAction.MASK,
         "margin" to ColumnAction.REDACT,

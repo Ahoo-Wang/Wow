@@ -200,7 +200,7 @@ class SoakLoad(private val stack: SoakStack, private val config: SoakConfig, pri
             "ordering",
             "/eshop-ordering/order/$id/ship-order",
             "{}",
-            mapOf(WAIT to "committed"),
+            mapOf(WAIT to "committed") + EshopStack.EMPLOYEE,
         )
     }
 

@@ -336,7 +336,9 @@ abstract class DatasetAccessSpec {
             ROWS.map { mapOf(ID to it.id, TENANT to it.tenant, DOCUMENT_ID to it.document) },
         )
 
-        private fun callerOf(tenant: String) = QueryCaller(Caller(tenantId = tenant), entry = QueryEntry.HTTP)
+        /** A caller that reaches all of [tenant]: the rows carry no owner to compare. */
+        private fun callerOf(tenant: String) =
+            QueryCaller(Caller(tenantId = tenant, tenantLevel = true), entry = QueryEntry.HTTP)
 
         /** The restriction a node appends for [predicate], compiled on the access record's fields. */
         private fun restrictionOf(predicate: AccessPredicate): FilterExpression =

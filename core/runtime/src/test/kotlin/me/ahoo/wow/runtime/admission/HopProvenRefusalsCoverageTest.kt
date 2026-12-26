@@ -393,4 +393,38 @@ class HopProvenRefusalsCoverageTest {
             coordinator.close()
         }
     }
+
+    @Test
+    fun `RefusalProofs passes reachesWholeTenant when proving a redelivered derived ownerless creation`(): Unit =
+        runBlocking {
+            val log = InMemoryEventLog()
+            val model = itemModel()
+            val created = Command(
+                "c-tr-1",
+                "r-tr-1",
+                item.ref("acme", "i-tr"),
+                Reserve(1),
+                scope = Scope("alice"),
+                causation = root,
+            )
+            Kernel(log).execute(model, created).assert().isInstanceOf(CommandOutcome.Committed::class.java)
+            val proofs = RefusalProofs(CreationIds(IdGenerators.DEFAULT, CommittedRequests.of(log)))
+            val derivedRetry = Command(
+                "c-tr-2",
+                "r-tr-1",
+                item.unassigned("acme"),
+                Reserve(1),
+                scope = Scope.NONE,
+                causation = root,
+            )
+            val routed = proofs.prove(
+                model,
+                "stock.item.Reserve",
+                derivedRetry,
+                ErrorInfo(FrameworkCodes.COMMAND_INVALID, "bad"),
+                creation = Creation.ALLOWED,
+            )
+            routed.assert().isInstanceOf(RefusalProof.Routed::class.java)
+            (routed as RefusalProof.Routed).command.ref.id.assert().isEqualTo("i-tr")
+        }
 }

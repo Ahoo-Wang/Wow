@@ -71,7 +71,7 @@ class StaleSnapshotVerificationTest {
         operator: Operator? = null,
     ): CommandOutcome = kernel.execute(
         cartModel,
-        Command("c-${++sequence}", "r-$sequence", ref, body, scope = scope, operator = operator),
+        Command("c-${++sequence}", "r-$sequence", ref, body, scope = scope, operator = operator, caller = clerk),
     )
 
     private suspend fun warningsOf(block: suspend () -> Unit): List<String> {

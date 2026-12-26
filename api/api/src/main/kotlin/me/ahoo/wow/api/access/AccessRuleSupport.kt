@@ -36,7 +36,7 @@ fun evaluateAccessRule(
 ): AccessPredicate = when (rule) {
     AccessRule.Allow -> AccessPredicate.Allowed
     AccessRule.Deny -> AccessPredicate.Denied
-    AccessRule.OwnerAndSpace -> ScopeAccess.of(ownership.scopeOf(caller.scope))
+    AccessRule.OwnerAndSpace -> ScopeAccess.of(caller, ownership)
     is AccessRule.HasRole -> if (caller.hasRole(rule.role)) AccessPredicate.Allowed else AccessPredicate.Denied
     is AccessRule.Not -> AccessPredicate.Not(evaluateAccessRule(rule.rule, caller, ownership, attributes))
     is AccessRule.AllOf -> AccessPredicate.AllOf(

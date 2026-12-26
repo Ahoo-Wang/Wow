@@ -44,12 +44,15 @@ class SourceTokenRulesTest {
                 fun a(caller: Caller) = caller.crossScope
                 fun b(caller: Caller) = caller.crossScopeAware
                 fun c(type: Type) = tenants.fixedTenant(type)
+                fun d(caller: Caller) = caller.tenantLevel || caller.reachesWholeTenant()
                 """.trimIndent(),
             )
         }
         SourceTokenRules.HTTP_DECIDES_NO_READ_SCOPE.violations(root).assert().containsExactly(
             "${ArchitectureRules.HTTP.dir}/src/main/kotlin/Edge.kt:3: crossScope",
             "${ArchitectureRules.HTTP.dir}/src/main/kotlin/Edge.kt:5: fixedTenant",
+            "${ArchitectureRules.HTTP.dir}/src/main/kotlin/Edge.kt:6: tenantLevel",
+            "${ArchitectureRules.HTTP.dir}/src/main/kotlin/Edge.kt:6: reachesWholeTenant",
         )
     }
 

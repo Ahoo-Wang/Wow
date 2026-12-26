@@ -36,7 +36,11 @@ fun main() {
     val begun = System.nanoTime()
     EshopStack().use { stack ->
         report("Started in ${Duration.ofNanos(System.nanoTime() - begun).toSeconds()} s.")
-        stack.catalog.post("/eshop-catalog/product/$PRODUCT/create-product", """{"name":"Load mug","price":$PRICE}""")
+        stack.catalog.post(
+            "/eshop-catalog/product/$PRODUCT/create-product",
+            """{"name":"Load mug","price":$PRICE}""",
+            EshopStack.EMPLOYEE,
+        )
         stack.inventory.post("/eshop-inventory/stock/$PRODUCT/receive-stock", """{"quantity":${checkouts + warmUp}}""")
         val load = EshopLoad(stack, concurrency)
         load.run("warm-up", 0 until warmUp)
@@ -63,15 +67,17 @@ class EshopLoad(private val stack: EshopStack, private val concurrency: Int) {
 
     /** The checkout's latency, or null when it did not end with the paid order. */
     private fun checkout(buyer: String): Duration? {
+        val headers = EshopStack.buyer(buyer)
         stack.basket.post(
             "/eshop-basket/basket/$buyer/add-basket-item",
             """{"productId":"$PRODUCT","unitPrice":$PRICE,"quantity":1}""",
+            headers,
         ).also { check(it.status == OK) { "Adding to the basket of $buyer answered ${it.status}: ${it.body}" } }
         val begun = System.nanoTime()
         val answer = stack.basket.post(
             "/eshop-basket/basket/$buyer/checkout-basket",
             "{}",
-            mapOf("Wow-Wait" to EshopStack.CHECKOUT_TO_PAID, "Wow-Wait-Timeout" to "60s"),
+            mapOf("Wow-Wait" to EshopStack.CHECKOUT_TO_PAID, "Wow-Wait-Timeout" to "60s") + headers,
         )
         val latency = Duration.ofNanos(System.nanoTime() - begun)
         val paid = answer.status == OK && json.readTree(answer.body).let { result ->

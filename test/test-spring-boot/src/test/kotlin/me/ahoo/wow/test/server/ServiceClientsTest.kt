@@ -78,7 +78,11 @@ class ServiceClientsTest {
             server.serviceCommands("shared-service", Caller.ANONYMOUS).wait(OpenAccount("Erin"), "erin")
             server.serviceCommands("shared-service", Caller.owner("bob")).wait(OpenAccount("Bob"), "bob")
 
-            val queries = server.serviceQueries("shared-service", Caller.of(subject = "reader"))
+            // The peer takes the reader as the call states it: only a tenant-level one reads bob's account (#10304).
+            val unstated = server.serviceQueries("shared-service", Caller.of(subject = "reader"))
+            unstated.snapshots<AccountState>().state("bob").assert().isNull()
+
+            val queries = server.serviceQueries("shared-service", Caller.of(subject = "reader", tenantLevel = true))
             val erin = queries.snapshots<AccountState>().state("erin")!!
             erin.state.owner.assert().isEqualTo("Erin")
             erin.operator.assert().isNull()

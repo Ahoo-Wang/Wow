@@ -148,7 +148,8 @@ class EshopOrderFlowTest {
 
         val paid = pay(number, "29.00")
         paid.status.assert().describedAs(paid.body).isEqualTo(OK)
-        ordering.post("/eshop-ordering/order/$number/ship-order", "{}").status.assert().isEqualTo(OK)
+        ordering.post("/eshop-ordering/order/$number/ship-order", "{}", EshopStack.EMPLOYEE)
+            .status.assert().isEqualTo(OK)
         orderStatus(number).assert().isEqualTo("SHIPPED")
 
         eventually("the reservations of $number committed") {
@@ -227,19 +228,22 @@ class EshopOrderFlowTest {
     /** The headers of the buyer [id]: the user, and the owner of what it creates. */
     private fun buyer(id: String): Map<String, String> = mapOf(USER to id, OWNER to id)
 
-    private fun pay(order: String, amount: String): Answer =
-        ordering.post("/eshop-ordering/order/$order/pay-order", """{"paymentId":"payment-$order","amount":$amount}""")
+    private fun pay(order: String, amount: String): Answer = ordering.post(
+        "/eshop-ordering/order/$order/pay-order",
+        """{"paymentId":"payment-$order","amount":$amount}""",
+        EshopStack.EMPLOYEE,
+    )
 
     /** The state of the aggregate [id], or null while it has none. */
-    private fun EshopService.state(path: String): JsonNode? {
-        val answer = get(path)
+    private fun EshopService.state(path: String, headers: Map<String, String> = EshopStack.EMPLOYEE): JsonNode? {
+        val answer = get(path, headers)
         if (answer.status == NOT_FOUND) return null
         check(answer.status == OK) { "GET $path answered ${answer.status}: ${answer.body}" }
         return json.readTree(answer.body)["state"]
     }
 
     private fun basketItems(buyer: String): List<JsonNode> =
-        checkNotNull(basket.state("/eshop-basket/basket/$buyer/state"))["items"].values().toList()
+        checkNotNull(basket.state("/eshop-basket/basket/$buyer/state", buyer(buyer)))["items"].values().toList()
 
     private fun order(id: String): JsonNode = checkNotNull(ordering.state("/eshop-ordering/order/$id/state")) {
         "No order $id."

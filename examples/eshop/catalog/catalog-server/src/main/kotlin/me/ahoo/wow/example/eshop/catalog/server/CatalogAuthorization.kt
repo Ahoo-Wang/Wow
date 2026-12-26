@@ -21,9 +21,10 @@ import org.springframework.context.annotation.Configuration
 
 /**
  * Who changes the catalog. Its aggregates belong to the tenant: every caller reads every product, and the
- * [catalogAuthorizer] keeps the buyers, owner-level callers, from changing them. An employee, a tenant-level caller,
- * changes it: in development, a `Wow-User` without a `Wow-Owner` (the host's development callers); behind the CoSec
- * gateway (the `cosec` profile), a principal of the role `wow.cosec.tenant-level.roles: employee`.
+ * [catalogAuthorizer] keeps the buyers, owner-level callers, from changing them. An employee, a tenant-level caller
+ * (`Caller.tenantLevel`), changes it, and so does a service. An employee is, in development, a `Wow-User` without a
+ * `Wow-Owner` (the host's development callers); behind the CoSec gateway (the `cosec` profile), a principal of the role
+ * `wow.cosec.tenant-level.roles: employee`.
  */
 @Configuration(proxyBeanMethods = false)
 class CatalogAuthorization {
@@ -47,7 +48,7 @@ class CatalogAuthorization {
             caller.subject == null && !development.active ->
                 Authorization.Denied.of("Only an employee changes the catalog; sign in to ${action.type.name}.")
 
-            caller.scope.ownerId == null -> Authorization.Allowed
+            caller.tenantLevel || caller.service || caller.subject == null -> Authorization.Allowed
             else -> Authorization.Denied.of(
                 "Only an employee changes the catalog; ${caller.subject} may not ${action.type.name}."
             )

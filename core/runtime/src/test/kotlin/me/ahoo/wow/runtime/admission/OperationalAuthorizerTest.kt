@@ -163,15 +163,21 @@ class OperationalAuthorizerTest {
             Scope.NONE,
             Creation.NONE,
         )
-        val tenantEmployee = Caller.of(tenantId = "t", subject = "emp-1")
+        val tenantEmployee = Caller.of(tenantId = "t", subject = "emp-1", tenantLevel = true)
+        val admin = Caller.of(tenantId = "t", subject = "admin", crossScope = true)
         val ownerBuyer = Caller.owner("alice")
         val tenantAnonymous = Caller.of(tenantId = "t", subject = null)
+        // Authenticated with no owner, of whom nothing is stated (#10304).
+        val guest = Caller.of(tenantId = "t", subject = "guest")
+        // One who may act across scopes, whose own scope is an owner's, acts for that owner.
+        val ownerAdmin = Caller.of(tenantId = "t", scope = Scope("admin"), subject = "admin", crossScope = true)
 
         listOf(rebuild, runJob).forEach { action ->
             authorizer.authorize(tenantEmployee, action).assert().isEqualTo(Authorization.Allowed)
+            authorizer.authorize(admin, action).assert().isEqualTo(Authorization.Allowed)
             authorizer.authorize(Caller.ofService("ops-service"), action).assert().isEqualTo(Authorization.Allowed)
 
-            listOf(Caller.ANONYMOUS, tenantAnonymous, ownerBuyer).forEach { deniedCaller ->
+            listOf(Caller.ANONYMOUS, tenantAnonymous, ownerBuyer, guest, ownerAdmin).forEach { deniedCaller ->
                 val result = authorizer.authorize(deniedCaller, action)
                 result.assert().isInstanceOf(Authorization.Denied::class.java)
                 (result as Authorization.Denied).message.assert()

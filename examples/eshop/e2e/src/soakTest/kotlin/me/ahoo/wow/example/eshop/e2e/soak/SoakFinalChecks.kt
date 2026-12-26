@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.example.eshop.e2e.soak
 
+import me.ahoo.wow.example.eshop.e2e.EshopStack
 import me.ahoo.wow.example.eshop.e2e.json
 import tools.jackson.databind.JsonNode
 import kotlin.random.Random
@@ -376,7 +377,9 @@ internal class SoakFinalChecks(
         var from: Int? = 1
         var last: JsonNode? = null
         while (from != null) {
-            val answer = runCatching { node.service.get("$path?from=$from&limit=$TRACE_PAGE") }.getOrNull()
+            val answer = runCatching {
+                node.service.get("$path?from=$from&limit=$TRACE_PAGE", EshopStack.EMPLOYEE)
+            }.getOrNull()
             if (answer == null || answer.status != OK) {
                 invariants.readModelsConverge.violate(
                     linkedMapOf(

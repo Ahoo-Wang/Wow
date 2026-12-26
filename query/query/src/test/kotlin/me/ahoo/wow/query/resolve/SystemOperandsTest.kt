@@ -103,9 +103,15 @@ class SystemOperandsTest {
                 ),
             )
             val gateway = checkNotNull(gateways[dataset.name])
-            gateway.list(ListQuery(MatchAllFilter), QueryCaller.of(Caller.of(subject = "u1", tenantId = "42")))
+            gateway.list(
+                ListQuery(MatchAllFilter),
+                QueryCaller.of(Caller.of(subject = "u1", tenantId = "42", tenantLevel = true)),
+            )
                 .toList().map { it.path("id").longValue() }.assert().containsExactly(1L)
-            gateway.list(ListQuery(MatchAllFilter), QueryCaller.of(Caller.of(subject = "u1", tenantId = "042")))
+            gateway.list(
+                ListQuery(MatchAllFilter),
+                QueryCaller.of(Caller.of(subject = "u1", tenantId = "042", tenantLevel = true)),
+            )
                 .toList().assert().isEmpty()
         }
 

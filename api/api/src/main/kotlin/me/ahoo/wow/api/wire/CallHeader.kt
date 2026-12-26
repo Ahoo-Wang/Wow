@@ -99,12 +99,18 @@ data class CallWire(
  * [frameworkRequestId] says that the call's request id (`Wow-Request-Id`) is one the framework derived for a call a
  * decide function sent without one, which the target takes in the framework's namespace (`wow:`). An id the calling
  * code named is never marked, and the target refuses it there, as its public port does (#7692).
+ *
+ * [tenantLevel] says that the caller reaches its whole tenant, as the calling service's resolver stated it; absent, it
+ * is false, so a call that does not say it reaches only what records no owner, where its root has none. A root with an
+ * owner that says it is malformed; one without an operator may say it, as the recorded caller of a command the calling
+ * service derived does.
  */
 @InternalWowApi
 data class RequestWire(
     val crossScope: Boolean = false,
     val target: TargetWire? = null,
     val frameworkRequestId: Boolean = false,
+    val tenantLevel: Boolean = false,
 )
 
 /** A target scope on the wire ([RequestWire.target]): its [tenantId] (null for none), [ownerId] and [spaceId]. */

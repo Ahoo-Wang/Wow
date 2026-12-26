@@ -59,7 +59,7 @@ class KernelStateAtTest {
     private var sequence = 0
 
     private suspend fun send(body: Any, scope: Scope = Scope.NONE): CommandOutcome.Committed =
-        kernel.execute(cartModel, Command("c-${++sequence}", "r-$sequence", ref, body, scope = scope))
+        kernel.execute(cartModel, Command("c-${++sequence}", "r-$sequence", ref, body, scope = scope, caller = clerk))
             as CommandOutcome.Committed
 
     /** Commits four streams; returns the snapshot of version 2. */

@@ -63,6 +63,7 @@ class EshopSharedJvmTest {
                 val basketItem = basket.http.post(
                     "/eshop-basket/basket/alice/add-basket-item",
                     """{"productId":"${product.body!!["ref"]["id"].asString()}","unitPrice":8.50,"quantity":2}""",
+                    EshopStack.buyer("alice"),
                 )
                 basketItem.status.assert().describedAs(basketItem.text).isEqualTo(OK)
             }

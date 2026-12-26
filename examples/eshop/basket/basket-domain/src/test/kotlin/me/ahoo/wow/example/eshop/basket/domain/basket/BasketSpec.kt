@@ -37,15 +37,17 @@ import java.math.BigDecimal
 class BasketSpec {
     private val model = basketModel()
 
+    /** The buyer sends the commands that name no caller of their own. */
     private fun basketSpec(block: AggregateSpec<BasketState>.() -> Unit) = aggregateSpec(
         model,
         id = BUYER,
+        caller = Caller.owner(BUYER),
         block = block
     )
 
     @Test
     fun `adding the first item should create the basket`() = basketSpec {
-        whenCommand(AddBasketItem(MUG, MUG_PRICE, 2), caller = Caller.owner(BUYER)) {
+        whenCommand(AddBasketItem(MUG, MUG_PRICE, 2)) {
             expectEvents(BasketItemAdded(MUG, MUG_PRICE, 2))
             expectScope(Scope(ownerId = BUYER))
             expectState { items.assert().containsExactly(BasketItem(MUG, MUG_PRICE, 2)) }
@@ -53,11 +55,21 @@ class BasketSpec {
     }
 
     @Test
-    fun `a caller with no owner should create the basket for the buyer whose id it has`() = basketSpec {
-        whenCommand(AddBasketItem(MUG, MUG_PRICE, 2)) {
+    fun `a tenant-level caller should create the basket for the buyer whose id it has`() = basketSpec {
+        whenCommand(AddBasketItem(MUG, MUG_PRICE, 2), caller = Caller.of(subject = "emma", tenantLevel = true)) {
             expectEvents(BasketItemAdded(MUG, MUG_PRICE, 2))
             expectScope(Scope(ownerId = BUYER))
         }
+    }
+
+    @Test
+    fun `a caller with no owner that is not tenant-level should be forbidden the basket`() = basketSpec {
+        val guest = Caller.of(subject = "guest")
+        whenCommand(AddBasketItem(MUG, MUG_PRICE, 2), caller = guest) {
+            expectRejected(FrameworkCodes.AGGREGATE_FORBIDDEN)
+        }
+        givenCommands(AddBasketItem(MUG, MUG_PRICE, 2))
+        whenCommand(ClearBasket, caller = guest) { expectRejected(FrameworkCodes.AGGREGATE_NOT_FOUND) }
     }
 
     @Test

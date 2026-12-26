@@ -174,7 +174,26 @@ class OwnerIdAdmissionTest {
     }
 
     @Test
-    fun `an authenticated caller with no owner must name the id, and then passes`(): Unit = runBlocking {
+    fun `a caller with no owner that states no tenant level reaches no owner's, by its id or without (#10304)`(): Unit =
+        runBlocking {
+            gateway.execute(request("Open", "{}", caller = guest))
+                .assertRefused(FrameworkCodes.COMMAND_MALFORMED, CommandGateway.UNADDRESSED)
+            decided.assert().isEmpty()
+            // A creation is refused once decided, as an owner-level caller's of another's is: nothing is committed, so a
+            // caller who reaches every owner's finds no basket either.
+            gateway.execute(request("Open", "{}", caller = guest, aggregateId = "carol"))
+                .assertRefused(FrameworkCodes.AGGREGATE_FORBIDDEN, "carol")
+            gateway.execute(request(caller = clerk, aggregateId = "carol"))
+                .assertRefused(FrameworkCodes.AGGREGATE_NOT_FOUND, "carol")
+            opened()
+            decided.clear()
+            gateway.execute(request(caller = guest, aggregateId = "alice"))
+                .assertRefused(FrameworkCodes.AGGREGATE_NOT_FOUND, "alice")
+            decided.assert().isEmpty()
+        }
+
+    @Test
+    fun `an authenticated tenant-level caller must name the id, and then passes`(): Unit = runBlocking {
         val refused = gateway.execute(request("Open", "{}", caller = clerk))
         refused.assertRefused(FrameworkCodes.COMMAND_MALFORMED, CommandGateway.UNADDRESSED)
         refused.error!!.message.assert().isEqualTo("This caller has no owner; address the aggregate by its id.")
@@ -265,8 +284,11 @@ class OwnerIdAdmissionTest {
         val bob = Caller(TENANT, Scope("bob", "home"), subject = "bob")
         val admin = Caller("ops", Scope("admin"), subject = "admin", crossScope = true)
 
-        /** A tenant-level caller: authenticated, with no owner. */
-        val clerk = Caller(TENANT, subject = "clerk")
+        /** A tenant-level caller: authenticated, with no owner, and stated to reach the whole tenant. */
+        val clerk = Caller(TENANT, subject = "clerk", tenantLevel = true)
+
+        /** An authenticated caller with no owner, of whom nothing is stated. */
+        val guest = Caller(TENANT, subject = "guest")
         val service = Caller(TENANT, subject = "inventory", service = true)
     }
 }

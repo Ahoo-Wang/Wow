@@ -20,8 +20,9 @@ import me.ahoo.wow.api.caller.Caller
 
 /**
  * Who sent a command, in its wire form ([CommandWire.caller]): the fields of a [Caller], `{tenantId, scope, subject,
- * crossScope, attributes, service}`, and nothing else: no credential, token or request header. Its [toString] leaves
- * the [attributes] out, the caller's claims.
+ * crossScope, attributes, service, tenantLevel}`, and nothing else: no credential, token or request header. Its
+ * [toString] leaves the [attributes] out, the caller's claims. A writer that does not say [tenantLevel] says false: its
+ * caller, without an owner, reaches only what records none.
  */
 @InternalWowApi
 @Poko
@@ -32,12 +33,15 @@ class CallerWire(
     val crossScope: Boolean = false,
     val attributes: Map<String, List<String>> = emptyMap(),
     val service: Boolean = false,
+    val tenantLevel: Boolean = false,
 ) {
     /** The caller this wire form holds. */
-    fun caller(): Caller = Caller.of(tenantId, scope, subject, crossScope, attributes, service)
+    fun caller(): Caller =
+        Caller.of(tenantId, scope, subject, crossScope, attributes, service, tenantLevel = tenantLevel)
 
     override fun toString(): String =
-        "CallerWire(tenantId=$tenantId, scope=$scope, subject=$subject, crossScope=$crossScope, service=$service)"
+        "CallerWire(tenantId=$tenantId, scope=$scope, subject=$subject, crossScope=$crossScope, service=$service, " +
+            "tenantLevel=$tenantLevel)"
 
     @InternalWowApi
     companion object {
@@ -50,6 +54,7 @@ class CallerWire(
             caller.crossScope,
             caller.attributes,
             caller.service,
+            caller.tenantLevel,
         )
     }
 }

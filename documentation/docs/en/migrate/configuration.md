@@ -65,7 +65,7 @@ Three rules to keep in mind before editing `application.yml`:
 
 | 9.x | V10 |
 | --- | --- |
-| `wow.cosec.*`, `wow.cosec.abac.*` | `wow.cosec.*` (`mode`, `tenant-level`, `cross-scope`, `authorizer` — [Secure a Deployment](../operate/security)). `tenant-level` and `cross-scope` match by `roles` only: earlier pre-release `policies` keys are refused at startup because CoSec 8 does not expose principal policies to applications. `wow.cosec.abac.*` and `wow.query.abac.*` are removed and refused at startup. |
+| `wow.cosec.*`, `wow.cosec.abac.*` | `wow.cosec.*` (`mode`, `tenant-level`, `cross-scope`, `authorizer` — [Secure a Deployment](../operate/security)). `tenant-level` and `cross-scope` match by `roles` only: earlier pre-release `policies` keys are refused at startup because CoSec 8 does not expose principal policies to applications. A custom `CallerResolver` must pass `tenantLevel = true` on `Caller.of` for callers that reach a whole tenant (an omitted owner no longer implies tenant-level). `wow.cosec.abac.*` and `wow.query.abac.*` are removed and refused at startup. |
 | `wow.compensation.*` and compensation service keys | `wow.subscription.parked.*` per node and `wow.subscriptions.[<context>.<processor.function>].parked.*` per subscription; `wow.http.ops.enabled` for operator routes; `wow.ops.webhook.*` and `wow.ops.publish.*` for notifications and ops publishing ([Platform Services](./platform)). |
 | `wow.bi.script.*` | Removed with BI sync: replaced by the ClickHouse sink under `wow.clickhouse.sink.*` ([ClickHouse](../operate/clickhouse)). |
 | Fixed tenant per aggregate in code | `wow.aggregates.[<context>.<aggregate>].tenant`. |

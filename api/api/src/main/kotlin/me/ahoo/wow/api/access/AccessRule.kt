@@ -184,8 +184,10 @@ sealed interface AccessRule {
     }
 
     /**
-     * The default scope rule (`ownerAndSpace()`): compares [AccessAttribute.OWNER] and [AccessAttribute.SPACE] with
-     * the caller's scope as narrowed by the aggregate's [me.ahoo.wow.api.aggregate.Ownership].
+     * The default scope rule (`ownerAndSpace()`): delegates to [ScopeAccess.of], comparing [AccessAttribute.OWNER] and
+     * [AccessAttribute.SPACE] with the caller's scope as narrowed by the aggregate's
+     * [me.ahoo.wow.api.aggregate.Ownership] (restricting an unstated ownerless caller on an owner-scoped aggregate to
+     * records with no owner).
      */
     object OwnerAndSpace : AccessRule {
         override fun toString(): String = "OwnerAndSpace"

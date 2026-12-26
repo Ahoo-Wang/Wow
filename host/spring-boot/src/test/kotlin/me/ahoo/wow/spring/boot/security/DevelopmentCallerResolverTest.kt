@@ -49,8 +49,12 @@ class DevelopmentCallerResolverTest {
                 tenantId = "acme",
                 subject = "erin",
                 attributes = mapOf(Caller.ROLES to listOf("employee", "auditor")),
+                tenantLevel = true,
             ),
         )
+        resolve(USER to "erin", OWNER to "erin").tenantLevel.assert().isFalse()
+        // No one is stated to be anything: the anonymous caller reaches what records no owner alone (#10304).
+        resolve(TENANT to "acme").tenantLevel.assert().isFalse()
     }
 
     @Test
@@ -85,6 +89,7 @@ class DevelopmentCallerResolverTest {
                     Caller.ROLES to listOf("employee", "auditor"),
                     Caller.APP to listOf("console"),
                 ),
+                tenantLevel = true,
             ),
             Caller.of(attributes = mapOf(Caller.APP to listOf("console"))),
             Caller.ANONYMOUS,

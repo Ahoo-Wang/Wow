@@ -164,7 +164,7 @@ class DatasetKeyColumnsIntegrationTest {
             .datasets(QueryDatasets(listOf(dataset)), bindings)
             .build()
             .datasets[dataset.name]!!
-        val caller = QueryCaller.of(Caller.of(subject = "alice", tenantId = "t1"))
+        val caller = QueryCaller.of(Caller.of(subject = "alice", tenantId = "t1", tenantLevel = true))
         runCatching { gateway.list(ListQuery(MatchAllFilter), caller).toList() }.isSuccess
     }
 
@@ -366,7 +366,7 @@ class DatasetKeyColumnsIntegrationTest {
                 .datasets(QueryDatasets(listOf(dataset)), bindings)
                 .build()
                 .datasets[dataset.name]!!
-            val caller = QueryCaller.of(Caller.of(subject = "alice", tenantId = "t1"))
+            val caller = QueryCaller.of(Caller.of(subject = "alice", tenantId = "t1", tenantLevel = true))
             val ids = mutableListOf<String>()
             var cursor: String? = null
             do {

@@ -145,7 +145,7 @@ flowchart LR
 
 已发布的数据集使用与快照完全相同的[查询语言](../reference/query-language)和能力描述符（`GET` / `POST /wow/dataset/<context>/<name>/query`），支持 HTTP、Kotlin `QueryApi.of(caller).datasets(…)`、TypeScript `DatasetClient`、[视图引擎](../typescript/view-engine/)（`<QuickTable />`、`<QuickAnalysis />`、`createWowViewApp`）以及 [Wow Insights](./insights)。
 
-- **作用域隔离：** 调用方仅能读取自身租户、所有者与空间内的行（并受聚合 `AccessPolicy` 约束）。以共享维表为主体的数据集按 `tenantless` 提供，供默认租户及读取默认租户的跨租户调用方查询。
+- **作用域隔离：** 调用方仅能读取自身租户、所有者与空间内的行（并受聚合 `AccessPolicy` 约束）。按所有者划分、无访问策略且未声明所有者列的数据集对所有者级调用方和未声明租户级的无所有者调用方均不可见，只有已声明租户级的调用方才能读取（绑定到 `Ownership.TENANT` 聚合或受主来源 `AccessPolicy` 管辖的数据集按该租户或策略判定）。以共享维表为主体的数据集按 `tenantless` 提供，供默认租户及读取默认租户的跨租户调用方查询。
 - **只读与聚合引用：** 数据集本身只读，不提供命令；声明的聚合引用列可将行关联回拥有聚合的服务，供应用视图发起领域命令。
 - **独立舱壁：** 数据集查询运行在每节点独立的并发舱壁内（`wow.query.dataset.max-concurrent`，默认 8），满载时返回 `429 wow.query.busy`，避免分析查询拖垮 ClickHouse Sink 写入。未知数据集返回 `404 wow.query.dataset-not-found`。
 

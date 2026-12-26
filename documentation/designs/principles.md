@@ -73,7 +73,7 @@
   解：内部端口由网络策略守（宪法的前提），调用名单是另加的防护，不列不算违反。
 - 〔认定的为准〕身份与应用名来自宿主配置的解析器，来源地址来自连接或宿主信任的代理；请求自己写的一律不信。生产环境没说身份从哪来，就拒绝启动。守 `HostCallerResolverRequiredTest` `PublicRouteParametersTest` `RequestFactsRoutesTest`。
   解：开发配置信任请求头里的身份，是宿主选的，只在写明的开发配置里成立。
-- 〔明确允许〕能碰整个租户的调用方，由解析器明说；没说又没有所有者的，碰不到归个人所有的已有数据。服务用自己的身份行事就是明说；替用户转发的，仍按那个用户判。缺▲ 两张矩阵各加“没说”一行。
+- 〔明确允许〕能碰整个租户的调用方，由解析器明说；没说又没有所有者的，碰不到归个人所有的已有数据。服务用自己的身份行事就是明说；替用户转发的，仍按那个用户判。守 `EntryMatrixTest` `ReadMatrixTest`。
 - 〔能碰谁的数据〕命令、状态、历史、事件、查询、汇总、流、数据集与运维，对同一调用方是同一条边界。守 `EntryMatrixTest` `ReadMatrixTest` `AccessFilterSpec` `DatasetAccessSpec`。缺▲ 两个租户、两个所有者走遍公开路由。
 - 〔判断不了，必须拒绝〕解析器、授权器或访问策略抛错、超时、说不清时，不当作允许，也不当作匿名：当场能答复的拒绝；已受理的命令留着再判，判不了就停放。守 `RelayedAuthorizationTest` `ProblemMapperRoutesTest` `KernelAccessPolicyTest`。缺▲ 命令、读取、流、数据集、自定义路由与运维各入口，让每个判断者轮流失败。
 - 〔必须看不到〕调用方无权看到的，答复与不存在时一样：状态码、错误码、正文与响应头都分不出，原因只进审计。日志、指标与框架自己写的错误文字里，除聚合的身份外不出现业务值。守 `StateVisibilityRoutesTest` `KernelAccessPolicyTest` `CommandBodyTextTest`。缺▲ 逐个路由比对两种答复；带标记值发一次命令和查询，日志与指标里搜不到它。

@@ -352,12 +352,13 @@ class AccessScope<S : Any> internal constructor(internal val ownership: Ownershi
 
     /**
      * The default rule of [caller] ([ScopeAccess]): the aggregates whose owner is the owner of the scope the caller acts
-     * in and whose space is its space, each part compared only when the scope names it, as the aggregate's ownership
-     * keeps them: an aggregate of its tenant ([Ownership.TENANT]) records no owner, so only the space is compared. A
-     * policy replaces the default rule for its aggregate, so one that keeps the aggregates to their owner and space
-     * combines its own attributes with this: `allOf(DocumentStateAccess.APP eq caller.app, ownerAndSpace(caller))`.
+     * in and whose space is its space, where the scope names one. A caller without an owner reaches every owner's only
+     * when it reaches the whole tenant ([Caller.tenantLevel]), else those that record none; an aggregate of its tenant
+     * ([Ownership.TENANT]) records no owner, so only the space is compared. A policy replaces the default rule for its
+     * aggregate, so one that keeps the aggregates to their owner and space combines its own attributes with this:
+     * `allOf(DocumentStateAccess.APP eq caller.app, ownerAndSpace(caller))`.
      */
-    fun ownerAndSpace(caller: Caller): AccessPredicate = ScopeAccess.of(ownership.scopeOf(caller.scope))
+    fun ownerAndSpace(caller: Caller): AccessPredicate = ScopeAccess.of(caller, ownership)
 
     private fun compare(attribute: AccessAttribute<*, *>, operator: AccessOperator, values: List<Any>): AccessPredicate =
         if (values.isEmpty()) AccessPredicate.Unknown else AccessPredicate.Comparison(attribute, operator, values)

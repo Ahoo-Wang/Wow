@@ -84,7 +84,8 @@ class KernelHooksTest {
     private val ref = model.type.ref("t", "c-1")
     private var sequence = 0
 
-    private fun command(body: Any) = Command("c-${++sequence}", "r-$sequence", ref, body)
+    /** Alice's counter is changed by an employee, who reaches every owner's. */
+    private fun command(body: Any) = Command("c-${++sequence}", "r-$sequence", ref, body, caller = clerk)
 
     private suspend fun opened(log: EventLog = InMemoryEventLog()): EventLog {
         Kernel(log).execute(model, open())
@@ -200,7 +201,7 @@ class KernelHooksTest {
             override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
                 if (!raced) {
                     raced = true
-                    Kernel(log).execute(model, Command("other", "other", ref, Touch("other")))
+                    Kernel(log).execute(model, Command("other", "other", ref, Touch("other"), caller = clerk))
                 }
                 return log.append(stream, transport)
             }

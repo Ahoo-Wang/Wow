@@ -37,19 +37,21 @@ class RehearsalServer {
     /**
      * The rehearsal's driver names the tenant it acts in, and the owner a created order or cart belongs to, as the 9.x
      * routes named them in their paths: `X-Rehearsal-Tenant` and `X-Rehearsal-Owner`. A request without the tenant is
-     * the default tenant's. A caller without an owner is tenant-level: it reaches every order of its tenant, as the 9.x
-     * routes of an order did. `X-Rehearsal-Region` gives the caller the claim [REGION], whose orders alone it reaches
-     * ([orderAccess]).
+     * the default tenant's. A caller without an owner is stated tenant-level ([Caller.tenantLevel]): it reaches every
+     * order of its tenant, as the 9.x routes of an order did. `X-Rehearsal-Region` gives the caller the claim [REGION],
+     * whose orders alone it reaches ([orderAccess]).
      */
     @Bean
     fun callerResolver(): CallerResolver = CallerResolver { request ->
         val tenant = request.headers().firstHeader(TENANT) ?: Caller.DEFAULT_TENANT
+        val owner = request.headers().firstHeader(OWNER)
         val region = request.headers().firstHeader(REGION_HEADER)
         Caller.of(
             tenantId = tenant,
-            scope = Scope(request.headers().firstHeader(OWNER), null),
+            scope = Scope(owner, null),
             subject = "rehearsal",
             attributes = region?.let { mapOf(REGION to listOf(it)) }.orEmpty(),
+            tenantLevel = owner == null,
         )
     }
 
@@ -73,7 +75,8 @@ class RehearsalServer {
             when {
                 region != null -> OrderStateAccess.REGION eq region
                 owner != null -> OrderStateAccess.OWNER eq owner
-                else -> allowAll()
+                caller.tenantLevel -> allowAll()
+                else -> denyAll()
             }
         }
     }

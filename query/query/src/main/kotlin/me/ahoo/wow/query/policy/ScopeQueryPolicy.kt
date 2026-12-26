@@ -14,16 +14,18 @@
 package me.ahoo.wow.query.policy
 
 import me.ahoo.wow.api.access.AccessAttribute
+import me.ahoo.wow.api.access.AccessPredicate
 import me.ahoo.wow.api.access.ScopeAccess
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Ownership
-import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.CrossTenant
 import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.FilterCapable
 import me.ahoo.wow.api.query.FilterExpression
+import me.ahoo.wow.api.query.IsNotNullFilter
+import me.ahoo.wow.api.query.IsNullFilter
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.OwnerIdFilter
@@ -36,10 +38,13 @@ import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.admission.QueryTargets
 import me.ahoo.wow.query.backend.single
 import me.ahoo.wow.query.dataset.DatasetQueryModelProfile
+import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.filter.QueryContext
+import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.json.query.EventStreamFields
+import me.ahoo.wow.spi.json.query.SnapshotFields
 import me.ahoo.wow.spi.tenant.TenantPolicy
 /**
  * Who each aggregate type belongs to besides its tenant, as the Manifest's
@@ -77,22 +82,23 @@ fun interface QueryOwnership {
  *
  * - the tenant [tenants] gives the caller, when it gives one; else, for a [cross-tenant][QueryCaller.crossTenant]
  *   caller, its tenants (none for every tenant): a type whose tenant is fixed keeps its own;
- * - the default rule ([ScopeAccess]) of the caller's [principal][QueryCaller.principal]: an owner equality when it
- *   names an owner (an owner-level caller) and [ownerships] says the aggregate type belongs to its owner, and a space
- *   equality when it names a space: a tenant-level caller, whose principal names no owner, reads every aggregate of its
- *   tenant. The kernel holds a command to the same rule. It is the access rule of an aggregate without an access
- *   policy of its own: one with a policy ([AccessPolicies.governs]), and a dataset whose
- *   rows are such an aggregate's, read by that policy instead ([AccessQueryPolicy]). On the events, the owner and
- *   space compared are the aggregate's current ones each stream records among its access attributes (`access.owner`,
- *   `access.space`), not those of its commit: an aggregate's history shows to its owner of now, and a stream not yet
- *   stamped to no owner or space;
+ * - the default rule ([ScopeAccess]) of the [caller][QueryCaller.caller] in the scope it acts in
+ *   ([AccessPolicies.defaultRuleOf]): of an aggregate type that [ownerships] says belongs to its owner, an owner equality
+ *   when the scope names one (an owner-level caller), nothing for a caller that reaches its whole tenant, and that no
+ *   owner is recorded for any other; and a space equality when the scope names a space. The kernel holds a command to
+ *   the same rule. It is the access rule of an aggregate without an access policy of its own: one with a policy
+ *   ([AccessPolicies.governs]), and a dataset whose rows are such an aggregate's, read by that policy instead
+ *   ([AccessQueryPolicy]). On the events, the owner and space compared are the aggregate's current ones each stream
+ *   records among its access attributes (`access.owner`, `access.space`), not those of its commit: an aggregate's
+ *   history shows to its owner of now, and a stream not yet stamped to no owner or space, nor as one without an owner;
  * - the deletion scope the model defaults to (a snapshot query sees active aggregates) unless the query states its
  *   own deletion filter. Admission's step 3 would add the same default; stating it here keeps the whole scope one
  *   audited policy.
  *
  * An HTTP caller is first checked again against the read side's rules over [tenants] and [crossTenant]
- * ([QueryTargets.recheck]), whoever built it. A caller without a tenant, owner or space (trusted in-process code) is restricted by none of them. A model that does
- * not carry one of these fields rejects the filter at validation, so the scope fails closed rather than being dropped.
+ * ([QueryTargets.recheck]), whoever built it. Trusted in-process code, which states no caller, is restricted by none of
+ * them. A model that does not carry one of these fields rejects the filter at validation, so the scope fails closed
+ * rather than being dropped: a dataset without an owner column answers no caller held to an owner, or to none.
  */
 @InternalWowApi
 class ScopeQueryPolicy(
@@ -130,14 +136,14 @@ class ScopeQueryPolicy(
         // An access policy of the aggregate's own decides its owner and space instead; so it does for a dataset of
         // the rows of an aggregate it governs. Without a policy, a bound dataset follows its aggregate's ownership.
         val ownerType = bound ?: type
-        val scope = if (primaryGoverned) {
-            Scope.NONE
+        val rule = if (primaryGoverned) {
+            AccessPredicate.Allowed
         } else {
-            access.scopeOf(ownerType, ownerships.ownershipOf(ownerType), caller.principal)
+            access.defaultRuleOf(ownerType, ownerships.ownershipOf(ownerType), caller.caller)
         }
         val restrictions = buildList {
             (tenants.queryTenantOf(type, caller)?.let(::TenantIdFilter) ?: caller.crossTenant?.filter())?.let(::add)
-            addAll(defaultRule(context, scope).parts())
+            addAll(filterOf(rule, context, dataset).parts())
             context.schema.profile?.defaultScope(context.filter)?.takeUnless { it === MatchAllFilter }?.let(::add)
         }
         return when (restrictions.size) {
@@ -148,29 +154,54 @@ class ScopeQueryPolicy(
     }
 
     /**
-     * The default rule of a caller acting in [scope] ([ScopeAccess]) on [context]'s model: its owner and space are
-     * the snapshot's or the dataset row's ([OwnerIdFilter], [SpaceIdFilter]), and on the events the stream's current
-     * ones, access attributes.
+     * The default rule [rule] ([ScopeAccess]) on [context]'s model: its owner and space are the snapshot's or the
+     * dataset row's ([OwnerIdFilter], [SpaceIdFilter]), and on the events the stream's current ones, access attributes.
      */
-    private fun defaultRule(context: QueryContext<*>, scope: Scope): FilterExpression =
-        AccessFilters.compileWith(ScopeAccess.of(scope)) { comparison ->
-            // The default rule compares the owner and the space alone, each for equality with one value.
-            val value = comparison.values.single() as String
+    private fun filterOf(rule: AccessPredicate, context: QueryContext<*>, dataset: QueryDataset?): FilterExpression =
+        AccessFilters.compileWith(rule) { comparison ->
+            // The default rule compares the owner and the space alone, each for equality with one value, and the owner
+            // for being recorded at all, of a caller that has none.
             val events = context.schema.model == QueryModel.EVENTS
-            if (comparison.attribute == AccessAttribute.OWNER) {
-                if (events) EqualFilter(STREAM_OWNER, value) else OwnerIdFilter(value)
-            } else {
-                if (events) EqualFilter(STREAM_SPACE, value) else SpaceIdFilter(value)
+            val value = comparison.values.singleOrNull() as String?
+            val owner = comparison.attribute == AccessAttribute.OWNER
+            when {
+                value == null -> if (events) STREAM_WITHOUT_OWNER else recordWithoutOwner(dataset, context)
+                events -> EqualFilter(if (owner) STREAM_OWNER else STREAM_SPACE, value)
+                owner -> OwnerIdFilter(value)
+                else -> SpaceIdFilter(value)
             }
         }
+
+    /**
+     * That a snapshot, or a row of [dataset], records no owner. A dataset's storage may write an empty string for none
+     * in a non-nullable owner column (which lacks [QueryCapability.PRESENCE]) or `NULL` in a nullable one, and `""` is
+     * never a real owner ([me.ahoo.wow.api.aggregate.Scope] refuses a blank one). A dataset without an owner column
+     * says nothing of its rows' owners, so it is refused as it is to a caller with one, not read as rows without any.
+     */
+    private fun recordWithoutOwner(dataset: QueryDataset?, context: QueryContext<*>): FilterExpression {
+        if (dataset == null) return IsNullFilter(SNAPSHOT_OWNER)
+        val owner = dataset.scope.owner ?: return OwnerIdFilter("")
+        val supportsPresence = context.schema.field(owner)?.binding(QueryCapability.PRESENCE) != null
+        return if (supportsPresence) {
+            OrFilter(listOf(IsNullFilter(owner), EqualFilter(owner, "")))
+        } else {
+            EqualFilter(owner, "")
+        }
+    }
 
     @InternalWowApi
     companion object {
         /** Before every other policy, so a scope failure is reported first. */
         const val ORDER: Int = Int.MIN_VALUE
 
+        private val SNAPSHOT_OWNER = QueryField(SnapshotFields.OWNER_ID)
+        private val STREAM_ACCESS = QueryField(EventStreamFields.ACCESS)
         private val STREAM_OWNER = QueryField("${EventStreamFields.ACCESS}.${AccessValues.OWNER}")
         private val STREAM_SPACE = QueryField("${EventStreamFields.ACCESS}.${AccessValues.SPACE}")
+
+        /** A stream whose aggregate has no owner now: stamped, since one not stamped yet does not say whose it is. */
+        private val STREAM_WITHOUT_OWNER =
+            AndFilter(listOf(IsNotNullFilter(STREAM_ACCESS), IsNullFilter(STREAM_OWNER)))
     }
 }
 

@@ -119,10 +119,25 @@ class MemoryQueriesDatasetTest {
         SaleRow("s-4", "other", "east", 999L, 4_000L, "carol", "sp-c", "13600136000", "top-secret-4"),
     )
 
+    /** A caller of [tenant] with no owner, whose resolver states that they reach the whole tenant. */
+    private fun staffOf(tenant: String): Caller = Caller.of(tenantId = tenant, tenantLevel = true)
+
+    @Test
+    fun `datasets should hold a caller with no owner to the rows that record none`(): Unit = runBlocking {
+        val queries = memoryQueries {
+            seedSales(rows = defaultSales() + SaleRow("s-5", "acme", "west", 50L, 5_000L))
+        }
+        val guest = Caller.of(tenantId = "acme", subject = "guest")
+        queries.of(guest).datasets<SaleRow>(SALES).list(listQuery { }).toList()
+            .map { it.id }.assert().containsExactly("s-5")
+        queries.of(staffOf("acme")).datasets<SaleRow>(SALES).list(listQuery { }).toList()
+            .map { it.id }.assert().containsExactlyInAnyOrder("s-1", "s-2", "s-3", "s-5")
+    }
+
     @Test
     fun `datasets should expose DatasetQueries with name and dynamic re-decoding`(): Unit = runBlocking {
         val queries = memoryQueries { seedSales() }
-        val acme = queries.of(Caller.of(tenantId = "acme"))
+        val acme = queries.of(staffOf("acme"))
         val typed: DatasetQueries<SaleRow> = acme.datasets(SALES)
         typed.name.assert().isEqualTo(SALES)
         val dynamic: DatasetQueries<ObjectNode> = typed.dynamic()
@@ -134,7 +149,7 @@ class MemoryQueriesDatasetTest {
     fun `datasets should support single, list, stream, paged, cursor, count, and aggregate in memory`(): Unit =
         runBlocking {
             val queries = memoryQueries { seedSales() }
-            val acme = queries.of(Caller.of(tenantId = "acme"))
+            val acme = queries.of(staffOf("acme"))
 
             // Typed and dynamic ObjectNode overloads via DatasetName.
             acme.datasets<SaleRow>(SALES).single(singleQuery { filter { "id" eq "s-2" } })!!.amount
@@ -215,16 +230,16 @@ class MemoryQueriesDatasetTest {
         aliceWrongSpace.datasets<SaleRow>(SALES).list(listQuery { }).toList().assert().isEmpty()
 
         // Cross-tenant isolation vs trusted read.
-        queries.of(Caller.of(tenantId = "other")).datasets<SaleRow>(SALES).list(listQuery { }).toList()
+        queries.of(staffOf("other")).datasets<SaleRow>(SALES).list(listQuery { }).toList()
             .map { it.id }.assert().containsExactly("s-4")
         queries.trusted().datasets<SaleRow>(SALES).count(countQuery { }).count.assert().isEqualTo(4L)
 
         // Tenantless dataset visible to default tenant and trusted, hidden from non-default tenants.
-        val defaultCaller = Caller.of(tenantId = Caller.DEFAULT_TENANT)
+        val defaultCaller = staffOf(Caller.DEFAULT_TENANT)
         queries.of(defaultCaller).datasets<ObjectNode>(GLOBAL_CATALOG).list(listQuery { }).toList()
             .single()["id"].asString().assert().isEqualTo("g-1")
         assertThrows<IllegalArgumentException> {
-            queries.of(Caller.of(tenantId = "acme")).datasets<ObjectNode>(GLOBAL_CATALOG)
+            queries.of(staffOf("acme")).datasets<ObjectNode>(GLOBAL_CATALOG)
         }
     }
 
@@ -249,7 +264,7 @@ class MemoryQueriesDatasetTest {
         }
 
         // Declared DISPLAY masked for caller, revealed for trusted().revealed(); CONFIDENTIAL stays masked.
-        val masked = queries.of(Caller.of(tenantId = "acme")).datasets<SaleRow>(SALES)
+        val masked = queries.of(staffOf("acme")).datasets<SaleRow>(SALES)
             .single(singleQuery { filter { "id" eq "s-1" } })!!
         masked.customerPhone.assert().isEqualTo("*******8000")
         masked.secretNote.assert().isEqualTo("************")
@@ -260,7 +275,7 @@ class MemoryQueriesDatasetTest {
         revealed.secretNote.assert().isEqualTo("************")
 
         // Source lineage protects email even though the dataset declaration omitted sensitive("email", ...).
-        val lineageRow = queries.of(Caller.of(tenantId = "acme"))
+        val lineageRow = queries.of(staffOf("acme"))
             .datasets<ObjectNode>(LINEAGE_SALES)
             .single(singleQuery { filter { "id" eq "l-1" } })!!
         lineageRow["email"].asString().assert().isEqualTo("*****************")
@@ -347,7 +362,7 @@ class MemoryQueriesDatasetTest {
         }
         objectRow.put("region", "mutated")
 
-        val acme = Caller.of(tenantId = "acme")
+        val acme = staffOf("acme")
         queries.of(acme).datasets<SaleRow>(SALES).list(listQuery { }).toList().single().region
             .assert().isEqualTo("south")
         assertThrows<WowProblemException> {
@@ -362,7 +377,7 @@ class MemoryQueriesDatasetTest {
     @Test
     fun `datasets should support empty defaults and non-string storage table fallback`(): Unit = runBlocking {
         val queries = memoryQueries()
-        val acme = Caller.of(tenantId = "acme")
+        val acme = staffOf("acme")
         val emptyDeclared = QueryDataset.of(AggregateType("shop", "empty_one")) {
             tenant("tenantId")
             identity("id")
@@ -444,7 +459,7 @@ class MemoryQueriesDatasetTest {
         val queries = memoryQueries()
         val missing = DatasetName.of("shop", "missing")
         assertThrows<IllegalArgumentException> {
-            queries.of(Caller.of(tenantId = "acme")).datasets<ObjectNode>(missing)
+            queries.of(staffOf("acme")).datasets<ObjectNode>(missing)
         }
         assertThrows<IllegalArgumentException> {
             queries.dataset(SALES, rows = listOf("not-an-object")) {

@@ -124,10 +124,15 @@ class CoSecCallerResolverTest {
     @Test
     fun `a configured role makes the principal a tenant-level caller, without an owner`() {
         val tenantLevel = CoSecCallerResolver(CoSecCallerOptions(tenantRoles = setOf("employee")))
-        callerOf("emma;acme;employee", resolver = tenantLevel)!!.scope.assert().isEqualTo(Scope.NONE)
+        val emma = callerOf("emma;acme;employee", resolver = tenantLevel)!!
+        emma.scope.assert().isEqualTo(Scope.NONE)
+        // The role is what states it: the caller says so itself, for no scope without an owner does (#10304).
+        emma.tenantLevel.assert().isTrue()
         // A role in another space is not the principal's in this request's scope.
         callerOf("emma;acme;employee@s1", resolver = tenantLevel)!!.scope.assert().isEqualTo(Scope("emma"))
-        callerOf("bob;acme;buyer", resolver = tenantLevel)!!.scope.assert().isEqualTo(Scope("bob"))
+        val bob = callerOf("bob;acme;buyer", resolver = tenantLevel)!!
+        bob.scope.assert().isEqualTo(Scope("bob"))
+        bob.tenantLevel.assert().isFalse()
         // Role identifiers are matched verbatim without trimming.
         val padded = tenantLevel.callerOf(handBuilt("emma", roles = listOf(" employee ")))!!
         padded.roles.assert().containsExactly(" employee ")

@@ -19,6 +19,7 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
@@ -221,7 +222,7 @@ abstract class SnapshotSubscriptionFixtures {
 
     protected fun add(id: String, wait: WaitPlan = WaitPlan.SNAPSHOT, requestId: String? = null): Command<Add> {
         val n = sequence.incrementAndGet()
-        return Command("c-$n", requestId ?: "r-$n", counter.type.ref("t", id), Add(), wait = wait)
+        return Command("c-$n", requestId ?: "r-$n", counter.type.ref("t", id), Add(), wait = wait, caller = CLERK)
     }
 
     protected fun ref(id: String) = counter.type.ref("t", id)
@@ -229,6 +230,9 @@ abstract class SnapshotSubscriptionFixtures {
     protected companion object {
         val ALICE = Operator("alice", "t")
         val BOB = Operator("bob", "home", actedElsewhere = true)
+
+        /** Who sends an [add] or a [command]: an employee, who reaches every owner's counter. */
+        val CLERK = Caller.of("t", subject = "clerk", tenantLevel = true)
     }
 
     /** A command of any [body], a lifecycle one included, to counter [id]. */
@@ -239,7 +243,7 @@ abstract class SnapshotSubscriptionFixtures {
         scope: Scope = Scope.NONE,
     ): Command<Any> {
         val n = sequence.incrementAndGet()
-        return Command("c-$n", "r-$n", ref(id), body, scope = scope, wait = wait)
+        return Command("c-$n", "r-$n", ref(id), body, scope = scope, wait = wait, caller = CLERK)
     }
 
     @AfterEach

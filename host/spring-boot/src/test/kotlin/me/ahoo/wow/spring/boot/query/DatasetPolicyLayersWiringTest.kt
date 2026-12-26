@@ -512,7 +512,12 @@ class DatasetPolicyLayersWiringTest {
             .build()
         val callerResolver = CallerResolver { request ->
             val role = request.headers().firstHeader("X-Test-Role") ?: "admin"
-            Caller.of(subject = "user-$role", tenantId = Caller.DEFAULT_TENANT, roles = setOf(role))
+            Caller.of(
+                subject = "user-$role",
+                tenantId = Caller.DEFAULT_TENANT,
+                roles = setOf(role),
+                tenantLevel = true,
+            )
         }
         val gateway = mockk<CommandGateway>(relaxed = true).apply {
             every { tenants } returns TenantPolicy.CALLERS

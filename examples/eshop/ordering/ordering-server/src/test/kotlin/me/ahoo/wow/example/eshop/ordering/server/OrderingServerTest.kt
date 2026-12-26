@@ -123,15 +123,24 @@ class OrderingServerTest {
         // Another buyer's order is not found for it (decision D254 ④).
         read("order-alice", buyer("bob")).assert().isNull()
         read("order-alice", EMPLOYEE).assert().isNotNull()
-        read("order-alice", Caller.ANONYMOUS).assert().isNotNull()
+        // An employee is stated to reach every buyer's; an anonymous caller is not (#10304).
+        read("order-alice", Caller.ANONYMOUS).assert().isNull()
     }
 
     /** Over HTTP: how the development callers read a blank `Wow-User` is the header's own contract. */
     @Test
-    fun `a blank user should be no user, the anonymous caller of the whole tenant`() {
+    fun `a blank user should be no user, the anonymous caller, who reads no buyer's order (#10304)`() {
         submit("order-blank", buyer("alice-blank"))
-        val read = server.http.get("/eshop-ordering/order/order-blank/state", mapOf(DevelopmentHeaders.USER to " "))
-        read.problem.assert().describedAs(read.text).isNull()
+        submit("order-ownerless")
+        fun readAs(user: String, order: String) =
+            server.http.get("/eshop-ordering/order/$order/state", mapOf(DevelopmentHeaders.USER to user))
+
+        val refused = readAs(" ", "order-blank")
+        refused.problem.assert().describedAs(refused.text).isNotNull()
+        refused.problem!!.code.assert().isEqualTo(FrameworkCodes.AGGREGATE_NOT_FOUND)
+        // A user is read as one, and an order nobody owns is an anonymous caller's to read.
+        readAs("erin", "order-blank").let { it.problem.assert().describedAs(it.text).isNull() }
+        readAs(" ", "order-ownerless").let { it.problem.assert().describedAs(it.text).isNull() }
     }
 
     // region numbers
@@ -322,7 +331,8 @@ class OrderingServerTest {
     private fun read(id: String, caller: Caller): Snapshot<OrderStateView>? =
         runBlocking { server.queries(caller).snapshots<OrderStateView>().state(id) }
 
-    private fun order(id: String): OrderStateView = read(id, Caller.ANONYMOUS)!!.state
+    /** The order [id], whoever its buyer is, as an employee reads it. */
+    private fun order(id: String): OrderStateView = read(id, EMPLOYEE)!!.state
 
     private companion object {
         val MUGS = OrderItem("mug", BigDecimal("8.50"), 2)
@@ -330,6 +340,7 @@ class OrderingServerTest {
         val EMPLOYEE = Caller.of(
             subject = "erin",
             attributes = mapOf(Caller.ROLES to listOf("employee")),
+            tenantLevel = true,
         )
 
         // region wait-plan

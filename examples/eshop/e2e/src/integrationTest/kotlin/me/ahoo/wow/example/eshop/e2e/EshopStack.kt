@@ -199,8 +199,9 @@ class EshopStack(
         view(service, path, headers)?.get("state")
 
     /** The owner of the aggregate at [path] of [service] (decision D189), or null when it has none. */
-    fun ownerOf(service: EshopService, path: String): String? =
-        checkNotNull(view(service, path)) { "No state at $path." }["ownerId"]?.takeUnless { it.isNull }?.asString()
+    fun ownerOf(service: EshopService, path: String, headers: Map<String, String> = EMPLOYEE): String? =
+        checkNotNull(view(service, path, headers)) { "No state at $path." }["ownerId"]?.takeUnless { it.isNull }
+            ?.asString()
 
     private fun view(service: EshopService, path: String, headers: Map<String, String> = emptyMap()): JsonNode? {
         val answer = service.get(path, headers)
@@ -209,18 +210,18 @@ class EshopStack(
         return json.readTree(answer.body)
     }
 
-    fun order(id: String): JsonNode? = state(anyOrdering, "/eshop-ordering/order/$id/state")
+    fun order(id: String): JsonNode? = state(anyOrdering, "/eshop-ordering/order/$id/state", EMPLOYEE)
 
     fun orderStatus(id: String): String? = order(id)?.get("status")?.asString()
 
-    fun payment(id: String): JsonNode? = state(payment, "/eshop-payment/payment/$id/state")
+    fun payment(id: String): JsonNode? = state(payment, "/eshop-payment/payment/$id/state", EMPLOYEE)
 
     fun stock(product: String): JsonNode =
         checkNotNull(state(inventory, "/eshop-inventory/stock/$product/state")) { "No stock of $product." }
 
     /** The names of the events of the aggregate at [path] of [service], in commit order (`…/state/trace`). */
-    fun events(service: EshopService, path: String): List<String> {
-        val answer = service.get("$path/state/trace")
+    fun events(service: EshopService, path: String, headers: Map<String, String> = EMPLOYEE): List<String> {
+        val answer = service.get("$path/state/trace", headers)
         check(answer.status == OK) { "GET $path/state/trace answered ${answer.status}: ${answer.body}" }
         return json.readTree(answer.body)["commits"].values().flatMap { commit ->
             commit["events"].values().map { it["name"].asString() }

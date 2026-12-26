@@ -43,7 +43,7 @@ class AccessResolveClientDigestTest {
             .map { it.name }
             .toSet()
         callerFields.assert().isEqualTo(
-            setOf("tenantId", "scope", "subject", "crossScope", "attributes", "service"),
+            setOf("tenantId", "scope", "subject", "crossScope", "attributes", "service", "tenantLevel"),
         )
 
         val scopeFields = Scope::class.java.declaredFields
@@ -275,6 +275,7 @@ class AccessResolveClientDigestTest {
         "subject with crossScope true" to Caller.of(tenantId = "t", subject = "s", crossScope = true),
         "subject with service false" to Caller.of(tenantId = "t", subject = "s", service = false),
         "subject with service true" to Caller.of(tenantId = "t", subject = "s", service = true),
+        "subject with tenantLevel true" to Caller.of(tenantId = "t", subject = "s", tenantLevel = true),
         "subject with embedded attr framing" to Caller.of(tenantId = "t", subject = "s\u0000false\u0000false\u0001k=v"),
         "subject plus explicit attr" to Caller.of(
             tenantId = "t",

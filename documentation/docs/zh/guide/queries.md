@@ -82,7 +82,7 @@ streamed.assert().containsExactlyInAnyOrderElementsOf(filed)
 
 查询准入会自动对每条查询强制执行授权与数据隔离：
 
-- **默认作用域**：自动追加调用方的租户条件；调用方有所有者或空间时，`Ownership.OWNER` 聚合追加 `ownerId`，所有聚合追加 `spaceId`（[谁能读取它](./ownership#who-reads-it)）。
+- **默认作用域**：自动追加调用方的租户条件；调用方有所有者或空间时，`Ownership.OWNER` 聚合追加 `ownerId`，所有聚合追加 `spaceId`。没有所有者、又不是租户级的调用方，只读到不记录所有者的行（[谁能读取它](./ownership#who-reads-it)）。
 - **访问策略**：若聚合配置了 `AccessPolicy`，则将其 `read` 谓词直接下推为存储查询条件，替代默认所有者/空间过滤（[策略在哪里生效](./ownership#where-a-policy-applies)）。
 - **读取授权器**：`ReadAuthorizer` Bean 最先执行，按角色限制整张模型的访问（`403 wow.auth.forbidden`）。
 - **已删除聚合**：默认过滤，需显式指定 `DeletionState.ALL` 或 `DELETED` 才会包含。

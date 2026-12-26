@@ -128,7 +128,7 @@ class EventQueryGatewaysTest {
     )
 
     private val untimed = gateway()
-    private val inProcess = QueryCaller(Caller(tenantId = TENANT), entry = QueryEntry.IN_PROCESS)
+    private val inProcess = QueryCaller(Caller(tenantId = TENANT, tenantLevel = true), entry = QueryEntry.IN_PROCESS)
 
     private fun of(vararg conditions: FilterExpression): FilterExpression =
         AndFilter(listOf(AggregateIdFilter("c-1")) + conditions)
@@ -152,7 +152,10 @@ class EventQueryGatewaysTest {
     @Test
     fun `a query across the aggregates of the tenant reads them all`() {
         runBlocking { untimed.count(CountQuery(MatchAllFilter), inProcess) }.count.assert().isEqualTo(4)
-        versions(MatchAllFilter, caller = QueryCaller(Caller(tenantId = "other"))).assert().isEmpty()
+        val other = QueryCaller(Caller(tenantId = "other", tenantLevel = true))
+        versions(MatchAllFilter, caller = other).assert().isEmpty()
+        // A caller with no owner that states no tenant level reads no stream of an owner's aggregate.
+        versions(MatchAllFilter, caller = QueryCaller(Caller(tenantId = TENANT))).assert().isEmpty()
     }
 
     @Test
@@ -180,7 +183,7 @@ class EventQueryGatewaysTest {
         }
         paged(TotalMode.BOUNDED).total.assert().isEqualTo(3)
         val tight = gateway(QueryEntryPolicy(http = QueryBudget(QueryBudget.HTTP_LABEL, countLimit = 1)))
-        val http = QueryCaller(Caller(tenantId = TENANT), entry = QueryEntry.HTTP)
+        val http = QueryCaller(Caller(tenantId = TENANT, tenantLevel = true), entry = QueryEntry.HTTP)
         paged(TotalMode.BOUNDED, tight, http).let {
             it.total.assert().isEqualTo(1)
             it.exact.assert().isFalse()

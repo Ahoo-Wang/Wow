@@ -223,14 +223,34 @@ class CommandReachTest {
         reach.writes(noScope).assert().isFalse()
         reach.retries(stream(null), Scope("bob", "s1"), codec).assert().isFalse()
 
-        // Scope.NONE reaches any scope; space-only or owner-only checks only the specified field.
-        val tenantWide = CommandReach(model, null, command(Caller.of("acme", scope = Scope.NONE, subject = "admin")))
+        // A tenant-level caller without a space reaches any scope; in a space, that space's alone.
+        val admin = Caller.of("acme", scope = Scope.NONE, subject = "admin", tenantLevel = true)
+        val tenantWide = CommandReach(model, null, command(admin))
         tenantWide.writes(match).assert().isTrue()
         tenantWide.reads(noScope).assert().isTrue()
 
-        val spaceCaller = Caller.of("acme", scope = Scope(spaceId = "s1"), subject = "s")
+        val spaceCaller = Caller.of("acme", scope = Scope(spaceId = "s1"), subject = "s", tenantLevel = true)
         val spaceOnly = CommandReach(model, null, command(spaceCaller))
         spaceOnly.writes(wrongOwner).assert().isTrue()
         spaceOnly.writes(wrongSpace).assert().isFalse()
+    }
+
+    @Test
+    fun `without a policy, a caller with no owner that is not tenant-level reaches what records no owner (#10304)`() {
+        val owned = CachedState(Shelf("s-1"), 1, Scope("alice", "s1"))
+        val ownerless = CachedState(Shelf("s-1"), 1, Scope(spaceId = "s1"))
+        // One of a guest in no space, one of a guest in the shelf's space, and one a producer wrote without a caller.
+        val guest = Caller.of("acme", subject = "guest")
+        val inSpace = Caller.of("acme", scope = Scope(spaceId = "s1"), subject = "guest")
+        listOf(guest, inSpace, null).forEach { caller ->
+            val reach = CommandReach(model, null, command(caller))
+            reach.writes(owned).assert().describedAs("$caller").isFalse()
+            reach.reads(owned).assert().describedAs("$caller").isFalse()
+            reach.retries(stream(null), owned.scope, codec).assert().describedAs("$caller").isFalse()
+            reach.writes(ownerless).assert().describedAs("$caller").isTrue()
+            reach.reads(ownerless).assert().describedAs("$caller").isTrue()
+        }
+        // A command the server derived is its own, whatever its caller.
+        CommandReach(model, null, command(null, Causation("c-0", "c-0"))).writes(owned).assert().isTrue()
     }
 }

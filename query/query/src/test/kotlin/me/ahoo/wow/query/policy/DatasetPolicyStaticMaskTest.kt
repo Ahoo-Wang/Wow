@@ -60,7 +60,7 @@ import tools.jackson.databind.node.ObjectNode
  */
 class DatasetPolicyStaticMaskTest {
     private val name = AggregateType("crm", "customers")
-    private val ann = QueryCaller.of(Caller.of(subject = "ann", tenantId = "t1"))
+    private val ann = QueryCaller.of(Caller.of(subject = "ann", tenantId = "t1", tenantLevel = true))
 
     private val dataset = QueryDataset.of(name) {
         tenant("tenant_id")

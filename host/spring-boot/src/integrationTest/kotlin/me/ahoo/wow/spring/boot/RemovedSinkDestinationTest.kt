@@ -20,6 +20,7 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.wire.DevelopmentHeaders
 import me.ahoo.wow.runtime.node.pauses
 import me.ahoo.wow.spi.sink.SinkCheckpoints
 import me.ahoo.wow.spi.sink.SinkDestinationRemovedException
@@ -157,10 +158,10 @@ class RemovedSinkDestinationTest {
         try {
             startHost(*clickHouse(config), sources = CH_SOURCES).use { host ->
                 repeat(3) { host.openWith(deposits = 0) }
-                eventually("3 accounts") { host.post(ACCOUNTS, COUNT).counted() == 3L }
+                eventually("3 accounts") { host.accounts().counted() == 3L }
                 host.openWith(deposits = 0)
-                eventually("4 accounts") { host.post(ACCOUNTS, COUNT).counted() == 4L }
-                host.post(ACCOUNTS, COUNT).let { answer ->
+                eventually("4 accounts") { host.accounts().counted() == 4L }
+                host.accounts().let { answer ->
                     answer.status.assert().isEqualTo(200)
                     answer.counted().assert().isEqualTo(4L)
                 }
@@ -175,13 +176,13 @@ class RemovedSinkDestinationTest {
         try {
             val processor = startHost(*clickHouse(config), sources = CH_SOURCES).use { host ->
                 repeat(3) { host.openWith(deposits = 0) }
-                eventually("3 accounts") { host.post(ACCOUNTS, COUNT).counted() == 3L }
+                eventually("3 accounts") { host.accounts().counted() == 3L }
                 val processor = host.awaitSinkCheckpoint(CLICKHOUSE)
 
                 removal.forEach(::execute)
 
                 // Immediately after drop (even while metadata TTL has not expired): dataset answers 409.
-                host.post(ACCOUNTS, COUNT).assertUnavailable()
+                host.accounts().assertUnavailable()
 
                 // 4th commit pauses the sink with SinkDestinationRemovedException and never recreates _state.
                 host.openWith(deposits = 0)
@@ -189,7 +190,7 @@ class RemovedSinkDestinationTest {
                     host.isSubscriptionPaused("$processor.${ACCOUNT.name}")
                 }
                 exists("bank__account__state").assert().isFalse()
-                host.post(ACCOUNTS, COUNT).assertUnavailable()
+                host.accounts().assertUnavailable()
                 host.get("/actuator/health").body.toString().assert().contains(REMOVED_CLASS)
                 processor
             }
@@ -200,7 +201,7 @@ class RemovedSinkDestinationTest {
                     host.isSubscriptionPaused("$processor.${ACCOUNT.name}")
                 }
                 exists("bank__account__state").assert().isFalse()
-                host.post(ACCOUNTS, COUNT).assertUnavailable()
+                host.accounts().assertUnavailable()
                 host.get("/actuator/health").body.toString().assert().contains(REMOVED_CLASS)
             }
         } finally {
@@ -253,6 +254,9 @@ class RemovedSinkDestinationTest {
         answer.status.assert().isEqualTo(200)
         return answer.body!!["list"].values().map { it["version"].asInt() }.sorted()
     }
+
+    /** The accounts the dataset counts for a user without an owner, as a dataset without an owner column takes. */
+    private fun Host.accounts(): Answer = post(ACCOUNTS, COUNT, mapOf(DevelopmentHeaders.USER to "clerk"))
 
     private fun Host.es(): Rest5Client = context.getBean(Rest5Client::class.java)
 

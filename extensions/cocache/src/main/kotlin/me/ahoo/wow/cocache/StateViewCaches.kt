@@ -427,9 +427,10 @@ internal class StateViewLoader(
     private fun unavailable(keys: Collection<StateKey>, reason: String, cause: Throwable) =
         StateViewUnavailableException(keys, "The states $keys of $type cannot be read: $reason.", cause)
 
+    /** The queries of the whole tenant [tenantId], which an API that pins no tenant answers a tenant-level caller. */
     private fun queriesOf(tenantId: String): Queries = when (val api = queries()) {
         is TenantQueryApi -> api.tenant(tenantId)
-        else -> api.of(Caller.of(tenantId = tenantId))
+        else -> api.of(Caller.of(tenantId = tenantId, tenantLevel = true))
     }
 
     override fun toString(): String = "StateViewLoader($type)"

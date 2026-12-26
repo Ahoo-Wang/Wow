@@ -137,7 +137,7 @@ class RevealedQueriesTest {
             // Trusted code that does not ask, and a caller, read every sensitive value masked.
             api.trusted().snapshots<CustomerState>().all().first()
                 .assert().isEqualTo(CustomerState("Ann", "138****5678", "[redacted]", "******"))
-            api.of(Caller.of(tenantId = "acme")).snapshots<CustomerState>().all().single()
+            api.of(Caller.of(tenantId = "acme", tenantLevel = true)).snapshots<CustomerState>().all().single()
                 .assert().isEqualTo(CustomerState("Ann", "138****5678", "[redacted]", "******"))
             asked.assert().contains("a@b.c")
         }

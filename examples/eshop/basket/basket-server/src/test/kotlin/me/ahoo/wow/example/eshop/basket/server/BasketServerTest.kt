@@ -118,10 +118,10 @@ class BasketServerTest {
     }
 
     @Test
-    fun `an employee should read every buyer's basket by its id, and the anonymous caller too`() {
+    fun `an employee should read every buyer's basket by its id, and the anonymous caller none (#10304)`() {
         runBlocking { server.commands(buyer("erin-buyer")).wait(AddBasketItem("mug", BigDecimal("8.50"), 1)) }
         basket("erin-buyer", EMPLOYEE).assert().isNotNull()
-        basket("erin-buyer", Caller.ANONYMOUS).assert().isNotNull()
+        basket("erin-buyer", Caller.ANONYMOUS).assert().isNull()
         // Another buyer's basket is not found for it: what a caller may not see is not found (decision D254 ④).
         basket("erin-buyer", buyer("dave")).assert().isNull()
     }
@@ -143,6 +143,7 @@ class BasketServerTest {
         val EMPLOYEE = Caller.of(
             subject = "erin",
             attributes = mapOf(Caller.ROLES to listOf("employee")),
+            tenantLevel = true,
         )
 
         /** The buyer [id]: the user, and the owner of what it creates. */

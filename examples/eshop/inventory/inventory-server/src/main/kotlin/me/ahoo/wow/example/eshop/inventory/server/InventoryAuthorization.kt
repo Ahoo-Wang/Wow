@@ -49,7 +49,7 @@ class InventoryAuthorization {
             caller.subject == null && !development.active ->
                 Authorization.Denied.of("Only an employee changes the stock; sign in to ${action.type.name}.")
 
-            caller.service || caller.scope.ownerId == null -> Authorization.Allowed
+            caller.service || caller.tenantLevel || caller.subject == null -> Authorization.Allowed
             else -> Authorization.Denied.of(
                 "Only an employee changes the stock; ${caller.subject} may not ${action.type.name}."
             )

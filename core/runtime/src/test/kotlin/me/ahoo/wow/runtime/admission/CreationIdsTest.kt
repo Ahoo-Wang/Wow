@@ -79,14 +79,19 @@ class CreationIdsTest {
     fun `a request that committed keeps its id within its scope, any other draws a new one`(): Unit = runBlocking {
         committed("r-1", "o-1", Scope("alice", "s-1"))
         checkNotNull(creations.idOf(type, "t", "r-1", Scope("alice", "s-1"))).assert().isEqualTo("o-1")
-        checkNotNull(creations.idOf(type, "t", "r-1")).assert().isEqualTo("o-1")
+        checkNotNull(creations.idOf(type, "t", "r-1", wholeTenant = true)).assert().isEqualTo("o-1")
         drawn.assert().isEqualTo(0)
         checkNotNull(creations.idOf(type, "t", "r-1", Scope("bob", "s-1"))).assert().isEqualTo("order-n1")
         checkNotNull(creations.idOf(type, "t", "r-1", Scope("alice", "s-2"))).assert().isEqualTo("order-n2")
         // An aggregate of its tenant checks the space alone (decision D189).
         checkNotNull(creations.idOf(type, "t", "r-1", Scope("bob", "s-1"), Ownership.TENANT)).assert().isEqualTo("o-1")
+        checkNotNull(creations.idOf(type, "t", "r-1", ownership = Ownership.TENANT)).assert().isEqualTo("o-1")
         checkNotNull(creations.idOf(type, "t", "r-2")).assert().isEqualTo("order-n3")
         checkNotNull(creations.idOf(type, "other", "r-1")).assert().isEqualTo("order-n4")
+        // With no owner and no tenant level, an owner's stream is another scope's too (#10304).
+        checkNotNull(creations.idOf(type, "t", "r-1")).assert().isEqualTo("order-n5")
+        committed("r-3", "o-3", Scope(spaceId = "s-1"))
+        checkNotNull(creations.idOf(type, "t", "r-3")).assert().isEqualTo("o-3")
     }
 
     @Test

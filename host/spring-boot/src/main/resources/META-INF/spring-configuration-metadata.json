@@ -44,7 +44,7 @@
   }, {
     "name" : "wow.cosec.tenant-level",
     "type" : "me.ahoo.wow.spring.boot.security.CoSecProperties$Principals",
-    "description" : "The tenant-level callers, who read and write every aggregate of their tenant.",
+    "description" : "The tenant-level callers, by CoSec role: a principal with one of them acts without an owner and reaches every aggregate of its tenant. Nothing else states it.",
     "sourceType" : "me.ahoo.wow.spring.boot.security.CoSecProperties"
   }, {
     "name" : "wow.elasticsearch",

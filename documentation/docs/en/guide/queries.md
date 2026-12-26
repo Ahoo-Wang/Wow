@@ -82,7 +82,7 @@ Streams close cleanly with `{"reason":"complete","resumable":false}` or after `w
 
 Query admission enforces authorization and isolation automatically on every query:
 
-- **Default scope:** filters by the caller's tenant, plus `ownerId` (on `Ownership.OWNER` aggregates) and `spaceId` (on all aggregates) whenever the caller carries them ([Who reads it](./ownership#who-reads-it)).
+- **Default scope:** filters by the caller's tenant, plus `ownerId` (on `Ownership.OWNER` aggregates) and `spaceId` (on all aggregates) whenever the caller carries them. A caller with no owner that is not tenant-level reads only the rows that record no owner ([Who reads it](./ownership#who-reads-it)).
 - **Access policy:** replaces the default owner/space filter with the aggregate's `AccessPolicy.read` predicate pushed directly into the store query ([Where a policy applies](./ownership#where-a-policy-applies)).
 - **Read authorizers:** `ReadAuthorizer` beans run first to restrict whole models by role (`403 wow.auth.forbidden`).
 - **Deleted aggregates:** excluded by default unless the query explicitly asks for `DeletionState.ALL` or `DELETED`.

@@ -57,6 +57,7 @@ import me.ahoo.wow.spi.store.Store
 import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spi.wait.WaitContext
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -189,7 +190,9 @@ class RuntimeValuesTest {
         valueSemantics(request, CallRequest(true, TargetScope.of("t-2", Scope("bob"))), CallRequest())
         CallRequest(frameworkRequestId = true).assert().isNotEqualTo(CallRequest())
         request.toString().assert()
-            .isEqualTo("CallRequest(crossScope=true, target=${request.target}, frameworkRequestId=false)")
+            .isEqualTo(
+                "CallRequest(crossScope=true, target=${request.target}, frameworkRequestId=false, tenantLevel=false)",
+            )
         val wait = WaitContext("w-1", Origin("basket", "n-1"), listOf(Hop.committed("shop")), 1L)
         val facts = mapOf("app_id" to "console")
         fun called(wait: WaitContext?) = CallContext(
@@ -239,6 +242,35 @@ class RuntimeValuesTest {
             )
         CallHeaders.parse(CallHeaders.format(ownScope)).request!!.target.assert()
             .isEqualTo(TargetScope.of("t-2", Scope("alice")))
+    }
+
+    @Test
+    fun `a call's root states its caller's tenant level, with an operator or without, never with an owner (#10304)`() {
+        val billing = Caller.ofService("billing", "t-1")
+        val stated = CallRequest(tenantLevel = true)
+        stated.assert().isNotEqualTo(CallRequest())
+        fun root(scope: Scope, operator: Operator?, request: CallRequest = stated) =
+            CallContext("c", "t-1", scope, null, operator, request = request)
+
+        val clerk = root(Scope.NONE, Operator("clerk", "t-1"))
+        clerk.callerOf(billing).assert().isEqualTo(Caller.of("t-1", subject = "clerk", tenantLevel = true))
+        CallHeaders.parse(CallHeaders.format(clerk)).assert().isEqualTo(clerk)
+        // A command a timer fired records a caller of no subject that reaches the tenant: its root names no operator.
+        val fired = root(Scope(spaceId = "north"), operator = null)
+        val recorded = fired.callerOf(billing)
+        recorded.assert().isEqualTo(Caller.of("t-1", Scope(spaceId = "north"), tenantLevel = true))
+        recorded.subject.assert().isNull()
+        recorded.reachesWholeTenant().assert().isTrue()
+        CallHeaders.parse(CallHeaders.format(fired)).assert().isEqualTo(fired)
+        // One that does not state it reaches no whole tenant, with an operator or without.
+        listOf(Operator("guest", "t-1"), null).forEach { operator ->
+            root(Scope.NONE, operator, CallRequest()).callerOf(billing).reachesWholeTenant().assert().isFalse()
+        }
+        // An owner rules it out.
+        listOf(Operator("alice", "t-1"), null).forEach { operator ->
+            assertThrows<IllegalArgumentException> { root(Scope("alice"), operator) }.message.assert()
+                .isEqualTo("A call's root that names an owner is not tenant-level.")
+        }
     }
 
     @Test

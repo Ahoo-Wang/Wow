@@ -182,12 +182,14 @@ fun interface CommandAuthorizer {
         /**
          * An authorizer that decides Wow's operational commands ([CommandAction.isOperational], including
          * [me.ahoo.wow.api.schedule.ScheduleJobs.RUN_JOB] and [me.ahoo.wow.api.schedule.Schedules.FIRE_TIMER]) by
-         * allowing authenticated tenant-level callers — those whose [Caller.subject] is non-null and whose
-         * [Caller.scope] has no [Scope.ownerId] — while denying anonymous or owner-scoped callers with [deniedMessage],
-         * and having no objection to non-operational actions (#9275).
+         * allowing authenticated callers that reach their whole tenant — those with a [Caller.subject] whose own scope
+         * names no owner and whose resolver states them [tenant-level][Caller.tenantLevel], or that may act across scopes
+         * — while denying every other caller with [deniedMessage], and having no objection to non-operational actions
+         * (#9275).
          *
          * Owner-scoped callers (such as end-users or buyers acting only on their own aggregates) are denied even when
-         * authenticated. As with [operational], a service identity ([Caller.service]) is not asked about.
+         * authenticated, and so is a caller with no owner whose resolver states nothing (#10304). As with [operational],
+         * a service identity ([Caller.service]) is not asked about.
          */
         @JvmStatic
         @JvmOverloads
@@ -196,7 +198,7 @@ fun interface CommandAuthorizer {
                 "Operational command ${action.type.name} requires an authenticated tenant-level caller."
             },
         ): CommandAuthorizer = operational { caller, action ->
-            if (caller.subject != null && caller.scope.ownerId == null) {
+            if (caller.subject != null && caller.reachesWholeTenant()) {
                 Authorization.Allowed
             } else {
                 Authorization.Denied.of(deniedMessage(action))

@@ -31,6 +31,7 @@ import me.ahoo.wow.kernel.AggregateOwnFailure
 import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.RefusedCommand
 import me.ahoo.wow.kernel.isDerived
+import me.ahoo.wow.kernel.reachesWholeTenant
 import me.ahoo.wow.runtime.wait.KnownAnswer
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.RequestLookup
@@ -117,7 +118,14 @@ internal class RefusalProofs(private val creations: CreationIds) {
                 }
             }
             val id = findOrUnknown {
-                creations.idOf(ref.type, ref.tenantId, command.requestId, command.scope, model.ownership)
+                creations.idOf(
+                    ref.type,
+                    ref.tenantId,
+                    command.requestId,
+                    command.scope,
+                    model.ownership,
+                    command.reachesWholeTenant,
+                )
             }
             if (id == null) {
                 return knownRefusal(command, ref, body, function)

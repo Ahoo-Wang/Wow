@@ -244,7 +244,7 @@ fun onCommand(command: ConfirmOrderStock, paymentPolicy: PaymentPolicy, scope: D
 
 Take `QueryApi` (or `NodeQueryApi` for trusted cross-tenant reads) from `me.ahoo.wow.api.read` as a service parameter when a decision must check another aggregate's snapshot. Prefer passing known facts in the command (via a `CommandTransformer` or saga) when possible, because reads re-run on conflict retries and snapshots follow the log asynchronously.
 
-Read as `scope.command.recordedCaller` (the command's tenant, scope, and operator — deterministic across retries and topic deliveries, with no roles/claims):
+Read as `scope.command.recordedCaller` (the command's tenant, the caller's acting scope — or the command's scope when no caller is attached — and operator; deterministic across retries and topic deliveries, with no roles/claims). Even on an `Ownership.TENANT` aggregate (whose command scope drops the owner) or an `AggregateIdSource.OWNER` aggregate (whose command scope records the aggregate's id), `recordedCaller` preserves the caller's own acting scope and tenant-level statement. With no owner in that scope, it reads the whole tenant only when the caller reaches the whole tenant, or when no caller is attached and a commit derived the command; otherwise it reads only what records no owner:
 
 <!-- sample: fragment -->
 

@@ -68,6 +68,7 @@ Default target: `id = "aggregate-1"` in `tenantId = "(0)"` (or `caller`'s tenant
 - **Manifest schema compliance:** when the module's completed Manifest is on the test classpath, validates every committed state/event against its schema and verifies no `@Sensitive` value leaks outside marked paths.
 - **`@WowTestDsl` receiver scoping:** inner blocks cannot implicitly access outer receivers (use `val` bindings or `this@whenEvent`). Inside `expectEvent<E> { }`, event fields shadow test-class properties of the same name.
 - **Timer simulation:** follows node defaults (`wow.timers.max-attempts = 10`, backoff, `FIRED` for cross-context targets, skips admission validators/tenant refusals; same-context cross-aggregate timers fail by name — assert with `expectScheduled` and test the target in its own spec).
+- **Callers with no owner:** a command sent without a caller, or with one that has no owner, reaches only an aggregate that records no owner, as on a node. For a member of staff, give `Caller.of(..., tenantLevel = true)`.
 - **Admission & timeout boundaries:** `aggregateSpec` does **not** run Bean Validation (`@Positive`, `@NotBlank`), `\u0000` body checks, reserved `Wow-*` header checks, command JSON round-trips, anonymous-tenant defaults, or `wow.executor.decide-timeout` (use JUnit `@Timeout` for potentially hanging decides, Hibernate Validator with `ParameterMessageInterpolator` for unit constraint tests, or `wowServer` in service tests).
 
 ## `sagaSpec`, `projectionSpec`, and `reactorSpec`
