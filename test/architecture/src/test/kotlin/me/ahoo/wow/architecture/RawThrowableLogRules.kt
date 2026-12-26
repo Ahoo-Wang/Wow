@@ -121,7 +121,6 @@ object RawThrowableLogRules {
         "core/runtime/src/main/kotlin/me/ahoo/wow/runtime/wait/RelayedSends.kt" to 2,
         "core/runtime/src/main/kotlin/me/ahoo/wow/runtime/wait/WaitCoordinator.kt" to 2,
         "core/spi/src/main/kotlin/me/ahoo/wow/spi/observation/CompositeObserver.kt" to 1,
-        "edge/http/src/main/kotlin/me/ahoo/wow/http/PeerReadRoutes.kt" to 1,
         "edge/http/src/main/kotlin/me/ahoo/wow/http/internal/HttpSignalSender.kt" to 1,
         "edge/http/src/main/kotlin/me/ahoo/wow/http/internal/NodeOriginResolver.kt" to 2,
         "extensions/cocache/src/main/kotlin/me/ahoo/wow/cocache/StateViewCaches.kt" to 2,

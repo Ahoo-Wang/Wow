@@ -75,7 +75,6 @@ class AccessResolveClientTest {
                 "aggregate":"docs.document",
                 "authorized":true,
                 "predicate":{"type":"comparison","attribute":"department","valueType":"string","operator":"equal","values":["sales"]},
-                "policyVersion":"v1",
                 "ttlSeconds":20
             }]}"""
         }
@@ -140,7 +139,6 @@ class AccessResolveClientTest {
                 "aggregate":"docs.document",
                 "authorized":true,
                 "predicate":{"type":"allowed"},
-                "policyVersion":"v1",
                 "ttlSeconds":0
             }]}"""
         }
@@ -167,7 +165,6 @@ class AccessResolveClientTest {
                 "aggregate":"docs.document",
                 "authorized":true,
                 "predicate":{"type":"allowed"},
-                "policyVersion":"v1",
                 "ttlSeconds":15
             }]}"""
         }
@@ -252,7 +249,6 @@ class AccessResolveClientTest {
                     identityHeaders = { mapOf("CoSec-Identity" to "token") },
                 )
                 client.resolve(alice, emptyList()).assert().isEmpty()
-                client.invalidateAll()
 
                 val req = AccessResolveRequest.of(document, "LIST")
                 assertThrows<AccessResolveException> { client.resolve(alice, listOf(req)) }
@@ -280,10 +276,9 @@ class AccessResolveClientTest {
 
                 listOf(
                     """{"results":[{"aggregate":"bad","authorized":true}]}""",
-                    """{"results":[{"authorized":true,"policyVersion":"v1","ttlSeconds":10}]}""",
-                    """{"results":[{"aggregate":"docs.document","policyVersion":"v1","ttlSeconds":10}]}""",
-                    """{"results":[{"aggregate":"docs.document","authorized":true,"predicate":{"type":"allowed"},"ttlSeconds":10}]}""",
-                    """{"results":[{"aggregate":"docs.document","authorized":true,"predicate":{"type":"allowed"},"policyVersion":"v1"}]}""",
+                    """{"results":[{"authorized":true,"ttlSeconds":10}]}""",
+                    """{"results":[{"aggregate":"docs.document","ttlSeconds":10}]}""",
+                    """{"results":[{"aggregate":"docs.document","authorized":true,"predicate":{"type":"allowed"}}]}""",
                 ).forEach { invalid ->
                     bodyToReturn.set(invalid)
                     assertThrows<AccessResolveException> { client.resolve(alice, listOf(req)) }
@@ -305,7 +300,6 @@ class AccessResolveClientTest {
                 "aggregate":"docs.document",
                 "authorized":true,
                 "predicate":{"type":"allowed"},
-                "policyVersion":"v1",
                 "ttlSeconds":20
             }]}"""
         }
@@ -360,7 +354,6 @@ class AccessResolveClientTest {
             authorized = false,
             denyCode = "custom.deny",
             predicate = null,
-            policyVersion = "v1",
             ttlSeconds = 10,
         )
         val res2 = AccessResolveResult.of(
@@ -368,20 +361,19 @@ class AccessResolveClientTest {
             authorized = false,
             denyCode = "custom.deny",
             predicate = null,
-            policyVersion = "v1",
             ttlSeconds = 10,
         )
         res1.assert().isEqualTo(res2)
         res1.hashCode().assert().isEqualTo(res2.hashCode())
         res1.toString().assert().isNotBlank()
         assertThrows<IllegalArgumentException> {
-            AccessResolveResult.of(document, true, null, null, "v1", 10)
+            AccessResolveResult.of(document, true, null, null, 10)
         }
         assertThrows<IllegalArgumentException> {
-            AccessResolveResult.of(document, false, "denied", AccessPredicate.Allowed, "v1", 10)
+            AccessResolveResult.of(document, false, "denied", AccessPredicate.Allowed, 10)
         }
         assertThrows<IllegalArgumentException> {
-            AccessResolveResult.of(document, true, "err", AccessPredicate.Allowed, "v1", 10)
+            AccessResolveResult.of(document, true, "err", AccessPredicate.Allowed, 10)
         }
     }
 
@@ -396,7 +388,6 @@ class AccessResolveClientTest {
                     "aggregate":"crm.customer",
                     "authorized":true,
                     "predicate":{"type":"allowed"},
-                    "policyVersion":"v1",
                     "ttlSeconds":0
                 }]}"""
             }
@@ -406,7 +397,6 @@ class AccessResolveClientTest {
                     "aggregate":"crm.customer",
                     "authorized":true,
                     "predicate":{"type":"allowed"},
-                    "policyVersion":"v1",
                     "ttlSeconds":0
                 }]}"""
             }
@@ -664,7 +654,6 @@ class AccessResolveClientTest {
                     "aggregate":"docs.document",
                     "authorized":true,
                     "predicate":{"type":"allowed"},
-                    "policyVersion":"v1",
                     "ttlSeconds":20
                 }]}"""
             }

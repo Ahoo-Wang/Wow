@@ -16,13 +16,11 @@ package me.ahoo.wow.http.problem
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.result.CommandResult
-import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.http.HttpJson
 import me.ahoo.wow.http.problemBytesResponse
 import me.ahoo.wow.manifest.FrameworkErrors
-import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.causesOf
 import org.springframework.core.io.buffer.DataBufferLimitException
 import org.springframework.http.HttpHeaders
@@ -228,29 +226,6 @@ class Problem @InternalWowApi constructor(
         /** A problem that is the HTTP [status] alone. */
         fun ofStatus(status: HttpStatus, detail: String? = null): Problem =
             Problem(status.value(), status.reasonPhrase, detail, null)
-
-        /**
-         * The problem a route answers an unexpected [failure] with: a store that is unavailable
-         * is 503 `wow.storage.unavailable` with `Retry-After`, a body larger than the codecs take is 413, and anything
-         * else a 500 that says nothing of its cause, which the route logs. Never Spring's bare error page.
-         */
-        fun ofFailure(failure: Throwable): Problem {
-            if (causesOf(failure).any { it is StorageUnavailableException }) {
-                val retryAfter = storageBusyRetryAfter(failure)
-                // The code's title, the same for every occurrence (RFC 9457), never the status's reason phrase.
-                return Problem(
-                    HttpStatus.SERVICE_UNAVAILABLE.value(),
-                    FrameworkErrors.TITLES.getValue(FrameworkCodes.STORAGE_UNAVAILABLE),
-                    STORAGE_UNAVAILABLE,
-                    FrameworkCodes.STORAGE_UNAVAILABLE,
-                    retryAfter = retryAfter,
-                )
-            }
-            return tooLargeProblem(failure)
-                ?: ofStatus(HttpStatus.INTERNAL_SERVER_ERROR, "The request failed with an unexpected error.")
-        }
-
-        private const val STORAGE_UNAVAILABLE: String = "The storage is unavailable."
     }
 }
 

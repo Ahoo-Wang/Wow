@@ -105,11 +105,9 @@ class AccessResolveResult @InternalWowApi constructor(
     val authorized: Boolean,
     val denyCode: String? = null,
     val predicate: AccessPredicate? = null,
-    val policyVersion: String,
     val ttlSeconds: Int,
 ) {
     init {
-        require(policyVersion.isNotBlank()) { "policyVersion must not be blank." }
         require(ttlSeconds >= 0) { "ttlSeconds must be >= 0, got $ttlSeconds." }
         if (authorized) {
             require(predicate != null) { "An authorized AccessResolveResult must include a predicate." }
@@ -128,14 +126,12 @@ class AccessResolveResult @InternalWowApi constructor(
             authorized: Boolean,
             denyCode: String? = null,
             predicate: AccessPredicate? = null,
-            policyVersion: String,
             ttlSeconds: Int,
         ): AccessResolveResult = AccessResolveResult(
             aggregate = aggregate,
             authorized = authorized,
             denyCode = denyCode,
             predicate = predicate,
-            policyVersion = policyVersion,
             ttlSeconds = ttlSeconds,
         )
     }
@@ -311,11 +307,6 @@ class AccessResolveClient(
         }
     }
 
-    /** Removes all cached entries. */
-    fun invalidateAll() {
-        cache.clear()
-    }
-
     private fun deduplicateRequests(requests: List<AccessResolveRequest>): List<AccessResolveRequest> {
         val seen = HashMap<AggregateType, AccessResolveRequest>(requests.size)
         val unique = ArrayList<AccessResolveRequest>(requests.size)
@@ -489,12 +480,10 @@ class AccessResolveClient(
                 val denyCode = node.get("denyCode")?.takeIf { it.isString }?.asString()
                 val predicateNode = node.get("predicate")?.takeIf { !it.isNull && !it.isMissingNode }
                 val predicate = predicateNode?.let(AccessPredicateJson::fromJsonNode)
-                val policyVersion = node.get("policyVersion")?.takeIf { it.isString }?.asString()
-                    ?: throw IllegalArgumentException("Missing 'policyVersion'.")
                 val ttlSeconds = node.get("ttlSeconds")
                     ?.takeIf { it.isIntegralNumber && it.canConvertToInt() }?.intValue()
                     ?: throw IllegalArgumentException("Missing integer 'ttlSeconds'.")
-                AccessResolveResult(aggregate, authorized, denyCode, predicate, policyVersion, ttlSeconds)
+                AccessResolveResult(aggregate, authorized, denyCode, predicate, ttlSeconds)
             } catch (ex: IllegalArgumentException) {
                 throw AccessResolveException(
                     status = HTTP_OK,

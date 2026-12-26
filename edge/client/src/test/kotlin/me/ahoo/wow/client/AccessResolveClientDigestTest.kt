@@ -222,7 +222,6 @@ class AccessResolveClientDigestTest {
             "aggregate":"docs.document",
             "authorized":true,
             "predicate":{"type":"comparison","attribute":"tag","valueType":"string","operator":"equal","values":["$tag"]},
-            "policyVersion":"v1",
             "ttlSeconds":30
         }]}"""
         return Reply(200, mapOf("Content-Type" to "application/json"), payload.toByteArray())

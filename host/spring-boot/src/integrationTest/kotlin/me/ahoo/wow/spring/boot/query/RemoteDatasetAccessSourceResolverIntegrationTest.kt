@@ -80,7 +80,7 @@ class RemoteDatasetAccessSourceResolverIntegrationTest {
                     nextStatus.set(OK)
                     nextBody.set(
                         """{"results":[{"aggregate":"crm.customer","authorized":true,""" +
-                            """"predicate":{"type":"allowed"},"policyVersion":"v1","ttlSeconds":0}]}""",
+                            """"predicate":{"type":"allowed"},"ttlSeconds":0}]}""",
                     )
                     val allowed = newResolver().resolve(caller, source, QueryType.LIST)
                     allowed.authorized.assert().isTrue()
@@ -88,7 +88,7 @@ class RemoteDatasetAccessSourceResolverIntegrationTest {
 
                     nextBody.set(
                         """{"results":[{"aggregate":"crm.customer","authorized":false,""" +
-                            """"policyVersion":"v1","ttlSeconds":0}]}""",
+                            """"ttlSeconds":0}]}""",
                     )
                     val denied = newResolver().resolve(caller, source, QueryType.COUNT)
                     denied.authorized.assert().isFalse()

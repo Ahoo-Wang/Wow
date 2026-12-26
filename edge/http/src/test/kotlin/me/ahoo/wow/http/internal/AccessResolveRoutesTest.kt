@@ -138,7 +138,6 @@ class AccessResolveRoutesTest {
     private fun testClient(
         caller: Caller? = fullCaller,
         readAuthorizer: ReadAuthorizer = ReadAuthorizer.ALLOW_ALL,
-        ttlSecondsOf: (AggregateType) -> Int = { 20 },
     ): WebTestClient {
         val resolver = CallerResolver { request ->
             request.headers().firstHeader("X-Test-Identity")?.let { token ->
@@ -156,7 +155,6 @@ class AccessResolveRoutesTest {
             access = accessPolicies,
             callerResolver = resolver,
             readAuthorizer = readAuthorizer,
-            ttlSecondsOf = ttlSecondsOf,
         )
         return WebTestClient.bindToRouterFunction(router).build()
     }
@@ -195,7 +193,7 @@ class AccessResolveRoutesTest {
         results[0]["aggregate"].asString().assert().isEqualTo("docs.document")
         results[0]["authorized"].booleanValue().assert().isTrue()
         results[0]["ttlSeconds"].intValue().assert().isEqualTo(20)
-        results[0]["policyVersion"].asString().assert().isNotBlank()
+        results[0].has("policyVersion").assert().isFalse()
         AccessPredicateJson.fromJsonNode(results[0]["predicate"]).assert().isEqualTo(
             AccessPredicate.AnyOf(
                 listOf(
@@ -355,12 +353,12 @@ class AccessResolveRoutesTest {
             access = deferredAccess,
             callerResolver = resolver,
             options = WowHttpOptions(platformRoles = PlatformRoles.of(setOf("ops-admin"))),
-            requireService = false,
         )
         val client = WebTestClient.bindToRouterFunction(router).build()
         val payload = """{"requests":[{"aggregate":"docs.document","queryType":"list"}]}"""
 
         client.post().uri(InternalHttp.ACCESS_RESOLVE_PATH)
+            .header(WowHeaders.SERVICE, "insights-service")
             .header("X-Id", "reserved")
             .contentType(MediaType.APPLICATION_JSON)
             .bodyValue(payload)
@@ -368,6 +366,7 @@ class AccessResolveRoutesTest {
             .expectStatus().isForbidden
 
         client.post().uri(InternalHttp.ACCESS_RESOLVE_PATH)
+            .header(WowHeaders.SERVICE, "insights-service")
             .header("X-Id", "platform")
             .contentType(MediaType.APPLICATION_JSON)
             .bodyValue(payload)
@@ -376,6 +375,7 @@ class AccessResolveRoutesTest {
 
         // Deferred missing policy fails closed with authorized = false and ttlSeconds = 0.
         val body = client.post().uri(InternalHttp.ACCESS_RESOLVE_PATH)
+            .header(WowHeaders.SERVICE, "insights-service")
             .header("X-Id", "alice")
             .contentType(MediaType.APPLICATION_JSON)
             .bodyValue(payload)
@@ -394,10 +394,10 @@ class AccessResolveRoutesTest {
             access = accessPolicies,
             callerResolver = CallerResolver { throw IllegalStateException("internal secret token") },
             options = WowHttpOptions(spaceHeader = "CoSec-Space-Id"),
-            requireService = false,
         )
         val failingBody = WebTestClient.bindToRouterFunction(failingRouter).build()
             .post().uri(InternalHttp.ACCESS_RESOLVE_PATH)
+            .header(WowHeaders.SERVICE, "insights-service")
             .contentType(MediaType.APPLICATION_JSON)
             .bodyValue("""{"requests":[{"aggregate":"docs.document","queryType":"list"}]}""")
             .exchange()
@@ -410,13 +410,13 @@ class AccessResolveRoutesTest {
             access = accessPolicies,
             callerResolver = CallerResolver { fullCaller },
             options = WowHttpOptions(spaceHeader = "CoSec-Space-Id"),
-            requireService = false,
         )
         val spaceClient = WebTestClient.bindToRouterFunction(spaceRouter).build()
         val payload = """{"requests":[{"aggregate":"docs.document","queryType":"list"}]}"""
 
         // Mismatched custom spaceHeader -> 403
         spaceClient.post().uri(InternalHttp.ACCESS_RESOLVE_PATH)
+            .header(WowHeaders.SERVICE, "insights-service")
             .header("CoSec-Space-Id", "other-space")
             .contentType(MediaType.APPLICATION_JSON)
             .bodyValue(payload)
@@ -425,6 +425,7 @@ class AccessResolveRoutesTest {
 
         // Default Wow-Space rejected when host configures a custom spaceHeader -> 400
         spaceClient.post().uri(InternalHttp.ACCESS_RESOLVE_PATH)
+            .header(WowHeaders.SERVICE, "insights-service")
             .header(WowHeaders.SPACE, "s-1")
             .contentType(MediaType.APPLICATION_JSON)
             .bodyValue(payload)
@@ -433,6 +434,7 @@ class AccessResolveRoutesTest {
 
         // Non-JSON Content-Type -> 415
         spaceClient.post().uri(InternalHttp.ACCESS_RESOLVE_PATH)
+            .header(WowHeaders.SERVICE, "insights-service")
             .contentType(MediaType.TEXT_PLAIN)
             .bodyValue(payload)
             .exchange()

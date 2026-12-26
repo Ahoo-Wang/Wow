@@ -54,20 +54,16 @@ import org.springframework.web.reactive.function.server.coRouter
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
-import java.security.MessageDigest
 import java.util.Locale
 
-/** Default cache TTL (in seconds) returned by `POST /wow/internal/access/resolve`. */
-@InternalWowApi
-const val DEFAULT_ACCESS_RESOLVE_TTL_SECONDS: Int = 20
+private const val ACCESS_RESOLVE_TTL_SECONDS: Int = 20
 
 private const val MAX_BATCH_SIZE: Int = 64
 
 /**
  * Internal partial-evaluation route `POST /wow/internal/access/resolve` (Layer 2 of a dataset's policy): evaluates this service's
  * native [AccessPolicies] (including arbitrary Kotlin closures) and [ReadAuthorizer]s in a batch for a full
- * authenticated caller, returning `{ results: [{ aggregate, authorized, denyCode?, predicate?, policyVersion,
- * ttlSeconds }] }`.
+ * authenticated caller, returning `{ results: [{ aggregate, authorized, denyCode?, predicate?, ttlSeconds }] }`.
  *
  * **Security constraint**: bare vouched callers (`Wow-Call`) strip `roles` and custom `attributes` and are ALWAYS
  * rejected with `403 wow.auth.forbidden`. Callers MUST be authenticated with full identity credentials (such as a
@@ -81,12 +77,7 @@ fun accessResolveRoutes(
     callerResolver: CallerResolver,
     readAuthorizer: ReadAuthorizer = ReadAuthorizer.ALLOW_ALL,
     options: WowHttpOptions = WowHttpOptions(),
-    defaultTtlSeconds: Int = DEFAULT_ACCESS_RESOLVE_TTL_SECONDS,
-    policyVersionOf: (AggregateType) -> String = defaultPolicyVersionOf(manifest, access),
-    ttlSecondsOf: (AggregateType) -> Int = { defaultTtlSeconds },
-    requireService: Boolean = true,
 ): RouterFunction<ServerResponse> {
-    require(defaultTtlSeconds >= 0) { "defaultTtlSeconds must be >= 0, got $defaultTtlSeconds." }
     val aggregates: Map<AggregateType, AggregateManifest> = manifest.contexts.flatMap { context ->
         context.aggregates.map { AggregateType(context.name, it.name) to it }
     }.toMap()
@@ -99,9 +90,6 @@ fun accessResolveRoutes(
         readAuthorizer = readAuthorizer,
         options = options,
         statuses = statuses,
-        policyVersionOf = policyVersionOf,
-        ttlSecondsOf = ttlSecondsOf,
-        requireService = requireService,
     )
     return coRouter {
         POST(InternalHttp.ACCESS_RESOLVE_PATH) { request ->
@@ -117,9 +105,6 @@ private class AccessResolveHandler(
     private val readAuthorizer: ReadAuthorizer,
     private val options: WowHttpOptions,
     private val statuses: ErrorStatuses,
-    private val policyVersionOf: (AggregateType) -> String,
-    private val ttlSecondsOf: (AggregateType) -> Int,
-    private val requireService: Boolean,
 ) {
     private data class Item(val aggregate: AggregateType, val queryType: QueryType)
 
@@ -127,7 +112,7 @@ private class AccessResolveHandler(
         InternalServiceTarget.refusal(
             rawServiceHeader = request.headers().firstHeader(WowHeaders.SERVICE),
             path = request.path(),
-            required = requireService,
+            required = true,
             statuses = statuses,
         )?.let { return it.respond() }
         // Security constraint: bare vouched callers strip roles and custom attributes.
@@ -173,14 +158,12 @@ private class AccessResolveHandler(
     private suspend fun evaluateItem(caller: Caller, item: Item): ObjectNode {
         val manifest = aggregates[item.aggregate]
         if (manifest == null) {
-            return deniedResult(item.aggregate, FrameworkCodes.AUTH_FORBIDDEN, "unknown", 0)
+            return deniedResult(item.aggregate, FrameworkCodes.AUTH_FORBIDDEN, 0)
         }
-        val version = policyVersionOf(item.aggregate)
-        val ttl = ttlSecondsOf(item.aggregate).coerceAtLeast(0)
         try {
             access.requireReadable(item.aggregate)
         } catch (_: IllegalStateException) {
-            return deniedResult(item.aggregate, FrameworkCodes.AUTH_FORBIDDEN, version, 0)
+            return deniedResult(item.aggregate, FrameworkCodes.AUTH_FORBIDDEN, 0)
         }
         val readAction = ReadAction.of(
             type = item.aggregate,
@@ -191,7 +174,7 @@ private class AccessResolveHandler(
         )
         val auth = readAuthorizer.authorize(caller, readAction)
         if (auth is Authorization.Denied) {
-            return deniedResult(item.aggregate, auth.code, version, ttl)
+            return deniedResult(item.aggregate, auth.code, ACCESS_RESOLVE_TTL_SECONDS)
         }
         val predicate: AccessPredicate = access.of(item.aggregate)?.read(caller, manifest.ownership)
             ?: access.defaultRuleOf(item.aggregate, manifest.ownership, caller)
@@ -199,21 +182,18 @@ private class AccessResolveHandler(
             put("aggregate", item.aggregate.toString())
             put("authorized", true)
             set("predicate", AccessPredicateJson.toJsonNode(predicate))
-            put("policyVersion", version)
-            put("ttlSeconds", ttl)
+            put("ttlSeconds", ACCESS_RESOLVE_TTL_SECONDS)
         }
     }
 
     private fun deniedResult(
         aggregate: AggregateType,
         denyCode: String,
-        policyVersion: String,
         ttlSeconds: Int,
     ): ObjectNode = WowJson.mapper.createObjectNode().apply {
         put("aggregate", aggregate.toString())
         put("authorized", false)
         put("denyCode", denyCode)
-        put("policyVersion", policyVersion)
         put("ttlSeconds", ttlSeconds)
     }
 
@@ -282,27 +262,3 @@ private val logger = KotlinLogging.logger {}
 
 private val QUERY_TYPES: Map<String, QueryType> =
     QueryType.entries.associateBy { it.name.lowercase(Locale.ROOT) }
-
-private fun defaultPolicyVersionOf(
-    manifest: Manifest,
-    access: AccessPolicies,
-): (AggregateType) -> String {
-    val versions = manifest.contexts.flatMap { context ->
-        context.aggregates.map { agg ->
-            val type = AggregateType(context.name, agg.name)
-            val governed = access.governs(type)
-            val signature = buildString {
-                append(type).append('|').append(agg.ownership).append('|').append(governed)
-                agg.access.forEach {
-                    append(
-                        '|'
-                    ).append(it.name).append(':').append(it.type).append(':').append(it.multiple)
-                }
-            }
-            val hash = MessageDigest.getInstance("SHA-256").digest(signature.toByteArray(Charsets.UTF_8))
-            val hex = hash.take(8).joinToString("") { "%02x".format(it) }
-            type to "v1-$hex"
-        }
-    }.toMap()
-    return { type -> versions[type] ?: "unknown" }
-}

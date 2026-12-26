@@ -200,7 +200,7 @@ class PeerNumbersTest {
             fun ask() = caught<AccessResolveException> {
                 runBlocking { access.resolve(alice, listOf(AccessResolveRequest.of(BOX, "list"))) }
             }
-            val result = """"aggregate":"mail.box","authorized":true,"predicate":{"type":"allowed"},"policyVersion":"v1""""
+            val result = """"aggregate":"mail.box","authorized":true,"predicate":{"type":"allowed"}""""
             listOf(
                 """{"results":[{$result,"ttlSeconds":20}],"n":1e2147483648}""",
                 """{"results":[{$result,"ttlSeconds":1e2147483648}]}""",

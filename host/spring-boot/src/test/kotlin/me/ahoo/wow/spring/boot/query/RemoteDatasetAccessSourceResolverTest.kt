@@ -62,7 +62,6 @@ class RemoteDatasetAccessSourceResolverTest {
                 aggregate = customerType,
                 authorized = false,
                 denyCode = "crm.custom.denied",
-                policyVersion = "v1",
                 ttlSeconds = 10,
             ),
         )
@@ -86,7 +85,6 @@ class RemoteDatasetAccessSourceResolverTest {
                 aggregate = customerType,
                 authorized = false,
                 denyCode = FrameworkCodes.AUTH_UNAVAILABLE,
-                policyVersion = "v1",
                 ttlSeconds = 0,
             ),
         )

@@ -228,7 +228,7 @@ class FailureMessageValuesTest {
             result(""""aggregate":"mail.box","authorized":true,"predicate":{$members}""")
         val negativeTtl = result(
             """"aggregate":"mail.box","authorized":true,"predicate":{"type":"allowed"},""" +
-                """"policyVersion":"v1","ttlSeconds":-424242""",
+                """"ttlSeconds":-424242""",
         )
         val rows = listOf(
             Triple(token, token, StreamReadException::class.java),
