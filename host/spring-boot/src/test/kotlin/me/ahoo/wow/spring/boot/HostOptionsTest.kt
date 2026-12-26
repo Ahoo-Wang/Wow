@@ -26,7 +26,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.springframework.boot.context.properties.bind.Binder
 import org.springframework.boot.context.properties.source.MapConfigurationPropertySource
-import java.time.Duration
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -64,14 +63,13 @@ class HostOptionsTest {
     }
 
     @Test
-    fun `the forward timeout should follow the default wait unless it is set`() {
+    fun `the forward timeout should stay unset unless it is set`() {
         WowProperties().cluster.options().assert().isEqualTo(ClusterOptions())
-        val following = wow("wow.wait.default-timeout" to "30s", "wow.cluster.reconcile-timeout" to "2m")
-        following.cluster.options(following.wait.defaultTimeout).forwardTimeout.assert().isEqualTo(30.seconds)
-        following.cluster.options(following.wait.defaultTimeout).reconcileTimeout.assert().isEqualTo(2.minutes)
+        val unset = wow("wow.wait.default-timeout" to "30s", "wow.cluster.reconcile-timeout" to "2m")
+        unset.cluster.options().forwardTimeout.assert().isNull()
+        unset.cluster.options().reconcileTimeout.assert().isEqualTo(2.minutes)
         val set = wow("wow.wait.default-timeout" to "30s", "wow.cluster.forward-timeout" to "5s")
-        set.cluster.options(set.wait.defaultTimeout).forwardTimeout.assert().isEqualTo(5.seconds)
-        set.cluster.options(Duration.ofSeconds(1)).forwardTimeout.assert().isEqualTo(5.seconds)
+        set.cluster.options().forwardTimeout.assert().isEqualTo(5.seconds)
     }
 
     @Test

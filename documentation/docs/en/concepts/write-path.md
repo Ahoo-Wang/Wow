@@ -53,7 +53,7 @@ Routing decides which node executes the command.
 | **Local** | Executes on the receiving node | Single-node deployments and tests |
 | **Kafka (per aggregate type)** | Writes to the context's command topic; partition owner consumes it | Durable async intake and burst absorption |
 
-If the partition owner is unreachable or undergoing hand-over, the receiving node falls back cleanly to local execution—except when a forward is already in flight (where timing out returns `503 wow.command.unknown` so Decide I/O is never duplicated blindly) or when the owner is overloaded (refused immediately with `429 wow.command.busy`). For exact forwarding timeouts, backpressure limits, and retry behavior, see [Scaling and Capacity](../operate/scaling) and [Wire Protocols](../reference/protocols).
+If the partition owner is unreachable or undergoing hand-over, the receiving node falls back cleanly to local execution—except when a forward is already in flight (never re-run locally so Decide I/O is never duplicated blindly: with `wow.cluster.forward-timeout` unset, a waited command answers `504 wow.wait.timeout` when its wait expires, a wait-less command settles as `wow.command.unknown` after `wow.wait.default-timeout + 2 s`, and an explicit `wow.cluster.forward-timeout` ending sooner answers `503 wow.command.unknown`) or when the owner is overloaded (refused immediately with `429 wow.command.busy`). For exact forwarding timeouts, backpressure limits, and retry behavior, see [Retry and Idempotency](../reference/retry-and-idempotency), [Scaling and Capacity](../operate/scaling), and [Wire Protocols](../reference/protocols).
 
 ## Execution {#execution}
 

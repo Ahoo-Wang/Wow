@@ -19,7 +19,7 @@ import kotlin.time.Duration.Companion.seconds
 
 /** Cluster timings short enough for tests, keeping the ratios of the defaults. */
 fun fastOptions(
-    forwardTimeout: Duration = 1.seconds,
+    forwardTimeout: Duration? = 1.seconds,
     maxInFlightPerNode: Int = 1_024,
     drainTimeout: Duration = 5.seconds,
     leaseParallelism: Int = ClusterOptions().leaseParallelism,

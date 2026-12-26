@@ -25,6 +25,7 @@ import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.runtime.StateCacheOptions
 import me.ahoo.wow.runtime.StateCacheSizing
+import me.ahoo.wow.runtime.cluster.ClusterChannel
 import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.Deposit
 import me.ahoo.wow.runtime.cluster.ForwardCommand
@@ -32,10 +33,12 @@ import me.ahoo.wow.runtime.cluster.Hrw
 import me.ahoo.wow.runtime.cluster.Refusal
 import me.ahoo.wow.runtime.cluster.fastOptions
 import me.ahoo.wow.runtime.committed
+import me.ahoo.wow.runtime.contract.ContractDirectory
 import me.ahoo.wow.runtime.log.HandoffOptions
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.eventually
+import me.ahoo.wow.runtime.wait.WaitOptions
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.observation.ObservedEvent
@@ -48,6 +51,7 @@ import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -216,6 +220,63 @@ class ServiceNodeTest : ServiceNodeFixtures() {
         projected.assert().contains(id)
         one.waits.size.assert().isEqualTo(0)
     }
+
+    @Test
+    fun `a node's router uses wait defaultTimeout for a waitless forward when forwardTimeout is unset`(): Unit =
+        runBlocking {
+            val backends = InMemoryBackends(partitions = 16)
+            val customDefaultWait = 25.seconds
+            val options = fastNodeOptions().copyWith(
+                cluster = fastOptions(forwardTimeout = null),
+                wait = WaitOptions(defaultTimeout = customDefaultWait),
+            )
+            val seenDeadline = AtomicLong()
+            val recording = ClusterChannel { address, request ->
+                seenDeadline.set(request.deadline)
+                channel.forward(address, request)
+            }
+            val one = ServiceNode(
+                NODE_SERVICE,
+                "node-1",
+                "node-1.internal:9090",
+                listOf(accountModel(BANK)),
+                accountsManifest(BANK),
+                backends,
+                recording,
+                remoteSignals = { origin, signal, _ -> nodes[origin.node]?.waits?.signal(signal) },
+                options = options,
+                contracts = ContractDirectory(accountsManifest(BANK)),
+            ).also {
+                nodes["node-1"] = it
+                channel.bind(it.address, it.forwardHandler)
+            }
+            val two = node("node-2", backends = backends, options = options)
+            one.start()
+            two.start()
+            val names = listOf("node-1", "node-2")
+            eventually(15.seconds) {
+                listOf(one, two).all { node ->
+                    val ownership = node.context(BANK).ownership
+                    ownership.owned == Hrw.partitionsOf(node.node, names, 16) &&
+                        ownership.routes.owners.mapValues { it.value.node } == Hrw.assignment(names, 16)
+                }
+            }
+            val id = (0 until 64).map { "acc-$it" }.first {
+                Hrw.owner(
+                    Partitioner.partitionOf(AggregateType(BANK, "account").ref(TENANT, it), 16),
+                    names,
+                    16,
+                ) == "node-2"
+            }
+
+            val before = System.currentTimeMillis()
+            val accepted = one.gateway.execute(deposit(id = id, wait = WaitPlan.ACCEPTED))
+            accepted.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+            eventually(5.seconds) { seenDeadline.get() > 0L }
+            val expectedMin = before + customDefaultWait.inWholeMilliseconds - 2_000L
+            val expectedMax = System.currentTimeMillis() + customDefaultWait.inWholeMilliseconds + 2_000L
+            seenDeadline.get().assert().isGreaterThanOrEqualTo(expectedMin).isLessThanOrEqualTo(expectedMax)
+        }
 
     @Test
     fun `a node built without an address learns it before it starts`(): Unit = runBlocking {

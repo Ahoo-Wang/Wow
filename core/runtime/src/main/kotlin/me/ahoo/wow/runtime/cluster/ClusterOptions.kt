@@ -15,7 +15,6 @@ package me.ahoo.wow.runtime.cluster
 
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.Poko
-import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import kotlin.time.Duration
@@ -82,11 +81,12 @@ fun shownLogGroup(context: LeaseGroup, store: String, default: Boolean): Checkpo
  *   members it notices reconciles at once.
  * - [routeRefreshInterval]: how often the route table is read from the leases and members; a failed forward refreshes
  *   it at once.
- * - [forwardTimeout]: how long a forward waits for the owner's reply, capped by the command's own deadline;
- *   a forward sent and not answered by then is reported unknown, not run locally. Only a forward the
- *   owner surely did not receive runs locally. Since a timeout no longer runs the command elsewhere, waiting
- *   less than the command would only fail it sooner: the default is the default wait ([WaitPlan.DEFAULT_TIMEOUT],
- *   10 seconds), not the 1 second of earlier releases, which covered the owner's tail before falling back.
+ * - [forwardTimeout]: an explicit upper bound on how long a forward waits for the owner's reply, capped by the
+ *   command's own deadline; null (the default) means no separate cap, so a waited command follows its wait deadline
+ *   (or inherited execution deadline) and a command without a wait uses the node's default wait (`wow.wait.default-timeout`).
+ *   A forward sent and not answered by its deadline is reported unknown, not run locally; only a forward the owner
+ *   surely did not receive runs locally. Setting this below callers' waits makes slow commands answer unknown sooner
+ *   on non-owner nodes.
  * - [maxInFlightPerNode]: the forwards this node may have outstanding to one peer; one more is refused busy, not run
  *   locally.
  * - [drainTimeout]: how long a hand-off waits for the partition's commands in flight before it moves on.
@@ -107,7 +107,7 @@ class ClusterOptions @InternalWowApi constructor(
     val heartbeatInterval: Duration = 3.seconds,
     val reconcileInterval: Duration = 1.seconds,
     val routeRefreshInterval: Duration = 1.seconds,
-    val forwardTimeout: Duration = WaitPlan.DEFAULT_TIMEOUT,
+    val forwardTimeout: Duration? = null,
     val maxInFlightPerNode: Int = 1_024,
     val drainTimeout: Duration = 10.seconds,
     val leaseParallelism: Int = 16,
@@ -131,7 +131,7 @@ class ClusterOptions @InternalWowApi constructor(
         }
         require(reconcileInterval.isPositive()) { "The reconcile interval is positive." }
         require(routeRefreshInterval.isPositive()) { "The route refresh interval is positive." }
-        require(forwardTimeout.isPositive()) { "The forward timeout is positive." }
+        require(forwardTimeout == null || forwardTimeout.isPositive()) { "The forward timeout is positive." }
         require(maxInFlightPerNode >= 1) { "A peer takes at least one forward." }
         require(!drainTimeout.isNegative()) { "The drain timeout is never negative." }
         require(leaseParallelism >= 1) { "At least one lease call runs at a time." }

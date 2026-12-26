@@ -34,8 +34,8 @@ internal fun WowProperties.serviceNodeOptions(
 }
 
 /**
- * [serviceNodeOptions] once the waits are read: `wow.wait` first, since a forward waits the default wait unless
- * `wow.cluster.forward-timeout` says otherwise, so a wait refused is named as the wait's, not as the forward's.
+ * [serviceNodeOptions] once the waits are read: `wow.wait` first, since snapshot and log read timeouts default from
+ * `wow.wait.default-timeout`, so a refused wait is named as the wait's, not as theirs.
  */
 private fun WowProperties.serviceNodeOptions(
     waits: WaitOptions,
@@ -43,7 +43,7 @@ private fun WowProperties.serviceNodeOptions(
     topicRouted: Set<AggregateType>,
     transport: Boolean,
 ): ServiceNodeOptions = ServiceNodeOptions(
-    cluster = configured("wow.cluster") { cluster.options(wait.defaultTimeout) },
+    cluster = configured("wow.cluster") { cluster.options() },
     routing = routing,
     wait = waits,
     subscription = configured("wow.subscription") { subscription.options(subscriptions) },
