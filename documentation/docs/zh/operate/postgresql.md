@@ -37,7 +37,7 @@ spring:
 
 | 表 | 保存 |
 | --- | --- |
-| `wow_log__<context>__<aggregate>` | 一个聚合类型的日志：每条已提交的流一行（或每条请求的作废记录一行，见下文），它的事实放在列里（版本、命令、请求、作用域、因果、操作人，访问属性为 `jsonb`，未盖章时为 `null`），以及它的事件 |
+| `wow_log__<context>__<aggregate>` | 一个聚合类型的日志：每条已提交的流一行（或每条请求的作废记录一行，见下文），它的事实放在列里（版本、命令、请求、作用域、因果、操作人，访问属性为 `jsonb`，未盖章时为 `null`），以及它的事件；完整表定义与行格式见[日志的存储格式](../reference/protocols#stored-log-postgresql) |
 | `wow_log_partition__<context>` | 上下文日志的每个分区一行计数器 |
 | `wow_log_aggregate` | 每个上下文的日志有哪些聚合表 |
 | `wow_snapshot__<context>__<aggregate>` | 每个聚合一行：它最新的快照，状态和访问属性为 `jsonb`，直接在原处查询 |

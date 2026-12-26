@@ -72,13 +72,266 @@ The event stream is the fact: the events one command produced, committed by one 
 | `accessVersion` | The version `access` is of: this commit's own when it was committed with them, a later commit's once that one changed them. Every copy of the attributes, in the log, an index of the streams or a sink's table, keeps the one of the later version; null with `access`. |
 | `accessEpoch` | The claim epoch of the access walk under which `access` was written (`0` before any claim). Among two stamps of the same `accessVersion`, the higher epoch stands. |
 | `causation` | The chain the command belongs to, if a saga sent it. |
-| `headers` | The request facts admission recorded, such as `app_id`. |
+| `headers` | The request facts admission recorded, such as `app_id`, together with Wow's own stream headers: `wow.rejection.code`, `wow.rejection.message`, and `wow.rejection.extensions` (a JSON object, absent when empty) on a rejection that carried events so a reader tells it from an accepted command; `wow.commit.written-at` (epoch milliseconds in decimal) when a creation declared `@OccurredAt`, in which case `commitTime` is the declared time; `wow.transformed-from`, `wow.transformed-from-id`, and `wow.transformed-assigned` (`"true"` when admission chose the id) when a command transformer rewrote the request; and `wow.migrate.owner` when `migrate-data` filled a missing owner from 9.x. |
 | `operator` | Whose name the commit is recorded under; null for an anonymous caller. |
 | `keyChanges` | The [reserved keys](../guide/unique-keys) this commit took and gave up; null when it changed none. Only the log keeps them, as `key_changes`, one JSON text `{"hold", "reserved": [{"namespace", "digest", "system"}], "released": […]}`: the id of the hold the commit reserved its keys by, left out when it reserved none, and each key [by its digest](../guide/unique-keys#what-is-stored-of-a-key); an empty list, and a `system` that is false, are left out. No query and no published record shows them. |
 
 Beside the facts, a log entry has a **position**, its sequence number within its partition, and may have **transport data**: the wait context of an open wait, and trace context.
 
 Transport data has one form wherever it goes, the JSON object `{wait, trace}` the envelope and the cluster channel embed; an absent wait and an empty trace are left out. A log stores it as the bytes the node wrote and gives them back unchanged, without reading them, so a field a newer version adds needs no change to any backend.
+
+## Stored log format {#stored-log-format}
+
+Each log backend stores one aggregate type's streams in its own table or collection (`wow_log__<context>__<aggregate>`). The samples below come directly from the frozen files that the backend shape tests verify; fields not already named in [Event stream](#event-stream) are listed beneath each backend.
+
+### PostgreSQL {#stored-log-postgresql}
+
+Table definition (`CREATE TABLE`):
+
+<!-- sample: backends/postgres/src/test/resources/frozen/postgres-ddl.sql#event_log_aggregate -->
+
+```sql
+CREATE TABLE IF NOT EXISTS "wow_log__shop__order" (
+    partition integer NOT NULL,
+    sequence bigint NOT NULL,
+    tenant_id text COLLATE "C" NOT NULL,
+    aggregate_id text COLLATE "C",
+    version integer,
+    command_id text,
+    request_id text COLLATE "C" NOT NULL,
+    command_type text,
+    commit_time bigint,
+    events jsonb,
+    owner_id text,
+    space_id text,
+    correlation_id text,
+    causation_id text,
+    headers text,
+    key_changes text,
+    transport bytea,
+    operator_id text,
+    operator_tenant_id text,
+    operator_acted_elsewhere boolean,
+    access jsonb,
+    access_version integer,
+    access_as_of_epoch integer,
+    CONSTRAINT "wow_log__shop__order__pkey" PRIMARY KEY (partition, sequence),
+    CONSTRAINT "wow_log__shop__order__version_key" UNIQUE (tenant_id, aggregate_id, version),
+    CONSTRAINT "wow_log__shop__order__request_key" UNIQUE (tenant_id, request_id),
+    CONSTRAINT "wow_log__shop__order__shape" CHECK (
+        (partition = -1 AND aggregate_id IS NULL AND version IS NULL AND command_id IS NULL AND command_type IS NULL AND commit_time IS NULL AND events IS NULL AND headers IS NULL)
+        OR (partition >= 0 AND aggregate_id IS NOT NULL AND version IS NOT NULL AND command_id IS NOT NULL AND command_type IS NOT NULL AND commit_time IS NOT NULL AND events IS NOT NULL AND headers IS NOT NULL)
+    )
+);
+```
+
+One committed stream row (the values written to its columns; `headers` and `key_changes` are stored as JSON text, `events` and `access` as `jsonb`, and `transport` as raw UTF-8 `bytea` bytes):
+
+<!-- sample: backends/postgres/src/test/resources/frozen/postgres-rows.json#log_stream_write -->
+
+```json
+{
+  "tenant_id": "t1",
+  "aggregate_id": "ord-1",
+  "version": 2,
+  "command_id": "cmd-2",
+  "request_id": "req-2",
+  "command_type": "shop.order.Pay",
+  "commit_time": 1760950800000,
+  "events": [
+    {
+      "name": "shop.order.Paid",
+      "revision": 1,
+      "body": {
+        "amount": 19.50,
+        "currency": "USD"
+      }
+    }
+  ],
+  "owner_id": "u-owner",
+  "space_id": "sp-1",
+  "correlation_id": "corr-1",
+  "causation_id": "shop.cart/t1/c-1@1",
+  "headers": {
+    "app_id": "checkout-web"
+  },
+  "key_changes": "{\"hold\":\"hold-1\",\"reserved\":[{\"namespace\":\"order-no\",\"digest\":\"67e8350fa8acce40f76b5bd3c154fe87c0410ad8318f44fe815c7012071053b6\"},{\"namespace\":\"sys-lock\",\"digest\":\"97f3bd9cf8152e977f14049658a9bda19ae80d5c1cf39fe6593f1dcc8935cb51\",\"system\":true}],\"released\":[{\"namespace\":\"order-no\",\"digest\":\"3f9dabfc02f925871a769127d7f1c1ed3f1385e34d81bad263cb7eab1e88d447\"}]}",
+  "transport": "{\"trace\":{\"traceparent\":\"00-abc-01\"}}",
+  "operator_id": "u-op",
+  "operator_tenant_id": "t1",
+  "operator_acted_elsewhere": true,
+  "access": {
+    "owner": "u-owner",
+    "space": "sp-1",
+    "region": "eu",
+    "tags": [
+      "vip",
+      "gold"
+    ],
+    "empty": null
+  },
+  "access_version": 2,
+  "access_as_of_epoch": 1
+}
+```
+
+Columns and constraints beyond the logical event stream:
+
+- **`partition`, `sequence`**: the log entry's position — `partition` is the aggregate's log partition (`-1` for a void row that reserves only `request_id` with `NULL` facts), and `sequence` is its monotonic sequence within that partition (the `PRIMARY KEY`).
+- **`tenant_id`, `aggregate_id`**: the flattened `ref` columns (the aggregate type comes from the table name); `(tenant_id, aggregate_id, version)` is the unique `version_key` and `(tenant_id, request_id)` is the unique `request_key`.
+- **`owner_id`, `space_id`**: the flattened `scope` columns.
+- **`correlation_id`, `causation_id`**: the flattened `causation` columns.
+- **`operator_id`, `operator_tenant_id`, `operator_acted_elsewhere`**: the flattened `operator` columns.
+- **`access_as_of_epoch`**: the stored column name for `accessEpoch`.
+- **`events`, `headers`, `key_changes`, `transport`, `access`**: `events` and `access` are `jsonb`, `headers` and `key_changes` are JSON `text`, and `transport` is opaque UTF-8 JSON `bytea`.
+- **`...__shape` `CHECK` constraint**: enforces that every row is either a void (`partition = -1` with `NULL` stream columns) or a complete stream (`partition >= 0` with non-null stream columns).
+
+### MongoDB {#stored-log-mongodb}
+
+One committed stream document (Canonical Extended JSON):
+
+<!-- sample: backends/mongo/src/test/resources/frozen/mongo-documents.json#log_stream -->
+
+```json
+{
+  "partition": {
+    "$numberInt": "3"
+  },
+  "sequence": {
+    "$numberLong": "0"
+  },
+  "tenant_id": "t1",
+  "aggregate_id": "ord-1",
+  "version": {
+    "$numberInt": "2"
+  },
+  "command_id": "cmd-2",
+  "request_id": "req-2",
+  "command_type": "shop.order.Pay",
+  "commit_time": {
+    "$numberLong": "1760950800000"
+  },
+  "events": [
+    {
+      "name": "shop.order.Paid",
+      "revision": {
+        "$numberInt": "1"
+      },
+      "body": {
+        "amount": {
+          "$numberDecimal": "19.50"
+        },
+        "currency": "USD"
+      }
+    }
+  ],
+  "owner_id": "u-owner",
+  "space_id": "sp-1",
+  "causation": {
+    "correlation_id": "corr-1",
+    "causation_id": "shop.cart/t1/c-1@1"
+  },
+  "headers": {
+    "app_id": "checkout-web"
+  },
+  "key_changes": "{\"hold\":\"hold-1\",\"reserved\":[{\"namespace\":\"order-no\",\"digest\":\"67e8350fa8acce40f76b5bd3c154fe87c0410ad8318f44fe815c7012071053b6\"},{\"namespace\":\"sys-lock\",\"digest\":\"97f3bd9cf8152e977f14049658a9bda19ae80d5c1cf39fe6593f1dcc8935cb51\",\"system\":true}],\"released\":[{\"namespace\":\"order-no\",\"digest\":\"3f9dabfc02f925871a769127d7f1c1ed3f1385e34d81bad263cb7eab1e88d447\"}]}",
+  "operator": {
+    "id": "u-op",
+    "tenant_id": "t1",
+    "acted_elsewhere": true
+  },
+  "access": {
+    "owner": "u-owner",
+    "space": "sp-1",
+    "region": "eu",
+    "tags": [
+      "vip",
+      "gold"
+    ],
+    "empty": null
+  },
+  "access_key": {
+    "owner": "2:t1u-owner",
+    "space": "2:t1sp-1",
+    "region": "2:t1eu",
+    "tags": [
+      "2:t1vip",
+      "2:t1gold"
+    ]
+  },
+  "access_version": {
+    "$numberInt": "2"
+  },
+  "access_as_of_epoch": {
+    "$numberInt": "3"
+  },
+  "transport": {
+    "$binary": {
+      "base64": "eyJ0cmFjZSI6eyJ0cmFjZXBhcmVudCI6IjAwLWFiYy0wMSJ9fQ==",
+      "subType": "00"
+    }
+  }
+}
+```
+
+Collection indexes:
+
+<!-- sample: backends/mongo/src/test/resources/frozen/mongo-indexes.json#indexes.event_log -->
+
+```json
+[
+  {
+    "key": {
+      "partition": 1,
+      "aggregate_id": 1,
+      "tenant_id": 1,
+      "version": 1
+    },
+    "name": "version_key",
+    "unique": true,
+    "partialFilterExpression": {
+      "version": {
+        "$exists": true
+      }
+    }
+  },
+  {
+    "key": {
+      "partition": 1,
+      "tenant_id": 1,
+      "request_id": 1
+    },
+    "name": "request_key",
+    "unique": true,
+    "partialFilterExpression": {
+      "request_id": {
+        "$exists": true
+      }
+    }
+  },
+  {
+    "key": {
+      "partition": 1,
+      "_id": 1
+    },
+    "name": "shard_key"
+  }
+]
+```
+
+Fields and indexes beyond the logical event stream:
+
+- **`_id`**: packed 64-bit integer `(partition << 51) | sequence` assigned at insert time from `partition` and `sequence` (not repeated in the field template above).
+- **`partition`, `sequence`**: the aggregate's log partition and monotonic sequence within that partition (allocated in 256-sequence blocks from `wow_log_partition__<context>`).
+- **`tenant_id`, `aggregate_id`**: the flattened `ref` fields (the aggregate type comes from the collection name).
+- **`owner_id`, `space_id`**: the flattened `scope` fields.
+- **`causation`, `operator`**: embedded BSON documents using snake_case (`correlation_id`, `causation_id`; `id`, `tenant_id`, `acted_elsewhere`).
+- **`events`**: embedded BSON array of `{name, revision, body}` where decimals use BSON `Decimal128` (`$numberDecimal`) to preserve exact scale.
+- **`headers`, `key_changes`**: `headers` is an embedded BSON document of string key-value pairs; `key_changes` is a JSON string.
+- **`access_key`**: store-internal tenant-prefixed lookup keys derived from `access` (`<tenantLength>:<tenant><value>`, prefixed with `L` for integers and `B` for booleans) backing sparse per-attribute `access_<name>` indexes; never read back into the record.
+- **`access_as_of_epoch`**: the stored field name for `accessEpoch`.
+- **`transport`**: BSON `Binary` (`subType: "00"`) holding the opaque UTF-8 JSON bytes of `{wait, trace}`.
+- **`version_key`, `request_key`, `shard_key`**: `version_key` (`{partition, aggregate_id, tenant_id, version}`, unique where `version` exists) and `request_key` (`{partition, tenant_id, request_id}`, unique where `request_id` exists) enforce uniqueness while skipping gap placeholders; `shard_key` (`{partition: 1, _id: 1}`) collocates each partition's streams and tail scans on one shard.
 
 ## State event
 
@@ -180,6 +433,72 @@ A published state event:
 ```
 
 An event's body and the state are embedded JSON objects, not escaped strings, so a consumer reads values by path.
+
+A rejection that carries events (`reject(code, message, events)`) commits and publishes the same structure, with its rejection recorded in `headers` under `wow.rejection.*` so consumers tell it from an accepted command:
+
+<!-- sample: core/runtime/src/test/resources/protocols/rejection-state-event.json -->
+
+```json
+{
+  "format": 1,
+  "kind": "state-event",
+  "id": "bank.account/t1/alice@3",
+  "type": "bank.account",
+  "payload": {
+    "ref": {
+      "type": {
+        "context": "bank",
+        "name": "account"
+      },
+      "tenantId": "t1",
+      "id": "alice"
+    },
+    "version": 3,
+    "commandId": "c-3",
+    "requestId": "r-3",
+    "commandType": "bank.account.Withdraw",
+    "commitTime": 1760950801000,
+    "events": [
+      {
+        "name": "bank.account.WithdrawalRefused",
+        "revision": 1,
+        "body": {
+          "amount": 150
+        }
+      }
+    ],
+    "state": {
+      "version": 3,
+      "schemaFingerprint": "43bfa906ccc015f9",
+      "state": {
+        "owner": "Alice",
+        "balance": 20
+      }
+    },
+    "scope": {
+      "ownerId": "u-42",
+      "spaceId": null
+    },
+    "deleted": false,
+    "access": null,
+    "accessVersion": null,
+    "accessEpoch": 0,
+    "causation": null,
+    "headers": {
+      "app_id": "teller-app",
+      "wow.rejection.code": "bank.account.insufficient-balance",
+      "wow.rejection.message": "The balance is 20.",
+      "wow.rejection.extensions": "{\"balance\":20}"
+    },
+    "operator": {
+      "id": "u-42",
+      "tenantId": "t1",
+      "actedElsewhere": false
+    }
+  },
+  "transport": null
+}
+```
 
 ## Commands on a topic
 
@@ -285,7 +604,7 @@ The wait context names only the service and node id the command came from (`orig
 
 ## Receipts
 
-The target of a cross-context command writes a receipt to the sending context's receipts topic before it acknowledges the command. A receipt is keyed by the reference of the commit the saga handled, so the receipts of one saga aggregate stay in order, and its `id` is the command's. A rejection writes nothing to the log, so a target that stops after the receipt, before its checkpoint passes the command, reads the command again and sends its receipt again, with the same `id`; the aggregate's next command on the topic waited for that checkpoint, so the command is decided again on the state it was rejected on, unless a commit reached the aggregate another way meanwhile (a request at the port for a type not routed through the topic, a command derived in process, a forward from another node), which nothing holds: it is then decided on the state it finds.
+The target of a cross-context command writes a receipt to the sending context's receipts topic before it acknowledges the command. A receipt is keyed by the reference of the commit the saga handled, so the receipts of one saga aggregate stay in order, and its `id` is the command's. A rejection without events writes nothing to the log, so a target that stops after the receipt, before its checkpoint passes the command, reads the command again and sends its receipt again, with the same `id`; the aggregate's next command on the topic waited for that checkpoint, so the command is decided again on the state it was rejected on, unless a commit reached the aggregate another way meanwhile (a request at the port for a type not routed through the topic, a command derived in process, a forward from another node), which nothing holds: it is then decided on the state it finds. A rejection that carries events commits them to the log before sending the receipt ([Reject with events](../guide/rejections#reject-with-events)), so a replay after a crash finds the request id already committed and answers with the recorded rejection.
 
 | Receipt | Payload |
 | --- | --- |

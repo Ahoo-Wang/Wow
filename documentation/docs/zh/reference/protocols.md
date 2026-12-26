@@ -72,13 +72,266 @@ JSON 示例由 Wow 自己写出：一个测试对每个示例编码，线上形�
 | `accessVersion` | `access` 所属的版本：随提交写入时是这次提交自己的版本，之后某次提交改变了属性时是那次提交的版本。属性的每一份副本（日志、流的索引、Sink 的表）都保留版本更晚的那一份；与 `access` 一同为 null。 |
 | `accessEpoch` | 写入 `access` 时所属访问属性遍历认领的纪元（尚未认领时为 `0`）。同一 `accessVersion` 的两次盖章以纪元更高者为准。 |
 | `causation` | 命令所属的链，如果它是 Saga 发出的。 |
-| `headers` | 准入记录的请求事实，例如 `app_id`。 |
+| `headers` | 准入记录的请求事实（例如 `app_id`），以及 Wow 自身写入流的系统头：携带事件的拒绝写 `wow.rejection.code`、`wow.rejection.message` 与 `wow.rejection.extensions`（JSON 对象，为空时省略），让读者将其与已受理的命令区分开；创建命令声明 `@OccurredAt` 时写 `wow.commit.written-at`（十进制纪元毫秒），出现该头时 `commitTime` 为所声明的时间；命令转换器改写请求时写 `wow.transformed-from`、`wow.transformed-from-id` 与 `wow.transformed-assigned`（由准入分配聚合 ID 时为 `"true"`）；`migrate-data` 从 9.x 补填缺失所有者时写 `wow.migrate.owner`。 |
 | `operator` | 提交以谁的名义记录；匿名调用方为 null。 |
 | `keyChanges` | 这次提交占用的和放弃的[预留键](../guide/unique-keys)；没有改动任何键时为 null。只有日志保存它们，名为 `key_changes`，是一段 JSON 文本 `{"hold", "reserved": [{"namespace", "digest", "system"}], "released": […]}`：`hold` 是这次提交预留键时所用持有的 id，没有预留键时省略；每个键[只记摘要](../guide/unique-keys#what-is-stored-of-a-key)；空列表和为 false 的 `system` 都省略。任何查询、任何发布的记录都不显示它们。 |
 
 在事实之外，日志条目还有一个**位置**，即它在分区内的序号，并且可能带有**传输段**：未结束的等待的等待上下文，以及追踪上下文。
 
 传输段无论到哪里都只有一种形式，即信封与集群通道嵌入的 JSON 对象 `{wait, trace}`；没有等待、追踪为空时都省略。日志把它当作节点写下的字节原样保存、原样返回，从不解读，所以新版本给它加字段时，任何后端都不用改。
+
+## 日志的存储格式 {#stored-log-format}
+
+每个日志后端都把一个聚合类型的事件流存放在各自的表或集合（`wow_log__<context>__<aggregate>`）里。下面的示例直接取自后端形状测试校验的冻结文件；[事件流](#event-stream)逻辑表尚未列出的字段在各后端下方逐一说明。
+
+### PostgreSQL {#stored-log-postgresql}
+
+表定义（`CREATE TABLE`）：
+
+<!-- sample: backends/postgres/src/test/resources/frozen/postgres-ddl.sql#event_log_aggregate -->
+
+```sql
+CREATE TABLE IF NOT EXISTS "wow_log__shop__order" (
+    partition integer NOT NULL,
+    sequence bigint NOT NULL,
+    tenant_id text COLLATE "C" NOT NULL,
+    aggregate_id text COLLATE "C",
+    version integer,
+    command_id text,
+    request_id text COLLATE "C" NOT NULL,
+    command_type text,
+    commit_time bigint,
+    events jsonb,
+    owner_id text,
+    space_id text,
+    correlation_id text,
+    causation_id text,
+    headers text,
+    key_changes text,
+    transport bytea,
+    operator_id text,
+    operator_tenant_id text,
+    operator_acted_elsewhere boolean,
+    access jsonb,
+    access_version integer,
+    access_as_of_epoch integer,
+    CONSTRAINT "wow_log__shop__order__pkey" PRIMARY KEY (partition, sequence),
+    CONSTRAINT "wow_log__shop__order__version_key" UNIQUE (tenant_id, aggregate_id, version),
+    CONSTRAINT "wow_log__shop__order__request_key" UNIQUE (tenant_id, request_id),
+    CONSTRAINT "wow_log__shop__order__shape" CHECK (
+        (partition = -1 AND aggregate_id IS NULL AND version IS NULL AND command_id IS NULL AND command_type IS NULL AND commit_time IS NULL AND events IS NULL AND headers IS NULL)
+        OR (partition >= 0 AND aggregate_id IS NOT NULL AND version IS NOT NULL AND command_id IS NOT NULL AND command_type IS NOT NULL AND commit_time IS NOT NULL AND events IS NOT NULL AND headers IS NOT NULL)
+    )
+);
+```
+
+一条已提交事件流的行（写入各列的值；`headers` 与 `key_changes` 以 JSON 文本保存，`events` 与 `access` 为 `jsonb`，`transport` 为原始 UTF-8 `bytea` 字节）：
+
+<!-- sample: backends/postgres/src/test/resources/frozen/postgres-rows.json#log_stream_write -->
+
+```json
+{
+  "tenant_id": "t1",
+  "aggregate_id": "ord-1",
+  "version": 2,
+  "command_id": "cmd-2",
+  "request_id": "req-2",
+  "command_type": "shop.order.Pay",
+  "commit_time": 1760950800000,
+  "events": [
+    {
+      "name": "shop.order.Paid",
+      "revision": 1,
+      "body": {
+        "amount": 19.50,
+        "currency": "USD"
+      }
+    }
+  ],
+  "owner_id": "u-owner",
+  "space_id": "sp-1",
+  "correlation_id": "corr-1",
+  "causation_id": "shop.cart/t1/c-1@1",
+  "headers": {
+    "app_id": "checkout-web"
+  },
+  "key_changes": "{\"hold\":\"hold-1\",\"reserved\":[{\"namespace\":\"order-no\",\"digest\":\"67e8350fa8acce40f76b5bd3c154fe87c0410ad8318f44fe815c7012071053b6\"},{\"namespace\":\"sys-lock\",\"digest\":\"97f3bd9cf8152e977f14049658a9bda19ae80d5c1cf39fe6593f1dcc8935cb51\",\"system\":true}],\"released\":[{\"namespace\":\"order-no\",\"digest\":\"3f9dabfc02f925871a769127d7f1c1ed3f1385e34d81bad263cb7eab1e88d447\"}]}",
+  "transport": "{\"trace\":{\"traceparent\":\"00-abc-01\"}}",
+  "operator_id": "u-op",
+  "operator_tenant_id": "t1",
+  "operator_acted_elsewhere": true,
+  "access": {
+    "owner": "u-owner",
+    "space": "sp-1",
+    "region": "eu",
+    "tags": [
+      "vip",
+      "gold"
+    ],
+    "empty": null
+  },
+  "access_version": 2,
+  "access_as_of_epoch": 1
+}
+```
+
+逻辑事件流表之外的列与约束：
+
+- **`partition`、`sequence`**：日志条目的位置——`partition` 是聚合的日志分区（仅保留 `request_id`、事实列全为 `NULL` 的作废行记为 `-1`），`sequence` 是该分区内单调递增的序号（构成 `PRIMARY KEY`）。
+- **`tenant_id`、`aggregate_id`**：展开后的 `ref` 列（聚合类型由表名给出）；`(tenant_id, aggregate_id, version)` 构成唯一键 `version_key`，`(tenant_id, request_id)` 构成唯一键 `request_key`。
+- **`owner_id`、`space_id`**：展开后的 `scope` 列。
+- **`correlation_id`、`causation_id`**：展开后的 `causation` 列。
+- **`operator_id`、`operator_tenant_id`、`operator_acted_elsewhere`**：展开后的 `operator` 列。
+- **`access_as_of_epoch`**：`accessEpoch` 的存储列名。
+- **`events`、`headers`、`key_changes`、`transport`、`access`**：`events` 与 `access` 为 `jsonb`，`headers` 与 `key_changes` 为 JSON `text`，`transport` 为不透明 UTF-8 JSON `bytea`。
+- **`...__shape` `CHECK` 约束**：强制每一行要么是作废行（`partition = -1` 且事件流列全为 `NULL`），要么是完整事件流（`partition >= 0` 且事件流列均非空）。
+
+### MongoDB {#stored-log-mongodb}
+
+一条已提交事件流的文档（Canonical Extended JSON）：
+
+<!-- sample: backends/mongo/src/test/resources/frozen/mongo-documents.json#log_stream -->
+
+```json
+{
+  "partition": {
+    "$numberInt": "3"
+  },
+  "sequence": {
+    "$numberLong": "0"
+  },
+  "tenant_id": "t1",
+  "aggregate_id": "ord-1",
+  "version": {
+    "$numberInt": "2"
+  },
+  "command_id": "cmd-2",
+  "request_id": "req-2",
+  "command_type": "shop.order.Pay",
+  "commit_time": {
+    "$numberLong": "1760950800000"
+  },
+  "events": [
+    {
+      "name": "shop.order.Paid",
+      "revision": {
+        "$numberInt": "1"
+      },
+      "body": {
+        "amount": {
+          "$numberDecimal": "19.50"
+        },
+        "currency": "USD"
+      }
+    }
+  ],
+  "owner_id": "u-owner",
+  "space_id": "sp-1",
+  "causation": {
+    "correlation_id": "corr-1",
+    "causation_id": "shop.cart/t1/c-1@1"
+  },
+  "headers": {
+    "app_id": "checkout-web"
+  },
+  "key_changes": "{\"hold\":\"hold-1\",\"reserved\":[{\"namespace\":\"order-no\",\"digest\":\"67e8350fa8acce40f76b5bd3c154fe87c0410ad8318f44fe815c7012071053b6\"},{\"namespace\":\"sys-lock\",\"digest\":\"97f3bd9cf8152e977f14049658a9bda19ae80d5c1cf39fe6593f1dcc8935cb51\",\"system\":true}],\"released\":[{\"namespace\":\"order-no\",\"digest\":\"3f9dabfc02f925871a769127d7f1c1ed3f1385e34d81bad263cb7eab1e88d447\"}]}",
+  "operator": {
+    "id": "u-op",
+    "tenant_id": "t1",
+    "acted_elsewhere": true
+  },
+  "access": {
+    "owner": "u-owner",
+    "space": "sp-1",
+    "region": "eu",
+    "tags": [
+      "vip",
+      "gold"
+    ],
+    "empty": null
+  },
+  "access_key": {
+    "owner": "2:t1u-owner",
+    "space": "2:t1sp-1",
+    "region": "2:t1eu",
+    "tags": [
+      "2:t1vip",
+      "2:t1gold"
+    ]
+  },
+  "access_version": {
+    "$numberInt": "2"
+  },
+  "access_as_of_epoch": {
+    "$numberInt": "3"
+  },
+  "transport": {
+    "$binary": {
+      "base64": "eyJ0cmFjZSI6eyJ0cmFjZXBhcmVudCI6IjAwLWFiYy0wMSJ9fQ==",
+      "subType": "00"
+    }
+  }
+}
+```
+
+集合索引：
+
+<!-- sample: backends/mongo/src/test/resources/frozen/mongo-indexes.json#indexes.event_log -->
+
+```json
+[
+  {
+    "key": {
+      "partition": 1,
+      "aggregate_id": 1,
+      "tenant_id": 1,
+      "version": 1
+    },
+    "name": "version_key",
+    "unique": true,
+    "partialFilterExpression": {
+      "version": {
+        "$exists": true
+      }
+    }
+  },
+  {
+    "key": {
+      "partition": 1,
+      "tenant_id": 1,
+      "request_id": 1
+    },
+    "name": "request_key",
+    "unique": true,
+    "partialFilterExpression": {
+      "request_id": {
+        "$exists": true
+      }
+    }
+  },
+  {
+    "key": {
+      "partition": 1,
+      "_id": 1
+    },
+    "name": "shard_key"
+  }
+]
+```
+
+逻辑事件流表之外的字段与索引：
+
+- **`_id`**：插入时由 `partition` 与 `sequence` 打包而成的 64 位整数 `(partition << 51) | sequence`（未在上方字段模板中重复列出）。
+- **`partition`、`sequence`**：聚合的日志分区与分区内单调递增的序号（从 `wow_log_partition__<context>` 按 256 个序号一块分配）。
+- **`tenant_id`、`aggregate_id`**：展开后的 `ref` 字段（聚合类型由集合名给出）。
+- **`owner_id`、`space_id`**：展开后的 `scope` 字段。
+- **`causation`、`operator`**：采用蛇形命名的嵌套 BSON 文档（`correlation_id`、`causation_id`；`id`、`tenant_id`、`acted_elsewhere`）。
+- **`events`**：嵌套的 `{name, revision, body}` BSON 数组，其中小数使用 BSON `Decimal128`（`$numberDecimal`）保留精确标度。
+- **`headers`、`key_changes`**：`headers` 是字符串键值对组成的嵌套 BSON 文档；`key_changes` 是 JSON 字符串。
+- **`access_key`**：由 `access` 派生的存储内部租户前缀查询键（`<租户长度>:<租户><值>`，整数前加 `L`、布尔前加 `B`），支撑各属性的稀疏索引 `access_<name>`；从不读回领域记录。
+- **`access_as_of_epoch`**：`accessEpoch` 的存储字段名。
+- **`transport`**：保存 `{wait, trace}` 不透明 UTF-8 JSON 字节的 BSON `Binary`（`subType: "00"`）。
+- **`version_key`、`request_key`、`shard_key`**：`version_key`（`{partition, aggregate_id, tenant_id, version}`，仅在 `version` 存在时唯一）与 `request_key`（`{partition, tenant_id, request_id}`，仅在 `request_id` 存在时唯一）在跳过空洞占位文档的同时保障唯一性；`shard_key`（`{partition: 1, _id: 1}`）把同一分区的事件流与尾随扫描归在同一分片上。
 
 ## 状态事件 {#state-event}
 
@@ -180,6 +433,72 @@ Wow 写入 Kafka 的每条消息都是一个信封。
 ```
 
 事件的 `body` 和状态是内嵌的 JSON 对象，而不是转义的字符串，所以消费者可以按路径读取值。
+
+携带事件的拒绝（`reject(code, message, events)`）提交并发布相同的结构，并在 `headers` 中以 `wow.rejection.*` 记录拒绝信息，使消费者能够将其与已受理的命令区分开：
+
+<!-- sample: core/runtime/src/test/resources/protocols/rejection-state-event.json -->
+
+```json
+{
+  "format": 1,
+  "kind": "state-event",
+  "id": "bank.account/t1/alice@3",
+  "type": "bank.account",
+  "payload": {
+    "ref": {
+      "type": {
+        "context": "bank",
+        "name": "account"
+      },
+      "tenantId": "t1",
+      "id": "alice"
+    },
+    "version": 3,
+    "commandId": "c-3",
+    "requestId": "r-3",
+    "commandType": "bank.account.Withdraw",
+    "commitTime": 1760950801000,
+    "events": [
+      {
+        "name": "bank.account.WithdrawalRefused",
+        "revision": 1,
+        "body": {
+          "amount": 150
+        }
+      }
+    ],
+    "state": {
+      "version": 3,
+      "schemaFingerprint": "43bfa906ccc015f9",
+      "state": {
+        "owner": "Alice",
+        "balance": 20
+      }
+    },
+    "scope": {
+      "ownerId": "u-42",
+      "spaceId": null
+    },
+    "deleted": false,
+    "access": null,
+    "accessVersion": null,
+    "accessEpoch": 0,
+    "causation": null,
+    "headers": {
+      "app_id": "teller-app",
+      "wow.rejection.code": "bank.account.insufficient-balance",
+      "wow.rejection.message": "The balance is 20.",
+      "wow.rejection.extensions": "{\"balance\":20}"
+    },
+    "operator": {
+      "id": "u-42",
+      "tenantId": "t1",
+      "actedElsewhere": false
+    }
+  },
+  "transport": null
+}
+```
 
 ## 主题上的命令 {#commands-on-a-topic}
 
@@ -285,7 +604,7 @@ Wow 写入 Kafka 的每条消息都是一个信封。
 
 ## 回执 {#receipts}
 
-跨上下文命令的目标在确认这条命令之前，把回执写进发送方上下文的回执主题。回执以 Saga 处理的那次提交的引用为键，所以一个 Saga 聚合的回执保持顺序；回执的 `id` 就是命令的 ID。拒绝不往日志写任何东西，所以目标在写出回执之后、检查点越过这条命令之前停止时，会再次读到这条命令并再次发送回执，`id` 相同；该聚合在主题上的下一条命令一直在等这个检查点，所以这条命令再次按它被拒时的状态决定，除非此间有提交经其他途径到达该聚合（端口上对未经主题路由的类型的请求、进程内派生的命令、来自另一个节点的转发），这类提交不受约束：此时它按看到的状态决定。
+跨上下文命令的目标在确认这条命令之前，把回执写进发送方上下文的回执主题。回执以 Saga 处理的那次提交的引用为键，所以一个 Saga 聚合的回执保持顺序；回执的 `id` 就是命令的 ID。不带事件的拒绝不往日志写任何东西，所以目标在写出回执之后、检查点越过这条命令之前停止时，会再次读到这条命令并再次发送回执，`id` 相同；该聚合在主题上的下一条命令一直在等这个检查点，所以这条命令再次按它被拒时的状态决定，除非此间有提交经其他途径到达该聚合（端口上对未经主题路由的类型的请求、进程内派生的命令、来自另一个节点的转发），这类提交不受约束：此时它按看到的状态决定。携带事件的拒绝会在发送回执之前把这些事件提交到日志（[携带事件的拒绝](../guide/rejections#reject-with-events)），因此崩溃重放时会发现该请求 ID 已提交并直接回答已记录的拒绝。
 
 | 回执 | 载荷 |
 | --- | --- |

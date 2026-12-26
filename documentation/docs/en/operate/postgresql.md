@@ -37,7 +37,7 @@ The stores create their tables on first use. Names derive from the context and t
 
 | Table | Holds |
 | --- | --- |
-| `wow_log__<context>__<aggregate>` | The log of one aggregate type: one row per committed stream (or per void of a request, below), its facts in columns (version, command, request, scope, causation, operator, access attributes as `jsonb`, `null` when not stamped) and its events |
+| `wow_log__<context>__<aggregate>` | The log of one aggregate type: one row per committed stream (or per void of a request, below), its facts in columns (version, command, request, scope, causation, operator, access attributes as `jsonb`, `null` when not stamped) and its events; see [Stored log format](../reference/protocols#stored-log-postgresql) for the exact DDL and row layout |
 | `wow_log_partition__<context>` | One counter row per partition of the context's log |
 | `wow_log_aggregate` | Which aggregate tables each context's log has |
 | `wow_snapshot__<context>__<aggregate>` | One row per aggregate: its latest snapshot, state and access attributes as `jsonb`, queried in place |

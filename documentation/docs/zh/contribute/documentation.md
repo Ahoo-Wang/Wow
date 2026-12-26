@@ -127,7 +127,7 @@ Wow 按读者决定每类文档的位置，每类只放一处。本页给出原�
 - 根 `AGENTS.md` 的“Read this first”写了不存在的目录或页；
 - 设计页里的一条决定超过 1,000 字节。
 
-同一个作业还运行 `.github/scripts/docs-samples.mjs`（`pnpm check:docs-samples`）。`<!-- sample: <路径>[#<区域>] -->` 之后的代码块必须与仓库里的那个文件（去掉许可证头）或其中那个 `// region` 逐字相同；文件由所属模块编译与测试。带 `package` 或 `import` 行的 Kotlin 或 Java 代码块必须是这样的样例，或者标明 `<!-- sample: fragment -->`。展示 9.x 代码的块（迁移时会用到）改为标明 `<!-- sample: 9.x -->`。不是样例的 Kotlin 或 Java 代码块里，每个 `import me.ahoo.wow.…` 都必须是某个已发布模块 ABI 转储（`<模块>/api/*.api`）里的声明。它读取文档站的页面、根目录的 README 与 Skills。
+同一个作业还运行 `.github/scripts/docs-samples.mjs`（`pnpm check:docs-samples`）。`<!-- sample: <路径>[#<区域>] -->` 之后的代码块必须与仓库里的那个文件（去掉许可证头）或其中那个 `// region`、SQL `-- == <分节> ==` 或 JSON 点路径成员逐字相同（VitePress 构建时也直接读取源文件，所以改动冻结示例会自动更新构建出的页面）；文件由所属模块编译与测试。它同时校验中英文 `reference/protocols.md` 均包含所有消息信封与日志存储示例。带 `package` 或 `import` 行的 Kotlin 或 Java 代码块必须是这样的样例，或者标明 `<!-- sample: fragment -->`。展示 9.x 代码的块（迁移时会用到）改为标明 `<!-- sample: 9.x -->`。不是样例的 Kotlin 或 Java 代码块里，每个 `import me.ahoo.wow.…` 都必须是某个已发布模块 ABI 转储（`<模块>/api/*.api`）里的声明。它读取文档站的页面、根目录的 README 与 Skills。
 
 `.github/scripts/docs-consistency.mjs`（`pnpm check:docs-consistency`）也在这个作业里运行。每个英文页面都有对应的中文页面，反之亦然；生成的页面可以只有英文。两者的标题层级序列与代码块的语言序列必须一致。YAML 或 properties 代码块里设置的每个 `wow.*` 键，都必须是 Spring Boot 配置元数据里的键，按 Spring 的宽松绑定规则比较。页面和代码打印的消息都不给出往 Wow 的表或集合里写数据、或从中删数据的语句：没有人绕过 Wow 改它的数据。`docs-hand-writes.mjs` 查出这类语句的常见写法，允许保留的少数几条连同理由列在它的 `ALLOWED` 里；页面只用文字说的，由审核来读。
 

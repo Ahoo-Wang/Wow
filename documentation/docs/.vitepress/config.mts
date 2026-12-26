@@ -8,6 +8,7 @@ import {navbarEn} from "./configs/navbar.en";
 import {sidebarEn} from "./configs/sidebar.en";
 import {head} from "./configs/head";
 import {isStorybookLink, storybookLinks} from "./storybook-links.mjs";
+import {liveSamples} from "./live-samples.mjs";
 import {writeRedirects} from "./redirects.mjs";
 
 // https://vitepress.dev/reference/site-config
@@ -88,6 +89,7 @@ const userConfig = defineConfig({
     },
     markdown: {
         config(md) {
+            md.use(liveSamples)
             md.use(copyOrDownloadAsMarkdownButtons)
             md.use(MermaidMarkdown)
             md.use(storybookLinks)

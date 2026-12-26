@@ -21,6 +21,7 @@ import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.decide.Rejection
 import me.ahoo.wow.api.decide.RequestFacts
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.ErrorInfo
@@ -101,6 +102,25 @@ class ProtocolSamplesTest {
             operator = operator,
         )
         check("state-event", EnvelopeCodec.message(record).value)
+    }
+
+    @Test
+    fun `a rejection's published state event`() {
+        val rejection = Rejection("bank.account.insufficient-balance", "The balance is 20.", mapOf("balance" to 20))
+        val record = StateEventRecord(
+            ref = ref,
+            version = 3,
+            commandId = "c-3",
+            requestId = "r-3",
+            commandType = "bank.account.Withdraw",
+            commitTime = 1760950801000,
+            events = listOf(StateEventPayload("bank.account.WithdrawalRefused", 1, tree("""{"amount":150}"""))),
+            state = PublishedState(3, FINGERPRINT, tree("""{"owner":"Alice","balance":20}""")),
+            scope = Scope("u-42"),
+            headers = mapOf(RequestFacts.APP_ID to "teller-app") + EventStreamRecord.rejectionHeaders(rejection),
+            operator = operator,
+        )
+        check("rejection-state-event", EnvelopeCodec.message(record).value)
     }
 
     @Test
@@ -231,6 +251,58 @@ class ProtocolSamplesTest {
         missing.assert().describedAs(missing.joinToString("\n")).isEmpty()
     }
 
+    @Test
+    fun `every EventStreamRecord system header constant should appear in the Event stream headers row in both languages`() {
+        val root = File(requireNotNull(System.getProperty(ROOT)) { "System property $ROOT is not set." })
+        val headers = EventStreamRecord::class.java.declaredFields
+            .filter { Modifier.isStatic(it.modifiers) && Modifier.isFinal(it.modifiers) && it.type == String::class.java }
+            .map { it.get(null) as String }
+            .filter { it.startsWith("wow.") && !it.endsWith(".") } + "wow.migrate.owner"
+        headers.assert().isNotEmpty()
+        val missing = mutableListOf<String>()
+        for (language in LANGUAGES) {
+            val page = "documentation/docs/$language/reference/protocols.md"
+            val section = requireNotNull(sectionsOf(File(root, page).readText())["event-stream"]) {
+                "$page: missing #event-stream"
+            }
+            val row = section.lineSequence().firstOrNull { it.startsWith("| `headers` |") }
+            if (row == null) {
+                missing += "$page (#event-stream): missing row '| `headers` |'"
+                continue
+            }
+            val spans = INLINE_CODE.findAll(row).map { it.groupValues[1] }.toSet()
+            for (header in headers) {
+                if (header !in spans) {
+                    missing += "$page (#event-stream, headers row): missing `$header`"
+                }
+            }
+        }
+        missing.assert().describedAs(missing.joinToString("\n")).isEmpty()
+    }
+
+    @Test
+    fun `every protocol envelope and stored log sample should appear in the protocols page in both languages`() {
+        val root = File(requireNotNull(System.getProperty(ROOT)) { "System property $ROOT is not set." })
+        val expected = (
+            SAMPLES.listFiles().orEmpty()
+                .filter { it.isFile && it.name.endsWith(".json") }
+                .map { "core/runtime/src/test/resources/protocols/${it.name}" } +
+                REQUIRED_STORED_LOG_SAMPLES
+            ).sorted()
+        expected.assert().isNotEmpty()
+        val missing = mutableListOf<String>()
+        for (language in LANGUAGES) {
+            val page = "documentation/docs/$language/reference/protocols.md"
+            val included = SAMPLE_COMMENT.findAll(File(root, page).readText()).map { it.groupValues[1] }.toSet()
+            for (sample in expected) {
+                if (sample !in included) {
+                    missing += "$page: missing <!-- sample: $sample -->"
+                }
+            }
+        }
+        missing.assert().describedAs(missing.joinToString("\n")).isEmpty()
+    }
+
     private fun check(name: String, bytes: ByteArray) {
         val actual = pretty(WowJson.mapper.readTree(bytes)) + "\n"
         val file = File(SAMPLES, "$name.json")
@@ -252,6 +324,14 @@ class ProtocolSamplesTest {
         const val UPDATE = "WOW_UPDATE_PROTOCOL_SAMPLES"
         val LANGUAGES = listOf("en", "zh")
         val HEADER_ROW_LABELS = mapOf("en" to "Headers", "zh" to "头")
+        val SAMPLE_COMMENT = Regex("""^<!-- sample: (\S+) -->[ \t]*$""", RegexOption.MULTILINE)
+        val REQUIRED_STORED_LOG_SAMPLES = listOf(
+            "core/spi/src/test/resources/protocols/partitioner-golden.json",
+            "backends/postgres/src/test/resources/frozen/postgres-ddl.sql#event_log_aggregate",
+            "backends/postgres/src/test/resources/frozen/postgres-rows.json#log_stream_write",
+            "backends/mongo/src/test/resources/frozen/mongo-documents.json#log_stream",
+            "backends/mongo/src/test/resources/frozen/mongo-indexes.json#indexes.event_log",
+        )
         val HEADING_ANCHOR = Regex("""\{#([a-z0-9-]+)\}\s*$""")
         val INLINE_CODE = Regex("""`([^`]+)`""")
         val IDENTIFIER = Regex("""[A-Za-z][A-Za-z0-9_-]*""")

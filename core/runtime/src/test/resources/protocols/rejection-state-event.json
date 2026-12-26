@@ -1,0 +1,59 @@
+{
+  "format": 1,
+  "kind": "state-event",
+  "id": "bank.account/t1/alice@3",
+  "type": "bank.account",
+  "payload": {
+    "ref": {
+      "type": {
+        "context": "bank",
+        "name": "account"
+      },
+      "tenantId": "t1",
+      "id": "alice"
+    },
+    "version": 3,
+    "commandId": "c-3",
+    "requestId": "r-3",
+    "commandType": "bank.account.Withdraw",
+    "commitTime": 1760950801000,
+    "events": [
+      {
+        "name": "bank.account.WithdrawalRefused",
+        "revision": 1,
+        "body": {
+          "amount": 150
+        }
+      }
+    ],
+    "state": {
+      "version": 3,
+      "schemaFingerprint": "43bfa906ccc015f9",
+      "state": {
+        "owner": "Alice",
+        "balance": 20
+      }
+    },
+    "scope": {
+      "ownerId": "u-42",
+      "spaceId": null
+    },
+    "deleted": false,
+    "access": null,
+    "accessVersion": null,
+    "accessEpoch": 0,
+    "causation": null,
+    "headers": {
+      "app_id": "teller-app",
+      "wow.rejection.code": "bank.account.insufficient-balance",
+      "wow.rejection.message": "The balance is 20.",
+      "wow.rejection.extensions": "{\"balance\":20}"
+    },
+    "operator": {
+      "id": "u-42",
+      "tenantId": "t1",
+      "actedElsewhere": false
+    }
+  },
+  "transport": null
+}

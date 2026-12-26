@@ -3,7 +3,7 @@
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { trackedFiles } from './docs-layout.mjs';
@@ -49,7 +49,21 @@ const SAMPLE = /^<!-- sample: (\S+) -->[ \t]*$/;
 const FENCE = /^(`{3,})([\w-]*)/;
 const WHOLE_FILE = new Set(['kotlin', 'kt', 'java']);
 const MARKER = /^\s*(?:\/\/|#|<!--)\s*(end)?region\b\s*([\w.-]*)/;
+const SQL_SECTION = /^-- == ([\w.-]+) ==[ \t]*$/;
 const LICENSE_HEADER = /^\/\*[\s\S]*?\*\/\n+/;
+
+const PROTOCOL_PAGES = [
+  'documentation/docs/en/reference/protocols.md',
+  'documentation/docs/zh/reference/protocols.md',
+];
+const PROTOCOL_SAMPLES_DIR = 'core/runtime/src/test/resources/protocols';
+export const REQUIRED_STORED_LOG_SAMPLES = [
+  'core/spi/src/test/resources/protocols/partitioner-golden.json',
+  'backends/postgres/src/test/resources/frozen/postgres-ddl.sql#event_log_aggregate',
+  'backends/postgres/src/test/resources/frozen/postgres-rows.json#log_stream_write',
+  'backends/mongo/src/test/resources/frozen/mongo-documents.json#log_stream',
+  'backends/mongo/src/test/resources/frozen/mongo-indexes.json#indexes.event_log',
+];
 
 /** The fenced blocks of a page: `{ line, info, body, sample }`, sample the comment before it, if any. */
 export function blocks(text) {
@@ -93,7 +107,135 @@ const dedent = lines => {
   return lines.map(line => line.slice(Number.isFinite(indent) ? indent : 0));
 };
 
-/** The text a sample shows: the file without its license header, or one region; undefined if there is none. */
+const sqlSection = (lines, region) => {
+  const start = lines.findIndex(line => SQL_SECTION.exec(line)?.[1] === region);
+  if (start < 0) return undefined;
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i++) {
+    if (SQL_SECTION.test(lines[i])) {
+      end = i;
+      break;
+    }
+  }
+  return lines
+    .slice(start + 1, end)
+    .join('\n')
+    .trim();
+};
+
+const parseJsonAst = source => {
+  let i = 0;
+  const skip = () => {
+    while (i < source.length && /\s/.test(source[i])) i++;
+  };
+  const readString = () => {
+    const start = i++;
+    while (i < source.length) {
+      const ch = source[i++];
+      if (ch === '\\') i++;
+      else if (ch === '"') return source.slice(start, i);
+    }
+    return undefined;
+  };
+  const readValue = () => {
+    skip();
+    if (i >= source.length) return undefined;
+    const ch = source[i];
+    if (ch === '{') {
+      i++;
+      const entries = [];
+      skip();
+      if (source[i] === '}') {
+        i++;
+        return { kind: 'object', entries };
+      }
+      while (i < source.length) {
+        skip();
+        if (source[i] !== '"') return undefined;
+        const rawKey = readString();
+        if (!rawKey) return undefined;
+        skip();
+        if (source[i++] !== ':') return undefined;
+        const value = readValue();
+        if (!value) return undefined;
+        entries.push([JSON.parse(rawKey), rawKey, value]);
+        skip();
+        if (source[i] === ',') {
+          i++;
+          continue;
+        }
+        if (source[i] === '}') {
+          i++;
+          return { kind: 'object', entries };
+        }
+        return undefined;
+      }
+      return undefined;
+    }
+    if (ch === '[') {
+      i++;
+      const items = [];
+      skip();
+      if (source[i] === ']') {
+        i++;
+        return { kind: 'array', items };
+      }
+      while (i < source.length) {
+        const value = readValue();
+        if (!value) return undefined;
+        items.push(value);
+        skip();
+        if (source[i] === ',') {
+          i++;
+          continue;
+        }
+        if (source[i] === ']') {
+          i++;
+          return { kind: 'array', items };
+        }
+        return undefined;
+      }
+      return undefined;
+    }
+    if (ch === '"') {
+      const text = readString();
+      return text ? { kind: 'raw', text } : undefined;
+    }
+    const start = i;
+    while (i < source.length && !/[\s,\]}]/.test(source[i])) i++;
+    return i > start
+      ? { kind: 'raw', text: source.slice(start, i) }
+      : undefined;
+  };
+  const value = readValue();
+  skip();
+  return value && i === source.length ? value : undefined;
+};
+
+const prettyJsonAst = (node, indent = '') => {
+  const inner = `${indent}  `;
+  if (node.kind === 'raw') return node.text;
+  if (node.kind === 'array') {
+    if (node.items.length === 0) return '[]';
+    return `[\n${node.items.map(item => `${inner}${prettyJsonAst(item, inner)}`).join(',\n')}\n${indent}]`;
+  }
+  if (node.entries.length === 0) return '{}';
+  return `{\n${node.entries.map(([, rawKey, val]) => `${inner}${rawKey}: ${prettyJsonAst(val, inner)}`).join(',\n')}\n${indent}}`;
+};
+
+const jsonMember = (source, region) => {
+  if (!source.trimStart().startsWith('{')) return undefined;
+  let node = parseJsonAst(source);
+  for (const segment of region.split('.')) {
+    if (node?.kind !== 'object') return undefined;
+    const found = node.entries.find(([key]) => key === segment);
+    if (!found) return undefined;
+    node = found[2];
+  }
+  return node ? prettyJsonAst(node) : undefined;
+};
+
+/** The text a sample shows: the file without its license header, one region, one SQL `-- ==` section, or one JSON dot-path member; undefined if there is none. */
 export function sampleText(source, region) {
   const lines = source.replace(LICENSE_HEADER, '').split('\n');
   if (!region) {
@@ -106,21 +248,101 @@ export function sampleText(source, region) {
     const marker = MARKER.exec(line);
     return marker && !marker[1] && marker[2] === region;
   });
-  if (start < 0) return undefined;
-  // Its own endregion: regions nest.
-  let depth = 0;
-  let end = lines.length;
-  for (let i = start + 1; i < lines.length; i++) {
-    const marker = MARKER.exec(lines[i]);
-    if (!marker) continue;
-    if (!marker[1]) depth++;
-    else if (depth-- === 0) {
-      end = i;
-      break;
+  if (start >= 0) {
+    // Its own endregion: regions nest.
+    let depth = 0;
+    let end = lines.length;
+    for (let i = start + 1; i < lines.length; i++) {
+      const marker = MARKER.exec(lines[i]);
+      if (!marker) continue;
+      if (!marker[1]) depth++;
+      else if (depth-- === 0) {
+        end = i;
+        break;
+      }
+    }
+    const body = lines.slice(start + 1, end).filter(line => !MARKER.test(line));
+    return dedent(body).join('\n').trimEnd();
+  }
+  return sqlSection(lines, region) ?? jsonMember(source, region);
+}
+
+/** Rewrites every `<!-- sample: path[#region] -->` fenced block in `text` from its live file under `root`. */
+export function syncSamples(text, root = ROOT) {
+  const lines = text.split('\n');
+  const out = [];
+  let sample;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const comment = SAMPLE.exec(line);
+    if (comment) {
+      sample = comment[1];
+      out.push(line);
+      continue;
+    }
+    const fence = FENCE.exec(line);
+    if (fence) {
+      const end = lines.findIndex(
+        (candidate, j) =>
+          j > i &&
+          candidate.startsWith(fence[1]) &&
+          candidate.trim() === fence[1],
+      );
+      const close = end < 0 ? lines.length : end;
+      out.push(line);
+      let replacement;
+      if (sample && sample !== 'fragment' && sample !== '9.x') {
+        const [path, region] = sample.split('#');
+        const file = join(root, path);
+        if (existsSync(file)) {
+          replacement = sampleText(readFileSync(file, 'utf8'), region);
+        }
+      }
+      if (replacement !== undefined) {
+        out.push(replacement);
+      } else {
+        for (let j = i + 1; j < close; j++) out.push(lines[j]);
+      }
+      if (end >= 0) out.push(lines[close]);
+      sample = undefined;
+      i = close;
+      continue;
+    }
+    if (line.trim() !== '') sample = undefined;
+    out.push(line);
+  }
+  return out.join('\n');
+}
+
+/** Ensures both EN and ZH protocols reference pages include every message envelope and stored log frozen sample. */
+export function protocolSampleProblems(root = ROOT) {
+  const dir = join(root, PROTOCOL_SAMPLES_DIR);
+  const envelopeSamples = existsSync(dir)
+    ? readdirSync(dir)
+        .filter(name => name.endsWith('.json'))
+        .sort()
+        .map(name => `${PROTOCOL_SAMPLES_DIR}/${name}`)
+    : [];
+  const required = [...envelopeSamples, ...REQUIRED_STORED_LOG_SAMPLES];
+  const problems = [];
+  for (const page of PROTOCOL_PAGES) {
+    const file = join(root, page);
+    if (!existsSync(file)) {
+      problems.push(`${page}: missing protocols reference page`);
+      continue;
+    }
+    const included = new Set(
+      blocks(readFileSync(file, 'utf8'))
+        .map(block => block.sample?.path)
+        .filter(Boolean),
+    );
+    for (const sample of required) {
+      if (!included.has(sample)) {
+        problems.push(`${page}: missing sample ${sample}`);
+      }
     }
   }
-  const body = lines.slice(start + 1, end).filter(line => !MARKER.test(line));
-  return dedent(body).join('\n').trimEnd();
+  return problems;
 }
 
 /** The names the ABI dumps declare: a predicate over imported names. */
@@ -328,17 +550,36 @@ if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
+  const write = process.argv.includes('--write');
   const pages = trackedFiles().filter(isSampled);
+  if (write) {
+    let written = 0;
+    for (const page of pages) {
+      const file = join(ROOT, page);
+      const before = readFileSync(file, 'utf8');
+      const after = syncSamples(before, ROOT);
+      if (after !== before) {
+        writeFileSync(file, after, 'utf8');
+        console.log(`Updated ${page}`);
+        written++;
+      }
+    }
+    console.log(`Synced ${written} documentation page(s)`);
+    process.exit(0);
+  }
   const known = knownArtifacts();
-  const problems = pages.flatMap(page => {
-    const text = readFileSync(join(ROOT, page), 'utf8');
-    return [
-      ...sampleProblems(page, text),
-      ...(page.startsWith('skills/')
-        ? artifactProblems(page, text, known)
-        : []),
-    ];
-  });
+  const problems = [
+    ...pages.flatMap(page => {
+      const text = readFileSync(join(ROOT, page), 'utf8');
+      return [
+        ...sampleProblems(page, text),
+        ...(page.startsWith('skills/')
+          ? artifactProblems(page, text, known)
+          : []),
+      ];
+    }),
+    ...protocolSampleProblems(ROOT),
+  ];
   for (const problem of problems) console.error(problem);
   if (problems.length > 0) process.exit(1);
   console.log(
