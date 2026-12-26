@@ -27,8 +27,8 @@ import me.ahoo.wow.spi.snapshot.SnapshotStore
  * others are read the way every log can: the snapshot, then the tail ([readSnapshotTailApart]).
  *
  * The kernel reads through it on a cache miss. When it fails, the kernel reads apart; when it gives no answer within the
- * kernel's snapshot load timeout, the kernel cancels it and reads the log alone ([readWithoutSnapshot]): its store is
- * the log's, so a snapshot read apart would wait on it again. Each is counted (the observer's
+ * kernel's snapshot load timeout, the kernel cancels it and streams the log alone ([EventLog.read]): its store is the
+ * log's, so a snapshot read apart would wait on it again. Each is counted (the observer's
  * [me.ahoo.wow.spi.observation.ObservedEvent.StoreFellBack], `failed` or `timed-out`), and the first of each outage is
  * logged as a warning, an outage ending with a read that answers.
  */
