@@ -26,29 +26,39 @@ import tools.jackson.core.JsonParser
 import tools.jackson.core.JsonToken
 import tools.jackson.core.exc.InputCoercionException
 import tools.jackson.core.exc.StreamReadException
+import tools.jackson.databind.BeanDescription
+import tools.jackson.databind.DeserializationConfig
 import tools.jackson.databind.DeserializationContext
 import tools.jackson.databind.DeserializationFeature
+import tools.jackson.databind.JavaType
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectReader
 import tools.jackson.databind.ValueDeserializer
 import tools.jackson.databind.deser.DeserializationProblemHandler
+import tools.jackson.databind.deser.ValueDeserializerModifier
+import tools.jackson.databind.deser.bean.BeanDeserializer
+import tools.jackson.databind.deser.bean.BeanDeserializerBase
+import tools.jackson.databind.deser.std.DelegatingDeserializer
 import tools.jackson.databind.json.JsonMapper
+import tools.jackson.databind.module.SimpleModule
+import tools.jackson.databind.node.TreeTraversingParser
+import tools.jackson.databind.util.NameTransformer
 import java.util.concurrent.ConcurrentHashMap
 
 /**
  * How admission reads a request's body as its command type, step 4 of admission ([CommandGateway]), with [mapper].
  *
- * With [unknownNullIsAbsent], a property the command does not have that holds `null` is read as absent, at any depth
- * but one: the reading of a body that reaches the context on its command topic or in a forward between its nodes
+ * With [unknownNullIsAbsent], a property the command does not have that holds `null` is read as absent, at every depth
+ * (including beside a `@JsonUnwrapped` property on a constructor-read class, via [UnknownNullUnwrapped]): the reading
+ * of a body that reaches the context on its command topic or in a forward between its nodes
  * ([me.ahoo.wow.runtime.cluster.ClusterCodec.command]), written by a node from an object whose class has the property,
- * or read already by a port with such a class (#7534). It gives nothing this node's class could keep. The depth it does
- * not reach is an object whose class has a `@JsonUnwrapped` property and is read through its constructor: Jackson
- * refuses an unknown property there without asking the reader's handler ([UnknownNullIsAbsent]), so a `null` there is
- * refused too. A port refuses it like any property its command lacks, since there it can be a client's misspelt
- * "clear it".
+ * or read already by a port with such a class (#7534, #10484). It gives nothing this node's class could keep. A port
+ * refuses it like any property its command lacks, since there it can be a client's misspelt "clear it".
  */
 internal class CommandBodies(mapper: JsonMapper, private val unknownNullIsAbsent: Boolean = false) {
-    private val failures = JsonReadFailures(mapper)
+    private val failures = JsonReadFailures(
+        if (unknownNullIsAbsent) mapper.rebuild().addModule(UnknownNullUnwrapped).build() else mapper,
+    )
 
     /**
      * Each command type's reader of a body: Wow's JSON, refusing a property given more than once in one object, of
@@ -123,9 +133,9 @@ internal class CommandBodies(mapper: JsonMapper, private val unknownNullIsAbsent
 }
 
 /**
- * Reads a property its type does not have as absent when it holds `null`; any other value stays unknown, refused. Jackson
- * asks it wherever it meets an unknown property but in an object whose class has a `@JsonUnwrapped` property and is
- * read through its constructor, where it refuses one without asking.
+ * Reads a property its type does not have as absent when it holds `null`; any other value stays unknown, refused.
+ * Jackson asks it wherever it meets an unknown property except in `BeanDeserializer.deserializeUsingPropertyBasedWithUnwrapped`,
+ * which [UnknownNullUnwrapped] covers so an unknown `null` is absent at every depth (#10484).
  */
 private object UnknownNullIsAbsent : DeserializationProblemHandler() {
     override fun handleUnknownProperty(
@@ -135,6 +145,182 @@ private object UnknownNullIsAbsent : DeserializationProblemHandler() {
         beanOrClass: Any?,
         propertyName: String,
     ): Boolean = p.currentToken() == JsonToken.VALUE_NULL
+}
+
+/**
+ * Drops unknown `null` properties on classes with `@JsonUnwrapped` members when `FAIL_ON_UNKNOWN_PROPERTIES` is active
+ * (#10484). Jackson's `BeanDeserializer.deserializeUsingPropertyBasedWithUnwrapped` throws
+ * `UnrecognizedPropertyException` directly without consulting `DeserializationProblemHandler`, so without this module
+ * an unknown `null` beside an unwrapped member on a constructor-read class would be refused on inter-node forwards and
+ * command topics.
+ */
+private object UnknownNullUnwrapped : SimpleModule("wow-unknown-null-unwrapped") {
+    override fun setupModule(context: SetupContext) {
+        super.setupModule(context)
+        context.addDeserializerModifier(Modifier)
+    }
+
+    private object Modifier : ValueDeserializerModifier() {
+        override fun modifyDeserializer(
+            config: DeserializationConfig,
+            beanDesc: BeanDescription.Supplier,
+            deserializer: ValueDeserializer<*>,
+        ): ValueDeserializer<*> {
+            if (deserializer !is BeanDeserializer) return deserializer
+            val unwrapped = unwrappedTypesOf(config, beanDesc)
+            return if (unwrapped.isEmpty()) deserializer else UnwrappedReader(deserializer, unwrapped)
+        }
+
+        private fun unwrappedTypesOf(
+            config: DeserializationConfig,
+            beanDesc: BeanDescription.Supplier,
+        ): List<JavaType> {
+            val introspector = config.annotationIntrospector
+            return beanDesc.get().findProperties().mapNotNull { prop ->
+                val members = listOfNotNull(
+                    prop.primaryMember,
+                    prop.mutator,
+                    prop.constructorParameter,
+                    prop.field,
+                    prop.getter,
+                )
+                prop.primaryType.takeIf {
+                    members.any { introspector.findUnwrappingNameTransformer(config, it) != null }
+                }
+            }
+        }
+    }
+
+    private class FilterState(
+        val acceptsAll: Boolean,
+        private val known: Set<String> = emptySet(),
+        private val caseInsensitive: Boolean = false,
+    ) {
+        fun isUnknown(name: String): Boolean =
+            (if (caseInsensitive) name.lowercase() else name) !in known
+    }
+
+    private class UnwrappedReader(
+        delegate: ValueDeserializer<*>,
+        private val unwrappedTypes: List<JavaType>,
+    ) : DelegatingDeserializer(delegate) {
+        @Volatile
+        private var state: FilterState? = null
+
+        override fun newDelegatingInstance(newDelegatee: ValueDeserializer<*>): ValueDeserializer<*> =
+            UnwrappedReader(newDelegatee, unwrappedTypes)
+
+        // When unwrapped into an enclosing object, the enclosing bean owns unknown-property checks and the inner
+        // unwrapping deserializer runs with ignoreAllUnknown = true; delegate straight to Jackson's own unwrapper.
+        @Suppress("UNCHECKED_CAST")
+        override fun unwrappingDeserializer(
+            ctxt: DeserializationContext,
+            unwrapper: NameTransformer,
+        ): ValueDeserializer<Any> = _delegatee.unwrappingDeserializer(ctxt, unwrapper) as ValueDeserializer<Any>
+
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): Any? {
+            val start = p.currentToken()
+            if (
+                !ctxt.isEnabled(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES) ||
+                start != JsonToken.START_OBJECT && start != JsonToken.PROPERTY_NAME
+            ) {
+                return super.deserialize(p, ctxt)
+            }
+            val filter = state ?: computeState(ctxt).also { state = it }
+            if (filter.acceptsAll) return super.deserialize(p, ctxt)
+            if (p is TreeTraversingParser) return deserializeTree(p, start, ctxt, filter)
+            val buffer = ctxt.bufferForInputBuffering(p)
+            buffer.writeStartObject()
+            var token = if (start == JsonToken.START_OBJECT) p.nextToken() else start
+            while (token == JsonToken.PROPERTY_NAME) {
+                val name = p.currentName()
+                val value = p.nextToken()
+                if (value == JsonToken.VALUE_NULL && filter.isUnknown(name)) {
+                    token = p.nextToken()
+                    continue
+                }
+                buffer.writeName(name)
+                buffer.copyCurrentStructure(p)
+                token = p.nextToken()
+            }
+            buffer.writeEndObject()
+            return buffer.asParserOnFirstToken(ctxt).use { super.deserialize(it, ctxt) }
+        }
+
+        // Preserve TreeTraversingParser so WholeDecimals keeps scale-0 decimals on Any/Number properties.
+        private fun deserializeTree(
+            p: TreeTraversingParser,
+            start: JsonToken,
+            ctxt: DeserializationContext,
+            filter: FilterState,
+        ): Any? {
+            val filtered = ctxt.nodeFactory.objectNode()
+            var token = if (start == JsonToken.START_OBJECT) p.nextToken() else start
+            while (token == JsonToken.PROPERTY_NAME) {
+                val name = p.currentName()
+                val value = p.nextToken()
+                if (value == JsonToken.VALUE_NULL && filter.isUnknown(name)) {
+                    token = p.nextToken()
+                    continue
+                }
+                filtered.set(name, ctxt.readTree(p))
+                token = p.nextToken()
+            }
+            return TreeTraversingParser(filtered, ctxt).use { parser ->
+                parser.nextToken()
+                super.deserialize(parser, ctxt)
+            }
+        }
+
+        private fun computeState(ctxt: DeserializationContext): FilterState {
+            val delegate = _delegatee as? BeanDeserializer ?: return FilterState(acceptsAll = true)
+            if (delegate.hasAnySetter() || unwrappedAcceptsAll(ctxt, unwrappedTypes, HashSet())) {
+                return FilterState(acceptsAll = true)
+            }
+            val known = HashSet<String>()
+            delegate.collectAllPropertyNamesTo(known)
+            delegate.creatorProperties().forEachRemaining { prop ->
+                known += prop.name
+                prop.findAliases(ctxt.config).forEach { known += it.simpleName }
+            }
+            delegate.properties().forEachRemaining { prop ->
+                known += prop.name
+                prop.findAliases(ctxt.config).forEach { known += it.simpleName }
+            }
+            val caseInsensitive = delegate.isCaseInsensitive
+            val normalized = if (caseInsensitive) known.mapTo(HashSet()) { it.lowercase() } else known
+            return FilterState(acceptsAll = false, known = normalized, caseInsensitive = caseInsensitive)
+        }
+
+        private fun unwrappedAcceptsAll(
+            ctxt: DeserializationContext,
+            types: List<JavaType>,
+            seen: MutableSet<JavaType>,
+        ): Boolean = types.any { type ->
+            seen.add(type) && deserializerAcceptsAll(ctxt.findNonContextualValueDeserializer(type), ctxt, seen)
+        }
+
+        private fun deserializerAcceptsAll(
+            deser: ValueDeserializer<*>,
+            ctxt: DeserializationContext,
+            seen: MutableSet<JavaType>,
+        ): Boolean = when (deser) {
+            is UnwrappedReader ->
+                deserializerAcceptsAll(deser.delegatee, ctxt, seen) ||
+                    unwrappedAcceptsAll(ctxt, deser.unwrappedTypes, seen)
+            is DelegatingDeserializer -> deserializerAcceptsAll(deser.delegatee, ctxt, seen)
+            is BeanDeserializerBase -> {
+                if (deser.hasAnySetter()) {
+                    true
+                } else {
+                    val names = HashSet<String>()
+                    deser.collectAllPropertyNamesTo(names)
+                    names.isEmpty()
+                }
+            }
+            else -> true
+        }
+    }
 }
 
 /** Named after the gateway, whose admission this is. */

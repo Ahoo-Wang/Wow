@@ -55,7 +55,7 @@ outline: deep
 
 命令体在节点转发、命令主题、对端中继与接收入口都会重新序列化，滚动升级期间旧版本节点会拒绝其类不认识的非 `null` 属性（`wow.command.malformed`、`unknown-property`）：
 
-- **安全形态（`val priority: Int? = null`）**：可空且默认值为 `null`——未设置时以 `null` 传输，旧节点按缺失处理（**增量**）。*例外*：在经构造函数反序列化且含 `@JsonUnwrapped` 成员的对象旁新增任何可选非计算属性属于**破坏性**，因为 Jackson 在该形态下连未知 `null` 键也会拒绝（见[JSON 值](./json-values)）。移除展开成员同样构成破坏性变更。
+- **安全形态（`val priority: Int? = null`）**：可空且默认值为 `null`——未设置时以 `null` 传输，旧节点按缺失处理（**增量**），在 `@JsonUnwrapped` 成员旁同样适用（见[JSON 值](./json-values)）。移除展开成员仍构成破坏性变更。
 - **破坏性形态（`val priority: Int = 0` 或必填）**：旧节点在滚动期间会拒绝。请分两版发布：先以可空无默认（`Int? = null`）上线，再在下一版赋予默认值（或留待下一主版本）。注意 `Int? = 0` 的 schema 与 `Int? = null` 相同，检查器无法区分，但旧节点同样会拒绝它。
 - **命令中的 Java 库类型**：新增默认 `null` 的引用字段为增量；带初始化默认值或创建器 `required = true` 的引用为破坏性；新增基本类型一律为破坏性（在 record/`@JsonCreator` 中为必填，在 setter 中带非 `null` 默认值 `0`）。请用自建 Kotlin 类包装第三方 Java 类型。
 

@@ -251,12 +251,13 @@ class ScheduledFieldAddedTest {
         val defaulted = ManifestCompatibility.compare(nested(), nested("priority" to INTEGER))
         defaulted.breaking.single().description.assert().contains("default that is not null", TIMERS_LEAVE_OUT)
 
-        // Beside @JsonUnwrapped: still BREAKING, with notice.
+        // Beside @JsonUnwrapped: now ADDITIVE for command rollouts (#10484), still carrying the timer notice.
         val unwrapped = ManifestCompatibility.compare(
             built(UnwrappedBefore::class.java),
             built(UnwrappedAfter::class.java),
         )
-        unwrapped.breaking.single().description.assert().contains("@JsonUnwrapped", TIMERS_LEAVE_OUT)
+        unwrapped.breaking.assert().isEmpty()
+        unwrapped.additive.single().description.assert().contains("optional field added", TIMERS_LEAVE_OUT)
 
         // Required field: BREAKING with notice (plus UNREADABLE from stored comparison, no duplicate notice).
         val required = ManifestCompatibility.compare(

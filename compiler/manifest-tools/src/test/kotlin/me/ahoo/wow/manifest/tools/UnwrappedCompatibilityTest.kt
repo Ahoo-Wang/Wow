@@ -82,6 +82,12 @@ class UnwrappedCompatibilityTest {
         val note: String? = null,
     )
 
+    data class MoveHomeWithDefaulted(
+        val sku: String,
+        @get:JsonUnwrapped(prefix = "home_") val home: Home,
+        val count: Int = 0,
+    )
+
     data class MoveHomeWithExtra(
         val sku: String,
         @get:JsonUnwrapped(prefix = "home_") val home: HomeWithExtra,
@@ -190,14 +196,6 @@ class UnwrappedCompatibilityTest {
         return SchemaIntrospector(javaClass.classLoader).complete(fragment)
     }
 
-    companion object {
-        private const val UNWRAPPED = "field added beside a @JsonUnwrapped member: a node of the earlier release " +
-            "whose class is read through its constructor refuses even an unknown null there " +
-            "(wow.command.malformed) until every node runs this release; wait for the next major, drop " +
-            "@JsonUnwrapped in an earlier release, or record the break with -Pwow.manifest.allowBreaking if the " +
-            "class is not read through its constructor"
-    }
-
     @Test
     fun `removing an unwrapped member breaks commands, route requests, events, and states`() {
         val withHome = manifestOf(command = MoveHome::class.java)
@@ -259,32 +257,38 @@ class UnwrappedCompatibilityTest {
     }
 
     @Test
-    fun `adding a nullable property beside an unwrapped member breaks a command rollout`() {
+    fun `adding a nullable property beside an unwrapped member is additive for a command rollout, while non-null defaults still break`() {
         val before = manifestOf(command = MoveHome::class.java)
         val directNullable = manifestOf(command = MoveHomeWithNullable::class.java)
         ManifestCompatibility.compare(before, directNullable).changes.map { it.toString() }.assert()
             .containsExactly(
-                "BREAKING $CART.commands[Move].schema.note: $UNWRAPPED",
+                "ADDITIVE $CART.commands[Move].schema.note: optional field added",
+            )
+
+        val directDefaulted = manifestOf(command = MoveHomeWithDefaulted::class.java)
+        ManifestCompatibility.compare(before, directDefaulted).changes.map { it.toString() }.assert()
+            .containsExactly(
+                "BREAKING $CART.commands[Move].schema.count: ${SchemaCompatibility.DEFAULTED_ROLLOUT}",
             )
 
         val nestedInUnwrapped = manifestOf(command = MoveHomeWithExtra::class.java)
         ManifestCompatibility.compare(before, nestedInUnwrapped).changes.map { it.toString() }.assert()
             .containsExactly(
-                "BREAKING $CART.commands[Move].schema.home_extra: $UNWRAPPED",
+                "ADDITIVE $CART.commands[Move].schema.home_extra: optional field added",
             )
 
         val wrappedBefore = manifestOf(command = MoveWrapper::class.java)
         val wrappedAfter = manifestOf(command = MoveWrapperWithNullable::class.java)
         ManifestCompatibility.compare(wrappedBefore, wrappedAfter).changes.map { it.toString() }.assert()
             .containsExactly(
-                "BREAKING $CART.commands[Move].schema.target.note: $UNWRAPPED",
+                "ADDITIVE $CART.commands[Move].schema.target.note: optional field added",
             )
 
         val polyBefore = manifestOf(command = PolyCommandBefore::class.java)
         val polyAfter = manifestOf(command = PolyCommandAfter::class.java)
         ManifestCompatibility.compare(polyBefore, polyAfter).changes.map { it.toString() }.assert()
             .containsExactlyInAnyOrder(
-                "BREAKING $CART.commands[Move].schema.payment.anyOf[0].note: $UNWRAPPED",
+                "ADDITIVE $CART.commands[Move].schema.payment.anyOf[0].note: optional field added",
                 "ADDITIVE $CART.commands[Move].schema.payment.anyOf[1].note: optional field added",
             )
     }
