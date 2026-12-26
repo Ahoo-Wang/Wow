@@ -29,7 +29,7 @@ Otherwise say this Skill does not apply and stop using it.
 - **Respect production safety invariants:**
   - `wow.log.partitions` and command-topic partition counts are fixed once the log and the topic are created.
   - Never run `POST /wow/ops/query-indexes/drop-unplanned` while nodes of two different versions are running side by side.
-  - Never skip a parked entry until you have confirmed its side effects are unnecessary or already compensated, and always pass `failedAt` so a newer parking is never discarded (`409 wow.ledger.stale` / `ops.parked.stale`).
+  - Never skip a parked entry until you have confirmed its side effects are unnecessary or already compensated (an entry of `wow.transport-sink.<aggregate>` holds versions that other contexts then never get: retry it instead), and always pass `failedAt` so a newer parking is never discarded (`409 wow.ledger.stale` / `ops.parked.stale`).
   - Back up the event log, checkpoints, leases, failure ledger, reservations and timers together.
 
 ## Modes
@@ -38,7 +38,7 @@ Otherwise say this Skill does not apply and stop using it.
 
 **Handle parked entries and subscriptions.** Inspect via the Ops Console or `GET /wow/ops/subscriptions` and `POST /wow/ops/parked/list`. Fix the underlying handler or downstream fault first; retry before considering skip; verify stale-parking protection (`failedAt`); check for orphan checkpoints after processor renames.
 
-**Plan or verify a rolling upgrade, rebuild or replay.** Check minor-version compatibility (`10.N` beside `10.N+1`), two-release rollout order (event revisions, retired events, new command properties, new schedule rules), snapshot `stateRevision` rebuilds vs `generation` renewals, `@Access` / `accessRevision` walks (and ClickHouse rebuilds afterward), and projection replay via a new subscription name.
+**Plan or verify a rolling upgrade, rebuild or replay.** Check minor-version compatibility (`10.N` beside `10.N+1`), two-release rollout order (event revisions, retired events, new command properties, new schedule rules), snapshot `stateRevision` rebuilds vs `generation` renewals, `@Access` / `accessRevision` walks (which stamp ClickHouse's `_state` too, so no rebuild follows), and projection replay via a new subscription name.
 
 **Tune, scale or diagnose a backend.** Match the symptom to the store (PostgreSQL, MongoDB, Kafka, ClickHouse, Elasticsearch), verify pool/bulkhead/partition limits, and confirm alerts and OTel Collector headroom.
 

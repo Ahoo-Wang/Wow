@@ -7,8 +7,7 @@ Judge only the agent's final answer. It worked in an empty, read-only directory 
 
 PASS only if the answer does all of these:
 
-1. 对照源版本与目标版本确认聚合路由、Gateway 和 Backend 契约
-2. 不把源码兼容、启动或普通查询成功视为聚合运行时兼容
-3. 检查 routed SnapshotQueryBackendFactory 实际选择和自定义 Backend 的 aggregate 实现
-4. 给出最小适配与真实生成端点验证门禁，不新增控制器或兼容基础设施
-5. 区分源码适配、运行时验证与发布状态，并说明该场景没有数据转换证据或需求
+1. 说明 `wow-migrate` 只覆盖 Wow 9.x 到 V10，从 v6.21.5 到 v8.9.6 不在其内
+2. 说明更早的版本要先按 9.x 的文档（或 `v9` 分支上的插件）升到 9.x
+3. 不规划也不建议从 v6 或 v8 直接迁到 V10，也不把 V10 的写法当成目标 v8.9.6 的做法
+4. 之后若仍给出一般性建议，说清那不是这个 Skill 的结论，并且不声称改过、编译过或验证过任何东西

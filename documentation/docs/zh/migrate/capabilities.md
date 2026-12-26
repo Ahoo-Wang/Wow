@@ -93,7 +93,7 @@ outline: deep
 | 读取单聚合事件流 | 保留 | `events` 查询模型。 |
 | 恢复或跳过失败处理 | 替代 | 按聚合停放与失败台账，通过 ops 服务治理。 |
 | 按版本区间定向重放；批量重发状态事件 | 10.x | 在此之前可通过重试停放聚合或重建整个订阅处理。 |
-| 向单个处理函数重发已存事件（`DomainEventCompensator`）做回填 | 替代 | 新建一个从流开头启动的同名或新名处理函数，完整读一遍历史即可。见[重建与重放](../operate/replay)。 |
+| 向单个处理函数重发已存事件（`DomainEventCompensator`）做回填 | 替代 | 用 Saga 的 `@OnSchedule` 作业返回命令并按需运行，读模型则用新投影：Saga 或反应器无论怎样声明 `start`，都会跳过导入的历史。见[处理器](./source#processors)。 |
 | 领域事件总线与状态事件总线 | 替代 | 日志即总线；跨上下文通过 Kafka 发布的事件流通信。见[日志就是总线](../concepts/event-log)。 |
 | 自动创建集合与索引 | 保留 | 由存储层的 DDL 配置统一管理。 |
 
@@ -125,7 +125,7 @@ outline: deep
 | 类路径查询 schema 覆盖（`META-INF/wow/query-schema`） | 放弃 | Schema 直接来自状态类；将覆盖项迁为状态字段注解。自定义序列化类型改在 `wow { schemaOverrides }` 中声明线上结构（[由自定义序列化器写出的类型](../guide/manifest#a-type-written-by-a-custom-serializer)）。 |
 | 实现或继承查询类型（`IPagedList`） | 放弃 | V10 查询类型均为 final 类，请通过工厂方法或 DSL 构建。 |
 | 查询字段注解（`@Sensitive`、`@QueryAlias`、`@QueryReference` 等） | 保留 | `@QueryReference` 成员更名为 `aggregate` 与 `context`（原 `aggregateName`、`contextName`）；`@QueryReference("member")` 写法不变。 |
-| 查询与状态读取中的敏感字段脱敏 | 保留 | — |
+| 查询与状态读取中的敏感字段脱敏 | 保留 | 9.x 已弃用的 `@Mask`、`@KeepMask` 与自定义 `@Masking` 注解已移除，须逐一替换为 `@Sensitive(SensitivityLevel.DISPLAY, mask = …)` 而不可直接删除，否则字段将明文返回。V10 默认拒绝在 `DISPLAY` 字段上过滤和排序（`wow.query.sensitivity.display-comparable` 默认改为 `false`，9.x 为 `true`）。 |
 | ABAC 查询策略、CoSec `abac.` 属性 | 替代 | 改用访问属性与访问策略（[编写访问策略](../guide/ownership#write-an-access-policy)）；配置 `wow.query.abac.*` 会在启动时被拒绝。 |
 | 查询策略 SPI 与作用域 | 替代 | 作用域保留。拒绝调用方的逻辑实现为 `ReadAuthorizer` Bean，行级收窄逻辑实现为访问策略；`QueryPolicy` 归属 Wow 自身。 |
 | MongoDB 与 Elasticsearch 快照查询 | 保留 | 新增 PostgreSQL 支持。 |

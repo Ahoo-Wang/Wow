@@ -51,8 +51,7 @@ Execute only the stages required by the requested mode and explicitly authorized
 | Scope | Load |
 |---|---|
 | Platform, source, generated metadata, runtime or custom store audit | `references/migration-risk-map.md` |
-| Spring Boot 3 to 4 platform, Wow module or starter capability, configuration or Jackson migration | `references/spring-boot-3-to-4.md` |
-| Wow 9.x to V10 domain source: Gradle build, modules, annotations, command identity, handlers, rejections, request facts, events, upgrades and retired events, state and tags (access attributes and access policies), sagas, reserved keys, routes and queries, tenancy, compensation, peer contexts, JSON, a domain written in Java (rewritten in Kotlin), REST clients, tests, `migration-map.json` | `references/v9-to-v10.md` |
+| Wow 9.x to V10 domain source: Gradle build, modules, host configuration and Spring Boot keys, annotations, command identity, handlers, rejections, request facts, events, upgrades and retired events, state and tags (access attributes and access policies), sagas, reserved keys, routes and queries, tenancy, compensation, peer contexts, JSON, a domain written in Java (rewritten in Kotlin), REST clients, tests, `migration-map.json` | `references/v9-to-v10.md` |
 | HTTP routes and headers, and the TypeScript clients that call the service: `@ahoo-wang/fetcher-wow`, `fetcher-generator`, the 9.x `wow-client`, `wow-generator` and `wow-react` to V10 | `references/http-and-clients.md` |
 | Runtime dependency, isolated startup, HTTP/REST or actual transport, and shutdown validation | `references/runtime-rest-validation.md` |
 | 9.x → V10 data with `wow-migrate-data`: the map check, import, tail, compare, snapshots, tags as access attributes and what stamps them, reservations and parked executions | `references/data.md` |
