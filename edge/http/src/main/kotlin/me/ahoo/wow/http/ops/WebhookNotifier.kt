@@ -86,7 +86,7 @@ class WebhookNotifier(
         }
         if (format == Format.WECOM) {
             val code = try {
-                HttpJson.mapper.readTree(response.body())[ERRCODE]?.asInt()
+                HttpJson.failures.requestReader.readTree(response.body())[ERRCODE]?.asInt()
             } catch (_: JacksonException) {
                 null
             }

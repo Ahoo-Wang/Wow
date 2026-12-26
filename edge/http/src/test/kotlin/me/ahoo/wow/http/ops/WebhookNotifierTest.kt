@@ -202,11 +202,15 @@ class WebhookNotifierTest {
         assertThrownBy<IllegalStateException> {
             runBlocking { WebhookNotifier(uri, WebhookNotifier.Format.WECOM).notify(parked) }
         }
-        // A generic hook's answer is not read; nor is a robot's that is not JSON.
+        // A generic hook's answer is not read; nor is a robot's that is not JSON, lacks errcode, or holds an overflowing float (#11207).
         WebhookNotifier(uri).notify(parked)
         answer.set("ok")
         WebhookNotifier(uri, WebhookNotifier.Format.WECOM).notify(parked)
-        received.size.assert().isEqualTo(4)
+        answer.set("{}")
+        WebhookNotifier(uri, WebhookNotifier.Format.WECOM).notify(parked)
+        answer.set("1e2147483648")
+        WebhookNotifier(uri, WebhookNotifier.Format.WECOM).notify(parked)
+        received.size.assert().isEqualTo(6)
     }
 
     @Test

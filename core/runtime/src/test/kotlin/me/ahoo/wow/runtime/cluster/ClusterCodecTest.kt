@@ -445,4 +445,54 @@ class ClusterCodecTest {
         malformed.error.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
         malformed.error.message.assert().doesNotContain("secret-value")
     }
+
+    @Test
+    fun `bare overflowing floats fail as JacksonException instead of raw NumberFormatException (#11207)`() {
+        val overflowingBodyForward = """
+            {"format":1,"command":{"type":"bank.account.Deposit","id":"c-1","requestId":"r-1",
+            "ref":{"type":{"context":"bank","name":"account"},"tenantId":"t1","id":"a-1"},
+            "body":1e2147483648,"scope":{},"headers":{}},"deadline":1000}
+        """.trimIndent().toByteArray()
+        assertThrows<tools.jackson.core.JacksonException> {
+            ClusterCodec.decodeCommand(overflowingBodyForward)
+        }
+
+        val fn = """"function":{"kind":"aggregate","context":"bank","processor":"account","name":"Deposit"}"""
+        val overflowingSignal = """
+            {"format":1,"waitId":"w-1","result":{"format":1,"commandId":"c-1","requestId":"r-1",
+            "correlationId":"c-1","ref":{"type":{"context":"bank","name":"account"},"tenantId":"t1","id":"a-1"},
+            "hop":{"stage":"committed","context":"bank"},$fn,"status":"succeeded","version":1,"duplicate":false,
+            "results":{"x":1e2147483648},"derived":[],"signalTime":1,"chainEnded":false,"pending":[]}}
+        """.trimIndent().toByteArray()
+        assertThrows<tools.jackson.core.JacksonException> {
+            ClusterCodec.decodeSignals(overflowingSignal)
+        }
+
+        val overflowingReply = """
+            {"format":1,"result":{"format":1,"commandId":"c-1","requestId":"r-1",
+            "correlationId":"c-1","ref":{"type":{"context":"bank","name":"account"},"tenantId":"t1","id":"a-1"},
+            "hop":{"stage":"committed","context":"bank"},$fn,"status":"succeeded","version":1,"duplicate":false,
+            "results":{"x":1e2147483648},"derived":[],"signalTime":1,"chainEnded":false,"pending":[]},"reached":[]}
+        """.trimIndent().toByteArray()
+        assertThrows<tools.jackson.core.JacksonException> {
+            ClusterCodec.decodeReply(overflowingReply)
+        }
+
+        assertThrows<tools.jackson.core.JacksonException> {
+            ClusterCodec.decodeParked("1e2147483648".toByteArray())
+        }
+        assertThrows<tools.jackson.core.JacksonException> {
+            ClusterCodec.decodeMembers("1e2147483648".toByteArray())
+        }
+
+        // Normal floats remain exact BigDecimals.
+        val validSignal = """
+            {"format":1,"waitId":"w-1","result":{"format":1,"commandId":"c-1","requestId":"r-1",
+            "correlationId":"c-1","ref":{"type":{"context":"bank","name":"account"},"tenantId":"t1","id":"a-1"},
+            "hop":{"stage":"committed","context":"bank"},$fn,"status":"succeeded","version":1,"duplicate":false,
+            "results":{"amount":12.50},"derived":[],"signalTime":1,"chainEnded":false,"pending":[]}}
+        """.trimIndent().toByteArray()
+        ClusterCodec.decodeSignals(validSignal).single().result.results["amount"]
+            .assert().isEqualTo(java.math.BigDecimal("12.50"))
+    }
 }

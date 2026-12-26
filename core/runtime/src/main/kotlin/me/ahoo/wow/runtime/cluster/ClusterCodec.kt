@@ -46,7 +46,8 @@ class UnknownFormatException(message: String) : IllegalArgumentException(message
  * Reads and writes the messages between the nodes of a service as JSON: the cluster channel's
  * [ForwardCommand] and [ForwardReply], and the [WaitSignal] a node sends to the origin of a wait,
  * reading leniently: unknown fields are ignored at every level, and an unknown status, stage or function kind of a
- * result is read as `UNKNOWN` ([WowJson.readerBuilder]), so a node of the minor version before reads a newer one's.
+ * result is read as `UNKNOWN` ([WowJson.peerReaderBuilder]), so a node of the minor version before reads a newer one's
+ * and overflowing numeric exponents fail as malformed JSON on every Jackson minor (#11207).
  * A command's body is the domain's, not the message's: [wire] writes it with exactly what its class reads
  * ([CommandBodyJson]); [command] reads one that comes from outside its context as admission reads a port's, strictly,
  * but for a property it lacks that holds `null`, which is absent ([command] says where not); [storedCommand] reads the context's own stored one as
@@ -73,7 +74,7 @@ class UnknownFormatException(message: String) : IllegalArgumentException(message
  */
 @InternalWowApi
 object ClusterCodec {
-    internal val mapper: JsonMapper = WowJson.readerBuilder()
+    internal val mapper: JsonMapper = WowJson.peerReaderBuilder()
         .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
         .build()
 
