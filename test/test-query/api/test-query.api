@@ -15,32 +15,14 @@ public final class me/ahoo/wow/test/query/ManifestFixturesKt {
 
 public final class me/ahoo/wow/test/query/MemoryQueries : me/ahoo/wow/spi/read/TenantQueryApi {
 	public static final field Companion Lme/ahoo/wow/test/query/MemoryQueries$Companion;
-	public final fun dataset (Ljava/lang/String;Ljava/lang/String;Ljava/util/Collection;Ljava/util/Map;ZLjava/lang/String;Lkotlin/jvm/functions/Function1;)Lme/ahoo/wow/test/query/MemoryQueries;
-	public final fun dataset (Lme/ahoo/wow/api/read/DatasetName;Ljava/util/Collection;Ljava/util/Map;ZLjava/lang/String;Lkotlin/jvm/functions/Function1;)Lme/ahoo/wow/test/query/MemoryQueries;
+	public final fun dataset (Ljava/lang/String;Ljava/lang/String;Ljava/util/Collection;Ljava/util/Map;Lkotlin/jvm/functions/Function1;)Lme/ahoo/wow/test/query/MemoryQueries;
+	public final fun dataset (Lme/ahoo/wow/api/read/DatasetName;Ljava/util/Collection;Ljava/util/Map;Lkotlin/jvm/functions/Function1;)Lme/ahoo/wow/test/query/MemoryQueries;
 	public final fun dataset (Lme/ahoo/wow/query/dataset/QueryDataset;)Lme/ahoo/wow/test/query/MemoryQueries;
 	public final fun dataset (Lme/ahoo/wow/query/dataset/QueryDataset;Ljava/util/Collection;)Lme/ahoo/wow/test/query/MemoryQueries;
 	public final fun dataset (Lme/ahoo/wow/query/dataset/QueryDataset;Ljava/util/Collection;Ljava/util/Map;)Lme/ahoo/wow/test/query/MemoryQueries;
-	public final fun dataset (Lme/ahoo/wow/query/dataset/QueryDataset;Ljava/util/Collection;Ljava/util/Map;Z)Lme/ahoo/wow/test/query/MemoryQueries;
-	public static synthetic fun dataset$default (Lme/ahoo/wow/test/query/MemoryQueries;Ljava/lang/String;Ljava/lang/String;Ljava/util/Collection;Ljava/util/Map;ZLjava/lang/String;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lme/ahoo/wow/test/query/MemoryQueries;
-	public static synthetic fun dataset$default (Lme/ahoo/wow/test/query/MemoryQueries;Lme/ahoo/wow/api/read/DatasetName;Ljava/util/Collection;Ljava/util/Map;ZLjava/lang/String;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lme/ahoo/wow/test/query/MemoryQueries;
-	public static synthetic fun dataset$default (Lme/ahoo/wow/test/query/MemoryQueries;Lme/ahoo/wow/query/dataset/QueryDataset;Ljava/util/Collection;Ljava/util/Map;ZILjava/lang/Object;)Lme/ahoo/wow/test/query/MemoryQueries;
-	public final fun datasetAccess (Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;Ljava/util/Map;)Lme/ahoo/wow/test/query/MemoryQueries;
-	public final fun datasetAccess (Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;Ljava/util/Map;Ljava/lang/String;)Lme/ahoo/wow/test/query/MemoryQueries;
-	public final fun datasetAccess (Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;Ljava/util/Map;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;)Lme/ahoo/wow/test/query/MemoryQueries;
-	public final fun datasetAccess (Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;Ljava/util/Map;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;I)Lme/ahoo/wow/test/query/MemoryQueries;
-	public static synthetic fun datasetAccess$default (Lme/ahoo/wow/test/query/MemoryQueries;Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;Ljava/util/Map;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;IILjava/lang/Object;)Lme/ahoo/wow/test/query/MemoryQueries;
-	public final fun datasetProvisional (Lme/ahoo/wow/api/read/DatasetName;)Lme/ahoo/wow/test/query/MemoryQueries;
-	public final fun datasetProvisional (Lme/ahoo/wow/api/read/DatasetName;Z)Lme/ahoo/wow/test/query/MemoryQueries;
-	public static synthetic fun datasetProvisional$default (Lme/ahoo/wow/test/query/MemoryQueries;Lme/ahoo/wow/api/read/DatasetName;ZILjava/lang/Object;)Lme/ahoo/wow/test/query/MemoryQueries;
-	public final fun datasetRows (Ljava/lang/String;Ljava/lang/String;[Ljava/lang/Object;)Lme/ahoo/wow/test/query/MemoryQueries;
-	public final fun datasetRows (Lme/ahoo/wow/api/read/DatasetName;Ljava/util/Collection;)Lme/ahoo/wow/test/query/MemoryQueries;
-	public final fun datasetRows (Lme/ahoo/wow/api/read/DatasetName;[Ljava/lang/Object;)Lme/ahoo/wow/test/query/MemoryQueries;
-	public final fun datasetUnavailable (Lme/ahoo/wow/api/read/DatasetName;Ljava/lang/String;)Lme/ahoo/wow/test/query/MemoryQueries;
-	public final fun describeDataset (Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/caller/Caller;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public final fun describeDataset (Lme/ahoo/wow/api/read/DatasetName;Lme/ahoo/wow/api/caller/Caller;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public static synthetic fun describeDataset$default (Lme/ahoo/wow/test/query/MemoryQueries;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/caller/Caller;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
-	public static synthetic fun describeDataset$default (Lme/ahoo/wow/test/query/MemoryQueries;Lme/ahoo/wow/api/read/DatasetName;Lme/ahoo/wow/api/caller/Caller;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
-	public final fun isDatasetProvisional (Lme/ahoo/wow/api/read/DatasetName;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun dataset$default (Lme/ahoo/wow/test/query/MemoryQueries;Ljava/lang/String;Ljava/lang/String;Ljava/util/Collection;Ljava/util/Map;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lme/ahoo/wow/test/query/MemoryQueries;
+	public static synthetic fun dataset$default (Lme/ahoo/wow/test/query/MemoryQueries;Lme/ahoo/wow/api/read/DatasetName;Ljava/util/Collection;Ljava/util/Map;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lme/ahoo/wow/test/query/MemoryQueries;
+	public static synthetic fun dataset$default (Lme/ahoo/wow/test/query/MemoryQueries;Lme/ahoo/wow/query/dataset/QueryDataset;Ljava/util/Collection;Ljava/util/Map;ILjava/lang/Object;)Lme/ahoo/wow/test/query/MemoryQueries;
 	public static final fun of ()Lme/ahoo/wow/test/query/MemoryQueries;
 	public static final fun of (Ljava/lang/ClassLoader;)Lme/ahoo/wow/test/query/MemoryQueries;
 	public static final fun of (Ljava/lang/ClassLoader;Lme/ahoo/wow/kernel/Dependencies;)Lme/ahoo/wow/test/query/MemoryQueries;
@@ -70,11 +52,6 @@ public final class me/ahoo/wow/test/query/MemoryQueries$Companion {
 }
 
 public final class me/ahoo/wow/test/query/MemoryQueriesKt {
-	public static final fun dynamicDatasets (Lme/ahoo/wow/api/read/QueryModels;Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/api/read/DatasetQueries;
-	public static final fun givenDataset (Lme/ahoo/wow/test/ProcessorSpec;Lme/ahoo/wow/api/read/DatasetName;Ljava/util/Collection;Lkotlin/jvm/functions/Function1;)Lme/ahoo/wow/test/query/MemoryQueries;
-	public static final fun givenDataset (Lme/ahoo/wow/test/ProcessorSpec;Lme/ahoo/wow/query/dataset/QueryDataset;Ljava/util/Collection;)Lme/ahoo/wow/test/query/MemoryQueries;
-	public static synthetic fun givenDataset$default (Lme/ahoo/wow/test/ProcessorSpec;Lme/ahoo/wow/api/read/DatasetName;Ljava/util/Collection;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lme/ahoo/wow/test/query/MemoryQueries;
-	public static synthetic fun givenDataset$default (Lme/ahoo/wow/test/ProcessorSpec;Lme/ahoo/wow/query/dataset/QueryDataset;Ljava/util/Collection;ILjava/lang/Object;)Lme/ahoo/wow/test/query/MemoryQueries;
 	public static final fun givenSnapshots (Lme/ahoo/wow/test/ProcessorSpec;Lme/ahoo/wow/api/aggregate/AggregateType;[Lkotlin/Pair;Ljava/lang/String;)Lme/ahoo/wow/test/query/MemoryQueries;
 	public static final fun givenSnapshots (Lme/ahoo/wow/test/ProcessorSpec;Lme/ahoo/wow/kernel/AggregateModel;Ljava/lang/String;[Ljava/lang/Object;Ljava/lang/String;)Lme/ahoo/wow/test/query/MemoryQueries;
 	public static synthetic fun givenSnapshots$default (Lme/ahoo/wow/test/ProcessorSpec;Lme/ahoo/wow/api/aggregate/AggregateType;[Lkotlin/Pair;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/test/query/MemoryQueries;
