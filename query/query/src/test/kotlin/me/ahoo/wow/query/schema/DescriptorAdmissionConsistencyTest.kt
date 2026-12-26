@@ -335,24 +335,22 @@ class DescriptorAdmissionConsistencyTest {
                             },
                         )
                     }
-                    if (name.sort.paged && count.sort.paged) {
-                        val secondKeySort = listOf(
-                            Sort(QueryField("state.name"), Sort.Direction.ASC),
-                            Sort(QueryField("state.count"), Sort.Direction.ASC),
-                        )
-                        add(
-                            Case("state.name then unindexed state.count", true) {
-                                runBlocking {
-                                    admission.admit(
-                                        QueryOperation.LIST,
-                                        ListQuery(MatchAllFilter, sort = secondKeySort, limit = 1),
-                                        http,
-                                        { schema },
-                                    )
-                                }
-                            },
-                        )
-                    }
+                    val secondKeySort = listOf(
+                        Sort(QueryField("state.name"), Sort.Direction.ASC),
+                        Sort(QueryField("state.count"), Sort.Direction.ASC),
+                    )
+                    add(
+                        Case("state.name then unindexed state.count", name.sort.paged && count.sort.paged) {
+                            runBlocking {
+                                admission.admit(
+                                    QueryOperation.LIST,
+                                    ListQuery(MatchAllFilter, sort = secondKeySort, limit = 1),
+                                    http,
+                                    { schema },
+                                )
+                            }
+                        },
+                    )
                 }.map { test("$schemaName, $budgetName", it) }
             }
         }

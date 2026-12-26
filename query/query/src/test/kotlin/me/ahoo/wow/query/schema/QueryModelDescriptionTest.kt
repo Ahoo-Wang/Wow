@@ -475,9 +475,15 @@ class QueryModelDescriptionTest {
         types(unindexedField, null).assert()
             .doesNotContain(ConstraintDescriptor.NOR_REFUSED, ConstraintDescriptor.SORT_STARTS_INDEXED)
 
-        val fieldConstraint = unindexedField.describe(strictWithSort, 100).constraints
+        val describedField = unindexedField.describe(strictWithSort, 100)
+        val fieldConstraint = describedField.constraints
             .single { it.type == ConstraintDescriptor.SORT_STARTS_INDEXED }
         fieldConstraint.fields.assert().isNull()
+        describedField.fields.single { it.path == "state.note" }.sort.run {
+            paged.assert().isTrue()
+            cursor.assert().isTrue()
+            indexed.assert().isFalse()
+        }
         types(unindexedDynamicOnly, strictWithSort).assert().contains(ConstraintDescriptor.SORT_STARTS_INDEXED)
     }
 
