@@ -42,6 +42,7 @@ import me.ahoo.wow.runtime.node.InMemoryBackends
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.node.SourceTopics
 import me.ahoo.wow.runtime.node.fastNodeOptions
+import me.ahoo.wow.runtime.wait.SubscriptionDirectory
 import me.ahoo.wow.runtime.wait.WaitChain
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -113,7 +114,8 @@ class ContractWaitHopsTest {
     private fun ContractDirectory.refusal(
         plan: WaitPlan,
         type: me.ahoo.wow.api.aggregate.AggregateType = ITEM,
-    ): String? = (WaitChain.of(plan, type, asSubscriptionDirectory(), MAX_HOPS) as? WaitChain.Invalid)?.reason
+    ): String? =
+        (WaitChain.of(plan, type, over(SubscriptionDirectory.NONE, ""), MAX_HOPS) as? WaitChain.Invalid)?.reason
 
     /** The hops of the generated `SalesContract.Wait`, by constant, read as the generated source declares them. */
     private fun generatedHops(): Map<String, Hop> {

@@ -38,12 +38,12 @@ import kotlin.time.TimeSource
  * snapshot subscription, the subscriptions of annotated processors, and later the sinks. Each of them is a named
  * [readers] entry with the aggregate types it reads.
  *
- * - **Recording**: the executor [record]s the state after each commit of an aggregate type some reader reads, while
+ * - **Recording**: the executor [recordCommitted]s the state after each commit of an aggregate type some reader reads, while
  *   the aggregate's lane still holds it; a reader that had to rebuild a state ([SharedStateReader]) [put]s it here too,
  *   so the other readers, and its own next entry of the aggregate, start from it.
  * - **Expecting**: the log hands a commit to this node's subscriptions as it commits,
  *   before the executor can record it. So the executor first [expect]s the state of the stream it is about to
- *   append, a pending view of the aggregate, and [record] then makes it a view; a reader handed the commit meanwhile
+ *   append, a pending view of the aggregate, and [recordCommitted] then makes it a view; a reader handed the commit meanwhile
  *   gets the pending view ([get] by stream) only for that very append, the same command, request and commit time at
  *   the same version: the entry it holds proves that append committed. The lane [forget]s it whatever the outcome, so
  *   an append that did not commit (or whose outcome is unknown) leaves nothing behind. An aggregate has a pending
@@ -105,7 +105,7 @@ class SharedStates(
 
     /**
      * The views, striped by aggregate as [me.ahoo.wow.runtime.LruStateCache] is: each stripe holds its
-     * share of [SharedStateOptions.capacity] under its own lock, so the executor's [record] and the consumers' [get] and
+     * share of [SharedStateOptions.capacity] under its own lock, so the executor's [recordCommitted] and the consumers' [get] and
      * [pass] of different aggregates rarely take the same lock; age and capacity are then bounded per stripe, and the
      * bytes across them (`heldBytes`). A commit takes its aggregate's stripe several times (the executor's expectation
      * and record, each reader's read and pass), so the views are spread finer than the state cache's: shares of
@@ -133,7 +133,7 @@ class SharedStates(
 
     /**
      * Holds the state after [stream], which the executor is about to append, as the pending view of its aggregate,
-     * when some reader reads [model]'s aggregate type: replaced by the aggregate's next one, made a view by [record],
+     * when some reader reads [model]'s aggregate type: replaced by the aggregate's next one, made a view by [recordCommitted],
      * dropped by [forget].
      */
     fun expect(model: AggregateModel<*>, stream: EventStreamRecord, state: CachedState) {
@@ -158,15 +158,9 @@ class SharedStates(
      * Records the state of [committed], when some reader reads [model]'s aggregate type: the pending view of its
      * stream, when one was [expect]ed, else the state serialized now. With [expectedOnly], a stream with no pending
      * view records nothing, and its readers read the store: a batch member's [CommandOutcome.Committed.state] is the
-     * instance the members after it evolved further ([me.ahoo.wow.kernel.Kernel.executeBatch]), not its own.
-     */
-    fun record(model: AggregateModel<*>, committed: CommandOutcome.Committed, expectedOnly: Boolean = false) {
-        recordCommitted(model, committed, expectedOnly)
-    }
-
-    /**
-     * Same as [record], returning whether the aggregate's pending view for [committed] was cleared under the same lock
-     * (so the caller's single-command cleanup can skip a redundant [forget] lock acquisition).
+     * instance the members after it evolved further ([me.ahoo.wow.kernel.Kernel.executeBatch]), not its own. Returns
+     * whether the aggregate's pending view for [committed] was cleared under the same lock (so the caller's
+     * single-command cleanup can skip a redundant [forget] lock acquisition).
      */
     internal fun recordCommitted(
         model: AggregateModel<*>,
@@ -213,9 +207,6 @@ class SharedStates(
         val readers = readersOf[ref.type] ?: return
         Stripes.pick(stripes, ref).put(ref, view, readers)
     }
-
-    /** The view of [ref] taken at [version], or null when there is none at that version. */
-    fun get(ref: AggregateRef, version: Int): SerializedState? = Stripes.pick(stripes, ref).get(ref, version)
 
     /**
      * The view after [stream], a committed stream a reader holds: the one taken at its version, else the pending

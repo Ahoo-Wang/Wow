@@ -24,20 +24,19 @@ import me.ahoo.wow.spi.Fatals
 @InternalWowApi
 object CommandTexts {
     /**
-     * [body] as a message shows it: its class's simple name (its full name when [fullName]) and the body as Wow's JSON
-     * writes it ([WowJson]). So a write-only value, which a client sends and no read answers, is left out, and so is a
-     * value the class's own `toString` would print. A `@Sensitive` value is written raw, as Wow's JSON writes it and as
-     * the text of a changed call wrote it before: `@Sensitive` is declared for what a read answers.
+     * [body] as a message shows it: its class's simple name and the body as Wow's JSON writes it ([WowJson]). So a
+     * write-only value, which a client sends and no read answers, is left out, and so is a value the class's own
+     * `toString` would print. A `@Sensitive` value is written raw, as Wow's JSON writes it and as the text of a
+     * changed call wrote it before: `@Sensitive` is declared for what a read answers.
      *
      * A body Wow's JSON cannot write (a cycle, a getter or a serializer that throws, an `Error` such as Kotlin's `NotImplementedError`) is
      * named by its class's full name alone: never by its `toString`, and the text is still written, never a failure in
      * its place. Only fatal JVM errors ([Fatals.isFatal]) are let through.
      */
     @JvmStatic
-    @JvmOverloads
-    fun describe(body: Any, fullName: Boolean = false): String {
+    fun describe(body: Any): String {
         val json = json(body) ?: return body.javaClass.name
-        return "${if (fullName) body.javaClass.name else body.javaClass.simpleName} $json"
+        return "${body.javaClass.simpleName} $json"
     }
 
     /** [body] as Wow's JSON writes it, or null when it cannot write it. */

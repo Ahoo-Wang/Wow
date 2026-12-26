@@ -120,7 +120,7 @@ class InPlaceBudgetTest {
     fun `RetryPolicy and SubscriptionOptions enforce positive maxInPlace and 5 minute default`() {
         SubscriptionOptions().retry.maxInPlace.assert().isEqualTo(5.minutes)
         RetryPolicy().maxInPlace.assert().isEqualTo(Duration.INFINITE)
-        RetryPolicy.of(maxInPlace = 2.minutes).maxInPlace.assert().isEqualTo(2.minutes)
+        RetryPolicy(maxInPlace = 2.minutes).maxInPlace.assert().isEqualTo(2.minutes)
         RetryPolicy().with(HandlerRetry(maxInPlace = 3.minutes)).maxInPlace.assert().isEqualTo(3.minutes)
         assertThrows<IllegalArgumentException> { RetryPolicy(maxInPlace = Duration.ZERO) }
         assertThrows<IllegalArgumentException> { RetryPolicy(maxInPlace = (-1).seconds) }

@@ -275,27 +275,9 @@ class ServiceNode @InternalWowApi constructor(
     @InternalWowApi
     val waits: WaitRegistry get() = assembly.waits
 
-    /** Delivers signals: to [waits] when they are this node's, through the remote sender otherwise. */
-    @InternalWowApi
-    val signals: SignalSender get() = assembly.signals
-
     /** The node's one firing loop of every context's timers. */
     @InternalWowApi
     val timerLoop: TimerLoop get() = assembly.timerLoop
-
-    /**
-     * The aggregate states each context's cache keeps: the configured capacity, or null when it
-     * is bounded by [stateCacheBytes].
-     */
-    @InternalWowApi
-    val stateCacheCapacity: Int? get() = assembly.stateCacheCapacity
-
-    /**
-     * The estimated bytes each context's cache holds when no capacity is configured: sized from the heap over the
-     * contexts the node serves; null when a capacity bounds it.
-     */
-    @InternalWowApi
-    val stateCacheBytes: Long? get() = assembly.stateCacheBytes
 
     /** Where commands run: [Routing.PARTITIONED] over every context's lease group, or [Routing.LOCAL]. */
     @InternalWowApi

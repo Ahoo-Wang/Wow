@@ -16,7 +16,6 @@ package me.ahoo.wow.spring.boot.transport
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.subscribe.CommandReceipt
-import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
@@ -490,8 +489,6 @@ class RecordingTransportConfiguration {
                 wait: WaitContext?,
             ): List<String>? = null
         }
-
-        override fun viewTypes(context: String, models: List<AggregateModel<*>>): Set<AggregateType> = emptySet()
     }
 }
 

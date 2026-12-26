@@ -167,10 +167,10 @@ class SnapshotEpochFenceEdgeTest {
 
             // Before any table claim exists:
             // 1. Absent row -> saved at epoch 0.
-            maint.rebuild(a)
+            maint.rebuildForTest(a)
             backing.load(a)!!.epoch.assert().isEqualTo(0)
             // 2. Existing epoch 0 row -> rewritten at epoch 0.
-            maint.rebuild(a)
+            maint.rebuildForTest(a)
             backing.load(a)!!.version.assert().isEqualTo(1)
             // 3. Existing epoch > 0 row -> marked stale, not overwritten.
             val higherEpoch = codec.snapshotOf(
@@ -184,7 +184,7 @@ class SnapshotEpochFenceEdgeTest {
             )
                 .copyWith(epoch = 2)
             backing.save(higherEpoch).assert().isEqualTo(SnapshotSaveOutcome.Written)
-            maint.rebuild(b)
+            maint.rebuildForTest(b)
             backing.load(b)!!.let {
                 it.epoch.assert().isEqualTo(2)
                 it.staleVersion.assert().isEqualTo(1)
@@ -193,7 +193,7 @@ class SnapshotEpochFenceEdgeTest {
             // Now claim the table at epoch 1 and verify own-target edge cases:
             maint.prepare()
             // Stored row with epoch > table.epoch -> skipped without overwriting.
-            maint.rebuild(b)
+            maint.rebuildForTest(b)
             backing.load(b)!!.epoch.assert().isEqualTo(2)
             // Missing row whose save answers WrittenPending -> marks table rebuilding.
             val pendingStore = object : SnapshotStore by backing, SnapshotRebuildStore by backing {
@@ -206,7 +206,7 @@ class SnapshotEpochFenceEdgeTest {
             }
             val maintPending = maintenanceOf(log, pendingStore, leases, m1)
             maintPending.enter(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Job()))
-            maintPending.rebuild(c)
+            maintPending.rebuildForTest(c)
             backing.table(type)!!.marks.assert().isGreaterThan(0L)
         }
 

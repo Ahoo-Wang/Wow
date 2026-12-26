@@ -82,8 +82,6 @@ class CommandTextsTest {
     @Test
     fun `a body is its class's simple name and its JSON as Wow writes it, a write-only value left out`() {
         CommandTexts.describe(Unlock("l-1", "1234")).assert().isEqualTo("""Unlock {"locker":"l-1"}""")
-        CommandTexts.describe(Unlock("l-1", "1234"), fullName = true).assert()
-            .isEqualTo("""${Unlock::class.java.name} {"locker":"l-1"}""")
     }
 
     @Test
@@ -97,7 +95,6 @@ class CommandTextsTest {
         CommandTexts.describe(Throwing()).assert().isEqualTo(Throwing::class.java.name)
         val cycle = Node().also { first -> first.next = Node().also { it.next = first } }
         CommandTexts.describe(cycle).assert().isEqualTo(Node::class.java.name)
-        CommandTexts.describe(cycle, fullName = true).assert().isEqualTo(Node::class.java.name)
         CommandTexts.describe(Draft()).assert().isEqualTo(Draft::class.java.name)
         CommandTexts.describe(Custom()).assert().isEqualTo(Custom::class.java.name)
         CommandTexts.describe(Overflowing()).assert().isEqualTo(Overflowing::class.java.name)

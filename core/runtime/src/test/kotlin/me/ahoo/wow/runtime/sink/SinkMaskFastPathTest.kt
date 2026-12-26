@@ -177,7 +177,7 @@ class SinkMaskFastPathTest {
         val sink = sink(spy)
         val ref = type.ref("t", "a-direct")
         val committed = kernel.execute(model, Command("c-1", "r-1", ref, Deposit(50L))) as CommandOutcome.Committed
-        views.record(model, committed, expectedOnly = false)
+        views.recordCommitted(model, committed, expectedOnly = false)
 
         val entry = sink.subscription.decoder.decode(committed.stream, log.positionOf(ref, 1), null)
         val record = checkNotNull(sink.recordOf(entry))

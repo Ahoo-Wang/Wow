@@ -373,7 +373,6 @@ public final class me/ahoo/wow/runtime/contract/ContractDirectory {
 	public final fun contextsCalled ()Ljava/util/Map;
 	public final fun covers (Ljava/lang/String;Lme/ahoo/wow/api/aggregate/AggregateType;)Z
 	public final fun derivedContextsOf (Ljava/lang/String;Ljava/lang/String;)Ljava/util/Set;
-	public final fun getAllContexts ()Ljava/util/List;
 	public final fun getLocal ()Lme/ahoo/wow/manifest/Manifest;
 	public final fun getLocalContexts ()Ljava/util/Set;
 	public final fun getPeerContexts ()Ljava/util/Set;
@@ -383,7 +382,6 @@ public final class me/ahoo/wow/runtime/contract/ContractDirectory {
 	public final fun kindOf (Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/api/result/FunctionKind;
 	public static final fun of (Lme/ahoo/wow/manifest/Manifest;)Lme/ahoo/wow/runtime/contract/ContractDirectory;
 	public final fun publishedOf (Lme/ahoo/wow/api/aggregate/AggregateType;)Lme/ahoo/wow/manifest/PublishedManifest;
-	public final fun schemaOf (Ljava/lang/String;)Ljava/lang/String;
 	public final fun subscriptionOf (Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/manifest/SubscriptionManifest;
 }
 
@@ -401,20 +399,11 @@ public final class me/ahoo/wow/runtime/ledger/LedgerPublishing {
 	public final fun getContext ()Ljava/lang/String;
 	public final fun getInterval-UwyO8pc ()J
 	public fun hashCode ()I
-	public static final fun of ()Lme/ahoo/wow/runtime/ledger/LedgerPublishing;
-	public static final fun of (Ljava/lang/String;)Lme/ahoo/wow/runtime/ledger/LedgerPublishing;
-	public static final fun of-8Mi8wO0 (Ljava/lang/String;JZ)Lme/ahoo/wow/runtime/ledger/LedgerPublishing;
-	public static final fun of-HG0u8IE (Ljava/lang/String;J)Lme/ahoo/wow/runtime/ledger/LedgerPublishing;
 	public fun toString ()Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/runtime/ledger/LedgerPublishing$Companion {
 	public final fun getDEFAULT_INTERVAL-UwyO8pc ()J
-	public final fun of ()Lme/ahoo/wow/runtime/ledger/LedgerPublishing;
-	public final fun of (Ljava/lang/String;)Lme/ahoo/wow/runtime/ledger/LedgerPublishing;
-	public final fun of-8Mi8wO0 (Ljava/lang/String;JZ)Lme/ahoo/wow/runtime/ledger/LedgerPublishing;
-	public static synthetic fun of-8Mi8wO0$default (Lme/ahoo/wow/runtime/ledger/LedgerPublishing$Companion;Ljava/lang/String;JZILjava/lang/Object;)Lme/ahoo/wow/runtime/ledger/LedgerPublishing;
-	public final fun of-HG0u8IE (Ljava/lang/String;J)Lme/ahoo/wow/runtime/ledger/LedgerPublishing;
 }
 
 public final class me/ahoo/wow/runtime/log/AppendQueueOptions {
@@ -755,7 +744,6 @@ public final class me/ahoo/wow/runtime/subscription/ParkedRetryOptions {
 }
 
 public final class me/ahoo/wow/runtime/subscription/RetryPolicy {
-	public static final field Companion Lme/ahoo/wow/runtime/subscription/RetryPolicy$Companion;
 	public synthetic fun <init> (IJJDJJILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun backoff-5sfh64U (I)J
 	public fun equals (Ljava/lang/Object;)Z
@@ -766,26 +754,8 @@ public final class me/ahoo/wow/runtime/subscription/RetryPolicy {
 	public final fun getMultiplier ()D
 	public final fun getTimeout-UwyO8pc ()J
 	public fun hashCode ()I
-	public static final fun of ()Lme/ahoo/wow/runtime/subscription/RetryPolicy;
-	public static final fun of (I)Lme/ahoo/wow/runtime/subscription/RetryPolicy;
-	public static final fun of-5qebJ5I (IJJ)Lme/ahoo/wow/runtime/subscription/RetryPolicy;
-	public static final fun of-5t7Pxr8 (IJJDJ)Lme/ahoo/wow/runtime/subscription/RetryPolicy;
-	public static final fun of-HG0u8IE (IJ)Lme/ahoo/wow/runtime/subscription/RetryPolicy;
-	public static final fun of-tu9XUcw (IJJDJJ)Lme/ahoo/wow/runtime/subscription/RetryPolicy;
-	public static final fun of-vLdBGDU (IJJD)Lme/ahoo/wow/runtime/subscription/RetryPolicy;
 	public fun toString ()Ljava/lang/String;
 	public final fun with (Lme/ahoo/wow/kernel/HandlerRetry;)Lme/ahoo/wow/runtime/subscription/RetryPolicy;
-}
-
-public final class me/ahoo/wow/runtime/subscription/RetryPolicy$Companion {
-	public final fun of ()Lme/ahoo/wow/runtime/subscription/RetryPolicy;
-	public final fun of (I)Lme/ahoo/wow/runtime/subscription/RetryPolicy;
-	public final fun of-5qebJ5I (IJJ)Lme/ahoo/wow/runtime/subscription/RetryPolicy;
-	public final fun of-5t7Pxr8 (IJJDJ)Lme/ahoo/wow/runtime/subscription/RetryPolicy;
-	public final fun of-HG0u8IE (IJ)Lme/ahoo/wow/runtime/subscription/RetryPolicy;
-	public final fun of-tu9XUcw (IJJDJJ)Lme/ahoo/wow/runtime/subscription/RetryPolicy;
-	public static synthetic fun of-tu9XUcw$default (Lme/ahoo/wow/runtime/subscription/RetryPolicy$Companion;IJJDJJILjava/lang/Object;)Lme/ahoo/wow/runtime/subscription/RetryPolicy;
-	public final fun of-vLdBGDU (IJJD)Lme/ahoo/wow/runtime/subscription/RetryPolicy;
 }
 
 public final class me/ahoo/wow/runtime/subscription/SubscriptionOptions {

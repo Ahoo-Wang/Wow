@@ -72,23 +72,11 @@ fun interface SubscriptionFactory {
     fun scheduleHandlers(context: String): List<ProcessorBinding<*>> = emptyList()
 
     /**
-     * The aggregate types among [context]'s [models] whose state after each commit the subscriptions read:
-     * the context's executor keeps their shared states ([ContextNode.views]), asked before the context is
-     * assembled. None by default.
-     */
-    fun viewTypes(context: String, models: List<AggregateModel<*>>): Set<AggregateType> = emptySet()
-
-    /**
      * The state consumers among the subscriptions of [context], by the reader name each reads the
      * shared states with ([ContextNode.stateReader]), with the aggregate types it reads: a view is evicted once every
-     * reader of its type passed it, or it ages out. By default one reader named after this factory's class, of the
-     * types [viewTypes] names: it passes nothing unless its subscriptions read under that name, so their views only
-     * age out. A factory that overrides it also overrides [viewTypes] with the types it names.
+     * reader of its type passed it, or it ages out. None by default.
      */
-    fun stateReaders(context: String, models: List<AggregateModel<*>>): Map<String, Set<AggregateType>> {
-        val types = viewTypes(context, models)
-        return if (types.isEmpty()) emptyMap() else mapOf(javaClass.name to types)
-    }
+    fun stateReaders(context: String, models: List<AggregateModel<*>>): Map<String, Set<AggregateType>> = emptyMap()
 
     /** This factory's subscriptions, then [other]'s, with the state readers either has. */
     operator fun plus(other: SubscriptionFactory): SubscriptionFactory {
@@ -121,9 +109,6 @@ fun interface SubscriptionFactory {
                         mine.committed(committed, command, wait) ?: theirs.committed(committed, command, wait)
                 }
             }
-
-            override fun viewTypes(context: String, models: List<AggregateModel<*>>): Set<AggregateType> =
-                first.viewTypes(context, models) + other.viewTypes(context, models)
 
             override fun jobs(context: String): Map<String, ScheduleJob> = first.jobs(context) + other.jobs(context)
 

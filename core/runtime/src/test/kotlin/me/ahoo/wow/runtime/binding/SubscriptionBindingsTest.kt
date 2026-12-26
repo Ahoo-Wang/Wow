@@ -326,13 +326,15 @@ class SubscriptionBindingsTest {
 
     @Test
     fun `the node should keep views only of the aggregates the handlers read`() {
-        bindings.viewTypes(SHOP, listOf(orderModel(), cartModel())).assert().containsExactlyInAnyOrder(ORDER, CART)
-        SubscriptionBindings(mapOf(SHOP to listOf(projection))).viewTypes(SHOP, listOf(orderModel(), cartModel()))
-            .assert().containsExactly(ORDER)
-        SubscriptionBindings.NONE.viewTypes(SHOP, listOf(orderModel())).assert().isEmpty()
+        bindings.stateReaders(SHOP, listOf(orderModel(), cartModel())).values.flatten().toSet()
+            .assert().containsExactlyInAnyOrder(ORDER, CART)
+        SubscriptionBindings(mapOf(SHOP to listOf(projection))).stateReaders(SHOP, listOf(orderModel(), cartModel()))
+            .values.flatten().toSet().assert().containsExactly(ORDER)
+        SubscriptionBindings.NONE.stateReaders(SHOP, listOf(orderModel())).assert().isEmpty()
         val plain = SubscriptionFactory { listOf(Subscription("plain", SubscriptionFilter(SHOP)) {}) }
         val both = plain + SubscriptionBindings(mapOf(SHOP to listOf(projection)))
-        both.viewTypes(SHOP, listOf(orderModel(), cartModel())).assert().containsExactly(ORDER)
+        both.stateReaders(SHOP, listOf(orderModel(), cartModel())).values.flatten().toSet()
+            .assert().containsExactly(ORDER)
         both.subscriptions(node.context(SHOP)).map { it.name }.assert().containsExactly("plain", "OrderView.onEvent")
     }
 
@@ -347,12 +349,13 @@ class SubscriptionBindingsTest {
         ) { _, _ ->
         }
         val bindings = SubscriptionBindings(mapOf(SHOP to listOf(board)))
-        bindings.viewTypes(SHOP, listOf(orderModel(), cartModel())).assert().containsExactly(ORDER)
+        bindings.stateReaders(SHOP, listOf(orderModel(), cartModel())).assert()
+            .isEqualTo(mapOf("Board.onEvent" to setOf(ORDER)))
         bindings.subscriptions(node.context(SHOP)).single().filter.aggregates.assert().containsExactly("order")
         // An aggregate the context does not have is refused, naming it.
         assertThrownBy<IllegalArgumentException> {
             SubscriptionBindings(mapOf(SHOP to listOf(board.reading(listOf("$SHOP.invoice")))))
-                .viewTypes(SHOP, listOf(orderModel(), cartModel()))
+                .stateReaders(SHOP, listOf(orderModel(), cartModel()))
         }.hasMessageContaining(
             "Board.onEvent reads shop.invoice, which its context (shop.order, shop.cart) does not have"
         )
@@ -390,8 +393,10 @@ class SubscriptionBindingsTest {
                 ),
             ),
         )
-        notes("$SHOP.order").viewTypes(SHOP, listOf(orders, carts)).assert().containsExactly(ORDER)
-        notes().viewTypes(SHOP, listOf(orders, carts)).assert().containsExactlyInAnyOrder(ORDER, CART)
+        notes("$SHOP.order").stateReaders(SHOP, listOf(orders, carts)).assert()
+            .isEqualTo(mapOf("Notes.onNoted" to setOf(ORDER)))
+        notes().stateReaders(SHOP, listOf(orders, carts)).assert()
+            .isEqualTo(mapOf("Notes.onNoted" to setOf(ORDER, CART)))
     }
 
     /** An event of another context's aggregate, which no aggregate of the shop has. */
@@ -407,7 +412,7 @@ class SubscriptionBindingsTest {
             eventType = PeerPaid::class.java
         ) { _, _ -> }
         val bindings = SubscriptionBindings(mapOf(SHOP to listOf(peer)))
-        assertThrownBy<IllegalArgumentException> { bindings.viewTypes(SHOP, listOf(orderModel(), cartModel())) }
+        assertThrownBy<IllegalArgumentException> { bindings.stateReaders(SHOP, listOf(orderModel(), cartModel())) }
             .hasMessageContaining(
                 "Billing.onPaid takes ${PeerPaid::class.java.name}, which no aggregate of its context"
             )
@@ -416,7 +421,7 @@ class SubscriptionBindingsTest {
             .hasMessageContaining("Billing.onPaid takes")
         // Its aggregates named, it reads the peer's: sourced, not one of this context's.
         SubscriptionBindings(mapOf(SHOP to listOf(peer.reading(listOf("billing.payment")))))
-            .viewTypes(SHOP, listOf(orderModel(), cartModel())).assert().isEmpty()
+            .stateReaders(SHOP, listOf(orderModel(), cartModel())).assert().isEmpty()
     }
 
     @Test

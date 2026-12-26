@@ -48,7 +48,7 @@ internal class PartitionThrottle(
     private val observer: Observer = Observer.NONE,
     private val scope: String = "",
 ) {
-    /** Guarded by the monitor for writes; volatile so [isThrottled] and [succeeded] fast-path without locking. */
+    /** Guarded by the monitor for writes; volatile so [succeeded] fast-paths without locking. */
     @Volatile
     private var limit = max
 
@@ -59,9 +59,6 @@ internal class PartitionThrottle(
     private val counters = AtomicLong(pack(max, 0))
     private var since: Long? = null
     private val waiting = ArrayDeque<CompletableDeferred<Unit>>()
-
-    /** Whether the partition runs fewer handlings at once than its in-flight bound. */
-    val isThrottled: Boolean get() = limit < max
 
     /** The throttle now, null while it holds nothing back. */
     val state: ThrottledPartition?

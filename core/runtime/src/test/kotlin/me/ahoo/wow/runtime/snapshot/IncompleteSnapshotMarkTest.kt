@@ -163,7 +163,7 @@ class IncompleteSnapshotMarkTest : IncompleteSnapshotFixtures() {
         claimed()
         val taking = subscription(newer)
         val ref = TYPE.ref("t", "a")
-        taking.views.record(newer, commit(newer, ref, DISCOUNT))
+        taking.views.recordCommitted(newer, commit(newer, ref, DISCOUNT))
         crashedAfterSave(ref)
 
         taking.handle(ref)
@@ -211,7 +211,7 @@ class IncompleteSnapshotMarkTest : IncompleteSnapshotFixtures() {
         return (2..3).map { version ->
             node.rounds(1.hours)
             val body = Command("c-$ref-$version", "r-$ref-$version", ref, Place(AMOUNT))
-            written.views.record(model, kernel.execute(model, body) as CommandOutcome.Committed)
+            written.views.recordCommitted(model, kernel.execute(model, body) as CommandOutcome.Committed)
             written.handle(ref, version)
             store.load(ref)!!.version.assert().isEqualTo(version)
             rebuilding().also { pending().contains(ref).assert().isEqualTo(it) }

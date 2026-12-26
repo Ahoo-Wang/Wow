@@ -41,6 +41,7 @@ import me.ahoo.wow.runtime.ledger.UnreplayableHistoryException
 import me.ahoo.wow.runtime.state.KernelStateReads
 import me.ahoo.wow.runtime.state.SharedStateReader
 import me.ahoo.wow.runtime.state.SharedStates
+import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.runtime.subscription.SubscribedEntry
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
@@ -219,13 +220,15 @@ class SnapshotRewriteGapTest {
             (ledger.parked(parked, broken) != null).assert().isTrue()
 
             // Still broken: retry MUST NOT resolve the parked entry!
-            maintenance.retry(broken).assert().isFalse()
+            maintenance.retry(SnapshotTargets.DEFAULT_STORE, broken, parkingId = null)
+                .assert().isEqualTo(RetryOutcome.PARKED)
             (ledger.parked(parked, broken) != null).assert().isTrue()
             store.load(broken)!!.stateRevision.assert().isEqualTo(1)
 
             // Once repaired, retry rewrites at revision 2 and resolves the entry.
             log.override = null
-            maintenance.retry(broken).assert().isTrue()
+            maintenance.retry(SnapshotTargets.DEFAULT_STORE, broken, parkingId = null)
+                .assert().isEqualTo(RetryOutcome.RESOLVED)
             (ledger.parked(parked, broken) != null).assert().isFalse()
             store.load(broken)!!.stateRevision.assert().isEqualTo(2)
             store.load(broken)!!.state.assert().contains("\"total\":60")
@@ -249,8 +252,12 @@ class SnapshotRewriteGapTest {
             store.load(b)!!.stateRevision.assert().isEqualTo(1)
             ledger.parked(parked, b)!!.reason.assert().startsWith("Its history did not replay: ")
 
-            // Direct single-aggregate rebuild throws UnreplayableHistoryException.
-            assertThrows<UnreplayableHistoryException> { runBlocking { maintenance.rebuild(b) } }
+            // Without skips, a rebuild request throws UnreplayableHistoryException directly.
+            val withoutSkips = maintenance(log, model(2), store, skips = false).apply {
+                membership.heartbeat()
+                prepare()
+            }
+            assertThrows<UnreplayableHistoryException> { runBlocking { withoutSkips.rebuildForTest(b) } }
         }
 
     @Test

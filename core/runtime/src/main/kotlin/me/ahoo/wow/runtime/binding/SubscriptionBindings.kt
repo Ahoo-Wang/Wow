@@ -119,9 +119,6 @@ class SubscriptionBindings(private val processors: Map<String, List<ProcessorBin
     override fun scheduleHandlers(context: String): List<ProcessorBinding<*>> =
         processors[context].orEmpty().filter { it.job != null }
 
-    override fun viewTypes(context: String, models: List<AggregateModel<*>>): Set<AggregateType> =
-        stateReaders(context, models).values.flatMapTo(LinkedHashSet()) { it }
-
     override fun stateReaders(context: String, models: List<AggregateModel<*>>): Map<String, Set<AggregateType>> =
         processors[context].orEmpty().filterNot { it.isSourced(context) }.associate { handler ->
             handler.name to read(handler, models).mapTo(LinkedHashSet()) { it.type }

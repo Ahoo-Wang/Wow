@@ -66,9 +66,6 @@ class PublishedSinks @InternalWowApi constructor(
     /** The sinks as the node takes them: a [SubscriptionFactory] of one sink subscription per published stream. */
     @InternalWowApi
     val factory: SubscriptionFactory = object : SubscriptionFactory {
-        override fun viewTypes(context: String, models: List<AggregateModel<*>>): Set<AggregateType> =
-            stateReaders(context, models).values.flatMapTo(LinkedHashSet()) { it }
-
         override fun stateReaders(context: String, models: List<AggregateModel<*>>): Map<String, Set<AggregateType>> =
             published[context].orEmpty().associate { stream -> nameOf(stream) to setOf(typeOf(context, stream, models)) }
 

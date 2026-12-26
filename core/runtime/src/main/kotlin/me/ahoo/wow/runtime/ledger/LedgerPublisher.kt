@@ -75,19 +75,6 @@ class LedgerPublishing @InternalWowApi constructor(
     }
 
     companion object {
-        /** A LedgerPublishing of the given fields; parameters added later come last, with a default. */
-        @JvmStatic
-        @JvmOverloads
-        fun of(
-            context: String = Ledger.OPS_CONTEXT,
-            interval: Duration = DEFAULT_INTERVAL,
-            automatic: Boolean = false
-        ): LedgerPublishing = LedgerPublishing(
-            context,
-            interval,
-            automatic
-        )
-
         val DEFAULT_INTERVAL: Duration = 30.seconds
     }
 }

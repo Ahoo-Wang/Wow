@@ -322,9 +322,8 @@ class RedisCoCacheSinkAndAutoConfigurationTest {
                         val cache = context.getBeanProvider<StateViewCache<RedisSinkOrderView>>(cacheType).getObject()
                         cache.name.assert().isEqualTo("wow.shop.order")
                         val published = context.getBean(PublishedSinks::class.java)
-                        published.factory.viewTypes("shop", listOf(model)).assert().containsExactly(order)
-                        published.factory.stateReaders("shop", listOf(model)).keys
-                            .assert().containsExactly("wow.cocache-sink.order")
+                        published.factory.stateReaders("shop", listOf(model))
+                            .assert().isEqualTo(mapOf("wow.cocache-sink.order" to setOf(order)))
 
                         val caches = context.getBean(StateViewCaches::class.java)
                         val maskedSink = StateViewSink(

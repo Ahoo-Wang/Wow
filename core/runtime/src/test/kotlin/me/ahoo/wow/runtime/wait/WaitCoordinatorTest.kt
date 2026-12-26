@@ -686,14 +686,26 @@ class WaitCoordinatorTest : WaitCoordinatorFixtures() {
 
     @Test
     fun `handleLateCommitted logs settlement and exception, ignores cancellation, and rethrows fatal Throwable`() {
+        val fastPath = CommittedWaitFastPath(
+            registry,
+            CommandRouter.LOCAL,
+            WaitOptions(),
+            java.time.Clock.systemUTC(),
+            Observer.NONE,
+            WaitDeadlines.SHARDED,
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob()),
+            origin,
+            { _, _, _ -> error("not called") },
+            AcceptedCommands("shop", { null }),
+        )
         val cmd = place("o-late-1", wait = WaitPlan.COMMITTED)
         val settlement = Settlement(reachedResult(cmd, commandFunction(order, cmd), Hop.committed("shop"), 0L))
-        coordinator.handleLateCommitted(cmd, settlement)
-        coordinator.handleLateCommitted(cmd, CommittedFailure(IllegalStateException("late")))
-        coordinator.handleLateCommitted(cmd, CommittedFailure(CancellationException("cancelled")))
+        fastPath.handleLateCommitted(cmd, settlement)
+        fastPath.handleLateCommitted(cmd, CommittedFailure(IllegalStateException("late")))
+        fastPath.handleLateCommitted(cmd, CommittedFailure(CancellationException("cancelled")))
         val fatalErr = AssertionError("late fatal")
         assertThrows<AssertionError> {
-            coordinator.handleLateCommitted(cmd, CommittedFailure(fatalErr))
+            fastPath.handleLateCommitted(cmd, CommittedFailure(fatalErr))
         }
     }
 

@@ -199,7 +199,7 @@ class SnapshotRemovedTableTest {
         older.membership.heartbeat()
         older.prepare()
         val reads = store.reads.get()
-        older.rebuild(ref)
+        older.rebuildForTest(ref)
         older.stop()
         store.rebuildingMarks.get().assert().isZero()
         store.load(ref).assert().isNull()

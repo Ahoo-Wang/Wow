@@ -60,10 +60,10 @@ class SharedStatesTest {
         readers.types.assert().containsExactly(CART)
         readers.readers.assert().isEqualTo(mapOf(PROJECTION to setOf(CART)))
         val cart = kernel.execute(cartModel(), Command("c-1", "r-1", alice, AddItems(listOf("apple"))))
-        readers.record(cartModel(), cart as CommandOutcome.Committed)
-        readers.get(alice, 1)!!.state.assert().contains("apple")
+        readers.recordCommitted(cartModel(), cart as CommandOutcome.Committed)
+        readers.at(alice, 1)!!.state.assert().contains("apple")
         val order = kernel.execute(orderModel(), Command("c-2", "r-2", ORDER.ref(TENANT, "o-1"), Place(listOf("a"))))
-        readers.record(orderModel(), order as CommandOutcome.Committed)
+        readers.recordCommitted(orderModel(), order as CommandOutcome.Committed)
         readers.size.assert().isEqualTo(1)
     }
 
@@ -77,7 +77,7 @@ class SharedStatesTest {
                 views.expect(cartModel(), stream, state)
             } as CommandOutcome.Committed
             val stream = committed.stream
-            views.get(alice, 1).assert().isNull()
+            views.at(alice, 1).assert().isNull()
             // Another append at the version, or this one at another, is not this very append.
             listOf(
                 stream.copyWith(commitTime = stream.commitTime + 1),
@@ -87,10 +87,10 @@ class SharedStatesTest {
             ).forEach { views.get(it).assert().isNull() }
             val pending = views.get(stream)!!
             pending.state.assert().contains("apple")
-            views.get(alice, 1).assert().isSameAs(pending)
+            views.at(alice, 1).assert().isSameAs(pending)
             // Recorded once the append committed: the view stays as the reader got it.
-            views.record(cartModel(), committed)
-            views.get(alice, 1).assert().isSameAs(pending)
+            views.recordCommitted(cartModel(), committed)
+            views.at(alice, 1).assert().isSameAs(pending)
             views.get(stream).assert().isSameAs(pending)
         }
 
@@ -128,7 +128,7 @@ class SharedStatesTest {
                     }
                     val recorder = pool.submit {
                         start.await()
-                        views.record(cartModel(), outcome)
+                        views.recordCommitted(cartModel(), outcome)
                         views.forget(ref)
                     }
                     reader.get()
@@ -155,9 +155,9 @@ class SharedStatesTest {
             committed.forEach { views.expect(cartModel(), it.stream, CachedState(it.state, it.stream.version)) }
             // The first committed: the views after it stay pending. (Reading a pending view makes it a view: the
             // reader holds its commit; so the later ones are read last.)
-            views.record(cartModel(), committed[0])
-            views.get(alice, 1).assert().isNotNull()
-            views.get(alice, 2).assert().isNull()
+            views.recordCommitted(cartModel(), committed[0])
+            views.at(alice, 1).assert().isNotNull()
+            views.at(alice, 2).assert().isNull()
             // The second expected again (decided again on a new state): it replaces itself and the one after it.
             views.expect(cartModel(), committed[1].stream, CachedState(committed[1].state, 2))
             views.get(committed[2].stream).assert().isNull()
@@ -173,13 +173,13 @@ class SharedStatesTest {
             val views = views()
             val committed = kernel.execute(cartModel(), Command("c-1", "r-1", alice, AddItems(listOf("apple"))))
                 as CommandOutcome.Committed
-            views.record(cartModel(), committed, expectedOnly = true)
-            views.get(alice, 1).assert().isNull()
+            views.recordCommitted(cartModel(), committed, expectedOnly = true)
+            views.at(alice, 1).assert().isNull()
             views.size.assert().isEqualTo(0)
             // Expected, it is recorded from the view expected.
             views.expect(cartModel(), committed.stream, CachedState(committed.state, 1))
-            views.record(cartModel(), committed, expectedOnly = true)
-            views.get(alice, 1)!!.state.assert().contains("apple")
+            views.recordCommitted(cartModel(), committed, expectedOnly = true)
+            views.at(alice, 1)!!.state.assert().contains("apple")
         }
 
     @Test
@@ -194,8 +194,8 @@ class SharedStatesTest {
         // The pending view of an attempt that did not commit: the commit is recorded from its own state.
         val other = apple.stream.copyWith(commitTime = apple.stream.commitTime - 1)
         views.expect(cartModel(), other, state)
-        views.record(cartModel(), apple)
-        views.get(alice, 1)!!.state.assert().contains("apple")
+        views.recordCommitted(cartModel(), apple)
+        views.at(alice, 1)!!.state.assert().contains("apple")
         views.get(other)!!.state.assert().contains("apple")
         // Forgotten, a pending view is gone.
         views.expect(cartModel(), pear.stream, state)
@@ -215,24 +215,24 @@ class SharedStatesTest {
         views.put(alice, view(1))
         views.put(alice, view(2))
         views.put(alice, view(3))
-        views.get(alice, 2).assert().isNotNull()
+        views.at(alice, 2).assert().isNotNull()
         views.floor(alice, 3)!!.version.assert().isEqualTo(2)
         views.floor(alice, 1).assert().isNull()
         views.pass(PROJECTION, alice, 3)
         views.size.assert().isEqualTo(3)
         views.pass(SNAPSHOT, alice, 2)
         // Both passed version 1; version 2 stays as the snapshot reader's base.
-        views.get(alice, 1).assert().isNull()
-        views.get(alice, 2).assert().isNotNull()
+        views.at(alice, 1).assert().isNull()
+        views.at(alice, 2).assert().isNotNull()
         views.pass(SNAPSHOT, alice, 3)
         views.size.assert().isEqualTo(1)
-        views.get(alice, 3).assert().isNotNull()
+        views.at(alice, 3).assert().isNotNull()
         // A version every reader passed is not kept; one already held is kept as it is.
         views.put(alice, view(2))
-        views.get(alice, 2).assert().isNull()
-        val held = views.get(alice, 3)
+        views.at(alice, 2).assert().isNull()
+        val held = views.at(alice, 3)
         views.put(alice, view(3))
-        views.get(alice, 3).assert().isSameAs(held)
+        views.at(alice, 3).assert().isSameAs(held)
     }
 
     @Test
@@ -256,12 +256,12 @@ class SharedStatesTest {
         views.put(bob, view(1))
         views.put(alice, view(2))
         views.size.assert().isEqualTo(2)
-        views.get(alice, 1).assert().isNull()
-        views.get(bob, 1).assert().isNotNull()
+        views.at(alice, 1).assert().isNull()
+        views.at(bob, 1).assert().isNotNull()
         views.put(bob, view(2))
         views.put(alice, view(3))
-        views.get(bob, 1).assert().isNull()
-        views.get(alice, 2).assert().isNull()
+        views.at(bob, 1).assert().isNull()
+        views.at(alice, 2).assert().isNull()
         views.floor(alice, 3).assert().isNull()
     }
 
@@ -300,13 +300,13 @@ class SharedStatesTest {
         views.put(bob, SerializedState(1, state))
         views.bytes.assert().isEqualTo(32L)
         views.put(alice, SerializedState(2, state))
-        views.get(alice, 1).assert().isNull()
+        views.at(alice, 1).assert().isNull()
         views.bytes.assert().isEqualTo(32L)
         views.pass(SNAPSHOT, bob, 2)
         views.bytes.assert().isEqualTo(16L)
         views.put(bob, SerializedState(3, "y".repeat(100)))
         views.size.assert().isEqualTo(1)
-        views.get(bob, 3).assert().isNotNull()
+        views.at(bob, 3).assert().isNotNull()
         views.bytes.assert().isEqualTo(200L)
     }
 
@@ -322,16 +322,16 @@ class SharedStatesTest {
         val state = "x".repeat(25)
         (1..3).forEach { views.put(alice, SerializedState(it, state)) }
         views.bytes.assert().isEqualTo(150L)
-        (1..3).forEach { views.get(alice, it).assert().isNotNull() }
+        (1..3).forEach { views.at(alice, it).assert().isNotNull() }
         // 1,050 bytes with this one: over the whole's bound, its put evicts its own stripe's oldest view until under.
         views.put(alice, SerializedState(4, "y".repeat(450)))
         views.bytes.assert().isEqualTo(1_000L)
-        views.get(alice, 1).assert().isNull()
-        (2..4).forEach { views.get(alice, it).assert().isNotNull() }
+        views.at(alice, 1).assert().isNull()
+        (2..4).forEach { views.at(alice, it).assert().isNotNull() }
         views.put(alice, SerializedState(5, state))
         views.bytes.assert().isEqualTo(1_000L)
-        views.get(alice, 2).assert().isNull()
-        views.get(alice, 5).assert().isNotNull()
+        views.at(alice, 2).assert().isNull()
+        views.at(alice, 5).assert().isNotNull()
     }
 
     @Test
@@ -343,13 +343,13 @@ class SharedStatesTest {
         views.put(bob, view(1))
         time += 6.seconds
         // Twelve seconds old, alice's view is past its age, but a read evicts nothing: it is read as it is.
-        views.get(alice, 1).assert().isNotNull()
+        views.at(alice, 1).assert().isNotNull()
         views.floor(alice, 2).assert().isNotNull()
         views.size.assert().isEqualTo(2)
         // The next put evicts it, and keeps bob's, six seconds old.
         views.put(alice, view(2))
-        views.get(alice, 1).assert().isNull()
-        views.get(bob, 1).assert().isNotNull()
+        views.at(alice, 1).assert().isNull()
+        views.at(bob, 1).assert().isNotNull()
         time += 6.seconds
         views.floor(bob, 2).assert().isNotNull()
         views.put(alice, view(3))
@@ -384,13 +384,13 @@ class SharedStatesTest {
         views.pass(SNAPSHOT, bob, 1)
         views.pass(PROJECTION, bob, 1)
         // bob@1 stays readable until pressure evicts it.
-        views.get(bob, 1).assert().isNotNull()
+        views.at(bob, 1).assert().isNotNull()
 
         views.put(carol, view(1))
         views.size.assert().isEqualTo(2)
-        views.get(bob, 1).assert().isNull()
-        views.get(alice, 1).assert().isNotNull()
-        views.get(carol, 1).assert().isNotNull()
+        views.at(bob, 1).assert().isNull()
+        views.at(alice, 1).assert().isNotNull()
+        views.at(carol, 1).assert().isNotNull()
         views.evictions.capacity.assert().isEqualTo(1L)
 
         // When a view is passed to a later version while its prior version was already in `passed`, it evicts as passedByAll.
@@ -399,10 +399,10 @@ class SharedStatesTest {
         views.size.assert().isEqualTo(2)
         views.pass(SNAPSHOT, alice, 2)
         views.pass(PROJECTION, alice, 2)
-        views.get(alice, 2).assert().isNotNull()
+        views.at(alice, 2).assert().isNotNull()
         views.pass(SNAPSHOT, alice, 3)
         views.pass(PROJECTION, alice, 3)
-        views.get(alice, 2).assert().isNull()
+        views.at(alice, 2).assert().isNull()
         views.evictions.passed.assert().isEqualTo(1L)
 
         // Putting a view whose readers already passed == its version (edge case: keep protection on capacity = 1).
@@ -417,9 +417,9 @@ class SharedStatesTest {
         one.put(bob, SerializedState(1, "b".repeat(8)))
         // Both fit (32 <= 40 bytes). Putting carol@1 (16 bytes -> 48 > 40) evicts alice@1 (passed) before bob@1 (unpassed).
         one.put(carol, SerializedState(1, "c".repeat(8)))
-        one.get(alice, 1).assert().isNull()
-        one.get(bob, 1).assert().isNotNull()
-        one.get(carol, 1).assert().isNotNull()
+        one.at(alice, 1).assert().isNull()
+        one.at(bob, 1).assert().isNotNull()
+        one.at(carol, 1).assert().isNotNull()
     }
 
     @Test
@@ -434,8 +434,8 @@ class SharedStatesTest {
         views.put(bob, view(1))
         Thread.sleep(10)
         views.put(CART.ref(TENANT, "carol"), view(1))
-        views.get(alice, 1).assert().isNull()
-        views.get(bob, 1).assert().isNull()
+        views.at(alice, 1).assert().isNull()
+        views.at(bob, 1).assert().isNull()
         views.evictions.ttl.assert().isEqualTo(2L)
     }
 

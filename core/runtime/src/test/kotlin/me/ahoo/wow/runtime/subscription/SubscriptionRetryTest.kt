@@ -440,7 +440,6 @@ class SubscriptionRetryTest {
         SubscriptionOptions(retries = none).retryOf(plain).timeout.assert().isEqualTo(Duration.INFINITE)
         // A retry policy of its own, a read's or a timer's, applies no timeout: it keeps none.
         RetryPolicy().timeout.assert().isEqualTo(Duration.INFINITE)
-        RetryPolicy.of().timeout.assert().isEqualTo(Duration.INFINITE)
         options.readRetry.timeout.assert().isEqualTo(Duration.INFINITE)
     }
 

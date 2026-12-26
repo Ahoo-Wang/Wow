@@ -26,18 +26,17 @@ class SubscriptionFactoryTest {
     private val order = AggregateType("sales", "order")
     private val invoice = AggregateType("sales", "invoice")
 
-    /** Names [types] as its view types, and reads them under its class's name by default. */
+    /** Reads [types] under its class's name. */
     private class Viewing(private val types: Set<AggregateType>) : SubscriptionFactory {
         override fun subscriptions(context: ContextNode): List<Subscription> = emptyList()
 
-        override fun viewTypes(context: String, models: List<AggregateModel<*>>): Set<AggregateType> = types
+        override fun stateReaders(context: String, models: List<AggregateModel<*>>): Map<String, Set<AggregateType>> =
+            if (types.isEmpty()) emptyMap() else mapOf(javaClass.name to types)
     }
 
     @Test
-    fun `a factory naming view types reads them under its class's name, and one naming none reads nothing`() {
-        Viewing(setOf(order)).stateReaders("sales", emptyList())
-            .assert().isEqualTo(mapOf(Viewing::class.java.name to setOf(order)))
-        Viewing(emptySet()).stateReaders("sales", emptyList()).assert().isEmpty()
+    fun `a default factory reads no state views`() {
+        SubscriptionFactory.NONE.stateReaders("sales", emptyList()).assert().isEmpty()
     }
 
     @Test

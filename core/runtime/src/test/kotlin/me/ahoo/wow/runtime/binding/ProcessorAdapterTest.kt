@@ -85,18 +85,17 @@ class ProcessorAdapterTest {
             Dependencies.of("service"),
             listOf(provider(SHOP, view), provider(SHOP, saga), provider("other")),
         )
-        bindings.viewTypes(SHOP, listOf(orderModel(), cartModel())).assert().containsExactly(ORDER)
         bindings.stateReaders(SHOP, listOf(orderModel(), cartModel())).assert()
             .isEqualTo(mapOf("View.onEvent" to setOf(ORDER), "Saga.onEvent" to setOf(ORDER)))
-        bindings.viewTypes("other", listOf(orderModel())).assert().isEmpty()
+        bindings.stateReaders("other", listOf(orderModel())).assert().isEmpty()
         assertThrownBy<IllegalArgumentException> {
             SubscriptionBindings(mapOf(SHOP to listOf(view, view)))
         }.hasMessageContaining("Context shop has two handlers named View.onEvent")
         assertThrownBy<IllegalArgumentException> {
-            SubscriptionBindings(mapOf(SHOP to listOf(view))).viewTypes(SHOP, listOf(cartModel()))
+            SubscriptionBindings(mapOf(SHOP to listOf(view))).stateReaders(SHOP, listOf(cartModel()))
         }.hasMessageContaining("View.onEvent reads the state ${OrderState::class.java.name}, which no aggregate")
         // No binding index on this module's class path declares processors.
-        SubscriptionBindings.of(Dependencies.NONE).viewTypes(SHOP, listOf(orderModel())).assert().isEmpty()
+        SubscriptionBindings.of(Dependencies.NONE).stateReaders(SHOP, listOf(orderModel())).assert().isEmpty()
     }
 
     @Test

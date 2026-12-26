@@ -27,6 +27,7 @@ import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.runtime.Executor
+import me.ahoo.wow.runtime.state.at
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.subscription.testGroup
@@ -121,7 +122,7 @@ class SnapshotSubscriptionTest : SnapshotSubscriptionFixtures() {
         val third = executor.execute(counter, add("a", WaitPlan.COMMITTED)) as CommandOutcome.Committed
         log.afterAppend = null
         third.stream.version.assert().isEqualTo(3)
-        snapshots.views.get(ref("a"), 3).assert().isNotNull()
+        snapshots.views.at(ref("a"), 3).assert().isNotNull()
         // Version 2's view stays until the subscription passes version 3, once its save returned: then only the
         // late view of version 3 is held.
         eventually { snapshots.views.size == 1 }
@@ -168,7 +169,7 @@ class SnapshotSubscriptionTest : SnapshotSubscriptionFixtures() {
         // Version 2 cannot be serialized: still committed, without a view; the view of version 1 stays, right for it.
         val second = executor.execute(fragile, add()) as CommandOutcome.Committed
         second.stream.version.assert().isEqualTo(2)
-        subscription.views.get(ref, 2).assert().isNull()
+        subscription.views.at(ref, 2).assert().isNull()
         subscription.views.size.assert().isEqualTo(1)
 
         val ledger = InMemoryFailureLedger()

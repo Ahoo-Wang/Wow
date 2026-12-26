@@ -240,16 +240,12 @@ class TimerRunner(
 
     /**
      * Makes the PARKED timers of [target] due again now, their attempts reset, and resolves its ledger entry: an
-     * operator's retry. Any node may call it; the owner of the timers' partition attempts them: a timer whose rule it
-     * cannot read is retried and parked again, one it reads is sent, or coalesced as its rule's misfire says.
+     * operator's retry, fenced to [parkingId] when given (#8996). Any node may call it; the owner of the timers'
+     * partition attempts them: a timer whose rule it cannot read is retried and parked again, one it reads is sent, or
+     * coalesced as its rule's misfire says.
      *
-     * @return how many timers were retried.
-     */
-    suspend fun retry(target: AggregateRef): Int = operatorActions.retryFor(target, null)!!
-
-    /**
-     * Like [retry], fenced to [parkingId] when given (#8996): returns null when the target's entry is not that parking
-     * (resolved since, or resolved and parked again).
+     * @return how many timers were retried; null when the target's entry is not [parkingId] (resolved since, or
+     *   resolved and parked again).
      */
     internal suspend fun retry(target: AggregateRef, parkingId: String?): Int? =
         operatorActions.retryFor(target, parkingId)

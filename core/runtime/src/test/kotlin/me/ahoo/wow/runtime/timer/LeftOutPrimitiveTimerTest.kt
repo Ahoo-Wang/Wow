@@ -140,7 +140,7 @@ class LeftOutPrimitiveTimerTest : TimerRunnerFixtures() {
             // The release that boxes the quantity reads the stored body without one.
             val after = TimerRunner(SHOP, store, ledger, firerOf(boxed), loop()).also { runners += it }
             after.startPartition(0)
-            after.retry(target).assert().isEqualTo(1)
+            after.retry(target, parkingId = null).assert().isEqualTo(1)
             awaitUntil { restocked().status == TimerStatus.FIRED }
             restocked().outcome.assert().isEqualTo(TimerOutcomes.COMMITTED)
             log.read(target).toList().size.assert().isEqualTo(1)

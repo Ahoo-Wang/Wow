@@ -39,7 +39,7 @@ import org.junit.jupiter.api.Test
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * The runtime's plain values (finding R5.A-24): each made by `of`, equal to itself and to one of the same fields,
+ * The runtime's plain values (finding R5.A-24): each equal to itself and to one of the same fields,
  * unequal to another, copied by `copyWith` where Wow copies it, and said by name.
  */
 class PlainValuesTest {
@@ -129,7 +129,7 @@ class PlainValuesTest {
             notice.copyWith(kind = ParkedNotice.Kind.EXHAUSTED),
             "ParkedNotice("
         )
-        val retry = RetryPolicy.of(maxAttempts = 3)
-        checks(retry, RetryPolicy.of(maxAttempts = 3), retry.copyWith(timeout = 1.seconds), "RetryPolicy(")
+        val retry = RetryPolicy(maxAttempts = 3)
+        checks(retry, RetryPolicy(maxAttempts = 3), retry.copyWith(timeout = 1.seconds), "RetryPolicy(")
     }
 }

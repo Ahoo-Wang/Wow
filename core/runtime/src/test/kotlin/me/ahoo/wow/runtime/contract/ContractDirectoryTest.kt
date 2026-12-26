@@ -144,9 +144,9 @@ class ContractDirectoryTest {
         directory.commandTypeOf("payment.payment.Pay").assert().isEqualTo("payment.payment.Pay")
         directory.commandTypeOf("payment.payment.Refund").assert().isNull()
         directory.commandTypeOf(Manifest.schemaRef("sample.Unknown")).assert().isNull()
-        directory.schemaOf("inventory.stock.ReserveStock")
+        directory.commands.schemaOf("inventory.stock.ReserveStock")
             .assert().isEqualTo(Manifest.schemaRef("sample.inventory.ReserveStock"))
-        directory.schemaOf("inventory.stock.Unknown").assert().isNull()
+        directory.commands.schemaOf("inventory.stock.Unknown").assert().isNull()
     }
 
     @Test
@@ -224,12 +224,6 @@ class ContractDirectoryTest {
     }
 
     @Test
-    fun `a Manifest should say nothing of a subscription's progress`(): Unit = runBlocking {
-        directory.asSubscriptionDirectory().hasHandled("StockProjector.onStock", mockk<EventStreamRecord>()).assert()
-            .isFalse()
-    }
-
-    @Test
     fun `over the runtime it should answer the own context from the runtime and others from the Manifests`(): Unit =
         runBlocking {
             val stream = mockk<EventStreamRecord>()
@@ -246,6 +240,8 @@ class ContractDirectoryTest {
             over.covers("Live.onCart", AggregateType("shop", "cart")).assert().isTrue()
             over.covers("StockProjector.onStock", AggregateType("inventory", "stock")).assert().isTrue()
             over.hasHandled("Live.onCart", stream).assert().isTrue()
+            directory.over(SubscriptionDirectory.NONE, "shop").hasHandled("StockProjector.onStock", stream)
+                .assert().isFalse()
         }
 
     @Test
@@ -293,7 +289,7 @@ class ContractDirectoryTest {
             ContractFixtures.peers,
         )
         fun check(vararg hops: Hop): Any =
-            WaitChain.of(WaitPlan.of(*hops), cart, withLocalSaga.asSubscriptionDirectory(), 4).let {
+            WaitChain.of(WaitPlan.of(*hops), cart, withLocalSaga.over(SubscriptionDirectory.NONE, ""), 4).let {
                 (it as? WaitChain.Invalid)?.reason ?: it
             }
         val saga = Hop.handled("CartSaga.onCart")

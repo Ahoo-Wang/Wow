@@ -90,20 +90,6 @@ class RetryPolicy @InternalWowApi constructor(
         timeout: Duration = this.timeout,
         maxInPlace: Duration = this.maxInPlace,
     ): RetryPolicy = RetryPolicy(maxAttempts, initialBackoff, maxBackoff, multiplier, timeout, maxInPlace)
-
-    companion object {
-        /** A RetryPolicy of the given fields; parameters added later come last, with a default. */
-        @JvmStatic
-        @JvmOverloads
-        fun of(
-            maxAttempts: Int = HandlerRetry.DEFAULT_MAX_ATTEMPTS,
-            initialBackoff: Duration = 100.milliseconds,
-            maxBackoff: Duration = 5.seconds,
-            multiplier: Double = 2.0,
-            timeout: Duration = Duration.INFINITE,
-            maxInPlace: Duration = Duration.INFINITE,
-        ): RetryPolicy = RetryPolicy(maxAttempts, initialBackoff, maxBackoff, multiplier, timeout, maxInPlace)
-    }
 }
 
 /**

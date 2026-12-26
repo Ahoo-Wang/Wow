@@ -241,7 +241,7 @@ class SnapshotEpochFenceTest {
                 epochs = epochs,
                 ownsMembership = false,
             )
-            assertThrows<StorageUnavailableException> { runBlocking { maint.rebuild(ref) } }
+            assertThrows<StorageUnavailableException> { runBlocking { maint.rebuildForTest(ref) } }
             maint.refresh(m1, ref, codec, ReplayGate.OPEN).assert().isFalse()
         }
 

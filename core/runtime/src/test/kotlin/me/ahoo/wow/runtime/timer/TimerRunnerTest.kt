@@ -92,7 +92,7 @@ class TimerRunnerTest : TimerRunnerFixtures() {
         fired.size.assert().isEqualTo(3)
 
         answers.remove("pay")
-        runner.retry(order("o-1")).assert().isEqualTo(1)
+        runner.retry(order("o-1"), parkingId = null).assert().isEqualTo(1)
         ledger.parked(SubscriptionId(SHOP, TimerOptions.PARKED_SUBSCRIPTION), order("o-1")).assert().isNull()
         awaitUntil { status("pay").status == TimerStatus.FIRED }
         status("pay").outcome.assert().isEqualTo(TimerOutcomes.COMMITTED)
@@ -132,7 +132,7 @@ class TimerRunnerTest : TimerRunnerFixtures() {
             awaitUntil { ledger.parked(SubscriptionId(SHOP, TimerOptions.PARKED_SUBSCRIPTION), order("o-1")) != null }
             // Still claimed: it is sent again once the claim lapses.
             status("pay").status.assert().isEqualTo(TimerStatus.FIRING)
-            runner.retry(order("o-1")).assert().isEqualTo(0)
+            runner.retry(order("o-1"), parkingId = null).assert().isEqualTo(0)
             ledger.parked(SubscriptionId(SHOP, TimerOptions.PARKED_SUBSCRIPTION), order("o-1")).assert().isNull()
         }
 

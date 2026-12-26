@@ -137,7 +137,8 @@ abstract class SnapshotSubscriptionFixtures {
         val saves = CopyOnWriteArrayList<Int>()
         val batches = CopyOnWriteArrayList<Int>()
         val loads = AtomicInteger()
-        private val writing = AtomicInteger()
+        val writing = AtomicInteger()
+        val inFlightSnapshots = AtomicInteger()
 
         /** The most writes ([saveAll]) this store had running at once. */
         val peakWrites = AtomicInteger()
@@ -157,12 +158,14 @@ abstract class SnapshotSubscriptionFixtures {
 
         override suspend fun saveAll(snapshots: List<SnapshotRecord>): List<SnapshotSaveOutcome> {
             peakWrites.accumulateAndGet(writing.incrementAndGet(), ::maxOf)
+            inFlightSnapshots.addAndGet(snapshots.size)
             try {
                 batches += snapshots.size
                 saves += snapshots.map { it.version }
                 gate?.await()
                 return delegate.saveAll(snapshots).also { afterSave?.invoke() }
             } finally {
+                inFlightSnapshots.addAndGet(-snapshots.size)
                 writing.decrementAndGet()
             }
         }

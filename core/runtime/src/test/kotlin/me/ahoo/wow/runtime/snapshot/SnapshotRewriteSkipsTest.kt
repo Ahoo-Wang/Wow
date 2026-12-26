@@ -38,6 +38,7 @@ import me.ahoo.wow.runtime.ledger.MaintenanceSkips
 import me.ahoo.wow.runtime.ledger.SkipLedger
 import me.ahoo.wow.runtime.ledger.UnreplayableHistoryException
 import me.ahoo.wow.runtime.overflown
+import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.runtime.subscription.SubscribedEntry
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.EventRecord
@@ -251,11 +252,13 @@ class SnapshotRewriteSkipsTest {
                 prepare()
             }.maintain()
 
-            maintenance(model(2, poisoned = true), store).apply { membership.heartbeat() }.retry(b).assert().isFalse()
+            maintenance(model(2, poisoned = true), store).apply { membership.heartbeat() }
+                .retry(SnapshotTargets.DEFAULT_STORE, b, parkingId = null).assert().isEqualTo(RetryOutcome.PARKED)
             (ledger.parked(parked, b) != null).assert().isTrue()
 
             // A deployment whose model replays the history again, at the table's revision.
-            maintenance(model(2), store).apply { membership.heartbeat() }.retry(b).assert().isTrue()
+            maintenance(model(2), store).apply { membership.heartbeat() }
+                .retry(SnapshotTargets.DEFAULT_STORE, b, parkingId = null).assert().isEqualTo(RetryOutcome.RESOLVED)
             (ledger.parked(parked, b) != null).assert().isFalse()
             store.load(b)!!.stateRevision.assert().isEqualTo(2)
             store.load(b)!!.state.assert().contains("\"total\":$POISON")
@@ -273,7 +276,8 @@ class SnapshotRewriteSkipsTest {
             prepare()
         }.maintain()
 
-        maintenance(model(1), store).apply { membership.heartbeat() }.retry(b).assert().isFalse()
+        maintenance(model(1), store).apply { membership.heartbeat() }
+            .retry(SnapshotTargets.DEFAULT_STORE, b, parkingId = null).assert().isEqualTo(RetryOutcome.PARKED)
         (ledger.parked(parked, b) != null).assert().isTrue()
         store.table(type)!!.rebuilding.assert().isTrue()
 
@@ -337,8 +341,12 @@ class SnapshotRewriteSkipsTest {
     fun `an operator's retry of a type it does not keep, or without skips, should resolve nothing`(): Unit =
         runBlocking {
             val store = InMemorySnapshotStore()
-            maintenance(model(2), store).retry(AggregateType(CONTEXT, "other").ref("tenant", "a")).assert().isFalse()
-            maintenance(model(2), store, skips = false).retry(type.ref("tenant", "a")).assert().isFalse()
+            maintenance(model(2), store)
+                .retry(SnapshotTargets.DEFAULT_STORE, AggregateType(CONTEXT, "other").ref("tenant", "a"), null)
+                .assert().isEqualTo(RetryOutcome.PARKED)
+            maintenance(model(2), store, skips = false)
+                .retry(SnapshotTargets.DEFAULT_STORE, type.ref("tenant", "a"), null)
+                .assert().isEqualTo(RetryOutcome.PARKED)
         }
 
     @Test
@@ -420,7 +428,7 @@ class SnapshotRewriteSkipsTest {
 
         // Operator retry of the named store resolves its skip entry once the store recovers.
         searchStore.failure = null
-        maintenance.retry(b, store = "search").assert().isTrue()
+        maintenance.retry("search", b, parkingId = null).assert().isEqualTo(RetryOutcome.RESOLVED)
         searchStore.load(b)!!.stateRevision.assert().isEqualTo(2)
         ledger.parked(searchSub, b).assert().isNull()
 
