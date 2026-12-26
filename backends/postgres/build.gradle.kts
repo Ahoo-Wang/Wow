@@ -18,4 +18,7 @@ dependencies {
 // Spike H1 measures throughput only on demand: ./gradlew :postgres:integrationTest -Dwow-test.spike.h1=true
 tasks.named<Test>("integrationTest") {
     systemProperty("wow-test.spike.h1", providers.systemProperty("wow-test.spike.h1").orElse("false").get())
+    inputs.file(rootProject.file("gradle.properties"))
+        .withPropertyName("projectVersion")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
 }

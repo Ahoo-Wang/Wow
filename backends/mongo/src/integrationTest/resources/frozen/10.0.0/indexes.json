@@ -1,0 +1,267 @@
+{
+  "wow_checkpoint" : [ {
+    "name" : "checkpoint_key",
+    "key" : {
+      "service" : {
+        "$numberInt" : "1"
+      },
+      "lease_group" : {
+        "$numberInt" : "1"
+      },
+      "incarnation" : {
+        "$numberInt" : "1"
+      },
+      "subscription" : {
+        "$numberInt" : "1"
+      },
+      "partition" : {
+        "$numberInt" : "1"
+      }
+    },
+    "unique" : true
+  } ],
+  "wow_claim__shop__order" : [ ],
+  "wow_failure_ledger" : [ {
+    "name" : "ledger_due",
+    "key" : {
+      "service" : {
+        "$numberInt" : "1"
+      },
+      "subscription_context" : {
+        "$numberInt" : "1"
+      },
+      "subscription" : {
+        "$numberInt" : "1"
+      },
+      "partition" : {
+        "$numberInt" : "1"
+      },
+      "next_attempt_at" : {
+        "$numberInt" : "1"
+      },
+      "context" : {
+        "$numberInt" : "1"
+      },
+      "aggregate" : {
+        "$numberInt" : "1"
+      },
+      "tenant_id" : {
+        "$numberInt" : "1"
+      },
+      "aggregate_id" : {
+        "$numberInt" : "1"
+      }
+    }
+  }, {
+    "name" : "ledger_key",
+    "key" : {
+      "service" : {
+        "$numberInt" : "1"
+      },
+      "subscription_context" : {
+        "$numberInt" : "1"
+      },
+      "subscription" : {
+        "$numberInt" : "1"
+      },
+      "context" : {
+        "$numberInt" : "1"
+      },
+      "aggregate" : {
+        "$numberInt" : "1"
+      },
+      "tenant_id" : {
+        "$numberInt" : "1"
+      },
+      "aggregate_id" : {
+        "$numberInt" : "1"
+      }
+    },
+    "unique" : true
+  }, {
+    "name" : "ledger_tenant",
+    "key" : {
+      "service" : {
+        "$numberInt" : "1"
+      },
+      "subscription_context" : {
+        "$numberInt" : "1"
+      },
+      "subscription" : {
+        "$numberInt" : "1"
+      },
+      "tenant_id" : {
+        "$numberInt" : "1"
+      },
+      "context" : {
+        "$numberInt" : "1"
+      },
+      "aggregate" : {
+        "$numberInt" : "1"
+      },
+      "aggregate_id" : {
+        "$numberInt" : "1"
+      }
+    }
+  } ],
+  "wow_format" : [ ],
+  "wow_lease" : [ {
+    "name" : "lease_key",
+    "key" : {
+      "service" : {
+        "$numberInt" : "1"
+      },
+      "lease_group" : {
+        "$numberInt" : "1"
+      },
+      "partition" : {
+        "$numberInt" : "1"
+      }
+    },
+    "unique" : true
+  } ],
+  "wow_lease_member" : [ {
+    "name" : "member_key",
+    "key" : {
+      "service" : {
+        "$numberInt" : "1"
+      },
+      "membership" : {
+        "$numberInt" : "1"
+      },
+      "node" : {
+        "$numberInt" : "1"
+      }
+    },
+    "unique" : true
+  } ],
+  "wow_log__shop__order" : [ {
+    "name" : "request_key",
+    "key" : {
+      "partition" : {
+        "$numberInt" : "1"
+      },
+      "tenant_id" : {
+        "$numberInt" : "1"
+      },
+      "request_id" : {
+        "$numberInt" : "1"
+      }
+    },
+    "unique" : true,
+    "partialFilterExpression" : {
+      "request_id" : {
+        "$exists" : true
+      }
+    }
+  }, {
+    "name" : "version_key",
+    "key" : {
+      "partition" : {
+        "$numberInt" : "1"
+      },
+      "aggregate_id" : {
+        "$numberInt" : "1"
+      },
+      "tenant_id" : {
+        "$numberInt" : "1"
+      },
+      "version" : {
+        "$numberInt" : "1"
+      }
+    },
+    "unique" : true,
+    "partialFilterExpression" : {
+      "version" : {
+        "$exists" : true
+      }
+    }
+  } ],
+  "wow_log_aggregate" : [ ],
+  "wow_log_partition__shop" : [ ],
+  "wow_reservation__shop__order" : [ ],
+  "wow_snapshot__shop__order" : [ {
+    "name" : "owner_ix",
+    "key" : {
+      "tenant_id" : {
+        "$numberInt" : "1"
+      },
+      "owner_id" : {
+        "$numberInt" : "1"
+      }
+    },
+    "partialFilterExpression" : {
+      "deleted" : false
+    }
+  }, {
+    "name" : "space_ix",
+    "key" : {
+      "tenant_id" : {
+        "$numberInt" : "1"
+      },
+      "space_id" : {
+        "$numberInt" : "1"
+      }
+    },
+    "partialFilterExpression" : {
+      "deleted" : false
+    }
+  } ],
+  "wow_snapshot_table" : [ ],
+  "wow_timer__shop__order" : [ {
+    "name" : "timer_due",
+    "key" : {
+      "partition" : {
+        "$numberInt" : "1"
+      },
+      "due_at" : {
+        "$numberInt" : "1"
+      },
+      "timer_id" : {
+        "$numberInt" : "1"
+      }
+    },
+    "partialFilterExpression" : {
+      "status" : {
+        "$in" : [ "pending", "firing" ]
+      }
+    }
+  }, {
+    "name" : "timer_key",
+    "key" : {
+      "partition" : {
+        "$numberInt" : "1"
+      },
+      "aggregate.tenant_id" : {
+        "$numberInt" : "1"
+      },
+      "aggregate.id" : {
+        "$numberInt" : "1"
+      },
+      "key" : {
+        "$numberInt" : "1"
+      }
+    },
+    "unique" : true
+  }, {
+    "name" : "timer_parked",
+    "key" : {
+      "target_context" : {
+        "$numberInt" : "1"
+      },
+      "target_aggregate" : {
+        "$numberInt" : "1"
+      },
+      "target_tenant_id" : {
+        "$numberInt" : "1"
+      },
+      "target_id" : {
+        "$numberInt" : "1"
+      }
+    },
+    "partialFilterExpression" : {
+      "status" : "parked"
+    }
+  } ],
+  "wow_timer_aggregate" : [ ]
+}
