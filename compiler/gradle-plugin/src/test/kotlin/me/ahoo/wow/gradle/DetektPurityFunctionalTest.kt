@@ -737,14 +737,21 @@ private fun parsePurityConfig(): Pair<Set<String>, Set<String>> {
     ) { "META-INF/wow/detekt-purity.yml not found on classpath." }.bufferedReader().use { it.readText() }
     val methods = linkedSetOf<String>()
     val imports = linkedSetOf<String>()
-    var section = ""
-    val valuePattern = Regex("""^\s*-\s*value:\s*'([^']+)'""")
+    var listKind = ""
+    val valuePattern = Regex("""^\s*-\s*value:\s*(?:'([^']+)'|"([^"]+)"|([^\s#]+))\s*(?:#.*)?$""")
+    val listItemPattern = Regex("""^\s*-\s+""")
     text.lineSequence().forEach { line ->
+        val trimmed = line.trimStart()
         when {
-            line.trimStart().startsWith("ForbiddenMethodCall:") -> section = "methods"
-            line.trimStart().startsWith("ForbiddenImport:") -> section = "imports"
-            else -> valuePattern.find(line)?.groupValues?.get(1)?.let { entry ->
-                if (section == "methods") methods += entry else if (section == "imports") imports += entry
+            trimmed.startsWith("methods:") -> listKind = "methods"
+            trimmed.startsWith("imports:") -> listKind = "imports"
+            trimmed.startsWith("excludes:") || trimmed.startsWith("Forbidden") -> listKind = ""
+            listKind.isNotEmpty() && listItemPattern.containsMatchIn(line) -> {
+                val match = checkNotNull(valuePattern.matchEntire(line)) {
+                    "Unparsed detekt-purity.yml entry in $listKind: $line"
+                }
+                val entry = match.groupValues.drop(1).first { it.isNotEmpty() }
+                if (listKind == "methods") methods += entry else imports += entry
             }
         }
     }

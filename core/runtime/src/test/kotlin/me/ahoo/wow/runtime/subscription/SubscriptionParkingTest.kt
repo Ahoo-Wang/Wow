@@ -569,9 +569,12 @@ class SubscriptionParkingTest {
                     handled.versionsOf(peer) == listOf(1) &&
                     checkpoints.loadCheckpoint(testGroup("group"), "parking", x2.partition)?.position == x1.sequence
             }
+            val seen = parkAttempts.get()
+            eventually { parkAttempts.get() >= seen + 10 }
             ledger.parked(SubscriptionId("shop", "parking"), cart("x")).assert().isNull()
+            checkpoints.savesOf("parking", x2.partition).none { it >= x2.sequence }.assert().isTrue()
             (checkpoints.loadCheckpoint(testGroup("group"), "parking", x2.partition)?.position ?: 0L)
-                .assert().isLessThan(x2.sequence)
+                .assert().isEqualTo(x1.sequence)
 
             blockPark.set(false)
             eventually { ledger.parked(SubscriptionId("shop", "parking"), cart("x")) != null }

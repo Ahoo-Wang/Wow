@@ -68,6 +68,8 @@ import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.subscription.SubscriptionId
+import me.ahoo.wow.spi.timer.Timer
+import me.ahoo.wow.spi.timer.TimerStatus
 import org.junit.jupiter.api.Test
 import org.springframework.http.MediaType
 import org.springframework.test.web.reactive.server.WebTestClient
@@ -234,12 +236,13 @@ class AuthorizationParityTest {
         routeAuthCalls.get().assert().isEqualTo(1)
 
         // 2 & 3. ParkedRoutes (list -> readable, retry -> authorize).
+        val cartRef = AggregateType(CONTEXT, "cart").ref(TENANT, "c-1")
         val ledger = InMemoryFailureLedger()
         val subscriptionId = SubscriptionId(CONTEXT, "sub")
         runBlocking {
             ledger.replace(
                 null,
-                ParkedAggregate.of(subscriptionId, AggregateType(CONTEXT, "cart").ref(TENANT, "c-1"), 0, 1, "boom", 1L),
+                ParkedAggregate.of(subscriptionId, cartRef, 0, 1, "boom", 1L),
             )
         }
         val parkedRuntime = SubscriptionRuntime(
@@ -276,9 +279,27 @@ class AuthorizationParityTest {
             )
             .answer()
         parkedRetry.status.assert().isEqualTo(500)
+        runBlocking { ledger.parked(subscriptionId, cartRef) }!!.request.assert().isNull()
         cmdAuthCalls.get().assert().isEqualTo(2)
 
         // 4, 5 & 6. SubscriptionRoutes, QueryIndexRoutes, ScheduleOpsRoutes.
+        val timers = InMemoryTimerStore()
+        runBlocking {
+            timers.put(
+                Timer(
+                    id = "$cartRef#remind@1",
+                    owner = cartRef,
+                    key = "remind",
+                    version = 1,
+                    partition = 0,
+                    rule = ScheduleRule.At(1L),
+                    dueAt = 1L,
+                    target = cartRef,
+                    commandType = "$CONTEXT.cart.AddItem",
+                    body = """{"sku":"s-1","quantity":1}""",
+                ),
+            ).assert().isTrue()
+        }
         val opsNode = ServiceNode(
             "shop-service",
             "node-1",
@@ -292,7 +313,7 @@ class AuthorizationParityTest {
                     leases = InMemoryLeaseStore(),
                     ledger = InMemoryFailureLedger(),
                     snapshots = SnapshotTargets.single(InMemorySnapshotStore()),
-                    timers = InMemoryTimerStore(),
+                    timers = timers,
                 )
             },
             ClusterChannel { _, _ -> error("A single node forwards nothing.") },
@@ -362,6 +383,7 @@ class AuthorizationParityTest {
             .bodyValue("""{"context":"$CONTEXT","aggregate":"cart","id":"c-1","key":"remind"}""")
             .answer()
         fireTimer.status.assert().isEqualTo(500)
+        runBlocking { timers.find(cartRef, "remind") }!!.status.assert().isEqualTo(TimerStatus.PENDING)
         cmdAuthCalls.get().assert().isEqualTo(5)
     }
 }

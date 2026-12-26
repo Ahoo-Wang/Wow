@@ -14,13 +14,18 @@
 package me.ahoo.wow.migrate
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.test.asserts.assert
@@ -36,6 +41,7 @@ import me.ahoo.wow.spi.log.LogEntry
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -348,8 +354,9 @@ class EventStreamExporterTest {
         assertThrows<IllegalArgumentException> { ExportOptions(concurrency = 0) }
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun `an export over a tail that waits at a missing entry never reports itself done`(): Unit = runBlocking {
+    fun `an export over a tail that waits at a missing entry never reports itself done`(): Unit = runTest {
         writtenByV10()
         val scan = exporter().scan(NineXExample.CONTEXT)
         val (holePartition, head) = scan.heads.entries.first { it.value >= 2L }
@@ -370,19 +377,21 @@ class EventStreamExporterTest {
             }
         }
 
-        val exporting = async {
+        val exporting = async(UnconfinedTestDispatcher(testScheduler)) {
             EventStreamExporter(
                 NineXExample.plan,
                 { holed },
                 target,
                 checkpoints,
-                ExportOptions(pageSize = 2),
+                ExportOptions(pageSize = 100),
                 { 1_000L },
                 { reports += it },
             ).export(scan)
         }
-        withTimeout(10.seconds) { reachedHole.await() }
-        withTimeoutOrNull(300.milliseconds) { exporting.await() }.assert().isNull()
+        withContext(Dispatchers.Default) { withTimeout(10.seconds) { reachedHole.await() } }
+        advanceTimeBy(1.hours)
+        runCurrent()
+        withContext(Dispatchers.Default) { withTimeoutOrNull(300.milliseconds) { exporting.join() } }.assert().isNull()
         exporting.isCompleted.assert().isFalse()
         reports.none { it.done }.assert().isTrue()
         (checkpoints.load().exportOf(NineXExample.CONTEXT)?.partitions?.get(holePartition) ?: 0L)
@@ -390,12 +399,14 @@ class EventStreamExporterTest {
         exporting.cancelAndJoin()
 
         reachedHole = CompletableDeferred()
-        val scanning = async {
-            EventStreamExporter(NineXExample.plan, { holed }, target, checkpoints, ExportOptions(pageSize = 2))
+        val scanning = async(UnconfinedTestDispatcher(testScheduler)) {
+            EventStreamExporter(NineXExample.plan, { holed }, target, checkpoints, ExportOptions(pageSize = 100))
                 .scan(NineXExample.CONTEXT)
         }
-        withTimeout(10.seconds) { reachedHole.await() }
-        withTimeoutOrNull(300.milliseconds) { scanning.await() }.assert().isNull()
+        withContext(Dispatchers.Default) { withTimeout(10.seconds) { reachedHole.await() } }
+        advanceTimeBy(1.hours)
+        runCurrent()
+        withContext(Dispatchers.Default) { withTimeoutOrNull(300.milliseconds) { scanning.join() } }.assert().isNull()
         scanning.isCompleted.assert().isFalse()
         scanning.cancelAndJoin()
     }
