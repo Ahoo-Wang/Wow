@@ -14,48 +14,20 @@
 package me.ahoo.wow.http
 
 import me.ahoo.wow.api.annotation.InternalWowApi
-import me.ahoo.wow.api.wire.DevelopmentHeaders
-import me.ahoo.wow.api.wire.WowHeaders
 import org.springframework.http.HttpHeaders
 
 /**
- * Pure header sets and RFC 9110 §7.6.1 hop-by-hop rules shared across the public port, its internal-header filter,
- * and HTTP relays (`FederatedDatasetBff` and `ConsoleViewStoreRoutes`).
+ * The `Wow-` header prefix and RFC 9110 §7.6.1 hop-by-hop header sets and predicates shared across the public port and
+ * HTTP relays (`FederatedDatasetBff` and `ConsoleViewStoreRoutes`).
  *
  * Each relay keeps its own forwarding policy (denylist in `FederatedDatasetBff`, allowlist in
- * `ConsoleViewStoreRoutes`); only the header sets and `Connection`-nominated hop-by-hop predicate live here.
+ * `ConsoleViewStoreRoutes`); only [WOW_PREFIX], the hop-by-hop strip sets, and the `Connection`-nominated hop-by-hop
+ * predicate live here.
  */
 @InternalWowApi
 object RelayHeaders {
     /** The prefix of Wow's headers, which no other header may take on the public port. */
     const val WOW_PREFIX: String = "Wow-"
-
-    /** The `Wow-` headers the public port takes from a client, whatever else a host lists. */
-    val PUBLIC_WOW_HEADERS: List<String> = listOf(
-        WowHeaders.REQUEST_ID,
-        WowHeaders.WAIT,
-        WowHeaders.WAIT_TIMEOUT,
-        WowHeaders.SCOPE,
-        WowHeaders.SPACE,
-        DevelopmentHeaders.USER,
-        DevelopmentHeaders.OWNER,
-        DevelopmentHeaders.ROLES,
-        DevelopmentHeaders.TENANT,
-        DevelopmentHeaders.APP,
-    )
-
-    /** Lowercase [PUBLIC_WOW_HEADERS] for case-insensitive lookup. */
-    val PUBLIC_WOW_HEADERS_LOWER: Set<String> = PUBLIC_WOW_HEADERS.mapTo(HashSet()) { it.lowercase() }
-
-    /** The `Wow-` headers taken on the internal port alone, refused on every public route and relay. */
-    val INTERNAL_WOW_HEADERS: List<String> = listOf(
-        WowHeaders.CALL,
-        WowHeaders.REVEAL,
-        WowHeaders.SERVICE,
-    )
-
-    /** Lowercase [INTERNAL_WOW_HEADERS] for case-insensitive lookup. */
-    val INTERNAL_WOW_HEADERS_LOWER: Set<String> = INTERNAL_WOW_HEADERS.mapTo(HashSet()) { it.lowercase() }
 
     /** RFC 9110 §7.6.1 standard hop-by-hop headers (lowercase) stripped on relayed responses and requests. */
     val HOP_BY_HOP_HEADERS: Set<String> = setOf(

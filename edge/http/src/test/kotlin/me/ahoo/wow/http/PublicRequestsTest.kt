@@ -25,13 +25,8 @@ import java.lang.reflect.Modifier
  * refuses Wow's own clients for a header nobody listed.
  */
 class PublicRequestsTest {
-    /** The `Wow-` constants that are no request header of the public port, each with why. */
-    private val notTaken = mapOf(
-        WowHeaders.CALL to "a service's call, taken on the internal port alone (403 on the public one)",
-        WowHeaders.REVEAL to "a service's read of its peer's DISPLAY values, on the internal port alone (403 here)",
-        WowHeaders.SERVICE to "the service a request to the internal port names, on that port alone (403 here)",
-        WowHeaders.REBUILDING to "a response's header, on a snapshot query's answer",
-    )
+    /** The `Wow-` constants that are no request header of the public port: internal-port and response headers. */
+    private val notTaken: Set<String> = WowHeaders.INTERNAL + WowHeaders.RESPONSE
 
     /** The `Wow-` values of the string constants of [holder]. */
     private fun wowConstants(holder: Class<*>): Set<String> = holder.declaredFields
@@ -41,10 +36,11 @@ class PublicRequestsTest {
         .toSet()
 
     @Test
-    fun `every Wow constant of the headers is taken by the public port or named here as not a request header`() {
+    fun `every Wow constant of the headers is taken by the public port or classified as internal or response`() {
         val constants = wowConstants(WowHeaders::class.java) + wowConstants(DevelopmentHeaders::class.java)
         constants.assert().contains(WowHeaders.REQUEST_ID, DevelopmentHeaders.USER)
-        (constants - notTaken.keys).assert().containsExactlyInAnyOrderElementsOf(PublicRequests.KNOWN)
-        PublicRequests.KNOWN.assert().doesNotContainAnyElementsOf(notTaken.keys)
+        (constants - notTaken).assert().containsExactlyInAnyOrderElementsOf(PublicRequests.KNOWN)
+        PublicRequests.KNOWN.assert().doesNotContainAnyElementsOf(notTaken)
+        PublicRequests.KNOWN.assert().isEqualTo(WowHeaders.CLIENT.toList())
     }
 }

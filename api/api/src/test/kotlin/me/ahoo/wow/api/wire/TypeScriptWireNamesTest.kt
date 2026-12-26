@@ -84,8 +84,8 @@ class TypeScriptWireNamesTest {
             RetryAdvice::class.java,
         )
 
-        /** Internal-port-only [WowHeaders] constants that the public-port TypeScript client does not expose. */
-        private val INTERNAL_ONLY_HEADERS: Set<String> = setOf("CALL", "SERVICE", "REVEAL", "REVEAL_DISPLAY")
+        /** Internal-port header values (not header names) on [WowHeaders] that the public-port client does not expose. */
+        private val INTERNAL_HEADER_VALUES: Set<String> = setOf("REVEAL_DISPLAY")
 
         /**
          * The values only a reader produces, for one a newer writer sent: the client reads such a value as any it
@@ -101,8 +101,9 @@ class TypeScriptWireNamesTest {
             .filter {
                 Modifier.isStatic(it.modifiers) && Modifier.isPublic(it.modifiers) && it.type == String::class.java
             }
-            .filterNot { it.name in INTERNAL_ONLY_HEADERS }
+            .filterNot { it.name in INTERNAL_HEADER_VALUES }
             .map { it.name to (it.get(null) as String) }
+            .filterNot { (_, value) -> value in WowHeaders.INTERNAL }
             .sortedBy { it.first }
 
         private fun streamEventConstants(): List<Pair<String, String>> = WowStreamEvents::class.java.declaredFields

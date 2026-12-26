@@ -29,7 +29,6 @@ import reactor.core.publisher.Mono
  * The headers taken on the internal port alone, each with why the public port refuses it (403 `wow.auth.forbidden`),
  * whatever the request's credential: on every route of the public port, the ones that relay a request included.
  */
-@OptIn(InternalWowApi::class)
 internal object InternalPortHeaders {
     private val REFUSALS: Map<String, String> = sortedMapOf(
         String.CASE_INSENSITIVE_ORDER,
@@ -39,8 +38,8 @@ internal object InternalPortHeaders {
         WowHeaders.SERVICE to "${WowHeaders.SERVICE} names the service a request to the internal port comes from: the " +
             "public port takes no service's request.",
     ).also {
-        check(it.keys.mapTo(HashSet()) { key -> key.lowercase() } == RelayHeaders.INTERNAL_WOW_HEADERS_LOWER) {
-            "InternalPortHeaders.REFUSALS must match RelayHeaders.INTERNAL_WOW_HEADERS."
+        check(it.keys.toSet() == WowHeaders.INTERNAL) {
+            "InternalPortHeaders.REFUSALS must match WowHeaders.INTERNAL."
         }
     }
 

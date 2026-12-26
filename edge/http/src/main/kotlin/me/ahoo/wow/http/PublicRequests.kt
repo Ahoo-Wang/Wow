@@ -156,7 +156,6 @@ internal class PublicRequests(
         const val PREFIX: String = RelayHeaders.WOW_PREFIX
 
         /** The `Wow-` headers the public port takes, whatever the host lists. */
-        @OptIn(InternalWowApi::class)
-        val KNOWN: List<String> = RelayHeaders.PUBLIC_WOW_HEADERS
+        val KNOWN: List<String> = WowHeaders.CLIENT.toList()
     }
 }
