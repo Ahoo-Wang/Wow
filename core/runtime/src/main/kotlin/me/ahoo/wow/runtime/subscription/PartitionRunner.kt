@@ -424,11 +424,10 @@ internal class PartitionRunner(
                     if (!placed) {
                         place?.invoke()
                         placed = true
+                        reader.succeeded()
                     }
                     uncheckedHistoryOf(worker)?.let {
-                        // Do not hold a log/checkpoint outage open while SinkHistory waits on its own destination.
-                        reader.succeeded()
-                        it.awaitChecked(partition, options.readRetry)
+                        it.awaitChecked(partition, options.readRetry, onLogRead = reader::succeeded)
                         reader.succeeded()
                     }
                     if (!tryJoin(worker)) {

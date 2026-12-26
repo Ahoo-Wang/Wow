@@ -106,12 +106,17 @@ internal class SinkHistory(
      * missing from [log] is logged once at ERROR for [partition] and re-checked at [retry]'s backoff until cleared,
      * then logged once at INFO. Failures reading [log] itself propagate so the caller retries them on its own.
      */
-    suspend fun awaitChecked(partition: Int, retry: RetryPolicy = RetryPolicy()) {
+    suspend fun awaitChecked(
+        partition: Int,
+        retry: RetryPolicy = RetryPolicy(),
+        onLogRead: () -> Unit = {},
+    ) {
         var lost = 0
         try {
             while (!isChecked(partition)) {
                 val mark = marks.await(partition, retry)
-                if (mark == null || isHeld(mark)) {
+                val held = mark == null || isHeld(mark).also { onLogRead() }
+                if (held) {
                     checked += partition
                     if (lostSince.remove(partition) != null) {
                         logger.info {

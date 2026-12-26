@@ -214,18 +214,22 @@ internal class ReadOutages(
             failures.failed(failure, now)
             attempts++
             val outage = outages.getOrPut(key) { Outage(key, now) }
-            val isFirst = outage.readers.isEmpty()
+            outage.recordFailing(partition)
             outage.readers += this
             activeOutage = outage
             active = true
             val outcome = when {
                 attempts >= maxAttempts && key !in escalatedKeys && outage.shouldEscalate(now, partition) -> {
+                    outage.announced = true
                     announcedKeys += key
                     escalatedKeys += key
                     val failing = outage.markEscalated(now)
                     FailureLog.Escalate(attempts, maxAttempts, failing)
                 }
-                isFirst && announcedKeys.add(key) -> FailureLog.Started(attempts)
+                !outage.announced && announcedKeys.add(key) -> {
+                    outage.announced = true
+                    FailureLog.Started(attempts)
+                }
                 else -> FailureLog.Repeat(attempts)
             }
             return FailureTransition(outcome, endedPrevious)
@@ -306,14 +310,23 @@ internal class ReadOutages(
 
     private class Outage(val key: OutageKey, val startedAt: Long) {
         val readers = LinkedHashSet<Reader>()
+        var announced = false
         private val recovered = TreeSet<Int>()
         private val abandoned = TreeSet<Int>()
         private var escalatedPartitions: Set<Int> = emptySet()
         private var escalatedAt: Long = 0L
 
+        fun recordFailing(partition: Int) {
+            recovered -= partition
+            abandoned -= partition
+        }
+
         fun recordRecovered(partition: Int) {
             recovered += partition
             abandoned -= partition
+            if (readers.none { it.partition == partition }) {
+                escalatedPartitions = escalatedPartitions - partition
+            }
         }
 
         fun recordAbandoned(partition: Int) {

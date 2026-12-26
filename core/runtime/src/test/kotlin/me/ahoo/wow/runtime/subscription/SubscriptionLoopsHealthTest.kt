@@ -232,12 +232,11 @@ class SubscriptionLoopsHealthTest {
         }
 
     @Test
-    fun `partition restart halt failure should still restart and surface failing reads until store recovers`() =
+    fun `partition restart checkpoint load failure should surface failing reads until store recovers`() =
         runTest {
             val log = InMemoryEventLog(partitions = 1)
             val baseCheckpoints = InMemoryCheckpointStore()
             val currentLife = AtomicReference("life-1")
-            val failHaltSave = AtomicBoolean(false)
             val failRestartLoad = AtomicBoolean(false)
             val checkpoints = object : CheckpointStore by baseCheckpoints {
                 override suspend fun loadCheckpoint(
@@ -259,9 +258,6 @@ class SubscriptionLoopsHealthTest {
                     group: CheckpointGroup,
                     checkpoints: List<Checkpoint>,
                 ): Boolean {
-                    if (failHaltSave.get()) {
-                        throw StorageUnavailableException("halt save failed")
-                    }
                     if (life != currentLife.get()) {
                         return false
                     }
@@ -288,31 +284,22 @@ class SubscriptionLoopsHealthTest {
             )
             try {
                 runtime.start(setOf(0))
-                // Start with two subscriptions: board-a saves under life-1, board-b advances after life-2 so
-                // halting partition 0 still has an unsaved checkpoint when covering.saveAll throws during halt.
                 val appender = Appender(log)
                 appender.append("o-1")
                 advanceTimeBy(150.milliseconds)
 
-                // End crash-life, fail the halt save AND fail restart checkpoint loads -> partition reports failing.
                 currentLife.set("life-2")
                 appender.append("o-1")
                 runCurrent()
                 failRestartLoad.set(true)
-                failHaltSave.set(true)
-                // First flush sees life-2 refusal (not throwing), then haltBeforeRestart triggers failHaltSave.
-                failHaltSave.set(false)
                 advanceTimeBy(120.milliseconds)
                 runtime.progressOf.failing().map { it.partition }.assert().containsExactly(0)
 
-                // Recover store -> partition restarts and clears failing.
-                failHaltSave.set(false)
                 failRestartLoad.set(false)
                 advanceTimeBy(300.milliseconds)
                 runtime.progressOf.failing().assert().isEmpty()
                 runtime.partitions.assert().containsExactly(0)
             } finally {
-                failHaltSave.set(false)
                 failRestartLoad.set(false)
                 runtime.stop()
             }

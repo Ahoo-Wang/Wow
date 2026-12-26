@@ -21,20 +21,27 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
+import me.ahoo.wow.runtime.sink.SinkHistory
 import me.ahoo.wow.runtime.source.ForeignTopicRecordException
 import me.ahoo.wow.runtime.source.TopicIncarnationException
 import me.ahoo.wow.spi.StorageTimeoutException
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
+import me.ahoo.wow.spi.log.LogPosition
+import me.ahoo.wow.spi.sink.CommitMark
+import me.ahoo.wow.spi.sink.MarkingSink
 import me.ahoo.wow.spi.transport.OffsetGapException
 import me.ahoo.wow.spi.transport.TransportUnavailableException
 import org.junit.jupiter.api.AfterEach
@@ -237,7 +244,104 @@ class ReadOutagesTest {
         readers[2].failed({ "read p2" }, StorageUnavailableException("down"), 2, 2, 200.milliseconds)
         readers[3].failed({ "read p3" }, StorageUnavailableException("down"), 2, 2, 200.milliseconds)
         events(Level.ERROR).assert().hasSize(2)
+
+        // Partial recovery shrinks escalatedPartitions so a later re-expansion emits a fresh ERROR.
+        readers[1].succeeded()
+        readers[2].succeeded()
+        readers[3].succeeded()
+        (1..3).forEach { p ->
+            readers[p].failed({ "read p$p" }, StorageUnavailableException("down"), 1, 2, 100.milliseconds)
+        }
+        readers[1].failed({ "read p1" }, StorageUnavailableException("down"), 2, 2, 200.milliseconds)
+        events(Level.ERROR).assert().hasSize(3)
+
+        // Adding one more partition past ESCALATION_REPEAT_INTERVAL also escalates even without doubling.
+        val p4 = outages.reader(4)
+        pass(ReadOutages.ESCALATION_REPEAT_INTERVAL)
+        p4.failed({ "read p4" }, StorageUnavailableException("down"), 1, 2, 100.milliseconds)
+        p4.failed({ "read p4" }, StorageUnavailableException("down"), 2, 2, 200.milliseconds)
+        events(Level.ERROR).assert().hasSize(4)
+        events(Level.ERROR).last().formattedMessage.assert().contains("[0, 1, 2, 3, 4]")
     }
+
+    @Test
+    fun `rejoining reader that closes and unannounced outage joined by a fresh reader should log accurately`() {
+        val outages = ReadOutages("sales", nanos = { now })
+        val p0 = outages.reader(0)
+        val p1 = outages.reader(1)
+
+        // F1 residual: p0 recovers, rejoins the still-open outage, then closes -> final INFO names only [1].
+        p0.failed({ "read p0" }, StorageUnavailableException("down"), 1, 3, 100.milliseconds)
+        p1.failed({ "read p1" }, StorageUnavailableException("down"), 1, 3, 100.milliseconds)
+        p0.succeeded()
+        p0.failed({ "read p0" }, StorageUnavailableException("down"), 1, 3, 100.milliseconds)
+        p0.close()
+        p1.succeeded()
+        events(Level.INFO).single().formattedMessage.assert()
+            .contains("recovered for partitions [1]")
+            .contains("partitions [0] left without recovery")
+
+        // F2 residual: p0 already announced SourceUnavailable then switched to a defect; when p0 opens a new
+        // SourceUnavailable outage, p1 joining it still emits the opening WARN.
+        p0.failed({ "read p0" }, StorageUnavailableException("down"), 1, 3, 100.milliseconds)
+        p0.failed({ "read p0" }, IllegalStateException("defect"), 2, 3, 100.milliseconds)
+        val warnsBefore = events(Level.WARN).size
+        p0.failed({ "read p0" }, StorageUnavailableException("down-again"), 3, 5, 100.milliseconds)
+        events(Level.WARN).assert().hasSize(warnsBefore)
+        p1.failed({ "read p1" }, StorageUnavailableException("down-again"), 1, 5, 100.milliseconds)
+        events(Level.WARN).assert().hasSize(warnsBefore + 1)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `sink history log read failures should escalate without false recovery and clear once log answers`() =
+        runTest {
+            val base = InMemoryEventLog(partitions = 1)
+            val failLogRead = AtomicBoolean(true)
+            val ref = AggregateType("shop", "order").ref("t-1", "o-1")
+            val mark = CommitMark(ref, 1, 100L, "cmd-1", LogPosition(0, 1))
+            val logStore = object : EventLog by base {
+                override fun read(
+                    ref: me.ahoo.wow.api.aggregate.AggregateRef,
+                    fromVersion: Int,
+                    toVersion: Int,
+                ): Flow<EventStreamRecord> = flow {
+                    if (failLogRead.get()) {
+                        throw StorageUnavailableException("log read failed during sink check")
+                    }
+                }
+            }
+            val sink = object : MarkingSink {
+                override val remedy: String = "clear destination"
+                override suspend fun markIn(partition: Int): CommitMark = mark
+                override suspend fun mark(mark: CommitMark) = Unit
+                override suspend fun write(records: List<me.ahoo.wow.spi.state.StateEventRecord>) = Unit
+            }
+            val history = SinkHistory("my-sink", sink, logStore)
+            val outages = ReadOutages("orders", nanos = { now })
+            val reader = outages.reader(0, "my-sink")
+            val policy = RetryPolicy(maxAttempts = 3, initialBackoff = 50.milliseconds, maxBackoff = 100.milliseconds)
+
+            // (a) Repeated log.read failures inside awaitChecked -> 1 WARN, 1 ERROR, 0 false INFO; stays failing.
+            val checkJob = launch(StandardTestDispatcher(testScheduler)) {
+                retryForever(policy, { "check sink history" }, log = reader) {
+                    history.awaitChecked(0, policy, onLogRead = reader::succeeded)
+                    reader.succeeded()
+                }
+            }
+            advanceTimeBy(400.milliseconds)
+            events(Level.WARN).assert().hasSize(1)
+            events(Level.ERROR).assert().hasSize(1)
+            events(Level.INFO).assert().isEmpty()
+            reader.failures.of("my-sink", 0, now).assert().isNotNull()
+
+            // (b) Once log.read answers (even returning empty / lost history), the log outage recovers cleanly.
+            failLogRead.set(false)
+            advanceTimeBy(150.milliseconds)
+            events(Level.INFO).assert().hasSize(1)
+            reader.failures.of("my-sink", 0, now).assert().isNull()
+            checkJob.cancel()
+        }
 
     @Test
     fun `recovery INFO should name only recovered partitions and never claim handed-off or switched ones recovered`() {
