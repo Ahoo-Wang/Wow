@@ -51,6 +51,7 @@ import kotlin.time.Duration.Companion.seconds
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.
  */
+@InternalWowApi
 @Poko
 class TimerOptions @InternalWowApi constructor(
     val pollInterval: Duration = 1.seconds,
@@ -107,6 +108,7 @@ class TimerOptions @InternalWowApi constructor(
         maxBusyRetries,
     )
 
+    @InternalWowApi
     companion object {
         /** The subscription name a parked timer's target is recorded under in the failure ledger. */
         const val PARKED_SUBSCRIPTION: String = "wow.timers.sends"

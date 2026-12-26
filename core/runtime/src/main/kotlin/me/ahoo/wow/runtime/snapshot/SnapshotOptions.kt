@@ -38,6 +38,7 @@ import kotlin.time.Duration.Companion.seconds
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.
  */
+@InternalWowApi
 @Poko
 class SnapshotOptions @InternalWowApi constructor(
     val maintenanceInterval: Duration = DEFAULT_MAINTENANCE_INTERVAL,
@@ -61,6 +62,7 @@ class SnapshotOptions @InternalWowApi constructor(
         require(writesInFlight == null || writesInFlight >= 1) { "The snapshot writes run at least one at a time." }
     }
 
+    @InternalWowApi
     companion object {
         val DEFAULT_MAINTENANCE_INTERVAL: Duration = 5.seconds
         const val DEFAULT_REBUILD_PAGE_SIZE: Int = 100

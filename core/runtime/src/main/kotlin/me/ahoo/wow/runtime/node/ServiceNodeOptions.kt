@@ -51,6 +51,7 @@ import kotlin.time.Duration.Companion.seconds
  *
  * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.
  */
+@InternalWowApi
 enum class Routing {
     /** On the owner of its log partition, forwarded over the cluster channel; the default. */
     PARTITIONED,
@@ -96,6 +97,7 @@ enum class Routing {
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.
  */
+@InternalWowApi
 @Poko
 class ServiceNodeOptions @InternalWowApi constructor(
     val cluster: ClusterOptions = ClusterOptions(),

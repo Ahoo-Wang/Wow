@@ -58,6 +58,7 @@ import kotlin.time.Duration
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.
  */
+@InternalWowApi
 @Poko
 class JobOptions @InternalWowApi constructor(
     val cron: String? = null,

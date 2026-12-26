@@ -124,7 +124,7 @@ class WaitProperties {
     /** The longest wait; a longer timeout a caller asks for is capped to it, and a node stops within it. */
     var maxTimeout: Duration = WaitOptions.DEFAULT_MAX_TIMEOUT.toJavaDuration()
 
-    /** The most hops of a wait plan, at most 32 ([WaitOptions.MAX_HOPS_CAP]); each saga a chain follows adds two. */
+    /** The most hops of a wait plan, at most 32; each saga a chain follows adds two. */
     var maxHops: Int = WaitOptions.DEFAULT_MAX_HOPS
 
     /**

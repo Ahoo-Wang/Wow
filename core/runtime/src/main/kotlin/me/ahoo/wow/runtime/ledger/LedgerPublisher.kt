@@ -63,6 +63,7 @@ import kotlin.time.Duration.Companion.seconds
  * through its command topic, scanning the ledger every [interval]. [automatic] publishes only while that command topic
  * exists on the broker: the ops service creates it, so it exists once ops is deployed.
  */
+@InternalWowApi
 @Poko
 class LedgerPublishing @InternalWowApi constructor(
     val context: String = Ledger.OPS_CONTEXT,
@@ -74,6 +75,7 @@ class LedgerPublishing @InternalWowApi constructor(
         require(interval.isPositive()) { "The ledger is scanned at a positive interval." }
     }
 
+    @InternalWowApi
     companion object {
         val DEFAULT_INTERVAL: Duration = 30.seconds
     }

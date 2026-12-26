@@ -39,6 +39,7 @@ import kotlin.time.Duration.Companion.seconds
  * pause, probe, or throttle); infinite by default on a bare [RetryPolicy], and 5 minutes ([DEFAULT_MAX_IN_PLACE]) on
  * [SubscriptionOptions.retry] alongside [DEFAULT_HANDLER_TIMEOUT].
  */
+@InternalWowApi
 @Poko
 class RetryPolicy @InternalWowApi constructor(
     val maxAttempts: Int = HandlerRetry.DEFAULT_MAX_ATTEMPTS,
@@ -139,6 +140,7 @@ class RetryPolicy @InternalWowApi constructor(
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.
  */
+@InternalWowApi
 @Poko
 class SubscriptionOptions @InternalWowApi constructor(
     val maxInFlight: Int = 1_024,
@@ -282,6 +284,7 @@ internal val DEFAULT_MAX_IN_PLACE: Duration = 5.minutes
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.
  */
+@InternalWowApi
 @Poko
 class BackpressureOptions @InternalWowApi constructor(
     val maxAttempts: Int = RetryDefaults.BACKPRESSURE_MAX_ATTEMPTS,
@@ -330,6 +333,7 @@ class BackpressureOptions @InternalWowApi constructor(
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.
  */
+@InternalWowApi
 @Poko
 class SystemicFailureOptions @InternalWowApi constructor(
     val failingAggregates: Int = 3,
@@ -370,6 +374,7 @@ class SystemicFailureOptions @InternalWowApi constructor(
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.
  */
+@InternalWowApi
 @Poko
 class ParkedRetryOptions @InternalWowApi constructor(
     val spec: ParkedRetrySpec = ParkedRetrySpec(),

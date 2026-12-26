@@ -28,6 +28,7 @@ import me.ahoo.wow.kernel.Kernel
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.
  */
+@InternalWowApi
 @Poko
 class StateCacheOptions @InternalWowApi constructor(
     val capacity: Int? = null,

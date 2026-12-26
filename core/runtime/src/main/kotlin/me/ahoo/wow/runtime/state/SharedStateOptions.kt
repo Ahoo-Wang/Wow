@@ -79,6 +79,7 @@ class SerializedState(
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.
  */
+@InternalWowApi
 @Poko
 class SharedStateOptions @InternalWowApi constructor(
     val capacity: Int = DEFAULT_CAPACITY,
@@ -91,6 +92,7 @@ class SharedStateOptions @InternalWowApi constructor(
         require(maxBytes >= 1) { "The shared states hold at least one byte." }
     }
 
+    @InternalWowApi
     companion object {
         const val DEFAULT_CAPACITY: Int = 65_536
         val DEFAULT_TTL: Duration = 1.minutes

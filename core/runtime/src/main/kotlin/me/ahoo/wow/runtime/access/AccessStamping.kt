@@ -50,6 +50,7 @@ import kotlin.time.TimeSource
  * under a lease of [leaseTtl], each node a member of its model for [memberTtl] after its last heartbeat, heartbeated
  * every third of it from when it is ready to join until it stops. The host configures them (`wow.access.*`).
  */
+@InternalWowApi
 @Poko
 class AccessStampOptions @InternalWowApi constructor(
     val stampBatch: Int = DEFAULT_STAMP_BATCH,
@@ -72,6 +73,7 @@ class AccessStampOptions @InternalWowApi constructor(
         require(memberTtl > interval) { "A schema membership outlives the interval between runs." }
     }
 
+    @InternalWowApi
     companion object {
         const val DEFAULT_STAMP_BATCH: Int = 1_000
         const val DEFAULT_CAPACITY: Int = 100_000
