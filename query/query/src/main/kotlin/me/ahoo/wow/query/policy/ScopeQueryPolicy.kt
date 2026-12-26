@@ -40,6 +40,7 @@ import me.ahoo.wow.query.backend.single
 import me.ahoo.wow.query.dataset.DatasetQueryModelProfile
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.filter.QueryContext
+import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.json.query.EventStreamFields
@@ -164,7 +165,7 @@ class ScopeQueryPolicy(
             val value = comparison.values.singleOrNull() as String?
             val owner = comparison.attribute == AccessAttribute.OWNER
             when {
-                value == null -> if (events) STREAM_WITHOUT_OWNER else recordWithoutOwner(dataset)
+                value == null -> if (events) STREAM_WITHOUT_OWNER else recordWithoutOwner(dataset, context)
                 events -> EqualFilter(if (owner) STREAM_OWNER else STREAM_SPACE, value)
                 owner -> OwnerIdFilter(value)
                 else -> SpaceIdFilter(value)
@@ -172,14 +173,20 @@ class ScopeQueryPolicy(
         }
 
     /**
-     * That a snapshot, or a row of [dataset], records no owner. A dataset's storage may write an empty string for none,
-     * which is no owner's id ([me.ahoo.wow.api.aggregate.Scope] refuses a blank one). A dataset without an owner column
+     * That a snapshot, or a row of [dataset], records no owner. A dataset's storage may write an empty string for none
+     * in a non-nullable owner column (which lacks [QueryCapability.PRESENCE]) or `NULL` in a nullable one, and `""` is
+     * never a real owner ([me.ahoo.wow.api.aggregate.Scope] refuses a blank one). A dataset without an owner column
      * says nothing of its rows' owners, so it is refused as it is to a caller with one, not read as rows without any.
      */
-    private fun recordWithoutOwner(dataset: QueryDataset?): FilterExpression {
+    private fun recordWithoutOwner(dataset: QueryDataset?, context: QueryContext<*>): FilterExpression {
         if (dataset == null) return IsNullFilter(SNAPSHOT_OWNER)
         val owner = dataset.scope.owner ?: return OwnerIdFilter("")
-        return OrFilter(listOf(IsNullFilter(owner), EqualFilter(owner, "")))
+        val supportsPresence = context.schema.field(owner)?.binding(QueryCapability.PRESENCE) != null
+        return if (supportsPresence) {
+            OrFilter(listOf(IsNullFilter(owner), EqualFilter(owner, "")))
+        } else {
+            EqualFilter(owner, "")
+        }
     }
 
     @InternalWowApi

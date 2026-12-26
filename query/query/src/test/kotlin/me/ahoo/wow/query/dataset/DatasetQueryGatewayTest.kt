@@ -63,10 +63,15 @@ import me.ahoo.wow.query.policy.OwnerRestrictions
 import me.ahoo.wow.query.policy.QueryOwnership
 import me.ahoo.wow.query.policy.QueryPolicy
 import me.ahoo.wow.query.policy.ScopeQueryPolicy
+import me.ahoo.wow.query.schema.LogicalQuerySchema
+import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryStorageAdapter
+import me.ahoo.wow.query.schema.QueryStorageFacts
+import me.ahoo.wow.query.schema.QueryValueBindings
 import me.ahoo.wow.query.schema.QueryValueType
+import me.ahoo.wow.query.schema.logicalPath
 import me.ahoo.wow.query.spec.SystemField
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
@@ -311,6 +316,38 @@ internal class DatasetQueryGatewayTest : DatasetQueryGatewayFixtures() {
         val owner = checkNotNull(orders.scope.owner)
         ((backend.admitted.single().query as CountQuery).filter as AndFilter).operands.assert()
             .contains(OrFilter(listOf(IsNullFilter(owner), EqualFilter(owner, ""))))
+        val nonNullableOwner = object : QueryStorageAdapter {
+            override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts {
+                val base = ACCESS_ADAPTER.facts(logicalSchema)
+                val withoutPresence = base.bindings.mapValues { (path, valueBindings) ->
+                    if (path.logicalPath() != owner.path) {
+                        valueBindings
+                    } else {
+                        QueryValueBindings(
+                            valueBindings.bindings - QueryCapability.PRESENCE,
+                            valueBindings.projectionPath,
+                            valueBindings.responsePath,
+                        )
+                    }
+                }
+                return QueryStorageFacts(
+                    withoutPresence,
+                    base.capabilities,
+                    base.fullProjectionAvailable,
+                    base.approximateMetrics,
+                    base.storage,
+                )
+            }
+        }
+        val nonNullableBackend = RecordingBackend()
+        DefaultDatasetQueryGateway(
+            orders,
+            nonNullableBackend,
+            catalog(orders, nonNullableBackend, nonNullableOwner).provider(orders.name, QueryModel.DATASET),
+            policies = listOf(scopePolicy()),
+        ).count(CountQuery(MatchAllFilter), guest)
+        ((nonNullableBackend.admitted.single().query as CountQuery).filter as AndFilter).operands.assert()
+            .contains(EqualFilter(owner, ""))
         val withoutOwner = QueryDataset.of(orders.name) {
             tenant("tenant_id")
             identity("id")
