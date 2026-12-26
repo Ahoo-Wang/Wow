@@ -14,6 +14,7 @@
 package me.ahoo.wow.elasticsearch.events
 
 import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
+import co.elastic.clients.elasticsearch._types.ElasticsearchException
 import co.elastic.clients.elasticsearch._types.Refresh
 import co.elastic.clients.elasticsearch.core.BulkRequest
 import co.elastic.clients.elasticsearch.core.bulk.BulkOperation
@@ -258,22 +259,25 @@ class ElasticsearchEventSink internal constructor(
 
     /**
      * What the documents of [streams], each an aggregate's at a version, hold, read in one `mget`; null for one the
-     * index lacks. A document it could not read (a failure item) fails the write as [ElasticsearchFailures.readFailure]
-     * tells it, naming its aggregate and the failure's type, never its reason: a shard not ready or a node gone is
-     * retried, as a failed request is, rather than stamped from attributes it did not read; one no retry clears stays a
-     * defect (#9828).
+     * index lacks. A missing alias (`index_not_found_exception`) fails through [missingAlias] (pausing with
+     * [SinkDestinationRemovedException] once checkpoints advanced); any other unreadable document fails through
+     * [ElasticsearchFailures.readFailure], naming its aggregate and the failure's type, never its reason (#9828).
      */
     private suspend fun heldOf(streams: List<Pair<AggregateRef, Int>>): List<Held?> {
         if (streams.isEmpty()) return emptyList()
         val ids = streams.map { (ref, version) -> ElasticsearchNames.streamId(ref, version) }
-        val response = whenShardReady {
+        val response = onIndex {
             client.mget(
                 { it.index(index).ids(ids).sourceIncludes(ElasticsearchEventDocuments.STAMPED) },
                 ObjectNode::class.java,
             ).awaitElasticsearch()
         }
         return response.docs().zip(streams) { doc, (ref, version) ->
-            if (doc.isFailure) throw unreadable(ref, version, doc.failure().error().type())
+            if (doc.isFailure) {
+                val error = doc.failure().error().type()
+                if (ElasticsearchFailures.isMissingAlias(ElasticsearchFailures.NOT_FOUND, error)) throw missingAlias()
+                throw unreadable(ref, version, error)
+            }
             val read = doc.result()
             read.source()?.let { Held(ElasticsearchEventDocuments.stamped(it), read.version() != CREATED) }
         }
@@ -393,7 +397,7 @@ class ElasticsearchEventSink internal constructor(
     ): Map<StreamStamp, BulkOperation> {
         prepare()
         val ids = page.map { it.id }
-        val docs = whenShardReady {
+        val docs = onIndex {
             client.mget({ it.index(index).ids(ids) }, ObjectNode::class.java).awaitElasticsearch()
         }.docs()
         val writes = LinkedHashMap<StreamStamp, BulkOperation>()
@@ -440,7 +444,7 @@ class ElasticsearchEventSink internal constructor(
             refresh?.let(bulk::refresh)
             bulk.operations(operations)
         }
-        val response = whenShardReady { client.bulk(request).awaitElasticsearch() }
+        val response = onIndex { client.bulk(request).awaitElasticsearch() }
         if (!response.errors()) return response.items()
         val failed = response.items().mapNotNull { item ->
             item.error()?.takeUnless { item.status() == ElasticsearchFailures.CONFLICT || it.type() == DOCUMENT_MISSING }
@@ -469,16 +473,23 @@ class ElasticsearchEventSink internal constructor(
         else -> if (ElasticsearchFailures.isTransient(status)) RANK_UNAVAILABLE else RANK_OTHER
     }
 
+    private suspend fun <T> onIndex(block: suspend () -> T): T = try {
+        whenShardReady(block = block)
+    } catch (failure: ElasticsearchException) {
+        if (ElasticsearchFailures.isIndexNotFound(failure)) throw missingAlias(failure)
+        throw failure
+    }
+
     /**
      * The failure of a request that met no alias (deleted under a running node, or never created under `none`). Forgets
-     * that the events index was made sure of: under a host checkpoint above `0`, fails as
-     * [SinkDestinationRemovedException] (systemic) so the partition pauses instead of recreating the index empty;
-     * standalone sinks without checkpoints keep the legacy `auto` recreation warning.
+     * that the events index was made sure of: under a host checkpoint above `0` (in every DDL mode, `none` included),
+     * fails as [SinkDestinationRemovedException] (systemic) so the partition pauses instead of recreating the index
+     * empty or parking aggregates; standalone sinks without checkpoints keep the legacy `auto` recreation warning.
      */
-    private suspend fun missingAlias(): IllegalStateException {
+    private suspend fun missingAlias(cause: Throwable? = null): IllegalStateException {
         ensured = false
-        if (ddl.checks && hasAdvanced()) {
-            return destinationRemoved()
+        if (hasAdvanced()) {
+            return destinationRemoved(cause)
         }
         if (ddl.creates) {
             logger.warn {
@@ -487,18 +498,27 @@ class ElasticsearchEventSink internal constructor(
                     "sink's subscription starts again from the beginning."
             }
         }
-        return IllegalStateException(ElasticsearchIndices.missingAlias(index))
+        return IllegalStateException(ElasticsearchIndices.missingAlias(index), cause)
     }
 
-    private fun destinationRemoved(): SinkDestinationRemovedException = SinkDestinationRemovedException(
-        "The Elasticsearch events index [$index] of $type was removed after checkpoints of $processor advanced past " +
-            "0, and is not recreated empty. Raise the store's sink generation (sink.generation) and restart the nodes " +
-            "to fill it again from the log.",
-    )
+    private fun destinationRemoved(cause: Throwable? = null): SinkDestinationRemovedException {
+        val remedy = if (!ddl.checks) {
+            "If the index was never created under ddl=none, create it first (${ElasticsearchIndices.missingAlias(index)}); " +
+                "otherwise raise the store's sink generation (sink.generation) and restart the nodes to fill it again from the log."
+        } else {
+            "Raise the store's sink generation (sink.generation) and restart the nodes to fill it again from the log."
+        }
+        return SinkDestinationRemovedException(
+            "The Elasticsearch events index [$index] of $type was removed after checkpoints of $processor advanced " +
+                "past 0, and is not recreated empty. $remedy",
+            cause,
+        )
+    }
 
     /**
      * Makes sure of the events index, once, as the DDL mode says; under `none` again while it does not exist, as a
-     * later version of Wow may make it in another layout; refuses recreating one removed under an advanced checkpoint.
+     * later version of Wow may make it in another layout; refuses recreating or writing to one removed under an
+     * advanced checkpoint in every DDL mode.
      */
     override suspend fun prepare() {
         checkServerVersion()
@@ -513,7 +533,9 @@ class ElasticsearchEventSink internal constructor(
                 ddl,
                 ::hasAdvanced,
             )
-            if (result == ElasticsearchIndices.Ensured.REMOVED) {
+            if (result == ElasticsearchIndices.Ensured.REMOVED ||
+                (result == ElasticsearchIndices.Ensured.MISSING && hasAdvanced())
+            ) {
                 throw destinationRemoved()
             }
             ensured = result == ElasticsearchIndices.Ensured.PRESENT

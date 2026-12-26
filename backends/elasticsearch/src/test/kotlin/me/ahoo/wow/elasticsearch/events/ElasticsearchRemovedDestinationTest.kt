@@ -24,9 +24,12 @@ import co.elastic.clients.elasticsearch.cluster.health.IndexHealthStats
 import co.elastic.clients.elasticsearch.core.BulkRequest
 import co.elastic.clients.elasticsearch.core.BulkResponse
 import co.elastic.clients.elasticsearch.core.CountRequest
+import co.elastic.clients.elasticsearch.core.MgetRequest
+import co.elastic.clients.elasticsearch.core.MgetResponse
 import co.elastic.clients.elasticsearch.core.SearchRequest
 import co.elastic.clients.elasticsearch.core.bulk.BulkResponseItem
 import co.elastic.clients.elasticsearch.core.bulk.OperationType
+import co.elastic.clients.elasticsearch.core.mget.MultiGetResponseItem
 import co.elastic.clients.elasticsearch.indices.CreateIndexRequest
 import co.elastic.clients.elasticsearch.indices.ElasticsearchIndicesAsyncClient
 import co.elastic.clients.elasticsearch.indices.GetIndexRequest
@@ -58,6 +61,7 @@ import me.ahoo.wow.query.schema.QueryModelCompiler
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.sink.SinkCheckpoints
 import me.ahoo.wow.spi.sink.SinkDestinationRemovedException
@@ -153,16 +157,17 @@ class ElasticsearchRemovedDestinationTest {
     )
 
     @Test
-    fun `prepare refuses missing events index under advanced checkpoint for auto and validate without creating it`(): Unit =
+    fun `prepare refuses missing events index under advanced checkpoint across all ddl modes without creating it`(): Unit =
         runBlocking {
+            val advanced = AtomicBoolean(true)
             val checkpoints = object : SinkCheckpoints {
-                override suspend fun hasAdvanced(type: AggregateType, processor: String): Boolean = true
+                override suspend fun hasAdvanced(type: AggregateType, processor: String): Boolean = advanced.get()
                 override fun processorOf(
                     type: AggregateType,
                     sinkType: String,
                 ): String = ElasticsearchEventSinks.PROCESSOR
             }
-            listOf(Ddl.AUTO, Ddl.VALIDATE).forEach { ddl ->
+            Ddl.entries.forEach { ddl ->
                 val (client, indices) = mockMissingClient()
                 val sink = ElasticsearchEventSink(
                     client,
@@ -180,7 +185,7 @@ class ElasticsearchRemovedDestinationTest {
                 }
             }
 
-            // Under ddl=none, prepare() does not refuse a missing index.
+            // Under ddl=none, prepare() refuses with SinkDestinationRemovedException and hints how to create the index.
             val (noneClient, _) = mockMissingClient()
             val noneSink = ElasticsearchEventSink(
                 noneClient,
@@ -191,6 +196,11 @@ class ElasticsearchRemovedDestinationTest {
                 processor = ElasticsearchEventSinks.PROCESSOR,
                 sinkCheckpoints = checkpoints,
             )
+            assertThrows<SinkDestinationRemovedException>("ddl=NONE hint") { noneSink.prepare() }
+                .message.assert().contains("never created under ddl=none", "create it first", "sink.generation")
+
+            // Under ddl=none before any checkpoint advances, prepare() still allows missing index.
+            advanced.set(false)
             noneSink.prepare()
         }
 
@@ -265,11 +275,12 @@ class ElasticsearchRemovedDestinationTest {
         )
 
     @Test
-    fun `bulk missing alias throws SinkDestinationRemovedException under ddl checks and advanced checkpoint`(): Unit =
+    fun `bulk missing alias throws SinkDestinationRemovedException across all ddl modes under advanced checkpoint`(): Unit =
         runBlocking {
             val alias = names.events(type.context, type.name)
+            val advanced = AtomicBoolean(true)
             val checkpoints = object : SinkCheckpoints {
-                override suspend fun hasAdvanced(type: AggregateType, processor: String): Boolean = true
+                override suspend fun hasAdvanced(type: AggregateType, processor: String): Boolean = advanced.get()
                 override fun processorOf(
                     type: AggregateType,
                     sinkType: String,
@@ -286,24 +297,27 @@ class ElasticsearchRemovedDestinationTest {
                 BulkResponse.of { it.took(1).errors(true).items(listOf(missingItem)) },
             )
 
-            // Under ddl=auto, once prepared, a missing alias on write under an advanced checkpoint throws
-            // SinkDestinationRemovedException instead of recreating the index empty.
-            val autoClient = mockExistingEventsClient(alias)
-            every { autoClient.bulk(any<BulkRequest>()) } returns missingResponse
-            val autoSink = ElasticsearchEventSink(
-                autoClient,
-                names,
-                type,
-                Ddl.AUTO,
-                null,
-                processor = ElasticsearchEventSinks.PROCESSOR,
-                sinkCheckpoints = checkpoints,
-            )
-            autoSink.prepare()
-            assertThrows<SinkDestinationRemovedException> { autoSink.write(listOf(record("o-1", 1))) }
-                .message.assert().contains(autoSink.index).contains("sink.generation")
+            // Under every ddl mode (auto, validate, none), once prepared, a missing alias on write under an advanced
+            // checkpoint throws SinkDestinationRemovedException instead of recreating empty or parking aggregates.
+            Ddl.entries.forEach { ddl ->
+                val client = mockExistingEventsClient(alias)
+                every { client.bulk(any<BulkRequest>()) } returns missingResponse
+                val sink = ElasticsearchEventSink(
+                    client,
+                    names,
+                    type,
+                    ddl,
+                    null,
+                    processor = ElasticsearchEventSinks.PROCESSOR,
+                    sinkCheckpoints = checkpoints,
+                )
+                sink.prepare()
+                assertThrows<SinkDestinationRemovedException>("ddl=$ddl") { sink.write(listOf(record("o-1", 1))) }
+                    .message.assert().contains(sink.index).contains("sink.generation")
+            }
 
-            // Under ddl=none, missingAlias stays IllegalStateException (not SinkDestinationRemovedException).
+            // Under ddl=none before any checkpoint advances, missingAlias stays plain IllegalStateException.
+            advanced.set(false)
             val (noneClient, _) = mockMissingClient()
             every { noneClient.bulk(any<BulkRequest>()) } returns missingResponse
             val noneSink = ElasticsearchEventSink(
@@ -317,6 +331,128 @@ class ElasticsearchRemovedDestinationTest {
             )
             val thrown = assertThrows<IllegalStateException> { noneSink.write(listOf(record("o-1", 1))) }
             (thrown is SinkDestinationRemovedException).assert().isFalse()
+            thrown.message.assert().isEqualTo(ElasticsearchIndices.missingAlias(alias))
+        }
+
+    @Test
+    fun `top-level 404 index_not_found_exception on bulk under ddl none pauses with SinkDestinationRemovedException when advanced`(): Unit =
+        runBlocking {
+            val alias = names.events(type.context, type.name)
+            val checkpoints = object : SinkCheckpoints {
+                override suspend fun hasAdvanced(type: AggregateType, processor: String): Boolean = true
+                override fun processorOf(
+                    type: AggregateType,
+                    sinkType: String,
+                ): String = ElasticsearchEventSinks.PROCESSOR
+            }
+            val topLevelClient = mockExistingEventsClient(alias)
+            val topLevel404 = indexNotFound()
+            every { topLevelClient.bulk(any<BulkRequest>()) } returns CompletableFuture.failedFuture(topLevel404)
+            val topLevelSink = ElasticsearchEventSink(
+                topLevelClient,
+                names,
+                type,
+                Ddl.NONE,
+                null,
+                processor = ElasticsearchEventSinks.PROCESSOR,
+                sinkCheckpoints = checkpoints,
+            )
+            topLevelSink.prepare()
+            val topLevelThrown = assertThrows<SinkDestinationRemovedException> {
+                topLevelSink.write(listOf(record("o-1", 1)))
+            }
+            topLevelThrown.cause.assert().isSameAs(topLevel404)
+
+            // A non-404 ElasticsearchException (e.g. 403 security_exception) rethrows unchanged rather than pausing.
+            val forbidden = ElasticsearchException(
+                "es",
+                ErrorResponse.of { err ->
+                    err.status(403).error(ErrorCause.of { c -> c.type("security_exception").reason("denied") })
+                },
+            )
+            val forbiddenClient = mockExistingEventsClient(alias)
+            every { forbiddenClient.bulk(any<BulkRequest>()) } returns CompletableFuture.failedFuture(forbidden)
+            val forbiddenSink = ElasticsearchEventSink(
+                forbiddenClient,
+                names,
+                type,
+                Ddl.NONE,
+                null,
+                processor = ElasticsearchEventSinks.PROCESSOR,
+                sinkCheckpoints = checkpoints,
+            )
+            forbiddenSink.prepare()
+            assertThrows<ElasticsearchException> {
+                forbiddenSink.write(listOf(record("o-1", 1)))
+            }.assert().isSameAs(forbidden)
+        }
+
+    @Test
+    fun `ddl none mget missing index on stampAll and follow heldOf throws SinkDestinationRemovedException when advanced`(): Unit =
+        runBlocking {
+            val alias = names.events(type.context, type.name)
+            val checkpoints = object : SinkCheckpoints {
+                override suspend fun hasAdvanced(type: AggregateType, processor: String): Boolean = true
+                override fun processorOf(
+                    type: AggregateType,
+                    sinkType: String,
+                ): String = ElasticsearchEventSinks.PROCESSOR
+            }
+            val missingMget = MgetResponse.of<ObjectNode> { response ->
+                response.docs(
+                    MultiGetResponseItem.of { item ->
+                        item.failure { failure ->
+                            failure.index(alias).id("6:tenant:o-1@1").error { error ->
+                                error.type("index_not_found_exception").reason("no such index")
+                            }
+                        }
+                    },
+                )
+            }
+
+            // 1. stampAll -> writesOf -> mget item failure 404 under ddl=none pauses with SinkDestinationRemovedException.
+            val stampClient = mockExistingEventsClient(alias)
+            every {
+                stampClient.mget(any<Function<MgetRequest.Builder, ObjectBuilder<MgetRequest>>>(), ObjectNode::class.java)
+            } returns CompletableFuture.completedFuture(missingMget)
+            val stampSink = ElasticsearchEventSink(
+                stampClient,
+                names,
+                type,
+                Ddl.NONE,
+                null,
+                processor = ElasticsearchEventSinks.PROCESSOR,
+                sinkCheckpoints = checkpoints,
+            )
+            stampSink.prepare()
+            assertThrows<SinkDestinationRemovedException> {
+                stampSink.stampAll(listOf(AccessStamp(type.ref("tenant", "o-1"), mapOf("owner" to "u1"), 2, 0, 1, 2)))
+            }.message.assert().contains(alias).contains("sink.generation")
+
+            // 2. write(version=2) -> bulk succeeds, then follow -> heldOf -> mget item failure 404 pauses too.
+            val followClient = mockExistingEventsClient(alias)
+            val okItem = BulkResponseItem.of {
+                it.operationType(OperationType.Create).index(alias).id("6:tenant:o-1@2").status(201)
+            }
+            every { followClient.bulk(any<BulkRequest>()) } returns CompletableFuture.completedFuture(
+                BulkResponse.of { it.took(1).errors(false).items(listOf(okItem)) },
+            )
+            every {
+                followClient.mget(any<Function<MgetRequest.Builder, ObjectBuilder<MgetRequest>>>(), ObjectNode::class.java)
+            } returns CompletableFuture.completedFuture(missingMget)
+            val followSink = ElasticsearchEventSink(
+                followClient,
+                names,
+                type,
+                Ddl.NONE,
+                null,
+                processor = ElasticsearchEventSinks.PROCESSOR,
+                sinkCheckpoints = checkpoints,
+            )
+            followSink.prepare()
+            assertThrows<SinkDestinationRemovedException> {
+                followSink.write(listOf(record("o-1", 2)))
+            }.message.assert().contains(alias).contains("sink.generation")
         }
 
     @Test

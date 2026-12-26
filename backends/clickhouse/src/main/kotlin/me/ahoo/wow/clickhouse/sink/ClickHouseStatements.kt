@@ -21,6 +21,7 @@ import com.clickhouse.data.ClickHouseFormat
 import kotlinx.coroutines.CoroutineDispatcher
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.clickhouse.ClickHouseColumn
+import me.ahoo.wow.clickhouse.ClickHouseFailures
 import me.ahoo.wow.clickhouse.ClickHouseJsonRows
 import me.ahoo.wow.clickhouse.ClickHouseMetadata
 import me.ahoo.wow.clickhouse.ClickHouseServerVersion
@@ -89,6 +90,14 @@ internal interface ClickHouseStatements {
      * (`result = 0` or `UNKNOWN_DATABASE` 81), and [ObjectLookup.Hidden] (`ACCESS_DENIED` 497).
      */
     suspend fun tableExists(database: String, name: String): ObjectLookup<Unit>
+
+    /**
+     * Whether the connected ClickHouse node is itself a local shard of [cluster] (`system.clusters.is_local = 1`,
+     * expanding any `{macro}` references via `system.macros`): `true` when `is_local = 1`, `false` when `system.clusters`
+     * explicitly reports no local shard (coordinator-only node or unknown cluster), or `null` when unknown (`ACCESS_DENIED`
+     * `497` on `system.clusters`/`system.macros`, or an unresolvable `{macro}`).
+     */
+    suspend fun hasLocalShard(cluster: String): Boolean?
 }
 
 /** Inserts the materialized `JSONEachRow` [body] into [table] deduplicated by [token]. */
@@ -145,6 +154,48 @@ internal class ClientStatements(
             )
         }
 
+    override suspend fun hasLocalShard(cluster: String): Boolean? {
+        if (cluster.isBlank()) return false
+        return dispatcher.clickhouse {
+            val resolved = expandMacros(cluster) ?: return@clickhouse null
+            try {
+                client.queryAll(
+                    LOCAL_SHARD_SQL,
+                    mapOf("cluster" to resolved),
+                    METADATA_QUERY_SETTINGS,
+                ).firstOrNull()?.getLong("n")?.let { it > 0L } ?: false
+            } catch (
+                @Suppress("TooGenericExceptionCaught")
+                failure: Exception,
+            ) {
+                if (ClickHouseFailures.codeOf(failure) == ClickHouseFailures.ACCESS_DENIED_CODE) {
+                    null
+                } else {
+                    throw failure
+                }
+            }
+        }
+    }
+
+    private fun expandMacros(raw: String): String? {
+        if ('{' !in raw) return raw.takeUnless { '}' in it }
+        val macros = try {
+            client.queryAll(MACROS_SQL, METADATA_QUERY_SETTINGS)
+                .associate { it.getString("macro") to it.getString("substitution") }
+        } catch (
+            @Suppress("TooGenericExceptionCaught")
+            failure: Exception,
+        ) {
+            if (ClickHouseFailures.codeOf(failure) == ClickHouseFailures.ACCESS_DENIED_CODE) {
+                return null
+            }
+            throw failure
+        }
+        var expanded = raw
+        macros.forEach { (name, value) -> expanded = expanded.replace("{$name}", value) }
+        return expanded.takeUnless { '{' in it || '}' in it }
+    }
+
     override suspend fun catalogFreshness(
         database: String,
         tables: Collection<String>,
@@ -195,6 +246,7 @@ internal class ClientStatements(
             val columnsByTable = snapshotColumns(database, tableRows.keys.toList())
             val objects = LinkedHashMap<String, TableObjectMetadata>(tableRows.size)
             for ((name, row) in tableRows) {
+                val distributedTarget = distributedTargetOf(database, row.table)
                 objects[name] = TableObjectMetadata(
                     name = name,
                     uuid = row.uuid,
@@ -207,6 +259,7 @@ internal class ClientStatements(
                         asSelect = row.asSelect,
                         createTableQuery = row.createTableQuery,
                     ),
+                    distributedTarget = distributedTarget,
                 )
             }
             TableMetadataSnapshot(database, objects, queried)
@@ -320,6 +373,25 @@ internal class ClientStatements(
 
         /** Maximum `(tenant_id, aggregate_id)` pairs queried per `SELECT ... FINAL` round-trip. */
         internal const val STATE_READ_BATCH: Int = 64
+
+        internal const val LOCAL_SHARD_SQL: String =
+            "SELECT count() AS n FROM system.clusters WHERE cluster = {cluster:String} AND is_local = 1"
+
+        internal const val MACROS_SQL: String =
+            "SELECT macro, substitution FROM system.macros"
+
+        internal fun distributedTargetOf(database: String, row: TableRow): DistributedTarget? {
+            if (row.engine != DistributedFinal.DISTRIBUTED) return null
+            val (localDb, localTable) = DistributedFinal.localTarget(database, row.engineFull) ?: return null
+            val rawCluster = checkNotNull(DistributedFinal.arguments(row.engineFull))[0]
+            val cluster = if (rawCluster.isNotEmpty() && ClickHouseSql.isQuote(rawCluster[0])) {
+                ClickHouseSql.unquote(rawCluster).orEmpty()
+            } else {
+                rawCluster
+            }
+            if (cluster.isEmpty()) return null
+            return DistributedTarget(cluster, localDb, localTable)
+        }
 
         internal suspend fun resolveEngine(
             database: String,
