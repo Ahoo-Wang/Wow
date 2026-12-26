@@ -106,7 +106,7 @@ fun onSchedule(tick: ScheduleTick): List<CommandRequest<ReceiveStock>> {
 | `scope` | `SYSTEM` (1 instance in default tenant), `TENANT` (1 per tenant, enabled via `wow.schedule.EnableJob`), or `SHARDED` (1 per log partition, owned and run locally by each partition owner) |
 | `misfire` | `COALESCE` (default: runs only the latest missed slot, reporting the rest in `tick.skipped`) or `CATCH_UP` (runs every missed slot) |
 
-Override cron, timezone, misfire, enablement, or retries per job in `application.yaml` without rebuilding (for long-running batch jobs, raise both `retry.timeout` and `stalled-after`):
+Override cron, timezone, misfire, enablement, or retries per job in `application.yaml` without rebuilding (for long-running batch jobs, raise `retry.timeout`, `retry.max-in-place-duration`, and `stalled-after`):
 
 ```yaml
 wow:

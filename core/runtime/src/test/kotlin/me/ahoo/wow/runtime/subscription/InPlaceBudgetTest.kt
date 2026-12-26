@@ -16,20 +16,27 @@ package me.ahoo.wow.runtime.subscription
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.problem.WowProblemException
+import me.ahoo.wow.kernel.AttemptSlot
 import me.ahoo.wow.kernel.HandlerRetry
 import me.ahoo.wow.kernel.HandlerTimeoutException
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
+import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.log.EventRecord
+import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.LogPosition
+import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.time.Clock
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.random.Random
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
@@ -38,13 +45,13 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
 
 /**
- * Total in-place retry budget (#10337): an entry parks once its own attempts (including a failed shared run), backoffs
- * (including `Retry-After`), or capped share of solo-systemic pauses reach [RetryPolicy.maxInPlace], while real
- * outages, wide partial outages, fast retries, and unbounded policies stay unaffected.
+ * Total in-place retry budget (#10337): an entry parks once its own attempts (including an unpaced failed shared run
+ * with zero completed entries), backoffs (including `Retry-After`), or systemic attempts plus capped pause share
+ * reach [RetryPolicy.maxInPlace], while real outages, fast retries, and unbounded policies stay unaffected.
  */
 class InPlaceBudgetTest {
     @Test
-    fun `budget unit arithmetic tracks attempts, backoffs, solo resumes, and infinite bounds`() {
+    fun `budget unit arithmetic tracks attempts, backoffs, slow solo-systemic attempts, and infinite bounds`() {
         val time = TestTimeSource()
         val budget = InPlaceBudget(bound = 100.milliseconds, shareStep = 30.milliseconds, timeSource = time)
         budget.spent().assert().isFalse()
@@ -62,12 +69,12 @@ class InPlaceBudgetTest {
         systemic.heldByPause(0L).assert().isFalse()
         systemic.spent().assert().isFalse()
 
-        // One solo resume after 1 minute charges at most shareStep (30ms), not the 1 minute elapsed.
+        // One solo resume after 1 minute charges at most shareStep (30ms) for the pause, not the full minute.
         time += 1.minutes
         systemic.heldByPause(1L).assert().isTrue()
         systemic.spent().assert().isFalse()
 
-        // Rapid solo resumes charge only real elapsed time (10ms < 30ms).
+        // Rapid solo resumes charge only real elapsed pause time (10ms < 30ms).
         time += 10.milliseconds
         systemic.heldByPause(2L).assert().isTrue()
         systemic.spent().assert().isFalse()
@@ -80,21 +87,32 @@ class InPlaceBudgetTest {
         systemic.heldByPause(4L).assert().isTrue()
         systemic.spent().assert().isTrue()
 
-        // Mixed failure resets the solo-pause anchor so elapsed time is never double-counted.
+        // Slow solo-systemic attempts (took >> shareStep) charge full attempt duration, capping only the pause share.
+        val slowSystemic = InPlaceBudget(bound = 5.minutes, shareStep = 30.seconds, timeSource = time)
+        slowSystemic.heldByPause(0L, took = 3.minutes).assert().isFalse()
+        time += 3.minutes
+        slowSystemic.heldByPause(0L, took = 3.minutes).assert().isFalse() // delta=0 remembers at most one attempt
+        slowSystemic.spent().assert().isFalse()
+        time += 4.minutes // 1m pause + 3m attempt
+        slowSystemic.heldByPause(1L, took = 3.minutes).assert().isTrue()
+        // 3m remembered + 3m current + min(1m, 30s) = 6m30s >= 5m -> spent on first solo resume.
+        slowSystemic.spent().assert().isTrue()
+
+        // Mixed failure resets the solo-pause anchor and pending attempt so elapsed time is never double-counted.
         val mixed = InPlaceBudget(bound = 100.milliseconds, shareStep = 30.milliseconds, timeSource = time)
-        mixed.heldByPause(0L).assert().isFalse()
+        mixed.heldByPause(0L, took = 50.milliseconds).assert().isFalse()
         time += 50.milliseconds
         mixed.attempted(10.milliseconds)
-        mixed.heldByPause(5L).assert().isFalse()
+        mixed.heldByPause(5L, took = 5.milliseconds).assert().isFalse()
         mixed.spent(89.milliseconds).assert().isFalse()
 
         // Infinite bound never charges or spends.
         val infinite = InPlaceBudget(bound = Duration.INFINITE, shareStep = 30.milliseconds, timeSource = time)
         infinite.attempted(1.hours)
         infinite.waited(1.hours)
-        infinite.heldByPause(0L).assert().isFalse()
+        infinite.heldByPause(0L, took = 1.hours).assert().isFalse()
         time += 1.hours
-        infinite.heldByPause(100L).assert().isFalse()
+        infinite.heldByPause(100L, took = 1.hours).assert().isFalse()
         infinite.spent(1.hours).assert().isFalse()
     }
 
@@ -113,25 +131,18 @@ class InPlaceBudgetTest {
         val log = InMemoryEventLog(partitions = 1)
         val appender = Appender(log)
         val ledger = InMemoryFailureLedger()
-        val checkpoints = RecordingCheckpoints()
         val attempts = AtomicInteger()
         val hanging = Subscription("hanging", SubscriptionFilter("shop")) {
             attempts.incrementAndGet()
             delay(1.minutes)
         }
         val options = testOptions(maxAttempts = 5).copyWith(
-            retry = RetryPolicy(
-                maxAttempts = 5,
-                initialBackoff = 1.milliseconds,
-                maxBackoff = 5.milliseconds,
-                timeout = 80.milliseconds,
-                maxInPlace = 80.milliseconds,
-            ),
+            retry = RetryPolicy(5, 1.milliseconds, 5.milliseconds, 2.0, 80.milliseconds, 80.milliseconds),
         )
         val runtime = SubscriptionRuntime(
             testGroup("group"),
             log,
-            checkpoints,
+            RecordingCheckpoints(),
             ledger,
             listOf(hanging),
             options,
@@ -152,45 +163,45 @@ class InPlaceBudgetTest {
     }
 
     @Test
-    fun `a slow failing handler parks once cumulative attempts reach maxInPlace instead of all 5 attempts`(): Unit =
+    fun `a slow failing handler parks once cumulative attempts reach maxInPlace using TestTimeSource`(): Unit =
         runBlocking {
-            val log = InMemoryEventLog(partitions = 1)
-            val appender = Appender(log)
-            val ledger = InMemoryFailureLedger()
-            val checkpoints = RecordingCheckpoints()
+            val time = TestTimeSource()
             val attempts = AtomicInteger()
             val slow = Subscription("slow", SubscriptionFilter("shop")) {
                 attempts.incrementAndGet()
-                delay(45.milliseconds)
+                time += 40.milliseconds
                 error("slow failure")
             }
             val options = testOptions(maxAttempts = 5).copyWith(
-                retry = RetryPolicy(
-                    maxAttempts = 5,
-                    initialBackoff = 1.milliseconds,
-                    maxBackoff = 5.milliseconds,
-                    timeout = 1.seconds,
-                    maxInPlace = 80.milliseconds,
-                ),
+                retry = RetryPolicy(5, 1.milliseconds, 5.milliseconds, 2.0, 1.seconds, 80.milliseconds),
             )
-            val runtime = SubscriptionRuntime(
+            val pause = PartitionPause(testGroup("group"), "slow", 0, options.systemic, Clock.systemUTC())
+            val throttles = PartitionThrottles(
                 testGroup("group"),
-                log,
-                checkpoints,
-                ledger,
-                listOf(slow),
-                options,
+                "slow",
+                0,
+                options.maxInFlight,
+                options.backpressure,
                 Clock.systemUTC(),
             )
-            appender.append("x")
-            runtime.start(setOf(0))
-            try {
-                eventually(timeout = 3.seconds) {
-                    ledger.parked(SubscriptionId("shop", "slow"), cart("x")) != null
-                }
-            } finally {
-                runtime.stop()
-            }
+            val handling = EntryHandling(
+                testGroup("group"),
+                slow,
+                0,
+                LogSource(InMemoryEventLog(partitions = 1)),
+                options,
+                options.retry,
+                RuntimeFailures.DEFAULT,
+                pause,
+                throttles,
+                Observer.NONE,
+                Random(0),
+                0L,
+                timeSource = time,
+            )
+            val sourced = testSourcedEntry("x")
+            handling.handle(sourced, AttemptSlot()).isFailure.assert().isTrue()
+            // Attempt 1 (40ms) + backoff (1ms) + Attempt 2 (40ms) = 81ms >= 80ms -> stops after 2 attempts, not 5.
             attempts.get().assert().isEqualTo(2)
         }
 
@@ -199,7 +210,6 @@ class InPlaceBudgetTest {
         val log = InMemoryEventLog(partitions = 1)
         val appender = Appender(log)
         val ledger = InMemoryFailureLedger()
-        val checkpoints = RecordingCheckpoints()
         val attempts = AtomicInteger()
         val handler = Subscription("limited", SubscriptionFilter("shop")) {
             attempts.incrementAndGet()
@@ -208,7 +218,7 @@ class InPlaceBudgetTest {
         val runtime = SubscriptionRuntime(
             testGroup("group"),
             log,
-            checkpoints,
+            RecordingCheckpoints(),
             ledger,
             listOf(handler),
             SubscriptionOptions(),
@@ -232,7 +242,6 @@ class InPlaceBudgetTest {
             val log = InMemoryEventLog(partitions = 1)
             val appender = Appender(log)
             val ledger = InMemoryFailureLedger()
-            val checkpoints = RecordingCheckpoints()
             val poisonAttempts = AtomicInteger()
             val healthyDone = AtomicInteger()
             val handler = Subscription("solo", SubscriptionFilter("shop")) { entry ->
@@ -243,23 +252,13 @@ class InPlaceBudgetTest {
                 healthyDone.incrementAndGet()
             }
             val options = testOptions(maxAttempts = 5).copyWith(
-                retry = RetryPolicy(
-                    maxAttempts = 5,
-                    initialBackoff = 1.milliseconds,
-                    maxBackoff = 5.milliseconds,
-                    timeout = 5.seconds,
-                    maxInPlace = 120.milliseconds,
-                ),
-                systemic = SystemicFailureOptions(
-                    failingAggregates = 3,
-                    initialBackoff = 5.milliseconds,
-                    maxBackoff = 15.milliseconds,
-                ),
+                retry = RetryPolicy(5, 1.milliseconds, 5.milliseconds, 2.0, 5.seconds, 120.milliseconds),
+                systemic = SystemicFailureOptions(3, initialBackoff = 5.milliseconds, maxBackoff = 15.milliseconds),
             )
             val runtime = SubscriptionRuntime(
                 testGroup("group"),
                 log,
-                checkpoints,
+                RecordingCheckpoints(),
                 ledger,
                 listOf(handler),
                 options,
@@ -268,7 +267,6 @@ class InPlaceBudgetTest {
             appender.append("poison")
             runtime.start(setOf(0))
             try {
-                // Continuously feed healthy aggregates so each pause caused by "poison" is ended by another aggregate.
                 var seq = 0
                 eventually(timeout = 5.seconds) {
                     if (ledger.parked(SubscriptionId("shop", "solo"), cart("poison")) == null) {
@@ -282,9 +280,55 @@ class InPlaceBudgetTest {
             } finally {
                 runtime.stop()
             }
-            // At least ceil(120ms / 15ms) = 8 solo resumes + 1 initial systemic failure = 9 attempts.
             (poisonAttempts.get() >= 9).assert().isTrue()
             (healthyDone.get() >= 8).assert().isTrue()
+        }
+
+    @Test
+    fun `a slow systemic aggregate beside healthy aggregates parks in full attempt time instead of 10 shares`(): Unit =
+        runBlocking {
+            val log = InMemoryEventLog(partitions = 1)
+            val appender = Appender(log)
+            val ledger = InMemoryFailureLedger()
+            val poisonAttempts = AtomicInteger()
+            val handler = Subscription("slow-sys", SubscriptionFilter("shop")) { entry ->
+                if (entry.ref.id == "poison") {
+                    poisonAttempts.incrementAndGet()
+                    delay(80.milliseconds)
+                    throw StorageUnavailableException("slow systemic failure")
+                }
+            }
+            val options = testOptions(maxAttempts = 5).copyWith(
+                retry = RetryPolicy(5, 1.milliseconds, 5.milliseconds, 2.0, 5.seconds, 120.milliseconds),
+                systemic = SystemicFailureOptions(3, initialBackoff = 5.milliseconds, maxBackoff = 10.milliseconds),
+            )
+            val runtime = SubscriptionRuntime(
+                testGroup("group"),
+                log,
+                RecordingCheckpoints(),
+                ledger,
+                listOf(handler),
+                options,
+                Clock.systemUTC(),
+            )
+            appender.append("poison")
+            runtime.start(setOf(0))
+            try {
+                var seq = 0
+                eventually(timeout = 5.seconds) {
+                    if (ledger.parked(SubscriptionId("shop", "slow-sys"), cart("poison")) == null) {
+                        appender.append("healthy-${seq++}")
+                        delay(20.milliseconds)
+                        false
+                    } else {
+                        true
+                    }
+                }
+            } finally {
+                runtime.stop()
+            }
+            // Full attempt duration (80ms each) charges 160ms >= 120ms on the first solo resume, well below 12 shares.
+            (poisonAttempts.get() <= 5).assert().isTrue()
         }
 
     @Test
@@ -292,7 +336,6 @@ class InPlaceBudgetTest {
         val log = InMemoryEventLog(partitions = 1)
         val appender = Appender(log)
         val ledger = InMemoryFailureLedger()
-        val checkpoints = RecordingCheckpoints()
         val down = AtomicBoolean(true)
         val attempts = AtomicInteger()
         val handled = Handled()
@@ -304,23 +347,13 @@ class InPlaceBudgetTest {
             handled.record(entry)
         }
         val options = testOptions(maxAttempts = 5).copyWith(
-            retry = RetryPolicy(
-                maxAttempts = 5,
-                initialBackoff = 1.milliseconds,
-                maxBackoff = 5.milliseconds,
-                timeout = 5.seconds,
-                maxInPlace = 40.milliseconds,
-            ),
-            systemic = SystemicFailureOptions(
-                failingAggregates = 3,
-                initialBackoff = 5.milliseconds,
-                maxBackoff = 10.milliseconds,
-            ),
+            retry = RetryPolicy(5, 1.milliseconds, 5.milliseconds, 2.0, 5.seconds, 40.milliseconds),
+            systemic = SystemicFailureOptions(3, initialBackoff = 5.milliseconds, maxBackoff = 10.milliseconds),
         )
         val runtime = SubscriptionRuntime(
             testGroup("group"),
             log,
-            checkpoints,
+            RecordingCheckpoints(),
             ledger,
             listOf(handler),
             options,
@@ -329,7 +362,6 @@ class InPlaceBudgetTest {
         appender.append("x")
         runtime.start(setOf(0))
         try {
-            // Stay down far longer than maxInPlace (40ms) and across many probes.
             eventually(timeout = 3.seconds) { attempts.get() >= 8 }
             delay(150.milliseconds)
             ledger.parked(SubscriptionId("shop", "outage"), cart("x")).assert().isNull()
@@ -342,29 +374,20 @@ class InPlaceBudgetTest {
     }
 
     @Test
-    fun `a wide partial outage with 3 failing systemic aggregates and skipping handlers never parks`(): Unit =
+    fun `multiple aggregates failing systemic beside healthy aggregates all park deterministically`(): Unit =
         runBlocking {
             val log = InMemoryEventLog(partitions = 1)
             val appender = Appender(log)
             val ledger = InMemoryFailureLedger()
-            val down = AtomicBoolean(true)
-            val failedAggregates = ConcurrentHashMap.newKeySet<String>()
-            val skippedSuccesses = AtomicInteger()
-            val handled = Handled()
-            val handler = Subscription("wide", SubscriptionFilter("shop")) { entry ->
-                if (entry.ref.id.startsWith("skip-")) {
-                    skippedSuccesses.incrementAndGet()
-                    return@Subscription
+            val failing = listOf("a", "b", "c")
+            val handler = Subscription("dead-shard", SubscriptionFilter("shop")) { entry ->
+                if (entry.ref.id in failing) {
+                    throw StorageUnavailableException("broken shard")
                 }
-                if (down.get()) {
-                    failedAggregates += entry.ref.id
-                    throw StorageUnavailableException("downstream store is down")
-                }
-                handled.record(entry)
             }
             val options = testOptions(maxAttempts = 5).copyWith(
-                retry = RetryPolicy(5, 1.milliseconds, 5.milliseconds, 2.0, 5.seconds, 40.milliseconds),
-                systemic = SystemicFailureOptions(3, initialBackoff = 5.milliseconds, maxBackoff = 10.milliseconds),
+                retry = RetryPolicy(5, 1.milliseconds, 5.milliseconds, 2.0, 5.seconds, 60.milliseconds),
+                systemic = SystemicFailureOptions(3, initialBackoff = 5.milliseconds, maxBackoff = 15.milliseconds),
             )
             val runtime = SubscriptionRuntime(
                 testGroup("group"),
@@ -375,23 +398,23 @@ class InPlaceBudgetTest {
                 options,
                 Clock.systemUTC(),
             )
-            val failing = listOf("a", "b", "c")
             failing.forEach { appender.append(it) }
             runtime.start(setOf(0))
             try {
-                eventually(timeout = 3.seconds) { failedAggregates.size == 3 && runtime.paused().isNotEmpty() }
-                repeat(12) { idx ->
-                    appender.append("skip-$idx")
-                    delay(15.milliseconds)
+                var seq = 0
+                eventually(timeout = 5.seconds) {
+                    if (failing.any { ledger.parked(SubscriptionId("shop", "dead-shard"), cart(it)) == null }) {
+                        appender.append("healthy-${seq++}")
+                        delay(15.milliseconds)
+                        false
+                    } else {
+                        true
+                    }
                 }
-                eventually(timeout = 3.seconds) { skippedSuccesses.get() >= 5 }
-                failing.forEach { ledger.parked(SubscriptionId("shop", "wide"), cart(it)).assert().isNull() }
-                down.set(false)
-                eventually(timeout = 3.seconds) { handled.size == 3 }
             } finally {
                 runtime.stop()
             }
-            failing.forEach { ledger.parked(SubscriptionId("shop", "wide"), cart(it)).assert().isNull() }
+            failing.forEach { ledger.parked(SubscriptionId("shop", "dead-shard"), cart(it)).assert().isNotNull() }
         }
 
     @Test
@@ -400,7 +423,6 @@ class InPlaceBudgetTest {
             val log = InMemoryEventLog(partitions = 1)
             val appender = Appender(log)
             val ledger = InMemoryFailureLedger()
-            val checkpoints = RecordingCheckpoints()
             val fastAttempts = AtomicInteger()
             val unboundedAttempts = AtomicInteger()
             val fast = Subscription("fast", SubscriptionFilter("shop")) {
@@ -416,18 +438,12 @@ class InPlaceBudgetTest {
                 delay(1.minutes)
             }
             val options = testOptions(maxAttempts = 5).copyWith(
-                retry = RetryPolicy(
-                    maxAttempts = 5,
-                    initialBackoff = 1.milliseconds,
-                    maxBackoff = 5.milliseconds,
-                    timeout = 5.seconds,
-                    maxInPlace = 5.minutes,
-                ),
+                retry = RetryPolicy(5, 1.milliseconds, 5.milliseconds, 2.0, 5.seconds, 5.minutes),
             )
             val runtime = SubscriptionRuntime(
                 testGroup("group"),
                 log,
-                checkpoints,
+                RecordingCheckpoints(),
                 ledger,
                 listOf(fast, unbounded),
                 options,
@@ -448,56 +464,150 @@ class InPlaceBudgetTest {
         }
 
     @Test
-    fun `a failed shared run carries its duration into the alone retry budget`(): Unit = runBlocking {
-        val log = InMemoryEventLog(partitions = 1)
-        val appender = Appender(log)
-        val ledger = InMemoryFailureLedger()
-        val checkpoints = RecordingCheckpoints()
-        val runAttempts = AtomicInteger()
-        val aloneAttempts = AtomicInteger()
-        val batching = Subscription.batching(
-            name = "batched",
-            filter = SubscriptionFilter("shop"),
-            maxRun = 4,
-            runHandler = {
-                runAttempts.incrementAndGet()
-                delay(70.milliseconds)
-                RunHandled(0, IllegalStateException("run failed"))
-            },
-            handler = {
-                aloneAttempts.incrementAndGet()
-                error("alone failed")
-            },
-        )
+    fun `unpaced failed shared run carries duration while paced shared run keeps full alone attempts`(): Unit =
+        runBlocking {
+            val log = InMemoryEventLog(partitions = 1)
+            val appender = Appender(log)
+            val ledger = InMemoryFailureLedger()
+            val unpacedAlone = AtomicInteger()
+            val pacedAlone = AtomicInteger()
+            val unpaced = Subscription.batching(
+                name = "unpaced",
+                filter = SubscriptionFilter("shop"),
+                maxRun = 4,
+                runHandler = {
+                    delay(70.milliseconds)
+                    RunHandled(0, IllegalStateException("run failed"))
+                },
+                handler = {
+                    unpacedAlone.incrementAndGet()
+                    error("alone failed")
+                },
+            )
+            val paced = Subscription.batching(
+                name = "paced",
+                filter = SubscriptionFilter("shop"),
+                maxRun = 4,
+                minRunInterval = 10.milliseconds,
+                paced = "test-sink",
+                runHandler = {
+                    delay(70.milliseconds)
+                    RunHandled(0, IllegalStateException("paced run failed"))
+                },
+                handler = {
+                    pacedAlone.incrementAndGet()
+                    error("paced alone failed")
+                },
+            )
+            val options = testOptions(maxAttempts = 5).copyWith(
+                retry = RetryPolicy(5, 1.milliseconds, 5.milliseconds, 2.0, 5.seconds, 60.milliseconds),
+            )
+            val runtime = SubscriptionRuntime(
+                testGroup("group"),
+                log,
+                RecordingCheckpoints(),
+                ledger,
+                listOf(unpaced, paced),
+                options,
+                Clock.systemUTC(),
+            )
+            appender.append("x")
+            runtime.start(setOf(0))
+            try {
+                eventually(timeout = 5.seconds) {
+                    ledger.parked(SubscriptionId("shop", "unpaced"), cart("x")) != null &&
+                        ledger.parked(SubscriptionId("shop", "paced"), cart("x")) != null
+                }
+            } finally {
+                runtime.stop()
+            }
+            unpacedAlone.get().assert().isEqualTo(1)
+            pacedAlone.get().assert().isEqualTo(5)
+        }
+
+    @Test
+    fun `attemptRun reports zero took for partial-success and systemic shared run failures`(): Unit = runBlocking {
+        val time = TestTimeSource()
         val options = testOptions(maxAttempts = 5).copyWith(
-            retry = RetryPolicy(
-                maxAttempts = 5,
-                initialBackoff = 1.milliseconds,
-                maxBackoff = 5.milliseconds,
-                timeout = 5.seconds,
-                maxInPlace = 60.milliseconds,
-            ),
+            retry = RetryPolicy(5, 1.milliseconds, 5.milliseconds, 2.0, 5.seconds, 60.milliseconds),
         )
-        val runtime = SubscriptionRuntime(
+        val pause = PartitionPause(testGroup("group"), "batch", 0, options.systemic, Clock.systemUTC())
+        val throttles = PartitionThrottles(
             testGroup("group"),
-            log,
-            checkpoints,
-            ledger,
-            listOf(batching),
-            options,
+            "batch",
+            0,
+            options.maxInFlight,
+            options.backpressure,
             Clock.systemUTC(),
         )
-        appender.append("x")
-        runtime.start(setOf(0))
-        try {
-            eventually(timeout = 3.seconds) {
-                ledger.parked(SubscriptionId("shop", "batched"), cart("x")) != null
-            }
-        } finally {
-            runtime.stop()
+        val handling = EntryHandling(
+            testGroup("group"),
+            Subscription("batch", SubscriptionFilter("shop")) {},
+            0,
+            LogSource(InMemoryEventLog(partitions = 1)),
+            options,
+            options.retry,
+            RuntimeFailures.DEFAULT,
+            pause,
+            throttles,
+            Observer.NONE,
+            Random(0),
+            0L,
+            timeSource = time,
+        )
+        val entry = testSourcedEntry("x")
+        val partial = handling.attemptRun(entry, AttemptSlot()) {
+            time += 50.milliseconds
+            RunHandled(1, IllegalStateException("second entry failed"))
         }
-        // Shared run already spent 70ms >= maxInPlace (60ms), so handleAlone runs once and parks instead of 5 retries.
-        runAttempts.get().assert().isEqualTo(1)
-        aloneAttempts.get().assert().isEqualTo(1)
+        partial.took.assert().isEqualTo(Duration.ZERO)
+        val systemic = handling.attemptRun(entry, AttemptSlot()) {
+            time += 50.milliseconds
+            RunHandled(0, StorageUnavailableException("broker down"))
+        }
+        systemic.took.assert().isEqualTo(Duration.ZERO)
+        val recoverable = handling.attemptRun(entry, AttemptSlot()) {
+            time += 50.milliseconds
+            RunHandled(0, IllegalStateException("first entry failed"))
+        }
+        recoverable.took.assert().isEqualTo(50.milliseconds)
     }
+
+    @Test
+    fun `register warns when initialBackoff already reaches maxInPlace with maxAttempts above 1`() {
+        LoggedEvents.of<SubscriptionRuntime>().use { logged ->
+            val sub = Subscription(
+                "slow-backoff",
+                SubscriptionFilter("shop"),
+                retry = HandlerRetry(maxAttempts = 3, initialBackoff = 10.minutes),
+            ) {}
+            SubscriptionRuntime(
+                testGroup("group"),
+                InMemoryEventLog(partitions = 1),
+                RecordingCheckpoints(),
+                InMemoryFailureLedger(),
+                listOf(sub),
+                SubscriptionOptions(),
+                Clock.systemUTC(),
+            )
+            logged.messages.any {
+                "slow-backoff" in it && "max-in-place-duration" in it
+            }.assert().isTrue()
+        }
+    }
+
+    private fun testSourcedEntry(id: String) = SourcedEntry(
+        LogPosition(0, 1L),
+        EventStreamRecord(
+            cart(id),
+            1,
+            "c-1",
+            "r-1",
+            "shop.cart.Act",
+            0L,
+            listOf(EventRecord(ADDED, 1, "{}")),
+            Scope.NONE,
+        ),
+        null,
+    )
 }

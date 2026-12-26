@@ -1611,7 +1611,7 @@
   }, {
     "name" : "wow.subscription.retry.max-in-place-duration",
     "type" : "java.time.Duration",
-    "description" : "How long an entry may spend retrying in place before its aggregate parks (its own attempts and backoffs, including `Retry-After`, and its share of pauses other aggregates keep ending while only a few fail systemic; waiting for a real outage, a probe or the throttle does not count); `0`, no time bound. Not set, or set empty, 5 minutes: a hanging attempt parks after one timeout rather than five.",
+    "description" : "How long an entry may spend retrying in place before its aggregate parks (its own attempts and backoffs, including `Retry-After`, and its systemic attempts plus capped share of pauses other aggregates keep ending; waiting for a real outage, a probe or the throttle does not count); `0`, no time bound. Not set, or set empty, 5 minutes: a hanging attempt parks after one timeout rather than five.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.RetryProperties",
     "defaultValue" : "PT5M"
   }, {

@@ -104,17 +104,15 @@ internal class PartitionPause(
     private var clean = true
 
     /**
-     * How many times another aggregate's success ended a pause held by fewer than [soloThreshold] aggregates failing
-     * systemic: read by [InPlaceBudget] so an aggregate failing systemic alone parks instead of cycling forever while
-     * healthy aggregates keep resuming the partition (#10337).
+     * How many times another aggregate's success ended a systemic pause (#10337): read by [InPlaceBudget] so an
+     * aggregate failing systemic while other aggregates keep resuming the partition parks instead of cycling forever,
+     * while a real outage where nothing succeeds never moves this counter.
      */
     @Volatile
     private var _soloResumes = 0L
 
-    /** Monotonic count of solo-systemic pauses ended by another aggregate's success. */
+    /** Monotonic count of systemic pauses ended by another aggregate's success. */
     val soloResumes: Long get() = _soloResumes
-
-    private val soloThreshold: Int get() = options.failingAggregates.takeIf { it > 0 } ?: DEFAULT_SOLO_THRESHOLD
 
     /** Whether the partition is paused now. */
     val isPaused: Boolean get() = pause != null
@@ -231,7 +229,7 @@ internal class PartitionPause(
             counting = true
             clean = true
             pause.also { current ->
-                if (current != null && current.isSoloResumeBy(ref, soloThreshold)) {
+                if (current != null && current.isSoloResumeBy(ref)) {
                     _soloResumes++
                 }
                 pause = null
@@ -482,11 +480,11 @@ internal class PartitionPause(
         val held: Boolean get() = preparing || outage.isNotEmpty()
 
         /**
-         * Whether [ref]'s success ends a systemic pause that fewer than [threshold] other aggregates held: not a sink
-         * preparation pause and not a wide outage.
+         * Whether [ref]'s success ends a systemic pause held by other aggregates: not a sink preparation pause and not
+         * one of the aggregates that failed systemic in this pause.
          */
-        fun isSoloResumeBy(ref: AggregateRef, threshold: Int): Boolean =
-            !preparing && systemic.isNotEmpty() && systemic.size < threshold && ref !in systemic
+        fun isSoloResumeBy(ref: AggregateRef): Boolean =
+            !preparing && systemic.isNotEmpty() && ref !in systemic
 
         /** Records [ref]'s failure of class [kind] at [now], a failed probe when [probing]. */
         fun failed(ref: AggregateRef, kind: FailureClass, probing: Boolean, now: Long) {
@@ -519,7 +517,5 @@ internal class PartitionPause(
             (bound.inWholeMilliseconds - (now - heldSince)).milliseconds
     }
 }
-
-private const val DEFAULT_SOLO_THRESHOLD = 3
 
 private val logger = KotlinLogging.logger {}

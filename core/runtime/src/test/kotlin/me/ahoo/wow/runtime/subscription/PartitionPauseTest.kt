@@ -581,6 +581,56 @@ class PartitionPauseTest {
             .failingAggregates.assert().isZero()
     }
 
+    @Test
+    fun `soloResumes counts only another aggregate ending a systemic pause (#10337)`() {
+        val pause = pause()
+        pause.soloResumes.assert().isEqualTo(0L)
+
+        // Sink preparation pause ended by prepared() never increments soloResumes.
+        pause.failedPreparation(failure)
+        pause.prepared()
+        pause.soloResumes.assert().isEqualTo(0L)
+
+        // Inferred pause (recoverable failures only) ended by another aggregate never increments soloResumes.
+        listOf("a", "b", "c").forEach { pause.failed(cart(it), FailureClass.RECOVERABLE, failure, probing = false) }
+        pause.isPaused.assert().isTrue()
+        pause.succeeded(cart("h"))
+        pause.soloResumes.assert().isEqualTo(0L)
+
+        // Systemic pause ended by the failing systemic aggregate itself does not increment soloResumes.
+        pause.failed(cart("a"), FailureClass.SYSTEMIC, failure, probing = false)
+        pause.succeeded(cart("a"))
+        pause.soloResumes.assert().isEqualTo(0L)
+
+        // Systemic pause ended by another aggregate increments soloResumes (for 1 or 3+ systemic aggregates alike).
+        pause.failed(cart("a"), FailureClass.SYSTEMIC, failure, probing = false)
+        pause.succeeded(cart("h"))
+        pause.soloResumes.assert().isEqualTo(1L)
+
+        listOf("a", "b", "c").forEach { pause.failed(cart(it), FailureClass.SYSTEMIC, failure, probing = false) }
+        pause.succeeded(cart("h"))
+        pause.soloResumes.assert().isEqualTo(2L)
+    }
+
+    @Test
+    fun `leaveOutage lets awaitRunning end the pause once no other aggregate holds it (#10337)`(): Unit = runBlocking {
+        val pause = pause(QUICK_RECHECKS)
+        pause.failed(cart("a"), FailureClass.SYSTEMIC, failure, probing = false)
+        pause.failed(cart("b"), FailureClass.SYSTEMIC, failure, probing = false)
+        clock.advance(BOUND)
+
+        // Removing a while b still holds the outage keeps awaitRunning suspended.
+        pause.leaveOutage(cart("a"))
+        val waiting = async(start = CoroutineStart.UNDISPATCHED) { pause.awaitRunning() }
+        delay(RECHECKED)
+        waiting.isCompleted.assert().isFalse()
+
+        // Removing b too clears outage so awaitRunning ends the pause past its bound.
+        pause.leaveOutage(cart("b"))
+        withTimeout(2.seconds) { waiting.await() }
+        pause.isPaused.assert().isFalse()
+    }
+
     private class MovableClock(private var now: Long = 1_000_000L) : Clock() {
         fun advance(millis: Long) {
             now += millis

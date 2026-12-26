@@ -39,7 +39,8 @@ import kotlin.reflect.KClass
  *
  * A setting left at its default is not given: it comes from the processor's annotation, else from
  * `wow.subscription.retry.*`. The host's `wow.subscriptions.[<context>.<processor.function>].retry.*` overrides the
- * annotation.
+ * annotation, and also configures `max-in-place-duration` (5 minutes by default, `0` for none; for jobs,
+ * `wow.schedules.<job>.retry.max-in-place-duration`), which bounds an entry's total in-place retry duration.
  * Durations are written as Kotlin durations (`500ms`, `2s`, `1m 30s`) or ISO-8601 (`PT2S`).
  *
  * - [maxAttempts]: the calls in all, at least 1; 0 is not given.
@@ -54,8 +55,10 @@ import kotlin.reflect.KClass
  *   subclasses, one class each. A failure of a [recoverable] class is the aggregate's own, which a retry may get past:
  *   it is retried within this budget, then parks the aggregate. One of an [unrecoverable] class is the aggregate's own
  *   too, but no retry changes it: it parks the aggregate at once. One of a [systemic] class is not the aggregate's
- *   but its surroundings' (a downstream the handler calls that is down): the subscription pauses the whole partition
- *   and retries until it is back, spending no aggregate's budget and parking none. When several lists hold a class the
+ *   but its surroundings' (a downstream the handler calls that is down): during a real outage the subscription pauses
+ *   the whole partition and retries until it is back, spending no aggregate's budget and parking none; an aggregate
+ *   that keeps failing systemic while other aggregates resume the partition parks once its own attempts and capped
+ *   pause share reach `max-in-place-duration`. When several lists hold a class the
  *   failure is an instance of, the nearest one in its class hierarchy decides; on a tie, [recoverable], then
  *   [systemic]. Wow's own failures are classified before these lists. A class no list holds is classified by the
  *   classifiers (the SPI's `FailureClassifier`: the application's, then the modules' on the classpath), else retried

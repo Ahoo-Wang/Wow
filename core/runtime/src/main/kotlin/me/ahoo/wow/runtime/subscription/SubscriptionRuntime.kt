@@ -218,6 +218,7 @@ class SubscriptionRuntime internal constructor(
         }
         // A retry budget that does not add up fails the assembly, not the first partition the node acquires.
         val retry = options.retryOf(subscription)
+        warnShortInPlaceBudget(subscription, retry)
         // A paced run waits up to its interval, then for its write, within one attempt.
         require(subscription.minRunInterval * 2 <= retry.timeout) {
             "Subscription ${subscription.name} paces its writes to ${subscription.paced} to one every " +

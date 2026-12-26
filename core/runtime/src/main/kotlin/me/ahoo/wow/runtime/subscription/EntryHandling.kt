@@ -162,7 +162,16 @@ internal class EntryHandling(
         } finally {
             leave(entered, throttle)
         }
-        val took = started.elapsedNow()
+        val unpacedFailure = handled.failure?.takeIf {
+            handled.done == 0 && subscription.minRunInterval == Duration.ZERO
+        }
+        val took = if (unpacedFailure != null &&
+            classification.classify(unpacedFailure, subscription.retry) != FailureClass.SYSTEMIC
+        ) {
+            started.elapsedNow()
+        } else {
+            Duration.ZERO
+        }
         if (handled.done > 0) {
             succeeded(first.stream.ref, throttle)
         }
@@ -240,7 +249,7 @@ internal class EntryHandling(
                 giveUp(ref)
             }
             val kind = classification.classify(failure, subscription.retry)
-            if (kind == FailureClass.SYSTEMIC && budget.heldByPause(pause.soloResumes) && budget.spent()) {
+            if (kind == FailureClass.SYSTEMIC && budget.heldByPause(pause.soloResumes, took) && budget.spent()) {
                 pause.leaveOutage(ref)
                 return Result.failure(failure)
             }

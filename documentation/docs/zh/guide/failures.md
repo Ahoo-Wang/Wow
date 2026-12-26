@@ -12,7 +12,7 @@ outline: deep
 
 ## 处理函数抛异常后会发生什么 {#what-happens-when-a-handler-throws}
 
-1. **实时重试：** 运行时在重试预算内自动重试——默认共 `5` 次（首次等待 `100 ms`，`2×` 退避，上限 `5 s`），并受原地重试总时长上限 `max-in-place-duration` 约束（默认 `5 分钟`，设为 `0` 表示不限）；单次超时默认 `5 分钟`（设为 `0` 表示不限），因此卡死的处理函数一次超时后即停放，而非连跑五次。若单次执行超过 `stalled-after`（默认 `1 分钟`），节点健康检查会将该分区标为卡顿（可通过 `wow.subscriptions.[<context>.<name>].stalled-after` 调大，见[故障排查](../operate/troubleshooting#a-subscription-is-stalled-in-a-partition)）。
+1. **实时重试：** 运行时在重试预算内自动重试——默认共 `5` 次（首次等待 `100 ms`，`2×` 退避，上限 `5 s`），并受原地重试总时长上限 `max-in-place-duration` 约束（默认 `5 分钟`，设为 `0` 表示不限）；单次超时默认 `5 分钟`（设为 `0` 表示不限），且已开始运行的尝试始终会执行完毕，因此卡死的处理函数一次超时即停放（约 5.5 分钟），临近上限才开始的尝试也会跑完再停放（默认最坏约 5–10 分钟）。若单次执行超过 `stalled-after`（默认 `1 分钟`），节点健康检查会将该分区标为卡顿（可通过 `wow.subscriptions.[<context>.<name>].stalled-after` 调大，见[故障排查](../operate/troubleshooting#a-subscription-is-stalled-in-a-partition)）。
 2. **停放单个聚合：** 重试耗尽后，Wow 将订阅名、聚合标识、停滞版本和脱敏后的原因写入异常台账。*仅该聚合*的后续事件排队等待，其余聚合不受任何影响。
 3. **长周期自动重试：** 可恢复的停放聚合默认自动重试 `10` 次（首次等待 `3 分钟`，每次翻倍，总计约两天）。不可恢复的异常跳过自动重试，直接等待人工介入。
 4. **人工重试或跳过：** 运维人员修复根因后，在 [Ops 控制台](../operate/ops-console)选择**重试**（从停滞版本起按序重放）或**跳过**（越过被阻塞的事件继续处理后续事件）。
@@ -94,7 +94,7 @@ wow:
 | --- | --- | --- |
 | **不可恢复（Unrecoverable）** | 列入 `@Retry(unrecoverable)`、`UnrecoverableHandlingException`、存储/Broker 永久拒绝（如消息过大）、未声明的 `@Sends` 命令 | 立即停放，跳过自动长周期重试（仅人工处理） |
 | **可恢复（Recoverable）** | 大多数业务/瞬态异常、单次 `timeout`、版本缺口、记录无法反序列化 | 在 `@Retry` 预算内重试，耗尽后停放该聚合 |
-| **系统性（Systemic）** | 列入 `@Retry(systemic)`、存储/Broker 宕机或鉴权失败，或分区内 `10 秒`内连续 `3` 个聚合失败且无成功（`wow.subscription.systemic.*`） | **暂停整个分区**并低频探测（`1 s → 30 s`）直到恢复——真正公共故障期间不消耗任何聚合预算、不产生批量停放；若仅个别聚合持续报系统性失败而其他聚合不断恢复分区，其分摊停顿达到 `max-in-place-duration` 后停放 |
+| **系统性（Systemic）** | 列入 `@Retry(systemic)`、存储/Broker 宕机或鉴权失败，或分区内 `10 秒`内连续 `3` 个聚合失败且无成功（`wow.subscription.systemic.*`） | **暂停整个分区**并低频探测（`1 s → 30 s`）直到恢复——没有任何聚合成功的真正公共故障期间不消耗任何聚合预算、不产生批量停放；若其他聚合不断恢复分区而某条目持续报系统性失败，其自身尝试与封顶停顿份额达到 `max-in-place-duration` 后停放 |
 | **背压（Backpressure）** | `429 wow.command.busy`、等待超时、查询舱壁满载 | 按 `100 ms → 10 s`（含抖动与 `Retry-After`）重试，不扣减函数尝试次数；每次拒绝将实时处理或停放重试各自的并发减半；连续 20 次仍被拒（`wow.subscription.backpressure.max-attempts`）或累计耗时/等待达到 `max-in-place-duration` 后停放 |
 
 **分类优先级：** 框架自身不变量优先（因此把 `IllegalStateException` 或 `IllegalArgumentException` 写入 `@Retry` 不会误判缺失 `@Sends`、版本缺口、不连续历史，或滚动升级期间的未知事件与更高修订版本解码失败；聚合自身的框架失败，包括返回 `wow.aggregate.history-incomplete` 的读取与命令，均保持可恢复且不暂停分区） → 函数 `@Retry` 列表（更具体的子类优先，平局按 `recoverable` 优先于 `systemic`） → 应用自定义 `FailureClassifier` Bean → 后端/客户端模块分类器 → 内置 SPI 规则 → 默认 `Recoverable`。此外，若 Saga 派生的命令遭遇存储永久拒绝（例如事件流超过 MongoDB 的 16 MiB 文档上限），在 Saga 所在本机执行时会直接暴露该拒绝原因并立即停放聚合；若跨节点转发，底层原因不会跨节点传递，而是返回可恢复的 `wow.command.failed`，在预算内重试后停放。

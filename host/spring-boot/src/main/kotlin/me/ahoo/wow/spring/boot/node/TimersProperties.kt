@@ -160,7 +160,7 @@ class RetryProperties {
 
     /**
      * How long an entry may spend retrying in place before its aggregate parks (its own attempts and backoffs,
-     * including `Retry-After`, and its share of pauses other aggregates keep ending while only a few fail systemic;
+     * including `Retry-After`, and its systemic attempts plus capped share of pauses other aggregates keep ending;
      * waiting for a real outage, a probe or the throttle does not count); `0`, no time bound. Not set, or set empty,
      * 5 minutes: a hanging attempt parks after one timeout rather than five.
      */

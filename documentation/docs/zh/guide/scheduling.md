@@ -106,7 +106,7 @@ fun onSchedule(tick: ScheduleTick): List<CommandRequest<ReceiveStock>> {
 | `scope` | `SYSTEM`（默认租户单实例）、`TENANT`（每租户一实例，经 `wow.schedule.EnableJob` 启用）或 `SHARDED`（每日志分区一实例，由分区属主本地执行） |
 | `misfire` | `COALESCE`（默认：仅执行最新错过槽位，其余计入 `tick.skipped`）或 `CATCH_UP`（逐一补跑所有错过槽位） |
 
-无需重新打包，可在 `application.yaml` 中按任务覆盖规则、启停与重试（耗时较长的批处理任务应同时调高 `retry.timeout` 与 `stalled-after`）：
+无需重新打包，可在 `application.yaml` 中按任务覆盖规则、启停与重试（耗时较长的批处理任务应同时调高 `retry.timeout`、`retry.max-in-place-duration` 与 `stalled-after`）：
 
 ```yaml
 wow:
