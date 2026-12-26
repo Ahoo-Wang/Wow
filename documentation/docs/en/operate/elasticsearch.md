@@ -134,6 +134,7 @@ A map (an object of any keys, such as a `Map<String, String>` or `Map<String, It
 - **`exists`, `is-null` and their opposites are refused**, since Elasticsearch does not name a value that a `flattened` field left out as too long. So is `is-not-empty-string`, which asks for presence too. Only an index you map yourself, whose `flattened` field sets no `ignore_above`, takes them.
 - **A number, a boolean or a date takes no match by its value.** The field indexes each value as text, and a query compares a number by its amount and a date by its instant.
 - **Nothing under a key takes** `starts-with`, `contains` or `ends-with`, a range, a relative time, a sort or an aggregation.
+- **A map that is itself a list item (`List<Map<...>>`) and strings inside a list of objects under a key (`Map<String, List<Item>>`)** are listed in `dynamic` for reading with empty operators: their array is inside a `flattened` field rather than `nested`, so it takes no `element-match` or filter operators on Elasticsearch.
 
 A query that asks for any of these is refused (`unsupported-capability`). The descriptor's `dynamic` lists the pattern of every map that a query can read, with exactly the operators above. Those of a `Map<String, Long>` are empty, and its `types` still tell a client to read its numbers exactly.
 

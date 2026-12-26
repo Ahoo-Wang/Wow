@@ -134,6 +134,7 @@ map（键不固定的对象，如 `Map<String, String>` 或 `Map<String, Item>` 
 - **`exists`、`is-null` 及其反面会被拒绝**，因为 Elasticsearch 不会指出 `flattened` 字段因过长而略去了哪个值。`is-not-empty-string` 也要判断存在性，同样被拒绝。只有你自己映射、且 `flattened` 字段没有设置 `ignore_above` 的索引才接受它们。
 - **数字、布尔值和日期不能按值匹配。** 这个字段把每个值作为文本索引，而查询按数值大小比较数字，按时刻比较日期。
 - **键下的任何值都不支持** `starts-with`、`contains`、`ends-with`、范围、相对时间、排序和聚合。
+- **直接作为列表元素的 map（`List<Map<...>>`）以及键下对象列表中的字符串（`Map<String, List<Item>>`）**会在 `dynamic` 中以空算子列出以供读取：它们的数组落在 `flattened` 字段内而非 `nested`，因此在 Elasticsearch 上不支持 `element-match` 或过滤算子。
 
 用到上述任何一种的查询都会被拒绝（`unsupported-capability`）。描述符的 `dynamic` 列出查询能读取的每个 map 的模式，算子与上文完全一致。`Map<String, Long>` 的算子为空，而它的 `types` 仍告诉客户端要精确读取其中的数字。
 

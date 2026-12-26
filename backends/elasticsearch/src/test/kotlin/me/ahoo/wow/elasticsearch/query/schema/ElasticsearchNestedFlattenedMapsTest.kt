@@ -20,6 +20,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.FilterOperator
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.dsl.FilterDsl
 import me.ahoo.wow.api.query.dsl.filter
 import me.ahoo.wow.elasticsearch.events.ElasticsearchEventIndex
@@ -145,6 +146,19 @@ class ElasticsearchNestedFlattenedMapsTest {
         snapshots.bindings("state.header.attrs.{key}").bindings.assert().isEmpty()
         patterns.getValue("state.header.attrs.{key}").filter.operators.assert().isEmpty()
         snapshots.refuses { "state.header.attrs.tier" eq "gold" }
+        // `rows` is a list of maps (`List<Map<String, Long>>`), mapped `flattened` directly (not `nested`):
+        // absent from `elements`, listed in `fields` as an array and in `dynamic` for exact-number reading.
+        val descriptor = snapshots.descriptor()
+        descriptor.elements.map { it.path }.assert().doesNotContain("state.rows")
+        descriptor.fields.first { it.path == "state.rows" }.kind.assert().isEqualTo(QueryValueKind.ARRAY)
+        patterns.getValue("state.rows.{key}").run {
+            types.assert().containsExactly(QueryValueType.INTEGER)
+            filter.operators.assert().isEmpty()
+        }
+        patterns.getValue("state.rowLabels.{key}").run {
+            types.assert().containsExactly(QueryValueType.STRING)
+            filter.operators.assert().isEmpty()
+        }
     }
 
     @Test
@@ -310,8 +324,8 @@ class ElasticsearchNestedFlattenedMapsTest {
         fun bindings(path: String): QueryValueBindings =
             runBlocking { storage.facts(schema.definition) }.bindings.getValue(template(path))
 
-        /** The descriptor's `dynamic` patterns, as the query route answers them. */
-        fun patterns(): Map<String, DynamicFieldDescriptor> = runBlocking {
+        /** The descriptor, as the query route answers it. */
+        fun descriptor() = runBlocking {
             // The descriptor reads the schema alone; the backend only satisfies the gateway.
             val backend = checkNotNull(InMemoryQueryStorage().binding(TYPE)).backend
             val gateway = if (model == QueryModel.EVENTS) {
@@ -319,9 +333,11 @@ class ElasticsearchNestedFlattenedMapsTest {
             } else {
                 DefaultQueryGateway(TYPE, backend, provider)
             }
-            gateway.describe(QueryEntry.HTTP, QueryCaller.IN_PROCESS, DEFAULT_LIST_SIZE).dynamic
-                .associateBy { it.pattern }
+            gateway.describe(QueryEntry.HTTP, QueryCaller.IN_PROCESS, DEFAULT_LIST_SIZE)
         }
+
+        /** The descriptor's `dynamic` patterns, as the query route answers them. */
+        fun patterns(): Map<String, DynamicFieldDescriptor> = descriptor().dynamic.associateBy { it.pattern }
 
         /** The Elasticsearch query of the filter [block] builds, as JSON. */
         fun compiled(block: FilterDsl.() -> Unit): String =
@@ -387,6 +403,8 @@ class ElasticsearchNestedFlattenedMapsTest {
                         "orders" to list(properties(mapOf("lines" to list(properties(MAPS))))),
                         "parcels" to list(properties(MAPS)),
                         "header" to properties(MAPS),
+                        "rows" to list(map(mapOf("type" to "integer", "format" to "int64"))),
+                        "rowLabels" to list(map(TEXT)),
                     ),
                 ),
                 "Priced" to properties(MAPS),
@@ -406,7 +424,9 @@ class ElasticsearchNestedFlattenedMapsTest {
                       "lines": { "type": "nested", "properties": { $maps } }
                     } },
                     "parcels": { "properties": { $maps } },
-                    "header": { "type": "nested", "properties": { $maps } }
+                    "header": { "type": "nested", "properties": { $maps } },
+                    "rows": $map,
+                    "rowLabels": $map
                 """.trimIndent()
                 Triple(ElasticsearchSnapshotIndex.MAPPINGS, UNMAPPED_STATE, state)
             }
