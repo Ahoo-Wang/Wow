@@ -77,7 +77,7 @@ internal class PartitionRestarts(
 
     /** Ends [halting], then starts its partition again, both off the lifecycle mutex the caller holds. */
     private fun restart(halting: PartitionHalts.Halting): PartitionRestart {
-        val reader = halting.run.outages.reader(halting.part.partition)
+        val reader = halting.run.outages.reader(halting.part.partition, "restart")
         val job = halting.run.scope.launchWorker("restart of partition ${halting.part.partition}") {
             try {
                 haltBeforeRestart(halting)

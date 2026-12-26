@@ -115,6 +115,6 @@ internal class StartSearches(
                 place(run, partition, target, starts, starts.keys)
             },
             syncFirstReads = suspend { sync(run, partition, workers) },
-            reader = run.outages.reader(partition),
+            reader = run.outages.reader(partition, "search:${at.instant}"),
         )
 }

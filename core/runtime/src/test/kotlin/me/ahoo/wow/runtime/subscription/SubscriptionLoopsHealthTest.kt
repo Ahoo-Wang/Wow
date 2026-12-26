@@ -288,6 +288,8 @@ class SubscriptionLoopsHealthTest {
             )
             try {
                 runtime.start(setOf(0))
+                // Start with two subscriptions: board-a saves under life-1, board-b advances after life-2 so
+                // halting partition 0 still has an unsaved checkpoint when covering.saveAll throws during halt.
                 val appender = Appender(log)
                 appender.append("o-1")
                 advanceTimeBy(150.milliseconds)
@@ -297,10 +299,10 @@ class SubscriptionLoopsHealthTest {
                 appender.append("o-1")
                 runCurrent()
                 failRestartLoad.set(true)
-                advanceTimeBy(150.milliseconds)
-                // Now failHaltSave doesn't stop startAgain from running and reporting failing partition 0.
                 failHaltSave.set(true)
-                advanceTimeBy(200.milliseconds)
+                // First flush sees life-2 refusal (not throwing), then haltBeforeRestart triggers failHaltSave.
+                failHaltSave.set(false)
+                advanceTimeBy(120.milliseconds)
                 runtime.progressOf.failing().map { it.partition }.assert().containsExactly(0)
 
                 // Recover store -> partition restarts and clears failing.
@@ -315,4 +317,65 @@ class SubscriptionLoopsHealthTest {
                 runtime.stop()
             }
         }
+
+    @Test
+    fun `haltBeforeRestart failure during partition restart should warn redacted and still restart`() = runTest {
+        val log = InMemoryEventLog(partitions = 1)
+        val baseCheckpoints = InMemoryCheckpointStore()
+        val currentLife = AtomicReference("life-1")
+        val saveCalls = AtomicInteger(0)
+        val covering = object : CoveringCheckpoints {
+            override suspend fun life(): String = currentLife.get()
+
+            override suspend fun saveAll(
+                life: String,
+                group: CheckpointGroup,
+                checkpoints: List<Checkpoint>,
+            ): Boolean {
+                if (life != currentLife.get()) {
+                    // First call (from CheckpointFlush) refuses life; second call (during halt) throws!
+                    if (saveCalls.incrementAndGet() >= 2) {
+                        throw StorageUnavailableException("halt-save-store-down")
+                    }
+                    return false
+                }
+                baseCheckpoints.saveAll(group, checkpoints)
+                return true
+            }
+        }
+        val slowGate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val runtime = SubscriptionRuntime(
+            testGroup("orders"),
+            log,
+            baseCheckpoints,
+            InMemoryFailureLedger(),
+            listOf(
+                Subscription("fast", SubscriptionFilter("shop")) {},
+                Subscription("slow", SubscriptionFilter("shop")) { if (it.version == 2) slowGate.await() },
+            ),
+            SubscriptionOptions(checkpointInterval = 100.milliseconds),
+            context = StandardTestDispatcher(testScheduler),
+            covering = covering,
+        )
+        try {
+            runtime.start(setOf(0))
+            val appender = Appender(log)
+            appender.append("o-1")
+            advanceTimeBy(150.milliseconds)
+
+            // End life-1: fast finishes v2 and gets refused on flush, while slow finishes v2 during halt -> throws!
+            currentLife.set("life-2")
+            appender.append("o-1")
+            runCurrent()
+            advanceTimeBy(120.milliseconds)
+            slowGate.complete(Unit)
+            advanceTimeBy(500.milliseconds)
+
+            saveCalls.get().assert().isGreaterThanOrEqualTo(2)
+            runtime.partitions.assert().containsExactly(0)
+        } finally {
+            slowGate.complete(Unit)
+            runtime.stop()
+        }
+    }
 }

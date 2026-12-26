@@ -35,9 +35,9 @@ import me.ahoo.wow.api.annotation.WowSpi
 enum class OffsetGapPolicy {
     /**
      * The read fails with an [OffsetGapException] (the default). A subscription retries its read with its backoff,
-     * logging each failure, so it stays where it is. Once the loss is understood, the recovery is to switch to
-     * [EARLIEST] and restart the node: the read resumes from the earliest retained offset, emits a [SourceGap], and
-     * keeps the skipped range counted.
+     * logging the outage once (`WARN`, then `ERROR` after `error-after-attempts`, `DEBUG` between), so it stays where
+     * it is. Once the loss is understood, the recovery is to switch to [EARLIEST] and restart the node: the read
+     * resumes from the earliest retained offset, emits a [SourceGap], and keeps the skipped range counted.
      */
     FAIL,
 

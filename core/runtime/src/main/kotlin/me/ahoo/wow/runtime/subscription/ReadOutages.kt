@@ -23,6 +23,7 @@ import me.ahoo.wow.spi.transport.SourceGapException
 import me.ahoo.wow.spi.transport.TransportUnavailableException
 import java.util.TreeSet
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.nanoseconds
 
 /**
@@ -38,14 +39,14 @@ internal interface RetryLog {
 /**
  * Groups failing partition reads of one [SubscriptionRuntime] run into outages so a store or broker outage across
  * dozens of partitions emits one `WARN` as it starts, one `ERROR` once any reader spends `error-after-attempts`
- * (naming the partitions failing then), `DEBUG` in between, and one `INFO` with duration and affected partitions once
- * the last failing reader recovers (or `DEBUG` without claiming recovery if the last failing reader leaves by stop or
- * hand-off).
+ * (naming the partitions failing then, with a bounded follow-up `ERROR` if newly failing partitions expand the
+ * escalated outage), `DEBUG` in between, and one `INFO` with duration and recovered partitions once the last failing
+ * reader leaves (or `DEBUG` without claiming recovery if none recovered).
  *
  * [StorageUnavailableException], [StorageTimeoutException], and [TransportUnavailableException] share one source-wide
  * outage key, so flipping between unavailability and timeout does not re-emit `WARN`/`ERROR` lines. Every other
- * failure is keyed by `(partition, failure class)` so one partition's own defect (a gap, epoch regression, or foreign
- * record) is never hidden behind another partition's outage.
+ * failure is keyed by `(partition, role, failure class)` so one partition's or catch-up subscription's own defect (a
+ * gap, epoch regression, or foreign record) is never hidden behind another's outage.
  */
 internal class ReadOutages(
     private val group: () -> String,
@@ -58,25 +59,26 @@ internal class ReadOutages(
 
     private val outages = HashMap<OutageKey, Outage>()
 
-    /** Opens a reader tracker for [partition]. Call [Reader.close] when the reader's coroutine ends. */
-    fun reader(partition: Int): Reader = Reader(partition)
+    /** Opens a reader tracker for [partition] and [role]. Call [Reader.close] when the reader's coroutine ends. */
+    fun reader(partition: Int, role: String = "tail"): Reader = Reader(partition, role)
 
     /**
-     * Ends outages whose failing readers have all been reading quietly without error for [ReadFailures.READS_ON].
-     * Called from [CheckpointFlush]'s tick; a single volatile check while no outage is open.
+     * Ends outages whose failing tail readers ([Reader.beganTail]) have been reading quietly without error for
+     * [ReadFailures.READS_ON]. Called from [CheckpointFlush]'s tick; a single volatile check while no outage is open.
      */
-    fun settle(now: Long = nanos()) {
+    fun settle() {
         if (!active) {
             return
         }
-        val recovered = ArrayList<EndedOutage>()
+        val now = nanos()
+        val ended = ArrayList<EndedOutage>()
         synchronized(this) {
             val iterator = outages.values.iterator()
             while (iterator.hasNext()) {
                 val outage = iterator.next()
                 outage.readers.removeIf { reader ->
-                    if (reader.failures.clearIfOver(now)) {
-                        reader.detach()
+                    if (reader.settleIfOver(now)) {
+                        outage.recordRecovered(reader.partition)
                         true
                     } else {
                         false
@@ -84,30 +86,59 @@ internal class ReadOutages(
                 }
                 if (outage.readers.isEmpty()) {
                     iterator.remove()
-                    recovered += outage.ended(now)
+                    ended += outage.ended(now)
                 }
             }
             active = outages.isNotEmpty()
         }
-        recovered.forEach { logRecovered(it) }
+        ended.forEach(::logEnded)
     }
 
     /** Per-reader state attached to one partition's read loop or restart. */
-    inner class Reader internal constructor(val partition: Int) : RetryLog {
+    inner class Reader internal constructor(val partition: Int, private val role: String) : RetryLog {
         /** What `subscriptions` health and `wow.subscription.failing.partitions` read; unchanged semantics. */
         val failures = ReadFailures()
 
         @Volatile
         private var activeOutage: Outage? = null
 
+        /** Whether this reader is in a quiet `source.tail` read that [settle] may clear after [ReadFailures.READS_ON]. */
+        private var settleable = false
+
+        /** Consecutive failures since last success, close, or settled quiet tail read (preserved across key switches). */
         private var attempts = 0
 
-        /** A read attempt begins now: starts the quiet-partition recovery clock if this reader is failing. */
-        fun began(now: Long = nanos()) {
+        /** Outage keys already announced at `WARN` or `ERROR` by this reader since last recovery/close. */
+        private val announcedKeys = HashSet<OutageKey>()
+
+        /** Outage keys already escalated at `ERROR` by this reader since last recovery/close. */
+        private val escalatedKeys = HashSet<OutageKey>()
+
+        /** A non-tail attempt begins (e.g. permit wait or instant search): updates [failures] without enabling [settle]. */
+        fun began() {
             if (activeOutage == null) {
                 return
             }
-            failures.began(now)
+            val now = nanos()
+            synchronized(this@ReadOutages) {
+                if (activeOutage != null) {
+                    failures.began(now)
+                }
+            }
+        }
+
+        /** A `source.tail` attempt begins: updates [failures] and allows [settle] to recover a quiet partition. */
+        fun beganTail() {
+            if (activeOutage == null) {
+                return
+            }
+            val now = nanos()
+            synchronized(this@ReadOutages) {
+                if (activeOutage != null) {
+                    settleable = true
+                    failures.began(now)
+                }
+            }
         }
 
         override fun failed(
@@ -118,36 +149,48 @@ internal class ReadOutages(
             backoff: Duration,
         ) {
             val now = nanos()
-            val key = outageKey(partition, failure)
+            val key = outageKey(partition, role, failure)
             val transition = synchronized(this@ReadOutages) {
                 recordFailure(key, failure, maxAttempts, now)
             }
-            transition.settledPrevious?.let { logRecovered(it) }
-            transition.abandonedPrevious?.let { logEndedWithoutRecovery(it) }
+            transition.endedPrevious?.let(::logEnded)
             logFailure(action, failure, backoff, transition.outcome)
         }
 
-        /** The read succeeded: clears failure state and logs recovery once the last failing reader of the outage does. */
-        fun succeeded(now: Long = nanos()) {
+        /** The read succeeded: clears failure state and logs recovery once the last failing reader leaves the outage. */
+        fun succeeded() {
             if (activeOutage == null) {
                 return
             }
-            val ended = synchronized(this@ReadOutages) { leaveOutage(now) }
-            ended?.let { logRecovered(it) }
+            val now = nanos()
+            val ended = synchronized(this@ReadOutages) { leaveOutage(recovered = true, now = now) }
+            ended?.let(::logEnded)
         }
 
-        /** The reader stopped or handed off its partition: clears state without claiming recovery. */
-        fun close(now: Long = nanos()) {
+        /** The reader stopped or handed off its partition: clears state without marking this partition recovered. */
+        fun close() {
             if (activeOutage == null) {
                 return
             }
-            val ended = synchronized(this@ReadOutages) { leaveOutage(now) }
-            ended?.let { logEndedWithoutRecovery(it) }
+            val now = nanos()
+            val ended = synchronized(this@ReadOutages) { leaveOutage(recovered = false, now = now) }
+            ended?.let(::logEnded)
         }
 
-        internal fun detach() {
+        internal fun settleIfOver(now: Long): Boolean {
+            if (!settleable || !failures.clearIfOver(now)) {
+                return false
+            }
+            reset()
+            return true
+        }
+
+        private fun reset() {
             activeOutage = null
+            settleable = false
             attempts = 0
+            announcedKeys.clear()
+            escalatedKeys.clear()
         }
 
         private fun recordFailure(
@@ -156,46 +199,52 @@ internal class ReadOutages(
             maxAttempts: Int,
             now: Long,
         ): FailureTransition {
-            var settledPrevious: EndedOutage? = null
-            var abandonedPrevious: EndedOutage? = null
+            var endedPrevious: EndedOutage? = null
             val previous = activeOutage
             if (previous != null) {
-                if (failures.clearIfOver(now)) {
-                    settledPrevious = removeFromOutage(previous, now)
-                    detach()
+                if (settleable && failures.clearIfOver(now)) {
+                    endedPrevious = removeFromOutage(previous, recovered = true, now = now)
+                    reset()
                 } else if (previous.key != key) {
-                    abandonedPrevious = removeFromOutage(previous, now)
-                    detach()
+                    endedPrevious = removeFromOutage(previous, recovered = false, now = now)
+                    activeOutage = null
                 }
             }
+            settleable = false
             failures.failed(failure, now)
             attempts++
             val outage = outages.getOrPut(key) { Outage(key, now) }
             val isFirst = outage.readers.isEmpty()
             outage.readers += this
-            outage.partitions += partition
             activeOutage = outage
             active = true
             val outcome = when {
-                !outage.escalated && attempts >= maxAttempts -> {
-                    outage.escalated = true
-                    FailureLog.Escalate(attempts, maxAttempts, outage.failingPartitions())
+                attempts >= maxAttempts && key !in escalatedKeys && outage.shouldEscalate(now, partition) -> {
+                    announcedKeys += key
+                    escalatedKeys += key
+                    val failing = outage.markEscalated(now)
+                    FailureLog.Escalate(attempts, maxAttempts, failing)
                 }
-                isFirst -> FailureLog.Started(attempts)
+                isFirst && announcedKeys.add(key) -> FailureLog.Started(attempts)
                 else -> FailureLog.Repeat(attempts)
             }
-            return FailureTransition(outcome, settledPrevious, abandonedPrevious)
+            return FailureTransition(outcome, endedPrevious)
         }
 
-        private fun leaveOutage(now: Long): EndedOutage? {
+        private fun leaveOutage(recovered: Boolean, now: Long): EndedOutage? {
             failures.succeeded()
             val previous = activeOutage ?: return null
-            detach()
-            return removeFromOutage(previous, now)
+            reset()
+            return removeFromOutage(previous, recovered, now)
         }
 
-        private fun removeFromOutage(outage: Outage, now: Long): EndedOutage? {
+        private fun removeFromOutage(outage: Outage, recovered: Boolean, now: Long): EndedOutage? {
             outage.readers.remove(this)
+            if (recovered) {
+                outage.recordRecovered(partition)
+            } else {
+                outage.recordAbandoned(partition)
+            }
             val ended = if (outage.readers.isEmpty()) {
                 outages.remove(outage.key)
                 outage.ended(now)
@@ -225,43 +274,91 @@ internal class ReadOutages(
                     "still retrying, every $backoff.$detail"
             }
             is FailureLog.Repeat -> logger.debug(failure.redacted()) {
-                "Failed to ${action()} in group ${group()} (attempt ${outcome.attempts}); retrying in $backoff."
+                "Failed to ${action()} in group ${group()} (attempt ${outcome.attempts}); " +
+                    "retrying in $backoff.$detail"
             }
         }
     }
 
-    private fun logRecovered(ended: EndedOutage) = logger.info {
-        "Reads of group ${group()} recovered for partitions ${ended.partitions} after ${ended.duration}."
-    }
-
-    private fun logEndedWithoutRecovery(ended: EndedOutage) = logger.debug {
-        "Read outage of group ${group()} ended without recovery for partitions ${ended.partitions} " +
-            "after ${ended.duration}."
+    private fun logEnded(ended: EndedOutage) {
+        if (ended.recovered.isNotEmpty()) {
+            val left = if (ended.abandoned.isEmpty()) {
+                ""
+            } else {
+                " (partitions ${ended.abandoned} left without recovery)"
+            }
+            logger.info {
+                "Reads of group ${group()} recovered for partitions ${ended.recovered} after ${ended.duration}$left."
+            }
+        } else {
+            logger.debug {
+                "Read outage of group ${group()} ended without recovery for partitions ${ended.abandoned} " +
+                    "after ${ended.duration}."
+            }
+        }
     }
 
     private sealed interface OutageKey {
         data object SourceUnavailable : OutageKey
 
-        data class PartitionDefect(val partition: Int, val failure: String) : OutageKey
+        data class PartitionDefect(val partition: Int, val role: String, val failure: String) : OutageKey
     }
 
     private class Outage(val key: OutageKey, val startedAt: Long) {
         val readers = LinkedHashSet<Reader>()
-        val partitions = TreeSet<Int>()
-        var escalated = false
+        private val recovered = TreeSet<Int>()
+        private val abandoned = TreeSet<Int>()
+        private var escalatedPartitions: Set<Int> = emptySet()
+        private var escalatedAt: Long = 0L
+
+        fun recordRecovered(partition: Int) {
+            recovered += partition
+            abandoned -= partition
+        }
+
+        fun recordAbandoned(partition: Int) {
+            if (partition !in recovered) {
+                abandoned += partition
+            }
+        }
 
         fun failingPartitions(): List<Int> = readers.mapTo(TreeSet()) { it.partition }.toList()
 
-        fun ended(now: Long): EndedOutage =
-            EndedOutage((now - startedAt).coerceAtLeast(0L).nanoseconds, partitions.toList())
+        fun shouldEscalate(now: Long, partition: Int): Boolean {
+            if (escalatedPartitions.isEmpty()) {
+                return true
+            }
+            if (partition in escalatedPartitions) {
+                return false
+            }
+            val currentSize = readers.mapTo(HashSet()) { it.partition }.size
+            return currentSize >= escalatedPartitions.size * 2 ||
+                now - escalatedAt >= ESCALATION_REPEAT_INTERVAL.inWholeNanoseconds
+        }
+
+        fun markEscalated(now: Long): List<Int> {
+            val failing = failingPartitions()
+            escalatedPartitions = failing.toSet()
+            escalatedAt = now
+            return failing
+        }
+
+        fun ended(now: Long): EndedOutage = EndedOutage(
+            duration = (now - startedAt).coerceAtLeast(0L).nanoseconds,
+            recovered = recovered.toList(),
+            abandoned = abandoned.toList(),
+        )
     }
 
-    private class EndedOutage(val duration: Duration, val partitions: List<Int>)
+    private class EndedOutage(
+        val duration: Duration,
+        val recovered: List<Int>,
+        val abandoned: List<Int>,
+    )
 
     private class FailureTransition(
         val outcome: FailureLog,
-        val settledPrevious: EndedOutage?,
-        val abandonedPrevious: EndedOutage?,
+        val endedPrevious: EndedOutage?,
     )
 
     private sealed interface FailureLog {
@@ -272,13 +369,16 @@ internal class ReadOutages(
         class Repeat(val attempts: Int) : FailureLog
     }
 
-    private companion object {
-        fun outageKey(partition: Int, failure: Exception): OutageKey = when (failure) {
+    companion object {
+        /** Minimum interval before an escalated outage repeats `ERROR` for newly failing partitions without doubling. */
+        val ESCALATION_REPEAT_INTERVAL: Duration = 5.minutes
+
+        private fun outageKey(partition: Int, role: String, failure: Exception): OutageKey = when (failure) {
             is StorageUnavailableException,
             is StorageTimeoutException,
             is TransportUnavailableException,
             -> OutageKey.SourceUnavailable
-            else -> OutageKey.PartitionDefect(partition, failure.javaClass.name)
+            else -> OutageKey.PartitionDefect(partition, role, failure.javaClass.name)
         }
 
         /**
@@ -286,7 +386,7 @@ internal class ReadOutages(
          * subscription names (never domain payload or driver messages), preserved because `redacted()` strips messages
          * while `operate/kafka.md` tells operators to act on these lines.
          */
-        fun operatorDetail(failure: Exception): String? = when (failure) {
+        private fun operatorDetail(failure: Exception): String? = when (failure) {
             is SourceGapException,
             is LeaderEpochRegressionException,
             is ForeignTopicRecordException,

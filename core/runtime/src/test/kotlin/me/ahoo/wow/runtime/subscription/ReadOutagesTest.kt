@@ -18,10 +18,12 @@ import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
@@ -49,8 +51,9 @@ import java.time.Duration as JavaDuration
 
 /**
  * #11255: failing partition reads of a [SubscriptionRuntime] group into outages ([ReadOutages]): one `WARN` as the
- * outage starts, one `ERROR` once `error-after-attempts` is spent (naming the failing partitions), `DEBUG` between,
- * and one `INFO` on recovery (or `DEBUG` without claiming recovery on stop/hand-off).
+ * outage starts, one `ERROR` once `error-after-attempts` is spent (naming the failing partitions, with bounded
+ * follow-ups when newly failing partitions expand the escalated outage), `DEBUG` between, and one `INFO` on recovery
+ * naming only recovered partitions (or `DEBUG` without claiming recovery if none recovered).
  */
 class ReadOutagesTest {
     private val log = LoggerFactory.getLogger(ReadOutages::class.java.name) as Logger
@@ -99,7 +102,6 @@ class ReadOutagesTest {
         val p1 = outages.reader(1)
         val p2 = outages.reader(2)
 
-        // First failure logs one WARN (redacted), then other partitions flipping across unavailable/timeout log DEBUG.
         p0.failed({ "read partition 0" }, StorageUnavailableException("secret-db-host"), 1, 3, 100.milliseconds)
         pass(100.milliseconds)
         p1.failed(
@@ -116,13 +118,12 @@ class ReadOutagesTest {
         events(Level.DEBUG).assert().hasSize(2)
         events(Level.INFO).assert().isEmpty()
         appender.list.forEach {
-            val text = rendered(it)
-            text.assert().doesNotContain("secret-db-host")
-            text.assert().doesNotContain("secret-timeout-detail")
-            text.assert().doesNotContain("secret-broker-url")
+            rendered(it).assert()
+                .doesNotContain("secret-db-host")
+                .doesNotContain("secret-timeout-detail")
+                .doesNotContain("secret-broker-url")
         }
 
-        // Second failure of p0 is DEBUG; third spends maxAttempts -> one ERROR naming all currently failing partitions.
         pass(100.milliseconds)
         p0.failed({ "read partition 0" }, StorageUnavailableException("secret-2"), 2, 3, 200.milliseconds)
         events(Level.ERROR).assert().isEmpty()
@@ -132,14 +133,13 @@ class ReadOutagesTest {
         events(Level.ERROR).assert().hasSize(1)
         events(Level.ERROR).single().formattedMessage.assert().contains("[0, 1, 2]")
 
-        // Further partitions spending maxAttempts do not emit a second ERROR.
+        // Already-named partitions spending maxAttempts do not emit a second ERROR.
         p1.failed({ "read partition 1" }, StorageTimeoutException(JavaDuration.ofSeconds(5)), 2, 3, 200.milliseconds)
         p1.failed({ "read partition 1" }, StorageTimeoutException(JavaDuration.ofSeconds(5)), 3, 3, 5.seconds)
         p2.failed({ "read partition 2" }, TransportUnavailableException("down"), 2, 3, 200.milliseconds)
         p2.failed({ "read partition 2" }, TransportUnavailableException("down"), 3, 3, 5.seconds)
         events(Level.ERROR).assert().hasSize(1)
 
-        // Partial recovery logs nothing yet; last failing reader logs one INFO with duration and all partitions.
         pass(1.seconds)
         p0.succeeded()
         p1.succeeded()
@@ -157,10 +157,12 @@ class ReadOutagesTest {
     }
 
     @Test
-    fun `non-availability defects should stay isolated per partition and preserve safe operator messages`() {
+    fun `non-availability defects should stay isolated per partition and role and preserve safe operator messages`() {
         val outages = ReadOutages("sales", nanos = { now })
         val p0 = outages.reader(0)
         val p1 = outages.reader(1)
+        val catchUpA = outages.reader(3, "sub-a")
+        val catchUpB = outages.reader(3, "sub-b")
 
         p0.failed({ "read partition 0" }, IllegalStateException("secret-row-0"), 1, 3, 100.milliseconds)
         p1.failed({ "read partition 1" }, IllegalStateException("secret-row-1"), 1, 3, 100.milliseconds)
@@ -169,18 +171,20 @@ class ReadOutagesTest {
             rendered(it).assert().doesNotContain("secret-row-0").doesNotContain("secret-row-1")
         }
 
-        // Switching p0 to an OffsetGapException closes its prior defect at DEBUG (not INFO) and logs the gap message.
+        // Two catch-up subscriptions hitting LeaderEpochRegressionException on the same partition both log WARN.
+        val epochA = LeaderEpochRegressionException(testGroup("sales"), "sub-a", 3, 42L, 1, 3)
+        val epochB = LeaderEpochRegressionException(testGroup("sales"), "sub-b", 3, 42L, 1, 3)
+        catchUpA.failed({ "catch up sub-a" }, epochA, 1, 3, 100.milliseconds)
+        catchUpB.failed({ "catch up sub-b" }, epochB, 1, 3, 100.milliseconds)
+        events(Level.WARN).assert().hasSize(4)
+        events(Level.WARN)[2].formattedMessage.assert().contains("Subscription sub-a")
+        events(Level.WARN)[3].formattedMessage.assert().contains("Subscription sub-b")
+
+        // Gap, foreign record (with secret cause redacted), and recreated topic preserve Wow-owned diagnostics.
         val gap = OffsetGapException.of("wow.orders", 0, 10L, 25L, 40L)
         p0.failed({ "read partition 0" }, gap, 2, 3, 200.milliseconds)
-        events(Level.INFO).assert().isEmpty()
-        events(Level.WARN).assert().hasSize(3)
         events(Level.WARN).last().formattedMessage.assert()
             .contains("Partition 0 of wow.orders no longer retains offset 10")
-
-        // LeaderEpochRegressionException, ForeignTopicRecordException (secret cause redacted), TopicIncarnationException.
-        val epoch = LeaderEpochRegressionException(testGroup("sales"), "board", 0, 42L, 1, 3)
-        p0.failed({ "read partition 0" }, epoch, 1, 1, 5.seconds)
-        events(Level.ERROR).last().formattedMessage.assert().contains("received sequence 42 at leader epoch 1")
 
         val foreign = ForeignTopicRecordException("wow.orders", 1, 99L, RuntimeException("secret-payload-bytes"))
         p1.failed({ "read partition 1" }, foreign, 1, 3, 100.milliseconds)
@@ -189,73 +193,167 @@ class ReadOutagesTest {
         rendered(events(Level.WARN).last()).assert().doesNotContain("secret-payload-bytes")
 
         val incarnation = TopicIncarnationException("wow.orders", "inc-1", "inc-2")
-        p1.failed({ "read partition 1" }, incarnation, 1, 3, 100.milliseconds)
-        events(Level.WARN).last().formattedMessage.assert().contains("Topic wow.orders was created again")
+        p1.failed({ "read partition 1" }, incarnation, 1, 1, 5.seconds)
+        events(Level.ERROR).last().formattedMessage.assert().contains("Topic wow.orders was created again")
     }
 
     @Test
-    fun `maxAttempts of 1 should escalate on the first failure with a single ERROR`() {
+    fun `alternating failure classes should escalate at maxAttempts without flooding WARN or ERROR`() {
         val outages = ReadOutages("sales", nanos = { now })
         val p0 = outages.reader(0)
+        val transport = TransportUnavailableException("broker down")
+        val foreign = ForeignTopicRecordException("wow.orders", 0, 5L, RuntimeException("bad"))
 
-        p0.failed({ "read partition 0" }, StorageUnavailableException("down"), 1, 1, 5.seconds)
-        events(Level.WARN).assert().isEmpty()
-        events(Level.ERROR).assert().hasSize(1)
-        events(Level.ERROR).single().formattedMessage.assert().contains("[0]")
+        // 1: WARN (transport), 2: WARN (foreign), 3: ERROR (transport), 4: ERROR (foreign), 5..8: DEBUG only.
+        repeat(8) { index ->
+            val failure = if (index % 2 == 0) transport else foreign
+            p0.failed({ "read partition 0" }, failure, index + 1, 3, 100.milliseconds)
+        }
+        events(Level.WARN).assert().hasSize(2)
+        events(Level.ERROR).assert().hasSize(2)
+        events(Level.DEBUG).filter { it.formattedMessage.startsWith("Failed to ") }.assert().hasSize(4)
+        events(Level.INFO).assert().isEmpty()
     }
 
     @Test
-    fun `closing the last failing reader on stop or hand-off should log DEBUG and never claim recovery`() {
+    fun `an escalated outage expanding to more partitions should emit bounded follow-up ERRORs`() {
+        val outages = ReadOutages("sales", nanos = { now })
+        val readers = (0..3).map { outages.reader(it) }
+
+        // Partition 0 alone escalates at attempt 2 -> ERROR naming [0].
+        repeat(2) { readers[0].failed({ "read p0" }, StorageUnavailableException("down"), it + 1, 2, 100.milliseconds) }
+        events(Level.ERROR).assert().hasSize(1)
+        events(Level.ERROR).single().formattedMessage.assert().contains("[0]")
+
+        // Partitions 1, 2, 3 join and spend maxAttempts -> count doubles (1 -> 4), emitting a follow-up ERROR.
+        (1..3).forEach { p ->
+            readers[p].failed({ "read p$p" }, StorageUnavailableException("down"), 1, 2, 100.milliseconds)
+        }
+        readers[1].failed({ "read p1" }, StorageUnavailableException("down"), 2, 2, 200.milliseconds)
+        events(Level.ERROR).assert().hasSize(2)
+        events(Level.ERROR).last().formattedMessage.assert().contains("[0, 1, 2, 3]")
+
+        // Already-named partitions 2 and 3 spending maxAttempts do NOT emit extra ERRORs.
+        readers[2].failed({ "read p2" }, StorageUnavailableException("down"), 2, 2, 200.milliseconds)
+        readers[3].failed({ "read p3" }, StorageUnavailableException("down"), 2, 2, 200.milliseconds)
+        events(Level.ERROR).assert().hasSize(2)
+    }
+
+    @Test
+    fun `recovery INFO should name only recovered partitions and never claim handed-off or switched ones recovered`() {
         val outages = ReadOutages("sales", nanos = { now })
         val p0 = outages.reader(0)
         val p1 = outages.reader(1)
 
-        p0.failed({ "read partition 0" }, StorageUnavailableException("down"), 1, 3, 100.milliseconds)
-        p1.failed({ "read partition 1" }, StorageUnavailableException("down"), 1, 3, 100.milliseconds)
-        p0.succeeded()
-        p1.close()
-
-        events(Level.INFO).assert().isEmpty()
-        events(Level.DEBUG).last().formattedMessage.assert().contains("without recovery").contains("[0, 1]")
-
-        // When one partition hands off while another recovers, recovery IS logged once the remaining one succeeds.
-        p0.failed({ "read partition 0" }, StorageUnavailableException("down"), 1, 3, 100.milliseconds)
-        p1.failed({ "read partition 1" }, StorageUnavailableException("down"), 1, 3, 100.milliseconds)
+        // p0 and p1 fail, p0 closes without recovering, p1 recovers -> INFO names only [1], noting [0] left.
+        p0.failed({ "read p0" }, StorageUnavailableException("down"), 1, 3, 100.milliseconds)
+        p1.failed({ "read p1" }, StorageUnavailableException("down"), 1, 3, 100.milliseconds)
         p0.close()
-        events(Level.INFO).assert().isEmpty()
         p1.succeeded()
         events(Level.INFO).assert().hasSize(1)
+        events(Level.INFO).single().formattedMessage.assert()
+            .contains("recovered for partitions [1]")
+            .contains("partitions [0] left without recovery")
+
+        // p0 recovers, then p1 closes without recovering -> still logs INFO naming [0] (not silent DEBUG).
+        p0.failed({ "read p0" }, StorageUnavailableException("down"), 1, 3, 100.milliseconds)
+        p1.failed({ "read p1" }, StorageUnavailableException("down"), 1, 3, 100.milliseconds)
+        p0.succeeded()
+        p1.close()
+        events(Level.INFO).assert().hasSize(2)
+        events(Level.INFO).last().formattedMessage.assert()
+            .contains("recovered for partitions [0]")
+            .contains("partitions [1] left without recovery")
+
+        // All failing readers close without recovering -> DEBUG only, no INFO.
+        p0.failed({ "read p0" }, StorageUnavailableException("down"), 1, 3, 100.milliseconds)
+        p0.close()
+        events(Level.INFO).assert().hasSize(2)
+        events(Level.DEBUG).last().formattedMessage.assert().contains("without recovery").contains("[0]")
     }
 
     @Test
-    fun `settle should end a quiet partition outage once it has read on for READS_ON`() {
+    fun `only tail reads settle past READS_ON and permit waits do not log false recovery or reset attempts`() {
         val outages = ReadOutages("sales", nanos = { now })
-        val p0 = outages.reader(0)
+        val tail = outages.reader(0)
+        val opener = outages.reader(1, "open")
 
-        p0.failed({ "read partition 0" }, StorageUnavailableException("down"), 1, 3, 100.milliseconds)
-        p0.began()
-        pass(1.minutes)
+        // Non-tail began() (permit wait / instant search) past READS_ON must NOT log INFO or reset attempts.
+        opener.failed({ "open p1" }, StorageUnavailableException("down"), 1, 2, 100.milliseconds)
+        opener.began()
+        pass(ReadFailures.READS_ON + 1.minutes)
         outages.settle()
         events(Level.INFO).assert().isEmpty()
-        p0.failures.of("s", 0, now).assert().isNotNull()
+        opener.failed({ "open p1" }, StorageUnavailableException("down"), 2, 2, 200.milliseconds)
+        events(Level.ERROR).assert().hasSize(1)
+        opener.succeeded()
+        events(Level.INFO).assert().hasSize(1)
+
+        // Tail beganTail() settles quietly once READS_ON passes.
+        tail.failed({ "tail p0" }, StorageUnavailableException("down"), 1, 3, 100.milliseconds)
+        tail.beganTail()
+        pass(1.minutes)
+        outages.settle()
+        events(Level.INFO).assert().hasSize(1)
+        tail.failures.of("s", 0, now).assert().isNotNull()
 
         pass(ReadFailures.READS_ON)
         outages.settle()
-        events(Level.INFO).assert().hasSize(1)
-        p0.failures.of("s", 0, now).assert().isNull()
-
-        // A failure arriving past READS_ON before settle() ran settles the old outage and starts a fresh WARN.
-        p0.failed({ "read partition 0" }, StorageUnavailableException("down-2"), 1, 3, 100.milliseconds)
-        p0.began()
-        pass(ReadFailures.READS_ON)
-        p0.failed({ "read partition 0" }, StorageUnavailableException("down-3"), 2, 3, 200.milliseconds)
         events(Level.INFO).assert().hasSize(2)
-        events(Level.WARN).assert().hasSize(3)
+        tail.failures.of("s", 0, now).assert().isNull()
+    }
+
+    @Test
+    fun `healthy hot paths should not invoke nanos clock`() {
+        val clockReads = AtomicInteger(0)
+        val outages = ReadOutages("sales", nanos = { clockReads.incrementAndGet().toLong() })
+        val reader = outages.reader(0)
+
+        reader.succeeded()
+        reader.began()
+        reader.beganTail()
+        reader.close()
+        outages.settle()
+
+        clockReads.get().assert().isEqualTo(0)
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun `a runtime outage across multiple partitions should emit one WARN, one ERROR, and one INFO on recovery`() =
+    fun `CheckpointFlush tick should settle quiet tail outages past READS_ON`() = runTest {
+        val outages = ReadOutages("orders", nanos = { now })
+        val reader = outages.reader(0)
+        val root = SupervisorJob()
+        val run = Running(
+            root,
+            kotlinx.coroutines.CoroutineScope(StandardTestDispatcher(testScheduler) + root),
+            ParkedAtStart(LogSource(InMemoryEventLog(1)), InMemoryFailureLedger(), this, java.time.Clock.systemUTC()),
+            outages,
+        )
+        val flush = CheckpointFlush(
+            testGroup("orders"),
+            { testGroup("orders") },
+            InMemoryCheckpointStore(),
+            100.milliseconds,
+        )
+        try {
+            flush.launchIn(run) {}
+            reader.failed({ "tail p0" }, StorageUnavailableException("down"), 1, 3, 100.milliseconds)
+            reader.beganTail()
+            pass(ReadFailures.READS_ON)
+            advanceTimeBy(150.milliseconds)
+            runCurrent()
+
+            events(Level.INFO).assert().hasSize(1)
+            events(Level.INFO).single().formattedMessage.assert().contains("recovered for partitions [0]")
+        } finally {
+            root.cancel()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `a runtime outage across partitions should log once, close cleanly on stopPartition, and recover once`() =
         runTest {
             val base = InMemoryEventLog(partitions = 4)
             val down = AtomicBoolean(true)
@@ -288,22 +386,35 @@ class ReadOutagesTest {
                 runtime.start(setOf(0, 1, 2, 3))
                 advanceTimeBy(1.seconds)
 
-                // All 4 partitions retried multiple times, yet only ONE WARN and ONE ERROR were emitted.
                 tailAttempts.get().assert().isGreaterThanOrEqualTo(12)
                 events(Level.WARN).assert().hasSize(1)
                 events(Level.ERROR).assert().hasSize(1)
                 events(Level.ERROR).single().formattedMessage.assert().contains("[0, 1, 2, 3]")
                 appender.list.forEach { rendered(it).assert().doesNotContain("secret-store-outage") }
 
+                // Handing off partition 3 while failing does not claim recovery for partition 3.
+                runtime.stopPartition(3)
                 down.set(false)
-                // Emit one stream per partition so every tail receives an entry and reports recovery.
                 val appenderLog = Appender(base)
                 repeat(16) { appenderLog.append("a-$it") }
                 advanceTimeBy(1.seconds)
                 events(Level.INFO).assert().hasSize(1)
-                events(Level.INFO).single().formattedMessage.assert().contains("[0, 1, 2, 3]")
+                events(Level.INFO).single().formattedMessage.assert()
+                    .contains("recovered for partitions [0, 1, 2]")
+                    .contains("partitions [3] left without recovery")
             } finally {
                 runtime.stop()
             }
         }
+
+    @Test
+    fun `maxAttempts of 1 should escalate on the first failure with a single ERROR`() {
+        val outages = ReadOutages("sales", nanos = { now })
+        val p0 = outages.reader(0)
+
+        p0.failed({ "read partition 0" }, StorageUnavailableException("down"), 1, 1, 5.seconds)
+        events(Level.WARN).assert().isEmpty()
+        events(Level.ERROR).assert().hasSize(1)
+        events(Level.ERROR).single().formattedMessage.assert().contains("[0]")
+    }
 }

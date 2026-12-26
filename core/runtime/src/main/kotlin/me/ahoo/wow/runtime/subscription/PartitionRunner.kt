@@ -175,7 +175,7 @@ internal class PartitionRunner(
             opened.await()
             headed.await()
             retryForever(options.readRetry, { "read the shared tail of partition $partition" }, log = tailReader) {
-                tailReader.began()
+                tailReader.beganTail()
                 val from = lock.withLock { head.readPosition() }
                 source.tail(partition, from).collect {
                     fanOut(it)
@@ -408,7 +408,7 @@ internal class PartitionRunner(
         workers.filter { it.subscription.externalSink == null }.ifEmpty { workers }
 
     private fun catchUp(worker: SubscriptionWorker, place: (suspend () -> Unit)? = null) {
-        val reader = outages.reader(partition)
+        val reader = outages.reader(partition, worker.subscription.name)
         catchUpFailures[worker] = reader.failures
         var placed = place == null
         readers.launchWorker("catch-up of ${worker.subscription.name} in partition $partition") {
@@ -426,11 +426,13 @@ internal class PartitionRunner(
                         placed = true
                     }
                     uncheckedHistoryOf(worker)?.let {
+                        // Do not hold a log/checkpoint outage open while SinkHistory waits on its own destination.
+                        reader.succeeded()
                         it.awaitChecked(partition, options.readRetry)
                         reader.succeeded()
                     }
                     if (!tryJoin(worker)) {
-                        reader.began()
+                        reader.beganTail()
                         source.tail(partition, worker.readPosition())
                             .takeWhile { entry ->
                                 worker.accept(entry)
