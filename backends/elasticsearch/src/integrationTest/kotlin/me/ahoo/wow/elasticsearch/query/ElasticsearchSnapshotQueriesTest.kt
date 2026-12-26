@@ -284,6 +284,98 @@ class ElasticsearchSnapshotQueriesTest {
         ).list.size.assert().isEqualTo(1)
     }
 
+    @Test
+    @Suppress("LongMethod")
+    fun `mismatched search_after value on date, boolean, or metadata field is refused as invalid cursor`(): Unit =
+        runBlocking {
+            val decl = querySchema {
+                field("state.happenedAt") {
+                    types(QueryValueType.STRING)
+                    semantic(me.ahoo.wow.query.schema.Temporal.Date)
+                }
+                field("state.active") { types(QueryValueType.BOOLEAN) }
+            }
+            val queries = queries()
+            queries.indexes.prepare(type)
+            queries.indexes.manage(type, QueryIndexPlan.of(schema(queries(Ddl.NONE), decl), emptyList()))
+            store.save(snapshot("a", """{"happenedAt":"2025-01-01T00:00:00Z","active":true}"""))
+            store.save(snapshot("b", """{"happenedAt":"2025-01-02T00:00:00Z","active":false}"""))
+            val schema = schema(queries, decl)
+            ElasticsearchFixture.client.indices().refresh { it.index(index) }.get()
+            val backend = queries.binding(type).backend
+
+            fun replaceSlot0(token: String, mutate: (tools.jackson.databind.node.ArrayNode) -> Unit): String {
+                val bytes = java.util.Base64.getUrlDecoder().decode(token)
+                val header = bytes.copyOf(17)
+                val arr = me.ahoo.wow.spi.json.WowJson.mapper.readTree(bytes.copyOfRange(17, bytes.size))
+                    as tools.jackson.databind.node.ArrayNode
+                mutate(arr)
+                return java.util.Base64.getUrlEncoder().withoutPadding()
+                    .encodeToString(header + me.ahoo.wow.spi.json.WowJson.mapper.writeValueAsBytes(arr))
+            }
+
+            val byDate = listOf(
+                me.ahoo.wow.api.query.Sort(QueryField("state.happenedAt"), me.ahoo.wow.api.query.Sort.Direction.ASC),
+            )
+            val dateFirstQuery = me.ahoo.wow.api.query.CursorQuery(MatchAllFilter, sort = byDate, size = 1)
+            val dateToken = checkNotNull(
+                backend.cursor(QueryAdmission.Trusted.cursor(dateFirstQuery, schema)).nextCursor,
+            )
+            backend.cursor(
+                QueryAdmission.Trusted.cursor(
+                    me.ahoo.wow.api.query.CursorQuery(MatchAllFilter, sort = byDate, size = 1, cursor = dateToken),
+                    schema,
+                ),
+            ).list.map { it.path("aggregateId").stringValue() }.assert().containsExactly("b")
+
+            val byBool = listOf(
+                me.ahoo.wow.api.query.Sort(QueryField("state.active"), me.ahoo.wow.api.query.Sort.Direction.ASC),
+            )
+            val boolFirstQuery = me.ahoo.wow.api.query.CursorQuery(MatchAllFilter, sort = byBool, size = 1)
+            val boolToken = checkNotNull(
+                backend.cursor(QueryAdmission.Trusted.cursor(boolFirstQuery, schema)).nextCursor,
+            )
+            backend.cursor(
+                QueryAdmission.Trusted.cursor(
+                    me.ahoo.wow.api.query.CursorQuery(MatchAllFilter, sort = byBool, size = 1, cursor = boolToken),
+                    schema,
+                ),
+            ).list.map { it.path("aggregateId").stringValue() }.assert().containsExactly("a")
+
+            val byVersion = listOf(
+                me.ahoo.wow.api.query.Sort(QueryField("version"), me.ahoo.wow.api.query.Sort.Direction.ASC),
+            )
+            val versionToken = checkNotNull(
+                backend.cursor(
+                    QueryAdmission.Trusted.cursor(
+                        me.ahoo.wow.api.query.CursorQuery(MatchAllFilter, sort = byVersion, size = 1),
+                        schema,
+                    ),
+                ).nextCursor,
+            )
+
+            listOf(
+                "date-str" to (byDate to replaceSlot0(dateToken) { it.set(0, "not-a-date") }),
+                "date-null" to (byDate to replaceSlot0(dateToken) { it.setNull(0) }),
+                "bool-str" to (byBool to replaceSlot0(boolToken) { it.set(0, "not-a-bool") }),
+                "bool-null" to (byBool to replaceSlot0(boolToken) { it.setNull(0) }),
+                "version-null" to (byVersion to replaceSlot0(versionToken) { it.setNull(0) }),
+            ).forEach { (label, pair) ->
+                val (sort, bad) = pair
+                val error = runCatching {
+                    backend.cursor(
+                        QueryAdmission.Trusted.cursor(
+                            me.ahoo.wow.api.query.CursorQuery(MatchAllFilter, sort = sort, size = 1, cursor = bad),
+                            schema,
+                        ),
+                    )
+                }.exceptionOrNull()
+                (error as? me.ahoo.wow.query.error.QueryRequestException)?.violation.assert()
+                    .describedAs("mismatched $label (error=$error)")
+                    .isEqualTo(me.ahoo.wow.query.schema.QueryViolation.InvalidCursor)
+            }
+        }
+
     private companion object {
         const val REINDEX_ATTEMPTS = 50
         const val REINDEX_WAIT = 100L

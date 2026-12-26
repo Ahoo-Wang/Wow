@@ -33,6 +33,7 @@ import me.ahoo.wow.postgres.autoCommitted
 import me.ahoo.wow.postgres.inReadTransaction
 import me.ahoo.wow.postgres.jdbcRead
 import me.ahoo.wow.postgres.query.PostgresFilterCompiler.Companion.FALSE
+import me.ahoo.wow.postgres.query.PostgresFilterCompiler.Companion.holdsNul
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.backend.BackendPage
 import me.ahoo.wow.query.backend.CachedQueryBindings
@@ -41,12 +42,15 @@ import me.ahoo.wow.query.backend.CursorPositionCodec
 import me.ahoo.wow.query.backend.GroupWindow
 import me.ahoo.wow.query.backend.KeysetPlan
 import me.ahoo.wow.query.backend.PageWindow
+import me.ahoo.wow.query.backend.PageWindows
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.dataset.DatasetFloatPlan
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetSources
 import me.ahoo.wow.query.error.QueryExecutionException
+import me.ahoo.wow.query.schema.QuerySchemaValidationException
+import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.spi.StorageTimeoutException
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.VirtualThreads
@@ -199,7 +203,7 @@ internal class PostgresDatasetQueryBackend(
     }
 
     override suspend fun page(query: AdmittedQuery<Queryable<*>>, window: PageWindow): BackendPage {
-        if (window is PageWindow.Offset) DatasetFloatPlan.requireOffsetWindow(window, options.maxOffsetWindow)
+        if (window is PageWindow.Offset) PageWindows.requireOffsetWindow(window, options.maxOffsetWindow)
         val table = table()
         val select = Select(query, table)
         return when (window) {
@@ -461,10 +465,18 @@ internal class PostgresDatasetQueryBackend(
             }
         }
 
-        private fun bindPosition(column: PostgresDatasetColumn, value: Any): String = if (column.temporal) {
-            parameters.bind(PostgresDatasetTimes.parameterOf(value))
-        } else {
-            filters.bindScalar(column, value)
+        private fun bindPosition(column: PostgresDatasetColumn, value: Any): String {
+            if (column.temporal) return parameters.bind(PostgresDatasetTimes.parameterOf(value))
+            if (column.family == PostgresDatasetTypeFamily.STRING && value is String && value.holdsNul()) {
+                throw QueryViolation.InvalidCursor.rejection()
+            }
+            return runCatching { filters.bindScalar(column, value) }.getOrElse { error ->
+                throw when (error) {
+                    is QuerySchemaValidationException, is QueryExecutionException ->
+                        QueryViolation.InvalidCursor.rejection()
+                    else -> error
+                }
+            }
         }
 
         private fun selectedColumns(projection: Projection): List<String> {

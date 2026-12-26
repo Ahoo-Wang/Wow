@@ -18,6 +18,7 @@ import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.admission.QueryBudget
 import me.ahoo.wow.query.backend.BackendPage
 import me.ahoo.wow.query.backend.CachedQueryBindings
+import me.ahoo.wow.query.backend.CursorKey
 import me.ahoo.wow.query.backend.CursorPosition
 import me.ahoo.wow.query.backend.CursorPositionCodec
 import me.ahoo.wow.query.backend.GroupWindow
@@ -134,6 +135,7 @@ class QueryApiTiersTest {
             BackendPage::class.java,
             AdmittedQuery::class.java,
             ResolvedField::class.java,
+            CursorKey::class.java,
             CursorPosition::class.java,
             CursorPositionCodec::class.java,
             QueryBindings::class.java,

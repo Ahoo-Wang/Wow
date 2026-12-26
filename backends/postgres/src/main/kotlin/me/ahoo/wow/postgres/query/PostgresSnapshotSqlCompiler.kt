@@ -20,6 +20,7 @@ import me.ahoo.wow.api.query.Queryable
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.backend.CursorPosition
+import me.ahoo.wow.query.backend.KeysetPlan
 import me.ahoo.wow.query.backend.PageWindow
 import me.ahoo.wow.query.backend.tieBreakerDirection
 import me.ahoo.wow.query.schema.QueryViolation
@@ -227,7 +228,7 @@ internal class PostgresSnapshotSqlCompiler(
         return index.takeIf { it >= 0 && sort.size > 1 && position.values[it] == tenant }
     }
 
-    /** The rows after [after] in [sort], the expanded row comparison that honors each key's direction and nulls. */
+    /** The rows after [after] in [sort], printed from [KeysetPlan] honoring each key's direction and nulls. */
     private fun expanded(
         parameters: SqlParameters,
         sort: List<Sort>,
@@ -236,34 +237,31 @@ internal class PostgresSnapshotSqlCompiler(
         after: CursorPosition,
     ): String {
         val values = after.values
-        // Nothing sorts after a NULL descending (nulls last), so that field contributes no term.
-        val terms = sort.indices.filterNot { sort[it].direction == Sort.Direction.DESC && values[it] == null }
-            .map { index ->
-                val ties = (0 until index).map { tie ->
-                    val (tied, tiedType) = keys[tie]
-                    values[tie]?.let { "$tied = ${parameters.bind(position(tiedType, it))}" } ?: "$tied IS NULL"
-                }
-                val (value, type) = keys[index]
-                (ties + later(parameters, value, type, sort[index].direction, notNull[index], values[index]))
-                    .joinToString(" AND ", "(", ")")
+        if (values.size != sort.size) throw QueryViolation.InvalidCursor.rejection()
+        notNull.indices.forEach { index ->
+            if (notNull[index] && values[index] == null) throw QueryViolation.InvalidCursor.rejection()
+        }
+        val plan = KeysetPlan.of(
+            sort.indices.map { KeysetPlan.Key(sort[it].direction, mayHoldNull = !notNull[it]) },
+            values,
+        )
+        if (plan.branches.isEmpty()) return PostgresFilterCompiler.FALSE
+        return plan.branches.joinToString(" OR ", "(", ")") { branch ->
+            val ties = branch.ties.map { tie ->
+                val (tied, tiedType) = keys[tie.key]
+                if (tie.isNull) "$tied IS NULL" else "$tied = ${parameters.bind(position(tiedType, values[tie.key]!!))}"
             }
-        return if (terms.isEmpty()) PostgresFilterCompiler.FALSE else terms.joinToString(" OR ", "(", ")")
-    }
-
-    /** The values of [value] after [position] in [direction]; a `NULL` sorts first ascending. */
-    private fun later(
-        parameters: SqlParameters,
-        value: String,
-        type: PostgresQueryType,
-        direction: Sort.Direction,
-        notNull: Boolean,
-        position: Any?,
-    ): String = when {
-        position == null -> "$value IS NOT NULL"
-        direction == Sort.Direction.ASC -> "$value > ${parameters.bind(position(type, position))}"
-        // A NULL sorts last descending, after every value, unless the column holds none.
-        notNull -> "$value < ${parameters.bind(position(type, position))}"
-        else -> "($value < ${parameters.bind(position(type, position))} OR $value IS NULL)"
+            val step = when (val s = branch.step) {
+                is KeysetPlan.Step.NotNull -> "${keys[s.key].first} IS NOT NULL"
+                is KeysetPlan.Step.After -> {
+                    val (col, type) = keys[s.key]
+                    val bound = parameters.bind(position(type, values[s.key]!!))
+                    val op = if (sort[s.key].direction == Sort.Direction.ASC) ">" else "<"
+                    if (s.orNull) "($col $op $bound OR $col IS NULL)" else "$col $op $bound"
+                }
+            }
+            (ties + step).joinToString(" AND ", "(", ")")
+        }
     }
 
     companion object {

@@ -61,6 +61,7 @@ import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.SpaceIdFilter
 import me.ahoo.wow.api.query.StartsWithFilter
 import me.ahoo.wow.api.query.TenantIdFilter
+import me.ahoo.wow.query.backend.PageWindows
 import me.ahoo.wow.query.backend.cursor
 import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.backend.paged
@@ -72,6 +73,9 @@ import me.ahoo.wow.query.filter.requiredCapability
 import me.ahoo.wow.query.filter.withPredicateField
 import me.ahoo.wow.query.policy.requireAggregatable
 import me.ahoo.wow.query.policy.requireComparable
+import me.ahoo.wow.query.resolve.SystemOperands.hasUnpairedSurrogate
+import me.ahoo.wow.query.resolve.SystemOperands.holdsUnpairedSurrogate
+import me.ahoo.wow.query.resolve.SystemOperands.systemValues
 import me.ahoo.wow.query.schema.BuiltInQueryModelProfile
 import me.ahoo.wow.query.schema.EventsQueryModelProfile
 import me.ahoo.wow.query.schema.QueryCapability
@@ -89,7 +93,6 @@ import me.ahoo.wow.query.schema.systemField
 import me.ahoo.wow.query.schema.temporal
 import me.ahoo.wow.query.spec.ValueRule
 import me.ahoo.wow.query.spec.spec
-import tools.jackson.databind.JsonNode
 import java.time.Instant
 import java.util.IdentityHashMap
 
@@ -166,12 +169,11 @@ internal class QueryResolver(
             query.pagination,
             query.total,
         )
-        schema.storage.paging.maxOffsetWindow?.let { max ->
-            val window = query.pagination.index.toLong() * query.pagination.size
-            requireValid(window <= max) {
-                QueryViolation.SizeOutOfRange("Storage", "page window", window, null, max.toLong(), PAGINATION)
-            }
-        }
+        PageWindows.requirePageWindow(
+            query.pagination.index,
+            query.pagination.size,
+            schema.storage.paging.maxOffsetWindow,
+        )
         return paged
     }
 
@@ -302,8 +304,10 @@ internal class QueryResolver(
         requireValid(systemValues(original).none { it.hasUnpairedSurrogate() }) {
             QueryViolation.ValueMismatch(reference.logical)
         }
-        fields[fresh] = bind(reference, at.scope, reference.capability)
-        return fresh
+        val coerced = SystemOperands.coerce(fresh, reference.definition.value, reference.logical)
+        if (coerced === MatchNoneFilter) return MatchNoneFilter
+        fields[coerced] = bind(reference, at.scope, reference.capability)
+        return coerced
     }
 
     private fun search(expression: SearchFilter, at: At): FilterExpression {
@@ -529,42 +533,6 @@ internal class QueryResolver(
             }
         }
         requireValid(texts.none(::holdsUnpairedSurrogate)) { QueryViolation.ValueMismatch(field) }
-    }
-
-    /** The texts a system-field filter compares its column with, which [requireWellFormedText] reads for a field's. */
-    private fun systemValues(filter: FilterExpression): List<String> = when (filter) {
-        is IdFilter -> listOf(filter.value)
-        is IdsFilter -> filter.values
-        is AggregateIdFilter -> listOf(filter.value)
-        is AggregateIdsFilter -> filter.values
-        is TenantIdFilter -> listOf(filter.value)
-        is OwnerIdFilter -> listOf(filter.value)
-        is SpaceIdFilter -> listOf(filter.value)
-        else -> emptyList()
-    }
-
-    private fun holdsUnpairedSurrogate(value: Any?): Boolean = when (value) {
-        is String -> value.hasUnpairedSurrogate()
-        is JsonNode -> when {
-            value.isString -> value.stringValue().hasUnpairedSurrogate()
-            value.isContainer -> value.values().any(::holdsUnpairedSurrogate)
-            else -> false
-        }
-        else -> false
-    }
-
-    private fun String.hasUnpairedSurrogate(): Boolean {
-        var index = 0
-        while (index < length) {
-            val char = this[index]
-            when {
-                Character.isHighSurrogate(char) && index + 1 < length && Character.isLowSurrogate(this[index + 1]) ->
-                    index += 2
-                Character.isSurrogate(char) -> return true
-                else -> index++
-            }
-        }
-        return false
     }
 
     private fun equalityValues(value: Any?): Iterable<Any?>? {

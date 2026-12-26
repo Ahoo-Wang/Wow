@@ -131,6 +131,42 @@ class ElasticsearchFailuresTest {
         ).forEach { ElasticsearchFailures.isFieldLimit(it).assert().isFalse() }
     }
 
+    @Test
+    fun `only a 400 failure naming search_after is recognized as an invalid cursor`() {
+        fun searchError(status: Int, rootType: String, rootReason: String): ElasticsearchException =
+            ElasticsearchException(
+                "search",
+                ErrorResponse.of { response ->
+                    response.status(status).error { error ->
+                        error.type("search_phase_execution_exception")
+                            .reason("all shards failed")
+                            .rootCause(ErrorCause.of { root -> root.type(rootType).reason(rootReason) })
+                    }
+                },
+            )
+        val direct = ElasticsearchException(
+            "search",
+            ErrorResponse.of { response ->
+                response.status(400).error { error ->
+                    error.type("parsing_exception").reason("failed to parse [search_after] value")
+                }
+            },
+        )
+        val rootCause = searchError(400, "illegal_argument_exception", "search_after has [2] values, expected [3]")
+        val unrelated = searchError(400, "illegal_argument_exception", "Result window is too large")
+        val tooMany = searchError(
+            400,
+            "illegal_argument_exception",
+            "failed to create query: maxClauseCount is set to 1024",
+        )
+        val notFound = searchError(404, "index_not_found_exception", "no such index")
+        ElasticsearchFailures.isInvalidSearchAfter(direct).assert().isTrue()
+        ElasticsearchFailures.isInvalidSearchAfter(rootCause).assert().isTrue()
+        ElasticsearchFailures.isInvalidSearchAfter(unrelated).assert().isFalse()
+        ElasticsearchFailures.isInvalidSearchAfter(tooMany).assert().isFalse()
+        ElasticsearchFailures.isInvalidSearchAfter(notFound).assert().isFalse()
+    }
+
     private fun refusedMapping(
         reason: String?,
         status: Int = 400,

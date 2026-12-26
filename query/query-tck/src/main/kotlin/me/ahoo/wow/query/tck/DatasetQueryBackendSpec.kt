@@ -89,7 +89,7 @@ import kotlin.math.sqrt
  * holds the gateway case and the tables.
  */
 @WowSpi
-abstract class DatasetQueryBackendSpec : DatasetMatrixCases() {
+abstract class DatasetQueryBackendSpec : DatasetKeyCases() {
     @Test
     fun `the gateway restricts every query to the caller's tenant column`() = blocking {
         val datasets = QueryDatasets(listOf(orders.dataset))

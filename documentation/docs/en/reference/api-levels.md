@@ -206,6 +206,7 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.query.backend.paged` | fun | `wow-query` |
 | `me.ahoo.wow.query.backend.cursor` | fun | `wow-query` |
 | `me.ahoo.wow.query.backend.aggregate` | fun | `wow-query` |
+| `me.ahoo.wow.query.backend.CursorKey` | class | `wow-query` |
 | `me.ahoo.wow.query.backend.CursorPosition` | class | `wow-query` |
 | `me.ahoo.wow.query.backend.CursorPositionCodec` | interface | `wow-query` |
 | `me.ahoo.wow.query.backend.QueryBackendBinding` | class | `wow-query` |
@@ -316,6 +317,7 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.query.tck.DatasetAccessSpec` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.DatasetAggregationCases` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.DatasetDateBucketCases` | class | `wow-query-tck` |
+| `me.ahoo.wow.query.tck.DatasetKeyCases` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.DatasetMatrixCases` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.DatasetQueryBackendSpec` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.DatasetQueryFixtures` | class | `wow-query-tck` |

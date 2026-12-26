@@ -49,6 +49,7 @@ import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.error.checkExecution
 import me.ahoo.wow.query.schema.QuerySchemaUnavailableException
+import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.node.ObjectNode
 import java.time.Duration
@@ -149,14 +150,23 @@ internal class ElasticsearchQueryBackend(
         val queryable = query.query
         val sort = ElasticsearchSortCompiler.compileCursor(queryable.sort, query)
 
-        @Suppress("UNCHECKED_CAST")
-        val after = window.after?.values as List<FieldValue>?
+        val after = window.after?.values?.map { value -> value?.let { it as FieldValue } ?: FieldValue.NULL }
+        var userCursor = after != null
         val (rows, positions) = searchPages(window.limit, window.limit, after.orEmpty()) { size, searchAfter ->
+            val withUserCursor = userCursor
+            userCursor = false
             val request = searchRequest(query, queryable, sort) {
                 it.size(size).trackTotalHits { trackHits -> trackHits.enabled(false) }
                 if (searchAfter.isEmpty()) it else it.searchAfter(searchAfter)
             }
-            search(request, query.timeout)
+            try {
+                search(request, query.timeout)
+            } catch (failure: ElasticsearchException) {
+                if (withUserCursor && ElasticsearchFailures.isInvalidSearchAfter(failure)) {
+                    throw QueryViolation.InvalidCursor.rejection()
+                }
+                throw failure
+            }
         }.map {
             checkExecution(it.sort().size == queryable.sort.size) {
                 "Elasticsearch hit sort values must match the sort."

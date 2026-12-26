@@ -129,9 +129,39 @@ class InMemoryExactValuesTest {
             if (page.rows.isEmpty()) return@repeat
             seen += page.rows.single().path("id").stringValue()
             val position = page.positions!!.single()
-            after = backend.cursorPositions.decode(backend.cursorPositions.encode(position), position.values.size)
+            val cursorKeys = listOf(
+                me.ahoo.wow.query.backend.CursorKey(setOf(QueryValueType.STRING), Temporal.Date, mayHoldNull = true),
+                me.ahoo.wow.query.backend.CursorKey(setOf(QueryValueType.STRING), null, mayHoldNull = true),
+                me.ahoo.wow.query.backend.CursorKey(setOf(QueryValueType.STRING), null, mayHoldNull = true),
+            ).take(position.values.size)
+            after = backend.cursorPositions.decode(backend.cursorPositions.encode(position), cursorKeys)
         }
         seen.assert().containsExactly("earlier", "offset", "later")
+        // Unreadable date text, wrong scalar type, or mismatched arity in a Temporal.Date cursor position is refused.
+        val badDate = me.ahoo.wow.query.backend.CursorPosition(
+            listOf("not-a-date") + List(cursor.query.sort.size - 1) { "t1" },
+        )
+        val numericDate = me.ahoo.wow.query.backend.CursorPosition(
+            listOf(123L) + List(cursor.query.sort.size - 1) { "t1" },
+        )
+        listOf(badDate, numericDate, me.ahoo.wow.query.backend.CursorPosition(emptyList())).forEach { bad ->
+            org.junit.jupiter.api.assertThrows<me.ahoo.wow.query.error.QueryRequestException> {
+                backend.page(cursor, PageWindow.Keyset(bad, 1))
+            }.violation.assert().isEqualTo(me.ahoo.wow.query.schema.QueryViolation.InvalidCursor)
+        }
+        // A null position on a nullable Temporal.Date column still resumes cleanly.
+        val nullDate = me.ahoo.wow.query.backend.CursorPosition(
+            listOf(null) + List(cursor.query.sort.size - 1) { "t1" },
+        )
+        backend.page(cursor, PageWindow.Keyset(nullDate, 1)).rows.assert().hasSize(1)
+
+        // A stored unreadable date text fails on cursor issue instead of issuing an un-resumable token.
+        val (badSchema, badBackend) = target(listOf(row("bad") { put("at", "soon") }))
+        val badQuery = CursorQuery(MatchAllFilter, sort = ascending, size = 1)
+        val badCursor = QueryAdmission.Trusted.cursor(badQuery, badSchema)
+        org.junit.jupiter.api.assertThrows<me.ahoo.wow.query.error.QueryExecutionException> {
+            badBackend.page(badCursor, PageWindow.Keyset(null, 1))
+        }.message.assert().contains("at")
     }
 
     @Test

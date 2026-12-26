@@ -147,4 +147,11 @@ internal fun JsonNode.instant(temporal: Temporal?): Instant? = when {
     else -> null
 }
 
+/** Canonical string representation of a string or integral system key value; `null` for any other JSON kind. */
+internal fun JsonNode.systemKeyText(): String? = when {
+    isString -> stringValue()
+    isIntegralNumber -> bigIntegerValue().toString()
+    else -> null
+}
+
 private fun JsonNode.longOrNull(): Long? = if (canConvertToLong()) longValue() else null

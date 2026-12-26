@@ -235,21 +235,29 @@ class PostgresQueryPartsTest {
     }
 
     @Test
-    fun `nothing sorts after a null descending`() {
-        // Every field of the effective sort, the snapshot's unique key (tenant, aggregate id) included, descends.
+    fun `a null position on a proven NOT NULL sort key is refused as invalid cursor`() {
         val sort = listOf(
             Sort(QueryField("aggregateId"), Sort.Direction.DESC),
             Sort(QueryField("tenantId"), Sort.Direction.DESC),
         )
         val admitted = QueryAdmission.Trusted.cursor(
             CursorQuery(MatchAllFilter, sort = sort, size = 1),
-            QueryTestSchemas.SCHEMA
+            QueryTestSchemas.SCHEMA,
         )
-        PostgresSnapshotSqlCompiler(QueryTestSchemas.TABLE)
-            .keyset(
-                admitted,
-                PageWindow.Keyset(CursorPosition(listOf(null, null)), 2)
-            ).first.sql.assert().contains("WHERE TRUE AND FALSE ORDER BY")
+        org.junit.jupiter.api.assertThrows<me.ahoo.wow.query.error.QueryRequestException> {
+            PostgresSnapshotSqlCompiler(QueryTestSchemas.TABLE)
+                .keyset(admitted, PageWindow.Keyset(CursorPosition(listOf(null, null)), 2))
+        }.violation.assert().isEqualTo(me.ahoo.wow.query.schema.QueryViolation.InvalidCursor)
+
+        // A null position on a proven NOT NULL non-unique column (such as `version`) is also rejected as InvalidCursor.
+        val byVersion = QueryAdmission.Trusted.cursor(
+            CursorQuery(MatchAllFilter, sort = listOf(Sort(QueryField("version"), Sort.Direction.ASC)), size = 1),
+            QueryTestSchemas.SCHEMA,
+        )
+        org.junit.jupiter.api.assertThrows<me.ahoo.wow.query.error.QueryRequestException> {
+            PostgresSnapshotSqlCompiler(QueryTestSchemas.TABLE)
+                .keyset(byVersion, PageWindow.Keyset(CursorPosition(listOf(null, "t1", "a1")), 2))
+        }.violation.assert().isEqualTo(me.ahoo.wow.query.schema.QueryViolation.InvalidCursor)
     }
 
     @Test

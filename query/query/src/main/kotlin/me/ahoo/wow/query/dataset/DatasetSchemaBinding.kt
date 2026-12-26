@@ -77,7 +77,8 @@ object DatasetSchemaBinding {
         nullableLabel: String = "nullable",
         extraCheck: (String, DatasetColumnSpec) -> Unit = { _, _ -> },
     ): Map<QueryPathTemplate, QueryValueBindings> {
-        val keys = dataset.scope.fields + listOfNotNull(dataset.identity)
+        val scopeKeys = dataset.scope.fields
+        val keys = scopeKeys + listOfNotNull(dataset.identity)
         val paths = logicalSchema.values.filterKeys { it.segments.isNotEmpty() && it.segments.last() != ITEM }
         if (paths.keys.any { it.segments.size > 1 }) {
             throw invalid(dataset, "declares a nested field; a dataset declares root columns only")
@@ -88,12 +89,19 @@ object DatasetSchemaBinding {
             val column = columnOf(name)
                 ?: throw invalid(dataset, "declares [$name], which $tableDescription has no column for")
             validateColumn(dataset, column, value, nullableLabel)
-            if (QueryField(name) in keys) {
+            val field = QueryField(name)
+            if (field in keys) {
                 if (column.declaredNullable) {
                     throw invalid(dataset, "keys on the $nullableLabel column [$name]")
                 }
                 if (column.array) {
                     throw invalid(dataset, "keys on the array column [$name]")
+                }
+                if (field in scopeKeys && !isAllowedScopeKey(column)) {
+                    throw invalid(
+                        dataset,
+                        "keys on [$name] of type [${column.typeName}]; scope keys must be non-temporal strings or integers",
+                    )
                 }
             }
             extraCheck(name, column)
@@ -147,6 +155,38 @@ object DatasetSchemaBinding {
             throw invalid(dataset, "must declare the temporal column [${column.name}] with the TEMPORAL_DATE semantic")
         }
     }
+
+    /** Validates [dataset]'s declared scope/identity key types for backends that do not use SQL column catalogs. */
+    fun validateDeclaredKeys(dataset: QueryDataset, logicalSchema: LogicalQuerySchema) {
+        val scopeKeys = dataset.scope.fields
+        val keys = scopeKeys + listOfNotNull(dataset.identity)
+        keys.forEach { key ->
+            val value = logicalSchema.values[QueryPathTemplate.fromField(key)] ?: return@forEach
+            if (value.kind == QueryValueKind.ARRAY) {
+                throw invalid(dataset, "keys on the array column [${key.path}]")
+            }
+            if (key in scopeKeys) {
+                val allowed = value.kind == QueryValueKind.UNKNOWN ||
+                    (
+                        value.kind == QueryValueKind.SCALAR && value.semanticType != Temporal.Date &&
+                            (value.valueTypes.isEmpty() || value.valueTypes.all(::isScopeKeyScalarType))
+                        )
+                if (!allowed) {
+                    throw invalid(
+                        dataset,
+                        "keys on [${key.path}] of unsupported type ${value.valueTypes}; " +
+                            "scope keys must be non-temporal strings or integers",
+                    )
+                }
+            }
+        }
+    }
+
+    private fun isAllowedScopeKey(column: DatasetColumnSpec): Boolean =
+        !column.temporal && column.scalarValueType != null && isScopeKeyScalarType(column.scalarValueType)
+
+    private fun isScopeKeyScalarType(type: QueryValueType): Boolean =
+        type == QueryValueType.STRING || type == QueryValueType.INTEGER
 
     private fun invalid(dataset: QueryDataset, message: String): QuerySchemaValidationException =
         QuerySchemaValidationException("Dataset [${dataset.name}] $message.")

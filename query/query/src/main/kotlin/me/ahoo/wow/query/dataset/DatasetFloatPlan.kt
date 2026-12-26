@@ -59,6 +59,7 @@ import me.ahoo.wow.api.query.SpaceIdFilter
 import me.ahoo.wow.api.query.StartsWithFilter
 import me.ahoo.wow.api.query.TenantIdFilter
 import me.ahoo.wow.query.backend.PageWindow
+import me.ahoo.wow.query.backend.PageWindows
 import me.ahoo.wow.query.backend.toBigDecimalOrNull
 import me.ahoo.wow.query.schema.QueryViolation
 
@@ -70,20 +71,12 @@ import me.ahoo.wow.query.schema.QueryViolation
  */
 @InternalWowApi
 object DatasetFloatPlan {
-    private const val PAGINATION = "pagination"
-
     /**
-     * Validates that [window]'s `offset + limit` does not exceed [maxOffsetWindow], throwing
-     * [QueryViolation.SizeOutOfRange] without overflowing `Long`.
+     * Validates that [window]'s `offset + limit` does not exceed [maxOffsetWindow].
+     * Delegates to [PageWindows.requireOffsetWindow] while ClickHouse still calls it here.
      */
-    fun requireOffsetWindow(window: PageWindow.Offset, maxOffsetWindow: Int?) {
-        val max = maxOffsetWindow?.toLong() ?: return
-        val limit = window.limit.toLong()
-        if (window.offset > max - limit) {
-            val end = if (window.offset <= Long.MAX_VALUE - limit) window.offset + limit else Long.MAX_VALUE
-            throw QueryViolation.SizeOutOfRange("Storage", "page window", end, null, max, PAGINATION).rejection()
-        }
-    }
+    fun requireOffsetWindow(window: PageWindow.Offset, maxOffsetWindow: Int?) =
+        PageWindows.requireOffsetWindow(window, maxOffsetWindow)
 
     /**
      * Coerces [operand] to the finite IEEE-754 32-bit float nearest it. Refuses any non-finite value, value outside

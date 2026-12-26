@@ -21,6 +21,7 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.CountQuery
+import me.ahoo.wow.api.query.CursorQuery
 import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.ExistsFilter
 import me.ahoo.wow.api.query.IsEmptyFilter
@@ -33,12 +34,14 @@ import me.ahoo.wow.api.query.PagedQuery
 import me.ahoo.wow.api.query.Pagination
 import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.TotalMode
 import me.ahoo.wow.postgres.PostgresFixture
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.QueryBackendStorages
 import me.ahoo.wow.query.backend.QueryBindings
 import me.ahoo.wow.query.backend.countBounded
+import me.ahoo.wow.query.backend.cursor
 import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.backend.paged
 import me.ahoo.wow.query.dataset.QueryDataset
@@ -398,6 +401,90 @@ class PostgresDatasetQueryBackendTest : DatasetQueryBackendSpec() {
             adapter.facts(initialSchema.definition)
         }
     }
+
+    @Test
+    fun `clickhouse-style decimal text cursor payload is refused as invalid cursor on PostgreSQL`(): Unit =
+        runBlocking {
+            val byAmount = listOf(Sort(QueryField("amount"), Sort.Direction.ASC))
+            val first = orders.backend.cursor(
+                QueryAdmission.Trusted.cursor(
+                    CursorQuery(MatchAllFilter, sort = byAmount, size = 1),
+                    orders.schema,
+                ),
+            )
+            val bytes = java.util.Base64.getUrlDecoder().decode(checkNotNull(first.nextCursor))
+            val header = bytes.copyOf(17)
+            val array = WowJson.mapper.readTree(bytes.copyOfRange(17, bytes.size))
+                as tools.jackson.databind.node.ArrayNode
+            // Replace numeric slot 0 with a numeric string (valid on ClickHouse JSON codec, refused by PG EXACT codec).
+            array.set(0, "123.45")
+            val forged = java.util.Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(header + WowJson.mapper.writeValueAsBytes(array))
+            assertThrows<QueryRequestException> {
+                orders.backend.cursor(
+                    QueryAdmission.Trusted.cursor(
+                        CursorQuery(MatchAllFilter, sort = byAmount, size = 1, cursor = forged),
+                        orders.schema,
+                    ),
+                )
+            }.violation.assert().isEqualTo(me.ahoo.wow.query.schema.QueryViolation.InvalidCursor)
+        }
+
+    @Test
+    fun `NUL text and out-of-range float cursor positions are refused as invalid cursor on PostgreSQL`(): Unit =
+        runBlocking {
+            val byId = listOf(Sort(QueryField(ID), Sort.Direction.ASC))
+            val idToken = orders.backend.cursor(
+                QueryAdmission.Trusted.cursor(CursorQuery(MatchAllFilter, sort = byId, size = 1), orders.schema),
+            ).nextCursor!!
+            val idBytes = java.util.Base64.getUrlDecoder().decode(idToken)
+            val idArr = WowJson.mapper.readTree(idBytes.copyOfRange(17, idBytes.size))
+                as tools.jackson.databind.node.ArrayNode
+            idArr.set(0, "a\u0000b")
+            val nulCursor = java.util.Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(idBytes.copyOf(17) + WowJson.mapper.writeValueAsBytes(idArr))
+            assertThrows<QueryRequestException> {
+                orders.backend.cursor(
+                    QueryAdmission.Trusted.cursor(
+                        CursorQuery(MatchAllFilter, sort = byId, size = 1, cursor = nulCursor),
+                        orders.schema,
+                    ),
+                )
+            }.violation.assert().isEqualTo(me.ahoo.wow.query.schema.QueryViolation.InvalidCursor)
+
+            val floats = target(
+                DatasetTable(
+                    name = "pg_float_cursor",
+                    columns = listOf(
+                        DatasetColumn(ID, DatasetColumn.Type.STRING),
+                        DatasetColumn("tenant_id", DatasetColumn.Type.STRING),
+                        DatasetColumn("score", DatasetColumn.Type.FLOAT),
+                    ),
+                    rows = listOf(
+                        mapOf(ID to "f1", "tenant_id" to "t1", "score" to 1.5),
+                        mapOf(ID to "f2", "tenant_id" to "t1", "score" to 2.5),
+                    ),
+                ),
+            )
+            val byScore = listOf(Sort(QueryField("score"), Sort.Direction.ASC))
+            val scoreToken = floats.backend.cursor(
+                QueryAdmission.Trusted.cursor(CursorQuery(MatchAllFilter, sort = byScore, size = 1), floats.schema),
+            ).nextCursor!!
+            val scoreBytes = java.util.Base64.getUrlDecoder().decode(scoreToken)
+            val scoreArr = WowJson.mapper.readTree(scoreBytes.copyOfRange(17, scoreBytes.size))
+                as tools.jackson.databind.node.ArrayNode
+            scoreArr.set(0, BigDecimal("1e400"))
+            val overflowCursor = java.util.Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(scoreBytes.copyOf(17) + WowJson.mapper.writeValueAsBytes(scoreArr))
+            assertThrows<QueryRequestException> {
+                floats.backend.cursor(
+                    QueryAdmission.Trusted.cursor(
+                        CursorQuery(MatchAllFilter, sort = byScore, size = 1, cursor = overflowCursor),
+                        floats.schema,
+                    ),
+                )
+            }.violation.assert().isEqualTo(me.ahoo.wow.query.schema.QueryViolation.InvalidCursor)
+        }
 
     private fun DatasetColumn.nativeType(unconstrainedDecimal: Boolean = false): String {
         val base = when (type) {

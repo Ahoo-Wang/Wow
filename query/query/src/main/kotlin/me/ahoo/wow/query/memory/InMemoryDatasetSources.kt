@@ -26,6 +26,7 @@ import me.ahoo.wow.query.dataset.DatasetAccessPlan
 import me.ahoo.wow.query.dataset.DatasetAccessSourceRole
 import me.ahoo.wow.query.dataset.DatasetAccessSql
 import me.ahoo.wow.query.dataset.DatasetJoinAccessMode
+import me.ahoo.wow.query.dataset.DatasetSchemaBinding
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetAccessSource
 import me.ahoo.wow.query.dataset.SourceGrant
@@ -268,7 +269,7 @@ internal class InMemoryDatasetSources private constructor(
         fun of(dataset: QueryDataset, table: String): InMemoryDatasetSources? {
             val sources = dataset.scope.accessSources.takeIf { it.isNotEmpty() } ?: return null
             val declared = dataset.declaration.fields.mapKeys { it.key.path }
-            maskedColumnsOf(dataset).forEach { column ->
+            DatasetSchemaBinding.maskedColumnsOf(dataset).forEach { column ->
                 val field = declared[column]
                 require('.' !in column && field != null && !field.holdsFields()) {
                     "Dataset [${dataset.name}] masks [$column], which is no declared column of the in-memory table " +
@@ -283,10 +284,5 @@ internal class InMemoryDatasetSources private constructor(
             (properties as? DeclarationValue.Set)?.value?.isNotEmpty() == true ||
                 (additionalProperties as? DeclarationValue.Set)?.value != null ||
                 (items as? DeclarationValue.Set)?.value?.holdsFields() == true
-
-        /** The columns of [dataset] a `MASK_COLUMNS` source may empty. */
-        fun maskedColumnsOf(dataset: QueryDataset): Set<String> = dataset.scope.accessSources
-            .filter(DatasetAccessSql::isMaskSource)
-            .flatMapTo(linkedSetOf()) { it.dependentColumns }
     }
 }

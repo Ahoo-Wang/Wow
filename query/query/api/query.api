@@ -134,6 +134,16 @@ public abstract class me/ahoo/wow/query/backend/CachedQueryBindings : me/ahoo/wo
 	public fun forget (Ljava/lang/Object;)V
 }
 
+public final class me/ahoo/wow/query/backend/CursorKey {
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getMayHoldNull ()Z
+	public final fun getTemporal ()Lme/ahoo/wow/query/schema/Temporal;
+	public final fun getValueTypes ()Ljava/util/Set;
+	public fun hashCode ()I
+	public final fun holds (Ljava/lang/Object;)Z
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class me/ahoo/wow/query/backend/CursorPosition {
 	public fun <init> (Ljava/util/List;)V
 	public fun equals (Ljava/lang/Object;)Z
@@ -146,7 +156,7 @@ public abstract interface class me/ahoo/wow/query/backend/CursorPositionCodec {
 	public static final field Companion Lme/ahoo/wow/query/backend/CursorPositionCodec$Companion;
 	public static final field EXACT Lme/ahoo/wow/query/backend/CursorPositionCodec;
 	public static final field JSON Lme/ahoo/wow/query/backend/CursorPositionCodec;
-	public abstract fun decode ([BI)Lme/ahoo/wow/query/backend/CursorPosition;
+	public abstract fun decode ([BLjava/util/List;)Lme/ahoo/wow/query/backend/CursorPosition;
 	public abstract fun encode (Lme/ahoo/wow/query/backend/CursorPosition;)[B
 }
 

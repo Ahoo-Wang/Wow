@@ -155,8 +155,10 @@ abstract class DatasetQueryFixtures internal constructor() {
     internal fun <T> blocking(block: suspend () -> T): T = runBlocking { block() }
 
     /** The dataset of [table], its backend, and the schema a Catalog over both compiles. */
-    protected suspend fun target(table: DatasetTable): Target {
-        val dataset = dataset(table)
+    protected suspend fun target(table: DatasetTable): Target = target(table, owner = null, space = null)
+
+    protected suspend fun target(table: DatasetTable, owner: String?, space: String?): Target {
+        val dataset = dataset(table, owner, space)
         val datasets = QueryDatasets(listOf(dataset))
         val catalog = catalog(datasets)
         val binding = checkNotNull(bindings.binding(dataset)) { "The bindings serve no dataset [${dataset.name}]." }
@@ -202,10 +204,12 @@ abstract class DatasetQueryFixtures internal constructor() {
         }
     }
 
-    private suspend fun dataset(table: DatasetTable): QueryDataset {
+    private suspend fun dataset(table: DatasetTable, owner: String? = null, space: String? = null): QueryDataset {
         val storage = createTable(table)
         return QueryDataset.of(AggregateType(CONTEXT, table.name)) {
             tenant(TENANT_COLUMN.path)
+            owner?.let { owner(it) }
+            space?.let { space(it) }
             identity(ID)
             storage(storage)
             table.columns.forEach { column ->

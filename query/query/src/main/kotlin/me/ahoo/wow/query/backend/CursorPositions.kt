@@ -15,11 +15,20 @@ package me.ahoo.wow.query.backend
 
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.resolve.withinStoredDigits
+import me.ahoo.wow.query.schema.BuiltInQueryModelProfile
+import me.ahoo.wow.query.schema.DeclarationValue
+import me.ahoo.wow.query.schema.QueryCapability
+import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QueryViolation
+import me.ahoo.wow.query.schema.Temporal
+import me.ahoo.wow.query.schema.operationValues
+import me.ahoo.wow.query.schema.sharedTemporal
+import me.ahoo.wow.query.schema.uniqueKey
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.json.query.QueryProtocolJson
 import tools.jackson.databind.JsonNode
@@ -48,13 +57,13 @@ class CursorPosition(values: List<Any?>) {
 
 /**
  * The backend half of a cursor token: native position values to bytes and back. [decode] throws on any payload it
- * did not produce for a sort of [size] fields; the core reports every such failure as the invalid cursor error.
+ * did not produce for [keys]; the core reports every such failure as the invalid cursor error.
  */
 @WowSpi
 interface CursorPositionCodec {
     fun encode(position: CursorPosition): ByteArray
 
-    fun decode(payload: ByteArray, size: Int): CursorPosition
+    fun decode(payload: ByteArray, keys: List<CursorKey>): CursorPosition
 
     companion object {
         /** Positions of JSON scalars: `null`, booleans, strings, integral numbers as longs and finite doubles. */
@@ -86,10 +95,15 @@ private object ExactCursorPositionCodec : CursorPositionCodec {
         return QueryProtocolJson.mapper.writeValueAsBytes(values)
     }
 
-    override fun decode(payload: ByteArray, size: Int): CursorPosition {
+    override fun decode(payload: ByteArray, keys: List<CursorKey>): CursorPosition {
+        require(keys.size in 1..Sort.MAX_FIELDS)
         val values = WowJson.mapper.readTree(payload)
-        require(values.isArray && values.size() == size)
-        return CursorPosition(values.asSequence().map { it.scalar() }.toList())
+        require(values.isArray && values.size() == keys.size)
+        return CursorPosition(
+            keys.indices.map { index ->
+                values[index].scalar().also { require(keys[index].holds(it)) }
+            },
+        )
     }
 
     private fun JsonNode.scalar(): Any? = when {
@@ -113,10 +127,23 @@ private object JsonCursorPositionCodec : CursorPositionCodec {
         return WowJson.mapper.writeValueAsBytes(position.values)
     }
 
-    override fun decode(payload: ByteArray, size: Int): CursorPosition {
+    override fun decode(payload: ByteArray, keys: List<CursorKey>): CursorPosition {
+        require(keys.size in 1..Sort.MAX_FIELDS)
         val values = WowJson.mapper.readTree(payload)
-        require(values.isArray && values.size() == size)
-        return CursorPosition(values.asSequence().map { it.toCursorScalar() }.toList())
+        require(values.isArray && values.size() == keys.size)
+        return CursorPosition(
+            keys.indices.map { index ->
+                val key = keys[index]
+                values[index].toCursorScalar().also { value ->
+                    val valid = if (value is String && key.temporal == Temporal.Date) {
+                        key.holds(value) && key.acceptsDateText(value)
+                    } else {
+                        key.holds(value) || (value is String && key.acceptsNumericText(value))
+                    }
+                    require(valid)
+                }
+            },
+        )
     }
 
     private fun Any?.isJsonCursorScalar(): Boolean = when (this) {
@@ -167,15 +194,15 @@ internal object CursorTokens {
     ): CursorPosition = of(aggregate, schema, sort, codec).decode(token)
 
     /**
-     * The tokens of one model and effective sort, its fingerprint computed once: a stream encodes the position of
-     * every record it emits.
+     * The tokens of one model and effective sort, its fingerprint and [CursorKey]s computed once: a stream encodes the
+     * position of every record it emits.
      */
     fun of(aggregate: AggregateType, schema: QueryModelSchema, sort: List<Sort>, codec: CursorPositionCodec): Bound =
-        Bound(fingerprint(aggregate, schema, sort), sort.size, codec)
+        Bound(fingerprint(aggregate, schema, sort), keysOf(schema, sort), codec)
 
     class Bound internal constructor(
         private val fingerprint: ByteArray,
-        private val size: Int,
+        private val keys: List<CursorKey>,
         private val codec: CursorPositionCodec,
     ) {
         @Suppress("TooGenericExceptionCaught")
@@ -196,15 +223,43 @@ internal object CursorTokens {
         /** Decodes a token issued for the same model and effective sort, or throws the invalid cursor error. */
         @Suppress("TooGenericExceptionCaught")
         fun decode(token: String): CursorPosition = try {
-            require(size in 1..Sort.MAX_FIELDS)
+            require(keys.size in 1..Sort.MAX_FIELDS)
             val bytes = decoder.decode(token)
             require(bytes.size > 1 + FINGERPRINT_BYTES && bytes[0] == VERSION)
             require(MessageDigest.isEqual(bytes.copyOfRange(1, 1 + FINGERPRINT_BYTES), fingerprint))
-            codec.decode(bytes.copyOfRange(1 + FINGERPRINT_BYTES, bytes.size), size).also {
-                require(it.values.size == size)
+            codec.decode(bytes.copyOfRange(1 + FINGERPRINT_BYTES, bytes.size), keys).also { decoded ->
+                require(decoded.values.size == keys.size)
+                keys.indices.forEach { index ->
+                    require(keys[index].mayHoldNull || decoded.values[index] != null)
+                }
             }
         } catch (_: Exception) {
             throw QueryViolation.InvalidCursor.rejection()
+        }
+    }
+
+    private fun keysOf(schema: QueryModelSchema, sort: List<Sort>): List<CursorKey> {
+        val builtIn = schema.profile as? BuiltInQueryModelProfile
+        val uniqueKey = if (schema.model == QueryModel.DATASET) emptySet() else schema.uniqueKey().toSet()
+        return sort.map { order ->
+            val nonNullSystemField =
+                builtIn?.systemDeclaration?.fields?.get(order.field)?.nullable == DeclarationValue.Set(false)
+            val field = schema.field(order.field)
+            if (field == null) {
+                CursorKey(emptySet(), temporal = null, mayHoldNull = order.field !in uniqueKey && !nonNullSystemField)
+            } else {
+                val scalars = field.value.operationValues().filter { it.kind != QueryValueKind.NULL }
+                val valueTypes = if (
+                    scalars.isEmpty() || scalars.any { it.kind == QueryValueKind.UNKNOWN || it.valueTypes.isEmpty() }
+                ) {
+                    emptySet()
+                } else {
+                    scalars.flatMapTo(LinkedHashSet()) { it.valueTypes }
+                }
+                val mayHoldNull =
+                    QueryCapability.PRESENCE in field.capabilities && order.field !in uniqueKey && !nonNullSystemField
+                CursorKey(valueTypes, field.value.sharedTemporal(), mayHoldNull)
+            }
         }
     }
 

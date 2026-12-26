@@ -214,9 +214,7 @@ internal class InMemoryFilters(private val query: AdmittedQuery<*>, private val 
         }
 
     private fun system(filter: FilterExpression, scope: RecordScope): String? =
-        scope.record.valuesAt(
-            query.systemField(filter).physicalField
-        ).firstOrNull()?.takeIf { it.isString }?.stringValue()
+        scope.record.valuesAt(query.systemField(filter).physicalField).firstOrNull()?.systemKeyText()
 
     private fun deletion(filter: DeletionFilter, scope: RecordScope): Boolean {
         val deleted = scope.record.valuesAt(query.systemField(filter).physicalField).firstOrNull()?.booleanValue() == true

@@ -38,7 +38,9 @@ import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.backend.QueryBindings
 import me.ahoo.wow.query.backend.RecordProjection
 import me.ahoo.wow.query.backend.orderOf
+import me.ahoo.wow.query.backend.parseInstant
 import me.ahoo.wow.query.backend.toQueryRecord
+import me.ahoo.wow.query.dataset.DatasetSchemaBinding
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.schema.AggregationSupport
@@ -51,6 +53,7 @@ import me.ahoo.wow.query.schema.QueryStorageFacts
 import me.ahoo.wow.query.schema.QueryStorageFamily
 import me.ahoo.wow.query.schema.QueryValueBindings
 import me.ahoo.wow.query.schema.QueryValueSchema
+import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.query.schema.StorageSupport
 import me.ahoo.wow.query.schema.SupportMode
 import me.ahoo.wow.query.schema.Temporal
@@ -209,19 +212,55 @@ class InMemoryQueryBackend internal constructor(
                     total
                 )
             }
-            is PageWindow.Keyset -> {
-                val sort = query.query.sort
-                val after = window.after?.let { position -> position.values.map { it.positionNode() } }
-                val page = rows.filter { after == null || isAfter(query, sort, it, after) }.take(window.limit)
-                BackendPage(
-                    page.map { project(query, it) },
-                    positions = page.map { row ->
-                        CursorPosition(sort.map { sortKey(query, it, row).positionValue() })
-                    },
-                )
-            }
+            is PageWindow.Keyset -> keysetPage(query, rows, window)
         }
     }
+
+    private fun keysetPage(
+        query: AdmittedQuery<Queryable<*>>,
+        rows: List<ObjectNode>,
+        window: PageWindow.Keyset,
+    ): BackendPage {
+        val sort = query.query.sort
+        val after = window.after?.let { decodeAfter(query, sort, it) }
+        val page = rows.filter { after == null || isAfter(query, sort, it, after) }.take(window.limit)
+        return BackendPage(
+            page.map { project(query, it) },
+            positions = page.map { row -> encodePosition(query, sort, row) },
+        )
+    }
+
+    private fun decodeAfter(
+        query: AdmittedQuery<Queryable<*>>,
+        sort: List<Sort>,
+        position: CursorPosition,
+    ): List<JsonNode?> {
+        if (position.values.size != sort.size) throw QueryViolation.InvalidCursor.rejection()
+        return position.values.mapIndexed { index, value ->
+            if (value != null && query.field(sort[index].field).temporal == Temporal.Date) {
+                if (value !is String || parseInstant(value) == null) {
+                    throw QueryViolation.InvalidCursor.rejection()
+                }
+            }
+            value.positionNode()
+        }
+    }
+
+    private fun encodePosition(
+        query: AdmittedQuery<Queryable<*>>,
+        sort: List<Sort>,
+        row: ObjectNode,
+    ): CursorPosition = CursorPosition(
+        sort.map { order ->
+            val value = sortKey(query, order, row).positionValue()
+            if (value != null && query.field(order.field).temporal == Temporal.Date) {
+                if (value !is String || parseInstant(value) == null) {
+                    throw QueryExecutionException("Query result [${order.field.path}] holds an unreadable date.")
+                }
+            }
+            value
+        },
+    )
 
     override suspend fun count(query: AdmittedQuery<CountQuery>): Long {
         receive(query)
@@ -309,9 +348,10 @@ internal object InMemoryReferenceStorageAdapter :
  */
 internal fun inMemoryDatasetStorageAdapter(dataset: QueryDataset): QueryStorageAdapter = InMemoryStorageAdapter(
     InMemoryStorageAdapter.DATASET_SUPPORT,
-    masked = InMemoryDatasetSources.maskedColumnsOf(dataset).mapTo(hashSetOf()) {
+    masked = DatasetSchemaBinding.maskedColumnsOf(dataset).mapTo(hashSetOf()) {
         QueryPathTemplate.fromField(QueryField(it))
     },
+    dataset = dataset,
 )
 
 /**
@@ -323,16 +363,20 @@ internal class InMemoryStorageAdapter(
     private val dateStrings: Boolean = true,
     /** The paths a dataset's source may empty: each holds `NULL` where it does, and orders no cursor. */
     private val masked: Set<QueryPathTemplate> = emptySet(),
+    private val dataset: QueryDataset? = null,
 ) : QueryStorageAdapter {
-    override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts = QueryStorageFacts(
-        bindings = logicalSchema.values.filterKeys { it.segments.isNotEmpty() }.mapValues { (path, value) ->
-            val capabilities = capabilitiesOf(value).let {
-                if (path in masked) it - QueryCapability.CURSOR_SORT else it
-            }
-            QueryValueBindings(capabilities.associateWith { QueryFieldBindingTemplate(path, null) }, path, path)
-        },
-        storage = support,
-    )
+    override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts {
+        dataset?.let { DatasetSchemaBinding.validateDeclaredKeys(it, logicalSchema) }
+        return QueryStorageFacts(
+            bindings = logicalSchema.values.filterKeys { it.segments.isNotEmpty() }.mapValues { (path, value) ->
+                val capabilities = capabilitiesOf(value).let {
+                    if (path in masked) it - QueryCapability.CURSOR_SORT else it
+                }
+                QueryValueBindings(capabilities.associateWith { QueryFieldBindingTemplate(path, null) }, path, path)
+            },
+            storage = support,
+        )
+    }
 
     private fun capabilitiesOf(value: QueryValueSchema): Set<QueryCapability> {
         val capabilities = linkedSetOf(QueryCapability.PRESENCE)

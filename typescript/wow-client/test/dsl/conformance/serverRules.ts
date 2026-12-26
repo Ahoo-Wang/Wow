@@ -99,4 +99,16 @@ export const serverRules: ConformanceRule[] = [
     source: 'wow-mongo MongoMatchCompiler.kt',
     serverOnly: 'Backend-specific, as above.',
   },
+  {
+    wow: 'Storage does not support $feature.',
+    source: 'wow-query QueryViolation.kt StorageUnsupported',
+    serverOnly:
+      'Needs the storage schema and capabilities (including dataset key types for system filters such as ID/IDS on decimal or temporal identities).',
+  },
+  {
+    wow: 'Invalid cursor.',
+    source: 'wow-query QueryViolation.kt InvalidCursor',
+    serverOnly:
+      'Cursor tokens are opaque to callers; only the server validates the model fingerprint and each decoded position against its CursorKey.',
+  },
 ];
