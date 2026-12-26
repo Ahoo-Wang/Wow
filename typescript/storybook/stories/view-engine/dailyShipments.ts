@@ -234,7 +234,7 @@ function longRunSource(): ViewSource {
   return {
     paged: refuse,
     cursor: refuse,
-    aggregate: async query => {
+    aggregate: async (query, options) => {
       const [group, ...rest] = query.groupBy ?? [];
       if (
         rest.length > 0 ||
@@ -246,6 +246,7 @@ function longRunSource(): ViewSource {
       // Each day's start on the page's own clock — the zone the engine asks
       // in — as the service keys a day bucket.
       const last = new Date(LAST_DAY);
+      options?.onFreshness?.('current');
       return {
         rows: Array.from(
           { length: Math.min(LONG_RUN, query.limit ?? LONG_RUN) },

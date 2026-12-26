@@ -989,15 +989,16 @@ describe('a full board of charts', () => {
   async function fullBoard(
     names: readonly (keyof typeof views)[],
     bindings: readonly object[] = [],
+    freshness: 'current' | 'behind' | 'silent' = 'current',
   ) {
     const { engine, runtime } = await boardOf(
       definition(...names.map(name => views[name])),
       {
         aggregate: (
           question: object,
-          options?: { onFreshness?: (freshness: 'current') => void },
+          options?: { onFreshness?: (level: 'current' | 'behind') => void },
         ) => {
-          options?.onFreshness?.('current');
+          if (freshness !== 'silent') options?.onFreshness?.(freshness);
           return Promise.resolve({
             rows: JSON.stringify(question).includes('month')
               ? stages.map((_, at) => ({
@@ -1022,6 +1023,8 @@ describe('a full board of charts', () => {
     const out = await inspected(engine, runtime);
     return {
       isCut: out.outputTruncated,
+      issues: out.issues as readonly ToolJsonObject[] | undefined,
+      panels: out.panels as readonly ToolJsonObject[],
       summaries: (out.panels as readonly ToolJsonObject[])
         .map(panel => panel.dataSummary as ToolJsonObject | undefined)
         .filter(summary => summary !== undefined),
@@ -1036,6 +1039,66 @@ describe('a full board of charts', () => {
     const { isCut, summaries } = await fullBoard(names);
     expect(isCut).toBe(false);
     expect(summaries).toHaveLength(24);
+  });
+
+  it.each<['behind' | 'silent', string]>([
+    ['behind', 'runtime.freshness.behind'],
+    ['silent', 'runtime.freshness.unknown'],
+  ])(
+    'keeps a 24-panel pie board whole under uniform %s freshness by lifting the warning once',
+    async (mode, expectedCode) => {
+      const { isCut, summaries, issues, panels } = await fullBoard(
+        ['pie'],
+        [],
+        mode,
+      );
+      expect(isCut).toBe(false);
+      expect(summaries).toHaveLength(24);
+      expect(issues).toContainEqual({
+        severity: 'warning',
+        code: expectedCode,
+        path: '',
+      });
+      // No panel repeats the lifted freshness issue.
+      expect(panels.every(panel => panel.issues === undefined)).toBe(true);
+    },
+  );
+
+  it('keeps freshness on the panel when only some panels are behind', async () => {
+    let call = 0;
+    const { engine, runtime } = await boardOf(
+      definition(views.pie),
+      {
+        aggregate: (
+          _question: object,
+          options?: { onFreshness?: (level: 'current' | 'behind') => void },
+        ) => {
+          call += 1;
+          options?.onFreshness?.(call === 1 ? 'behind' : 'current');
+          return Promise.resolve({
+            rows: stages.slice(0, 3).map((warehouse, at) => ({
+              warehouse,
+              orders: 100 - at * 10,
+            })),
+          }) as never;
+        },
+      },
+      [
+        { instanceId: 'system:orders:asked0', bindings: [] },
+        { instanceId: 'system:orders:asked0', bindings: [] },
+      ],
+    );
+    const out = await inspected(engine, runtime);
+    expect(out.issues).toBeUndefined();
+    const panels = out.panels as readonly ToolJsonObject[];
+    expect(panels[0]?.issues).toEqual([
+      {
+        severity: 'warning',
+        code: 'runtime.freshness.behind',
+        path: 'panels.0',
+      },
+    ]);
+    expect(panels[1]?.issues).toBeUndefined();
   });
 
   it.each<[string, readonly (keyof typeof views)[], readonly object[]]>([

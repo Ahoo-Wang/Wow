@@ -55,9 +55,9 @@ export function brushSource(): ViewSource {
   const source = shipmentsSource('month');
   return {
     ...source,
-    aggregate: query => {
+    aggregate: (query, options) => {
       brushAggregates.current += 1;
-      return source.aggregate(query);
+      return source.aggregate(query, options);
     },
   };
 }

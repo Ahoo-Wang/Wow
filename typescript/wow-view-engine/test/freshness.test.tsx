@@ -12,7 +12,9 @@
  */
 
 import {
+  AggregationExpressionType,
   AggregationFunction,
+  AggregationGroupType,
   AggregationMetricType,
   FilterOperator,
 } from '@ahoo-wang/wow-client/dsl';
@@ -46,6 +48,7 @@ import { memorySource } from '../src/testing/index.js';
 import {
   DashboardWorkbench,
   DataWorkbench,
+  EmbeddedDashboard,
   EmbeddedView,
   MessagesProvider,
   zhCN,
@@ -138,28 +141,24 @@ describe('FreshnessCollector and precedence', () => {
     expect(mergeFreshness('current', 'bogus' as ReadFreshness)).toBe('unknown');
   });
 
-  it('records unknown when a query resolves without calling onFreshness', async () => {
+  it('records unknown when a query settles without calling onFreshness', () => {
     const collector = new FreshnessCollector();
-    await collector.track(undefined, () => Promise.resolve('ok'));
-    expect(collector.current).toBe('unknown');
+    const read = collector.prepare(undefined);
+    expect(read.settle()).toBe('unknown');
     expect(collector.issues()).toEqual([
       { code: 'runtime.freshness.unknown', path: [], severity: 'warning' },
     ]);
   });
 
-  it('ignores freshness from a query that rejects or aborts', async () => {
+  it('ignores freshness from a query whose settle is skipped after rejection or abort', () => {
     const collector = new FreshnessCollector();
-    await collector.track(undefined, options => {
-      options.onFreshness?.('current');
-      return Promise.resolve('main');
-    });
-    await expect(
-      collector.track(undefined, options => {
-        options.onFreshness?.('behind');
-        return Promise.reject(new Error('secondary failed'));
-      }),
-    ).rejects.toThrow('secondary failed');
-    expect(collector.current).toBe('current');
+    const main = collector.prepare(undefined);
+    main.options.onFreshness?.('current');
+    expect(main.settle()).toBe('current');
+
+    const secondary = collector.prepare(undefined);
+    secondary.options.onFreshness?.('behind');
+    // Failed/aborted secondary query never calls settle().
     expect(collector.issues()).toEqual([]);
   });
 
@@ -380,7 +379,7 @@ describe('multi-query view execution freshness merging', () => {
     ).toEqual(['runtime.summary.page-only']);
   });
 
-  it('merges analysis main, totals, and split-whole freshness and preserves it on redraw', async () => {
+  it('merges analysis main and totals freshness and preserves it on redraw', async () => {
     let call = 0;
     const levels: ReadFreshness[] = ['current', 'rebuilding'];
     const source = testSource({
@@ -411,6 +410,116 @@ describe('multi-query view execution freshness merging', () => {
     runtime.edit({ layout: 'chart' });
     expect(
       drawnResultIssues(runtime.getSnapshot()).map(found => found.code),
+    ).toEqual(['runtime.freshness.rebuilding']);
+  });
+
+  it('merges analysis split-rest freshness when main is current and split rest is behind', async () => {
+    const splitDef = ordersDefinition({
+      analysis: {
+        count: true,
+        fields: [
+          {
+            field: 'warehouse',
+            groups: [AggregationGroupType.TERMS],
+            functions: [],
+          },
+          {
+            field: 'status',
+            groups: [AggregationGroupType.TERMS],
+            functions: [],
+          },
+          {
+            field: 'amount',
+            groups: [],
+            functions: [AggregationFunction.SUM],
+          },
+        ],
+      },
+    });
+    const nineSplits = Array.from({ length: 9 }, (_, index) => ({
+      warehouse: 'CN',
+      status: `S${index + 1}`,
+      amount: (9 - index) * 10,
+    }));
+    const aggregate = vi
+      .fn()
+      .mockImplementationOnce((_query, options) => {
+        options?.onFreshness?.('current');
+        return Promise.resolve({ rows: nineSplits });
+      })
+      .mockImplementationOnce((_query, options) => {
+        options?.onFreshness?.('behind');
+        return Promise.resolve({ rows: [{ warehouse: 'CN', amount: 450 }] });
+      });
+    const config: AnalysisViewConfig = analysisConfig({
+      layout: 'chart',
+      groups: [
+        {
+          alias: 'warehouse',
+          field: 'warehouse',
+          type: AggregationGroupType.TERMS,
+        },
+        {
+          alias: 'status',
+          field: 'status',
+          type: AggregationGroupType.TERMS,
+        },
+      ],
+      metrics: [
+        {
+          alias: 'amount',
+          type: AggregationMetricType.NUMERIC,
+          function: AggregationFunction.SUM,
+          expression: {
+            type: AggregationExpressionType.FIELD,
+            field: 'amount',
+          },
+        },
+      ],
+      chart: {
+        type: 'bar',
+        cartesian: {
+          x: 'warehouse',
+          splitBy: 'status',
+          series: [{ metric: 'amount' }],
+        },
+      },
+    });
+    const engine = engineOver(config, testSource({ aggregate }), splitDef);
+    const runtime = await engine.open('orders-1');
+    await waitFor(() =>
+      expect(runtime.getSnapshot().query.status).toBe('success'),
+    );
+    expect(aggregate).toHaveBeenCalledTimes(2);
+    expect(
+      runtime.getSnapshot().result?.data.issues.map(found => found.code),
+    ).toEqual(['runtime.freshness.behind']);
+  });
+
+  it('merges kanban counts freshness when all lanes are current and counts are rebuilding', async () => {
+    const def = dealsDefinition();
+    const source = testSource({
+      cursor: vi.fn((_query, options) => {
+        options?.onFreshness?.('current');
+        return Promise.resolve({ nextCursor: null, list: DEALS.slice(0, 1) });
+      }),
+      aggregate: vi.fn((_query, options) => {
+        options?.onFreshness?.('rebuilding');
+        return Promise.resolve({
+          rows: [
+            { stage: 'LEAD', count: 3 },
+            { stage: 'WON', count: 1 },
+          ],
+        });
+      }),
+    });
+    const engine = engineOver(kanbanConfig({ pageSize: 2 }), source, def);
+    const runtime = await engine.open('orders-1');
+    await waitFor(() =>
+      expect(runtime.getSnapshot().query.status).toBe('success'),
+    );
+    expect(
+      runtime.getSnapshot().result?.data.issues.map(found => found.code),
     ).toEqual(['runtime.freshness.rebuilding']);
   });
 
@@ -695,4 +804,70 @@ describe('UI rendering of freshness warnings across surfaces', () => {
       defaultMessages['runtime.freshness.behind'],
     );
   });
+
+  it.each<[ReadFreshness | 'silent', keyof typeof defaultMessages | null]>([
+    ['behind', 'runtime.freshness.behind'],
+    ['silent', 'runtime.freshness.unknown'],
+    ['current', null],
+  ])(
+    'EmbeddedDashboard renders panel freshness mark for %s even with panel titles hidden',
+    async (level, expectedKey) => {
+      const panelView: ViewInstance = {
+        id: 'orders-1',
+        definitionId: 'orders',
+        title: 'Orders table',
+        scope: 'shared',
+        revision: '1',
+        config: recordConfig(),
+      };
+      const board: ViewInstance = {
+        id: 'board-1',
+        definitionId: 'overview',
+        title: 'Overview',
+        scope: 'shared',
+        revision: '1',
+        config: dashboardConfig({
+          panels: [
+            {
+              id: 'p1',
+              kind: 'view',
+              instanceId: 'orders-1',
+              bindings: [],
+              layout: { x: 0, y: 0, w: 12, h: 4 },
+            },
+          ],
+        }) as DashboardViewConfig,
+      };
+      const engine = new ViewEngine({
+        resources: resourcesOf([ordersDefinition(), overviewDefinition()], () =>
+          freshnessSource(level),
+        ),
+        store: new MemoryViewStore({ instances: [panelView, board] }),
+      });
+
+      render(
+        <EmbeddedDashboard
+          engine={engine}
+          instanceId="board-1"
+          withPanelTitles={false}
+        />,
+      );
+      await waitFor(() => expect(screen.getByText('o-1')).toBeDefined());
+
+      if (expectedKey === null) {
+        expect(
+          document.querySelector('[data-slot="panel-warning"]'),
+        ).toBeNull();
+      } else {
+        const warning = await waitFor(() => {
+          const found = document.querySelector('[data-slot="panel-warning"]');
+          expect(found).not.toBeNull();
+          return found!;
+        });
+        expect(warning.getAttribute('aria-label')).toBe(
+          defaultMessages[expectedKey],
+        );
+      }
+    },
+  );
 });

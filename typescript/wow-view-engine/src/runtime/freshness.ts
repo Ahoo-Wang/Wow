@@ -147,11 +147,6 @@ export class FreshnessCollector {
     this.level = initial;
   }
 
-  /** The merged freshness collected so far, or `null` before any query answers. */
-  get current(): ReadFreshness | null {
-    return this.level;
-  }
-
   /** Records one reported freshness level, keeping the worst seen. */
   record(freshness: ReadFreshness): void {
     this.level = mergeFreshness(this.level, freshness);
@@ -181,25 +176,6 @@ export class FreshnessCollector {
         return resolved;
       },
     };
-  }
-
-  /**
-   * Runs one source query with an `onFreshness` callback wired alongside
-   * `signal`. Buffers any reported freshness until `run` resolves so a query
-   * that fails or aborts never poisons the view's freshness, and records
-   * `unknown` when a resolved query never called `onFreshness`.
-   */
-  track<T>(
-    signal: AbortSignal | undefined,
-    run: (options: SourceOptions) => Promise<T>,
-    onSettled?: (freshness: ReadFreshness) => void,
-  ): Promise<T> {
-    const read = this.prepare(signal);
-    return run(read.options).then(value => {
-      const resolved = read.settle();
-      onSettled?.(resolved);
-      return value;
-    });
   }
 
   /** The single freshness warning for this execution, or `[]` when `current`. */
