@@ -59,9 +59,9 @@ import {
  * Published to npm, in dependency order: wow-react, wow-view-engine and
  * wow-view-store peer on wow-client, and wow-view-store on wow-view-engine.
  * Every list of "the published packages" is this one. A package added here
- * must exist at npm and trust this repository before the next release, or
- * npm-deploy stops at it once Maven Central has the version
- * (typescript/RELEASING.md, "The first version of a new package").
+ * must exist at npm and trust this repository before the next release:
+ * admission refuses one npm does not know yet, and a missing trust stops
+ * npm-deploy (typescript/RELEASING.md, "The first version of a new package").
  */
 export const PUBLISHED = [
   'typescript/wow-client',

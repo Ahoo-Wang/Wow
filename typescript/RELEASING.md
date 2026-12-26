@@ -13,7 +13,7 @@ What only npm needs. How a version is chosen, what it must have passed (admissio
 
 ## The first version of a new package
 
-npm lets a workflow publish only a package that already exists and trusts it. See to both before the first tag that carries the package, or `npm-deploy` stops there, with the version already on Maven Central. In an empty folder whose `package.json` holds only the `name` and `"version": "0.0.0"`, the owner runs, with npm 11.15 or later:
+npm lets a workflow publish only a package that already exists and trusts it. See to both before the first tag that carries the package: `admission` refuses any package npm does not know yet, before anything is out, and a missing or expired trust still stops `npm-deploy`. In an empty folder whose `package.json` holds only the `name` and `"version": "0.0.0"`, the owner runs, with npm 11.15 or later:
 
 ```bash
 npm login
