@@ -55,7 +55,7 @@ When a Wow upgrade bumps `generatorRevision`, `checkWowManifest` reports the mis
 
 Because a command body is re-serialized on forwards, command topics, peer relays, and intakes, an older node during a rolling upgrade rejects unknown non-null properties (`wow.command.malformed`, `unknown-property`):
 
-- **Safe (`val priority: Int? = null`):** nullable with default `null` — omitted/null travels safely to older nodes (**additive**). *Exception:* adding any optional non-computed property beside a `@JsonUnwrapped` member on a constructor-read class is **breaking**, because Jackson rejects unknown `null` keys there ([JSON Values](./json-values)). Removing an unwrapped member also breaks like removing its fields.
+- **Safe (`val priority: Int? = null`):** nullable with default `null` — omitted/null travels safely to older nodes (**additive**), including beside a `@JsonUnwrapped` member ([JSON Values](./json-values)). Removing an unwrapped member still breaks like removing its fields.
 - **Breaking (`val priority: Int = 0` or required):** older nodes reject it during rollout. Roll out in two releases: add nullable (`Int? = null`) first, then add a default in a later release (or wait for the next major). Note: `Int? = 0` shares the same schema as `Int? = null` so the checker cannot distinguish them, though older nodes still reject it.
 - **Java library types in commands:** a newly added reference defaulting to `null` is additive; an initialized/defaulted reference or `required = true` creator parameter is breaking; a new primitive is breaking (required in record/`@JsonCreator`, non-null default `0` in setter). Wrap third-party Java types in a Kotlin class of your own.
 

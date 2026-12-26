@@ -231,8 +231,7 @@ object ClusterCodec {
      * it ([WireCommand.Malformed], with the error a port refuses it with). A body that reaches the context from
      * outside it, on its command topic or in a forward from another node, is input, and the owner of the command type
      * refuses what it does not declare, as on its ports (#7303). A property the type does not have that holds `null` is
-     * absent, at any depth but within an object whose class has a `@JsonUnwrapped` property and is read through its
-     * constructor, where Jackson refuses it ([CommandBodies]) (#7534): the body was written by a node from an object
+     * absent, at every depth ([CommandBodies]) (#7534, #10484): the body was written by a node from an object
      * whose class has the property, or read by a port with such a class, and the `null` gives nothing this node's class
      * could keep; a port, where it can be a client's misspelt "clear it", refuses it. [WireCommand.UnknownType] when the
      * model has no command type of that name. One read of the tree: the reader differs from [mapper]'s in refusing an

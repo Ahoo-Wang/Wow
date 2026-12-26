@@ -39,7 +39,6 @@ import me.ahoo.wow.manifest.tools.schema.SchemaShapes.UPPER_BOUNDS
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.additionalPairOf
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.aliases
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.covers
-import me.ahoo.wow.manifest.tools.schema.SchemaShapes.hasUnwrappedMember
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.isReadOnly
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.objectProperties
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.objectRequired
@@ -369,7 +368,6 @@ internal class SchemaCompatibility(
             val newProperties = objectProperties(new, currentDefs, currentSource, path)
             val oldRequired = requiredOf(old, oldProperties, baselineDefs, baselineSource, path)
             val newRequired = requiredOf(new, newProperties, currentDefs, currentSource, path)
-            val unwrapped = hasUnwrappedMember(old, baselineDefs, source = baselineSource, path = path)
             val settled = compareReads(path, old, new)
             val renamedTo = mutableSetOf<String>()
             (oldProperties - settled).forEach { (name, schema) ->
@@ -402,7 +400,7 @@ internal class SchemaCompatibility(
                 compare(targetPath, schema, newProperties[target], queryPath?.let { "$it.$target" })
             }
             (newProperties.keys - oldProperties.keys - renamedTo - settled).forEach { name ->
-                added("$path.$name", newProperties[name], name in newRequired, unwrapped)
+                added("$path.$name", newProperties[name], name in newRequired)
             }
         }
 
@@ -414,12 +412,12 @@ internal class SchemaCompatibility(
         }
 
         /**
-         * A [property] added at [path], [required] or not ([rollout]), beside an [unwrapped] member or not. Snapshots that
-         * stay without a required one are told of as of an optional one: most states are classes whose body declares their
-         * properties, and the schema requires each of those that is never null (#7706, #10332).
+         * A [property] added at [path], [required] or not ([rollout]). Snapshots that stay without a required one are
+         * told of as of an optional one: most states are classes whose body declares their properties, and the schema
+         * requires each of those that is never null (#7706, #10332).
          */
-        private fun added(path: String, property: Any?, required: Boolean, unwrapped: Boolean) = when {
-            !required -> rollout(path, property, unwrapped)
+        private fun added(path: String, property: Any?, required: Boolean) = when {
+            !required -> rollout(path, property)
             commandBody -> narrowed(path, gained("required field added: $REQUIRED_ROLLOUT"))
             rewriteRevision != null -> narrowed(path, "required field added: ${snapshotsStay(rewriteRevision)}")
             else -> narrowed(path, "required field added")
@@ -462,15 +460,14 @@ internal class SchemaCompatibility(
         }
 
         /**
-         * Optional [property] added at [path]: breaks command-body rollouts when [unwrapped] (#7793) or non-null (#7534).
+         * Optional [property] added at [path]: breaks command-body rollouts when non-null (#7534).
          * Snapshots that stay without one that is never null, or computed, are told of: a query takes it as null there,
          * as only a nullable field nobody has set is (#10332).
          */
-        private fun rollout(path: String, property: Any?, unwrapped: Boolean) {
+        private fun rollout(path: String, property: Any?) {
             val computed = { isReadOnly(property, currentDefs, source = currentSource, path = path) }
             when {
                 commandBody && !computed() -> when {
-                    unwrapped -> rollouts += ManifestChange(ChangeKind.BREAKING, path, gained(UNWRAPPED_ROLLOUT))
                     !admitsNull(
                         path,
                         property
@@ -547,13 +544,6 @@ internal class SchemaCompatibility(
             "refuses a command a newer node admitted, which carries the default, as an unknown property " +
             "(wow.command.malformed) until every node runs this release; declare it nullable with no default but " +
             "null (Int? = null), and a later release, once every node reads it, may give it a default (Int? = 0)"
-
-        /** An optional property added beside an unwrapped member of a command's body ([Comparison.rollout]). */
-        const val UNWRAPPED_ROLLOUT = "field added beside a @JsonUnwrapped member: a node of the earlier release " +
-            "whose class is read through its constructor refuses even an unknown null there " +
-            "(wow.command.malformed) until every node runs this release; wait for the next major, drop " +
-            "@JsonUnwrapped in an earlier release, or record the break with -Pwow.manifest.allowBreaking if the " +
-            "class is not read through its constructor"
 
         /** What a required property added to a command's body breaks besides an old client's body without it. */
         const val REQUIRED_ROLLOUT = "a node of the earlier release also refuses a command a newer node admitted, " +
