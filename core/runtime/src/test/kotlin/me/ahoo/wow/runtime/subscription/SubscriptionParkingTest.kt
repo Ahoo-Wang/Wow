@@ -37,6 +37,7 @@ import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.token
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.LogEntry
+import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -536,5 +537,50 @@ class SubscriptionParkingTest {
         ).park(ParkedAggregate.of(SubscriptionId("shop", "parking"), cart("x"), 0, 1, "manual", 0))
         runtime.skip("parking", cart("x")).assert().isFalse()
         (ledger.parked(SubscriptionId("shop", "parking"), cart("x")) != null).assert().isTrue()
+    }
+
+    @Test
+    fun `the checkpoint waits while parking throws and advances once the parking is stored`(): Unit = runBlocking {
+        val blockPark = AtomicBoolean(true)
+        val parkAttempts = AtomicInteger()
+        val flaky = object : FailureLedger by ledger {
+            override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
+                if (before == null && after != null && blockPark.get()) {
+                    parkAttempts.incrementAndGet()
+                    error("the ledger is unavailable")
+                }
+                return ledger.replace(before, after)
+            }
+        }
+        appender.append("x")
+        appender.append("x")
+        val x1 = checkNotNull(log.positionOf(cart("x"), 1))
+        val x2 = checkNotNull(log.positionOf(cart("x"), 2))
+        val peer = (1..100).map { "peer-$it" }.first {
+            Partitioner.partitionOf(cart(it), log.partitions) == x2.partition
+        }
+        appender.append(peer)
+
+        val runtime = runtime(flaky)
+        runtime.start(all)
+        try {
+            eventually {
+                parkAttempts.get() >= 3 &&
+                    handled.versionsOf(peer) == listOf(1) &&
+                    checkpoints.loadCheckpoint(testGroup("group"), "parking", x2.partition)?.position == x1.sequence
+            }
+            val seen = parkAttempts.get()
+            eventually { parkAttempts.get() >= seen + 10 }
+            ledger.parked(SubscriptionId("shop", "parking"), cart("x")).assert().isNull()
+            checkpoints.savesOf("parking", x2.partition).none { it >= x2.sequence }.assert().isTrue()
+            (checkpoints.loadCheckpoint(testGroup("group"), "parking", x2.partition)?.position ?: 0L)
+                .assert().isEqualTo(x1.sequence)
+
+            blockPark.set(false)
+            eventually { ledger.parked(SubscriptionId("shop", "parking"), cart("x")) != null }
+            eventually { checkpointsReachEnd() }
+        } finally {
+            runtime.stop()
+        }
     }
 }
