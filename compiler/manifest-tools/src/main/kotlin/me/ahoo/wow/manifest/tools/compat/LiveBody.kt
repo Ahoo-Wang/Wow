@@ -138,7 +138,7 @@ internal class LiveBody(schema: String, private val defs: Map<String, Any?>) {
             !told && holdsAnyObject(resolved, defs) -> place(key, at, null)
             isObject(resolved, defs) -> {
                 val open = JsonReading.readsAnyName(resolved, defs)
-                place(key, at, if (open) computes + aliased else held.keys, open, computes)
+                place(key, at, if (open) computes + aliased else held.keys + aliased, open, computes)
             }
         }
         computes.forEach { name ->

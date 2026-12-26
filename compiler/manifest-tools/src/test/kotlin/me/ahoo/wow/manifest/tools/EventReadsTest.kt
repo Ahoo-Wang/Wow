@@ -205,7 +205,6 @@ class EventReadsTest {
     @JsonIgnoreProperties("extra")
     data class NoteGiven(val sku: String, val note: String = "")
     data class HeldGiven(@JsonAlias("pair") val two: NoteGiven? = null)
-    data class HeldCounted(val sku: String = "", @JsonAlias("pair") val two: CountedAlias? = null)
     data class HeldGrown(@JsonAlias("pair") val two: Pair? = null)
     data class HeldListed(@JsonAlias("pair") val two: ListedNote? = null)
     data class HeldWide(@JsonAlias("pair") val two: WideOfNote? = null)
@@ -544,6 +543,8 @@ class EventReadsTest {
         @JsonAlias("a.b") val remark: String = "",
         @get:JsonAnyGetter @param:JsonAnySetter val more: Map<String, Any?> = emptyMap(),
     )
+
+    data class ClosedDottedAlias(val sku: String, @JsonAlias("a.b") val remark: String = "")
 
     data class OpenAlias(
         @JsonAlias("label") val sku: String,
@@ -1034,6 +1035,7 @@ class EventReadsTest {
             Triple(row<OpenCountedGiven, OpenCountedGiven>(), "note", text),
             Triple(row<Remark, OpenRemarkOfNote>(".note"), "note", text),
             Triple(row<Remark, OpenDottedAlias>(".a.b"), "a.b", text),
+            Triple(row<Remark, ClosedDottedAlias>(".a.b"), "a.b", text),
             Triple(row<OpenRemarkOfNote, OpenRemarkOfNote>(), "note", text),
             Triple(row<OpenHiddenGiven, OpenHiddenGiven>(), "note", text),
             Triple(row<Appended, Appended>(".note"), "note", text),

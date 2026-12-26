@@ -18,7 +18,15 @@ import me.ahoo.wow.manifest.tools.model.DescribedClass
 import me.ahoo.wow.manifest.tools.model.WrittenModel
 import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.spi.json.StateJson
+import tools.jackson.databind.DeserializationConfig
 import tools.jackson.databind.JavaType
+import tools.jackson.databind.introspect.AccessorNamingStrategy
+import tools.jackson.databind.introspect.AnnotatedClass
+import tools.jackson.databind.introspect.AnnotatedMember
+import tools.jackson.databind.introspect.AnnotatedMethod
+import tools.jackson.databind.introspect.VisibilityChecker
+import java.util.Collections
+import java.util.IdentityHashMap
 import me.ahoo.wow.manifest.tools.model.WrittenNode as Node
 
 /**
@@ -27,29 +35,38 @@ import me.ahoo.wow.manifest.tools.model.WrittenNode as Node
  * #11000). It asks every command an aggregate decides, not those it schedules alone: a build sees neither that a timer
  * of an earlier one may hold the command, which the baseline tells, nor that another context schedules it. It stops on:
  * - an `@JsonIncludeProperties` list, the class's or that of the property holding it, that leaves out a former name
- *   (`@JsonAlias`) or any name of an `@JsonUnwrapped` member: 3.1 and 3.2 disagree on aliases and 3.1 drops unlisted
- *   unwrapped names;
+ *   (`@JsonAlias`) or any name of a read `@JsonUnwrapped` member: 3.1 and 3.2 disagree on aliases and 3.1 drops
+ *   unlisted unwrapped names;
  * - such a list on what takes any name, a map (on a property holding one or on the map's own class) or a class with an
- *   any-setter: it gets those of the list alone;
+ *   any-setter (including an unwrapped one): it gets those of the list alone;
  * - a record with a former name as a property it ignores (`@JsonIgnore` on an accessor): 3.2 reads it, 3.1 does not;
- * - a class with an any-setter that ignores a property (`@JsonIgnore`) without listing it in `@JsonIgnoreProperties`:
- *   3.2 drops the name where 3.1 routes it to the any-setter;
- * - a former name (`@JsonAlias`) that the class also writes and does not read (a computed getter or `@JsonAppend`):
- *   writing both names causes replay to overwrite the property on 3.1 (and on 3.2 for non-creator properties).
+ * - a class (or its builder) with an any-setter that ignores a property (`@JsonIgnore`) without listing it in
+ *   `@JsonIgnoreProperties`: 3.1 and 3.2 disagree on whether the name is dropped or routed to the any-setter;
+ * - a former name (`@JsonAlias`, including on an unwrapped member) that the class also writes and does not read (a
+ *   computed getter, a computed unwrapped member, or `@JsonAppend`): writing both names causes replay to overwrite the
+ *   property on 3.1 (and on 3.2 for non-creator properties).
  *
  * Versions differ on a former name the class gives up via `@JsonIgnoreProperties` too, which the Manifest records and
  * [EventRead][me.ahoo.wow.manifest.tools.compat.EventRead] refuses to change.
  */
 internal object PassedOverNames {
+    private data class UnreadWritten(val name: String, val appended: Boolean, val ownerType: Class<*>)
+
+    private data class UnwrappedMember(
+        val ownerType: Class<*>,
+        val property: String,
+        val wireName: String,
+        val aliases: Set<String>,
+    )
+
     /** Fails, naming each, on such a name of an event or a command of [fragment], of the classes [types] holds by schema key. */
     fun refuse(fragment: Manifest, types: Map<String, Class<*>>, models: WrittenModels) {
         val found = (eventsOf(fragment, types) + commandsOf(fragment, types)).flatMap { (label, read) ->
             val model = models.of(read, StateJson.mapper, StateJson.mapper)
-            val objects = ReachedObjects.readBackIn(model)
-            val fromObjects = objects
+            val fromObjects = ReachedObjects.readBackIn(model)
                 .filter { it.readsProperties && !UnheldEventMembers.isPlatform(it.type.rawClass) }
                 .flatMap { of(it, model) }
-            val fromMaps = mapsOf(model, objects)
+            val fromMaps = MapWalk(model).maps
                 .filter { !UnheldEventMembers.isPlatform(it) && hasIncludedList(it) }
                 .map { "the map ${it.name}, which gets no name but those of an $LIST: drop the list" }
             (fromObjects + fromMaps).distinct().map { "$label: $it" }
@@ -69,88 +86,261 @@ internal object PassedOverNames {
         val properties = described.readProperties
         // Of a record, Jackson describes a property it ignores too, which the model does not hold.
         val recordIgnored = properties.map { it.name }.filter { type.isRecord && owner.property(it) == null }
-        val computed = model.writtenOf(owner)
-            .filter {
-                it.kind == Node.Placed.Kind.APPENDED || (it.property != null && it.property.read == null)
-            }
-            .mapTo(HashSet()) { it.name }
-        val former = described.formerNames().flatMap { (property, names) ->
-            val leftOut = names.filter { name -> lists.any { name !in it } }
-            val remaining = names - leftOut
-            leftOut.map { "'$it' of ${type.name}.$property, which an $LIST leaves out: name it there" } +
-                remaining.intersect(recordIgnored).map {
-                    "'$it' of ${type.name}.$property, which the record has as a property it ignores: drop that one"
-                } +
-                remaining.intersect(computed).map {
-                    val fix = if (type.isRecord || owner.anySetter != null) {
-                        "drop that getter"
-                    } else {
-                        "mark its getter @get:JsonIgnore or drop it"
-                    }
-                    "'$it' of ${type.name}.$property, which ${type.name} also writes and does not read: $fix"
-                }
-        }
-        val unwrapped = if (lists.isNotEmpty()) unwrappedLeftOut(owner, model, lists) else emptyList()
-        val hiddenByAnySetter = owner.anySetter?.let { hiddenBesideAnySetter(owner, type, described, it) }.orEmpty()
+        val unread = unreadWrittenOf(owner, model)
+        val unwrapped = readUnwrappedOf(owner, model)
+        val former = ownFormerProblems(owner, type, described, lists, recordIgnored, unread) +
+            unwrappedFormerComputed(owner, unwrapped.members, unread)
+        val unwrappedListed = if (lists.isNotEmpty()) unwrappedLeftOut(unwrapped, lists) else emptyList()
+        val hiddenByAnySetter =
+            if (owner.anySetter != null) hiddenBesideAnySetter(owner, type, described) else emptyList()
         val any = listOfNotNull("any-setter of ${type.name}".takeIf { owner.anySetter != null && lists.isNotEmpty() }) +
             properties.filter { holdsMap(it.primaryType) && described.listed(it) != null }
                 .map { "map ${type.name}.${it.name}" }
-        return former + unwrapped + hiddenByAnySetter +
+        return former + unwrappedListed + hiddenByAnySetter +
             any.map { "the $it, which gets no name but those of an $LIST: drop the list" }
     }
 
-    private fun unwrappedLeftOut(owner: Node.Object, model: WrittenModel, lists: List<Set<String>>): List<String> =
-        model.writtenOf(owner)
-            .filter { it.through.isNotEmpty() && it.property != null && it.property.read != null }
-            .flatMap { placed ->
-                val member = placed.property!!
-                val innerType = placed.owner.type.rawClass
-                (setOf(placed.name) + member.aliases)
-                    .filter { name -> lists.any { name !in it } }
-                    .map { "'$it' of ${innerType.name}.${member.name}, which an $LIST leaves out: name it there" }
+    private fun unreadWrittenOf(owner: Node.Object, model: WrittenModel): Map<String, UnreadWritten> =
+        model.writtenOf(owner).mapNotNull { placed ->
+            when {
+                placed.kind == Node.Placed.Kind.APPENDED ->
+                    UnreadWritten(placed.name, appended = true, ownerType = owner.type.rawClass)
+                placed.property != null && (placed.property.read == null || placed.through.any { it.read == null }) -> {
+                    val holder = placed.through.firstOrNull { it.read == null }?.owner ?: placed.owner.type.rawClass
+                    UnreadWritten(placed.name, appended = false, ownerType = holder)
+                }
+                else -> null
             }
+        }.associateBy { it.name }
 
-    private fun hiddenBesideAnySetter(
+    private fun ownFormerProblems(
         owner: Node.Object,
         type: Class<*>,
         described: DescribedClass,
-        setter: Class<*>,
-    ): List<String> {
-        val readConfig = StateJson.mapper.deserializationConfig()
-        val writeConfig = StateJson.mapper.serializationConfig()
-        fun ignoredOf(target: Class<*>, targetDescribed: DescribedClass): Set<String> {
-            val readGivenUp = readConfig.getDefaultPropertyIgnorals(target, targetDescribed.reading.classInfo)
-                .findIgnoredForDeserialization()
-            val writeGivenUp = writeConfig.getDefaultPropertyIgnorals(target, targetDescribed.writing.classInfo)
-                .findIgnoredForSerialization()
-            return (targetDescribed.reading.ignoredPropertyNames - readGivenUp) +
-                (targetDescribed.writing.ignoredPropertyNames - writeGivenUp)
+        lists: List<Set<String>>,
+        recordIgnored: List<String>,
+        unread: Map<String, UnreadWritten>,
+    ): List<String> = described.formerNames().flatMap { (property, names) ->
+        val leftOut = names.filter { name -> lists.any { name !in it } }
+        val remaining = names - leftOut
+        leftOut.map { "'$it' of ${type.name}.$property, which an $LIST leaves out: name it there" } +
+            remaining.intersect(recordIgnored).map {
+                "'$it' of ${type.name}.$property, which the record has as a property it ignores: drop that one"
+            } +
+            remaining.mapNotNull { name ->
+                unread[name]?.let { writtenConflict(type, property, name, it, owner.anySetter != null) }
+            }
+    }
+
+    private fun unwrappedFormerComputed(
+        owner: Node.Object,
+        members: List<UnwrappedMember>,
+        unread: Map<String, UnreadWritten>,
+    ): List<String> = members.flatMap { member ->
+        member.aliases.mapNotNull { alias ->
+            unread[alias]?.let {
+                writtenConflict(
+                    member.ownerType,
+                    member.property,
+                    alias,
+                    it,
+                    owner.anySetter != null,
+                )
+            }
         }
-        val names = ignoredOf(type, described) +
-            if (setter != type) ignoredOf(setter, DescribedClass(setter, StateJson.mapper)) else emptySet()
+    }
+
+    private fun writtenConflict(
+        propertyOwner: Class<*>,
+        property: String,
+        alias: String,
+        written: UnreadWritten,
+        hasAnySetter: Boolean,
+    ): String {
+        val fix = when {
+            written.appended -> "drop or rename the @JsonAppend attribute"
+            written.ownerType.isRecord || hasAnySetter -> "drop that getter"
+            else -> "mark its getter @get:JsonIgnore or drop it"
+        }
+        return "'$alias' of ${propertyOwner.name}.$property, which ${written.ownerType.name} also writes and does not " +
+            "read: $fix"
+    }
+
+    private class ReadUnwrapped(val members: List<UnwrappedMember>, val anySetters: List<Class<*>>)
+
+    private fun readUnwrappedOf(owner: Node.Object, model: WrittenModel): ReadUnwrapped {
+        val members = mutableListOf<UnwrappedMember>()
+        val anySetters = mutableListOf<Class<*>>()
+        val seen = Collections.newSetFromMap(IdentityHashMap<Node.Object, Boolean>())
+        fun collect(current: Node.Object, prefix: String, suffix: String) {
+            current.properties.filter { it.unwrapped != null && it.read != null }.forEach { prop ->
+                val unwrapping = checkNotNull(prop.unwrapped)
+                val inner = model.objectOf(prop.node) ?: return@forEach
+                if (!seen.add(inner)) return@forEach
+                val nextPrefix = prefix + unwrapping.prefix
+                val nextSuffix = unwrapping.suffix + suffix
+                if (inner.anySetter != null) anySetters += inner.type.rawClass
+                inner.properties.filter { it.unwrapped == null && it.read != null }.forEach { member ->
+                    val wireName = if (member.written) member.name else nextPrefix + member.name + nextSuffix
+                    members += UnwrappedMember(inner.type.rawClass, member.name, wireName, member.aliases)
+                }
+                collect(inner, nextPrefix, nextSuffix)
+            }
+        }
+        collect(owner, "", "")
+        return ReadUnwrapped(members, anySetters)
+    }
+
+    private fun unwrappedLeftOut(unwrapped: ReadUnwrapped, lists: List<Set<String>>): List<String> =
+        unwrapped.anySetters.map {
+            "the any-setter of ${it.name}, which gets no name but those of an $LIST: drop the list"
+        } + unwrapped.members.flatMap { member ->
+            (setOf(member.wireName) + member.aliases)
+                .filter { name -> lists.any { name !in it } }
+                .map {
+                    "'$it' of ${member.ownerType.name}.${member.property}, which an $LIST leaves out: name it there"
+                }
+        }
+
+    private data class IgnoralTarget(
+        val type: Class<*>,
+        val classInfo: AnnotatedClass,
+        val baseIgnored: Set<String>,
+        val naming: AccessorNamingStrategy,
+    )
+
+    private fun hiddenBesideAnySetter(owner: Node.Object, type: Class<*>, described: DescribedClass): List<String> {
+        val readConfig = StateJson.mapper.deserializationConfig()
+        val target = ignoralTargetOf(readConfig, owner, type, described)
+        val givenUp = readConfig.getDefaultPropertyIgnorals(target.type, target.classInfo)
+            .findIgnoredForDeserialization()
+        val names = (target.baseIgnored + ignoredVisibleNames(readConfig, target)) - givenUp
         return names.filter { owner.property(it) == null }.sorted().map { name ->
-            "'$name' of ${type.name}, which the class ignores beside its any-setter without naming in " +
+            "'$name' of ${target.type.name}, which the class ignores beside its any-setter without naming in " +
                 "@JsonIgnoreProperties: drop it or name it in @JsonIgnoreProperties"
         }
     }
 
-    private fun mapsOf(model: WrittenModel, objects: List<Node.Object>): Set<Class<*>> {
-        val maps = LinkedHashSet<Class<*>>()
-        fun collect(node: Node) {
-            when (node) {
-                is Node.Map -> {
-                    maps += node.type.rawClass
-                    collect(node.value)
-                }
-                is Node.Array -> collect(node.element)
-                is Node.Reference -> collect(node.content)
-                is Node.Union -> node.branches.forEach { collect(it.node) }
-                else -> Unit
+    private fun ignoralTargetOf(
+        readConfig: DeserializationConfig,
+        owner: Node.Object,
+        type: Class<*>,
+        described: DescribedClass,
+    ): IgnoralTarget {
+        val introspector = readConfig.annotationIntrospector
+        val builder = introspector.findPOJOBuilder(readConfig, described.reading.classInfo)
+        if (builder != null) {
+            val reading = StateJson.mapper._deserializationContext()
+            val built = reading.introspectBeanDescription(owner.type)
+            val builderDesc = reading.introspectBeanDescriptionForBuilder(reading.constructType(builder), built)
+            return IgnoralTarget(
+                builder,
+                builderDesc.classInfo,
+                builderDesc.ignoredPropertyNames,
+                readConfig.accessorNaming.forBuilder(readConfig, builderDesc.classInfo, built),
+            )
+        }
+        return IgnoralTarget(
+            type,
+            described.reading.classInfo,
+            described.reading.ignoredPropertyNames + described.writing.ignoredPropertyNames,
+            readConfig.accessorNaming.forPOJO(readConfig, described.reading.classInfo),
+        )
+    }
+
+    private fun ignoredVisibleNames(config: DeserializationConfig, target: IgnoralTarget): Set<String> {
+        val introspector = config.annotationIntrospector
+        val visibility = config.getDefaultVisibilityChecker(target.type, target.classInfo)
+        val ignored = HashSet<String>()
+        val visible = HashSet<String>()
+        fun record(name: String, member: AnnotatedMember, isVisible: Boolean) {
+            if (introspector.hasIgnoreMarker(config, member)) ignored += name
+            if (isVisible) visible += name
+        }
+        target.classInfo.fields().filter { !it.isStatic }.forEach { field ->
+            val explicitName = explicitNameOf(config, field)
+            record(explicitName ?: field.name, field, explicitName != null || visibility.isFieldVisible(field))
+        }
+        target.classInfo.memberMethods().forEach { method ->
+            methodPropertyOf(config, target.naming, visibility, method)?.let { (name, isVisible) ->
+                record(name, method, isVisible)
             }
         }
-        collect(model.root)
-        objects.forEach { owner -> owner.properties.forEach { collect(it.node) } }
-        return maps
+        return ignored.intersect(visible)
+    }
+
+    private fun explicitNameOf(config: DeserializationConfig, member: AnnotatedMember): String? {
+        val introspector = config.annotationIntrospector
+        val name = introspector.findNameForDeserialization(config, member)
+            ?: introspector.findNameForSerialization(config, member)
+        return name?.simpleName?.ifEmpty { null }
+    }
+
+    private fun methodPropertyOf(
+        config: DeserializationConfig,
+        naming: AccessorNamingStrategy,
+        visibility: VisibilityChecker,
+        method: AnnotatedMethod,
+    ): Pair<String, Boolean>? {
+        val explicitName = explicitNameOf(config, method)
+        return when {
+            method.parameterCount == 0 && method.rawReturnType != Void.TYPE ->
+                (
+                    explicitName
+                        ?: naming.findNameForRegularGetter(method, method.name)
+                        ?: naming.findNameForIsGetter(method, method.name)
+                    )?.let { name ->
+                    val visible = explicitName != null ||
+                        visibility.isGetterVisible(method) ||
+                        visibility.isIsGetterVisible(method)
+                    name to visible
+                }
+            method.parameterCount == 1 ->
+                (explicitName ?: naming.findNameForMutator(method, method.name))?.let { name ->
+                    name to (explicitName != null || visibility.isSetterVisible(method))
+                }
+            else -> null
+        }
+    }
+
+    private class MapWalk(private val model: WrittenModel) {
+        val maps = LinkedHashSet<Class<*>>()
+        private val seen = Collections.newSetFromMap(IdentityHashMap<Node.Object, Boolean>())
+        private val wrapped = EnteredValues()
+
+        init {
+            visit(model.root, null)
+        }
+
+        private fun visit(node: Node, property: Node.Property?) {
+            when (node) {
+                is Node.Bean -> visitObject(model.objectOf(node))
+                is Node.Object -> visitObject(node)
+                is Node.Array -> visit(node.element, property)
+                is Node.Map -> visitMap(node, property)
+                is Node.Reference -> visit(node.content, property)
+                is Node.Union -> node.branches.forEach { visit(it.node, property) }
+                is Node.Declared -> visitDeclared(node, property)
+                is Node.Scalar, is Node.Enum, is Node.Tree, is Node.Unknown -> Unit
+            }
+        }
+
+        private fun visitObject(owner: Node.Object) {
+            if (!seen.add(owner) || !owner.readsProperties) return
+            owner.properties.filter { it.read != null && !it.readWhole }.forEach { visit(it.node, it) }
+            WrappedValues.readBackEntryOf(model, owner)?.let { visit(it, null) }
+        }
+
+        private fun visitMap(node: Node.Map, property: Node.Property?) {
+            maps += node.type.rawClass
+            visit(node.value, property)
+        }
+
+        private fun visitDeclared(node: Node.Declared, property: Node.Property?) {
+            if (wrapped.enter(node) && WrappedValues.isReadBack(node, property)) {
+                WrappedValues.insideOf(model, node)?.let { visit(it, null) }
+            }
+        }
     }
 
     private fun hasIncludedList(type: Class<*>): Boolean {
