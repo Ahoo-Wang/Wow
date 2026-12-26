@@ -250,8 +250,8 @@ async function tooltipOver(plot: HTMLElement): Promise<void> {
     line.dispatchEvent(
       new MouseEvent('mousemove', {
         bubbles: true,
-        clientX: point.x,
-        clientY: point.y,
+        clientX: Math.round(point.x),
+        clientY: Math.round(point.y),
       }),
     );
     try {
