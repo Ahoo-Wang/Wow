@@ -260,16 +260,17 @@ internal class ParkWrites(
             fromIncarnation = source.incarnation,
         )
         val standing = standing(entry, target)
-        if (!unrecoverable || standing !== entry) {
-            return standing to (standing === entry)
+        val own = standing.parkingId == entry.parkingId
+        if (!unrecoverable || !own) {
+            return standing to own
         }
         // A repark keeps the entry's recoverability ([ParkedAggregates.repark]); a failure no retry changes is marked as a
         // park marks it, so the parked retries leave it to an operator (#9784). Fenced by this repark's parkingId:
         // a parking another writer made since is left as it is.
         val marked = retryForever(readRetry, { "mark ${entry.ref} unrecoverable for $subscription" }) {
-            entries.markRecoverable(entry.token, Recoverable.UNRECOVERABLE).afterOrNull
+            entries.markRecoverable(standing.token, Recoverable.UNRECOVERABLE).afterOrNull
         }
-        return (marked ?: entry) to true
+        return (marked ?: standing) to true
     }
 
     /**
@@ -348,7 +349,8 @@ internal class ParkWrites(
         pause.awaitRunning()
         return retryForever(readRetry, { "repark ${entry.ref} for $subscription" }) {
             when (val outcome = entries.repark(target, entry)) {
-                is Parking.Changed, Parking.Absent -> entry
+                is Parking.Changed -> outcome.after ?: entry
+                Parking.Absent -> entry
                 is Parking.Refused ->
                     outcome.held.takeIf { it.partition == target.partition && it.parkingId != entry.parkingId } ?: entry
             }

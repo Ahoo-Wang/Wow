@@ -71,6 +71,7 @@ class DerivingParkReRecordTest {
         var beforePark: (suspend () -> Unit)? = null
         var beforeRepark: (suspend () -> Unit)? = null
         var afterPark: (suspend () -> Unit)? = null
+        var afterRepark: (suspend () -> Unit)? = null
 
         override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
             if (before == null && after != null) {
@@ -81,6 +82,8 @@ class DerivingParkReRecordTest {
             return inner.replace(before, after).also {
                 if (before == null && after != null) {
                     afterPark?.also { afterPark = null }?.invoke()
+                } else if (before != null && after != null) {
+                    afterRepark?.also { afterRepark = null }?.invoke()
                 }
             }
         }
@@ -224,8 +227,46 @@ class DerivingParkReRecordTest {
             parker.park(first, UnhandledReceiptRejectionException(SALES, first), LogPosition(0, 3)).assert().isTrue()
             ledger.inner.parked(subId, ref)!!.let {
                 it.parkingId.assert().isNotEqualTo(standing.parkingId)
-                it.failedAt.assert().isEqualTo(standing.failedAt + 1)
+                it.failedAt.assert().isGreaterThan(standing.failedAt)
             }
+        }
+
+    @Test
+    fun `#10958 DerivingPark advances failedAt after a lost repark answer behind an ahead-of-clock standing entry`(): Unit =
+        runBlocking {
+            val memory = InMemoryBackends(partitions = 4)
+            val ledger = RacingLedger(memory.backends(SALES).ledger)
+            val node = startedSalesNode { context -> memory.backends(context).copyWith(ledger = ledger) }
+            val clock = TestClock()
+            val parker = DerivingPark(
+                node.context(SALES),
+                ParkedRetryOptions(ParkedRetrySpec(maxRetries = 1, initialBackoff = 1.hours)),
+                RuntimeFailures.DEFAULT,
+                clock,
+                ParkedNotifier.NONE,
+            )
+            val subId = SubscriptionId(SALES, "OrderSaga.onOrderPlaced")
+            val first = rejected()
+            val ref = first.executionId.ref
+            val ahead = clock.millis() + 500
+            ParkedAggregates(ledger.inner).park(
+                ParkedAggregate.of(subId, ref, 0, 1, "ahead", ahead),
+            ).changed.assert().isTrue()
+
+            var lostReparkFailedAt = 0L
+            ledger.afterRepark = {
+                val reparked = checkNotNull(ledger.inner.parked(subId, ref))
+                lostReparkFailedAt = reparked.failedAt
+                ParkedAggregates(ledger.inner).resolve(reparked.token)
+                error("The connection broke before the repark answer.")
+            }
+            val reparkPos = LogPosition(0, 4)
+            assertThrows<IllegalStateException> {
+                parker.park(first, UnhandledReceiptRejectionException(SALES, first), reparkPos)
+            }
+            lostReparkFailedAt.assert().isEqualTo(ahead + 1)
+            parker.park(first, UnhandledReceiptRejectionException(SALES, first), reparkPos).assert().isTrue()
+            ledger.inner.parked(subId, ref)!!.failedAt.assert().isEqualTo(ahead + 2)
         }
 
     private companion object {

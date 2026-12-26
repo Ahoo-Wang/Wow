@@ -318,6 +318,34 @@ class ParkedOpsTest {
         ops.retry(ID, ref).assert().isEqualTo(ParkedOps.Outcome.NOT_PARKED)
     }
 
+    @Test
+    fun `unfenced ops return null or NOT_PARKED when continuous replacement exhausts retries`(): Unit = runBlocking {
+        val inner = InMemoryFailureLedger()
+        val ref = cart("amend-churn")
+        ParkedAggregates(inner).park(ParkedAggregate.of(ID, ref, 0, 1, "initial", FIRST))
+        var counter = 0
+        val churn = object : FailureLedger by inner {
+            override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
+                if (before != null && after != null) {
+                    val next = ParkedAggregate.of(ID, ref, 0, 1, "churn-${++counter}", FIRST)
+                    ParkedAggregates(inner).repark(before.token, next)
+                }
+                return inner.replace(before, after)
+            }
+        }
+        val churnRuntime = SubscriptionRuntime(
+            testGroup("group"),
+            log,
+            InMemoryCheckpointStore(),
+            churn,
+            listOf(subscription),
+            options,
+        )
+        val churnOps = ParkedOps { listOf(ParkedOps.Scope.of(churnRuntime)) }
+        churnOps.markRecoverable(ID, ref, Recoverable.RECOVERABLE).assert().isNull()
+        churnOps.retry(ID, ref).assert().isEqualTo(ParkedOps.Outcome.NOT_PARKED)
+    }
+
     private suspend fun park(id: String, subscription: SubscriptionId = ID) {
         ParkedAggregates(ledger).park(
             ParkedAggregate.of(subscription, CART.ref("t", id), 0, 1, "$id failed", 1_700_000_000_000L),

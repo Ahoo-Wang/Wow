@@ -634,6 +634,32 @@ class HeldEntriesTest {
             }
         }
 
+    @Test
+    fun `a failed retry reparking an ahead-of-clock entry retains the bumped failedAt for later putBack`(): Unit =
+        runBlocking {
+            failing += 1
+            appender.append("x")
+            val ahead = System.currentTimeMillis() + 1.hours.inWholeMilliseconds
+            val aheadEntry = ParkedAggregate.of(ID, cart("x"), 0, fromVersion = 1, reason = "ahead", failedAt = ahead)
+            ParkedAggregates(inner).park(aheadEntry)
+            val runtime = runtime(recording(Handled()))
+            runtime.start(setOf(0))
+            passed(runtime)
+
+            // Failed retry reparks via ParkWrites.standing; worker must retain the ledger-bumped failedAt (ahead + 1).
+            runtime.retry(NAME, cart("x")).assert().isEqualTo(RetryOutcome.PARKED)
+            val reparked = checkNotNull(parked())
+            reparked.failedAt.assert().isEqualTo(ahead + 1)
+
+            // Resolve elsewhere, then append v2 so putBack runs using the worker's retained standing entry.
+            resolvedElsewhere()
+            appender.append("x")
+            passed(runtime)
+            val putBack = checkNotNull(parked())
+            putBack.parkingId.assert().isNotEqualTo(reparked.parkingId)
+            putBack.failedAt.assert().isEqualTo(ahead + 2)
+        }
+
     private companion object {
         const val NAME = "held"
         val ID = SubscriptionId("shop", NAME)

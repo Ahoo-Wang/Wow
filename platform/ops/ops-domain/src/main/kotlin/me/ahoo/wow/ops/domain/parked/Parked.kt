@@ -114,8 +114,8 @@ class Parked(private val state: ParkedState) {
     private fun isStaleAfterResolved(entry: ParkedEntry): Boolean {
         val storedId = state.parkingId
         if (entry.parkingId.isNotEmpty() && !storedId.isNullOrEmpty()) {
-            if (entry.parkingId == storedId || entry.failedAt < state.failedAt) return true
-            return entry.failedAt == state.failedAt && entry.recordedAt <= (state.resolvedAt ?: 0L)
+            return entry.parkingId == storedId ||
+                entry.failedAt <= state.failedAt && entry.recordedAt <= (state.resolvedAt ?: 0L)
         }
         return entry.failedAt <= state.failedAt
     }

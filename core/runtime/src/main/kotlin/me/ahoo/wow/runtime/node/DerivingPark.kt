@@ -219,7 +219,7 @@ internal class DerivingPark(
             if (isCopy(receipt) || stored.skipOnly) {
                 return null
             }
-            val anew = entryWith(GlobalIdGenerator.UUID_V7.next(), clock.millis())
+            val anew = entryWith(GlobalIdGenerator.UUID_V7.next(), attempt.nextFailedAt(clock.millis()))
             if (stored.fromVersion <= anew.fromVersion &&
                 entries.repark(stored.tokenInPartition, stored.reparkedAnew(anew)).changed
             ) {
