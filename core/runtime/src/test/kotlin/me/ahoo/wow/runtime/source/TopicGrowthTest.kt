@@ -198,12 +198,14 @@ class TopicGrowthTest : TopicSubscriptionsFixtures() {
             // The fast node saves the added partitions' first checkpoints, reads partition 3 and moves its checkpoint on.
             eventually { handled.versionsOf(ADDED) == listOf(1) }
             eventually { checkpoints.loadCheckpoint(CheckpointGroup.of(fast.group), BOARD, PARTITIONS - 1)?.position == 1L }
-            // The slow node sees the growth now, and saves its own first checkpoints of the added partitions.
+            // The slow node sees the growth now and joins again: the fast one recorded the count, so it begins nothing.
+            val before = slow.ownership
             shown.grown = true
             eventually {
-                checkpoints.savesOf(BOARD, PARTITIONS - 1).count { it == 0L } == 2 &&
+                slow.ownership.let { it != null && it !== before } &&
                     slow.joinState == TopicSubscriptions.JoinState.READING
             }
+            checkpoints.savesOf(BOARD, PARTITIONS - 1).count { it == 0L }.assert().isEqualTo(1)
             checkpoints.loadCheckpoint(
                 CheckpointGroup.of(fast.group),
                 BOARD,

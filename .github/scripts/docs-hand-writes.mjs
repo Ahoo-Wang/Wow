@@ -38,11 +38,11 @@ export const ALLOWED = [
     places: KAFKA,
     why: READ_POSITION,
     writes: [
-      // Checkpoints that name no topic id: adopted, or deleted.
-      `UPDATE wow_checkpoint SET incarnation = '<topic id>' WHERE service = '<service>' AND lease_group = 'topic:<topic>' AND incarnation = ''`,
-      `db.wow_checkpoint.updateMany({ service: "<service>", lease_group: "topic:<topic>", incarnation: "" }, { $set: { incarnation: "<topic id>" } })`,
-      `DELETE FROM wow_checkpoint WHERE service = '<service>' AND lease_group = 'topic:<topic>' AND incarnation = ''`,
-      `db.wow_checkpoint.deleteMany({ service: "<service>", lease_group: "topic:<topic>", incarnation: "" })`,
+      // Checkpoints that name no topic id: adopted, or deleted, with the topic's partition counts.
+      `UPDATE wow_checkpoint SET incarnation = '<topic id>' WHERE service = '<service>' AND lease_group IN ('topic:<topic>', 'topic-partitions:<topic>') AND incarnation = ''`,
+      `db.wow_checkpoint.updateMany({ service: "<service>", lease_group: { $in: ["topic:<topic>", "topic-partitions:<topic>"] }, incarnation: "" }, { $set: { incarnation: "<topic id>" } })`,
+      `DELETE FROM wow_checkpoint WHERE service = '<service>' AND lease_group IN ('topic:<topic>', 'topic-partitions:<topic>') AND incarnation = ''`,
+      `db.wow_checkpoint.deleteMany({ service: "<service>", lease_group: { $in: ["topic:<topic>", "topic-partitions:<topic>"] }, incarnation: "" })`,
       // A leader epoch that went back.
       `DELETE FROM wow_checkpoint WHERE service = '<service>' AND lease_group = 'topic:<topic>' AND incarnation = '<topic id>' AND subscription = '<subscription>' AND partition = <partition>`,
       `db.wow_checkpoint.deleteMany({ service: "<service>", lease_group: "topic:<topic>", incarnation: "<topic id>", subscription: "<subscription>", partition: <partition> })`,

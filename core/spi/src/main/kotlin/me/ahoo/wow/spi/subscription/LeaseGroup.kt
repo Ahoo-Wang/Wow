@@ -23,10 +23,11 @@ import me.ahoo.wow.api.annotation.WowSpi
  * only; a member record lists the groups it serves by [name] alone, the record being of the service already.
  *
  * [name] is opaque and never parsed: `<context>` for a context's log, `<context>#<store>` for its log in a store other
- * than its default, `topic:<topic>` for a topic's partitions, `intake:<context>` for the checkpoints of a context's
- * command intake, and the names of the runtime's own maintenance leases. [service] is `''` for a group a tool owns
- * (migrate-data's cut-over and its locks), which no node can have: a node's service is a name of letters, digits, `.`,
- * `_` and `-`, checked at its start.
+ * than its default, `topic:<topic>` for a topic's partitions, `topic-partitions:<topic>` for the durable partition count
+ * each of a topic's subscriptions has reached, `intake:<context>` for the checkpoints of a context's command intake, and
+ * the names of the runtime's own maintenance leases. [service] is `''` for a group a tool owns (migrate-data's cut-over
+ * and its locks), which no node can have: a node's service is a name of letters, digits, `.`, `_` and `-`, checked at
+ * its start.
  *
  * Construct one with [of]; the constructor is internal to Wow.
  */

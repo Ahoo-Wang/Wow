@@ -564,6 +564,7 @@ abstract class CheckpointStoreSpec {
             "$name#i",
             "$name/i",
             "topic:$name",
+            "topic-partitions:$name",
             "intake:$name",
             name.dropLast(1),
             name.uppercase(),
