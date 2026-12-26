@@ -272,7 +272,7 @@ db.getCollection("wow_log__<context>__<aggregate>").countDocuments({ void: true 
 | `wow.mongo.query-read-preference` | MongoDB 存储的每个快照查询和 `events` 查询，例如 `secondaryPreferred` |
 | `wow.stores.<name>.query-read-preference` | 一个存储的快照查询和 `events` 查询 |
 
-从节点可能落后于主节点；必须看到某次写入的读取，要改为指定它的版本（[配置项](../reference/configuration#wow-query)）。
+所有非 `primary` 的 `query-read-preference`（`primaryPreferred`、`secondary`、`secondaryPreferred`、`nearest`）都会设置 `maxStalenessSeconds: 90`（MongoDB 服务端选择允许的最小值，要求客户端的 `heartbeatFrequencyMS` 不超过 80 秒，默认 10 秒）。主节点可见时，驱动会跳过估计落后主节点超过 90 秒的从节点（`secondaryPreferred` 和 `nearest` 会回退到其他符合条件的成员或主节点；`secondary` 在没有 90 秒以内的从节点时会直接失败；`primaryPreferred` 在主节点可见时本来就读主节点，只有在联系不到主节点时才在可见从节点之间按最新者比较）。在这 90 秒之内（或驱动联系不到主节点时），从节点仍可能落后；必须看到某次写入的单聚合读取，要改为指定它的版本（`minVersion`，[配置项](../reference/configuration#wow-query)）。
 
 ## 多个数据库 {#several-databases}
 

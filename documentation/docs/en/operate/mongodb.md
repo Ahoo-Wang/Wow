@@ -272,7 +272,7 @@ Snapshot and `events` queries read the primary by default, beside the appends. A
 | `wow.mongo.query-read-preference` | Every snapshot and `events` query of the MongoDB stores, such as `secondaryPreferred` |
 | `wow.stores.<name>.query-read-preference` | One store's snapshot and `events` queries |
 
-A secondary may lag the primary; a read that must see a write asks for its version instead ([Configuration Keys](../reference/configuration#wow-query)).
+Every non-`primary` `query-read-preference` (`primaryPreferred`, `secondary`, `secondaryPreferred`, `nearest`) sets `maxStalenessSeconds: 90` (the minimum MongoDB server selection accepts, requiring the client's `heartbeatFrequencyMS` to stay at or below 80 seconds; the default is 10 seconds). While a primary is visible, the driver skips any secondary estimated to lag it by more than 90 seconds (`secondaryPreferred` and `nearest` fall back to another eligible member or the primary; `secondary` fails once no secondary is within 90 seconds; `primaryPreferred` already reads the primary when visible and only compares secondaries against the freshest visible secondary when no primary is reachable). Within those 90 seconds (or when no primary is visible to the driver) a secondary may still lag; a single-aggregate read that must see a write asks for its version instead (`minVersion`, [Configuration Keys](../reference/configuration#wow-query)).
 
 ## Several databases
 

@@ -44,6 +44,8 @@ import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.timer.TimerStore
 import org.bson.Document
 import org.slf4j.LoggerFactory
+import java.util.Locale
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration
 
@@ -91,7 +93,14 @@ internal class MongoStoreProvider : StoreProvider {
 
     private fun readPreference(config: StoreConfig): ReadPreference? {
         val configured = config.settings.option(QUERY_READ_PREFERENCE) ?: return null
-        val parsed = runCatching { ReadPreference.valueOf(configured) }.getOrNull()
+        val parsed = when (configured.lowercase(Locale.ROOT)) {
+            "primary" -> ReadPreference.primary()
+            "primarypreferred" -> ReadPreference.primaryPreferred(MAX_STALENESS_SECONDS, TimeUnit.SECONDS)
+            "secondary" -> ReadPreference.secondary(MAX_STALENESS_SECONDS, TimeUnit.SECONDS)
+            "secondarypreferred" -> ReadPreference.secondaryPreferred(MAX_STALENESS_SECONDS, TimeUnit.SECONDS)
+            "nearest" -> ReadPreference.nearest(MAX_STALENESS_SECONDS, TimeUnit.SECONDS)
+            else -> null
+        }
         configCheck(
             parsed != null,
             "${config.key}.${QUERY_READ_PREFERENCE.key}",
@@ -197,6 +206,14 @@ internal class MongoStoreProvider : StoreProvider {
                 "a free filter scans a secondary rather than the primary the log appends to; the primary when not " +
                 "set. A snapshot read from a secondary may be behind the one a command's wait waited for.",
         )
+
+        /**
+         * The smallest `maxStalenessSeconds` MongoDB server selection accepts (requires the client's
+         * `heartbeatFrequencyMS` to stay at or below 80 s, the default being 10 s): bounds every non-primary
+         * `query-read-preference` so a secondary estimated more than 90 s behind the primary is skipped while a
+         * primary is visible.
+         */
+        private const val MAX_STALENESS_SECONDS = 90L
 
         private val READ_PREFERENCES = listOf(
             "primary",

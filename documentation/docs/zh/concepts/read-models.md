@@ -56,7 +56,7 @@ flowchart TB
 
 公开路由上的命令默认等待 `snapshot`（见[等待结果](./waits)），紧随其后的查询立刻可见最新结果——有两个例外：
 
-- **读副本的查询**——在 PostgreSQL 上通过 `query-data-source`（[PostgreSQL](../operate/postgresql#size-the-pools)）或在 MongoDB 上通过读偏好（`query-read-preference`，[MongoDB](../operate/mongodb#queries-and-read-preferences)）：副本相对主库的滞后没有上限，任何命令等待都覆盖不到它（`queryable` 也不行）。一旦复制中断，查询结果会无上限地停留在旧值。
+- **读副本的查询**——在 PostgreSQL 上通过 `query-data-source`（[PostgreSQL](../operate/postgresql#size-the-pools)）或在 MongoDB 上通过读偏好（`query-read-preference`，[MongoDB](../operate/mongodb#queries-and-read-preferences)）：副本可能落后于主库，任何命令等待都覆盖不到它（`queryable` 也不行）。在 PostgreSQL 上，一旦复制中断，滞后没有上限；在 MongoDB 上，所有非 `primary` 的 `query-read-preference` 都会设置 `maxStalenessSeconds: 90`，主节点可见时驱动会跳过估计落后超过 90 秒的从节点。
 - **`count` 计数查询**，结果可能来自快照计数缓存（`wow.query.count-cache.enabled`，默认开启）：只要快照订阅的进度未前进，缓存条目就会被复用——对于由其他节点负责的分区，该进度取自每秒保存一次的检查点——因此在等完命令后立即执行 `count`，最多可能滞后 `wow.query.count-cache.ttl`（默认 30 秒），通常在 1 秒以内。分页查询的 `total` 默认随当页数据重新计数（`wow.query.count-cache.paged-totals: false`）。
 
 若查询由 Elasticsearch 或另一存储上的快照副本回答，改等 `queryable`（见[默认等待快照](./waits#the-default-is-the-snapshot)）；在 Elasticsearch 上，要在 `queryable` 或 `snapshot` 返回后立刻对列表或计数可见，还需配置 `refresh: wait-for`，因为默认的 `refresh: none` 会延迟到下一次索引刷新（[Elasticsearch](../operate/elasticsearch#reading-your-own-write)）。
