@@ -85,8 +85,8 @@ internal class EntryHandling(
      * It is observed in [observed], which it ends: one a run of the entry's lane started and did not finish
      * ([LaneRuns]), or its own.
      *
-     * [beforeFirstAttempt] is asked once, when the first attempt has passed the partition's pause and throttle and, for
-     * a sink's, has the room its record takes, and is about to run: a parked entry's retry is counted there, so one
+     * [beforeFirstAttempt] is asked once, when the first attempt has passed its throttle and the partition's pause and,
+     * for a sink's, has the room its record takes, and is about to run: a parked entry's retry is counted there, so one
      * that waits for any of them and is given up by a stop counts for nothing. The attempt holds all it passed while it
      * is asked, outside the handler's timeout: what it calls bounds that itself, as the ledger does each of its calls.
      * False: the handler does not run, and the result is a [LeaseLostException]. What it throws is thrown, neither the
@@ -272,7 +272,7 @@ internal class EntryHandling(
     }
 
     /**
-     * Passes what an attempt for [ref] waits for, in this order: the partition's pause and [throttle] ([admitted]),
+     * Passes what an attempt for [ref] waits for, in this order: [throttle] and the partition's pause ([admitted]),
      * then, for a sink's that builds records ([needsRoom]), the room they take. A wait there is an attempt not started:
      * its handler's timeout does not run, it holds no room, and a stop gives it up at once ([giveUp]), holding nothing.
      *
@@ -308,25 +308,28 @@ internal class EntryHandling(
     /** Gives back what an attempt [entered] with, in the reverse order, the longest waiters of each let in. */
     private fun leave(entered: Entered, throttle: PartitionThrottle) {
         entered.grant?.close()
-        throttle.release()
         pause.release(entered.probing)
+        throttle.release()
     }
 
     /**
-     * Passes the partition's pause and [throttle] before an attempt for [ref]: whether it holds the pause's probe. A
-     * stop gives the wait up ([giveUp]), holding nothing.
+     * Passes [throttle] and the partition's pause before an attempt for [ref]: whether it holds the pause's probe.
+     * [throttle] comes first so an attempt waiting under a full throttle never holds the partition's single probe while
+     * suspended (#10337). A stop gives the wait up ([giveUp]), holding nothing.
      */
-    @Suppress("TooGenericExceptionCaught") // Releases the pause probe on cancellation or any failure before rethrowing.
+    @Suppress("TooGenericExceptionCaught") // Releases the throttle on cancellation or any failure before rethrowing.
     private suspend fun admitted(ref: AggregateRef, throttle: PartitionThrottle): Boolean {
-        val probing = pause.admit(running.stop) ?: giveUp(ref)
-        val acquired = try {
-            throttle.acquire(running.stop)
+        if (!throttle.acquire(running.stop)) {
+            giveUp(ref)
+        }
+        val probing = try {
+            pause.admit(running.stop)
         } catch (failure: Throwable) {
-            pause.release(probing)
+            throttle.release()
             throw failure
         }
-        if (!acquired) {
-            pause.release(probing)
+        if (probing == null) {
+            throttle.release()
             giveUp(ref)
         }
         return probing

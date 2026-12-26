@@ -124,7 +124,7 @@
 
 ### 过载不算公共故障，不暂停分区
 
-下游只是忙（命令答 `wow.command.busy`、等待超时、查询并发满、带 `Retry-After` 的 429）时，停下整个分区只会让完成的更少。所以它单独一类 `FailureClass.BACKPRESSURE`：这一条按退避加随机抖动重试，至少等到 `Retry-After`；它在这个分区同时处理的条数减半，成功了再放开；次数用完，只停放这个聚合。
+下游只是忙（命令答 `wow.command.busy`、等待超时、查询并发满、带 `Retry-After` 的 429）时，停下整个分区只会让完成的更少。所以它单独一类 `FailureClass.BACKPRESSURE`：这一条按退避加随机抖动重试，至少等到 `Retry-After`；实时与停放重试各自限速，每次背压减半、成功放开；次数用完只停放该聚合。
 
 - 没取：派生命令等待超时也当公共故障、暂停分区。压测里负载一越过上限，暂停让完成数进一步塌下去
 - 守住：`SubscriptionBackpressureTest` `PartitionThrottleTest`

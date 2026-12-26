@@ -54,8 +54,8 @@ Wow 节点向监控报告的每个名字。类路径上有 `wow-observability` �
 | `wow.subscription.paused.partitions` | Gauge | `wow.group`, `wow.incarnation`, `wow.subscription` | 该节点上订阅因系统性失败暂停的分区数，全部运行时为 0 |
 | `wow.subscription.paused.notices` | Counter | `wow.group`, `wow.incarnation`, `wow.subscription`, `wow.kind` | 暂停（`wow.kind=paused`）和恢复（`wow.kind=resumed`） |
 | `wow.subscription.failing.partitions` | Gauge | `wow.group`, `wow.incarnation`, `wow.subscription` | 该节点上订阅无法读取的分区数，全部正常读取时为 0（包含因崩溃生命被拒而正在重启的分区） |
-| `wow.subscription.throttled.partitions` | Gauge | `wow.group`, `wow.incarnation`, `wow.subscription` | 该节点上订阅因背压被限速的分区数，全速运行时为 0 |
-| `wow.subscription.throttled.notices` | Counter | `wow.group`, `wow.incarnation`, `wow.subscription`, `wow.kind` | 限速（`wow.kind=throttled`）和恢复全速（`wow.kind=unthrottled`） |
+| `wow.subscription.throttled.partitions` | Gauge | `wow.group`, `wow.incarnation`, `wow.subscription` | 该节点上订阅实时处理因背压被限速的分区数，实时处理全速运行时为 0（停放重试单独限速并记日志） |
+| `wow.subscription.throttled.notices` | Counter | `wow.group`, `wow.incarnation`, `wow.subscription`, `wow.kind` | 实时处理限速（`wow.kind=throttled`）和恢复全速（`wow.kind=unthrottled`） |
 | `wow.subscription.backpressure.refusals` | Counter | `wow.group`, `wow.incarnation`, `wow.subscription`, `error.type` | 因背压被拒绝的处理尝试，按 problem 错误码 |
 | `wow.subscription.undecodable.messages` | Counter | `messaging.destination.name`, `wow.outcome` | 某个 topic 中当前版本无法解码的消息，被停放（`wow.outcome=parked`）或跳过（`wow.outcome=skipped`） |
 | `wow.timer.delay` | Timer | `wow.context` | 定时器在到期时间之后多晚触发 |

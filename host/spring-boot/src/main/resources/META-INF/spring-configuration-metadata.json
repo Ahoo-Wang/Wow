@@ -1548,7 +1548,7 @@
   }, {
     "name" : "wow.subscription.backpressure.min-concurrency",
     "type" : "java.lang.Integer",
-    "description" : "The fewest handlings a throttled partition runs at once.",
+    "description" : "The fewest live handlings, and separately parked retries, a throttled partition runs at once.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.BackpressureProperties",
     "defaultValue" : 1
   }, {

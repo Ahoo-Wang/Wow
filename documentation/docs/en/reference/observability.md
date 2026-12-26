@@ -54,8 +54,8 @@ Tags are written as `name=value`; a tag without a value takes the value its name
 | `wow.subscription.paused.partitions` | Gauge | `wow.group`, `wow.incarnation`, `wow.subscription` | The subscription's partitions on this node paused on a systemic failure, 0 while all run |
 | `wow.subscription.paused.notices` | Counter | `wow.group`, `wow.incarnation`, `wow.subscription`, `wow.kind` | Pauses (`wow.kind=paused`) and resumes (`wow.kind=resumed`) |
 | `wow.subscription.failing.partitions` | Gauge | `wow.group`, `wow.incarnation`, `wow.subscription` | The subscription's partitions on this node that it cannot read, 0 while it reads them all (including partitions restarting after a crash-life refusal) |
-| `wow.subscription.throttled.partitions` | Gauge | `wow.group`, `wow.incarnation`, `wow.subscription` | The subscription's partitions on this node throttled on backpressure, 0 while all run at full speed |
-| `wow.subscription.throttled.notices` | Counter | `wow.group`, `wow.incarnation`, `wow.subscription`, `wow.kind` | Throttling (`wow.kind=throttled`) and back to full speed (`wow.kind=unthrottled`) |
+| `wow.subscription.throttled.partitions` | Gauge | `wow.group`, `wow.incarnation`, `wow.subscription` | The subscription's partitions on this node whose live handlings are throttled on backpressure, 0 while live handlings run at full speed (parked retries throttle apart and log separately) |
+| `wow.subscription.throttled.notices` | Counter | `wow.group`, `wow.incarnation`, `wow.subscription`, `wow.kind` | Live-handling throttling (`wow.kind=throttled`) and back to full speed (`wow.kind=unthrottled`) |
 | `wow.subscription.backpressure.refusals` | Counter | `wow.group`, `wow.incarnation`, `wow.subscription`, `error.type` | Handling attempts refused on backpressure, by problem code |
 | `wow.subscription.undecodable.messages` | Counter | `messaging.destination.name`, `wow.outcome` | Messages of a topic this version cannot decode, parked (`wow.outcome=parked`) or skipped (`wow.outcome=skipped`) |
 | `wow.timer.delay` | Timer | `wow.context` | How late a timer fires after its due time |

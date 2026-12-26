@@ -466,14 +466,14 @@ object WowMetrics {
 
     val THROTTLED_PARTITIONS: MetricSpec = MetricSpec.gauge(
         "wow.subscription.throttled.partitions",
-        "The partitions a subscription throttles on backpressure on this node, running fewer handlings at once than " +
-            "its in-flight bound, 0 while it runs them all at full speed.",
+        "The partitions whose live handlings a subscription throttles on backpressure on this node, running fewer " +
+            "live handlings at once than its in-flight bound, 0 while live handlings run at full speed.",
         tags = listOf(GROUP, INCARNATION, SUBSCRIPTION),
     )
 
     val THROTTLED_NOTICES: MetricSpec = MetricSpec.counter(
         "wow.subscription.throttled.notices",
-        "The partitions a subscription started throttling on backpressure, and stopped.",
+        "The partitions whose live handlings a subscription started throttling on backpressure, and stopped.",
         tags = listOf(GROUP, INCARNATION, SUBSCRIPTION, KIND),
         values = mapOf(KIND to listOf(THROTTLED_KIND, UNTHROTTLED_KIND)),
     )
