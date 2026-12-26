@@ -61,7 +61,7 @@ internal class MemberAnnotations(private val member: DescribedMember) {
 
     /**
      * Jackson's [annotation] of the property: the member's own annotations (and `@Inherited` annotations on overridden
-     * getters, matching classmate's `INCLUDE_AND_INHERIT_IF_INHERITED`); null for none.
+     * getters); null for none.
      */
     fun <A : Annotation> jackson(annotation: Class<A>): A? = sites.firstNotNullOfOrNull { site ->
         val own = (site as AnnotatedElement).annotations.asList()
@@ -73,9 +73,7 @@ internal class MemberAnnotations(private val member: DescribedMember) {
 
     /**
      * Jakarta's [annotation] of the property: direct annotations on the member or overridden getters precede composed
-     * `@Constraint` bundles (unpacked on the member itself or from `@Inherited` supertype annotations), matching
-     * victools' `JakartaValidationModule` (`INCLUDE_AND_INHERIT` for standard Jakarta constraints,
-     * `INCLUDE_AND_INHERIT_IF_INHERITED` for others); null for none.
+     * `@Constraint` bundles (unpacked on the member itself or from `@Inherited` supertype annotations); null for none.
      */
     fun <A : Annotation> jakarta(annotation: Class<A>): A? = sites.firstNotNullOfOrNull { site ->
         val own = (site as AnnotatedElement).annotations.asList()

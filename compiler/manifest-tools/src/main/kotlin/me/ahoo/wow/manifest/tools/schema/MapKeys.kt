@@ -46,7 +46,7 @@ import kotlin.reflect.jvm.kotlinFunction
  * containers ([QueryKeywords]) and an any-getter's ([AnyGetterValues]). A key serializer the property or the any-getter
  * gives its map (`@JsonSerialize(keyUsing = …)` on its field, getter, a Kotlin constructor's parameter, or the
  * any-getter's member, as Jackson merges them) is the author's word on how its keys are written, as it is for the
- * property's own schema ([SchemaOverrides]): no stop. A schema the module declares for the property or the key's class
+ * property's own schema (`SchemaGuards`): no stop. A schema the module declares for the property or the key's class
  * does not lift it: Jackson writes the key by its `toString` whatever a schema says. Whatever writes a key, a key of a
  * sensitive value type, or one whose `@JsonKey` member is `@Sensitive` or of a sensitive value type, is refused: a
  * key is a name no mask reaches.
@@ -64,7 +64,7 @@ internal object MapKeys {
     fun isText(type: Class<*>): Boolean = when {
         type in UNKEYED_SCALARS -> false
         type in WireTypes.SCALARS || isKeyedByAuthor(type) -> true
-        // A reference, which [ReferenceTypes] stops on as a key, with its own way out.
+        // A reference, which `References` stops on as a key, with its own way out.
         StateJson.mapper.typeFactory.constructType(type).isReferenceType -> true
         else -> ValueMember.of(type)?.let { member ->
             isText(valueTypeOf(member))

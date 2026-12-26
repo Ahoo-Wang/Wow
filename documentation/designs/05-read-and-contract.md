@@ -35,19 +35,19 @@
 - 守住：`InputComponentsTest` `ComputedPropertyCompatibilityTest` `inputParity.test.ts`
 - 来历：D460、#6642
 
-### schema 由 victools 生成，由映射器造出的序列化器核对
+### schema 由映射器造出的模型直接生成并核对
 
-标注只是 Jackson 的输入，照着标注再推一遍等于重写 Jackson，总有对不上的。所以构建时把 Wow 的映射器为每个类造出的序列化器与反序列化器走一遍（`WrittenModel`），与生成的 schema 逐路径对照，对不上就停止构建，不改写。
+标注只是 Jackson 的输入，照着标注再推一遍等于重写 Jackson，总有对不上的。所以构建时把 Wow 的映射器为每个类造出的序列化器与反序列化器走一遍（`WrittenModel`），直接由这份模型写出 JSON Schema，并与写出的结果逐路径核对，对不上就停止构建，不改写；状态指纹仍由类算出（见 [03](03-log-and-snapshot.md)），不跟着变。
 
-- 没取：每读出一种不符加一条规则，六天里每天新出 4 到 9 处，修不完；走 Jackson 的格式访问者，它遇到类型 ID、对象标识、视图与值类，不出声或答错；由 `WrittenModel` 直接生成 schema，推导只剩一份，但每个类型的 schema 都会变，先只让它核对（以后再议，#8862）；状态指纹由类算出（见 [03](03-log-and-snapshot.md)），不许跟着变
-- 守住：`WrittenSchemaParityTest` `WrittenModelTest`
-- 来历：D73、D84、D504、#7812
+- 没取：借第三方反射生成器（如 victools）再猜一遍，六天里每天新出 4 到 9 处不符，修不完；走 Jackson 的格式访问者，遇到类型 ID、对象标识、视图与值类不出声或答错
+- 守住：`WrittenSchemaParityTest` `WrittenModelTest` `WrittenModelFactsTest`
+- 来历：D73、D84、D504、#7812、#8862
 
 ### 没归类的 JSON 形状在构建时拒绝
 
 描述错了，敏感值就落在没有标记的路径上，读的人也跟着读错；拒绝只让作者多写一段 schema。所以形状列成一张封闭的表（`ContractShapes`），每条归类都落在其中。对象标识、视图、写成数组的 bean 列为拒绝，没归类的序列化器也一样；出路是由模块声明 schema（`wow { schemaOverrides }`），或换一种写法。声明只解决描述不出：状态、事件与命令里，写出的样子自己读不回来的（如写成对象的枚举），声明了也拒绝。Jackson 根本没有读法的值（如函数类型）不同，声明了就放行。
 
-- 没取：照 victools 的猜测描述，错了再补规则；只按标注列白名单，漏掉不靠标注的，如模块注册的序列化器
+- 没取：照反射猜测描述，错了再补规则；只按标注列白名单，漏掉不靠标注的，如模块注册的序列化器
 - 守住：`ContractShapesStep4Test` `UnrowedTypeRefusalsTest` `ContractShapesTableTest` `ContractShapesInventoryTest`
 - 来历：D504、#7959
 

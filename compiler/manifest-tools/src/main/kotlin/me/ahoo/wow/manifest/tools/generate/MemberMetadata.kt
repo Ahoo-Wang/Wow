@@ -52,7 +52,7 @@ internal class MemberMetadata(
         }
         StateViewDefaults.jsonPropertyDefault(member, value.type.raw)?.let { writeDefault(words, it) }
         if (presence.isReadOnly(member)) words.put(READ_ONLY, true)
-        if (presence.isWriteOnly(member)) words.put(WRITE_ONLY, true)
+        if (!value.isItem && presence.isWriteOnly(member, value.internalName)) words.put(WRITE_ONLY, true)
         references(value)?.let { words.set(SchemaMerging.ADDITIONAL_PROPERTIES, it) }
         ValidationBounds.write(words, value)
         member.field?.let { JsonReading.describe(words, member.described, it.name) }

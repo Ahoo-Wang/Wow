@@ -13,10 +13,8 @@
 
 package me.ahoo.wow.manifest.tools
 
-import com.github.victools.jsonschema.generator.FieldScope
-import com.github.victools.jsonschema.generator.MemberScope
-import com.github.victools.jsonschema.generator.impl.TypeContextFactory
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.manifest.tools.model.DescribedMember
 import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.schema.Requiredness
 import org.junit.jupiter.api.Test
@@ -29,13 +27,8 @@ import org.junit.jupiter.api.assertThrows
  * as a class that does not hold it.
  */
 class RequirednessTest {
-    private fun fieldOf(declaring: Class<*>, name: String, describedAs: Class<*>): FieldScope {
-        val context = TypeContextFactory.createDefaultTypeContext()
-        val members = context.resolveWithMembers(context.resolve(declaring))
-        val field = members.memberFields.single { it.name == name }
-        val details = MemberScope.DeclarationDetails(context.resolve(describedAs), members)
-        return context.createFieldScope(field, details)
-    }
+    private fun fieldOf(declaring: Class<*>, name: String, describedAs: Class<*>): DescribedMember =
+        DescribedMember.of(describedAs, declaring.getDeclaredField(name), name)
 
     @Test
     fun `a field Wow's reading holds no property for fails, naming the class and the field`() {

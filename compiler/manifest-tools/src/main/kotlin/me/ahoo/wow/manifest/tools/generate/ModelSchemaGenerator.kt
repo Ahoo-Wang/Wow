@@ -14,26 +14,35 @@
 package me.ahoo.wow.manifest.tools.generate
 
 import com.fasterxml.jackson.annotation.JsonClassDescription
+import me.ahoo.wow.api.query.annotation.QueryIndex
 import me.ahoo.wow.manifest.tools.model.DeclaredProperties
 import me.ahoo.wow.manifest.tools.model.DescribedClass
 import me.ahoo.wow.manifest.tools.model.WrittenModels
+import me.ahoo.wow.manifest.tools.schema.AnyGetterValues
 import me.ahoo.wow.manifest.tools.schema.JsonReading
 import me.ahoo.wow.manifest.tools.schema.OpenClasses
 import me.ahoo.wow.manifest.tools.schema.PropertyIndex
 import me.ahoo.wow.manifest.tools.schema.SchemaWords
+import me.ahoo.wow.manifest.tools.schema.UnwrappedMembers
 import me.ahoo.wow.manifest.tools.schema.WireTypes
+import me.ahoo.wow.manifest.tools.schema.WowMixInSchemas
+import me.ahoo.wow.manifest.tools.schema.WriteOnlyMarks
 import tools.jackson.databind.node.ObjectNode
 
 /**
  * What a run writes schemas from, beside the classes: the walked [models] of what Wow's JSON writes and reads, the
- * schemas the module [declared], by class or property, the [states] whose properties may lead a query index, and the
- * unwrapped properties a reader may find [leftOut] (`<class>#<property>`), of which a schema requires none.
+ * schemas the module [declared], by class or property, the [states] whose properties may lead a query index, the
+ * unwrapped properties a reader may find [leftOut] (`<class>#<property>`), of which a schema requires none, optional
+ * [anyGetters] tracking, and [marks] recording untaken `WRITE_ONLY` annotations.
  */
 internal class GenerationInputs(
     val models: WrittenModels,
     val declared: Map<String, ObjectNode>,
     val states: Set<Class<*>>,
     val leftOut: Set<String>,
+    val anyGetters: AnyGetterValues? = null,
+    val marks: WriteOnlyMarks = WriteOnlyMarks(),
+    val mixIns: WowMixInSchemas = WowMixInSchemas.WOW_JSON,
 )
 
 /**
@@ -47,7 +56,8 @@ internal class GenerationInputs(
  *   it may be of ([UnionWriter]);
  * - a property's own words, bounds and query keywords stand beside its type's ([MemberMetadata]).
  *
- * It refuses nothing: what no schema can describe the introspection refuses before, naming each.
+ * Unsupported type and property shapes reached during generation (including through `schemaOverrides` references or
+ * `@JsonAnyGetter` maps) are refused by [SchemaGuards] and [References].
  */
 internal class ModelSchemaGenerator(private val inputs: GenerationInputs, private val load: (String) -> Class<*>?) {
     /** The [schemas] generated for a run, together with the per-state `@QueryIndex` declarations collected on properties. */
@@ -60,10 +70,21 @@ internal class ModelSchemaGenerator(private val inputs: GenerationInputs, privat
      * The schemas of [types], each under its key, of the classes the declared schemas used refer to, and of each type
      * they refer to more than once, but those of the [existing] definitions, together with collected property indexes.
      */
-    fun generate(types: Map<String, Class<*>>, existing: Set<String> = emptySet()): Generated {
+    fun generate(types: Map<String, Class<*>>, existing: Set<String> = emptySet()): Generated =
+        generateResolved(types.mapValues { (_, type) -> SchemaTypes.of(type) }, existing)
+
+    /** Generates the schemas for a single resolved [type] under [key] (used for `@JsonAnyGetter` map inspection). */
+    fun generateType(
+        key: String,
+        type: SchemaType,
+        existing: Set<String> = emptySet(),
+    ): Map<String, Map<String, Any?>> =
+        generateResolved(mapOf(key to type), existing).schemas
+
+    private fun generateResolved(types: Map<String, SchemaType>, existing: Set<String>): Generated {
         val writer = SchemaWriter(inputs)
         val roots = LinkedHashMap<String, ObjectNode>()
-        types.forEach { (key, type) -> roots[key] = writer.reference(SchemaTypes.of(type)) }
+        types.forEach { (key, type) -> roots[key] = writer.reference(type) }
         val seen = HashSet(roots.keys + existing)
         while (true) {
             val pending = writer.declared.takeReferences().filter(seen::add)
@@ -124,6 +145,7 @@ internal class SchemaWriter(val inputs: GenerationInputs) {
     private val objects = ObjectWriter(this, members)
     private val values = ValueWriter(this)
     private val properties = DeclaredProperties(inputs.models)
+    private val checkedBundles = HashSet<Class<*>>()
 
     /** The `@QueryIndex` declarations collected on [state]'s properties during this run. */
     fun propertyIndexes(state: Class<*>): List<PropertyIndex> = members.propertyIndexes(state)
@@ -148,6 +170,7 @@ internal class SchemaWriter(val inputs: GenerationInputs) {
         after: Stage? = null,
         item: (SchemaType) -> ObjectNode = { reference(it) },
     ) {
+        UnwrappedMembers.checkNoCyclicBundles(type.raw, checkedBundles)
         val key = DefinitionKey(type, after)
         if (!inline && key in definitions) return definitions.refer(key, place, nullable)
         val written = writtenOf(type, after)
@@ -203,6 +226,10 @@ internal class SchemaWriter(val inputs: GenerationInputs) {
         type.nullableValue?.let { value ->
             return Written(containers.nullable(value, null), inline = true, described = false)
         }
+        if (after == null) {
+            References.requireNotStandalone(type, declared::declares)
+            SchemaGuards.checkType(type.raw, declared, inputs.mixIns)
+        }
         val stages = Stage.entries.asSequence().filter { after == null || it > after }
         return stages.firstNotNullOfOrNull { writtenAt(it, type) }
     }
@@ -222,12 +249,15 @@ internal class SchemaWriter(val inputs: GenerationInputs) {
     private fun describe(schema: ObjectNode, type: SchemaType) {
         if (type.nullableValue != null) return
         val raw = type.raw
+        check(raw in inputs.states || raw.getAnnotationsByType(QueryIndex::class.java).isEmpty()) {
+            "@QueryIndex on ${raw.name}: only an aggregate state class declares a query index."
+        }
         SchemaWords.writeEnumDescriptions(schema, raw)
         if (OpenClasses.isObject(schema)) {
-            OpenClasses.describe(schema, raw, DescribedClass(raw, Json.mapper).writing) {
-                properties.anyGetterPlace(raw)
-            }
+            val description = DescribedClass(raw, Json.mapper).writing
+            OpenClasses.describe(schema, raw, description) { properties.anyGetterPlace(raw) }
             JsonReading.describe(schema, raw)
+            inputs.anyGetters?.note(type, description) { properties.anyGetterPlace(raw) }
         }
         WireTypes.FORMATS[raw]?.let { if (!schema.has(WireTypes.FORMAT)) schema.put(WireTypes.FORMAT, it) }
         WireTypes.BOUNDS[raw]?.let { WireTypes.putBounds(schema, it) }

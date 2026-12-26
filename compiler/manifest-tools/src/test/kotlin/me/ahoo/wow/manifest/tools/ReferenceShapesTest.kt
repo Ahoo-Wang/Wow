@@ -23,7 +23,6 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.Manifest.Companion.schemaRef
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
-import me.ahoo.wow.manifest.tools.schema.ReferenceTypes
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import me.ahoo.wow.spi.json.StateJson
 import org.junit.jupiter.api.DynamicTest
@@ -146,7 +145,7 @@ class RsRefOfRefAsValue(val sku: String, val cards: Map<String, AtomicReference<
  * generation stops, or every path at which a `@Sensitive` value is written carries `x-wow-sensitive` in the generated
  * schema (through `$ref`, properties, items, map values and alternatives), and every key and kind written is one the
  * schema describes. A reference is described as its referent only where its one type argument is its referent and no
- * reference itself, or where it has none and refers to a scalar; any other stops the build ([ReferenceTypes]).
+ * reference itself, or where it has none and refers to a scalar; any other stops the build.
  */
 class ReferenceShapesTest {
     /** How a shape is used: a state's property, an event's or a command's. */
@@ -392,7 +391,7 @@ class ReferenceShapesTest {
     private companion object {
         const val NUMBER = "N-1"
 
-        /** What the stop says to do, in every stop of a reference ([ReferenceTypes]). */
+        /** What the stop says to do, in every stop of a reference. */
         const val REMEDY = "declare it as Optional<X> or AtomicReference<X>, or hold X?"
     }
 }

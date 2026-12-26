@@ -20,9 +20,9 @@ import me.ahoo.wow.manifest.SensitiveSchemas
 import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.manifest.schemaClassName
 import me.ahoo.wow.manifest.tools.compat.Baseline
+import me.ahoo.wow.manifest.tools.generate.DeclaredSchemas
 import me.ahoo.wow.manifest.tools.generate.GenerationInputs
 import me.ahoo.wow.manifest.tools.generate.ModelSchemaGenerator
-import me.ahoo.wow.manifest.tools.generate.ShadowComparison
 import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.probe.DashNamedProperties
 import me.ahoo.wow.manifest.tools.probe.PassedOverNames
@@ -42,8 +42,8 @@ import tools.jackson.module.kotlin.KotlinModule
  * schema fingerprint. Its checks read what Wow's JSON writes and reads from the run's [WrittenModels], each payload
  * walked once a run.
  *
- * - Schemas come from victools' generator with its Jackson module over a Kotlin-aware Jackson mapper, so they follow
- *   what Jackson writes: `@JsonProperty` names (also on a Kotlin constructor parameter, as Jackson reads them),
+ * - Schemas are generated directly from the walked [WrittenModels] ([ModelSchemaGenerator]), so they follow what
+ *   Jackson writes: `@JsonProperty` names (also on a Kotlin constructor parameter, as Jackson reads them),
  *   `@JsonNaming`, `@JsonIgnore`, `@JsonValue` and `@JsonProperty` enums. Whether a property is required and whether
  *   it takes null is Jackson's answer for the class being described, as Wow's JSON reads it ([Requiredness]): a
  *   property its creator takes is required when Wow's JSON refuses a body without it, and a non-null Kotlin property
@@ -57,11 +57,11 @@ import tools.jackson.module.kotlin.KotlinModule
  * - A computed property, a getter Jackson writes with no field behind it (`val total: Int get() = ...`), is a property
  *   of the schema too, named as Jackson writes it and `readOnly`: a snapshot holds it, so a query may name it, and
  *   nothing reads it back. It is required unless its Kotlin type is nullable, and carries the query keywords of its
- *   annotations and value type as a field does ([JacksonNames.computed]).
+ *   annotations and value type as a field does.
  * - A polymorphic type (`@JsonTypeInfo`) is a definition of the alternatives of the classes Wow's JSON writes its
- *   values as (`anyOf`), each with its discriminator, and the base class's `x-wow-class` ([Polymorphic]): the subtypes
- *   its `@JsonSubTypes` lists, or a Kotlin or Java sealed type's subclasses. One whose classes cannot be known (an
- *   open or abstract class that lists none) fails the generation, naming where it is held and what to declare
+ *   values as (`anyOf`), each with its discriminator, and the base class's `x-wow-class`: the subtypes its
+ *   `@JsonSubTypes` lists, or a Kotlin or Java sealed type's subclasses. One whose classes cannot be known (an open or
+ *   abstract class that lists none) fails the generation, naming where it is held and what to declare
  *   ([PolymorphicTypes]).
  * - A type and a property carry their words ([SchemaWords]): `title` is the `@Summary`, `description` the
  *   `@Description`; a command's or an event's description is else the one its fragment entry carries, which the
@@ -73,22 +73,21 @@ import tools.jackson.module.kotlin.KotlinModule
  *   JVM binary name (`a.b.Outer$Inner`; a parameterized one as `a.b.Page(a.b.Item)`, an argument nullable where it is
  *   used followed by `?`, `a.b.Box(java.lang.String?)`), as the fragment's references name it, and keyed by what it is
  *   once all are written ([NeutralSchemaKeys]); a type referred to once is inlined. A nullable reference to a
- *   definition is `anyOf` of `{"type": "null"}` and the reference, and no key names a nullable variant of a type
- *   ([NullableReferences]). A property's list, set, object array or map is no named type: it is written where it is
- *   used, each element or value nullable as its Kotlin type argument is ([TypeArguments]).
+ *   definition is `anyOf` of `{"type": "null"}` and the reference, and no key names a nullable variant of a type. A
+ *   property's list, set, object array or map is no named type: it is written where it is used, each element or value
+ *   nullable as its Kotlin type argument is.
  * - A custom serializer is opaque to introspection: [schemaOverrides] gives the schema of such a class, by binary
  *   name, or of such a property, by its declaring class's binary name, `#` and its declared name, and the generation
- *   stops for one until it has it ([SchemaOverrides]). So it does for a value type (a Kotlin value class, a class or
+ *   stops for one until it has it ([DeclaredSchemas]). So it does for a value type (a Kotlin value class, a class or
  *   an enumeration with a `@JsonValue` member) wherever it is met as a type of its own, whatever its member writes, an
  *   enumeration's being no scalar, for a value class held as a property the JVM holds as another value than is written
  *   ([ValueClassProperties]), and for a value type unwrapped: Jackson writes its member's value, which the class's own
  *   properties do not describe.
- * - A member's Jakarta Bean Validation constraints become the validation keywords of its schema, as victools' Jakarta
- *   module maps them: `@NotBlank` is `minLength: 1`, `@Positive` is `exclusiveMinimum: 0`, `@Size` is
- *   `minLength`/`maxLength` (`minItems`/`maxItems` on a collection), `@Min`/`@Max` and `@DecimalMin`/`@DecimalMax` the
- *   bounds, `@Pattern` the `pattern`, `@Email` the `email` format. They do not decide requiredness or nullability,
- *   which follow what Wow's JSON reads: a `@NotNull` makes neither a nullable Kotlin type nor a Java reference
- *   required or never null.
+ * - A member's Jakarta Bean Validation constraints become the validation keywords of its schema: `@NotBlank` is
+ *   `minLength: 1`, `@Positive` is `exclusiveMinimum: 0`, `@Size` is `minLength`/`maxLength` (`minItems`/`maxItems` on
+ *   a collection), `@Min`/`@Max` and `@DecimalMin`/`@DecimalMax` the bounds, `@Pattern` the `pattern`, `@Email` the
+ *   `email` format. They do not decide requiredness or nullability, which follow what Wow's JSON reads: a `@NotNull`
+ *   makes neither a nullable Kotlin type nor a Java reference required or never null.
  * - The query field annotations of `wow-query-api` become `x-wow-*` keywords of the property schemas
  *   ([QueryKeywords]), and the `@QueryIndex` declarations of a state the `x-wow-index` of its schema
  *   ([QueryIndexes]); an invalid declaration fails the generation.
@@ -119,14 +118,6 @@ internal class SchemaIntrospector(
     private val models: WrittenModels,
     /** Told what the build could not check and so did not refuse: a state's class no snapshot probe round-trips. */
     private val warn: (String) -> Unit = {},
-    private val shadowGenerator: (
-        GenerationInputs,
-        Map<String, Class<*>>,
-        Set<String>,
-        (String) -> Class<*>?,
-    ) -> ModelSchemaGenerator.Generated = { inputs, types, existing, load ->
-        ModelSchemaGenerator(inputs, load).generate(types, existing)
-    },
 ) {
     private val mapper: JsonMapper = JsonMapper.builder().addModule(KotlinModule.Builder().build()).build()
 
@@ -147,28 +138,18 @@ internal class SchemaIntrospector(
             .filter(Manifest::isSchemaRef).mapNotNull { types[Manifest.schemaKey(it)] }
         // Refuse unsupported contract shapes, verify query/unwrapping/value-class/read rules before generating schemas.
         verifyContractTypes(fragment, types, states, events, commands, responses, requests, declaredOverrides.keys)
-        val queryKeywords = QueryFieldKeywords(states.toSet())
-        val overrides = SchemaOverrides(declaredOverrides, mapper)
-        val anyGetters = AnyGetterValues(queryKeywords, overrides)
+        val declared = DeclaredSchemas(declaredOverrides)
+        val anyGetters = AnyGetterValues(declared)
         val marks = WriteOnlyMarks()
         val leftOut = UnwrappedMembers.leftOutOf(responses, states + events + commands + requests, models)
-        val generator = VictoolsGenerator(
-            mapper,
-            models,
-            queryKeywords,
-            overrides,
-            declaredOverrides.keys,
-            anyGetters,
-            marks,
-            leftOut,
-            ::loadOrNull,
-        )
+        val inputs = GenerationInputs(models, declaredOverrides, states.toSet(), leftOut, anyGetters, marks)
+        val generator = ModelSchemaGenerator(inputs, ::loadOrNull)
         val generated = generator.generate(types, fragment.defs.keys)
         // No sensitive value among an any-getter's entries, under keys no schema declares (#7771).
-        anyGetters.requireUnsensitive { key, type -> generator.generate(mapOf(key to type), fragment.defs.keys) }
+        anyGetters.requireUnsensitive { key, type -> generator.generateType(key, type, fragment.defs.keys) }
         // Once every class is described, an any-getter's values among them, what would answer a value its author hid.
         requireHiddenUnanswered(marks, aggregates)
-        val normalized = NeutralSchemaKeys.rewrite(fragment, generated, ::loadOrNull)
+        val normalized = NeutralSchemaKeys.rewrite(fragment, generated.schemas, ::loadOrNull)
         val defs = normalized.defs
         verifyGeneratedDefs(normalized, defs)
         // Closed-world refusal of unclassed shapes, #7959 round-trip checks, and schema-vs-WrittenModel parity (#7812).
@@ -182,33 +163,8 @@ internal class SchemaIntrospector(
             models = models,
         )
         WrittenTypeIdParity.require(normalized, defs, declaredOverrides.keys, models, ::loadOrNull)
-        // What is to replace victools writes the same schemas and indexes, once every shape neither describes is refused (#8862).
-        val indexedDefs = (defs + queryIndexes(normalized, queryKeywords::propertyIndexes, defs)).toSortedMap()
-        val shadow = GenerationInputs(models, declaredOverrides, states.toSet(), leftOut)
-        val (modelSchemas, modelIndexedDefs) = runShadow {
-            val result = shadowGenerator(shadow, types, fragment.defs.keys, ::loadOrNull)
-            result.schemas to (defs + queryIndexes(normalized, result.propertyIndexes, defs)).toSortedMap()
-        }
-        ShadowComparison.require(victools = generated, model = modelSchemas)
-        ShadowComparison.require(victools = indexedDefs, model = modelIndexedDefs)
+        val indexedDefs = (defs + queryIndexes(normalized, generated.propertyIndexes, defs)).toSortedMap()
         return withFingerprints(normalized, defs).copyWith(defs = indexedDefs)
-    }
-
-    @Suppress("TooGenericExceptionCaught")
-    private fun <T> runShadow(block: () -> T): T = try {
-        block()
-    } catch (failure: Exception) {
-        throw IllegalStateException(
-            "The walked-model schema generator failed while comparing against the active generator, " +
-                "a defect of Wow's to report (https://github.com/Ahoo-Wang/Wow/issues/8862): ${failure.message}",
-            failure,
-        )
-    } catch (overflow: StackOverflowError) {
-        throw IllegalStateException(
-            "The walked-model schema generator overflowed the stack while comparing against the active generator, " +
-                "a defect of Wow's to report (https://github.com/Ahoo-Wang/Wow/issues/8862)",
-            overflow,
-        )
     }
 
     /** [manifest] with the fingerprint of each aggregate's state, whose schema [defs] holds. */

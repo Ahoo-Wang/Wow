@@ -513,7 +513,6 @@ allprojects {
     dependencies {
         buildPlatform(platform(dependenciesProject))
         buildPlatform(platform(rootProject.libs.spring.boot.dependencies))
-        buildPlatform(platform(rootProject.libs.jsonschema.generator.bom))
         buildPlatform(platform(rootProject.libs.cosid.bom))
         buildPlatform(platform(rootProject.libs.cocache.bom))
         buildPlatform(platform(rootProject.libs.opentelemetry.bom))

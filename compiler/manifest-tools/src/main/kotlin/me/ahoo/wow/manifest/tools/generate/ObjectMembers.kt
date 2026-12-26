@@ -30,13 +30,23 @@ import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 
 /** A property of an object: the [member] its schema is read from, and its [type], its owner's arguments bound. */
-internal class ObjectMember(val member: DescribedMember, val type: SchemaType)
+internal class ObjectMember(
+    val member: DescribedMember,
+    val type: SchemaType,
+    val internalName: String = member.name,
+)
 
 /**
  * A member whose value's properties an object holds in its own place: the name of the [property], the [type] of the
- * value, and the names its properties take there, as `@JsonUnwrapped` gives them ([unwrapping]).
+ * value, the JVM [rawMember] declaring it, and the [prefix] and [suffix] its properties take there.
  */
-internal class UnwrappedMember(val property: String, val type: SchemaType, val unwrapping: JsonUnwrapped)
+internal class UnwrappedMember(
+    val property: String,
+    val type: SchemaType,
+    val rawMember: java.lang.reflect.Member,
+    val prefix: String,
+    val suffix: String,
+)
 
 /** The properties of each class's object that a schema describes, from its walked model. */
 internal class ObjectMembers(private val models: WrittenModels) {
@@ -64,6 +74,7 @@ internal class ObjectMembers(private val models: WrittenModels) {
             ObjectMember(
                 DescribedMember.of(type.raw, resolved, property.name),
                 SchemaTypes.memberType(type, if (resolved.isBridge) accessor else resolved),
+                internalName = property.internalName,
             )
         }
         return held + computed
@@ -71,9 +82,9 @@ internal class ObjectMembers(private val models: WrittenModels) {
 
     /**
      * The concrete method on [owner] or its nearest superclass implementing [accessor]: skips synthetic methods (such
-     * as generic-erasure bridges), matching classmate's `ResolvedType._getMethods`, while keeping `-jvm-default=enable`
-     * non-synthetic default-method bridges (`ACC_BRIDGE` without `ACC_SYNTHETIC`); falls back to [accessor] when no
-     * class in the hierarchy declares a non-synthetic getter.
+     * as generic-erasure bridges), while keeping `-jvm-default=enable` non-synthetic default-method bridges
+     * (`ACC_BRIDGE` without `ACC_SYNTHETIC`); falls back to [accessor] when no class in the hierarchy declares a
+     * non-synthetic getter.
      */
     private fun resolvedGetterOf(owner: Class<*>, accessor: Method): Method =
         generateSequence(owner) { it.superclass }.firstNotNullOfOrNull { current ->
@@ -86,19 +97,47 @@ internal class ObjectMembers(private val models: WrittenModels) {
 
     /** The unwrapped members of [type]: the fields as they are declared, then the getters by their property's name. */
     fun unwrappedOf(type: SchemaType): List<UnwrappedMember> {
+        val writtenProps = objectOf(type.raw)?.properties?.associateBy { it.internalName }
         val fields = fieldsOf(type.raw).mapNotNull { field ->
-            unwrappingOf(field)?.let { UnwrappedMember(field.name, SchemaTypes.memberType(type, field), it) }
+            unwrappedMemberOf(type, field.name, field, writtenProps, unwrappingOf(field))
         }
+        val fieldNames = fields.mapTo(HashSet()) { it.property }
         val methods = (listOf(type.raw) + OverriddenMembers.supertypes(type.raw))
             .flatMap { it.declaredMethods.asList() }
             .filter { it.parameterCount == 0 && !it.isSynthetic && !Modifier.isStatic(it.modifiers) }
-        // A getter's own mark, or an @Inherited bundle on an overridden getter, matching classmate's rule.
+        // A getter's own mark, an @Inherited bundle on an overridden getter, or an interface mark merged by Jackson.
         val getters = methods.groupBy { it.name }.toSortedMap().values.mapNotNull { overriding ->
             val getter = overriding.first()
-            unwrappingOf(getter, overriding.drop(1))
-                ?.let { UnwrappedMember(propertyOf(getter), SchemaTypes.memberType(type, getter), it) }
+            val property = propertyOf(getter)
+            if (property in fieldNames) return@mapNotNull null
+            val mark = unwrappingOf(getter, overriding.drop(1))
+                ?: overriding.takeIf { writtenProps?.get(property)?.unwrapped != null }
+                    ?.firstNotNullOfOrNull { unwrappingOf(it) }
+            unwrappedMemberOf(type, property, getter, writtenProps, mark)
         }
         return fields + getters.sortedBy { it.property }
+    }
+
+    private fun unwrappedMemberOf(
+        type: SchemaType,
+        property: String,
+        member: java.lang.reflect.Member,
+        writtenProps: Map<String, WrittenNode.Property>?,
+        mark: JsonUnwrapped?,
+    ): UnwrappedMember? {
+        mark ?: return null
+        val effective = if (writtenProps != null && property in writtenProps) {
+            writtenProps.getValue(property).unwrapped ?: return null
+        } else {
+            null
+        }
+        return UnwrappedMember(
+            property,
+            SchemaTypes.memberType(type, member),
+            member,
+            effective?.prefix ?: mark.prefix,
+            effective?.suffix ?: mark.suffix,
+        )
     }
 
     /** The properties of [written] but the ones it writes in no place of theirs, or passes over. */
@@ -126,7 +165,7 @@ internal class ObjectMembers(private val models: WrittenModels) {
     }
 
     private fun memberOf(type: SchemaType, member: java.lang.reflect.Member, name: String): ObjectMember =
-        ObjectMember(DescribedMember.of(type.raw, member, name), SchemaTypes.memberType(type, member))
+        ObjectMember(DescribedMember.of(type.raw, member, name), SchemaTypes.memberType(type, member), member.name)
 
     private fun objectOf(raw: Class<*>): WrittenNode.Object? {
         val model = models.of(raw, StateJson.mapper, StateJson.mapper)

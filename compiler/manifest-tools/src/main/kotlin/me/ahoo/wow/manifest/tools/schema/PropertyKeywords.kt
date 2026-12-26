@@ -24,8 +24,8 @@ import me.ahoo.wow.manifest.tools.model.OverriddenMember
 import me.ahoo.wow.manifest.tools.model.OverriddenMembers
 import me.ahoo.wow.manifest.tools.model.agreed
 import me.ahoo.wow.manifest.tools.model.declaration
-import me.ahoo.wow.manifest.tools.schema.QueryFieldKeywords.Companion.heldGenerically
-import me.ahoo.wow.manifest.tools.schema.QueryFieldKeywords.Companion.valueClass
+import me.ahoo.wow.manifest.tools.schema.QueryFieldKeywords.heldGenerically
+import me.ahoo.wow.manifest.tools.schema.QueryFieldKeywords.valueClass
 import tools.jackson.databind.node.ObjectNode
 import java.lang.reflect.AnnotatedElement
 import java.lang.reflect.Method
@@ -42,8 +42,8 @@ internal data class PropertyIndex(val path: String, val index: QueryIndex)
 internal class HeldType(val raw: Class<*>, val leaf: Class<*>, val keys: List<Class<*>>)
 
 /**
- * Writes the query keywords of a property ([QueryKeywords]), whichever generator describes it, and collects the
- * `@QueryIndex` declarations of the [states] properties.
+ * Writes the query keywords of a property ([QueryFieldKeywords]) and collects the `@QueryIndex` declarations of the
+ * [states] properties.
  */
 internal class PropertyKeywords(private val states: Set<Class<*>>) {
     /** The property indexes of each state class, keyed by the property path to collect each field once. */

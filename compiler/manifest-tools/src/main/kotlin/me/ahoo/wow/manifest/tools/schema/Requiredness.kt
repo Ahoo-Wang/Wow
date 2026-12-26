@@ -13,9 +13,6 @@
 
 package me.ahoo.wow.manifest.tools.schema
 
-import com.github.victools.jsonschema.generator.FieldScope
-import com.github.victools.jsonschema.generator.MemberScope
-import com.github.victools.jsonschema.generator.MethodScope
 import me.ahoo.wow.manifest.tools.model.DescribedClass
 import me.ahoo.wow.manifest.tools.model.DescribedMember
 import me.ahoo.wow.manifest.tools.model.KotlinCreators
@@ -75,14 +72,6 @@ import kotlin.reflect.full.primaryConstructor
 internal class Requiredness(private val models: WrittenModels) {
     /** Jackson's description of each class as Wow's JSON reads it, by class. */
     private val described = ConcurrentHashMap<Class<*>, DescribedClass>()
-
-    fun required(field: FieldScope): Boolean = required(field.described())
-
-    fun required(method: MethodScope): Boolean = required(method.described())
-
-    fun readOnly(method: MethodScope): Boolean = readOnly(method.described())
-
-    fun takesNull(member: MemberScope<*, *>): Boolean = takesNull(member.described(), member.type.erasedType)
 
     /** Whether a body may not leave the property [member] is out, as Wow's JSON reads the class being described. */
     fun required(member: DescribedMember): Boolean =

@@ -52,9 +52,9 @@ import java.util.zip.ZipFile
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class WowPluginFunctionalTest {
     private companion object {
-        /** A class of each tool the workers run: victools, Jackson, the kernel, and the plugin's own tools. */
+        /** A class of each tool the workers run: schema generation, Jackson, the kernel, and the plugin's own tools. */
         val PROBED = listOf(
-            "com.github.victools.jsonschema.generator.SchemaGenerator",
+            "me.ahoo.wow.manifest.tools.generate.ModelSchemaGenerator",
             "tools.jackson.databind.ObjectMapper",
             "tools.jackson.module.kotlin.KotlinModule",
             "me.ahoo.wow.kernel.EventCodec",
@@ -523,7 +523,7 @@ class WowPluginFunctionalTest {
         result.output.assert().contains("tools on the build classpath: []")
         val jars = result.output.lines().single { it.startsWith("buildscript jars: ") }
         jars.assert().doesNotContain(
-            "jsonschema",
+            "wow-manifest-tools",
             "jackson-databind",
             "jackson-module-kotlin",
             "kotlin-reflect",

@@ -20,10 +20,8 @@ import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.StateManifest
-import me.ahoo.wow.manifest.tools.schema.NullableReferences
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.assertThrows
 
 /**
  * A nullable reference is written in the one spelling the guide gives, and no key names a nullable variant of a type
@@ -138,7 +136,6 @@ class NullableReferencesTest {
                 .isEqualTo(mapOf("anyOf" to listOf(mapOf("type" to "null"), Manifest.refSchema(box))))
         }
         (completed.defs.getValue(box) as Map<*, *>)["type"].assert().isEqualTo("object")
-        DefsKeys.isKey(NullableReferences.variantName(box)).assert().isFalse()
     }
 
     @Test
@@ -158,49 +155,6 @@ class NullableReferencesTest {
         val once = property(Enable::class.java, "once")
         once["type"].assert().isEqualTo(listOf("object", "null"))
         (once["properties"] as Map<*, *>).keys.assert().containsExactly("x")
-    }
-
-    @Test
-    fun `a nullable variant of a shape the generator never writes should fail, naming it`() {
-        // The generator makes a variant nullable by a type union or an anyOf wrapper; anything else is no variant this
-        // step can take the type's own definition from, and guessing one would write another schema.
-        val variant = NullableReferences.variantName("a.X")
-        assertThrows<IllegalStateException> {
-            NullableReferences.respelled(mapOf(variant to mapOf("type" to "object")))
-        }.message.assert().startsWith("The schema generator wrote the nullable variant $variant in a shape")
-        // No variant: the definitions are themselves.
-        val plain = mapOf("a.X" to mapOf<String, Any?>("type" to "object"))
-        NullableReferences.respelled(plain).assert().isSameAs(plain)
-    }
-
-    @Test
-    fun `a variant should give its type's definition from either nullable shape, and no other`() {
-        val variant = NullableReferences.variantName("a.X")
-        val reference = mapOf("\$ref" to Manifest.schemaRef(variant), "title" to "X")
-        // A union of several types loses only its null.
-        NullableReferences.respelled(
-            mapOf(variant to mapOf("type" to listOf("string", "integer", "null")), "a.Y" to reference),
-        ).assert().isEqualTo(
-            mapOf(
-                "a.X" to mapOf("type" to listOf("string", "integer")),
-                "a.Y" to mapOf(
-                    "anyOf" to listOf(mapOf("type" to "null"), Manifest.refSchema("a.X")),
-                    "title" to "X",
-                ),
-            ),
-        )
-        // A reference that points elsewhere than into `$defs` is not a variant's.
-        val elsewhere = mapOf("a.Z" to mapOf("\$ref" to "#"), variant to mapOf("type" to listOf("object", "null")))
-        NullableReferences.respelled(elsewhere).getValue("a.Z").assert().isEqualTo(mapOf("\$ref" to "#"))
-        listOf(
-            mapOf("type" to listOf("object")),
-            mapOf("anyOf" to listOf(mapOf("type" to "null"), mapOf("type" to "object")), "title" to "X"),
-            mapOf("anyOf" to listOf(mapOf("type" to "null"))),
-            mapOf("anyOf" to listOf(mapOf("type" to "object"), mapOf("type" to "null"))),
-        ).forEach { shape ->
-            assertThrows<IllegalStateException> { NullableReferences.respelled(mapOf(variant to shape)) }
-                .message.assert().describedAs(shape.toString()).contains("in a shape this introspector does not know")
-        }
     }
 
     private companion object {

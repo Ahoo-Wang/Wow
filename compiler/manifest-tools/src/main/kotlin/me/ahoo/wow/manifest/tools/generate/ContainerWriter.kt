@@ -33,24 +33,29 @@ internal class ContainerWriter(private val writer: SchemaWriter) {
      * the JVM's do not tell; null for any other type. A map says what its key is, which its author writes when
      * [authored]. A value class that is a collection or a map is the one it holds, which Wow's JSON writes.
      */
-    fun containerOf(type: SchemaType, kotlinType: KType?, authored: Boolean = false): ObjectNode? {
-        heldBy(type)?.let { (held, heldKotlinType) -> return containerOf(held, heldKotlinType, authored) }
+    fun containerOf(
+        type: SchemaType,
+        kotlinType: KType?,
+        authored: Boolean = false,
+        where: String? = null,
+    ): ObjectNode? {
+        heldBy(type)?.let { (held, heldKotlinType) -> return containerOf(held, heldKotlinType, authored, where) }
         val raw = type.raw
         return when {
             type.component != null ->
-                type.component.takeUnless { it.raw.isPrimitive }?.let { itemsOf(type, it, kotlinType) }
+                type.component.takeUnless { it.raw.isPrimitive }?.let { itemsOf(type, it, kotlinType, where) }
             Collection::class.java.isAssignableFrom(raw) ->
-                itemsOf(type, SchemaTypes.argumentFor(type, Iterable::class.java, 0), kotlinType)
-            References.isIterated(raw) -> type.arguments.singleOrNull()?.let { itemsOf(type, it, kotlinType) }
-            type.isMap -> entriesOf(type, kotlinType, authored)
+                itemsOf(type, SchemaTypes.argumentFor(type, Iterable::class.java, 0), kotlinType, where)
+            References.isIterated(raw) -> type.arguments.singleOrNull()?.let { itemsOf(type, it, kotlinType, where) }
+            type.isMap -> entriesOf(type, kotlinType, authored, where)
             else -> null
         }
     }
 
     /** [type] or null, as a nullable property is written: a scalar or a container by its type, any other by `anyOf`. */
-    fun nullable(type: SchemaType, kotlinType: KType?): ObjectNode {
-        referentOf(type)?.let { return nullable(it, kotlinType?.arguments?.singleOrNull()?.type) }
-        containerOf(type, kotlinType)?.let { return SchemaMerging.nullable(it) }
+    fun nullable(type: SchemaType, kotlinType: KType?, where: String? = null): ObjectNode {
+        referentOf(type, where)?.let { return nullable(it, kotlinType?.arguments?.singleOrNull()?.type, where) }
+        containerOf(type, kotlinType, where = where)?.let { return SchemaMerging.nullable(it) }
         if (isScalar(type.raw)) return SchemaMerging.nullable(writer.inlined(type))
         val schema = Json.node()
         schema.putArray(SchemaMerging.ANY_OF).add(Json.node().put(SchemaMerging.TYPE, SchemaMerging.NULL))
@@ -59,15 +64,15 @@ internal class ContainerWriter(private val writer: SchemaWriter) {
     }
 
     /** The schema of the values of the map [type] when they hold a reference, through their containers; else null. */
-    fun referencesOf(type: SchemaType): ObjectNode? {
+    fun referencesOf(type: SchemaType, where: String? = null): ObjectNode? {
         if (!type.isMap) return null
         val values = SchemaTypes.argumentFor(type, Map::class.java, 1)
-        return if (References.isAmongValues(values)) elementOf(values, null) else null
+        return if (References.isAmongValues(values)) elementOf(values, null, where) else null
     }
 
     /** What a value of [type] refers to, unless the module declares the schema of the reference's own class. */
-    fun referentOf(type: SchemaType): SchemaType? =
-        if (writer.declared.declares(type.raw)) null else References.referentOf(type)
+    fun referentOf(type: SchemaType, where: String? = null): SchemaType? =
+        References.referentOf(type, where ?: "a value", writer.declared::declares)
 
     /** Writes into [schema] the array a collection or an array of [type] met on its own is, each item by [item]. */
     fun writeItems(schema: ObjectNode, type: SchemaType, item: (SchemaType) -> ObjectNode) {
@@ -75,32 +80,45 @@ internal class ContainerWriter(private val writer: SchemaWriter) {
         schema.set(SchemaMerging.ITEMS, item(type.component ?: SchemaTypes.argumentFor(type, Iterable::class.java, 0)))
     }
 
-    private fun itemsOf(type: SchemaType, element: SchemaType, kotlinType: KType?): ObjectNode {
+    private fun itemsOf(type: SchemaType, element: SchemaType, kotlinType: KType?, where: String?): ObjectNode {
         val schema = Json.node().put(SchemaMerging.TYPE, SchemaWriter.ARRAY)
-        writeElement(schema, SchemaMerging.ITEMS, element, kotlinType?.arguments?.getOrNull(0)?.type)
+        writeElement(schema, SchemaMerging.ITEMS, element, kotlinType?.arguments?.getOrNull(0)?.type, where)
         if (Set::class.java.isAssignableFrom(type.raw)) schema.put(WireTypes.UNIQUE_ITEMS, true)
         return schema
     }
 
-    private fun entriesOf(type: SchemaType, kotlinType: KType?, authored: Boolean): ObjectNode {
+    private fun entriesOf(type: SchemaType, kotlinType: KType?, authored: Boolean, where: String?): ObjectNode {
         val key = SchemaTypes.argumentFor(type, Map::class.java, 0)
+        References.requireNoReferenceKey(key, where ?: "a value")
         val value = SchemaTypes.argumentFor(type, Map::class.java, 1)
         val schema = Json.node().put(SchemaMerging.TYPE, SchemaWriter.OBJECT)
-        writeElement(schema, SchemaMerging.ADDITIONAL_PROPERTIES, value, kotlinType?.arguments?.getOrNull(1)?.type)
+        writeElement(
+            schema,
+            SchemaMerging.ADDITIONAL_PROPERTIES,
+            value,
+            kotlinType?.arguments?.getOrNull(1)?.type,
+            where,
+        )
         MapKeys.schemaOf(key.value.raw, authored)?.let { schema.set(SchemaShapes.PROPERTY_NAMES, it) }
         return schema
     }
 
     /** Writes what [element] is under [keyword]; nothing for one that may be any value, which is left unsaid. */
-    private fun writeElement(schema: ObjectNode, keyword: String, element: SchemaType, kotlinType: KType?) {
-        if (!element.isAny) schema.set(keyword, elementOf(element, kotlinType))
+    private fun writeElement(
+        schema: ObjectNode,
+        keyword: String,
+        element: SchemaType,
+        kotlinType: KType?,
+        where: String?,
+    ) {
+        if (!element.isAny) schema.set(keyword, elementOf(element, kotlinType, where))
     }
 
-    private fun elementOf(type: SchemaType, kotlinType: KType?): ObjectNode {
-        type.nullableValue?.let { return nullable(it, kotlinType) }
-        referentOf(type)?.let { return nullable(it, kotlinType?.arguments?.singleOrNull()?.type) }
-        if (kotlinType?.isMarkedNullable == true) return nullable(type, kotlinType)
-        return containerOf(type, kotlinType) ?: writer.reference(type)
+    private fun elementOf(type: SchemaType, kotlinType: KType?, where: String?): ObjectNode {
+        type.nullableValue?.let { return nullable(it, kotlinType, where) }
+        referentOf(type, where)?.let { return nullable(it, kotlinType?.arguments?.singleOrNull()?.type, where) }
+        if (kotlinType?.isMarkedNullable == true) return nullable(type, kotlinType, where)
+        return containerOf(type, kotlinType, where = where) ?: writer.reference(type)
     }
 
     /** What [type] holds, with its Kotlin type, when it is a value class that is itself a collection or a map. */

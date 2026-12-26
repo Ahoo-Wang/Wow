@@ -27,7 +27,7 @@ import java.util.function.Consumer
 
 /**
  * The work the plugin hands to its isolated workers. The tools (`wow-manifest-tools`: `me.ahoo.wow.manifest.tools.ManifestTools`,
- * with victools, Jackson and the kernel) are on the worker's class path only, never on the plugin's, so these actions
+ * with Jackson and the kernel) are on the worker's class path only, never on the plugin's, so these actions
  * reach them by name, from their own class loader, and pass JDK types only.
  */
 internal object ManifestToolsWork {

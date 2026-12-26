@@ -42,6 +42,16 @@ internal data class SchemaType(
     /** The type without the null it takes as an argument: what it holds then, else itself. */
     val value: SchemaType get() = nullableValue ?: this
 
+    /** This type with nullable-argument wrappers stripped at every depth. */
+    val plain: SchemaType
+        get() = value.let { bare ->
+            if (bare.arguments.isEmpty() && bare.component == null) {
+                bare
+            } else {
+                bare.copy(arguments = bare.arguments.map { it.plain }, component = bare.component?.plain)
+            }
+        }
+
     /** The key of the type's definition: its binary name, with its arguments' keys, a nullable one followed by `?`. */
     val name: String get() = nullableValue?.let { it.name + "?" } ?: (raw.name + argumentNames())
 
@@ -76,11 +86,14 @@ internal object SchemaTypes {
     /** The class [raw] used with no arguments: each parameter of it is its first bound, any value where it has none. */
     fun of(raw: Class<*>): SchemaType = bounded(raw, emptySet())
 
+    /** Resolves an arbitrary reflective [type] with no enclosing type variable bindings. */
+    fun fromType(type: Type): SchemaType = resolve(type, emptyMap())
+
     /** The type of the field or the getter [member], as [owner] or a supertype of it declares it. */
-    fun memberType(owner: SchemaType, member: Member): SchemaType {
+    fun memberType(owner: SchemaType, member: Member, preferLowerBound: Boolean = false): SchemaType {
         val declared = (member as? Field)?.genericType ?: (member as Method).genericReturnType
         val holder = supertypeOf(owner, member.declaringClass) ?: of(member.declaringClass)
-        return resolve(declared, bindingsOf(holder))
+        return resolve(declared, bindingsOf(holder), preferLowerBound = preferLowerBound)
     }
 
     /** The arguments [type] binds the parameters of its [supertype] to; null when it is no subtype of it. */
@@ -149,18 +162,27 @@ internal object SchemaTypes {
      * [type] with its variables bound by [bindings], an unbound one its first bound; any value for one of [within],
      * the variables and classes whose bounds hold [type].
      */
-    private fun resolve(type: Type, bindings: Map<String, SchemaType>, within: Set<Type> = emptySet()): SchemaType =
-        when (type) {
-            is Class<*> -> bounded(type, within)
-            is ParameterizedType -> SchemaType(
-                type.rawType as Class<*>,
-                type.actualTypeArguments.map { resolve(it, bindings, within) },
-            )
-            is GenericArrayType -> resolve(type.genericComponentType, bindings, within)
-                .let { SchemaType(it.raw.arrayType(), component = it) }
-            is WildcardType -> resolve(type.upperBounds.first(), bindings, within)
-            is TypeVariable<*> -> bindings[type.name]
-                ?: if (type in within) ANY else resolve(type.bounds.first(), bindings, within + type)
-            else -> error("The type $type is of no kind a schema is written of.")
-        }
+    private fun resolve(
+        type: Type,
+        bindings: Map<String, SchemaType>,
+        within: Set<Type> = emptySet(),
+        preferLowerBound: Boolean = false,
+    ): SchemaType = when (type) {
+        is Class<*> -> bounded(type, within)
+        is ParameterizedType -> SchemaType(
+            type.rawType as Class<*>,
+            type.actualTypeArguments.map { resolve(it, bindings, within, preferLowerBound) },
+        )
+        is GenericArrayType -> resolve(type.genericComponentType, bindings, within, preferLowerBound)
+            .let { SchemaType(it.raw.arrayType(), component = it) }
+        is WildcardType -> resolve(
+            if (preferLowerBound) type.lowerBounds.firstOrNull() ?: type.upperBounds.first() else type.upperBounds.first(),
+            bindings,
+            within,
+            preferLowerBound,
+        )
+        is TypeVariable<*> -> bindings[type.name]
+            ?: if (type in within) ANY else resolve(type.bounds.first(), bindings, within + type, preferLowerBound)
+        else -> error("The type $type is of no kind a schema is written of.")
+    }
 }

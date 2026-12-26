@@ -39,8 +39,13 @@ internal class ValueWriter(private val writer: SchemaWriter) {
         if (!type.isEnum || !DeclaredSchemas.isOwn(type) || type in WowEnums.TYPES) return null
         writer.declared.of(type)?.let { return Written(it) }
         val member = ValueMember.of(type) ?: return null
-        return JsonValueSchemas.nonStringScalarEnumOf(type, member, Json.mapper, { false }) {
-            error("The @JsonValue of ${type.name} writes a value that is no scalar, which no schema describes.")
+        return JsonValueSchemas.nonStringScalarEnumOf(
+            type,
+            member,
+            Json.mapper,
+            { SchemaGuards.hasOwnSerializer(it) || SchemaGuards.hasObjectIdentity(it) },
+        ) {
+            error(SchemaGuards.valueTypeStop(type, member))
         }?.let(::Written)
     }
 

@@ -29,7 +29,6 @@ import me.ahoo.wow.architecture.ArchitectureRules.QUERY
 import me.ahoo.wow.architecture.ArchitectureRules.QUERY_API
 import me.ahoo.wow.architecture.ArchitectureRules.QUERY_TCK
 import me.ahoo.wow.architecture.ArchitectureRules.RUNTIME
-import me.ahoo.wow.architecture.ArchitectureRules.RUNTIME_MODULES
 import me.ahoo.wow.architecture.ArchitectureRules.SIMULATION
 import me.ahoo.wow.architecture.ArchitectureRules.SPI
 import me.ahoo.wow.architecture.ArchitectureRules.SPRING_BOOT
@@ -266,13 +265,6 @@ object DependencyRules {
         forbidden = listOf("me.ahoo.wow.kernel"),
     )
 
-    /** Schemas are introspected at build time only (decision D73): no runtime module generates one. */
-    val SCHEMA_GENERATION_AT_BUILD_TIME = DependencyRule(
-        name = "only wow-manifest-tools imports the JSON Schema generator",
-        modules = RUNTIME_MODULES.map { it.dir },
-        forbidden = listOf("com.github.victools"),
-    )
-
     /**
      * The 9.x parts of 9.x wow-api that the Wow 10 wow-api leaves out (06 §2.1; `query` is in wow-query-api).
      * Wow 10 reuses `api.naming` for its naming of model types, so of that package the 9.x types are listed
@@ -347,7 +339,6 @@ object DependencyRules {
         ONLY_HOST_USES_SPRING_BOOT,
         MANIFEST_IS_PLAIN_DATA,
         QUERY_API_IS_PLAIN_DATA,
-        SCHEMA_GENERATION_AT_BUILD_TIME,
         MANIFEST_TOOLS_WITHOUT_KERNEL,
         API_STANDS_ALONE,
         CLICKHOUSE_ROOT_IS_LAYER_FREE,

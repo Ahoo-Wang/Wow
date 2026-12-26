@@ -232,12 +232,6 @@ object ArchitectureRules {
         isExample(project) && !project.endsWith("-server") && !project.endsWith("-e2e") && project != QUICKSTART.name
 
     /**
-     * The modules an application runs with; the compiler, the Gradle plugin and its tools run in the build only, the
-     * test modules in its tests only.
-     */
-    val RUNTIME_MODULES = MODULES - COMPILER - GRADLE_PLUGIN - MANIFEST_TOOLS - TEST_MODULES.toSet()
-
-    /**
      * The project dependencies each module may declare (06 §3): every module of [MODULES] has its entry, and
      * none names a 9.x module ([nineXReachViolations] checks the transitive graph too).
      */

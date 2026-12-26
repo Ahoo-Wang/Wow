@@ -18,8 +18,6 @@ package me.ahoo.wow.manifest.tools
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonUnwrapped
-import com.github.victools.jsonschema.generator.SchemaKeyword
-import com.github.victools.jsonschema.generator.SchemaVersion
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.CommandManifest
@@ -150,22 +148,17 @@ class WriterShapesTest {
     }
 
     @Test
-    fun `the keywords the writer can write are its library's and Wow's own`() {
-        // Each keyword of the library's for the Manifest's draft, by what its value holds.
-        val library = SchemaKeyword.entries.mapNotNull { keyword ->
-            val holds = SchemaKeyword.TagContent.entries.filter(keyword::supportsContentType)
-            holds.takeIf { it.isNotEmpty() }?.let { keyword.forVersion(SchemaVersion.DRAFT_2020_12) to it.map { it.name } }
-        }
+    fun `the keywords the writer can write are Draft 2020-12 and Wow's own`() {
         val dialect = SchemaDialect.childShapes().map { (keyword, shape) ->
             val content = when (shape) {
-                "one" -> SchemaKeyword.TagContent.SCHEMA.name
-                "list" -> SchemaKeyword.TagContent.ARRAY_OF_SCHEMAS.name
-                "named" -> SchemaKeyword.TagContent.NAMED_SCHEMAS.name
-                else -> SchemaKeyword.TagContent.NON_SCHEMA.name
+                "one" -> SCHEMA
+                "list" -> ARRAY_OF_SCHEMAS
+                "named" -> NAMED_SCHEMAS
+                else -> NON_SCHEMA
             }
             keyword to listOf(content)
         }
-        val keywords = (library + dialect).groupBy({ it.first }, { it.second }).mapValues { (_, holds) ->
+        val keywords = (DRAFT_2020_12_KEYWORDS + dialect).groupBy({ it.first }, { it.second }).mapValues { (_, holds) ->
             holds.flatten().distinct().sorted()
         }.toSortedMap()
         keywords.keys.assert().contains(
@@ -177,5 +170,63 @@ class WriterShapesTest {
             SchemaDialect.ENUM_DESCRIPTIONS,
         )
         assertSnapshot(ManifestJson.pretty(keywords) + "\n", "keywords.json")
+    }
+
+    private companion object {
+        const val SCHEMA = "SCHEMA"
+        const val ARRAY_OF_SCHEMAS = "ARRAY_OF_SCHEMAS"
+        const val NAMED_SCHEMAS = "NAMED_SCHEMAS"
+        const val NON_SCHEMA = "NON_SCHEMA"
+
+        val DRAFT_2020_12_KEYWORDS: List<Pair<String, List<String>>> = listOf(
+            "\$anchor" to listOf(NON_SCHEMA),
+            "\$comment" to listOf(NON_SCHEMA),
+            "\$defs" to listOf(NAMED_SCHEMAS),
+            "\$id" to listOf(NON_SCHEMA),
+            "\$ref" to listOf(NON_SCHEMA),
+            "\$schema" to listOf(NON_SCHEMA),
+            "additionalProperties" to listOf(SCHEMA),
+            "allOf" to listOf(ARRAY_OF_SCHEMAS),
+            "anyOf" to listOf(ARRAY_OF_SCHEMAS),
+            "const" to listOf(NON_SCHEMA),
+            "default" to listOf(NON_SCHEMA),
+            "dependentRequired" to listOf(NON_SCHEMA),
+            "dependentSchemas" to listOf(NAMED_SCHEMAS),
+            "deprecated" to listOf(NON_SCHEMA),
+            "description" to listOf(NON_SCHEMA),
+            "else" to listOf(SCHEMA),
+            "enum" to listOf(NON_SCHEMA),
+            "examples" to listOf(NON_SCHEMA),
+            "exclusiveMaximum" to listOf(NON_SCHEMA),
+            "exclusiveMinimum" to listOf(NON_SCHEMA),
+            "format" to listOf(NON_SCHEMA),
+            "if" to listOf(SCHEMA),
+            "items" to listOf(ARRAY_OF_SCHEMAS, SCHEMA),
+            "maxItems" to listOf(NON_SCHEMA),
+            "maxLength" to listOf(NON_SCHEMA),
+            "maxProperties" to listOf(NON_SCHEMA),
+            "maximum" to listOf(NON_SCHEMA),
+            "minItems" to listOf(NON_SCHEMA),
+            "minLength" to listOf(NON_SCHEMA),
+            "minProperties" to listOf(NON_SCHEMA),
+            "minimum" to listOf(NON_SCHEMA),
+            "multipleOf" to listOf(NON_SCHEMA),
+            "not" to listOf(SCHEMA),
+            "oneOf" to listOf(ARRAY_OF_SCHEMAS),
+            "pattern" to listOf(NON_SCHEMA),
+            "patternProperties" to listOf(NAMED_SCHEMAS),
+            "prefixItems" to listOf(ARRAY_OF_SCHEMAS),
+            "properties" to listOf(NAMED_SCHEMAS),
+            "propertyNames" to listOf(SCHEMA),
+            "readOnly" to listOf(NON_SCHEMA),
+            "required" to listOf(NON_SCHEMA),
+            "then" to listOf(SCHEMA),
+            "title" to listOf(NON_SCHEMA),
+            "type" to listOf(NON_SCHEMA),
+            "unevaluatedItems" to listOf(SCHEMA),
+            "unevaluatedProperties" to listOf(SCHEMA),
+            "uniqueItems" to listOf(NON_SCHEMA),
+            "writeOnly" to listOf(NON_SCHEMA),
+        )
     }
 }

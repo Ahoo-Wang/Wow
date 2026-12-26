@@ -13,8 +13,11 @@
 
 package me.ahoo.wow.manifest.tools.generate
 
+import me.ahoo.wow.manifest.tools.model.KotlinMembers
+import me.ahoo.wow.manifest.tools.model.ValueMember
 import tools.jackson.databind.node.ArrayNode
 import tools.jackson.databind.node.ObjectNode
+import kotlin.reflect.KClass
 
 /** Writes the objects Wow's JSON writes property by property. */
 internal class ObjectWriter(private val writer: SchemaWriter, private val members: MemberWriter) {
@@ -39,7 +42,7 @@ internal class ObjectWriter(private val writer: SchemaWriter, private val member
      * such member. A member a reader may find left out requires nothing.
      *
      * Where the property that holds the type writes its type id ([idHeld]), a part's required names stay as its type
-     * has them, without the prefix and the suffix, and none is left out: the active generator writes it so.
+     * has them, without the prefix and the suffix, and none is left out.
      */
     fun unwrappedOf(type: SchemaType, idHeld: Boolean): Written? {
         if (!DeclaredSchemas.isOwn(type.raw) || type.raw.isEnum) return null
@@ -48,12 +51,30 @@ internal class ObjectWriter(private val writer: SchemaWriter, private val member
         val schema = writer.inlined(type, after = Stage.HELD_UNWRAPPED)
         val parts = schema.get(SchemaMerging.ALL_OF) as? ArrayNode ?: schema.putArray(SchemaMerging.ALL_OF)
         unwrapped.forEach { member ->
+            check(!References.isReference(member.type)) {
+                References.unwrappedStopOf(member.type, "${type.raw.name}#${member.property}")
+            }
+            valueTypeOf(member)?.let { value ->
+                error(
+                    "Jackson does not unwrap ${type.raw.name}#${member.property}, a $value: it writes a value " +
+                        "type, a value class or a class with a @JsonValue member, as its member's value under the " +
+                        "property's own name, which the build would describe unwrapped: drop @JsonUnwrapped, or unwrap " +
+                        "the class its member writes.",
+                )
+            }
             val part = writer.inlined(member.type)
             if (!idHeld && "${type.raw.name}#${member.property}" in writer.inputs.leftOut) requireNothing(part)
-            rename(part, member.unwrapping.prefix, member.unwrapping.suffix, required = !idHeld)
+            rename(part, member.prefix, member.suffix, required = !idHeld)
             parts.add(part)
         }
         return Written(schema)
+    }
+
+    private fun valueTypeOf(member: UnwrappedMember): String? {
+        val kotlinType = KotlinMembers.propertyOf(member.rawMember)?.returnType?.takeIf { it.classifier is KClass<*> }
+        val declared = (kotlinType?.classifier as? KClass<*>)?.java ?: member.type.raw
+        ValueMember.of(declared) ?: return null
+        return kotlinType?.toString() ?: declared.name
     }
 
     private fun requireNothing(schema: ObjectNode) {

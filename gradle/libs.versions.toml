@@ -14,7 +14,6 @@ opentelemetry-instrumentation = "2.34.0"
 guava = "33.7.2-jre"
 kotlin-logging = "8.0.7"
 springdoc = "3.3.0"
-jsonschema-generator = "5.0.0"
 json-schema-validator = "3.0.9"
 kotlinx-coroutines = "1.11.0"
 # ClickHouse
@@ -51,7 +50,6 @@ cosec-jwt = { module = "me.ahoo.cosec:cosec-jwt", version.ref = "cosec" }
 cosec-spring-boot = { module = "me.ahoo.cosec:cosec-spring-boot", version.ref = "cosec" }
 cosec-testkit = { module = "me.ahoo.cosec:cosec-testkit", version.ref = "cosec" }
 cosky-spring-boot-starter = { module = "me.ahoo.cosky:cosky-spring-boot-starter", version.ref = "cosky" }
-jsonschema-generator-bom = { module = "com.github.victools:jsonschema-generator-bom", version.ref = "jsonschema-generator" }
 json-schema-validator = { module = "com.networknt:json-schema-validator", version.ref = "json-schema-validator" }
 kotlinx-coroutines-bom = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-bom", version.ref = "kotlinx-coroutines" }
 opentelemetry-bom = { module = "io.opentelemetry:opentelemetry-bom", version.ref = "opentelemetry" }

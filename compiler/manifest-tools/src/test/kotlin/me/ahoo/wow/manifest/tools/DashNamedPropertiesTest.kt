@@ -104,8 +104,8 @@ class DashNamedPropertiesTest {
 
     /**
      * Its parameter named as Jackson names its getter: one property, `card`, whose getter Jackson names by the
-     * parameter's annotation, merged into it. It round-trips, so it is not this check's; the schema check refuses it,
-     * as on main.
+     * parameter's annotation, merged into it. It round-trips and its generated schema matches what Jackson writes
+     * (`card`, #8862).
      */
     data class ParamNamedAsGetter(@JsonProperty("card") val `card-id`: String)
 
@@ -428,11 +428,11 @@ class DashNamedPropertiesTest {
     }
 
     @Test
-    fun `a dash-named property whose parameter is named as its getter round-trips and is left to the schema check`() {
+    fun `a dash-named property whose parameter is named as its getter round-trips and matches its generated schema`() {
         roundTrips(ParamNamedAsGetter("k"), setOf("card")).assert().describedAs("one property, card").isTrue()
-        refusal(state = ParamNamedAsGetter::class.java).assert()
-            .doesNotContain("Kotlin properties named with a dash")
-            .startsWith("Generated schemas disagree with what Wow's JSON writes")
+        val def = complete(state = ParamNamedAsGetter::class.java).defs.values.filterIsInstance<Map<*, *>>()
+            .single { it["x-wow-class"] == ParamNamedAsGetter::class.java.name }
+        (def["properties"] as Map<*, *>).keys.assert().isEqualTo(setOf("card"))
     }
 
     @Test

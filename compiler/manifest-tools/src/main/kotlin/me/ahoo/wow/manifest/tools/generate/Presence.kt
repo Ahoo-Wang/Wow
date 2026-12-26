@@ -22,9 +22,11 @@ import me.ahoo.wow.manifest.tools.schema.WriteOnlyMarks
  * When Wow's JSON holds a property: whether a body may leave it out or give it as null, and whether it is only written
  * to a reader or only read from a writer, as Wow's JSON reads and writes the class of the property in [models].
  */
-internal class Presence(models: WrittenModels) {
+internal class Presence(
+    models: WrittenModels,
+    private val marks: WriteOnlyMarks = WriteOnlyMarks(),
+) {
     private val requiredness = Requiredness(models)
-    private val marks = WriteOnlyMarks()
 
     /** Whether a body may not leave the property [member] is out. */
     fun isRequired(member: DescribedMember): Boolean = requiredness.required(member)
@@ -36,7 +38,15 @@ internal class Presence(models: WrittenModels) {
     fun isReadOnly(member: DescribedMember): Boolean =
         member.field?.let { marks.readOnly(member.described, it.name) } ?: requiredness.readOnly(member)
 
-    /** Whether Wow's JSON reads the property [member] is and writes none of it; a computed one is always written. */
-    fun isWriteOnly(member: DescribedMember): Boolean =
-        member.field?.let { marks.writeOnly(member.described, it.name) } ?: false
+    /**
+     * Whether Wow's JSON reads the property [member] is and writes none of it; also notes untaken `WRITE_ONLY` marks
+     * in [marks] for both field-backed and computed properties.
+     */
+    fun isWriteOnly(member: DescribedMember, internalName: String = member.name): Boolean =
+        if (member.field != null) {
+            marks.writeOnly(member)
+        } else {
+            marks.noteComputed(member.described, internalName)
+            false
+        }
 }

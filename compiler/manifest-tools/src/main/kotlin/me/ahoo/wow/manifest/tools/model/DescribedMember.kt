@@ -22,10 +22,10 @@ import kotlin.reflect.KType
 import kotlin.reflect.jvm.javaGetter
 
 /**
- * The member a schema describes a property by, whichever generator writes the schema: the field that holds it, or the
- * getter of a computed one. [described] is the class whose schema is written, which may inherit the member, and
- * [schemaName] the property's name in it. What the shared rules ask of a property (its words, its default, its query
- * keywords, whether it is required) they ask of this.
+ * The member a schema describes a property by: the field that holds it, or the getter of a computed one. [described]
+ * is the class whose schema is written, which may inherit the member, and [schemaName] the property's name in it. What
+ * the shared rules ask of a property (its words, its default, its query keywords, whether it is required) they ask of
+ * this.
  */
 internal class DescribedMember(
     val described: Class<*>,

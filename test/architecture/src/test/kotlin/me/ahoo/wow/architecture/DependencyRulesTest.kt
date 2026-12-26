@@ -117,22 +117,19 @@ class DependencyRulesTest {
     }
 
     @Test
-    fun `manifest and schema rules should catch a JSON library and the schema generator`(@TempDir root: File) {
+    fun `manifest rule should catch a JSON library`(@TempDir root: File) {
         root.writeSource(
             ArchitectureRules.MANIFEST.dir,
             "me/ahoo/wow/manifest/Bad.kt",
             """
             package me.ahoo.wow.manifest
 
-            import com.github.victools.jsonschema.generator.SchemaGenerator
             import tools.jackson.databind.JsonNode
             """.trimIndent(),
         )
         val bad = "${ArchitectureRules.MANIFEST.dir}/src/main/kotlin/me/ahoo/wow/manifest/Bad.kt"
         DependencyRules.MANIFEST_IS_PLAIN_DATA.violations(root).assert()
-            .containsExactly("$bad:4: tools.jackson.databind.JsonNode")
-        DependencyRules.SCHEMA_GENERATION_AT_BUILD_TIME.violations(root).assert()
-            .containsExactly("$bad:3: com.github.victools.jsonschema.generator.SchemaGenerator")
+            .containsExactly("$bad:3: tools.jackson.databind.JsonNode")
     }
 
     @Test

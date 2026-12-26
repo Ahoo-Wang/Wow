@@ -22,8 +22,21 @@ import tools.jackson.databind.JavaType
  * Jackson's own answer for each type.
  */
 internal object References {
+    /** What a stop says to do: X is what the reference refers to. */
+    const val REMEDY: String = "declare it as Optional<X> or AtomicReference<X>, or hold X?"
+
     /** Whether Wow's JSON writes a value of [type] as what it refers to. */
     fun isReference(type: SchemaType): Boolean = javaTypeOf(type).isReferenceType
+
+    /**
+     * Whether [type], a class, is a reference that refers to its one type argument (`Optional`, `AtomicReference`, a
+     * `Ref<T>` extending `AtomicReference<T>`): asked of Jackson with that argument bound to a type of its own.
+     */
+    fun refersToArgument(type: Class<*>): Boolean {
+        if (type.typeParameters.size != 1) return false
+        val java = StateJson.mapper.typeFactory.constructParametricType(type, Argument::class.java)
+        return java.isReferenceType && java.referencedType.rawClass == Argument::class.java
+    }
 
     /**
      * What a value of [type] refers to: its one argument, or the scalar a type of none refers to; null for a type that
@@ -41,23 +54,72 @@ internal object References {
         }
     }
 
+    /**
+     * What a value declared as [type], held at [where], is described as: null when it is no reference or [declared]
+     * gives its class's schema; otherwise its referent, or a stop when no schema describes this reference shape.
+     */
+    fun referentOf(type: SchemaType, where: String, declared: (Class<*>) -> Boolean): SchemaType? {
+        if (declared(type.raw) || !isReference(type)) return null
+        return referentOf(type) ?: error(
+            "Wow's JSON writes $where, a ${nameOf(type)}, as what it refers to, " +
+                "${javaTypeOf(type).referencedType.toCanonical()}, and the build describes a reference only where its " +
+                "one type argument is what it refers to, itself no reference, or where it refers to a scalar: $REMEDY",
+        )
+    }
+
+    /** Stops when [type] is a reference met as a type on its own (not as a property or container element). */
+    fun requireNotStandalone(type: SchemaType, declared: (Class<*>) -> Boolean) {
+        check(declared(type.raw) || !isReference(type)) {
+            "Wow's JSON writes a ${nameOf(type)} as what it refers to, and the build describes a reference only as a " +
+                "property or a container's element, not as a type met on its own: $REMEDY"
+        }
+    }
+
+    /** Stops when a map held at [where] is keyed by a reference ([key]). */
+    fun requireNoReferenceKey(key: SchemaType, where: String) {
+        val value = key.value
+        check(!isReference(value)) {
+            "Wow's JSON writes the keys of $where, a map keyed by a ${nameOf(value)}, as what it refers to, and " +
+                "the build describes no reference as a map's key: key the map by what it refers to."
+        }
+    }
+
     /** Whether the values of [type] hold a reference, through their containers. */
-    fun isAmongValues(type: SchemaType): Boolean {
+    fun isAmongValues(type: SchemaType): Boolean = firstAmongValues(type) != null
+
+    /** The first reference among [type] and its containers' elements (or map keys/values); null when there is none. */
+    fun firstAmongValues(type: SchemaType): SchemaType? {
         var current = type.value
         val seen = HashSet<SchemaType>()
         while (seen.add(current)) {
-            if (isReference(current)) return true
+            if (isReference(current)) return current
+            if (current.isMap) {
+                val key = SchemaTypes.argumentFor(current, Map::class.java, 0).value
+                if (isReference(key)) return key
+            }
             val contained = when {
                 current.component != null -> current.component
                 current.isMap -> SchemaTypes.argumentFor(current, Map::class.java, 1)
                 current.isCollection -> SchemaTypes.argumentFor(current, Collection::class.java, 0)
                 isIterated(current.raw) -> current.arguments.singleOrNull()
                 else -> null
-            } ?: return false
+            } ?: return null
             current = contained.value
         }
-        return false
+        return null
     }
+
+    /** The stop message when a reference [type] is annotated with `@JsonUnwrapped` at [where]. */
+    fun unwrappedStopOf(type: SchemaType, where: String): String {
+        val referent = referentOf(type)?.let(::nameOf) ?: javaTypeOf(type).referencedType.toCanonical()
+        return "Wow's JSON unwraps $where, a ${nameOf(type)}, as the properties of what it refers to, and the build " +
+            "describes a reference only as a property or a container's element, not unwrapped: hold $referent, " +
+            "never null, instead, or hold the value as a property of its own (no @JsonUnwrapped)."
+    }
+
+    /** [type] as an author writes it: its class, and its type arguments, each so. */
+    fun nameOf(type: SchemaType): String = type.raw.name +
+        type.arguments.takeIf { it.isNotEmpty() }?.joinToString(", ", "<", ">") { nameOf(it.value) }.orEmpty()
 
     /**
      * Whether a value declared as [type] itself, not as a class that implements it, is written as its elements: an
@@ -73,4 +135,7 @@ internal object References {
             else -> factory.constructParametricType(type.raw, *type.arguments.map(::javaTypeOf).toTypedArray())
         }
     }
+
+    /** A type of its own, bound to a reference's type parameter to see whether Jackson takes it as the referent. */
+    private class Argument
 }
