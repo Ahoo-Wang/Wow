@@ -60,6 +60,33 @@
       },
       "aggregate" : "order",
       "aggregate_id" : "ord-1",
+      "awaited" : {
+        "automatic" : true,
+        "commands" : [ "cmd-await-1" ],
+        "coveredVersions" : [ {
+          "$numberInt" : "2"
+        }, {
+          "$numberInt" : "3"
+        } ],
+        "receipt" : {
+          "incarnation" : "inc-rcpt",
+          "partition" : {
+            "$numberInt" : "0"
+          },
+          "position" : {
+            "$numberLong" : "7"
+          }
+        },
+        "retries" : {
+          "$numberInt" : "2"
+        },
+        "skippedVersions" : [ {
+          "$numberInt" : "1"
+        } ],
+        "version" : {
+          "$numberInt" : "1"
+        }
+      },
       "context" : "shop",
       "failed_at" : {
         "$numberLong" : "1760950800000"
@@ -71,12 +98,16 @@
       "from_version" : {
         "$numberInt" : "1"
       },
+      "held_through" : {
+        "$numberLong" : "4"
+      },
       "last_retry_at" : {
         "$numberLong" : "1760950805000"
       },
       "next_attempt_at" : {
         "$numberLong" : "1760950815000"
       },
+      "parked" : true,
       "parking_id" : "park-1",
       "partition" : {
         "$numberInt" : "1"
@@ -125,6 +156,7 @@
       },
       "last_retry_at" : null,
       "next_attempt_at" : null,
+      "parked" : true,
       "parking_id" : "park-2",
       "partition" : {
         "$numberInt" : "0"
@@ -162,6 +194,7 @@
       },
       "last_retry_at" : null,
       "next_attempt_at" : null,
+      "parked" : true,
       "parking_id" : "park-3",
       "partition" : {
         "$numberInt" : "3"
@@ -178,6 +211,77 @@
       },
       "service" : "shop-service",
       "skip_only" : false,
+      "subscription" : "order.projector",
+      "subscription_context" : "shop",
+      "tenant_id" : "t1"
+    }, {
+      "_id" : {
+        "$oid" : "000000000000000000000004"
+      },
+      "aggregate" : "order",
+      "aggregate_id" : "ord-remains",
+      "awaited" : {
+        "automatic" : true,
+        "commands" : [ "cmd-await-2" ],
+        "receipt" : {
+          "incarnation" : "inc-rcpt",
+          "partition" : {
+            "$numberInt" : "0"
+          },
+          "position" : {
+            "$numberLong" : "8"
+          }
+        },
+        "retries" : {
+          "$numberInt" : "1"
+        },
+        "skippedVersions" : [ {
+          "$numberInt" : "1"
+        } ],
+        "version" : {
+          "$numberInt" : "2"
+        }
+      },
+      "context" : "shop",
+      "failed_at" : {
+        "$numberLong" : "1760950804000"
+      },
+      "from_incarnation" : "inc-1",
+      "from_position" : {
+        "$numberLong" : "4"
+      },
+      "from_version" : {
+        "$numberInt" : "1"
+      },
+      "last_retry_at" : null,
+      "next_attempt_at" : {
+        "$numberLong" : "1761037200000"
+      },
+      "parked" : false,
+      "parking_id" : "park-4",
+      "partition" : {
+        "$numberInt" : "3"
+      },
+      "reason" : "",
+      "recoverable" : "unknown",
+      "request" : null,
+      "retries" : {
+        "$numberInt" : "0"
+      },
+      "retry_spec" : null,
+      "revision" : {
+        "$numberLong" : "2"
+      },
+      "service" : "shop-service",
+      "skip_only" : false,
+      "skipped" : {
+        "from" : {
+          "$numberLong" : "1"
+        },
+        "through" : {
+          "$numberLong" : "4"
+        }
+      },
       "subscription" : "order.projector",
       "subscription_context" : "shop",
       "tenant_id" : "t1"

@@ -34,8 +34,11 @@ import me.ahoo.wow.query.schema.QuerySchemaDeclaration
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.schema.querySchema
 import me.ahoo.wow.spi.access.AccessWalk
+import me.ahoo.wow.spi.ledger.AwaitedReceipts
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.ledger.ReceiptMark
+import me.ahoo.wow.spi.ledger.SkippedRange
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.KeyChanges
@@ -81,6 +84,7 @@ internal object PostgresFrozenSamplesFixture {
     val ORDER_REF: AggregateRef = ORDER_TYPE.ref("t1", "ord-1")
     val DELETED_REF: AggregateRef = ORDER_TYPE.ref("t1", "ord-2")
     val MINIMAL_REF: AggregateRef = ORDER_TYPE.ref("t1", "ord-min")
+    val REMAINS_REF: AggregateRef = ORDER_TYPE.ref("t1", "ord-remains")
     val REJECTION_REF: AggregateRef = firstRefInPartition("ord-rej", 3)
     val ORDER_PARTITION: Int = Partitioner.partitionOf(ORDER_REF, PARTITIONS)
 
@@ -190,6 +194,7 @@ internal object PostgresFrozenSamplesFixture {
         val parkedActive: ParkedAggregate,
         val parkedSkipOnly: ParkedAggregate,
         val parkedUnknown: ParkedAggregate,
+        val parkedRemains: ParkedAggregate,
         val databaseLife: String,
         val expectedActiveSnapshotQuery: String,
         val expectedOrderEventsQuery: List<String>,
@@ -237,6 +242,7 @@ internal object PostgresFrozenSamplesFixture {
         parkedActive = parkedActiveLiteral(),
         parkedSkipOnly = parkedSkipOnlyLiteral(),
         parkedUnknown = parkedUnknownLiteral(),
+        parkedRemains = parkedRemainsLiteral(),
         databaseLife = FIXED_LIFE,
         expectedActiveSnapshotQuery = EXPECTED_ACTIVE_SNAPSHOT_QUERY_10_0_0,
         expectedOrderEventsQuery = listOf(EXPECTED_ORDER_EVENT_1_QUERY_10_0_0, EXPECTED_ORDER_EVENT_2_QUERY_10_0_0),
@@ -625,6 +631,16 @@ internal object PostgresFrozenSamplesFixture {
         revision = 3L,
         fromIncarnation = "inc-1",
         parkingId = "park-1",
+        awaited = AwaitedReceipts.of(
+            version = 1,
+            retries = 2,
+            automatic = true,
+            commands = setOf("cmd-await-1"),
+            receipt = ReceiptMark.of(partition = 0, position = 7L, incarnation = "inc-rcpt"),
+            skippedVersions = setOf(1),
+            coveredVersions = setOf(2, 3),
+        ),
+        heldThrough = 4L,
     )
 
     private fun parkedSkipOnlyLiteral(): ParkedAggregate = ParkedAggregate(
@@ -665,6 +681,36 @@ internal object PostgresFrozenSamplesFixture {
         revision = 0L,
         fromIncarnation = null,
         parkingId = "park-3",
+    )
+
+    private fun parkedRemainsLiteral(): ParkedAggregate = ParkedAggregate(
+        subscription = SUBSCRIPTION_ID,
+        ref = REMAINS_REF,
+        partition = Partitioner.partitionOf(REMAINS_REF, PARTITIONS),
+        fromVersion = 1,
+        reason = "",
+        failedAt = FIXED_TIME + 4_000L,
+        fromPosition = 4L,
+        skipOnly = false,
+        retries = 0,
+        lastRetryAt = null,
+        retrySpec = null,
+        recoverable = Recoverable.UNKNOWN,
+        request = null,
+        nextAttemptAt = FIXED_TIME + 86_400_000L,
+        revision = 2L,
+        fromIncarnation = "inc-1",
+        parkingId = "park-4",
+        parked = false,
+        skipped = SkippedRange.of(from = 1L, through = 4L),
+        awaited = AwaitedReceipts.of(
+            version = 2,
+            retries = 1,
+            automatic = true,
+            commands = setOf("cmd-await-2"),
+            receipt = ReceiptMark.of(partition = 0, position = 8L, incarnation = "inc-rcpt"),
+            skippedVersions = setOf(1),
+        ),
     )
 }
 

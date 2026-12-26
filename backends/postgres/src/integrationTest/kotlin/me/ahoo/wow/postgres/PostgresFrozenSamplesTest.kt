@@ -53,6 +53,7 @@ import me.ahoo.wow.postgres.PostgresFrozenSamplesFixture.OrderState
 import me.ahoo.wow.postgres.PostgresFrozenSamplesFixture.PARTITIONS
 import me.ahoo.wow.postgres.PostgresFrozenSamplesFixture.RECORDS_FILE
 import me.ahoo.wow.postgres.PostgresFrozenSamplesFixture.REJECTION_REF
+import me.ahoo.wow.postgres.PostgresFrozenSamplesFixture.REMAINS_REF
 import me.ahoo.wow.postgres.PostgresFrozenSamplesFixture.REMOVED_TYPE
 import me.ahoo.wow.postgres.PostgresFrozenSamplesFixture.SCHEMA_FILE
 import me.ahoo.wow.postgres.PostgresFrozenSamplesFixture.SERVICE
@@ -86,6 +87,7 @@ import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QuerySchemaRegistration
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.RequestLookup
@@ -241,6 +243,7 @@ class PostgresFrozenSamplesTest {
         ledger.replace(null, expected.parkedActive).assert().isTrue()
         ledger.replace(null, expected.parkedSkipOnly).assert().isTrue()
         ledger.replace(null, expected.parkedUnknown).assert().isTrue()
+        ledger.replace(null, expected.parkedRemains).assert().isTrue()
 
         val life = PostgresDatabaseLife(dataSource).also { it.createSchema() }
         life.life().isNotBlank().assert().isTrue()
@@ -517,6 +520,16 @@ class PostgresFrozenSamplesTest {
             .containsExactly(expected.parkedActive)
         ledger.list(SUBSCRIPTION_ID, tenantId = "t1", limit = 10).assert()
             .containsExactlyInAnyOrder(expected.parkedActive, expected.parkedSkipOnly, expected.parkedUnknown)
+        ledger.count(SUBSCRIPTION_ID, 10).assert().isEqualTo(3)
+        ledger.parked(SUBSCRIPTION_ID, REMAINS_REF).assert().isNull()
+        ledger.row(SUBSCRIPTION_ID, REMAINS_REF).assert()
+            .describedAs("$release remains entry").isEqualTo(expected.parkedRemains)
+        ledger.due(
+            SUBSCRIPTION_ID,
+            setOf(expected.parkedRemains.partition),
+            now = ParkedAggregate.NEVER,
+            limit = 10,
+        ).assert().contains(expected.parkedRemains)
     }
 
     private suspend fun verifyPostReadWrites(
