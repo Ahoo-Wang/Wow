@@ -18,6 +18,14 @@ import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.classic.spi.IThrowableProxy
 import ch.qos.logback.core.read.ListAppender
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.problem.WowProblemException
@@ -71,21 +79,34 @@ class FederatedDatasetBffHardeningTest {
             ),
             HandlerStrategies.withDefaults().messageReaders(),
         )
-        val proxyFatal = assertThrows<OutOfMemoryError> {
-            federatedDatasetBffRoutes(options, webClient = oomClient)
-                .route(request).flatMap { it.handle(request) }
-                .block(Duration.ofSeconds(5))
-        }
-        proxyFatal.message.assert().isEqualTo("bff-proxy-oom")
+        val escaped = CompletableDeferred<Throwable>()
+        val scope = CoroutineScope(
+            SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, failure ->
+                escaped.complete(failure)
+            },
+        )
+        try {
+            val proxyFatal = assertThrows<OutOfMemoryError> {
+                federatedDatasetBffRoutes(options, webClient = oomClient, scope = scope)
+                    .route(request).flatMap { it.handle(request) }
+                    .block(Duration.ofSeconds(5))
+            }
+            proxyFatal.message.assert().isEqualTo("bff-proxy-oom")
+            val relayed = runBlocking { withTimeout(5_000) { escaped.await() } }
+            relayed.assert().isInstanceOf(OutOfMemoryError::class.java)
+            relayed.message.assert().isEqualTo("bff-proxy-oom")
 
-        // Control: IOException on proxy still answers 503.
-        val ioClient = WebClient.builder()
-            .exchangeFunction { Mono.error(IOException("upstream down")) }
-            .build()
-        val control = federatedDatasetBffRoutes(options, webClient = ioClient)
-            .route(request).flatMap { it.handle(request) }
-            .block(Duration.ofSeconds(5))!!
-        control.statusCode().value().assert().isEqualTo(503)
+            // Control: IOException on proxy still answers 503.
+            val ioClient = WebClient.builder()
+                .exchangeFunction { Mono.error(IOException("upstream down")) }
+                .build()
+            val control = federatedDatasetBffRoutes(options, webClient = ioClient, scope = scope)
+                .route(request).flatMap { it.handle(request) }
+                .block(Duration.ofSeconds(5))!!
+            control.statusCode().value().assert().isEqualTo(503)
+        } finally {
+            scope.cancel()
+        }
     }
 
     @Test
