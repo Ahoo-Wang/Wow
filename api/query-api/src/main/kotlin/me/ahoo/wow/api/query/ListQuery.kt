@@ -66,14 +66,6 @@ class ListQuery @InternalWowApi constructor(
      */
     override fun withFilter(newFilter: FilterExpression): ListQuery = ListQuery(newFilter, projection, sort, limit)
 
-    /**
-     * Creates a new ListQuery with the specified projection.
-     *
-     * @param newProjection The new projection to apply.
-     * @return A new ListQuery with the updated projection.
-     */
-    override fun withProjection(newProjection: Projection): ListQuery = ListQuery(filter, newProjection, sort, limit)
-
     override fun equals(other: Any?): Boolean =
         this === other || other is ListQuery && valueFields() == other.valueFields()
 

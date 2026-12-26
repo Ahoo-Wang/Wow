@@ -212,7 +212,7 @@ internal object QueryJsonGoldenCases {
             "cursor-1",
         ),
         "pagedList" to PagedList(150, listOf("one", "two")),
-        "pagedList.empty" to PagedList.empty<String>(),
+        "pagedList.empty" to PagedList.of<String>(0, emptyList()),
         "cursorPage" to CursorPage(listOf("one"), "next"),
         "cursorPage.end" to CursorPage(emptyList<String>(), null),
         "aggregation.minimal" to AggregationQuery(metrics = listOf(count)),

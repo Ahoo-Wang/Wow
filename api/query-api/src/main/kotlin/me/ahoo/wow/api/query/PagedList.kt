@@ -47,16 +47,6 @@ class PagedList<out T> @InternalWowApi constructor(
     }
 
     companion object {
-        private val EMPTY: PagedList<Nothing> = PagedList(0, emptyList())
-
-        /**
-         * Creates an empty paginated list.
-         *
-         * @param T The type of items the empty list would contain.
-         * @return An empty PagedList with an exact total of 0 and an empty list.
-         */
-        fun <T> empty(): PagedList<T> = EMPTY
-
         /** A [PagedList] of the given values. */
         @JvmStatic
         @JvmOverloads

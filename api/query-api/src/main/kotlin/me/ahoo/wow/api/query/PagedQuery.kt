@@ -64,16 +64,6 @@ class PagedQuery @InternalWowApi constructor(
         newFilter: FilterExpression
     ): PagedQuery = PagedQuery(newFilter, projection, sort, pagination, total)
 
-    /**
-     * Creates a new PagedQuery with the specified projection.
-     *
-     * @param newProjection The new projection to apply.
-     * @return A new PagedQuery with the updated projection.
-     */
-    override fun withProjection(
-        newProjection: Projection
-    ): PagedQuery = PagedQuery(filter, newProjection, sort, pagination, total)
-
     override fun equals(other: Any?): Boolean =
         this === other || other is PagedQuery && valueFields() == other.valueFields()
 

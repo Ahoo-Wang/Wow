@@ -718,8 +718,6 @@ public final class me/ahoo/wow/api/query/CursorQuery : me/ahoo/wow/api/query/Que
 	public fun toString ()Ljava/lang/String;
 	public fun withFilter (Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/api/query/CursorQuery;
 	public synthetic fun withFilter (Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/api/query/RewritableFilter;
-	public fun withProjection (Lme/ahoo/wow/api/query/Projection;)Lme/ahoo/wow/api/query/CursorQuery;
-	public synthetic fun withProjection (Lme/ahoo/wow/api/query/Projection;)Lme/ahoo/wow/api/query/RewritableProjection;
 }
 
 public final class me/ahoo/wow/api/query/CursorQuery$Companion {
@@ -1472,8 +1470,6 @@ public final class me/ahoo/wow/api/query/ListQuery : me/ahoo/wow/api/query/Query
 	public fun toString ()Ljava/lang/String;
 	public fun withFilter (Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/api/query/ListQuery;
 	public synthetic fun withFilter (Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/api/query/RewritableFilter;
-	public fun withProjection (Lme/ahoo/wow/api/query/Projection;)Lme/ahoo/wow/api/query/ListQuery;
-	public synthetic fun withProjection (Lme/ahoo/wow/api/query/Projection;)Lme/ahoo/wow/api/query/RewritableProjection;
 }
 
 public final class me/ahoo/wow/api/query/ListQuery$Companion {
@@ -1666,7 +1662,6 @@ public final class me/ahoo/wow/api/query/PagedList {
 }
 
 public final class me/ahoo/wow/api/query/PagedList$Companion {
-	public final fun empty ()Lme/ahoo/wow/api/query/PagedList;
 	public final fun of (Ljava/lang/Long;Ljava/util/List;)Lme/ahoo/wow/api/query/PagedList;
 	public final fun of (Ljava/lang/Long;Ljava/util/List;Z)Lme/ahoo/wow/api/query/PagedList;
 	public static synthetic fun of$default (Lme/ahoo/wow/api/query/PagedList$Companion;Ljava/lang/Long;Ljava/util/List;ZILjava/lang/Object;)Lme/ahoo/wow/api/query/PagedList;
@@ -1690,8 +1685,6 @@ public final class me/ahoo/wow/api/query/PagedQuery : me/ahoo/wow/api/query/Quer
 	public fun toString ()Ljava/lang/String;
 	public fun withFilter (Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/api/query/PagedQuery;
 	public synthetic fun withFilter (Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/api/query/RewritableFilter;
-	public fun withProjection (Lme/ahoo/wow/api/query/Projection;)Lme/ahoo/wow/api/query/PagedQuery;
-	public synthetic fun withProjection (Lme/ahoo/wow/api/query/Projection;)Lme/ahoo/wow/api/query/RewritableProjection;
 }
 
 public final class me/ahoo/wow/api/query/PagedQuery$Companion {
@@ -1755,7 +1748,7 @@ public final class me/ahoo/wow/api/query/Projection$Companion {
 	public static synthetic fun of$default (Lme/ahoo/wow/api/query/Projection$Companion;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Lme/ahoo/wow/api/query/Projection;
 }
 
-public abstract interface class me/ahoo/wow/api/query/ProjectionCapable : me/ahoo/wow/api/query/RewritableProjection {
+public abstract interface class me/ahoo/wow/api/query/ProjectionCapable {
 	public abstract fun getProjection ()Lme/ahoo/wow/api/query/Projection;
 }
 
@@ -1880,10 +1873,6 @@ public abstract interface class me/ahoo/wow/api/query/RewritableFilter {
 	public abstract fun withFilter (Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/api/query/RewritableFilter;
 }
 
-public abstract interface class me/ahoo/wow/api/query/RewritableProjection {
-	public abstract fun withProjection (Lme/ahoo/wow/api/query/Projection;)Lme/ahoo/wow/api/query/RewritableProjection;
-}
-
 public final class me/ahoo/wow/api/query/RunningFunction : java/lang/Enum {
 	public static final field AVG Lme/ahoo/wow/api/query/RunningFunction;
 	public static final field SUM Lme/ahoo/wow/api/query/RunningFunction;
@@ -1935,8 +1924,6 @@ public final class me/ahoo/wow/api/query/SingleQuery : me/ahoo/wow/api/query/Que
 	public fun toString ()Ljava/lang/String;
 	public synthetic fun withFilter (Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/api/query/RewritableFilter;
 	public fun withFilter (Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/api/query/SingleQuery;
-	public synthetic fun withProjection (Lme/ahoo/wow/api/query/Projection;)Lme/ahoo/wow/api/query/RewritableProjection;
-	public fun withProjection (Lme/ahoo/wow/api/query/Projection;)Lme/ahoo/wow/api/query/SingleQuery;
 }
 
 public final class me/ahoo/wow/api/query/SingleQuery$Companion {

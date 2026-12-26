@@ -200,5 +200,5 @@ fun Projection.isEmpty(): Boolean = include.isEmpty() && exclude.isEmpty()
  */
 sealed interface Queryable<Q : Queryable<Q>> :
     FilterCapable<Q>,
-    ProjectionCapable<Q>,
+    ProjectionCapable,
     SortCapable

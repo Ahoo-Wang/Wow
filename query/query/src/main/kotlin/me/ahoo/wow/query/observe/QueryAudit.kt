@@ -186,7 +186,7 @@ internal class QueryAuditTrail(
      * response to its caller.
      */
     fun admitted(query: Any, fields: MaskedPaths) {
-        projection = (query as? ProjectionCapable<*>)?.projection
+        projection = (query as? ProjectionCapable)?.projection
         this.fields = fields
     }
 
