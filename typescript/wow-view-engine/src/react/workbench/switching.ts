@@ -87,9 +87,10 @@ export function useSwitching({
     (id: string | null): LeaveBlockReason => {
       const reason = leaveReason();
       if (reason !== null) return reason;
-      if (id === openId && heldRef.current === null && handed === null) {
+      if (id === openId && heldRef.current === null) {
         withdraw();
-        if (id !== chosen) setChosen(id);
+        setHanded(handed);
+        setChosen(id);
         return null;
       }
       letGoAnswered();
@@ -102,7 +103,6 @@ export function useSwitching({
     [
       leaveReason,
       openId,
-      chosen,
       heldRef,
       handed,
       letGoAnswered,

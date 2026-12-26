@@ -16,7 +16,14 @@
  * their list, what that list lacks (#10460), and the switch to one of them.
  */
 
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FilterOperator } from '@ahoo-wang/wow-client/dsl';
 import {
@@ -27,9 +34,10 @@ import {
   type RecordViewRuntime,
   type ViewInstance,
 } from '../src/index.js';
-import type {
-  MountedViewSurface,
-  ViewSurfaceHost,
+import {
+  useWorkbench,
+  type MountedViewSurface,
+  type ViewSurfaceHost,
 } from '../src/react/index.js';
 import {
   DashboardWorkbench,
@@ -429,7 +437,7 @@ describe('switchView follows the leave guard on system and drilled views (#10470
     engine.dispose();
   });
 
-  it('reports unknown_write from the origin underneath a dirty drilled view and clears answered own writes on a clean switch', async () => {
+  it('reports unknown_write from the origin underneath a dirty drilled view', async () => {
     const savedAnalysis: ViewInstance = {
       id: 'ana-1',
       definitionId: 'orders',
@@ -516,7 +524,7 @@ describe('switchView follows the leave guard on system and drilled views (#10470
     expect(answer).toEqual({
       ok: false,
       blockedBy: 'unknown_write',
-      message: 'Current view has a write with an unknown outcome.',
+      message: 'An underlying view has a write with an unknown outcome.',
     });
     expect(screen.queryByRole('alertdialog')).toBeNull();
 
@@ -533,6 +541,182 @@ describe('switchView follows the leave guard on system and drilled views (#10470
       message: 'Current view has unsaved changes.',
     });
     expect(screen.queryByRole('alertdialog')).toBeNull();
+    engine.dispose();
+  });
+
+  it('keeps scopeFilter and untouched hand-over state when switchView names the already-open handed view, and honors same-tick switch back', async () => {
+    const viewA: ViewInstance = {
+      id: 'a',
+      definitionId: 'orders',
+      title: 'Saved a',
+      scope: 'personal',
+      revision: '1',
+      config: recordConfig(),
+    };
+    const viewB: ViewInstance = {
+      id: 'b',
+      definitionId: 'orders',
+      title: 'Saved b',
+      scope: 'personal',
+      revision: '1',
+      config: recordConfig(),
+    };
+    const store = new MemoryViewStore({ instances: [viewA, viewB] });
+    const engine = new ViewEngine({
+      resources: resourcesOf([ordersDefinition()], () => testSource()),
+      store,
+    });
+    const scopeFilter = {
+      op: FilterOperator.AND,
+      children: [
+        { field: 'warehouse', operator: FilterOperator.EQ, value: 'CN' },
+      ],
+    };
+    const handedFilter = {
+      op: FilterOperator.AND,
+      children: [
+        { field: 'status', operator: FilterOperator.EQ, value: 'PAID' },
+      ],
+    };
+    let current: MountedViewSurface | null = null;
+    const host: ViewSurfaceHost = {
+      setHostContext: () => undefined,
+      registerSurface: binding => {
+        current = binding;
+        return () => undefined;
+      },
+      updateSurface: binding => {
+        current = binding;
+      },
+    };
+    render(
+      <ViewHost engine={engine} surfaceHost={host}>
+        <DataWorkbench
+          definitionId="orders"
+          handOver={{
+            kind: 'view',
+            definitionId: 'orders',
+            instanceId: 'a',
+            scopeFilter,
+            filter: handedFilter,
+          }}
+        />
+      </ViewHost>,
+    );
+    const surface = () => current as MountedViewSurface;
+    await waitFor(() => {
+      expect(current).not.toBeNull();
+      expect(current!.viewListState!().status).not.toBe('loading');
+      expect(current!.runtime.getSnapshot().saved?.id).toBe('a');
+      expect(current!.runtime.getSnapshot().dirty).toBe(true);
+    });
+    expect(surface().unsavedWork?.()).toBe(false);
+    expect((surface().runtime as RecordViewRuntime).scopeFilter).toEqual(
+      scopeFilter,
+    );
+
+    // Same-tick switch to 'b' then back to already-open handed 'a' stays on 'a' with scope and untouched draft intact.
+    let backToA: unknown;
+    await act(async () => {
+      await surface().switchView!('b');
+      backToA = await surface().switchView!('a');
+    });
+    expect(backToA).toEqual({
+      ok: true,
+      instanceId: 'a',
+      title: 'Saved a',
+    });
+    await waitFor(() =>
+      expect(surface().runtime.getSnapshot().saved?.id).toBe('a'),
+    );
+    expect((surface().runtime as RecordViewRuntime).scopeFilter).toEqual(
+      scopeFilter,
+    );
+    expect(
+      (surface().runtime as RecordViewRuntime).getSnapshot().draft.filter,
+    ).toEqual(handedFilter);
+    expect(surface().unsavedWork?.()).toBe(false);
+
+    // Subsequent switch to 'b' still succeeds because 'a' remained untouched.
+    let toB: unknown;
+    await act(async () => {
+      toB = await surface().switchView!('b');
+    });
+    expect(toB).toEqual({
+      ok: true,
+      instanceId: 'b',
+      title: 'Saved b',
+    });
+    await waitFor(() =>
+      expect(surface().runtime.getSnapshot().saved?.id).toBe('b'),
+    );
+    engine.dispose();
+  });
+
+  it('clears an answered own write on tryChoose while leaving a manager conflict pending', async () => {
+    const viewA: ViewInstance = {
+      id: 'a',
+      definitionId: 'orders',
+      title: 'Saved a',
+      scope: 'personal',
+      revision: '1',
+      config: recordConfig(),
+    };
+    const viewB: ViewInstance = {
+      id: 'b',
+      definitionId: 'orders',
+      title: 'Saved b',
+      scope: 'personal',
+      revision: '1',
+      config: recordConfig(),
+    };
+    const store = new MemoryViewStore({ instances: [viewA, viewB] });
+    const engine = new ViewEngine({
+      resources: resourcesOf([ordersDefinition()], () => testSource()),
+      store,
+    });
+    const { result } = renderHook(() =>
+      useWorkbench(engine, 'orders', {
+        viewKinds: ['record', 'analysis'],
+        instanceId: 'a',
+        guardUnload: false,
+      }),
+    );
+    await waitFor(() => expect(result.current.state?.saved?.id).toBe('a'));
+
+    // 1. Own refused write via commands.saveAs is cleared when tryChoose leaves.
+    vi.spyOn(store, 'create').mockRejectedValueOnce(
+      new ViewStoreError('INVALID', 'too big'),
+    );
+    await act(async () => {
+      await result.current.commands.saveAs({
+        title: 'Copy',
+        scope: 'personal',
+      });
+    });
+    expect(engine.pendingWrites().size).toBe(1);
+
+    let blocked: unknown;
+    act(() => {
+      blocked = result.current.tryChoose('b');
+    });
+    expect(blocked).toBeNull();
+    expect(engine.pendingWrites().size).toBe(0);
+    await waitFor(() => expect(result.current.state?.saved?.id).toBe('b'));
+
+    // 2. Manager rename conflict stays in engine.pendingWrites() for the manager to resolve.
+    await store.rename('b', 'Theirs', '1', { requestId: 'other' });
+    await act(async () => {
+      await result.current.manager.rename('b', 'Mine');
+    });
+    expect(engine.pendingWrites().size).toBe(1);
+
+    act(() => {
+      blocked = result.current.tryChoose('a');
+    });
+    expect(blocked).toBeNull();
+    await waitFor(() => expect(result.current.state?.saved?.id).toBe('a'));
+    expect(engine.pendingWrites().size).toBe(1);
     engine.dispose();
   });
 });

@@ -417,6 +417,27 @@ describe('dashboard_control keeps the user’s unsaved dashboard', () => {
     expect(out.ok).toBe(true);
     expect(out.dirty).toBe(false);
   });
+
+  it('still allows draft revert/reset on a clean view when unsavedWork is true (e.g. an unknown write), while navigate still refuses', async () => {
+    const dash = await dashboardSurface();
+    dash.registry.updateSurface({
+      ...bindingOf(dash.registry, 'board'),
+      unsavedWork: () => true,
+    } as never);
+    const reverted = await dash.run({ action: 'revert' });
+    expect(reverted.ok).toBe(true);
+
+    const rec = await recordSurface();
+    rec.registry.updateSurface({
+      ...bindingOf(rec.registry, 'orders'),
+      unsavedWork: () => true,
+    } as never);
+    const reset = await rec.run('view_query', {
+      targetId: 'orders',
+      reset: true,
+    });
+    expect(reset.ok).toBe(true);
+  });
 });
 
 describe('what counts as the user’s unsaved work', () => {

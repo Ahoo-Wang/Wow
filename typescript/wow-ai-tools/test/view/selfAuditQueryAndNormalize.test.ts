@@ -459,6 +459,9 @@ describe('wow-view-engine tools self-audit: hints, normalizers, validation, and 
     )) as ToolJsonObject;
     expect(pendingWrite.code).toBe('refused');
     expect(String(pendingWrite.hint)).toContain('resolve_conflict');
+    expect(String(pendingWrite.hint)).toContain('retry');
+    expect(String(pendingWrite.hint)).toContain('abandon');
+    expect(String(pendingWrite.hint)).not.toContain('conflict is pending');
 
     const unsupportedPreset = (await query.execute(
       { targetId: 'rec-switch', presetId: 'other' },

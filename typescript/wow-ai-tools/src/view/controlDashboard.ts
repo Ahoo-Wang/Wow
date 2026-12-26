@@ -24,7 +24,7 @@ import { IN_APP_ONLY, type ContentUrlRule } from './contentUrls.js';
 import { handleDraftEdit } from './controlDashboardDraft.js';
 import { dateValueRefusal } from './filterMembers.js';
 import { isDateField } from './normalizeDateValue.js';
-import { discardRefusal, isSurfaceDirty, leaveRefusal } from './unsavedWork.js';
+import { discardRefusal, hasDraftEdits, leaveRefusal } from './unsavedWork.js';
 import {
   buildDashboardControlSchema,
   DASHBOARD_EDIT_ACTIONS,
@@ -502,7 +502,7 @@ export function createDashboardControlTool(
           return draftEditForbiddenError(deps, binding, action);
         }
         // A revert takes back every unsaved change, the user's included.
-        if (action === 'revert' && isSurfaceDirty(resolved.entry)) {
+        if (action === 'revert' && hasDraftEdits(resolved.entry)) {
           return discardRefusal('Reverting the dashboard', binding.targetId);
         }
         const lost =

@@ -50,10 +50,14 @@ export function surfaceViews(
       }
       const blocked = workbench.tryChoose(targetInstanceId);
       if (blocked === 'unknown_write') {
+        const onTop =
+          workbench.runtime?.getSnapshot().write?.kind === 'unknown';
         return Promise.resolve({
           ok: false,
           blockedBy: 'unknown_write',
-          message: `Current ${noun} has a write with an unknown outcome.`,
+          message: onTop
+            ? `Current ${noun} has a write with an unknown outcome.`
+            : `An underlying ${noun} has a write with an unknown outcome.`,
         });
       }
       if (blocked === 'dirty') {

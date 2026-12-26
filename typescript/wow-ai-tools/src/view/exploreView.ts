@@ -47,7 +47,11 @@ import { isClosedKanbanEntry } from './inspectRecord.js';
 import { misplacedFilterRefusal } from './misplacedFilter.js';
 import { openedPanelRefusal } from './withheldBoard.js';
 import { switchedTitle } from './withheldTitles.js';
-import { leaveRefusal, UNSAVED_WORK_HINT } from './unsavedWork.js';
+import {
+  leaveRefusal,
+  UNKNOWN_WRITE_HINT,
+  UNSAVED_WORK_HINT,
+} from './unsavedWork.js';
 import {
   surfaceListingGaps,
   viewListingFields,
@@ -302,7 +306,7 @@ async function handleNavigationAction(
       switched.blockedBy === 'dirty'
         ? UNSAVED_WORK_HINT
         : switched.blockedBy === 'unknown_write'
-          ? 'A write to this view has an unknown outcome; ask the user to retry or abandon it in the interface (or resolve it via view_manage(action: "resolve_conflict")) before switching views.'
+          ? UNKNOWN_WRITE_HINT
           : 'Inspect available saved views via view_inspect(include: ["views"]) and verify instanceId.';
     return toolError(
       switched.blockedBy === 'dirty' ? 'blocked_dirty' : 'refused',

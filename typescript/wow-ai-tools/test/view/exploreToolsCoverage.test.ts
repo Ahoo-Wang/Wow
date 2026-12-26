@@ -393,6 +393,9 @@ describe('view_explore coverage (exploreView, exploreDrill, exploreExport)', () 
     expect(swUnknown.code).toBe('refused');
     expect(swUnknown.blockedBy).toBe('unknown_write');
     expect(String(swUnknown.hint)).toContain('unknown outcome');
+    expect(String(swUnknown.hint)).toContain('retry');
+    expect(String(swUnknown.hint)).toContain('abandon');
+    expect(String(swUnknown.hint)).not.toContain('conflict is pending');
     expect(String(swUnknown.hint)).not.toContain('verify instanceId');
 
     const swRefused = (await explore.execute(
