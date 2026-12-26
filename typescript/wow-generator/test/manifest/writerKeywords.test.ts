@@ -53,6 +53,7 @@ const READ = [
   'required',
   'title',
   'type',
+  'writeOnly',
 ];
 
 /**
@@ -81,7 +82,10 @@ const BOUNDS = [
  * and how its class is read.
  */
 const ANNOTATIONS = [
+  '$comment',
   'default',
+  'deprecated',
+  'examples',
   'x-wow-alias',
   'x-wow-class',
   'x-wow-decimal',
@@ -117,7 +121,6 @@ const UNWRITTEN = [
   'then',
   'unevaluatedItems',
   'unevaluatedProperties',
-  'writeOnly',
 ];
 
 const CLASSIFIED = [READ, BOUNDS, ANNOTATIONS, DOCUMENT, UNWRITTEN].flat();
@@ -125,6 +128,10 @@ const CLASSIFIED = [READ, BOUNDS, ANNOTATIONS, DOCUMENT, UNWRITTEN].flat();
 const ROOT = new URL('../../../../', import.meta.url);
 const SNAPSHOTS = new URL(
   'compiler/manifest-tools/src/test/resources/query-keywords/',
+  ROOT,
+);
+const DIALECT_GOLDENS = new URL(
+  'compiler/manifest-tools/src/test/resources/dialect/golden/',
   ROOT,
 );
 const json = (url: URL) => JSON.parse(readFileSync(url, 'utf8'));
@@ -208,6 +215,15 @@ describe("the keywords the Manifest's writer can write", () => {
         for (const [key, schema] of defs) {
           keywordsOf(schema, found, `${file} ${key}`);
         }
+      }
+    }
+    for (const file of readdirSync(DIALECT_GOLDENS).filter(name =>
+      name.endsWith('.json'),
+    )) {
+      for (const [key, schema] of Object.entries(
+        json(new URL(file, DIALECT_GOLDENS)),
+      )) {
+        keywordsOf(schema, found, `dialect/golden/${file} ${key}`);
       }
     }
     for (const file of MANIFESTS) {

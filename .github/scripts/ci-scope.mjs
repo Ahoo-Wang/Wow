@@ -371,7 +371,7 @@ const RULES = [
   // (test/probes/writerShapes.test.ts) and holds itself to the keywords it
   // can write (test/manifest/writerKeywords.test.ts), so a change reruns it.
   [
-    /^compiler\/manifest-tools\/src\/test\/resources\/(?:writer-shapes|query-keywords)\//,
+    /^compiler\/manifest-tools\/src\/test\/resources\/(?:writer-shapes|query-keywords|dialect)\//,
     [SDK],
   ],
   // Kotlin sources read directly by TypeScript contract tests:
@@ -532,7 +532,7 @@ const UNIT_RULES = [
     () => ['wow-generator'],
   ],
   [
-    /^compiler\/manifest-tools\/src\/test\/resources\/(?:writer-shapes|query-keywords)\//,
+    /^compiler\/manifest-tools\/src\/test\/resources\/(?:writer-shapes|query-keywords|dialect)\//,
     () => ['wow-generator'],
   ],
   [

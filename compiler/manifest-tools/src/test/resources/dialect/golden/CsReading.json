@@ -1,0 +1,25 @@
+{
+  "shop.plan" : {
+    "type" : "object",
+    "properties" : {
+      "id" : {
+        "type" : "string"
+      }
+    },
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures$PlanState"
+  },
+  "shop.plan.Noted" : {
+    "type" : "object",
+    "properties" : {
+      "name" : {
+        "type" : "string"
+      }
+    },
+    "required" : [ "name" ],
+    "x-wow-json-alias" : {
+      "name" : [ "oldName" ]
+    },
+    "x-wow-json-reader" : "partial",
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.CsReading"
+  }
+}

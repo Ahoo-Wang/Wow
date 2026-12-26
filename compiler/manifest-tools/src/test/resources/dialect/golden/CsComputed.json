@@ -1,0 +1,18 @@
+{
+  "shop.order" : {
+    "type" : "object",
+    "properties" : {
+      "count" : {
+        "type" : "integer",
+        "format" : "int32"
+      },
+      "doubled" : {
+        "type" : "integer",
+        "format" : "int32",
+        "readOnly" : true
+      }
+    },
+    "required" : [ "count", "doubled" ],
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.CsComputed"
+  }
+}

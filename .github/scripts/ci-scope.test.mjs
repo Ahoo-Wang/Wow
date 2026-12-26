@@ -1211,6 +1211,7 @@ test('the unit matrix reruns a package and the packages built on it', () => {
   for (const writer of [
     'compiler/manifest-tools/src/test/resources/writer-shapes/keywords.json',
     'compiler/manifest-tools/src/test/resources/query-keywords/sealed-state.defs.json',
+    'compiler/manifest-tools/src/test/resources/dialect/golden/CsBean.json',
   ]) {
     assert.deepEqual(unitPackages([writer]), ['wow-generator'], writer);
     assert.ok(scopes([writer]).sdk, writer);
