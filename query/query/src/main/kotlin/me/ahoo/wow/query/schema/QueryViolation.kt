@@ -77,12 +77,6 @@ sealed interface QueryViolation {
 
         override val message: String
             get() = "Unknown logical field [${this.field}]."
-
-        companion object {
-            /** A [UnknownField] of the given values. */
-            @JvmStatic
-            fun of(field: QueryField<*>): UnknownField = UnknownField(field)
-        }
     }
 
     /** The field grants none of [capabilities]. */
@@ -96,15 +90,6 @@ sealed interface QueryViolation {
 
         override val message: String
             get() = "Field [${this.field}] does not support [${capabilities.joinToString(" or ")}]."
-
-        companion object {
-            /** A [UnsupportedCapability] of the given values. */
-            @JvmStatic
-            fun of(
-                field: QueryField<*>,
-                capabilities: Set<QueryCapability>,
-            ): UnsupportedCapability = UnsupportedCapability(field, capabilities)
-        }
     }
 
     @Poko
@@ -116,12 +101,6 @@ sealed interface QueryViolation {
             get() =
                 "Field [${this.field}] requires its declared element scope: reach it through ELEMENT_MATCH in a " +
                     "filter, or expand it with the aggregation's elements."
-
-        companion object {
-            /** A [ElementScopeRequired] of the given values. */
-            @JvmStatic
-            fun of(field: QueryField<*>): ElementScopeRequired = ElementScopeRequired(field)
-        }
     }
 
     /** A filter value falls outside the field's declared domain; [field] is the name as the request wrote it. */
@@ -132,12 +111,6 @@ sealed interface QueryViolation {
 
         override val message: String
             get() = "Filter value does not match [${this.field}]."
-
-        companion object {
-            /** A [ValueMismatch] of the given values. */
-            @JvmStatic
-            fun of(field: QueryField<*>): ValueMismatch = ValueMismatch(field)
-        }
     }
 
     @Poko
@@ -147,12 +120,6 @@ sealed interface QueryViolation {
 
         override val message: String
             get() = "Field [${this.field}] is not a known collection."
-
-        companion object {
-            /** A [NotCollection] of the given values. */
-            @JvmStatic
-            fun of(field: QueryField<*>): NotCollection = NotCollection(field)
-        }
     }
 
     @Poko
@@ -162,12 +129,6 @@ sealed interface QueryViolation {
 
         override val message: String
             get() = "Field [${this.field}] is not a single string."
-
-        companion object {
-            /** A [NotSingleString] of the given values. */
-            @JvmStatic
-            fun of(field: QueryField<*>): NotSingleString = NotSingleString(field)
-        }
     }
 
     data object ModelSearchUnsupported : QueryViolation {
@@ -200,12 +161,6 @@ sealed interface QueryViolation {
 
         override val message: String
             get() = "Protected field [${this.field}] cannot be aggregated."
-
-        companion object {
-            /** A [ProtectedAggregation] of the given values. */
-            @JvmStatic
-            fun of(field: QueryField<*>): ProtectedAggregation = ProtectedAggregation(field)
-        }
     }
 
     /** A filter or sort compares a sensitive field whose raw value must not be compared. */
@@ -216,12 +171,6 @@ sealed interface QueryViolation {
 
         override val message: String
             get() = "Protected field [${this.field}] cannot be filtered or sorted."
-
-        companion object {
-            /** A [ProtectedComparison] of the given values. */
-            @JvmStatic
-            fun of(field: QueryField<*>): ProtectedComparison = ProtectedComparison(field)
-        }
     }
 
     @Poko
@@ -231,12 +180,6 @@ sealed interface QueryViolation {
 
         override val message: String
             get() = "Field [${this.field}] must be a single-valued string field to declare missingKey."
-
-        companion object {
-            /** A [MissingKeyRequiresString] of the given values. */
-            @JvmStatic
-            fun of(field: QueryField<*>): MissingKeyRequiresString = MissingKeyRequiresString(field)
-        }
     }
 
     data object AnyRequiresSingleValue : QueryViolation {
@@ -279,12 +222,6 @@ sealed interface QueryViolation {
         override val message: String
             get() = "Aggregation metric filter field [${this.field}] must be scalar; array fields are not supported in " +
                 "metric filters."
-
-        companion object {
-            /** A [MetricFilterArrayField] of the given values. */
-            @JvmStatic
-            fun of(field: QueryField<*>): MetricFilterArrayField = MetricFilterArrayField(field)
-        }
     }
 
     @Poko
@@ -294,12 +231,6 @@ sealed interface QueryViolation {
 
         override val message: String
             get() = "Field [${this.field}] cannot be projected."
-
-        companion object {
-            /** A [NotProjectable] of the given values. */
-            @JvmStatic
-            fun of(field: QueryField<*>): NotProjectable = NotProjectable(field)
-        }
     }
 
     @Poko
@@ -311,12 +242,6 @@ sealed interface QueryViolation {
 
         override val message: String
             get() = "Relative-time field requires a known temporal representation."
-
-        companion object {
-            /** A [TemporalRepresentationRequired] of the given values. */
-            @JvmStatic
-            fun of(field: QueryField<*>): TemporalRepresentationRequired = TemporalRepresentationRequired(field)
-        }
     }
 
     /**
@@ -332,12 +257,6 @@ sealed interface QueryViolation {
 
         override val message: String
             get() = "Field [${this.field}] must store a date or an epoch to be aggregated by time."
-
-        companion object {
-            /** A [TemporalAggregationUnsupported] of the given values. */
-            @JvmStatic
-            fun of(field: QueryField<*>): TemporalAggregationUnsupported = TemporalAggregationUnsupported(field)
-        }
     }
 
     /** FIRST / LAST need a single value per record, both for the value and for its ordering field. */
@@ -348,12 +267,6 @@ sealed interface QueryViolation {
 
         override val message: String
             get() = "FIRST and LAST require a single-valued field, but [${this.field}] may hold several values."
-
-        companion object {
-            /** A [FirstLastRequiresSingleValue] of the given values. */
-            @JvmStatic
-            fun of(field: QueryField<*>): FirstLastRequiresSingleValue = FirstLastRequiresSingleValue(field)
-        }
     }
 
     /** A FIRST / LAST metric inside an element, or on a model without an event time, names no `orderBy`. */
@@ -364,12 +277,6 @@ sealed interface QueryViolation {
 
         override val message: String
             get() = "Metric [${this.field}] must name orderBy: there is no event time to order by in its scope."
-
-        companion object {
-            /** A [FirstLastRequiresOrderBy] of the given values. */
-            @JvmStatic
-            fun of(field: QueryField<*>): FirstLastRequiresOrderBy = FirstLastRequiresOrderBy(field)
-        }
     }
 
     /** [field] and [other] are independent arrays, and the storage cannot sort by both. */
@@ -383,12 +290,6 @@ sealed interface QueryViolation {
 
         override val message: String
             get() = "Sort fields [${this.other}] and [${this.field}] are independent arrays; the storage cannot sort by both."
-
-        companion object {
-            /** A [ParallelArraySort] of the given values. */
-            @JvmStatic
-            fun of(field: QueryField<*>, other: QueryField<*>): ParallelArraySort = ParallelArraySort(field, other)
-        }
     }
 
     /** `EQ` / `NE` on [field] names an array operand, and the storage cannot compare a whole array. */
@@ -399,12 +300,6 @@ sealed interface QueryViolation {
 
         override val message: String
             get() = "Field [${this.field}] cannot be compared to an array; the storage supports only scalar operands."
-
-        companion object {
-            /** A [ArrayEquality] of the given values. */
-            @JvmStatic
-            fun of(field: QueryField<*>): ArrayEquality = ArrayEquality(field)
-        }
     }
 
     /** A sort names more fields than any storage supports. */
@@ -415,12 +310,6 @@ sealed interface QueryViolation {
 
         override val message: String
             get() = "Sort must contain at most $max fields."
-
-        companion object {
-            /** A [SortTooMany] of the given values. */
-            @JvmStatic
-            fun of(max: Int): SortTooMany = SortTooMany(max)
-        }
     }
 
     /** Two sort fields ([field] is the later one) are bound to the same physical field, so one of them sorts nothing. */
@@ -431,12 +320,6 @@ sealed interface QueryViolation {
 
         override val message: String
             get() = "Sort field [${this.field}] maps to the same physical field as an earlier sort field."
-
-        companion object {
-            /** A [DuplicateSortField] of the given values. */
-            @JvmStatic
-            fun of(field: QueryField<*>): DuplicateSortField = DuplicateSortField(field)
-        }
     }
 
     /** An identity filter or a cursor (whose tie-breaker is the identity) on a [model] that defines no identity. */
@@ -447,12 +330,6 @@ sealed interface QueryViolation {
 
         override val message: String
             get() = "Record identity is not defined for model [${model.value}]."
-
-        companion object {
-            /** A [IdentityUndefined] of the given values. */
-            @JvmStatic
-            fun of(model: QueryModel): IdentityUndefined = IdentityUndefined(model)
-        }
     }
 
     /**
@@ -496,12 +373,6 @@ sealed interface QueryViolation {
             get() = "PREVIOUS reads the earlier period by shifting the range of [${this.field}] in the filter and in " +
                 "that of each metric it reads, so each must condition the field only in its top-level AND, with " +
                 "instant values, and no element's filter or element match may condition it."
-
-        companion object {
-            /** A [PreviousUnshiftable] of the given values. */
-            @JvmStatic
-            fun of(field: QueryField<*>): PreviousUnshiftable = PreviousUnshiftable(field)
-        }
     }
 
     /*
@@ -566,18 +437,6 @@ sealed interface QueryViolation {
 
         override val message: String
             get() = "$label $subject[$value] must not exceed $max."
-
-        companion object {
-            /** A [FilterTooLarge] of the given values. */
-            @JvmStatic
-            fun of(
-                label: String,
-                subject: String,
-                value: Int,
-                max: Int,
-                location: String,
-            ): FilterTooLarge = FilterTooLarge(label, subject, value, max, location)
-        }
     }
 
     /** [construct] (e.g. `query operator[CONTAINS]`) is expensive, and the entry does not allow expensive operators. */
@@ -597,18 +456,6 @@ sealed interface QueryViolation {
         override val message: String
             get() = "$label $construct ${if (plural) "are" else "is"} disabled because expensive operators are not " +
                 "allowed."
-
-        companion object {
-            /** A [ExpensiveOperatorDisabled] of the given values. */
-            @JvmStatic
-            @JvmOverloads
-            fun of(
-                label: String,
-                construct: String,
-                plural: Boolean = false,
-                location: String,
-            ): ExpensiveOperatorDisabled = ExpensiveOperatorDisabled(label, construct, plural, location)
-        }
     }
 
     /**
@@ -628,12 +475,6 @@ sealed interface QueryViolation {
 
         override val message: String
             get() = "$label exact total is disabled: ask for a BOUNDED total, or count with a limit."
-
-        companion object {
-            /** A [ExactCountDisabled] of the given values. */
-            @JvmStatic
-            fun of(label: String): ExactCountDisabled = ExactCountDisabled(label)
-        }
     }
 
     /** A counting query (count, paged total) matches every record, and the entry does not allow expensive operators. */
@@ -650,12 +491,6 @@ sealed interface QueryViolation {
 
         override val message: String
             get() = "$label counting query must not match all documents."
-
-        companion object {
-            /** A [CountRequiresFilter] of the given values. */
-            @JvmStatic
-            fun of(label: String): CountRequiresFilter = CountRequiresFilter(label)
-        }
     }
 
     /**
@@ -676,12 +511,6 @@ sealed interface QueryViolation {
         override val message: String
             get() = "$label aggregation processes more than [$max] groups, dense fill included, to compute HAVING, " +
                 "a metric sort or a window in the query service; narrow the filter or the period."
-
-        companion object {
-            /** A [ResidualGroupsExceeded] of the given values. */
-            @JvmStatic
-            fun of(label: String, max: Int): ResidualGroupsExceeded = ResidualGroupsExceeded(label, max)
-        }
     }
 
     /**
@@ -705,12 +534,6 @@ sealed interface QueryViolation {
         /** Its own problem, not the generic invalid query: the query is well-formed, its answer too large. */
         override fun rejection(): RuntimeException =
             QueryRequestException(this, QueryErrors.TOO_MANY_GROUPS)
-
-        companion object {
-            /** A [TooManyGroups] of the given values. */
-            @JvmStatic
-            fun of(limit: Int): TooManyGroups = TooManyGroups(limit)
-        }
     }
 
     /** A cursor token that does not decode for this model and effective sort. */
@@ -758,12 +581,6 @@ sealed interface QueryViolation {
 
         override val message: String
             get() = "Cursor sort fields must be unique."
-
-        companion object {
-            /** A [CursorSortDuplicate] of the given values. */
-            @JvmStatic
-            fun of(field: QueryField<*>): CursorSortDuplicate = CursorSortDuplicate(field)
-        }
     }
 
     /** A cursor sort has more than [max] fields once the identity tie-breaker is appended. */
@@ -780,12 +597,6 @@ sealed interface QueryViolation {
 
         override val message: String
             get() = "Effective cursor sort must contain at most $max fields."
-
-        companion object {
-            /** A [CursorSortTooMany] of the given values. */
-            @JvmStatic
-            fun of(max: Int): CursorSortTooMany = CursorSortTooMany(max)
-        }
     }
 
     companion object {

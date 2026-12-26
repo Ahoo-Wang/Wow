@@ -1675,18 +1675,12 @@ public final class me/ahoo/wow/query/schema/QueryViolation$AnyRequiresSingleValu
 }
 
 public final class me/ahoo/wow/query/schema/QueryViolation$ArrayEquality : me/ahoo/wow/query/schema/QueryViolation {
-	public static final field Companion Lme/ahoo/wow/query/schema/QueryViolation$ArrayEquality$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getCode ()Ljava/lang/String;
 	public fun getField ()Lme/ahoo/wow/api/query/QueryField;
 	public fun getMessage ()Ljava/lang/String;
 	public fun hashCode ()I
-	public static final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/query/schema/QueryViolation$ArrayEquality;
 	public fun toString ()Ljava/lang/String;
-}
-
-public final class me/ahoo/wow/query/schema/QueryViolation$ArrayEquality$Companion {
-	public final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/query/schema/QueryViolation$ArrayEquality;
 }
 
 public final class me/ahoo/wow/query/schema/QueryViolation$Companion {
@@ -1694,7 +1688,6 @@ public final class me/ahoo/wow/query/schema/QueryViolation$Companion {
 }
 
 public final class me/ahoo/wow/query/schema/QueryViolation$CountRequiresFilter : me/ahoo/wow/query/schema/QueryViolation {
-	public static final field Companion Lme/ahoo/wow/query/schema/QueryViolation$CountRequiresFilter$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getCode ()Ljava/lang/String;
 	public fun getKind ()Lme/ahoo/wow/query/schema/QueryViolation$Kind;
@@ -1702,12 +1695,7 @@ public final class me/ahoo/wow/query/schema/QueryViolation$CountRequiresFilter :
 	public fun getLocation ()Ljava/lang/String;
 	public fun getMessage ()Ljava/lang/String;
 	public fun hashCode ()I
-	public static final fun of (Ljava/lang/String;)Lme/ahoo/wow/query/schema/QueryViolation$CountRequiresFilter;
 	public fun toString ()Ljava/lang/String;
-}
-
-public final class me/ahoo/wow/query/schema/QueryViolation$CountRequiresFilter$Companion {
-	public final fun of (Ljava/lang/String;)Lme/ahoo/wow/query/schema/QueryViolation$CountRequiresFilter;
 }
 
 public final class me/ahoo/wow/query/schema/QueryViolation$CursorNotAllowed : me/ahoo/wow/query/schema/QueryViolation {
@@ -1726,23 +1714,16 @@ public final class me/ahoo/wow/query/schema/QueryViolation$CursorNotAllowed$Comp
 }
 
 public final class me/ahoo/wow/query/schema/QueryViolation$CursorSortDuplicate : me/ahoo/wow/query/schema/QueryViolation {
-	public static final field Companion Lme/ahoo/wow/query/schema/QueryViolation$CursorSortDuplicate$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getCode ()Ljava/lang/String;
 	public fun getField ()Lme/ahoo/wow/api/query/QueryField;
 	public fun getKind ()Lme/ahoo/wow/query/schema/QueryViolation$Kind;
 	public fun getMessage ()Ljava/lang/String;
 	public fun hashCode ()I
-	public static final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/query/schema/QueryViolation$CursorSortDuplicate;
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class me/ahoo/wow/query/schema/QueryViolation$CursorSortDuplicate$Companion {
-	public final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/query/schema/QueryViolation$CursorSortDuplicate;
-}
-
 public final class me/ahoo/wow/query/schema/QueryViolation$CursorSortTooMany : me/ahoo/wow/query/schema/QueryViolation {
-	public static final field Companion Lme/ahoo/wow/query/schema/QueryViolation$CursorSortTooMany$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getCode ()Ljava/lang/String;
 	public fun getKind ()Lme/ahoo/wow/query/schema/QueryViolation$Kind;
@@ -1750,46 +1731,28 @@ public final class me/ahoo/wow/query/schema/QueryViolation$CursorSortTooMany : m
 	public final fun getMax ()I
 	public fun getMessage ()Ljava/lang/String;
 	public fun hashCode ()I
-	public static final fun of (I)Lme/ahoo/wow/query/schema/QueryViolation$CursorSortTooMany;
 	public fun toString ()Ljava/lang/String;
-}
-
-public final class me/ahoo/wow/query/schema/QueryViolation$CursorSortTooMany$Companion {
-	public final fun of (I)Lme/ahoo/wow/query/schema/QueryViolation$CursorSortTooMany;
 }
 
 public final class me/ahoo/wow/query/schema/QueryViolation$DuplicateSortField : me/ahoo/wow/query/schema/QueryViolation {
-	public static final field Companion Lme/ahoo/wow/query/schema/QueryViolation$DuplicateSortField$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getCode ()Ljava/lang/String;
 	public fun getField ()Lme/ahoo/wow/api/query/QueryField;
 	public fun getMessage ()Ljava/lang/String;
 	public fun hashCode ()I
-	public static final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/query/schema/QueryViolation$DuplicateSortField;
 	public fun toString ()Ljava/lang/String;
-}
-
-public final class me/ahoo/wow/query/schema/QueryViolation$DuplicateSortField$Companion {
-	public final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/query/schema/QueryViolation$DuplicateSortField;
 }
 
 public final class me/ahoo/wow/query/schema/QueryViolation$ElementScopeRequired : me/ahoo/wow/query/schema/QueryViolation {
-	public static final field Companion Lme/ahoo/wow/query/schema/QueryViolation$ElementScopeRequired$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getCode ()Ljava/lang/String;
 	public fun getField ()Lme/ahoo/wow/api/query/QueryField;
 	public fun getMessage ()Ljava/lang/String;
 	public fun hashCode ()I
-	public static final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/query/schema/QueryViolation$ElementScopeRequired;
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class me/ahoo/wow/query/schema/QueryViolation$ElementScopeRequired$Companion {
-	public final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/query/schema/QueryViolation$ElementScopeRequired;
-}
-
 public final class me/ahoo/wow/query/schema/QueryViolation$ExactCountDisabled : me/ahoo/wow/query/schema/QueryViolation {
-	public static final field Companion Lme/ahoo/wow/query/schema/QueryViolation$ExactCountDisabled$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getCode ()Ljava/lang/String;
 	public fun getKind ()Lme/ahoo/wow/query/schema/QueryViolation$Kind;
@@ -1797,16 +1760,10 @@ public final class me/ahoo/wow/query/schema/QueryViolation$ExactCountDisabled : 
 	public fun getLocation ()Ljava/lang/String;
 	public fun getMessage ()Ljava/lang/String;
 	public fun hashCode ()I
-	public static final fun of (Ljava/lang/String;)Lme/ahoo/wow/query/schema/QueryViolation$ExactCountDisabled;
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class me/ahoo/wow/query/schema/QueryViolation$ExactCountDisabled$Companion {
-	public final fun of (Ljava/lang/String;)Lme/ahoo/wow/query/schema/QueryViolation$ExactCountDisabled;
-}
-
 public final class me/ahoo/wow/query/schema/QueryViolation$ExpensiveOperatorDisabled : me/ahoo/wow/query/schema/QueryViolation {
-	public static final field Companion Lme/ahoo/wow/query/schema/QueryViolation$ExpensiveOperatorDisabled$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getCode ()Ljava/lang/String;
 	public final fun getConstruct ()Ljava/lang/String;
@@ -1816,19 +1773,10 @@ public final class me/ahoo/wow/query/schema/QueryViolation$ExpensiveOperatorDisa
 	public fun getMessage ()Ljava/lang/String;
 	public final fun getPlural ()Z
 	public fun hashCode ()I
-	public static final fun of (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/query/schema/QueryViolation$ExpensiveOperatorDisabled;
-	public static final fun of (Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;)Lme/ahoo/wow/query/schema/QueryViolation$ExpensiveOperatorDisabled;
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class me/ahoo/wow/query/schema/QueryViolation$ExpensiveOperatorDisabled$Companion {
-	public final fun of (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/query/schema/QueryViolation$ExpensiveOperatorDisabled;
-	public final fun of (Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;)Lme/ahoo/wow/query/schema/QueryViolation$ExpensiveOperatorDisabled;
-	public static synthetic fun of$default (Lme/ahoo/wow/query/schema/QueryViolation$ExpensiveOperatorDisabled$Companion;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/query/schema/QueryViolation$ExpensiveOperatorDisabled;
-}
-
 public final class me/ahoo/wow/query/schema/QueryViolation$FilterTooLarge : me/ahoo/wow/query/schema/QueryViolation {
-	public static final field Companion Lme/ahoo/wow/query/schema/QueryViolation$FilterTooLarge$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getCode ()Ljava/lang/String;
 	public fun getKind ()Lme/ahoo/wow/query/schema/QueryViolation$Kind;
@@ -1839,57 +1787,34 @@ public final class me/ahoo/wow/query/schema/QueryViolation$FilterTooLarge : me/a
 	public final fun getSubject ()Ljava/lang/String;
 	public final fun getValue ()I
 	public fun hashCode ()I
-	public static final fun of (Ljava/lang/String;Ljava/lang/String;IILjava/lang/String;)Lme/ahoo/wow/query/schema/QueryViolation$FilterTooLarge;
 	public fun toString ()Ljava/lang/String;
-}
-
-public final class me/ahoo/wow/query/schema/QueryViolation$FilterTooLarge$Companion {
-	public final fun of (Ljava/lang/String;Ljava/lang/String;IILjava/lang/String;)Lme/ahoo/wow/query/schema/QueryViolation$FilterTooLarge;
 }
 
 public final class me/ahoo/wow/query/schema/QueryViolation$FirstLastRequiresOrderBy : me/ahoo/wow/query/schema/QueryViolation {
-	public static final field Companion Lme/ahoo/wow/query/schema/QueryViolation$FirstLastRequiresOrderBy$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getCode ()Ljava/lang/String;
 	public fun getField ()Lme/ahoo/wow/api/query/QueryField;
 	public fun getMessage ()Ljava/lang/String;
 	public fun hashCode ()I
-	public static final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/query/schema/QueryViolation$FirstLastRequiresOrderBy;
 	public fun toString ()Ljava/lang/String;
-}
-
-public final class me/ahoo/wow/query/schema/QueryViolation$FirstLastRequiresOrderBy$Companion {
-	public final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/query/schema/QueryViolation$FirstLastRequiresOrderBy;
 }
 
 public final class me/ahoo/wow/query/schema/QueryViolation$FirstLastRequiresSingleValue : me/ahoo/wow/query/schema/QueryViolation {
-	public static final field Companion Lme/ahoo/wow/query/schema/QueryViolation$FirstLastRequiresSingleValue$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getCode ()Ljava/lang/String;
 	public fun getField ()Lme/ahoo/wow/api/query/QueryField;
 	public fun getMessage ()Ljava/lang/String;
 	public fun hashCode ()I
-	public static final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/query/schema/QueryViolation$FirstLastRequiresSingleValue;
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class me/ahoo/wow/query/schema/QueryViolation$FirstLastRequiresSingleValue$Companion {
-	public final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/query/schema/QueryViolation$FirstLastRequiresSingleValue;
-}
-
 public final class me/ahoo/wow/query/schema/QueryViolation$IdentityUndefined : me/ahoo/wow/query/schema/QueryViolation {
-	public static final field Companion Lme/ahoo/wow/query/schema/QueryViolation$IdentityUndefined$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getCode ()Ljava/lang/String;
 	public fun getMessage ()Ljava/lang/String;
 	public final fun getModel ()Lme/ahoo/wow/query/schema/QueryModel;
 	public fun hashCode ()I
-	public static final fun of (Lme/ahoo/wow/query/schema/QueryModel;)Lme/ahoo/wow/query/schema/QueryViolation$IdentityUndefined;
 	public fun toString ()Ljava/lang/String;
-}
-
-public final class me/ahoo/wow/query/schema/QueryViolation$IdentityUndefined$Companion {
-	public final fun of (Lme/ahoo/wow/query/schema/QueryModel;)Lme/ahoo/wow/query/schema/QueryViolation$IdentityUndefined;
 }
 
 public final class me/ahoo/wow/query/schema/QueryViolation$IncompleteProjection : me/ahoo/wow/query/schema/QueryViolation {
@@ -1921,18 +1846,12 @@ public final class me/ahoo/wow/query/schema/QueryViolation$Kind : java/lang/Enum
 }
 
 public final class me/ahoo/wow/query/schema/QueryViolation$MetricFilterArrayField : me/ahoo/wow/query/schema/QueryViolation {
-	public static final field Companion Lme/ahoo/wow/query/schema/QueryViolation$MetricFilterArrayField$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getCode ()Ljava/lang/String;
 	public fun getField ()Lme/ahoo/wow/api/query/QueryField;
 	public fun getMessage ()Ljava/lang/String;
 	public fun hashCode ()I
-	public static final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/query/schema/QueryViolation$MetricFilterArrayField;
 	public fun toString ()Ljava/lang/String;
-}
-
-public final class me/ahoo/wow/query/schema/QueryViolation$MetricFilterArrayField$Companion {
-	public final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/query/schema/QueryViolation$MetricFilterArrayField;
 }
 
 public final class me/ahoo/wow/query/schema/QueryViolation$MetricFilterElementMatch : me/ahoo/wow/query/schema/QueryViolation {
@@ -1954,18 +1873,12 @@ public final class me/ahoo/wow/query/schema/QueryViolation$MetricFilterSearch : 
 }
 
 public final class me/ahoo/wow/query/schema/QueryViolation$MissingKeyRequiresString : me/ahoo/wow/query/schema/QueryViolation {
-	public static final field Companion Lme/ahoo/wow/query/schema/QueryViolation$MissingKeyRequiresString$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getCode ()Ljava/lang/String;
 	public fun getField ()Lme/ahoo/wow/api/query/QueryField;
 	public fun getMessage ()Ljava/lang/String;
 	public fun hashCode ()I
-	public static final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/query/schema/QueryViolation$MissingKeyRequiresString;
 	public fun toString ()Ljava/lang/String;
-}
-
-public final class me/ahoo/wow/query/schema/QueryViolation$MissingKeyRequiresString$Companion {
-	public final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/query/schema/QueryViolation$MissingKeyRequiresString;
 }
 
 public final class me/ahoo/wow/query/schema/QueryViolation$ModelSearchUnsupported : me/ahoo/wow/query/schema/QueryViolation {
@@ -1978,113 +1891,70 @@ public final class me/ahoo/wow/query/schema/QueryViolation$ModelSearchUnsupporte
 }
 
 public final class me/ahoo/wow/query/schema/QueryViolation$NotCollection : me/ahoo/wow/query/schema/QueryViolation {
-	public static final field Companion Lme/ahoo/wow/query/schema/QueryViolation$NotCollection$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getCode ()Ljava/lang/String;
 	public fun getField ()Lme/ahoo/wow/api/query/QueryField;
 	public fun getMessage ()Ljava/lang/String;
 	public fun hashCode ()I
-	public static final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/query/schema/QueryViolation$NotCollection;
 	public fun toString ()Ljava/lang/String;
-}
-
-public final class me/ahoo/wow/query/schema/QueryViolation$NotCollection$Companion {
-	public final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/query/schema/QueryViolation$NotCollection;
 }
 
 public final class me/ahoo/wow/query/schema/QueryViolation$NotProjectable : me/ahoo/wow/query/schema/QueryViolation {
-	public static final field Companion Lme/ahoo/wow/query/schema/QueryViolation$NotProjectable$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getCode ()Ljava/lang/String;
 	public fun getField ()Lme/ahoo/wow/api/query/QueryField;
 	public fun getMessage ()Ljava/lang/String;
 	public fun hashCode ()I
-	public static final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/query/schema/QueryViolation$NotProjectable;
 	public fun toString ()Ljava/lang/String;
-}
-
-public final class me/ahoo/wow/query/schema/QueryViolation$NotProjectable$Companion {
-	public final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/query/schema/QueryViolation$NotProjectable;
 }
 
 public final class me/ahoo/wow/query/schema/QueryViolation$NotSingleString : me/ahoo/wow/query/schema/QueryViolation {
-	public static final field Companion Lme/ahoo/wow/query/schema/QueryViolation$NotSingleString$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getCode ()Ljava/lang/String;
 	public fun getField ()Lme/ahoo/wow/api/query/QueryField;
 	public fun getMessage ()Ljava/lang/String;
 	public fun hashCode ()I
-	public static final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/query/schema/QueryViolation$NotSingleString;
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class me/ahoo/wow/query/schema/QueryViolation$NotSingleString$Companion {
-	public final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/query/schema/QueryViolation$NotSingleString;
-}
-
 public final class me/ahoo/wow/query/schema/QueryViolation$ParallelArraySort : me/ahoo/wow/query/schema/QueryViolation {
-	public static final field Companion Lme/ahoo/wow/query/schema/QueryViolation$ParallelArraySort$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getCode ()Ljava/lang/String;
 	public fun getField ()Lme/ahoo/wow/api/query/QueryField;
 	public fun getMessage ()Ljava/lang/String;
 	public final fun getOther ()Lme/ahoo/wow/api/query/QueryField;
 	public fun hashCode ()I
-	public static final fun of (Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/query/schema/QueryViolation$ParallelArraySort;
 	public fun toString ()Ljava/lang/String;
-}
-
-public final class me/ahoo/wow/query/schema/QueryViolation$ParallelArraySort$Companion {
-	public final fun of (Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/query/schema/QueryViolation$ParallelArraySort;
 }
 
 public final class me/ahoo/wow/query/schema/QueryViolation$PreviousUnshiftable : me/ahoo/wow/query/schema/QueryViolation {
-	public static final field Companion Lme/ahoo/wow/query/schema/QueryViolation$PreviousUnshiftable$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getCode ()Ljava/lang/String;
 	public fun getField ()Lme/ahoo/wow/api/query/QueryField;
 	public fun getMessage ()Ljava/lang/String;
 	public fun hashCode ()I
-	public static final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/query/schema/QueryViolation$PreviousUnshiftable;
 	public fun toString ()Ljava/lang/String;
-}
-
-public final class me/ahoo/wow/query/schema/QueryViolation$PreviousUnshiftable$Companion {
-	public final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/query/schema/QueryViolation$PreviousUnshiftable;
 }
 
 public final class me/ahoo/wow/query/schema/QueryViolation$ProtectedAggregation : me/ahoo/wow/query/schema/QueryViolation {
-	public static final field Companion Lme/ahoo/wow/query/schema/QueryViolation$ProtectedAggregation$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getCode ()Ljava/lang/String;
 	public fun getField ()Lme/ahoo/wow/api/query/QueryField;
 	public fun getMessage ()Ljava/lang/String;
 	public fun hashCode ()I
-	public static final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/query/schema/QueryViolation$ProtectedAggregation;
 	public fun toString ()Ljava/lang/String;
-}
-
-public final class me/ahoo/wow/query/schema/QueryViolation$ProtectedAggregation$Companion {
-	public final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/query/schema/QueryViolation$ProtectedAggregation;
 }
 
 public final class me/ahoo/wow/query/schema/QueryViolation$ProtectedComparison : me/ahoo/wow/query/schema/QueryViolation {
-	public static final field Companion Lme/ahoo/wow/query/schema/QueryViolation$ProtectedComparison$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getCode ()Ljava/lang/String;
 	public fun getField ()Lme/ahoo/wow/api/query/QueryField;
 	public fun getMessage ()Ljava/lang/String;
 	public fun hashCode ()I
-	public static final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/query/schema/QueryViolation$ProtectedComparison;
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class me/ahoo/wow/query/schema/QueryViolation$ProtectedComparison$Companion {
-	public final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/query/schema/QueryViolation$ProtectedComparison;
-}
-
 public final class me/ahoo/wow/query/schema/QueryViolation$ResidualGroupsExceeded : me/ahoo/wow/query/schema/QueryViolation {
-	public static final field Companion Lme/ahoo/wow/query/schema/QueryViolation$ResidualGroupsExceeded$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getCode ()Ljava/lang/String;
 	public fun getKind ()Lme/ahoo/wow/query/schema/QueryViolation$Kind;
@@ -2093,12 +1963,7 @@ public final class me/ahoo/wow/query/schema/QueryViolation$ResidualGroupsExceede
 	public final fun getMax ()I
 	public fun getMessage ()Ljava/lang/String;
 	public fun hashCode ()I
-	public static final fun of (Ljava/lang/String;I)Lme/ahoo/wow/query/schema/QueryViolation$ResidualGroupsExceeded;
 	public fun toString ()Ljava/lang/String;
-}
-
-public final class me/ahoo/wow/query/schema/QueryViolation$ResidualGroupsExceeded$Companion {
-	public final fun of (Ljava/lang/String;I)Lme/ahoo/wow/query/schema/QueryViolation$ResidualGroupsExceeded;
 }
 
 public final class me/ahoo/wow/query/schema/QueryViolation$SizeOutOfRange : me/ahoo/wow/query/schema/QueryViolation {
@@ -2123,18 +1988,12 @@ public final class me/ahoo/wow/query/schema/QueryViolation$SizeOutOfRange$Compan
 }
 
 public final class me/ahoo/wow/query/schema/QueryViolation$SortTooMany : me/ahoo/wow/query/schema/QueryViolation {
-	public static final field Companion Lme/ahoo/wow/query/schema/QueryViolation$SortTooMany$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getCode ()Ljava/lang/String;
 	public final fun getMax ()I
 	public fun getMessage ()Ljava/lang/String;
 	public fun hashCode ()I
-	public static final fun of (I)Lme/ahoo/wow/query/schema/QueryViolation$SortTooMany;
 	public fun toString ()Ljava/lang/String;
-}
-
-public final class me/ahoo/wow/query/schema/QueryViolation$SortTooMany$Companion {
-	public final fun of (I)Lme/ahoo/wow/query/schema/QueryViolation$SortTooMany;
 }
 
 public final class me/ahoo/wow/query/schema/QueryViolation$StorageUnsupported : me/ahoo/wow/query/schema/QueryViolation {
@@ -2168,37 +2027,24 @@ public final class me/ahoo/wow/query/schema/QueryViolation$StreamNotResumable : 
 }
 
 public final class me/ahoo/wow/query/schema/QueryViolation$TemporalAggregationUnsupported : me/ahoo/wow/query/schema/QueryViolation {
-	public static final field Companion Lme/ahoo/wow/query/schema/QueryViolation$TemporalAggregationUnsupported$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getCode ()Ljava/lang/String;
 	public fun getField ()Lme/ahoo/wow/api/query/QueryField;
 	public fun getMessage ()Ljava/lang/String;
 	public fun hashCode ()I
-	public static final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/query/schema/QueryViolation$TemporalAggregationUnsupported;
 	public fun toString ()Ljava/lang/String;
-}
-
-public final class me/ahoo/wow/query/schema/QueryViolation$TemporalAggregationUnsupported$Companion {
-	public final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/query/schema/QueryViolation$TemporalAggregationUnsupported;
 }
 
 public final class me/ahoo/wow/query/schema/QueryViolation$TemporalRepresentationRequired : me/ahoo/wow/query/schema/QueryViolation {
-	public static final field Companion Lme/ahoo/wow/query/schema/QueryViolation$TemporalRepresentationRequired$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getCode ()Ljava/lang/String;
 	public fun getField ()Lme/ahoo/wow/api/query/QueryField;
 	public fun getMessage ()Ljava/lang/String;
 	public fun hashCode ()I
-	public static final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/query/schema/QueryViolation$TemporalRepresentationRequired;
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class me/ahoo/wow/query/schema/QueryViolation$TemporalRepresentationRequired$Companion {
-	public final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/query/schema/QueryViolation$TemporalRepresentationRequired;
-}
-
 public final class me/ahoo/wow/query/schema/QueryViolation$TooManyGroups : me/ahoo/wow/query/schema/QueryViolation {
-	public static final field Companion Lme/ahoo/wow/query/schema/QueryViolation$TooManyGroups$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getCode ()Ljava/lang/String;
 	public fun getKind ()Lme/ahoo/wow/query/schema/QueryViolation$Kind;
@@ -2206,59 +2052,36 @@ public final class me/ahoo/wow/query/schema/QueryViolation$TooManyGroups : me/ah
 	public fun getLocation ()Ljava/lang/String;
 	public fun getMessage ()Ljava/lang/String;
 	public fun hashCode ()I
-	public static final fun of (I)Lme/ahoo/wow/query/schema/QueryViolation$TooManyGroups;
 	public fun rejection ()Ljava/lang/RuntimeException;
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class me/ahoo/wow/query/schema/QueryViolation$TooManyGroups$Companion {
-	public final fun of (I)Lme/ahoo/wow/query/schema/QueryViolation$TooManyGroups;
-}
-
 public final class me/ahoo/wow/query/schema/QueryViolation$UnknownField : me/ahoo/wow/query/schema/QueryViolation {
-	public static final field Companion Lme/ahoo/wow/query/schema/QueryViolation$UnknownField$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getCode ()Ljava/lang/String;
 	public fun getField ()Lme/ahoo/wow/api/query/QueryField;
 	public fun getMessage ()Ljava/lang/String;
 	public fun hashCode ()I
-	public static final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/query/schema/QueryViolation$UnknownField;
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class me/ahoo/wow/query/schema/QueryViolation$UnknownField$Companion {
-	public final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/query/schema/QueryViolation$UnknownField;
-}
-
 public final class me/ahoo/wow/query/schema/QueryViolation$UnsupportedCapability : me/ahoo/wow/query/schema/QueryViolation {
-	public static final field Companion Lme/ahoo/wow/query/schema/QueryViolation$UnsupportedCapability$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getCapabilities ()Ljava/util/Set;
 	public fun getCode ()Ljava/lang/String;
 	public fun getField ()Lme/ahoo/wow/api/query/QueryField;
 	public fun getMessage ()Ljava/lang/String;
 	public fun hashCode ()I
-	public static final fun of (Lme/ahoo/wow/api/query/QueryField;Ljava/util/Set;)Lme/ahoo/wow/query/schema/QueryViolation$UnsupportedCapability;
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class me/ahoo/wow/query/schema/QueryViolation$UnsupportedCapability$Companion {
-	public final fun of (Lme/ahoo/wow/api/query/QueryField;Ljava/util/Set;)Lme/ahoo/wow/query/schema/QueryViolation$UnsupportedCapability;
-}
-
 public final class me/ahoo/wow/query/schema/QueryViolation$ValueMismatch : me/ahoo/wow/query/schema/QueryViolation {
-	public static final field Companion Lme/ahoo/wow/query/schema/QueryViolation$ValueMismatch$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getCode ()Ljava/lang/String;
 	public fun getField ()Lme/ahoo/wow/api/query/QueryField;
 	public fun getMessage ()Ljava/lang/String;
 	public fun hashCode ()I
-	public static final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/query/schema/QueryViolation$ValueMismatch;
 	public fun toString ()Ljava/lang/String;
-}
-
-public final class me/ahoo/wow/query/schema/QueryViolation$ValueMismatch$Companion {
-	public final fun of (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/query/schema/QueryViolation$ValueMismatch;
 }
 
 public final class me/ahoo/wow/query/schema/StorageSupport {
