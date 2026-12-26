@@ -18,6 +18,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.problem.ProblemMapper
+import me.ahoo.wow.api.read.FreshnessSignal
 import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.http.query.HttpQueries
 import me.ahoo.wow.http.query.QueryStreams
@@ -47,7 +48,6 @@ import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.state.SnapshotPolicyGateway
-import me.ahoo.wow.runtime.snapshot.SnapshotStatus
 import me.ahoo.wow.runtime.state.KernelStateReads
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -107,6 +107,7 @@ fun cartEvents(
     storage: QueryBindings<AggregateType> = InMemoryEventQueryStorage.of(log),
     crossTenant: Boolean = false,
     authorizer: ReadAuthorizer = ReadAuthorizer.ALLOW_ALL,
+    freshness: () -> FreshnessSignal = { FreshnessSignal.UNKNOWN },
 ): QueryGateway {
     val schemas = EventsQuerySchemas(manifest)
     val catalog = QuerySchemaCatalog(
@@ -128,6 +129,7 @@ fun cartEvents(
         entryPolicy = entryPolicy,
         masks = masks,
         authorizer = authorizer,
+        freshness = freshness,
     )
 }
 
@@ -140,6 +142,7 @@ fun cartSnapshots(
     manifest: Manifest = queryManifest(),
     crossTenant: Boolean = false,
     authorizer: ReadAuthorizer = ReadAuthorizer.ALLOW_ALL,
+    freshness: () -> FreshnessSignal = { FreshnessSignal.UNKNOWN },
 ): QueryGateway {
     val catalog = QuerySchemaCatalog(
         QueryBackendStorages(storage),
@@ -154,6 +157,7 @@ fun cartSnapshots(
         ) + policies,
         entryPolicy = entryPolicy,
         authorizer = authorizer,
+        freshness = freshness,
     )
 }
 
@@ -167,7 +171,8 @@ class QueryNode(
     defaultListSize: Int = HttpQueries.DEFAULT_LIST_SIZE,
     tenants: TenantPolicy = TenantPolicy.CALLERS,
     snapshots: (QueryGateway) -> QueryGateway? = { it },
-    snapshotStatus: SnapshotStatus = SnapshotStatus.NONE,
+    snapshotFreshness: () -> FreshnessSignal = { FreshnessSignal.UNKNOWN },
+    eventsFreshness: () -> FreshnessSignal = { FreshnessSignal.UNKNOWN },
     /** The application's query policies of the cart's snapshots, beside the scope policy. */
     policies: List<QueryPolicy> = emptyList(),
     /** The node's Manifest: the cart's query models and state schema, its sensitive fields among them. */
@@ -197,6 +202,7 @@ class QueryNode(
         manifest = manifest,
         crossTenant = crossTenant,
         authorizer = readAuthorizer,
+        freshness = snapshotFreshness,
     )
     private val gateway = snapshots(cart)
 
@@ -233,10 +239,10 @@ class QueryNode(
                     masks = PayloadMasks(manifest),
                     crossTenant = crossTenant,
                     authorizer = readAuthorizer,
+                    freshness = eventsFreshness,
                 ),
             ),
             defaultListSize = defaultListSize,
-            snapshotStatus = snapshotStatus,
             policies = listOfNotNull(policyGateway),
             streams = streams,
             crossTenant = crossTenant,

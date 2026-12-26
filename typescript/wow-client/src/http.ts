@@ -48,8 +48,12 @@ export const WowHeaders = {
   RETRY_AFTER: 'Retry-After',
   /** The position a streamed list resumes after (decision D253). */
   LAST_EVENT_ID: 'Last-Event-ID',
-  /** Set to `true` on snapshot query/descriptor answers while snapshots rebuild. */
-  REBUILDING: 'Wow-Rebuilding',
+  /**
+   * How fresh the data behind a query answer is: `current`, `rebuilding`,
+   * `behind`, or `unknown`. Sent on every query response, descriptor, 304,
+   * SSE stream, and `single` 404.
+   */
+  FRESHNESS: 'Wow-Freshness',
 } as const;
 
 /** How a client reaches its service. */

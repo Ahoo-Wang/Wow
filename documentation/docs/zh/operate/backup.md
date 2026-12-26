@@ -71,7 +71,7 @@ description: Wow 服务必须备份什么、改为重建什么，以及怎样恢
    - **Elasticsearch 快照存储与事件索引：** 必须**同时**删除别名背后的实体索引**并**调高对应代数（`snapshot.generation`、`query.snapshot.generation` 或 `sink.generation`）。仅调高代数而不删除索引会保留丢失历史的数据行，节点仍会拒绝启动。
    - **独立的 PostgreSQL 或 MongoDB 快照存储**（与日志不在同一库中）：删除对应的快照表或集合**并**调高 `snapshot.generation`（查询副本为 `query.snapshot.generation`）。因启动时不扫描 PostgreSQL 或 MongoDB 快照表，漏掉此步会让丢失历史继续对外可见直到重建。
    - **ClickHouse 数仓：** 清空其表并调高 Sink 代数（[ClickHouse](./clickhouse#rebuild-the-warehouse)）。
-6. **启动节点。** 订阅将从恢复后的检查点继续消费，定时器按期触发，停放聚合保留在台账中，已续代的快照存储、事件索引与数仓会从恢复后的日志自动回填（追平前响应标记 `Wow-Rebuilding`）。
+6. **启动节点。** 订阅将从恢复后的检查点继续消费，定时器按期触发，停放聚合保留在台账中，已续代的快照存储、事件索引与数仓会从恢复后的日志自动回填（已续代的快照存储响应 `Wow-Freshness: rebuilding`，事件索引或数仓响应 `behind` 或 `rebuilding`，追平后恢复为 `current`）。
 7. **重建其余外部投影读模型并清空本地 L2 缓存。** 独立存储中保留了备份后提交的投影视图都会领先于恢复后的日志，请按[恢复读模型](#recover-a-read-model)逐一重建。对所有读方节点（以及清理 Redis 时仍在运行的已恢复服务节点），通过重启或调用 CoCache 本地清空接口清理本地 L2 缓存（[恢复之后](../guide/extensions/cocache#after-a-restore)）。
 
 > [!WARNING]

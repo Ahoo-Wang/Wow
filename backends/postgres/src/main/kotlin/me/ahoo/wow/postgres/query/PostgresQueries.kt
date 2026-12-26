@@ -13,10 +13,14 @@
 
 package me.ahoo.wow.postgres.query
 
+import kotlinx.coroutines.runInterruptible
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.postgres.CommitCheck
 import me.ahoo.wow.postgres.PostgresEventLog
+import me.ahoo.wow.postgres.PostgresFailures
 import me.ahoo.wow.postgres.PostgresStore
 import me.ahoo.wow.postgres.PostgresTimeouts
+import me.ahoo.wow.postgres.autoCommitted
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotStore
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
@@ -27,9 +31,11 @@ import me.ahoo.wow.query.store.StoreQueries
 import me.ahoo.wow.query.store.StoreQueryBindings
 import me.ahoo.wow.query.store.StoreQueryIndexes
 import me.ahoo.wow.query.store.StoreQueryOptions
+import me.ahoo.wow.spi.VirtualThreads
 import me.ahoo.wow.spi.store.StorePool
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
+import java.sql.SQLException
 import java.util.concurrent.ConcurrentHashMap
 import javax.sql.DataSource
 
@@ -39,9 +45,32 @@ import javax.sql.DataSource
  * store's [query DataSource][PostgresStore.queryDataSource]; the indexes are created through the store's own.
  */
 internal class PostgresQueries(private val store: PostgresStore) : StoreQueries {
+    private val replicaProbeSource: DataSource? by lazy {
+        if (store.queryDataSource === store.dataSource) {
+            null
+        } else {
+            PostgresTimeouts.timed(store.queryDataSource, store.operationTimeout, CommitCheck.REFUSING)
+        }
+    }
+
     override fun snapshots(options: StoreQueryOptions): StoreQueryBindings = PostgresSnapshotQueries(store, options)
 
     override fun events(options: StoreQueryOptions): StoreQueryBindings = PostgresEventQueries(store, options)
+
+    override suspend fun readsReplica(): Boolean {
+        val probeSource = replicaProbeSource ?: return false
+        return runInterruptible(VirtualThreads.dispatcher) {
+            try {
+                probeSource.autoCommitted(readCommitted = false) { connection ->
+                    connection.prepareStatement("SELECT pg_is_in_recovery()").use { statement ->
+                        statement.executeQuery().use { rs -> rs.next() && rs.getBoolean(1) }
+                    }
+                }
+            } catch (failure: SQLException) {
+                throw PostgresFailures.translate(failure)
+            }
+        }
+    }
 }
 
 /**

@@ -1408,8 +1408,8 @@
           "200" : {
             "description" : "The query's answer, by its kind.",
             "headers" : {
-              "Wow-Rebuilding" : {
-                "$ref" : "#/components/headers/Wow-Rebuilding"
+              "Wow-Freshness" : {
+                "$ref" : "#/components/headers/Wow-Freshness"
               }
             },
             "content" : {
@@ -1573,8 +1573,8 @@
               "Cache-Control" : {
                 "$ref" : "#/components/headers/Cache-Control"
               },
-              "Wow-Rebuilding" : {
-                "$ref" : "#/components/headers/Wow-Rebuilding"
+              "Wow-Freshness" : {
+                "$ref" : "#/components/headers/Wow-Freshness"
               }
             },
             "content" : {
@@ -1594,8 +1594,8 @@
               "Cache-Control" : {
                 "$ref" : "#/components/headers/Cache-Control"
               },
-              "Wow-Rebuilding" : {
-                "$ref" : "#/components/headers/Wow-Rebuilding"
+              "Wow-Freshness" : {
+                "$ref" : "#/components/headers/Wow-Freshness"
               }
             }
           },
@@ -1655,6 +1655,11 @@
         "responses" : {
           "200" : {
             "description" : "The query's answer, by its kind.",
+            "headers" : {
+              "Wow-Freshness" : {
+                "$ref" : "#/components/headers/Wow-Freshness"
+              }
+            },
             "content" : {
               "application/json" : {
                 "schema" : {
@@ -2240,6 +2245,9 @@
               },
               "Cache-Control" : {
                 "$ref" : "#/components/headers/Cache-Control"
+              },
+              "Wow-Freshness" : {
+                "$ref" : "#/components/headers/Wow-Freshness"
               }
             },
             "content" : {
@@ -2258,6 +2266,9 @@
               },
               "Cache-Control" : {
                 "$ref" : "#/components/headers/Cache-Control"
+              },
+              "Wow-Freshness" : {
+                "$ref" : "#/components/headers/Wow-Freshness"
               }
             }
           },
@@ -7031,6 +7042,11 @@
       },
       "wow.query.404" : {
         "description" : "`wow.query.not-found`: A single query matched no record: a query result, not a statement that an aggregate does not exist.",
+        "headers" : {
+          "Wow-Freshness" : {
+            "$ref" : "#/components/headers/Wow-Freshness"
+          }
+        },
         "content" : {
           "application/problem+json" : {
             "schema" : {
@@ -7488,11 +7504,12 @@
           "type" : "integer"
         }
       },
-      "Wow-Rebuilding" : {
-        "description" : "`true` while the aggregate type's snapshots are being rebuilt or backfilled, or while a dataset's Sink table is cold-starting after commits exist in the event log: the answer reads what is available now. Absent otherwise.",
+      "Wow-Freshness" : {
+        "description" : "How fresh the data behind the query answer is: `current` (caught up within the 1-minute lag window with no parked entries), `rebuilding` (rebuilding, backfilling, or cold-starting), `behind` (lagging past 1 minute or holding a parked entry), or `unknown` (reading from a replica, an outside table, a sink this node does not run, or no fresh sample yet).",
+        "required" : true,
         "schema" : {
           "type" : "string",
-          "enum" : [ "true" ]
+          "enum" : [ "current", "rebuilding", "behind", "unknown" ]
         }
       }
     }

@@ -49,7 +49,7 @@ CI 校验的兼容、破坏与不可读变更完整清单，见[兼容性规则�
 
 滚动升级期间，旧节点读到新节点写出的新字段时会忽略它、记录一条 `WARN`，并在写出的快照 `schemaFingerprint` 上打上 ` without <Event>:<class>.<field>` 标记（[快照协议](../reference/protocols#snapshot)）。
 
-- **快照自动自愈：** 新节点会跳过带省略字段标记的旧快照，加载时直接从日志重算，并在后台每 5 秒自动重写过期快照（期间查询返回 `Wow-Rebuilding: true`）。
+- **快照自动自愈：** 新节点会跳过带省略字段标记的旧快照，加载时直接从日志重算，并在后台每 5 秒自动重写过期快照（期间查询返回 `Wow-Freshness: rebuilding`）。
 - **已发布流与 ClickHouse：** 旧节点已发布的数据会保留至下次提交；发布后可用下述查询排查 ClickHouse 中受影响的行（如需全量重刷可提升 Sink 代次，见[重建数仓](../operate/clickhouse#rebuild-the-warehouse)）：
 
 ```sql

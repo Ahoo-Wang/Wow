@@ -27,6 +27,7 @@ import me.ahoo.wow.api.query.PagedQuery
 import me.ahoo.wow.api.query.RewritableFilter
 import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.api.query.SortCapable
+import me.ahoo.wow.api.read.FreshnessSignal
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.QueryGateway
@@ -65,6 +66,7 @@ import me.ahoo.wow.query.schema.cursorUniqueKey
 import me.ahoo.wow.query.schema.requireValid
 import tools.jackson.databind.node.ObjectNode
 import java.time.Instant
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.toJavaDuration
 
 /**
@@ -150,6 +152,7 @@ class QueryAdmission @InternalWowApi constructor(
         caller: QueryCaller,
         schema: suspend () -> QueryModelSchema,
         trail: QueryAuditTrail? = null,
+        freshness: FreshnessSignal = FreshnessSignal.UNKNOWN,
     ): AdmittedQuery<Q> {
         QueryTargets.checkSubject(caller)
         val entry = caller.entry
@@ -165,7 +168,7 @@ class QueryAdmission @InternalWowApi constructor(
         val rewritten = rewrite(query, ::context)
         val restricted = restrict(rewritten, caller, ::context, trail, appended)
         model.profile?.defaultScope(restricted.filter)?.let(appended::add)
-        return operation.finish(rewritten, model, entry, appended, budget)
+        return operation.finish(rewritten, model, entry, appended, budget, freshness)
             .also { admitted -> budget?.let { requireIndexedSorts(it, query, admitted) } }
             .withTimeout(entryPolicy.timeout(entry)?.toJavaDuration())
     }
@@ -369,21 +372,24 @@ class QueryAdmission @InternalWowApi constructor(
             schema: QueryModelSchema,
             entry: QueryEntry,
             trusted: Collection<FilterExpression>,
-        ): AdmittedQuery<SingleQuery> = resolve(schema, entry, trusted) { single(query) }
+            freshness: FreshnessSignal = FreshnessSignal.UNKNOWN,
+        ): AdmittedQuery<SingleQuery> = resolve(schema, entry, trusted, freshness = freshness) { single(query) }
 
         internal fun list(
             query: ListQuery,
             schema: QueryModelSchema,
             entry: QueryEntry,
             trusted: Collection<FilterExpression>,
-        ): AdmittedQuery<ListQuery> = resolve(schema, entry, trusted) { list(query) }
+            freshness: FreshnessSignal = FreshnessSignal.UNKNOWN,
+        ): AdmittedQuery<ListQuery> = resolve(schema, entry, trusted, freshness = freshness) { list(query) }
 
         internal fun paged(
             query: PagedQuery,
             schema: QueryModelSchema,
             entry: QueryEntry,
             trusted: Collection<FilterExpression>,
-        ): AdmittedQuery<PagedQuery> = resolve(schema, entry, trusted) { paged(query) }
+            freshness: FreshnessSignal = FreshnessSignal.UNKNOWN,
+        ): AdmittedQuery<PagedQuery> = resolve(schema, entry, trusted, freshness = freshness) { paged(query) }
 
         internal fun cursor(
             query: CursorQuery,
@@ -391,7 +397,8 @@ class QueryAdmission @InternalWowApi constructor(
             entry: QueryEntry,
             trusted: Collection<FilterExpression>,
             size: Int,
-        ): AdmittedQuery<CursorQuery> = resolve(schema, entry, trusted) {
+            freshness: FreshnessSignal = FreshnessSignal.UNKNOWN,
+        ): AdmittedQuery<CursorQuery> = resolve(schema, entry, trusted, freshness = freshness) {
             cursor(query.withCanonicalSort(schema), schema.cursorUniqueKey(), size)
         }
 
@@ -401,16 +408,19 @@ class QueryAdmission @InternalWowApi constructor(
             entry: QueryEntry,
             trusted: Collection<FilterExpression>,
             limit: Int?,
-        ): AdmittedQuery<CountQuery> = resolve(schema, entry, trusted) { count(query, limit) }
+            freshness: FreshnessSignal = FreshnessSignal.UNKNOWN,
+        ): AdmittedQuery<CountQuery> = resolve(schema, entry, trusted, freshness = freshness) { count(query, limit) }
 
         internal fun aggregate(
             query: AggregationQuery,
             schema: QueryModelSchema,
             entry: QueryEntry,
             trusted: Collection<FilterExpression>,
-        ): AdmittedQuery<AggregationQuery> = resolve(schema, entry, trusted, Instant.now()) {
-            AggregationResolution(this).aggregate(query)
-        }
+            freshness: FreshnessSignal = FreshnessSignal.UNKNOWN,
+        ): AdmittedQuery<AggregationQuery> =
+            resolve(schema, entry, trusted, Instant.now(), freshness = freshness) {
+                AggregationResolution(this).aggregate(query)
+            }
 
         private inline fun <Q : Any> resolve(
             schema: QueryModelSchema,
@@ -418,6 +428,7 @@ class QueryAdmission @InternalWowApi constructor(
             trusted: Collection<FilterExpression>,
             now: Instant = Instant.now(),
             trustedSources: Boolean = false,
+            freshness: FreshnessSignal = FreshnessSignal.UNKNOWN,
             resolve: QueryResolver.() -> Q,
         ): AdmittedQuery<Q> {
             val resolver = QueryResolver(schema, now, trusted)
@@ -428,6 +439,7 @@ class QueryAdmission @InternalWowApi constructor(
                 schema,
                 entry,
                 resolver.fields,
+                AtomicReference(freshness),
                 clientFilter = resolver.clientFilter,
                 trustedFilter = resolver.trustedFilter,
                 sourceGrants = grants,
@@ -483,7 +495,7 @@ internal class QueryOperation<Q : RewritableFilter<Q>> private constructor(
     val queryType: QueryType,
     private val budget: QueryBudget.(Q, FilterExpression) -> Unit,
     private val finish:
-    (Q, QueryModelSchema, QueryEntry, Collection<FilterExpression>, QueryBudget?) -> AdmittedQuery<Q>,
+    (Q, QueryModelSchema, QueryEntry, Collection<FilterExpression>, QueryBudget?, FreshnessSignal) -> AdmittedQuery<Q>,
 ) {
     internal fun budget(budget: QueryBudget, query: Q, scope: FilterExpression) = budget.budget(query, scope)
 
@@ -493,27 +505,29 @@ internal class QueryOperation<Q : RewritableFilter<Q>> private constructor(
         entry: QueryEntry,
         trusted: Collection<FilterExpression>,
         budget: QueryBudget?,
-    ): AdmittedQuery<Q> = finish.invoke(query, schema, entry, trusted, budget)
+        freshness: FreshnessSignal,
+    ): AdmittedQuery<Q> = finish.invoke(query, schema, entry, trusted, budget, freshness)
 
     override fun toString(): String = "QueryOperation($queryType)"
 
     companion object {
         @JvmField
-        val SINGLE =
-            QueryOperation<SingleQuery>(QueryType.SINGLE, QueryBudget::check) { query, schema, entry, trusted, _ ->
-                QueryAdmission.Trusted.single(query, schema, entry, trusted)
-            }
-
-        @JvmField
-        val LIST = QueryOperation<ListQuery>(QueryType.LIST, QueryBudget::check) { query, schema, entry, trusted, _ ->
-            QueryAdmission.Trusted.list(query, schema, entry, trusted)
+        val SINGLE = QueryOperation<SingleQuery>(QueryType.SINGLE, QueryBudget::check) {
+                query, schema, entry, trusted, _, freshness ->
+            QueryAdmission.Trusted.single(query, schema, entry, trusted, freshness)
         }
 
         @JvmField
-        val PAGED =
-            QueryOperation<PagedQuery>(QueryType.PAGED, QueryBudget::check) { query, schema, entry, trusted, _ ->
-                QueryAdmission.Trusted.paged(query, schema, entry, trusted)
-            }
+        val LIST = QueryOperation<ListQuery>(QueryType.LIST, QueryBudget::check) {
+                query, schema, entry, trusted, _, freshness ->
+            QueryAdmission.Trusted.list(query, schema, entry, trusted, freshness)
+        }
+
+        @JvmField
+        val PAGED = QueryOperation<PagedQuery>(QueryType.PAGED, QueryBudget::check) {
+                query, schema, entry, trusted, _, freshness ->
+            QueryAdmission.Trusted.paged(query, schema, entry, trusted, freshness)
+        }
 
         /**
          * A cursor page of the size the query names, which its entry fills in from its default list size when the
@@ -521,11 +535,11 @@ internal class QueryOperation<Q : RewritableFilter<Q>> private constructor(
          * budget's page limit, else by a stream chunk ([QueryGateway.DEFAULT_STREAM_CHUNK_SIZE]).
          */
         @JvmField
-        val CURSOR =
-            QueryOperation<CursorQuery>(QueryType.CURSOR, QueryBudget::check) { query, schema, entry, trusted, budget ->
-                val size = query.size ?: budget?.cursorDefault(0) ?: QueryGateway.DEFAULT_STREAM_CHUNK_SIZE
-                QueryAdmission.Trusted.cursor(query, schema, entry, trusted, size)
-            }
+        val CURSOR = QueryOperation<CursorQuery>(QueryType.CURSOR, QueryBudget::check) {
+                query, schema, entry, trusted, budget, freshness ->
+            val size = query.size ?: budget?.cursorDefault(0) ?: QueryGateway.DEFAULT_STREAM_CHUNK_SIZE
+            QueryAdmission.Trusted.cursor(query, schema, entry, trusted, size, freshness)
+        }
 
         /**
          * A list streamed as keyset chunks: a cursor query of the chunk size, admitted as a cursor (its
@@ -533,21 +547,28 @@ internal class QueryOperation<Q : RewritableFilter<Q>> private constructor(
          */
         @JvmField
         val STREAM = QueryOperation<CursorQuery>(QueryType.LIST, QueryBudget::checkStream) {
-                query, schema, entry, trusted, _ ->
-            QueryAdmission.Trusted.cursor(query, schema, entry, trusted, checkNotNull(query.size))
+                query, schema, entry, trusted, _, freshness ->
+            QueryAdmission.Trusted.cursor(query, schema, entry, trusted, checkNotNull(query.size), freshness)
         }
 
         /** An unbudgeted entry counts as the query asks, exactly without a limit; a budgeted one at most its limit. */
         @JvmField
-        val COUNT =
-            QueryOperation<CountQuery>(QueryType.COUNT, QueryBudget::check) { query, schema, entry, trusted, budget ->
-                QueryAdmission.Trusted.count(query, schema, entry, trusted, budget?.countLimit(query) ?: query.limit)
-            }
+        val COUNT = QueryOperation<CountQuery>(QueryType.COUNT, QueryBudget::check) {
+                query, schema, entry, trusted, budget, freshness ->
+            QueryAdmission.Trusted.count(
+                query,
+                schema,
+                entry,
+                trusted,
+                budget?.countLimit(query) ?: query.limit,
+                freshness,
+            )
+        }
 
         @JvmField
         val AGGREGATION = QueryOperation<AggregationQuery>(QueryType.AGGREGATION, QueryBudget::check) {
-                query, schema, entry, trusted, _ ->
-            QueryAdmission.Trusted.aggregate(query, schema, entry, trusted)
+                query, schema, entry, trusted, _, freshness ->
+            QueryAdmission.Trusted.aggregate(query, schema, entry, trusted, freshness)
         }
     }
 }

@@ -138,6 +138,8 @@ class AcmeQueries(private val store: AcmeStore) : StoreQueries {
         }
     }
 
+    override suspend fun readsReplica(): Boolean = false
+
     companion object {
         val bindings = AtomicInteger()
     }

@@ -15,6 +15,7 @@ package me.ahoo.wow.query.events
 
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.read.FreshnessSignal
 import me.ahoo.wow.query.DefaultQueryGateway
 import me.ahoo.wow.query.QueryGateway
 import me.ahoo.wow.query.QueryRecordReader
@@ -82,6 +83,7 @@ object EventQueryGateways {
         reading: (EventRecord) -> EventRecord? = { it },
         unpinned: UnpinnedEvents = UnpinnedEvents.ALLOW,
         authorizer: ReadAuthorizer = ReadAuthorizer.ALLOW_ALL,
+        freshness: () -> FreshnessSignal = { FreshnessSignal.UNKNOWN },
     ): QueryGateway {
         val refuses = unpinned == UnpinnedEvents.REFUSE
         return DefaultQueryGateway(
@@ -97,6 +99,7 @@ object EventQueryGateways {
             constraints = listOfNotNull(UnpinnedEventsPolicy.CONSTRAINT.takeIf { refuses }),
             model = QueryModel.EVENTS,
             authorizer = authorizer,
+            freshness = freshness,
         )
     }
 }

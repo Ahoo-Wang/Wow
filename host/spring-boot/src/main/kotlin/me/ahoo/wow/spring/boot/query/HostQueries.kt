@@ -124,6 +124,8 @@ internal class MemoryQueries(
             }
         }
     }
+
+    override suspend fun readsReplica(): Boolean = false
 }
 
 /**

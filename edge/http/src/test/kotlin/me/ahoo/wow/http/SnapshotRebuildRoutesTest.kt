@@ -17,6 +17,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.Causation
+import me.ahoo.wow.api.read.FreshnessSignal
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.caller.CallPermits
@@ -27,14 +28,13 @@ import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.runtime.admission.CallContext
 import me.ahoo.wow.runtime.admission.CallHeaders
 import me.ahoo.wow.runtime.admission.CallRequest
-import me.ahoo.wow.runtime.snapshot.SnapshotStatus
 import me.ahoo.wow.spi.snapshot.SnapshotRebuilds
 import org.junit.jupiter.api.Test
 import org.springframework.test.web.reactive.server.WebTestClient
 
 /**
  * The snapshot rebuild route of a context (decision D172), sent through the gateway like any command, and the
- * `Wow-Rebuilding` header of the snapshot queries and descriptors while their snapshots are being rebuilt. The rebuild
+ * `Wow-Freshness` header of the snapshot queries and descriptors while their snapshots are being rebuilt. The rebuild
  * is a system command of a built-in aggregate: the public port refuses it on a node without an authorizer (UI-50).
  */
 class SnapshotRebuildRoutesTest {
@@ -187,19 +187,23 @@ class SnapshotRebuildRoutesTest {
     }
 
     @Test
-    fun `a snapshot query answers Wow-Rebuilding while its snapshots are being rebuilt`() {
+    fun `a snapshot query answers Wow-Freshness rebuilding while its snapshots are being rebuilt`() {
         var rebuilding = true
-        val node = QueryNode(snapshotStatus = SnapshotStatus { rebuilding })
+        val node = QueryNode(
+            snapshotFreshness = { if (rebuilding) FreshnessSignal.REBUILDING else FreshnessSignal.CURRENT },
+            eventsFreshness = { FreshnessSignal.CURRENT },
+        )
         val list = """{"kind":"list","filter":{"op":"match-all"}}"""
         val path = "/shop/cart/snapshot/query"
-        node.http.post(path, list).headers.getFirst(WowHeaders.REBUILDING).assert().isEqualTo("true")
+        node.http.post(path, list).headers.getFirst(WowHeaders.FRESHNESS).assert().isEqualTo("rebuilding")
         node.http.post(path, """{"kind":"count","filter":{"op":"match-all"}}""")
-            .headers.getFirst(WowHeaders.REBUILDING).assert().isEqualTo("true")
-        node.http.get(path).headers.getFirst(WowHeaders.REBUILDING).assert().isEqualTo("true")
-        node.http.post("/shop/cart/events/query", list).headers.getFirst(WowHeaders.REBUILDING).assert().isNull()
+            .headers.getFirst(WowHeaders.FRESHNESS).assert().isEqualTo("rebuilding")
+        node.http.get(path).headers.getFirst(WowHeaders.FRESHNESS).assert().isEqualTo("rebuilding")
+        node.http.post("/shop/cart/events/query", list).headers.getFirst(WowHeaders.FRESHNESS).assert()
+            .isEqualTo("current")
         rebuilding = false
-        node.http.post(path, list).headers.getFirst(WowHeaders.REBUILDING).assert().isNull()
-        node.http.get(path).headers.getFirst(WowHeaders.REBUILDING).assert().isNull()
+        node.http.post(path, list).headers.getFirst(WowHeaders.FRESHNESS).assert().isEqualTo("current")
+        node.http.get(path).headers.getFirst(WowHeaders.FRESHNESS).assert().isEqualTo("current")
     }
 
     private companion object {

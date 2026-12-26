@@ -26,6 +26,7 @@ import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.PagedList
 import me.ahoo.wow.api.query.PagedQuery
 import me.ahoo.wow.api.query.SingleQuery
+import me.ahoo.wow.api.read.FreshnessSignal
 import me.ahoo.wow.query.ListResult
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
@@ -87,6 +88,10 @@ class SnapshotPolicyGateway(
 
     override suspend fun describe(entry: QueryEntry, caller: QueryCaller, defaultListSize: Int?): QueryModelDescriptor =
         throw unqueried()
+
+    override fun freshness(): FreshnessSignal = FreshnessSignal.UNKNOWN
+
+    override suspend fun checkFreshness(): FreshnessSignal = FreshnessSignal.UNKNOWN
 
     /** The failure of every query: its snapshots are not queried. */
     private fun unqueried(): QueryExecutionException =

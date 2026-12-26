@@ -36,7 +36,9 @@ class StoreQueriesTest {
 
     @Test
     fun `a store's queries query nothing unless they say so, and a store has no facet unless it says so`() {
-        val queries = object : StoreQueries {}
+        val queries = object : StoreQueries {
+            override suspend fun readsReplica(): Boolean = false
+        }
         queries.snapshots(StoreQueryOptions.DEFAULT).assert().isNull()
         queries.events(StoreQueryOptions.DEFAULT).assert().isNull()
         val store = object : Store(StoreConfig.of("a", "acme")) {

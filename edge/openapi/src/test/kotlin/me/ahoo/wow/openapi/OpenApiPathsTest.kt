@@ -570,30 +570,43 @@ class OpenApiPathsTest {
     }
 
     @Test
-    fun `snapshot and dataset answers should declare Wow-Rebuilding, and event answers should not`() {
-        val rebuilding = mapOf("Wow-Rebuilding" to ref("headers", "Wow-Rebuilding"))
+    fun `snapshot, event and dataset answers should declare Wow-Freshness, and state and dataset list answers should not`() {
+        val freshness = mapOf("Wow-Freshness" to ref("headers", "Wow-Freshness"))
 
         @Suppress("UNCHECKED_CAST")
-        fun headers(operation: Map<String, Any?>, status: String): Map<String, Any?> =
-            (responses(operation)[status] as Map<String, Any?>)["headers"] as Map<String, Any?>? ?: emptyMap()
+        fun headers(operation: Map<String, Any?>, status: String): Map<String, Any?> {
+            val raw = responses(operation)[status] as Map<String, Any?>
+            val resolved = (raw["\$ref"] as? String)?.let {
+                document.components("responses")[it.substringAfterLast('/')] as Map<String, Any?>
+            } ?: raw
+            return resolved["headers"] as Map<String, Any?>? ?: emptyMap()
+        }
         val query = operation("post", "/shop/cart/snapshot/query")
-        headers(query, "200").assert().isEqualTo(rebuilding)
+        headers(query, "200").assert().isEqualTo(freshness)
+        headers(query, "404").assert().isEqualTo(freshness)
         val describe = operation("get", "/shop/cart/snapshot/query")
         val tagged = mapOf("ETag" to ref("headers", "ETag"), "Cache-Control" to ref("headers", "Cache-Control"))
-        headers(describe, "200").assert().isEqualTo(tagged + rebuilding)
-        headers(describe, "304").assert().isEqualTo(tagged + rebuilding)
+        headers(describe, "200").assert().isEqualTo(tagged + freshness)
+        headers(describe, "304").assert().isEqualTo(tagged + freshness)
         // A 304 carries the tag it was answered for, and its Cache-Control, as the 200 does.
         val tags = listOf("ETag", "Cache-Control")
         headers(operation("get", "/shop/cart/{id}/state"), "304").keys.assert().containsExactlyElementsOf(tags)
-        headers(operation("post", "/shop/order/events/query"), "200").assert().isEmpty()
-        headers(operation("get", "/shop/order/events/query"), "200").keys.assert().containsExactlyElementsOf(tags)
-        headers(operation("post", "/wow/dataset/{context}/{dataset}/query"), "200").assert().isEqualTo(rebuilding)
+        headers(operation("get", "/wow/dataset"), "200").keys.assert().containsExactlyElementsOf(tags)
+        headers(operation("post", "/shop/order/events/query"), "200").assert().isEqualTo(freshness)
+        headers(operation("post", "/shop/order/events/query"), "404").assert().isEqualTo(freshness)
+        headers(operation("get", "/shop/order/events/query"), "200").assert().isEqualTo(tagged + freshness)
+        headers(operation("get", "/shop/order/events/query"), "304").assert().isEqualTo(tagged + freshness)
+        headers(operation("post", "/wow/dataset/{context}/{dataset}/query"), "200").assert().isEqualTo(freshness)
+        headers(operation("post", "/wow/dataset/{context}/{dataset}/query"), "404").keys.assert()
+            .containsExactly("Wow-Freshness")
         headers(operation("get", "/wow/dataset/{context}/{dataset}/query"), "200").assert()
-            .isEqualTo(tagged + rebuilding)
+            .isEqualTo(tagged + freshness)
         headers(operation("get", "/wow/dataset/{context}/{dataset}/query"), "304").assert()
-            .isEqualTo(tagged + rebuilding)
-        (document.components("headers")["Wow-Rebuilding"] as Map<*, *>)["schema"].assert()
-            .isEqualTo(mapOf("type" to "string", "enum" to listOf("true")))
+            .isEqualTo(tagged + freshness)
+        val header = document.components("headers")["Wow-Freshness"] as Map<*, *>
+        header["required"].assert().isEqualTo(true)
+        header["schema"].assert()
+            .isEqualTo(mapOf("type" to "string", "enum" to listOf("current", "rebuilding", "behind", "unknown")))
     }
 
     @Test

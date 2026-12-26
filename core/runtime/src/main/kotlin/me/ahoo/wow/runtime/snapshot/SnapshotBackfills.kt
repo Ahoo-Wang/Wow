@@ -166,16 +166,8 @@ internal class SnapshotBackfills(
     /** The subscription that fills [type]'s [table] in [store]: the one its record names. */
     private fun fillerOf(store: String, type: AggregateType, table: SnapshotTable): String = when (table.fill) {
         SnapshotFill.SUBSCRIPTION -> targets.subscriptionOf(store)
-        SnapshotFill.BACKFILL -> backfillNameOf(store, type, table.generation)
+        SnapshotFill.BACKFILL -> targets.backfillNameOf(store, type, table.generation)
     }
-
-    /**
-     * The name of the subscription that backfills [type]'s target [store] at its record's [generation]: one name per
-     * generation, `@<n>` above 1, so that a renewed table is read from the log's beginning; a node configured at
-     * another generation runs the record's, never two beside each other.
-     */
-    private fun backfillNameOf(store: String, type: AggregateType, generation: Int): String =
-        "${targets.subscriptionOf(store)}#${type.name}" + if (generation > 1) "@$generation" else ""
 
     private suspend fun hasCheckpoint(group: LogProgress, subscription: String): Boolean =
         (0 until group.log.partitions).any {
@@ -191,7 +183,7 @@ internal class SnapshotBackfills(
             kernel,
             log,
             codec,
-            name = backfillNameOf(store, type, generation),
+            name = targets.backfillNameOf(store, type, generation),
             answers = { emptySet() },
             active = { (store to it) !in caughtUp },
             writeBatch = options.writeBatch,

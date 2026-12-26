@@ -40,6 +40,7 @@ import me.ahoo.wow.query.error.QueryDatasetUnavailableException
 import me.ahoo.wow.query.events.EventQueryGateways
 import me.ahoo.wow.query.events.UnpinnedEvents
 import me.ahoo.wow.query.filter.QueryFilter
+import me.ahoo.wow.query.freshness.ReadFreshnessSource
 import me.ahoo.wow.query.mask.PayloadMasks
 import me.ahoo.wow.query.mask.StartRefusals
 import me.ahoo.wow.query.observe.QueryLogObserver
@@ -217,6 +218,7 @@ class QueryEngine private constructor(
         private var reading: (AggregateType) -> ((EventRecord) -> EventRecord?) = { { it } }
         private var bulkheads: (AggregateType, QueryModel) -> QueryBulkhead? = { _, _ -> null }
         private var unpinned: (AggregateType) -> UnpinnedEvents = { UnpinnedEvents.ALLOW }
+        private var freshness: ReadFreshnessSource = ReadFreshnessSource.NONE
 
         /** The contexts the node hosts: every context of the Manifest by default. */
         fun contexts(contexts: Set<String>) = apply { this.contexts = contexts }
@@ -347,6 +349,9 @@ class QueryEngine private constructor(
         /** Whether each aggregate type's events queries that name no aggregate run ([UnpinnedEvents.ALLOW] by default). */
         fun unpinnedEvents(unpinned: (AggregateType) -> UnpinnedEvents) = apply { this.unpinned = unpinned }
 
+        /** In-memory source of [me.ahoo.wow.api.read.FreshnessSignal] for every model; defaults to [ReadFreshnessSource.NONE]. */
+        fun freshness(source: ReadFreshnessSource) = apply { freshness = source }
+
         fun build(): QueryEngine {
             val masks = masks ?: PayloadMasks(manifest, strategies)
             val access = AccessPolicies.of(
@@ -382,6 +387,7 @@ class QueryEngine private constructor(
                     reading = reading(type),
                     unpinned = unpinned(type),
                     authorizer = readAuthorizer,
+                    freshness = { freshness.events(type) },
                 )
             }
             val datasetGateways = datasetGateways(catalog, gatewayPolicies, observer)
@@ -449,6 +455,7 @@ class QueryEngine private constructor(
                 bulkhead = { name -> bulkheads(name, QueryModel.DATASET) },
                 authorizer = readAuthorizer,
                 policyResolver = datasetPolicyResolver,
+                freshness = freshness::dataset,
             )
         }
 
@@ -494,6 +501,7 @@ class QueryEngine private constructor(
                     unavailable = {
                         snapshotsRemoved(type)?.let { QueryDatasetUnavailableException.snapshotsRemoved(type, it) }
                     },
+                    freshness = { freshness.snapshots(type) },
                 )
             }
         }

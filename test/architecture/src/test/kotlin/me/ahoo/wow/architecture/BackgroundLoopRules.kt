@@ -124,6 +124,8 @@ object BackgroundLoopRules {
         "$RUNTIME/wait/WaitCoordinator.kt" to "ContextAssembly's `wiring.contextOf(EXECUTOR, context)`",
         "$RUNTIME/health/NodeHealth.kt" to "its default context, `node.fatals.contextOf(NODE, \"health\")`",
         "$RUNTIME/node/NodeSampler.kt" to "its default context, `node.fatals.contextOf(NODE, \"sampler\")`",
+        "$RUNTIME/freshness/ReadFreshnessSampler.kt" to
+            "its default context, `node.fatals.contextOf(NODE, \"freshness\")`",
         "$RUNTIME/log/HandoffLog.kt" to "ContextHandoff's `contextOf(NODE, \"tail-probe:<context>\")`",
         "$RUNTIME/cluster/LeaseRenewals.kt" to
             "the renewal round's own context (`currentCoroutineContext()`), the ownership's",

@@ -22,7 +22,6 @@ import me.ahoo.wow.query.dataset.DatasetVisibility
 import me.ahoo.wow.query.engine.QueryEngine
 import me.ahoo.wow.query.engine.ReadFacade
 import me.ahoo.wow.query.policy.AccessPolicies
-import me.ahoo.wow.runtime.snapshot.SnapshotStatus
 
 /**
  * The query models the public routes serve, by aggregate type: the [snapshots] of each
@@ -39,9 +38,6 @@ import me.ahoo.wow.runtime.snapshot.SnapshotStatus
  * match where the budget allows it. It is also the size of a `cursor` page that names none, at most the budget's
  * `maxPageSize`, which a page takes when `0` gives no default
  * ([me.ahoo.wow.query.admission.QueryBudget.cursorDefault]).
- *
- * [snapshotStatus] tells whether an aggregate type's snapshots are being rebuilt or backfilled: its
- * snapshot query and descriptor then answer with `Wow-Rebuilding: true`.
  *
  * [policies] are the gateways that admit the states of each aggregate type whose snapshots are not queried while
  * query policies may hide one ([me.ahoo.wow.query.state.SnapshotPolicyGateway]); no route serves them,
@@ -63,8 +59,6 @@ class HttpQueries(
     val defaultListSize: Int = DEFAULT_LIST_SIZE,
     val datasets: DatasetQueryGateways = DatasetQueryGateways.NONE,
     datasetVisibility: DatasetVisibility? = null,
-    @InternalWowApi
-    val snapshotStatus: SnapshotStatus = SnapshotStatus.NONE,
     policies: Collection<QueryGateway> = emptyList(),
     @InternalWowApi
     val reads: ReadFacade? = null,
@@ -127,15 +121,13 @@ class HttpQueries(
         val NONE: HttpQueries = HttpQueries(displayShared = false)
 
         /**
-         * The query models [engine] composed, with [defaultListSize], the [snapshotStatus] of the
-         * node's snapshots and how lists stream ([streams]); queries cross tenants as the engine lets them
-         * ([QueryEngine.crossTenant]).
+         * The query models [engine] composed, with [defaultListSize] and how lists stream ([streams]); queries cross
+         * tenants as the engine lets them ([QueryEngine.crossTenant]).
          */
         @InternalWowApi
         fun of(
             engine: QueryEngine,
             defaultListSize: Int = DEFAULT_LIST_SIZE,
-            snapshotStatus: SnapshotStatus = SnapshotStatus.NONE,
             streams: QueryStreams = QueryStreams(),
             displayShared: Boolean,
         ): HttpQueries = HttpQueries(
@@ -144,7 +136,6 @@ class HttpQueries(
             defaultListSize,
             engine.datasets,
             engine.datasetVisibility,
-            snapshotStatus,
             engine.policies,
             engine.reads,
             streams,

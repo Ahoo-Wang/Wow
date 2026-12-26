@@ -54,6 +54,15 @@ interface StoreQueries {
      * policy is served by an index rather than a scan of the log — exposes them through [StoreQueryBindings.indexes].
      */
     fun events(options: StoreQueryOptions): StoreQueryBindings? = null
+
+    /**
+     * Whether queries served by this store read from a replica rather than the primary that serves writes: answered
+     * `true` when reads may lag the primary by an unbounded replication delay (such as a PostgreSQL standby or a
+     * MongoDB non-primary read preference), causing responses to report
+     * [ReadFreshness.UNKNOWN][me.ahoo.wow.api.read.ReadFreshness.UNKNOWN]. Backends that read the primary directly
+     * answer `false`.
+     */
+    suspend fun readsReplica(): Boolean
 }
 
 /**

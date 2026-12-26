@@ -72,7 +72,7 @@ The build rejects events and commands (scheduled or not) where Jackson, or one v
 
 ### Adding fields during rolling upgrades
 
-During a rolling upgrade, an older node reading a newer node's event drops unknown fields and marks its snapshot stale with ` without <Event>:<class>.<field>` (or ` without *` past 128) in `schemaFingerprint` ([Wire Protocols](./protocols#snapshot)). Newer nodes ignore that snapshot and rewrite it in the background (while queries return `Wow-Rebuilding: true` until rewritten). Because older nodes cannot detect fields silently reinterpreted by non-plain readers, adding a field at the same revision is **unreadable** on any class with:
+During a rolling upgrade, an older node reading a newer node's event drops unknown fields and marks its snapshot stale with ` without <Event>:<class>.<field>` (or ` without *` past 128) in `schemaFingerprint` ([Wire Protocols](./protocols#snapshot)). Newer nodes ignore that snapshot and rewrite it in the background (while queries return `Wow-Freshness: rebuilding` until rewritten). Because older nodes cannot detect fields silently reinterpreted by non-plain readers, adding a field at the same revision is **unreadable** on any class with:
 
 - `@JsonUnwrapped`, `@JsonIncludeProperties`, `@JsonAnySetter`, `@JsonAppend`, or property-level `@JsonIgnoreProperties`;
 - a custom deserializer, converter, or builder;

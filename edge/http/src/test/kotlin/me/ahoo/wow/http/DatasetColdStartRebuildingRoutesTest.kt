@@ -26,6 +26,7 @@ import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.Queryable
+import me.ahoo.wow.api.read.FreshnessSignal
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.query.HttpQueries
 import me.ahoo.wow.query.admission.AdmittedQuery
@@ -58,9 +59,9 @@ import tools.jackson.databind.node.ObjectNode
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Verifies that a dataset whose cold-start warehouse table does not exist yet answers exact 0 without `Wow-Rebuilding`
- * when the log is empty, and answers `Wow-Rebuilding: true` with `exact: false` on counts/pages once commits exist in
- * the log, clearing both once the table exists (#10344).
+ * Verifies that a dataset whose cold-start warehouse table does not exist yet answers exact 0 with `Wow-Freshness:
+ * current` when the log is empty, and answers `Wow-Freshness: rebuilding` with `exact: false` on counts/pages once
+ * commits exist in the log, returning to `current` once the table exists (#10344, #10343).
  */
 class DatasetColdStartRebuildingRoutesTest {
     private val sales = AggregateType(CONTEXT, "sales")
@@ -114,7 +115,7 @@ class DatasetColdStartRebuildingRoutesTest {
             compiler = QueryModelCompiler.of(datasets = datasets),
             datasets = datasets,
         )
-        val gateways = DatasetQueryGateways.of(datasets, catalog, bindings)
+        val gateways = DatasetQueryGateways.of(datasets, catalog, bindings) { FreshnessSignal.CURRENT }
         return HttpNode(manifest = queryManifest()) {
             HttpQueries(
                 datasets = gateways,
@@ -180,7 +181,7 @@ class DatasetColdStartRebuildingRoutesTest {
     }
 
     @Test
-    fun `cold-start dataset answers unmarked exact 0 on empty log and Wow-Rebuilding with exact false when commits exist`() {
+    fun `cold-start dataset answers current exact 0 on empty log and rebuilding with exact false when commits exist`() {
         val backing = InMemoryDatasetStorage()
         val tableExists = AtomicBoolean(false)
         val logHasCommits = AtomicBoolean(false)
@@ -192,20 +193,20 @@ class DatasetColdStartRebuildingRoutesTest {
         val cursorBody = """{"kind":"cursor","filter":{"op":"match-all"},"size":10}"""
         val aggBody = """{"kind":"aggregate","metrics":[{"type":"count","alias":"n"}]}"""
 
-        // 1. Empty log: count is exact 0, no Wow-Rebuilding header.
+        // 1. Empty log: count is exact 0, Wow-Freshness is current.
         node.post(PATH, countBody, "alice").let { answer ->
             answer.status.assert().isEqualTo(200)
-            answer.headers.getFirst(WowHeaders.REBUILDING).assert().isNull()
+            answer.headers.getFirst(WowHeaders.FRESHNESS).assert().isEqualTo("current")
             answer.body!!["count"].asLong().assert().isEqualTo(0L)
             answer.body["exact"].asBoolean().assert().isTrue()
         }
-        node.get(PATH, "alice").headers.getFirst(WowHeaders.REBUILDING).assert().isNull()
+        node.get(PATH, "alice").headers.getFirst(WowHeaders.FRESHNESS).assert().isEqualTo("current")
 
-        // 2. Log has a commit while the table is still missing: marked Wow-Rebuilding: true and exact: false.
+        // 2. Log has a commit while the table is still missing: marked Wow-Freshness: rebuilding and exact: false.
         logHasCommits.set(true)
         assertRebuildingCountAndPage(node, countBody, pagedBody)
         listOf(listBody, cursorBody, aggBody).forEach { body ->
-            node.post(PATH, body, "alice").headers.getFirst(WowHeaders.REBUILDING).assert().isEqualTo("true")
+            node.post(PATH, body, "alice").headers.getFirst(WowHeaders.FRESHNESS).assert().isEqualTo("rebuilding")
         }
         node.client.post().uri(PATH)
             .header(HttpHeaders.ACCEPT, MediaType.TEXT_EVENT_STREAM_VALUE)
@@ -214,19 +215,19 @@ class DatasetColdStartRebuildingRoutesTest {
             .bodyValue(listBody)
             .exchange()
             .expectStatus().isOk
-            .expectHeader().valueEquals(WowHeaders.REBUILDING, "true")
+            .expectHeader().valueEquals(WowHeaders.FRESHNESS, "rebuilding")
         val described = node.get(PATH, "alice")
-        described.headers.getFirst(WowHeaders.REBUILDING).assert().isEqualTo("true")
+        described.headers.getFirst(WowHeaders.FRESHNESS).assert().isEqualTo("rebuilding")
         node.client.get().uri(PATH)
             .header(HttpHeaders.IF_NONE_MATCH, checkNotNull(described.headers.eTag))
             .header("X-User", "alice")
             .answer()
             .let { unchanged ->
                 unchanged.status.assert().isEqualTo(304)
-                unchanged.headers.getFirst(WowHeaders.REBUILDING).assert().isEqualTo("true")
+                unchanged.headers.getFirst(WowHeaders.FRESHNESS).assert().isEqualTo("rebuilding")
             }
 
-        // 3. Sink writes the table and inserts a row: count is exact 1, single returns 200, and Wow-Rebuilding clears.
+        // 3. Sink writes the table and inserts a row: count is exact 1, single returns 200, and freshness returns to current.
         backing.put(
             "sales",
             listOf(WowJson.mapper.createObjectNode().put("id", "s-1").put("tenant_id", TENANT)),
@@ -234,20 +235,20 @@ class DatasetColdStartRebuildingRoutesTest {
         tableExists.set(true)
         node.post(PATH, countBody, "alice").let { answer ->
             answer.status.assert().isEqualTo(200)
-            answer.headers.getFirst(WowHeaders.REBUILDING).assert().isNull()
+            answer.headers.getFirst(WowHeaders.FRESHNESS).assert().isEqualTo("current")
             answer.body!!["count"].asLong().assert().isEqualTo(1L)
             answer.body["exact"].asBoolean().assert().isTrue()
         }
         node.post(PATH, """{"kind":"single","filter":{"op":"id","value":"s-1"}}""", "alice").let { answer ->
             answer.status.assert().isEqualTo(200)
-            answer.headers.getFirst(WowHeaders.REBUILDING).assert().isNull()
+            answer.headers.getFirst(WowHeaders.FRESHNESS).assert().isEqualTo("current")
             answer.body!!["id"].asString().assert().isEqualTo("s-1")
         }
-        node.get(PATH, "alice").headers.getFirst(WowHeaders.REBUILDING).assert().isNull()
+        node.get(PATH, "alice").headers.getFirst(WowHeaders.FRESHNESS).assert().isEqualTo("current")
     }
 
     @Test
-    fun `interleaved HTTP query seeing table creation does not clear Wow-Rebuilding or exact false on an earlier query`(): Unit =
+    fun `interleaved HTTP query seeing table creation does not clear rebuilding or exact false on an earlier query`(): Unit =
         runBlocking {
             val backing = InMemoryDatasetStorage()
             val tableExists = AtomicBoolean(false)
@@ -262,7 +263,7 @@ class DatasetColdStartRebuildingRoutesTest {
             val queryA = async(Dispatchers.IO) { node.post(PATH, countBody, "alice") }
             enteredA.await()
 
-            // Table is created and Query B answers exact 1 with no Wow-Rebuilding header.
+            // Table is created and Query B answers exact 1 with Wow-Freshness: current.
             backing.put(
                 "sales",
                 listOf(WowJson.mapper.createObjectNode().put("id", "s-1").put("tenant_id", TENANT)),
@@ -270,15 +271,15 @@ class DatasetColdStartRebuildingRoutesTest {
             tableExists.set(true)
             val answerB = node.post(PATH, countBody, "alice")
             answerB.status.assert().isEqualTo(200)
-            answerB.headers.getFirst(WowHeaders.REBUILDING).assert().isNull()
+            answerB.headers.getFirst(WowHeaders.FRESHNESS).assert().isEqualTo("current")
             answerB.body!!["count"].asLong().assert().isEqualTo(1L)
             answerB.body["exact"].asBoolean().assert().isTrue()
 
-            // Query A resumes and MUST still carry Wow-Rebuilding: true and exact: false.
+            // Query A resumes and MUST still carry Wow-Freshness: rebuilding and exact: false.
             releaseA.complete(Unit)
             val answerA = queryA.await()
             answerA.status.assert().isEqualTo(200)
-            answerA.headers.getFirst(WowHeaders.REBUILDING).assert().isEqualTo("true")
+            answerA.headers.getFirst(WowHeaders.FRESHNESS).assert().isEqualTo("rebuilding")
             answerA.body!!["count"].asLong().assert().isEqualTo(0L)
             answerA.body["exact"].asBoolean().assert().isFalse()
         }
@@ -286,13 +287,13 @@ class DatasetColdStartRebuildingRoutesTest {
     private fun assertRebuildingCountAndPage(node: HttpNode, countBody: String, pagedBody: String) {
         node.post(PATH, countBody, "alice").let { answer ->
             answer.status.assert().isEqualTo(200)
-            answer.headers.getFirst(WowHeaders.REBUILDING).assert().isEqualTo("true")
+            answer.headers.getFirst(WowHeaders.FRESHNESS).assert().isEqualTo("rebuilding")
             answer.body!!["count"].asLong().assert().isEqualTo(0L)
             answer.body["exact"].asBoolean().assert().isFalse()
         }
         node.post(PATH, pagedBody, "alice").let { answer ->
             answer.status.assert().isEqualTo(200)
-            answer.headers.getFirst(WowHeaders.REBUILDING).assert().isEqualTo("true")
+            answer.headers.getFirst(WowHeaders.FRESHNESS).assert().isEqualTo("rebuilding")
             answer.body!!["total"].asLong().assert().isEqualTo(0L)
             answer.body["exact"].asBoolean().assert().isFalse()
         }

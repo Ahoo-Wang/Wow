@@ -32,6 +32,7 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Queryable
 import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.api.read.FreshnessSignal
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.admission.QueryBudget
 import me.ahoo.wow.query.backend.BackendPage
@@ -50,6 +51,7 @@ import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.node.ObjectNode
 import java.util.IdentityHashMap
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * The gateway answers the records a backend returns as JSON trees, unchanged: 9.x materialized typed snapshots and
@@ -107,7 +109,13 @@ class QueryGatewayContractTest {
     @Test
     fun `a backend refuses a cursor query that was admitted without a page size`() {
         runTest {
-            val unsized = AdmittedQuery(CursorQuery(), gatewaySchema(), QueryEntry.IN_PROCESS, IdentityHashMap())
+            val unsized = AdmittedQuery(
+                CursorQuery(),
+                gatewaySchema(),
+                QueryEntry.IN_PROCESS,
+                IdentityHashMap(),
+                AtomicReference(FreshnessSignal.UNKNOWN),
+            )
             runCatching { SnapshotBackend.cursor(unsized) }.exceptionOrNull().assert()
                 .isInstanceOf(IllegalStateException::class.java)
         }

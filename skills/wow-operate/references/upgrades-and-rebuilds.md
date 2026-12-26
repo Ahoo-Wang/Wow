@@ -30,9 +30,9 @@ Adjacent minor versions (`10.N` and `10.N+1`) and patches within a minor interop
 
 - Deploying a raised `stateRevision` claims the snapshot table at `n` and rewrites snapshots page by page in the background (`wow.snapshot.rebuild.page-size`, `wow.snapshot.rebuild.max-pages`).
 - Older-version nodes continue writing at their revision during rollout; the store prevents them from overwriting already-rebuilt snapshots.
-- While rebuilding (including access-only snapshot rebuilds and mixed deployments), snapshot queries and descriptors carry `Wow-Rebuilding: true`. Completion logs: `The snapshots of <type> in <store> are rebuilt at epoch <e> (state revision <n>).`
+- While rebuilding (including access-only snapshot rebuilds and mixed deployments), snapshot queries and descriptors carry `Wow-Freshness: rebuilding` (or `behind` if an entry of the type is parked). Completion logs: `The snapshots of <type> in <store> are rebuilt at epoch <e> (state revision <n>).`
 - **Unreadable aggregates do not block completion:** An aggregate whose history fails replay is parked under `wow.snapshot.rewrite` (or `wow.snapshot.rewrite:<store>` for non-default snapshot stores; logged once, counted in `wow.maintenance.skipped`, no automatic retries). Once a fix deploys, retry the parked entry to rewrite that snapshot.
-- **`Wow-Rebuilding: true` without a raised `stateRevision`:** an older node that reads an event without a new field writes an incomplete snapshot (`schemaFingerprint` ends in ` without <Event>:<class>.<field>`), and its table rebuilds until a node that knows the field has rewritten it. Finish the rollout; the header goes away by itself, with nothing to retry or rebuild by hand. After a full rollback, or for an imported field that no release reads, it stays until a newer node runs again or a release names the field in `@JsonIgnoreProperties` on the class.
+- **`Wow-Freshness: rebuilding` without a raised `stateRevision`:** an older node that reads an event without a new field writes an incomplete snapshot (`schemaFingerprint` ends in ` without <Event>:<class>.<field>`), and its table rebuilds until a node that knows the field has rewritten it. Finish the rollout; the freshness returns to `current` by itself, with nothing to retry or rebuild by hand. After a full rollback, or for an imported field that no release reads, it stays until a newer node runs again or a release names the field in `@JsonIgnoreProperties` on the class.
 
 ### 2. Targeted rebuild on request
 
@@ -60,7 +60,7 @@ If a snapshot table/collection/index was dropped while `wow_snapshot_table` stil
 3. **Raise the generation key** above the value in the error log (default is `1`, so first renewal is `2`; never lower it):
    - Primary snapshot table: `wow.aggregates.[<context>.<aggregate>].snapshot.generation`
    - Separate query copy: `wow.aggregates.[<context>.<aggregate>].query.snapshot.generation`
-4. **Rolling-restart every node.** The first node at the raised generation recreates/resets the table record and starts a backfill subscription (`wow.snapshot[:<store>]#<aggregate>@<n>`). Queries carry `Wow-Rebuilding: true` until caught up; procedure finishes once every node runs the raised generation.
+4. **Rolling-restart every node.** The first node at the raised generation recreates/resets the table record and starts a backfill subscription (`wow.snapshot[:<store>]#<aggregate>@<n>`). Queries carry `Wow-Freshness: rebuilding` until caught up; procedure finishes once every node runs the raised generation.
 
 **Under `ddl: none`** the store creates nothing and never records `removed`, so neither roll nor create the table while a node serves its queries (an empty one would be answered from at once). In this order: stop every node that serves the type's queries; create the table (PostgreSQL), the index `<name>--1` behind its alias (Elasticsearch) or the collection **with `owner_ix`** (MongoDB); raise the generation; start the nodes.
 
@@ -68,7 +68,7 @@ If a snapshot table/collection/index was dropped while `wow_snapshot_table` stil
 
 Adding/removing `@Access` attributes or raising `@AggregateRoot(accessRevision = n)` (when derivation logic changes without changing attribute names/types) triggers a background **access walk** once the last node of the previous access schema stops.
 
-- **Ordering:** The walk waits until `wow.access` and any stamping Sink (an Elasticsearch events index, a ClickHouse sink) have checkpointed past the walk's heads, then stamps the log, the Elasticsearch events index, and ClickHouse's `_state` aggregate by aggregate. Snapshot stores update their access attributes independently through snapshot maintenance (deriving from stored state without log replay when the state revision matches, reporting `Wow-Rebuilding: true` until sealed).
+- **Ordering:** The walk waits until `wow.access` and any stamping Sink (an Elasticsearch events index, a ClickHouse sink) have checkpointed past the walk's heads, then stamps the log, the Elasticsearch events index, and ClickHouse's `_state` aggregate by aggregate. Snapshot stores update their access attributes independently through snapshot maintenance (deriving from stored state without log replay when the state revision matches, reporting `Wow-Freshness: rebuilding` until sealed).
 - **ClickHouse's `_state` is walked too**, so the datasets over it follow the walk and no rebuild is needed after it; the rows of `_state_events` and `_events` keep what they were written with.
 - **Pacing & tuning:**
   - Defaults: `wow.access.walk-share` (`0.25`), `wow.access.walk-rate` (`500` aggregates/s), `wow.access.walk-batch` (`100`).

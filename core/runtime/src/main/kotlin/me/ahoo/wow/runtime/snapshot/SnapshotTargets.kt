@@ -126,6 +126,13 @@ class SnapshotTargets(
     fun querySubscriptionOf(type: AggregateType): String = subscriptionOf(placementOf(type).query)
 
     /**
+     * The name of the subscription that backfills [type]'s target [store] at [generation]: one name per generation,
+     * `@<n>` above 1, so that a renewed table is read from the log's beginning.
+     */
+    fun backfillNameOf(store: String, type: AggregateType, generation: Int): String =
+        "${subscriptionOf(store)}#${type.name}" + if (generation > 1) "@$generation" else ""
+
+    /**
      * The stores that are a target of one of [types], each with the types it keeps, own or copied, in the order of
      * [stores]: what the maintenance claims and rebuilds.
      */

@@ -83,6 +83,8 @@ class SearchQueries : StoreQueries {
         return StoreQueryBindings { key -> index.binding(key).also { bindings.incrementAndGet() } }
     }
 
+    override suspend fun readsReplica(): Boolean = false
+
     companion object {
         const val MAX_CONCURRENT = 3
         val bindings = AtomicInteger()

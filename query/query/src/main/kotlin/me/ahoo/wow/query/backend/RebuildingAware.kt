@@ -14,7 +14,9 @@
 package me.ahoo.wow.query.backend
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.read.FreshnessSignal
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 
@@ -32,21 +34,33 @@ interface RebuildingAware {
 }
 
 /**
- * Per-request coroutine context element recording whether the backend answered the current query provisionally while
- * the backing table was missing and the aggregate's event log already held commits (#10344).
+ * Per-request coroutine context element recording the [FreshnessSignal] observed while executing the current query
+ * (including whether a cold-start backend answered provisionally while its backing table was missing and the
+ * aggregate's event log already held commits, #10344 / #10343).
  *
- * Tracking rebuilding per request avoids races against a concurrent query observing table creation and clearing shared
- * status before the earlier query writes its HTTP response headers.
+ * Tracking per request avoids races against a concurrent query observing table creation and clearing shared status
+ * before the earlier query writes its HTTP response headers.
  */
 @InternalWowApi
 class RebuildingTracker : AbstractCoroutineContextElement(Key) {
     private val observed = AtomicBoolean(false)
+    private val observedSignal = AtomicReference<FreshnessSignal?>(null)
 
     val rebuilding: Boolean
         get() = observed.get()
 
+    /** The highest-precedence [FreshnessSignal] observed during this request, or `null` if none was recorded. */
+    val signal: FreshnessSignal?
+        get() = observedSignal.get()
+
+    /** Merges [signal] into this request's observed freshness using [FreshnessSignal.merge]. */
+    fun observe(signal: FreshnessSignal) {
+        observedSignal.updateAndGet { current -> current?.merge(signal) ?: signal }
+    }
+
     fun markRebuilding() {
         observed.set(true)
+        observe(FreshnessSignal.REBUILDING)
     }
 
     @InternalWowApi

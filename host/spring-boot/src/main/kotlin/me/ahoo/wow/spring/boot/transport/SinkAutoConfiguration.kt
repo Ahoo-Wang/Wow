@@ -283,6 +283,12 @@ class ProvidedSinks internal constructor(
     /** The processor name of the sink of [sinkType] writing [type] on this node, or `null` when none runs. */
     internal fun processorOf(type: AggregateType, sinkType: String): String? = processors[type to sinkType]
 
+    /** All sink subscription names writing [type] on this node (`<processor>.<aggregate>`). */
+    internal fun subscriptionsOf(type: AggregateType): List<String> =
+        processors.entries.mapNotNull { (key, processor) ->
+            if (key.first == type) "$processor.${type.name}" else null
+        }
+
     /** Closes the opened Sinks, each once, in reverse order of opening ([Closing.inReverse]). */
     override fun close() {
         Closing.inReverse(opened.map { it.first })

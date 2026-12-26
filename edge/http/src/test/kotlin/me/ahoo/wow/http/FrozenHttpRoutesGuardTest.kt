@@ -147,7 +147,7 @@ class FrozenHttpRoutesGuardTest {
         "reveal_display" to WowHeaders.REVEAL_DISPLAY,
         "if_match" to WowHeaders.IF_MATCH,
         "etag" to WowHeaders.ETAG,
-        "rebuilding" to WowHeaders.REBUILDING,
+        "freshness" to WowHeaders.FRESHNESS,
     )
 
     private fun verifyInternalAndNodeRoutes(): Map<String, Any?> {
