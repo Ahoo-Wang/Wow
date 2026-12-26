@@ -173,7 +173,6 @@ public abstract class me/ahoo/wow/query/tck/DatasetMatrixCases : me/ahoo/wow/que
 	public final fun matrix - a NUL and an unpaired surrogate in a literal match on a string column ()V
 	public final fun matrix - a histogram over a decimal column at a fractional interval ()V
 	public final fun matrix - an in of more values than a store's request holds ()V
-	public final fun matrix - the known differences name its rows and this column, each an answer the rule refuses ()V
 	public final fun matrix - the null group of a histogram and an expression group over a nullable column ()V
 }
 
@@ -285,7 +284,6 @@ public abstract class me/ahoo/wow/query/tck/EventMatrixCases : me/ahoo/wow/query
 	public final fun matrix - ANY, FIRST and LAST answer a tie across tenants by the aggregate id first ()V
 	public final fun matrix - a path below a free object takes no comparison, group or presence ()V
 	public final fun matrix - exists and not-exists of a stream's owner, space, operator and access ()V
-	public final fun matrix - the known differences name its rows and this column, each an answer the rule refuses ()V
 }
 
 public abstract class me/ahoo/wow/query/tck/EventQueryBackendSpec : me/ahoo/wow/query/tck/EventMatrixCases {
@@ -336,7 +334,6 @@ public abstract class me/ahoo/wow/query/tck/EventQueryFixtures {
 	protected final fun event (Ljava/lang/String;Ljava/lang/String;I)Lme/ahoo/wow/spi/log/EventRecord;
 	public static synthetic fun event$default (Lme/ahoo/wow/query/tck/EventQueryFixtures;Ljava/lang/String;Ljava/lang/String;IILjava/lang/Object;)Lme/ahoo/wow/spi/log/EventRecord;
 	protected final fun getManifest ()Lme/ahoo/wow/manifest/Manifest;
-	protected fun getMatrixColumn ()Ljava/lang/String;
 	protected final fun getType ()Lme/ahoo/wow/api/aggregate/AggregateType;
 	protected final fun given (Ljava/util/List;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun given$default (Lme/ahoo/wow/query/tck/EventQueryFixtures;Ljava/util/List;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
@@ -637,7 +634,6 @@ public abstract class me/ahoo/wow/query/tck/SnapshotMatrixCases : me/ahoo/wow/qu
 	public final fun matrix - an unindexed sort with unindexed-sort-expensive and no expensive operators ()V
 	public final fun matrix - element expansion over a null and a scalar element ()V
 	public final fun matrix - exists and not-exists of a snapshot's owner, space, access and operators ()V
-	public final fun matrix - the known differences name its rows and this column, each an answer the rule refuses ()V
 	public final fun matrix - the null group of a top-N by count and of element groups under a root group ()V
 	public final fun matrix - the null group under a derived metric, and of two element groups in descending order ()V
 }

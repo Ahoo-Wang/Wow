@@ -53,7 +53,7 @@ class SnapshotMatrixSemanticDivergencesTest {
 
         override val semanticDivergences: Set<String> = divergences
 
-        override val matrixColumn: String = WowColumns.MEMORY
+        override val matrixColumn: String = "memory"
 
         override suspend fun store(snapshots: List<SnapshotRecord>) {
             snapshots.map(transformSnapshot).forEach(storage::save)

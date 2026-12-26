@@ -30,8 +30,6 @@ import me.ahoo.wow.spi.log.AppendOutcome
  * (#9024).
  */
 class PostgresIcuLocaleEventQueryBackendTest : EventQueryBackendSpec() {
-    override val matrixColumn: String = "postgres"
-
     override suspend fun store(streams: List<Append>) {
         val log = log()
         streams.forEach { entry ->

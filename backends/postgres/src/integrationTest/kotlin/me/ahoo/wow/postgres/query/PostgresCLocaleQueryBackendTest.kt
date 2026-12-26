@@ -38,7 +38,7 @@ import org.junit.jupiter.api.Test
  * the default locale's (#6773).
  */
 class PostgresCLocaleQueryBackendTest : QueryBackendSpec() {
-    // PostgreSQL on another locale: the PostgreSQL column of the matrix.
+    // PostgreSQL on another locale, matching PostgreSQL's entry in the reference rounding table.
     override val matrixColumn: String = "postgres"
 
     override suspend fun store(snapshots: List<SnapshotRecord>) {

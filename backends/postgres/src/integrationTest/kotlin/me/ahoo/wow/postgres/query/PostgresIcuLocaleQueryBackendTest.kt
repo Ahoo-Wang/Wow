@@ -34,7 +34,7 @@ import org.junit.jupiter.api.Test
  * text by code point too.
  */
 class PostgresIcuLocaleQueryBackendTest : QueryBackendSpec() {
-    // PostgreSQL on another collation: the PostgreSQL column of the matrix.
+    // PostgreSQL on another collation, matching PostgreSQL's entry in the reference rounding table.
     override val matrixColumn: String = "postgres"
 
     override suspend fun store(snapshots: List<SnapshotRecord>) {

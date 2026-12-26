@@ -92,16 +92,6 @@ abstract class EventQueryFixtures internal constructor() {
     protected abstract fun binding(type: AggregateType): QueryBackendBinding<QueryBackend>
 
     /**
-     * This backend's column in the backend matrix ([EventMatrixCases], #7612): the key Wow's tables of known differences
-     * list a cell under, one of Wow's own columns. A backend outside Wow keeps its class name and lists none, so each
-     * of its cells must give the row's expected answer: the same for every backend, or read from the backend's own
-     * binding where the row's answer depends on what the store says (a sort no index leads is refused where the
-     * field's `SORT` binding says `indexed == false`). A store that refuses before any request what it cannot run,
-     * such as a search under OR (#7592), declares it in the snapshot and dataset fixtures' `semanticDivergences`.
-     */
-    protected open val matrixColumn: String = javaClass.simpleName
-
-    /**
      * Stamps [ref]'s streams of the versions from [from] until [until] with [access] as of [asOf], as the access walk
      * stamps a history again (the store's `AccessStamps.stamp`); whether the store did. A store that keeps no stamps
      * answers false, and the tests of a stamp again pass over that part.

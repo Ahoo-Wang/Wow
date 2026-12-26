@@ -84,7 +84,7 @@ object ArchitectureRules {
     /** The TCK's shared Testcontainers, apart from [TCK] so a spec needs no Docker. */
     val TCK_CONTAINERS = WowProject("tck-containers", "test/tck-containers")
 
-    /** The matrix frame every matrix suite shares (#7629, #7612): rows by columns, one rule, known differences. */
+    /** The matrix frame every matrix suite shares (#7629): rows by columns, one rule, known differences. */
     val TEST_MATRIX = WowProject("test-matrix", "test/matrix")
 
     /** The simulation of several writers (#8447): nodes over one log on a seeded scheduler, checked from their history. */
@@ -351,9 +351,8 @@ object ArchitectureRules {
         TEST_SPRING_BOOT to setOf("spring-boot", "test-dsl", "quickstart"),
         // The contract specs test the ports, and only them (06 §1).
         TCK to setOf("spi"),
-        // The query backend specs test the query engine's backend SPI, and only it; their backend matrix (#7612) is
-        // built on the frame every matrix shares.
-        QUERY_TCK to setOf("query", "test-matrix"),
+        // The query backend specs test the query engine's backend SPI, and only it.
+        QUERY_TCK to setOf("query"),
         TCK_CONTAINERS to emptySet(),
         // The frame knows nothing of what a cell does.
         TEST_MATRIX to emptySet(),
