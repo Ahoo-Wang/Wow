@@ -116,6 +116,36 @@ class MongoSequencerTest {
     }
 
     @Test
+    fun `an abandoned block stays listed for a tail to seal, whatever its node reserves next`() {
+        val first = allocate().sequence
+        sequencer.settle(0, first)
+        val second = allocate().sequence
+        sequencer.abandon(0, second)
+        sequencer.settle(0, second)
+
+        val mine = MongoSequencer.OpenBlock(NODE, 1, BLOCK, listOf(ORDER))
+        (sequencer.resolve(0, BLOCK, listOf(mine)) as MongoSequencer.Resolution.Seal).block.assert().isEqualTo(mine)
+        allocate().sequence.assert().isEqualTo(BLOCK + 1)
+        reservations.last().contains("\"\$filter\"").assert().isFalse()
+    }
+
+    @Test
+    fun `a block is abandoned once, whichever append meets the seal first, its closing written or not`() {
+        val first = allocate().sequence
+        val second = allocate().sequence
+        val closing = checkNotNull(sequencer.handOff(0))
+
+        sequencer.abandon(0, first)
+        sequencer.abandon(0, second)
+        sequencer.settle(0, first)
+        sequencer.settle(0, second)
+        sequencer.settle(closing)
+
+        allocate().sequence.assert().isEqualTo(BLOCK + 1)
+        reservations.last().contains("\"\$filter\"").assert().isFalse()
+    }
+
+    @Test
     fun `the tail waits at a sequence in flight or in no block, and seals another node's block`() {
         val inFlight = allocate().sequence
         val mine = MongoSequencer.OpenBlock(NODE, 1, BLOCK, listOf(ORDER))

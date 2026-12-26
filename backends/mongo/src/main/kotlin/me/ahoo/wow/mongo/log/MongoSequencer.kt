@@ -40,16 +40,18 @@ import kotlin.time.TimeSource
  * would cost a write of its own: its node's next reservation in the partition takes it out in the same update that
  * adds the new block, and a tail of the partition takes it out a grace after it first read through it, by when a live
  * node has reserved again, once a read went through every sequence of it from before its first ([DoneBlocks]): that
- * is what clears the done blocks of a node that stopped before its next reservation. So **a listed block is open, or
- * done and waiting for its node's next reservation or for a tail.** Both name the block (its node and its first
- * sequence), so either taking it out first leaves the other a no-op, and neither touches a block being added.
+ * is what clears the done blocks of a node that stopped before its next reservation. So **a listed block is open,
+ * abandoned to a seal, or done and waiting for its node's next reservation or for a tail.** Both name the block (its
+ * node and its first sequence), so either taking it out first leaves the other a no-op, and neither touches a block
+ * being added.
  *
  * Until a block is done, the partition's tail can resolve a sequence it waits at ([resolve]): its own unallocated remainder is closed, an
  * allocated sequence whose placeholder could not be written is filled again, another node's block is the log's to seal
  * with placeholders (a node that stopped, or a zombie, may still write it, and the placeholders take its sequences
- * first). A node whose block another node sealed meets a taken position on its next insert and drops the block
- * ([abandon]). A done block holds no sequence a tail waits at, but a seal's placeholder another node's seal left
- * there, not final yet ([MongoTailReads.read]): the tail then seals the block before it asks the
+ * first). A node whose block another node sealed meets a taken position on its next insert and drops the block from
+ * its lane ([abandon]), so its reservations never take the block off the counter's list and a tail finishes sealing it
+ * across every collection it names. A done block holds no sequence a tail waits at, but a seal's placeholder another
+ * node's seal left there, not final yet ([MongoTailReads.read]): the tail then seals the block before it asks the
  * lane ([MongoMissingSequences]), which takes it off the list. The collections a block names were registered when it
  * was reserved.
  *
@@ -120,9 +122,10 @@ internal class MongoSequencer(
 
     /**
      * [sequence] of [partition], allocated to an append to [collection], could not be written nor filled: [resolve]
-     * fills it again later, in that collection, where the stream would have landed, for [reason]: whether its stream
-     * surely did not land ([MongoEventLog.GAP_FAILED]) or its write is unknown. A sequence left unfilled again keeps
-     * when it was first left ([Resolution.Fill.since]).
+     * fills it again later, in that collection, where the stream would have landed, for [reason] — unless the block is
+     * [abandon]ed first, in which case a tail seals the whole block. [reason] says whether its stream surely did not
+     * land ([MongoEventLog.GAP_FAILED]) or its write is unknown. A sequence left unfilled again keeps when it was first
+     * left ([Resolution.Fill.since]).
      */
     fun unfilled(partition: Int, sequence: Long, collection: String, reason: String) {
         lanes[partition].unfilled(sequence, Unfilled(collection, reason, TimeSource.Monotonic.markNow()))
@@ -136,14 +139,18 @@ internal class MongoSequencer(
      */
     fun unallocated(partition: Int, sequence: Long): Closing? = lanes[partition].unallocated(sequence)
 
-    /** Another node sealed the block [sequence] of [partition] came from: this node allocates from it no more. */
+    /**
+     * Another node started sealing the block [sequence] of [partition] came from: this lane drops the block completely
+     * (never moving it to done), so this node allocates from it no more, its reservations never take the block off the
+     * counter's list, and a tail seals the whole block ([resolve]).
+     */
     fun abandon(partition: Int, sequence: Long) = lanes[partition].abandon(sequence)
 
     /**
      * What the tail waiting at [sequence] of [partition] does about it, given the counter's open [blocks]: nothing yet
      * (an append of this node is in flight, a done block of it, or no block holds it), close this node's unallocated
      * remainder, fill a sequence of this node again, or seal the block that holds it: another node's, or one of this
-     * node that none of its lanes holds (a reservation that committed and whose reply was lost).
+     * node that none of its lanes holds (a reservation whose reply was lost, or a block [abandon]ed to a seal).
      */
     fun resolve(partition: Int, sequence: Long, blocks: List<OpenBlock>): Resolution {
         val holder = blocks.holding(sequence) ?: return Resolution.Wait
@@ -311,20 +318,18 @@ internal class MongoSequencer(
 
         fun abandon(sequence: Long) = lock.withLock {
             val block = block(sequence) ?: return@withLock
-            if (block === current) {
-                current = null
-                retired += block
-            }
-            block.closed = true
+            if (block === current) current = null
+            retired -= block
         }
 
         /**
          * Taken under the lane's lock, so no reservation of the lane is in flight: a block of [holder]'s that the lane
-         * does not hold was never known to it. A done block it forgot when a reservation took it out after the
-         * counter was read is sealed in vain: each of its sequences is an entry or a placeholder already, and a read
-         * steps over any placeholder the seal adds inside a closed range. A done block it keeps waits: each sequence it
-         * gave is settled, so one the tail found missing was written after its read. A seal's placeholder another
-         * node's seal left in it is sealed by the tail before it asks ([MongoMissingSequences], #7597).
+         * does not hold was never known to it (a lost reservation reply) or was [abandon]ed to a seal. A done block it
+         * forgot when a reservation took it out after the counter was read is sealed in vain: each of its sequences is
+         * an entry or a placeholder already, and a read steps over any placeholder the seal adds inside a closed range.
+         * A done block it keeps waits: each sequence it gave is settled, so one the tail found missing was written
+         * after its read. A seal's placeholder another node's seal left in it is sealed by the tail before it asks
+         * ([MongoMissingSequences], #7597).
          */
         fun resolve(sequence: Long, holder: OpenBlock): Resolution = lock.withLock {
             val block = block(sequence) ?: return if (finished.any { sequence in it.from..it.to }) {

@@ -387,6 +387,45 @@ class MongoLogPlaceholdersTest {
         placeholders.close(closing, deadline = null)
 
         verify(exactly = 0) { sequencer.settle(any<MongoSequencer.Closing>()) }
+        verify(exactly = 1) { sequencer.abandon(0, closing.from) }
+    }
+
+    @Test
+    fun `a closing moved elsewhere passes over a partly held candidate without abandoning the block`() {
+        val collections = collectionsOn(MongoLogFixture.client)
+        val cart = collections.of(CART)
+        val item = collections.of("item")
+        val order = collections.of(ORDER)
+        // Candidate 1 (cart) holds part of the closing's range; candidate 2 (item) is empty and takes the closing.
+        cart.log.insertMany((2L..PART).map { placeholder(it) })
+
+        val inserts = ArrayList<List<Document>>()
+        val faultyCollections = collectionsOn(ungranted(inserts, refused = setOf(1)))
+        val placeholders = MongoLogPlaceholders(sequencer, faultyCollections)
+        val logged = warningsOf(order) {
+            placeholders.close(closing, deadline = null)
+        }
+
+        verify(exactly = 0) { sequencer.abandon(any(), any()) }
+        verify(exactly = 1) { sequencer.settle(closing) }
+        item.log.find(Document("_id", MongoEventLog.positionId(0, closing.from)))
+            .map { it.getString("gap") }.toList().assert().containsExactly(MongoEventLog.GAP_CLOSED)
+        logged.single().formattedMessage.assert().contains("is sent to ${item.name} instead")
+    }
+
+    @Test
+    fun `a seal refused for want of a grant on one collection keeps the block listed until granted`() {
+        val inserts = ArrayList<List<Document>>()
+        val (placeholders, order) = placeholdersOn(ungranted(inserts, refused = setOf(2)))
+        val cartName = MongoNames.of("wow_log", context, CART)
+        val block = MongoSequencer.OpenBlock("paused", 1L, 4L, listOf(order.name, cartName))
+
+        placeholders.seal(0, block)
+
+        verify(exactly = 0) { sequencer.remove(any(), any()) }
+        // Once the grant is given, a subsequent seal covers both collections and removes the block.
+        placeholdersOn().first.seal(0, block)
+        verify(exactly = 1) { sequencer.remove(0, block) }
     }
 
     @Test
@@ -407,6 +446,7 @@ class MongoLogPlaceholdersTest {
         placeholders.close(closing, deadline = null)
 
         verify(exactly = 0) { sequencer.settle(any<MongoSequencer.Closing>()) }
+        verify(exactly = 0) { sequencer.abandon(any(), any()) }
     }
 
     @Test

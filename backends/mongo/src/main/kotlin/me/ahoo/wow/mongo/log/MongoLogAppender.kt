@@ -175,8 +175,6 @@ internal class MongoLogAppender(
             if (failure.isDuplicateKey() && isPositionTaken(failure.message.orEmpty())) {
                 taken()
                 sequencer.abandon(partition, sequence)
-                // Settled once a majority holds what took it, a seal's placeholder that may yet be rolled back (#6745).
-                placeholders.taken(collection, partition, sequence, deadline)
                 return null
             }
             outcomeOf(failure, collection, stream, deadline)

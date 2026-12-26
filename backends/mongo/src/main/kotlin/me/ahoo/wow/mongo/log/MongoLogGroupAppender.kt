@@ -439,8 +439,6 @@ internal class MongoLogGroupAppender(
         if (error.category == ErrorCategory.DUPLICATE_KEY && isPositionTaken(error.message)) {
             member.sent = true
             sequencer.abandon(partition, member.sequence)
-            // Settled once a majority holds what took it, a seal's placeholder that may yet be rolled back (#6745).
-            placeholders.taken(collection, partition, member.sequence, deadline)
             return null
         }
         lastSequences.remove(stream.ref)
