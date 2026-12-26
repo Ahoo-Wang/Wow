@@ -19,16 +19,20 @@ import com.fasterxml.jackson.annotation.JsonProperty
 import jakarta.validation.constraints.Max
 import jakarta.validation.constraints.Min
 import jakarta.validation.constraints.Negative
+import jakarta.validation.constraints.Pattern
 import jakarta.validation.constraints.Positive
 import jakarta.validation.constraints.Size
 import me.ahoo.wow.api.annotation.Description
 import me.ahoo.wow.api.annotation.Summary
 import me.ahoo.wow.api.query.annotation.QueryIndex
 import me.ahoo.wow.api.query.annotation.QueryText
+import me.ahoo.wow.api.query.annotation.Sensitive
+import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import tools.jackson.core.JsonGenerator
 import tools.jackson.databind.SerializationContext
 import tools.jackson.databind.ValueSerializer
 import tools.jackson.databind.annotation.JsonSerialize
+import java.time.LocalTime
 
 /**
  * Fixtures completing the dialect's golden fragments ([SchemaDialectTest]) so every non-document keyword of
@@ -55,6 +59,8 @@ class CsWords(
 class CsBounds(
     @field:Size(min = 1, max = 10)
     val code: String,
+    @field:Pattern(regexp = "^[A-Z]{2,8}$")
+    val sku: String,
     @field:Size(min = 1, max = 5)
     val tags: List<String>,
     @field:Size(min = 1, max = 4)
@@ -101,3 +107,11 @@ class CsSearched(
 class CsCustomSlot(val raw: String)
 
 class CsDeclared(val slot: CsCustomSlot)
+
+/** Carries a bare `@Sensitive` leaf without `@Mask` and a `LocalTime` whose `x-wow-class` affects query ordering. */
+class CsMasked(
+    @field:Sensitive(SensitivityLevel.CONFIDENTIAL)
+    val pin: String,
+    val opensAt: LocalTime,
+    val note: String,
+)

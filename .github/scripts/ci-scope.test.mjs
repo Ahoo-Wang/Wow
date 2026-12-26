@@ -1217,6 +1217,12 @@ test('the unit matrix reruns a package and the packages built on it', () => {
     assert.ok(scopes([writer]).sdk, writer);
     assert.ok(scopes([writer]).jvm, writer);
   }
+  assert.deepEqual(
+    jvmShards([
+      'compiler/manifest-tools/src/test/resources/dialect/golden/CsBean.json',
+    ]).checkShards,
+    ['apps', 'manifest-tools', 'rest'],
+  );
   // Whatever else turns the sdk scope on reruns them all.
   for (const path of [
     '.github/workflows/ci.yml',

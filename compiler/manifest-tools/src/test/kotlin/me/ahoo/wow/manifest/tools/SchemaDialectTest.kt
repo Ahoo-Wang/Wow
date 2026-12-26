@@ -127,6 +127,7 @@ class SchemaDialectTest {
         CsReading::class.java,
         CsSearched::class.java,
         CsDeclared::class.java,
+        CsMasked::class.java,
     )
 
     /** The fixtures whose write-only property a command's body carries and a state's snapshot does not (#9143). */
@@ -210,15 +211,19 @@ class SchemaDialectTest {
          */
         val UNCARRIED = emptyList<String>()
 
-        /** The keywords a schema carries, at any depth; the names of its properties are no keywords. */
+        private val CHILD_SHAPES = SchemaDialect.childShapes()
+
+        /** The schema keywords a schema carries at subschema positions only (never inside keyword values like `x-wow-temporal`). */
         fun keywordsIn(node: Any?): Set<String> = when (node) {
             is Map<*, *> -> node.flatMap { (key, value) ->
-                val inner = if (key == "properties" && value is Map<*, *>) {
-                    value.values.flatMap(::keywordsIn)
-                } else {
-                    keywordsIn(value)
+                val name = "$key"
+                val inner = when (CHILD_SHAPES[name]) {
+                    "one" -> keywordsIn(value)
+                    "list" -> (value as? List<*>).orEmpty().flatMap(::keywordsIn)
+                    "named" -> (value as? Map<*, *>).orEmpty().values.flatMap(::keywordsIn)
+                    else -> emptyList()
                 }
-                inner + "$key"
+                inner + name
             }.toSet()
 
             is List<*> -> node.flatMap(::keywordsIn).toSet()

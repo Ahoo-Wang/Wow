@@ -19,8 +19,7 @@ import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.EventManifest
 import me.ahoo.wow.manifest.Manifest
-import me.ahoo.wow.manifest.SchemaDialect
-import me.ahoo.wow.manifest.SchemaDialect.Role
+import me.ahoo.wow.manifest.RouteManifest
 import me.ahoo.wow.manifest.StateManifest
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.Test
@@ -81,6 +80,17 @@ class GoldenFragmentsTest {
                         @Suppress("UNCHECKED_CAST")
                         val doubled = (input["properties"] as Map<String, Map<String, Any?>>).getValue("doubled")
                         doubled["readOnly"].assert().isEqualTo(true)
+                        @Suppress("UNCHECKED_CAST")
+                        val paths = document["paths"] as Map<String, Map<String, Map<String, Any?>>>
+                        val post = paths.getValue("/shop/order/{id}/submit").getValue("post")
+
+                        @Suppress("UNCHECKED_CAST")
+                        val requestBody = post["requestBody"] as Map<String, Any?>
+
+                        @Suppress("UNCHECKED_CAST")
+                        val content = requestBody["content"] as Map<String, Map<String, Any?>>
+                        content.getValue("application/json")["schema"].assert()
+                            .isEqualTo(mapOf("\$ref" to "#/components/schemas/shop.orderInput"))
                     }
                 }
             }
@@ -97,7 +107,13 @@ class GoldenFragmentsTest {
         val stateKey = if (isPlan) "shop.plan" else "shop.order"
         val commands = when {
             "shop.plan.Note" in defs -> listOf(CommandManifest("Note", schema = Manifest.schemaRef("shop.plan.Note")))
-            name == "CsComputed" -> listOf(CommandManifest("Submit", schema = Manifest.schemaRef(stateKey)))
+            name == "CsComputed" -> listOf(
+                CommandManifest(
+                    "Submit",
+                    schema = Manifest.schemaRef(stateKey),
+                    routes = listOf(RouteManifest("POST", "/shop/order/{id}/submit")),
+                ),
+            )
             else -> emptyList()
         }
         val events = if ("shop.plan.Noted" in defs) {
@@ -145,6 +161,11 @@ class GoldenFragmentsTest {
 
     private companion object {
         val EXPECTED_REFUSALS: Map<String, String> = emptyMap()
-        val STRIPPED_BY_OPENAPI: Set<String> = SchemaDialect.keywords(Role.WOW_CLASS).toSet()
+        val STRIPPED_BY_OPENAPI: Set<String> = setOf(
+            "x-wow-class",
+            "x-wow-given-up",
+            "x-wow-json-alias",
+            "x-wow-json-reader",
+        )
     }
 }
