@@ -124,6 +124,7 @@ internal class WrittenObjectWalk(private val scope: WalkScope, private val walk:
             anyGetterValue = anyGetter?.let { anyGetterValueOf(owner) },
             anySetterValue = anySetter?.let { anySetterValueOf(it, readType) },
             appendedTypes = appended.associate { it.name to it.type },
+            nullableArguments = KotlinArguments.nullableIn(kotlin, includeAny = false),
         )
     }
 

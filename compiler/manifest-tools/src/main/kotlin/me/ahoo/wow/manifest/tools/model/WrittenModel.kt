@@ -194,6 +194,7 @@ internal sealed interface WrittenNode {
         val anyGetterValue: Later? = null,
         val anySetterValue: Later? = null,
         val appendedTypes: kotlin.collections.Map<String, JavaType> = emptyMap(),
+        val nullableArguments: Set<String> = emptySet(),
     ) : WrittenNode {
         /** Whether its reader reads it property by property (false for delegating/scalar/custom/unreadable). */
         val readsProperties: Boolean get() = readerKind == ReaderKind.PROPERTIES

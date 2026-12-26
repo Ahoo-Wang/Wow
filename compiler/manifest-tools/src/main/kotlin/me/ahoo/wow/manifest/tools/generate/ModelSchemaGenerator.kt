@@ -20,6 +20,7 @@ import me.ahoo.wow.manifest.tools.model.DescribedClass
 import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.schema.AnyGetterValues
 import me.ahoo.wow.manifest.tools.schema.JsonReading
+import me.ahoo.wow.manifest.tools.schema.LeftOutMember
 import me.ahoo.wow.manifest.tools.schema.OpenClasses
 import me.ahoo.wow.manifest.tools.schema.PropertyIndex
 import me.ahoo.wow.manifest.tools.schema.SchemaWords
@@ -39,7 +40,7 @@ internal class GenerationInputs(
     val models: WrittenModels,
     val declared: Map<String, ObjectNode>,
     val states: Set<Class<*>>,
-    val leftOut: Set<String>,
+    val leftOut: Set<LeftOutMember>,
     val anyGetters: AnyGetterValues? = null,
     val marks: WriteOnlyMarks = WriteOnlyMarks(),
     val mixIns: WowMixInSchemas = WowMixInSchemas.WOW_JSON,

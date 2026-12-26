@@ -15,24 +15,39 @@ package me.ahoo.wow.manifest.tools.schema
 
 import com.fasterxml.jackson.annotation.JacksonAnnotationsInside
 import me.ahoo.wow.manifest.tools.model.WrittenModels
+import me.ahoo.wow.manifest.tools.probe.ReachedObjects
+
+/**
+ * Identifies an unwrapped [property] on an [owner] instantiation (distinguished by its [nullableArguments] positions)
+ * whose value may be null on response-only classes and therefore must not mark its inlined properties required (#10409,
+ * #10549).
+ */
+internal data class LeftOutMember(
+    val owner: Class<*>,
+    val nullableArguments: Set<String>,
+    val property: String,
+)
 
 /**
  * Helpers for `@JsonUnwrapped` response members and cyclic `@JacksonAnnotationsInside` annotation bundles (#7862,
- * #10409).
+ * #10409, #10549).
  */
 internal object UnwrappedMembers {
     private val PLATFORM_PREFIXES = listOf("java.", "javax.", "kotlin.", "jdk.")
 
     /**
-     * The unwrapped members that may be null of the classes that routes' [responses] alone hold, each as
-     * `<class>#<property>`. A class one of [others] holds too, a request or a payload, keeps what it is read by.
+     * The unwrapped members that may be null (directly or via a nullable type argument) of the class instantiations
+     * that routes' [responses] alone hold. An instantiation one of [others] holds too, a request or a payload, keeps
+     * what it is read by.
      */
-    fun leftOutOf(responses: List<Class<*>>, others: List<Class<*>>, models: WrittenModels): Set<String> {
-        val read = others.flatMap { models.of(it).objects }.mapTo(HashSet()) { it.type.rawClass }
-        return responses.flatMap { models.of(it).objects }.filter { it.type.rawClass !in read }
+    fun leftOutOf(responses: List<Class<*>>, others: List<Class<*>>, models: WrittenModels): Set<LeftOutMember> {
+        val read = others.flatMap { ReachedObjects.writtenIn(models.of(it)) }
+            .mapTo(HashSet()) { it.type.rawClass to it.nullableArguments }
+        return responses.flatMap { ReachedObjects.writtenIn(models.of(it)) }
+            .filter { (it.type.rawClass to it.nullableArguments) !in read }
             .flatMapTo(HashSet()) { owner ->
-                owner.properties.filter { it.written && it.unwrapped?.takesNull == true }
-                    .map { "${owner.type.rawClass.name}#${it.internalName}" }
+                owner.properties.filter { it.written && it.unwrapped?.mayHoldNull == true }
+                    .map { LeftOutMember(owner.type.rawClass, owner.nullableArguments, it.internalName) }
             }
     }
 

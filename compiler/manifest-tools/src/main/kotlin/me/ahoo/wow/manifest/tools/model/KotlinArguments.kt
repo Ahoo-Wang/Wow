@@ -47,10 +47,13 @@ internal object KotlinArguments {
      * class holds, where the JVM has no more than that, and a subtype with the arguments its supertype has. Null where
      * the two are not of one value, or nothing is known.
      */
-    fun seenAs(type: JavaType, kotlin: KType?): KType? =
-        kotlin?.let { given -> reflected { seenAs(type.rawClass, given) } }
+    fun seenAs(type: JavaType, kotlin: KType?): KType? = seenAs(type.rawClass, kotlin)
 
-    private fun seenAs(raw: Class<*>, kotlin: KType): KType? {
+    /** [kotlin] as the type of a value of [raw], unwrapping value classes and matching subtypes; null when unrelated. */
+    fun seenAs(raw: Class<*>, kotlin: KType?): KType? =
+        kotlin?.let { given -> reflected { unwrapSeenAs(raw, given) } }
+
+    private fun unwrapSeenAs(raw: Class<*>, kotlin: KType): KType? {
         val kind = kotlin.classifier as? KClass<*> ?: return null
         val own = kind.javaObjectType
         return when {
@@ -59,7 +62,7 @@ internal object KotlinArguments {
             own.isValueClass() -> {
                 // A value class has a primary constructor of one parameter.
                 val held = kind.primaryConstructor?.parameters?.singleOrNull()?.type ?: return null
-                seenAs(raw, resolved(held, argumentsOf(kotlin)))
+                unwrapSeenAs(raw, resolved(held, argumentsOf(kotlin)))
             }
             else -> null
         }
@@ -165,18 +168,25 @@ internal object KotlinArguments {
     /**
      * Where the arguments of [kotlin] take null, each by its place among them (`.0`, `.0.1`); none for a type that has
      * none that does, or that is not known. The walk tells two uses of one [JavaType] apart by it, and only by it: what
-     * no nullable argument is given to stays the one object it was.
+     * no nullable argument is given to stays the one object it was. With [includeAny] false, `Any?` positions are
+     * omitted so the positions match [me.ahoo.wow.manifest.tools.generate.SchemaType.nullableArguments].
      */
-    fun nullableIn(kotlin: KType?): Set<String> =
-        if (kotlin == null) emptySet() else buildSet<String> { addNullable(kotlin, "", 1, this) }
+    fun nullableIn(kotlin: KType?, includeAny: Boolean = true): Set<String> =
+        if (kotlin == null) emptySet() else buildSet<String> { addNullable(kotlin, "", 1, includeAny, this) }
 
-    private fun addNullable(type: KType, place: String, depth: Int, found: MutableSet<String>) {
+    private fun addNullable(
+        type: KType,
+        place: String,
+        depth: Int,
+        includeAny: Boolean,
+        found: MutableSet<String>,
+    ) {
         if (depth > DEEPEST) return
         type.arguments.forEachIndexed { index, argument ->
             argument.type?.let { given ->
                 val at = "$place.$index"
-                if (KotlinMembers.takesNull(given)) found += at
-                addNullable(given, at, depth + 1, found)
+                if (KotlinMembers.takesNull(given) && (includeAny || given.classifier != Any::class)) found += at
+                addNullable(given, at, depth + 1, includeAny, found)
             }
         }
     }

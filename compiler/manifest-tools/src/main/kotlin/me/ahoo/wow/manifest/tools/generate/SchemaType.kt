@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.manifest.tools.generate
 
+import me.ahoo.wow.manifest.tools.model.KotlinArguments
 import me.ahoo.wow.manifest.tools.schema.WireTypes
 import java.lang.reflect.Field
 import java.lang.reflect.GenericArrayType
@@ -67,6 +68,24 @@ internal data class SchemaType(
     /** Whether the type is a map. */
     val isMap: Boolean get() = Map::class.java.isAssignableFrom(raw)
 
+    /**
+     * Positions of nullable type arguments (`.0`, `.0.1`), matching [KotlinArguments.nullableIn] with `includeAny =
+     * false` so response-only left-out unwrapped members match per generic instantiation (#10549).
+     */
+    fun nullableArguments(place: String = "", depth: Int = 1): Set<String> = buildSet {
+        if (depth > MAX_NULLABLE_DEPTH) return@buildSet
+        component?.let { element ->
+            val at = "$place.0"
+            if (element.nullableValue != null) add(at)
+            addAll(element.value.nullableArguments(at, depth + 1))
+        }
+        arguments.forEachIndexed { index, arg ->
+            val at = "$place.$index"
+            if (arg.nullableValue != null) add(at)
+            addAll(arg.value.nullableArguments(at, depth + 1))
+        }
+    }
+
     private fun argumentNames(): String =
         if (arguments.isEmpty()) "" else arguments.joinToString(",", "(", ")") { it.name }
 
@@ -74,6 +93,8 @@ internal data class SchemaType(
     private class NullableArgument<T>
 
     companion object {
+        private const val MAX_NULLABLE_DEPTH = 8
+
         /** The argument that holds a [type] or null. */
         fun nullableOf(type: SchemaType): SchemaType = SchemaType(NullableArgument::class.java, listOf(type))
     }
@@ -120,9 +141,15 @@ internal object SchemaTypes {
 
     /** [type] with the arguments [kotlinType] marks nullable as such, at any depth; null when none is. */
     fun marked(type: SchemaType, kotlinType: KType?): SchemaType? {
-        if (kotlinType == null || type.arguments.isEmpty()) return null
-        if (type.arguments.size != kotlinType.arguments.size) return null
-        val arguments = type.arguments.zip(kotlinType.arguments) { argument, projection ->
+        val seen = KotlinArguments.seenAs(type.raw, kotlinType) ?: return null
+        type.component?.let { element ->
+            val declared = seen.arguments.singleOrNull()?.type ?: return null
+            val inner = marked(element, declared) ?: element
+            val updated = if (declared.isMarkedNullable && !inner.isAny) SchemaType.nullableOf(inner) else inner
+            return type.copy(component = updated).takeIf { it != type }
+        }
+        if (type.arguments.isEmpty() || type.arguments.size != seen.arguments.size) return null
+        val arguments = type.arguments.zip(seen.arguments) { argument, projection ->
             val declared = projection.type ?: return@zip argument
             val inner = marked(argument, declared) ?: argument
             // `Any?` is any value already, null included: nothing to mark.

@@ -15,21 +15,35 @@ package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JsonUnwrapped
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.ContextManifest
+import me.ahoo.wow.manifest.EventManifest
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.Manifest.Companion.schemaRef
+import me.ahoo.wow.manifest.RouteManifest
+import me.ahoo.wow.manifest.ServiceRouteManifest
+import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.tools.ValueClassPayloads.ANY_OBJECT
 import me.ahoo.wow.manifest.tools.ValueClassPayloads.outcomeOf
+import me.ahoo.wow.manifest.tools.ValueClassPayloads.readsBack
+import me.ahoo.wow.manifest.tools.ValueClassPayloads.requireReadBack
 import me.ahoo.wow.manifest.tools.model.WrittenModel
-import me.ahoo.wow.manifest.tools.model.WrittenModels
-import me.ahoo.wow.manifest.tools.probe.WrittenModelRefusals
+import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
+import me.ahoo.wow.spi.json.StateJson
 import org.junit.jupiter.api.Test
 import java.util.Optional
 
-class NtHome(val street: String, val zip: String)
+data class NtHome(val street: String, val zip: String)
+
+data class NtOptHome(val street: String? = null, val zip: String? = null)
 
 /** An unwrapped member of a type parameter, which each use of the class gives its type. */
 open class NtBase<T>(val sku: String, @get:JsonUnwrapped val value: T)
 
 /** One a subclass gives a type that may be null, itself or through a class between. */
 class NtSub(sku: String, value: NtHome?) : NtBase<NtHome?>(sku, value)
+
+class NtSubOpt(sku: String, value: NtOptHome?) : NtBase<NtOptHome?>(sku, value)
 
 open class NtMiddle<U>(sku: String, value: U) : NtBase<U>(sku, value)
 
@@ -39,6 +53,8 @@ class NtSubDeep(sku: String, value: NtHome?) : NtMiddle<NtHome?>(sku, value)
 class NtShown(val held: NtBase<NtHome?>)
 
 class NtListed(val all: List<NtBase<NtHome?>>)
+
+class NtArray(val all: Array<NtBase<NtHome?>>)
 
 class NtMapped(val all: Map<String, NtBase<NtHome?>>)
 
@@ -95,6 +111,18 @@ class NtDefiniteSub(sku: String, value: NtHome) : NtDefinite<NtHome?>(sku, value
 
 class NtDefiniteHeld(val held: NtDefinite<NtHome?>)
 
+open class NtPair<A, B>(val note: A, @get:JsonUnwrapped val value: B)
+
+class NtPairResponse(val held: NtPair<Any?, NtHome?>)
+
+class NtArrayArgResponse(val held: NtPair<Array<NtHome?>, NtHome?>)
+
+open class NtPrefixedBase<T>(val sku: String, @get:JsonUnwrapped(prefix = "home_") val value: T)
+
+class NtPrefixedResponse(val held: NtPrefixedBase<NtHome?>)
+
+class NtRefResponse(val held: NtBase<Optional<NtHome>?>)
+
 /**
  * An unwrapped member of a type parameter may be null where the type argument it is given may be (#10549): refused in a
  * state, an event and a command as one declared so is (#10409), whatever schema is declared, and let through where the
@@ -103,29 +131,36 @@ class NtDefiniteHeld(val held: NtDefinite<NtHome?>)
 class NullableTypeArgumentsTest {
     private val stored = listOf(ValueClassPayload.STATE, ValueClassPayload.EVENT, ValueClassPayload.COMMAND)
 
-    private fun assertRefused(type: Class<*>, path: String) {
-        listOf(emptyMap<String, String>(), mapOf(type.name to ANY_OBJECT), mapOf(NtBase::class.java.name to ANY_OBJECT))
-            .forEach { overrides ->
-                stored.forEach { payload ->
-                    outcomeOf(type, payload, overrides).assert()
-                        .describedAs("${type.simpleName} as $payload, ${overrides.keys} declared").isNotNull()
-                        .contains("Unwrapped members that may be null")
-                        .contains("${type.name}$path.value (${NtBase::class.java.name}#value)")
-                }
+    private fun assertRefused(type: Class<*>, path: String, extraOverrides: List<Map<String, String>> = emptyList()) {
+        val overridesList = listOf(
+            emptyMap<String, String>(),
+            mapOf(type.name to ANY_OBJECT),
+            mapOf(NtBase::class.java.name to ANY_OBJECT),
+            mapOf("${NtBase::class.java.name}#value" to ANY_OBJECT),
+        ) + extraOverrides
+        overridesList.forEach { overrides ->
+            stored.forEach { payload ->
+                outcomeOf(type, payload, overrides).assert()
+                    .describedAs("${type.simpleName} as $payload, ${overrides.keys} declared").isNotNull()
+                    .contains("Unwrapped members that may be null")
+                    .contains("${type.name}$path.value (${NtBase::class.java.name}#value)")
             }
+        }
     }
 
     @Test
     fun `a superclass's type argument that may be null is refused`() {
         assertRefused(NtSub::class.java, "")
+        assertRefused(NtSubOpt::class.java, "")
         assertRefused(NtSubDeep::class.java, "")
         assertRefused(JavaNtSub::class.java, "")
     }
 
     @Test
     fun `a holder's type argument that may be null is refused at each place it stands`() {
-        assertRefused(NtShown::class.java, ".held")
+        assertRefused(NtShown::class.java, ".held", listOf(mapOf("${NtShown::class.java.name}#held" to ANY_OBJECT)))
         assertRefused(NtListed::class.java, ".all[]")
+        assertRefused(NtArray::class.java, ".all[]")
         assertRefused(NtMapped::class.java, ".all{}")
         assertRefused(NtOptional::class.java, ".held")
         assertRefused(NtNested::class.java, ".box.content")
@@ -155,37 +190,163 @@ class NullableTypeArgumentsTest {
 
     @Test
     fun `a member that is never null whatever its type parameter is given is not refused`() {
-        stored.forEach { payload ->
-            outcomeOf(NtDefiniteSub::class.java, payload).assert().describedAs("NtDefiniteSub as $payload").isNull()
+        (stored + ValueClassPayload.REQUEST + ValueClassPayload.RESPONSE).forEach { payload ->
+            outcomeOf(NtDefiniteSub::class.java, payload).assert()
+                .describedAs("NtDefiniteSub as $payload").isNull()
+            outcomeOf(NtDefiniteHeld::class.java, payload).assert()
+                .describedAs("NtDefiniteHeld as $payload").isNull()
         }
         val unwrapped = WrittenModel.of(NtDefiniteHeld::class.java).objects
             .single { it.type.rawClass == NtDefinite::class.java }
             .property("value")?.unwrapped
         checkNotNull(unwrapped).mayHoldNull.assert().isFalse()
-        WrittenModelRefusals.requireSupported(
-            all = listOf(NtDefiniteHeld::class.java),
-            statesAndEvents = listOf(NtDefiniteHeld::class.java),
-            commands = listOf(NtDefiniteHeld::class.java),
-            declared = emptySet(),
-            models = WrittenModels(),
-        )
+        val responseManifest = completeRoute(response = NtDefiniteHeld::class.java)
+        val held = propertySchema(responseManifest, NtDefiniteHeld::class.java, "held")
+        requiredOf(held).assert().containsExactlyInAnyOrder("sku", "street", "zip")
     }
 
     @Test
-    fun `a service route's response, which nothing reads back, is not refused for nullable unwrapped arguments`() {
-        outcomeOf(NtSub::class.java, ValueClassPayload.RESPONSE).assert().describedAs("NtSub response").isNull()
-        // UnwrappedMembers still rejects generic NtBase<NtHome?> schemas until P5 lifts it; verify the
-        // round-trip refusal itself exempts responses (#10549).
-        listOf(NtSub::class.java, NtShown::class.java, NtBoth::class.java).forEach { type ->
-            WrittenModelRefusals.requireSupported(
-                all = listOf(type),
-                statesAndEvents = emptyList(),
-                commands = emptyList(),
-                declared = emptySet(),
-                models = WrittenModels(),
-                responses = listOf(type),
-            )
+    fun `a service route's response builds for nullable unwrapped arguments with none of their names required`() {
+        listOf(
+            NtSub::class.java,
+            NtSubDeep::class.java,
+            JavaNtSub::class.java,
+            NtShown::class.java,
+            NtListed::class.java,
+            NtArray::class.java,
+            NtMapped::class.java,
+            NtOptional::class.java,
+            NtNested::class.java,
+            NtPassed::class.java,
+            NtInValueClass::class.java,
+            NtBoth::class.java,
+            NtBothTurned::class.java,
+            NtEntries::class.java,
+        ).forEach { type ->
+            outcomeOf(type, ValueClassPayload.RESPONSE).assert().describedAs("${type.simpleName} response").isNull()
         }
+
+        listOf(NtSub::class.java, NtSubDeep::class.java, JavaNtSub::class.java).forEach { type ->
+            val manifest = completeRoute(response = type)
+            val schema = SchemaIntrospectorFixtures.defOf(manifest, type)
+            declaredOf(schema).assert().describedAs(type.simpleName).containsExactlyInAnyOrder("sku", "street", "zip")
+            requiredOf(schema).assert().describedAs(type.simpleName).containsExactly("sku")
+        }
+
+        val shown = completeRoute(response = NtShown::class.java)
+        val shownHeld = propertySchema(shown, NtShown::class.java, "held")
+        declaredOf(shownHeld).assert().containsExactlyInAnyOrder("sku", "street", "zip")
+        requiredOf(shownHeld).assert().containsExactly("sku")
+
+        val wrapped = completeRoute(response = NtInValueClass::class.java)
+        val wrappedHeld = propertySchema(wrapped, NtInValueClass::class.java, "wrapped")
+        declaredOf(wrappedHeld).assert().containsExactlyInAnyOrder("sku", "street", "zip")
+        requiredOf(wrappedHeld).assert().containsExactly("sku")
+
+        listOf(NtBoth::class.java to ("maybe" to "sure"), NtBothTurned::class.java to ("second" to "first"))
+            .forEach { (type, names) ->
+                val manifest = completeRoute(response = type)
+                val (nullableName, nonNullName) = names
+                requiredOf(propertySchema(manifest, type, nullableName)).assert()
+                    .describedAs("${type.simpleName}.$nullableName").containsExactly("sku")
+                requiredOf(propertySchema(manifest, type, nonNullName)).assert()
+                    .describedAs("${type.simpleName}.$nonNullName").containsExactlyInAnyOrder("sku", "street", "zip")
+            }
+    }
+
+    @Test
+    fun `a response keeps nullable unwrapped names optional beside a non-null event, and required when read in a request`() {
+        val mixed = completeRoute(response = NtShown::class.java, event = NtShownOk::class.java)
+        requiredOf(propertySchema(mixed, NtShown::class.java, "held")).assert().containsExactly("sku")
+        requiredOf(propertySchema(mixed, NtShownOk::class.java, "held")).assert()
+            .containsExactlyInAnyOrder("sku", "street", "zip")
+
+        listOf(NtSub::class.java, NtShown::class.java).forEach { type ->
+            val shared = completeRoute(request = type, response = type)
+            val target = if (type == NtSub::class.java) {
+                SchemaIntrospectorFixtures.defOf(shared, type)
+            } else {
+                propertySchema(shared, type, "held")
+            }
+            requiredOf(target).assert().describedAs("${type.simpleName} request+response")
+                .containsExactlyInAnyOrder("sku", "street", "zip")
+        }
+    }
+
+    @Test
+    fun `a null unwrapped argument loses the null on JSON round-trip while a non-null argument round-trips`() {
+        val subJson = StateJson.mapper.writeValueAsString(NtSub("s", null))
+        subJson.assert().isEqualTo("""{"sku":"s"}""")
+        readsBack(NtSub("s", null)).assert().isFalse()
+        readsBack(NtShown(NtBase("s", null))).assert().isFalse()
+
+        val optJson = StateJson.mapper.writeValueAsString(NtSubOpt("s", null))
+        optJson.assert().isEqualTo("""{"sku":"s"}""")
+        StateJson.mapper.readValue(optJson, NtSubOpt::class.java).value.assert().isEqualTo(NtOptHome(null, null))
+
+        requireReadBack(NtSubOk("s", NtHome("Main", "100")))
+        requireReadBack(NtShownOk(NtBase("s", NtHome("Main", "100"))))
+    }
+
+    @Test
+    fun `response unwrapping handles nullable Any sibling arguments, prefixes, and still refuses nullable references`() {
+        val pair = completeRoute(response = NtPairResponse::class.java)
+        val pairHeld = propertySchema(pair, NtPairResponse::class.java, "held")
+        declaredOf(pairHeld).assert().containsExactlyInAnyOrder("note", "street", "zip")
+        requiredOf(pairHeld).assert().containsExactly("note")
+
+        val arrayArg = completeRoute(response = NtArrayArgResponse::class.java)
+        val arrayArgHeld = propertySchema(arrayArg, NtArrayArgResponse::class.java, "held")
+        declaredOf(arrayArgHeld).assert().containsExactlyInAnyOrder("note", "street", "zip")
+        requiredOf(arrayArgHeld).assert().containsExactly("note")
+
+        val prefixed = completeRoute(response = NtPrefixedResponse::class.java)
+        val prefixedHeld = propertySchema(prefixed, NtPrefixedResponse::class.java, "held")
+        declaredOf(prefixedHeld).assert().containsExactlyInAnyOrder("sku", "home_street", "home_zip")
+        requiredOf(prefixedHeld).assert().containsExactly("sku")
+
+        outcomeOf(NtRefResponse::class.java, ValueClassPayload.RESPONSE).assert().isNotNull()
+            .contains("${NtBase::class.java.name}#value")
+    }
+
+    private fun completeRoute(
+        request: Class<*>? = null,
+        response: Class<*>? = null,
+        event: Class<*>? = null,
+    ): Manifest {
+        val route = ServiceRouteManifest(
+            name = "show",
+            route = RouteManifest("POST", "/show"),
+            request = request?.let { mapOf("\$ref" to schemaRef(it.name)) },
+            response = response?.let { mapOf("\$ref" to schemaRef(it.name)) },
+        )
+        val aggregate = AggregateManifest(
+            "plan",
+            state = StateManifest(schemaRef(NtHome::class.java.name)),
+            events = listOfNotNull(event?.let { EventManifest("Shown", schema = schemaRef(it.name)) }),
+        )
+        val fragment = Manifest(
+            contexts = listOf(ContextManifest("shop", aggregates = listOf(aggregate), routes = listOf(route))),
+        )
+        return SchemaIntrospector(javaClass.classLoader).complete(fragment)
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun propertySchema(manifest: Manifest, owner: Class<*>, property: String): Map<String, Any?> {
+        val ownerDef = SchemaIntrospectorFixtures.defOf(manifest, owner)
+        val prop = (ownerDef["properties"] as Map<String, Map<String, Any?>>).getValue(property)
+        val ref = prop["\$ref"] as? String ?: return prop
+        return manifest.defs.getValue(Manifest.schemaKey(ref)) as Map<String, Any?>
+    }
+
+    private fun declaredOf(schema: Map<*, *>): Set<String> = buildSet {
+        (schema["properties"] as? Map<*, *>)?.keys?.forEach { add("$it") }
+        (schema["allOf"] as? List<*>)?.filterIsInstance<Map<*, *>>()?.forEach { addAll(declaredOf(it)) }
+    }
+
+    private fun requiredOf(schema: Map<*, *>): Set<String> = buildSet {
+        (schema["required"] as? List<*>)?.forEach { add("$it") }
+        (schema["allOf"] as? List<*>)?.filterIsInstance<Map<*, *>>()?.forEach { addAll(requiredOf(it)) }
     }
 
     @Test
