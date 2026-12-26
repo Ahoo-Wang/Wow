@@ -357,7 +357,8 @@ class ElasticsearchRewritesTest {
 
     @Test
     fun `a mapping whose call failed and that is not on the index owes nothing once read`() {
-        runCatching { runBlocking { rewrites.owe(INDEX, listOf("state.name")) { throw IOException("refused") } } }
+        cluster.records.mappedFields = mutableSetOf()
+        runCatching { runBlocking { rewrites.owe(INDEX, listOf("state.name")) { throw IOException("timed out") } } }
         time += 10.seconds
         cluster.look()
 
@@ -369,12 +370,39 @@ class ElasticsearchRewritesTest {
     @Test
     fun `a field whose mapping was refused is not recorded as owed once the others are mapped`() {
         runCatching {
-            runBlocking { rewrites.owe(INDEX, listOf("state.age", "state.name")) { throw IOException("refused") } }
+            runBlocking {
+                rewrites.owe(INDEX, listOf("state.age", "state.name")) {
+                    throw mappingFailure("mapper [state.age] cannot be changed")
+                }
+            }
         }
         cluster.owe("state.name")
 
         cluster.started.assert().containsExactly(listOf("state.name"))
         cluster.records.record?.fields.assert().isEqualTo(listOf("state.name"))
+    }
+
+    @Test
+    fun `a 403 reading the task names the missing monitor privilege, unlike a 403 writing the record`() {
+        val forbidden = mappingFailure("security_exception", status = 403)
+        cluster.answer(forbidden)
+        cluster.owe("state.name")
+        time += 10.seconds
+        val taskWarnings = rewriteLogs(Level.WARN) { cluster.look() }
+        taskWarnings.single().assert().contains("check the cluster privilege monitor")
+
+        // A 403 on `_meta` change (missing index `manage`) must NOT misblame `monitor`.
+        val other = RewriteFixture()
+        try {
+            other.records.record = RewriteMeta(listOf("state.name"))
+            other.records.nextChangeFailure = forbidden
+            val writeWarnings = rewriteLogs(Level.WARN) {
+                runBlocking { other.rewrites.resume(INDEX, listOf("state.name"))?.join() }
+            }
+            writeWarnings.single().assert().doesNotContain("monitor")
+        } finally {
+            other.close()
+        }
     }
 
     @Test

@@ -184,11 +184,13 @@ class ElasticsearchRewritePagingTest {
             time += 60.seconds
             cluster.records.changeFails = 1
             went += onPage()
-            // Next renewal at 2m succeeds, then a concurrent write puts back an earlier token of this same node.
+            // Next renewal at 2m succeeds, while a concurrent write restores an earlier token of this same node
+            // before change() returns (pinning debt.owns(standing?.claim) rather than exact token equality).
             time += 60.seconds
-            went += onPage()
-            cluster.records.record = initial
-            time += 60.seconds
+            cluster.records.afterChange = {
+                cluster.records.afterChange = null
+                cluster.records.record = initial
+            }
             went += onPage()
             PagedRewriteResult(updated = 3)
         }
@@ -197,9 +199,32 @@ class ElasticsearchRewritePagingTest {
         time += 10.seconds
         val warnings = rewriteLogs(Level.WARN) { cluster.look() }
 
-        went.assert().containsExactly(true, true, true)
+        went.assert().containsExactly(true, true)
         warnings.any { "renewing the claim of the paged rewrite failed" in it }.assert().isTrue()
         cluster.records.record.assert().isNull()
         rewrites.owes(INDEX).assert().isFalse()
+    }
+
+    @Test
+    fun `heartbeat failures lasting past the stale window abort the paged rewrite so a peer can take over (#10755)`() {
+        val went = mutableListOf<Boolean>()
+        cluster.paged = { onPage ->
+            cluster.records.changeFails = 5
+            time += 60.seconds
+            went += onPage() // 1m elapsed: tolerated
+            time += 60.seconds
+            went += onPage() // 2m elapsed: tolerated
+            time += 60.seconds
+            went += onPage() // 3m elapsed: throws out so paged rewrite aborts and backs off
+            PagedRewriteResult(updated = 3)
+        }
+        cluster.answer(taskStatus(response = REFUSED_RESPONSE))
+        cluster.owe("state.name")
+        time += 10.seconds
+        rewriteLogs(Level.WARN) { cluster.look() }.assert().isNotEmpty()
+
+        went.assert().containsExactly(true, true)
+        rewrites.owes(INDEX).assert().isTrue()
+        cluster.records.record.assert().isNotNull()
     }
 }

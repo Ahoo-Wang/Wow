@@ -115,6 +115,10 @@ class ElasticsearchRewriteCoordinationTest {
         @Volatile
         var whileStarting: () -> Unit = {}
 
+        /** Runs once, after the node's next write of the mapping lands, throwing if non-null. */
+        @Volatile
+        var failAfterPut: (() -> Exception?) = { null }
+
         /** The node's rewrite in pages: one that ends at once, unless told otherwise. */
         @Volatile
         var pages: suspend (onPage: suspend () -> Boolean) -> PagedRewriteResult = { PagedRewriteResult() }
@@ -128,6 +132,11 @@ class ElasticsearchRewriteCoordinationTest {
                 beforePut = {}
                 hook()
                 acknowledged
+            },
+            afterPut = {
+                val failure = failAfterPut()
+                failAfterPut = { null }
+                if (failure != null) throw failure
             },
         ).also { client ->
             every { client.tasks() } returns tasks
@@ -423,21 +432,43 @@ class ElasticsearchRewriteCoordinationTest {
         }
 
     @Test
-    fun `unacknowledged mapping and settle writes racing never drop the newly mapped field's rewrite debt`(): Unit =
+    fun `unacknowledged settle reconciles concurrent mapping even if the mapper never looks again`(): Unit =
         runBlocking {
             val (settler, mapper) = List(2) { Node() }
             settler.map("state.a")
             ended("node:1")
 
-            // Both nodes receive acknowledged=false; mapper maps state.b while settler's stale settle PUT is in flight.
+            // Both nodes get acknowledged=false; mapper maps state.b while settler's stale settle PUT is in flight.
+            // Only settler looks afterwards: reconcileOwed inside replace() alone must preserve state.b.
             settler.acknowledged = false
             mapper.acknowledged = false
             settler.beforePut = { runBlocking { mapper.map("state.b") } }
             settler.look()
 
-            // Even after both nodes recover acknowledgement, state.b remains owed and gets rewritten.
             settler.acknowledged = true
-            mapper.acknowledged = true
+            settler.look()
+            store.rewrite().assert()
+                .isEqualTo(RewriteMeta(listOf("state.b"), covers = listOf("state.b"), task = "node:2"))
+            runs.assert().containsExactly(listOf("state.a"), listOf("state.b"))
+        }
+
+    @Test
+    fun `timed-out mapping and settle writes that applied still preserve the new field through expected debt`(): Unit =
+        runBlocking {
+            val (settler, mapper) = List(2) { Node() }
+            settler.map("state.a")
+            ended("node:1")
+
+            // Both PUTs apply on the cluster and then throw IOException (simulating client timeout past ack),
+            // bypassing reconcileOwed on both sides: settler drops, so only mapper's debt.expected saves state.b.
+            settler.failAfterPut = { java.io.IOException("settle timed out after apply") }
+            mapper.failAfterPut = { java.io.IOException("map timed out after apply") }
+            settler.beforePut = {
+                runCatching { runBlocking { mapper.map("state.b") } }
+            }
+            settler.look()
+            store.rewrite().assert().isNull()
+
             mapper.look()
             store.rewrite().assert()
                 .isEqualTo(RewriteMeta(listOf("state.b"), covers = listOf("state.b"), task = "node:2"))

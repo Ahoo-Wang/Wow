@@ -14,12 +14,14 @@
 package me.ahoo.wow.elasticsearch.query
 
 import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
+import co.elastic.clients.elasticsearch._types.ElasticsearchException
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import me.ahoo.wow.elasticsearch.ElasticsearchFailures
 import me.ahoo.wow.elasticsearch.awaitElasticsearch
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -96,16 +98,20 @@ internal class ElasticsearchRewrites(
             RewriteDebt((owing.fields + more.fields).distinct(), timeSource, owing.expected)
         }!!
         var mapped = false
-        var returned = false
+        var refused = false
         try {
             mapped = map()
-            returned = true
+        } catch (failure: ElasticsearchException) {
+            // A 4xx client error (such as a 400 mapper conflict when another node mapped a field otherwise) proves
+            // Elasticsearch refused the request and mapped nothing of it.
+            if (failure.status() in CLIENT_ERROR_STATUS) refused = true
+            throw failure
         } finally {
-            // An unacknowledged mapping PUT was still applied on the cluster, where another node's concurrent stale
-            // `_meta` write can drop its debt (#9416): keep its fields expected so the next look restores them. A
-            // throwing PUT (e.g. a 400 mapper conflict where another node mapped a field otherwise) is NOT marked
-            // expected; if the call failed after applying on the cluster, `_meta.wow_rewrite` already records it.
-            if (returned) debt.expected = (debt.expected + fields).distinct()
+            // For every normal return (`true` or `false`) and every unknown failure (timeout, I/O, cancellation, 5xx),
+            // the cluster may have applied the mapping while another node's concurrent stale `_meta` write dropped its
+            // debt (#9416): keep the fields expected so the next look restores any that are actually mapped on the
+            // index (`records.owe` filters out fields absent from the index mapping).
+            if (!refused) debt.expected = (debt.expected + fields).distinct()
             if (!mapped) {
                 debt.backOff()
                 debt.release()
@@ -189,14 +195,19 @@ internal class ElasticsearchRewrites(
             if (task == null) proceed(index, debt, record) else lookAt(task, index, debt, record)
         } catch (failure: CancellationException) {
             throw failure
+        } catch (failure: TaskReadForbiddenException) {
+            logLookFailure(index, debt, failure.cause ?: failure, " (check the cluster privilege monitor)")
         } catch (failure: Exception) {
-            val wait = debt.backOff()
-            val forbidden = if (outcomes.forbidden(failure)) " (check the cluster privilege monitor)" else ""
-            log.warn(failure) {
-                "Elasticsearch index [$index]: the look at the rewrite of its earlier documents for ${debt.fields} " +
-                    "failed ($failure)$forbidden; the rewrite stays owed, and is looked at again in $wait, at a " +
-                    "query of the index."
-            }
+            logLookFailure(index, debt, failure, "")
+        }
+    }
+
+    private fun logLookFailure(index: String, debt: RewriteDebt, failure: Throwable, hint: String) {
+        val wait = debt.backOff()
+        log.warn(failure) {
+            "Elasticsearch index [$index]: the look at the rewrite of its earlier documents for ${debt.fields} " +
+                "failed ($failure)$hint; the rewrite stays owed, and is looked at again in $wait, at a query of " +
+                "the index."
         }
     }
 
@@ -219,7 +230,7 @@ internal class ElasticsearchRewrites(
     private suspend fun lookAt(task: String, index: String, debt: RewriteDebt, record: RewriteMeta) {
         val named = record.task != null
         if (named) adopt(index, debt, record)
-        val outcome = outcomes.of(task)
+        val outcome = readOutcome(task)
         when {
             outcome is RewriteOutcome.Unclean -> retry(index, debt, task, outcome.why)
             outcome is RewriteOutcome.Running -> if (!named) publish(index, debt, task, debt.covers)
@@ -242,6 +253,18 @@ internal class ElasticsearchRewrites(
                 settle(index, debt, record.covers)
             }
         }
+    }
+
+    @Suppress("TooGenericExceptionCaught") // Task-read 403 is distinguished from index-write 403 for operator guidance.
+    private suspend fun readOutcome(task: String): RewriteOutcome = try {
+        outcomes.of(task)
+    } catch (failure: CancellationException) {
+        throw failure
+    } catch (failure: Exception) {
+        if (ElasticsearchFailures.hasStatus(failure, ElasticsearchFailures.FORBIDDEN)) {
+            throw TaskReadForbiddenException(failure)
+        }
+        throw failure
     }
 
     /**
@@ -465,10 +488,15 @@ internal class ElasticsearchRewrites(
         }
     }
 
+    /** Signals a 403 specifically from reading a task via `tasks.get` (missing cluster privilege `monitor`). */
+    private class TaskReadForbiddenException(cause: Exception) : RuntimeException(cause)
+
     internal companion object {
         val DEFAULT_CLAIM_WAIT: Duration = 2.seconds
         val DEFAULT_STALE_CLAIM_TIMEOUT: Duration = 3.minutes
         val DEFAULT_PAGED_HEARTBEAT: Duration = 1.minutes
+
+        private val CLIENT_ERROR_STATUS = 400..499
 
         /** How often a task is recorded over claims other nodes wrote late, before the next look does it. */
         private const val MAX_RECORD_ATTEMPTS = 3

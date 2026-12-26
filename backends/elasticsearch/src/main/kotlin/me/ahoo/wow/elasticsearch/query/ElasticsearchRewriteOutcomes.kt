@@ -14,7 +14,6 @@
 package me.ahoo.wow.elasticsearch.query
 
 import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
-import co.elastic.clients.elasticsearch._types.ElasticsearchException
 import co.elastic.clients.elasticsearch.tasks.GetTasksResponse
 import jakarta.json.JsonArray
 import jakarta.json.JsonNumber
@@ -101,18 +100,6 @@ internal class ElasticsearchRewriteOutcomes(private val client: ElasticsearchAsy
         ((failure as? JsonObject)?.get("status") as? JsonNumber)?.intValue() ?: 0
 
     /** Whether [failure] says the task is not known to the cluster: its result is gone, or it never was. */
-    private fun gone(failure: Throwable): Boolean = hasStatus(failure, ElasticsearchFailures.NOT_FOUND)
-
-    /** Whether [failure] says the account lacks permission (e.g. cluster privilege `monitor`) to read the task. */
-    fun forbidden(failure: Throwable): Boolean = hasStatus(failure, FORBIDDEN)
-
-    private fun hasStatus(failure: Throwable, status: Int): Boolean =
-        generateSequence(failure) { it.cause?.takeIf { cause -> cause !== it } }
-            .take(MAX_CAUSES)
-            .any { it is ElasticsearchException && it.status() == status }
-
-    private companion object {
-        const val MAX_CAUSES = 8
-        const val FORBIDDEN = 403
-    }
+    private fun gone(failure: Throwable): Boolean =
+        ElasticsearchFailures.hasStatus(failure, ElasticsearchFailures.NOT_FOUND)
 }

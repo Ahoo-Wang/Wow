@@ -109,6 +109,12 @@ internal class InMemoryRewriteRecords : RewriteRecords {
     /** How many of the next changes fail. */
     var changeFails = 0
 
+    /** One-shot exception thrown on the next [change], if set. */
+    var nextChangeFailure: Exception? = null
+
+    /** Hook run immediately after a [change] applies, before returning what stands. */
+    var afterChange: (() -> Unit)? = null
+
     override suspend fun read(index: String): RewriteMeta? = record
 
     override suspend fun change(
@@ -116,11 +122,17 @@ internal class InMemoryRewriteRecords : RewriteRecords {
         settled: Collection<String>,
         change: (RewriteMeta) -> RewriteMeta?,
     ): RewriteMeta? {
+        nextChangeFailure?.let {
+            nextChangeFailure = null
+            throw it
+        }
         if (changeFails > 0) {
             changeFails--
             throw IOException("the record was not written")
         }
-        return stored.updateAndGet { it?.let(change)?.normalized() }
+        stored.updateAndGet { it?.let(change)?.normalized() }
+        afterChange?.invoke()
+        return stored.get()
     }
 
     /** Fields currently mapped on the simulated index; null means every field passed to [owe] is mapped. */
