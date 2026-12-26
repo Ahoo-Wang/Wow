@@ -53,7 +53,7 @@ sequenceDiagram
 | **本地路由** | 直接在接收节点上执行 | 单节点部署与单元测试 |
 | **Kafka（按聚合类型）** | 写入上下文的命令主题，由分区属主消费 | 需要接收即持久化的异步写入与削峰 |
 
-当分区属主不可达或正处于租约交接期时，接收节点会平滑回退到本地执行；但有两种例外：一是转发请求已经发出后超时（返回 `503 wow.command.unknown` 而不在本地盲目重跑，避免重复触发决定中的外部 I/O），二是属主已过载（立即返回 `429 wow.command.busy` 快速失败）。关于转发超时、背压阈值与重试细则，请见[伸缩与容量](../operate/scaling)与[线上协议](../reference/protocols)。
+当分区属主不可达或正处于租约交接期时，接收节点会平滑回退到本地执行；但有两种例外：一是转发请求已经发出后超时（绝不在本地盲目重跑，避免重复触发决定中的外部 I/O：`wow.cluster.forward-timeout` 未设置时，有等待的命令在等待到期时返回 `504 wow.wait.timeout`，无等待的命令在 `wow.wait.default-timeout + 2 s` 后结案为 `wow.command.unknown`，显式设置且先到期时返回 `503 wow.command.unknown`），二是属主已过载（立即返回 `429 wow.command.busy` 快速失败）。关于转发超时、背压阈值与重试细则，请见[重试与幂等](../reference/retry-and-idempotency)、[伸缩与容量](../operate/scaling)与[线上协议](../reference/protocols)。
 
 ## 执行 {#execution}
 

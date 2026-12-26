@@ -27,6 +27,7 @@ import me.ahoo.wow.runtime.wait.Settlement
 import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spi.wait.WaitContext
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -137,6 +138,10 @@ class ClusterForwardDeadlineTest : ClusterTestCase() {
 
         capped.routeOn(one, one.command(id), null)
         seenDeadline.get().assert().isEqualTo(now + 5.seconds.inWholeMilliseconds)
+
+        assertThrows<IllegalArgumentException> {
+            PartitionedRouter(listOf(one.ownership), channel, ClusterOptions(), defaultWait = Duration.ZERO)
+        }
     }
 
     private suspend fun PartitionedRouter.routeOn(node: TestNode, command: Command<*>, wait: WaitContext?): Settlement =

@@ -113,7 +113,7 @@ class SimRouting(
 
         const val REPLY_LOST_PERCENT = 10
 
-        /** How long a caller waits for a reply that does not come (`ClusterOptions.forwardTimeout`'s order). */
+        /** How long a caller waits for a reply that does not come (same order as a wait-less forward's default wait). */
         const val FORWARD_TIMEOUT = 1_000L
     }
 }
