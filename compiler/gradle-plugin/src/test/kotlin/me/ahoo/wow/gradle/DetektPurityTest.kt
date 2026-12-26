@@ -111,8 +111,6 @@ class DetektPurityTest {
             "java.util.TimeZone.getDefault",
             "java.util.Locale.getDefault",
             "kotlin.random.Random",
-            "kotlin.time.Clock",
-            "kotlin.time.Clock.System",
         )
         yamlText.assert().contains(
             "ForbiddenMethodCall:",
@@ -315,16 +313,16 @@ class DetektPurityTest {
         val project = domainProject("helpers-extra")
         project.pluginManager.apply(DetektPurity.DETEKT_PLUGIN_ID)
 
-        // purityClasspath replaces kotlin-stdlib*.jar from compileClasspath with detektClasspath's copy.
+        // purityClasspath prepends detektClasspath's kotlin-stdlib*.jar ahead of compileClasspath.
         val appJar = File(project.projectDir, "libs/app.jar")
         val newStdlib = File(project.projectDir, "libs/kotlin-stdlib-2.4.21.jar")
         val stdlibPom = File(project.projectDir, "libs/kotlin-stdlib.pom")
         val detektStdlib = File(project.projectDir, "libs/kotlin-stdlib-2.0.21.jar")
         val detektCli = File(project.projectDir, "libs/detekt-cli-1.23.8.jar")
         val compile = project.files(appJar, newStdlib, stdlibPom)
-        val detektCp = project.files(detektStdlib, detektCli)
-        DetektPurity.purityClasspath(compile, detektCp).files.assert()
-            .containsExactlyInAnyOrder(appJar, stdlibPom, detektStdlib)
+        val detektCp = project.files(detektStdlib, detektCli, stdlibPom)
+        DetektPurity.purityClasspath(compile, detektCp).files.toList().assert()
+            .containsExactly(detektStdlib, appJar, newStdlib, stdlibPom)
 
         // capDetektJvmTarget formats legacy 1.8 and caps targets above Detekt's ceiling (22).
         DetektPurity.capDetektJvmTarget("1.8").assert().isEqualTo("1.8")
@@ -359,6 +357,11 @@ class DetektPurityTest {
         purityTask.jvmTarget = "11"
         purityTask.jvmTarget.assert().isEqualTo("11")
 
+        // applyJvmTarget falls back to public setJvmTarget when no internal getJvmTargetProp getter exists.
+        val setterOnly = SetterOnlyJvmTarget()
+        DetektPurity.applyJvmTarget(setterOnly, project.provider { "21" })
+        setterOnly.jvmTarget.assert().isEqualTo("21")
+
         // Malformed or non-JSON files under fragment directory return false.
         val badDir = File(project.projectDir, "bad-fragments").apply { mkdirs() }
         File(badDir, "notes.txt").writeText("ignored")
@@ -372,5 +375,9 @@ class DetektPurityTest {
     abstract class ConfigOnlyTask : DefaultTask() {
         @get:InputFiles
         abstract val config: ConfigurableFileCollection
+    }
+
+    class SetterOnlyJvmTarget {
+        var jvmTarget: String? = null
     }
 }

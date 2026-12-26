@@ -57,7 +57,8 @@ import java.io.File
  * `me.ahoo.wow` domain modules are checked. Setting [WowExtension.detektPurity] to `false` opts out completely.
  *
  * The plugin carries no compile or runtime dependency on Detekt: it reacts only when `io.gitlab.arturbosch.detekt` is
- * applied and accesses Detekt task/extension properties reflectively through their public Gradle signatures. Both
+ * applied and accesses Detekt task/extension properties reflectively (preferring Detekt's `jvmTarget` convention
+ * property when present and falling back to public `setJvmTarget`). Both
  * [PURITY_TASK] and `detektMain` exclude `<buildDir>/generated` (such as KSP-generated `*Model.kt` and
  * `*StateProperties.kt`) from their [SourceTask] inputs so generated sources are never scanned (#9545).
  */
@@ -140,7 +141,7 @@ internal object DetektPurity {
             val detektClasspath = invokeGetter<ConfigurableFileCollection>(task, "getDetektClasspath")
             invokeGetter<ConfigurableFileCollection>(task, "getClasspath")
                 .setFrom(purityClasspath(main.compileClasspath, detektClasspath))
-            jvmTargetPropertyOf(task).convention(jvmTarget)
+            applyJvmTarget(task, jvmTarget)
             invokeGetter<DirectoryProperty>(task, "getJdkHome").convention(jdkHome)
             invokeGetter<Property<File>>(task, "getReportsDir").set(reportsDir)
             task.setSource(mainSources)
@@ -297,38 +298,40 @@ internal object DetektPurity {
 
     /**
      * Builds the type-resolution classpath for [PURITY_TASK]. Detekt embeds its own Kotlin compiler (e.g. Kotlin 2.0
-     * in Detekt 1.23.x), which rejects `kotlin-stdlib` jars built by a newer Kotlin toolchain (e.g. 2.4.x) and would
-     * silently skip stdlib calls such as `Collection.random()` and `Collection.shuffled()`. Substituting the
-     * `kotlin-stdlib` jars from [detektClasspath] lets Detekt resolve stdlib extensions cleanly while keeping all
-     * project dependencies from [compileClasspath].
+     * in Detekt 1.23.x), which rejects Kotlin metadata from a newer `kotlin-stdlib` jar (e.g. 2.4.x) and would
+     * silently skip stdlib extensions such as `Collection.random()` and `Collection.shuffled()`. Prepending the
+     * `kotlin-stdlib` jars from [detektClasspath] ahead of [compileClasspath] lets Detekt resolve stdlib extensions
+     * cleanly while keeping the project's newer stdlib behind it so APIs added after Detekt's embedded Kotlin version
+     * (such as `kotlin.time.Clock.System.now()`) still resolve.
      */
     internal fun purityClasspath(
         compileClasspath: FileCollection,
         detektClasspath: FileCollection,
     ): FileCollection {
-        val detektStdlib = detektClasspath.filter(KotlinStdlibJarSpec(include = true))
-        val nonStdlib = compileClasspath.filter(KotlinStdlibJarSpec(include = false))
-        return nonStdlib.plus(detektStdlib)
+        val detektStdlib = detektClasspath.filter(KotlinStdlibJarSpec)
+        return detektStdlib.plus(compileClasspath)
     }
 
     /** Configuration-cache safe [Spec] matching `kotlin-stdlib*.jar` files. */
-    internal class KotlinStdlibJarSpec(private val include: Boolean) : Spec<File> {
-        override fun isSatisfiedBy(file: File): Boolean {
-            val isStdlib = file.name.startsWith("kotlin-stdlib") && file.name.endsWith(".jar")
-            return isStdlib == include
-        }
+    internal object KotlinStdlibJarSpec : Spec<File> {
+        override fun isSatisfiedBy(file: File): Boolean =
+            file.name.startsWith("kotlin-stdlib") && file.name.endsWith(".jar")
     }
 
     @Suppress("UNCHECKED_CAST")
     private fun <T> invokeGetter(target: Any, getterName: String): T =
         target.javaClass.getMethod(getterName).invoke(target) as T
 
-    @Suppress("UNCHECKED_CAST")
-    private fun jvmTargetPropertyOf(target: Any): Property<String> {
-        val getter = target.javaClass.methods.first {
+    internal fun applyJvmTarget(task: Any, jvmTarget: Provider<String>) {
+        val propGetter = task.javaClass.methods.firstOrNull {
             it.name.startsWith("getJvmTargetProp") && it.parameterCount == 0
         }
-        return getter.invoke(target) as Property<String>
+        if (propGetter != null) {
+            @Suppress("UNCHECKED_CAST")
+            (propGetter.invoke(task) as Property<String>).convention(jvmTarget)
+        } else {
+            task.javaClass.getMethod("setJvmTarget", String::class.java).invoke(task, jvmTarget.get())
+        }
     }
 
     private fun setDetektBoolean(target: Any, setterName: String, value: Boolean) {

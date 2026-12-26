@@ -412,7 +412,6 @@ class DetektPurityFunctionalTest {
                 import java.util.Collections
                 import java.util.Locale
                 import java.util.TimeZone
-                import kotlin.time.Clock as KotlinClock
                 import kotlin.uuid.ExperimentalUuidApi
                 import kotlin.uuid.Uuid
             """.trimIndent(),
@@ -421,7 +420,7 @@ class DetektPurityFunctionalTest {
                 val ot = OffsetTime.now()
                 val cal = Calendar.getInstance()
                 val clk = Clock.system(ZoneOffset.UTC)
-                val kclk = KotlinClock.System.now()
+                val kclk = kotlin.time.Clock.System.now()
                 @OptIn(ExperimentalUuidApi::class)
                 val uid = Uuid.random()
                 val pick = listOf("a", "b").random()
@@ -443,7 +442,7 @@ class DetektPurityFunctionalTest {
             "The method `java.time.OffsetTime.now` has been forbidden",
             "The method `java.util.Calendar.getInstance` has been forbidden",
             "The method `java.time.Clock.system` has been forbidden",
-            "The import `kotlin.time.Clock` has been forbidden",
+            "The method `kotlin.time.Clock.System.now` has been forbidden",
             "The method `kotlin.uuid.Uuid.Companion.random` has been forbidden",
             "The method `kotlin.collections.random` has been forbidden",
             "The method `kotlin.collections.shuffled(kotlin.collections.Iterable)` has been forbidden",
@@ -455,17 +454,20 @@ class DetektPurityFunctionalTest {
             "The method `java.util.Locale.getDefault` has been forbidden",
         )
 
-        // 3. Pure domain code — including deterministic seeded shuffled(java.util.Random(seed)) and long lines that
-        //    violate user-detekt.yml's MaxLineLength=40 — passes check and reuses the configuration cache.
+        // 3. Pure domain code — including deterministic seeded shuffled(java.util.Random(seed)), an injected
+        //    kotlin.time.Clock parameter type, and long lines violating user-detekt.yml's MaxLineLength=40 — passes
+        //    check and reuses the configuration cache.
         writeDomain(
             imports = """
                 import java.util.Collections
                 import java.util.Random
+                import kotlin.time.Clock
             """.trimIndent(),
             body = """
+                fun acceptInjectedClock(clock: Clock): Int = clock.hashCode()
                 val deterministic = listOf("a", "b").shuffled(Random(42L)).toMutableList()
                 Collections.shuffle(deterministic, Random(42L))
-                val aVeryLongPureAssignmentExceedingFortyChars = event.productId + deterministic.first()
+                val aVeryLongPureAssignmentExceedingFortyChars = event.productId + deterministic.first() + ::acceptInjectedClock.name
                 productId = aVeryLongPureAssignmentExceedingFortyChars
             """.trimIndent(),
         )
