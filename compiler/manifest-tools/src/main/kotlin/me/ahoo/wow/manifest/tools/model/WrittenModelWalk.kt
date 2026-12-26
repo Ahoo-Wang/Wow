@@ -153,15 +153,18 @@ internal class WrittenModelWalk(writer: JsonMapper, reader: JsonMapper) : Walked
         // An enumeration's constants, by its names or a scalar `@JsonValue`; any other `@JsonValue` is its own value.
         is JsonValueSerializer, is EnumSerializer ->
             WrittenModelWalkHelpers.enumValuesOf(scope.writer, writing, type, serializer)?.let { Node.Enum(type, it) }
-                ?: jsonValueOf(type, property, readProperty, kotlin)
+                ?: jsonValueOf(type, property, kotlin)
         else -> rowedOf(type, serializer, property, readProperty, readMembers, checkMapKey, kotlin)
     }
 
-    /** A value written as what its class's `@JsonValue` member gives. */
+    /**
+     * A value written as what its class's `@JsonValue` member gives. Holder-level write ignorals ([property]) apply
+     * to the serialized value, while Jackson does not forward holder-level read ignorals onto a `@JsonValue` class's
+     * inner delegate deserializer (so `readProperty` is omitted on the read side).
+     */
     private fun jsonValueOf(
         type: JavaType,
         property: BeanProperty?,
-        readProperty: BeanProperty?,
         kotlin: KType?,
     ): Node {
         val given = attempt { ValueClassTypes(writing.typeFactory).memberOf(type) }
@@ -174,10 +177,10 @@ internal class WrittenModelWalk(writer: JsonMapper, reader: JsonMapper) : Walked
                     it,
                     kotlin = holder.resolved(ValueMember.of(type.rawClass)?.kotlinType),
                     property = property,
-                    readProperty = readProperty,
                 )
             },
             by = Node.DeclaredBy.JSON_VALUE,
+            canReadObject = canReadObject(scope.lookups.readerOf(type, null)),
         )
     }
 
@@ -256,6 +259,7 @@ internal class WrittenModelWalk(writer: JsonMapper, reader: JsonMapper) : Walked
             written = base.held?.let {
                 laterOf(it, kotlin = writtenKotlin, property = property, readProperty = readProperty)
             },
+            canReadObject = base.by == Node.DeclaredBy.OWN || canReadObject(scope.lookups.readerOf(type, null)),
         )
         val heldType = heldValues.boxedContainerHeld(type, serializer, declared) ?: return declared
         val nullable = KotlinArguments.nullableIn(KotlinArguments.seenAs(heldType, seen))

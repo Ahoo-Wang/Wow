@@ -370,3 +370,109 @@ constructor(val name: String) {
 }
 
 class WvMismatchedKindHeld(val kind: WvMismatchedKind)
+
+class WvMismatchedMap
+@JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+constructor(val name: String) {
+    @get:JsonValue
+    val held: Map<String, String> = mapOf("name" to name)
+}
+
+class WvMismatchedMapHeld(val kind: WvMismatchedMap)
+
+// R2-1: valid @JsonValue classes & contexts that MUST stay accepted and round-trip through Jackson.
+/** R2-1(1): explicit @JsonProperty creator (properties mode) reads the JSON object written by @JsonValue. */
+class WvPropCreatorValue private constructor(val name: String) {
+    @get:JsonValue
+    val view: Map<String, String> get() = mapOf("name" to name)
+
+    companion object {
+        @JvmStatic
+        @JsonCreator
+        fun of(@JsonProperty("name") name: String): WvPropCreatorValue = WvPropCreatorValue(name)
+    }
+}
+
+class WvPropCreatorHeld(val value: WvPropCreatorValue)
+
+/** R2-1(2): no-arg constructor + setter alongside a delegating String creator reads JSON objects via default ctor. */
+class WvDefaultAndScalarValue {
+    var name: String = ""
+
+    @JsonValue
+    fun view(): Map<String, String> = mapOf("name" to name)
+
+    companion object {
+        @JvmStatic
+        @JsonCreator
+        fun of(text: String): WvDefaultAndScalarValue = WvDefaultAndScalarValue().apply { name = text }
+    }
+}
+
+class WvDefaultAndScalarHeld(val value: WvDefaultAndScalarValue)
+
+/** R2-1(3): computed getter (read == null) returning a @JsonValue view class is never read back. */
+class WvComputedMismatchedHeld(val id: String) {
+    val summary: WvMismatchedKind get() = WvMismatchedKind(id)
+}
+
+/** R2-1(4): custom-deserialized owner holds a @JsonValue class whose creator takes a scalar. */
+@JsonDeserialize(using = WvCustomMismatchedOwnerReader::class)
+class WvCustomMismatchedOwner(val id: String, val kind: WvMismatchedKind)
+
+class WvCustomMismatchedOwnerReader : ValueDeserializer<WvCustomMismatchedOwner>() {
+    override fun deserialize(p: JsonParser, ctxt: DeserializationContext): WvCustomMismatchedOwner {
+        val tree = ctxt.readTree(p)
+        return WvCustomMismatchedOwner(tree.get("id").asString(), WvMismatchedKind(tree.get("id").asString()))
+    }
+}
+
+// R2-2: list-valued @JsonAnyGetter / @JsonValue paired with a JsonNode or List<JsonNode> reader.
+class WvListJsonNodeAnySetter(val id: String) {
+    private val map = linkedMapOf<String, List<NuGetter>>()
+
+    @JsonAnyGetter
+    fun entries(): Map<String, List<NuGetter>> = map
+
+    @JsonAnySetter
+    fun put(name: String, value: JsonNode) {
+        map[name] = value.values().map { item ->
+            val sku = item.get("sku")?.asString() ?: ""
+            val street = item.get("street")?.asString()
+            val zip = item.get("zip")?.asString()
+            NuGetter(sku, if (street != null && zip != null) NuHome(street, zip) else null)
+        }
+    }
+}
+
+class WvListOfJsonNodeAnySetter(val id: String) {
+    private val map = linkedMapOf<String, List<NuGetter>>()
+
+    @JsonAnyGetter
+    fun entries(): Map<String, List<NuGetter>> = map
+
+    @JsonAnySetter
+    fun put(name: String, value: List<JsonNode>) {
+        map[name] = value.map { item -> NuGetter(item.get("sku")?.asString() ?: "", null) }
+    }
+}
+
+class WvListJsonNodeValue private constructor(private val items: List<NuGetter>) {
+    @JsonValue
+    fun json(): List<NuGetter> = items
+
+    companion object {
+        @JvmStatic
+        @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+        fun of(tree: JsonNode): WvListJsonNodeValue = WvListJsonNodeValue(
+            tree.values().map { item -> NuGetter(item.get("sku")?.asString() ?: "", null) },
+        )
+    }
+}
+
+class WvListJsonNodeValued(val items: WvListJsonNodeValue)
+
+// R2-3: allowGetters = true on a @JsonValue holder does not suppress reading the inner delegate's property.
+class WvHolderAllowGettersValued(
+    @field:JsonIgnoreProperties("attempts", allowGetters = true) val line: WvHolderLineValue,
+)

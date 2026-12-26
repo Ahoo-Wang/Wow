@@ -33,6 +33,8 @@ import tools.jackson.databind.SerializationContext
 import tools.jackson.databind.introspect.BeanPropertyDefinition
 import java.lang.reflect.Member
 import java.lang.reflect.Modifier
+import java.util.Collections
+import java.util.IdentityHashMap
 import kotlin.reflect.KMutableProperty
 import kotlin.reflect.KVisibility
 import kotlin.reflect.full.declaredMemberProperties
@@ -88,8 +90,9 @@ internal object UnheldEventMembers {
         val model = models.of(event, StateJson.mapper, StateJson.mapper)
         val writing = StateJson.mapper._serializationContext()
         val reading = StateJson.mapper._deserializationContext()
+        val direct = Collections.newSetFromMap(IdentityHashMap<Node.Object, Boolean>()).apply { addAll(model.objects) }
         return ReachedObjects.readBackIn(model).filter { it.readsProperties && !isPlatform(it.type.rawClass) }
-            .flatMap { owner -> Judged(writing, reading, owner).unheld() }
+            .flatMap { owner -> Judged(writing, reading, owner, owner in direct).unheld() }
             .map { (type, name, why) -> Found(label, type, name, why) }
             .plus(UnheldStateMembers.unheldOf(label, model, partly = true, warn))
             .distinctBy { it.type to it.name }
@@ -110,7 +113,8 @@ internal object UnheldEventMembers {
     private class Judged(
         writing: SerializationContext,
         private val reading: DeserializationContext,
-        val owner: Node.Object
+        val owner: Node.Object,
+        private val direct: Boolean,
     ) {
         private val type = owner.type
         private val writes = writing.introspectBeanDescription(type)
@@ -147,6 +151,7 @@ internal object UnheldEventMembers {
             val isRead = names.any { it in read }
             val excludedOrIgnoredType =
                 if (!isWritten) excludedOrIgnoredTypeWhy(member, ownDefinitions, names) else null
+            val holder = holderWhy(ownDefinitions, names, isWritten)
             return when {
                 isWritten && isRead -> partialWhy(
                     member,
@@ -155,10 +160,12 @@ internal object UnheldEventMembers {
                 )
                 unpairedAnyGetterName?.let { isAnyGetterOf(it, member.name, names) } == true -> Why.UNREAD
                 excludedOrIgnoredType != null -> resolveWithBridge(member, excludedOrIgnoredType)
+                !direct && holder != null -> holder
                 isRead -> null
-                else -> holderWhy(ownDefinitions, names, isWritten)
-                    // Lost only where a round trip shows it, if something may read it back (#10024, #10175).
-                    ?: ownWhy(member, ownDefinitions, names, isWritten)?.let { resolveWithBridge(member, it) }
+                else ->
+                    holder
+                        // Lost only where a round trip shows it, if something may read it back (#10024, #10175).
+                        ?: ownWhy(member, ownDefinitions, names, isWritten)?.let { resolveWithBridge(member, it) }
             }
         }
 

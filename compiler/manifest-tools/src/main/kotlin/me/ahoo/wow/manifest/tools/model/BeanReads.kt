@@ -46,6 +46,19 @@ internal fun hasAbstractDeserializer(settable: SettableBeanProperty?): Boolean =
     settable != null && !settable.hasValueTypeDeserializer() && settable.valueDeserializer is AbstractDeserializer
 
 /**
+ * Whether [raw] can read a JSON object: true for any non-bean deserializer (custom, converter, enum, etc.), or for a
+ * [BeanDeserializerBase] whose `ValueInstantiator` has a delegate, properties, or default creator; false when Jackson's
+ * bean deserializer only has scalar creators (or none) and therefore rejects `{ ... }`.
+ */
+internal fun canReadObject(raw: ValueDeserializer<*>?): Boolean {
+    val bean = raw as? BeanDeserializerBase ?: return true
+    val creators = bean.valueInstantiator ?: return false
+    return creators.canCreateUsingDelegate() ||
+        creators.canCreateFromObjectWith() ||
+        creators.canCreateUsingDefault()
+}
+
+/**
  * Whether [deserializer] reads an object property by property, as Jackson does with no delegating creator and a
  * creator of properties or none: a delegating creator, or one only of a scalar, reads the value whole.
  */

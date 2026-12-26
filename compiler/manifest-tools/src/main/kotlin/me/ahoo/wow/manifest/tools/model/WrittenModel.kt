@@ -436,7 +436,9 @@ internal sealed interface WrittenNode {
      * is true when a class-level `schemaOverrides` entry for [type] applies at this place (boxed container value
      * classes, unlike unboxed properties whose schema generator sees the held type). [written] is the value written in
      * its place: what the `@JsonValue` member gives, what a value class holds, or what the converter gives; null for a
-     * serializer or a deserializer of its own, which tells of none. [by] says who writes it.
+     * serializer or a deserializer of its own, which tells of none. [by] says who writes it. [canReadObject] is false
+     * when Jackson's deserializer for [type] is a bean deserializer whose `ValueInstantiator` has none of a delegate,
+     * properties, or default creator and therefore cannot read a JSON object back.
      */
     data class Declared(
         override val type: JavaType,
@@ -446,6 +448,7 @@ internal sealed interface WrittenNode {
         val honorsOwnOverride: Boolean = false,
         val written: Later? = null,
         val by: DeclaredBy = DeclaredBy.OWN,
+        val canReadObject: Boolean = true,
     ) : WrittenNode
 
     /**
