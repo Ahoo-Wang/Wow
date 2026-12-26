@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.manifest.tools;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonValue;
 import tools.jackson.core.JsonGenerator;
 import tools.jackson.core.JsonParser;
 import tools.jackson.databind.DeserializationContext;
@@ -49,6 +51,19 @@ public record JavaDeclaredRecord(String code, int count) {
         public Readable deserialize(JsonParser p, DeserializationContext ctxt) {
             String[] parts = p.getString().split(":");
             return new Readable(parts[0], Integer.parseInt(parts[1]));
+        }
+    }
+
+    /** Lossy Java record whose @JsonValue drops currency (#10389). */
+    public record LossyMoney(String currency, long cents) {
+        @JsonValue
+        public long wire() {
+            return cents;
+        }
+
+        @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+        public static LossyMoney of(long cents) {
+            return new LossyMoney("USD", cents);
         }
     }
 }

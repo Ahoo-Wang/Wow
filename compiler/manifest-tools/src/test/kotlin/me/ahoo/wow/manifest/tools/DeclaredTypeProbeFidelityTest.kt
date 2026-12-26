@@ -44,7 +44,13 @@ import tools.jackson.databind.annotation.JsonSerialize
 import tools.jackson.databind.ser.std.ToStringSerializer
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.text.SimpleDateFormat
+import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
+import java.util.Calendar
+import java.util.Date
 import java.util.Optional
 import java.util.TimeZone
 import java.util.concurrent.atomic.AtomicInteger
@@ -339,6 +345,149 @@ class DeclaredTypeProbeFidelityTest {
     class JavaRecordBadState(val id: String, val rec: JavaDeclaredRecord)
 
     class JavaRecordGoodState(val id: String, val rec: JavaDeclaredRecord.Readable)
+
+    class JavaRecordLossyMoneyState(val id: String, val money: JavaDeclaredRecord.LossyMoney)
+
+    class MinutesDurationWriter : ValueSerializer<Duration>() {
+        override fun serialize(value: Duration, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeNumber(value.toMinutes())
+        }
+    }
+
+    class MinutesDurationReader : ValueDeserializer<Duration>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): Duration =
+            Duration.ofMinutes(p.longValue)
+    }
+
+    class DateDayReader : ValueDeserializer<Date>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): Date =
+            SimpleDateFormat("yyyy-MM-dd").apply { timeZone = TimeZone.getTimeZone("UTC") }.parse(p.string)
+    }
+
+    class CalendarDayWriter : ValueSerializer<Calendar>() {
+        override fun serialize(value: Calendar, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeString(
+                SimpleDateFormat("yyyy-MM-dd").apply { timeZone = TimeZone.getTimeZone("UTC") }.format(value.time),
+            )
+        }
+    }
+
+    class CalendarDayReader : ValueDeserializer<Calendar>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): Calendar =
+            Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+                time = SimpleDateFormat("yyyy-MM-dd").apply { timeZone = TimeZone.getTimeZone("UTC") }.parse(p.string)
+            }
+    }
+
+    class CoarseTimeFormatsState(
+        val id: String,
+        @field:JsonFormat(pattern = "HH:mm")
+        val opensAt: LocalTime,
+        @field:JsonFormat(pattern = "yyyy-MM-dd", timezone = "UTC")
+        @param:JsonDeserialize(using = DateDayReader::class)
+        val bookedOn: Date,
+        @field:JsonFormat(pattern = "uuuu/MM/dd")
+        val localDay: LocalDate,
+        @field:JsonFormat(pattern = "uuuu-MM-dd HH:mm", timezone = "UTC")
+        val happenedAt: Instant,
+        @get:JsonSerialize(using = MinutesDurationWriter::class)
+        @param:JsonDeserialize(using = MinutesDurationReader::class)
+        val timeout: Duration,
+        @get:JsonSerialize(using = CalendarDayWriter::class)
+        @param:JsonDeserialize(using = CalendarDayReader::class)
+        val calDay: Calendar,
+    )
+
+    class ConstTimeWriter : ValueSerializer<LocalTime>() {
+        override fun serialize(value: LocalTime, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeString("00:00")
+        }
+    }
+
+    class ConstTimeReader : ValueDeserializer<LocalTime>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): LocalTime = LocalTime.parse(p.string)
+    }
+
+    class ConstTimeState(
+        val id: String,
+        @get:JsonSerialize(using = ConstTimeWriter::class)
+        @param:JsonDeserialize(using = ConstTimeReader::class)
+        val opensAt: LocalTime,
+    )
+
+    class PlainParamOpaque(raw: String) {
+        private val stored = raw
+        fun wire(): String = stored
+    }
+
+    class PlainParamOpaqueWriter : ValueSerializer<PlainParamOpaque>() {
+        override fun serialize(value: PlainParamOpaque, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeString(value.wire())
+        }
+    }
+
+    class PlainParamOpaqueReader : ValueDeserializer<PlainParamOpaque>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): PlainParamOpaque =
+            PlainParamOpaque(p.string)
+    }
+
+    class PlainParamOpaquePropertyState(
+        val id: String,
+        @get:JsonSerialize(using = PlainParamOpaqueWriter::class)
+        @param:JsonDeserialize(using = PlainParamOpaqueReader::class)
+        val tag: PlainParamOpaque,
+    )
+
+    class PlainParamConstWriter : ValueSerializer<PlainParamOpaque>() {
+        override fun serialize(value: PlainParamOpaque, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeString("CONST")
+        }
+    }
+
+    class PlainParamConstPropertyState(
+        val id: String,
+        @get:JsonSerialize(using = PlainParamConstWriter::class)
+        @param:JsonDeserialize(using = PlainParamOpaqueReader::class)
+        val tag: PlainParamOpaque,
+    )
+
+    class IgnoredParamHolder(@Suppress("UNUSED_PARAMETER") raw: String) {
+        val raw: String = "fixed"
+        private val token: Int = COUNTER.incrementAndGet()
+        override fun equals(other: Any?): Boolean = other is IgnoredParamHolder && other.token == token
+        override fun hashCode(): Int = token
+    }
+
+    class IgnoredParamWriter : ValueSerializer<IgnoredParamHolder>() {
+        override fun serialize(value: IgnoredParamHolder, gen: JsonGenerator, ctxt: SerializationContext) {
+            gen.writeString(value.raw)
+        }
+    }
+
+    class IgnoredParamReader : ValueDeserializer<IgnoredParamHolder>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): IgnoredParamHolder =
+            IgnoredParamHolder(p.string)
+    }
+
+    class IgnoredParamPropertyState(
+        val id: String,
+        @get:JsonSerialize(using = IgnoredParamWriter::class)
+        @param:JsonDeserialize(using = IgnoredParamReader::class)
+        val held: IgnoredParamHolder,
+    )
+
+    class NestedPlainParamValue(val inner: PlainParamOpaque) {
+        @JsonValue
+        fun wire(): String = inner.wire()
+
+        companion object {
+            @JvmStatic
+            @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+            fun of(raw: String): NestedPlainParamValue = NestedPlainParamValue(PlainParamOpaque(raw))
+        }
+    }
+
+    class NestedPlainParamState(val id: String, val nested: NestedPlainParamValue)
 
     class LateinitOwnerState(
         val id: String,
@@ -816,6 +965,13 @@ class DeclaredTypeProbeFidelityTest {
         ).complete(stateFragment(JavaRecordGoodState::class.java)).defs.assert().isNotEmpty()
         warnings.assert().isEmpty()
 
+        assertThrows<IllegalStateException> {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf(JavaDeclaredRecord.LossyMoney::class.java.name to """{"type":"integer","format":"int64"}"""),
+            ).complete(stateFragment(JavaRecordLossyMoneyState::class.java))
+        }.message.assert().contains("does not preserve member currency")
+
         SchemaIntrospector(
             javaClass.classLoader,
             mapOf("${LateinitOwnerState::class.java.name}#tag" to stringSchema),
@@ -849,6 +1005,61 @@ class DeclaredTypeProbeFidelityTest {
             warnings::add,
         ).complete(stateFragment(UndecidedMemberShapesState::class.java)).defs.assert().isNotEmpty()
         warnings.assert().isEmpty()
+    }
+
+    @Test
+    fun `coarse time formats and plain-parameter opaque classes pass while constant time writers refuse and unconfirmed opaque writers warn`() {
+        val warnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(
+                "${CoarseTimeFormatsState::class.java.name}#opensAt" to stringSchema,
+                "${CoarseTimeFormatsState::class.java.name}#bookedOn" to stringSchema,
+                "${CoarseTimeFormatsState::class.java.name}#localDay" to stringSchema,
+                "${CoarseTimeFormatsState::class.java.name}#happenedAt" to stringSchema,
+                "${CoarseTimeFormatsState::class.java.name}#timeout" to """{"type":"integer","format":"int64"}""",
+                "${CoarseTimeFormatsState::class.java.name}#calDay" to stringSchema,
+            ),
+            WrittenModels(),
+            warnings::add,
+        ).complete(stateFragment(CoarseTimeFormatsState::class.java)).defs.assert().isNotEmpty()
+        warnings.assert().isEmpty()
+
+        assertThrows<IllegalStateException> {
+            SchemaIntrospector(
+                javaClass.classLoader,
+                mapOf("${ConstTimeState::class.java.name}#opensAt" to stringSchema),
+            ).complete(stateFragment(ConstTimeState::class.java))
+        }.message.assert().contains("read back a different value than it wrote")
+
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf("${PlainParamOpaquePropertyState::class.java.name}#tag" to stringSchema),
+            WrittenModels(),
+            warnings::add,
+        ).complete(stateFragment(PlainParamOpaquePropertyState::class.java)).defs.assert().isNotEmpty()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf(NestedPlainParamValue::class.java.name to stringSchema),
+            WrittenModels(),
+            warnings::add,
+        ).complete(stateFragment(NestedPlainParamState::class.java)).defs.assert().isNotEmpty()
+        warnings.assert().isEmpty()
+
+        val unconfirmedWarnings = mutableListOf<String>()
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf("${PlainParamConstPropertyState::class.java.name}#tag" to stringSchema),
+            WrittenModels(),
+            unconfirmedWarnings::add,
+        ).complete(stateFragment(PlainParamConstPropertyState::class.java))
+        SchemaIntrospector(
+            javaClass.classLoader,
+            mapOf("${IgnoredParamPropertyState::class.java.name}#held" to stringSchema),
+            WrittenModels(),
+            unconfirmedWarnings::add,
+        ).complete(stateFragment(IgnoredParamPropertyState::class.java))
+        unconfirmedWarnings.assert().hasSize(2)
     }
 
     @Test

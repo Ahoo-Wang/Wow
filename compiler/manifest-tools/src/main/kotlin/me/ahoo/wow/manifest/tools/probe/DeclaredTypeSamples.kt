@@ -22,9 +22,8 @@ import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.JavaType
 import tools.jackson.databind.annotation.JsonDeserialize
 import tools.jackson.databind.introspect.AnnotatedMember
+import java.lang.reflect.Constructor
 import java.lang.reflect.Modifier
-import java.math.BigDecimal
-import java.math.BigInteger
 import java.util.Optional
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.reflect.KFunction
@@ -42,33 +41,6 @@ import java.lang.reflect.Array as JvmArray
  */
 internal object DeclaredTypeSamples {
     private const val MAX_SAMPLE_DEPTH = 4
-    private const val PROBE_TEXT = "wowprobe1"
-    private const val PROBE_TEXT_ALT = "wowprobe2"
-    private const val PROBE_NUMBER = 23
-    private const val PROBE_NUMBER_ALT = 24
-
-    private val CLEAN_SCALARS: Map<Class<*>, Pair<Any, Any>> = mapOf(
-        String::class.java to (PROBE_TEXT to PROBE_TEXT_ALT),
-        Any::class.java to (PROBE_TEXT to PROBE_TEXT_ALT),
-        Int::class.javaPrimitiveType!! to (PROBE_NUMBER to PROBE_NUMBER_ALT),
-        Int::class.javaObjectType to (PROBE_NUMBER to PROBE_NUMBER_ALT),
-        Long::class.javaPrimitiveType!! to (PROBE_NUMBER.toLong() to PROBE_NUMBER_ALT.toLong()),
-        Long::class.javaObjectType to (PROBE_NUMBER.toLong() to PROBE_NUMBER_ALT.toLong()),
-        Double::class.javaPrimitiveType!! to (PROBE_NUMBER.toDouble() to PROBE_NUMBER_ALT.toDouble()),
-        Double::class.javaObjectType to (PROBE_NUMBER.toDouble() to PROBE_NUMBER_ALT.toDouble()),
-        Float::class.javaPrimitiveType!! to (PROBE_NUMBER.toFloat() to PROBE_NUMBER_ALT.toFloat()),
-        Float::class.javaObjectType to (PROBE_NUMBER.toFloat() to PROBE_NUMBER_ALT.toFloat()),
-        Short::class.javaPrimitiveType!! to (PROBE_NUMBER.toShort() to PROBE_NUMBER_ALT.toShort()),
-        Short::class.javaObjectType to (PROBE_NUMBER.toShort() to PROBE_NUMBER_ALT.toShort()),
-        Byte::class.javaPrimitiveType!! to (PROBE_NUMBER.toByte() to PROBE_NUMBER_ALT.toByte()),
-        Byte::class.javaObjectType to (PROBE_NUMBER.toByte() to PROBE_NUMBER_ALT.toByte()),
-        BigDecimal::class.java to (BigDecimal(PROBE_NUMBER) to BigDecimal(PROBE_NUMBER_ALT)),
-        BigInteger::class.java to (BigInteger.valueOf(PROBE_NUMBER.toLong()) to BigInteger.valueOf(PROBE_NUMBER_ALT.toLong())),
-        Boolean::class.javaPrimitiveType!! to (true to false),
-        Boolean::class.javaObjectType to (true to false),
-        Char::class.javaPrimitiveType!! to ('a' to 'b'),
-        Char::class.javaObjectType to ('a' to 'b'),
-    )
 
     data class Sample(val value: Any, val trusted: Boolean)
 
@@ -210,20 +182,9 @@ internal object DeclaredTypeSamples {
         val distinct = if (isContainerOrReference(propType.rawClass)) {
             null
         } else {
-            distinctCleanScalar(propType.rawClass, current)
+            DeclaredTypeFidelity.distinctCleanScalar(propType.rawClass, current)
         }
         return distinct?.let { Sample(it, trusted = true) } ?: candidate
-    }
-
-    /** Separator-free scalar distinct from [current] (never emits hyphenated `"-wow-probe"` text). */
-    fun distinctCleanScalar(raw: Class<*>, current: Any?): Any? {
-        if (raw.isEnum) {
-            return raw.enumConstants?.firstOrNull { !StateSnapshotProbe.valuesEqual(it, current) }
-        }
-        CLEAN_SCALARS[raw]?.let { (first, second) ->
-            return if (StateSnapshotProbe.valuesEqual(first, current)) second else first
-        }
-        return attempt { ProbeScalars.distinct(raw, current) }
     }
 
     fun isUnpopulated(value: Any?): Boolean = when (value) {
@@ -238,7 +199,7 @@ internal object DeclaredTypeSamples {
     private fun sampleLeaf(raw: Class<*>): Any? {
         if (raw.isEnum) return raw.enumConstants?.firstOrNull()
         return attempt { raw.kotlin.objectInstance }
-            ?: CLEAN_SCALARS[raw]?.first
+            ?: DeclaredTypeFidelity.cleanScalar(raw, alt = false)
             ?: ProbeScalars.distinct(raw, null)
     }
 
@@ -483,13 +444,18 @@ internal object DeclaredTypeSamples {
         return Sample(instance, trusted = isPublic && hasNoNullReferenceFields(instance))
     }
 
+    fun javaPublicCtors(raw: Class<*>): List<Constructor<*>> =
+        if (raw.isAnnotationPresent(Metadata::class.java) || UnheldStateMembers.isPlatform(raw)) {
+            emptyList()
+        } else {
+            raw.declaredConstructors
+                .filter { !it.isSynthetic && Modifier.isPublic(it.modifiers) && it.parameterCount > 0 }
+                .sortedByDescending { it.parameterCount }
+        }
+
     private fun sampleJavaParameterized(type: JavaType, raw: Class<*>, depth: Int): Sample? {
-        if (raw.isAnnotationPresent(Metadata::class.java)) return null
         val tf = StateJson.mapper.typeFactory
-        val ctors = raw.declaredConstructors
-            .filter { !it.isSynthetic && Modifier.isPublic(it.modifiers) && it.parameterCount > 0 }
-            .sortedByDescending { it.parameterCount }
-        for (ctor in ctors) {
+        for (ctor in javaPublicCtors(raw)) {
             val samples = ctor.genericParameterTypes.map { pt ->
                 sample(tf.resolveMemberType(pt, type.bindings), depth + 1) ?: return@map null
             }
