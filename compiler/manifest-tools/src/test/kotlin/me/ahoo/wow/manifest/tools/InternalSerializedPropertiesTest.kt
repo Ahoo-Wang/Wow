@@ -480,7 +480,7 @@ class InternalSerializedPropertiesTest {
             it.contains("InvoiceOpened#eventFlag (internal val)") && it.contains("eventFlag$")
         }
 
-        val anyGetterWarnings = introspectWarnings(commandFragment(AnyGetterCommand::class.java))
+        val anyGetterWarnings = introspectWarnings(routeFragment(response = AnyGetterCommand::class.java))
         anyGetterWarnings.assert().anyMatch {
             it.contains("AnyGetterNested#mapEntryFlag") && it.contains("mapEntryFlag$")
         }

@@ -147,13 +147,13 @@ class UnheldEventMembersTest {
     /** Accepted: ignored mutable backing map held through `@JsonAnyGetter` and `@JsonAnySetter`. */
     class OpenAnyEvent(val level: Int) {
         @JsonIgnore
-        private var extra = LinkedHashMap<String, String>()
+        private var extra = LinkedHashMap<String, Any?>()
 
         @JsonAnyGetter
-        fun extra(): Map<String, String> = extra
+        fun extra(): Map<String, Any?> = extra
 
         @JsonAnySetter
-        fun putExtra(key: String, value: String) {
+        fun putExtra(key: String, value: Any?) {
             extra[key] = value
         }
     }

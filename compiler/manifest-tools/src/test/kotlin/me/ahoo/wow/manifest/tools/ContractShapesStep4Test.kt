@@ -164,13 +164,13 @@ class S4UnpairedAnyGetterComputed(val id: String) {
 }
 
 class S4PairedAnyGetter(val id: String) {
-    private val map = linkedMapOf<String, Int>()
+    private val map = linkedMapOf<String, Any?>()
 
     @JsonAnyGetter
-    fun extra(): Map<String, Int> = map
+    fun extra(): Map<String, Any?> = map
 
     @JsonAnySetter
-    fun put(key: String, value: Int) {
+    fun put(key: String, value: Any?) {
         map[key] = value
     }
 }

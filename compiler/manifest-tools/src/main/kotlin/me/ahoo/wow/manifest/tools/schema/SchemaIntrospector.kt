@@ -24,6 +24,7 @@ import me.ahoo.wow.manifest.tools.generate.DeclaredSchemas
 import me.ahoo.wow.manifest.tools.generate.GenerationInputs
 import me.ahoo.wow.manifest.tools.generate.ModelSchemaGenerator
 import me.ahoo.wow.manifest.tools.model.WrittenModels
+import me.ahoo.wow.manifest.tools.probe.AnySetterValues
 import me.ahoo.wow.manifest.tools.probe.DashNamedProperties
 import me.ahoo.wow.manifest.tools.probe.InternalSerializedProperties
 import me.ahoo.wow.manifest.tools.probe.PassedOverNames
@@ -166,6 +167,9 @@ internal class SchemaIntrospector(
             declared = declaredOverrides.keys,
             models = models,
         )
+        // An any-setter whose value type the Manifest does not describe, so a lost field or precision loss would go
+        // unseen (#11115). Runs after structural round-trip checks so broken shapes keep their own error message.
+        AnySetterValues.refuse(fragment, types, models)
         WrittenTypeIdParity.require(normalized, defs, declaredOverrides.keys, models, ::loadOrNull)
         val indexedDefs = (defs + queryIndexes(normalized, generated.propertyIndexes, defs)).toSortedMap()
         return withFingerprints(normalized, defs).copyWith(defs = indexedDefs)
