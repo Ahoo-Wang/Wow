@@ -61,6 +61,10 @@ internal class FormerMemberEntries(
      * parking it ran from, and the ledger gives the merged parking a distinct failure time (#8988). The worker is told
      * of every entry taken, so it holds the aggregate's later commits at once, as a rejection receipt's park does
      * (#7456).
+     *
+     * An entry that parks nothing is not taken over: what an operator skipped for a member alone, the others may still
+     * have to handle, and [subscription] reads from the lowest of their checkpoints ([takenOverBy]). It is taken off
+     * once [subscription]'s own checkpoint is past it ([collectRemains]).
      */
     suspend fun adopt(
         subscription: Subscription,
@@ -82,7 +86,9 @@ internal class FormerMemberEntries(
             var after: DueCursor? = null
             do {
                 val page = ledger.due(memberId, partitions, ParkedAggregate.NEVER, after)
-                page.forEach { entry ->
+                val (parked, remains) = page.partition { it.parked }
+                remains.forEach { entries.collectRemains(it, workerOf(it.partition), clock.millis()) }
+                parked.forEach { entry ->
                     if (adoptEntry(subscription, memberId, entry, workerOf)) {
                         count++
                     }
@@ -138,11 +144,16 @@ internal class FormerMemberEntries(
  * adopted again after [subscription] resolved it would read as a late record of the parking resolved, and the ops
  * context would go on showing it resolved while it stands (#11187). One never retried waits its first backoff from
  * now.
+ *
+ * What an operator skipped of the aggregate for the member stays behind: [subscription] handles for every member, and
+ * starts from the lowest of their checkpoints, so passing over it would drop what another member has not handled. The
+ * member may handle it again then, as it did each time it started below it before the range was kept.
  */
 internal fun ParkedAggregate.takenOverBy(subscription: SubscriptionId, clock: Clock): ParkedAggregate = copyWith(
     subscription = subscription,
     parkingId = GlobalIdGenerator.UUID_V7.next(),
     failedAt = maxOf(clock.millis(), failedAt + 1),
+    skipped = null,
 )
 
 /** Whether [this] carries any operator state that could conflict with a standing shared entry on adoption. */

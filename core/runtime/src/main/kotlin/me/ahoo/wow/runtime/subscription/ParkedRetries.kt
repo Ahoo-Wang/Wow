@@ -55,6 +55,10 @@ import java.util.concurrent.ConcurrentHashMap
  *   then, or until an operator changes it. Its worker is told first that it is parked; one whose worker is not here to
  *   be told stays unscheduled, for the next scan to tell.
  *
+ * An entry that parks nothing ([ParkedAggregate.parked]) is none of these, whatever its next attempt says: it is
+ * neither run nor scheduled, nor is a worker told of it. What it keeps is taken off once it is of no more use
+ * ([collectRemains]).
+ *
  * **Bounds.** A worker runs at most its in-flight bound (`maxInFlight`) of parked entries at once, a retry, a
  * requested retry or a skip each holding one of its retry permits ([SubscriptionWorker.retryPermits]) from before
  * anything is claimed or read until it ends. These are apart from the permits its live entries hold, so a backlog of
@@ -69,7 +73,8 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * An entry whose aggregate has events before it still to be handled ([SubscriptionWorker.hasHandledTo]: an import from
  * 9.x, or a restart below it, whose backlog comes first) is left as read as well, its retry asked for or due: the first
- * scan after they are handled starts it (#10759).
+ * scan after they are handled starts it (#10759). So is a skip asked for before its worker read up to it
+ * ([ParkedPlaces.hasReadTo]), which could not tell yet what the parking holds back (#10763).
  *
  * Leases, claims, takes and schedules apply only to the entry as read ([ParkedAggregate.revision]), and a count only
  * to the lease it was given, which it takes off. So when an owner hands a partition off while it retries, the next
@@ -103,11 +108,15 @@ internal class ParkedRetries(
      * entries of a page that run and once for those to tell their workers of, paused ones included; schedules the
      * others. An entry's retry spec is its subscription's
      * ([ParkedRetryOptions.specOf]), and its notices are of its subscription's context.
+     *
+     * What remains of an entry that parks nothing counts for the partition the entry names, whose worker [workerIn]
+     * gives, wherever the aggregate's later entries are by now.
      */
     suspend fun scan(
         scope: CoroutineScope,
         subscriptions: Collection<SubscriptionId>,
         partitions: Set<Int>,
+        workerIn: (entry: ParkedAggregate) -> SubscriptionWorker? = { null },
         workersOf: suspend (entries: List<ParkedAggregate>) -> List<SubscriptionWorker?>,
     ) {
         if (partitions.isEmpty() || subscriptions.isEmpty()) {
@@ -121,7 +130,7 @@ internal class ParkedRetries(
                 // A park the page gives is dropped where the worker resolved the aggregate since the read (#9781).
                 val page = marks.reading { mark ->
                     val page = ledger.due(subscription, partitions, now, after)
-                    val (run, rest) = page.partition { runsNow(it, now) }
+                    val (run, rest) = page.filter { it.parked }.partition { runsNow(it, now) }
                     if (run.isNotEmpty()) {
                         run.zip(workersOf(run)).forEach { (entry, worker) -> runDue(scope, worker, entry, mark) }
                     }
@@ -140,8 +149,20 @@ internal class ParkedRetries(
                     }
                     page
                 }
+                collectRemains(page, workerIn, now)
                 after = page.lastOrNull()?.let(DueCursor::of)
             } while (page.size == FailureLedger.DEFAULT_PAGE)
+        }
+    }
+
+    /** Takes off what the entries of [page] that park nothing keep past its use, each by its worker ([workerIn]). */
+    private suspend fun collectRemains(
+        page: List<ParkedAggregate>,
+        workerIn: (entry: ParkedAggregate) -> SubscriptionWorker?,
+        now: Long,
+    ) {
+        for (entry in page) {
+            if (!entry.parked) entries.collectRemains(entry, workerIn(entry), now)
         }
     }
 
@@ -244,9 +265,10 @@ internal class ParkedRetries(
     }
 
     private suspend fun skip(worker: SubscriptionWorker, entry: ParkedAggregate) {
-        // Its resolve settles the request, naming the parking read (#8949, #8988). A retry of it running here, or the
-        // partition stopped here, leaves the skip to a scan once the claim lapses: of this owner, or of the next.
-        if (claim(entry)) {
+        // The skip settles the request, naming the parking read (#8949, #8988). A retry of it running here, or the
+        // partition stopped here, leaves it to a scan once the claim lapses: of this owner, or of the next. Not claimed
+        // before the worker can run it, so the first scan once it can does (#10763).
+        if (worker.places.hasReadTo(entry) && claim(entry)) {
             worker.skip(entry.ref, entry.parkingId)
         }
     }

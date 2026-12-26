@@ -135,6 +135,9 @@ internal class AggregateLanes<I : Any>(
     /** Called under [monitor]: whether [ref] has a lane, an item of it queued or running. */
     fun busyLocked(ref: AggregateRef): Boolean = ref in active
 
+    /** Called under [monitor]: the items queued in [ref]'s lane, to change in place; null when it has none. */
+    fun itemsLocked(ref: AggregateRef): ArrayDeque<I>? = active[ref]?.items
+
     /** Completes the wake or spawn returned by [enqueueLocked]; must be called OUTSIDE [monitor]. */
     @Suppress("UNCHECKED_CAST")
     fun dispatch(action: Any?) {

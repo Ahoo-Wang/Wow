@@ -43,6 +43,7 @@ import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.runtime.subscription.cart
+import me.ahoo.wow.runtime.subscription.endsParking
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.runtime.subscription.testOptions
@@ -80,7 +81,7 @@ class LedgerCommandsTest {
     private inner class ScanningLedger(private val inner: FailureLedger) : FailureLedger by inner {
         override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean =
             inner.replace(before, after).also { ok ->
-                val resolved = ok && before != null && after == null
+                val resolved = ok && endsParking(before, after)
                 if (resolved && scanOnResolve.get()) publisher.scan()
             }
     }

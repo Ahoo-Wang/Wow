@@ -22,6 +22,7 @@ import kotlinx.coroutines.launch
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.runtime.subscription.AggregateLanes.Lane
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.SkippedRange
 
 /**
  * Coordinates parked-aggregate lifecycle on a [SubscriptionWorker]: parking failures, external parkings, operator
@@ -117,20 +118,27 @@ internal class WorkerParkCoordinator(private val worker: SubscriptionWorker) {
         val (entry, changed) = worker.writes.park(sourced, failure, fromVersion)
         if (changed) tellParked(entry)
         // As a restart reads it back from the ledger: an undecodable message parks from the first version.
-        synchronized(worker) { worker.parking.park(entry.ref, worker.source.ordinalOf(entry), entry) }
+        synchronized(worker) {
+            worker.parking.park(entry.ref, worker.source.ordinalOf(entry), entry)
+            worker.parking.discard(entry.ref, entry.skipped)
+            // It completes now, and only the parking knows of it: a skip discards it too, parked from an earlier one.
+            worker.parking.heldAt(entry.ref, sourced.position.sequence, told = true)
+        }
         worker.hops.parked(sourced, failure)
     }
 
     /**
      * Records an [entry] already parked in the ledger by another path (a cross-context rejection receipt, #7456), so
-     * later live entries of [entry]'s aggregate are held back until it is retried or skipped.
+     * later live entries of [entry]'s aggregate are held back until it is retried or skipped. What was skipped of it is
+     * passed over, whether or not it is parked ([ParkStates.discard]).
      */
     fun parkedExternally(entry: ParkedAggregate, mark: Long) {
         if (worker.source.ofAnotherIncarnation(entry)) {
             return
         }
         synchronized(worker) {
-            if (worker.marks.resolvedSince(entry, mark)) return
+            if (entry.partition == worker.partition) worker.parking.discard(entry.ref, entry.skipped)
+            if (!entry.parked || worker.marks.resolvedSince(entry, mark)) return
             worker.parking.park(entry.ref, worker.source.ordinalOf(entry), entry)
         }
     }
@@ -273,10 +281,15 @@ internal class WorkerParkCoordinator(private val worker: SubscriptionWorker) {
      * The ledger parks an aggregate no more, though [holder] holds it back here: its parking was resolved behind this
      * worker. Parks it there again ([ParkWrites.putBack]), so what it holds back stays parked and the checkpoint goes
      * on, however long its retry takes: the one that runs, or else a replay the next check starts
-     * ([replayResolvedElsewhere]). Whoever took the parking off, since the ledger does not say: a late retry handled
-     * what the ledger was told of, and a late skip was asked to discard it, but nobody did either behind an entry
-     * deleted by hand. One that can only be skipped is cleared, and what waits for the ledger is handled as it comes;
-     * so is one that a skip of this worker took, whose answer was lost, and what was taken by then is discarded (#10877).
+     * ([replayResolvedElsewhere]). It is replayed whether a late retry took the parking off, which handled what the
+     * ledger was told of, or a hand that deleted the entry, behind which nobody did: the ledger does not tell the two
+     * apart. One that can only be skipped is cleared, and what waits for the ledger is handled as it comes.
+     *
+     * A skip does say so there ([ParkedPlaces.skipOf]), be it this worker's own, whose answer was lost (#10877), or a
+     * late one of an owner before: its parking is cleared, what it discarded completes, and what waits past that is
+     * handled as it comes. Where this worker told the ledger of more than that owner held back, the aggregate is parked
+     * from the first entry the skip did not discard, and replayed from there. A retry that runs from the parking goes
+     * on: it settles the aggregate as it ends.
      *
      * Returns the entry stored, null when it is not: another parking of the aggregate stands in the ledger or here by now,
      * or the partition stops here, whose next owner reads on from the checkpoint.
@@ -292,14 +305,21 @@ internal class WorkerParkCoordinator(private val worker: SubscriptionWorker) {
         synchronized(worker) {
             if (worker.abandoned || !worker.parking.puttingBack(holder, put)) return null
         }
-        if (holder.entry.skipOnly || holder.skippedThrough != null) {
-            clear(holder)
-            return null
-        }
         var entry: ParkedAggregate? = null
         try {
-            entry = worker.writes.putBack(holder.entry, once)
-            entry?.let { synchronized(worker) { worker.parking.putBack(holder, it) } }
+            val skip = if (holder.retrying) null else skipOf(holder.entry, once)
+            val from = if (skip == null) holder.entry else skip.rest
+            if (from == null || from.skipOnly) {
+                clear(holder, skip?.range)
+            } else {
+                entry = worker.writes.putBack(from, once)
+                entry?.let {
+                    synchronized(worker) {
+                        worker.parking.putBack(holder, it)
+                        worker.parking.discard(it.ref, it.skipped)
+                    }
+                }
+            }
         } finally {
             // However it ended: a retry that runs from it waits for the answer.
             put.complete(entry)
@@ -307,16 +327,43 @@ internal class WorkerParkCoordinator(private val worker: SubscriptionWorker) {
         return entry
     }
 
-    /** Clears [holder]'s parking, gone from the ledger, which can only be skipped, or was ([ParkStates.skipped]). */
-    private fun clear(holder: ParkStates.Held) {
+    /**
+     * Whether nothing holds [ref] back here, asked of an aggregate the ledger parks no more, before what it keeps of a
+     * skip is taken off ([collectRemains]). It alone says that a skip took a parking this worker still holds, the
+     * answer lost (#10877): that parking is settled here first ([putBack]), or it would be replayed once nothing says
+     * so. One resolved otherwise is left to its replay, and a retry or a skip that runs to its end.
+     */
+    suspend fun settleSkipped(ref: AggregateRef): Boolean {
+        val held = synchronized(worker) {
+            if (!worker.parking.tracks(ref)) return true
+            worker.parking.heldOf(ref)
+        } ?: return false
+        if (worker.places.skipOf(held.entry) == null) return false
+        putBack(held, once = true)
+        return synchronized(worker) { !worker.parking.tracks(ref) }
+    }
+
+    /** What the ledger says of a skip that took [parked] off ([ParkedPlaces.skipOf]), asked [once] as [putBack] is. */
+    private suspend fun skipOf(parked: ParkedAggregate, once: Boolean): ParkedPlaces.Skipped? {
+        if (once) return worker.places.skipOf(parked)
+        val what = "read what was skipped of ${parked.ref} for ${worker.subscription.id}"
+        return retryForever(worker.options.readRetry, { what }) { worker.places.skipOf(parked) }
+    }
+
+    /**
+     * Clears [holder]'s parking, gone from the ledger, which can only be skipped, or which a skip took that discarded
+     * [skipped], null for none ([putBack]).
+     */
+    private fun clear(holder: ParkStates.Held, skipped: SkippedRange?) {
         var dispatchAction: Any? = null
         synchronized(worker) {
             if (!worker.parking.cleared(holder)) return
-            dispatchAction = worker.heldEntries.releaseLocked(holder.ref, holder.skippedThrough)
+            worker.parking.discard(holder.ref, skipped)
+            dispatchAction = worker.heldEntries.releaseLocked(holder.ref, skipped?.through)
         }
         worker.queued.dispatch(dispatchAction)
-        val why = if (holder.skippedThrough != null) {
-            "a skip whose answer was lost took it. It is not replayed"
+        val why = if (skipped != null) {
+            "a skip took it, whose answer did not come here. It is not replayed"
         } else {
             "resolved elsewhere. It is not replayed, since it can only be skipped"
         }
@@ -327,7 +374,7 @@ internal class WorkerParkCoordinator(private val worker: SubscriptionWorker) {
         }
     }
 
-    /** Resolves [ref]'s ledger entry without handling what was skipped. */
+    /** Ends [ref]'s parking without handling what it held back ([ParkedSkipRun]). */
     suspend fun skip(ref: AggregateRef, parkingId: String? = null): Boolean {
         var dispatchAction: Any? = null
         val result = synchronized(worker) {

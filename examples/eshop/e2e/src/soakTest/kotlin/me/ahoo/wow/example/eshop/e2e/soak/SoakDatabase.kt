@@ -58,10 +58,13 @@ class SoakDatabase(private val connection: Connection, val context: String) {
     /** The lease group of the access walk of [aggregate], one partition, as [leases] keys it: `service|group`. */
     fun walkLeaseGroup(aggregate: String): String = "eshop-$context-service|eshop-$context#access-walk/$aggregate"
 
-    /** The parked entries, keyed by subscription and aggregate. */
+    /**
+     * The parked entries, keyed by subscription and aggregate: not those that park nothing any more and only keep what
+     * an operator skipped, until the checkpoint is past it.
+     */
     fun parked(): Map<String, Map<String, Any?>> = query(
         "SELECT subscription, context, aggregate, tenant_id, aggregate_id, from_version, reason, failed_at " +
-            "FROM wow_failure_ledger",
+            "FROM wow_failure_ledger WHERE parked",
     ) { row ->
         val key = "${row.getString(1)}|${row.getString(2)}.${row.getString(3)}|${row.getString(5)}"
         key to linkedMapOf<String, Any?>(

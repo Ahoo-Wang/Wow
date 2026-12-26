@@ -19,6 +19,7 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.runtime.subscription.AggregateLanes.Lane
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.ledger.SkippedRange
 import me.ahoo.wow.spi.ledger.tokenInPartition
 
 /**
@@ -27,6 +28,9 @@ import me.ahoo.wow.spi.ledger.tokenInPartition
  * ([RetryWalk]), does what the subscription does after them ([Subscription.afterRetry]), and resolves the ledger entry,
  * or parks the aggregate again from the entry that still fails. The park state is the worker's ([parking]), read and
  * changed under the worker's monitor ([lock]), as the worker's own paths do.
+ *
+ * What an operator skipped of the aggregate before ([ParkedAggregate.skipped]) it passes over as it reads, and leaves
+ * in the ledger as it ends (#10763): a parking may stand below it, since a rejection of an earlier version comes late.
  *
  * An automatic retry ([LaneItem.Retry.leasedUntil]) is counted in the ledger just before its handler first runs, the
  * partition's pause and throttle passed and, for a sink's, room for its record had ([RecordBudget]), not when it is
@@ -54,6 +58,8 @@ internal class ParkedRetryRun(
     private val rememberRetried: (AggregateRef, Long) -> Unit,
     /** What the worker holds back, released when a retry's parking is gone that the worker did not hold (#10760). */
     private val heldEntries: HeldEntries,
+    /** What a skip left of a parking the ledger holds no more (#10877). */
+    private val places: ParkedPlaces,
     private val parking: ParkStates,
     private val lock: Any,
 ) {
@@ -139,6 +145,9 @@ internal class ParkedRetryRun(
         /** The ordinal of the parking it started from. */
         var startOrdinal: Long = 0
 
+        /** What an operator skipped of the aggregate before, which it passes over; null for nothing. */
+        var skipped: SkippedRange? = null
+
         /** The last entry it handled, when that entry ended unrecorded (nothing written to the log). */
         var unrecorded: SourcedEntry? = null
 
@@ -220,13 +229,25 @@ internal class ParkedRetryRun(
         }
 
         /**
-         * Handles [entry], or passes over one the subscription does not take. After an unrecorded entry, waits for the
-         * stored checkpoint to pass it and moves the parked position past it before running the next entry, so a crash
-         * before or after resolve cannot replay it behind a later commit (#7816, #8967); its handler ran, so the retry
-         * is counted by then. Stops the walk with a [LeaseLostException] when the handler may not run ([starts]).
+         * Whether an operator [skipped] [entry]. Not the entry it is parked from: that one failed since, and the retry
+         * was asked of it.
+         */
+        private fun passesSkipped(entry: SourcedEntry): Boolean {
+            val range = skipped ?: return false
+            val ordinal = source.ordinalOf(entry)
+            return ordinal != startOrdinal && range.covers(ordinal, entry.position.sequence)
+        }
+
+        /**
+         * Handles [entry], or passes over one the subscription does not take, or an operator skipped. After an
+         * unrecorded entry, waits for the stored checkpoint to pass it and moves the parked position past it before
+         * running the next entry, so a crash before or after resolve cannot replay it behind a later commit (#7816,
+         * #8967); its handler ran, so the retry is counted by then. Stops the walk with a [LeaseLostException] when the
+         * handler may not run ([starts]).
          */
         suspend fun step(entry: SourcedEntry): Throwable? {
             last = entry
+            if (passesSkipped(entry)) return null
             if (!subscription.takes(entry.stream) || passesOver(entry)) {
                 hops.signal(entry, Result.success(HandledEntry.NOTHING))
                 return null
@@ -297,44 +318,57 @@ internal class ParkedRetryRun(
      * item names a parking ([LaneItem.Retry.parkingId]), a disappeared or replaced entry finishes the item with
      * [RetryOutcome.NOT_PARKED] or [RetryOutcome.STALE] (#8996). An unnamed run picks up any newer parking landed while
      * it waited in the lane (#8834). A disappeared entry this worker held entries back by is put back first, named or
-     * not, as one found gone a read earlier is (#10760), unless a skip of it that went unanswered took it (#10877).
+     * not, as one found gone a read earlier is (#10760), unless a skip took it ([parkingGone]).
      */
     private suspend fun currentEntry(pass: Pass): ParkedAggregate? {
         val ref = pass.ref
         val item = pass.item
         var named = item.parkingId
+        var from = item.parked
         var current = ledger.parked(subscription.id, ref)
         if (current == null) {
-            val ended = synchronized(lock) {
-                val held = parking.parkingOf(ref)
-                val ends = if (held == null) named != null else held.skippedThrough != null
-                if (ends) {
-                    parking.resolved(ref)
-                    heldEntries.releaseLocked(ref, held?.skippedThrough)
-                }
-                ends
-            }
-            if (ended) {
-                item.result.complete(RetryOutcome.NOT_PARKED)
-                return null
-            }
+            from = parkingGone(ref, item) ?: return null
             named = null
             item.replay = true
         }
-        while (current == null) current = writes.putBack(item.parked) ?: ledger.parked(subscription.id, ref)
+        while (current == null) current = writes.putBack(from) ?: ledger.parked(subscription.id, ref)
         if (named != null && current.parkingId != named) {
             restoreParked(ref, item, current.inPartitionOf(item.parked))
             item.result.complete(RetryOutcome.STALE)
             return null
         }
         pass.revision = current.revision
-        if (named == null && parkedSince(current, item.parked)) pass.parked = current
+        if (named == null && (from !== item.parked || parkedSince(current, item.parked))) pass.parked = current
         pass.startOrdinal = source.ordinalOf(pass.parked)
+        pass.skipped = current.skipped.takeIf { current.partition == pass.parked.partition }
         // The ledger entry parks the aggregate meanwhile: its new entries from there on, which the walk reads, are held
         // until the retry reads on to them (#9782).
-        val from = maxOf(source.ordinalOf(current), pass.startOrdinal)
-        synchronized(lock) { parking.holding(ref, item.result, from) { pass.parked } }
+        val holdFrom = maxOf(source.ordinalOf(current), pass.startOrdinal)
+        synchronized(lock) {
+            parking.discard(ref, pass.skipped)
+            parking.holding(ref, item.result, holdFrom) { pass.parked }
+        }
         return pass.parked
+    }
+
+    /**
+     * The ledger parks [ref] no more as [item]'s run starts: the parking to put back and run from, or null when it runs
+     * nothing, [item] answered with [RetryOutcome.NOT_PARKED]: a skip took the parking ([ParkedPlaces.skipOf]), be its
+     * answer lost (#10877), or [item] names one this worker holds nothing back by. What waits for the ledger is then
+     * handled as it comes, but for what the skip discarded.
+     */
+    private suspend fun parkingGone(ref: AggregateRef, item: LaneItem.Retry): ParkedAggregate? {
+        val held = synchronized(lock) { parking.parkingOf(ref) }
+        val skip = places.skipOf(held?.entry ?: item.parked)
+        val from = if (skip != null) skip.rest else item.parked.takeIf { held != null || item.parkingId == null }
+        if (from != null) return from
+        synchronized(lock) {
+            parking.resolved(ref)
+            parking.discard(ref, skip?.range)
+            heldEntries.releaseLocked(ref, skip?.range?.through)
+        }
+        item.result.complete(RetryOutcome.NOT_PARKED)
+        return null
     }
 
     /**

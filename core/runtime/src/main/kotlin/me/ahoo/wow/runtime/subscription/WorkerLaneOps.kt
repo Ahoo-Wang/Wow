@@ -129,11 +129,12 @@ internal class WorkerLaneOps(private val worker: SubscriptionWorker) : LaneOps<L
         lane: Lane<LaneItem>,
         rest: List<Taken<LaneItem.Live>>,
     ): Boolean = synchronized(worker) {
-        if (handled) {
-            for (taken in done) {
-                if (!taken.skipped) {
-                    worker.rememberLocked(taken.entry)
-                }
+        for (taken in done) {
+            when {
+                taken.skipped -> Unit
+                handled -> worker.rememberLocked(taken.entry)
+                // They completed behind the parking of the first of them: a skip of it discards them all (#10763).
+                else -> worker.parking.heldAt(lane.ref, taken.item.slot.sequence, told = true)
             }
         }
         for (taken in done) {

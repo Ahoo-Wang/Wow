@@ -446,11 +446,11 @@ class SubscriptionRuntime internal constructor(
     }
 
     /**
-     * Resolves [subscription]'s parked aggregate [ref] without handling what was skipped; its new entries are
-     * handled from now on.
+     * Ends the parking of [subscription]'s aggregate [ref] without handling what it held back, now or after a restart;
+     * its new entries are handled from now on.
      *
-     * @return true when the aggregate was parked; false when it was not, a retry of it is running, or the runtime
-     * does not run its partition here (now): its owner skips it on a request, never resolved behind the owner's back.
+     * @return true when the aggregate was parked; false when it was not, a retry of it is running, or the runtime does
+     * not run its partition here (now) or has not read it up to there: its owner skips it on a request, once it has.
      */
     suspend fun skip(subscription: String, ref: AggregateRef, parkingId: String? = null): Boolean {
         requireNotNull(subscriptions[subscription]) { "No subscription $subscription in group ${shown().display}." }
@@ -462,8 +462,8 @@ class SubscriptionRuntime internal constructor(
     val subscriptionIds: Set<SubscriptionId> get() = directory.values.mapTo(HashSet()) { it.id }
 
     /**
-     * Whether the runtime runs [subscription] in [ref]'s partition here now: [skip] acts on the aggregate at once, and
-     * [retry] once the partition is read up to it. Otherwise its owner, another node, takes a request from the ledger.
+     * Whether the runtime runs [subscription] in [ref]'s partition here now: [skip] and [retry] act on the aggregate
+     * once the partition is read up to it. Otherwise its owner, another node, takes a request from the ledger.
      */
     suspend fun runsPartitionOf(subscription: String, ref: AggregateRef): Boolean = placeOf(subscription, ref) != null
 
@@ -565,16 +565,18 @@ class SubscriptionRuntime internal constructor(
         running?.workers?.containsKey(entry.subscription.name to entry.partition) == true
 
     /**
-     * Where an operator's action on [subscription]'s [ref] runs: the worker of the partition it is parked in
+     * Where an operator's action on [subscription]'s [ref] runs: the worker of the partition its ledger entry is in
      * ([ParkedAggregate.partition]), else its ref's ([EntrySource.partitionOf]); [Place.NotParked] for an aggregate not
-     * parked that the source places only by its records (a state topic), which has nothing to act on; null when this
-     * runtime does not run that partition here (now).
+     * parked that the source places only by its records (a state topic), unless this node still runs the partition of
+     * its remains (as after a skip whose answer was lost); null when this runtime does not run that partition here
+     * (now).
      */
     private suspend fun placeOf(subscription: String, ref: AggregateRef): Place? {
         val workers = running?.workers ?: return null
-        val parked = directory[subscription]?.let { ledger.parked(it.id, ref) }
-        val partition = parked?.partition ?: source.partitionOf(ref) ?: return Place.NotParked
+        val row = directory[subscription]?.let { ledger.row(it.id, ref) }
+        val partition = row?.partition ?: source.partitionOf(ref) ?: return Place.NotParked
         return workers[subscription to partition]?.let(Place::Run)
+            ?: Place.NotParked.takeIf { row != null && !row.parked && source.partitionOf(ref) == null }
     }
 
     /** Where [placeOf] says an operator's action runs. */

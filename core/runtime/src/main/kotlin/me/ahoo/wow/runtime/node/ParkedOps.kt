@@ -44,11 +44,10 @@ import me.ahoo.wow.spi.subscription.SubscriptionId
  * A subscription is named by its context and name ([SubscriptionId]): two contexts of one service may each have a
  * subscription of one name, such as their `wow.snapshot`, and the ledger keys an entry by both, so each one's entries
  * are its own even when the two contexts share a store, and so a ledger. An entry is the subscription's in the ledger
- * of the context (or the topic) it reads. [retry] and [skip] act at once
- * when this node owns the entry's partition, a retry only once the partition is read up to where the aggregate is
- * parked; otherwise they leave a request on the entry ([LedgerRequest]), which the owner takes on a scan of the parked
- * entries, and answer [Outcome.REQUESTED]. Marking an entry
- * and applying a spec write the ledger directly: the owner reads them on its next scan.
+ * of the context (or the topic) it reads. [retry] and [skip] act at once when this node owns the entry's partition and
+ * has read it up to where the aggregate is parked; otherwise they leave a request on the entry ([LedgerRequest]), which
+ * the owner takes on a scan of the parked entries, and answer [Outcome.REQUESTED]. Marking an entry and applying a spec
+ * write the ledger directly: the owner reads them on its next scan.
  *
  * Operator-facing methods accept an optional wall-clock `failedAt` fence (from the HTTP/ops boundary) and translate it
  * once into the entry's exact [ParkingToken] / `parkingId` before invoking internal runners or [ParkedAggregates].
@@ -163,10 +162,13 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
 
     /**
      * Resolves [subscription]'s parked [ref] without handling what was parked: at once when this node owns its
-     * partition and no retry of it runs, else by a request to the owner, never resolved behind it: a partition handed
-     * off meanwhile leaves the request for its next owner. Only the parking at [failedAt]
+     * partition, has read it up to there and no retry of it runs, else by a request to the owner, never resolved behind
+     * it: a partition handed off meanwhile leaves the request for its next owner. Only the parking at [failedAt]
      * ([ParkedAggregate.failedAt], as the operator saw it), which a skip must name since it discards what was parked:
      * [Outcome.STALE] when the entry was parked at another time.
+     *
+     * What it discarded, the parked entry and what was held back behind it by then, is not handled after a restart
+     * either (#10763). What the aggregate commits after that is handled as before.
      *
      * One that throws may have taken all the same, the ledger's answer lost (#10877): what it discarded is not handled
      * then either, and asked again it answers [Outcome.NOT_PARKED], which is so.
@@ -181,9 +183,9 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
         if (runtime.skip(subscription.name, ref, entry.parkingId)) {
             return Outcome.RESOLVED
         }
-        // A retry of it runs, or the partition stopped here since it was asked: the owner skips it on its next scan,
-        // unless a retry resolved it, or failed again, which parks it anew and clears this request, made for the
-        // parking it replaces. Replaced meanwhile (#7412), the request is refused as stale.
+        // A retry of it runs, the partition stopped here since it was asked, or it is not read up to there yet: the
+        // owner skips it on a scan once it can, unless a retry resolved it, or failed again, which parks it anew and
+        // clears this request, made for the parking it replaces. Replaced meanwhile (#7412), it is refused as stale.
         return request(scope, entry, LedgerRequest.SKIP, fenced = true)
     }
 
@@ -308,8 +310,8 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
         PARKED,
 
         /**
-         * Left for the owner of the entry's partition, which runs it on its next scan; a retry, once the partition is
-         * read up to where the aggregate is parked.
+         * Left for the owner of the entry's partition, which runs it on its next scan once it has read the partition up
+         * to where the aggregate is parked.
          */
         REQUESTED,
 

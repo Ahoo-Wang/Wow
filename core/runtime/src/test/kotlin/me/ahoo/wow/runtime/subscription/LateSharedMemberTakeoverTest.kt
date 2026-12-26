@@ -109,7 +109,7 @@ class LateSharedMemberTakeoverTest {
         }
 
         override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
-            if (before != null && after == null) {
+            if (before != null && endsParking(before, after)) {
                 if (before.subscription == onCId) {
                     beforeMemberResolve.getAndSet(null)?.invoke()
                 }

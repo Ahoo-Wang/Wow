@@ -20,6 +20,7 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
+import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
@@ -115,6 +116,13 @@ class Handled {
 
     val size: Int get() = entries.size
 }
+
+/**
+ * Whether a ledger's write of [after] in place of [before] ends the parking of [before]: by deleting the entry, or by
+ * leaving only what remains of it, such as the range a skip passed over.
+ */
+fun endsParking(before: ParkedAggregate?, after: ParkedAggregate?): Boolean =
+    before?.parked == true && after?.parked != true
 
 /** Waits until [condition] holds, failing after [timeout]. */
 suspend fun eventually(timeout: Duration = 10.seconds, condition: suspend () -> Boolean) {

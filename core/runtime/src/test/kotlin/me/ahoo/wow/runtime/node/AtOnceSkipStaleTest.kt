@@ -34,6 +34,7 @@ import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.runtime.subscription.cart
+import me.ahoo.wow.runtime.subscription.endsParking
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.runtime.subscription.testOptions
@@ -106,7 +107,7 @@ class AtOnceSkipStaleTest {
         }
 
         override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
-            if (before != null && after == null && before.ref == cart("x")) {
+            if (before != null && endsParking(before, after) && before.ref == cart("x")) {
                 beforeResolve?.let { hook ->
                     beforeResolve = null
                     hook()

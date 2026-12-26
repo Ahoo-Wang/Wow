@@ -233,8 +233,8 @@ internal class SubscriptionWorker(
     /** Of a source whose aggregates' entries come at every version, the last version seen of each. Under the monitor. */
     private val gaps: VersionGaps? = if (source.contiguous) VersionGaps() else null
 
-    /** Of the log, the sequence [hasReadTo] found for the version each aggregate is parked from: it never changes. */
-    private val parkedAt = if (source.topic == null) recentlySeen<Pair<Int, Long>>() else null
+    /** Where the parkings lie in the source, and what a skip that took one off left in the ledger. */
+    internal val places = ParkedPlaces(this)
 
     /** Parked recovery, retries, skips, and resolved-elsewhere replays under this worker's monitor. */
     internal val parkCoordinator = WorkerParkCoordinator(this)
@@ -257,12 +257,13 @@ internal class SubscriptionWorker(
         hops,
         ::rememberRetried,
         heldEntries,
+        places,
         parking,
         this,
     )
 
     /** The skips of parked aggregates in their lanes, on the same park state. */
-    private val skipRun = ParkedSkipRun(subscription, ledger, partition, parking, this) { cursor }
+    private val skipRun = ParkedSkipRun(this)
 
     /** Where the worker's watermark is stored, and up to where it was. */
     val saves = CheckpointSaves(subscription, partition, checkpoint, leaderEpoch) {
@@ -335,18 +336,9 @@ internal class SubscriptionWorker(
 
     /**
      * Whether everything of [parked]'s aggregate before the entry it is parked from was taken here, so that a retry
-     * may start ([WorkerParkCoordinator.retry]): the source was read up to that entry, or holds none
-     * ([EntrySource.sequenceOf]). One that can only be skipped, or lies in another partition than this worker's or in
-     * another incarnation of the topic, waits for nothing: its retry is refused at once.
+     * may start ([ParkedPlaces.hasReadTo]). One that can only be skipped waits for nothing: its retry is refused.
      */
-    suspend fun hasReadTo(parked: ParkedAggregate): Boolean {
-        if (parked.skipOnly || parked.partition != partition || source.ofAnotherIncarnation(parked)) return true
-        val from = parked.fromVersion
-        val known = synchronized(this) { parkedAt?.get(parked.ref) }?.takeIf { it.first == from }?.second
-        val sequence = known ?: source.sequenceOf(parked, cursor) ?: return true
-        synchronized(this) { parkedAt?.put(parked.ref, from to sequence) }
-        return cursor >= sequence
-    }
+    suspend fun hasReadTo(parked: ParkedAggregate): Boolean = parked.skipOnly || places.hasReadTo(parked)
 
     /**
      * Whether everything of [parked]'s aggregate before the entry it is parked from is done with: read ([hasReadTo]),
@@ -406,7 +398,9 @@ internal class SubscriptionWorker(
                 val gap = gapOf(entry)
                 val passes = !takes || passesOverLive(entry)
                 // A copy of what a retry handled is never held back: that retry may wait for it to complete (#8967).
-                val copy = !passes && parking.retriedCopy(entry.stream.ref, source.ordinalOf(entry))
+                // Nor is what a skip discarded, which nothing handles any more (#10763). Neither signals a wait.
+                val copy = !passes &&
+                    (discarded(entry) || parking.retriedCopy(entry.stream.ref, source.ordinalOf(entry)))
                 val held = gap == null && !passes && !copy && parkedAt(entry)
                 val skipped = gap == null && (passes || copy || held)
                 when {
@@ -428,7 +422,7 @@ internal class SubscriptionWorker(
 
     /** Called under the monitor: the version missing before [entry], which its aggregate parks at; null for none. */
     private fun gapOf(entry: SourcedEntry): Int? = gaps?.takeUnless { UndecodableMessage.isUndecodable(entry) }
-        ?.admit(entry.stream.ref, entry.stream.version, parkedAt(entry))
+        ?.admit(entry.stream.ref, entry.stream.version, discarded(entry) || parkedAt(entry))
 
     /** Whether [entry] is a record a peer published as imported, which a saga or a reactor passes over. */
     private fun passesOver(entry: SourcedEntry): Boolean = actsOnEntries && entry.published?.imported == true
@@ -439,6 +433,10 @@ internal class SubscriptionWorker(
 
     /** Called under the monitor: whether [entry]'s aggregate is parked at or before it. */
     private fun parkedAt(entry: SourcedEntry): Boolean = parking.holds(entry.stream.ref, source.ordinalOf(entry))
+
+    /** Called under the monitor: whether a skip discarded [entry], so it is passed over ([ParkStates.discarded]). */
+    private fun discarded(entry: SourcedEntry): Boolean =
+        parking.discarded(entry.stream.ref, source.ordinalOf(entry), entry.position.sequence)
 
     /** Called under the monitor: whether [entry], already popped from its lane, is held back by a park or retry. */
     internal fun parkedInLaneLocked(entry: SourcedEntry): Boolean =
@@ -525,7 +523,7 @@ internal class SubscriptionWorker(
     internal fun skippedInLaneLocked(entry: SourcedEntry): Boolean {
         val ref = entry.stream.ref
         val ordinal = source.ordinalOf(entry)
-        if (parking.holdsInLane(ref, ordinal)) {
+        if (parking.holdsInLane(ref, ordinal) || discarded(entry)) {
             return true
         }
         val handled = handledThrough?.get(ref)
@@ -568,10 +566,10 @@ internal class SubscriptionWorker(
     suspend fun replayResolvedElsewhere() = parkCoordinator.replayResolvedElsewhere()
 
     /**
-     * Resolves [ref]'s ledger entry without handling what was skipped: its entries taken once it answers are handled.
+     * Ends [ref]'s parking without handling what it held back, now or after a restart; entries taken later are handled.
      *
-     * @return true when the aggregate was parked and is resolved; false when it was not, it is parked under another
-     * `parkingId` than [parkingId], a retry or skip of it runs, or it stopped here.
+     * @return true when the aggregate was parked and is not any more; false when it was not, it is parked under another
+     * `parkingId` than [parkingId], the source is not read up to it, a retry or skip of it runs, or it stopped here.
      */
     suspend fun skip(ref: AggregateRef, parkingId: String? = null): Boolean = parkCoordinator.skip(ref, parkingId)
 

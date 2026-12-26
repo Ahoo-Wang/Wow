@@ -44,7 +44,7 @@ import java.time.Clock
  * back that went from the ledger behind the worker ([putBack]), which wait for no pause to end.
  *
  * Each is fenced by a [ParkingToken] naming the partition and `parkingId` the retry read the entry with
- * ([ParkedAggregates.repark], [ParkedAggregates.resolve]): an entry parked in another partition meanwhile is no longer
+ * ([ParkedAggregates.repark], [ParkedAggregates.handOver]): an entry parked in another partition meanwhile is no longer
  * this retry's, and nothing of it is written over nor resolved. A parking
  * another writer made while the retry ran (a cross-context rejection read on another node, #8834) carries another
  * `parkingId` and stands, neither written over nor resolved, and the aggregate stays parked by it.
@@ -384,8 +384,10 @@ internal class ParkWrites(
      * writer parked it by while the retry ran (#8834), or one in another partition, its entries there never handled by
      * this retry; either stands. So does the parking itself when it is no longer at [revision], the
      * one read before the source was last read (null for any): an entry may be held back behind it since ([holds]).
-     * [removed] is told the entry the ledger removed, as it held it, when it removed one. Retried until the ledger
-     * answers: a retry that ended with the write's failure would handle everything again.
+     *
+     * What was skipped of the aggregate before stays in the ledger ([ParkedAggregates.handOver]): a restart below it
+     * still passes over it (#10763). [removed] is told the parking that ended, as the ledger held it, when one did.
+     * Retried until the ledger answers: a retry that ended with the write's failure would handle everything again.
      */
     suspend fun resolve(
         parked: ParkedAggregate,
@@ -393,9 +395,10 @@ internal class ParkWrites(
         removed: (ParkedAggregate) -> Unit,
     ): ParkedAggregate? = retryForever(readRetry, { "resolve ${parked.ref} for $subscription" }) {
         val token = parked.tokenInPartition.let { if (revision != null) it.atRevision(revision) else it }
-        when (val outcome = entries.resolve(token)) {
+        // No retry awaits receipts, so nothing it leaves has a time to wait for them until.
+        when (val outcome = entries.handOver(token, expiresAt = clock.millis())) {
             is Parking.Changed -> {
-                outcome.removedOrNull?.let(removed)
+                outcome.before?.let(removed)
                 null
             }
             Parking.Absent -> null
