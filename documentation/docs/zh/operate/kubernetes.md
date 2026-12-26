@@ -7,7 +7,7 @@ outline: deep
 # Kubernetes
 
 ::: tip Kubernetes 四步上线主路径（无 Operator、无 ZooKeeper、无消费组）
-1. **从契约自动生成 values 与 Dockerfile：** 运行 `./gradlew :<server>:generateWowHelmValues :<server>:generateWowDockerfile`，直接从 Manifest 生成服务名、对端契约、端口以及非 root JDK 25 Dockerfile。
+1. **从契约自动生成 values 与 Dockerfile：** 运行 `./gradlew :<server>:generateWowHelmValues :<server>:generateWowDockerfile`，直接从 Manifest 生成服务名、对端契约以及非 root JDK 25 Dockerfile。
 2. **编写环境专属 `values.yaml`：** 指定镜像、副本数、数据库密钥（`envFrom`）、Kafka 地址与 `networkPolicy.public` 网关选择器。
 3. **用官方 OCI Chart 部署或升级：** 运行 `helm upgrade --install <release> oci://ghcr.io/ahoo-wang/wow-service --version <wow-version> -f build/wow/helm/values.yaml -f deploy/<service>/values.yaml --wait`（或通过 `generateWowKubernetes` 渲染纯 Kustomize 基础清单）。
 4. **开箱自带生产级护栏：** 自动推导 `terminationGracePeriodSeconds`（默认 170 秒）、非 root 只读根文件系统、严格 `NetworkPolicy` 隔离（含 CoSec `onlyGateway` 校验）、`PodDisruptionBudget`、Actuator 探针，以及可选的 HPA / KEDA / ServiceMonitor。
@@ -769,12 +769,13 @@ schema 接受总 chart 的 `global` values，本 chart 不读取它们。
 
 ## 容器镜像 {#container-image}
 
-`./gradlew :<server>:generateWowDockerfile`（属于 `assemble`）根据构建和 chart values 已经持有的事实，把多阶段非 root JVM 的 `Dockerfile` 写到 `build/wow/docker/Dockerfile`：
+`./gradlew :<server>:generateWowDockerfile`（属于 `assemble`）根据构建已经持有的事实，把多阶段非 root JVM 的 `Dockerfile` 写到 `build/wow/docker/Dockerfile`：
 
 - 来自 `generateWowHelmValues` 的服务名；
 - Gradle 分发包与启动脚本名（应用了 `application` 插件时取 `application.applicationName`，否则取 `project.name`）；
-- 按 `wow { kubernetes { values } }` 文件顺序推导出的 `EXPOSE <http> <internal>`（读取 `ports.http` 与 `ports.internal`，缺省回退到 chart 默认值 `8080` 和 `9093`）；
 - 数字非 root 用户（`10001`）、`STOPSIGNAL SIGTERM` 以及 `ENV JAVA_OPTS="-XX:+ExitOnOutOfMemoryError"`。
+
+容器端口由 chart 自行声明，生成的 Dockerfile 不写 `EXPOSE`。
 
 可在 `wow { docker { … } }` 中覆写任意项（也可在构建镜像时通过 `--build-arg BASE_IMAGE=...` 覆写基础镜像）：
 
@@ -782,8 +783,6 @@ schema 接受总 chart 的 `global` values，本 chart 不读取它们。
 wow {
     docker {
         baseImage = "eclipse-temurin:25-jre-noble"
-        httpPort = 8083
-        internalPort = 9093
     }
 }
 ```
@@ -799,7 +798,7 @@ docker build -f build/wow/docker/Dockerfile -t <service>:local .
 
 已有的 CI 流水线如果直接调用 `:server:installDist` 和 `:server:generateWowHelmValues` 而跳过 `:server:assemble`，不会自动执行 `generateWowDockerfile`。用它替换手写的 `server/Dockerfile` 时：
 
-1. 在 `server/build.gradle.kts` 中只配置与默认值不同的项（配置了 `wow { kubernetes { values } }` 时端口会自动推导）：
+1. 在 `server/build.gradle.kts` 中只配置与默认值不同的项：
 
    ```kotlin
    wow {

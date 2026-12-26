@@ -24,8 +24,8 @@ import java.io.File
 
 /**
  * End-to-end Gradle TestKit verification of `generateWowDockerfile` ([GenerateDockerfile]): default generation via
- * `assemble`, port derivation from `wow { kubernetes { values } }`, `wow { docker { … } }` overrides, `application`
- * plugin distribution naming, up-to-date checks, local build cache, and configuration cache compatibility.
+ * `assemble`, `wow { docker { … } }` overrides, `application` plugin distribution naming, up-to-date checks, local
+ * build cache, and configuration cache compatibility.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class DockerfileFunctionalTest {
@@ -67,33 +67,12 @@ class DockerfileFunctionalTest {
         .withArguments(*arguments, "--offline", "--stacktrace")
         .forwardOutput()
 
-    private fun writeChartValues() {
-        ContextsFixture.write(
-            root,
-            "a-server/deploy/values.yaml",
-            """
-            image:
-              repository: a-server
-              tag: "1.0.0"
-            ports:
-              http: 8083
-              internal: 9093
-            """,
-        )
-    }
-
     @Test
-    fun `generateWowDockerfile should derive ports from chart values and cache cleanly`() {
-        writeChartValues()
+    fun `generateWowDockerfile should write a reproducible Dockerfile and cache cleanly`() {
         File(root, "a-server/build.gradle.kts").writeText(
             serverBuild + """
             
             apply(plugin = "application")
-            wow {
-                kubernetes {
-                    values.from("deploy/values.yaml")
-                }
-            }
             """.trimIndent() + "\n",
         )
 
@@ -111,11 +90,10 @@ class DockerfileFunctionalTest {
             "find /stage/deps -exec touch -d '@0' {} +",
             "COPY --from=build --chown=0:0 /stage/deps \${WORK_HOME}",
             "COPY --from=build --chown=0:0 /stage/app \${WORK_HOME}",
-            "EXPOSE 8083 9093",
             "ENV JAVA_OPTS=\"-XX:+ExitOnOutOfMemoryError\"",
             "USER 10001",
             "ENTRYPOINT [\"bin/a-server\"]",
-        )
+        ).doesNotContain("EXPOSE")
         val depsCopy = generated.indexOf("COPY --from=build --chown=0:0 /stage/deps \${WORK_HOME}")
         val appCopy = generated.indexOf("COPY --from=build --chown=0:0 /stage/app \${WORK_HOME}")
         (depsCopy in 0 until appCopy).assert().isTrue()
@@ -130,19 +108,14 @@ class DockerfileFunctionalTest {
     }
 
     @Test
-    fun `docker extension overrides should take precedence over chart values and defaults`() {
-        writeChartValues()
+    fun `docker extension overrides should take precedence over defaults`() {
         File(root, "a-server/build.gradle.kts").writeText(
             serverBuild + """
             
             wow {
-                kubernetes {
-                    values.from("deploy/values.yaml")
-                }
                 docker {
                     baseImage = "example.com/jre:25@sha256:0123456789abcdef"
                     applicationName = "alpha-service-app"
-                    httpPort = 8090
                     javaOpts = "-XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError"
                     appJarPatterns.set(listOf("*-SNAPSHOT*.jar", "acme-*.jar", "\${'$'}{APP_NAME}-*.jar"))
                 }
@@ -158,10 +131,10 @@ class DockerfileFunctionalTest {
                 "*-SNAPSHOT*.jar|acme-*.jar|\${APP_NAME}-*.jar) ;; \\",
                 "COPY --from=build --chown=0:0 /stage/deps \${WORK_HOME}",
                 "COPY --from=build --chown=0:0 /stage/app \${WORK_HOME}",
-                "EXPOSE 8090 9093",
                 "ENV JAVA_OPTS=\"-XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError\"",
                 "ENTRYPOINT [\"bin/alpha-service-app\"]",
             )
             .doesNotContain("a-*.jar")
+            .doesNotContain("EXPOSE")
     }
 }

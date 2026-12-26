@@ -243,7 +243,7 @@ abstract class WowServiceExtension : WowExtension() {
         action.execute(kubernetes)
     }
 
-    /** The service's container Dockerfile, generated from its build and chart metadata ([WowDockerExtension]). */
+    /** The service's container Dockerfile, generated from its build metadata ([WowDockerExtension]). */
     @get:Nested
     abstract val docker: WowDockerExtension
 

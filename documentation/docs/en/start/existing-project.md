@@ -189,7 +189,7 @@ Additional `wow { }` options on the server module:
 | --- | --- | --- |
 | `manifestBaseline` | `manifest/baseline.json` | Committed Manifest baseline for compatibility checks |
 | `kubernetes { values; namespace }` | None | Deployment values and namespace for rendering `build/wow/k8s/` ([With Kustomize](../operate/kubernetes#with-kustomize)) |
-| `docker { baseImage; applicationName; httpPort; internalPort; javaOpts; outputFile }` | JDK 25, dist name, ports `8080`/`9093`, `-XX:+ExitOnOutOfMemoryError` | Overrides for `generateWowDockerfile` ([Container image](../operate/kubernetes#container-image)) |
+| `docker { baseImage; applicationName; javaOpts; appJarPatterns; outputFile }` | JDK 25, dist name, `-XX:+ExitOnOutOfMemoryError` | Overrides for `generateWowDockerfile` ([Container image](../operate/kubernetes#container-image)) |
 
 Swap `wow-postgres` for `wow-mongo` to use MongoDB, add `wow-kafka` for cross-context communication, and add `wow-clickhouse` for warehouse datasets ([Host on Spring Boot](../guide/spring-boot#what-the-class-path-decides)).
 
