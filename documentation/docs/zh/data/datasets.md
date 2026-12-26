@@ -86,8 +86,79 @@ flowchart LR
 以 `DraftDataset` 提交至 `POST /analytics-catalog/dataset/draft-dataset`（ID 为 `<context>.<name>`），后续通过 `ReviseDataset` 修订。分析目录在接收定义时即时校验所有来源、列、关联键与表达式：
 
 - **租户安全关联：** 除非关联表是经审批的共享维表，否则必须配对整列租户键（`<alias>.<column>`）；其他关联键可在任意一侧引用整列（`<alias>.<column>`）、已声明的 JSON 子路径（`<alias>.<column>.<path>`）或已展开的数组字段（遵循 `wow_catalog.declared_paths` 与敏感血缘校验）。当关联键右侧引用该源的展开数组别名时，编译器会先把右表包成子查询，在 `ON` 匹配前用内联 `ARRAY JOIN` 展开祖先链（空数组直接丢弃，不产生空白关联行）。关联键仅在两侧同为整型时使用强类型提取；其余 JSON 文本键（含来自 JSON 文本的汇总分组键）均包以 `nullIf(..., '')`，避免缺失键因 `'' = ''` 误匹配。`kind` 默认为 `INNER`，`LEFT` 缺失侧为 `null`。
-- **数组展开（`unnests`）：** 将 JSON 数组按元素展开为多行。顶层 `unnests` 编译为 `LEFT ARRAY JOIN`（空数组仍保留一行空字段，并对 `LEFT` 关联产生的可空父列包裹 `ifNull(..., '')`）；位于 `rollups` 内或右表预展开子查询中的数组展开编译为内联 `ARRAY JOIN`，直接丢弃空数组。存在 `wow_catalog.path_types` 时，禁止未展开数组直接穿越其内部字段（引用数组容器本身如 `length(o.state.items)` 仍允许），也禁止会产生笛卡尔积的平行数组展开（除非通过关联键或顶层 `AND` 等值过滤相连）。
-- **预汇总（`rollups`）：** 在关联到主体之前先对一对多来源做预聚合（`groupBy`、`metrics`、可选 `filters` 与可选内部 `unnests`），避免一对多关系让主表指标翻倍。每个指标支持 `SUM`、`COUNT`、`MIN` 或 `MAX`，可指定 `from` 或标量 `expression`（如 `if(item.kind = 'CREDIT', -item.amount, item.amount)`）；`COUNT` 可两者皆省。`SUM` 拒绝非数值列、无类型 JSON 文本路径与非数值表达式。汇总内 `unnests`、`groupBy`、`filters` 与 `metrics`（含条件分支及 `COUNT` 参数）读取的全部敏感引用均沿血缘传播并触发审批。若关联汇总时遗漏了部分 `groupBy` 分组键，会重复主表行：除非未声明 `identity` 或 `identity` 引用了全部遗漏分组键（`LEFT` 关联时需产出非空值如 `ifNull(toString(pay.region), '')`；受策略管控的汇总需改用 `INNER`，或 `LEFT` 配 `accessMode: RESTRICT` 加非空表达式如 `ifNull(...)`），否则绑定拒绝；允许时发布须经审批（并点名遗漏的分组键）。
+- **受限左关联的未匹配行（`allowUnmatched`）：** 关联上的 `allowUnmatched`（默认 `true`）仅对 `accessMode: RESTRICT` 的 `LEFT` 关联生效：`true` 保留右表无匹配的主表行、仅丢弃右表匹配到但调用方无权读取的行；`false` 同时丢弃未匹配行与无权查看的匹配行。
+- **数组展开（`unnests`）：** 以 `{ "alias", "from": "<alias>.<column>[.<path>]" }` 将 JSON 数组按元素展开为多行；`from` 可引用来源或先前的数组展开，不能引用汇总（`rollup`）。顶层 `unnests` 编译为 `LEFT ARRAY JOIN`（空数组仍保留一行空字段，并对 `LEFT` 关联产生的可空父列包裹 `ifNull(..., '')`）；位于 `rollups` 内或右表预展开子查询中的数组展开编译为内联 `ARRAY JOIN`，直接丢弃空数组。存在 `wow_catalog.path_types` 时，禁止未展开数组直接穿越其内部字段（引用数组容器本身如 `length(o.state.items)` 仍允许），也禁止会产生笛卡尔积的平行数组展开（除非通过关联键或顶层 `AND` 等值过滤相连）。
+- **预汇总（`rollups`）：** 在关联到主体之前先对一对多来源做预聚合，避免一对多关系让主表合计翻倍：包含 `groupBy`（除非来源是无租户列的共享维表，否则必须包含来源的租户列）、`metrics`（`SUM`、`COUNT`、`MIN` 或 `MAX`，可指定 `from` 或标量 `expression` 如 `if(item.kind = 'CREDIT', -item.amount, item.amount)`；只有 `COUNT` 可两者皆省；`SUM` 拒绝非数值列、无类型 JSON 文本路径与非数值表达式）、作用于自身来源（或其内部 `unnests`）的可选 `filters`，以及可选内部 `unnests`。关联汇总时，关联键必须取自其 `groupBy` 分组键。汇总内 `unnests`、`groupBy`、`filters` 与 `metrics`（含条件分支及 `COUNT` 参数）读取的全部敏感引用均沿血缘传播并触发审批。汇总为 `groupBy` 键的每一种组合产出一行：若关联汇总时遗漏了某个 `groupBy` 分组键，主体每一行都会按该遗漏键的每个取值重复成多行——针对主体的求和或计数会被重复计入，`identity` 也不再对应唯一一行（直接关联一对多来源同样会重复主体行）。请按全部 `groupBy` 键关联，或把不需要的键移出 `groupBy`；确实遗漏键时，除非未声明 `identity` 或 `identity` 引用了全部遗漏分组键（`LEFT` 关联时需产出非空值如 `ifNull(toString(pay.region), '')`；受策略管控的汇总需改用 `INNER`，或 `LEFT` 配 `accessMode: RESTRICT` 加非空表达式如 `ifNull(...)`），否则绑定拒绝，允许时发布须经审批并点名遗漏的分组键。
+- **预定义 KPI 指标（`metrics`）：** 在数据集上按名称提供的业务指标（`name`、`kind`，以及可选的 `field`、`quantile`、`filter`、`title`、`description`、`semantic`、`group`）。`kind` 支持 `DatasetMetricKind` 的九种聚合：`COUNT`、`SUM`、`AVG`、`MIN`、`MAX`、`DISTINCT_COUNT`、`STDDEV`、`VARIANCE` 与 `PERCENTILE`。`COUNT` 不接受 `field`；其余八种必须指定数据集已声明列 `field`。`PERCENTILE` 必须提供严格介于 `0` 与 `1` 之间的 `quantile`（其他类型禁止提供 `quantile`）。可选的 `filter` 指定列 `field` 及 `value` 或 `values` 二选一。`field` 与 `filter.field` 均不得引用敏感列。
+
+在 `definition` 中组合使用 `allowUnmatched`、`unnests`、`rollups` 与 `metrics` 的示例：
+
+<!-- sample: fragment -->
+
+```json
+{
+  "sources": [
+    { "alias": "o", "sourceId": "default:wow:shop__order__state" },
+    { "alias": "c", "sourceId": "default:crm:customers" }
+  ],
+  "subject": "o",
+  "unnests": [
+    { "alias": "item", "from": "o.state.items" }
+  ],
+  "rollups": [
+    {
+      "alias": "pay",
+      "sourceId": "default:wow:shop__payment__state",
+      "groupBy": [
+        { "name": "tenant_id", "from": "pay.tenant_id" },
+        { "name": "order_id", "from": "pay.state.orderId" }
+      ],
+      "metrics": [
+        { "name": "paid_total", "function": "SUM", "from": "pay.state.amount" },
+        { "name": "payment_count", "function": "COUNT" }
+      ],
+      "filters": ["pay.state.status = 'CAPTURED'"]
+    }
+  ],
+  "joins": [
+    {
+      "alias": "c",
+      "kind": "LEFT",
+      "accessMode": "RESTRICT",
+      "allowUnmatched": true,
+      "on": [
+        { "left": "o.tenant_id", "right": "c.tenant" },
+        { "left": "o.owner_id", "right": "c.id" }
+      ]
+    },
+    {
+      "alias": "pay",
+      "kind": "LEFT",
+      "on": [
+        { "left": "o.tenant_id", "right": "pay.tenant_id" },
+        { "left": "o.id", "right": "pay.order_id" }
+      ]
+    }
+  ],
+  "columns": [
+    { "name": "order_id", "from": "o.id" },
+    { "name": "sku", "from": "item.sku" },
+    { "name": "paid_total", "from": "pay.paid_total" },
+    { "name": "status", "from": "o.state.status" }
+  ],
+  "metrics": [
+    { "name": "order_lines", "kind": "COUNT" },
+    {
+      "name": "paid_p95",
+      "kind": "PERCENTILE",
+      "field": "paid_total",
+      "quantile": 0.95,
+      "filter": { "field": "status", "value": "PAID" }
+    }
+  ]
+}
+```
+
 - **血缘追踪的列与表达式：** 列可取自 `<alias>.<column>`、JSON 子路径 `<alias>.<column>.<path>`（Wow 表仅允许读取 `wow_catalog.declared_paths` 声明的路径，`{key}` 匹配类型化 Map 键），或受限的单行 `expression`（算术、比较、逻辑运算、`in`、`between`、`is null` 及白名单内的 ClickHouse 标量函数，禁止跨行、跨表或读取服务端状态）。当 `__state` 源带有 `wow_catalog.path_types` 时，标量 JSON 子路径会按声明类型强类型提取（`int32`/`int64` 为 `Nullable(Int64)`、无界整数为 `Nullable(Int256)`、`decimal` 为 `Nullable(Decimal(76, 38))`、其余数字为 `Nullable(Float64)`、布尔为 `Nullable(Bool)`），字符串保持 `JSONExtractString(...)`。
 - **保护级别与键列约束：** 任何由敏感值算出的列自动继承敏感保护，降低保护须审批。主体的 `tenant_id`、`owner_id` 与 `space_id` 同样继承源保护（`tenant_id` 受保护的数据集不支持游标分页与流式续传）。`identity` 与 `eventTime` 不得为受保护列（除非经审批显式降级为无保护）。查询节点以作用域列（`tenant_id`、`owner_id`、`space_id`）和 `identity` 作为键列，它们必须是非空的单值列：发布时若任一键列在视图中为 `Nullable`、`LowCardinality(Nullable)`、`Dynamic`、`Variant` 或 `Array(...)`，目录会在建视图前拒绝发布（若已建出则删除；注意 ClickHouse 中 `if(isNull(x), '', x)` 仍保持 `Nullable`，请改用 `ifNull(...)` 或 `coalesce(...)` 得到非空类型）；绑定时也拒绝 `identity` 或 `eventTime`（直接或经其他关联）读取 `LEFT` 关联且默认 `MASK_COLUMNS` 的受策略管控来源或汇总（请改用 `INNER`、或 `accessMode: RESTRICT`，作为 `identity` 时另配非空表达式如 `ifNull(...)`，或去掉该声明）。
 - **关联与汇总中的访问策略：** 聚合配置了 `AccessPolicy` 的 Wow 表始终按策略读取：
@@ -95,7 +166,7 @@ flowchart LR
   - 作为 `LEFT` 关联时，无权查看的行保留主表记录并将右表列置空（确保主表统计不失真），如需隐藏整行可显式指定 `accessMode: RESTRICT`；凡 `LEFT` 关联键读取该来源的后续来源或汇总，其列也会随之置空。读取遮列来源的定义过滤、`INNER` 关联或受策略管控的 `LEFT` `RESTRICT` 关联均被拒绝：请将该遮列关联改为 `accessMode: RESTRICT` 或 `INNER`；
   - 受策略管控来源的 **rollup（汇总）** 仍保持每组一行，仅当调用方有权读取该组内**全部**记录时才显示汇总值（否则 `LEFT` 置空，`INNER`/`RESTRICT` 过滤该行）；
   - `REFERENCE_ONLY` 免去右表访问策略（必须经审批人批准，且禁止输出或引用该来源的任何敏感列）；
-  - 声明式策略随 `wow_catalog` 携带，代码策略在查询时向拥有聚合的服务的任一节点实时询问。没有节点答复时，整个查询被拒绝，通常是 `wow.peer.unavailable`，`LEFT` 关联也一样：只有服务拒绝了调用方，或本节点没有调用方身份可送，才把它的列置空。缺少访问属性列或由关闭查询引擎节点（`wow.query.enabled: false`）写入的受控表会被目录拒绝，此时请改由拥有服务通过绑定聚合的本地数据集文件提供（[受访问策略约束聚合的行](../guide/datasets#rows-of-an-aggregate-with-an-access-policy)）。
+  - 声明式策略随 `wow_catalog` 携带，代码策略在查询时向拥有聚合的服务的任一节点实时询问。没有节点答复时，整个查询被拒绝，通常是 `wow.peer.unavailable`，`LEFT` 关联也一样：只有服务拒绝了调用方，或本节点没有调用方身份可送，才把它的列置空。缺少访问属性列或由关闭查询引擎节点（`wow.query.enabled: false`）写入的受控表会被目录拒绝，此时请改由拥有服务通过绑定聚合的本地数据集文件提供（[受访问策略约束聚合的行](../guide/datasets#rows-of-an-aggregate-with-an-access-policy)）。访问规则或代码策略变更后多久在目录与订阅服务的数据集上生效，见[变更后的规则何时生效](../guide/ownership#when-a-changed-rule-applies)。
 
 <details>
 <summary>ClickHouse 表达式精度、强类型 JSON 子路径、空值语义、大小写折叠与写入者活跃窗口细节</summary>
