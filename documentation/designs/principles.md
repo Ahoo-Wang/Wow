@@ -105,7 +105,7 @@
 - 〔不确定〕请求可能已送出、又没等到确定答复的，转发、HTTP、事件流、两种客户端与界面都答“结果不明”，不说成失败，也不说成没送出；带着原请求 ID，再发时用它。界面可以只让人先核对，不给再发。守 `UnansweredRequestsTest` `settledCommands.test.ts` `HttpCommandStreamEventsTest` `commandBounds.test.ts` `actionRunner.test.tsx`。
 - 〔近似或不全〕截断、近似与只数到上限，答复或描述符里有字段写明，进程内调用与界面也一样；只写在文档里不算。守 `SnapshotRecordCases` `QueryModelDescriptionTest` `resultIssues.test.tsx` `chartHonesty.test.tsx`。缺▲ 与精确参照不同的都写明近似；日期只截到半段的，每种图表各一例。
   解：调用方要前 N 组，得到 N 组不算不全；系统替他截的才要标。
-- 〔判得出〕算不出的，不答成空、零或不存在，也不悄悄漏算：已有提交而表没建，或表被删，就拒绝或标明，一条提交也没有的答空就是对的；没有记录可算的合计与平均答 null，算明说；策略要隐去的小计数，按实际命中判，不按调用方要数几条。守 `PostgresSnapshotTableRemovedTest` `RemovedSinkDestinationTest`；`SnapshotAggregationCases` 与 `DatasetMinimumGroupTest` 各有一例现在断言相反，要改。缺▲ 已有提交、数仓表还没建时查数据集。
+- 〔判得出〕算不出的，不答成空、零或不存在，也不悄悄漏算：已有提交而表没建，或表被删，就拒绝或标明，一条提交也没有的答空就是对的；没有记录可算的合计与平均答 null，算明说；策略要隐去的小计数，按实际命中判，不按调用方要数几条。守 `PostgresSnapshotTableRemovedTest` `RemovedSinkDestinationTest` `DatasetMinimumGroupTest`；`SnapshotAggregationCases` 有一例现在断言相反，要改。缺▲ 已有提交、数仓表还没建时查数据集。
 - 〔落后〕查询、视图与仪表盘落后时看得出来，不拿读取时间冒充数据的时间；说不出的（如外来数据）写明不知道，重建中的写明在重建。守 `SnapshotRebuildRoutesTest`（只管重建）。缺▲ 停住导出再提交，看每种查询模型与仪表盘怎么答。
 
 ## 第九条　接续

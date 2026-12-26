@@ -29,6 +29,7 @@ import me.ahoo.wow.api.query.Queryable
 import me.ahoo.wow.api.query.SearchMode
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.query.admission.QueryBudget
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.descriptor.ConstraintDescriptor
 import me.ahoo.wow.query.descriptor.FieldDescriptor
@@ -86,15 +87,16 @@ class EffectiveDataset private constructor(
         get() = decision.hidesGroups
 
     /**
-     * Validates [query] against denied/protected columns, fail-closed k-anonymity (refusing row-level reads and window
-     * metrics when [hidesGroups]), and position-bearing cursors/streams.
+     * Validates [query] against denied/protected columns, fail-closed k-anonymity (refusing row-level reads, window
+     * metrics, and counts whose [budget] cannot count up to `minGroupCount` when [hidesGroups]), and position-bearing
+     * cursors/streams.
      */
-    fun admitQuery(query: Any, positions: Boolean = false) {
+    fun admitQuery(query: Any, positions: Boolean = false, budget: QueryBudget? = null) {
         validateQuery(query)
         if (decision.hidesGroups) {
             when (query) {
                 is AggregationQuery -> refuseWindows(query, decision, dataset)
-                is CountQuery -> Unit
+                is CountQuery -> refuseCountBudgetBelowMinimum(decision, dataset, budget)
                 else -> throw ReadDeniedException(
                     FrameworkCodes.AUTH_FORBIDDEN,
                     "Dataset [${dataset.name}] refuses row-level reads while dataset policy enforces " +
