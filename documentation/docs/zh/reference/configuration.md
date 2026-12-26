@@ -44,6 +44,7 @@ Per aggregate type, by `<context>.<aggregate>` (bracketed in a property name: `w
 
 | 键 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
+| `wow.aggregates.[<context>.<aggregate>].allow-other-tenants` | `Boolean` | `false` | Whether the node starts although the type's log holds commits in other tenants than the `tenant` it is fixed to, which its commands and reads no longer reach: the start is refused by default, and with `true` it warns of them each time. Refused without a `tenant`. |
 | `wow.aggregates.[<context>.<aggregate>].decide-timeout` | `Duration` |  | How long a decision of the type's commands may run, over `wow.executor.decide-timeout`; `0` for none. A decision past it is ended and its command answered `wow.command.decide-timeout`, nothing appended. |
 | `wow.aggregates.[<context>.<aggregate>].id-generator` | `String` |  | The id generator that gives the type's new ids, by name. |
 | `wow.aggregates.[<context>.<aggregate>].log.store` | `String` |  | The store of `wow.stores` the type's log is on, over `wow.log.store`. Choose it before the type's first commit. A later change is not supported: the start is refused while another store of `wow.stores` holds commits of the type. A store taken out of `wow.stores` in the same change is not asked: the type's aggregates then load as absent from the new, empty log, and new commits begin a second history. |

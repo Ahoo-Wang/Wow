@@ -18,6 +18,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
@@ -104,6 +105,9 @@ class UnmodelledLogTypesTest {
                             }
 
                         override suspend fun types(): Set<AggregateType> = this@DatabaseStore.recordedTypes()
+
+                        override suspend fun outside(type: AggregateType, tenant: String): AggregateRef? =
+                            database.logs[type.context]?.outside(type, tenant)
                     },
                 )
             } else {

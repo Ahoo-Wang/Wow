@@ -133,6 +133,13 @@ class InMemoryEventLog(
     /** The aggregate types this log has committed streams of ([me.ahoo.wow.spi.store.HeldLogs]). */
     suspend fun recordedTypes(): Set<AggregateType> = lock.withLock { held.toSet() }
 
+    /**
+     * An aggregate of [type] this log has committed a stream of in a tenant other than [tenant], null when there is none
+     * ([me.ahoo.wow.spi.store.HeldLogs]): a void is an entry of the request index alone, so no aggregate.
+     */
+    suspend fun outside(type: AggregateType, tenant: String): AggregateRef? =
+        lock.withLock { streams.keys.firstOrNull { it.type == type && it.tenantId != tenant } }
+
     private inner class Walks : AccessWalks {
         /** Replaces each stream it stamps wherever the log keeps it: by aggregate, by request and in its partition. */
         override suspend fun stamp(stamp: AccessStamp): Int =

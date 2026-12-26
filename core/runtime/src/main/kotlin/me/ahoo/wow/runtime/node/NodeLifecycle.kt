@@ -160,8 +160,9 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
         // Decided now; the gateway refuses every command until the node is ready to join (#7310).
         gateway.standby = standby
         try {
-            // Before creating, joining or admitting: Spring Boot's schema prep commits nothing (#10783).
+            // Before creating, joining or admitting: Spring Boot's schema prep commits nothing (#10783, #10424).
             MovedLogs.requireNone(contexts.values)
+            FixedTenants.requireNoneHidden(contexts.values, assembly.admission)
             // The schemas of what the stores opened, before anything reads or writes them.
             withContext(Dispatchers.IO) { placedStores.forEach(Store::createSchemas) }
             if (!standby) assembly.memberships.requireCompatible()
@@ -238,6 +239,7 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
         try {
             assembly.memberships.requireCompatible()
             MovedLogs.requireNone(contexts.values)
+            FixedTenants.requireNoneHidden(contexts.values, assembly.admission)
             RestoredLogs.requireNoneBehind(applicationSubscriptions)
             assembly.unmodelled.refresh()
             // Ready to join, as a start is: a member of its access walks first (#9779), then the gateway admits (#7413),

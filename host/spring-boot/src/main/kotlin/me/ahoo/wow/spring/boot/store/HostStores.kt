@@ -14,6 +14,7 @@
 package me.ahoo.wow.spring.boot.store
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
@@ -94,6 +95,9 @@ internal class MemoryStore(
 
         override suspend fun types(): Set<AggregateType> =
             openedLogs.flatMapTo(LinkedHashSet()) { it.recordedTypes() }
+
+        override suspend fun outside(type: AggregateType, tenant: String): AggregateRef? =
+            (openedLog(type.context) as? InMemoryEventLog)?.outside(type, tenant)
     }
 
     /**

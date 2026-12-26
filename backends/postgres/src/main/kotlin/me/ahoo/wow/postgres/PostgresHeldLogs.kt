@@ -14,7 +14,9 @@
 package me.ahoo.wow.postgres
 
 import kotlinx.coroutines.CoroutineDispatcher
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.postgres.snapshot.PostgresSnapshotTables
 import me.ahoo.wow.spi.VirtualThreads
 import me.ahoo.wow.spi.store.HeldLogs
 import me.ahoo.wow.spi.store.HeldLogsDeniedException
@@ -71,6 +73,17 @@ internal class PostgresHeldLogs(
         }
     }
 
+    /** The registry and the type's table as [placeOf] reads them, then [firstOutside]: no other grant is asked. */
+    override suspend fun outside(type: AggregateType, tenant: String): AggregateRef? = dispatcher.jdbc {
+        dataSource.autoCommitted(durable = false) { connection ->
+            if (!hasRegistry(connection)) return@autoCommitted null
+            val table = PostgresEventLogTables(type.context).aggregate(type.name)
+            val why = "whether the store holds commits of $type outside the tenant $tenant"
+            granted(why, "the registry", PostgresEventLogTables.REGISTRY) { placeOf(connection, type, table) }
+                ?.let { granted(why, "the log table", table.base) { firstOutside(connection, type, table, tenant) } }
+        }
+    }
+
     private fun hasRegistry(connection: Connection): Boolean {
         if (!registry && !PostgresFormat.finds(connection, PostgresEventLogTables.REGISTRY)) {
             return false
@@ -109,12 +122,64 @@ internal class PostgresHeldLogs(
             query.executeQuery().use { it.next() }
         }
 
-    private companion object {
-        const val PLACE = "SELECT (extract(epoch FROM pg_postmaster_start_time()) * 1000000)::bigint, " +
+    /**
+     * The first aggregate of [table] in a tenant below [tenant], else above it ([firstOutsideOf]), read along the version
+     * key whatever the planner's costs ([PostgresSnapshotTables.KEY_ORDER_ONLY]): where the table's statistics are stale
+     * or missing it may rather scan the whole of it, and every such plan sorts. Void-only tenants are stepped over by
+     * tenant (`aggregate_id IS NULL`) so cost stays O(void-only tenants), independent of void count.
+     */
+    private fun firstOutside(
+        connection: Connection,
+        type: AggregateType,
+        table: AggregateLogTable,
+        tenant: String,
+    ): AggregateRef? = inTransaction(connection, readOnly = true) { bound ->
+        bound.createStatement().use { it.execute(PostgresSnapshotTables.KEY_ORDER_ONLY) }
+        bound.prepareStatement(firstOutsideOf(table)).use { query ->
+            query.setString(1, tenant)
+            query.setString(2, tenant)
+            query.setString(3, tenant)
+            query.executeQuery().use { rows ->
+                if (rows.next()) type.ref(rows.getString(1), rows.getString(2)) else null
+            }
+        }
+    }
+
+    internal companion object {
+        /**
+         * One aggregate of [table] in another tenant, bound by two loose index scans of the version key `(tenant_id,
+         * aggregate_id, version)` (`NULLS LAST`): below [tenant] (`?1`, `?2`) and above it (`?3`). Any tenant with a
+         * stream sorts its non-null `aggregate_id` before any void, so it returns on the first seek; a void-only tenant
+         * (`aggregate_id IS NULL`) advances directly to `tenant_id > prev` without scanning its remaining voids.
+         */
+        fun firstOutsideOf(table: AggregateLogTable): String =
+            "WITH RECURSIVE below(tenant_id, aggregate_id) AS (" +
+                "(SELECT tenant_id, aggregate_id FROM ${table.log} " +
+                "WHERE tenant_id < ? ORDER BY tenant_id, aggregate_id LIMIT 1) " +
+                "UNION ALL " +
+                "(SELECT l.tenant_id, l.aggregate_id FROM below b CROSS JOIN LATERAL (" +
+                "SELECT tenant_id, aggregate_id FROM ${table.log} " +
+                "WHERE tenant_id > b.tenant_id AND tenant_id < ? ORDER BY tenant_id, aggregate_id LIMIT 1" +
+                ") l WHERE b.aggregate_id IS NULL)" +
+                "), above(tenant_id, aggregate_id) AS (" +
+                "(SELECT tenant_id, aggregate_id FROM ${table.log} " +
+                "WHERE tenant_id > ? ORDER BY tenant_id, aggregate_id LIMIT 1) " +
+                "UNION ALL " +
+                "(SELECT l.tenant_id, l.aggregate_id FROM above a CROSS JOIN LATERAL (" +
+                "SELECT tenant_id, aggregate_id FROM ${table.log} " +
+                "WHERE tenant_id > a.tenant_id ORDER BY tenant_id, aggregate_id LIMIT 1" +
+                ") l WHERE a.aggregate_id IS NULL)" +
+                ") " +
+                "(SELECT tenant_id, aggregate_id FROM below WHERE aggregate_id IS NOT NULL LIMIT 1) " +
+                "UNION ALL " +
+                "(SELECT tenant_id, aggregate_id FROM above WHERE aggregate_id IS NOT NULL LIMIT 1) " +
+                "LIMIT 1"
+
+        private const val PLACE = "SELECT (extract(epoch FROM pg_postmaster_start_time()) * 1000000)::bigint, " +
             "(SELECT oid FROM pg_database WHERE datname = current_database())::bigint, held.log::bigint " +
             "FROM (SELECT to_regclass(?)::oid AS log FROM ${PostgresEventLogTables.REGISTRY} " +
             "WHERE context = ? AND aggregate = ?) AS held WHERE held.log IS NOT NULL"
-        const val TYPES = "SELECT context, aggregate FROM ${PostgresEventLogTables.REGISTRY}"
+        private const val TYPES = "SELECT context, aggregate FROM ${PostgresEventLogTables.REGISTRY}"
     }
 }
 

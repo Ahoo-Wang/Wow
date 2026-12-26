@@ -245,6 +245,8 @@ configurations.matching { it.isCanBeResolved && !it.isCanBeConsumed && it.name !
 
 **`ACCEPTED` 与 `COMMITTED` 的 ref 差异：** 经命令主题转发给另一服务固定租户聚合的命令，发送方节点返回的 `ACCEPTED` 携带发送方租户 ref，目标服务入口发出的 `COMMITTED` 才携带目标最终判定的租户。需要确认落点租户时，请等待 `COMMITTED`。
 
+**为已有提交的类型固定租户：** 该类型的日志里还有其他租户的提交时，启动会被拒绝；除非用 `wow.aggregates.[<context>.<aggregate>].allow-other-tenants: true` 声明有意把它们留在原处，此时每次启动都会警告。在加上该配置的滚动更新期间，仍使用旧配置的节点可能在新节点检查之后继续提交到调用方的租户，下一次启动会因此被拒绝：请先停掉这些节点，再启动第一个新节点（[固定的租户](../guide/ownership#a-fixed-tenant)）。
+
 ### 发布的事件流里的敏感值 {#sensitive-values-on-a-published-stream}
 
 Wow 在写入发布事件流时会自动脱敏所有 `@Sensitive` 字段（含 `DISPLAY` 字段，除非属主显式声明该流揭示它们；见[敏感值](../guide/published-streams#sensitive-values)）。*（预发布注：`10.0.0-beta.14` 及更早版本按原值发布；请按[从 10.0.0 预发布版升级](#from-a-10-0-0-pre-release)清理旧主题，若消费方确需 `DISPLAY` 原值，请在属主发版时一并声明揭示。）*

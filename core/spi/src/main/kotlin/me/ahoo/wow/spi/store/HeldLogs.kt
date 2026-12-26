@@ -13,14 +13,17 @@
 
 package me.ahoo.wow.spi.store
 
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.spi.StorageRefusedException
 
 /**
  * Which logs a store holds, asked without opening one there: a facet of a [Store] ([Store.facet]).
  *
  * A node asks it at its start of the stores a type's log is not on, to refuse a log store changed once the type had
- * commits (#10783), and of every log-capable store, to report aggregate types recorded in its logs that the service's
+ * commits (#10783), of the log store of a type whose tenant is fixed, to refuse a tenant that hides commits in others
+ * (#10424), and of every log-capable store, to report aggregate types recorded in its logs that the service's
  * model does not know (#10331). It is no port's question: opening a log ([Store.log]) registers its schema to be
  * created and asks of the store what a log needs, commits that wait for the disk or a replica set, where the store may
  * hold snapshots alone. A store without the facet cannot be asked.
@@ -43,6 +46,15 @@ interface HeldLogs {
      * that may not read what tells is a [HeldLogsDeniedException].
      */
     suspend fun types(): Set<AggregateType>
+
+    /**
+     * One aggregate of [type] whose log holds a commit in a tenant other than [tenant], or null when there is none, no
+     * log of the type, or no registry record of it; a void is no commit. Its cost does not grow with committed streams
+     * (PostgreSQL steps over void-only tenants by tenant; MongoDB still examines void entries of a void-only tenant on
+     * `request_key` within the store's operation timeout). It creates nothing. An account that may not read what tells
+     * is a [HeldLogsDeniedException]; a missing required index is a [StorageRefusedException].
+     */
+    suspend fun outside(type: AggregateType, tenant: String): AggregateRef?
 }
 
 /**

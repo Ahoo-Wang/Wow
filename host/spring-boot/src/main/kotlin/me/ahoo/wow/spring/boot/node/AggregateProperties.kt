@@ -33,6 +33,13 @@ class AggregateProperties {
     /** The tenant every aggregate of the type is in, whoever the caller is. */
     var tenant: String? = null
 
+    /**
+     * Whether the node starts although the type's log holds commits in other tenants than the `tenant` it is fixed to,
+     * which its commands and reads no longer reach: the start is refused by default, and with `true` it warns of them
+     * each time. Refused without a `tenant`.
+     */
+    var allowOtherTenants: Boolean = false
+
     /** The id generator that gives the type's new ids, by name. */
     var idGenerator: String? = null
 

@@ -14,8 +14,10 @@
 package me.ahoo.wow.runtime.node
 
 import kotlinx.coroutines.CancellationException
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.store.HeldLogs
 import me.ahoo.wow.spi.store.HeldLogsDeniedException
@@ -34,13 +36,26 @@ class LogPlacements(
     /** Every store in the host's configuration that may hold a log, each database once by [Store.location]. */
     internal val logStores: List<Store> get() = stores.filter { it.holdsLogs }.distinctBy { it.location }
 
+    /** The store the log of [type] is on. */
+    internal fun logStoreOf(type: AggregateType): Store = own[type] ?: default
+
+    /**
+     * One aggregate of [type] with a commit in a tenant other than [tenant], as its log store answers ([FixedTenants]);
+     * null when there is none, or the store cannot say what it holds.
+     */
+    internal suspend fun outside(type: AggregateType, tenant: String): AggregateRef? = logStoreOf(type).asked(
+        what = "commits of $type outside the tenant $tenant",
+        whom = "the log store of every type whose tenant is fixed",
+        whether = "wow.aggregates.[$type].tenant hides them. Start again once it answers.",
+    ) { it.outside(type, tenant) }
+
     /**
      * The stores that hold the history of [type] though its log is not on them ([MovedLogs]). Each database besides its
      * log store's is asked once for a stream, by [Store.location]; one that holds any is still the type's own place
      * when both stores read one table there, two `DataSource` beans of one database say.
      */
     internal suspend fun movedFrom(type: AggregateType): List<MovedLog> {
-        val store = own[type] ?: default
+        val store = logStoreOf(type)
         return stores.filter { it.holdsLogs && it.location != store.location }.distinctBy { it.location }
             .filter { other -> other.placeOf(type).let { it != null && it != store.placeOf(type) } }
             .map { MovedLog(type, it.name, store.name, keyOf(type)) }
@@ -49,21 +64,40 @@ class LogPlacements(
     private fun keyOf(type: AggregateType): String =
         if (type in own) "wow.aggregates.[$type].log.store" else "wow.log.store"
 
-    private suspend fun Store.placeOf(type: AggregateType): Any? = try {
-        facet(HeldLogs::class.java)?.placeOf(type)
+    private suspend fun Store.placeOf(type: AggregateType): Any? = asked(
+        what = "commits of $type",
+        whom = "every store that can hold a log, one kept for snapshots alone too",
+        whether = "the type's log was moved away from them. Start again once it answers; take it out of wow.stores " +
+            "only when the service uses it for nothing and no log was ever on it.",
+    ) { it.placeOf(type) }
+
+    /**
+     * What this store's [HeldLogs] answers to [ask], whether it holds [what]; null for a store without one. A store that
+     * may not tell, or does not answer, refuses the start, in an operator's words: [whom] a start asks it of, and
+     * [whether] what the node cannot tell without the answer, and what to do.
+     */
+    private suspend fun <T : Any> Store.asked(
+        what: String,
+        whom: String,
+        whether: String,
+        ask: suspend (HeldLogs) -> T?,
+    ): T? = try {
+        facet(HeldLogs::class.java)?.let { ask(it) }
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (denied: HeldLogsDeniedException) {
         throw IllegalStateException(
-            "The store $name cannot say whether it holds commits of $type, which a start asks of every store that can " +
-                "hold a log, one kept for snapshots alone too. ${denied.message}",
+            "The store $name cannot say whether it holds $what, which a start asks of $whom. ${denied.message}",
             denied,
+        )
+    } catch (refused: StorageRefusedException) {
+        throw IllegalStateException(
+            "The store $name cannot say whether it holds $what, which a start asks of $whom. ${refused.message}",
+            refused,
         )
     } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
         throw IllegalStateException(
-            "The store $name cannot say whether it holds commits of $type, so the node cannot tell whether the type's " +
-                "log was moved away from them. Start again once it answers; take it out of wow.stores only when the " +
-                "service uses it for nothing and no log was ever on it.",
+            "The store $name cannot say whether it holds $what, so the node cannot tell whether $whether",
             failure,
         )
     }

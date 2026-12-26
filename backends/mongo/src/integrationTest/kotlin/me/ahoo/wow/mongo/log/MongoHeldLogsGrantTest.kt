@@ -18,6 +18,7 @@ import com.mongodb.client.MongoClients
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.mongo.MongoNames
 import me.ahoo.wow.mongo.MongoStore
@@ -82,9 +83,14 @@ class MongoHeldLogsGrantTest : MongoLogFixtures() {
             assertThrownBy<IllegalStateException> { types(client) }
                 .hasMessageContaining("This store's account may not read the registry $registry")
                 .hasMessageContaining("Grant the store's account find on $registry")
+            assertThrownBy<IllegalStateException> { outside(client, "shared") }
+                .hasMessageContaining("This store's account may not read the registry $registry")
+                .hasMessageContaining("commits of $order outside the tenant shared")
+                .hasMessageContaining("Grant the store's account find on $registry")
             grant(privilege(registry, "find"))
             placeOf(client).assert().isNull()
             types(client).assert().isEmpty()
+            outside(client, "shared").assert().isNull()
 
             runBlocking {
                 MongoEventLog(admin, DATABASE, CONTEXT, 1).also { it.createSchema() }
@@ -93,7 +99,13 @@ class MongoHeldLogsGrantTest : MongoLogFixtures() {
             assertThrownBy<IllegalStateException> { placeOf(client) }
                 .hasMessageContaining("This store's account may not read the log collection $collection")
                 .hasMessageContaining("Grant the store's account find on $collection")
+            assertThrownBy<IllegalStateException> { outside(client, "shared") }
+                .hasMessageContaining("This store's account may not read the log collection $collection")
+                .hasMessageContaining("Grant the store's account find on $collection")
             grant(privilege(collection, "find"))
+            // The two finds are all it asks: it lists no collections.
+            outside(client, "shared").assert().isEqualTo(order.ref("tenant", "o-1"))
+            outside(client, "tenant").assert().isNull()
             assertThrownBy<IllegalStateException> { placeOf(client) }
                 .hasMessageContaining("This store's account may not list the collections of the database $DATABASE")
                 .hasMessageContaining("Grant the store's account listCollections on the database $DATABASE")
@@ -111,6 +123,11 @@ class MongoHeldLogsGrantTest : MongoLogFixtures() {
     private fun types(client: MongoClient): Set<AggregateType> {
         val store = MongoStore(StoreConfig.of("snapshots", MongoStoreProvider.TYPE), client, DATABASE)
         return runBlocking { checkNotNull(store.facet(HeldLogs::class.java)).types() }
+    }
+
+    private fun outside(client: MongoClient, tenant: String): AggregateRef? {
+        val store = MongoStore(StoreConfig.of("main", MongoStoreProvider.TYPE), client, DATABASE)
+        return runBlocking { checkNotNull(store.facet(HeldLogs::class.java)).outside(order, tenant) }
     }
 
     private fun privilege(collection: String, vararg actions: String) =

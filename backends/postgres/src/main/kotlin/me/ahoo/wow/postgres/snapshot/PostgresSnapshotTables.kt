@@ -480,7 +480,7 @@ internal class PostgresSnapshotTables(context: String, aggregate: String) {
         const val OUTCOME_REFUSED_PENDING = 2
 
         /** Has the transaction read in an index's order whatever the planner's costs ([pendingStep]). */
-        private const val KEY_ORDER_ONLY = "SET LOCAL enable_sort = off"
+        const val KEY_ORDER_ONLY = "SET LOCAL enable_sort = off"
 
         /** The version of this layout: the registry of the tables ([TABLES]) is keyed by code point (`COLLATE "C"`). */
         const val FORMAT = 1

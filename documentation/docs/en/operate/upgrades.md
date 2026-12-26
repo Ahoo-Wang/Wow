@@ -245,6 +245,8 @@ A type's fixed tenant (`wow.aggregates.[<context>.<aggregate>].tenant`) is confi
 
 **`ACCEPTED` vs. `COMMITTED` refs:** For a command relayed through the command topic to another service's fixed-tenant aggregate, `ACCEPTED` carries the sender's tenant ref, whereas `COMMITTED` (emitted by the target's intake) carries the tenant decided by the target. Wait for `COMMITTED` whenever you need the authoritative target tenant.
 
+**Fixing the tenant of a type that has commits:** a start is refused while the type's log holds commits in other tenants, unless `wow.aggregates.[<context>.<aggregate>].allow-other-tenants: true` leaves them there on purpose, which each start warns of. During the rolling update that adds the key, nodes of the earlier configuration may still commit in their callers' tenants after a new node was checked, and the next start refuses it: stop them before the first new node starts ([A fixed tenant](../guide/ownership#a-fixed-tenant)).
+
 ### Sensitive values on a published stream {#sensitive-values-on-a-published-stream}
 
 Wow masks `@Sensitive` values — including `DISPLAY` values unless the owner explicitly declares the stream revealing — when writing published streams ([Sensitive values](../guide/published-streams#sensitive-values)). *(Pre-release note: `10.0.0-beta.14` and earlier published raw values; clear those pre-release topics per [From a 10.0.0 pre-release](#from-a-10-0-0-pre-release), and declare revealing streams in the owner release if consumers require raw `DISPLAY` values.)*

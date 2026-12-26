@@ -17,6 +17,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
@@ -100,6 +101,9 @@ class MovedLogsTest {
                         override suspend fun placeOf(type: AggregateType): Any? = this@DatabaseStore.placeOf(type)
                         override suspend fun types(): Set<AggregateType> =
                             database.logs.values.flatMapTo(LinkedHashSet()) { it.recordedTypes() }
+
+                        override suspend fun outside(type: AggregateType, tenant: String): AggregateRef? =
+                            database.logs[type.context]?.outside(type, tenant)
                     },
                 )
             } else {

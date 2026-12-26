@@ -116,6 +116,12 @@ internal enum class Flaw {
 
     /** Its `HeldLogs.types()` answers only the contexts opened on this store instance, not the whole storage. */
     TYPES_OF_OPENED_ONLY,
+
+    /** Its `HeldLogs.outside()` answers an aggregate of the type whatever its tenant, the asked one too. */
+    OUTSIDE_IN_ANY_TENANT,
+
+    /** Its `HeldLogs.outside()` takes the void of a request for a commit. */
+    OUTSIDE_COUNTS_VOIDS,
 }
 
 /**
@@ -150,6 +156,12 @@ internal class FakeStore(
         override suspend fun types(): Set<AggregateType> =
             storage.entries.mapTo(LinkedHashSet()) { it.stream.ref.type }
                 .filterTo(LinkedHashSet()) { flaw != Flaw.TYPES_OF_OPENED_ONLY || it.context in openedContexts }
+
+        override suspend fun outside(type: AggregateType, tenant: String): AggregateRef? {
+            val voided = if (flaw == Flaw.OUTSIDE_COUNTS_VOIDS) storage.voids.map { it.first } else emptyList()
+            return (storage.entries.map { it.stream.ref } + voided)
+                .firstOrNull { it.type == type && (it.tenantId != tenant || flaw == Flaw.OUTSIDE_IN_ANY_TENANT) }
+        }
     }
 
     override fun closeStore() {
