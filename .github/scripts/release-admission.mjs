@@ -16,11 +16,12 @@ import {
   readProjectVersion,
   ROOT,
 } from './project-version.mjs';
+import { publishedNames } from './publish-npm.mjs';
 
 // Admits a release of the commit checked out at HEAD, the commit of a v* tag, or
 // refuses it with every reason it finds (RELEASING.md, "What a version must have
-// passed"). 1 to 3 bind every version, 4 and 8 a stable one, 5 a candidate and
-// an x.Y.0, 6 and 7 an x.Y.0 alone, and 2 asks more of a patch and an x.Y.0.
+// passed"). 1 to 3 and 9 bind every version, 4 and 8 a stable one, 5 a candidate
+// and an x.Y.0, 6 and 7 an x.Y.0 alone, and 2 asks more of a patch and an x.Y.0.
 //
 //   GITHUB_REPOSITORY=<owner/repo> node .github/scripts/release-admission.mjs --dry-run [<version>]
 //
@@ -75,6 +76,10 @@ import {
 // 8. The milestone of the version, `10.0.1`, or `10.1` or `10.1.0` for 10.1.0,
 //    has no open issue: what a stable version freezes cannot be put right after
 //    it. An x.Y.0 has one; a patch without one is only told so.
+// 9. npm knows every package in PUBLISHED (publish-npm.mjs): a package that
+//    does not exist at npm yet stops npm-deploy once Maven Central already has
+//    the version (typescript/RELEASING.md, "The first version of a new
+//    package").
 //
 // ci.yml is the one CI workflow; its dispatch run turns every scope on, the
 // JVM jobs included, with their tests on JDK 25 and, as the floor, on JDK 21.
@@ -228,6 +233,24 @@ export function requireReleaseBranch(branches, sha) {
   assert.ok(
     branches.some(branch => RELEASE_BRANCH.test(branch.trim())),
     `${sha} is on neither main nor a release-x.y branch (found: ${branches.join(', ') || 'none'}); tag a commit that a pull request brought there`,
+  );
+}
+
+/** Every published npm package already exists on the registry. */
+export function requirePublishedPackages(packages, npm) {
+  const missing = [];
+  for (const name of packages) {
+    try {
+      if (npm('view', name, 'name').trim() === '') missing.push(name);
+    } catch (error) {
+      if (/\bE404\b/.test(`${error?.stderr ?? ''}${error?.message ?? ''}`))
+        missing.push(name);
+      else throw error;
+    }
+  }
+  assert.ok(
+    missing.length === 0,
+    `npm does not know ${missing.join(', ')}: publish 0.0.0 and configure trusted publishing first (typescript/RELEASING.md, "The first version of a new package"), then re-run this job`,
   );
 }
 
@@ -567,8 +590,8 @@ export const checksWanted = (principles, version) =>
 
 /**
  * Admits `version` at `sha`, or throws what refuses it. The rules are at the
- * head of this file; `git`, `gh` and `read` are how it asks, and a dry run
- * starts nothing and does not wait.
+ * head of this file; `git`, `gh`, `npm` and `read` are how it asks, and a dry
+ * run starts nothing and does not wait.
  */
 export async function admit({
   version,
@@ -578,6 +601,7 @@ export async function admit({
   dryRun = false,
   git,
   gh,
+  npm,
   read,
   now = Date.now,
   sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
@@ -629,6 +653,10 @@ export async function admit({
         .filter(Boolean),
       sha,
     ),
+  );
+
+  await ask('the npm packages', () =>
+    requirePublishedPackages(publishedNames(), npm),
   );
 
   let notes;
@@ -910,6 +938,7 @@ if (
     dryRun,
     git,
     gh: program('gh'),
+    npm: program('npm'),
     read: path => readFileSync(join(ROOT, path), 'utf8'),
   });
 }

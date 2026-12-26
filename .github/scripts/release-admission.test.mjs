@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import {
   cpSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
@@ -17,6 +18,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { ROOT } from './project-version.mjs';
+import { PUBLISHED } from './publish-npm.mjs';
 import { workflowJobs } from './test-support/workflow-jobs.mjs';
 import {
   admit,
@@ -47,6 +49,7 @@ import {
   requireCompletedRun,
   requireNightly,
   requirePatrol,
+  requirePublishedPackages,
   requireReleaseBranch,
   requireStableReleaseNotes,
   requireSuccessfulJob,
@@ -1224,6 +1227,11 @@ function release(
           const value = answer(path);
           return JSON.stringify(args.includes('--slurp') ? [value] : value);
         },
+        npm: (command, name, field) => {
+          assert.equal(command, 'view');
+          assert.equal(field, 'name');
+          return `${name}\n`;
+        },
         read: path =>
           files[path] ?? (path.endsWith('.md') ? '' : repositoryFile(path)),
         now: () => now,
@@ -1433,6 +1441,36 @@ test('each rule refuses the versions it binds and no other, before any run is st
       others,
       /wants 1 check\(s\) by 10\.1\.0/,
     ],
+    [
+      'a package npm does not know yet',
+      {
+        npm: (command, name, field) => {
+          assert.equal(command, 'view');
+          assert.equal(field, 'name');
+          if (name === '@ahoo-wang/wow-ai-tools')
+            throw Object.assign(new Error('Command failed'), {
+              stderr: 'npm error code E404\nnpm error 404 Not Found',
+            });
+          return `${name}\n`;
+        },
+      },
+      [MINOR, ...others],
+      [],
+      /@ahoo-wang\/wow-ai-tools[^]*The first version of a new package/,
+    ],
+    [
+      'npm gives no answer',
+      {
+        npm: () => {
+          throw Object.assign(new Error('Command failed'), {
+            stderr: 'npm error code E503\nnpm error 503 Service Unavailable',
+          });
+        },
+      },
+      [MINOR, ...others],
+      [],
+      /no answer about the npm packages \(npm error code E503\); re-run this job/,
+    ],
   ]) {
     for (const version of refused) {
       const of = release(version, world);
@@ -1611,6 +1649,34 @@ test('a clone that lacks the history since the previous release gets no answer',
   );
 });
 
+test('requirePublishedPackages refuses E404 and empty responses and rethrows other npm errors', () => {
+  const packages = ['@ahoo-wang/wow-client', '@ahoo-wang/wow-ai-tools'];
+  requirePublishedPackages(packages, (command, name, field) => {
+    assert.equal(command, 'view');
+    assert.equal(field, 'name');
+    return `${name}\n`;
+  });
+  assert.throws(
+    () =>
+      requirePublishedPackages(packages, (_command, name) => {
+        if (name === '@ahoo-wang/wow-client') return '';
+        throw Object.assign(new Error('Command failed'), {
+          stderr: 'npm error code E404\nnpm error 404 Not Found',
+        });
+      }),
+    /@ahoo-wang\/wow-client, @ahoo-wang\/wow-ai-tools[^]*The first version of a new package/,
+  );
+  assert.throws(
+    () =>
+      requirePublishedPackages(packages, () => {
+        throw Object.assign(new Error('Command failed'), {
+          stderr: 'npm error code ETIMEDOUT',
+        });
+      }),
+    error => !(error instanceof assert.AssertionError),
+  );
+});
+
 test('the release workflow stops at a refusal, and goes on without one', () => {
   const { body } = workflowJobs('package-deploy.yml').admission;
   // No step of the job is left out, and none may fail.
@@ -1626,6 +1692,10 @@ test('the release workflow stops at a refusal, and goes on without one', () => {
     });
     add('ci.yml');
     cpSync(join(ROOT, '.github'), join(dir, '.github'), { recursive: true });
+    for (const pkg of PUBLISHED) {
+      mkdirSync(join(dir, pkg), { recursive: true });
+      cpSync(join(ROOT, pkg, 'package.json'), join(dir, pkg, 'package.json'));
+    }
     writeFileSync(join(dir, 'gradle.properties'), 'version=10.0.1\n');
     // A gh that answers from the same table.
     const table = Object.entries(github).map(([path, value]) => [
@@ -1637,6 +1707,15 @@ test('the release workflow stops at a refusal, and goes on without one', () => {
       `#!/usr/bin/env node
 const value = ${JSON.stringify(Object.fromEntries(table))}[process.argv.at(-1)];
 console.log(JSON.stringify(process.argv.includes('--slurp') ? [value] : value));
+`,
+      { mode: 0o755 },
+    );
+    writeFileSync(
+      join(dir, 'npm'),
+      `#!/usr/bin/env node
+const [command, name, field] = process.argv.slice(2);
+if (command !== 'view' || field !== 'name') process.exit(2);
+console.log(name);
 `,
       { mode: 0o755 },
     );

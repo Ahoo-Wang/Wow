@@ -32,6 +32,7 @@ On the very commit that is released:
 | | Pre-release | Patch | `x.Y.0` |
 | --- | --- | --- | --- |
 | A full `ci.yml` run | yes | yes | yes |
+| Every package of `PUBLISHED` exists at npm ([first version](typescript/RELEASING.md#the-first-version-of-a-new-package)) | yes | yes | yes |
 | `soak.yml`, `mongo-cluster.yml`, `ga-e2e.yml`, `migration-rehearsal.yml` | no | those that cover what changed | all four |
 | Known violations of the principles | allowed | none that the version it repairs did not have | none but the [exceptions](documentation/designs/exceptions.md), and none of those expired |
 | Open issues in its milestone, titled as the version (`10.1.0` or `10.1`) | allowed | none, if it has one | none, and it has one: closed, or moved out with the reason |
@@ -59,11 +60,7 @@ On the very commit that is released:
 
    `set-version` then lists the files that still name the old version. Update those that follow the release: the pages of `documentation/docs/{en,zh}` and the package READMEs that pin a version. They move with every release of the latest line, pre-releases included. Design pages and tests keep the version they speak of.
 
-   Audit the npm dependencies ([how](typescript/RELEASING.md#the-dependency-audit)), and see that npm knows every package. One it answers with 404 is new and needs [its first version](typescript/RELEASING.md#the-first-version-of-a-new-package) before the tag:
-
-   ```bash
-   for p in $(node .github/scripts/publish-npm.mjs --list); do npm view "$p" name; done
-   ```
+   Audit the npm dependencies ([how](typescript/RELEASING.md#the-dependency-audit)).
 
    For a stable version, write the notes from [the template](typescript/RELEASE_NOTES_TEMPLATE.md) into `typescript/release-notes/v<version>.md`, to be read with this pull request; delete the file after the release.
 
