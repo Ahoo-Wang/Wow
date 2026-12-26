@@ -18,22 +18,29 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.Causation
+import me.ahoo.wow.api.decide.Rejection
 import me.ahoo.wow.api.ledger.LedgerRequest
 import me.ahoo.wow.api.ledger.Recoverable
+import me.ahoo.wow.api.schedule.Misfire
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.aggregate
-import me.ahoo.wow.postgres.subscription.PostgresDatabaseLife
+import me.ahoo.wow.manifest.AccessAttributeManifest
+import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.ContextManifest
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.StateManifest
+import me.ahoo.wow.query.schema.QuerySchemaDeclaration
+import me.ahoo.wow.query.schema.QueryValueType
+import me.ahoo.wow.query.schema.querySchema
 import me.ahoo.wow.spi.access.AccessWalk
-import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.Partitioner
-import me.ahoo.wow.spi.reservation.ReservationHold
 import me.ahoo.wow.spi.reservation.ReservationKey
-import me.ahoo.wow.spi.reservation.ReservationRow
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -46,56 +53,50 @@ import me.ahoo.wow.spi.subscription.Member
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerStatus
-import org.postgresql.util.PGobject
-import tools.jackson.databind.JsonNode
-import tools.jackson.databind.node.ArrayNode
-import tools.jackson.databind.node.ObjectNode
-import java.lang.reflect.Proxy
 import java.math.BigDecimal
-import java.nio.file.Files
-import java.nio.file.Path
-import java.sql.Connection
-import java.sql.Statement
-import java.sql.Types
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
-import java.util.Base64
-import javax.sql.DataSource
-import kotlin.io.path.exists
-import kotlin.io.path.isDirectory
-import kotlin.io.path.name
-import kotlin.io.path.readLines
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Shared domain model, deterministic sample fixtures, release-version parsing, and raw PostgreSQL dump/restore
- * helpers for [PostgresFrozenSamplesTest] (#10425).
+ * Shared domain model, release-pinned frozen sample literals, query schemas, and raw PostgreSQL dump/restore helpers
+ * for [PostgresFrozenSamplesTest] (#10425).
  */
 internal object PostgresFrozenSamplesFixture {
     const val CONTEXT = "shop"
     const val AGGREGATE = "order"
+    const val REMOVED_AGGREGATE = "legacy"
     const val SERVICE = "shop-service"
     const val PARTITIONS = 4
     const val FIXED_TIME = 1_760_950_800_000L
     const val FIXED_LIFE = "00000000-0000-4000-8000-000000000001"
     const val SCHEMA_FILE = "schema.sql"
     const val RECORDS_FILE = "records.json"
-    const val UPDATE_PROP = "wow-test.snapshot.update"
+    const val VOID_REQUEST_ID = "req-void-1"
+    const val BIG_LONG = 9_007_199_254_740_993L
 
     val FIXED_CLOCK: Clock = Clock.fixed(Instant.ofEpochMilli(FIXED_TIME), ZoneOffset.UTC)
     val ORDER_TYPE = AggregateType(CONTEXT, AGGREGATE)
+    val REMOVED_TYPE = AggregateType(CONTEXT, REMOVED_AGGREGATE)
     val ORDER_REF: AggregateRef = ORDER_TYPE.ref("t1", "ord-1")
     val DELETED_REF: AggregateRef = ORDER_TYPE.ref("t1", "ord-2")
+    val MINIMAL_REF: AggregateRef = ORDER_TYPE.ref("t1", "ord-min")
+    val REJECTION_REF: AggregateRef = firstRefInPartition("ord-rej", 3)
     val ORDER_PARTITION: Int = Partitioner.partitionOf(ORDER_REF, PARTITIONS)
+
+    private fun firstRefInPartition(prefix: String, target: Int): AggregateRef =
+        (1..1000).asSequence()
+            .map { ORDER_TYPE.ref("t1", "$prefix-$it") }
+            .first { Partitioner.partitionOf(it, PARTITIONS) == target }
     val LEASE_GROUP = LeaseGroup(SERVICE, "$CONTEXT.log")
     val CHECKPOINT_GROUP = CheckpointGroup(LEASE_GROUP, "inc-1")
     val SUBSCRIPTION_ID = SubscriptionId(CONTEXT, "order.projector")
     val ORDER_NO_SCOPE = ReservationScope.of(ORDER_TYPE, "t1", "order-no")
     val SYSTEM_LOCK_SCOPE = ReservationScope.of(ORDER_TYPE, ReservationScope.SYSTEM_TENANT, "sys-lock")
-    val ORDER_NO_DIGEST: String = ORDER_NO_SCOPE.digestOf("ORD-1")
-    val SYSTEM_LOCK_DIGEST: String = SYSTEM_LOCK_SCOPE.digestOf("LOCK-1")
-    const val VOID_REQUEST_ID = "req-void-1"
+    const val ORDER_NO_DIGEST = "67e8350fa8acce40f76b5bd3c154fe87c0410ad8318f44fe815c7012071053b6"
+    const val ORDER_NO_OLD_DIGEST = "3f9dabfc02f925871a769127d7f1c1ed3f1385e34d81bad263cb7eab1e88d447"
+    const val SYSTEM_LOCK_DIGEST = "84d937d3687a40555c02b36d76e27ee8fc2202fea2ed6d7ecce8523398277cd4"
 
     val OWNER_SCOPE = Scope("u-owner", "sp-1")
     val OPERATOR = Operator("u-op", "t1", actedElsewhere = true)
@@ -104,6 +105,7 @@ internal object PostgresFrozenSamplesFixture {
 
     data class Placed(val item: String, val amount: BigDecimal)
     data class Paid(val amount: BigDecimal, val note: String)
+    data class Audited(val bigNumber: Long, val flag: Boolean, val nothing: String?, val items: List<String>)
 
     data class OrderState(
         var item: String = "",
@@ -122,60 +124,65 @@ internal object PostgresFrozenSamplesFixture {
             paid = paid.add(it.amount)
             note = it.note
         }
+        evolve<Audited> { }
     }
 
     val CODEC = EventCodec()
 
-    val EXPECTED_REPLAYED_STATE = OrderState(
-        item = "Widget",
-        total = BigDecimal("19.50"),
-        paid = BigDecimal("19.50"),
-        note = "card",
+    val ORDER_MANIFEST = Manifest(
+        contexts = listOf(
+            ContextManifest(
+                CONTEXT,
+                aggregates = listOf(
+                    AggregateManifest(
+                        AGGREGATE,
+                        state = StateManifest("OrderState"),
+                        access = listOf(
+                            AccessAttributeManifest("region", AccessAttributeManifest.Type.STRING),
+                            AccessAttributeManifest("tags", AccessAttributeManifest.Type.STRING, multiple = true),
+                            AccessAttributeManifest("rank", AccessAttributeManifest.Type.INTEGER),
+                            AccessAttributeManifest("vip", AccessAttributeManifest.Type.BOOLEAN),
+                            AccessAttributeManifest("nullableAttr", AccessAttributeManifest.Type.STRING),
+                        ),
+                    ),
+                ),
+            ),
+        ),
     )
 
-    data class FrozenRelease(
-        val raw: String,
-        val major: Int,
-        val minor: Int,
-        val patch: Int,
-        val preRelease: String?,
-    ) : Comparable<FrozenRelease> {
-        val minorDirectory: String get() = "$major.$minor.0"
-        val isPreReleaseOfMinor: Boolean get() = patch == 0 && preRelease != null
-
-        override fun compareTo(other: FrozenRelease): Int =
-            compareValuesBy(this, other, FrozenRelease::major, FrozenRelease::minor, FrozenRelease::patch)
-
-        companion object {
-            private val VERSION = Regex("""^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$""")
-            private val MINOR_DIR = Regex("""^(\d+)\.(\d+)\.0$""")
-
-            fun parse(raw: String): FrozenRelease {
-                val match = requireNotNull(VERSION.matchEntire(raw.trim())) {
-                    "Unexpected project version in gradle.properties: '$raw'"
-                }
-                return FrozenRelease(
-                    raw = raw.trim(),
-                    major = match.groupValues[1].toInt(),
-                    minor = match.groupValues[2].toInt(),
-                    patch = match.groupValues[3].toInt(),
-                    preRelease = match.groupValues[4].takeIf { it.isNotEmpty() },
-                )
-            }
-
-            fun isMinorDirectory(name: String): Boolean = MINOR_DIR.matches(name)
-        }
+    val SNAPSHOT_SCHEMA_DECLARATION: QuerySchemaDeclaration = querySchema {
+        field("access.region") { types(QueryValueType.STRING) }
+        field("access.tags") { items { types(QueryValueType.STRING) } }
+        field("access.rank") { types(QueryValueType.INTEGER) }
+        field("access.vip") { types(QueryValueType.BOOLEAN) }
+        field("access.nullableAttr") { types(QueryValueType.STRING) }
+        field("state.item") { types(QueryValueType.STRING) }
+        field("state.total") { types(QueryValueType.DECIMAL) }
+        field("state.paid") { types(QueryValueType.DECIMAL) }
+        field("state.note") { types(QueryValueType.STRING) }
     }
 
     data class ExpectedPostgresSample(
-        val streams: List<EventStreamRecord>,
+        val release: String,
+        val orderStreams: List<EventStreamRecord>,
+        val minimalStream: EventStreamRecord,
+        val rejectionStream: EventStreamRecord,
+        val expectedRejection: Rejection,
+        val expectedV1WrittenAt: Long,
         val expectedState: OrderState,
+        val expectedReplayedSchedules: Map<String, ScheduleRule>,
         val accessWalk: AccessWalk,
         val activeSnapshot: SnapshotRecord,
         val deletedSnapshot: SnapshotRecord,
+        val minimalSnapshot: SnapshotRecord,
         val snapshotTable: SnapshotTable,
-        val pendingTimer: Timer,
+        val removedSnapshotTable: SnapshotTable,
+        val pendingCronTimer: Timer,
+        val pendingAtTimer: Timer,
+        val firingTimer: Timer,
         val parkedTimer: Timer,
+        val firedTimer: Timer,
+        val cancelledTimer: Timer,
         val tenantReservation: String,
         val systemReservation: String,
         val lease: Lease,
@@ -183,48 +190,127 @@ internal object PostgresFrozenSamplesFixture {
         val checkpoints: List<Checkpoint>,
         val parkedActive: ParkedAggregate,
         val parkedSkipOnly: ParkedAggregate,
+        val parkedUnknown: ParkedAggregate,
         val databaseLife: String,
+        val expectedActiveSnapshotQuery: String,
+        val expectedOrderEventsQuery: List<String>,
     )
 
-    fun expectedOf(release: String): ExpectedPostgresSample {
-        // Older frozen releases keep their exact baseline (and override fields added in later minors here).
-        require(FrozenRelease.isMinorDirectory(release)) { "Unexpected release directory: $release" }
-        return ExpectedPostgresSample(
-            streams = listOf(streamV1(), streamV2()),
-            expectedState = EXPECTED_REPLAYED_STATE,
-            accessWalk = sampleAccessWalk(),
-            activeSnapshot = activeSnapshot(),
-            deletedSnapshot = deletedSnapshot(),
-            snapshotTable = sampleSnapshotTable(),
-            pendingTimer = pendingTimer(),
-            parkedTimer = parkedTimer(),
-            tenantReservation = tenantReservationRow(),
-            systemReservation = systemReservationRow(),
-            lease = expectedLease(),
-            member = expectedMember(),
-            checkpoints = listOf(
-                Checkpoint.of("order.projector", ORDER_PARTITION, 2L, leaderEpoch = 4),
-                Checkpoint.of("order.audit", (ORDER_PARTITION + 1) % PARTITIONS, 1L),
-            ),
-            parkedActive = parkedActive(),
-            parkedSkipOnly = parkedSkipOnly(),
-            databaseLife = FIXED_LIFE,
-        )
+    /**
+     * Returns immutable, release-pinned expectations for [release]. Every frozen release keeps its own literal
+     * baseline so future additive fields in `10.1+` never silently alter `10.0.0`'s expectations.
+     */
+    fun expectedOf(release: String): ExpectedPostgresSample = when (release) {
+        "10.0.0" -> expected10_0_0()
+        else -> error("No frozen PostgreSQL expectations registered for release: $release")
     }
 
-    fun streamV1(): EventStreamRecord = EventStreamRecord(
+    private fun expected10_0_0(): ExpectedPostgresSample = ExpectedPostgresSample(
+        release = "10.0.0",
+        orderStreams = listOf(streamV1Literal(), streamV2Literal()),
+        minimalStream = minimalStreamLiteral(),
+        rejectionStream = rejectionStreamLiteral(),
+        expectedRejection = Rejection("wow.test.rejected", "insufficient funds", mapOf("limit" to 100)),
+        expectedV1WrittenAt = FIXED_TIME + 5_000L,
+        expectedState = OrderState("Widget", BigDecimal("19.50"), BigDecimal("19.50"), "card"),
+        expectedReplayedSchedules = mapOf("at-check" to ScheduleRule.At.of(FIXED_TIME + 90_000L)),
+        accessWalk = accessWalkLiteral(),
+        activeSnapshot = activeSnapshotLiteral(),
+        deletedSnapshot = deletedSnapshotLiteral(),
+        minimalSnapshot = minimalSnapshotLiteral(),
+        snapshotTable = snapshotTableLiteral(),
+        removedSnapshotTable = removedSnapshotTableLiteral(),
+        pendingCronTimer = pendingCronTimerLiteral(),
+        pendingAtTimer = pendingAtTimerLiteral(),
+        firingTimer = firingTimerLiteral(),
+        parkedTimer = parkedTimerLiteral(),
+        firedTimer = firedTimerLiteral(),
+        cancelledTimer = cancelledTimerLiteral(),
+        tenantReservation = """{"conf":{"tenantId":"t1","id":"ord-1","version":1}}""",
+        systemReservation = """{"holds":[{"id":"hold-sys","tenantId":"t1","aggregateId":"ord-1",""" +
+            """"requestId":"req-1","version":1,"expiresAt":1760950830000}]}""",
+        lease = Lease(LEASE_GROUP, ORDER_PARTITION, "node-1", 1L, FIXED_TIME + 15_000L),
+        member = memberLiteral(),
+        checkpoints = listOf(
+            Checkpoint.of("order.projector", ORDER_PARTITION, 2L, leaderEpoch = 4),
+            Checkpoint.of("order.audit", (ORDER_PARTITION + 1) % PARTITIONS, 1L),
+        ),
+        parkedActive = parkedActiveLiteral(),
+        parkedSkipOnly = parkedSkipOnlyLiteral(),
+        parkedUnknown = parkedUnknownLiteral(),
+        databaseLife = FIXED_LIFE,
+        expectedActiveSnapshotQuery = EXPECTED_ACTIVE_SNAPSHOT_QUERY_10_0_0,
+        expectedOrderEventsQuery = listOf(EXPECTED_ORDER_EVENT_1_QUERY_10_0_0, EXPECTED_ORDER_EVENT_2_QUERY_10_0_0),
+    )
+
+    private fun accessWalkLiteral(): AccessWalk = AccessWalk(
+        schema = "v2-schema",
+        epoch = 2,
+        heads = linkedMapOf(0 to 4L, ORDER_PARTITION to 2L),
+        cursor = "5:ord-1t1",
+        walked = 12L,
+        completed = false,
+        crossings = 1,
+    )
+
+    private fun snapshotTableLiteral(): SnapshotTable = SnapshotTable.of(
+        revision = 2,
+        accessSchema = "v2-schema",
+        epoch = 3,
+        rebuilding = true,
+        backfilled = false,
+        fill = SnapshotFill.BACKFILL,
+        removed = false,
+        generation = 2,
+        marks = 1L,
+    )
+
+    private fun removedSnapshotTableLiteral(): SnapshotTable = SnapshotTable.of(
+        revision = 1,
+        accessSchema = "v1-schema",
+        epoch = 2,
+        rebuilding = false,
+        backfilled = true,
+        fill = SnapshotFill.SUBSCRIPTION,
+        removed = true,
+        generation = 1,
+        marks = 0L,
+    )
+
+    private fun memberLiteral(): Member = Member(
+        service = SERVICE,
+        node = "node-1",
+        address = "10.0.0.1:9090",
+        expiresAt = FIXED_TIME + 15_000L,
+        groups = setOf(LEASE_GROUP.name),
+        wowVersion = "10.0.0",
+    )
+
+    private fun streamV1Literal(): EventStreamRecord = EventStreamRecord(
         ref = ORDER_REF,
         version = 1,
         commandId = "cmd-1",
         requestId = "req-1",
         commandType = "$CONTEXT.$AGGREGATE.Place",
         commitTime = FIXED_TIME,
-        events = listOf(CODEC.encode(ORDER_MODEL, Placed("Widget", BigDecimal("19.50")))),
+        events = listOf(EventRecord("shop.order.Placed", 1, """{"item":"Widget","amount":19.50}""")),
         scope = OWNER_SCOPE,
         causation = Causation("corr-1", "$CONTEXT.cart/t1/c-1@1"),
-        headers = linkedMapOf("app_id" to "checkout-web"),
+        headers = linkedMapOf(
+            "app_id" to "checkout-web",
+            EventStreamRecord.WRITTEN_AT to (FIXED_TIME + 5_000L).toString(),
+            EventStreamRecord.TRANSFORMED_FROM to "shop.order.LegacyPlace",
+            EventStreamRecord.TRANSFORMED_FROM_ID to "legacy-1",
+        ),
         operator = FIRST_OPERATOR,
-        access = linkedMapOf("owner" to "u-owner", "space" to "sp-1", "region" to "eu", "tags" to listOf("vip")),
+        access = linkedMapOf(
+            "owner" to "u-owner",
+            "space" to "sp-1",
+            "region" to "eu",
+            "tags" to listOf("gold", "vip"),
+            "rank" to 4_200_000_000L,
+            "vip" to true,
+        ),
         accessVersion = 1,
         accessEpoch = 1,
         keyChanges = KeyChanges.of(
@@ -237,65 +323,126 @@ internal object PostgresFrozenSamplesFixture {
         ),
     )
 
-    fun streamV2(): EventStreamRecord = EventStreamRecord(
+    private fun streamV2Literal(): EventStreamRecord = EventStreamRecord(
         ref = ORDER_REF,
         version = 2,
         commandId = "cmd-2",
         requestId = "req-2",
         commandType = "$CONTEXT.$AGGREGATE.Pay",
         commitTime = FIXED_TIME + 1_000L,
-        events = listOf(CODEC.encode(ORDER_MODEL, Paid(BigDecimal("19.50"), "card"))),
+        events = listOf(
+            EventRecord("shop.order.Paid", 1, """{"amount":19.50,"note":"card"}"""),
+            EventRecord(
+                "wow.schedule.ScheduleSet",
+                1,
+                """{"key":"at-check","rule":{"type":"at","epochMillis":1760950890000},""" +
+                    """"target":{"type":{"context":"shop","name":"order"},"tenantId":"t1","id":"ord-1"},""" +
+                    """"commandType":"shop.order.Verify","command":{"check":true}}""",
+            ),
+        ),
         scope = OWNER_SCOPE,
         causation = Causation("corr-2", "$CONTEXT.payment/t1/p-1@1"),
         headers = linkedMapOf("app_id" to "checkout-web", "channel" to "mobile"),
         operator = OPERATOR,
-        access = linkedMapOf("owner" to "u-owner", "space" to "sp-1", "region" to "eu", "empty" to null),
+        access = linkedMapOf(
+            "owner" to "u-owner",
+            "space" to "sp-1",
+            "region" to "eu",
+            "tags" to listOf("vip"),
+            "rank" to 4_200_000_000L,
+            "vip" to true,
+            "nullableAttr" to null,
+        ),
         accessVersion = 2,
         accessEpoch = 1,
         keyChanges = KeyChanges.of(
             reserved = emptyList(),
-            released = listOf(ReservationKey("order-no", ORDER_NO_SCOPE.digestOf("ORD-0"))),
+            released = listOf(ReservationKey("order-no", ORDER_NO_OLD_DIGEST)),
             hold = null,
         ),
     )
 
-    fun sampleAccessWalk(): AccessWalk = AccessWalk(
-        schema = "v2-schema",
-        epoch = 2,
-        heads = linkedMapOf(0 to 4L, ORDER_PARTITION to 2L),
-        cursor = "5:ord-1t1",
-        walked = 12L,
-        completed = false,
-        crossings = 1,
+    private fun minimalStreamLiteral(): EventStreamRecord = EventStreamRecord(
+        ref = MINIMAL_REF,
+        version = 1,
+        commandId = "cmd-min-1",
+        requestId = "req-min-1",
+        commandType = "$CONTEXT.$AGGREGATE.Audit",
+        commitTime = FIXED_TIME + 3_000L,
+        events = listOf(
+            EventRecord(
+                "shop.order.Audited",
+                1,
+                """{"bigNumber":$BIG_LONG,"flag":true,"nothing":null,"items":["a","b"]}""",
+            ),
+        ),
+        scope = Scope.NONE,
+        causation = null,
+        headers = emptyMap(),
+        operator = null,
+        access = null,
+        accessVersion = null,
+        accessEpoch = 0,
+        keyChanges = null,
     )
 
-    fun activeSnapshot(): SnapshotRecord = SnapshotRecord.of(
+    private fun rejectionStreamLiteral(): EventStreamRecord = EventStreamRecord(
+        ref = REJECTION_REF,
+        version = 1,
+        commandId = "cmd-rej-1",
+        requestId = "req-rej-1",
+        commandType = "$CONTEXT.$AGGREGATE.Pay",
+        commitTime = FIXED_TIME + 4_000L,
+        events = listOf(
+            EventRecord("shop.order.Audited", 1, """{"bigNumber":1,"flag":false,"nothing":null,"items":[]}"""),
+        ),
+        scope = OWNER_SCOPE,
+        causation = null,
+        headers = linkedMapOf(
+            EventStreamRecord.REJECTION_CODE to "wow.test.rejected",
+            EventStreamRecord.REJECTION_MESSAGE to "insufficient funds",
+            EventStreamRecord.REJECTION_EXTENSIONS to """{"limit":100}""",
+        ),
+        operator = OPERATOR,
+        access = null,
+        accessVersion = null,
+        accessEpoch = 0,
+    )
+
+    private fun activeSnapshotLiteral(): SnapshotRecord = SnapshotRecord.of(
         ref = ORDER_REF,
         version = 2,
         schemaFingerprint = "fp-order-v1",
-        state = WowJson.mapper.writeValueAsString(EXPECTED_REPLAYED_STATE),
+        state = """{"item":"Widget","total":19.50,"paid":19.50,"note":"card"}""",
         scope = OWNER_SCOPE,
-        access = linkedMapOf("region" to "eu", "nullableAttr" to null),
+        access = linkedMapOf(
+            "region" to "eu",
+            "tags" to listOf("vip"),
+            "rank" to 4_200_000_000L,
+            "vip" to true,
+            "nullableAttr" to null,
+        ),
         firstEventTime = FIXED_TIME,
         lastEventTime = FIXED_TIME + 1_000L,
         operator = OPERATOR,
         firstOperator = FIRST_OPERATOR,
         schedules = linkedMapOf(
-            "remind" to ScheduleRule.Cron("0 0 9 * * *", timeZone = "UTC"),
+            "remind" to ScheduleRule.Cron("0 0 9 * * *", timeZone = "UTC", misfire = Misfire.CATCH_UP),
             "expire" to ScheduleRule.After(60_000L),
+            "at-check" to ScheduleRule.At.of(FIXED_TIME + 90_000L),
         ),
         deleted = false,
         stateRevision = 2,
         epoch = 2,
     )
 
-    fun deletedSnapshot(): SnapshotRecord = SnapshotRecord.of(
+    private fun deletedSnapshotLiteral(): SnapshotRecord = SnapshotRecord.of(
         ref = DELETED_REF,
         version = 1,
         schemaFingerprint = "fp-order-v1",
         state = """{"item":"Legacy","total":5.00,"paid":0,"note":"closed"}""",
         scope = OWNER_SCOPE,
-        access = linkedMapOf("region" to "us"),
+        access = linkedMapOf("region" to "us", "rank" to 1L, "vip" to false),
         firstEventTime = FIXED_TIME - 5_000L,
         lastEventTime = FIXED_TIME - 5_000L,
         operator = OPERATOR,
@@ -306,25 +453,30 @@ internal object PostgresFrozenSamplesFixture {
         epoch = 3,
     )
 
-    fun sampleSnapshotTable(): SnapshotTable = SnapshotTable.of(
-        revision = 2,
-        accessSchema = "v2-schema",
-        epoch = 3,
-        rebuilding = true,
-        backfilled = false,
-        fill = SnapshotFill.BACKFILL,
-        removed = false,
-        generation = 2,
-        marks = 1L,
+    private fun minimalSnapshotLiteral(): SnapshotRecord = SnapshotRecord.of(
+        ref = MINIMAL_REF,
+        version = 1,
+        schemaFingerprint = "fp-order-v1",
+        state = """{"item":"","total":0,"paid":0,"note":""}""",
+        scope = Scope.NONE,
+        access = emptyMap(),
+        firstEventTime = FIXED_TIME + 3_000L,
+        lastEventTime = FIXED_TIME + 3_000L,
+        operator = null,
+        firstOperator = null,
+        schedules = emptyMap(),
+        deleted = false,
+        stateRevision = 1,
+        epoch = 1,
     )
 
-    fun pendingTimer(): Timer = Timer(
-        id = "tm-pending-1",
+    private fun pendingCronTimerLiteral(): Timer = Timer(
+        id = "tm-pending-cron",
         owner = ORDER_REF,
         key = "remind",
         version = 2,
         partition = ORDER_PARTITION,
-        rule = ScheduleRule.Cron("0 0 9 * * *", timeZone = "UTC"),
+        rule = ScheduleRule.Cron("0 0 9 * * *", timeZone = "UTC", misfire = Misfire.CATCH_UP),
         dueAt = FIXED_TIME + 60_000L,
         target = AggregateType(CONTEXT, "payment").ref("t1", "pay-1"),
         commandType = "$CONTEXT.payment.Remind",
@@ -342,7 +494,55 @@ internal object PostgresFrozenSamplesFixture {
         expireFrom = FIXED_TIME + 300_000L,
     )
 
-    fun parkedTimer(): Timer = Timer(
+    private fun pendingAtTimerLiteral(): Timer = Timer(
+        id = "tm-pending-at",
+        owner = ORDER_REF,
+        key = "at-check",
+        version = 2,
+        partition = ORDER_PARTITION,
+        rule = ScheduleRule.At.of(FIXED_TIME + 90_000L),
+        dueAt = FIXED_TIME + 90_000L,
+        target = ORDER_REF,
+        commandType = "$CONTEXT.$AGGREGATE.Verify",
+        body = """{"check":true}""",
+        slot = 1L,
+        causation = Causation("corr-timer-at", "$CONTEXT.$AGGREGATE/t1/ord-1@2"),
+        headers = linkedMapOf("app_id" to "scheduler"),
+        operator = OPERATOR,
+        status = TimerStatus.PENDING,
+        attempts = 0,
+        outcome = null,
+        scope = OWNER_SCOPE,
+        slotDueAt = FIXED_TIME + 90_000L,
+        skipped = 0L,
+        expireFrom = null,
+    )
+
+    private fun firingTimerLiteral(): Timer = Timer(
+        id = "tm-firing-1",
+        owner = ORDER_REF,
+        key = "firing-job",
+        version = 2,
+        partition = ORDER_PARTITION,
+        rule = ScheduleRule.After(40_000L),
+        dueAt = FIXED_TIME + 45_000L,
+        target = ORDER_REF,
+        commandType = "$CONTEXT.$AGGREGATE.Touch",
+        body = """{"step":1}""",
+        slot = 1L,
+        causation = Causation("corr-timer-fire", "$CONTEXT.$AGGREGATE/t1/ord-1@2"),
+        headers = linkedMapOf("app_id" to "scheduler"),
+        operator = OPERATOR,
+        status = TimerStatus.FIRING,
+        attempts = 1,
+        outcome = null,
+        scope = OWNER_SCOPE,
+        slotDueAt = FIXED_TIME + 40_000L,
+        skipped = 0L,
+        expireFrom = null,
+    )
+
+    private fun parkedTimerLiteral(): Timer = Timer(
         id = "tm-parked-1",
         owner = ORDER_REF,
         key = "parked-job",
@@ -366,35 +566,55 @@ internal object PostgresFrozenSamplesFixture {
         expireFrom = FIXED_TIME + 120_000L,
     )
 
-    fun tenantReservationRow(): String {
-        val held = ReservationRow.first(
-            ReservationHold("hold-1", ORDER_REF, "req-1", version = 1, expiresAt = FIXED_TIME + 30_000L),
-        )
-        return ReservationRow.of(ORDER_NO_SCOPE, held).confirmed(ORDER_REF, 1)
-    }
-
-    fun systemReservationRow(): String = ReservationRow.first(
-        ReservationHold("hold-sys", ORDER_REF, "req-1", version = 1, expiresAt = FIXED_TIME + 30_000L),
-    )
-
-    fun expectedLease(): Lease = Lease(
-        group = LEASE_GROUP,
+    private fun firedTimerLiteral(): Timer = Timer(
+        id = "tm-fired-1",
+        owner = ORDER_REF,
+        key = "fired-job",
+        version = 2,
         partition = ORDER_PARTITION,
-        owner = "node-1",
-        epoch = 1L,
-        expiresAt = FIXED_TIME + 15_000L,
+        rule = ScheduleRule.After(10_000L),
+        dueAt = FIXED_TIME + 10_000L,
+        target = ORDER_REF,
+        commandType = "$CONTEXT.$AGGREGATE.Done",
+        body = """{"ok":true}""",
+        slot = 1L,
+        causation = Causation("corr-timer-done", "$CONTEXT.$AGGREGATE/t1/ord-1@2"),
+        headers = emptyMap(),
+        operator = FIRST_OPERATOR,
+        status = TimerStatus.FIRED,
+        attempts = 1,
+        outcome = "committed",
+        scope = OWNER_SCOPE,
+        slotDueAt = FIXED_TIME + 10_000L,
+        skipped = 0L,
+        expireFrom = null,
     )
 
-    fun expectedMember(): Member = Member(
-        service = SERVICE,
-        node = "node-1",
-        address = "10.0.0.1:9090",
-        expiresAt = FIXED_TIME + 15_000L,
-        groups = setOf(LEASE_GROUP.name),
-        wowVersion = "10.0.0",
+    private fun cancelledTimerLiteral(): Timer = Timer(
+        id = "tm-cancelled-1",
+        owner = ORDER_REF,
+        key = "cancelled-job",
+        version = 2,
+        partition = ORDER_PARTITION,
+        rule = ScheduleRule.After(20_000L),
+        dueAt = FIXED_TIME + 20_000L,
+        target = ORDER_REF,
+        commandType = "$CONTEXT.$AGGREGATE.Abort",
+        body = """{}""",
+        slot = 1L,
+        causation = null,
+        headers = emptyMap(),
+        operator = null,
+        status = TimerStatus.CANCELLED,
+        attempts = 0,
+        outcome = null,
+        scope = Scope.NONE,
+        slotDueAt = FIXED_TIME + 20_000L,
+        skipped = 0L,
+        expireFrom = null,
     )
 
-    fun parkedActive(): ParkedAggregate = ParkedAggregate(
+    private fun parkedActiveLiteral(): ParkedAggregate = ParkedAggregate(
         subscription = SUBSCRIPTION_ID,
         ref = ORDER_REF,
         partition = ORDER_PARTITION,
@@ -414,7 +634,7 @@ internal object PostgresFrozenSamplesFixture {
         parkingId = "park-1",
     )
 
-    fun parkedSkipOnly(): ParkedAggregate = ParkedAggregate(
+    private fun parkedSkipOnlyLiteral(): ParkedAggregate = ParkedAggregate(
         subscription = SUBSCRIPTION_ID,
         ref = DELETED_REF,
         partition = Partitioner.partitionOf(DELETED_REF, PARTITIONS),
@@ -434,267 +654,107 @@ internal object PostgresFrozenSamplesFixture {
         parkingId = "park-2",
     )
 
-    fun currentProjectRelease(): FrozenRelease {
-        val properties = findGradleProperties()
-        val raw = properties.readLines()
-            .firstOrNull { it.startsWith("version=") }
-            ?.substringAfter("version=")
-            ?.trim()
-            ?: error("Missing version= in $properties")
-        return FrozenRelease.parse(raw)
-    }
-
-    fun versionedDirectories(root: Path): List<Path> {
-        if (!root.exists()) return emptyList()
-        return Files.list(root).use { stream ->
-            stream.filter { it.isDirectory() && FrozenRelease.isMinorDirectory(it.name) }
-                .toList()
-                .sortedBy { FrozenRelease.parse(it.name) }
-        }
-    }
-
-    private fun findGradleProperties(): Path {
-        var dir: Path? = Path.of("").toAbsolutePath()
-        while (dir != null) {
-            val candidate = dir.resolve("gradle.properties")
-            if (candidate.exists()) return candidate
-            dir = dir.parent
-        }
-        error("Could not locate root gradle.properties from ${Path.of("").toAbsolutePath()}")
-    }
-
-    /** Wraps [delegate] to record every `CREATE ...` DDL statement executed against PostgreSQL in exact order. */
-    class DdlRecordingDataSource(private val delegate: DataSource) : DataSource by delegate {
-        private val statements = LinkedHashSet<String>()
-
-        fun recorded(): List<String> = synchronized(statements) { statements.toList() }
-
-        override fun getConnection(): Connection = wrapConnection(delegate.connection)
-
-        override fun getConnection(username: String?, password: String?): Connection =
-            wrapConnection(delegate.getConnection(username, password))
-
-        private fun wrapConnection(connection: Connection): Connection =
-            Proxy.newProxyInstance(
-                javaClass.classLoader,
-                arrayOf(Connection::class.java),
-            ) { _, method, args ->
-                val result = method.invoke(connection, *(args ?: emptyArray()))
-                if (method.name == "createStatement" && result is Statement) {
-                    wrapStatement(result)
-                } else {
-                    result
-                }
-            } as Connection
-
-        private fun wrapStatement(statement: Statement): Statement =
-            Proxy.newProxyInstance(
-                javaClass.classLoader,
-                arrayOf(Statement::class.java),
-            ) { _, method, args ->
-                persistentDdlOf(method.name, args)?.let { sql ->
-                    synchronized(statements) { statements += sql }
-                }
-                method.invoke(statement, *(args ?: emptyArray()))
-            } as Statement
-
-        private fun persistentDdlOf(methodName: String, args: Array<out Any?>?): String? {
-            if (methodName != "execute" && methodName != "executeUpdate") return null
-            val sql = (args?.firstOrNull() as? String)?.trim() ?: return null
-            val isCreate = sql.startsWith("CREATE ", ignoreCase = true)
-            val isTemp = sql.startsWith("CREATE TEMP ", ignoreCase = true)
-            return sql.takeIf { isCreate && !isTemp }
-        }
-    }
-
-    /** Dumps every table in the current schema in deterministic table, column, and primary-key order. */
-    fun dumpSchemaTables(connection: Connection): ObjectNode {
-        val root = WowJson.mapper.createObjectNode()
-        root.set("expected_state", WowJson.mapper.valueToTree(EXPECTED_REPLAYED_STATE))
-        val tablesNode = WowJson.mapper.createObjectNode()
-        for (table in listTables(connection)) {
-            val columns = tableColumns(connection, table)
-            val pkColumns = primaryKeyColumns(connection, table)
-            val orderClause = pkColumns.joinToString(", ") { "\"$it\"" }
-            val selectColumns = columns.joinToString(", ") { "\"${it.first}\"" }
-            val rowsArray = WowJson.mapper.createArrayNode()
-            val sql = "SELECT $selectColumns FROM \"$table\"" +
-                if (orderClause.isNotEmpty()) " ORDER BY $orderClause" else ""
-            connection.createStatement().use { stmt ->
-                stmt.executeQuery(sql).use { rs ->
-                    while (rs.next()) {
-                        val row = WowJson.mapper.createObjectNode()
-                        columns.forEachIndexed { idx, (name, udt) ->
-                            putColumnValue(row, table, name, udt, rs, idx + 1)
-                        }
-                        rowsArray.add(row)
-                    }
-                }
-            }
-            tablesNode.set(table, rowsArray)
-        }
-        root.set("tables", tablesNode)
-        return root
-    }
-
-    private fun putColumnValue(
-        row: ObjectNode,
-        table: String,
-        column: String,
-        udt: String,
-        rs: java.sql.ResultSet,
-        index: Int,
-    ) {
-        if (table == PostgresDatabaseLife.TABLE && column == "life") {
-            row.put(column, FIXED_LIFE)
-            return
-        }
-        when (udt) {
-            "int4" -> rs.getInt(index).let { if (rs.wasNull()) row.putNull(column) else row.put(column, it) }
-            "int8" -> rs.getLong(index).let { if (rs.wasNull()) row.putNull(column) else row.put(column, it) }
-            "bool" -> rs.getBoolean(index).let { if (rs.wasNull()) row.putNull(column) else row.put(column, it) }
-            else -> putObjectColumnValue(row, column, udt, rs, index)
-        }
-    }
-
-    private fun putObjectColumnValue(
-        row: ObjectNode,
-        column: String,
-        udt: String,
-        rs: java.sql.ResultSet,
-        index: Int,
-    ) {
-        when (udt) {
-            "jsonb" -> rs.getString(index)?.let { row.set(column, WowJson.mapper.readTree(it)) } ?: row.putNull(column)
-            "bytea" -> rs.getBytes(index)?.let { row.put(column, Base64.getEncoder().encodeToString(it)) }
-                ?: row.putNull(column)
-            "_text" -> {
-                val array = rs.getArray(index)
-                if (array == null) {
-                    row.putNull(column)
-                } else {
-                    val jsonArray = WowJson.mapper.createArrayNode()
-                    (array.array as Array<*>).forEach { jsonArray.add(it.toString()) }
-                    row.set(column, jsonArray)
-                }
-            }
-            else -> rs.getString(index)?.let { row.put(column, it) } ?: row.putNull(column)
-        }
-    }
-
-    /** Executes every semicolon-terminated DDL statement from [schemaSql] and inserts all raw rows from [records]. */
-    fun restoreSchema(connection: Connection, schemaSql: String, records: JsonNode) {
-        splitSqlStatements(schemaSql).forEach { ddl ->
-            connection.createStatement().use { it.execute(ddl) }
-        }
-        val tablesNode = records.get("tables") as ObjectNode
-        tablesNode.properties().forEach { (table, rowsNode) ->
-            val rows = rowsNode as ArrayNode
-            if (rows.isEmpty) return@forEach
-            val columnTypes = tableColumns(connection, table).toMap()
-            rows.forEach { rowNode ->
-                val obj = rowNode as ObjectNode
-                val names = obj.propertyNames().toList()
-                val cols = names.joinToString(", ") { "\"$it\"" }
-                val placeholders = names.joinToString(", ") { "?" }
-                val sql = "INSERT INTO \"$table\" ($cols) VALUES ($placeholders)"
-                connection.prepareStatement(sql).use { stmt ->
-                    names.forEachIndexed { idx, name ->
-                        bindColumnValue(connection, stmt, idx + 1, columnTypes.getValue(name), obj.get(name))
-                    }
-                    stmt.executeUpdate()
-                }
-            }
-        }
-    }
-
-    private fun bindColumnValue(
-        connection: Connection,
-        stmt: java.sql.PreparedStatement,
-        index: Int,
-        udt: String,
-        value: JsonNode?,
-    ) {
-        if (value == null || value.isNull) {
-            stmt.setNull(index, nullSqlType(udt))
-            return
-        }
-        when (udt) {
-            "int4" -> stmt.setInt(index, value.intValue())
-            "int8" -> stmt.setLong(index, value.longValue())
-            "bool" -> stmt.setBoolean(index, value.booleanValue())
-            "jsonb" -> stmt.setObject(
-                index,
-                PGobject().apply {
-                    type = "jsonb"
-                    this.value = WowJson.mapper.writeValueAsString(value)
-                },
-            )
-            "bytea" -> stmt.setBytes(index, Base64.getDecoder().decode(value.asString()))
-            "_text" -> {
-                val items = buildList { (value as ArrayNode).forEach { add(it.asString()) } }.toTypedArray()
-                stmt.setArray(index, connection.createArrayOf("text", items))
-            }
-            else -> stmt.setString(index, value.asString())
-        }
-    }
-
-    private fun nullSqlType(udt: String): Int = when (udt) {
-        "int4" -> Types.INTEGER
-        "int8" -> Types.BIGINT
-        "bool" -> Types.BOOLEAN
-        "bytea" -> Types.BINARY
-        "_text" -> Types.ARRAY
-        "jsonb" -> Types.OTHER
-        else -> Types.VARCHAR
-    }
-
-    fun splitSqlStatements(sql: String): List<String> {
-        val cleaned = sql.lineSequence()
-            .filterNot { it.trimStart().startsWith("--") }
-            .joinToString("\n")
-        return cleaned.split(";\n")
-            .map { it.trim().removeSuffix(";").trim() }
-            .filter { it.isNotEmpty() }
-    }
-
-    private fun listTables(connection: Connection): List<String> =
-        connection.prepareStatement(
-            "SELECT table_name FROM information_schema.tables " +
-                "WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' ORDER BY table_name",
-        ).use { query ->
-            query.executeQuery().use { rs ->
-                buildList { while (rs.next()) add(rs.getString(1)) }
-            }
-        }
-
-    private fun tableColumns(connection: Connection, table: String): List<Pair<String, String>> =
-        connection.prepareStatement(
-            "SELECT column_name, udt_name FROM information_schema.columns " +
-                "WHERE table_schema = current_schema() AND table_name = ? ORDER BY ordinal_position",
-        ).use { query ->
-            query.setString(1, table)
-            query.executeQuery().use { rs ->
-                buildList { while (rs.next()) add(rs.getString(1) to rs.getString(2)) }
-            }
-        }
-
-    private fun primaryKeyColumns(connection: Connection, table: String): List<String> =
-        connection.prepareStatement(
-            """
-            SELECT a.attname
-            FROM pg_index i
-            JOIN pg_class c ON c.oid = i.indrelid
-            JOIN pg_namespace n ON n.oid = c.relnamespace
-            JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord) ON true
-            JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum
-            WHERE n.nspname = current_schema() AND c.relname = ? AND i.indisprimary
-            ORDER BY k.ord
-            """.trimIndent(),
-        ).use { query ->
-            query.setString(1, table)
-            query.executeQuery().use { rs ->
-                buildList { while (rs.next()) add(rs.getString(1)) }
-            }
-        }
+    private fun parkedUnknownLiteral(): ParkedAggregate = ParkedAggregate(
+        subscription = SUBSCRIPTION_ID,
+        ref = MINIMAL_REF,
+        partition = Partitioner.partitionOf(MINIMAL_REF, PARTITIONS),
+        fromVersion = 1,
+        reason = "unclassified-error",
+        failedAt = FIXED_TIME + 3_000L,
+        fromPosition = 3L,
+        skipOnly = false,
+        retries = 0,
+        lastRetryAt = null,
+        retrySpec = null,
+        recoverable = Recoverable.UNKNOWN,
+        request = null,
+        nextAttemptAt = null,
+        revision = 0L,
+        fromIncarnation = null,
+        parkingId = "park-3",
+    )
 }
+
+private const val EXPECTED_ACTIVE_SNAPSHOT_QUERY_10_0_0 = """
+    {
+      "tenantId": "t1",
+      "aggregateId": "ord-1",
+      "version": 2,
+      "firstEventTime": 1760950800000,
+      "lastEventTime": 1760950801000,
+      "ownerId": "u-owner",
+      "spaceId": "sp-1",
+      "deleted": false,
+      "access": {"region": "eu", "tags": ["vip"], "rank": 4200000000, "vip": true, "nullableAttr": null},
+      "operator": {"id": "u-op", "tenantId": "t1", "actedElsewhere": true},
+      "firstOperator": {"id": "u-first", "tenantId": "t1", "actedElsewhere": false},
+      "schedules": {
+        "remind": {"type": "cron", "expression": "0 0 9 * * *", "timeZone": "UTC", "misfire": "catch-up"},
+        "expire": {"type": "after", "millis": 60000},
+        "at-check": {"type": "at", "epochMillis": 1760950890000}
+      },
+      "state": {"item": "Widget", "note": "card", "paid": 19.50, "total": 19.50}
+    }
+"""
+
+private const val EXPECTED_ORDER_EVENT_1_QUERY_10_0_0 = """
+    {
+      "tenantId": "t1",
+      "aggregateId": "ord-1",
+      "version": 1,
+      "commandId": "cmd-1",
+      "requestId": "req-1",
+      "commandType": "shop.order.Place",
+      "commitTime": 1760950800000,
+      "ownerId": "u-owner",
+      "spaceId": "sp-1",
+      "access": {
+        "owner": "u-owner",
+        "space": "sp-1",
+        "region": "eu",
+        "tags": ["gold", "vip"],
+        "rank": 4200000000,
+        "vip": true
+      },
+      "operator": {"id": "u-first", "tenantId": "t1", "actedElsewhere": false},
+      "events": [{"name": "shop.order.Placed", "revision": 1, "body": {"item": "Widget", "amount": 19.50}}]
+    }
+"""
+
+private const val EXPECTED_ORDER_EVENT_2_QUERY_10_0_0 = """
+    {
+      "tenantId": "t1",
+      "aggregateId": "ord-1",
+      "version": 2,
+      "commandId": "cmd-2",
+      "requestId": "req-2",
+      "commandType": "shop.order.Pay",
+      "commitTime": 1760950801000,
+      "ownerId": "u-owner",
+      "spaceId": "sp-1",
+      "access": {
+        "owner": "u-owner",
+        "space": "sp-1",
+        "region": "eu",
+        "tags": ["vip"],
+        "rank": 4200000000,
+        "vip": true,
+        "nullableAttr": null
+      },
+      "operator": {"id": "u-op", "tenantId": "t1", "actedElsewhere": true},
+      "events": [
+        {"name": "shop.order.Paid", "revision": 1, "body": {"note": "card", "amount": 19.50}},
+        {
+          "name": "wow.schedule.ScheduleSet",
+          "revision": 1,
+          "body": {
+            "key": "at-check",
+            "rule": {"type": "at", "epochMillis": 1760950890000},
+            "target": {"id": "ord-1", "type": {"name": "order", "context": "shop"}, "tenantId": "t1"},
+            "command": {"check": true},
+            "commandType": "shop.order.Verify"
+          }
+        }
+      ]
+    }
+"""

@@ -144,6 +144,43 @@
       "subscription" : "order.projector",
       "subscription_context" : "shop",
       "tenant_id" : "t1"
+    }, {
+      "_id" : {
+        "$oid" : "000000000000000000000003"
+      },
+      "aggregate" : "order",
+      "aggregate_id" : "ord-min-5",
+      "context" : "shop",
+      "failed_at" : {
+        "$numberLong" : "1760950803000"
+      },
+      "from_position" : {
+        "$numberLong" : "3"
+      },
+      "from_version" : {
+        "$numberInt" : "1"
+      },
+      "last_retry_at" : null,
+      "next_attempt_at" : null,
+      "parking_id" : "park-3",
+      "partition" : {
+        "$numberInt" : "3"
+      },
+      "reason" : "unclassified-error",
+      "recoverable" : "unknown",
+      "request" : null,
+      "retries" : {
+        "$numberInt" : "0"
+      },
+      "retry_spec" : null,
+      "revision" : {
+        "$numberLong" : "0"
+      },
+      "service" : "shop-service",
+      "skip_only" : false,
+      "subscription" : "order.projector",
+      "subscription_context" : "shop",
+      "tenant_id" : "t1"
     } ],
     "wow_format" : [ {
       "_id" : "wow_checkpoint",
@@ -317,16 +354,22 @@
         "owner" : "u-owner",
         "space" : "sp-1",
         "region" : "eu",
-        "tags" : [ "vip" ]
+        "tags" : [ "gold", "vip" ],
+        "rank" : {
+          "$numberLong" : "4200000000"
+        },
+        "vip" : true
       },
       "access_as_of_epoch" : {
         "$numberInt" : "1"
       },
       "access_key" : {
         "owner" : "2:t1u-owner",
+        "rank" : "L2:t14200000000",
         "region" : "2:t1eu",
         "space" : "2:t1sp-1",
-        "tags" : [ "2:t1vip" ]
+        "tags" : [ "2:t1gold", "2:t1vip" ],
+        "vip" : "B2:t1true"
       },
       "access_version" : {
         "$numberInt" : "1"
@@ -354,7 +397,10 @@
         }
       } ],
       "headers" : {
-        "app_id" : "checkout-web"
+        "app_id" : "checkout-web",
+        "wow.commit.written-at" : "1760950805000",
+        "wow.transformed-from" : "shop.order.LegacyPlace",
+        "wow.transformed-from-id" : "legacy-1"
       },
       "key_changes" : "{\"hold\":\"hold-1\",\"reserved\":[{\"namespace\":\"order-no\",\"digest\":\"67e8350fa8acce40f76b5bd3c154fe87c0410ad8318f44fe815c7012071053b6\"},{\"namespace\":\"sys-lock\",\"digest\":\"84d937d3687a40555c02b36d76e27ee8fc2202fea2ed6d7ecce8523398277cd4\",\"system\":true}]}",
       "operator" : {
@@ -389,15 +435,23 @@
         "owner" : "u-owner",
         "space" : "sp-1",
         "region" : "eu",
-        "empty" : null
+        "tags" : [ "vip" ],
+        "rank" : {
+          "$numberLong" : "4200000000"
+        },
+        "vip" : true,
+        "nullableAttr" : null
       },
       "access_as_of_epoch" : {
         "$numberInt" : "1"
       },
       "access_key" : {
         "owner" : "2:t1u-owner",
+        "rank" : "L2:t14200000000",
         "region" : "2:t1eu",
-        "space" : "2:t1sp-1"
+        "space" : "2:t1sp-1",
+        "tags" : [ "2:t1vip" ],
+        "vip" : "B2:t1true"
       },
       "access_version" : {
         "$numberInt" : "2"
@@ -422,6 +476,32 @@
             "$numberDecimal" : "19.50"
           },
           "note" : "card"
+        }
+      }, {
+        "name" : "wow.schedule.ScheduleSet",
+        "revision" : {
+          "$numberInt" : "1"
+        },
+        "body" : {
+          "key" : "at-check",
+          "rule" : {
+            "type" : "at",
+            "epochMillis" : {
+              "$numberLong" : "1760950890000"
+            }
+          },
+          "target" : {
+            "type" : {
+              "context" : "shop",
+              "name" : "order"
+            },
+            "tenantId" : "t1",
+            "id" : "ord-1"
+          },
+          "commandType" : "shop.order.Verify",
+          "command" : {
+            "check" : true
+          }
         }
       } ],
       "headers" : {
@@ -479,6 +559,198 @@
       },
       "sequence" : {
         "$numberLong" : "4"
+      }
+    }, {
+      "_id" : {
+        "$numberLong" : "2251799813685505"
+      },
+      "gap" : "unknown",
+      "gap_node" : "node-2",
+      "partition" : {
+        "$numberInt" : "1"
+      },
+      "sequence" : {
+        "$numberLong" : "257"
+      }
+    }, {
+      "_id" : {
+        "$numberLong" : "4503599627370497"
+      },
+      "gap" : "sealed",
+      "gap_node" : "node-1",
+      "partition" : {
+        "$numberInt" : "2"
+      },
+      "sequence" : {
+        "$numberLong" : "1"
+      }
+    }, {
+      "_id" : {
+        "$numberLong" : "4503599627370498"
+      },
+      "access" : {
+        "owner" : "u-owner",
+        "space" : "sp-1"
+      },
+      "access_as_of_epoch" : {
+        "$numberInt" : "1"
+      },
+      "access_key" : {
+        "owner" : "2:t1u-owner",
+        "space" : "2:t1sp-1"
+      },
+      "access_version" : {
+        "$numberInt" : "1"
+      },
+      "aggregate_id" : "ord-sealed-2",
+      "command_id" : "cmd-sealed-1",
+      "command_type" : "shop.order.Place",
+      "commit_time" : {
+        "$numberLong" : "1760950802500"
+      },
+      "events" : [ {
+        "name" : "shop.order.Placed",
+        "revision" : {
+          "$numberInt" : "1"
+        },
+        "body" : {
+          "item" : "Sealed",
+          "amount" : {
+            "$numberDecimal" : "3.00"
+          }
+        }
+      } ],
+      "headers" : { },
+      "operator" : {
+        "acted_elsewhere" : false,
+        "id" : "u-first",
+        "tenant_id" : "t1"
+      },
+      "owner_id" : "u-owner",
+      "partition" : {
+        "$numberInt" : "2"
+      },
+      "request_id" : "req-sealed-1",
+      "sequence" : {
+        "$numberLong" : "2"
+      },
+      "space_id" : "sp-1",
+      "tenant_id" : "t1",
+      "version" : {
+        "$numberInt" : "1"
+      }
+    }, {
+      "_id" : {
+        "$numberLong" : "4503599627370499"
+      },
+      "gap" : "closed",
+      "gap_node" : "node-1",
+      "gap_to" : {
+        "$numberLong" : "257"
+      },
+      "partition" : {
+        "$numberInt" : "2"
+      },
+      "sequence" : {
+        "$numberLong" : "3"
+      }
+    }, {
+      "_id" : {
+        "$numberLong" : "6755399441055745"
+      },
+      "aggregate_id" : "ord-min-5",
+      "command_id" : "cmd-min-1",
+      "command_type" : "shop.order.Audit",
+      "commit_time" : {
+        "$numberLong" : "1760950803000"
+      },
+      "events" : [ {
+        "name" : "shop.order.Audited",
+        "revision" : {
+          "$numberInt" : "1"
+        },
+        "body" : {
+          "bigNumber" : {
+            "$numberLong" : "9007199254740993"
+          },
+          "flag" : true,
+          "nothing" : null,
+          "items" : [ "a", "b" ]
+        }
+      } ],
+      "headers" : { },
+      "partition" : {
+        "$numberInt" : "3"
+      },
+      "request_id" : "req-min-1",
+      "sequence" : {
+        "$numberLong" : "1"
+      },
+      "tenant_id" : "t1",
+      "version" : {
+        "$numberInt" : "1"
+      }
+    }, {
+      "_id" : {
+        "$numberLong" : "6755399441055746"
+      },
+      "aggregate_id" : "ord-rej-3",
+      "command_id" : "cmd-rej-1",
+      "command_type" : "shop.order.Pay",
+      "commit_time" : {
+        "$numberLong" : "1760950804000"
+      },
+      "events" : [ {
+        "name" : "shop.order.Audited",
+        "revision" : {
+          "$numberInt" : "1"
+        },
+        "body" : {
+          "bigNumber" : {
+            "$numberInt" : "1"
+          },
+          "flag" : false,
+          "nothing" : null,
+          "items" : [ ]
+        }
+      } ],
+      "headers" : {
+        "wow.rejection.code" : "wow.test.rejected",
+        "wow.rejection.message" : "insufficient funds",
+        "wow.rejection.extensions" : "{\"limit\":100}"
+      },
+      "operator" : {
+        "acted_elsewhere" : true,
+        "id" : "u-op",
+        "tenant_id" : "t1"
+      },
+      "owner_id" : "u-owner",
+      "partition" : {
+        "$numberInt" : "3"
+      },
+      "request_id" : "req-rej-1",
+      "sequence" : {
+        "$numberLong" : "2"
+      },
+      "space_id" : "sp-1",
+      "tenant_id" : "t1",
+      "version" : {
+        "$numberInt" : "1"
+      }
+    }, {
+      "_id" : {
+        "$numberLong" : "6755399441055747"
+      },
+      "gap" : "closed",
+      "gap_node" : "node-1",
+      "gap_to" : {
+        "$numberLong" : "256"
+      },
+      "partition" : {
+        "$numberInt" : "3"
+      },
+      "sequence" : {
+        "$numberLong" : "3"
       }
     }, {
       "_id" : {
@@ -553,23 +825,52 @@
         "to" : {
           "$numberLong" : "256"
         }
+      }, {
+        "collections" : [ "wow_log__shop__order" ],
+        "from" : {
+          "$numberLong" : "257"
+        },
+        "node" : "node-2",
+        "to" : {
+          "$numberLong" : "257"
+        }
       } ],
       "sequence" : {
-        "$numberLong" : "256"
+        "$numberLong" : "257"
       }
     }, {
       "_id" : {
         "$numberInt" : "2"
       },
+      "blocks" : [ {
+        "collections" : [ "wow_log__shop__order" ],
+        "from" : {
+          "$numberLong" : "2"
+        },
+        "node" : "node-1",
+        "to" : {
+          "$numberLong" : "257"
+        }
+      } ],
       "sequence" : {
-        "$numberLong" : "0"
+        "$numberLong" : "257"
       }
     }, {
       "_id" : {
         "$numberInt" : "3"
       },
+      "blocks" : [ {
+        "collections" : [ "wow_log__shop__order" ],
+        "from" : {
+          "$numberLong" : "1"
+        },
+        "node" : "node-1",
+        "to" : {
+          "$numberLong" : "256"
+        }
+      } ],
       "sequence" : {
-        "$numberLong" : "0"
+        "$numberLong" : "256"
       }
     } ],
     "wow_reservation__shop__order" : [ {
@@ -598,6 +899,11 @@
       },
       "access" : {
         "region" : "eu",
+        "tags" : [ "vip" ],
+        "rank" : {
+          "$numberLong" : "4200000000"
+        },
+        "vip" : true,
         "nullableAttr" : null
       },
       "access_null" : [ "nullableAttr" ],
@@ -628,12 +934,18 @@
           "type" : "cron",
           "expression" : "0 0 9 * * *",
           "timeZone" : "UTC",
-          "misfire" : "coalesce"
+          "misfire" : "catch-up"
         },
         "expire" : {
           "type" : "after",
           "millis" : {
             "$numberLong" : "60000"
+          }
+        },
+        "at-check" : {
+          "type" : "at",
+          "epochMillis" : {
+            "$numberLong" : "1760950890000"
           }
         }
       },
@@ -665,7 +977,11 @@
         "a" : "ord-2"
       },
       "access" : {
-        "region" : "us"
+        "region" : "us",
+        "rank" : {
+          "$numberLong" : "1"
+        },
+        "vip" : false
       },
       "aggregate_id" : "ord-2",
       "claim_epoch" : {
@@ -709,8 +1025,67 @@
       "version" : {
         "$numberInt" : "1"
       }
+    }, {
+      "_id" : {
+        "t" : "t1",
+        "a" : "ord-min-5"
+      },
+      "access" : { },
+      "aggregate_id" : "ord-min-5",
+      "claim_epoch" : {
+        "$numberInt" : "1"
+      },
+      "deleted" : false,
+      "first_event_time" : {
+        "$numberLong" : "1760950803000"
+      },
+      "first_operator" : null,
+      "last_event_time" : {
+        "$numberLong" : "1760950803000"
+      },
+      "operator" : null,
+      "owner_id" : null,
+      "schedules" : { },
+      "schema_fingerprint" : "fp-order-v1",
+      "space_id" : null,
+      "state" : {
+        "item" : "",
+        "total" : {
+          "$numberInt" : "0"
+        },
+        "paid" : {
+          "$numberInt" : "0"
+        },
+        "note" : ""
+      },
+      "state_revision" : {
+        "$numberInt" : "1"
+      },
+      "tenant_id" : "t1",
+      "version" : {
+        "$numberInt" : "1"
+      }
     } ],
     "wow_snapshot_table" : [ {
+      "_id" : "wow_snapshot__shop__legacy",
+      "access_schema" : "v1-schema",
+      "backfilled" : true,
+      "epoch" : {
+        "$numberInt" : "2"
+      },
+      "fill" : "subscription",
+      "generation" : {
+        "$numberInt" : "1"
+      },
+      "marks" : {
+        "$numberLong" : "0"
+      },
+      "rebuilding" : false,
+      "removed" : true,
+      "revision" : {
+        "$numberInt" : "1"
+      }
+    }, {
       "_id" : "wow_snapshot__shop__order",
       "access_schema" : "v2-schema",
       "backfilled" : false,
@@ -732,6 +1107,166 @@
     "wow_timer__shop__order" : [ {
       "_id" : {
         "$oid" : "000000000000000000000001"
+      },
+      "aggregate" : {
+        "id" : "ord-1",
+        "tenant_id" : "t1"
+      },
+      "attempts" : {
+        "$numberInt" : "0"
+      },
+      "body" : "{\"check\":true}",
+      "causation_id" : "shop.order/t1/ord-1@2",
+      "command_type" : "shop.order.Verify",
+      "correlation_id" : "corr-timer-at",
+      "due_at" : {
+        "$numberLong" : "1760950890000"
+      },
+      "headers" : {
+        "app_id" : "scheduler"
+      },
+      "key" : "at-check",
+      "operator" : {
+        "acted_elsewhere" : true,
+        "id" : "u-op",
+        "tenant_id" : "t1"
+      },
+      "outcome" : null,
+      "owner_id" : "u-owner",
+      "partition" : {
+        "$numberInt" : "1"
+      },
+      "rule" : {
+        "type" : "at",
+        "epochMillis" : {
+          "$numberLong" : "1760950890000"
+        }
+      },
+      "skipped" : {
+        "$numberLong" : "0"
+      },
+      "slot" : {
+        "$numberLong" : "1"
+      },
+      "slot_due_at" : {
+        "$numberLong" : "1760950890000"
+      },
+      "space_id" : "sp-1",
+      "status" : "pending",
+      "target_aggregate" : "order",
+      "target_context" : "shop",
+      "target_id" : "ord-1",
+      "target_tenant_id" : "t1",
+      "timer_id" : "tm-pending-at",
+      "version" : {
+        "$numberInt" : "2"
+      }
+    }, {
+      "_id" : {
+        "$oid" : "000000000000000000000002"
+      },
+      "aggregate" : {
+        "id" : "ord-1",
+        "tenant_id" : "t1"
+      },
+      "attempts" : {
+        "$numberInt" : "0"
+      },
+      "body" : "{}",
+      "causation_id" : null,
+      "command_type" : "shop.order.Abort",
+      "correlation_id" : null,
+      "due_at" : {
+        "$numberLong" : "1760950820000"
+      },
+      "headers" : { },
+      "key" : "cancelled-job",
+      "outcome" : null,
+      "partition" : {
+        "$numberInt" : "1"
+      },
+      "rule" : {
+        "type" : "after",
+        "millis" : {
+          "$numberLong" : "20000"
+        }
+      },
+      "skipped" : {
+        "$numberLong" : "0"
+      },
+      "slot" : {
+        "$numberLong" : "1"
+      },
+      "slot_due_at" : {
+        "$numberLong" : "1760950820000"
+      },
+      "status" : "cancelled",
+      "target_aggregate" : "order",
+      "target_context" : "shop",
+      "target_id" : "ord-1",
+      "target_tenant_id" : "t1",
+      "timer_id" : "tm-cancelled-1",
+      "version" : {
+        "$numberInt" : "2"
+      }
+    }, {
+      "_id" : {
+        "$oid" : "000000000000000000000003"
+      },
+      "aggregate" : {
+        "id" : "ord-1",
+        "tenant_id" : "t1"
+      },
+      "attempts" : {
+        "$numberInt" : "1"
+      },
+      "body" : "{\"ok\":true}",
+      "causation_id" : "shop.order/t1/ord-1@2",
+      "command_type" : "shop.order.Done",
+      "correlation_id" : "corr-timer-done",
+      "due_at" : {
+        "$numberLong" : "1760950810000"
+      },
+      "headers" : { },
+      "key" : "fired-job",
+      "operator" : {
+        "acted_elsewhere" : false,
+        "id" : "u-first",
+        "tenant_id" : "t1"
+      },
+      "outcome" : "committed",
+      "owner_id" : "u-owner",
+      "partition" : {
+        "$numberInt" : "1"
+      },
+      "rule" : {
+        "type" : "after",
+        "millis" : {
+          "$numberLong" : "10000"
+        }
+      },
+      "skipped" : {
+        "$numberLong" : "0"
+      },
+      "slot" : {
+        "$numberLong" : "1"
+      },
+      "slot_due_at" : {
+        "$numberLong" : "1760950810000"
+      },
+      "space_id" : "sp-1",
+      "status" : "fired",
+      "target_aggregate" : "order",
+      "target_context" : "shop",
+      "target_id" : "ord-1",
+      "target_tenant_id" : "t1",
+      "timer_id" : "tm-fired-1",
+      "version" : {
+        "$numberInt" : "2"
+      }
+    }, {
+      "_id" : {
+        "$oid" : "000000000000000000000004"
       },
       "aggregate" : {
         "id" : "ord-1",
@@ -768,7 +1303,7 @@
         "type" : "cron",
         "expression" : "0 0 9 * * *",
         "timeZone" : "UTC",
-        "misfire" : "coalesce"
+        "misfire" : "catch-up"
       },
       "skipped" : {
         "$numberLong" : "1"
@@ -785,13 +1320,70 @@
       "target_context" : "shop",
       "target_id" : "pay-1",
       "target_tenant_id" : "t1",
-      "timer_id" : "tm-pending-1",
+      "timer_id" : "tm-pending-cron",
       "version" : {
         "$numberInt" : "2"
       }
     }, {
       "_id" : {
-        "$oid" : "000000000000000000000002"
+        "$oid" : "000000000000000000000005"
+      },
+      "aggregate" : {
+        "id" : "ord-1",
+        "tenant_id" : "t1"
+      },
+      "attempts" : {
+        "$numberInt" : "1"
+      },
+      "body" : "{\"step\":1}",
+      "causation_id" : "shop.order/t1/ord-1@2",
+      "command_type" : "shop.order.Touch",
+      "correlation_id" : "corr-timer-fire",
+      "due_at" : {
+        "$numberLong" : "1760950845000"
+      },
+      "headers" : {
+        "app_id" : "scheduler"
+      },
+      "key" : "firing-job",
+      "operator" : {
+        "acted_elsewhere" : true,
+        "id" : "u-op",
+        "tenant_id" : "t1"
+      },
+      "outcome" : null,
+      "owner_id" : "u-owner",
+      "partition" : {
+        "$numberInt" : "1"
+      },
+      "rule" : {
+        "type" : "after",
+        "millis" : {
+          "$numberLong" : "40000"
+        }
+      },
+      "skipped" : {
+        "$numberLong" : "0"
+      },
+      "slot" : {
+        "$numberLong" : "1"
+      },
+      "slot_due_at" : {
+        "$numberLong" : "1760950840000"
+      },
+      "space_id" : "sp-1",
+      "status" : "firing",
+      "target_aggregate" : "order",
+      "target_context" : "shop",
+      "target_id" : "ord-1",
+      "target_tenant_id" : "t1",
+      "timer_id" : "tm-firing-1",
+      "version" : {
+        "$numberInt" : "2"
+      }
+    }, {
+      "_id" : {
+        "$oid" : "000000000000000000000006"
       },
       "aggregate" : {
         "id" : "ord-1",

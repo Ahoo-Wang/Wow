@@ -77,6 +77,31 @@
       "request" : "skip",
       "next_attempt_at" : null,
       "revision" : 1
+    }, {
+      "service" : "shop-service",
+      "subscription_context" : "shop",
+      "subscription" : "order.projector",
+      "context" : "shop",
+      "aggregate" : "order",
+      "tenant_id" : "t1",
+      "aggregate_id" : "ord-min",
+      "parking_id" : "park-3",
+      "partition" : 3,
+      "from_version" : 1,
+      "reason" : "unclassified-error",
+      "failed_at" : 1760950803000,
+      "from_position" : 3,
+      "from_incarnation" : null,
+      "skip_only" : false,
+      "retries" : 0,
+      "last_retry_at" : null,
+      "retry_max_retries" : null,
+      "retry_initial_backoff_millis" : null,
+      "retry_claim_ttl_millis" : null,
+      "recoverable" : "unknown",
+      "request" : null,
+      "next_attempt_at" : null,
+      "revision" : 0
     } ],
     "wow_format" : [ {
       "structure" : "wow_checkpoint",
@@ -181,14 +206,16 @@
       "space_id" : "sp-1",
       "correlation_id" : "corr-1",
       "causation_id" : "shop.cart/t1/c-1@1",
-      "headers" : "{\"app_id\":\"checkout-web\"}",
+      "headers" : "{\"app_id\":\"checkout-web\",\"wow.commit.written-at\":\"1760950805000\",\"wow.transformed-from\":\"shop.order.LegacyPlace\",\"wow.transformed-from-id\":\"legacy-1\"}",
       "key_changes" : "{\"hold\":\"hold-1\",\"reserved\":[{\"namespace\":\"order-no\",\"digest\":\"67e8350fa8acce40f76b5bd3c154fe87c0410ad8318f44fe815c7012071053b6\"},{\"namespace\":\"sys-lock\",\"digest\":\"84d937d3687a40555c02b36d76e27ee8fc2202fea2ed6d7ecce8523398277cd4\",\"system\":true}]}",
       "transport" : "eyJlbnZlbG9wZSI6ImZyb3plbi0xMC0wLTAifQ==",
       "operator_id" : "u-first",
       "operator_tenant_id" : "t1",
       "operator_acted_elsewhere" : false,
       "access" : {
-        "tags" : [ "vip" ],
+        "vip" : true,
+        "rank" : 4200000000,
+        "tags" : [ "gold", "vip" ],
         "owner" : "u-owner",
         "space" : "sp-1",
         "region" : "eu"
@@ -212,6 +239,28 @@
         },
         "name" : "shop.order.Paid",
         "revision" : 1
+      }, {
+        "body" : {
+          "key" : "at-check",
+          "rule" : {
+            "type" : "at",
+            "epochMillis" : 1760950890000
+          },
+          "target" : {
+            "id" : "ord-1",
+            "type" : {
+              "name" : "order",
+              "context" : "shop"
+            },
+            "tenantId" : "t1"
+          },
+          "command" : {
+            "check" : true
+          },
+          "commandType" : "shop.order.Verify"
+        },
+        "name" : "wow.schedule.ScheduleSet",
+        "revision" : 1
       } ],
       "owner_id" : "u-owner",
       "space_id" : "sp-1",
@@ -224,13 +273,82 @@
       "operator_tenant_id" : "t1",
       "operator_acted_elsewhere" : true,
       "access" : {
-        "empty" : null,
+        "vip" : true,
+        "rank" : 4200000000,
+        "tags" : [ "vip" ],
         "owner" : "u-owner",
         "space" : "sp-1",
-        "region" : "eu"
+        "region" : "eu",
+        "nullableAttr" : null
       },
       "access_version" : 2,
       "access_as_of_epoch" : 1
+    }, {
+      "partition" : 3,
+      "sequence" : 1,
+      "tenant_id" : "t1",
+      "aggregate_id" : "ord-min",
+      "version" : 1,
+      "command_id" : "cmd-min-1",
+      "request_id" : "req-min-1",
+      "command_type" : "shop.order.Audit",
+      "commit_time" : 1760950803000,
+      "events" : [ {
+        "body" : {
+          "flag" : true,
+          "items" : [ "a", "b" ],
+          "nothing" : null,
+          "bigNumber" : 9007199254740993
+        },
+        "name" : "shop.order.Audited",
+        "revision" : 1
+      } ],
+      "owner_id" : null,
+      "space_id" : null,
+      "correlation_id" : null,
+      "causation_id" : null,
+      "headers" : "{}",
+      "key_changes" : null,
+      "transport" : null,
+      "operator_id" : null,
+      "operator_tenant_id" : null,
+      "operator_acted_elsewhere" : null,
+      "access" : null,
+      "access_version" : null,
+      "access_as_of_epoch" : null
+    }, {
+      "partition" : 3,
+      "sequence" : 2,
+      "tenant_id" : "t1",
+      "aggregate_id" : "ord-rej-3",
+      "version" : 1,
+      "command_id" : "cmd-rej-1",
+      "request_id" : "req-rej-1",
+      "command_type" : "shop.order.Pay",
+      "commit_time" : 1760950804000,
+      "events" : [ {
+        "body" : {
+          "flag" : false,
+          "items" : [ ],
+          "nothing" : null,
+          "bigNumber" : 1
+        },
+        "name" : "shop.order.Audited",
+        "revision" : 1
+      } ],
+      "owner_id" : "u-owner",
+      "space_id" : "sp-1",
+      "correlation_id" : null,
+      "causation_id" : null,
+      "headers" : "{\"wow.rejection.code\":\"wow.test.rejected\",\"wow.rejection.message\":\"insufficient funds\",\"wow.rejection.extensions\":\"{\\\"limit\\\":100}\"}",
+      "key_changes" : null,
+      "transport" : null,
+      "operator_id" : "u-op",
+      "operator_tenant_id" : "t1",
+      "operator_acted_elsewhere" : true,
+      "access" : null,
+      "access_version" : null,
+      "access_as_of_epoch" : null
     } ],
     "wow_log_aggregate" : [ {
       "context" : "shop",
@@ -260,7 +378,7 @@
       "sequence" : 0
     }, {
       "partition" : 3,
-      "sequence" : 0
+      "sequence" : 2
     } ],
     "wow_reservation__shop__order" : [ {
       "tenant_id" : "",
@@ -289,6 +407,9 @@
         "acted_elsewhere" : false
       },
       "access" : {
+        "vip" : true,
+        "rank" : 4200000000,
+        "tags" : [ "vip" ],
         "region" : "eu",
         "nullableAttr" : null
       },
@@ -299,9 +420,13 @@
         },
         "remind" : {
           "type" : "cron",
-          "misfire" : "coalesce",
+          "misfire" : "catch-up",
           "timeZone" : "UTC",
           "expression" : "0 0 9 * * *"
+        },
+        "at-check" : {
+          "type" : "at",
+          "epochMillis" : 1760950890000
         }
       },
       "stale_version" : 2,
@@ -334,6 +459,8 @@
         "acted_elsewhere" : false
       },
       "access" : {
+        "vip" : false,
+        "rank" : 1,
         "region" : "us"
       },
       "schedules" : null,
@@ -351,8 +478,42 @@
         "paid" : 0,
         "total" : 5.00
       }
+    }, {
+      "first_event_time" : 1760950803000,
+      "state_revision" : 1,
+      "claim_epoch" : 1,
+      "deleted" : false,
+      "tenant_id" : "t1",
+      "aggregate_id" : "ord-min",
+      "schema_fingerprint" : "fp-order-v1",
+      "owner_id" : null,
+      "space_id" : null,
+      "first_operator" : null,
+      "access" : { },
+      "schedules" : null,
+      "stale_version" : null,
+      "version" : 1,
+      "last_event_time" : 1760950803000,
+      "operator" : null,
+      "state" : {
+        "item" : "",
+        "note" : "",
+        "paid" : 0,
+        "total" : 0
+      }
     } ],
     "wow_snapshot_table" : [ {
+      "structure" : "wow_snapshot__shop__legacy",
+      "revision" : 1,
+      "access_schema" : "v1-schema",
+      "epoch" : 2,
+      "rebuilding" : false,
+      "backfilled" : true,
+      "fill" : "subscription",
+      "removed" : true,
+      "generation" : 1,
+      "marks" : 0
+    }, {
       "structure" : "wow_snapshot__shop__order",
       "revision" : 2,
       "access_schema" : "v2-schema",
@@ -365,6 +526,126 @@
       "marks" : 1
     } ],
     "wow_timer__shop__order" : [ {
+      "aggregate_tenant_id" : "t1",
+      "aggregate_id" : "ord-1",
+      "key" : "at-check",
+      "timer_id" : "tm-pending-at",
+      "version" : 2,
+      "partition" : 1,
+      "rule" : "{\"type\":\"at\",\"epochMillis\":1760950890000}",
+      "slot" : 1,
+      "due_at" : 1760950890000,
+      "slot_due_at" : 1760950890000,
+      "target_context" : "shop",
+      "target_aggregate" : "order",
+      "target_tenant_id" : "t1",
+      "target_id" : "ord-1",
+      "command_type" : "shop.order.Verify",
+      "body" : "{\"check\":true}",
+      "correlation_id" : "corr-timer-at",
+      "causation_id" : "shop.order/t1/ord-1@2",
+      "headers" : "{\"app_id\":\"scheduler\"}",
+      "status" : "pending",
+      "attempts" : 0,
+      "outcome" : null,
+      "operator_id" : "u-op",
+      "operator_tenant_id" : "t1",
+      "operator_acted_elsewhere" : true,
+      "owner_id" : "u-owner",
+      "space_id" : "sp-1",
+      "skipped" : 0,
+      "expire_from" : null
+    }, {
+      "aggregate_tenant_id" : "t1",
+      "aggregate_id" : "ord-1",
+      "key" : "cancelled-job",
+      "timer_id" : "tm-cancelled-1",
+      "version" : 2,
+      "partition" : 1,
+      "rule" : "{\"type\":\"after\",\"millis\":20000}",
+      "slot" : 1,
+      "due_at" : 1760950820000,
+      "slot_due_at" : 1760950820000,
+      "target_context" : "shop",
+      "target_aggregate" : "order",
+      "target_tenant_id" : "t1",
+      "target_id" : "ord-1",
+      "command_type" : "shop.order.Abort",
+      "body" : "{}",
+      "correlation_id" : null,
+      "causation_id" : null,
+      "headers" : "{}",
+      "status" : "cancelled",
+      "attempts" : 0,
+      "outcome" : null,
+      "operator_id" : null,
+      "operator_tenant_id" : null,
+      "operator_acted_elsewhere" : null,
+      "owner_id" : null,
+      "space_id" : null,
+      "skipped" : 0,
+      "expire_from" : null
+    }, {
+      "aggregate_tenant_id" : "t1",
+      "aggregate_id" : "ord-1",
+      "key" : "fired-job",
+      "timer_id" : "tm-fired-1",
+      "version" : 2,
+      "partition" : 1,
+      "rule" : "{\"type\":\"after\",\"millis\":10000}",
+      "slot" : 1,
+      "due_at" : 1760950810000,
+      "slot_due_at" : 1760950810000,
+      "target_context" : "shop",
+      "target_aggregate" : "order",
+      "target_tenant_id" : "t1",
+      "target_id" : "ord-1",
+      "command_type" : "shop.order.Done",
+      "body" : "{\"ok\":true}",
+      "correlation_id" : "corr-timer-done",
+      "causation_id" : "shop.order/t1/ord-1@2",
+      "headers" : "{}",
+      "status" : "fired",
+      "attempts" : 1,
+      "outcome" : "committed",
+      "operator_id" : "u-first",
+      "operator_tenant_id" : "t1",
+      "operator_acted_elsewhere" : false,
+      "owner_id" : "u-owner",
+      "space_id" : "sp-1",
+      "skipped" : 0,
+      "expire_from" : null
+    }, {
+      "aggregate_tenant_id" : "t1",
+      "aggregate_id" : "ord-1",
+      "key" : "firing-job",
+      "timer_id" : "tm-firing-1",
+      "version" : 2,
+      "partition" : 1,
+      "rule" : "{\"type\":\"after\",\"millis\":40000}",
+      "slot" : 1,
+      "due_at" : 1760950845000,
+      "slot_due_at" : 1760950840000,
+      "target_context" : "shop",
+      "target_aggregate" : "order",
+      "target_tenant_id" : "t1",
+      "target_id" : "ord-1",
+      "command_type" : "shop.order.Touch",
+      "body" : "{\"step\":1}",
+      "correlation_id" : "corr-timer-fire",
+      "causation_id" : "shop.order/t1/ord-1@2",
+      "headers" : "{\"app_id\":\"scheduler\"}",
+      "status" : "firing",
+      "attempts" : 1,
+      "outcome" : null,
+      "operator_id" : "u-op",
+      "operator_tenant_id" : "t1",
+      "operator_acted_elsewhere" : true,
+      "owner_id" : "u-owner",
+      "space_id" : "sp-1",
+      "skipped" : 0,
+      "expire_from" : null
+    }, {
       "aggregate_tenant_id" : "t1",
       "aggregate_id" : "ord-1",
       "key" : "parked-job",
@@ -398,10 +679,10 @@
       "aggregate_tenant_id" : "t1",
       "aggregate_id" : "ord-1",
       "key" : "remind",
-      "timer_id" : "tm-pending-1",
+      "timer_id" : "tm-pending-cron",
       "version" : 2,
       "partition" : 1,
-      "rule" : "{\"type\":\"cron\",\"expression\":\"0 0 9 * * *\",\"timeZone\":\"UTC\",\"misfire\":\"coalesce\"}",
+      "rule" : "{\"type\":\"cron\",\"expression\":\"0 0 9 * * *\",\"timeZone\":\"UTC\",\"misfire\":\"catch-up\"}",
       "slot" : 3,
       "due_at" : 1760950860000,
       "slot_due_at" : 1760950855000,

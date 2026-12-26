@@ -32,7 +32,9 @@ tasks.named<Test>("test") {
 // Spike H1 (MongoDB) measures throughput only on demand: ./gradlew :mongo:integrationTest -Dwow-test.spike.h1=true
 tasks.named<Test>("integrationTest") {
     systemProperty("wow-test.spike.h1", providers.systemProperty("wow-test.spike.h1").orElse("false").get())
-    inputs.file(rootProject.file("gradle.properties")).withPropertyName("projectVersion")
+    inputs.file(rootProject.file("gradle.properties"))
+        .withPropertyName("projectVersion")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
     // A MongoDB cluster to run against in place of the single-member container:
     // test/mongo-cluster/cluster.sh test rs|sharded
     providers.systemProperty("wow-test.mongo.url").orNull?.let { systemProperty("wow-test.mongo.url", it) }

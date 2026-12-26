@@ -13,29 +13,35 @@
 
 package me.ahoo.wow.mongo
 
-import com.mongodb.client.MongoDatabase
-import com.mongodb.client.model.IndexOptions
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.Causation
+import me.ahoo.wow.api.decide.Rejection
 import me.ahoo.wow.api.ledger.LedgerRequest
 import me.ahoo.wow.api.ledger.Recoverable
+import me.ahoo.wow.api.schedule.Misfire
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.aggregate
+import me.ahoo.wow.manifest.AccessAttributeManifest
+import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.ContextManifest
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.StateManifest
+import me.ahoo.wow.query.schema.QuerySchemaDeclaration
+import me.ahoo.wow.query.schema.QueryValueType
+import me.ahoo.wow.query.schema.querySchema
 import me.ahoo.wow.spi.access.AccessWalk
-import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.log.CreationClaim
+import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.Partitioner
-import me.ahoo.wow.spi.reservation.ReservationHold
 import me.ahoo.wow.spi.reservation.ReservationKey
-import me.ahoo.wow.spi.reservation.ReservationRow
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -48,72 +54,71 @@ import me.ahoo.wow.spi.subscription.Member
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerStatus
-import org.bson.BsonDateTime
-import org.bson.BsonDocument
-import org.bson.BsonObjectId
-import org.bson.BsonString
-import org.bson.Document
-import org.bson.json.JsonMode
-import org.bson.json.JsonWriterSettings
-import org.bson.types.ObjectId
-import tools.jackson.databind.JsonNode
-import tools.jackson.databind.node.ArrayNode
-import tools.jackson.databind.node.ObjectNode
 import java.math.BigDecimal
-import java.nio.file.Files
-import java.nio.file.Path
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
-import java.util.concurrent.TimeUnit
-import kotlin.io.path.exists
-import kotlin.io.path.isDirectory
-import kotlin.io.path.name
-import kotlin.io.path.readLines
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Shared domain model, deterministic sample fixtures, release-version parsing, and raw MongoDB BSON dump/restore
+ * Shared domain model, release-pinned frozen sample literals, query schemas, and raw MongoDB BSON dump/restore
  * helpers for [MongoFrozenSamplesTest] (#10425).
  */
 internal object MongoFrozenSamplesFixture {
     const val CONTEXT = "shop"
     const val AGGREGATE = "order"
+    const val REMOVED_AGGREGATE = "legacy"
     const val SERVICE = "shop-service"
     const val PARTITIONS = 4
     const val FIXED_TIME = 1_760_950_800_000L
     const val INDEXES_FILE = "indexes.json"
     const val RECORDS_FILE = "records.json"
-    const val UPDATE_PROP = "wow-test.snapshot.update"
+    const val VOID_REQUEST_ID = "req-void-1"
+    const val CLAIM_REQUEST_ID = "req-claim-1"
+    const val BIG_LONG = 9_007_199_254_740_993L
 
     val FIXED_CLOCK: Clock = Clock.fixed(Instant.ofEpochMilli(FIXED_TIME), ZoneOffset.UTC)
     val ORDER_TYPE = AggregateType(CONTEXT, AGGREGATE)
+    val REMOVED_TYPE = AggregateType(CONTEXT, REMOVED_AGGREGATE)
     val ORDER_REF: AggregateRef = ORDER_TYPE.ref("t1", "ord-1")
     val DELETED_REF: AggregateRef = ORDER_TYPE.ref("t1", "ord-2")
     val ORDER_PARTITION: Int = Partitioner.partitionOf(ORDER_REF, PARTITIONS)
-    val OPEN_BLOCK_REF: AggregateRef = generateSequence(1) { it + 1 }
-        .map { ORDER_TYPE.ref("t1", "ord-open-$it") }
-        .first { Partitioner.partitionOf(it, PARTITIONS) != ORDER_PARTITION }
+
+    /** Partition 0: holds an open foreign block (`1..256`) that the reader seals on post-read append (`F2`). */
+    val OPEN_BLOCK_REF: AggregateRef = firstRefInPartition("ord-open", 0)
     val OPEN_BLOCK_PARTITION: Int = Partitioner.partitionOf(OPEN_BLOCK_REF, PARTITIONS)
+
+    /** Partition 2: holds a frozen `gap: "sealed"` placeholder at sequence 1 followed by `SEALED_REF` at sequence 2. */
+    val SEALED_REF: AggregateRef = firstRefInPartition("ord-sealed", 2)
+    val SEALED_PARTITION: Int = Partitioner.partitionOf(SEALED_REF, PARTITIONS)
+
+    /** Partition 3: holds minimal (`F11`) and rejection (`F6`) streams isolated from partitions 0..2. */
+    val MINIMAL_REF: AggregateRef = firstRefInPartition("ord-min", 3)
+    val REJECTION_REF: AggregateRef = firstRefInPartition("ord-rej", 3)
+    val EXTRA_PARTITION: Int = Partitioner.partitionOf(MINIMAL_REF, PARTITIONS)
 
     val LEASE_GROUP = LeaseGroup(SERVICE, "$CONTEXT.log")
     val CHECKPOINT_GROUP = CheckpointGroup(LEASE_GROUP, "inc-1")
     val SUBSCRIPTION_ID = SubscriptionId(CONTEXT, "order.projector")
     val ORDER_NO_SCOPE = ReservationScope.of(ORDER_TYPE, "t1", "order-no")
     val SYSTEM_LOCK_SCOPE = ReservationScope.of(ORDER_TYPE, ReservationScope.SYSTEM_TENANT, "sys-lock")
-    val ORDER_NO_DIGEST: String = ORDER_NO_SCOPE.digestOf("ORD-1")
-    val SYSTEM_LOCK_DIGEST: String = SYSTEM_LOCK_SCOPE.digestOf("LOCK-1")
-    const val VOID_REQUEST_ID = "req-void-1"
-    const val CLAIM_REQUEST_ID = "req-claim-1"
+    const val ORDER_NO_DIGEST = "67e8350fa8acce40f76b5bd3c154fe87c0410ad8318f44fe815c7012071053b6"
+    const val ORDER_NO_OLD_DIGEST = "3f9dabfc02f925871a769127d7f1c1ed3f1385e34d81bad263cb7eab1e88d447"
+    const val SYSTEM_LOCK_DIGEST = "84d937d3687a40555c02b36d76e27ee8fc2202fea2ed6d7ecce8523398277cd4"
 
     val OWNER_SCOPE = Scope("u-owner", "sp-1")
     val OPERATOR = Operator("u-op", "t1", actedElsewhere = true)
     val FIRST_OPERATOR = Operator("u-first", "t1", actedElsewhere = false)
     val STREAM_TRANSPORT: ByteArray = """{"envelope":"frozen-10-0-0"}""".toByteArray(Charsets.UTF_8)
-    val EXTENDED_JSON: JsonWriterSettings = JsonWriterSettings.builder().outputMode(JsonMode.EXTENDED).build()
+
+    private fun firstRefInPartition(prefix: String, partition: Int): AggregateRef =
+        generateSequence(1) { it + 1 }
+            .map { ORDER_TYPE.ref("t1", "$prefix-$it") }
+            .first { Partitioner.partitionOf(it, PARTITIONS) == partition }
 
     data class Placed(val item: String, val amount: BigDecimal)
     data class Paid(val amount: BigDecimal, val note: String)
+    data class Audited(val bigNumber: Long, val flag: Boolean, val nothing: String?, val items: List<String>)
 
     data class OrderState(
         var item: String = "",
@@ -132,62 +137,68 @@ internal object MongoFrozenSamplesFixture {
             paid = paid.add(it.amount)
             note = it.note
         }
+        evolve<Audited> { }
     }
 
     val CODEC = EventCodec()
 
-    val EXPECTED_REPLAYED_STATE = OrderState(
-        item = "Widget",
-        total = BigDecimal("19.50"),
-        paid = BigDecimal("19.50"),
-        note = "card",
+    val ORDER_MANIFEST = Manifest(
+        contexts = listOf(
+            ContextManifest(
+                CONTEXT,
+                aggregates = listOf(
+                    AggregateManifest(
+                        AGGREGATE,
+                        state = StateManifest("OrderState"),
+                        access = listOf(
+                            AccessAttributeManifest("region", AccessAttributeManifest.Type.STRING),
+                            AccessAttributeManifest("tags", AccessAttributeManifest.Type.STRING, multiple = true),
+                            AccessAttributeManifest("rank", AccessAttributeManifest.Type.INTEGER),
+                            AccessAttributeManifest("vip", AccessAttributeManifest.Type.BOOLEAN),
+                            AccessAttributeManifest("nullableAttr", AccessAttributeManifest.Type.STRING),
+                        ),
+                    ),
+                ),
+            ),
+        ),
     )
 
-    data class FrozenRelease(
-        val raw: String,
-        val major: Int,
-        val minor: Int,
-        val patch: Int,
-        val preRelease: String?,
-    ) : Comparable<FrozenRelease> {
-        val minorDirectory: String get() = "$major.$minor.0"
-        val isPreReleaseOfMinor: Boolean get() = patch == 0 && preRelease != null
-
-        override fun compareTo(other: FrozenRelease): Int =
-            compareValuesBy(this, other, FrozenRelease::major, FrozenRelease::minor, FrozenRelease::patch)
-
-        companion object {
-            private val VERSION = Regex("""^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$""")
-            private val MINOR_DIR = Regex("""^(\d+)\.(\d+)\.0$""")
-
-            fun parse(raw: String): FrozenRelease {
-                val match = requireNotNull(VERSION.matchEntire(raw.trim())) {
-                    "Unexpected project version in gradle.properties: '$raw'"
-                }
-                return FrozenRelease(
-                    raw = raw.trim(),
-                    major = match.groupValues[1].toInt(),
-                    minor = match.groupValues[2].toInt(),
-                    patch = match.groupValues[3].toInt(),
-                    preRelease = match.groupValues[4].takeIf { it.isNotEmpty() },
-                )
-            }
-
-            fun isMinorDirectory(name: String): Boolean = MINOR_DIR.matches(name)
-        }
+    val SNAPSHOT_SCHEMA_DECLARATION: QuerySchemaDeclaration = querySchema {
+        field("access.region") { types(QueryValueType.STRING) }
+        field("access.tags") { items { types(QueryValueType.STRING) } }
+        field("access.rank") { types(QueryValueType.INTEGER) }
+        field("access.vip") { types(QueryValueType.BOOLEAN) }
+        field("access.nullableAttr") { types(QueryValueType.STRING) }
+        field("state.item") { types(QueryValueType.STRING) }
+        field("state.total") { types(QueryValueType.DECIMAL) }
+        field("state.paid") { types(QueryValueType.DECIMAL) }
+        field("state.note") { types(QueryValueType.STRING) }
     }
 
     data class ExpectedMongoSample(
-        val streams: List<EventStreamRecord>,
+        val release: String,
+        val orderStreams: List<EventStreamRecord>,
         val openBlockStream: EventStreamRecord,
+        val sealedStream: EventStreamRecord,
+        val minimalStream: EventStreamRecord,
+        val rejectionStream: EventStreamRecord,
+        val expectedRejection: Rejection,
+        val expectedV1WrittenAt: Long,
         val expectedState: OrderState,
+        val expectedReplayedSchedules: Map<String, ScheduleRule>,
         val creationClaim: CreationClaim,
         val accessWalk: AccessWalk,
         val activeSnapshot: SnapshotRecord,
         val deletedSnapshot: SnapshotRecord,
+        val minimalSnapshot: SnapshotRecord,
         val snapshotTable: SnapshotTable,
-        val pendingTimer: Timer,
+        val removedSnapshotTable: SnapshotTable,
+        val pendingCronTimer: Timer,
+        val pendingAtTimer: Timer,
+        val firingTimer: Timer,
         val parkedTimer: Timer,
+        val firedTimer: Timer,
+        val cancelledTimer: Timer,
         val tenantReservation: String,
         val systemReservation: String,
         val lease: Lease,
@@ -195,48 +206,128 @@ internal object MongoFrozenSamplesFixture {
         val checkpoints: List<Checkpoint>,
         val parkedActive: ParkedAggregate,
         val parkedSkipOnly: ParkedAggregate,
+        val parkedUnknown: ParkedAggregate,
+        val expectedActiveSnapshotQuery: String,
+        val expectedOrderEventsQuery: List<String>,
     )
 
-    fun expectedOf(release: String): ExpectedMongoSample {
-        // Older frozen releases keep their exact baseline (and override fields added in later minors here).
-        require(FrozenRelease.isMinorDirectory(release)) { "Unexpected release directory: $release" }
-        return ExpectedMongoSample(
-            streams = listOf(streamV1(), streamV2()),
-            openBlockStream = openBlockStream(),
-            expectedState = EXPECTED_REPLAYED_STATE,
-            creationClaim = CreationClaim.of("ord-claimed", OWNER_SCOPE),
-            accessWalk = sampleAccessWalk(),
-            activeSnapshot = activeSnapshot(),
-            deletedSnapshot = deletedSnapshot(),
-            snapshotTable = sampleSnapshotTable(),
-            pendingTimer = pendingTimer(),
-            parkedTimer = parkedTimer(),
-            tenantReservation = tenantReservationRow(),
-            systemReservation = systemReservationRow(),
-            lease = expectedLease(),
-            member = expectedMember(),
-            checkpoints = listOf(
-                Checkpoint.of("order.projector", ORDER_PARTITION, 2L, leaderEpoch = 4),
-                Checkpoint.of("order.audit", OPEN_BLOCK_PARTITION, 1L),
-            ),
-            parkedActive = parkedActive(),
-            parkedSkipOnly = parkedSkipOnly(),
-        )
+    /**
+     * Returns immutable, release-pinned expectations for [release]. Every frozen release keeps its own literal
+     * baseline so future additive fields in `10.1+` never silently alter `10.0.0`'s expectations.
+     */
+    fun expectedOf(release: String): ExpectedMongoSample = when (release) {
+        "10.0.0" -> expected10_0_0()
+        else -> error("No frozen MongoDB expectations registered for release: $release")
     }
 
-    fun streamV1(): EventStreamRecord = EventStreamRecord(
+    private fun expected10_0_0(): ExpectedMongoSample = ExpectedMongoSample(
+        release = "10.0.0",
+        orderStreams = listOf(streamV1Literal(), streamV2Literal()),
+        openBlockStream = openBlockStreamLiteral(),
+        sealedStream = sealedStreamLiteral(),
+        minimalStream = minimalStreamLiteral(),
+        rejectionStream = rejectionStreamLiteral(),
+        expectedRejection = Rejection("wow.test.rejected", "insufficient funds", mapOf("limit" to 100)),
+        expectedV1WrittenAt = FIXED_TIME + 5_000L,
+        expectedState = OrderState("Widget", BigDecimal("19.50"), BigDecimal("19.50"), "card"),
+        expectedReplayedSchedules = mapOf("at-check" to ScheduleRule.At.of(FIXED_TIME + 90_000L)),
+        creationClaim = CreationClaim.of("ord-claimed", OWNER_SCOPE),
+        accessWalk = accessWalkLiteral(),
+        activeSnapshot = activeSnapshotLiteral(),
+        deletedSnapshot = deletedSnapshotLiteral(),
+        minimalSnapshot = minimalSnapshotLiteral(),
+        snapshotTable = snapshotTableLiteral(),
+        removedSnapshotTable = removedSnapshotTableLiteral(),
+        pendingCronTimer = pendingCronTimerLiteral(),
+        pendingAtTimer = pendingAtTimerLiteral(),
+        firingTimer = firingTimerLiteral(),
+        parkedTimer = parkedTimerLiteral(),
+        firedTimer = firedTimerLiteral(),
+        cancelledTimer = cancelledTimerLiteral(),
+        tenantReservation = """{"conf":{"tenantId":"t1","id":"ord-1","version":1}}""",
+        systemReservation = """{"holds":[{"id":"hold-sys","tenantId":"t1","aggregateId":"ord-1",""" +
+            """"requestId":"req-1","version":1,"expiresAt":1760950830000}]}""",
+        lease = Lease(LEASE_GROUP, ORDER_PARTITION, "node-1", 1L, FIXED_TIME + 15_000L),
+        member = memberLiteral(),
+        checkpoints = listOf(
+            Checkpoint.of("order.projector", ORDER_PARTITION, 2L, leaderEpoch = 4),
+            Checkpoint.of("order.audit", OPEN_BLOCK_PARTITION, 1L),
+        ),
+        parkedActive = parkedActiveLiteral(),
+        parkedSkipOnly = parkedSkipOnlyLiteral(),
+        parkedUnknown = parkedUnknownLiteral(),
+        expectedActiveSnapshotQuery = EXPECTED_ACTIVE_SNAPSHOT_QUERY_10_0_0,
+        expectedOrderEventsQuery = listOf(EXPECTED_ORDER_EVENT_1_QUERY_10_0_0, EXPECTED_ORDER_EVENT_2_QUERY_10_0_0),
+    )
+
+    private fun accessWalkLiteral(): AccessWalk = AccessWalk(
+        schema = "v2-schema",
+        epoch = 2,
+        heads = linkedMapOf(ORDER_PARTITION to 2L, OPEN_BLOCK_PARTITION to 1L),
+        cursor = "5:ord-1t1",
+        walked = 12L,
+        completed = false,
+        crossings = 1,
+    )
+
+    private fun snapshotTableLiteral(): SnapshotTable = SnapshotTable.of(
+        revision = 2,
+        accessSchema = "v2-schema",
+        epoch = 3,
+        rebuilding = true,
+        backfilled = false,
+        fill = SnapshotFill.BACKFILL,
+        removed = false,
+        generation = 2,
+        marks = 1L,
+    )
+
+    private fun removedSnapshotTableLiteral(): SnapshotTable = SnapshotTable.of(
+        revision = 1,
+        accessSchema = "v1-schema",
+        epoch = 2,
+        rebuilding = false,
+        backfilled = true,
+        fill = SnapshotFill.SUBSCRIPTION,
+        removed = true,
+        generation = 1,
+        marks = 0L,
+    )
+
+    private fun memberLiteral(): Member = Member(
+        service = SERVICE,
+        node = "node-1",
+        address = "10.0.0.1:9090",
+        expiresAt = FIXED_TIME + 15_000L,
+        groups = setOf(LEASE_GROUP.name),
+        wowVersion = "10.0.0",
+    )
+
+    private fun streamV1Literal(): EventStreamRecord = EventStreamRecord(
         ref = ORDER_REF,
         version = 1,
         commandId = "cmd-1",
         requestId = "req-1",
         commandType = "$CONTEXT.$AGGREGATE.Place",
         commitTime = FIXED_TIME,
-        events = listOf(CODEC.encode(ORDER_MODEL, Placed("Widget", BigDecimal("19.50")))),
+        events = listOf(EventRecord("shop.order.Placed", 1, """{"item":"Widget","amount":19.50}""")),
         scope = OWNER_SCOPE,
         causation = Causation("corr-1", "$CONTEXT.cart/t1/c-1@1"),
-        headers = linkedMapOf("app_id" to "checkout-web"),
+        headers = linkedMapOf(
+            "app_id" to "checkout-web",
+            EventStreamRecord.WRITTEN_AT to (FIXED_TIME + 5_000L).toString(),
+            EventStreamRecord.TRANSFORMED_FROM to "shop.order.LegacyPlace",
+            EventStreamRecord.TRANSFORMED_FROM_ID to "legacy-1",
+        ),
         operator = FIRST_OPERATOR,
-        access = linkedMapOf("owner" to "u-owner", "space" to "sp-1", "region" to "eu", "tags" to listOf("vip")),
+        access = linkedMapOf(
+            "owner" to "u-owner",
+            "space" to "sp-1",
+            "region" to "eu",
+            "tags" to listOf("gold", "vip"),
+            "rank" to 4_200_000_000L,
+            "vip" to true,
+        ),
         accessVersion = 1,
         accessEpoch = 1,
         keyChanges = KeyChanges.of(
@@ -249,36 +340,53 @@ internal object MongoFrozenSamplesFixture {
         ),
     )
 
-    fun streamV2(): EventStreamRecord = EventStreamRecord(
+    private fun streamV2Literal(): EventStreamRecord = EventStreamRecord(
         ref = ORDER_REF,
         version = 2,
         commandId = "cmd-2",
         requestId = "req-2",
         commandType = "$CONTEXT.$AGGREGATE.Pay",
         commitTime = FIXED_TIME + 1_000L,
-        events = listOf(CODEC.encode(ORDER_MODEL, Paid(BigDecimal("19.50"), "card"))),
+        events = listOf(
+            EventRecord("shop.order.Paid", 1, """{"amount":19.50,"note":"card"}"""),
+            EventRecord(
+                "wow.schedule.ScheduleSet",
+                1,
+                """{"key":"at-check","rule":{"type":"at","epochMillis":1760950890000},""" +
+                    """"target":{"type":{"context":"shop","name":"order"},"tenantId":"t1","id":"ord-1"},""" +
+                    """"commandType":"shop.order.Verify","command":{"check":true}}""",
+            ),
+        ),
         scope = OWNER_SCOPE,
         causation = Causation("corr-2", "$CONTEXT.payment/t1/p-1@1"),
         headers = linkedMapOf("app_id" to "checkout-web", "channel" to "mobile"),
         operator = OPERATOR,
-        access = linkedMapOf("owner" to "u-owner", "space" to "sp-1", "region" to "eu", "empty" to null),
+        access = linkedMapOf(
+            "owner" to "u-owner",
+            "space" to "sp-1",
+            "region" to "eu",
+            "tags" to listOf("vip"),
+            "rank" to 4_200_000_000L,
+            "vip" to true,
+            "nullableAttr" to null,
+        ),
         accessVersion = 2,
         accessEpoch = 1,
         keyChanges = KeyChanges.of(
             reserved = emptyList(),
-            released = listOf(ReservationKey("order-no", ORDER_NO_SCOPE.digestOf("ORD-0"))),
+            released = listOf(ReservationKey("order-no", ORDER_NO_OLD_DIGEST)),
             hold = null,
         ),
     )
 
-    fun openBlockStream(): EventStreamRecord = EventStreamRecord(
+    private fun openBlockStreamLiteral(): EventStreamRecord = EventStreamRecord(
         ref = OPEN_BLOCK_REF,
         version = 1,
         commandId = "cmd-open-1",
         requestId = "req-open-1",
         commandType = "$CONTEXT.$AGGREGATE.Place",
         commitTime = FIXED_TIME + 2_000L,
-        events = listOf(CODEC.encode(ORDER_MODEL, Placed("Gadget", BigDecimal("7.25")))),
+        events = listOf(EventRecord("shop.order.Placed", 1, """{"item":"Gadget","amount":7.25}""")),
         scope = OWNER_SCOPE,
         causation = Causation("corr-open-1", "$CONTEXT.cart/t1/c-open@1"),
         headers = linkedMapOf("app_id" to "checkout-web"),
@@ -288,43 +396,104 @@ internal object MongoFrozenSamplesFixture {
         accessEpoch = 1,
     )
 
-    fun sampleAccessWalk(): AccessWalk = AccessWalk(
-        schema = "v2-schema",
-        epoch = 2,
-        heads = linkedMapOf(ORDER_PARTITION to 2L, OPEN_BLOCK_PARTITION to 1L),
-        cursor = "5:ord-1t1",
-        walked = 12L,
-        completed = false,
-        crossings = 1,
+    private fun sealedStreamLiteral(): EventStreamRecord = EventStreamRecord(
+        ref = SEALED_REF,
+        version = 1,
+        commandId = "cmd-sealed-1",
+        requestId = "req-sealed-1",
+        commandType = "$CONTEXT.$AGGREGATE.Place",
+        commitTime = FIXED_TIME + 2_500L,
+        events = listOf(EventRecord("shop.order.Placed", 1, """{"item":"Sealed","amount":3.00}""")),
+        scope = OWNER_SCOPE,
+        causation = null,
+        headers = emptyMap(),
+        operator = FIRST_OPERATOR,
+        access = linkedMapOf("owner" to "u-owner", "space" to "sp-1"),
+        accessVersion = 1,
+        accessEpoch = 1,
     )
 
-    fun activeSnapshot(): SnapshotRecord = SnapshotRecord.of(
+    private fun minimalStreamLiteral(): EventStreamRecord = EventStreamRecord(
+        ref = MINIMAL_REF,
+        version = 1,
+        commandId = "cmd-min-1",
+        requestId = "req-min-1",
+        commandType = "$CONTEXT.$AGGREGATE.Audit",
+        commitTime = FIXED_TIME + 3_000L,
+        events = listOf(
+            EventRecord(
+                "shop.order.Audited",
+                1,
+                """{"bigNumber":$BIG_LONG,"flag":true,"nothing":null,"items":["a","b"]}""",
+            ),
+        ),
+        scope = Scope.NONE,
+        causation = null,
+        headers = emptyMap(),
+        operator = null,
+        access = null,
+        accessVersion = null,
+        accessEpoch = 0,
+        keyChanges = null,
+    )
+
+    private fun rejectionStreamLiteral(): EventStreamRecord = EventStreamRecord(
+        ref = REJECTION_REF,
+        version = 1,
+        commandId = "cmd-rej-1",
+        requestId = "req-rej-1",
+        commandType = "$CONTEXT.$AGGREGATE.Pay",
+        commitTime = FIXED_TIME + 4_000L,
+        events = listOf(
+            EventRecord("shop.order.Audited", 1, """{"bigNumber":1,"flag":false,"nothing":null,"items":[]}"""),
+        ),
+        scope = OWNER_SCOPE,
+        causation = null,
+        headers = linkedMapOf(
+            EventStreamRecord.REJECTION_CODE to "wow.test.rejected",
+            EventStreamRecord.REJECTION_MESSAGE to "insufficient funds",
+            EventStreamRecord.REJECTION_EXTENSIONS to """{"limit":100}""",
+        ),
+        operator = OPERATOR,
+        access = null,
+        accessVersion = null,
+        accessEpoch = 0,
+    )
+
+    private fun activeSnapshotLiteral(): SnapshotRecord = SnapshotRecord.of(
         ref = ORDER_REF,
         version = 2,
         schemaFingerprint = "fp-order-v1",
-        state = WowJson.mapper.writeValueAsString(EXPECTED_REPLAYED_STATE),
+        state = """{"item":"Widget","total":19.50,"paid":19.50,"note":"card"}""",
         scope = OWNER_SCOPE,
-        access = linkedMapOf("region" to "eu", "nullableAttr" to null),
+        access = linkedMapOf(
+            "region" to "eu",
+            "tags" to listOf("vip"),
+            "rank" to 4_200_000_000L,
+            "vip" to true,
+            "nullableAttr" to null,
+        ),
         firstEventTime = FIXED_TIME,
         lastEventTime = FIXED_TIME + 1_000L,
         operator = OPERATOR,
         firstOperator = FIRST_OPERATOR,
         schedules = linkedMapOf(
-            "remind" to ScheduleRule.Cron("0 0 9 * * *", timeZone = "UTC"),
+            "remind" to ScheduleRule.Cron("0 0 9 * * *", timeZone = "UTC", misfire = Misfire.CATCH_UP),
             "expire" to ScheduleRule.After(60_000L),
+            "at-check" to ScheduleRule.At.of(FIXED_TIME + 90_000L),
         ),
         deleted = false,
         stateRevision = 2,
         epoch = 2,
     )
 
-    fun deletedSnapshot(): SnapshotRecord = SnapshotRecord.of(
+    private fun deletedSnapshotLiteral(): SnapshotRecord = SnapshotRecord.of(
         ref = DELETED_REF,
         version = 1,
         schemaFingerprint = "fp-order-v1",
         state = """{"item":"Legacy","total":5.00,"paid":0,"note":"closed"}""",
         scope = OWNER_SCOPE,
-        access = linkedMapOf("region" to "us"),
+        access = linkedMapOf("region" to "us", "rank" to 1L, "vip" to false),
         firstEventTime = FIXED_TIME - 5_000L,
         lastEventTime = FIXED_TIME - 5_000L,
         operator = OPERATOR,
@@ -335,25 +504,30 @@ internal object MongoFrozenSamplesFixture {
         epoch = 3,
     )
 
-    fun sampleSnapshotTable(): SnapshotTable = SnapshotTable.of(
-        revision = 2,
-        accessSchema = "v2-schema",
-        epoch = 3,
-        rebuilding = true,
-        backfilled = false,
-        fill = SnapshotFill.BACKFILL,
-        removed = false,
-        generation = 2,
-        marks = 1L,
+    private fun minimalSnapshotLiteral(): SnapshotRecord = SnapshotRecord.of(
+        ref = MINIMAL_REF,
+        version = 1,
+        schemaFingerprint = "fp-order-v1",
+        state = """{"item":"","total":0,"paid":0,"note":""}""",
+        scope = Scope.NONE,
+        access = emptyMap(),
+        firstEventTime = FIXED_TIME + 3_000L,
+        lastEventTime = FIXED_TIME + 3_000L,
+        operator = null,
+        firstOperator = null,
+        schedules = emptyMap(),
+        deleted = false,
+        stateRevision = 1,
+        epoch = 1,
     )
 
-    fun pendingTimer(): Timer = Timer(
-        id = "tm-pending-1",
+    private fun pendingCronTimerLiteral(): Timer = Timer(
+        id = "tm-pending-cron",
         owner = ORDER_REF,
         key = "remind",
         version = 2,
         partition = ORDER_PARTITION,
-        rule = ScheduleRule.Cron("0 0 9 * * *", timeZone = "UTC"),
+        rule = ScheduleRule.Cron("0 0 9 * * *", timeZone = "UTC", misfire = Misfire.CATCH_UP),
         dueAt = FIXED_TIME + 60_000L,
         target = AggregateType(CONTEXT, "payment").ref("t1", "pay-1"),
         commandType = "$CONTEXT.payment.Remind",
@@ -371,7 +545,55 @@ internal object MongoFrozenSamplesFixture {
         expireFrom = FIXED_TIME + 300_000L,
     )
 
-    fun parkedTimer(): Timer = Timer(
+    private fun pendingAtTimerLiteral(): Timer = Timer(
+        id = "tm-pending-at",
+        owner = ORDER_REF,
+        key = "at-check",
+        version = 2,
+        partition = ORDER_PARTITION,
+        rule = ScheduleRule.At.of(FIXED_TIME + 90_000L),
+        dueAt = FIXED_TIME + 90_000L,
+        target = ORDER_REF,
+        commandType = "$CONTEXT.$AGGREGATE.Verify",
+        body = """{"check":true}""",
+        slot = 1L,
+        causation = Causation("corr-timer-at", "$CONTEXT.$AGGREGATE/t1/ord-1@2"),
+        headers = linkedMapOf("app_id" to "scheduler"),
+        operator = OPERATOR,
+        status = TimerStatus.PENDING,
+        attempts = 0,
+        outcome = null,
+        scope = OWNER_SCOPE,
+        slotDueAt = FIXED_TIME + 90_000L,
+        skipped = 0L,
+        expireFrom = null,
+    )
+
+    private fun firingTimerLiteral(): Timer = Timer(
+        id = "tm-firing-1",
+        owner = ORDER_REF,
+        key = "firing-job",
+        version = 2,
+        partition = ORDER_PARTITION,
+        rule = ScheduleRule.After(40_000L),
+        dueAt = FIXED_TIME + 45_000L,
+        target = ORDER_REF,
+        commandType = "$CONTEXT.$AGGREGATE.Touch",
+        body = """{"step":1}""",
+        slot = 1L,
+        causation = Causation("corr-timer-fire", "$CONTEXT.$AGGREGATE/t1/ord-1@2"),
+        headers = linkedMapOf("app_id" to "scheduler"),
+        operator = OPERATOR,
+        status = TimerStatus.FIRING,
+        attempts = 1,
+        outcome = null,
+        scope = OWNER_SCOPE,
+        slotDueAt = FIXED_TIME + 40_000L,
+        skipped = 0L,
+        expireFrom = null,
+    )
+
+    private fun parkedTimerLiteral(): Timer = Timer(
         id = "tm-parked-1",
         owner = ORDER_REF,
         key = "parked-job",
@@ -395,35 +617,55 @@ internal object MongoFrozenSamplesFixture {
         expireFrom = FIXED_TIME + 120_000L,
     )
 
-    fun tenantReservationRow(): String {
-        val held = ReservationRow.first(
-            ReservationHold("hold-1", ORDER_REF, "req-1", version = 1, expiresAt = FIXED_TIME + 30_000L),
-        )
-        return ReservationRow.of(ORDER_NO_SCOPE, held).confirmed(ORDER_REF, 1)
-    }
-
-    fun systemReservationRow(): String = ReservationRow.first(
-        ReservationHold("hold-sys", ORDER_REF, "req-1", version = 1, expiresAt = FIXED_TIME + 30_000L),
-    )
-
-    fun expectedLease(): Lease = Lease(
-        group = LEASE_GROUP,
+    private fun firedTimerLiteral(): Timer = Timer(
+        id = "tm-fired-1",
+        owner = ORDER_REF,
+        key = "fired-job",
+        version = 2,
         partition = ORDER_PARTITION,
-        owner = "node-1",
-        epoch = 1L,
-        expiresAt = FIXED_TIME + 15_000L,
+        rule = ScheduleRule.After(10_000L),
+        dueAt = FIXED_TIME + 10_000L,
+        target = ORDER_REF,
+        commandType = "$CONTEXT.$AGGREGATE.Done",
+        body = """{"ok":true}""",
+        slot = 1L,
+        causation = Causation("corr-timer-done", "$CONTEXT.$AGGREGATE/t1/ord-1@2"),
+        headers = emptyMap(),
+        operator = FIRST_OPERATOR,
+        status = TimerStatus.FIRED,
+        attempts = 1,
+        outcome = "committed",
+        scope = OWNER_SCOPE,
+        slotDueAt = FIXED_TIME + 10_000L,
+        skipped = 0L,
+        expireFrom = null,
     )
 
-    fun expectedMember(): Member = Member(
-        service = SERVICE,
-        node = "node-1",
-        address = "10.0.0.1:9090",
-        expiresAt = FIXED_TIME + 15_000L,
-        groups = setOf(LEASE_GROUP.name),
-        wowVersion = "10.0.0",
+    private fun cancelledTimerLiteral(): Timer = Timer(
+        id = "tm-cancelled-1",
+        owner = ORDER_REF,
+        key = "cancelled-job",
+        version = 2,
+        partition = ORDER_PARTITION,
+        rule = ScheduleRule.After(20_000L),
+        dueAt = FIXED_TIME + 20_000L,
+        target = ORDER_REF,
+        commandType = "$CONTEXT.$AGGREGATE.Abort",
+        body = """{}""",
+        slot = 1L,
+        causation = null,
+        headers = emptyMap(),
+        operator = null,
+        status = TimerStatus.CANCELLED,
+        attempts = 0,
+        outcome = null,
+        scope = Scope.NONE,
+        slotDueAt = FIXED_TIME + 20_000L,
+        skipped = 0L,
+        expireFrom = null,
     )
 
-    fun parkedActive(): ParkedAggregate = ParkedAggregate(
+    private fun parkedActiveLiteral(): ParkedAggregate = ParkedAggregate(
         subscription = SUBSCRIPTION_ID,
         ref = ORDER_REF,
         partition = ORDER_PARTITION,
@@ -443,7 +685,7 @@ internal object MongoFrozenSamplesFixture {
         parkingId = "park-1",
     )
 
-    fun parkedSkipOnly(): ParkedAggregate = ParkedAggregate(
+    private fun parkedSkipOnlyLiteral(): ParkedAggregate = ParkedAggregate(
         subscription = SUBSCRIPTION_ID,
         ref = DELETED_REF,
         partition = Partitioner.partitionOf(DELETED_REF, PARTITIONS),
@@ -463,190 +705,107 @@ internal object MongoFrozenSamplesFixture {
         parkingId = "park-2",
     )
 
-    fun currentProjectRelease(): FrozenRelease {
-        val properties = findGradleProperties()
-        val raw = properties.readLines()
-            .firstOrNull { it.startsWith("version=") }
-            ?.substringAfter("version=")
-            ?.trim()
-            ?: error("Missing version= in $properties")
-        return FrozenRelease.parse(raw)
-    }
-
-    fun versionedDirectories(root: Path): List<Path> {
-        if (!root.exists()) return emptyList()
-        return Files.list(root).use { stream ->
-            stream.filter { it.isDirectory() && FrozenRelease.isMinorDirectory(it.name) }
-                .toList()
-                .sortedBy { FrozenRelease.parse(it.name) }
-        }
-    }
-
-    private fun findGradleProperties(): Path {
-        var dir: Path? = Path.of("").toAbsolutePath()
-        while (dir != null) {
-            val candidate = dir.resolve("gradle.properties")
-            if (candidate.exists()) return candidate
-            dir = dir.parent
-        }
-        error("Could not locate root gradle.properties from ${Path.of("").toAbsolutePath()}")
-    }
-
-    /** Dumps every collection's non-`_id_` index definitions in deterministic collection and index-name order. */
-    fun dumpIndexes(database: MongoDatabase): ObjectNode {
-        val root = WowJson.mapper.createObjectNode()
-        val collections = database.listCollectionNames().into(mutableListOf()).sorted()
-        collections.forEach { name ->
-            val indexes = database.getCollection(name).listIndexes()
-                .into(mutableListOf())
-                .filterNot { it.getString("name") == "_id_" }
-                .sortedBy { it.getString("name") }
-            val array = WowJson.mapper.createArrayNode()
-            indexes.forEach { index ->
-                val spec = Document()
-                spec["name"] = index.getString("name")
-                spec["key"] = index.get("key", Document::class.java)
-                if (index.getBoolean("unique", false)) spec["unique"] = true
-                if (index.getBoolean("sparse", false)) spec["sparse"] = true
-                index.get("partialFilterExpression", Document::class.java)?.let {
-                    spec["partialFilterExpression"] = it
-                }
-                index["expireAfterSeconds"]?.let { spec["expireAfterSeconds"] = it }
-                array.add(WowJson.mapper.readTree(spec.toBsonDocument().toJson(EXTENDED_JSON)))
-            }
-            root.set(name, array)
-        }
-        return root
-    }
-
-    /**
-     * Dumps every collection's raw BSON documents as Canonical Extended JSON, normalizing only store-drawn fields:
-     * `claimed_at` on creation claims, `blocks[].node` / `gap_node` sequencer UUIDs, and auto-generated `ObjectId`
-     * `_id` values.
-     */
-    fun dumpCollections(database: MongoDatabase): ObjectNode {
-        val root = WowJson.mapper.createObjectNode()
-        root.set("expected_state", WowJson.mapper.valueToTree(EXPECTED_REPLAYED_STATE))
-        val collectionsNode = WowJson.mapper.createObjectNode()
-        val nodeMap = linkedMapOf<String, String>()
-        val collections = database.listCollectionNames().into(mutableListOf()).sorted()
-        collections.forEach { name ->
-            val rawDocs = database.getCollection(name, BsonDocument::class.java).find().into(mutableListOf())
-            val normalized = rawDocs.map { doc -> canonicalizeKeys(normalizeStoreDrawn(name, doc.clone(), nodeMap)) }
-            val sorted = normalized.sortedBy { sortKeyOf(it) }
-            var syntheticId = 0
-            val array = WowJson.mapper.createArrayNode()
-            sorted.forEach { doc ->
-                if (doc["_id"] is BsonObjectId) {
-                    syntheticId++
-                    doc["_id"] = BsonObjectId(ObjectId(syntheticId.toString(16).padStart(24, '0')))
-                }
-                array.add(WowJson.mapper.readTree(doc.toJson(EXTENDED_JSON)))
-            }
-            collectionsNode.set(name, array)
-        }
-        root.set("collections", collectionsNode)
-        return root
-    }
-
-    private val PRESERVED_SUBTREES = setOf("_id", "events", "state", "access", "headers", "schedules", "rule")
-
-    /**
-     * Sorts store-owned document keys canonically (`_id` first, then lexicographical) so MongoDB's non-deterministic
-     * upsert filter-field ordering never flakes pre-release equality checks, while preserving exact field order inside
-     * `_id` composite keys and serialized payload/map subtrees.
-     */
-    private fun canonicalizeKeys(doc: BsonDocument, preserveOrder: Boolean = false): BsonDocument {
-        val result = BsonDocument()
-        val keys = if (preserveOrder) {
-            doc.keys.toList()
-        } else {
-            doc.keys.sortedWith(compareBy<String> { if (it == "_id") 0 else 1 }.thenBy { it })
-        }
-        keys.forEach { key ->
-            result[key] = canonicalizeValue(
-                doc.getValue(key),
-                preserveOrder = preserveOrder || key in PRESERVED_SUBTREES,
-            )
-        }
-        return result
-    }
-
-    private fun canonicalizeValue(value: org.bson.BsonValue, preserveOrder: Boolean): org.bson.BsonValue = when {
-        value.isDocument -> canonicalizeKeys(value.asDocument(), preserveOrder = preserveOrder)
-        value.isArray -> org.bson.BsonArray(value.asArray().map { canonicalizeValue(it, preserveOrder) })
-        else -> value
-    }
-
-    private fun normalizeStoreDrawn(
-        collection: String,
-        doc: BsonDocument,
-        nodeMap: MutableMap<String, String>,
-    ): BsonDocument {
-        if (collection.startsWith("wow_claim__") && doc.containsKey("claimed_at")) {
-            doc["claimed_at"] = BsonDateTime(FIXED_TIME)
-        }
-        if (doc.containsKey("gap_node") && doc["gap_node"]?.isString == true) {
-            val raw = doc.getString("gap_node").value
-            doc["gap_node"] = BsonString(nodeMap.getOrPut(raw) { "node-${nodeMap.size + 1}" })
-        }
-        if (doc.containsKey("blocks") && doc["blocks"]?.isArray == true) {
-            doc.getArray("blocks").forEach { elem ->
-                if (elem.isDocument) {
-                    val block = elem.asDocument()
-                    if (block.containsKey("node") && block["node"]?.isString == true) {
-                        val raw = block.getString("node").value
-                        block["node"] = BsonString(nodeMap.getOrPut(raw) { "node-${nodeMap.size + 1}" })
-                    }
-                }
-            }
-        }
-        return doc
-    }
-
-    private fun sortKeyOf(doc: BsonDocument): String {
-        val copy = doc.clone()
-        if (copy["_id"] is BsonObjectId) {
-            copy.remove("_id")
-        }
-        return copy.toJson(EXTENDED_JSON)
-    }
-
-    /** Creates every collection and index from [indexes] and inserts every raw BSON document from [records]. */
-    fun restoreDatabase(database: MongoDatabase, indexes: JsonNode, records: JsonNode) {
-        (indexes as ObjectNode).properties().forEach { (collectionName, indexArray) ->
-            database.createCollection(collectionName)
-            val collection = database.getCollection(collectionName)
-            (indexArray as ArrayNode).forEach { specNode ->
-                val spec = BsonDocument.parse(WowJson.mapper.writeValueAsString(specNode))
-                val key = spec.getDocument("key")
-                val options = IndexOptions().name(spec.getString("name").value)
-                if (spec.getBoolean("unique", org.bson.BsonBoolean.FALSE).value) {
-                    options.unique(true)
-                }
-                if (spec.getBoolean("sparse", org.bson.BsonBoolean.FALSE).value) {
-                    options.sparse(true)
-                }
-                if (spec.containsKey("partialFilterExpression")) {
-                    options.partialFilterExpression(spec.getDocument("partialFilterExpression"))
-                }
-                if (spec.containsKey("expireAfterSeconds")) {
-                    options.expireAfter(spec.getNumber("expireAfterSeconds").longValue(), TimeUnit.SECONDS)
-                }
-                collection.createIndex(key, options)
-            }
-        }
-
-        val collectionsNode = records.get("collections") as ObjectNode
-        collectionsNode.properties().forEach { (collectionName, docsNode) ->
-            val docs = buildList {
-                (docsNode as ArrayNode).forEach { docNode ->
-                    add(BsonDocument.parse(WowJson.mapper.writeValueAsString(docNode)))
-                }
-            }
-            if (docs.isNotEmpty()) {
-                database.getCollection(collectionName, BsonDocument::class.java).insertMany(docs)
-            }
-        }
-    }
+    private fun parkedUnknownLiteral(): ParkedAggregate = ParkedAggregate(
+        subscription = SUBSCRIPTION_ID,
+        ref = MINIMAL_REF,
+        partition = Partitioner.partitionOf(MINIMAL_REF, PARTITIONS),
+        fromVersion = 1,
+        reason = "unclassified-error",
+        failedAt = FIXED_TIME + 3_000L,
+        fromPosition = 3L,
+        skipOnly = false,
+        retries = 0,
+        lastRetryAt = null,
+        retrySpec = null,
+        recoverable = Recoverable.UNKNOWN,
+        request = null,
+        nextAttemptAt = null,
+        revision = 0L,
+        fromIncarnation = null,
+        parkingId = "park-3",
+    )
 }
+
+private const val EXPECTED_ACTIVE_SNAPSHOT_QUERY_10_0_0 = """
+    {
+      "tenantId": "t1",
+      "aggregateId": "ord-1",
+      "version": 2,
+      "firstEventTime": 1760950800000,
+      "lastEventTime": 1760950801000,
+      "ownerId": "u-owner",
+      "spaceId": "sp-1",
+      "deleted": false,
+      "access": {"region": "eu", "tags": ["vip"], "rank": 4200000000, "vip": true, "nullableAttr": null},
+      "operator": {"id": "u-op", "tenantId": "t1", "actedElsewhere": true},
+      "firstOperator": {"id": "u-first", "tenantId": "t1", "actedElsewhere": false},
+      "schedules": {
+        "remind": {"type": "cron", "expression": "0 0 9 * * *", "timeZone": "UTC", "misfire": "catch-up"},
+        "expire": {"type": "after", "millis": 60000},
+        "at-check": {"type": "at", "epochMillis": 1760950890000}
+      },
+      "state": {"item": "Widget", "total": 19.50, "paid": 19.50, "note": "card"}
+    }
+"""
+
+private const val EXPECTED_ORDER_EVENT_1_QUERY_10_0_0 = """
+    {
+      "tenantId": "t1",
+      "aggregateId": "ord-1",
+      "version": 1,
+      "commandId": "cmd-1",
+      "requestId": "req-1",
+      "commandType": "shop.order.Place",
+      "commitTime": 1760950800000,
+      "ownerId": "u-owner",
+      "spaceId": "sp-1",
+      "access": {
+        "owner": "u-owner",
+        "space": "sp-1",
+        "region": "eu",
+        "tags": ["gold", "vip"],
+        "rank": 4200000000,
+        "vip": true
+      },
+      "operator": {"id": "u-first", "tenantId": "t1", "actedElsewhere": false},
+      "events": [{"name": "shop.order.Placed", "revision": 1, "body": {"item": "Widget", "amount": 19.50}}]
+    }
+"""
+
+private const val EXPECTED_ORDER_EVENT_2_QUERY_10_0_0 = """
+    {
+      "tenantId": "t1",
+      "aggregateId": "ord-1",
+      "version": 2,
+      "commandId": "cmd-2",
+      "requestId": "req-2",
+      "commandType": "shop.order.Pay",
+      "commitTime": 1760950801000,
+      "ownerId": "u-owner",
+      "spaceId": "sp-1",
+      "access": {
+        "owner": "u-owner",
+        "space": "sp-1",
+        "region": "eu",
+        "tags": ["vip"],
+        "rank": 4200000000,
+        "vip": true,
+        "nullableAttr": null
+      },
+      "operator": {"id": "u-op", "tenantId": "t1", "actedElsewhere": true},
+      "events": [
+        {"name": "shop.order.Paid", "revision": 1, "body": {"amount": 19.50, "note": "card"}},
+        {
+          "name": "wow.schedule.ScheduleSet",
+          "revision": 1,
+          "body": {
+            "key": "at-check",
+            "rule": {"type": "at", "epochMillis": 1760950890000},
+            "target": {"type": {"context": "shop", "name": "order"}, "tenantId": "t1", "id": "ord-1"},
+            "commandType": "shop.order.Verify",
+            "command": {"check": true}
+          }
+        }
+      ]
+    }
+"""
