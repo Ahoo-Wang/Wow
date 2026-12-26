@@ -246,6 +246,11 @@
     "description" : "The longest wait between two attempts.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.RetrySpecProperties"
   }, {
+    "name" : "wow.subscriptions.[<context>.<name>].retry.max-in-place-duration",
+    "type" : "java.time.Duration",
+    "description" : "How long an entry may spend retrying in place before its aggregate parks; `0`, no time bound.",
+    "sourceType" : "me.ahoo.wow.spring.boot.node.RetrySpecProperties"
+  }, {
     "name" : "wow.subscriptions.[<context>.<name>].retry.multiplier",
     "type" : "java.lang.Double",
     "description" : "How many times longer each wait is than the one before; at least 1.",
@@ -310,6 +315,11 @@
     "name" : "wow.schedules.<name>.retry.max-backoff",
     "type" : "java.time.Duration",
     "description" : "The longest wait between two attempts.",
+    "sourceType" : "me.ahoo.wow.spring.boot.node.RetrySpecProperties"
+  }, {
+    "name" : "wow.schedules.<name>.retry.max-in-place-duration",
+    "type" : "java.time.Duration",
+    "description" : "How long an entry may spend retrying in place before its aggregate parks; `0`, no time bound.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.RetrySpecProperties"
   }, {
     "name" : "wow.schedules.<name>.retry.multiplier",

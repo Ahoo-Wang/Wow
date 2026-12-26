@@ -36,8 +36,10 @@ enum class FailureClass {
 
     /**
      * Not the aggregate's failure but its surroundings' (a store, a broker or a downstream service that is not
-     * reachable): every aggregate of the partition would fail the same way, so the subscription pauses the whole
-     * partition and retries until it is back, spending no aggregate's budget and parking none.
+     * reachable): during a real outage every aggregate of the partition would fail the same way, so the subscription
+     * pauses the whole partition and retries until it is back, spending no aggregate's budget and parking none. If
+     * other aggregates keep resuming the partition while an entry keeps failing systemic, that entry parks once its
+     * own attempts and capped pause share reach the in-place retry budget (`max-in-place-duration`).
      */
     SYSTEMIC,
 
@@ -45,8 +47,9 @@ enum class FailureClass {
      * What the handler called is up but overloaded and asked it to come back later: a node refusing a
      * command as busy (`wow.command.busy`), a wait that ran out (`wow.wait.timeout`), a query store's bulkhead
      * (`wow.query.busy`), any 429 with a `Retry-After`. Never systemic: the subscription retries the entry with
-     * backoff and jitter (the `Retry-After` at least), throttles the partition's concurrency until handlings succeed
-     * again, and parks the aggregate once the backpressure budget is spent; it never pauses the partition.
+     * backoff and jitter (the `Retry-After` at least), throttles live handlings and parked retries apart until
+     * handlings succeed again, and parks the aggregate once the backpressure attempt limit or the in-place retry
+     * budget (`max-in-place-duration`) is spent; it never pauses the partition.
      */
     BACKPRESSURE,
 }

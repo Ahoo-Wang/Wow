@@ -621,6 +621,7 @@ Per `@OnSchedule` job, by its name: `wow.schedules.<job>.*` holds all of the job
 | `wow.schedules.<name>.retry.initial-backoff` | `Duration` |  | The wait after the first failure. |
 | `wow.schedules.<name>.retry.max-attempts` | `Integer` |  | The most attempts of the handler in all, before its aggregate parks. |
 | `wow.schedules.<name>.retry.max-backoff` | `Duration` |  | The longest wait between two attempts. |
+| `wow.schedules.<name>.retry.max-in-place-duration` | `Duration` |  | How long an entry may spend retrying in place before its aggregate parks; `0`, no time bound. |
 | `wow.schedules.<name>.retry.multiplier` | `Double` |  | How many times longer each wait is than the one before; at least 1. |
 | `wow.schedules.<name>.retry.timeout` | `Duration` |  | How long one attempt may run before it is cancelled and counts as failed; `0`, as long as it takes. |
 | `wow.schedules.<name>.stalled-after` | `Duration` |  | How long one run of the job runs before its partition is reported stalled, over `wow.subscription.stalled-after`: a batch job that legitimately runs longer raises it with its `retry.timeout`. |
@@ -749,6 +750,7 @@ How a failing handler is retried in process before its aggregate is parked; a su
 | `wow.subscription.retry.initial-backoff` | `Duration` | `PT0.1S` | The wait after the first failure. |
 | `wow.subscription.retry.max-attempts` | `Integer` | `5` | The most attempts of a call in all, the first included. |
 | `wow.subscription.retry.max-backoff` | `Duration` | `PT5S` | The longest wait between two attempts. |
+| `wow.subscription.retry.max-in-place-duration` | `Duration` | `PT5M` | How long an entry may spend retrying in place before its aggregate parks (its own attempts and backoffs, including `Retry-After`, and its systemic attempts plus capped share of pauses other aggregates keep ending; waiting for a real outage, a probe or the throttle does not count); `0`, no time bound. Not set, or set empty, 5 minutes: a hanging attempt parks after one timeout rather than five. |
 | `wow.subscription.retry.multiplier` | `Double` | `2` | How many times longer each wait is than the one before; at least 1. |
 | `wow.subscription.retry.timeout` | `Duration` | `PT5M` | How long one attempt of a handler may run before it is cancelled and counts as failed (a `@Blocking` handler's thread is interrupted); `0`, as long as it takes. Not set, or set empty, 5 minutes: above the 3 minutes Kafka may take to fail a send, so a broker's outage pauses the partition instead of timing out its handlers. |
 
@@ -776,6 +778,7 @@ Per subscription, by its context and name, `<context>.<name>`, bracketed in a pr
 | `wow.subscriptions.[<context>.<name>].retry.initial-backoff` | `Duration` |  | The wait after the first failure. |
 | `wow.subscriptions.[<context>.<name>].retry.max-attempts` | `Integer` |  | The most attempts of the handler in all, before its aggregate parks. |
 | `wow.subscriptions.[<context>.<name>].retry.max-backoff` | `Duration` |  | The longest wait between two attempts. |
+| `wow.subscriptions.[<context>.<name>].retry.max-in-place-duration` | `Duration` |  | How long an entry may spend retrying in place before its aggregate parks; `0`, no time bound. |
 | `wow.subscriptions.[<context>.<name>].retry.multiplier` | `Double` |  | How many times longer each wait is than the one before; at least 1. |
 | `wow.subscriptions.[<context>.<name>].retry.timeout` | `Duration` |  | How long one attempt may run before it is cancelled and counts as failed; `0`, as long as it takes. |
 | `wow.subscriptions.[<context>.<name>].stalled-after` | `Duration` |  | How long one of its attempts runs before its partition is reported stalled, over `wow.subscription.stalled-after`. |

@@ -474,8 +474,9 @@ sealed class ObservedEvent {
     }
 
     /**
-     * [subscription] of the subscription [group] started throttling [partition] on backpressure ([throttled] true),
-     * running fewer handlings at once, or stopped, back at its in-flight bound ([throttled] false).
+     * [subscription] of the subscription [group] started throttling live handlings in [partition] on backpressure
+     * ([throttled] true), running fewer at once, or stopped, back at its in-flight bound ([throttled] false); parked
+     * retries throttle apart and are not reported here.
      */
     class PartitionThrottled @InternalWowApi constructor(
         val group: CheckpointGroup,

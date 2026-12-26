@@ -17,6 +17,7 @@ import me.ahoo.wow.kernel.AttemptSlot
 import me.ahoo.wow.runtime.subscription.AggregateLanes.Lane
 import me.ahoo.wow.spi.observation.Observation
 import me.ahoo.wow.spi.subscription.CheckpointGroup
+import kotlin.time.Duration
 
 /**
  * [SubscriptionWorker]'s side of [LaneRuns]: its monitor sections, batch popping, single-entry handling, and parking.
@@ -35,7 +36,7 @@ internal class WorkerLaneOps(private val worker: SubscriptionWorker) : LaneOps<L
     }
 
     /** Handles [item]: the sequence its lane waits to see stored when it ended unrecorded, else null. */
-    suspend fun runLive(item: LaneItem.Live, lane: AttemptSlot): Long? {
+    suspend fun runLive(item: LaneItem.Live, lane: AttemptSlot, priorSpent: Duration = Duration.ZERO): Long? {
         val entry = item.entry
         ensureSkipState(item)
         val skipped = item.skipped
@@ -47,7 +48,12 @@ internal class WorkerLaneOps(private val worker: SubscriptionWorker) : LaneOps<L
             skipped -> Result.success(HandledEntry.NOTHING).also { held?.skipped() }
             // Parked at once, at the version missing: a retry of the entry in place cannot bring the record about.
             item.gap != null -> Result.failure(VersionGapException(item.gap))
-            else -> worker.handling.handle(entry, lane, held ?: worker.handling.observation(entry))
+            else -> worker.handling.handle(
+                entry,
+                lane,
+                held ?: worker.handling.observation(entry),
+                initialSpent = priorSpent,
+            )
         }
         handled.exceptionOrNull()?.let { worker.park(entry, it, item.gap ?: entry.stream.version) }
         synchronized(worker) {
@@ -142,7 +148,8 @@ internal class WorkerLaneOps(private val worker: SubscriptionWorker) : LaneOps<L
         !worker.abandoned
     }
 
-    override suspend fun handleAlone(item: LaneItem.Live, lane: Lane<LaneItem>) = runLive(item, lane).let { }
+    override suspend fun handleAlone(item: LaneItem.Live, lane: Lane<LaneItem>, priorSpent: Duration) =
+        runLive(item, lane, priorSpent).let { }
 
     override fun isGap(item: LaneItem.Live): Boolean = item.gap != null
 

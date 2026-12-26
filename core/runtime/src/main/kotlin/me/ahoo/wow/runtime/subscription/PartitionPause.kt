@@ -103,6 +103,17 @@ internal class PartitionPause(
     @Volatile
     private var clean = true
 
+    /**
+     * How many times another aggregate's success ended a systemic pause (#10337): read by [InPlaceBudget] so an
+     * aggregate failing systemic while other aggregates keep resuming the partition parks instead of cycling forever,
+     * while a real outage where nothing succeeds never moves this counter.
+     */
+    @Volatile
+    private var _soloResumes = 0L
+
+    /** Monotonic count of systemic pauses ended by another aggregate's success. */
+    val soloResumes: Long get() = _soloResumes
+
     /** Whether the partition is paused now. */
     val isPaused: Boolean get() = pause != null
 
@@ -217,7 +228,12 @@ internal class PartitionPause(
             failing.clear()
             counting = true
             clean = true
-            pause.also { pause = null }
+            pause.also { current ->
+                if (current != null && current.isSoloResumeBy(ref)) {
+                    _soloResumes++
+                }
+                pause = null
+            }
         } ?: return
         val pausedMillis = clock.millis() - resumed.since
         logger.info {
@@ -279,6 +295,16 @@ internal class PartitionPause(
         }
         resumed.resumed.complete(Unit)
         observer.observed(ObservedEvent.PartitionResumed(group, subscription, partition, pausedMillis))
+    }
+
+    /**
+     * Removes [ref] from the current pause's outage set when [ref] is about to park on its own in-place budget
+     * instead of retrying again, so [awaitRunning] is not held waiting for an attempt that will not come (#10337).
+     */
+    fun leaveOutage(ref: AggregateRef) {
+        if (isPaused) {
+            synchronized(this) { pause?.failedAlone(ref) }
+        }
     }
 
     /**
@@ -447,8 +473,18 @@ internal class PartitionPause(
         /** The aggregates whose last failure in this pause was classified systemic: each is tried again. */
         private val outage = HashSet<AggregateRef>()
 
+        /** Every distinct aggregate that failed classified systemic during this pause. */
+        private val systemic = HashSet<AggregateRef>()
+
         /** Whether an attempt that may find the outage still there is to come: a wait past the bound goes on. */
         val held: Boolean get() = preparing || outage.isNotEmpty()
+
+        /**
+         * Whether [ref]'s success ends a systemic pause held by other aggregates: not a sink preparation pause and not
+         * one of the aggregates that failed systemic in this pause.
+         */
+        fun isSoloResumeBy(ref: AggregateRef): Boolean =
+            !preparing && systemic.isNotEmpty() && ref !in systemic
 
         /** Records [ref]'s failure of class [kind] at [now], a failed probe when [probing]. */
         fun failed(ref: AggregateRef, kind: FailureClass, probing: Boolean, now: Long) {
@@ -458,6 +494,7 @@ internal class PartitionPause(
             if (kind == FailureClass.SYSTEMIC) {
                 heldSince = now
                 outage += ref
+                systemic += ref
             } else {
                 outage -= ref
             }

@@ -20,6 +20,7 @@ import me.ahoo.wow.kernel.AttemptSlot
 import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.observation.Observation
 import kotlin.coroutines.CoroutineContext
+import kotlin.time.Duration
 
 /** An entry of a run, and the [context] of its own observation, in which its handler does the entry's share. */
 internal class RunEntry(val entry: SubscribedEntry, val context: CoroutineContext)
@@ -27,9 +28,15 @@ internal class RunEntry(val entry: SubscribedEntry, val context: CoroutineContex
 /**
  * What a run handler did with a run of one aggregate's entries: the first [done] of them are handled, durably; when
  * [failure] is not null, the next one failed with it and the rest were not tried. With [more], the run ended early for
- * want of room ([RecordBudget]): none failed, and the rest are to run again, together.
+ * want of room ([RecordBudget]): none failed, and the rest are to run again, together. [took] is how long the run's
+ * attempt itself ran ([EntryHandling.attemptRun]), charged to the entry handled alone next when the run failed.
  */
-internal class RunHandled(val done: Int, val failure: Throwable?, val more: Boolean = false)
+internal class RunHandled(
+    val done: Int,
+    val failure: Throwable?,
+    val more: Boolean = false,
+    val took: Duration = Duration.ZERO,
+)
 
 /**
  * Runs a run of one aggregate's live entries, in version order, and answers how many are done. It returns once their
@@ -57,8 +64,11 @@ internal interface LaneOps<I, L : AttemptSlot> {
      */
     fun settle(done: List<Taken<I>>, handled: Boolean, lane: L, rest: List<Taken<I>>): Boolean
 
-    /** Handles [item] alone, in [lane], as an entry of a lane that runs each alone is. */
-    suspend fun handleAlone(item: I, lane: L)
+    /**
+     * Handles [item] alone, in [lane], as an entry of a lane that runs each alone is; [priorSpent] is the duration of
+     * a failed shared run carried into the entry's in-place retry budget.
+     */
+    suspend fun handleAlone(item: I, lane: L, priorSpent: Duration = Duration.ZERO)
 
     /** Whether [item] is an entry the source did not deliver an earlier version before: it parks, alone. */
     fun isGap(item: I): Boolean
@@ -164,7 +174,7 @@ internal class LaneRuns<I, L : AttemptSlot>(
                 hops.signal(it.entry, Result.success(HandledEntry.NOTHING), it.parked)
             }
         }
-        failing?.let { ops.handleAlone(it.item, lane) }
+        failing?.let { ops.handleAlone(it.item, lane, answer.took) }
     }
 
     /**
@@ -247,7 +257,7 @@ internal class LaneRuns<I, L : AttemptSlot>(
                     "$done of ${entries.size} done ($why"
             }
         }
-        return RunHandled(done, answer.failure, more)
+        return RunHandled(done, answer.failure, more, answer.took)
     }
 }
 

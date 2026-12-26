@@ -47,9 +47,11 @@ class HandlerRetryTest {
 
     @Test
     fun `the settings not given come from the budget below`() {
-        val base = HandlerRetry(maxAttempts = 4, multiplier = 3.0, timeout = 1.seconds)
+        val base = HandlerRetry(maxAttempts = 4, multiplier = 3.0, timeout = 1.seconds, maxInPlace = 10.seconds)
         HandlerRetry(timeout = 5.seconds).over(base).assert()
-            .isEqualTo(HandlerRetry(maxAttempts = 4, multiplier = 3.0, timeout = 5.seconds))
+            .isEqualTo(HandlerRetry(maxAttempts = 4, multiplier = 3.0, timeout = 5.seconds, maxInPlace = 10.seconds))
+        HandlerRetry(maxInPlace = 20.seconds).over(base).assert()
+            .isEqualTo(HandlerRetry(maxAttempts = 4, multiplier = 3.0, timeout = 1.seconds, maxInPlace = 20.seconds))
         HandlerRetry(timeout = 5.seconds).over(null).assert().isEqualTo(HandlerRetry(timeout = 5.seconds))
     }
 
@@ -65,6 +67,9 @@ class HandlerRetryTest {
         assertThrownBy<IllegalArgumentException> { HandlerRetry(maxBackoff = (-1).seconds) }
         assertThrownBy<IllegalArgumentException> { HandlerRetry(multiplier = 0.5) }
         assertThrownBy<IllegalArgumentException> { HandlerRetry(timeout = 0.seconds) }
+        assertThrownBy<IllegalArgumentException> { HandlerRetry(maxInPlace = 0.seconds) }
+        assertThrownBy<IllegalArgumentException> { HandlerRetry(maxInPlace = (-1).seconds) }
+        HandlerRetry(maxInPlace = Duration.INFINITE).isEmpty.assert().isFalse()
     }
 
     @Test

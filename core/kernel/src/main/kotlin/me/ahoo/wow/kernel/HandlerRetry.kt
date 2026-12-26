@@ -31,6 +31,8 @@ import kotlin.time.Duration
  *   long as it takes.
  * - [recoverable], [unrecoverable], [systemic]: the exception classes the handler classifies itself,
  *   each with its subclasses ([classify]); null when not given, never empty.
+ * - [maxInPlace]: how long an entry may spend retrying in place (attempts, backoffs, and solo-systemic pauses) before
+ *   its aggregate parks; [Duration.INFINITE] for no time bound.
  */
 @Poko
 class HandlerRetry @InternalWowApi constructor(
@@ -42,6 +44,7 @@ class HandlerRetry @InternalWowApi constructor(
     val recoverable: List<Class<out Throwable>>? = null,
     val unrecoverable: List<Class<out Throwable>>? = null,
     val systemic: List<Class<out Throwable>>? = null,
+    val maxInPlace: Duration? = null,
 ) {
     init {
         require(
@@ -51,6 +54,7 @@ class HandlerRetry @InternalWowApi constructor(
         require(maxBackoff == null || !maxBackoff.isNegative()) { "A backoff is never negative." }
         require(multiplier == null || multiplier >= 1.0) { "A backoff never shrinks." }
         require(timeout == null || timeout.isPositive()) { "The timeout of an attempt is positive." }
+        require(maxInPlace == null || maxInPlace.isPositive()) { "The in-place retry budget is positive." }
         require(recoverable?.isEmpty() != true && unrecoverable?.isEmpty() != true && systemic?.isEmpty() != true) {
             "An exception class list that is given holds at least one class."
         }
@@ -73,6 +77,7 @@ class HandlerRetry @InternalWowApi constructor(
             recoverable ?: base.recoverable,
             unrecoverable ?: base.unrecoverable,
             systemic ?: base.systemic,
+            maxInPlace ?: base.maxInPlace,
         )
     }
 

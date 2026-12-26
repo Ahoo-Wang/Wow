@@ -18,7 +18,7 @@
 | `wow.subscription.max-in-flight` | `1024` | That subscription takes no more entries of the partition until its oldest unfinished one is done |
 | `wow.subscription.max-catch-ups` | `2` | Partitions >512 entries behind wait their turn so live commands keep DB connections (set higher only if DB has spare connections) |
 
-`429` with `Retry-After` is intentional backpressure, not an error. Sagas throttle on backpressure and park an aggregate only after `wow.subscription.backpressure.max-attempts` (20) refusals on one entry.
+`429` with `Retry-After` is intentional backpressure, not an error. Sagas throttle live handlings and parked retries separately on backpressure and park an aggregate once `wow.subscription.backpressure.max-attempts` (20) refusals or `wow.subscription.retry.max-in-place-duration` (5 m) are spent on one entry.
 
 ## Actuator health probes and fatal states
 

@@ -158,6 +158,14 @@ class RetryProperties {
      */
     var timeout: Duration? = null
 
+    /**
+     * How long an entry may spend retrying in place before its aggregate parks (its own attempts and backoffs,
+     * including `Retry-After`, and its systemic attempts plus capped share of pauses other aggregates keep ending;
+     * waiting for a real outage, a probe or the throttle does not count); `0`, no time bound. Not set, or set empty,
+     * 5 minutes: a hanging attempt parks after one timeout rather than five.
+     */
+    var maxInPlaceDuration: Duration? = null
+
     fun policy(): RetryPolicy = RetryPolicy(
         maxAttempts = maxAttempts,
         initialBackoff = initialBackoff.toKotlinDuration(),
@@ -166,6 +174,13 @@ class RetryProperties {
         timeout = timeout.let { set ->
             when {
                 set == null -> DEFAULT_SUBSCRIPTION.retry.timeout
+                set.isZero -> kotlin.time.Duration.INFINITE
+                else -> set.toKotlinDuration()
+            }
+        },
+        maxInPlace = maxInPlaceDuration.let { set ->
+            when {
+                set == null -> DEFAULT_SUBSCRIPTION.retry.maxInPlace
                 set.isZero -> kotlin.time.Duration.INFINITE
                 else -> set.toKotlinDuration()
             }
@@ -180,6 +195,8 @@ class RetryProperties {
             maxBackoff = policy.maxBackoff.toJavaDuration()
             multiplier = policy.multiplier
             timeout = if (policy.timeout.isInfinite()) Duration.ZERO else policy.timeout.toJavaDuration()
+            maxInPlaceDuration =
+                if (policy.maxInPlace.isInfinite()) Duration.ZERO else policy.maxInPlace.toJavaDuration()
         }
     }
 }
