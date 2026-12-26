@@ -115,6 +115,7 @@ class QueryDatasets(datasets: Collection<QueryDataset> = emptyList()) {
     private val lineageResolved = AtomicBoolean(false)
 
     init {
+        datasets.forEach { DatasetName.of(it.name.context, it.name.name) }
         require(byName.size == datasets.size) { "Datasets must have unique names: ${datasets.map { it.name }}." }
     }
 
@@ -219,6 +220,7 @@ class QueryDatasets(datasets: Collection<QueryDataset> = emptyList()) {
      */
     private inline fun mutate(dataset: QueryDataset, buildChange: (QueryDataset) -> QueryDatasetChange) {
         check(this !== NONE) { "QueryDatasets.NONE never changes." }
+        DatasetName.of(dataset.name.context, dataset.name.name)
         while (true) {
             val resolver = lineage
             val resolved = resolver(dataset)

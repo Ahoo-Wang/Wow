@@ -137,12 +137,13 @@ class QueryDatasetTest {
         datasets[ordersName].assert().isNull()
 
         listOf(AggregateType("analytics", "2024_orders"), AggregateType("shop.v2", "sales")).forEach { bad ->
-            assertThrows<IllegalArgumentException> {
-                QueryDataset.of(bad) {
-                    tenant("t")
-                    field("t") {}
-                }
+            val dataset = QueryDataset.of(bad) {
+                tenant("t")
+                field("t") {}
             }
+            assertThrows<IllegalArgumentException> { QueryDatasets(listOf(dataset)) }
+            assertThrows<IllegalArgumentException> { datasets.add(dataset) }
+            assertThrows<IllegalArgumentException> { datasets.put(dataset) }
         }
 
         write(config, "analytics.orders", """{ "scope": { "tenant": "t" }, "fields": { "t": {} } }""")

@@ -215,7 +215,6 @@ class QueryDataset @InternalWowApi constructor(
     )
 
     init {
-        DatasetName.of(name.context, name.name)
         require(unavailable == null || unavailable.isNotBlank()) { "Dataset [$name] names why it is unavailable." }
         if (storage.has(STORAGE_BACKEND)) {
             val backendNode = storage.get(STORAGE_BACKEND)
