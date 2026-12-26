@@ -26,6 +26,8 @@ import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.api.query.AggregationDateUnit
+import me.ahoo.wow.api.query.AggregationGroup
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.CountQuery
@@ -41,6 +43,7 @@ import me.ahoo.wow.api.query.TotalMode
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.admission.QueryBudget
 import me.ahoo.wow.query.aggregation.AggregationPlan
+import me.ahoo.wow.query.aggregation.DateBuckets
 import me.ahoo.wow.query.aggregation.EmptyAggregationValues
 import me.ahoo.wow.query.aggregation.PreviousStep
 import me.ahoo.wow.query.aggregation.groupLimit
@@ -58,6 +61,10 @@ import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
 import java.time.Duration
+import java.time.Instant
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.ZoneOffset
 import kotlin.time.toKotlinDuration
 
 /*
@@ -291,9 +298,10 @@ private fun QueryBackend.groups(
     budget: QueryBudget?,
 ): Flow<ObjectNode> {
     val metrics = plan.query.metricAliases
+    val calendarBuckets = plan.query.calendarDateBuckets()
     var rows = flow { emitAll(aggregate(sent, plan.window)) }
         .catch { error -> if (error is CancellationException) throw error else throw storageFault(error) }
-        .map { row -> row.requireStandardAggregation(metrics) }
+        .map { row -> row.requireStandardAggregation(metrics).canonicalizeCalendarBuckets(calendarBuckets) }
     plan.dense?.let { rows = it.fill(rows) }
     val maxGroups = budget?.maxResidualGroups ?: 0
     if (plan.window == GroupWindow.All && maxGroups > 0) {
@@ -339,9 +347,74 @@ internal fun ObjectNode.requireStandardRecord(): ObjectNode = requireStandardJso
 private val AggregationQuery.metricAliases: Set<String>
     get() = metrics.mapTo(hashSetOf(), AggregationMetric::alias)
 
-private fun ObjectNode.requireStandardAggregation(metrics: Set<String>): ObjectNode = requireStandardJson { path ->
-    val alias = path.substringBefore('.')
-    if (alias in metrics) "Aggregation metric [$path]" else "Aggregation group [$path]"
+private fun ObjectNode.requireStandardAggregation(metrics: Set<String>): ObjectNode {
+    requireStandardJson { path ->
+        val alias = path.substringBefore('.')
+        if (alias in metrics) "Aggregation metric [$path]" else "Aggregation group [$path]"
+    }
+    canonicalizeNegativeZeros()
+    return this
+}
+
+private val NEGATIVE_ZERO_BITS: Long = java.lang.Double.doubleToRawLongBits(-0.0)
+
+/** Canonicalizes IEEE-754 `-0.0` floating-point group keys and metrics to `+0.0` so outputs do not depend on row order. */
+private fun ObjectNode.canonicalizeNegativeZeros() {
+    var negativeZeros: MutableList<String>? = null
+    properties().forEach { (name, value) ->
+        if ((value.isFloat || value.isDouble) &&
+            java.lang.Double.doubleToRawLongBits(value.doubleValue()) == NEGATIVE_ZERO_BITS
+        ) {
+            (negativeZeros ?: ArrayList<String>().also { negativeZeros = it }) += name
+        }
+    }
+    negativeZeros?.forEach { put(it, 0.0) }
+}
+
+private class CalendarBucket(val alias: String, val zone: ZoneId, val buckets: DateBuckets)
+
+/**
+ * Region-zone `DAY` and coarser `DATE_HISTOGRAM` groups of this query: backends whose `date_trunc` / `$dateTrunc`
+ * resolves a repeated DST midnight to its later offset (e.g. `Atlantic/Azores`, `America/Havana`) emit a bucket key
+ * after its first-hour records, so core re-keys each proven later-offset repeated midnight at the start of its period
+ * to its period's first instant via [DateBuckets] before dense fill and `PREVIOUS` windows run.
+ */
+private fun AggregationQuery.calendarDateBuckets(): List<CalendarBucket> =
+    groupBy.mapNotNull { group ->
+        if (group !is AggregationGroup.DateHistogram || !group.unit.isCalendarDate) return@mapNotNull null
+        val zone = ZoneId.of(group.effectiveTimeZone())
+        if (zone.normalized() is ZoneOffset) return@mapNotNull null
+        CalendarBucket(group.alias, zone, DateBuckets(group.unit, zone))
+    }
+
+private val AggregationDateUnit.isCalendarDate: Boolean
+    get() = when (this) {
+        AggregationDateUnit.DAY,
+        AggregationDateUnit.WEEK,
+        AggregationDateUnit.MONTH,
+        AggregationDateUnit.QUARTER,
+        AggregationDateUnit.YEAR,
+        -> true
+        AggregationDateUnit.HOUR,
+        AggregationDateUnit.MINUTE,
+        AggregationDateUnit.SECOND,
+        -> false
+    }
+
+private fun ObjectNode.canonicalizeCalendarBuckets(buckets: List<CalendarBucket>): ObjectNode {
+    if (buckets.isEmpty()) return this
+    for (bucket in buckets) {
+        val key = get(bucket.alias)?.takeIf(JsonNode::isIntegralNumber)?.longValue() ?: continue
+        val instant = Instant.ofEpochMilli(key)
+        val zoned = instant.atZone(bucket.zone)
+        if (zoned.toLocalTime() == LocalTime.MIDNIGHT) {
+            val dayStart = zoned.toLocalDate().atStartOfDay(bucket.zone).toInstant()
+            if (dayStart < instant && bucket.buckets.start(dayStart) == dayStart) {
+                put(bucket.alias, dayStart.toEpochMilli())
+            }
+        }
+    }
+    return this
 }
 
 /**

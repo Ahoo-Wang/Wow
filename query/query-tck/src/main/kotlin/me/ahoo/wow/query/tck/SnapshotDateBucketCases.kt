@@ -17,13 +17,18 @@ import kotlinx.coroutines.flow.map
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.AggregationDateUnit
+import me.ahoo.wow.api.query.AggregationExpression
+import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.AggregationGroup
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
+import me.ahoo.wow.api.query.DerivedExpression
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.api.query.WindowFunction
 import me.ahoo.wow.query.backend.aggregate
 import me.ahoo.wow.query.schema.QueryCapability
+import me.ahoo.wow.query.schema.SupportMode
 import org.junit.jupiter.api.Test
 import java.time.Instant
 
@@ -193,6 +198,161 @@ abstract class SnapshotDateBucketCases internal constructor() : SnapshotAggregat
                 "2026-09-26T14:15:00Z" to 1L,
             )
         }
+    }
+
+    private suspend fun assertRepeatedMidnightCase(
+        zone: String,
+        records: List<Pair<String, Int>>,
+        expectedDays: List<Pair<String, Long>>,
+        expectedPrevious: List<Triple<String, Double, Double?>>,
+        expectedMonths: List<Pair<String, Long>>? = null,
+    ) {
+        val fixture = given(
+            records.mapIndexed { index, (at, amount) ->
+                snapshot("m$index", """{"createdAt":${Instant.parse(at).toEpochMilli()},"amount":$amount}""")
+            },
+        )
+        assumeBound(
+            fixture.schema.field(QueryField("state.createdAt"))?.binding(QueryCapability.AGGREGATE_TEMPORAL),
+            "state.createdAt",
+            QueryCapability.AGGREGATE_TEMPORAL,
+            "temporal grouping",
+        )
+        val dayGroup = AggregationGroup.DateHistogram(
+            QueryField("state.createdAt"),
+            "bucket",
+            AggregationDateUnit.DAY,
+            zone,
+            dense = true,
+        )
+        assertDenseDateCounts(fixture, dayGroup, expectedDays)
+        expectedMonths?.let {
+            val monthGroup = AggregationGroup.DateHistogram(
+                QueryField("state.createdAt"),
+                "bucket",
+                AggregationDateUnit.MONTH,
+                zone,
+                dense = true,
+            )
+            assertDenseDateCounts(fixture, monthGroup, it)
+        }
+        assertPreviousDayTotals(fixture, dayGroup, expectedPrevious)
+    }
+
+    private suspend fun assertDenseDateCounts(
+        fixture: Fixture,
+        group: AggregationGroup.DateHistogram,
+        expected: List<Pair<String, Long>>,
+    ) {
+        fixture.aggregate(
+            AggregationQuery(
+                groupBy = listOf(group),
+                metrics = listOf(AggregationMetric.Count("count")),
+                sort = listOf(Sort(QueryField("bucket"), Sort.Direction.ASC)),
+            ),
+        ).map { Instant.ofEpochMilli(it.path("bucket").longValue()).toString() to it.path("count").longValue() }
+            .assert().isEqualTo(expected)
+    }
+
+    private suspend fun assertPreviousDayTotals(
+        fixture: Fixture,
+        dayGroup: AggregationGroup.DateHistogram,
+        expected: List<Triple<String, Double, Double?>>,
+    ) {
+        if (fixture.schema.storage.aggregation.window(WindowFunction.PREVIOUS) == SupportMode.NONE) return
+        val rows = fixture.aggregate(
+            AggregationQuery(
+                groupBy = listOf(dayGroup),
+                metrics = listOf(
+                    AggregationMetric.Numeric(
+                        AggregationFunction.SUM,
+                        AggregationExpression.Field(QueryField("state.amount")),
+                        "total",
+                    ),
+                    AggregationMetric.Derived("prev", DerivedExpression.Previous("total", "bucket")),
+                ),
+                sort = listOf(Sort(QueryField("bucket"), Sort.Direction.ASC)),
+            ),
+        )
+        rows.map { row ->
+            Triple(
+                Instant.ofEpochMilli(row.path("bucket").longValue()).toString(),
+                row.path("total").doubleValue(),
+                row.path("prev").takeIf { !it.isNull && !it.isMissingNode }?.doubleValue(),
+            )
+        }.assert().isEqualTo(expected)
+    }
+
+    @Test
+    fun `a daily bucket across Azores repeated midnight starts at its first instant, dense-fills and joins PREVIOUS`() =
+        blocking {
+            // Atlantic/Azores 2020-10-25 repeats local 00:00 (00:00Z in +00:00, then 01:00Z in -01:00).
+            assertRepeatedMidnightCase(
+                zone = "Atlantic/Azores",
+                records = listOf(
+                    "2020-10-24T12:00:00Z" to 10,
+                    "2020-10-25T00:30:00Z" to 20,
+                    "2020-10-25T01:30:00Z" to 25,
+                    "2020-10-26T12:00:00Z" to 30,
+                ),
+                expectedDays = listOf(
+                    "2020-10-24T00:00:00Z" to 1L,
+                    "2020-10-25T00:00:00Z" to 2L,
+                    "2020-10-26T01:00:00Z" to 1L,
+                ),
+                expectedPrevious = listOf(
+                    Triple("2020-10-24T00:00:00Z", 10.0, null),
+                    Triple("2020-10-25T00:00:00Z", 45.0, 10.0),
+                    Triple("2020-10-26T01:00:00Z", 30.0, 45.0),
+                ),
+            )
+            Unit
+        }
+
+    @Test
+    fun `daily and monthly buckets across Havana repeated midnight start at their first instant and join PREVIOUS`() =
+        blocking {
+            // America/Havana 2020-11-01 repeats local 00:00 (04:00Z in -04:00, then 05:00Z in -05:00), and is the 1st.
+            assertRepeatedMidnightCase(
+                zone = "America/Havana",
+                records = listOf(
+                    "2020-10-31T12:00:00Z" to 10,
+                    "2020-11-01T04:30:00Z" to 20,
+                    "2020-11-01T05:30:00Z" to 25,
+                    "2020-11-02T12:00:00Z" to 30,
+                ),
+                expectedDays = listOf(
+                    "2020-10-31T04:00:00Z" to 1L,
+                    "2020-11-01T04:00:00Z" to 2L,
+                    "2020-11-02T05:00:00Z" to 1L,
+                ),
+                expectedPrevious = listOf(
+                    Triple("2020-10-31T04:00:00Z", 10.0, null),
+                    Triple("2020-11-01T04:00:00Z", 45.0, 10.0),
+                    Triple("2020-11-02T05:00:00Z", 30.0, 45.0),
+                ),
+                expectedMonths = listOf(
+                    "2020-10-01T04:00:00Z" to 1L,
+                    "2020-11-01T04:00:00Z" to 3L,
+                ),
+            )
+            Unit
+        }
+
+    @Test
+    fun `a daily bucket whose local midnight a spring-forward skipped begins at the transition`() = blocking {
+        // America/Havana 2020-03-08 skips local 00:00..01:00 (00:00-05:00 becomes 01:00-04:00 at 05:00Z).
+        createdAtBuckets(
+            listOf("2020-03-07T12:00:00Z", "2020-03-08T05:30:00Z", "2020-03-09T12:00:00Z"),
+            AggregationDateUnit.DAY,
+            "America/Havana",
+            dense = true,
+        ).assert().containsExactly(
+            "2020-03-07T05:00:00Z" to 1L,
+            "2020-03-08T05:00:00Z" to 1L,
+            "2020-03-09T04:00:00Z" to 1L,
+        )
+        Unit
     }
 
     companion object {

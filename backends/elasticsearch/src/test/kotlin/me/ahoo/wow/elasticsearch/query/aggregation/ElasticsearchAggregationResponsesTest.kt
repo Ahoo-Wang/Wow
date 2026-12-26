@@ -83,6 +83,14 @@ internal class ElasticsearchAggregationResponsesTest {
             .value(1L, mapOf("anyMissing" to unmappedAgg)).assert().isNull()
     }
 
+    @Test
+    fun `nativeValue canonicalizes negative zero doubles to positive zero`() {
+        val value = co.elastic.clients.elasticsearch._types.FieldValue.of(-0.0).nativeValue() as Double
+        java.lang.Double.doubleToRawLongBits(value).assert().isEqualTo(0L)
+        val nonZero = co.elastic.clients.elasticsearch._types.FieldValue.of(-3.5).nativeValue() as Double
+        nonZero.assert().isEqualTo(-3.5)
+    }
+
     private fun longTerms(bucket: LongTermsBucket): Aggregate = Aggregate.of { agg ->
         agg.lterms(
             LongTermsAggregate.of { terms ->

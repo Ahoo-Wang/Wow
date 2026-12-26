@@ -144,6 +144,11 @@ private fun AggregationGroup.Terms.termsKey(admitted: AdmittedQuery<*>, index: I
     return Document("\$ifNull", listOf(value, missingKey?.let { Document("\$literal", it) }))
 }
 
+/**
+ * Date-histogram bucket key expression. For `DAY` and coarser units, MongoDB `$dateTrunc` groups each local calendar
+ * period cleanly while resolving an ambiguous repeated DST midnight to its later offset; core aggregation re-keys
+ * those buckets to the period's first instant via `DateBuckets` before dense fill and `PREVIOUS` windows run.
+ */
 private fun AggregationGroup.DateHistogram.dateHistogramKey(admitted: AdmittedQuery<*>): Pair<Bson?, Any> {
     val input = dateInput(admitted)
     val effectiveZone = effectiveTimeZone()

@@ -541,6 +541,8 @@ public abstract class me/ahoo/wow/query/tck/SnapshotDateBucketCases : me/ahoo/wo
 	public static final field GAP_MID_HOUR Ljava/lang/String;
 	public static final field GAP_MID_UNIT Ljava/lang/String;
 	public static final field GAP_START Ljava/lang/String;
+	public final fun a daily bucket across Azores repeated midnight starts at its first instant, dense-fills and joins PREVIOUS ()V
+	public final fun a daily bucket whose local midnight a spring-forward skipped begins at the transition ()V
 	public final fun a dense hourly histogram fills an hour a half-hour fall-back makes 90 minutes long ()V
 	public final fun a dense hourly histogram fills the buckets between, a repeated hour twice ()V
 	public final fun a minute whose local start a change skipped begins at the transition, not after its records ()V
@@ -549,6 +551,7 @@ public abstract class me/ahoo/wow/query/tck/SnapshotDateBucketCases : me/ahoo/wo
 	public final fun an hourly bucket in a half-hour zone starts at its local hour ()V
 	public final fun an hourly bucket in a region starts where its local hour does, a repeated hour twice ()V
 	public final fun an hourly bucket keeps whole the hour a half-hour fall-back makes 90 minutes long ()V
+	public final fun daily and monthly buckets across Havana repeated midnight start at their first instant and join PREVIOUS ()V
 }
 
 public final class me/ahoo/wow/query/tck/SnapshotDateBucketCases$Companion {
@@ -573,6 +576,7 @@ public abstract class me/ahoo/wow/query/tck/SnapshotHavingOperandCases : me/ahoo
 	public final fun a HAVING operand meets a sum computed in doubles as its double ()V
 	public final fun a HAVING operand past a double meets an exact sum as the number its text spells ()V
 	public final fun a sum of whole numbers past 2^63 keeps its digits, and a HAVING operand meets it so ()V
+	public final fun computed expressions normalize negative zero to positive zero across terms, histogram and distinct count ()V
 }
 
 public abstract class me/ahoo/wow/query/tck/SnapshotKeysetCases : me/ahoo/wow/query/tck/SnapshotRecordCases {

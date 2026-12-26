@@ -220,7 +220,7 @@ internal class ElasticsearchAggregationScriptsTest : ElasticsearchAggregationCom
         requireNotNull(mixed.script.source()).scriptString().assert().isEqualTo(
             "def value = ((((((double) params.c0) == 0.0 ? Double.NaN : ((double) params.v0)) + 1.0) * " +
                 "((double) params.v1)) - (3.0 / (((double) params.c0) == 0.0 ? Double.NaN : ((double) params.v0)))); " +
-                "value == null || !Double.isFinite(value) ? null : value",
+                "value == null || !Double.isFinite(value) ? null : value + 0.0",
         )
     }
 
@@ -260,7 +260,7 @@ internal class ElasticsearchAggregationScriptsTest : ElasticsearchAggregationCom
                 "double c7=v5.doubleValue() / v6.doubleValue();if(Double.isFinite(c7)){v7=c7;}}" +
                 "def v8=null;if (v4 != null && v7 != null) {" +
                 "double c8=v4.doubleValue() - v7.doubleValue();if(Double.isFinite(c8)){v8=c8;}}" +
-                "if (v8 != null) { emit(v8.doubleValue()); }",
+                "if (v8 != null) { emit(v8.doubleValue() + 0.0); }",
         )
     }
 
