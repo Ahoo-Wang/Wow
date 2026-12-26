@@ -62,12 +62,12 @@ class MongoQueryReadPreferenceTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = ["primaryPreferred", "secondary", "secondaryPreferred", "nearest"])
+    @ValueSource(strings = ["primaryPreferred", "secondary", "secondaryPreferred", "nearest", "SECONDARYPREFERRED"])
     fun `non-primary query-read-preference should bound secondary staleness to 90 seconds`(value: String) {
         val store = provider.open(configOf(value)) as MongoStore
         try {
             val preference = store.queryReadPreference as TaggableReadPreference
-            preference.name.assert().isEqualTo(value)
+            preference.name.lowercase().assert().isEqualTo(value.lowercase())
             preference.getMaxStaleness(TimeUnit.SECONDS).assert().isEqualTo(90L)
         } finally {
             store.close()

@@ -208,8 +208,10 @@ internal class MongoStoreProvider : StoreProvider {
         )
 
         /**
-         * The smallest `maxStalenessSeconds` MongoDB server selection accepts: bounds every non-primary
-         * `query-read-preference` so a secondary whose replication stops is skipped rather than served indefinitely.
+         * The smallest `maxStalenessSeconds` MongoDB server selection accepts (requires the client's
+         * `heartbeatFrequencyMS` to stay at or below 80 s, the default being 10 s): bounds every non-primary
+         * `query-read-preference` so a secondary estimated more than 90 s behind the primary is skipped while a
+         * primary is visible.
          */
         private const val MAX_STALENESS_SECONDS = 90L
 
