@@ -15,6 +15,7 @@ package me.ahoo.wow.manifest.tools.generate
 
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import me.ahoo.wow.manifest.tools.model.DescribedMember
+import me.ahoo.wow.manifest.tools.model.KotlinMembers
 import me.ahoo.wow.manifest.tools.schema.MapKeys
 import me.ahoo.wow.manifest.tools.schema.PropertyIndex
 import tools.jackson.databind.node.ObjectNode
@@ -52,14 +53,19 @@ internal class MemberWriter(private val writer: SchemaWriter) {
     /** The schema of the property [held] is. */
     fun write(held: ObjectMember): ObjectNode {
         val member = held.member
-        SchemaGuards.checkMember(member, held.type, writer.declared)
+        val bare = held.type.value
+        SchemaGuards.checkMember(member, bare, writer.declared)
         val annotations = MemberAnnotations(member)
         val declared = writer.declared.declares(member)
-        val options = optionsOf(held, annotations, declared)
-        val nullable = !declared && References.isReference(held.type) || presence.takesNull(member, held.type.raw) ||
+        val kotlinType = KotlinMembers.boundTypeOf(member.described, member.member) ?: member.kotlinType
+        val options = optionsOf(held, bare, kotlinType, annotations, declared)
+        val nullable = !declared &&
+            (References.isReference(bare) || SchemaTypes.keepsArgumentNull(held.type, kotlinType)) ||
+            presence.takesNull(member, bare.raw) ||
             ValidationBounds.isAlwaysNull(annotations)
-        val values = options.map {
-            MemberValue(member, it, annotations, argumentOf(held.type, it), internalName = held.internalName)
+        val values = options.map { option ->
+            val target = option.value
+            MemberValue(member, target, annotations, argumentOf(bare, target), internalName = held.internalName)
         }
         values.singleOrNull()?.let { return write(it, nullable) }
         val schema = Json.node()
@@ -70,21 +76,30 @@ internal class MemberWriter(private val writer: SchemaWriter) {
     }
 
     /** The types a value of the property is described as: a reference's referent, else its own, else its subtypes. */
-    private fun optionsOf(held: ObjectMember, annotations: MemberAnnotations, declared: Boolean): List<SchemaType> {
-        val type = held.type
+    private fun optionsOf(
+        held: ObjectMember,
+        type: SchemaType,
+        kotlinType: KType?,
+        annotations: MemberAnnotations,
+        declared: Boolean,
+    ): List<SchemaType> {
         if (declared) return listOf(type)
-        val marked = SchemaTypes.marked(type, held.member.kotlinType)
-        writer.containers.referentOf(marked ?: type, whereOf(held))?.let { return listOf(it) }
-        if (writer.unions.isUnion(type.raw)) return listOf(type)
-        marked?.let { return listOf(it) }
+        val marked = SchemaTypes.marked(type, kotlinType)
+        val resolved = marked ?: type
+        writer.containers.referentOf(resolved, whereOf(held))?.let { return listOf(it) }
+        if (writer.unions.isUnion(type.raw)) return listOf(resolved)
         val listed = annotations.jackson(JsonSubTypes::class.java)
-        val subtypes = if (listed == null) writer.unions.subtypesOf(type) else writer.unions.subtypesOf(type, listed)
-        return subtypes.ifEmpty { listOf(type) }
+        val subtypes = if (listed == null) {
+            writer.unions.subtypesOf(resolved)
+        } else {
+            writer.unions.subtypesOf(resolved, listed)
+        }
+        return subtypes.ifEmpty { listOf(resolved) }
     }
 
     /** The argument of the `Optional` [declared] is whose annotations bound [value], its referent; null for none. */
     private fun argumentOf(declared: SchemaType, value: SchemaType): Int? =
-        0.takeIf { declared.raw == Optional::class.java && declared.arguments.firstOrNull()?.raw == value.raw }
+        0.takeIf { declared.raw == Optional::class.java && declared.arguments.firstOrNull()?.value?.raw == value.raw }
 
     private fun write(value: MemberValue, nullable: Boolean): ObjectNode {
         val words = metadata.of(value)
@@ -109,7 +124,7 @@ internal class MemberWriter(private val writer: SchemaWriter) {
             else -> Json.node().also { schema.putArray(SchemaMerging.ALL_OF).add(it).add(words) }
         }
         writer.write(place, value.type, nullable) { item ->
-            if (value.isItem) writer.reference(item) else write(value.itemOf(item, 0), nullable = false)
+            if (value.isItem) writer.reference(item) else write(value.itemOf(item.value, 0), item.nullableValue != null)
         }
         return schema
     }
@@ -144,7 +159,7 @@ internal class MemberWriter(private val writer: SchemaWriter) {
         if (!value.type.isMap || writer.declared.declares(value.member)) return null
         writer.containers.referencesOf(value.type, whereOf(value))?.let { return it }
         val item = SchemaTypes.argumentFor(value.type, Map::class.java, 1)
-        return if (item.isAny) null else write(value.itemOf(item, 1), nullable = false)
+        return if (item.isAny) null else write(value.itemOf(item.value, 1), item.nullableValue != null)
     }
 
     private fun whereOf(held: ObjectMember): String = "${held.member.declaring.name}#${held.internalName}"

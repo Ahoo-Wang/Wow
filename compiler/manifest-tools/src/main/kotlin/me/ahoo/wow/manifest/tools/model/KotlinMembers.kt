@@ -22,6 +22,7 @@ import kotlin.reflect.KType
 import kotlin.reflect.KVisibility
 import kotlin.reflect.full.memberProperties
 import kotlin.reflect.jvm.javaGetter
+import kotlin.reflect.jvm.kotlinFunction
 import kotlin.reflect.jvm.kotlinProperty
 
 /**
@@ -48,14 +49,23 @@ internal object KotlinMembers {
      */
     fun boundTypeOf(owner: Class<*>, member: Member?): KType? {
         if (member == null) return null
-        val property = propertyOf(member) ?: return null
-        val inherited = member.declaringClass != owner && property.visibility != KVisibility.PRIVATE
-        val held = if (inherited && owner.isKotlin()) {
-            runCatching { owner.kotlin.memberProperties.firstOrNull { it.name == property.name } }.getOrNull()
-        } else {
-            null
+        val property = propertyOf(member)
+        if (property != null) {
+            val inherited = member.declaringClass != owner && property.visibility != KVisibility.PRIVATE
+            val held = if (inherited && owner.isKotlin()) {
+                runCatching { owner.kotlin.memberProperties.firstOrNull { it.name == property.name } }.getOrNull()
+            } else {
+                null
+            }
+            return (held ?: property).returnType
         }
-        return (held ?: property).returnType
+        val method = member as? Method ?: return null
+        if (!method.declaringClass.isKotlin() || method.parameterCount != 0) return null
+        return KotlinArguments.reflected {
+            method.kotlinFunction?.returnType?.let {
+                KotlinArguments.resolved(it, KotlinArguments.bindingsOf(owner.kotlin, null))
+            }
+        }
     }
 
     /**

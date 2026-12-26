@@ -47,10 +47,13 @@ internal object KotlinArguments {
      * class holds, where the JVM has no more than that, and a subtype with the arguments its supertype has. Null where
      * the two are not of one value, or nothing is known.
      */
-    fun seenAs(type: JavaType, kotlin: KType?): KType? =
-        kotlin?.let { given -> reflected { seenAs(type.rawClass, given) } }
+    fun seenAs(type: JavaType, kotlin: KType?): KType? = seenAs(type.rawClass, kotlin)
 
-    private fun seenAs(raw: Class<*>, kotlin: KType): KType? {
+    /** [kotlin] as the type of a value of [raw], unwrapping value classes and matching subtypes; null when unrelated. */
+    fun seenAs(raw: Class<*>, kotlin: KType?): KType? =
+        kotlin?.let { given -> reflected { unwrapSeenAs(raw, given) } }
+
+    private fun unwrapSeenAs(raw: Class<*>, kotlin: KType): KType? {
         val kind = kotlin.classifier as? KClass<*> ?: return null
         val own = kind.javaObjectType
         return when {
@@ -59,10 +62,16 @@ internal object KotlinArguments {
             own.isValueClass() -> {
                 // A value class has a primary constructor of one parameter.
                 val held = kind.primaryConstructor?.parameters?.singleOrNull()?.type ?: return null
-                seenAs(raw, resolved(held, argumentsOf(kotlin)))
+                unwrapSeenAs(raw, resolved(held, argumentsOf(kotlin)))
             }
             else -> null
         }
+    }
+
+    /** The Kotlin supertype matching [supertype] on [raw], preserving argument nullability; null when absent. */
+    fun supertypeOf(raw: Class<*>, supertype: Class<*>): KType? = reflected {
+        val target = supertype.kotlin.javaObjectType
+        raw.kotlin.allSupertypes.firstOrNull { (it.classifier as? KClass<*>)?.javaObjectType == target }
     }
 
     /** The Kotlin type of a value of [type] where its class has no type parameter, whatever holds it; null for another. */

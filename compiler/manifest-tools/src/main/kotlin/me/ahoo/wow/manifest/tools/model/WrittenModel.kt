@@ -178,7 +178,8 @@ internal sealed interface WrittenNode {
      * managed reference's back side. [convertedFrom] is the class a converter of its class's own reads it from, by the
      * properties of that one, before the converter runs; null for any other reader. [anyGetterValue] is a value of its
      * any-getter's map, as the writer writes it, and [anySetterValue] one its any-setter takes, as the writer writes one
-     * of that type, each null for none; [appendedTypes] the declared type of each name [open] appends.
+     * of that type, each null for none; [appendedTypes] the declared type of each name [open] appends; [kotlinType] the
+     * Kotlin type this object was walked as, carrying type-argument nullability when known (null otherwise, #10549).
      */
     data class Object(
         override val type: JavaType,
@@ -194,6 +195,7 @@ internal sealed interface WrittenNode {
         val anyGetterValue: Later? = null,
         val anySetterValue: Later? = null,
         val appendedTypes: kotlin.collections.Map<String, JavaType> = emptyMap(),
+        val kotlinType: KType? = null,
     ) : WrittenNode {
         /** Whether its reader reads it property by property (false for delegating/scalar/custom/unreadable). */
         val readsProperties: Boolean get() = readerKind == ReaderKind.PROPERTIES

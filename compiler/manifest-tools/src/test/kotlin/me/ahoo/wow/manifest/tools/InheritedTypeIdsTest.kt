@@ -16,8 +16,12 @@ package me.ahoo.wow.manifest.tools
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.query.annotation.Sensitive
+import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
+import me.ahoo.wow.manifest.tools.generate.SchemaType
+import me.ahoo.wow.manifest.tools.generate.SchemaTypes
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import me.ahoo.wow.spi.json.StateJson
 import org.junit.jupiter.api.Test
@@ -194,6 +198,37 @@ class InheritedTypeIdsTest {
 
     data class Money(val amount: Long)
 
+    data class SensitiveMoney(
+        @field:Sensitive(level = SensitivityLevel.CONFIDENTIAL) val account: String,
+        val amount: Long,
+    )
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+    sealed interface ContainerOutcome<out T> {
+        data class Page<T>(val items: List<T>) : ContainerOutcome<List<T>>
+
+        data class Empty(val reason: String) : ContainerOutcome<Nothing>
+    }
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+    sealed interface ArrayOutcome<out T> {
+        data class Batch<T>(val items: Array<T>) : ArrayOutcome<Array<T>>
+
+        data class Empty(val reason: String) : ArrayOutcome<Nothing>
+    }
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+    sealed interface NullableListOutcome<out T> {
+        data class Page<T>(val items: List<T>) : NullableListOutcome<List<T>?>
+
+        data class Empty(val reason: String) : NullableListOutcome<Nothing>
+    }
+
+    data class NullablePageLedger(
+        val last: ContainerOutcome<List<SensitiveMoney>?>,
+        val pages: List<ContainerOutcome<List<SensitiveMoney>?>>,
+    )
+
     data class Ledger(val last: Outcome<Money>)
 
     /** An open class of a type id, whose values the build cannot know, held as a sealed type's type argument. */
@@ -223,6 +258,55 @@ class InheritedTypeIdsTest {
         defs.keys.filter { it.startsWith(Outcome::class.java.name) }.forEach {
             Manifest.schemaRef(it).assert().doesNotContain("java.lang.Object")
         }
+    }
+
+    @Test
+    fun `a sealed type given a nullable container argument should bind its branch and keep sensitive marks`() {
+        val pageKind = written(ContainerOutcome.Page(listOf(SensitiveMoney("a", 1))), ContainerOutcome::class.java)
+        val defs = complete(NullablePageLedger::class.java)
+        val direct = Polymorphs.alternatives(defs, Polymorphs.property(defs, NullablePageLedger::class.java, "last"))
+        assertPageKeepsSensitiveAccount(defs, direct, pageKind)
+
+        val listed = Polymorphs.alternatives(defs, Polymorphs.property(defs, NullablePageLedger::class.java, "pages"))
+        assertPageKeepsSensitiveAccount(defs, listed, pageKind)
+
+        val arrayArg = SchemaType(
+            ArrayOutcome::class.java,
+            listOf(SchemaType.nullableOf(SchemaTypes.of(Array<SensitiveMoney>::class.java))),
+        )
+        SchemaTypes.subtypeOf(arrayArg, ArrayOutcome.Batch::class.java).arguments.single().raw
+            .assert().isEqualTo(SensitiveMoney::class.java)
+        val mismatchedArray = SchemaType(
+            ContainerOutcome::class.java,
+            listOf(SchemaTypes.of(Array<SensitiveMoney>::class.java)),
+        )
+        SchemaTypes.subtypeOf(mismatchedArray, ContainerOutcome.Page::class.java).arguments.single().raw
+            .assert().isEqualTo(Any::class.java)
+
+        val javaKind = written(
+            NullableListOutcome.Page(listOf(SensitiveMoney("a", 1))),
+            NullableListOutcome::class.java,
+        )
+        val fromJava = complete(JavaNullableOutcomeHolder::class.java)
+        val javaUnion = Polymorphs.alternatives(
+            fromJava,
+            Polymorphs.property(fromJava, JavaNullableOutcomeHolder::class.java, "last"),
+        ).single { it["type"] != "null" }
+        assertPageKeepsSensitiveAccount(fromJava, Polymorphs.alternatives(fromJava, javaUnion), javaKind)
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun assertPageKeepsSensitiveAccount(
+        defs: Map<String, Any?>,
+        alternatives: List<Map<*, *>>,
+        branchKind: String,
+    ) {
+        val page = alternatives.single { Polymorphs.constOf(it, "kind") == branchKind }
+        val itemsProp = (page["allOf"] as List<*>).map { it as Map<*, *> }
+            .firstNotNullOf { (it["properties"] as? Map<*, *>)?.get("items") as? Map<*, *> }
+        val itemSchema = Polymorphs.resolved(defs, itemsProp["items"] as Map<*, *>)
+        val account = (itemSchema["properties"] as Map<*, *>)["account"] as Map<*, *>
+        account["x-wow-sensitive"].assert().isNotNull()
     }
 
     @Test
