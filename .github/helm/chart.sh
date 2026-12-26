@@ -65,11 +65,12 @@ tools() {
 
 # The rendered objects on stdin, held to the schemas of every version of KUBERNETES_VERSIONS.
 # Schemas are cached per Kubernetes version across all ci/*.yaml and umbrella renders so the job does not re-fetch the
-# same JSON files from raw.githubusercontent.com on every render. Transient download failures (e.g. Varnish 503 bursts
-# that outlast kubeconform's built-in 3-attempt retry) are retried against the warm cache; real schema rejections
-# (Invalid > 0) or non-download errors fail immediately.
+# same JSON files from raw.githubusercontent.com on every render. Runs that fail with a transient schema download error
+# (e.g. Varnish 503 bursts outlasting kubeconform's built-in 3-attempt retry) and zero Invalid resources are retried
+# against the warm cache; schema rejections (Invalid > 0) and purely non-download errors fail immediately (a mixed
+# Invalid: 0 run with both a download error and another error still fails once retries finish).
 validate() {
-  local rendered version cache attempt out status
+  local rendered version cache attempt out status delay
   rendered=$(cat)
   for version in $KUBERNETES_VERSIONS; do
     cache="$bin/schemas/$version"
@@ -85,8 +86,9 @@ validate() {
         break
       fi
       if [ "$attempt" -lt 5 ] && grep -q 'failed downloading schema' <<<"$out" && ! grep -qE 'Invalid: [1-9]' <<<"$out"; then
-        log "kubeconform $version schema download failed (attempt $attempt/5); retrying in $((attempt * 2))s"
-        sleep "$((attempt * 2))"
+        delay=$((attempt * ${KUBECONFORM_RETRY_SECONDS:-2}))
+        log "kubeconform $version schema download failed (attempt $attempt/5); retrying in ${delay}s"
+        sleep "$delay"
         continue
       fi
       printf '%s\n' "$out" >&2
