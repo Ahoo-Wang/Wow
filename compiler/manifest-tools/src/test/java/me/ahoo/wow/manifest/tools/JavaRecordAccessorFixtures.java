@@ -13,8 +13,18 @@
 
 package me.ahoo.wow.manifest.tools;
 
+import com.fasterxml.jackson.annotation.JsonKey;
+import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.JsonValue;
 import io.swagger.v3.oas.annotations.media.Schema;
+import me.ahoo.wow.api.query.annotation.QueryAlias;
+import me.ahoo.wow.api.query.annotation.QueryDecimal;
+import me.ahoo.wow.api.query.annotation.QueryDuration;
+import me.ahoo.wow.api.query.annotation.QueryIndex;
+import me.ahoo.wow.api.query.annotation.QueryMoney;
+import me.ahoo.wow.api.query.annotation.QueryReference;
 import me.ahoo.wow.api.query.annotation.QueryTemporal;
+import me.ahoo.wow.api.query.annotation.QueryText;
 import me.ahoo.wow.api.query.annotation.Sensitive;
 import me.ahoo.wow.api.query.annotation.SensitivityLevel;
 
@@ -22,11 +32,13 @@ import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
+import java.math.BigDecimal;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Java record fixtures carrying query and description annotations on explicit record component accessors and on
- * interface accessors the records implement.
+ * Java record fixtures carrying query, sensitivity, description, default-value, and value-type annotations across
+ * record components, explicit accessors, JavaBean getters, and implemented interfaces.
  */
 public final class JavaRecordAccessorFixtures {
     private JavaRecordAccessorFixtures() {
@@ -38,7 +50,14 @@ public final class JavaRecordAccessorFixtures {
     public @interface ConfidentialAccessor {
     }
 
-    public record ExplicitAccessorRecord(String pin, String secretCode, long createdAt, String note) {
+    public record ExplicitAccessorRecord(
+        String pin,
+        String secretCode,
+        long createdAt,
+        String note,
+        String status,
+        @JsonProperty("renamed_pin") String renamedPin
+    ) {
         @Override
         @Sensitive(level = SensitivityLevel.DISPLAY)
         public String pin() {
@@ -62,6 +81,30 @@ public final class JavaRecordAccessorFixtures {
         public String note() {
             return note;
         }
+
+        @Override
+        @JsonProperty(defaultValue = "open")
+        public String status() {
+            return status;
+        }
+
+        @Override
+        @Sensitive(level = SensitivityLevel.CONFIDENTIAL)
+        public String renamedPin() {
+            return renamedPin;
+        }
+    }
+
+    public record ComponentAnnotatedRecord(
+        @QueryTemporal(unit = TimeUnit.SECONDS) long createdAt,
+        @QueryDecimal(scale = 2) BigDecimal rate,
+        @QueryMoney(currency = "CNY", scale = 2) BigDecimal total,
+        @QueryDuration(unit = TimeUnit.SECONDS) int timeout,
+        @QueryReference(aggregate = "member") String buyerId,
+        @QueryIndex(name = "idx_code") @QueryIndex(name = "idx_code_alt") String code,
+        @QueryAlias({"state.remark"}) @QueryText String body,
+        @Sensitive(level = SensitivityLevel.DISPLAY) String email
+    ) {
     }
 
     public interface RecordContract {
@@ -81,5 +124,77 @@ public final class JavaRecordAccessorFixtures {
         public String token() {
             return token;
         }
+    }
+
+    public interface GenericContract<T> {
+        @Sensitive(level = SensitivityLevel.CONFIDENTIAL)
+        T secret();
+    }
+
+    public record GenericInheritedRecord(String secret) implements GenericContract<String> {
+    }
+
+    public interface BeanReadModel {
+        @Sensitive(level = SensitivityLevel.CONFIDENTIAL)
+        String getAccessKeySecret();
+
+        @QueryTemporal(unit = TimeUnit.SECONDS)
+        long getCreatedAt();
+
+        @Schema(description = "inherited bean description")
+        String getLabel();
+    }
+
+    public record BeanInterfaceRecord(
+        String accessKeySecret,
+        long createdAt,
+        String label,
+        String directBeanSecret
+    ) implements BeanReadModel {
+        @Override
+        public String getAccessKeySecret() {
+            return accessKeySecret;
+        }
+
+        @Override
+        public long getCreatedAt() {
+            return createdAt;
+        }
+
+        @Override
+        public String getLabel() {
+            return label;
+        }
+
+        @Sensitive(level = SensitivityLevel.DISPLAY)
+        @Schema(description = "direct bean description")
+        public String getDirectBeanSecret() {
+            return directBeanSecret;
+        }
+    }
+
+    public record SensitiveJsonValueRecord(@JsonValue @Sensitive(level = SensitivityLevel.DISPLAY) String value) {
+    }
+
+    public record HolderOfJsonValueRecord(SensitiveJsonValueRecord iban, CustomMethodJsonValueRecord custom) {
+    }
+
+    public record CustomMethodJsonValueRecord(String raw) {
+        @JsonValue
+        @Sensitive(level = SensitivityLevel.CONFIDENTIAL)
+        public String encoded() {
+            return raw;
+        }
+    }
+
+    public record SensitiveJsonKeyRecord(@JsonKey String id) {
+        @Override
+        @Sensitive(level = SensitivityLevel.CONFIDENTIAL)
+        public String id() {
+            return id;
+        }
+    }
+
+    public record MapKeyedBySensitiveRecord(Map<SensitiveJsonKeyRecord, String> entries) {
     }
 }

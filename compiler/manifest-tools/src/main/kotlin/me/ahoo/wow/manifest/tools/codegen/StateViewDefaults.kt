@@ -128,6 +128,9 @@ internal object StateViewDefaults {
     private fun defaultValueAnnotationOf(member: MemberScope<*, *>): String? {
         member.getAnnotationConsideringFieldAndGetter(JsonProperty::class.java)?.defaultValue
             ?.takeIf { it.isNotEmpty() }?.let { return it }
+        KotlinMembers.gettersOf(member).firstNotNullOfOrNull { getter ->
+            getter.getAnnotation(JsonProperty::class.java)?.defaultValue?.takeIf { it.isNotEmpty() }
+        }?.let { return it }
         if (member is FieldScope) {
             val declaring = member.declaringType.erasedType
             val ctorParam = declaring.declaredConstructors.asSequence()

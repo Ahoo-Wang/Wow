@@ -62,7 +62,18 @@ internal class ValueMember private constructor(
     }
 
     /** The annotations on the member's field and getter, or on its method. */
-    val annotations: List<Annotation> = elements.flatMap { it.annotations.asList() }
+    val annotations: List<Annotation> = run {
+        val recordField = elements.filterIsInstance<Field>().firstOrNull { it.declaringClass.isRecord }
+        val recordAccessor = recordField?.let { KotlinMembers.recordAccessorOf(it.declaringClass, it.name) }
+        if (recordAccessor != null) {
+            KotlinMembers.mergeRecordAnnotations(
+                recordField.annotations.asList(),
+                recordAccessor.annotations.asList(),
+            )
+        } else {
+            elements.flatMap { it.annotations.asList() }
+        }
+    }
 
     /**
      * A field or a method of the value type or of its superclasses, other than the member's own, that carries
@@ -115,13 +126,16 @@ internal class ValueMember private constructor(
             val owner = written.declaringClass
             val property = owner.kotlinProperties().firstOrNull { it.javaGetter == written || it.javaField == written }
             val getter = written as? Method ?: property?.javaGetter
-            val field = property?.javaField ?: written as? Field
+            val recordElements = KotlinMembers.recordComponentElementsOf(written)
+            val field = property?.javaField ?: written as? Field ?: recordElements.filterIsInstance<Field>().firstOrNull()
             return ValueMember(
                 type = type,
                 owner = owner,
                 name = property?.name ?: nameOf(written),
-                elements = listOfNotNull(written as AnnotatedElement, property?.javaField, property?.javaGetter)
-                    .distinct(),
+                elements = (
+                    listOfNotNull(written as AnnotatedElement, property?.javaField, property?.javaGetter) +
+                        recordElements
+                    ).distinct(),
                 overridden = getter?.let { OverriddenMembers.of(owner, it, field?.name, property?.name ?: it.name) }
                     .orEmpty(),
                 kotlinType = property?.returnType ?: written.kotlinFunctionReturnType(owner),

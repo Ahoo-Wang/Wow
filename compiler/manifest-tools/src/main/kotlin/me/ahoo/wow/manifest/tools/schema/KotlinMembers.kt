@@ -16,6 +16,7 @@ package me.ahoo.wow.manifest.tools.schema
 import com.github.victools.jsonschema.generator.FieldScope
 import com.github.victools.jsonschema.generator.MemberScope
 import com.github.victools.jsonschema.generator.MethodScope
+import java.lang.reflect.AnnotatedElement
 import java.lang.reflect.Field
 import java.lang.reflect.Member
 import java.lang.reflect.Method
@@ -47,18 +48,52 @@ internal object KotlinMembers {
     }.getOrNull()
 
     /**
-     * The getter of [member]'s property: a Kotlin field's, through Kotlin reflection, which knows a mangled name (a
-     * property of a value class's type: `getPhone-eZjBDos`) where a bean name would find a supertype's getter or
-     * none; a Java record component's canonical accessor (`phone`); a Java bean field's getter (`getPhone`); a
-     * getter's own. Null for a field without a getter.
+     * All distinct getters and Java record component accessors of [member]'s property: a Kotlin field's `javaGetter`
+     * (which knows a mangled name such as `getPhone-eZjBDos`); for a Java record component, both its canonical
+     * component accessor (`phone`) and any JavaBean getter (`getPhone`/`isPhone`) the record also declares (for
+     * example, when implementing a bean-style interface); for a non-record Java field, its bean getter; for a getter
+     * member, itself. Empty for a field with none.
      */
-    fun getterOf(member: MemberScope<*, *>): Method? = if (member is FieldScope) {
-        propertyOf(member)?.javaGetter
-            ?: member.declaringType.erasedType.takeIf(Class<*>::isRecord)
-                ?.recordComponents?.firstOrNull { it.name == member.declaredName }?.accessor
-            ?: member.findGetter()?.rawMember
+    fun gettersOf(member: MemberScope<*, *>): List<Method> = if (member is FieldScope) {
+        val kotlinGetter = propertyOf(member)?.javaGetter
+        if (kotlinGetter != null) {
+            listOf(kotlinGetter)
+        } else {
+            val recordAccessor = recordAccessorOf(member.declaringType.erasedType, member.declaredName)
+            listOfNotNull(recordAccessor, member.findGetter()?.rawMember).distinct()
+        }
     } else {
-        (member as MethodScope).rawMember
+        listOf((member as MethodScope).rawMember)
+    }
+
+    /**
+     * The canonical accessor method of the Java record component named [name] on [type]; null when [type] is not a
+     * record or declares no component of that name.
+     */
+    fun recordAccessorOf(type: Class<*>, name: String): Method? =
+        if (type.isRecord) type.recordComponents.firstOrNull { it.name == name }?.accessor else null
+
+    /**
+     * The backing field and canonical accessor of the Java record component that [member] belongs to (either the
+     * component's field or its accessor method); empty when [member] is not a component of a Java record.
+     */
+    fun recordComponentElementsOf(member: Member): List<AnnotatedElement> {
+        val owner = member.declaringClass
+        if (!owner.isRecord) return emptyList()
+        val component = owner.recordComponents.firstOrNull {
+            it.accessor == member || (member is Field && it.name == member.name)
+        } ?: return emptyList()
+        return listOf(owner.getDeclaredField(component.name), component.accessor)
+    }
+
+    /**
+     * Merges annotations read from a Java record component's backing [field] and its canonical [accessor]: each
+     * annotation `javac` copied equally onto both sites is kept once, while distinct or explicitly duplicated
+     * annotations remain intact.
+     */
+    fun <T : Annotation> mergeRecordAnnotations(field: List<T>, accessor: List<T>): List<T> {
+        val remaining = field.toMutableList()
+        return field + accessor.filter { !remaining.remove(it) }
     }
 
     /**

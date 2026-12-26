@@ -19,24 +19,58 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
 /**
- * Holds [me.ahoo.wow.manifest.tools.schema.KotlinMembers.getterOf] to Java record component accessors so annotations
- * declared on explicit accessors or on implemented interface accessors are preserved in the Manifest schema.
+ * Holds [me.ahoo.wow.manifest.tools.schema.KotlinMembers.gettersOf] and Java record component annotation handling
+ * across explicit accessors, component-site annotations, bean-style getters/interfaces, generic bridges, `@JsonValue`
+ * value records, and `@JsonKey` map-key records.
  */
 class JavaRecordAccessorKeywordsTest {
+    private val defaultMask = mapOf("keepPrefix" to 0, "keepSuffix" to 0)
+
     @Test
-    fun `explicit Java record accessors carry direct, meta-annotated, temporal, and description keywords`() {
+    fun `explicit Java record accessors carry direct, meta-annotated, temporal, description, default, and renamed keywords`() {
         val properties = propertiesOf(JavaRecordAccessorFixtures.ExplicitAccessorRecord::class.java)
         properties.getValue("pin")["x-wow-sensitive"].assert().isEqualTo(mapOf("level" to "display"))
+        properties.getValue("pin")["x-wow-mask"].assert().isEqualTo(defaultMask)
         properties.getValue("secretCode")["x-wow-sensitive"].assert().isEqualTo(mapOf("level" to "confidential"))
+        properties.getValue("secretCode")["x-wow-mask"].assert().isEqualTo(defaultMask)
         properties.getValue("createdAt")["x-wow-temporal"].assert().isEqualTo(mapOf("unit" to "seconds"))
         properties.getValue("note")["description"].assert().isEqualTo("plain note")
+        properties.getValue("status")["default"].assert().isEqualTo("open")
+        properties.getValue("renamed_pin")["x-wow-sensitive"].assert().isEqualTo(mapOf("level" to "confidential"))
+        properties.getValue("renamed_pin")["x-wow-mask"].assert().isEqualTo(defaultMask)
     }
 
     @Test
-    fun `Java record components inherit query annotations from implemented interface accessors`() {
-        val properties = propertiesOf(JavaRecordAccessorFixtures.InheritedAccessorRecord::class.java)
-        properties.getValue("token")["x-wow-sensitive"].assert().isEqualTo(mapOf("level" to "confidential"))
-        properties.getValue("updatedAt")["x-wow-temporal"].assert().isEqualTo(mapOf("unit" to "seconds"))
+    fun `component-annotated Java record does not duplicate semantic or index annotations copied to field and accessor`() {
+        val schema = schemaOf(JavaRecordAccessorFixtures.ComponentAnnotatedRecord::class.java)
+
+        @Suppress("UNCHECKED_CAST")
+        val properties = schema.getValue("properties") as Map<String, Map<String, Any?>>
+        properties.getValue("createdAt")["x-wow-temporal"].assert().isEqualTo(mapOf("unit" to "seconds"))
+        properties.getValue("rate")["x-wow-decimal"].assert().isEqualTo(mapOf("scale" to 2))
+        properties.getValue("total")["x-wow-money"].assert().isEqualTo(mapOf("currency" to "CNY", "scale" to 2))
+        properties.getValue("timeout")["x-wow-duration"].assert().isEqualTo(mapOf("unit" to "seconds"))
+        properties.getValue("buyerId")["x-wow-reference"].assert().isEqualTo(mapOf("aggregate" to "member"))
+        properties.getValue("body")["x-wow-alias"].assert().isEqualTo(listOf("state.remark"))
+        properties.getValue("body")["x-wow-text"].assert().isEqualTo(emptyMap<String, Any?>())
+        properties.getValue("email")["x-wow-sensitive"].assert().isEqualTo(mapOf("level" to "display"))
+        properties.getValue("email")["x-wow-mask"].assert().isEqualTo(defaultMask)
+
+        @Suppress("UNCHECKED_CAST")
+        val indexes = (schema["x-wow-index"] as List<Map<String, Any?>>).map { it["name"] }
+        indexes.assert().containsExactlyInAnyOrder("idx_code", "idx_code_alt")
+    }
+
+    @Test
+    fun `Java record components inherit query annotations from implemented interface accessors including generic bridges`() {
+        val inherited = propertiesOf(JavaRecordAccessorFixtures.InheritedAccessorRecord::class.java)
+        inherited.getValue("token")["x-wow-sensitive"].assert().isEqualTo(mapOf("level" to "confidential"))
+        inherited.getValue("token")["x-wow-mask"].assert().isEqualTo(defaultMask)
+        inherited.getValue("updatedAt")["x-wow-temporal"].assert().isEqualTo(mapOf("unit" to "seconds"))
+
+        val generic = propertiesOf(JavaRecordAccessorFixtures.GenericInheritedRecord::class.java)
+        generic.getValue("secret")["x-wow-sensitive"].assert().isEqualTo(mapOf("level" to "confidential"))
+        generic.getValue("secret")["x-wow-mask"].assert().isEqualTo(defaultMask)
     }
 
     @Test
@@ -47,10 +81,41 @@ class JavaRecordAccessorKeywordsTest {
         error.message.orEmpty().assert().contains("an overridden member's sensitivity holds")
     }
 
-    @Suppress("UNCHECKED_CAST")
-    private fun propertiesOf(type: Class<*>): Map<String, Map<String, Any?>> {
-        val completed = SchemaIntrospector(type.classLoader).complete(QueryKeywordsTest.fragment(type))
-        val schema = SchemaIntrospectorFixtures.defOf(completed, type)
-        return schema.getValue("properties") as Map<String, Map<String, Any?>>
+    @Test
+    fun `Java record with JavaBean getters preserves both inherited bean-interface and direct bean-getter annotations`() {
+        val properties = propertiesOf(JavaRecordAccessorFixtures.BeanInterfaceRecord::class.java)
+        properties.getValue("accessKeySecret")["x-wow-sensitive"].assert().isEqualTo(mapOf("level" to "confidential"))
+        properties.getValue("accessKeySecret")["x-wow-mask"].assert().isEqualTo(defaultMask)
+        properties.getValue("createdAt")["x-wow-temporal"].assert().isEqualTo(mapOf("unit" to "seconds"))
+        properties.getValue("label")["description"].assert().isEqualTo("inherited bean description")
+        properties.getValue("directBeanSecret")["x-wow-sensitive"].assert().isEqualTo(mapOf("level" to "display"))
+        properties.getValue("directBeanSecret")["x-wow-mask"].assert().isEqualTo(defaultMask)
+        properties.getValue("directBeanSecret")["description"].assert().isEqualTo("direct bean description")
     }
+
+    @Test
+    fun `Java record with @JsonValue and @Sensitive on its component is accepted without stray-annotation refusal`() {
+        val properties = propertiesOf(JavaRecordAccessorFixtures.HolderOfJsonValueRecord::class.java)
+        properties.getValue("iban")["x-wow-sensitive"].assert().isEqualTo(mapOf("level" to "display"))
+        properties.getValue("iban")["x-wow-mask"].assert().isEqualTo(defaultMask)
+        properties.getValue("custom")["x-wow-sensitive"].assert().isEqualTo(mapOf("level" to "confidential"))
+        properties.getValue("custom")["x-wow-mask"].assert().isEqualTo(defaultMask)
+    }
+
+    @Test
+    fun `Java record map key with @Sensitive on its explicit @JsonKey accessor is refused`() {
+        val error = assertThrows<IllegalStateException> {
+            propertiesOf(JavaRecordAccessorFixtures.MapKeyedBySensitiveRecord::class.java)
+        }
+        error.message.orEmpty().assert().contains("keys a map by")
+    }
+
+    private fun schemaOf(type: Class<*>): Map<String, Any?> {
+        val completed = SchemaIntrospector(type.classLoader).complete(QueryKeywordsTest.fragment(type))
+        return SchemaIntrospectorFixtures.defOf(completed, type)
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun propertiesOf(type: Class<*>): Map<String, Map<String, Any?>> =
+        schemaOf(type).getValue("properties") as Map<String, Map<String, Any?>>
 }
