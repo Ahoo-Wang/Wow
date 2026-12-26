@@ -32,6 +32,7 @@ import {
   closedKanbanError,
   isClosedKanban,
   isSensitiveKanban,
+  recordPagingOf,
 } from './inspectRecord.js';
 import { kanbanPageRefusal } from './readArguments.js';
 import type { RecordSurfaceBinding } from './types.js';
@@ -544,9 +545,10 @@ export async function handleRecordQuery(
   }
 
   const finalState = runtime.getSnapshot();
-  // A kanban over a sensitive lane field counts none of its rows.
+  // A kanban over a sensitive lane field counts none of its rows and reveals no paging.
+  const closed = isClosedKanban(runtime);
   const rowCount =
-    finalState.result?.data.kind === 'record' && !isClosedKanban(runtime)
+    finalState.result?.data.kind === 'record' && !closed
       ? finalState.result.data.view.rows.length
       : 0;
   return toToolJsonObject({
@@ -561,6 +563,7 @@ export async function handleRecordQuery(
       ? { queryError: finalState.query.error.code }
       : {}),
     rowCount,
+    paging: recordPagingOf(runtime),
     selectionCount: finalState.selection.length,
     ...(detailResult ? { detail: detailResult } : {}),
     ...withheldChanges(snap.draft, finalState.draft, withholds, {

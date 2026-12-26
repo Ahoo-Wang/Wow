@@ -13,6 +13,7 @@
 
 import type {
   ToolJsonObject,
+  ToolJsonValue,
   ToolSchemaObject,
   WowTool,
 } from '../core/contract.js';
@@ -313,16 +314,34 @@ export function createFieldLookupValuesTool(deps: LookupValuesDeps): WowTool {
         payload: ToolJsonObject,
         surface?: SurfaceRegistrationEntry,
         engine?: ViewEngine,
-      ) => {
+      ): ToolJsonObject => {
         const resolver = buildTextResolver(
           surface?.binding.textWords ?? deps.textWords,
           hostWords,
           surface?.binding.engine ?? engine,
         );
-        return applyOutputBudget(
-          resolveJsonText(payload, resolver) as ToolJsonObject,
+        const resolved = resolveJsonText(payload, resolver) as ToolJsonObject;
+        const { warnings: existingWarnings, ...withoutWarnings } = resolved;
+        const budgeted = applyOutputBudget(
+          withoutWarnings as ToolJsonObject,
           maxBytes,
         );
+        const warnings = Array.isArray(existingWarnings)
+          ? [...existingWarnings]
+          : [];
+        if (budgeted.outputTruncated !== true) {
+          return warnings.length > 0 ? { ...budgeted, warnings } : budgeted;
+        }
+        const next: Record<string, ToolJsonValue> = { ...budgeted };
+        delete next.nextCursor;
+        if (next.ok === true && next.mode !== 'resolve_ids') {
+          next.complete = false;
+        }
+        warnings.push(
+          'Lookup output was truncated to fit the response byte budget; pass a narrower query string or a smaller limit.',
+        );
+        next.warnings = warnings;
+        return next;
       };
 
       if (

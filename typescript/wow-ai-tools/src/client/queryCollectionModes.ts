@@ -264,8 +264,10 @@ export async function executeModelQueryMode(params: {
     const { payload } = truncateListToBudget(
       rows,
       (sliced, outputTruncated) => {
+        const rowsCut = outputTruncated && sliced.length < rows.length;
         const warnings = buildQueryWarnings({
           outputTruncated,
+          cursorTruncated: rowsCut,
           redacted: containsRedactedMarker(sliced, REDACTED_VALUE),
         });
         return {
@@ -275,7 +277,7 @@ export async function executeModelQueryMode(params: {
           mode: queryMode,
           data: {
             size,
-            nextCursor: page.nextCursor,
+            ...(rowsCut ? {} : { nextCursor: page.nextCursor }),
             returnedCount: sliced.length,
             list: sliced,
           },

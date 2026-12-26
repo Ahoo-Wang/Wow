@@ -18,6 +18,7 @@ import type {
   DataViewConfig,
   DataViewDefinition,
   FilterTree,
+  RecordViewRuntime,
   TextResolver,
 } from '@ahoo-wang/wow-view-engine';
 import {
@@ -50,7 +51,11 @@ import {
   whyNotCarried,
 } from './carriedScope.js';
 import { underCurrentNames } from './definitionFields.js';
-import { isSensitiveKanban } from './inspectRecord.js';
+import {
+  isClosedKanban,
+  isSensitiveKanban,
+  recordPagingOf,
+} from './inspectRecord.js';
 import { withheldInAnswer } from './projectedView.js';
 import { withheldPaths } from './withheldConditions.js';
 import { titledByTool } from './withheldTitles.js';
@@ -235,13 +240,22 @@ export async function handleOpenAdHoc(
             },
           )
         : {};
+    const closedKanban =
+      config.kind === 'record' &&
+      isClosedKanban(dataRuntime as RecordViewRuntime);
     return toToolJsonObject({
       ...basePayload,
       displayedInWorkbench: false,
       queryStatus: settled.query.status,
-      rowCount: data ? data.view.rows.length : 0,
+      ...(settled.query.error ? { queryError: settled.query.error.code } : {}),
+      rowCount: data && !closedKanban ? data.view.rows.length : 0,
+      ...(config.kind === 'record'
+        ? { paging: recordPagingOf(dataRuntime as RecordViewRuntime) }
+        : {}),
       ...(data?.kind === 'analysis' && config.kind === 'analysis'
         ? {
+            truncated: data.view.truncated,
+            atLimit: data.view.atLimit ?? null,
             insights: chartInsightsShown(
               data.view.chart,
               config,

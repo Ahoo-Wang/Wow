@@ -230,7 +230,7 @@ export function buildStaticOptionsResponse<
   readonly formatItem?: (option: T, label: string) => unknown;
 }): ToolJsonObject {
   const needle = params.query.trim().toLowerCase();
-  const items = params.options
+  const matched = params.options
     .map(option => ({
       option,
       label: params.labelOf ? params.labelOf(option) : option.label,
@@ -240,7 +240,9 @@ export function buildStaticOptionsResponse<
         needle === '' ||
         label.toLowerCase().includes(needle) ||
         String(option.value).toLowerCase().includes(needle),
-    )
+    );
+  const complete = matched.length <= params.limit;
+  const items = matched
     .slice(0, params.limit)
     .map(({ option, label }) =>
       params.formatItem
@@ -253,7 +255,15 @@ export function buildStaticOptionsResponse<
     field: params.field,
     mode: 'static_options',
     items,
-    nextCursor: null,
+    complete,
+    ...(complete ? { nextCursor: null } : {}),
+    ...(!complete
+      ? {
+          warnings: [
+            `Options were cut at limit ${params.limit} (${items.length} of ${matched.length}; complete: false); pass a narrower query string or a higher limit (up to 50).`,
+          ],
+        }
+      : {}),
   });
 }
 
@@ -279,17 +289,18 @@ export async function buildValueCandidatesResponse(params: {
   );
   if ('error' in read) return read.error;
   const found = read.value;
+  const complete = found.complete && found.values.length <= params.limit;
   return toToolJsonObject({
     ok: true,
     ...params.meta,
     field: params.field,
     mode: 'value_candidates',
-    complete: found.complete,
+    complete,
     values: found.values.slice(0, params.limit).map(item => ({
       value: item.value,
       count: item.count,
     })),
-    ...(!found.complete
+    ...(!complete
       ? {
           warnings: [
             'Value candidates are incomplete (complete: false); pass a narrower query string to search for specific values.',

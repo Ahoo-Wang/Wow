@@ -453,6 +453,10 @@ export function enrichClientError(
 /** Builds structured `warnings` for `wow_query` responses when caveats apply. */
 export function buildQueryWarnings(options: {
   readonly outputTruncated: boolean;
+  readonly cursorTruncated?: boolean;
+  readonly traceSkippedVersion?: number;
+  readonly traceIncludeState?: boolean;
+  readonly traceHasNext?: boolean;
   readonly exact?: boolean;
   readonly limited?: boolean;
   readonly limit?: number;
@@ -460,7 +464,22 @@ export function buildQueryWarnings(options: {
   readonly redacted?: boolean;
 }): readonly string[] {
   const warnings: string[] = [];
-  if (options.outputTruncated) {
+  if (options.cursorTruncated === true) {
+    warnings.push(
+      'Output was truncated to fit the response byte budget, so nextCursor was omitted to avoid skipping rows. Re-run from the same cursor with a smaller pagination.size or fewer fields in projection.include.',
+    );
+  } else if (options.traceSkippedVersion !== undefined) {
+    const version = options.traceSkippedVersion;
+    const continuation =
+      options.traceHasNext === true
+        ? 'continue from data.next'
+        : 'no later commits remain in this range';
+    const detail =
+      options.traceIncludeState === true
+        ? `alone exceeded the response byte budget and was passed over; ${continuation} or inspect version ${version} with includeState: false.`
+        : `alone exceeded the response byte budget even with includeState: false and was passed over; ${continuation}.`;
+    warnings.push(`Commit version ${version} ${detail}`);
+  } else if (options.outputTruncated) {
     warnings.push(
       'Output was truncated to fit the response byte budget. Narrow the filter, reduce pagination.size, or select fewer fields with projection.include.',
     );

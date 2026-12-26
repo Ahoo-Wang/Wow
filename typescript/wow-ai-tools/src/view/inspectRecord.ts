@@ -273,6 +273,41 @@ function summariesOf(
   return out;
 }
 
+/**
+ * Paging summary of a record view's current result, matching `view_inspect`.
+ * Returns `null` when no result is loaded or when the view is a closed kanban
+ * over a sensitive lane field (whose paging would reveal whether lanes have more).
+ */
+export function recordPagingOf(
+  runtime: RecordViewRuntime,
+): RecordInspectPaging | null {
+  if (isClosedKanban(runtime)) return null;
+  const snap = runtime.getSnapshot();
+  const view =
+    snap.result?.data.kind === 'record' ? snap.result.data.view : null;
+  if (!view) return null;
+  if (view.paging.mode === 'paged') {
+    const total = view.paging.total ?? null;
+    return {
+      mode: 'paged',
+      index: view.paging.index,
+      size: view.paging.size,
+      total,
+      // The engine leaves `exact` out of a total that is: it writes `false` alone.
+      exact: total !== null && view.paging.exact !== false,
+      pages: view.paging.pages ?? null,
+      hasNext: view.paging.hasNext,
+      reachable: view.paging.reachable ?? null,
+    };
+  }
+  return {
+    mode: 'cursor',
+    size: snap.draft.pageSize,
+    nextCursor: view.paging.nextCursor,
+    hasNext: view.paging.hasNext,
+  };
+}
+
 /** Builds a polymorphic `RecordInspectOutput` snapshot for a `RecordViewRuntime`. */
 export function buildRecordInspect(options: {
   readonly base: ViewInspectBase;
@@ -310,31 +345,7 @@ export function buildRecordInspect(options: {
   const projected = projectRecordView(runtime, { withheldScope });
   const appliedFilterSummary = [...projected.appliedFilterSummary];
   const lockedScopeFilterSummary = [...projected.lockedScopeFilterSummary];
-
-  let paging: RecordInspectPaging | null = null;
-  if (view) {
-    if (view.paging.mode === 'paged') {
-      const total = view.paging.total ?? null;
-      paging = {
-        mode: 'paged',
-        index: view.paging.index,
-        size: view.paging.size,
-        total,
-        // The engine leaves `exact` out of a total that is: it writes `false` alone.
-        exact: total !== null && view.paging.exact !== false,
-        pages: view.paging.pages ?? null,
-        hasNext: view.paging.hasNext,
-        reachable: view.paging.reachable ?? null,
-      };
-    } else {
-      paging = {
-        mode: 'cursor',
-        size: draft.pageSize,
-        nextCursor: view.paging.nextCursor,
-        hasNext: view.paging.hasNext,
-      };
-    }
-  }
+  const paging = recordPagingOf(runtime);
 
   const summaries = summariesOf(resultRecord, projected.withholdsPath);
 
