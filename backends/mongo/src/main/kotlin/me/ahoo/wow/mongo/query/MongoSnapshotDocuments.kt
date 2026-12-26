@@ -67,23 +67,6 @@ internal object MongoSnapshotDocuments : MongoQueryDocuments {
 
     private val nodes: JsonNodeFactory = JsonNodeFactory.instance
 
-    /** The BSON types the snapshot store writes for the system fields, which no validator need declare. */
-    override val systemTypes: Map<String, Set<String>> = mapOf(
-        "tenant_id" to STRING_TYPES,
-        "aggregate_id" to STRING_TYPES,
-        "version" to setOf("int"),
-        "owner_id" to STRING_TYPES,
-        "space_id" to STRING_TYPES,
-        "deleted" to BOOLEAN_TYPES,
-        "first_event_time" to setOf("long"),
-        "last_event_time" to setOf("long"),
-        "access" to OBJECT_TYPES,
-        "operator" to OBJECT_TYPES,
-        "first_operator" to OBJECT_TYPES,
-        "schedules" to OBJECT_TYPES,
-        "state" to OBJECT_TYPES,
-    )
-
     /** The key of a snapshot, its `_id`: the tenant, then the aggregate ID. */
     override val tieBreakers: List<String> = listOf(ID)
 
@@ -165,9 +148,6 @@ internal object MongoSnapshotDocuments : MongoQueryDocuments {
  * ([MongoSnapshotDocuments]) or a stream of the log ([MongoEventDocuments]).
  */
 internal interface MongoQueryDocuments {
-    /** The BSON types of the system fields, by stored name, which no validator need declare. */
-    val systemTypes: Map<String, Set<String>>
-
     /**
      * Storage-specific stored fields that end a list's or an offset page's sort in place of the admitted model's
      * [me.ahoo.wow.query.admission.AdmittedQuery.tieBreakers] (such as a snapshot's composite `_id`), or `null` to

@@ -71,10 +71,10 @@ class MongoSortIndexedTest {
         ),
     )
 
-    /** A snapshot collection's facts with no index listed and no validator: what the declaration and DDL prove. */
+    /** A snapshot collection's facts with no index listed: what the declaration and DDL prove. */
     private object Collection : QueryStorageAdapter {
         override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts =
-            MongoQuerySchemaAdapter.facts(logicalSchema, indexes = emptyList(), validatorSchema = null)
+            MongoQuerySchemaAdapter.facts(logicalSchema, indexes = emptyList())
     }
 
     private val snapshot: QueryModelSchema by lazy {

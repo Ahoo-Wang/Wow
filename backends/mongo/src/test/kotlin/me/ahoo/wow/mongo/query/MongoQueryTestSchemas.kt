@@ -94,11 +94,11 @@ object MongoQueryTestSchemas {
         }
     }
 
-    /** The adapter's facts over [indexes] and a collection [validator], without reading a collection. */
-    fun adapter(indexes: List<Document> = emptyList(), validator: Document? = null): QueryStorageAdapter =
+    /** The adapter's facts over [indexes], without reading a collection. */
+    fun adapter(indexes: List<Document> = emptyList()): QueryStorageAdapter =
         object : QueryStorageAdapter {
             override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts =
-                MongoQuerySchemaAdapter.facts(logicalSchema, indexes, validator)
+                MongoQuerySchemaAdapter.facts(logicalSchema, indexes)
         }
 
     fun schema(adapter: QueryStorageAdapter = adapter()): QueryModelSchema {
