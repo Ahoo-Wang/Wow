@@ -429,6 +429,21 @@ data class ConstraintDescriptor(
         const val STARTS_WITH_REQUIRES_PREFIX = "starts-with-requires-prefix"
 
         /**
+         * Model-wide, without `fields`: a filter (root, element, or metric filter) must not use `nor` (including
+         * single-operand negation); the entry refuses it as `expensive-operator-disabled`.
+         */
+        const val NOR_REFUSED = "nor-refused"
+
+        /**
+         * Model-wide, without `fields`: when a query names a `sort` (`single`, `list`, `paged`, `cursor`, or streamed
+         * `list`), its first written sort field must not have `sort.indexed == false`. An unindexed field may still
+         * follow an indexed or unknown (`indexed == null`) leading field, and default order, appended tie-breakers,
+         * and aggregation sorts are not judged. Adapter authors should give `SORT` and `CURSOR_SORT` the same
+         * `indexed` flag.
+         */
+        const val SORT_STARTS_INDEXED = "sort-starts-indexed"
+
+        /**
          * A sort names at most one of [fields]: they are array-valued and the storage cannot order by two independent
          * arrays. Fields on one array path (one nested in the other) may still combine.
          */
@@ -452,8 +467,9 @@ data class ConstraintDescriptor(
         /**
          * Model-wide, without `fields`: a computed expression (`expression` filter, expression group, expression
          * metric, or a derived metric without a window) whose value exceeds the finite range of a double is omitted as
-         * "no value" rather than refusing the query (`wow.query.out-of-range`). A derived metric that reads a window
-         * turns non-finite values into `null` on every backend.
+         * "no value" rather than refusing the query (`wow.query.out-of-range`). Arithmetic over a window overflowing
+         * turns non-finite values into `null` on every backend (a bare `TOTAL` or `RUNNING` `SUM` leaving double range
+         * fails the query).
          */
         const val COMPUTED_OVERFLOW_OMITTED = "computed-overflow-omitted"
     }

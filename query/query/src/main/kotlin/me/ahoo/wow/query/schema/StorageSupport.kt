@@ -203,8 +203,9 @@ class StorageSupport @InternalWowApi constructor(
     /**
      * Whether a computed expression (`expression` filter, expression group, expression metric, or a derived metric
      * without a window) whose value exceeds the finite range of a double is omitted as "no value" rather than refusing
-     * the query (`wow.query.out-of-range`). `false` by default so a storage that omits must state it. A derived metric
-     * that reads a window turns non-finite values into `null` on every backend.
+     * the query (`wow.query.out-of-range`). `false` by default so a storage that omits must state it. Arithmetic over a
+     * window overflowing turns non-finite values into `null` on every backend (a bare `TOTAL` or `RUNNING` `SUM`
+     * leaving double range fails the query).
      */
     val omitsComputedOverflow: Boolean = false,
 ) {

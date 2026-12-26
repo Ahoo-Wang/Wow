@@ -27,6 +27,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
+  aggregation,
   AGGREGATION_LIMITS,
   AggregationDateUnit,
   AggregationGroupScope,
@@ -832,6 +833,24 @@ describe('the aggregation TCK (SnapshotAggregationCases)', () => {
       docs,
     );
     expect(row).toEqual({ sum: 1.0000000000000001e307 });
+    const [derivedRow] = await ask(
+      {
+        filter: ALL,
+        metrics: [
+          sum(field('state.amount'), 'total'),
+          aggregation.derived(
+            d => d.multiply(d.ref('total'), d.constant(1)),
+            'same',
+          ),
+          aggregation.derived(
+            d => d.multiply(d.ref('total'), d.constant(OVER)),
+            'overflow',
+          ),
+        ],
+      },
+      docs,
+    );
+    expect(derivedRow).toEqual({ total: 2.1, same: 2.1, overflow: null });
   });
 
   it('a subnormal constant is computed, or the query refused where listed', async () => {

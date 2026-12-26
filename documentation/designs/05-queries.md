@@ -10,12 +10,12 @@
 - **事件正文的条件，比的是存下的样子**：事件读出来才逐级升级，存储拿来比较的还是旧的。所以抬过修订号的事件，它声明的正文字段都不能筛选（判空也算）、检索、排序与统计，问了就拒绝；修订号还是 1 的事件，同名的字段也一样。守 `EventsUpgradedBodyPathsTest`。
 - **存储只做四件事**：`stream`、`page`、`count`、`aggregate`，并如实说自己会什么。核心把其余形状化成这四种；有的存储不会按指标排序、`having` 或补空档，核心就取回全部分组自己算，分组数有上限；做不对的拒绝，例如 Elasticsearch 的索引装不下每个大整数，就不给它按值的算子。各存储要答得一样，由合同测试 `QueryBackendSpec` 守；做不到的，不论拒绝还是答得不同，逐条登记在该后端测试的 `semanticDivergences`，登记了却已经答对的也算失败。
 - **读哪里**：快照查询读聚合自己的快照存储，或在另一个存储里的副本；`events` 读日志，或 Elasticsearch 的 Sink 写的索引。日志上没点名聚合的条件多半要扫整个类型，可以设为拒绝（`wow.query.events.unpinned`）；ClickHouse 只供数据集。
-- **上限**：每个入口有一份预算（`QueryBudget`），管条数、页深、过滤的大小与执行时间，进程内的查询也有。计数与分页总数默认数到上限为止，并说明不精确。固定维度的统计用投影或数据集，不反复数快照表。
+- **上限**：各入口有预算（`QueryBudget`），管条数、页深、过滤大小与耗时，进程内也有。计数与分页总数默认数到上限并标不精确。关闭昂贵算子时，`constraints` 标 `nor-refused`；无索引排序也算昂贵且存储标有 `sort.indexed: false` 时标 `sort-starts-indexed`（#10439）。固定维度统计用投影或数据集，不反复数快照表。
 - **服务端新加或放宽一条对查询的拒绝**，同一个 PR 里改 `typescript/wow-client/test/dsl/conformance/`；漏了新加的，没有测试会红。
 - **计数有缓存**：快照订阅的检查点没动就照用，所以别的节点刚写的，最多晚 30 秒才数到；分页的总数默认不走它，免得与同页的行对不上。
 - **一套 Kotlin 接口**：进程内与读别的服务都用 `QueryApi`，先说替哪个调用方读，看见的与公开端口一样。订阅与 Saga 的处理函数没有调用方，拿到的是 `SubscriptionQueries`：受信，只钉在那次提交的租户上。查询的写法与准入都是同一套；受信的读见[数据权限与敏感值](10-data-access.md)。
 - **系统键与游标位置校验**：数据集的 `tenant`/`owner`/`space`/`access.id` 作用域键仅接受非时间字符串或整数，整数系统过滤按规范 ASCII 整数文本（`0|-?[1-9][0-9]*`）匹配，非规范文本不命中任何行；游标解码按各排序键的 `CursorKey` 校验标量种类、数值位数与已证非空约束，失配位置一律拒绝为 `400 invalid-cursor`。
-- [准则](principles.md)第八条要求近似、截断与落后都判得出。描述符的 `analysis.rounding` 按字段与函数声明有限精度聚合（Elasticsearch 的 `double` 含小数与非 32 位整数、ClickHouse 的 `avg` 与浮点列、PostgreSQL 的浮点列，以及 MongoDB 的 `decimal128` 34 位 `sum`/`avg`），`constraints` 声明 `overlong-keyword-skipped` 与 `computed-overflow-omitted`，浮点数据集列的 `exactNumber` 为 `false`，且共享契约双向守住声明与实测（#10333、#10354）。今天还差一处：落后只在重建中的快照以及冷启动尚缺数仓表而日志已有提交的数据集上由 `Wow-Rebuilding` 说明，客户端也不读（#10343）。
+- [准则](principles.md)第八条要求近似、截断与落后都判得出。描述符的 `analysis.rounding` 按字段与函数声明有限精度聚合（Elasticsearch 的 `double` 含小数与非 32 位整数、ClickHouse 的 `avg` 与浮点列、PostgreSQL 的浮点列、MongoDB 的 `decimal128` 34 位 `sum`/`avg`），`constraints` 声明 `overlong-keyword-skipped` 与 `computed-overflow-omitted`，浮点数据集列 `exactNumber` 为 `false`，共享契约双向守住声明与实测（#10333、#10354）。落后目前只在重建中的快照与冷启动尚缺数仓表而日志已有提交的数据集上由 `Wow-Rebuilding` 说明，客户端也不读（#10343）。
 
 ### `events` 查询的一条记录是一次提交，不是一个事件
 

@@ -422,7 +422,69 @@ class QueryModelDescriptionTest {
         strict.constraints.map { it.type }.assert().contains(
             ConstraintDescriptor.COUNT_REQUIRES_FILTER,
             ConstraintDescriptor.STARTS_WITH_REQUIRES_PREFIX,
+            ConstraintDescriptor.NOR_REFUSED,
+        ).doesNotContain(ConstraintDescriptor.SORT_STARTS_INDEXED)
+    }
+
+    @Test
+    fun `sort-starts-indexed is listed only when expensive operators are off, unindexed sorts are expensive, and a listed sort is unindexed`() {
+        val root = objectFixture(
+            "aggregateId" to scalarFixture(),
+            "state" to objectFixture(
+                "name" to scalarFixture(),
+                "note" to scalarFixture(),
+                "attrs" to mapFixture(scalarFixture()),
+            ),
         )
+        val noUnindexed = boundSchemaFixture(root, sortIndexed = mapOf("state.name" to true))
+        val allUnknown = boundSchemaFixture(root)
+        val unindexedField = boundSchemaFixture(root, sortIndexed = mapOf("state.name" to true, "state.note" to false))
+        val unindexedDynamicOnly = boundSchemaFixture(
+            root,
+            sortIndexed = mapOf("state.name" to true, "state.attrs.{key}" to false),
+        )
+        val strictWithSort = QueryBudget(
+            QueryBudget.HTTP_LABEL,
+            allowExpensiveOperators = false,
+            unindexedSortExpensive = true,
+        )
+        val flagOnly = QueryBudget(
+            QueryBudget.HTTP_LABEL,
+            allowExpensiveOperators = true,
+            unindexedSortExpensive = true,
+        )
+        val expensiveOffOnly = QueryBudget(
+            QueryBudget.HTTP_LABEL,
+            allowExpensiveOperators = false,
+            unindexedSortExpensive = false,
+        )
+        fun types(model: QueryModelSchema, budget: QueryBudget?) =
+            model.describe(budget, 100).constraints.map { it.type }
+
+        types(noUnindexed, strictWithSort).assert()
+            .contains(ConstraintDescriptor.NOR_REFUSED)
+            .doesNotContain(ConstraintDescriptor.SORT_STARTS_INDEXED)
+        types(allUnknown, strictWithSort).assert()
+            .contains(ConstraintDescriptor.NOR_REFUSED)
+            .doesNotContain(ConstraintDescriptor.SORT_STARTS_INDEXED)
+        types(unindexedField, flagOnly).assert()
+            .doesNotContain(ConstraintDescriptor.NOR_REFUSED, ConstraintDescriptor.SORT_STARTS_INDEXED)
+        types(unindexedField, expensiveOffOnly).assert()
+            .contains(ConstraintDescriptor.NOR_REFUSED)
+            .doesNotContain(ConstraintDescriptor.SORT_STARTS_INDEXED)
+        types(unindexedField, null).assert()
+            .doesNotContain(ConstraintDescriptor.NOR_REFUSED, ConstraintDescriptor.SORT_STARTS_INDEXED)
+
+        val describedField = unindexedField.describe(strictWithSort, 100)
+        val fieldConstraint = describedField.constraints
+            .single { it.type == ConstraintDescriptor.SORT_STARTS_INDEXED }
+        fieldConstraint.fields.assert().isNull()
+        describedField.fields.single { it.path == "state.note" }.sort.run {
+            paged.assert().isTrue()
+            cursor.assert().isTrue()
+            indexed.assert().isFalse()
+        }
+        types(unindexedDynamicOnly, strictWithSort).assert().contains(ConstraintDescriptor.SORT_STARTS_INDEXED)
     }
 
     @Test

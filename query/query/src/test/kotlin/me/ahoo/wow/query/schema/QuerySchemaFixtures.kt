@@ -56,6 +56,7 @@ internal fun boundSchemaFixture(
         QueryCapability.FULL_TEXT_TERMS, QueryCapability.FULL_TEXT_PHRASE,
     ),
     profile: QueryModelProfile? = QueryModelProfile.of(model),
+    sortIndexed: Map<String, Boolean> = emptyMap(),
 ): QueryModelSchema {
     val definition = LogicalQuerySchema(root)
     return QueryModelSchema(
@@ -64,10 +65,16 @@ internal fun boundSchemaFixture(
         definition,
         definition.values.keys.associateWith { path ->
             val physical = QueryPathTemplate(listOf(QueryPathSegment.Property("native")) + path.segments)
+            val indexed = sortIndexed[path.logicalPath()]
             QueryValueBindings(
-                fieldCapabilities.associateWith { QueryFieldBindingTemplate(physical, null) },
+                fieldCapabilities.associateWith { capability ->
+                    val sortFlag = indexed.takeIf {
+                        capability == QueryCapability.SORT || capability == QueryCapability.CURSOR_SORT
+                    }
+                    QueryFieldBindingTemplate(physical, null, indexed = sortFlag)
+                },
                 physical,
-                path
+                path,
             )
         },
         profile = profile,

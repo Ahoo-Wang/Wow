@@ -1229,6 +1229,8 @@ export const QueryConstraintTypes: Readonly<{
     readonly CURSOR_UNIQUE_SORT: "cursor-unique-sort";
     readonly COUNT_REQUIRES_FILTER: "count-requires-filter";
     readonly STARTS_WITH_REQUIRES_PREFIX: "starts-with-requires-prefix";
+    readonly NOR_REFUSED: "nor-refused";
+    readonly SORT_STARTS_INDEXED: "sort-starts-indexed";
     readonly PARALLEL_ARRAY_SORT: "parallel-array-sort";
     readonly NULL_OR_EMPTY_AS_MISSING: "null-or-empty-as-missing";
     readonly ARRAY_EQUALITY: "array-equality";
