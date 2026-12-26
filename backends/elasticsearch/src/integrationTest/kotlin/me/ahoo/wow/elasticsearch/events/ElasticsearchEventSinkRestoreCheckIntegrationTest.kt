@@ -23,7 +23,6 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.elasticsearch.ElasticsearchFixture
 import me.ahoo.wow.elasticsearch.ElasticsearchIndices
 import me.ahoo.wow.spi.Ddl
-import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.sink.SinkCheckpoints
 import me.ahoo.wow.spi.state.StateEventPayload
@@ -172,7 +171,8 @@ class ElasticsearchEventSinkRestoreCheckIntegrationTest {
             }
             val flakySink = sinkOf(type, Ddl.AUTO, restoredToV1, checkpoints = flakyCheckpoints)
             assertThrows<IllegalStateException> { flakySink.startupRefusal() }
-            assertThrows<StorageUnavailableException> { flakySink.prepare() }
+            assertThrows<ElasticsearchEventsIndexAheadException> { flakySink.prepare() }
+            assertThrows<ElasticsearchEventsIndexAheadException> { flakySink.prepare() }
 
             val concrete = ElasticsearchIndices.concreteOf(writer.index)
             ElasticsearchFixture.client.indices().delete { it.index(concrete) }.await()

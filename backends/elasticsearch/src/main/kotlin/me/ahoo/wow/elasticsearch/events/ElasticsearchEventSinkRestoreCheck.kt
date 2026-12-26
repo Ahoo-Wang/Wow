@@ -16,6 +16,7 @@ package me.ahoo.wow.elasticsearch.events
 import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
 import co.elastic.clients.elasticsearch._types.SortOrder
 import co.elastic.clients.elasticsearch.core.SearchRequest
+import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.elasticsearch.ElasticsearchFailures
@@ -24,6 +25,16 @@ import me.ahoo.wow.elasticsearch.awaitElasticsearch
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.sink.SinkCheckpoints
 import tools.jackson.databind.node.ObjectNode
+
+/**
+ * Thrown by [ElasticsearchEventSinkRestoreCheck.requireAligned] when an existing Elasticsearch events index holds a
+ * stream the event log does not hold (the log was restored to an earlier backup while the index kept later commits).
+ *
+ * Subclasses [StorageUnavailableException] so sink writes classify it as systemic (pausing without parking aggregates),
+ * while keeping a distinct class name so `SinkPreparationLifecycle` records it in health and logs the refusal even
+ * after a preceding Elasticsearch outage recorded [StorageUnavailableException].
+ */
+internal class ElasticsearchEventsIndexAheadException(message: String) : StorageUnavailableException(message)
 
 /**
  * Startup and preparation check proving an existing Elasticsearch events index is not ahead of a restored event log
@@ -43,6 +54,9 @@ internal class ElasticsearchEventSinkRestoreCheck(
     @Volatile
     private var verified = false
 
+    @Volatile
+    private var loggedRefusal = false
+
     suspend fun refusal(ensured: ElasticsearchIndices.Ensured): String? {
         if (verified || ensured != ElasticsearchIndices.Ensured.PRESENT || sinkCheckpoints == null) {
             return null
@@ -55,10 +69,16 @@ internal class ElasticsearchEventSinkRestoreCheck(
     }
 
     suspend fun requireAligned(ensured: ElasticsearchIndices.Ensured) {
-        refusal(ensured)?.let { throw StorageUnavailableException(it) }
+        val reason = refusal(ensured) ?: return
+        if (!loggedRefusal) {
+            loggedRefusal = true
+            log.error { reason }
+        }
+        throw ElasticsearchEventsIndexAheadException(reason)
     }
 
     companion object {
+        private val log = KotlinLogging.logger {}
         private val SOURCE_FIELDS: List<String> = listOf(
             ElasticsearchEventDocuments.TENANT_ID,
             ElasticsearchEventDocuments.AGGREGATE_ID,

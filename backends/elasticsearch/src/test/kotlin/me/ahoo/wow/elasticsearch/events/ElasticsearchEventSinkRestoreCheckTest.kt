@@ -270,19 +270,27 @@ class ElasticsearchEventSinkRestoreCheckTest {
                 check.refusal(ElasticsearchIndices.Ensured.PRESENT)
             }
 
-            // 2) When ES recovers during prepare(), requireAligned still detects ahead-of-log and throws systemic.
+            // 2) When ES recovers during prepare(), requireAligned detects ahead-of-log with a distinct systemic type
+            // so SinkPreparationLifecycle logs and reports it even after a prior StorageUnavailableException outage.
             every { client.search(any<SearchRequest>(), ObjectNode::class.java) } returns searchResponse(streamSource())
-            val refusal = assertThrows<StorageUnavailableException> {
+            val refusal = assertThrows<ElasticsearchEventsIndexAheadException> {
                 check.requireAligned(ElasticsearchIndices.Ensured.PRESENT)
             }
+            refusal.assert().isInstanceOf(StorageUnavailableException::class.java)
+            refusal.javaClass.name.assert().isNotEqualTo(StorageUnavailableException::class.java.name)
             refusal.message!!.assert().contains(index)
             refusal.message!!.assert().contains("$ref@3")
             refusal.message!!.assert().contains("sink.generation")
+
+            // A second requireAligned call on the same instance must still refuse (verified was not flipped on refusal).
+            assertThrows<ElasticsearchEventsIndexAheadException> {
+                check.requireAligned(ElasticsearchIndices.Ensured.PRESENT)
+            }
 
             // 3) Once aligned, verified caches the result so subsequent requireAligned skips searching ES again.
             val aligned = ElasticsearchEventSinkRestoreCheck(client, index, type, checkpoints(true))
             aligned.refusal(ElasticsearchIndices.Ensured.PRESENT).assert().isNull()
             aligned.requireAligned(ElasticsearchIndices.Ensured.PRESENT)
-            verify(exactly = 3) { client.search(any<SearchRequest>(), ObjectNode::class.java) }
+            verify(exactly = 4) { client.search(any<SearchRequest>(), ObjectNode::class.java) }
         }
 }
