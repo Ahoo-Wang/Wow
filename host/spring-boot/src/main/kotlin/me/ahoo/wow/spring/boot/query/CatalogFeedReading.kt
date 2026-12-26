@@ -72,7 +72,7 @@ internal object CatalogFeedReading {
             when (val read = descriptorOf(publication)) {
                 is CatalogDatasetPublications.Descriptor -> readable += read
                 // A retirement is taken whatever else it holds: the name leaves the node.
-                else -> if (publication.get("status")?.stringValue() == CatalogDatasetPublications.STATUS_RETIRED) {
+                else -> if (publication.text("status") == CatalogDatasetPublications.STATUS_RETIRED) {
                     readable += CatalogDatasetPublications.Descriptor(
                         "${name.context}.${name.name}",
                         name.context,
@@ -89,21 +89,28 @@ internal object CatalogFeedReading {
 
     /** The dataset [publication] names: its context and its dataset, each a string that is not blank. */
     private fun nameOf(publication: JsonNode): AggregateType? {
-        fun part(field: String): String? =
-            publication.get(field)?.takeIf { it.isString }?.stringValue()?.takeIf(String::isNotBlank)
-        val context = part("context") ?: return null
-        val dataset = part("dataset") ?: return null
+        val context = publication.text("context")?.takeIf(String::isNotBlank) ?: return null
+        val dataset = publication.text("dataset")?.takeIf(String::isNotBlank) ?: return null
         return AggregateType(context, dataset)
     }
+
+    private fun JsonNode.text(field: String): String? = get(field)?.takeIf { it.isString }?.stringValue()
 
     /** [publication] as a descriptor, or why it is none. */
     private fun descriptorOf(publication: JsonNode): Any = try {
         when {
             holdsNullItem(publication) -> "a list of it holds null"
+            !hasValidStatus(publication) -> "unsupported publication status"
             else -> WowJson.mapper.treeToValue(publication, CatalogDatasetPublications.Descriptor::class.java)
         }
     } catch (unreadable: JacksonException) {
         parseFailureReason(unreadable)
+    }
+
+    /** Whether [publication]'s optional `status` field is omitted or one of the known publication statuses. */
+    private fun hasValidStatus(publication: JsonNode): Boolean {
+        val status = publication.get(STATUS) ?: return true
+        return status.isString && status.stringValue() in VALID_STATUSES
     }
 
     /** Whether a list at any depth of [node] holds `null`, which the catalog never writes and no descriptor reads. */
@@ -111,22 +118,17 @@ internal object CatalogFeedReading {
         node.isArray && node.any { it.isNull } || node.isContainer && node.any(::holdsNullItem)
 
     private const val DATASETS = "datasets"
+    private const val STATUS = "status"
+    private val VALID_STATUSES = setOf(
+        CatalogDatasetPublications.STATUS_PUBLISHED,
+        CatalogDatasetPublications.STATUS_NEEDS_REVISION,
+        CatalogDatasetPublications.STATUS_RETIRED,
+    )
 }
 
 /**
  * Value-free parse failure diagnostic: names only the exception class and, when a [JacksonException] carries a known
  * token stream location, the line/column or offset — never raw parser messages or payload snippets.
  */
-internal fun parseFailureReason(failure: Throwable): String {
-    val name = failure.javaClass.name
-    val location = (failure as? JacksonException)?.location ?: return name
-    val position = when {
-        location.lineNr > 0 && location.columnNr > 0 -> "line ${location.lineNr}, column ${location.columnNr}"
-        location.lineNr > 0 -> "line ${location.lineNr}"
-        location.columnNr > 0 -> "column ${location.columnNr}"
-        location.byteOffset >= 0L -> "byte offset ${location.byteOffset}"
-        location.charOffset >= 0L -> "char offset ${location.charOffset}"
-        else -> return name
-    }
-    return "$name at $position"
-}
+internal fun parseFailureReason(failure: Throwable): String =
+    CatalogDatasetPublications.parseFailureReason(failure)

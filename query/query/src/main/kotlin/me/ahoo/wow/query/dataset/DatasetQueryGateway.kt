@@ -62,12 +62,9 @@ import me.ahoo.wow.query.policy.ReadDeniedException
 import me.ahoo.wow.query.policy.allows
 import me.ahoo.wow.query.policy.authorizeOrThrow
 import me.ahoo.wow.query.schema.LogicalQuerySchema
-import me.ahoo.wow.query.schema.PrioritizedQuerySchemaDeclaration
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelSchemaProvider
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
-import me.ahoo.wow.query.schema.QuerySchemaDeclaration
-import me.ahoo.wow.query.schema.QuerySchemaMerger
 import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.query.unlessUnavailable
 import tools.jackson.databind.node.ObjectNode
@@ -521,13 +518,7 @@ internal class UnavailableDatasetQueryGateway(
 }
 
 /** Compiles [QueryDataset.declaration] alone into a [LogicalQuerySchema] for unavailable or listing fallbacks. */
-internal fun QueryDataset.declaredDefinition(): LogicalQuerySchema? = unlessUnavailable {
-    QuerySchemaMerger().merge(
-        QuerySchemaDeclaration(emptyMap()),
-        listOf(PrioritizedQuerySchemaDeclaration(0, declaration)),
-        extensionRoots = null,
-    )
-}
+internal fun QueryDataset.declaredDefinition(): LogicalQuerySchema? = unlessUnavailable { declaration.compiled() }
 
 /** The binding of [dataset]; a dataset these bindings do not serve fails with an [IllegalArgumentException]. */
 private fun QueryBindings<QueryDataset>.served(dataset: QueryDataset): QueryBackendBinding<QueryBackend> {

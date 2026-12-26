@@ -49,6 +49,7 @@ import me.ahoo.wow.query.schema.Reference
 import me.ahoo.wow.query.schema.Temporal
 import me.ahoo.wow.query.schema.TimeSpan
 import me.ahoo.wow.spi.json.WowJson
+import tools.jackson.core.JacksonException
 import tools.jackson.databind.node.ObjectNode
 import java.math.BigDecimal
 import java.util.concurrent.TimeUnit
@@ -70,12 +71,7 @@ object DatasetPublicationCodec {
     /** The access policy modes a governed aggregate exports: none, `declarative` with its rule, `delegated`. */
     private val POLICY_MODES = setOf("", DECLARATIVE, "delegated")
 
-    private val VALUE_TYPES: Map<String, QueryValueType> = listOf(
-        QueryValueType.STRING,
-        QueryValueType.INTEGER,
-        QueryValueType.DECIMAL,
-        QueryValueType.BOOLEAN,
-    ).associateBy { it.value }
+    private val VALUE_TYPES: Map<String, QueryValueType> = DECLARABLE_TYPES.associateBy { it.value }
 
     private val NUMERIC_FUNCTIONS: Map<String, AggregationFunction> = mapOf(
         "sum" to AggregationFunction.SUM,
@@ -116,12 +112,30 @@ object DatasetPublicationCodec {
             WowJson.mapper.readValue(json, Descriptor::class.java)
         } catch (unreadable: RuntimeException) {
             return Decoded.Withheld(
-                unreadable.message ?: "Unreadable publication JSON.",
-                unreadable,
+                parseFailureReason(unreadable),
+                cause = null,
                 protection = false,
             )
         }
         return decode(descriptor)
+    }
+
+    /**
+     * Value-free parse failure diagnostic: names only the exception class and, when a [JacksonException] carries a
+     * known token stream location, the line/column or offset — never raw parser messages or payload snippets.
+     */
+    fun parseFailureReason(failure: Throwable): String {
+        val name = failure.javaClass.name
+        val location = (failure as? JacksonException)?.location ?: return name
+        val position = when {
+            location.lineNr > 0 && location.columnNr > 0 -> "line ${location.lineNr}, column ${location.columnNr}"
+            location.lineNr > 0 -> "line ${location.lineNr}"
+            location.columnNr > 0 -> "column ${location.columnNr}"
+            location.byteOffset >= 0L -> "byte offset ${location.byteOffset}"
+            location.charOffset >= 0L -> "char offset ${location.charOffset}"
+            else -> return name
+        }
+        return "$name at $position"
     }
 
     /** Decodes a storage-neutral publication [publication] into either [Decoded.Servable] or [Decoded.Withheld]. */
@@ -136,8 +150,8 @@ object DatasetPublicationCodec {
             return Decoded.Withheld(wrapped.message ?: "Unreadable publication protection.", wrapped, protection = true)
         }
         return try {
-            val skippedKpis = mutableListOf<String>()
-            val dataset = QueryDataset.of(publication.aggregateType) {
+            val skippedIndexes = linkedSetOf<Int>()
+            val candidate = QueryDataset.of(publication.aggregateType) {
                 applyScope(this, publication.scope)
                 publication.identity?.takeIf(String::isNotBlank)?.let(::identity)
                 publication.eventTime?.takeIf(String::isNotBlank)?.let(::eventTime)
@@ -149,12 +163,20 @@ object DatasetPublicationCodec {
                 lineage(QueryDatasetLineage.DECLARED)
                 publication.accessSources.forEach { source -> accessSource(toQueryAccessSource(source)) }
                 applyFields(this, publication.schema.fields)
-                applyMetrics(this, publication, skippedKpis)
+                applyMetrics(this, publication, skippedIndexes)
             }
-            val resolved = publication.unavailable?.takeIf(String::isNotBlank)
-                ?.let(dataset::withUnavailable)
-                ?: dataset
-            Decoded.Servable(resolved, skippedKpis.toList())
+            val unavailableReason = publication.unavailable?.takeIf(String::isNotBlank)
+            val resolved = if (unavailableReason != null) {
+                candidate.withUnavailable(unavailableReason)
+            } else if (!hasDeclaredShape(publication.schema.fields)) {
+                candidate
+            } else {
+                validateCandidate(candidate, publication, skippedIndexes)
+            }
+            val skippedKpis = publication.metrics.mapIndexedNotNull { index, metric ->
+                metric.name.takeIf { index in skippedIndexes }
+            }
+            Decoded.Servable(resolved, skippedKpis)
         } catch (failure: RuntimeException) {
             Decoded.Withheld(failure.message ?: "Unreadable publication.", failure, protection = false)
         }
@@ -196,7 +218,7 @@ object DatasetPublicationCodec {
 
     /** Compiles a publication KPI [metric] into a `wow-query-api` [AggregationMetric], or `null` if skipped. */
     internal fun toAggregationMetric(metric: Metric, strictQuantile: Boolean = false): AggregationMetric? {
-        if (metric.name.isBlank()) return null
+        if (metric.name.isBlank() || metric.unknownEntries().isNotEmpty()) return null
         val metricFilter = resolveFilter(metric.filter) ?: return null
         val normalized = metric.metric.lowercase()
         NUMERIC_FUNCTIONS[normalized]?.let { fn ->
@@ -259,36 +281,89 @@ object DatasetPublicationCodec {
         )
     }
 
+    private fun hasDeclaredShape(fields: Map<String, Field>): Boolean =
+        fields.values.any { it.kind != null || it.types.isNotEmpty() || it.items != null }
+
+    /** Compiles [candidate]'s schema (withholding on failure) and drops any KPI that cannot resolve against it. */
+    private fun validateCandidate(
+        candidate: QueryDataset,
+        publication: Descriptor,
+        skippedIndexes: MutableSet<Int>,
+    ): QueryDataset {
+        candidate.declaration.compiled()
+        if (candidate.metrics.isEmpty()) return candidate
+        val check = DatasetMetricCheck(candidate)
+        val indexByName = publication.metrics.mapIndexedNotNull { index, metric ->
+            (metric.name to index).takeIf { index !in skippedIndexes }
+        }.toMap()
+        val runnable = mutableListOf<SemanticMetricDescriptor>()
+        candidate.metrics.forEach { descriptor ->
+            val refusal = check.refusal(descriptor.metric)
+            if (refusal == null) {
+                runnable += descriptor
+            } else {
+                indexByName[descriptor.name]?.let { skippedIndexes += it }
+                logger.warn {
+                    "Dataset [${publication.name}] skipped KPI [${descriptor.name}] that does not resolve: $refusal"
+                }
+            }
+        }
+        return if (runnable.size == candidate.metrics.size) candidate else candidate.withMetrics(runnable)
+    }
+
     private fun applyMetrics(
         builder: QueryDatasetBuilder,
         publication: Descriptor,
-        skippedKpis: MutableList<String>,
+        skippedIndexes: MutableSet<Int>,
     ) {
-        publication.metrics.forEach { m ->
-            val agg = toAggregationMetric(m, strictQuantile = true)
-            if (agg == null) {
-                skippedKpis += m.name
-                logger.warn {
-                    "Dataset [${publication.name}] skipped unreadable KPI [${m.name}] (metric=${m.metric})."
-                }
-            } else {
-                builder.metric(
+        val seenNames = HashSet<String>()
+        publication.metrics.forEachIndexed { index, m ->
+            val semantic = toQuerySemanticType(m.semantic)
+            if (m.metric.equals("percentile", ignoreCase = true) && m.name.isNotBlank() && !m.field.isNullOrBlank()) {
+                m.quantile?.let(::percentileOf)
+            }
+            val descriptor = try {
+                toAggregationMetric(m, strictQuantile = true)?.let { agg ->
                     SemanticMetricDescriptor.of(
                         name = m.name,
                         metric = agg,
                         title = m.title,
                         description = m.description,
-                        semantic = toQuerySemanticType(m.semantic),
+                        semantic = semantic,
                         group = m.group?.takeIf(String::isNotBlank),
-                    ),
-                )
+                    )
+                }
+            } catch (invalid: IllegalArgumentException) {
+                skippedIndexes += index
+                logger.warn {
+                    "Dataset [${publication.name}] skipped malformed KPI [${m.name}] (metric=${m.metric}): " +
+                        invalid.message
+                }
+                return@forEachIndexed
+            }
+            when {
+                descriptor == null -> {
+                    skippedIndexes += index
+                    logger.warn {
+                        "Dataset [${publication.name}] skipped unreadable KPI [${m.name}] (metric=${m.metric})."
+                    }
+                }
+                !seenNames.add(descriptor.name) -> {
+                    skippedIndexes += index
+                    logger.warn {
+                        "Dataset [${publication.name}] skipped duplicate KPI [${m.name}] (metric=${m.metric})."
+                    }
+                }
+                else -> builder.metric(descriptor)
             }
         }
     }
 
     private fun resolveFilter(filter: CatalogDatasetPublications.MetricFilter?): FilterExpression? {
         val f = filter ?: return MatchAllFilter
+        if (f.unknownEntries().isNotEmpty()) return null
         if (f.field.isBlank()) return null
+        if (f.value != null && f.values.isNotEmpty()) return null
         return when {
             f.value != null -> EqualFilter(QueryField(f.field), f.value)
             f.values.isNotEmpty() -> InFilter(QueryField(f.field), f.values)
@@ -324,7 +399,10 @@ object DatasetPublicationCodec {
             .firstOrNull { it.isNotBlank() && it !in fields }
             ?.let { throw IllegalArgumentException("The publication's scope names the undeclared field [$it].") }
         QueryDatasetScope.of(tenantless = true, accessSources = descriptor.accessSources.map(::toQueryAccessSource))
-        val sensitive = fields.filterValues { maskOf(it) != null }.keys
+        val sensitive = fields.entries.mapNotNull { (name, field) ->
+            requireFieldProtectionRead(name, field)
+            name.takeIf { maskOf(name, field) != null }
+        }.toSet()
         listOfNotNull(descriptor.identity, descriptor.eventTime).forEach { key ->
             require(sensitive.none { it == key || key.startsWith("$it.") || it.startsWith("$key.") }) {
                 "The publication's identity or event time [$key] is sensitive, and is compared raw."
@@ -332,7 +410,28 @@ object DatasetPublicationCodec {
         }
     }
 
+    private fun requireFieldProtectionRead(path: String, field: Field) {
+        require(field.unknownEntries().isEmpty()) {
+            "Dataset field [$path] carries unsupported properties ${field.unknownEntries().keys.sorted()}."
+        }
+        var current = field.items
+        var currentPath = "$path.items"
+        while (current != null) {
+            require(current.unknownEntries().isEmpty()) {
+                "Dataset field [$currentPath] carries unsupported properties ${current.unknownEntries().keys.sorted()}."
+            }
+            require(current.sensitive == null) {
+                "Dataset field [$currentPath] cannot declare sensitivity on array items."
+            }
+            current = current.items
+            currentPath = "$currentPath.items"
+        }
+    }
+
     private fun requireScope(scope: Scope) {
+        require(scope.unknownEntries().isEmpty()) {
+            "The publication's scope carries unsupported properties ${scope.unknownEntries().keys.sorted()}."
+        }
         val tenant = scope.tenant?.takeIf(String::isNotBlank)
         require((tenant == null) == scope.tenantless) {
             "The publication's scope names a tenant column only when it is not tenantless: " +
@@ -359,15 +458,20 @@ object DatasetPublicationCodec {
             builder.field(fieldName) { declareField(this, declared) }
             declared.group?.takeIf(String::isNotBlank)?.let { builder.fieldGroup(fieldName, it) }
             declared.exactNumber?.let { builder.exactNumber(fieldName, it) }
-            maskOf(declared)?.let { (level, mask) -> builder.sensitive(fieldName, level, mask) }
+            maskOf(fieldName, declared)?.let { (level, mask) -> builder.sensitive(fieldName, level, mask) }
         }
     }
 
-    /** How [declared] is protected; null when it is not. */
-    private fun maskOf(declared: Field): Pair<SensitivityLevel, QueryMask>? {
+    /** How [declared] is protected; null only when no sensitivity block is present. */
+    private fun maskOf(field: String, declared: Field): Pair<SensitivityLevel, QueryMask>? {
         val sensitive = declared.sensitive ?: return null
-        val level = SensitivityLevel.fromWireNameOrConfidential(sensitive.level) ?: return null
-        return level to QueryMask.Keep.of(sensitive.keepPrefix, sensitive.keepSuffix)
+        require(sensitive.unknownEntries().isEmpty()) {
+            "Dataset field [$field.sensitive] carries unsupported properties ${sensitive.unknownEntries().keys.sorted()}."
+        }
+        val level = requireNotNull(SensitivityLevel.fromWireNameOrConfidential(sensitive.level)) {
+            "Dataset field [$field.sensitive.level] must be a non-blank sensitivity level."
+        }
+        return level to datasetMaskOf(field, sensitive.keepPrefix, sensitive.keepSuffix, sensitive.redact)
     }
 
     private fun declareField(builder: QueryFieldDeclarationBuilder, declared: Field) {
@@ -391,6 +495,9 @@ object DatasetPublicationCodec {
             ?: QueryValueKind.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) }
 
     private fun toQueryAccessSource(source: AccessSource): QueryDatasetAccessSource {
+        require(source.unknownEntries().isEmpty()) {
+            "Access source [${source.alias}] carries unsupported properties ${source.unknownEntries().keys.sorted()}."
+        }
         require(source.alias.isNotBlank() && source.context.isNotBlank() && source.aggregate.isNotBlank()) {
             "An access source of the publication has no alias, context or aggregate."
         }

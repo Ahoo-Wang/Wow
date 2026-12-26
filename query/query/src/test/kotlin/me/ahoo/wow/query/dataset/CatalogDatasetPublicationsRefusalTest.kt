@@ -147,7 +147,85 @@ class CatalogDatasetPublicationsRefusalTest {
     fun `a field of a sensitivity level this node does not know is served confidential, not unmasked`() {
         (ruleOf(Sensitivity(level = "sealed")) as DeclarationValue.Set<MaskRule>).value.level.assert()
             .isEqualTo(CONFIDENTIAL)
-        (ruleOf(Sensitivity(level = "")) is DeclarationValue.Set<*>).assert().isFalse()
+    }
+
+    @Test
+    fun `a sensitive block without a level is refused as unreadable protection`() {
+        listOf(
+            Sensitivity(level = null),
+            Sensitivity(level = ""),
+            Sensitivity(level = "   "),
+            Sensitivity(level = null, keepSuffix = 4),
+            Sensitivity(),
+        ).forEach { bad ->
+            val decoded = DatasetPublicationCodec.decode(descriptor(sensitivity = bad))
+            val withheld = decoded as DatasetPublicationCodec.Decoded.Withheld
+            withheld.protection.assert().describedAs("sensitivity=$bad").isTrue()
+            (withheld.cause is UnreadableProtectionException).assert().isTrue()
+        }
+        val rawEmpty = """
+            {
+              "name":"analytics.orders","context":"analytics","dataset":"orders",
+              "schema":{"fields":{"tenant_id":{"types":["string"]},"phone":{"types":["string"],"sensitive":{}}}},
+              "scope":{"tenant":"tenant_id"},
+              "storage":{"backend":"clickhouse","table":"wow_datasets.orders"}
+            }
+        """.trimIndent().toByteArray()
+        val rawDecoded = DatasetPublicationCodec.decode(rawEmpty) as DatasetPublicationCodec.Decoded.Withheld
+        rawDecoded.protection.assert().isTrue()
+        // An absent or null sensitive block stays unprotected.
+        (
+            CatalogDatasetPublications.toQueryDataset(descriptor(sensitivity = null))
+                .declaration.fields.getValue(QueryField("phone")).maskRule is DeclarationValue.Set<*>
+            ).assert().isFalse()
+    }
+
+    @Test
+    fun `sensitivity declared on nested array items is refused as unreadable protection`() {
+        val oneLevel = descriptor().copy(
+            schema = CatalogDatasetPublications.Schema(
+                mapOf(
+                    "tenant_id" to Field(types = listOf("string")),
+                    "phones" to Field(
+                        kind = "array",
+                        items = Field(types = listOf("string"), sensitive = Sensitivity("confidential")),
+                    ),
+                ),
+            ),
+        )
+        val twoLevels = descriptor().copy(
+            schema = CatalogDatasetPublications.Schema(
+                mapOf(
+                    "tenant_id" to Field(types = listOf("string")),
+                    "matrix" to Field(
+                        kind = "array",
+                        items = Field(
+                            kind = "array",
+                            items = Field(types = listOf("string"), sensitive = Sensitivity("display")),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        listOf(oneLevel, twoLevels).forEach { nested ->
+            val decoded = DatasetPublicationCodec.decode(nested) as DatasetPublicationCodec.Decoded.Withheld
+            decoded.protection.assert().isTrue()
+            (decoded.cause is UnreadableProtectionException).assert().isTrue()
+        }
+    }
+
+    @Test
+    fun `redact combined with a non-zero keep length is refused as unreadable protection`() {
+        listOf(
+            Sensitivity("confidential", keepPrefix = 2, redact = true),
+            Sensitivity("confidential", keepSuffix = 4, redact = true),
+            Sensitivity("confidential", keepPrefix = -1, redact = true),
+        ).forEach { invalid ->
+            val decoded = DatasetPublicationCodec.decode(descriptor(sensitivity = invalid))
+            val withheld = decoded as DatasetPublicationCodec.Decoded.Withheld
+            withheld.protection.assert().describedAs("sensitivity=$invalid").isTrue()
+            (withheld.cause is UnreadableProtectionException).assert().isTrue()
+        }
     }
 
     @Test
@@ -183,6 +261,122 @@ class CatalogDatasetPublicationsRefusalTest {
             descriptor(sources = listOf(source, leftSource("MASK_COLUMNS", dependent = listOf("phone")))),
         ).forEach { allowed ->
             (DatasetPublicationCodec.decode(allowed) is DatasetPublicationCodec.Decoded.Servable).assert().isTrue()
+        }
+    }
+
+    @Test
+    fun `unknown properties on Field, nested array items, or Sensitivity are withheld as unreadable protection`() {
+        val marker = "VALUE-MARKER-9912"
+        val cases = listOf(
+            "properties" to """"phone":{"kind":"object","properties":{"raw":{"types":["string"],"note":"$marker"}}}""",
+            "values" to """"phone":{"kind":"map","values":{"types":["string"],"note":"$marker"}}""",
+            "additionalProperties" to """"phone":{"types":["string"],"additionalProperties":"$marker"}""",
+            "anyOf" to """"phone":{"anyOf":[{"types":["string"],"note":"$marker"}]}""",
+            "Sensitive" to """"phone":{"types":["string"],"Sensitive":{"level":"confidential","note":"$marker"}}""",
+            "properties" to
+                """"phones":{"kind":"array","items":{"kind":"object","properties":{"raw":{"note":"$marker"}}}}""",
+            "strategy" to
+                """"phone":{"types":["string"],"sensitive":{"level":"confidential","strategy":"$marker"}}""",
+        )
+        cases.forEach { (expectedKey, fieldJson) ->
+            val raw = """
+                {
+                  "name":"analytics.orders","context":"analytics","dataset":"orders",
+                  "schema":{"fields":{"tenant_id":{"types":["string"]},$fieldJson}},
+                  "scope":{"tenant":"tenant_id"},
+                  "storage":{"backend":"clickhouse","table":"wow_datasets.orders"}
+                }
+            """.trimIndent().toByteArray()
+            val withheld = DatasetPublicationCodec.decode(raw) as DatasetPublicationCodec.Decoded.Withheld
+            withheld.protection.assert().describedAs(fieldJson).isTrue()
+            (withheld.cause is UnreadableProtectionException).assert().isTrue()
+            withheld.reason.assert().contains(expectedKey).doesNotContain(marker)
+        }
+
+        // Standard DTOs serialize without emitting synthetic capture wrapper keys.
+        val clean = me.ahoo.wow.spi.json.WowJson.mapper.writeValueAsString(
+            descriptor(sensitivity = Sensitivity("confidential")),
+        )
+        clean.assert().doesNotContain("unknownProperties").doesNotContain("unknownEntries").doesNotContain("captured")
+    }
+
+    @Test
+    fun `literal unknownProperties key cannot clear captured unknown members and unknown Scope or AccessSource keys withhold`() {
+        fun rawDoc(
+            fields: String = """"tenant_id":{"types":["string"]}""",
+            scope: String = """{"tenant":"tenant_id"}""",
+            sources: String = "[]",
+        ) = """
+            {"name":"analytics.orders","context":"analytics","dataset":"orders",
+             "schema":{"fields":{$fields}},"scope":$scope,
+             "storage":{"backend":"clickhouse","table":"wow_datasets.orders"},"accessSources":$sources}
+        """.trimIndent()
+
+        val validSource = """"alias":"o","context":"ordering","aggregate":"order","role":"PRIMARY",""" +
+            """"accessColumnPrefix":"__access_o_","rawAccessColumn":"__access_o__raw""""
+        val validDecoded = DatasetPublicationCodec.decode(rawDoc(sources = "[{$validSource}]").toByteArray())
+        (validDecoded is DatasetPublicationCodec.Decoded.Servable).assert().isTrue()
+
+        val cases = listOf(
+            "Sensitive" to rawDoc(
+                """"tenant_id":{"types":["string"]},""" +
+                    """"phone":{"types":["string"],"Sensitive":{"level":"confidential"},"unknownProperties":{}}""",
+            ),
+            "strategy" to rawDoc(
+                """"tenant_id":{"types":["string"]},""" +
+                    """"phone":{"types":["string"],"sensitive":{"level":"display","keepPrefix":3,""" +
+                    """"strategy":"x","unknownProperties":{}}}""",
+            ),
+            "unknownProperties" to rawDoc(
+                """"tenant_id":{"types":["string"]},"phone":{"types":["string"],"unknownProperties":{"types":5}}""",
+            ),
+            "Owner" to rawDoc(scope = """{"tenant":"tenant_id","Owner":"owner_id"}"""),
+            "ruleVersion" to rawDoc(sources = """[{$validSource,"ruleVersion":2}]"""),
+        )
+        cases.forEach { (expectedKey, raw) ->
+            val decoded = DatasetPublicationCodec.decode(raw.toByteArray())
+            val withheld = decoded as DatasetPublicationCodec.Decoded.Withheld
+            withheld.protection.assert().describedAs(raw).isTrue()
+            (withheld.cause is UnreadableProtectionException).assert().isTrue()
+            withheld.reason.assert().contains(expectedKey)
+        }
+    }
+
+    @Test
+    fun `rolling upgrade null unknown members are accepted and UnknownAware equality distinguishes extras`() {
+        val rollingUpgrade = """
+            {
+              "name":"analytics.orders","context":"analytics","dataset":"orders",
+              "schema":{"fields":{
+                "tenant_id":{"types":["string"],"futureFieldProp":null},
+                "phone":{"types":["string"],"sensitive":{"level":"display","futureSensitivityProp":null}}
+              }},
+              "scope":{"tenant":"tenant_id","futureScopeProp":null},
+              "storage":{"backend":"clickhouse","table":"wow_datasets.orders"},
+              "accessSources":[{
+                "alias":"o","context":"ordering","aggregate":"order","role":"PRIMARY",
+                "accessColumnPrefix":"__access_o_","rawAccessColumn":"__access_o__raw",
+                "attributes":[{"name":"region","type":"string"}],
+                "futureSourceProp":null
+              }]
+            }
+        """.trimIndent().toByteArray()
+        (DatasetPublicationCodec.decode(rollingUpgrade) is DatasetPublicationCodec.Decoded.Servable).assert().isTrue()
+
+        val mapper = me.ahoo.wow.spi.json.WowJson.mapper
+        val pairs = listOf(
+            mapper.readValue("""{"types":["string"]}""", Field::class.java) to
+                mapper.readValue("""{"types":["string"],"extra":1}""", Field::class.java),
+            mapper.readValue("""{"level":"display"}""", Sensitivity::class.java) to
+                mapper.readValue("""{"level":"display","extra":1}""", Sensitivity::class.java),
+            mapper.readValue("""{"tenant":"t"}""", Scope::class.java) to
+                mapper.readValue("""{"tenant":"t","extra":1}""", Scope::class.java),
+            mapper.readValue("""{"alias":"o","context":"c","aggregate":"a"}""", AccessSource::class.java) to
+                mapper.readValue("""{"alias":"o","context":"c","aggregate":"a","extra":1}""", AccessSource::class.java),
+        )
+        pairs.forEach { (plain, extra) ->
+            (plain == extra).assert().isFalse()
+            (plain.hashCode() != extra.hashCode()).assert().isTrue()
         }
     }
 }

@@ -51,7 +51,6 @@ import me.ahoo.wow.query.schema.DeclarationValue
 import me.ahoo.wow.query.schema.MaskRule
 import me.ahoo.wow.query.schema.QueryDeprecation
 import me.ahoo.wow.query.schema.QueryFieldDeclaration
-import me.ahoo.wow.query.schema.QueryMask
 import me.ahoo.wow.query.schema.QuerySchemaDeclaration
 import me.ahoo.wow.query.schema.QuerySemanticType
 import me.ahoo.wow.query.schema.QueryValueType
@@ -85,7 +84,7 @@ import tools.jackson.databind.node.ObjectNode
  * names the aggregate (`context.aggregate`) whose access policy decides the rows a caller reads and the column holding
  * each row's aggregate id ([QueryDatasetAccess]). A field is a query schema declaration (`kind`,
  * `types`, `nullable`, `enum`, `semantic`, `description`, `properties`, `items`, `values`) and may also declare its
- * sensitivity (`sensitive`: `level`, `keepPrefix`, `keepSuffix`). `storage` is the backend's opaque binding.
+ * sensitivity (`sensitive`: `level`, `keepPrefix`, `keepSuffix`, `redact`). `storage` is the backend's opaque binding.
  *
  * `lineage` says where its protection comes from ([QueryDatasetLineage]): `source`, the default, masks each column
  * its table's source protects, at least as strictly as the source; `none` asserts the table holds no value a state
@@ -177,7 +176,7 @@ internal object QueryDatasetProperties {
 /** Unions, `null` and unknown values are inferred, never declared. */
 private val DECLARABLE_KINDS = listOf(QueryValueKind.SCALAR, QueryValueKind.OBJECT, QueryValueKind.ARRAY)
 
-private val DECLARABLE_TYPES =
+internal val DECLARABLE_TYPES =
     setOf(QueryValueType.STRING, QueryValueType.INTEGER, QueryValueType.DECIMAL, QueryValueType.BOOLEAN)
 
 /** Parses a dataset file ([QueryDatasetProperties]) of [name]; an [IllegalArgumentException] says what is wrong. */
@@ -373,21 +372,12 @@ private fun ObjectNode.toDatasetFieldDeclaration(field: String): QueryFieldDecla
         }
         true
     } ?: false
-    val mask = if (redact) {
-        require(
-            !sensitive.has(QueryDatasetProperties.KEEP_PREFIX) &&
-                !sensitive.has(QueryDatasetProperties.KEEP_SUFFIX)
-        ) {
-            "Dataset field [$path] cannot combine [${QueryDatasetProperties.REDACT}] with " +
-                "[${QueryDatasetProperties.KEEP_PREFIX}] or [${QueryDatasetProperties.KEEP_SUFFIX}]."
-        }
-        QueryMask.REDACT
-    } else {
-        QueryMask.Keep(
-            prefix = keep(QueryDatasetProperties.KEEP_PREFIX),
-            suffix = keep(QueryDatasetProperties.KEEP_SUFFIX),
-        )
-    }
+    val mask = datasetMaskOf(
+        field = field,
+        keepPrefix = keep(QueryDatasetProperties.KEEP_PREFIX),
+        keepSuffix = keep(QueryDatasetProperties.KEEP_SUFFIX),
+        redact = redact,
+    )
     val rest = deepCopy().apply { remove(QueryDatasetProperties.SENSITIVE) }
     return rest.toDeclaration(field).copy(
         maskRule = DeclarationValue.Set(MaskRule(level, mask)),

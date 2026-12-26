@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.query.dataset
 
+import com.fasterxml.jackson.annotation.JsonAnyGetter
+import com.fasterxml.jackson.annotation.JsonAnySetter
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
@@ -76,6 +78,26 @@ object CatalogDatasetPublications {
         val description: String? = null,
     )
 
+    /**
+     * Captures unrecognized non-null JSON members on wire DTOs without exposing a constructor parameter or bean
+     * property that payload keys could collide with; `null` members are ignored so newer catalogs can add optional
+     * fields (serializing as `null` when absent, not `false`/`0`/`[]`) without breaking older nodes. Kotlin data-class
+     * `copy()` does not preserve captured entries, so wire instances parsed from JSON should not be copied before
+     * decoding or LKG persistence.
+     */
+    @InternalWowApi
+    abstract class UnknownAware internal constructor() {
+        private val captured = LinkedHashMap<String, Any?>()
+
+        @JsonAnySetter
+        fun captureUnknown(name: String, value: Any?) {
+            if (value != null) captured[name] = value
+        }
+
+        @JsonAnyGetter
+        fun unknownEntries(): Map<String, Any?> = captured
+    }
+
     @InternalWowApi
     data class Field(
         val kind: String? = null,
@@ -89,7 +111,16 @@ object CatalogDatasetPublications {
         val enumValues: List<EnumValue> = emptyList(),
         val items: Field? = null,
         val sensitive: Sensitivity? = null,
-    )
+    ) : UnknownAware() {
+        private fun state(): List<Any?> = listOf(
+            kind, types, nullable, title, description, group, exactNumber, semantic, enumValues, items, sensitive,
+            unknownEntries(),
+        )
+
+        override fun equals(other: Any?): Boolean = this === other || (other is Field && state() == other.state())
+
+        override fun hashCode(): Int = state().hashCode()
+    }
 
     @InternalWowApi
     data class Semantic(
@@ -109,7 +140,14 @@ object CatalogDatasetPublications {
         val level: String? = null,
         val keepPrefix: Int = 0,
         val keepSuffix: Int = 0,
-    )
+        val redact: Boolean = false,
+    ) : UnknownAware() {
+        private fun state(): List<Any?> = listOf(level, keepPrefix, keepSuffix, redact, unknownEntries())
+
+        override fun equals(other: Any?): Boolean = this === other || (other is Sensitivity && state() == other.state())
+
+        override fun hashCode(): Int = state().hashCode()
+    }
 
     @InternalWowApi
     data class Scope(
@@ -117,7 +155,13 @@ object CatalogDatasetPublications {
         val owner: String? = null,
         val space: String? = null,
         val tenantless: Boolean = false,
-    )
+    ) : UnknownAware() {
+        private fun state(): List<Any?> = listOf(tenant, owner, space, tenantless, unknownEntries())
+
+        override fun equals(other: Any?): Boolean = this === other || (other is Scope && state() == other.state())
+
+        override fun hashCode(): Int = state().hashCode()
+    }
 
     @InternalWowApi
     data class Storage(
@@ -143,14 +187,46 @@ object CatalogDatasetPublications {
         val policyDigest: String = "",
         val policyRule: String = "",
         val service: String = "",
-    )
+        val attributes: List<Any?> = emptyList(),
+    ) : UnknownAware() {
+        private fun state(): List<Any?> = listOf(
+            alias, context, aggregate, joinKind, role, accessMode, allowUnmatched, accessColumnPrefix,
+            rawAccessColumn, dependentColumns, ownership, policyMode, policyDigest, policyRule, service, attributes,
+            unknownEntries(),
+        )
+
+        override fun equals(other: Any?): Boolean =
+            this === other || (other is AccessSource && state() == other.state())
+
+        override fun hashCode(): Int = state().hashCode()
+    }
 
     @InternalWowApi
     data class MetricFilter(
         val field: String = "",
-        val value: String? = null,
-        val values: List<String> = emptyList(),
-    )
+        val value: Any? = null,
+        val values: List<Any> = emptyList(),
+    ) : UnknownAware() {
+        init {
+            value?.let { requireScalar(it, "value") }
+            values.forEach { requireScalar(it, "values") }
+        }
+
+        private fun state(): List<Any?> = listOf(field, value, values, unknownEntries())
+
+        override fun equals(other: Any?): Boolean =
+            this === other || (other is MetricFilter && state() == other.state())
+
+        override fun hashCode(): Int = state().hashCode()
+
+        private companion object {
+            private fun requireScalar(operand: Any, slot: String) {
+                require(operand is String || operand is Number || operand is Boolean) {
+                    "MetricFilter [$slot] operand must be a string, number, or boolean, got [${operand.javaClass.simpleName}]."
+                }
+            }
+        }
+    }
 
     @InternalWowApi
     data class Metric(
@@ -163,9 +239,17 @@ object CatalogDatasetPublications {
         val filter: MetricFilter? = null,
         val semantic: Semantic? = null,
         val group: String? = null,
-    ) {
+    ) : UnknownAware() {
         /** Compiles this publication KPI into a `wow-query-api` [AggregationMetric], or `null` if invalid/unsupported. */
         fun toAggregationMetric(): AggregationMetric? = DatasetPublicationCodec.toAggregationMetric(this)
+
+        private fun state(): List<Any?> = listOf(
+            name, title, description, metric, field, quantile, filter, semantic, group, unknownEntries(),
+        )
+
+        override fun equals(other: Any?): Boolean = this === other || (other is Metric && state() == other.state())
+
+        override fun hashCode(): Int = state().hashCode()
     }
 
     /** On-disk Last-Known-Good (LKG) publication snapshot for cold-start resilience when the catalog is unreachable. */
@@ -215,4 +299,8 @@ object CatalogDatasetPublications {
     /** Translates a wire [Semantic] into its runtime [QuerySemanticType], refusing unrecognized time units. */
     fun toQuerySemanticType(semantic: Semantic?): QuerySemanticType? =
         DatasetPublicationCodec.toQuerySemanticType(semantic)
+
+    /** Value-free parse failure diagnostic: exception class and optional token stream location only. */
+    fun parseFailureReason(failure: Throwable): String =
+        DatasetPublicationCodec.parseFailureReason(failure)
 }

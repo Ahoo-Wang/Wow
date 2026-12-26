@@ -175,25 +175,29 @@ class QueryDataset @InternalWowApi constructor(
     val exactNumbers: Map<QueryField<*>, Boolean> = java.util.Collections.unmodifiableMap(LinkedHashMap(exactNumbers))
 
     /** This dataset, [unavailable] for [reason] now, or available again with null. */
-    fun withUnavailable(reason: String?): QueryDataset = QueryDataset(
-        name = name,
-        scope = scope,
-        declaration = declaration,
-        identity = identity,
-        eventTime = eventTime,
-        title = title,
-        storage = storage,
-        unavailable = reason,
-        lineage = lineage,
-        description = description,
-        tags = tags,
-        metrics = metrics,
-        fieldGroups = fieldGroups,
-        exactNumbers = exactNumbers,
-    )
+    fun withUnavailable(reason: String?): QueryDataset = derived(unavailable = reason)
 
     /** This dataset with the fields [declaration] declares: its source's protection given to its own. */
-    internal fun withDeclaration(declaration: QuerySchemaDeclaration): QueryDataset = QueryDataset(
+    internal fun withDeclaration(declaration: QuerySchemaDeclaration): QueryDataset =
+        derived(declaration = declaration)
+
+    /** This dataset with its predefined [metrics] replaced by those that compile against its schema. */
+    internal fun withMetrics(metrics: List<SemanticMetricDescriptor>): QueryDataset =
+        derived(metrics = metrics)
+
+    /** This dataset with the reserved [STORAGE_BACKEND] key removed from [storage], for backend delegation. */
+    internal fun withoutStorageBackend(): QueryDataset = if (!storage.has(STORAGE_BACKEND)) {
+        this
+    } else {
+        derived(storage = storage.deepCopy().apply { remove(STORAGE_BACKEND) })
+    }
+
+    private fun derived(
+        declaration: QuerySchemaDeclaration = this.declaration,
+        storage: ObjectNode = this.storage,
+        unavailable: String? = this.unavailable,
+        metrics: List<SemanticMetricDescriptor> = this.metrics,
+    ): QueryDataset = QueryDataset(
         name = name,
         scope = scope,
         declaration = declaration,
@@ -209,28 +213,6 @@ class QueryDataset @InternalWowApi constructor(
         fieldGroups = fieldGroups,
         exactNumbers = exactNumbers,
     )
-
-    /** This dataset with the reserved [STORAGE_BACKEND] key removed from [storage], for backend delegation. */
-    internal fun withoutStorageBackend(): QueryDataset {
-        if (!storage.has(STORAGE_BACKEND)) return this
-        val stripped = storage.deepCopy().apply { remove(STORAGE_BACKEND) }
-        return QueryDataset(
-            name = name,
-            scope = scope,
-            declaration = declaration,
-            identity = identity,
-            eventTime = eventTime,
-            title = title,
-            storage = stripped,
-            unavailable = unavailable,
-            lineage = lineage,
-            description = description,
-            tags = tags,
-            metrics = metrics,
-            fieldGroups = fieldGroups,
-            exactNumbers = exactNumbers,
-        )
-    }
 
     init {
         require(unavailable == null || unavailable.isNotBlank()) { "Dataset [$name] names why it is unavailable." }

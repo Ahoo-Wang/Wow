@@ -266,7 +266,7 @@ class QueryDatasetsUpgradeTest {
                     "space_id": {"kind": "scalar", "types": ["string"]},
                     "tags": {"kind": "LIST", "items": {"kind": "scalar", "types": ["string"]}},
                     "secret": {"kind": "scalar", "types": ["string"], "sensitive": {"level": "CONFIDENTIAL", "keepPrefix": 0, "keepSuffix": 4}},
-                    "no_level": {"kind": "scalar", "types": ["string"], "sensitive": {"level": null}},
+                    "no_level": {"kind": "scalar", "types": ["string"], "sensitive": null},
                     "created_on": {"kind": "scalar", "types": ["string"], "semantic": {"type": "TEMPORAL_DATE"}},
                     "order_id": {"kind": "scalar", "types": ["string"], "semantic": {"type": "REFERENCE", "contextName": "shop", "aggregateName": "order"}},
                     "bad_ref": {"kind": "scalar", "types": ["string"], "semantic": {"type": "REFERENCE", "contextName": "", "aggregateName": ""}},

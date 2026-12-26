@@ -239,4 +239,146 @@ class HostDatasetCatalogProtectionTest {
             }
         }
     }
+
+    @Test
+    fun `an uncompilable v2 publication is withheld across LKG restart and restored by v3`(
+        @TempDir tempDir: Path,
+    ): Unit = runBlocking {
+        val lkg = tempDir.resolve("lkg.json")
+        val datasets = QueryDatasets()
+        val v1 = simpleDescriptor("orders")
+        val v2Broken = v1.copy(
+            catalogVersion = 2,
+            schema = CatalogDatasetPublications.Schema(
+                mapOf(
+                    "tenant_id" to CatalogDatasetPublications.Field(kind = "scalar", types = listOf("string")),
+                    "tags" to CatalogDatasetPublications.Field(kind = "array"),
+                ),
+            ),
+        )
+        val v3Fixed = v1.copy(catalogVersion = 3, title = "Orders v3")
+        val subscriber = following(datasets, v1, v2Broken, v3Fixed, lkg = lkg)
+
+        subscriber.sync()
+        datasets[orders]!!.unavailable.assert().isNull()
+
+        subscriber.sync()
+        datasets[orders]!!.unavailable.assert().isEqualTo(HostDatasetCatalogSubscriber.UNREADABLE_PUBLICATION)
+        subscriber.refused.keys.assert().containsExactly(orders)
+
+        val restarted = QueryDatasets()
+        val offline = following(restarted, lkg = lkg)
+        offline.initialSync()
+        offline.servingLkg.assert().isTrue()
+        restarted[orders]!!.unavailable.assert().isEqualTo(HostDatasetCatalogSubscriber.UNREADABLE_PUBLICATION)
+        offline.refused.keys.assert().containsExactly(orders)
+
+        subscriber.sync()
+        datasets[orders]!!.unavailable.assert().isNull()
+        datasets[orders]!!.title.assert().isEqualTo("Orders v3")
+        subscriber.refused.assert().isEmpty()
+    }
+
+    @Test
+    fun `LKG round trip preserves redact sensitivity and typed MetricFilter operands`(@TempDir tempDir: Path): Unit =
+        runBlocking {
+            val lkg = tempDir.resolve("lkg.json")
+            val datasets = QueryDatasets()
+            val descriptor = simpleDescriptor("orders").copy(
+                schema = CatalogDatasetPublications.Schema(
+                    mapOf(
+                        "tenant_id" to CatalogDatasetPublications.Field(kind = "scalar", types = listOf("string")),
+                        "salary" to CatalogDatasetPublications.Field(
+                            kind = "scalar",
+                            types = listOf("integer"),
+                            sensitive = CatalogDatasetPublications.Sensitivity("confidential", redact = true),
+                        ),
+                        "tier" to CatalogDatasetPublications.Field(kind = "scalar", types = listOf("integer")),
+                        "paid" to CatalogDatasetPublications.Field(kind = "scalar", types = listOf("boolean")),
+                    ),
+                ),
+                metrics = listOf(
+                    CatalogDatasetPublications.Metric(
+                        name = "tier_one",
+                        metric = "count",
+                        filter = CatalogDatasetPublications.MetricFilter(field = "tier", value = 1),
+                    ),
+                    CatalogDatasetPublications.Metric(
+                        name = "paid_orders",
+                        metric = "count",
+                        filter = CatalogDatasetPublications.MetricFilter(field = "paid", value = true),
+                    ),
+                ),
+            )
+            following(datasets, descriptor, lkg = lkg).sync()
+
+            val restarted = QueryDatasets()
+            val offline = following(restarted, lkg = lkg)
+            offline.initialSync()
+            offline.servingLkg.assert().isTrue()
+            val served = restarted[orders]!!
+            val salaryRule = (
+                served.declaration.fields.getValue(me.ahoo.wow.api.query.QueryField("salary")).maskRule
+                    as me.ahoo.wow.query.schema.DeclarationValue.Set
+                ).value
+            salaryRule.mask.assert().isEqualTo(me.ahoo.wow.query.schema.QueryMask.REDACT)
+            val filters = served.metrics.associate { it.name to it.metric.filter }
+            (filters.getValue("tier_one") as me.ahoo.wow.api.query.EqualFilter).value.assert().isEqualTo(1)
+            (filters.getValue("paid_orders") as me.ahoo.wow.api.query.EqualFilter).value.assert().isEqualTo(true)
+        }
+
+    @Test
+    fun `LKG round trip preserves unknown Field, Sensitivity, and MetricFilter properties cleanly across restart`(
+        @TempDir tempDir: Path,
+    ): Unit = runBlocking {
+        val lkg = tempDir.resolve("lkg.json")
+        val unknownFieldName = AggregateType("shop", "with_props")
+        val unknownSensitiveName = AggregateType("shop", "with_strategy")
+        val collisionFieldName = AggregateType("shop", "with_collision")
+        val metricFilterName = AggregateType("shop", "with_metric_filter")
+        fun doc(dataset: String, fields: String, metrics: String = "[]") = """
+            {"name":"shop.$dataset","context":"shop","dataset":"$dataset","scope":{"tenant":"tenant_id"},
+             "storage":{"backend":"clickhouse","table":"wow_datasets.$dataset"},
+             "schema":{"fields":{"tenant_id":{"types":["string"]},$fields}},"metrics":$metrics}
+        """.trimIndent()
+        val entries = listOf(
+            doc("with_props", """"profile":{"kind":"object","properties":{"phone":{"types":["string"]}}}"""),
+            doc(
+                "with_strategy",
+                """"phone":{"types":["string"],"sensitive":{"level":"confidential","strategy":"t"}}""",
+            ),
+            doc("with_collision", """"phone":{"types":["string"],"unknownProperties":{"types":5}}"""),
+            doc(
+                "with_metric_filter",
+                """"status":{"types":["string"]}""",
+                """[{"name":"all_orders","metric":"count"},
+                    {"name":"bad_op","metric":"count","filter":{"field":"status","operator":"NOT_IN","values":["X"]}}]""",
+            ),
+        ).joinToString(",")
+        val parsed = CatalogFeedReading.read(
+            """{"channel":"stable","cursor":10,"incremental":false,"datasets":[$entries]}""".toByteArray(),
+        )
+        parsed.unread.assert().isEmpty()
+
+        val datasets = QueryDatasets()
+        val subscriber = following(datasets, *parsed.feed.datasets.toTypedArray(), lkg = lkg)
+        repeat(4) { subscriber.sync() }
+        listOf(unknownFieldName, unknownSensitiveName, collisionFieldName).forEach { name ->
+            datasets[name]!!.unavailable.assert().isEqualTo(HostDatasetCatalogSubscriber.UNREADABLE_PROTECTION)
+            subscriber.refused.keys.assert().contains(name)
+        }
+        datasets[metricFilterName]!!.unavailable.assert().isNull()
+        datasets[metricFilterName]!!.metrics.map { it.name }.assert().containsExactly("all_orders")
+
+        val restarted = QueryDatasets()
+        val offline = following(restarted, lkg = lkg)
+        offline.initialSync()
+        offline.servingLkg.assert().isTrue()
+        listOf(unknownFieldName, unknownSensitiveName, collisionFieldName).forEach { name ->
+            restarted[name]!!.unavailable.assert().isEqualTo(HostDatasetCatalogSubscriber.UNREADABLE_PROTECTION)
+            offline.refused.keys.assert().contains(name)
+        }
+        restarted[metricFilterName]!!.unavailable.assert().isNull()
+        restarted[metricFilterName]!!.metrics.map { it.name }.assert().containsExactly("all_orders")
+    }
 }
