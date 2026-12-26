@@ -31,6 +31,8 @@ import me.ahoo.wow.ops.server.topology.TopologyReader
 import me.ahoo.wow.ops.server.topology.TopologyReadsRoute
 import me.ahoo.wow.platform.console.ConsoleProperties
 import me.ahoo.wow.platform.console.ConsoleViewStoreRoutes
+import me.ahoo.wow.platform.console.relay.RelayHttpClients
+import me.ahoo.wow.platform.console.relay.RelayLifecycle
 import me.ahoo.wow.query.policy.ReadAuthorizer
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.runtime.admission.ServiceRouteAuthorizer
@@ -44,7 +46,7 @@ import org.springframework.boot.health.contributor.HealthIndicator
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.core.env.Environment
-import org.springframework.web.reactive.function.client.WebClient
+import org.springframework.http.client.ReactorResourceFactory
 import org.springframework.web.reactive.function.server.RouterFunction
 import org.springframework.web.reactive.function.server.ServerResponse
 import java.time.Clock
@@ -140,6 +142,10 @@ class OpsConfiguration {
     @Bean
     fun opsTopologyHealthIndicator(reader: TopologyReader): HealthIndicator = HealthIndicator { reader.health() }
 
+    /** Shutdown signal aborting open view-store relay streams after the web server stops. */
+    @Bean
+    fun opsRelayLifecycle(): RelayLifecycle = RelayLifecycle()
+
     /**
      * Runtime console configuration (`GET /console-config.json`) and, when enabled with an upstream URL, the
      * server-side `/view-store/...` relay.
@@ -147,12 +153,17 @@ class OpsConfiguration {
     @Bean
     fun opsConsoleViewStoreRouter(
         consoleProperties: ConsoleProperties,
-        webClientBuilder: ObjectProvider<WebClient.Builder>,
+        resourceFactory: ObjectProvider<ReactorResourceFactory>,
         environment: Environment,
+        lifecycle: RelayLifecycle,
     ): RouterFunction<ServerResponse> = ConsoleViewStoreRoutes.router(
         consoleProperties,
-        (webClientBuilder.ifAvailable ?: WebClient.builder()).build(),
+        RelayHttpClients.webClient(
+            responseTimeout = consoleProperties.viewStore.timeout,
+            resourceFactory = resourceFactory.ifAvailable,
+        ),
         environment,
+        lifecycle,
     )
 
     companion object {

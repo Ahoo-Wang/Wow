@@ -47,7 +47,7 @@ import org.springframework.beans.factory.ObjectProvider
 import org.springframework.boot.health.contributor.Status
 import org.springframework.core.env.MapPropertySource
 import org.springframework.core.env.StandardEnvironment
-import org.springframework.web.reactive.function.client.WebClient
+import org.springframework.http.client.ReactorResourceFactory
 import java.io.ByteArrayInputStream
 import java.time.Clock
 import java.time.Duration
@@ -224,10 +224,23 @@ class AnalyticsCatalogConfigurationTest {
     }
 
     @Test
-    fun `console view-store router should work with or without a WebClient builder bean`() {
-        listOf(provider<WebClient.Builder>(null), provider(WebClient.builder())).forEach { builder ->
-            configuration.analyticsCatalogConsoleViewStoreRouter(ConsoleProperties(), builder, StandardEnvironment())
-                .assert().isNotNull()
+    fun `console view-store router should work with or without a ReactorResourceFactory bean`() {
+        val lifecycle = configuration.analyticsCatalogRelayLifecycle()
+        val factory = ReactorResourceFactory().apply {
+            isUseGlobalResources = false
+            afterPropertiesSet()
+        }
+        try {
+            listOf(provider<ReactorResourceFactory>(null), provider(factory)).forEach { resourceFactory ->
+                configuration.analyticsCatalogConsoleViewStoreRouter(
+                    ConsoleProperties(),
+                    resourceFactory,
+                    StandardEnvironment(),
+                    lifecycle,
+                ).assert().isNotNull()
+            }
+        } finally {
+            factory.destroy()
         }
     }
 

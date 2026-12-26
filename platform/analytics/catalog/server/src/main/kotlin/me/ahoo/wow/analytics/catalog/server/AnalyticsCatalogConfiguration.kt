@@ -37,6 +37,8 @@ import me.ahoo.wow.cosec.CoSecCommandAuthorizer
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.platform.console.ConsoleProperties
 import me.ahoo.wow.platform.console.ConsoleViewStoreRoutes
+import me.ahoo.wow.platform.console.relay.RelayHttpClients
+import me.ahoo.wow.platform.console.relay.RelayLifecycle
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.policy.ReadAuthorizer
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
@@ -55,7 +57,7 @@ import org.springframework.boot.health.contributor.Status
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.core.env.Environment
-import org.springframework.web.reactive.function.client.WebClient
+import org.springframework.http.client.ReactorResourceFactory
 import org.springframework.web.reactive.function.server.RouterFunction
 import org.springframework.web.reactive.function.server.ServerResponse
 import java.time.Instant
@@ -112,6 +114,10 @@ class AnalyticsCatalogConfiguration {
     @Bean
     fun analyticsCatalogPlatformRoles(): PlatformRoles = AnalyticsCatalogRoles.PLATFORM
 
+    /** Shutdown signal aborting open view-store relay streams after the web server stops. */
+    @Bean
+    fun analyticsCatalogRelayLifecycle(): RelayLifecycle = RelayLifecycle()
+
     /**
      * Runtime console configuration (`GET /console-config.json`) and, when enabled with an upstream URL, the
      * server-side `/view-store/...` relay.
@@ -119,12 +125,17 @@ class AnalyticsCatalogConfiguration {
     @Bean
     fun analyticsCatalogConsoleViewStoreRouter(
         consoleProperties: ConsoleProperties,
-        webClientBuilder: ObjectProvider<WebClient.Builder>,
+        resourceFactory: ObjectProvider<ReactorResourceFactory>,
         environment: Environment,
+        lifecycle: RelayLifecycle,
     ): RouterFunction<ServerResponse> = ConsoleViewStoreRoutes.router(
         consoleProperties,
-        (webClientBuilder.ifAvailable ?: WebClient.builder()).build(),
+        RelayHttpClients.webClient(
+            responseTimeout = consoleProperties.viewStore.timeout,
+            resourceFactory = resourceFactory.ifAvailable,
+        ),
         environment,
+        lifecycle,
     )
 
     /** The publication feed the query nodes poll, a service route: `GET /analytics-catalog/publications`. */
