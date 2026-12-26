@@ -16,6 +16,7 @@ package me.ahoo.wow.runtime.subscription
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.runtime.subscription.AggregateLanes.Lane
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
@@ -37,6 +38,10 @@ import me.ahoo.wow.spi.ledger.tokenInPartition
  * queued: one whose source cannot be read, or that a stop cancels before that, a wait for any of these included, spends
  * none of the entry's retries, and one whose lease is gone handles nothing (#10767). One that ends with no handler run,
  * at a gap or since the source dropped its entries, is counted as it ends.
+ *
+ * What a saga sends to other contexts as the entry it is parked at is handled again, the parking awaits the receipts of
+ * from before it is sent, and goes on doing so as an entry that parks nothing once the retry ends it: a rejection that
+ * comes then, on whichever node, parks the aggregate again with the retries it had.
  */
 internal class ParkedRetryRun(
     private val subscription: Subscription,
@@ -154,6 +159,9 @@ internal class ParkedRetryRun(
         /** The revision the ledger held the parking at before the source was last read. */
         var revision = 0L
 
+        /** The automatic retries the ledger counts of the parking, this one among them once [starts] counted it. */
+        var retries = item.parked.retries
+
         /** The parking [resolved] took off, as the ledger held it; null when it held none any more. */
         var removed: ParkedAggregate? = null
 
@@ -187,8 +195,33 @@ internal class ParkedRetryRun(
             val until = unspent ?: return true
             val after = writes.countRetry(parked, until) ?: return false
             counted = true
-            if (after.revision == revision + 1) revision = after.revision
+            retries = after.retries
+            advanceTo(after)
             return true
+        }
+
+        /** Moves [revision] past this retry's own write, which left [after], unless another came between the two. */
+        private fun advanceTo(after: ParkedAggregate) {
+            if (after.revision == revision + 1) revision = after.revision
+        }
+
+        /**
+         * What [entry]'s handler tells the commands it is about to send to other contexts, so that the parking awaits
+         * their receipts and keeps the [retries] made ([ParkWrites.awaitCommands]); an operator's retry and a replay
+         * spend none of them, so their rejection exhausts none. Only for the entry the saga is parked at, which its
+         * retries are counted for: a later one is handled for the first time. Null for any other entry, and for one of a
+         * topic, whose saga no receipt parks.
+         *
+         * A parking that is not this retry's any more is left as it is, [revision] too: [resolved] finds it.
+         */
+        private fun awaitsOf(entry: SourcedEntry): (suspend (Set<String>) -> Unit)? {
+            val awaits = subscription.kind == FunctionKind.SAGA && source.topic == null &&
+                source.ordinalOf(entry) == startOrdinal
+            if (!awaits) return null
+            val automatic = item.leasedUntil != null && !item.replay
+            return { commands ->
+                writes.awaitCommands(named(), entry.stream.version, retries, automatic, commands)?.let(::advanceTo)
+            }
         }
 
         /**
@@ -208,6 +241,7 @@ internal class ParkedRetryRun(
             val again = synchronized(lock) { parking.putBackOf(ref, item.result) }?.await()
             if (again != null && again.parkingId != parked.parkingId) {
                 parked = parked.copyWith(parkingId = again.parkingId, failedAt = again.failedAt)
+                retries = again.retries
                 revision = 0
             }
             return parked
@@ -258,7 +292,13 @@ internal class ParkedRetryRun(
                 unrecorded = null
             }
             owing = true
-            val handled = handling.handle(entry, lane, parkedRetry = true, beforeFirstAttempt = ::starts)
+            val handled = handling.handle(
+                entry,
+                lane,
+                parkedRetry = true,
+                beforeFirstAttempt = ::starts,
+                awaitCommands = awaitsOf(entry),
+            )
             if (handled.isSuccess) {
                 hops.signal(entry, handled)
             }
@@ -338,6 +378,7 @@ internal class ParkedRetryRun(
             return null
         }
         pass.revision = current.revision
+        pass.retries = current.retries
         if (named == null && (from !== item.parked || parkedSince(current, item.parked))) pass.parked = current
         pass.startOrdinal = source.ordinalOf(pass.parked)
         pass.skipped = current.skipped.takeIf { current.partition == pass.parked.partition }

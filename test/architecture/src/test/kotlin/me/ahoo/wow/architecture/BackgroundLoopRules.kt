@@ -70,8 +70,6 @@ object BackgroundLoopRules {
         ("$RUNTIME/wait/WaitRegistry.kt" to "register") to "a compare-and-set retried until the wait is registered",
         ("$RUNTIME/wait/WaitCoordinator.kt" to "join") to "a stop's wait until no execution is left",
         ("$RUNTIME/admission/CommandGateway.kt" to "close") to "a close's drain, under its timeout",
-        ("$RUNTIME/node/DerivingPark.kt" to "placed") to
-            "a compare-and-set retried until the ledger takes the park or keeps it",
         ("$RUNTIME/schedule/ScheduleJobRuntime.kt" to "send") to "one command sent again until it settles",
         ("$RUNTIME/access/PacedWalk.kt" to "paced") to
             "one stamp or look of a walk tried again while the store refuses it",

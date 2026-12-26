@@ -142,13 +142,16 @@ internal class DerivedCommands(
      * Executes every one of [commands], derived by an execution of the [acting] tenant (its commit's, its receipt's or
      * its job instance's), with [wait] when the saga's hop is waited for; returns the ids of those it executed, in the
      * order they were derived, those that were rejected and those of its own context it committed. A command to another
-     * context is sent with the [replyTo] its receipt goes to, if any.
+     * context is sent with the [replyTo] its receipt goes to, if any; [awaits], when given, is told the ids of those
+     * before any is sent, as a receipt may come before the send returns. What it throws fails the handling, and none of
+     * them is sent.
      */
     suspend fun execute(
         commands: List<Command<*>>,
         acting: String,
         wait: WaitContext?,
         replyTo: (Command<*>) -> ReplyTo? = { null },
+        awaits: (suspend (Set<String>) -> Unit)? = null,
     ): Executed {
         // The kernel derives each command in its chain: it carries the causation of the commit it answers.
         val derived = commands.map { withDecidedAt(addressed(it)) }
@@ -157,7 +160,7 @@ internal class DerivedCommands(
         coroutineScope {
             if (remote.isNotEmpty()) {
                 launch {
-                    send(remote.map { derived[it] }, acting, wait, replyTo)
+                    send(remote.map { derived[it] }, acting, wait, replyTo, awaits)
                     remote.forEach { outcomes[it] = Outcome(derived[it].id) }
                 }
             }
@@ -357,13 +360,15 @@ internal class DerivedCommands(
 
     /**
      * Sends [commands], to aggregates of other contexts, derived for the [acting] tenant, to their command topics and
-     * waits for the broker: each target decides the tenant of its own type from it.
+     * waits for the broker: each target decides the tenant of its own type from it. [awaits] is told of them first
+     * ([execute]), once they are known to go.
      */
     private suspend fun send(
         commands: List<Command<*>>,
         acting: String,
         wait: WaitContext?,
         replyTo: (Command<*>) -> ReplyTo?,
+        awaits: (suspend (Set<String>) -> Unit)? = null,
     ) {
         commands.forEach { command ->
             check(command.ref.type.context !in contexts) {
@@ -375,6 +380,7 @@ internal class DerivedCommands(
             "A saga derived ${command.id} for ${command.ref}, of the context ${command.ref.type.context}: a command " +
                 "across contexts goes through the command topic, and this node has no command transport."
         }
+        awaits?.invoke(commands.mapTo(LinkedHashSet()) { it.id })
         sender.sendAll(commands.map { it to replyTo(it) }, wait, acting)
     }
 

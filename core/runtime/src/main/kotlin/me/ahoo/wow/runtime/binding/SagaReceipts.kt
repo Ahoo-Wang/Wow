@@ -129,13 +129,19 @@ internal class SagaReceipts(
      * Where the receipts of a command the saga [handler] derived in the execution [executionOf] gives it go, when
      * another context rejects or commits it: back to the saga, always for its rejection, which goes to the saga's
      * `@OnRejected` handler of the command's class or parks the saga's aggregate when it has none, as a rejection
-     * within the context does; for its commit only when the saga has an `@OnCommitted` handler for that class.
+     * within the context does; for its commit when [awaited] (a parking of the saga's aggregate waits for the
+     * commands' receipts, [me.ahoo.wow.runtime.subscription.SubscribedEntry.awaitCommands]) or when the saga has an
+     * `@OnCommitted` handler for that class.
      */
     fun replyTo(
         handler: ProcessorBinding<*>,
+        awaited: Boolean = false,
         executionOf: (Command<*>) -> ExecutionId,
     ): (Command<*>) -> ReplyTo? = { command ->
-        replyTo(executionOf(command), committed = handler.committedHandlerOf(command.body.javaClass) != null)
+        replyTo(
+            executionOf(command),
+            committed = awaited || handler.committedHandlerOf(command.body.javaClass) != null,
+        )
     }
 
     /**

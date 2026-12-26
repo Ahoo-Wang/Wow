@@ -34,6 +34,7 @@ import me.ahoo.wow.spi.redacted
 import me.ahoo.wow.spi.subscription.FailureClass
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import java.time.Clock
+import kotlin.time.Duration.Companion.days
 
 /**
  * What a [SubscriptionWorker] writes to the ledger: the park of an aggregate whose handler failed ([park]), and, when a
@@ -191,6 +192,31 @@ internal class ParkWrites(
         parkingId == parked.parkingId && retries == parked.retries + 1 && lastRetryAt == at
 
     /**
+     * Has [parked] await the receipts of [commands] ([ParkedAggregates.awaitCommands]), which a retry of its execution
+     * at [version] is about to send to other contexts, [retries] automatic retries made. Returns the entry that awaits
+     * them, stored now or by an earlier try whose answer was lost; null when the parking is not this retry's any more,
+     * parked anew, re-homed or resolved meanwhile: what stands instead is left as it is.
+     *
+     * A write that fails is thrown, before anything is sent: it fails the handling, which is then tried again as after
+     * any failure of what the handler depends on.
+     */
+    suspend fun awaitCommands(
+        parked: ParkedAggregate,
+        version: Int,
+        retries: Int,
+        automatic: Boolean,
+        commands: Set<String>,
+    ): ParkedAggregate? {
+        val token = parked.tokenInPartition
+        return when (val outcome = entries.awaitCommands(token, version, retries, automatic, commands)) {
+            is Parking.Changed -> outcome.after
+            // Of the parking itself, it says that the commands are awaited already.
+            is Parking.Refused -> outcome.held.takeIf { token.matches(it) }
+            Parking.Absent -> null
+        }
+    }
+
+    /**
      * Parks [parked]'s aggregate again from there, for its reason: this worker holds it back by [parked], and the ledger
      * parks it no more ([holds]), resolved behind the worker (#10760). Mints a fresh `parkingId`, starts automatic
      * retries anew, and drops any request left for the resolved parking. Returns the entry stored; null when another
@@ -207,6 +233,9 @@ internal class ParkWrites(
             request = null,
             unknownRequest = null,
             nextAttemptAt = null,
+            // As read when the retry was queued: the ledger's own entry says what is skipped and awaited by now.
+            skipped = null,
+            awaited = null,
             revision = 0,
         )
         val stored = if (once) {
@@ -386,8 +415,10 @@ internal class ParkWrites(
      * one read before the source was last read (null for any): an entry may be held back behind it since ([holds]).
      *
      * What was skipped of the aggregate before stays in the ledger ([ParkedAggregates.handOver]): a restart below it
-     * still passes over it (#10763). [removed] is told the parking that ended, as the ledger held it, when one did.
-     * Retried until the ledger answers: a retry that ended with the write's failure would handle everything again.
+     * still passes over it (#10763). So does what the retry awaits the receipts of, for [AWAIT_TTL_MS] at most: the
+     * rejection of one of them then goes on with the retries made ([ParkedAggregates.takeOverRejection]). [removed] is
+     * told the parking that ended, as the ledger held it, when one did. Retried until the ledger answers: a retry that
+     * ended with the write's failure would handle everything again.
      */
     suspend fun resolve(
         parked: ParkedAggregate,
@@ -395,8 +426,7 @@ internal class ParkWrites(
         removed: (ParkedAggregate) -> Unit,
     ): ParkedAggregate? = retryForever(readRetry, { "resolve ${parked.ref} for $subscription" }) {
         val token = parked.tokenInPartition.let { if (revision != null) it.atRevision(revision) else it }
-        // No retry awaits receipts, so nothing it leaves has a time to wait for them until.
-        when (val outcome = entries.handOver(token, expiresAt = clock.millis())) {
+        when (val outcome = entries.handOver(token, expiresAt = clock.millis() + AWAIT_TTL_MS)) {
             is Parking.Changed -> {
                 outcome.before?.let(removed)
                 null
@@ -422,7 +452,14 @@ internal class ParkWrites(
         }
     }
 
-    private companion object {
+    companion object {
+        /**
+         * How long an entry whose parking ended waits for the receipts of what its last retry sent to other contexts.
+         * A target answers once it reads the command, so one silent for this long is not expected to answer any more; a
+         * rejection that comes later still parks the aggregate, its retries counted anew.
+         */
+        val AWAIT_TTL_MS: Long = 7.days.inWholeMilliseconds
+
         /** Named as before the rename, so that the lines a retry writes keep their log category. */
         private val logger = KotlinLogging.logger("me.ahoo.wow.runtime.subscription.RetryWrites")
     }

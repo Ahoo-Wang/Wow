@@ -203,10 +203,11 @@ class CrossContextParkedRetryTest : CommandIntakeFixtures() {
             stock.decided.distinct().assert().hasSize(1)
             notices.map { it.kind }.assert().containsExactly(ParkedNotice.Kind.PARKED, ParkedNotice.Kind.EXHAUSTED)
 
-            // An operator can still retry manually (still rejected -> stays exhausted, no duplicate EXHAUSTED notice).
+            // An operator can still retry manually: still rejected, it stays exhausted, the retry counted as none of the
+            // automatic ones, with no second EXHAUSTED notice.
             sales.parked.retry(SAGA_SUBSCRIPTION, order).assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
             eventually { stock.decided.size == 4 && ledger.parked(SAGA_SUBSCRIPTION, order) != null }
-            ledger.parked(SAGA_SUBSCRIPTION, order)!!.retries.assert().isEqualTo(3)
+            ledger.parked(SAGA_SUBSCRIPTION, order)!!.retries.assert().isEqualTo(2)
             notices.filter { it.kind == ParkedNotice.Kind.EXHAUSTED }.assert().hasSize(1)
 
             // An operator can skip the parked entry on the deriving subscription.
@@ -302,7 +303,8 @@ class CrossContextParkedRetryTest : CommandIntakeFixtures() {
             releaseV2.complete(Unit)
             retryCall.await().assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
             eventually { ledger.parked(SAGA_SUBSCRIPTION, order) != null }
-            ledger.parked(SAGA_SUBSCRIPTION, order)!!.retries.assert().isEqualTo(1)
+            // An operator's retry is none of the automatic ones.
+            ledger.parked(SAGA_SUBSCRIPTION, order)!!.retries.assert().isEqualTo(0)
         }
 
     /** A saga whose `@OnRejected` derives another cross-context reservation that is rejected in turn. */

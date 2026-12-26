@@ -69,11 +69,10 @@ import java.time.Instant
  * manual run is in. A claim that lapsed is never taken over, its slot perhaps still being sent; and under its claim a
  * run calls no handler while the claimed slot's tick may still be on its way (a send of it failed or ended unknown),
  * nor until every subscription bound to the job, on any node, has handled the instance's last tick ([PriorTicks]):
- * each answers [TriggerStatus.IN_PROGRESS], nothing run. So a manual run and a tick do not run
- * the job's handlers on one instance at once, unless a node loses its lease or its claim without stopping (a pause, or
- * its lease store out of reach). A run whose claim is
- * found held by another (its node paused, or clocks apart, for longer than two thirds of the claim) stops where it
- * stands and answers [TriggerStatus.FAILED]: the regular tick may run the slot.
+ * each answers [TriggerStatus.IN_PROGRESS], nothing run. So a manual run and a tick do not run the job's handlers on
+ * one instance at once, unless a node loses its lease or its claim without stopping (a pause, or its lease store out
+ * of reach). A run whose claim is found held by another (its node paused, or clocks apart, for longer than two
+ * thirds of the claim) stops where it stands and answers [TriggerStatus.FAILED]: the regular tick may run the slot.
  *
  * A full run of a slot that is due (no `now`, no filter, and a PENDING tick timer whose `slotDueAt <= realNow`) runs
  * as the slot's own tick (#8995, #9026): it commits `wow.schedule.TickJob` under the slot's own request id

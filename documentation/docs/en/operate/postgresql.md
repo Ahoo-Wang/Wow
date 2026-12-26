@@ -46,7 +46,7 @@ The stores create their tables on first use. Names derive from the context and t
 | `wow_timer_aggregate` | Which timer tables each context has; the due read unions them in one statement |
 | `wow_checkpoint`, `wow_lease`, `wow_lease_member` | Where each subscription stands, per incarnation of a topic it reads, and which node owns which partition |
 | `wow_database_life` | One row that names the time since PostgreSQL last recovered from a crash. The table is `UNLOGGED`, so a crash empties it; it is there only where a context's snapshots are [covered](#covered-snapshots) |
-| `wow_failure_ledger` | The parked aggregates |
+| `wow_failure_ledger` | The parked aggregates. A row whose `parked` is false parks nothing: it only keeps the versions an operator skipped, or the receipts a retry still waits for |
 | `wow_reservation__<context>__<aggregate>` | The unique keys aggregates of one type reserved: one row per (tenant, namespace, `key_digest`), whose `reservation` is a JSON text: `conf` the aggregate whose commit holds the key, `holds` the attempts that have it pending; [the key itself is not stored](../guide/unique-keys#what-is-stored-of-a-key) |
 | `wow_format` | The format version of each structure |
 

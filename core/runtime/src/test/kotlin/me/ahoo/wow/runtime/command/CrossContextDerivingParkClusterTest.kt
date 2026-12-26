@@ -243,7 +243,8 @@ class CrossContextDerivingParkClusterTest : CommandIntakeFixtures() {
             outcome.assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
             eventually { parked(order) != null }
             parked(order)!!.fromVersion.assert().isEqualTo(1)
-            parked(order)!!.retries.assert().isEqualTo(1)
+            // An operator's retry is none of the automatic ones.
+            parked(order)!!.retries.assert().isEqualTo(0)
         }
 
     /** #8834: the other node reads the rejection while the retry walks; the retry's resolve leaves its park. */
