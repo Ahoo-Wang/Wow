@@ -245,14 +245,10 @@ internal class ClickHouseRelationReader(
     }
 
     private suspend fun readDatasetTable(): ClickHouseTable {
-        val lookup = executor.lookupTable(storage.database, storage.table)
-        val table = (lookup as? ObjectLookup.Present)?.value?.takeIf { it.columns.isNotEmpty() }
-            ?: throw if (lookup == ObjectLookup.Absent) {
-                missingTableFailure(storage.database, storage.table, lineage?.type)
-            } else {
-                // Hidden or GRANT SHOW TABLES alone (listed in system.tables with 0 columns in system.columns).
-                unreadableFailure(storage.database, storage.table)
-            }
+        val table = lookupTableOrHidden(storage.database, storage.table, lineage?.type)
+            ?.takeIf { it.columns.isNotEmpty() }
+            // Hidden or GRANT SHOW TABLES alone (listed in system.tables with 0 columns in system.columns).
+            ?: throw unreadableFailure(storage.database, storage.table)
         if (lineage != null) {
             guard.checkBackingTables(
                 dataset.name,
@@ -272,11 +268,8 @@ internal class ClickHouseRelationReader(
         val stateTable = if (binding.targetsState(storage.database, storage.table)) {
             datasetTable
         } else {
-            when (val lookup = executor.lookupTable(db, stateName)) {
-                is ObjectLookup.Present -> lookup.value
-                ObjectLookup.Absent -> throw missingTableFailure(db, stateName, binding.aggregate)
-                ObjectLookup.Hidden -> return hiddenAccessState(binding, datasetTable, confirmedPresent = false)
-            }
+            lookupTableOrHidden(db, stateName, binding.aggregate)
+                ?: return hiddenAccessState(binding, datasetTable, confirmedPresent = false)
         }
         stateTable.finalProblem()?.let { reason ->
             throw finalFailure(
@@ -307,14 +300,32 @@ internal class ClickHouseRelationReader(
         }
     }
 
-    private suspend fun missingTableFailure(
+    /**
+     * Looks up [database].[table], returning `null` when [ObjectLookup.Hidden] (grant-denied). When the initial lookup
+     * returns [ObjectLookup.Absent] and [ClickHouseSinkTableGuard.isSinkRemoved] is `true` for [aggregate], re-probes
+     * ClickHouse once so a cold-start `prepare()` + checkpoint commit racing the initial probe heals instead of
+     * raising a spurious `409` `sinkTableRemoved`.
+     */
+    private suspend fun lookupTableOrHidden(
         database: String,
         table: String,
         aggregate: AggregateType?,
-    ): Exception = if (aggregate != null && guard.isSinkRemoved(aggregate)) {
-        QueryDatasetUnavailableException.sinkTableRemoved(dataset.name, database, listOf(table))
-    } else {
-        ClickHouseTableMissingException(database, table)
+    ): ClickHouseTable? {
+        val resolved = when (val initial = executor.lookupTable(database, table)) {
+            ObjectLookup.Absent -> {
+                if (aggregate == null || !guard.isSinkRemoved(aggregate)) {
+                    throw ClickHouseTableMissingException(database, table)
+                }
+                executor.lookupTable(database, table)
+            }
+            else -> initial
+        }
+        return when (resolved) {
+            is ObjectLookup.Present -> resolved.value
+            ObjectLookup.Hidden -> null
+            ObjectLookup.Absent ->
+                throw QueryDatasetUnavailableException.sinkTableRemoved(dataset.name, database, listOf(table))
+        }
     }
 
     private fun unreadableFailure(database: String, table: String): QueryDatasetUnavailableException =

@@ -72,7 +72,13 @@ internal class ClickHouseSinkTableGuard(
         }
         val missing = missingAlways + missingHistory
         if (missing.isNotEmpty() && isSinkRemoved(type)) {
-            throw QueryDatasetUnavailableException.sinkTableRemoved(dataset, database, missing)
+            // Re-probe after isSinkRemoved (advanced local checkpoint, or a query-only node without a local Sink
+            // processor): on a Sink node, backing objects are created before checkpoints advance, so a cold-start
+            // probe that raced prepare() + checkpoint commit heals here.
+            val confirmedMissing = missing.filterNot { executor.tableExists(database, it) }
+            if (confirmedMissing.isNotEmpty()) {
+                throw QueryDatasetUnavailableException.sinkTableRemoved(dataset, database, confirmedMissing)
+            }
         }
     }
 }
