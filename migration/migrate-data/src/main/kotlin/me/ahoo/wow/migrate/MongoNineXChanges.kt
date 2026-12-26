@@ -55,19 +55,20 @@ private val UNTIMED: Bson = Filters.or(
  * The streams [commitRange] can pass over ([NineXEventSource.unplaced]): those [UNTIMED], and those whose id is no text,
  * which no id of a position is compared with.
  */
-internal val UNPLACED: Bson = Filters.or(UNTIMED, Filters.not(Filters.gte(ID, "")))
+internal val UNPLACED: Bson = Filters.or(UNTIMED, NO_TEXT_ID)
 
 /**
  * [document], a 9.x stream or a part of one, as JSON. An id that is no text, but for the one mongosh gives, or a value
  * that has no JSON is refused by the stream's name.
  */
-internal fun nodeOf(document: Document): JsonNode {
-    val stream = "9.x stream ${textOf(document[ID], ID, "A 9.x stream", allowObjectId = true)}"
-    return try {
-        NineXBson.toNode(document)
-    } catch (unsupported: MigrationException) {
-        throw MigrationException("$stream: ${unsupported.message}")
-    }
+internal fun nodeOf(document: Document): JsonNode =
+    nodeOf(document, "9.x stream ${textOf(document[ID], ID, "A 9.x stream", allowObjectId = true)}")
+
+/** [value] as JSON; a BSON type without JSON is refused naming [subject]. */
+internal fun nodeOf(value: Any?, subject: String): JsonNode = try {
+    NineXBson.toNode(value)
+} catch (unsupported: MigrationException) {
+    throw MigrationException("$subject: ${unsupported.message}")
 }
 
 /**
@@ -90,7 +91,7 @@ private fun textOf(value: Any?, field: String, subject: String, allowObjectId: B
  * it: an id that is no text, or none at all, is the empty one, and one mongosh made is its hexadecimal text.
  */
 internal fun butOf(excluded: Set<String>, field: String = AGGREGATE_ID): Bson {
-    val ids = excluded + excluded.filter(ObjectId::isValid).map(::ObjectId)
+    val ids = excluded + excluded.mapNotNull(String::objectIdOrNull)
     return when {
         excluded.isEmpty() -> Filters.empty()
         "" in excluded -> Filters.and(

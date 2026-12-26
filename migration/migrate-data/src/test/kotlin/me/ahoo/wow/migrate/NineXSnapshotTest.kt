@@ -20,6 +20,8 @@ import org.bson.Document
 import org.bson.types.Decimal128
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.math.BigDecimal
 
 class NineXSnapshotTest {
@@ -121,5 +123,36 @@ class NineXSnapshotTest {
             NineXSnapshot.parse("""{"_id":"o-1",${whole.replace("{}", "null")}}""")
         }.message!!.assert().contains("no state")
         assertThrows<IllegalArgumentException> { NineXSnapshot.parse("[]") }
+    }
+
+    /** #10589: a tenant, owner or space that is no text is refused by name instead of read as none. */
+    @ParameterizedTest
+    @ValueSource(strings = ["tenantId", "ownerId", "spaceId"])
+    fun `a snapshot whose tenant, owner or space is no text is refused by its name`(field: String) {
+        fun snapshot(value: String) =
+            """{"_id":"o-1","contextName":"c","aggregateName":"a","$field":$value,"version":2,"state":{}}"""
+        listOf("7", "true", """{"a":1}""", "[1]").forEach { value ->
+            assertThrows<MigrationException> { NineXSnapshot.parse(snapshot(value)) }.message.assert().isEqualTo(
+                "9.x snapshot o-1 has $field $value, which is no text, as 9.x writes it; correct it in the 9.x " +
+                    "store, or exclude the instance.",
+            )
+        }
+        // Null still reads as absent.
+        NineXSnapshot.parse(snapshot("null")).aggregateId.id.assert().isEqualTo("o-1")
+        // Non-text _id and non-boolean deleted are also refused by name.
+        assertThrows<MigrationException> {
+            NineXSnapshot.parse("""{"_id":5,"contextName":"c","aggregateName":"a","version":2,"state":{}}""")
+        }.message.assert().isEqualTo(
+            "A 9.x snapshot has _id 5, which is no text, as 9.x writes it; correct it in the 9.x store, or exclude " +
+                "the instance.",
+        )
+        assertThrows<MigrationException> {
+            NineXSnapshot.parse(
+                """{"_id":"o-1","contextName":"c","aggregateName":"a","version":2,"deleted":"yes","state":{}}""",
+            )
+        }.message.assert().isEqualTo(
+            "9.x snapshot o-1 has deleted \"yes\", which is no boolean, as 9.x writes it; correct it in the 9.x " +
+                "store, or exclude the instance.",
+        )
     }
 }

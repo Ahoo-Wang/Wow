@@ -27,6 +27,7 @@ import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.tck.containers.WowContainers
 import org.bson.Document
 import org.bson.types.Decimal128
+import org.bson.types.ObjectId
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
@@ -188,6 +189,85 @@ class NineXExportTest {
                 WowJson.mapper.readTree(written.body)
             ).assert().isTrue()
         }
+    }
+
+    /** #10589: count uses butOf so excluding the empty id excludes missing, null and non-text aggregate ids. */
+    @Test
+    fun `count excludes streams without a text aggregateId when the empty id is excluded, and ObjectId by hex`() {
+        val collection = nineX.getCollection("order_event_stream")
+        val base = checkNotNull(collection.find(Document("_id", "0VY3Gwb94OmV00H")).first())
+        val oid = ObjectId("65f0c0c0c0c0c0c0c0c0c0c0")
+        collection.insertOne(Document(base).append("_id", "absent-id").apply { remove("aggregateId") })
+        collection.insertOne(Document(base).append("_id", "null-id").append("aggregateId", null).append("version", 2))
+        collection.insertOne(Document(base).append("_id", "int-id").append("aggregateId", 5))
+        collection.insertOne(Document(base).append("_id", "oid-id").append("aggregateId", oid))
+
+        val target = MongoNineXEventTarget(nineX)
+        val order = NineXExample.stream("order-stream-v1.json").aggregate
+        target.count(order, emptySet()).assert().isEqualTo(8)
+        target.count(order, setOf("")).assert().isEqualTo(5)
+        target.count(order, setOf("", oid.toHexString().uppercase())).assert().isEqualTo(5)
+        target.count(order, setOf("", oid.toHexString())).assert().isEqualTo(4)
+    }
+
+    /** #10589: stored refuses non-text fields naming the stream, reads absent ones as empty, and keeps ObjectId commandId. */
+    @Test
+    fun `stored refuses non-text tenantId, commandId or array keys by stream name, and reads ObjectId commandId`() {
+        val collection = nineX.getCollection("order_event_stream")
+        val base = checkNotNull(collection.find(Document("_id", "0VY3Gwb94OmV00H")).first())
+        val order = NineXExample.stream("order-stream-v1.json").aggregate
+        val target = MongoNineXEventTarget(nineX)
+        val oid = ObjectId("65f0c0c0c0c0c0c0c0c0c0c0")
+
+        collection.insertOne(
+            Document(base).append("_id", "s-oid-cmd").append("aggregateId", "oid-cmd").append("commandId", oid),
+        )
+        target.stored(order, listOf(NineXStreamKey("oid-cmd", 1)))
+            .assert().isEqualTo(mapOf(NineXStreamKey("oid-cmd", 1) to NineXStoredStream("(0)", oid.toHexString())))
+
+        collection.insertOne(
+            Document(base).append("_id", "s-absent").append("aggregateId", "absent-fields").apply {
+                remove("tenantId")
+                remove("commandId")
+            },
+        )
+        target.stored(order, listOf(NineXStreamKey("absent-fields", 1)))
+            .assert().isEqualTo(mapOf(NineXStreamKey("absent-fields", 1) to NineXStoredStream("", "")))
+
+        collection.insertOne(
+            Document(base).append("_id", "s-bad-tenant").append("aggregateId", "bad-tenant").append("tenantId", 7),
+        )
+        assertThrows<MigrationException> {
+            target.stored(order, listOf(NineXStreamKey("bad-tenant", 1)))
+        }.message.assert().contains("9.x stream s-bad-tenant", "tenantId", "7", "no text")
+
+        collection.insertOne(
+            Document(base).append("_id", "s-oid-tenant").append("aggregateId", "oid-tenant").append("tenantId", oid),
+        )
+        assertThrows<MigrationException> {
+            target.stored(order, listOf(NineXStreamKey("oid-tenant", 1)))
+        }.message.assert().contains("9.x stream s-oid-tenant", "tenantId", "ObjectId", "no text")
+
+        collection.insertOne(
+            Document(base).append("_id", "s-bad-cmd").append("aggregateId", "bad-cmd").append("commandId", 7),
+        )
+        assertThrows<MigrationException> {
+            target.stored(order, listOf(NineXStreamKey("bad-cmd", 1)))
+        }.message.assert().contains("9.x stream s-bad-cmd", "commandId", "7", "no text")
+
+        collection.insertOne(
+            Document(base).append("_id", "s-arr-ver").append("aggregateId", "arr-ver").append("version", listOf(1)),
+        )
+        assertThrows<MigrationException> {
+            target.stored(order, listOf(NineXStreamKey("arr-ver", 1)))
+        }.message.assert().contains("9.x stream s-arr-ver", "version")
+
+        collection.insertOne(
+            Document(base).append("_id", "s-arr-id").append("aggregateId", listOf("arr-id")).append("version", 1),
+        )
+        assertThrows<MigrationException> {
+            target.stored(order, listOf(NineXStreamKey("arr-id", 1)))
+        }.message.assert().contains("9.x stream s-arr-id", "aggregateId", "no text")
     }
 
     private companion object {

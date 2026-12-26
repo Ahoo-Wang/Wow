@@ -181,18 +181,19 @@ internal data class NineXStream(
         /** The revision of a 9.x event declared without one (9.x `DEFAULT_REVISION`). */
         const val DEFAULT_REVISION: String = "0.0.1"
 
-        /** The headers, a number or a boolean as its text; one without a text is refused, by its name and type alone. */
-        private fun headerOf(node: JsonNode, subject: String): Map<String, String> =
-            node.get("header")?.properties()?.associate { (key, value) ->
+        /** The headers, a number or a boolean as its text; a non-object header or non-scalar value is refused. */
+        private fun headerOf(node: JsonNode, subject: String): Map<String, String> {
+            val header = node.get("header")?.takeUnless { it.isNull } ?: return emptyMap()
+            if (!header.isObject) {
+                throw noText(subject, "header", "(${header.nodeType})", kind = "object")
+            }
+            return header.properties().associate { (key, value) ->
                 if (value.isContainer) throw noText(subject, "header $key", "(${value.nodeType})")
                 key to value.asString()
-            }.orEmpty()
+            }
+        }
 
         private fun JsonNode.textOf(field: String): String? = get(field)?.takeIf { it.isString }?.asString()
-
-        /** The text at [field] of what [subject] names; null for none, or a null. */
-        private fun JsonNode.optionalText(field: String, subject: String): String? =
-            textOf(field) ?: get(field)?.takeUnless { it.isNull }?.let { throw noText(subject, field, "$it") }
 
         private fun JsonNode.requiredText(field: String): String = textOf(field)?.takeIf { it.isNotBlank() }
             ?: throw MigrationException("9.x stream ${textOf("_id") ?: textOf("id")} has no $field.")
@@ -284,11 +285,23 @@ internal object NineXHeaders {
     }
 }
 
-/** The refusal of [field], [shown] as its value, which 9.x writes as a text, in what [subject] names. */
-internal fun noText(subject: String, field: String, shown: String): MigrationException = MigrationException(
-    "$subject has $field $shown, which is no text, as 9.x writes it; correct it in the 9.x store, or exclude the " +
-        "instance.",
-)
+/** The text at [field] of what [subject] names; null for none, or a null. */
+internal fun JsonNode.optionalText(field: String, subject: String): String? =
+    get(field)?.takeIf { it.isString }?.asString()
+        ?: get(field)?.takeUnless { it.isNull }?.let { throw noText(subject, field, "$it") }
+
+/** The boolean at [field] of what [subject] names; false for none, or a null. */
+internal fun JsonNode.optionalBoolean(field: String, subject: String): Boolean {
+    val value = get(field)?.takeUnless { it.isNull } ?: return false
+    return if (value.isBoolean) value.booleanValue() else throw noText(subject, field, "$value", kind = "boolean")
+}
+
+/** The refusal of [field], [shown] as its value, which 9.x writes as a [kind], in what [subject] names. */
+internal fun noText(subject: String, field: String, shown: String, kind: String = "text"): MigrationException =
+    MigrationException(
+        "$subject has $field $shown, which is no $kind, as 9.x writes it; correct it in the 9.x store, or exclude " +
+            "the instance.",
+    )
 
 /** The migration cannot go on: a mapping, a stream or the target is not what the import needs. */
 internal class MigrationException(message: String) : IllegalStateException(message)

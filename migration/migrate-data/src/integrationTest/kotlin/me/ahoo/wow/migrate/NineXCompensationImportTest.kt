@@ -45,7 +45,11 @@ import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.tck.containers.WowContainers
+import org.bson.BsonTimestamp
+import org.bson.Document
+import org.bson.types.ObjectId
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
@@ -119,6 +123,65 @@ class NineXCompensationImportTest {
         run("check", "--config", config.toString()).assert().describedAs(printed).isEqualTo(MigrateData.FAILED)
         printed.assert().contains("Conversion check passed: every 9.x stream converts.")
             .contains("FAILED 9.x execution 0VYC0mp1nA0002 has no retryState.retryAt.")
+    }
+
+    /** #10589: an execution holding a BSON type without JSON (a Timestamp) ends check, import and compare by its id. */
+    @Test
+    fun `an unresolved execution whose state holds a Timestamp ends the check by its name`() {
+        val executions = compensation.getCollection("execution_failed_snapshot")
+        val config = config("""{ "type": "mongo", "uri": "${WowContainers.mongoUrl}", "database": "$TARGET" }""")
+        // Import cleanly first so compare can also be exercised once the Timestamp is written.
+        run("import", "--config", config.toString()).assert().describedAs(printed).isEqualTo(MigrateData.OK)
+
+        executions.updateOne(Filters.eq("_id", "0VYC0mp1nA0002"), Updates.set("state.extra", BsonTimestamp(1, 1)))
+        listOf(listOf("check"), listOf("import", "--restart"), listOf("compare")).forEach { command ->
+            output.reset()
+            run(*command.toTypedArray(), "--config", config.toString()).assert().describedAs(printed)
+                .isEqualTo(MigrateData.FAILED)
+            printed.assert().contains("FAILED 9.x execution 0VYC0mp1nA0002: Unsupported BSON value of type ")
+        }
+        assertThrows<MigrationException> {
+            MongoNineXCompensationSource(compensation).execution("0VYC0mp1nA0002")
+        }.message.assert().startsWith("9.x execution 0VYC0mp1nA0002: Unsupported BSON value of type ")
+    }
+
+    /** #10589: inventory refuses missing, blank or non-text group fields naming the execution instead of getString(). */
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "function.contextName", "function.processorName", "function.name",
+            "eventId.aggregateId.contextName", "eventId.aggregateId.aggregateName",
+        ],
+    )
+    fun `compensation inventory refuses a non-text or blank group field naming the execution`(field: String) {
+        val executions = compensation.getCollection("execution_failed_snapshot")
+        listOf<Any?>(7, "", null, listOf("a")).forEach { bad ->
+            executions.updateOne(Filters.eq("_id", "0VYC0mp1nA0002"), Updates.set("state.$field", bad))
+            assertThrows<MigrationException> { MongoNineXCompensationSource(compensation).inventory() }.message.assert()
+                .isEqualTo("9.x execution 0VYC0mp1nA0002 has no text at $field.")
+        }
+        executions.updateOne(Filters.eq("_id", "0VYC0mp1nA0002"), Updates.unset("state.$field"))
+        assertThrows<MigrationException> { MongoNineXCompensationSource(compensation).inventory() }.message.assert()
+            .isEqualTo("9.x execution 0VYC0mp1nA0002 has no text at $field.")
+    }
+
+    @Test
+    fun `compensation inventory refuses a missing parent object naming the execution`() {
+        val executions = compensation.getCollection("execution_failed_snapshot")
+        executions.updateOne(Filters.eq("_id", "0VYC0mp1nA0002"), Updates.unset("state.function"))
+        assertThrows<MigrationException> { MongoNineXCompensationSource(compensation).inventory() }.message.assert()
+            .isEqualTo("9.x execution 0VYC0mp1nA0002 has no text at function.contextName.")
+    }
+
+    /** #10589: an execution whose _id is an ObjectId is refused rather than imported and then lost on compare. */
+    @Test
+    fun `an execution whose _id is no text is refused on unresolved read`() {
+        val executions = compensation.getCollection("execution_failed_snapshot")
+        val copy = checkNotNull(executions.find(Filters.eq("_id", "0VYC0mp1nA0002")).first())
+        val oid = ObjectId("65f0c0c0c0c0c0c0c0c0c0c0")
+        executions.insertOne(Document(copy).append("_id", oid))
+        assertThrows<MigrationException> { MongoNineXCompensationSource(compensation).unresolved(null, 1) }
+            .message.assert().contains("9.x execution", oid.toHexString(), "ObjectId", "no text")
     }
 
     /** #10623: a 9.x before v8.9.8 stored whatever retry spec it was sent. */

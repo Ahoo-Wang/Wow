@@ -42,6 +42,7 @@ internal class MongoNineXInventory(private val database: MongoDatabase) {
         val collection = database.getCollection(collectionName)
         val events = collection.aggregate(
             listOf(
+                Aggregates.match(Filters.expr(Document("\$isArray", "\$$BODY"))),
                 Aggregates.unwind("\$$BODY"),
                 Document(
                     "\$group",
@@ -133,7 +134,10 @@ internal class MongoNineXInventory(private val database: MongoDatabase) {
             listOf(
                 Document(
                     "\$map",
-                    Document("input", "\$$BODY").append(
+                    Document(
+                        "input",
+                        Document("\$cond", listOf(Document("\$isArray", "\$$BODY"), "\$$BODY", emptyList<Any>())),
+                    ).append(
                         "in",
                         Document("name", "\$\$this.$EVENT_NAME").append("revision", "\$\$this.$EVENT_REVISION"),
                     ),
@@ -298,9 +302,16 @@ internal class MongoNineXInventory(private val database: MongoDatabase) {
             Filters.`in`(AGGREGATE_ID, null, AggregateRef.UNASSIGNED),
         )
 
-        /** A stream's headers as pairs, none when it records none: a field name with a dot is no path. */
-        private val HEADER_PAIRS: Document =
-            Document("\$objectToArray", Document("\$ifNull", listOf("\$$HEADER", Document())))
+        /** Whether a stream's `header` is a document, or absent/null (as opposed to a stray scalar or array). */
+        private val HEADER_OBJECT: Document = Document("\$eq", listOf(Document("\$type", "\$$HEADER"), "object"))
+        private val HEADER_ABSENT: Document =
+            Document("\$in", listOf(Document("\$type", "\$$HEADER"), listOf("null", "missing", "undefined")))
+
+        /** A stream's headers as pairs, none when it records no document: a field name with a dot is no path. */
+        private val HEADER_PAIRS: Document = Document(
+            "\$objectToArray",
+            Document("\$cond", listOf(HEADER_OBJECT, "\$$HEADER", Document())),
+        )
 
         /** The names of a stream's headers, as it records them. */
         private val HEADERS_OF_STREAM: Document =
@@ -312,37 +323,46 @@ internal class MongoNineXInventory(private val database: MongoDatabase) {
 
         /**
          * A stream's command name, as [NineXStream.commandName] reads it: `upstream_name`, else an older 9.x's
-         * `upstream.name`, else its `command.name`; missing when it names none.
+         * `upstream.name`, else its `command.name`; missing or null when it names none; an empty document when
+         * `header` is neither a document nor absent/null/undefined so [commandName] skips it without counting it as
+         * lacking a command.
          */
         private val COMMAND_OF_STREAM: Document = Document(
-            "\$let",
-            Document(
-                "vars",
-                Document("pairs", HEADER_PAIRS),
-            ).append(
-                "in",
+            "\$cond",
+            listOf(
+                HEADER_OBJECT,
                 Document(
-                    "\$arrayElemAt",
-                    listOf(
+                    "\$let",
+                    Document(
+                        "vars",
+                        Document("pairs", HEADER_PAIRS),
+                    ).append(
+                        "in",
                         Document(
-                            "\$concatArrays",
-                            COMMAND_HEADERS.map { key ->
+                            "\$arrayElemAt",
+                            listOf(
                                 Document(
-                                    "\$map",
-                                    Document(
-                                        "input",
+                                    "\$concatArrays",
+                                    COMMAND_HEADERS.map { key ->
                                         Document(
-                                            "\$filter",
-                                            Document("input", "\$\$pairs")
-                                                .append("cond", Document("\$eq", listOf("\$\$this.k", key))),
-                                        ),
-                                    ).append("in", "\$\$this.v"),
-                                )
-                            },
+                                            "\$map",
+                                            Document(
+                                                "input",
+                                                Document(
+                                                    "\$filter",
+                                                    Document("input", "\$\$pairs")
+                                                        .append("cond", Document("\$eq", listOf("\$\$this.k", key))),
+                                                ),
+                                            ).append("in", "\$\$this.v"),
+                                        )
+                                    },
+                                ),
+                                0,
+                            ),
                         ),
-                        0,
                     ),
                 ),
+                Document("\$cond", listOf(HEADER_ABSENT, null, Document())),
             ),
         )
     }

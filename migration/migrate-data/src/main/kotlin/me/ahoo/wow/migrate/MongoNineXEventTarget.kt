@@ -63,10 +63,19 @@ internal class MongoNineXEventTarget(database: MongoDatabase) : NineXEventTarget
         )
         return collectionOf(aggregate).find(filter)
             .projection(Document(AGGREGATE_ID, 1).append(VERSION, 1).append(TENANT_ID, 1).append(COMMAND_ID, 1))
-            .associate { document ->
-                NineXStreamKey(document.getString(AGGREGATE_ID), (document.get(VERSION) as Number).toInt()) to
-                    NineXStoredStream(document.getString(TENANT_ID), document.getString(COMMAND_ID))
-            }
+            .associate(::storedOf)
+    }
+
+    private fun storedOf(document: Document): Pair<NineXStreamKey, NineXStoredStream> {
+        val subject = "9.x stream ${document[ID]}"
+        document.requireTextTenant(subject)
+        val node = nodeOf(document)
+        val aggregateId = node.optionalText(AGGREGATE_ID, subject)?.takeIf { it.isNotBlank() }
+            ?: throw MigrationException("$subject has no $AGGREGATE_ID.")
+        val version = node.requiredInt(VERSION, subject)
+        val tenantId = node.optionalText(TENANT_ID, subject).orEmpty()
+        val commandId = node.optionalText(COMMAND_ID, subject).orEmpty()
+        return NineXStreamKey(aggregateId, version) to NineXStoredStream(tenantId, commandId)
     }
 
     override fun insert(aggregate: NineXAggregate, streams: List<NineXStream>): Set<NineXStreamKey> {
@@ -119,16 +128,15 @@ internal class MongoNineXEventTarget(database: MongoDatabase) : NineXEventTarget
     override fun revisionsOf(aggregate: NineXAggregate, name: String): List<String> =
         bodyTypes.computeIfAbsent(aggregate, ::bodyTypesOf).keys.filter { it.name == name }.map { it.revision }
 
-    override fun count(aggregate: NineXAggregate, excluded: Set<String>): Long {
-        val context = Filters.eq(CONTEXT_NAME, aggregate.context)
-        val filter = if (excluded.isEmpty()) context else Filters.and(context, Filters.nin(AGGREGATE_ID, excluded))
-        return collectionOf(aggregate).countDocuments(filter)
-    }
+    override fun count(aggregate: NineXAggregate, excluded: Set<String>): Long = collectionOf(aggregate).countDocuments(
+        Filters.and(Filters.eq(CONTEXT_NAME, aggregate.context), butOf(excluded)),
+    )
 
     /** The `bodyType` 9.x last recorded for each event name and revision of [aggregate]. */
     private fun bodyTypesOf(aggregate: NineXAggregate): Map<NineXEventType, String> = collectionOf(aggregate).aggregate(
         listOf(
             Document("\$match", Document(CONTEXT_NAME, aggregate.context)),
+            Document("\$match", Document("\$expr", Document("\$isArray", "\$$BODY"))),
             Document("\$unwind", "\$$BODY"),
             Document(
                 "\$group",

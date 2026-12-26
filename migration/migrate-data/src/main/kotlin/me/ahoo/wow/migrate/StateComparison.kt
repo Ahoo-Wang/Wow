@@ -55,7 +55,7 @@ internal data class CompareOptions(
 
     /**
      * Whether the instance [id] is in the sample: by the hash of its tenant and id, so every run samples the same
-     * instances.
+     * instances. Unreadable 9.x snapshots are reported regardless of the sample.
      */
     fun sampled(id: NineXAggregateId): Boolean = sample == ALL || Math.floorMod(id.toString().hashCode(), ALL) < sample
 
@@ -260,7 +260,7 @@ internal class StateComparison(
     ): CompareCheckpoint {
         // An instance the map excludes has no V10 state to compare.
         val sampled = page.reads.filter {
-            !plan.excludes(target.plan.source, it.id.id) && options.sampled(it.id)
+            !plan.excludes(target.plan.source, it.id.id) && (it.snapshot.isFailure || options.sampled(it.id))
         }
         val outcomes = coroutineScope {
             sampled.map { read ->
@@ -285,10 +285,9 @@ internal class StateComparison(
     }
 
     /**
-     * The walk's page of [aggregate] after [after]: its next [CompareOptions.pageSize] 9.x snapshots. When one of them
-     * does not read, the same snapshots read one by one, by the ids of the snapshot collection alone
-     * ([NineXSnapshotSource.ids]), so that one that does not read fails alone ([compare]): each id once, as a snapshot
-     * is keyed by its id, and only ids after [after]'s.
+     * The walk's page of [aggregate] after [after]: its next [CompareOptions.pageSize] text 9.x snapshots (plus any
+     * non-text strays on the first page). When one fails to read, the page is read one by one via
+     * [NineXSnapshotSource.ids] (deduplicated by id, keeping [ids.last] as the cursor) so each bad snapshot fails alone.
      */
     private suspend fun pageAfter(aggregate: NineXAggregate, after: NineXAggregateId?): Page = try {
         val page = blocking { snapshots.snapshots(aggregate, after, options.pageSize) }
@@ -298,7 +297,7 @@ internal class StateComparison(
         if (ids.isEmpty()) {
             throw unreadable
         }
-        Page(ids.mapNotNull { read(aggregate, it) }, ids.last())
+        Page(ids.distinctBy { it.id }.mapNotNull { read(aggregate, it) }, ids.last())
     }
 
     /**
@@ -571,8 +570,8 @@ internal class StateComparison(
      */
     private suspend fun compare(target: Target, read: Read, stats: PhaseStats): List<FieldDifference>? {
         val snapshot = read.snapshot.getOrElse { unreadable ->
-            // Named by its aggregate id alone, which keys a 9.x snapshot: a comparison again reads it by that id.
-            report("FAILED the 9.x snapshot ${read.id.id} of ${target.plan.source}: ${reasonOf(unreadable)}")
+            val id = RefusedIds.nameOf(read.id.id)
+            report("FAILED the 9.x snapshot $id of ${target.plan.source}: ${reasonOf(unreadable)}")
             return null
         }
         // Named by its 9.x id until its V10 ref is built.

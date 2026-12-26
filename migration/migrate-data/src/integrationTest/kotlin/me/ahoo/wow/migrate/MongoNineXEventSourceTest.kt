@@ -19,9 +19,13 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.tck.containers.WowContainers
+import org.bson.BsonUndefined
 import org.bson.Document
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.Arguments
+import org.junit.jupiter.params.provider.MethodSource
 
 class MongoNineXEventSourceTest {
     private val order = NineXAggregate("example-service", "order")
@@ -361,5 +365,61 @@ class MongoNineXEventSourceTest {
         database.createCollection("unrelated")
         database.createCollection("unmapped${MongoNineXEventSource.SUFFIX}")
         source.identity(listOf(order, cart)).assert().isEqualTo(identity)
+    }
+
+    /**
+     * #10589: a stream whose `header` is no document or whose `body` is a value but no array does not end the
+     * inventory in a MongoCommandException; excluding its instance lets `check` pass even without a `defaultCommand`.
+     */
+    @ParameterizedTest(name = "{0} = {1}")
+    @MethodSource("unexpectedStreamFields")
+    fun `the inventory does not abort on a non-object header or non-array body, and excluding the instance passes`(
+        field: String,
+        value: Any,
+    ) {
+        val collection = database.getCollection("order${MongoNineXEventSource.SUFFIX}")
+        val broken = checkNotNull(collection.find(Document("_id", "0VY3Gwb94OmV00H")).first())
+            .let { Document(it) }
+            .append("_id", "bad-$field")
+            .append("aggregateId", "bad-order")
+            .append(field, value)
+        collection.insertOne(broken)
+
+        val inventory = source.inventory().first { it.aggregate == order }
+        inventory.streams.assert().isEqualTo(5)
+        inventory.streamsWithoutCommand.assert().isEqualTo(0)
+        MappingCheck(NineXExample.planExcluding("bad-order")).check(listOf(inventory)).passed.assert().isTrue()
+
+        // Without exclusion, reading the stream refuses it by its name.
+        assertThrows<MigrationException> {
+            source.streams(order, NineXAggregateId("bad-order", "(0)"), 1, 10)
+        }.message.assert().contains("9.x stream bad-$field")
+    }
+
+    @Test
+    fun `a stream whose header is BSON undefined still counts as recording no command`() {
+        val collection = database.getCollection("order${MongoNineXEventSource.SUFFIX}")
+        val undefined = checkNotNull(collection.find(Document("_id", "0VY3Gwb94OmV00H")).first())
+            .let { Document(it) }
+            .append("_id", "undef-header")
+            .append("aggregateId", "undef-order")
+            .append("header", BsonUndefined())
+        collection.insertOne(undefined)
+
+        val inventory = source.inventory().first { it.aggregate == order }
+        inventory.streamsWithoutCommand.assert().isEqualTo(1)
+        source.streams(order, NineXAggregateId("undef-order", "(0)"), 1, 1).single().header.assert().isEmpty()
+    }
+
+    companion object {
+        @JvmStatic
+        fun unexpectedStreamFields(): List<Arguments> = listOf(
+            Arguments.of("header", "create_order"),
+            Arguments.of("header", 7),
+            Arguments.of("header", listOf("a")),
+            Arguments.of("body", 7),
+            Arguments.of("body", "bad"),
+            Arguments.of("body", Document("name", "unmapped_event")),
+        )
     }
 }

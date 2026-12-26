@@ -18,12 +18,17 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.spi.json.WowJson
+import org.bson.BsonTimestamp
 import org.bson.Document
+import org.bson.types.Binary
 import org.bson.types.ObjectId
+import org.bson.types.Symbol
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.CsvSource
+import org.junit.jupiter.params.provider.MethodSource
 
 class MongoNineXSnapshotSourceTest {
     private val order = NineXAggregate("example-service", "order")
@@ -185,5 +190,189 @@ class MongoNineXSnapshotSourceTest {
 
         val paged = source.snapshots(order, after = null, limit = 10).single { it.aggregateId.id == "dbref-order" }
         WowJson.mapper.writeValueAsString(paged.state).assert().isEqualTo(stateJson)
+    }
+
+    /**
+     * #10589: a 9.x snapshot whose `_id` is no text (null, a number, or an ObjectId) is never passed over by
+     * `compare` — neither alone nor beside another unreadable snapshot, at pageSize 1 or 500, nor on a second round
+     * with an old `snapshotTime` — while valid snapshots are still compared.
+     */
+    @ParameterizedTest(name = "{0} (valid={3}, pageSize={4})")
+    @MethodSource("nonTextSnapshotIds")
+    fun `compare refuses an unexcluded snapshot whose _id is no text, on both rounds and any page size`(
+        label: String,
+        id: Any?,
+        expectedId: String,
+        valid: Boolean,
+        pageSize: Int,
+    ) {
+        val collection = database.getCollection("order${MongoNineXSnapshotSource.SUFFIX}")
+        val stray = Document("_id", id)
+            .append("contextName", order.context)
+            .append("aggregateName", order.name)
+            .append("tenantId", "(0)")
+            .append("version", if (valid) 4 else "4")
+            .append("snapshotTime", 1_000L)
+            .append("deleted", false)
+            .append("state", Document())
+        collection.insertOne(stray)
+        // Also insert an unrelated unreadable text snapshot when testing a valid stray so pageAfter falls back to ids().
+        if (valid) {
+            collection.insertOne(
+                Document("_id", "order-unreadable")
+                    .append("contextName", order.context)
+                    .append("aggregateName", order.name)
+                    .append("version", "4")
+                    .append("snapshotTime", 1_000L),
+            )
+        }
+        val streams = MongoNineXEventSource(database).also { it.ensureCommitTimeIndex(order) }
+        val log = InMemoryEventLog(4)
+        val checkpoints = InMemoryCheckpointRepository()
+        val models = MigrationModels(listOf(NineXExample.orderModel, NineXExample.cartModel))
+        val printed = mutableListOf<String>()
+        val comparison = StateComparison(
+            source,
+            streams,
+            NineXExample.plan,
+            models,
+            { log },
+            checkpoints,
+            CompareOptions(pageSize = pageSize),
+            { printed += it },
+        )
+        val reports = runBlocking {
+            EventStreamImporter(streams, NineXExample.plan, { log }, checkpoints).importAll(order)
+            List(2) { comparison.compare(order) }
+        }
+        reports.forEach { report ->
+            report.failed.assert().describedAs("$label: $printed").isEqualTo(if (valid) 2L else 1L)
+            report.differing.assert().describedAs("$label: $printed").isEqualTo(0L)
+        }
+        reports[0].compared.assert().describedAs("$label: $printed").isEqualTo(1L)
+        reports[1].changed.assert().describedAs("$label: $printed").isEqualTo(if (valid) 2L else 1L)
+        printed.count {
+            it.startsWith("FAILED the 9.x snapshot $expectedId of example-service.order:") && "which is no text" in it
+        }.assert().describedAs("$label: $printed").isEqualTo(2)
+    }
+
+    @Test
+    fun `an ObjectId snapshot sharing its hex with a text snapshot is still refused, and non-text tenant or BSON fails by name`() {
+        val hex = "65f0c0c0c0c0c0c0c0c0c0c0"
+        val collection = database.getCollection("order${MongoNineXSnapshotSource.SUFFIX}")
+        val valid = Document("_id", hex)
+            .append("contextName", order.context)
+            .append("aggregateName", order.name)
+            .append("tenantId", "(0)")
+            .append("version", 4)
+            .append("state", Document())
+        collection.insertOne(valid)
+        collection.insertOne(Document(valid).append("_id", ObjectId(hex)))
+        assertThrows<MigrationException> { source.snapshot(order, hex) }.message.assert()
+            .contains("9.x snapshot $hex", "has _id", "ObjectId", "which is no text")
+
+        // Raw ObjectId tenantId and unsupported BSON value in state are both refused naming the snapshot.
+        collection.insertOne(Document(valid).append("_id", "oid-tenant").append("tenantId", ObjectId(hex)))
+        assertThrows<MigrationException> { source.snapshot(order, "oid-tenant") }.message.assert()
+            .contains("9.x snapshot oid-tenant", "tenantId", "ObjectId", "which is no text")
+
+        collection.insertOne(
+            Document(valid).append("_id", "ts-state").append("state", Document("at", BsonTimestamp(1, 1))),
+        )
+        assertThrows<MigrationException> { source.snapshot(order, "ts-state") }.message.assert()
+            .startsWith("9.x snapshot ts-state: Unsupported BSON value of type ")
+
+        // Under a 1% sample, a non-text snapshot still fails rather than being silently skipped.
+        val streams = MongoNineXEventSource(database).also { it.ensureCommitTimeIndex(order) }
+        val log = InMemoryEventLog(4)
+        val checkpoints = InMemoryCheckpointRepository()
+        val models = MigrationModels(listOf(NineXExample.orderModel, NineXExample.cartModel))
+        val sample = (1 until CompareOptions.ALL).first {
+            !CompareOptions(sample = it).sampled(NineXAggregateId(hex, "(0)"))
+        }
+        val report = runBlocking {
+            EventStreamImporter(streams, NineXExample.plan, { log }, checkpoints).importAll(order)
+            StateComparison(
+                source,
+                streams,
+                NineXExample.plan,
+                models,
+                { log },
+                checkpoints,
+                CompareOptions(sample = sample),
+            ).compare(order)
+        }
+        report.failed.assert().isEqualTo(3L)
+
+        // Binary _id renders readably (not Binary@...) and uppercase hex exclusion does not hide an ObjectId.
+        collection.insertOne(Document(valid).append("_id", Binary(byteArrayOf(1, 2, 3))))
+        assertThrows<MigrationException> { source.snapshot(order, "") }.message.assert()
+            .doesNotContain("Binary@").contains("Binary", "which is no text")
+        assertThrows<MigrationException> { source.takenSince(order, 0, null, 10, setOf(hex.uppercase())) }
+            .message.assert().contains("which is no text")
+    }
+
+    @Test
+    fun `compare terminates cleanly on a strays-only snapshot collection and skips excluded strays at pageSize 1`() {
+        val collection = database.getCollection("order${MongoNineXSnapshotSource.SUFFIX}")
+        val oid = ObjectId("65f0c0c0c0c0c0c0c0c0c0c0")
+        collection.deleteMany(Document())
+        collection.insertOne(
+            Document("_id", 5).append("contextName", order.context).append("aggregateName", order.name)
+                .append("version", 4).append("state", Document()),
+        )
+        collection.insertOne(
+            Document("_id", oid).append("contextName", order.context).append("aggregateName", order.name)
+                .append("version", 4).append("state", Document()),
+        )
+        val streams = MongoNineXEventSource(database).also { it.ensureCommitTimeIndex(order) }
+        val log = InMemoryEventLog(4)
+        val models = MigrationModels(listOf(NineXExample.orderModel, NineXExample.cartModel))
+        val checkpoints = InMemoryCheckpointRepository()
+        runBlocking {
+            EventStreamImporter(streams, NineXExample.plan, { log }, checkpoints).importAll(order)
+            val failedReport = StateComparison(
+                source,
+                streams,
+                NineXExample.plan,
+                models,
+                { log },
+                checkpoints,
+                CompareOptions(pageSize = 1),
+            ).compare(order)
+            failedReport.failed.assert().isEqualTo(2L)
+
+            val excludedPlan = NineXExample.planExcluding(RefusedIds.EMPTY, oid.toHexString())
+            val excludedReport = StateComparison(
+                source,
+                streams,
+                excludedPlan,
+                models,
+                { log },
+                checkpoints,
+                CompareOptions(pageSize = 1, restart = true),
+            ).compare(order)
+            excludedReport.failed.assert().isEqualTo(0L)
+            excludedReport.compared.assert().isEqualTo(0L)
+        }
+    }
+
+    companion object {
+        @JvmStatic
+        fun nonTextSnapshotIds(): List<Arguments> {
+            val oid = ObjectId("65f0c0c0c0c0c0c0c0c0c0c0")
+            return listOf(
+                Arguments.of("null", null, RefusedIds.EMPTY, true, 1),
+                Arguments.of("null", null, RefusedIds.EMPTY, false, 500),
+                Arguments.of("int", 5, RefusedIds.EMPTY, true, 1),
+                Arguments.of("int", 5, RefusedIds.EMPTY, false, 500),
+                Arguments.of("ObjectId", oid, oid.toHexString(), true, 1),
+                Arguments.of("ObjectId", oid, oid.toHexString(), false, 500),
+                Arguments.of("Symbol(0)", Symbol("0"), "0", true, 1),
+                Arguments.of("Symbol(0)", Symbol("0"), "0", false, 500),
+                Arguments.of("Symbol(zzz)", Symbol("zzz"), "zzz", true, 1),
+                Arguments.of("Symbol(zzz)", Symbol("zzz"), "zzz", false, 500),
+            )
+        }
     }
 }

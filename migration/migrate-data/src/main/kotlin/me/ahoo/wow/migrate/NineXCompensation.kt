@@ -17,7 +17,6 @@ import com.mongodb.client.MongoDatabase
 import com.mongodb.client.model.Accumulators
 import com.mongodb.client.model.Aggregates
 import com.mongodb.client.model.Filters
-import com.mongodb.client.model.Sorts
 import me.ahoo.wow.api.aggregate.AggregateIdLimits.utf8Length
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.mongo.MongoDatabases
@@ -126,17 +125,19 @@ internal data class NineXExecutionFailed(
             val state = node.requiredField("state", subject)
             fun text(path: String): String = state.requiredField(path, subject).takeIf { it.isString }?.stringValue()
                 ?: throw MigrationException("$subject has no text at $path.")
+            fun nonBlankText(path: String): String = text(path).takeIf { it.isNotBlank() }
+                ?: throw MigrationException("$subject has no text at $path.")
             return NineXExecutionFailed(
                 id = id,
                 function = NineXFunction(
-                    text("function.contextName"),
-                    text("function.processorName"),
-                    text("function.name")
+                    nonBlankText("function.contextName"),
+                    nonBlankText("function.processorName"),
+                    nonBlankText("function.name"),
                 ),
                 functionKind = text("function.functionKind"),
                 aggregate = NineXAggregate(
-                    text("eventId.aggregateId.contextName"),
-                    text("eventId.aggregateId.aggregateName")
+                    nonBlankText("eventId.aggregateId.contextName"),
+                    nonBlankText("eventId.aggregateId.aggregateName"),
                 ),
                 aggregateId = NineXAggregateId(
                     text("eventId.aggregateId.aggregateId"),
@@ -152,7 +153,7 @@ internal data class NineXExecutionFailed(
                 executionTimeout = state.requiredInt("retrySpec.executionTimeout", subject),
                 recoverable = state.text("recoverable") ?: UNKNOWN,
                 status = text("status"),
-                deleted = node.get("deleted")?.asBoolean() ?: false,
+                deleted = node.optionalBoolean("deleted", subject),
             )
         }
 
@@ -215,12 +216,26 @@ internal class MongoNineXCompensationSource(database: MongoDatabase) : NineXComp
             .append("aggregateContext", "$$STATE.eventId.aggregateId.contextName")
             .append("aggregate", "$$STATE.eventId.aggregateId.aggregateName")
         val groups = collection
-            .aggregate(listOf(Aggregates.match(UNRESOLVED), Aggregates.group(key, Accumulators.sum(COUNT, 1))))
+            .aggregate(
+                listOf(
+                    Aggregates.match(UNRESOLVED),
+                    Aggregates.group(key, Accumulators.sum(COUNT, 1), Accumulators.min(FIRST, "\$$ID")),
+                ),
+            )
             .map { group ->
                 val id = group.get(ID, Document::class.java)
+                fun text(field: String, path: String): String = id.textOrNull(field)?.takeIf { it.isNotBlank() }
+                    ?: throw MigrationException("9.x execution ${group[FIRST]} has no text at $path.")
                 NineXFailureGroup(
-                    NineXFunction(id.getString("context"), id.getString("processor"), id.getString("name")),
-                    NineXAggregate(id.getString("aggregateContext"), id.getString("aggregate")),
+                    NineXFunction(
+                        text("context", "function.contextName"),
+                        text("processor", "function.processorName"),
+                        text("name", "function.name"),
+                    ),
+                    NineXAggregate(
+                        text("aggregateContext", "eventId.aggregateId.contextName"),
+                        text("aggregate", "eventId.aggregateId.aggregateName"),
+                    ),
                     (group.get(COUNT) as Number).toLong(),
                 )
             }
@@ -231,15 +246,19 @@ internal class MongoNineXCompensationSource(database: MongoDatabase) : NineXComp
     }
 
     override fun unresolved(after: String?, limit: Int): List<NineXExecutionFailed> =
-        collection.find(Filters.and(listOfNotNull(UNRESOLVED, after?.let { Filters.gt(ID, it) })))
-            .sort(Sorts.ascending(ID))
-            .limit(limit)
-            .map { NineXExecutionFailed.parse(NineXBson.toNode(it)) }
-            .toList()
+        collection.page(UNRESOLVED, after, limit) { it.toExecution() }
 
     override fun execution(id: String): NineXExecutionFailed? =
-        collection.find(Filters.and(COMPENSATION, Filters.eq(ID, id))).first()
-            ?.let { NineXExecutionFailed.parse(NineXBson.toNode(it)) }
+        collection.find(Filters.and(COMPENSATION, Filters.eq(ID, id))).first()?.toExecution()
+
+    private fun Document.toExecution(): NineXExecutionFailed {
+        val raw = get(ID)
+        val id = raw as? String ?: throw MigrationException(
+            "9.x execution ${bsonShown(raw)} has $ID ${bsonShown(raw)} (${raw?.javaClass?.simpleName ?: "null"}), " +
+                "no text, as 9.x writes it; correct it in the 9.x store.",
+        )
+        return NineXExecutionFailed.parse(nodeOf(this, "9.x execution $id"))
+    }
 
     companion object {
         /** The 9.x compensation service's snapshot collection of its `execution_failed` aggregate. */
@@ -250,6 +269,7 @@ internal class MongoNineXCompensationSource(database: MongoDatabase) : NineXComp
         private const val ID = "_id"
         private const val STATE = "state"
         private const val COUNT = "count"
+        private const val FIRST = "first"
         private val COMPENSATION: Bson = Filters.eq("contextName", CONTEXT)
         private val UNRESOLVED: Bson = Filters.and(
             COMPENSATION,
