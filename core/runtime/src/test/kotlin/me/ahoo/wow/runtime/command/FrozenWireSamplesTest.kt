@@ -143,60 +143,93 @@ class FrozenWireSamplesTest {
         @TempDir root: Path,
     ) {
         val sampleText = GOLDEN_DIR.resolve("10.0.0/$FILE_NAME").readText()
-        root.resolve("10.0.0").apply { createDirectories() }.resolve(FILE_NAME).writeText(sampleText)
+        // 10.0.0 omits an optional payload field (decidedAt) and newer optional header/topic that 10.1.0 adds.
+        val oldTree = WowJson.mapper.readTree(sampleText) as ObjectNode
+        (oldTree.get("command_message").get("value").get("payload") as ObjectNode).remove("decidedAt")
+        root.resolve("10.0.0").apply { createDirectories() }.resolve(FILE_NAME)
+            .writeText(WowJson.mapper.writerWithDefaultPrettyPrinter().writeValueAsString(oldTree) + "\n")
+
         val nextTree = WowJson.mapper.readTree(sampleText) as ObjectNode
         (nextTree.get("topic_names") as ObjectNode).put("future_topic", "wow.bank.future")
         (nextTree.get("command_message").get("headers") as ObjectNode).put("wow-future", "1")
         root.resolve("10.1.0").apply { createDirectories() }.resolve(FILE_NAME)
             .writeText(WowJson.mapper.writerWithDefaultPrettyPrinter().writeValueAsString(nextTree) + "\n")
 
-        val nextBase = expectedOf("10.0.0")
-        val nextExpected = nextBase.copy(
-            topicNames = nextBase.topicNames + ("future_topic" to "wow.bank.future"),
-            commandHeaders = nextBase.commandHeaders + ("wow-future" to "1"),
+        val base = expectedOf("10.0.0")
+        val oldWire = CommandWire(
+            type = base.commandWire.type,
+            id = base.commandWire.id,
+            requestId = base.commandWire.requestId,
+            ref = base.commandWire.ref,
+            body = base.commandWire.body,
+            expectedVersion = base.commandWire.expectedVersion,
+            scope = base.commandWire.scope,
+            headers = base.commandWire.headers,
+            causation = base.commandWire.causation,
+            operator = base.commandWire.operator,
+            replyTo = base.commandWire.replyTo,
+            caller = base.commandWire.caller,
+            actingTenant = base.commandWire.actingTenant,
+            target = base.commandWire.target,
+            relayed = base.commandWire.relayed,
+            assigned = base.commandWire.assigned,
+            decidedAt = null,
+        )
+        val oldExpected = base.copy(commandWire = oldWire)
+        val nextExpected = base.copy(
+            topicNames = base.topicNames + ("future_topic" to "wow.bank.future"),
+            commandHeaders = base.commandHeaders + ("wow-future" to "1"),
         )
         verifyAllReleaseSamples(root, "10.1.0") { release ->
-            if (release == "10.1.0") nextExpected else nextBase
+            if (release == "10.1.0") nextExpected else oldExpected
         }
 
         // An unknown top-level section nobody reads must fail loudly.
         val unknown = WowJson.mapper.readTree(sampleText) as ObjectNode
         unknown.put("unverified_section", "value")
         assertThrows<AssertionError> {
-            verifyStoredSample(unknown, nextBase, "unknown-section")
+            verifyStoredSample(unknown, base, "unknown-section")
         }
     }
 
     @Test
     fun `every wire class property is present and renaming any structural wire field fails the reader`() {
-        val sampleText = GOLDEN_DIR.resolve("10.0.0/$FILE_NAME").readText()
-        val tree = WowJson.mapper.readTree(sampleText)
-        val expected = expectedOf("10.0.0")
+        // Completeness against today's rendered payload so future compatible optional fields don't break frozen 10.0.0.
+        val currentTree = WowJson.mapper.readTree(renderPayload())
         val missing = WIRE_SECTIONS.flatMap { (path, type) ->
-            val node = resolveObject(tree, path)
+            val node = resolveObject(currentTree, path)
             serializedPropertiesOf(type).filter { prop ->
                 "$path.$prop" !in FIXED_OR_NULL_FIELDS && !node.has(prop)
             }.map { "$path.$it (${type.simpleName})" }
         }
-        missing.assert().describedAs("Wire properties absent from 10.0.0 sample").isEmpty()
+        missing.assert().describedAs("Wire properties absent from current rendered payload").isEmpty()
 
-        val targets = collectStructuralKeys(tree)
-        targets.size.assert()
-            .describedAs("Control count of structural wire keys tested")
-            .isGreaterThan(MIN_STRUCTURAL_KEYS)
-        val survived = targets.filter { target ->
-            val mutated = WowJson.mapper.readTree(sampleText)
-            renameAt(mutated, target)
-            try {
-                verifyStoredSample(mutated, expected, "mutated:${target.label}")
-                true
-            } catch (_: Throwable) {
-                false
+        // Mechanical every-member rename proof over every versioned frozen directory.
+        val directories = versionedDirectories(GOLDEN_DIR)
+        directories.assert().isNotEmpty()
+        directories.forEach { directory ->
+            val release = directory.name
+            val sampleText = directory.resolve(FILE_NAME).readText()
+            val tree = WowJson.mapper.readTree(sampleText)
+            val expected = expectedOf(release)
+            val targets = collectStructuralKeys(tree)
+            targets.size.assert()
+                .describedAs("$release control count of structural wire keys tested")
+                .isGreaterThan(MIN_STRUCTURAL_KEYS)
+            val survived = targets.filter { target ->
+                val mutated = WowJson.mapper.readTree(sampleText)
+                renameAt(mutated, target)
+                try {
+                    verifyStoredSample(mutated, expected, "mutated:$release:${target.label}")
+                    true
+                } catch (_: Throwable) {
+                    false
+                }
             }
+            survived.map { it.label }.assert()
+                .describedAs("$release structural wire keys whose rename did not fail the reader")
+                .isEmpty()
         }
-        survived.map { it.label }.assert()
-            .describedAs("Structural wire keys whose rename did not fail the reader")
-            .isEmpty()
     }
 
     private fun verifyAllReleaseSamples(
@@ -371,16 +404,20 @@ class FrozenWireSamplesTest {
     }
 
     private fun expectedOf(release: String): ExpectedWireSample {
-        // Every release under 10.x starts from the 10.0.0 baseline; future minors add overrides here.
+        // Older frozen releases keep their exact baseline (and override any field added in a later minor here).
         require(MINOR_DIR.matches(release)) { "Unexpected release directory: $release" }
         val commandMessage = sampleCommandMessage()
         val committedReceiptMessage = sampleCommittedReceiptMessage()
         val rejectedReceiptMessage = sampleRejectedReceiptMessage()
         val stateEventMessage = sampleStateEventMessage()
         val topics = sampleTopicNames()
+        val requiredTopics = when (release) {
+            "10.0.0" -> TOPICS_10_0_0
+            else -> topics.keys
+        }
         return ExpectedWireSample(
             topicNames = topics,
-            requiredTopicNames = topics.keys,
+            requiredTopicNames = requiredTopics,
             commandMessage = commandMessage,
             commandHeaders = commandMessage.headers,
             commandWire = sampleCommandWire(),
@@ -532,6 +569,17 @@ class FrozenWireSamplesTest {
         )
         val REQUIRED_ENVELOPE_HEADERS = setOf(EnvelopeHeaders.FORMAT, EnvelopeHeaders.KIND, EnvelopeHeaders.TYPE)
         val REQUIRED_STATE_EVENT_HEADERS = REQUIRED_ENVELOPE_HEADERS + EnvelopeHeaders.PARTITIONS
+        val TOPICS_10_0_0 = setOf(
+            "commands",
+            "receipts",
+            "published",
+            "prefixed_commands",
+            "prefixed_receipts",
+            "prefixed_published",
+            "intake_subscription",
+            "intake_ledger",
+            "receipts_subscription",
+        )
 
         /** Free-form map/domain objects whose keys are user data rather than fixed protocol field names. */
         val FREE_FORM_MAPS = setOf(
@@ -596,10 +644,12 @@ class FrozenWireSamplesTest {
             "command_message.value.transport.wait" to WaitContext::class,
             "command_message.value.transport.wait.origin" to Origin::class,
             "command_message.value.transport.wait.remaining[0]" to Hop::class,
+            "committed_receipt_message.value.payload" to CommandReceipt.Committed::class,
             "committed_receipt_message.value.payload.result" to CommandResult::class,
             "committed_receipt_message.value.payload.result.function" to FunctionInfo::class,
             "committed_receipt_message.value.payload.result.transformedFrom" to TransformedFrom::class,
             "committed_receipt_message.value.payload.executionId" to ExecutionId::class,
+            "rejected_receipt_message.value.payload" to CommandReceipt.Rejected::class,
             "rejected_receipt_message.value.payload.error" to ErrorInfo::class,
             "rejected_receipt_message.value.payload.error.violations[0]" to Violation::class,
             "state_event_with_access_message.value.payload" to StateEventRecord::class,
