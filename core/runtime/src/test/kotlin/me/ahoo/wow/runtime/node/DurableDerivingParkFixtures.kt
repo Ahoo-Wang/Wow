@@ -100,7 +100,7 @@ internal abstract class DurableDerivingParkFixtures : CommandIntakeFixtures() {
     protected val handled = CopyOnWriteArrayList<Int>()
 
     /** The versions of the order whose handling fails. */
-    protected val failing: MutableSet<Int> = ConcurrentHashMap.newKeySet()
+    protected val failingVersions: MutableSet<Int> = ConcurrentHashMap.newKeySet()
 
     /** The items the saga reserves besides the order's as it is placed, each by a command of its own. */
     @Volatile
@@ -133,7 +133,7 @@ internal abstract class DurableDerivingParkFixtures : CommandIntakeFixtures() {
             derives = listOf(Reserve::class.java),
         ) { event, _ ->
             handled += event.version
-            check(event.version !in failing) { "The saga cannot handle version ${event.version}." }
+            check(event.version !in failingVersions) { "The saga cannot handle version ${event.version}." }
             event.events.flatMap { body ->
                 when (body) {
                     is OrderPlaced -> (listOf(event.ref.id) + alsoReserved).map { item ->

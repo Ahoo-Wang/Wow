@@ -43,7 +43,7 @@ internal class DurableDerivingParkSkipTest : DurableDerivingParkFixtures() {
         stockNode().start()
         val sales = startedSales()
         val gate = closeGate()
-        failing += 2
+        failingVersions += 2
         sales.place(order.id, AVAILABLE + 1)
         sales.commit("confirm-2", ConfirmOrder())
         sales.commit("confirm-3", ConfirmOrder())
@@ -53,7 +53,7 @@ internal class DurableDerivingParkSkipTest : DurableDerivingParkFixtures() {
             it.skipped.assert().isEqualTo(range)
             it.nextAttemptAt.assert().isEqualTo(inSevenDays())
         }
-        failing.clear()
+        failingVersions.clear()
         handled.clear()
         // No restart reads them again, and still a retry from below them would.
         sales.storedPast(version = 3)
@@ -90,7 +90,7 @@ internal class DurableDerivingParkSkipTest : DurableDerivingParkFixtures() {
         stockNode().start()
         val sales = startedSales()
         val gate = closeGate()
-        failing += listOf(2, 3)
+        failingVersions += listOf(2, 3)
         sales.place(order.id, AVAILABLE + 1)
         sales.commit("confirm-2", ConfirmOrder())
         eventually { row()?.parked == true }
@@ -100,7 +100,7 @@ internal class DurableDerivingParkSkipTest : DurableDerivingParkFixtures() {
         // A version whose handling sends nothing: its retry leaves nothing awaited.
         sales.commit("cancel-3", CancelOrder())
         eventually { row()?.parked == true }
-        failing.clear()
+        failingVersions.clear()
         sales.parked.retry(SAGA, order).assert().isEqualTo(ParkedOps.Outcome.RESOLVED)
         row()!!.let {
             it.parked.assert().isFalse()
@@ -200,7 +200,7 @@ internal class DurableDerivingParkSkipTest : DurableDerivingParkFixtures() {
             val awaited = checkNotNull(handedOver().awaited)
             awaited.retries.assert().isEqualTo(1)
 
-            failing += 2
+            failingVersions += 2
             sales.commit("confirm-2", ConfirmOrder())
             eventually { row()?.parked == true }
             row()!!.fromVersion.assert().isEqualTo(2)
@@ -210,7 +210,7 @@ internal class DurableDerivingParkSkipTest : DurableDerivingParkFixtures() {
                 it.awaited.assert().isEqualTo(awaited.copyWith(skippedVersions = setOf(2)))
                 it.nextAttemptAt.assert().isEqualTo(inSevenDays())
             }
-            failing.clear()
+            failingVersions.clear()
             handled.clear()
 
             gate.complete(Unit)
@@ -243,7 +243,7 @@ internal class DurableDerivingParkSkipTest : DurableDerivingParkFixtures() {
             awaited.commands.assert().hasSize(1)
             awaited.skippedVersions.assert().isEqualTo(setOf(1))
 
-            failing += 3
+            failingVersions += 3
             sales.commit("confirm-3", ConfirmOrder())
             eventually { row()?.parked == true }
             row()!!.fromVersion.assert().isEqualTo(3)
@@ -294,7 +294,7 @@ internal class DurableDerivingParkSkipTest : DurableDerivingParkFixtures() {
             sales.firstSkipped()
             stock.available = 0
             val gate = closeGate(CONFIRMED_ITEM)
-            failing += 3
+            failingVersions += 3
             sales.commit("confirm-2", ConfirmOrder())
             sales.commit("confirm-3", ConfirmOrder())
             eventually { row()?.parked == true }
@@ -389,14 +389,14 @@ internal class DurableDerivingParkSkipTest : DurableDerivingParkFixtures() {
 
     /** Places the order, whose handling fails, and skips that. */
     private suspend fun ServiceNode.firstSkipped() {
-        failing += 1
+        failingVersions += 1
         place(order.id, 1)
         eventually { row()?.parked == true }
         skipOrder().let {
             it.skipped.assert().isEqualTo(SkippedRange.of(1, sequenceOf(1)))
             it.awaited!!.skippedVersions.assert().isEqualTo(setOf(1))
         }
-        failing.clear()
+        failingVersions.clear()
     }
 
     /**
@@ -409,7 +409,7 @@ internal class DurableDerivingParkSkipTest : DurableDerivingParkFixtures() {
         skippedVersions: Set<Int>,
         retries: Int,
     ) {
-        failing.clear()
+        failingVersions.clear()
         handled.clear()
         gate.complete(Unit)
         eventually { row()?.parked == true }
