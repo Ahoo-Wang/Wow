@@ -103,15 +103,19 @@ class Command<C : Any> @InternalWowApi constructor(
 
     /**
      * The caller this command records: in the aggregate's tenant ([ref]'s, not the operator's own, when the operator
-     * acts in another through `Wow-Scope`), in the command's [scope], its subject the [operator]'s id (none for an
-     * anonymous command), with no roles, policies or claims, which no fact keeps. It is never a service identity,
-     * whatever its operator's id says, and never acts across scopes. What a decide function reads the read side as:
+     * acts in another through `Wow-Scope`), in the caller's acting scope (or the command's [scope] when no [caller] is
+     * attached, such as a derived command), its subject the [operator]'s id (none for an anonymous command), with no
+     * roles, policies or claims, which no fact keeps. It is never a service identity, whatever its operator's id says,
+     * and never acts across scopes. What a decide function reads the read side as:
      * `queries.of(scope.command.recordedCaller)` reads what the command's caller sees, in the tenant and scope the
-     * command acts in.
+     * caller acts in — including on an [me.ahoo.wow.api.aggregate.Ownership.TENANT] aggregate, where the command's own
+     * [scope] drops the owner, and on an [me.ahoo.wow.api.aggregate.AggregateIdSource.OWNER] aggregate, where the
+     * command's [scope] records the aggregate's id.
      *
-     * Where the command acts without an owner, it reaches the whole tenant ([Caller.tenantLevel]) as the command does: one
-     * the server's own code derived ([causation]), or one whose [caller] reaches it ([Caller.reachesWholeTenant]). Any
-     * other command without an owner records a caller that reads only what records no owner.
+     * Where that scope has no owner, it reaches the whole tenant ([Caller.tenantLevel]) only when the command's
+     * [caller] reaches it ([Caller.reachesWholeTenant]), or when no [caller] is attached and the server's own code
+     * derived the command ([causation]). Any other command without an owner records a caller that reads only what
+     * records no owner.
      *
      * A command no end user sent, whose operator's id the framework reserves for its own (a service's own command, a
      * timer's or a job's, `service:` and `system:` in any letter case, [Caller.reservedPrefixOf]), records no subject:
@@ -123,12 +127,17 @@ class Command<C : Any> @InternalWowApi constructor(
      * command topic, or decided again after a version conflict, so a decision that reads with it reads the same.
      */
     val recordedCaller: Caller
-        get() = Caller.of(
-            tenantId = ref.tenantId,
-            scope = scope,
-            subject = operator?.id?.takeUnless { Caller.reservedPrefixOf(it) != null },
-            tenantLevel = scope.ownerId == null && (causation != null || caller?.reachesWholeTenant(scope) == true),
-        )
+        get() {
+            val acting = caller?.scope ?: scope
+            val tenantLevel = acting.ownerId == null &&
+                (caller?.reachesWholeTenant(acting) ?: (causation != null))
+            return Caller.of(
+                tenantId = ref.tenantId,
+                scope = acting,
+                subject = operator?.id?.takeUnless { Caller.reservedPrefixOf(it) != null },
+                tenantLevel = tenantLevel,
+            )
+        }
 
     /** This Command with the given fields replaced: Wow's own copy, left out of the ABI. */
     @InternalWowApi

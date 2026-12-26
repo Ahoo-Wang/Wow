@@ -91,11 +91,9 @@ import kotlin.coroutines.CoroutineContext
  * The aggregate's scope also guards it, by the default rule ([me.ahoo.wow.api.access.ScopeAccess]) on the command's
  * scope ([admissible]): an existing aggregate whose owner or space is another than the one the command's scope names
  * is out of the caller's reach, and is answered as one that does not exist ([FrameworkCodes.AGGREGATE_NOT_FOUND]), or
- * [FrameworkCodes.AGGREGATE_FORBIDDEN] for a command that may create it. A space absent from the command's scope is not
- * checked. A command without an owner reaches an aggregate that has one only when it reaches the whole tenant
- * ([reachesWholeTenant]): sent by a caller its resolver states to be tenant-level, by a service as itself, or by an
- * administrator acting across scopes. Creating an aggregate gives it the creating command's scope, and is checked again
- * on the aggregate it creates ([creatable]).
+ * [FrameworkCodes.AGGREGATE_FORBIDDEN] for a command that may create it. An absent space is not checked; an ownerless
+ * command reaches an owned aggregate only when [reachesWholeTenant] holds (tenant-level, service, or cross-scope).
+ * Creating an aggregate gives it the creating command's scope, checked again on the aggregate it creates ([creatable]).
  * An aggregate that belongs to its tenant ([AggregateModel.ownership]) neither records nor checks an owner: only the
  * space of a command counts. An aggregate whose id is its owner's ([AggregateModel.idSource]) records its id as its
  * owner, whoever creates it, so a caller of another owner neither creates nor changes it.

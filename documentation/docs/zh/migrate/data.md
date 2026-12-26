@@ -217,7 +217,7 @@ MISSING view-store.view t0/0VZwlu3X00016xF v4: 9.x stream 0VZwlu3X00016xG (comma
 `import` 已将打上的标签写入对应领域事件，但导入的原始事件流本身不带访问属性盖章，直到 `snapshot` 按各实例最新状态为整段历史盖章（与 V10 节点的访问遍历一致，见[重建与重放](../operate/replay#access-attributes)）：
 
 - **标记遍历完成：** 映射到同一 V10 类型的全部 9.x 聚合零失败完成 `snapshot` 后，工具为当前访问模式登记遍历完成（`wow.access.walk.pending` 为 `0`）。V10 节点启动后无需重复全扫（除非模型访问模式改变），后续零星未盖章流由内置 `wow.access` 订阅补盖。
-- **未盖章期间的查询可见性：** 未盖章的导入流暂不出现在受访问策略约束的 `events` 查询，以及无策略时按所有者/空间维度的 `events` 查询中（整租户 `events` 查询、状态读取、快照查询及按版本/时间/trace 查询均不受影响）。
+- **未盖章期间的查询可见性：** 未盖章的导入流暂不出现在受访问策略约束的 `events` 查询、无策略时按所有者/空间维度的 `events` 查询，以及未声明租户级的无所有者调用方查询中（已声明租户级的整租户 `events` 查询、状态读取、快照查询及按版本/时间/trace 查询均不受影响）。
 - **开销与跳过 `snapshot` 时的回退：** 盖章随 `snapshot` 同并发执行（演练时一并计时）。若未完成 `snapshot`，V10 节点在启动/激活后由单节点按 `wow.access.walk-share`（默认占用日志库 25% 时间）后台补盖（完成前 `wow.access.walk.pending` 为 `1`；例如 50,000 个订单在单 PostgreSQL 不限速时约需 3–4 分钟）。建议运行 `snapshot` 避免切流后节点背负补盖负担。
 
 ## 8. 启动 V10 并切换流量 {#_8-start-v10-and-switch-traffic}

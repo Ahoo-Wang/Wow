@@ -318,7 +318,7 @@ class IntakeRelayedCallersTest {
             log.read(box.ref("acme", "b-1")).toList().single().scope.assert().isEqualTo(Scope("alice"))
             intake.execute(seal("c-3", null, relayed = false, of = "b-2"), null)
             log.read(box.ref("acme", "b-2")).toList().single().scope.assert().isEqualTo(Scope.NONE)
-            intake.execute(seal("c-4", null, relayed = false), null)
+            intake.execute(seal("c-4", null, relayed = false), waiting)
             refusals().last().code.assert().isEqualTo(FrameworkCodes.AGGREGATE_FORBIDDEN)
             log.read(box.ref("acme", "b-1")).toList().assert().hasSize(1)
         }

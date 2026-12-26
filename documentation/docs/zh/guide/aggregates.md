@@ -244,7 +244,7 @@ fun onCommand(command: ConfirmOrderStock, paymentPolicy: PaymentPolicy, scope: D
 
 决策需要校验其他聚合的快照时，可将 `me.ahoo.wow.api.read` 中的 `QueryApi`（或跨租户受信查询 `NodeQueryApi`）作为服务参数注入。若调用方或 Saga 已知该事实，优先通过命令体传入——决策内查询在冲突重试时会重复执行，且快照相对事件日志存在异步延迟。
 
-使用 `scope.command.recordedCaller`（仅包含命令记录的租户、作用域与操作人，不含角色与声明，保证在重试与主题投递时行为一致）。不带所有者的命令，由提交派生的，或其调用方够得着整个租户的，读取整个租户；否则只读到不记录所有者的：
+使用 `scope.command.recordedCaller`（包含命令的租户、调用方的实际作用作用域——无调用方时为命令作用域——以及操作人，不含角色与声明，保证在重试与主题投递时行为一致）。即使在 `Ownership.TENANT` 聚合（命令作用域不带所有者）或 `AggregateIdSource.OWNER` 聚合（命令作用域记为聚合 ID）上，`recordedCaller` 仍保留调用方自身的作用域与租户级声明。该作用域不带所有者时，只有调用方够得着整个租户，或无调用方且命令由提交派生时才读取整个租户；否则只读到不记录所有者的：
 
 <!-- sample: fragment -->
 

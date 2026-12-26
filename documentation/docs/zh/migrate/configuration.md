@@ -65,7 +65,7 @@ V10 的配置依然位于 `wow.*` 命名空间下，但随着底层架构重构�
 
 | 9.x | V10 |
 | --- | --- |
-| `wow.cosec.*`、`wow.cosec.abac.*` | 改用 `wow.cosec.*`（`mode`、`tenant-level`、`cross-scope`、`authorizer` —— 见[保护部署](../operate/security)）。`tenant-level` 与 `cross-scope` 仅按 `roles` 匹配：早期预发布版的 `policies` 键会在启动时被拒绝（CoSec 8 不向应用暴露主体策略）。`wow.cosec.abac.*` 与 `wow.query.abac.*` 均已移除并在启动时拒绝。 |
+| `wow.cosec.*`、`wow.cosec.abac.*` | 改用 `wow.cosec.*`（`mode`、`tenant-level`、`cross-scope`、`authorizer` —— 见[保护部署](../operate/security)）。`tenant-level` 与 `cross-scope` 仅按 `roles` 匹配：早期预发布版的 `policies` 键会在启动时被拒绝（CoSec 8 不向应用暴露主体策略）。自定义 `CallerResolver` 必须为可访问整个租户的调用方在 `Caller.of` 上显式传入 `tenantLevel = true`（省略所有者不再代表租户级）。`wow.cosec.abac.*` 与 `wow.query.abac.*` 均已移除并在启动时拒绝。 |
 | `wow.compensation.*` 及补偿服务配置 | 节点默认配置用 `wow.subscription.parked.*`，按订阅覆写用 `wow.subscriptions.[<context>.<processor.function>].parked.*`；运维路由用 `wow.http.ops.enabled`，Webhook 与向 ops 服务发布用 `wow.ops.webhook.*` 和 `wow.ops.publish.*`（[平台服务](./platform)）。 |
 | `wow.bi.script.*` | 随 BI 同步脚本一并移除：改用 ClickHouse Sink（`wow.clickhouse.sink.*`，见[ClickHouse](../operate/clickhouse)）。 |
 | 代码中的聚合固定租户 | 改用 `wow.aggregates.[<context>.<aggregate>].tenant`。 |

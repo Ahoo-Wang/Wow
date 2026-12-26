@@ -100,9 +100,39 @@ class CommandTest {
         // No caller at all, or one that states nothing.
         recorded().assert().isFalse()
         recorded(caller = Caller.of("tenant", subject = "guest")).assert().isFalse()
-        // Acting for an owner, it reads as that owner.
+        // Acting for an owner reads as that owner, even when command.scope narrowed to Scope.NONE on a TENANT type.
         recorded(Scope("alice"), causation = derived).assert().isFalse()
-        recorded(Scope("alice"), caller = Caller.of("tenant", subject = "admin", crossScope = true)).assert().isFalse()
+        recorded(Scope("alice"), caller = Caller.of("tenant", subject = "admin", crossScope = true)).assert().isTrue()
+        val alice = Caller.of("tenant", Scope("alice"), subject = "alice")
+        Command(
+            "c-11",
+            "r-11",
+            ref,
+            "body",
+            scope = Scope.NONE,
+            caller = alice,
+            operator = Operator.of("alice", "tenant"),
+        ).recordedCaller.assert().isEqualTo(Caller.of("tenant", Scope("alice"), subject = "alice"))
+        val adminAsOwnOwner = Caller.of("tenant", Scope("admin"), subject = "admin", crossScope = true)
+        Command(
+            "c-12",
+            "r-12",
+            ref,
+            "body",
+            scope = Scope.NONE,
+            caller = adminAsOwnOwner,
+            operator = Operator.of("admin", "tenant"),
+        ).recordedCaller.assert().isEqualTo(Caller.of("tenant", Scope("admin"), subject = "admin"))
+        val clerk = Caller.of("tenant", subject = "clerk", tenantLevel = true)
+        Command(
+            "c-13",
+            "r-13",
+            ref,
+            "body",
+            scope = Scope("alice"),
+            caller = clerk,
+            operator = Operator.of("clerk", "tenant"),
+        ).recordedCaller.assert().isEqualTo(Caller.of("tenant", Scope.NONE, subject = "clerk", tenantLevel = true))
     }
 
     @Test
