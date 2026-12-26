@@ -80,6 +80,11 @@ data class SgSku(
     @get:SgSkuCode override val code: String,
 ) : SgHasCode
 
+data class SgFieldSku(
+    val id: String,
+    @field:SgSkuCode override val code: String,
+) : SgHasCode
+
 interface SgTitled {
     @get:JsonPropertyDescription("The title")
     val title: String
@@ -213,9 +218,10 @@ class ShadowSchemaGeneratorTest {
         )
         ShadowComparison.differences(victools, reorderedProps).map { it.place to it.what }.assert()
             .containsExactly("a.Item/properties#order" to "property order differs")
+    }
 
-        // A user property literally named `properties` is a property schema, not a `properties` map: its keyword order
-        // must not trigger property-order diffs.
+    @Test
+    fun `property order tracking ignores keyword order on a field named properties but checks its nested properties`() {
         val namedPropertiesVictools = mapOf(
             "a.Bag" to mapOf(
                 "type" to "object",
@@ -233,6 +239,32 @@ class ShadowSchemaGeneratorTest {
             ),
         )
         ShadowComparison.differences(namedPropertiesVictools, namedPropertiesModel).assert().isEmpty()
+
+        val nestedPropertiesVictools = mapOf(
+            "a.Bag" to mapOf(
+                "type" to "object",
+                "properties" to mapOf(
+                    "properties" to mapOf(
+                        "type" to "object",
+                        "properties" to mapOf("a" to mapOf("type" to "string"), "b" to mapOf("type" to "integer")),
+                    ),
+                ),
+            ),
+        )
+        val nestedPropertiesModel = mapOf(
+            "a.Bag" to mapOf(
+                "type" to "object",
+                "properties" to mapOf(
+                    "properties" to mapOf(
+                        "type" to "object",
+                        "properties" to mapOf("b" to mapOf("type" to "integer"), "a" to mapOf("type" to "string")),
+                    ),
+                ),
+            ),
+        )
+        ShadowComparison.differences(nestedPropertiesVictools, nestedPropertiesModel)
+            .map { it.place to it.what }.assert()
+            .containsExactly("a.Bag/properties/properties/properties#order" to "property order differs")
     }
 
     @Test
@@ -352,6 +384,11 @@ class ShadowSchemaGeneratorTest {
         val skuProps = (sku.defs.values.single() as Map<*, *>)["properties"] as Map<*, *>
         (skuProps["code"] as Map<*, *>)["maxLength"].assert().isEqualTo(64)
 
+        val fieldSku = SchemaIntrospector(javaClass.classLoader, models = WrittenModels())
+            .complete(stateFragment(SgFieldSku::class.java))
+        val fieldSkuProps = (fieldSku.defs.values.single() as Map<*, *>)["properties"] as Map<*, *>
+        (fieldSkuProps["code"] as Map<*, *>)["maxLength"].assert().isEqualTo(32)
+
         listOf(SgProduct::class.java, SgComputedProduct::class.java).forEach { type ->
             val completed = SchemaIntrospector(javaClass.classLoader, models = WrittenModels())
                 .complete(stateFragment(type))
@@ -409,7 +446,12 @@ class ShadowSchemaGeneratorTest {
             (nonNullDef["required"] as List<*>).assert().describedAs("mode=$mode").contains("key")
         }
 
-        listOf("sg.JavaTitledState", "sg.CompiledSubLabeledState").forEach { name ->
+        listOf(
+            "sg.JavaTitledState",
+            "sg.CompiledSubLabeledState",
+            "sg.BoundedOrderState",
+            "sg.PersonState",
+        ).forEach { name ->
             SchemaIntrospector(loader, models = WrittenModels()).complete(stateFragment(loader.loadClass(name)))
         }
 
@@ -471,6 +513,32 @@ class ShadowSchemaGeneratorTest {
             }
 
             class CompiledSubLabeledState(val id: String) : CompiledBaseLabeled(), CompiledLabeled<String>
+
+            interface BoundedKeyed<K : Comparable<K>> {
+                val first: K
+                val key: K get() = first
+            }
+
+            class BoundedOrderState(
+                val id: String,
+                override val first: String = "",
+            ) : BoundedKeyed<String>
+
+            interface NamedDisplay {
+                @get:JsonPropertyDescription("Display name")
+                @get:me.ahoo.wow.manifest.tools.SgPhone
+                val displayName: String
+            }
+
+            interface PersonDisplay : NamedDisplay {
+                val first: String
+                override val displayName: String get() = first
+            }
+
+            class PersonState(
+                val id: String,
+                override val first: String = "",
+            ) : PersonDisplay
 
             interface IndexedTitled {
                 val name: String
