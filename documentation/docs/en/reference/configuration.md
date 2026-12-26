@@ -423,7 +423,7 @@ How the node calls its peers, the services of the other contexts it calls over H
 | `wow.peer.forwarded-headers` | `List<String>` | `Authorization` | The headers of the public request it serves that a user-mode request forwards. |
 | `wow.peer.mode` | `PeerMode` | `service` | The mode of a peer that names none: `service`, through its internal port as this service, or `user`, through its public routes with the end user's credential. |
 | `wow.peer.services` | `Map<String,java.net.URI>` |  | Seed internal-port base URLs of peer services, keyed by service name (`wow.peer.services.<service>`), each `http://host:port`: used to resolve a wait's origin for a service that has no entry in `wow.peers` or whose contract is not on the class path, when running outside DNS SRV or Spring Cloud discovery (local runs, Docker Compose). Wins over `wow.peer.discovery` for that service. |
-| `wow.peer.timeout` | `Duration` | `PT30S` | How long a request without a wait, a query or a read, may take to be answered. A command or a saga's call waits for its answer its own wait, which it states as `Wow-Wait-Timeout`, and a grace after it: a call's wait at most this long. `wow.peers.<context>.timeout` overrides it for one peer. |
+| `wow.peer.timeout` | `Duration` | `PT35S` | How long a request without a wait, a query or a read, may take to be answered. A command or a saga's call waits for its answer its own wait, which it states as `Wow-Wait-Timeout`, and a grace after it: a call's wait at most this long. `wow.peers.<context>.timeout` overrides it for one peer. |
 
 ## `wow.peer.dns`
 

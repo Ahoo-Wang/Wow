@@ -17,6 +17,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.runtime.contract.ContractDirectory
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spring.boot.WowProperties
+import me.ahoo.wow.spring.boot.query.QueryProperties
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.springframework.beans.factory.support.StaticListableBeanFactory
@@ -91,5 +92,13 @@ class HttpPropertiesTest {
 
         val enabled = WowProperties().apply { http.routeHint.enabled = true }
         port.wowHttpOptions(enabled, MockEnvironment(), contracts).routeHint.assert().isTrue()
+    }
+
+    @Test
+    fun `the default peer timeout should be longer than the default HTTP query budget`() {
+        val peerTimeout = WowProperties().peer.timeout
+        val httpBudgetTimeout = QueryProperties().budgets.http.timeout
+        peerTimeout.assert().isGreaterThan(httpBudgetTimeout)
+        peerTimeout.assert().isEqualTo(java.time.Duration.ofSeconds(35))
     }
 }

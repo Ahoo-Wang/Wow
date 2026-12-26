@@ -252,7 +252,7 @@ private val DEFAULT_STALLED_AFTER: Duration = 1.minutes
  * failure, which pauses the partition for as long as the broker is out. A handler timeout below that ends the attempt
  * first, as its aggregate's own failure ([me.ahoo.wow.kernel.AggregateOwnFailure]), which pauses nothing: every
  * aggregate of the sink parks on its own budget during the outage. The rest of Wow's work in a handler is bounded
- * lower: a store call at 30 seconds (`operation-timeout`), a saga's call to a peer at 30 seconds (`wow.peer.timeout`),
+ * lower: a store call at 30 seconds (`operation-timeout`), a saga's call to a peer at 35 seconds (`wow.peer.timeout`),
  * a wait at 60 seconds (`wow.wait.max-timeout`).
  *
  * What it costs: a handler that hangs parks its aggregate after its attempts, 5 × 5 minutes and the backoffs, about

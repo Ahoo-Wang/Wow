@@ -90,7 +90,7 @@ Saga 派生的每条命令在重试或重放时必须生成完全一致的请求
 默认值：`maxAttempts = 5`、`initialBackoff = 100ms`、`multiplier = 2`、`maxBackoff = 5s`、`timeout = 5m`（`0` 为不限时；实际取消窗口为 `timeout + max(100ms, 10%)`）。
 
 - **卡滞检测**：单次尝试超过 `wow.subscription.stalled-after`（默认 1 分钟，可按订阅或作业覆盖）会将分区标记为卡滞并使节点健康度降级。
-- **超时须高于底层传输时限**：Kafka 发送最长可等约 3 分钟（`delivery.timeout.ms`/`max.block.ms`），存储与对端调用约 30 秒。若处理器 `timeout` 低于此值，会把基础设施故障误判为单聚合超时停放，而非系统性暂停。
+- **超时须高于底层传输时限**：Kafka 发送最长可等约 3 分钟（`delivery.timeout.ms`/`max.block.ms`），存储调用约 30 秒，对端调用约 35 秒。若处理器 `timeout` 低于此值，会把基础设施故障误判为单聚合超时停放，而非系统性暂停。
 - **结构化并发**：在 `coroutineScope { }` 内并发并等待完成；脱离处理器作用域启动的后台协程会丢失拒绝回执或定时调度。捕获超时取消并正常返回的处理器仍计为超时并重试。
 - **虚拟线程中断（`@Blocking`）**：超时和节点停机会中断虚拟线程（中止阻塞套接字/JDBC 并关闭 `FileChannel`）。不响应中断的监视器锁（`synchronized`、`Lock.lock`）会一直阻塞该聚合直到返回。
 

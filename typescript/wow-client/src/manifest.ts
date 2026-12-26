@@ -116,8 +116,7 @@ function checkRequires(
 
 /**
  * How long one read of `GET /wow/manifest` (head and body) may take before it
- * is aborted, matching Kotlin's `WowClient.DEFAULT_TIMEOUT` (30 s; internal,
- * #8437).
+ * is aborted (30 s; internal, #8437).
  */
 export const MANIFEST_TIMEOUT_MS = 30_000;
 

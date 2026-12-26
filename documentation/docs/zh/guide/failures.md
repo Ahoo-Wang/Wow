@@ -68,7 +68,7 @@ class ShipmentNotifier(private val notifications: BuyerNotifications) {
 
 **编写超时与并发处理时的关键注意点：**
 - **用 `context.invocationKey` 保证副作用幂等：** 超时或中断时，远端调用可能已经成功，重试必须可安全重入。
-- **确保 `timeout` 高于底层传输与存储超时**（Kafka 发送约 `3 分钟`，存储与对端调用 `30 秒`），除非该函数只调快速外部接口——否则中间件故障会被误判为单聚合超时停放。
+- **确保 `timeout` 高于底层传输与存储超时**（Kafka 发送约 `3 分钟`，存储调用 `30 秒`，对端调用 `35 秒`），除非该函数只调快速外部接口——否则中间件故障会被误判为单聚合超时停放。
 - **坚持结构化并发（`coroutineScope { async { … }.await() }`）：** 非结构化协程可能丢失异常、拒绝或定时操作。对于运行在虚拟线程上的 `@Blocking` 函数，避免不可中断锁或基于 `FileChannel` 的嵌入式数据库（中断会关闭所有调用方共享的通道）。
 
 无需重新打包，可在 `application.yaml` 中按订阅覆盖 `@Retry`（拼错订阅键会在启动时立即报错；定时任务需配置在 `wow.schedules.<job>.retry.*` 下）：
