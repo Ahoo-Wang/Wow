@@ -877,4 +877,78 @@ describe("TopologyL1Canvas and TopologyL2Canvas", () => {
       expect(screen.getByText("ext")).toHaveAttribute("title", "ext");
     },
   );
+
+  it.each(["en", "zh-CN"] as const)(
+    "shows system-command derives under unnamed placeholder on L1 and L2 without noOutbound or external wording (%s) (#11226)",
+    (locale) => {
+      const words = TOPOLOGY_WORDS[locale];
+      const records: TopologyRecord[] = [
+        {
+          service: "view-store-service",
+          version: null,
+          syncedAt: null,
+          name: "view-store",
+          description: null,
+          published: [],
+          aggregates: [],
+          subscriptions: [
+            {
+              name: "ViewAudienceSaga.onOwnerChanged",
+              kind: "saga",
+              processor: "ViewAudienceSaga",
+              fn: "onOwnerChanged",
+              source: { context: null, aggregates: [], events: [] },
+              derives: ["wow.lifecycle.TransferOwner"],
+              calls: [],
+              schedules: [],
+              committed: null,
+              rejected: null,
+              job: null,
+            },
+          ],
+        },
+      ];
+      const links = buildCrossContextLinks(records);
+      const all = withPlaceholderContexts(records, links);
+
+      const l1 = render(
+        <TopologyL1Canvas
+          records={all}
+          crossLinks={links}
+          filters={DEFAULT_FILTERS}
+          zoom={1}
+          selection={null}
+          words={words}
+          onSelect={vi.fn()}
+          onDrill={vi.fn()}
+        />,
+      );
+      expect(
+        within(l1.container.querySelector<HTMLElement>('[data-l1-ctx="?"]')!).getByText(
+          words.unnamedContext,
+        ),
+      ).toBeVisible();
+      expect(screen.queryByText(words.placeholderContext)).not.toBeInTheDocument();
+      l1.unmount();
+
+      const model = buildL2Model(all, links, "view-store", DEFAULT_FILTERS)!;
+      render(
+        <TopologyL2Canvas
+          model={model}
+          records={all}
+          zoom={1}
+          selection={null}
+          collapsedAggs={new Set()}
+          words={words}
+          onSelect={vi.fn()}
+          onToggleCollapseAgg={vi.fn()}
+          onJumpPeer={vi.fn()}
+        />,
+      );
+      expect(screen.getByText(words.unnamedContext)).toBeVisible();
+      expect(screen.getByText("wow.lifecycle.TransferOwner")).toBeVisible();
+      expect(screen.queryByText(words.noOutbound)).not.toBeInTheDocument();
+      expect(screen.queryByText(words.placeholderContext)).not.toBeInTheDocument();
+    },
+  );
 });

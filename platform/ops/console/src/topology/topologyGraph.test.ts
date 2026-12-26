@@ -11,6 +11,8 @@
  * limitations under the License.
  */
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   buildCrossContextLinks,
@@ -733,7 +735,7 @@ describe("topologyGraph", () => {
   it("handles parseFullRef, filter helpers, manifest JSON edge cases, and L2 node/causal highlight variants", () => {
     expect(parseFullRef("")).toEqual({ context: null, aggregate: null, name: "" });
     expect(parseFullRef("wow.lifecycle.Delete")).toEqual({
-      context: null,
+      context: "?",
       aggregate: null,
       name: "wow.lifecycle.Delete",
     });
@@ -1030,7 +1032,7 @@ describe("topologyGraph", () => {
     expect(buildL2Model(sysAll, sysLinks, "a", DEFAULT_FILTERS)!.outbound).toHaveLength(2);
   });
 
-  it("links #/$defs class references across all five protocols to one unnamed placeholder, excluding wow.* (#10660)", () => {
+  it("links #/$defs class and wow.* system references across all five protocols to one unnamed placeholder (#10660, #11226)", () => {
     const R = "#/$defs/";
     const records: TopologyRecord[] = [
       {
@@ -1084,15 +1086,16 @@ describe("topologyGraph", () => {
     ).toEqual([
       "derive a->? CreateTemplate",
       "derive a->? CreateTemplate",
+      "derive a->? wow.ledger.RetryParked",
       "call a->? Call",
       "schedule a->? Later",
       "receipt ?->a CreateTemplate",
       "receipt ?->a CreateTemplate",
     ]);
-    expect(new Set(links.map((l) => l.id)).size).toBe(6);
+    expect(new Set(links.map((l) => l.id)).size).toBe(7);
 
     const modelA = buildL2Model(all, links, "a", DEFAULT_FILTERS)!;
-    expect(modelA.outbound).toHaveLength(4);
+    expect(modelA.outbound).toHaveLength(5);
     expect(modelA.inbound).toHaveLength(2);
     expect(JSON.stringify([...modelA.outbound, ...modelA.inbound])).not.toMatch(
       /null|undefined|→ "/,
@@ -1220,5 +1223,126 @@ describe("topologyGraph", () => {
     expect(
       buildL2Model(all, links, "b", { ...DEFAULT_FILTERS, schedule: false })!.hidden.inbound,
     ).toBe(1);
+  });
+
+  it.each([
+    [
+      "wow.ledger.RetryParked",
+      { context: "?", aggregate: null, name: "wow.ledger.RetryParked" },
+    ],
+    [
+      "#/$defs/wow.ledger.RetryParked",
+      { context: "?", aggregate: null, name: "wow.ledger.RetryParked" },
+    ],
+    [
+      "a.agg.wow.lifecycle.DeleteAggregate",
+      { context: "a", aggregate: "agg", name: "wow.lifecycle.DeleteAggregate" },
+    ],
+    ["wow.foo", { context: "?", aggregate: null, name: "wow.foo" }],
+    ["wow.", { context: "?", aggregate: null, name: "wow." }],
+    ["wow..foo", { context: "?", aggregate: null, name: "wow..foo" }],
+    ["#/$defs/wow.", { context: "?", aggregate: null, name: "wow." }],
+    ["#/$defs/wow", { context: "?", aggregate: null, name: "wow" }],
+    ["wow", { context: null, aggregate: null, name: "wow" }],
+    ["#/other", { context: null, aggregate: null, name: "#/other" }],
+  ] as const)("parses command reference %s (#11226)", (input, expected) => {
+    expect(parseFullRef(input)).toEqual(expected);
+  });
+
+  it("links ops baseline wow.ledger.* derives and rejected receipts on L1 and L2 (#11226)", () => {
+    const baselinePath = join(
+      import.meta.dirname,
+      "../../../ops-server/manifest/baseline.json",
+    );
+    const records = parseManifestJson(JSON.parse(readFileSync(baselinePath, "utf8")));
+    const ops = records.find((r) => r.name === "ops")!;
+    const expected = ops.subscriptions.find(
+      (s) => s.name === "ParkedOperationSaga.onParkedChanged",
+    )!.derives;
+    expect(expected.length).toBeGreaterThan(0);
+    expect(expected.every((name) => name.startsWith("wow."))).toBe(true);
+
+    const links = buildCrossContextLinks(records);
+    const all = withPlaceholderContexts(records, links);
+
+    expect(all.filter((r) => r.placeholder).map((r) => r.name)).toEqual(["?"]);
+    expect(
+      links.map(
+        (l) =>
+          `${l.protocol}:${l.receiptKind ?? ""} ${l.fromContext}->${l.toContext} ${l.items.join(",")}`,
+      ),
+    ).toEqual([
+      ...expected.map((cmd) => `receipt:rejected ?->ops ${cmd}`),
+      ...expected.map((cmd) => `derive: ops->? ${cmd}`),
+    ]);
+
+    const defaultModel = buildL2Model(all, links, "ops", DEFAULT_FILTERS)!;
+    const withSystemCmds = buildL2Model(all, links, "ops", {
+      ...DEFAULT_FILTERS,
+      systemCmds: true,
+    })!;
+    expect(defaultModel.outbound.map((o) => `${o.peerContext}:${o.primaryText}`)).toEqual(
+      expected.map((cmd) => `?:${cmd}`),
+    );
+    expect(defaultModel.inbound.map((i) => `${i.peerContext}:${i.primaryText}`)).toEqual(
+      expected.map((cmd) => `?:${cmd}`),
+    );
+    expect(withSystemCmds.outbound.map((o) => o.id)).toEqual(
+      defaultModel.outbound.map((o) => o.id),
+    );
+    expect(withSystemCmds.inbound.map((i) => i.id)).toEqual(
+      defaultModel.inbound.map((i) => i.id),
+    );
+
+    const noDerive = buildL2Model(all, links, "ops", {
+      ...DEFAULT_FILTERS,
+      derive: false,
+    })!;
+    expect(noDerive.outbound).toHaveLength(0);
+    expect(noDerive.hidden.outbound).toBe(expected.length);
+
+    const noReceipt = buildL2Model(all, links, "ops", {
+      ...DEFAULT_FILTERS,
+      receipt: false,
+    })!;
+    expect(noReceipt.inbound).toHaveLength(0);
+    expect(noReceipt.hidden.inbound).toBe(expected.length);
+  });
+
+  it("links an aggregate schedule targeting a system command to the unnamed placeholder (#11226)", () => {
+    const records: TopologyRecord[] = [
+      {
+        service: "a-service",
+        version: null,
+        syncedAt: null,
+        name: "a",
+        description: null,
+        published: [],
+        aggregates: [
+          {
+            name: "order",
+            description: null,
+            commands: [],
+            events: [],
+            queries: [],
+            schedules: ["wow.lifecycle.DeleteAggregate"],
+            ownership: "owner",
+          },
+        ],
+        subscriptions: [],
+      },
+    ];
+    const links = buildCrossContextLinks(records);
+    const all = withPlaceholderContexts(records, links);
+
+    expect(links.map((l) => `${l.protocol} ${l.fromContext}->${l.toContext} ${l.items.join(",")}`)).toEqual([
+      "schedule a->? wow.lifecycle.DeleteAggregate",
+    ]);
+    const modelA = buildL2Model(all, links, "a", DEFAULT_FILTERS)!;
+    expect(
+      modelA.outbound.map(
+        (o) => `${o.peerContext}:${o.primaryText}:${o.secondaryText}:${o.sourceNodeIds?.join(",")}`,
+      ),
+    ).toEqual(["?:wow.lifecycle.DeleteAggregate:order:agg:order"]);
   });
 });
