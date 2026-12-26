@@ -63,7 +63,14 @@ class ClickHouseWarehouseCatalogCacheTest {
         """"access_attributes":[],"access_policy_mode":"","access_policy_digest":"","access_policy_rule":""}"""
 
     /** Whether [sql] asks what the `wow_catalog` is, which is cached; the tables it speaks of are asked each time. */
-    private fun isProbe(sql: String): Boolean = "system." in sql && "'wow_catalog'" in sql
+    private fun isProbe(sql: String): Boolean = "system." in sql && "'wow_catalog'" in sql && "LEFT JOIN" !in sql
+
+    private fun catalogWatchRow(database: String): String =
+        """{"database":"$database","name":"wow_catalog","uuid":"u-cat-$database","engine":"ReplacingMergeTree",""" +
+            """"modified":"0","columns":"1","engine_full":""}"""
+
+    private suspend fun ClickHouseWarehouseCatalog.okSnapshot(database: String) =
+        watchSnapshot().getValue(database).also { it.failure.assert().isNull() }
 
     private companion object {
         const val WRITER_ROW = """{"name":"writer","default_kind":"MATERIALIZED","default_expression":"currentUser()"}"""
@@ -72,10 +79,11 @@ class ClickHouseWarehouseCatalogCacheTest {
     @Test
     fun `caches trustworthy wow_catalog per database within TTL and re-checks after expiry`(): Unit = runBlocking {
         var nowNanos = 0L
+        val watchRows = listOf(catalogWatchRow("db1"), catalogWatchRow("db2")).joinToString("\n")
         val client = clientOf { sql, params ->
             val db = params["database"].toString()
             when {
-                "SELECT name FROM system.tables" in sql -> responseOf("""{"name":"wow_catalog"}""" + "\n")
+                "LEFT JOIN" in sql -> responseOf("$watchRows\n")
                 "SELECT engine FROM system.tables" in sql ->
                     responseOf("""{"engine":"ReplacingMergeTree"}""" + "\n")
                 "FROM system.columns" in sql -> responseOf("$WRITER_ROW\n")
@@ -92,20 +100,20 @@ class ClickHouseWarehouseCatalogCacheTest {
             clock = { nowNanos },
         )
 
-        // catalogChanges probes system.tables once (caches PRESENT).
-        catalog.catalogChanges("db1").assert().containsEntry("t1", "2026-01-01 00:00:00.000")
+        // watchSnapshot observes wow_catalog via the batched scan (caches PRESENT without per-db probes).
+        catalog.okSnapshot("db1").changes.assert().containsEntry("t1", "2026-01-01 00:00:00.000")
         // First catalogRows verifies trustworthiness (engine + writer) once and caches TRUSTWORTHY.
         catalog.catalogRows("db1", "t1").single().table.assert().isEqualTo("t1")
-        // Subsequent catalogRows and catalogChanges for db1 within TTL issue zero system.tables / system.columns probes.
+        // Subsequent catalogRows and watchSnapshot for db1 within TTL issue zero metadata probes.
         catalog.catalogRows("db1", "t2").single().table.assert().isEqualTo("t2")
         catalog.catalogRows("db1", "t3").single().table.assert().isEqualTo("t3")
-        catalog.catalogChanges("db1").assert().containsEntry("t1", "2026-01-01 00:00:00.000")
+        catalog.okSnapshot("db1").changes.assert().containsEntry("t1", "2026-01-01 00:00:00.000")
 
         val db1MetaBeforeExpiry = queries.count { (sql, db) ->
             db == "db1" && isProbe(sql)
         }
-        // 1 from catalogChanges (name) + 2 from first catalogRows (engine + writer) = 3 total across 5 calls.
-        db1MetaBeforeExpiry.assert().isEqualTo(3)
+        // 2 probes from first catalogRows (engine + writer), zero from subsequent calls or watchSnapshot.
+        db1MetaBeforeExpiry.assert().isEqualTo(2)
 
         // Another database is cached independently.
         catalog.catalogRows("db2", "t1").single().table.assert().isEqualTo("t1")
@@ -118,7 +126,7 @@ class ClickHouseWarehouseCatalogCacheTest {
         catalog.catalogRows("db1", "t1").single().table.assert().isEqualTo("t1")
         catalog.catalogRows("db1", "t2").single().table.assert().isEqualTo("t2")
         queries.count { (sql, db) -> db == "db1" && isProbe(sql) }
-            .assert().isEqualTo(5)
+            .assert().isEqualTo(4)
     }
 
     @Test
@@ -127,40 +135,47 @@ class ClickHouseWarehouseCatalogCacheTest {
         var present = false
         val client = clientOf { sql, params ->
             when {
+                "LEFT JOIN" in sql -> responseOf("")
                 "EXISTS TABLE" in sql -> responseOf(
                     if (present) """{"result":1}""" + "\n" else """{"result":0}""" + "\n"
                 )
-                "SELECT name FROM system.tables" in sql ->
-                    responseOf(if (present) """{"name":"wow_catalog"}""" + "\n" else "")
                 "SELECT engine FROM system.tables" in sql ->
                     responseOf(if (present) """{"engine":"ReplacingMergeTree"}""" + "\n" else "")
                 "FROM system.columns" in sql -> responseOf("$WRITER_ROW\n")
                 else -> responseOf(catalogRowJson(params["database"].toString(), params["table"].toString()) + "\n")
             }
         }
-        val catalog = ClickHouseWarehouseCatalog(
+        val emptyCatalog = ClickHouseWarehouseCatalog(
             client = client,
             connection = "ch",
-            databases = listOf("empty_db", "cold_db"),
+            databases = listOf("empty_db"),
             metadataTtl = Duration.ofSeconds(60),
             clock = { nowNanos },
         )
 
-        // Absence discovered via catalogChanges is reused by catalogRows and further catalogChanges within TTL.
-        catalog.catalogChanges("empty_db").assert().isEmpty()
-        catalog.catalogRows("empty_db", "t1").assert().isEmpty()
-        catalog.catalogChanges("empty_db").assert().isEmpty()
-        queries.count { (sql, db) -> db == "empty_db" || "`empty_db`" in sql }.assert().isEqualTo(2)
+        // Absence discovered via watchSnapshot is reused by catalogRows and further watchSnapshot within TTL.
+        emptyCatalog.okSnapshot("empty_db").changes.assert().isEmpty()
+        emptyCatalog.catalogRows("empty_db", "t1").assert().isEmpty()
+        emptyCatalog.okSnapshot("empty_db").changes.assert().isEmpty()
+        queries.count { (sql, _) -> "EXISTS TABLE" in sql && "`empty_db`" in sql }.assert().isEqualTo(1)
+        queries.count { (sql, db) -> db == "empty_db" && isProbe(sql) }.assert().isEqualTo(0)
 
+        val coldCatalog = ClickHouseWarehouseCatalog(
+            client = client,
+            connection = "ch",
+            databases = listOf("cold_db"),
+            metadataTtl = Duration.ofSeconds(60),
+            clock = { nowNanos },
+        )
         // Absence discovered via cold catalogRows is reused by subsequent catalogRows within TTL.
-        catalog.catalogRows("cold_db", "t1").assert().isEmpty()
-        catalog.catalogRows("cold_db", "t2").assert().isEmpty()
+        coldCatalog.catalogRows("cold_db", "t1").assert().isEmpty()
+        coldCatalog.catalogRows("cold_db", "t2").assert().isEmpty()
         queries.count { (sql, db) -> db == "cold_db" || "`cold_db`" in sql }.assert().isEqualTo(2)
 
         // Once TTL expires and wow_catalog appears, catalogRows picks it up.
         present = true
         nowNanos += Duration.ofSeconds(60).toNanos()
-        catalog.catalogRows("cold_db", "t1").single().table.assert().isEqualTo("t1")
+        coldCatalog.catalogRows("cold_db", "t1").single().table.assert().isEqualTo("t1")
     }
 
     @Test
@@ -170,7 +185,7 @@ class ClickHouseWarehouseCatalogCacheTest {
         var writerRow = """{"name":"writer","default_kind":"MATERIALIZED","default_expression":"currentUser()"}"""
         val client = clientOf { sql, _ ->
             when {
-                "SELECT name FROM system.tables" in sql -> responseOf("""{"name":"wow_catalog"}""" + "\n")
+                "LEFT JOIN" in sql -> responseOf(catalogWatchRow("forged") + "\n")
                 "SELECT engine FROM system.tables" in sql -> responseOf("""{"engine":"$engine"}""" + "\n")
                 "FROM system.columns" in sql -> responseOf(if (writerRow.isEmpty()) "" else "$writerRow\n")
                 else -> responseOf("")
@@ -184,8 +199,8 @@ class ClickHouseWarehouseCatalogCacheTest {
             clock = { nowNanos },
         )
 
-        // catalogChanges caches PRESENT, yet catalogRows still checks trustworthiness, refuses, and clears cache.
-        catalog.catalogChanges("forged").assert().isEmpty()
+        // watchSnapshot caches PRESENT, yet catalogRows still checks trustworthiness, refuses, and clears cache.
+        catalog.okSnapshot("forged").changes.assert().isEmpty()
         assertThrows<IllegalStateException> { runBlocking { catalog.catalogRows("forged", "t1") } }
             .message.assert().contains("on MergeTree.")
         // Repeated call within TTL must STILL be refused (never cached trustworthy).
@@ -215,34 +230,25 @@ class ClickHouseWarehouseCatalogCacheTest {
         var failMetaQuery = false
         val client = clientOf { sql, params ->
             when {
-                isProbe(sql) -> {
-                    if (failMetaQuery) {
-                        CompletableFuture<QueryResponse>().apply {
-                            completeExceptionally(IllegalStateException("meta failed"))
-                        }
-                    } else if ("SELECT name FROM system.tables" in sql) {
-                        responseOf("""{"name":"wow_catalog"}""" + "\n")
-                    } else if ("SELECT engine FROM system.tables" in sql) {
+                "LEFT JOIN" in sql -> responseOf(catalogWatchRow("db") + "\n")
+                "EXISTS TABLE" in sql -> if (failMetaQuery) {
+                    CompletableFuture.failedFuture(IllegalStateException("meta failed"))
+                } else {
+                    responseOf("""{"result":0}""" + "\n")
+                }
+                isProbe(sql) -> when {
+                    failMetaQuery -> CompletableFuture.failedFuture(IllegalStateException("meta failed"))
+                    "SELECT engine FROM system.tables" in sql ->
                         responseOf("""{"engine":"ReplacingMergeTree"}""" + "\n")
-                    } else {
-                        responseOf("$WRITER_ROW\n")
-                    }
+                    else -> responseOf("$WRITER_ROW\n")
                 }
-                failDataQuery -> CompletableFuture<QueryResponse>().apply {
-                    completeExceptionally(IllegalStateException("UNKNOWN_TABLE"))
-                }
+                failDataQuery -> CompletableFuture.failedFuture(IllegalStateException("UNKNOWN_TABLE"))
                 "max(written_at)" in sql ->
                     responseOf("""{"table":"t1","written_at":"2026-01-01 00:00:00.000"}""" + "\n")
                 else -> responseOf(catalogRowJson(params["database"].toString(), params["table"].toString()) + "\n")
             }
         }
-        val catalog = ClickHouseWarehouseCatalog(
-            client = client,
-            connection = "ch",
-            databases = listOf("db"),
-            metadataTtl = Duration.ofSeconds(60),
-            clock = { 0L },
-        )
+        val catalog = ClickHouseWarehouseCatalog(client, "ch", listOf("db"), Duration.ofSeconds(60), { 0L })
 
         // Warm up TRUSTWORTHY cache.
         catalog.catalogRows("db", "t1").single().table.assert().isEqualTo("t1")
@@ -256,30 +262,34 @@ class ClickHouseWarehouseCatalogCacheTest {
         queries.count { (sql, _) -> isProbe(sql) }.assert().isEqualTo(2)
         queries.clear()
 
-        // Failure while reading catalogChanges also invalidates cache.
+        // Failure while reading watchSnapshot catalog listing also invalidates cached TRUSTWORTHY state.
         failDataQuery = true
-        assertThrows<IllegalStateException> { runBlocking { catalog.catalogChanges("db") } }
+        catalog.watchSnapshot().getValue("db").failure.assert().isInstanceOf(IllegalStateException::class.java)
         failDataQuery = false
-        catalog.catalogChanges("db").assert().containsKey("t1")
-        queries.count { (sql, _) -> isProbe(sql) && "system.tables" in sql }.assert().isEqualTo(1)
+        catalog.catalogRows("db", "t1").single().table.assert().isEqualTo("t1")
+        queries.count { (sql, _) -> isProbe(sql) }.assert().isEqualTo(2)
         queries.clear()
 
         // Failure during metadata probe does not cache anything.
+        val db2Catalog = ClickHouseWarehouseCatalog(client, "ch", listOf("db2"), Duration.ofSeconds(60), { 0L })
         failMetaQuery = true
-        assertThrows<IllegalStateException> { runBlocking { catalog.catalogRows("db2", "t1") } }
-        assertThrows<IllegalStateException> { runBlocking { catalog.catalogChanges("db2") } }
+        assertThrows<IllegalStateException> { runBlocking { db2Catalog.catalogRows("db2", "t1") } }
+        db2Catalog.watchSnapshot().getValue("db2").failure.assert().isInstanceOf(IllegalStateException::class.java)
         failMetaQuery = false
-        catalog.catalogRows("db2", "t1").single().table.assert().isEqualTo("t1")
+        db2Catalog.catalogRows("db2", "t1").single().table.assert().isEqualTo("t1")
     }
 
     @Test
     fun `propagates CancellationException from metadata probes and catalog reads`(): Unit = runBlocking {
-        var cancelQuery = false
+        var cancelWhen: (String) -> Boolean = { false }
         val client = clientOf { sql, params ->
-            if (cancelQuery) {
+            if (cancelWhen(sql)) {
                 return@clientOf CompletableFuture<QueryResponse>().apply { cancel(true) }
             }
             when {
+                "LEFT JOIN" in sql -> responseOf(
+                    if (params["databases"] == listOf("db")) catalogWatchRow("db") + "\n" else "",
+                )
                 "SELECT engine FROM system.tables" in sql -> responseOf("""{"engine":"ReplacingMergeTree"}""" + "\n")
                 "FROM system.columns" in sql -> responseOf("$WRITER_ROW\n")
                 else -> responseOf(catalogRowJson(params["database"].toString(), params["table"].toString()) + "\n")
@@ -293,13 +303,19 @@ class ClickHouseWarehouseCatalogCacheTest {
             clock = { 0L },
         )
 
-        // Warm TRUSTWORTHY for "db", then cancel on cached data reads and cold metadata probes.
+        // Warm TRUSTWORTHY for "db", then cancel on watchSnapshot listing, observe EXISTS probe, and catalogRows.
         catalog.catalogRows("db", "t1").single().table.assert().isEqualTo("t1")
-        cancelQuery = true
+        cancelWhen = { "max(written_at)" in it }
+        assertThrows<CancellationException> { runBlocking { catalog.watchSnapshot() } }
+
+        val coldCatalog = ClickHouseWarehouseCatalog(client, "ch", listOf("cold_db"), Duration.ofSeconds(60), { 0L })
+        cancelWhen = { "EXISTS TABLE" in it }
+        assertThrows<CancellationException> { runBlocking { coldCatalog.watchSnapshot() } }
+
+        cancelWhen = { true }
         assertThrows<CancellationException> { runBlocking { catalog.catalogRows("db", "t1") } }
-        assertThrows<CancellationException> { runBlocking { catalog.catalogChanges("db") } }
         assertThrows<CancellationException> { runBlocking { catalog.catalogRows("cold_db", "t1") } }
-        assertThrows<CancellationException> { runBlocking { catalog.catalogChanges("cold_db") } }
+        assertThrows<CancellationException> { runBlocking { coldCatalog.watchSnapshot() } }
     }
 
     @Test
@@ -327,27 +343,28 @@ class ClickHouseWarehouseCatalogCacheTest {
         var nowNanos = 0L
         val client = clientOf { sql, params ->
             when {
-                "SELECT name FROM system.tables" in sql -> responseOf("""{"name":"wow_catalog"}""" + "\n")
-                "max(written_at)" in sql ->
-                    responseOf("""{"table":"t1","written_at":"2026-01-01 00:00:00.000"}""" + "\n")
+                "LEFT JOIN" in sql -> responseOf("")
+                "EXISTS TABLE" in sql -> responseOf("""{"result":0}""" + "\n")
+                "SELECT engine FROM system.tables" in sql -> responseOf("""{"engine":"ReplacingMergeTree"}""" + "\n")
+                "FROM system.columns" in sql -> responseOf("$WRITER_ROW\n")
                 else -> responseOf(catalogRowJson(params["database"].toString(), params["table"].toString()) + "\n")
             }
         }
         val catalog = ClickHouseWarehouseCatalog(
             client = client,
             connection = "ch",
-            databases = listOf("db"),
+            databases = listOf("absent_db"),
             clock = { nowNanos },
         )
 
-        catalog.catalogChanges("db").assert().containsKey("t1")
+        catalog.okSnapshot("absent_db").changes.assert().isEmpty()
         nowNanos += Duration.ofMinutes(4).plusSeconds(59).toNanos()
-        catalog.catalogChanges("db").assert().containsKey("t1")
-        queries.count { (sql, _) -> isProbe(sql) && "system.tables" in sql }.assert().isEqualTo(1)
+        catalog.okSnapshot("absent_db").changes.assert().isEmpty()
+        queries.count { (sql, _) -> "EXISTS TABLE" in sql }.assert().isEqualTo(1)
 
         nowNanos += Duration.ofSeconds(1).toNanos()
-        catalog.catalogChanges("db").assert().containsKey("t1")
-        queries.count { (sql, _) -> isProbe(sql) && "system.tables" in sql }.assert().isEqualTo(2)
+        catalog.okSnapshot("absent_db").changes.assert().isEmpty()
+        queries.count { (sql, _) -> "EXISTS TABLE" in sql }.assert().isEqualTo(2)
     }
 
     private fun multiDatabaseWatchRows(): String = listOf(

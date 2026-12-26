@@ -24,6 +24,7 @@ import {
   notJsonAt,
   parseDefinition,
   pinsOf,
+  requestReasonsText,
   versionsInOrder,
 } from "./datasetRecord.ts";
 import {
@@ -367,5 +368,37 @@ describe("a dataset's definition", () => {
       expect(approvalText(approval, "en")).toBe(en);
       expect(approvalText(approval, "zh-CN")).toBe(zh);
     }
+  });
+
+  it("formats requestReasons arrays cleanly across empty, single, and multiple reasons in both locales", () => {
+    expect(requestReasonsText(null, "en")).toBe("");
+    expect(requestReasonsText(undefined, "en")).toBe("");
+    expect(requestReasonsText([], "en")).toBe("");
+    expect(requestReasonsText("not-an-array", "en")).toBe("");
+    expect(requestReasonsText([{ kind: "future-approval" }], "en")).toBe(
+      "future-approval",
+    );
+    expect(requestReasonsText([{}], "en")).toBe("");
+
+    const single: DatasetApproval[] = [
+      { kind: "policy-exempted", alias: "m", aggregate: "shop.member" },
+    ];
+    expect(requestReasonsText(single, "en")).toBe(
+      "The join of m exempts row-level access policy (REFERENCE_ONLY) on shop.member.",
+    );
+    expect(requestReasonsText(single, "zh-CN")).toBe(
+      "连接 m 豁免了 shop.member 的行级访问策略（REFERENCE_ONLY）。",
+    );
+
+    const multiple: DatasetApproval[] = [
+      ...single,
+      { kind: "every-publication" },
+    ];
+    expect(requestReasonsText(multiple, "en")).toBe(
+      "The join of m exempts row-level access policy (REFERENCE_ONLY) on shop.member. Every publication takes an approver (wow.analytics.catalog.require-publication-approval).",
+    );
+    expect(requestReasonsText(multiple, "zh-CN")).toBe(
+      "连接 m 豁免了 shop.member 的行级访问策略（REFERENCE_ONLY）。 此目录的每次发布都需要审批（wow.analytics.catalog.require-publication-approval）。",
+    );
   });
 });

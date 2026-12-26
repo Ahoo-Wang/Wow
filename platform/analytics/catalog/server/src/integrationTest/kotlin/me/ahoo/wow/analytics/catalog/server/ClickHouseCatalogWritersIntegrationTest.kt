@@ -43,6 +43,9 @@ class ClickHouseCatalogWritersIntegrationTest {
         by.execute(sql).get(1, TimeUnit.MINUTES).close()
     }
 
+    private suspend fun ClickHouseWarehouseCatalog.okSnapshot(database: String) =
+        watchSnapshot().getValue(database).also { it.failure.assert().isNull() }
+
     init {
         execute("CREATE DATABASE $DB")
         execute("CREATE TABLE $DB.$TABLE (id String) ENGINE = MergeTree ORDER BY id")
@@ -94,12 +97,12 @@ class ClickHouseCatalogWritersIntegrationTest {
             execute(row("default", 1))
             execute(row("policy", 2))
             read().assert().describedAs(key).isEqualTo(mapOf(container.username to "policy"))
-            val changes = catalog.catalogChanges(DB)
-            catalog.catalogChanges(DB).assert().isEqualTo(changes)
+            val changes = catalog.okSnapshot(DB).changes
+            catalog.okSnapshot(DB).changes.assert().isEqualTo(changes)
             execute(row("default", 3), by = other)
             read().assert().describedAs(key)
                 .isEqualTo(mapOf(container.username to "policy", OTHER to "default"))
-            catalog.catalogChanges(DB).assert().describedAs(key).isNotEqualTo(changes)
+            catalog.okSnapshot(DB).changes.assert().describedAs(key).isNotEqualTo(changes)
             // Of two rows one account wrote at once, the one that asks for more.
             execute(row("policy", 4), by = other)
             execute(row("default", 4), by = other)
@@ -119,9 +122,9 @@ class ClickHouseCatalogWritersIntegrationTest {
         execute(rowOf(uuid, "f-1", "default", 1))
         clientOf(container.username, container.password, "use_query_cache" to "1").use { caching ->
             val catalog = ClickHouseWarehouseCatalog(caching, "warehouse", listOf(DB))
-            val before = catalog.catalogChanges(DB)
+            val before = catalog.okSnapshot(DB).changes
             execute(rowOf(uuid, "f-2", "policy", 2))
-            catalog.catalogChanges(DB).assert().isNotEqualTo(before)
+            catalog.okSnapshot(DB).changes.assert().isNotEqualTo(before)
             catalog.catalogRows(DB, TABLE).map { it.access }.assert().containsExactlyInAnyOrder("default", "policy")
         }
         val cut = arrayOf("max_rows_to_read" to "1", "read_overflow_mode" to "break", "max_threads" to "1")

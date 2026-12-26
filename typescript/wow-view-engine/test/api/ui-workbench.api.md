@@ -5479,6 +5479,7 @@ interface RecordCell {
     key: RecordKey;
     // (undocumented)
     row: RecordData;
+    surface?: 'table' | 'card';
     // (undocumented)
     value: unknown;
 }

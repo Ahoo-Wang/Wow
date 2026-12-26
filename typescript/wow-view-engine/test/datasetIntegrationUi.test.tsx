@@ -34,8 +34,10 @@ import {
   systemInstanceId,
   ViewEngine,
   type CapabilityAwareViewStore,
+  type DataViewDefinition,
 } from '../src/index.js';
-import { testSource } from './fixtures.js';
+import { memorySource } from '../src/testing/index.js';
+import { ordersDefinition, recordConfig, testSource } from './fixtures.js';
 import {
   bindEntity,
   createWowViewApp,
@@ -243,7 +245,7 @@ describe('createWowViewApp and ViewHost upgrades (D623/D624)', () => {
       expect(strip?.getAttribute('data-tone')).toBe('info');
     });
 
-    // Composed cellRenderers + entity renderChip + FallbackCell all render in the record table
+    // Composed cellRenderers + entity renderChip + surface default cell rendering all work in the record table
     await waitFor(() => {
       expect(
         document.querySelector('[data-slot="custom-channel"]')?.textContent,
@@ -260,6 +262,95 @@ describe('createWowViewApp and ViewHost upgrades (D623/D624)', () => {
     expect(screen.queryByRole('button', { name: /manage views/i })).toBeNull();
 
     app.dispose();
+  });
+
+  it('preserves card null-title fallback and passes surface to ViewHost cellRenderers (#11294)', async () => {
+    const surfaces: Array<string | undefined> = [];
+    const base = ordersDefinition();
+    const definition: DataViewDefinition = {
+      ...base,
+      id: 'test.cards',
+      source: 'test.cards',
+      title: 'Cards',
+      fields: [
+        ...base.fields,
+        { name: 'title', label: 'Title', kind: 'string' },
+        { name: 'note', label: 'Note', kind: 'string', cell: 'text' },
+        { name: 'summary', label: 'Summary', kind: 'string' },
+      ],
+      views: [
+        {
+          id: 'cards',
+          title: 'Cards view',
+          config: recordConfig({
+            layout: 'card',
+            table: {
+              columns: [
+                { field: 'id' },
+                { field: 'title' },
+                { field: 'note' },
+                { field: 'summary' },
+              ],
+            },
+            card: { title: 'title', fields: ['note', 'summary'] },
+          }),
+        },
+      ],
+    };
+    const engine = new ViewEngine({
+      resources: [
+        {
+          definition,
+          source: memorySource([
+            {
+              id: 'row-null-title',
+              warehouse: 'CN',
+              status: 'open',
+              amount: 10,
+              title: null,
+              note: 'Long note',
+              summary: 'S1',
+            },
+            {
+              id: 'row-titled',
+              warehouse: 'US',
+              status: 'open',
+              amount: 20,
+              title: 'Named card',
+              note: 'Other',
+              summary: 'S2',
+            },
+          ]),
+        },
+      ],
+      store: new MemoryViewStore(),
+    });
+    render(
+      <ViewHost
+        engine={engine}
+        cellRenderers={{
+          summary: cell => {
+            surfaces.push(cell.surface);
+            return <span data-slot="custom-summary">{String(cell.value)}</span>;
+          },
+        }}
+      >
+        <DataWorkbench definitionId="test.cards" />
+      </ViewHost>,
+    );
+    await waitFor(() => {
+      const titles = Array.from(
+        document.querySelectorAll('[data-slot="card-title-text"]'),
+      ).map(node => node.textContent);
+      expect(titles).toEqual(['row-null-title', 'Named card']);
+    });
+    expect(surfaces).toContain('card');
+    // Unhandled `text` field on card keeps card-surface clamping instead of table truncation.
+    const noteCell = document.querySelector(
+      '[data-field="note"] [data-slot="cell-text"]',
+    );
+    expect(noteCell?.className).toContain('fve:line-clamp-3');
+    expect(noteCell?.className).not.toContain('fve:truncate');
   });
 
   it('propagates createWowViewApp datasets.valueLabels into RecordTable cells and merges per-dataset overrides (#9628)', async () => {

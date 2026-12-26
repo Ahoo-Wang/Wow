@@ -56,12 +56,10 @@ import {
   useRoutedNavigate,
   useViewsInAddress,
 } from './workbench/ViewEngineProvider.js';
-import { inRowCurrency } from './kit/currency.js';
 import { effectiveOptions, optionLabel } from '../runtime/reading/options.js';
 import type { DisplayContext } from '../runtime/reading/display.js';
 import { useSurfaceDisplay } from './kit/ViewSurface.js';
 import type { EntityBinding } from './workbench/entityBindings.js';
-import { cellValue } from './record/cells.js';
 import type { RecordCell } from './record/RecordTable.js';
 import type { ViewMessages } from './kit/messages.js';
 import { featuresOf, type WorkbenchFeatures } from './kit/features.js';
@@ -240,23 +238,6 @@ export interface DataWorkbenchProps {
   record?: RecordViewOptions;
 }
 
-/**
- * What the host says about a definition's record views: its binding
- * (`bind` — `actions`, `slots`, `reading` as the detail), each overridden by
- * the surface's own `record` where that says it.
- */
-function FallbackCell({ cell }: { cell: RecordCell }) {
-  const messages = useViewMessages();
-  const display = useSurfaceDisplay();
-  return cellValue(
-    cell.value,
-    inRowCurrency(cell.column, cell.row),
-    messages,
-    display,
-    'table',
-  );
-}
-
 function resolveEntityChipLabel(
   value: string | number,
   column: RecordCell['column'],
@@ -339,14 +320,19 @@ function useBoundRecord(
                 }
               }
             }
-            return <FallbackCell cell={cell} />;
+            // Leave unhandled cells to the drawing surface (`RecordTable` / `RecordCard`)
+            // so surface-specific formatting and card null-title fallback stay intact.
+            return undefined;
           }
         : undefined;
     if (!binding && !hostRenderCell) return given;
     const { actions, slots, detail } = binding ?? {};
     const mergedRenderCell =
       given?.renderCell && hostRenderCell
-        ? (cell: RecordCell) => given.renderCell!(cell) ?? hostRenderCell(cell)
+        ? (cell: RecordCell) => {
+            const rendered = given.renderCell!(cell);
+            return rendered !== undefined ? rendered : hostRenderCell(cell);
+          }
         : (given?.renderCell ?? hostRenderCell);
     return {
       ...(actions ? { actions } : {}),

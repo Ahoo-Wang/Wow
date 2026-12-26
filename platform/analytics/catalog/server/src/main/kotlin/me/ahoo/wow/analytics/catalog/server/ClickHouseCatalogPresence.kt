@@ -94,34 +94,6 @@ internal class ClickHouseCatalogPresence(
     }
 
     /**
-     * Checks whether [database] has a `wow_catalog` table, returning `true` when present, `false` when confirmed
-     * absent, or throwing [ClickHouseCatalogHiddenException] when hidden (never cached).
-     */
-    suspend fun isPresent(database: String): Boolean {
-        freshEntry(database)?.let { return it.state != CatalogState.ABSENT }
-        return probing(database) {
-            val lookup = ClickHouseMetadata.lookup(
-                read = {
-                    queryRows(ClickHouseCatalogProtocol.EXISTS_PROBE_SQL, mapOf("database" to database))
-                        .firstOrNull()?.text("name")
-                },
-                exists = { existsCatalog(database) },
-            )
-            when (lookup) {
-                ObjectLookup.Absent -> {
-                    cacheState(database, CatalogState.ABSENT)
-                    false
-                }
-                ObjectLookup.Hidden -> throw hidden(database)
-                is ObjectLookup.Present -> {
-                    cacheState(database, CatalogState.PRESENT)
-                    true
-                }
-            }
-        }
-    }
-
-    /**
      * Reconciles a batched `system.tables` observation for [database]: when [listed] is `true`, preserves
      * `TRUSTWORTHY` or caches `PRESENT`; when `false`, reuses cached `ABSENT` within [metadataTtl] or verifies
      * absence via `EXISTS TABLE`, throwing [ClickHouseCatalogHiddenException] if hidden (never cached).
