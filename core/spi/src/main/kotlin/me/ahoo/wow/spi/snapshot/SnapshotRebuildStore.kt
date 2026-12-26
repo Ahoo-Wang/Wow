@@ -107,7 +107,9 @@ interface SnapshotRebuildStore {
 @WowSpi
 sealed interface SnapshotNewest {
     /**
-     * The newest stored [snapshot] the store holds for the aggregate type.
+     * The newest stored [snapshot] the store holds for the aggregate type. Used for comparing against the event log
+     * (`ref`, `version`, `lastEventTime`, `scope`, `operator`); `schedules` may be empty when stored by a later version
+     * of Wow whose schedule rule or misfire this version cannot read.
      *
      * Fields may be added: construct one with [of]; the constructor is internal to Wow.
      */

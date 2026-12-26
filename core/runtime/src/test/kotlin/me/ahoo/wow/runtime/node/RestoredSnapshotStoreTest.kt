@@ -22,6 +22,7 @@ import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
+import me.ahoo.wow.manifest.PublishedManifest
 import me.ahoo.wow.runtime.admission.CommandBody
 import me.ahoo.wow.runtime.admission.ServerCommandRequest
 import me.ahoo.wow.runtime.binding.CART
@@ -33,16 +34,25 @@ import me.ahoo.wow.runtime.binding.cartModel
 import me.ahoo.wow.runtime.binding.orderModel
 import me.ahoo.wow.runtime.binding.shopManifest
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
+import me.ahoo.wow.runtime.sink.LostHistoryException
+import me.ahoo.wow.runtime.sink.PublishedSinks
 import me.ahoo.wow.runtime.snapshot.SnapshotPlacement
 import me.ahoo.wow.runtime.snapshot.SnapshotStoreRouter
 import me.ahoo.wow.runtime.snapshot.SnapshotTargets
 import me.ahoo.wow.runtime.subscription.eventually
+import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.sink.CommitMark
+import me.ahoo.wow.spi.sink.MarkingSink
+import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotNewest
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotStore
+import me.ahoo.wow.spi.snapshot.SnapshotTable
+import me.ahoo.wow.spi.state.StateEventRecord
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * A snapshot store outside the log's database that outlives a restore of the log (#10329): the node checks the newest
@@ -58,6 +68,7 @@ class RestoredSnapshotStoreTest {
     private fun node(
         log: InMemoryEventLog,
         snapshots: SnapshotTargets,
+        subscriptions: SubscriptionFactory = SubscriptionFactory.NONE,
     ): ServiceNode {
         val base = InMemoryBackends(PARTITIONS).backends(SHOP)
         val contextBackends = base.copyWith(log = log, snapshots = snapshots)
@@ -70,6 +81,7 @@ class RestoredSnapshotStoreTest {
             BackendFactory { contextBackends },
             LoopbackClusterChannel(),
             options = fastNodeOptions(),
+            subscriptions = subscriptions,
         ).also { nodes += it }
     }
 
@@ -124,6 +136,13 @@ class RestoredSnapshotStoreTest {
         }
     }
 
+    private fun unavailableNewest(delegate: InMemorySnapshotStore): SnapshotStore = object : SnapshotStore by delegate {
+        override val rebuilds: SnapshotRebuildStore = object : SnapshotRebuildStore by delegate.rebuilds {
+            override suspend fun newest(type: AggregateType): SnapshotNewest =
+                throw StorageUnavailableException("Search cluster temporarily unreachable.")
+        }
+    }
+
     @Test
     fun `a node refuses to start when a snapshot store is ahead of a restored log, naming store, type and both steps`(): Unit =
         runBlocking {
@@ -148,7 +167,7 @@ class RestoredSnapshotStoreTest {
                 .contains(ORDER.toString())
                 .contains("o-2")
                 .contains("delete")
-                .contains("snapshot.generation")
+                .contains("wow.aggregates.[shop.order].snapshot.generation")
                 .contains("from 1 to 2")
 
             // Raising generation alone while keeping the stale snapshots still refuses.
@@ -156,9 +175,16 @@ class RestoredSnapshotStoreTest {
                 node(restoredLog, primaryTargets(external, generation = 2)).start()
             }.message.assert().contains("from 2 to 3")
 
+            // When the recorded table generation is higher than configured, the refusal recommends recorded + 1.
+            val currentTable = checkNotNull(external.rebuilds.table(ORDER))
+            external.rebuilds.replace(ORDER, currentTable, currentTable.renewed(3)).assert().isTrue()
+            assertThrows<SnapshotsAheadException> {
+                node(restoredLog, primaryTargets(external, generation = 1)).start()
+            }.message.assert().contains("wow.aggregates.[shop.order].snapshot.generation from 3 to 4")
+
             // Deleting the snapshot store and raising generation lets the node start and backfill the restored state.
             val fresh = InMemorySnapshotStore()
-            val recovered = node(restoredLog, primaryTargets(fresh, generation = 2))
+            val recovered = node(restoredLog, primaryTargets(fresh, generation = 4))
             recovered.start()
             eventually { fresh.load(ORDER.ref(TENANT, "o-1")) != null }
             fresh.load(ORDER.ref(TENANT, "o-2")).assert().isNull()
@@ -186,7 +212,7 @@ class RestoredSnapshotStoreTest {
             refused.message.assert()
                 .contains("search")
                 .contains(ORDER.toString())
-                .contains("query.snapshot.generation")
+                .contains("wow.aggregates.[shop.order].query.snapshot.generation")
                 .contains("from 1 to 2")
 
             // Standby start succeeds; activation runs RestoredLogs and refuses before admitting commands.
@@ -194,20 +220,62 @@ class RestoredSnapshotStoreTest {
             standby.start(standby = true)
             assertThrows<SnapshotsAheadException> {
                 standby.activate(by = "ops")
-            }.message.assert().contains("query.snapshot.generation")
+            }.message.assert().contains("wow.aggregates.[shop.order].query.snapshot.generation")
         }
 
     @Test
-    fun `a diverged commit at the same version refuses, and multiple ahead types are reported together`(): Unit =
+    fun `storage unavailability warns without blocking standby activation or cancelling sibling ahead checks`(): Unit =
+        runBlocking {
+            val originalLog = InMemoryEventLog(PARTITIONS)
+            val aheadCopy = InMemorySnapshotStore()
+            val first = node(originalLog, primaryTargets(aheadCopy))
+            first.start()
+            first.place("o-1")
+            eventually { aheadCopy.load(ORDER.ref(TENANT, "o-1")) != null }
+            first.stop()
+
+            val emptyLog = InMemoryEventLog(PARTITIONS)
+
+            // 1) Unavailable newest check alone warns and lets standby activation complete.
+            val standby = node(emptyLog, primaryTargets(unavailableNewest(InMemorySnapshotStore())))
+            standby.start(standby = true)
+            standby.activate(by = "ops").activated.assert().isTrue()
+
+            // 2) Unavailable newest check on primary does not cancel sibling ahead check on query copy.
+            val mixedTargets = copyTargets(unavailableNewest(InMemorySnapshotStore()), aheadCopy)
+            assertThrows<SnapshotsAheadException> {
+                node(emptyLog, mixedTargets).start()
+            }.message.assert().contains("search").contains(ORDER.toString())
+        }
+
+    @Test
+    fun `a diverged commit at the same version refuses, and multiple ahead types and lost sinks are reported together`(): Unit =
         runBlocking {
             val originalLog = InMemoryEventLog(PARTITIONS)
             val external = InMemorySnapshotStore()
-            val first = node(originalLog, primaryTargets(external))
+            val marks = ConcurrentHashMap<Int, CommitMark>()
+            val markingSink = object : MarkingSink {
+                override val remedy: String = "Clear the marking sink."
+                override suspend fun mark(commit: CommitMark) {
+                    marks[commit.position.partition] = commit
+                }
+                override suspend fun markIn(partition: Int): CommitMark? = marks[partition]
+                override suspend fun write(records: List<StateEventRecord>) = Unit
+            }
+            val sinks = PublishedSinks(
+                mapOf(SHOP to listOf(PublishedManifest("order", PublishedManifest.defaultTopic(SHOP, "order")))),
+                "marking",
+                masks = null,
+            ) { _, _ -> markingSink }.factory
+
+            val first = node(originalLog, primaryTargets(external), subscriptions = sinks)
             first.start()
             first.place("o-1")
             first.addCartItem("c-1")
             eventually {
-                external.load(ORDER.ref(TENANT, "o-1")) != null && external.load(CART.ref(TENANT, "c-1")) != null
+                external.load(ORDER.ref(TENANT, "o-1")) != null &&
+                    external.load(CART.ref(TENANT, "c-1")) != null &&
+                    marks.isNotEmpty()
             }
             first.stop()
 
@@ -219,10 +287,19 @@ class RestoredSnapshotStoreTest {
             diverged.place("o-1", item = "banana")
             diverged.stop()
 
-            val refused = assertThrows<SnapshotsAheadException> {
+            // Both ahead types reported together when no sink is registered.
+            val snapshotsOnly = assertThrows<SnapshotsAheadException> {
                 node(divergedLog, primaryTargets(external)).start()
             }
-            refused.message.assert()
+            snapshotsOnly.message.assert()
+                .contains(ORDER.toString())
+                .contains(CART.toString())
+
+            // When both a marking sink and snapshot store are ahead, both are checked in one stop (suppressed).
+            val both = assertThrows<LostHistoryException> {
+                node(divergedLog, primaryTargets(external), subscriptions = sinks).start()
+            }
+            both.suppressed.filterIsInstance<SnapshotsAheadException>().single().message.assert()
                 .contains(ORDER.toString())
                 .contains(CART.toString())
         }
@@ -241,7 +318,6 @@ class RestoredSnapshotStoreTest {
             // 1) Aligned store starts cleanly.
             val aligned = node(log, primaryTargets(snapshots))
             aligned.start()
-            // Commit o-2 only into a separate store so `snapshots` now lags behind `log`.
             aligned.stop()
 
             val laggingLog = InMemoryEventLog(PARTITIONS)
@@ -272,6 +348,11 @@ class RestoredSnapshotStoreTest {
             (router.rebuilds.newest(ORDER) as SnapshotNewest.Found).snapshot.ref.assert()
                 .isEqualTo(ORDER.ref(TENANT, "o-2"))
             router.rebuilds.newest(CART).assert().isEqualTo(SnapshotNewest.None)
+
+            // 6) InMemorySnapshotStore returns None once its table is marked removed.
+            val table = SnapshotTable.of(revision = 1, fill = SnapshotFill.SUBSCRIPTION, removed = true)
+            snapshots.rebuilds.replace(ORDER, snapshots.rebuilds.table(ORDER), table).assert().isTrue()
+            snapshots.rebuilds.newest(ORDER).assert().isEqualTo(SnapshotNewest.None)
         }
 
     private companion object {

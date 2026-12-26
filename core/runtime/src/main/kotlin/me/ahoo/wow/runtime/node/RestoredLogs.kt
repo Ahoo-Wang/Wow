@@ -14,6 +14,7 @@
 package me.ahoo.wow.runtime.node
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -22,8 +23,11 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.runtime.sink.LostHistoryException
 import me.ahoo.wow.runtime.snapshot.SnapshotTargets
 import me.ahoo.wow.runtime.subscription.Subscription
+import me.ahoo.wow.spi.Fatals
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.snapshot.SnapshotNewest
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
+import me.ahoo.wow.spi.snapshot.SnapshotStore
 
 /**
  * What a node checks before it starts or is activated, before its gateway opens or any context joins: that no log was
@@ -41,14 +45,24 @@ internal object RestoredLogs {
     suspend fun requireNoneBehind(subscriptions: Map<ContextNode, List<Subscription>>) {
         subscriptions.keys.forEach { context -> context.logGroups.forEach { it.subscriptions.checkCheckpoints() } }
         val histories = subscriptions.values.flatten().mapNotNull { it.externalSink?.history }
-        // A destination away answers after its client's timeout: asked together, so the start does not wait for each.
-        val lost = coroutineScope { histories.map { async { it.lost() } }.awaitAll() }.flatten()
-        if (lost.isNotEmpty()) {
-            throw LostHistoryException.of(lost).also { refused -> logger.error { refused.message } }
+        // Destinations away answer after their client's timeout: sinks and snapshot stores are asked together.
+        val (lost, ahead) = coroutineScope {
+            val lostDeferred = histories.map { async { it.lost() } }
+            val aheadDeferred = async { checkSnapshots(subscriptions.keys) }
+            lostDeferred.awaitAll().flatten() to aheadDeferred.await()
         }
-        val ahead = checkSnapshots(subscriptions.keys)
-        if (ahead.isNotEmpty()) {
-            throw SnapshotsAheadException.of(ahead).also { refused -> logger.error { refused.message } }
+        val sinkFailure = lost.takeIf { it.isNotEmpty() }?.let {
+            LostHistoryException.of(it).also { refused -> logger.error { refused.message } }
+        }
+        val snapshotFailure = ahead.takeIf { it.isNotEmpty() }?.let {
+            SnapshotsAheadException.of(it).also { refused -> logger.error { refused.message } }
+        }
+        if (sinkFailure != null) {
+            snapshotFailure?.let(sinkFailure::addSuppressed)
+            throw sinkFailure
+        }
+        if (snapshotFailure != null) {
+            throw snapshotFailure
         }
     }
 
@@ -65,10 +79,20 @@ internal object RestoredLogs {
     private suspend fun checkSnapshot(
         context: ContextNode,
         targets: SnapshotTargets,
-        store: String,
+        storeName: String,
         type: AggregateType,
     ): AheadSnapshot? {
-        val newest = targets.stores.getValue(store).rebuilds.newest(type)
+        val store = targets.stores.getValue(storeName)
+        val newest = try {
+            store.rebuilds.newest(type)
+        } catch (unavailable: StorageUnavailableException) {
+            logger.warn {
+                "The newest snapshot of $type in store $storeName cannot be read now " +
+                    "(${unavailable.javaClass.simpleName}), so whether it holds a history the log no longer has is " +
+                    "not known. That alone does not stop the node."
+            }
+            return null
+        }
         if (newest !is SnapshotNewest.Found) {
             return null
         }
@@ -78,13 +102,27 @@ internal object RestoredLogs {
         if (stream != null && context.kernel.snapshotMatches(snapshot, stream)) {
             return null
         }
+        val configured = targets.generationOf(storeName, type)
+        val generation = maxOf(configured, recordedGeneration(store, type) ?: configured)
         return AheadSnapshot(
-            store = store,
+            store = storeName,
             type = type,
             snapshot = snapshot,
-            copy = targets.placementOf(type).isCopy(store),
-            generation = targets.generationOf(store, type),
+            copy = targets.placementOf(type).isCopy(storeName),
+            generation = generation,
         )
+    }
+
+    private suspend fun recordedGeneration(store: SnapshotStore, type: AggregateType): Int? = try {
+        store.rebuilds.table(type)?.generation
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (
+        @Suppress("TooGenericExceptionCaught") // Best-effort read of the recorded generation for the refusal message.
+        failure: Exception,
+    ) {
+        Fatals.fatalIn(failure)?.let { throw it }
+        null
     }
 
     private val logger = KotlinLogging.logger(ServiceNode::class.java.name)
@@ -98,7 +136,8 @@ internal data class AheadSnapshot(
     val copy: Boolean,
     val generation: Int,
 ) {
-    val generationKey: String get() = if (copy) "query.snapshot.generation" else "snapshot.generation"
+    val generationKey: String
+        get() = "wow.aggregates.[$type]." + if (copy) "query.snapshot.generation" else "snapshot.generation"
 }
 
 /**

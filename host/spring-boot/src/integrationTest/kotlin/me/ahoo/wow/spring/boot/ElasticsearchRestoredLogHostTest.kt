@@ -71,7 +71,7 @@ class ElasticsearchRestoredLogHostTest {
             .contains("bank.account")
             .contains("$accountId@3")
             .contains("delete")
-            .contains("snapshot.generation")
+            .contains("wow.aggregates.[bank.account].snapshot.generation")
             .contains("from 1 to 2")
 
         // 4) Raising snapshot.generation to 2 WITHOUT deleting the concrete index still refuses!

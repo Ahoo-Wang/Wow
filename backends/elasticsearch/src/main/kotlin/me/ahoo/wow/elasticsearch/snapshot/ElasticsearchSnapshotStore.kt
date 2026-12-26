@@ -488,10 +488,10 @@ class ElasticsearchSnapshotStore internal constructor(
 
     override suspend fun newest(type: AggregateType): SnapshotNewest {
         require(type.context == context) { "$type is not in context $context." }
-        if (indexes.isRemoved(type.name)) {
+        val index = names.snapshots(context, type.name)
+        if (isRemovedPersisted(type.name, index)) {
             return SnapshotNewest.None
         }
-        val index = names.snapshots(context, type.name)
         val request = SearchRequest.of { search ->
             search.index(index)
                 .size(1)
@@ -502,16 +502,38 @@ class ElasticsearchSnapshotStore internal constructor(
         val response = try {
             refreshForNewest(index)
             whenShardReady { client.search(request, ObjectNode::class.java).awaitElasticsearch() }
-                .requireComplete(timeout = null)
         } catch (failure: ElasticsearchException) {
             if (ElasticsearchFailures.isIndexNotFound(failure)) {
                 return SnapshotNewest.None
             }
             throw failure
         }
+        val failedShards = response.shards().failed().toInt()
+        if (response.timedOut() || failedShards > 0) {
+            throw StorageUnavailableException(
+                "Newest snapshot search of [$index] was incomplete " +
+                    "(timedOut=${response.timedOut()}, failedShards=$failedShards).",
+            )
+        }
         val source = response.hits().hits().firstOrNull()?.source() ?: return SnapshotNewest.None
-        val snapshot = ElasticsearchSnapshotDocuments.snapshot(type, source) ?: return SnapshotNewest.None
-        return SnapshotNewest.Found(snapshot)
+        return SnapshotNewest.Found(ElasticsearchSnapshotDocuments.newestSnapshot(type, source))
+    }
+
+    /**
+     * Whether [aggregate]'s table is recorded removed — in memory or in the persisted `wow_snapshot_table` registry —
+     * read-only, without creating the registry index when missing.
+     */
+    private suspend fun isRemovedPersisted(aggregate: String, index: String): Boolean {
+        if (indexes.isRemoved(aggregate)) {
+            return true
+        }
+        val stored = documents.read(names.snapshotTables, index) ?: return false
+        val table = ElasticsearchSnapshotTables.tableOf(stored.source, index, names.snapshotTables, store)
+        if (table.removed) {
+            indexes.removed(aggregate)
+            return true
+        }
+        return false
     }
 
     /** Refreshes [index] before reading [newest]; ignores `403 FORBIDDEN` so read-only accounts still search. */
