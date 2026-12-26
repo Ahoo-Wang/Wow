@@ -281,6 +281,11 @@ internal object QueryDescriptorSchemas {
             "firstLastOrderBy" to STRING,
             "windows" to array(open(WINDOW_FUNCTIONS, "A derived window function.")),
             "rootGroups" to BOOLEAN,
+            "hidesGroups" to type(
+                "boolean",
+                description = "`true` when a dataset policy leaves groups of few records out of this caller's " +
+                    "answers, so a missing group is not known to have no records; omitted when it leaves none out.",
+            ),
         ),
         listOf(
             "metrics",

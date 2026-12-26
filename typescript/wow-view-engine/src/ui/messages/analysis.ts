@@ -247,6 +247,7 @@ export const analysisMessages = {
   'label.analysis.totals-hidden.maybe-cut':
     'May include groups past the first {limit}',
   'label.analysis.totals-hidden.kept': 'Includes groups Keep only removed',
+  'label.analysis.totals-hidden.few': 'May include groups with too few records',
   // Wow computes a percentile approximately, so the column says so: 「≈」 in
   // the header (`columnTitle`) and this word where there is room for one.
   'label.analysis.approximate': 'Approximate',
@@ -317,6 +318,10 @@ export const analysisMessages = {
   // Not "nothing to aggregate", which reads as "this analysis computes
   // nothing": the analysis is fine, the range simply matched no group.
   'label.analysis.empty': 'No groups match',
+  // In its place, and with no hint under it, over a source that hides the
+  // groups of few records: whether there were any is not known (#10806).
+  'label.analysis.empty-hidden':
+    'No groups to show: those with too few records are left out',
   // Under the title, which of the three it is — the conditions left nothing
   // to group, the saved view has nothing right now, the range is everything
   // and still holds nothing — and the way out where there is one, as the

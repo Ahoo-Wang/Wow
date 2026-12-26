@@ -64,6 +64,7 @@ export interface AnalysisInspectOutput extends ViewInspectBase {
         readonly truncated: boolean;
         readonly atLimit: number | null;
         readonly narrowed: boolean;
+        readonly hidesGroups: boolean;
         readonly totals: ToolJsonObject | null;
         readonly overall: ToolJsonObject | null;
         readonly resultIssues: readonly ToolJsonObject[];

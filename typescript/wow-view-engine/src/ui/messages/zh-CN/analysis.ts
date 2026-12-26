@@ -178,6 +178,7 @@ export const analysisZhCN = {
   'label.analysis.totals-hidden.cut': '含前 {limit} 组之外的组',
   'label.analysis.totals-hidden.maybe-cut': '可能含前 {limit} 组之外的组',
   'label.analysis.totals-hidden.kept': '含被「只保留」去掉的组',
+  'label.analysis.totals-hidden.few': '可能含记录太少而未给出的组',
   'label.analysis.approximate': '近似值',
   'label.analysis.any-note': '任一值：每次查询返回的不保证是同一个。',
   'label.analysis.first-last-note':
@@ -217,6 +218,7 @@ export const analysisZhCN = {
   'label.analysis.function-of': '{name} 的汇总方式',
   'label.analysis.remove-metric': '移除指标 {name}',
   'label.analysis.empty': '没有符合条件的组',
+  'label.analysis.empty-hidden': '没有可显示的组：记录太少的组不会给出',
   'label.analysis.empty-hint': '当前条件下没有记录可以分组。',
   'label.analysis.empty-view': '这个视图现在没有可以分组的记录。',
   'label.analysis.empty-none': '范围里没有记录可以分组',

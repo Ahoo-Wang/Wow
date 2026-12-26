@@ -133,6 +133,7 @@ export interface AnalysisCapability {
   metricSort?: boolean; // false：结果行只能按维度排序
   dense?: boolean; // false：时间维度不能补齐空档
   approximate?: AnalysisMetric['type'][]; // 源估算的指标类型，列标「≈」、箱线图说近似；不写即 DEFAULT_APPROXIMATE_METRICS（百分位）
+  hidesGroups?: boolean; // 源的答复略去记录太少的组（描述的 analysis.hidesGroups，#10806）：缺的组不确知，不画成 0；不写即不略去
   limits?: {
     maxGroups?: number;
     maxMetrics?: number;

@@ -151,6 +151,7 @@ export function describedAnalysis(
   if (choose(spec.rootGroups, offered.rootGroups === true, 'rootGroups'))
     capability.rootGroups = true;
   else if (spec.rootGroups === false) capability.rootGroups = false;
+  if (offered.hidesGroups === true) capability.hidesGroups = true;
   if (spec.limits) capability.limits = spec.limits;
   return capability;
 }

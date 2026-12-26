@@ -50,7 +50,8 @@ import {
 } from './press.js';
 import { AnalysisChart } from '../analysis/AnalysisChart.js';
 import { AnalysisTable } from '../analysis/AnalysisTable.js';
-import { AnalysisEmpty, emptyWithoutGroups } from '../analysis/EmptyResult.js';
+import { AnalysisEmpty } from '../analysis/EmptyResult.js';
+import { drawnResult, groupsLeftOut } from '../analysis/resultDrawn.js';
 import { RecordTable } from '../record/RecordTable.js';
 import { RecordKanban, recordResultLayout } from '../record/RecordKanban.js';
 import { kanbanMove } from '../actions/kanbanMove.js';
@@ -401,24 +402,22 @@ export function AnalysisPanel({
   if (failed && !view)
     return <PanelFailed error={state.query.error} onRetry={onRetry} />;
   if (!view) return <PanelLoading />;
-  // A chart of no groups says so, in the table's words (`AnalysisEmpty`),
-  // as the workbench and an embedded analysis do.
+  // A result of no groups says so where nothing else can be said, as the
+  // workbench and an embedded analysis do (`drawnResult`).
+  const drawn = drawnResult(view, analysis.layout, chartData);
   const body =
-    analysis.layout === 'chart' &&
-    chartData &&
-    view.rows.length === 0 &&
-    emptyWithoutGroups(chartData) ? (
-      <AnalysisEmpty />
-    ) : analysis.layout === 'chart' && chartData ? (
+    drawn.kind === 'empty' ? (
+      <AnalysisEmpty hidesGroups={view.hidesGroups} />
+    ) : drawn.kind === 'chart' ? (
       <AnalysisChart
-        data={chartData}
+        data={drawn.data}
         spec={chart}
         columns={view.schema ?? view.columns}
         // Under a stale or refusal strip the chart takes what is left of the panel.
         className={
           failed || shownRefusal ? 'fve:min-h-0 fve:flex-1' : 'fve:h-full'
         }
-        cutShort={view.truncated || view.atLimit !== undefined}
+        {...groupsLeftOut(view)}
         onPick={onPick}
         highlight={highlight}
         menuOpen={followUp !== null && pick !== null}

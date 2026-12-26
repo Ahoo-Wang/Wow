@@ -38,9 +38,14 @@ import {
   wholeReader,
 } from './chartRows.js';
 import { bucketReach, metricReach, withoutOutOfReach } from './metricWindow.js';
-import { cutPeriodBuckets, hostTimeZone, ongoingBucket } from './timeAxis.js';
-import { shareRefusals } from './shareCurrency.js';
-import { shapeChart, type ChartData, type ShapeContext } from './chart.js';
+import {
+  cutPeriodBuckets,
+  hostTimeZone,
+  ongoingBucket,
+  unfilled,
+} from './timeAxis.js';
+import type { ChartData, ShapeContext } from './chart.js';
+import { projectedChart } from './projectedChart.js';
 import { chartUnfit } from './fitCharts.js';
 import {
   formulaFormat,
@@ -138,6 +143,13 @@ export interface AnalysisProjection {
    */
   narrowed?: true;
   /**
+   * The source leaves the groups of few records out of its answers
+   * (`AnalysisCapability.hidesGroups`): a group `rows` lacks is not known to
+   * have had no records, so no chart draws it as 0, and no rows at all do not
+   * say that there were no records. Absent where it leaves none out.
+   */
+  hidesGroups?: true;
+  /**
    * The ungrouped answer — every record in the range, one row — when the
    * config asked for it (`asksForWhole`) and its query succeeded. What a
    * chart reads as "the whole": the headline of a metric card over a trend.
@@ -170,6 +182,7 @@ function periodMarksOf(
   rows: readonly RecordData[],
   timeZone: string,
   now: Date | undefined,
+  hidesGroups: boolean,
 ): Pick<AnalysisColumnView, 'unfinished' | 'cutPeriods'> {
   const keys = rows.map(row => row[alias]);
   const ongoing = ongoingBucket(config, alias, keys, timeZone, now);
@@ -180,6 +193,7 @@ function periodMarksOf(
     rows.length,
     timeZone,
     now,
+    hidesGroups,
   );
   return {
     ...(ongoing ? { unfinished: ongoing.at } : {}),
@@ -335,13 +349,17 @@ export function projectAnalysis(
     );
   const kept = cutShort(definition, config, settle(result), limits);
   const cut = { ...kept, rows: undatedLast(config, kept.rows) };
+  const hidesGroups = definition.analysis?.hidesGroups === true;
+  // The periods marked are those the chart's axis shows (`shapeChart`).
+  const axes = hidesGroups ? unfilled(config) : config;
   const ongoingOf = (alias: string) =>
     periodMarksOf(
-      config,
+      axes,
       alias,
       cut.rows,
       context.timeZone ?? hostTimeZone(),
       context.now,
+      hidesGroups,
     );
   const settledTotals = totals && settle(totals);
   const overall =
@@ -456,30 +474,19 @@ export function projectAnalysis(
     ...(narrowsGroups(config) && config.groups.length > 0
       ? { narrowed: true as const }
       : {}),
-    // The probe row is not one of the groups the reader asked for, so the
-    // chart is shaped from the rows that survive the cut: a pie's shares and
-    // a "other" tail are over what is on screen and nothing else. A chart
-    // whose type cannot draw the shape (`chartUnfit`) is drawn as the table
-    // and shapes nothing: three dimensions under bars would leave several
-    // rows at one point, and averages cannot be added back up over them.
-    // So is a share of a whole over rows in different currencies
-    // (`shareRefusals`): a pie of a yen shop and a dollar shop adds them.
-    ...(config.layout === 'chart' &&
-    chartUnfit(config, momentMetrics(config.metrics, byName)) === null &&
-    shareRefusals(config, cut.rows, numericMetrics).length === 0
-      ? {
-          chart: shapeChart(config, cut.rows, overall, {
-            ...context,
-            ...(splitWhole ? { splitWhole } : {}),
-            approximate,
-            cutShort: cut.truncated || cut.atLimit !== undefined,
-            valueOrder: listedValues(config.groups, groupFields),
-            ...(numericMetrics.size > 0
-              ? { numericMetrics: [...numericMetrics] }
-              : {}),
-          }),
-        }
-      : {}),
+    ...(hidesGroups ? { hidesGroups: true as const } : {}),
+    ...projectedChart(
+      config,
+      cut,
+      overall,
+      splitWhole,
+      approximate,
+      hidesGroups,
+      byName,
+      groupFields,
+      numericMetrics,
+      context,
+    ),
   };
 }
 

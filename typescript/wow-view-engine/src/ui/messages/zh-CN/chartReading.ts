@@ -28,6 +28,7 @@ export const chartReadingZhCN = {
   'label.chart.gap.not-sorted':
     '横轴是类别时，累计只按它这个指标的顺序才有意义：先按这个指标排序。',
   'label.chart.gap.narrowed': '「只保留」筛掉了一些组，算出的线会不完整。',
+  'label.chart.gap.hidden': '数据源不给出记录太少的组，算出的线可能不完整。',
   'label.chart.gap.cut-short': '结果只显示了前 {limit} 组，算出的线会不完整。',
   'label.chart.gap.holes': '时间轴上有不确知的空缺，算出的线会不准。',
   'label.chart.gap.not-additive':

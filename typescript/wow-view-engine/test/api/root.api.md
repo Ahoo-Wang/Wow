@@ -160,6 +160,7 @@ export interface AnalysisCapability {
     // (undocumented)
     having?: boolean;
     havingMetrics?: AnalysisMetric['type'][];
+    hidesGroups?: boolean;
     // (undocumented)
     limits?: AnalysisLimits;
     metricSort?: boolean;
@@ -372,6 +373,7 @@ export interface AnalysisProjection {
     atLimit?: number;
     chart?: ChartData;
     columns: AnalysisColumnView[];
+    hidesGroups?: true;
     narrowed?: true;
     overall?: RecordData;
     rows: RecordData[];
@@ -617,6 +619,7 @@ export interface CartesianData {
     derived?: DerivedLine[];
     extremes?: SeriesExtremes;
     gaps?: CartesianGap[];
+    hidesGroups?: true;
     partial?: unknown[];
     points: {
         x: unknown;
@@ -1445,7 +1448,7 @@ export type DerivedFormat = {
 };
 
 // @public
-export type DerivedGap = 'split' | 'not-time' | 'not-sorted' | 'shares' | 'narrowed' | 'cut-short' | 'holes' | 'not-additive' | 'negative' | 'too-few' | 'unsupported';
+export type DerivedGap = 'split' | 'not-time' | 'not-sorted' | 'shares' | 'narrowed' | 'cut-short' | 'hidden' | 'holes' | 'not-additive' | 'negative' | 'too-few' | 'unsupported';
 
 // @public
 export type DerivedKind = 'trend' | 'moving-average' | 'cumulative' | 'cumulative-share' | 'previous' | 'previous-year';
@@ -3390,6 +3393,7 @@ export type SeriesExtremes = Record<string, {
 export interface ShapeContext {
     approximate?: readonly string[];
     cutShort?: boolean;
+    hidesGroups?: boolean;
     now?: Date;
     numericMetrics?: readonly string[];
     splitWhole?: readonly RecordData[];

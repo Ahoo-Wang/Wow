@@ -196,6 +196,7 @@ interface AnalysisCapability {
     // (undocumented)
     having?: boolean;
     havingMetrics?: AnalysisMetric['type'][];
+    hidesGroups?: boolean;
     // (undocumented)
     limits?: AnalysisLimits;
     metricSort?: boolean;
@@ -411,6 +412,7 @@ interface AnalysisProjection {
     atLimit?: number;
     chart?: ChartData;
     columns: AnalysisColumnView[];
+    hidesGroups?: true;
     narrowed?: true;
     overall?: RecordData;
     rows: RecordData[];
@@ -667,6 +669,7 @@ interface CartesianData {
     derived?: DerivedLine[];
     extremes?: SeriesExtremes;
     gaps?: CartesianGap[];
+    hidesGroups?: true;
     partial?: unknown[];
     points: {
         x: unknown;
@@ -1164,7 +1167,7 @@ type DerivedFormat = {
 };
 
 // @public
-type DerivedGap = 'split' | 'not-time' | 'not-sorted' | 'shares' | 'narrowed' | 'cut-short' | 'holes' | 'not-additive' | 'negative' | 'too-few' | 'unsupported';
+type DerivedGap = 'split' | 'not-time' | 'not-sorted' | 'shares' | 'narrowed' | 'cut-short' | 'hidden' | 'holes' | 'not-additive' | 'negative' | 'too-few' | 'unsupported';
 
 // @public
 type DerivedKind = 'trend' | 'moving-average' | 'cumulative' | 'cumulative-share' | 'previous' | 'previous-year';

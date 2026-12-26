@@ -157,10 +157,10 @@ export function cutPeriodNotes(
 }
 
 /**
- * What a chart over the first groups of more says of the numbers it takes
- * across them: the stacks of a split — a value past the limit is in none of
- * them, unless 「其他」 holds it — the average and median
- * lines, and the points marked highest and lowest.
+ * What a chart whose rows are not every group (`FamilyProps.cutShort`) says
+ * of the numbers it takes across them: the stacks of a split — a value past
+ * the limit is in none of them, unless 「其他」 holds it — the average and
+ * median lines, and the points marked highest and lowest.
  */
 export function basisNotes(
   messages: MessageFormatters,

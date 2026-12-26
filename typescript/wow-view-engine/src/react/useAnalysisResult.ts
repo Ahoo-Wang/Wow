@@ -490,6 +490,7 @@ function chartShapeContext(
     ...(timeZone === undefined ? {} : { timeZone }),
     ...(askedAt === undefined ? {} : { now: new Date(askedAt) }),
     cutShort: view.truncated || view.atLimit !== undefined,
+    ...(view.hidesGroups ? { hidesGroups: true } : {}),
     ...(view.splitWhole && ran.chart.cartesian?.x === chart.cartesian?.x
       ? { splitWhole: view.splitWhole }
       : {}),

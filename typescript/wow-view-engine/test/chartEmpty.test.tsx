@@ -67,14 +67,18 @@ describe('a chart of no groups', () => {
     expect(document.querySelector('[data-slot="chart"]')).toBeNull();
   });
 
-  async function board(config: AnalysisViewConfig) {
+  async function board(config: AnalysisViewConfig, hidesGroups = false) {
     const source = testSource({
       aggregate: vi.fn(() => Promise.resolve({ rows: [] })),
     });
     const store = new MemoryViewStore({ instances: [{ ...pending, config }] });
+    const orders = ordersDefinition();
     const engine = new ViewEngine({
       resources: resourcesOf(
-        [ordersDefinition(), overviewDefinition()],
+        [
+          { ...orders, analysis: { ...orders.analysis!, hidesGroups } },
+          overviewDefinition(),
+        ],
         () => source,
       ),
       store,
@@ -119,6 +123,17 @@ describe('a chart of no groups', () => {
     await waitFor(() => expect(screen.getByText(EMPTY)).toBeTruthy());
     expect(document.querySelector('[data-slot="chart"]')).toBeNull();
   });
+
+  it.each(['chart', 'table'] as const)(
+    'says that small groups are left out where the source hides them, as a %s (#10806)',
+    async layout => {
+      await board(analysisConfig({ layout }), true);
+
+      const hidden = defaultMessages['label.analysis.empty-hidden'];
+      await waitFor(() => expect(screen.getByText(hidden)).toBeTruthy());
+      expect(screen.queryByText(EMPTY)).toBeNull();
+    },
+  );
 
   it('keeps a metric card a card: no records is an answer', async () => {
     await board(

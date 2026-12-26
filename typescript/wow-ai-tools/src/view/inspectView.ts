@@ -31,6 +31,7 @@ import type {
 import type { SurfaceRegistrationEntry, ViewToolRegistry } from './types.js';
 import type { ViewInspectBase } from './inspectTypes.js';
 import { applyOutputBudget, DEFAULT_MAX_OUTPUT_BYTES } from '../core/budget.js';
+import { GROUPS_HIDDEN } from '../core/groupsHidden.js';
 import { inspectShrinkSteps } from './inspectBudget.js';
 import {
   attachAnalysisResolvedLabels,
@@ -255,6 +256,14 @@ function finalizeInspectOutput(
       nextWarnings.push(
         'One or more dashboard panels are still loading (status: "loading").',
       );
+    }
+    if (
+      panels.some(
+        ({ dataSummary }) =>
+          (dataSummary as ToolJsonObject | undefined)?.hidesGroups === true,
+      )
+    ) {
+      nextWarnings.push(`Panels with hidesGroups: true: ${GROUPS_HIDDEN}`);
     }
   }
   if (budgeted.outputTruncated === true) {

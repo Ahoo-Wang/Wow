@@ -225,6 +225,13 @@ data class AnalysisDescriptor(
      * storage cannot group elements by their record's fields.
      */
     val rootGroups: Boolean = false,
+    /**
+     * Whether a dataset policy's minimum group count (`minGroupCount > 1`) leaves the groups of few records out of this
+     * caller's answers. A group that an answer lacks is then not known to have no records, and neither is a bucket that
+     * [dense] would fill: a hidden group and an empty one are both left out. Written only when `true`.
+     */
+    @get:JsonInclude(JsonInclude.Include.NON_DEFAULT)
+    val hidesGroups: Boolean = false,
 )
 
 @InternalWowApi

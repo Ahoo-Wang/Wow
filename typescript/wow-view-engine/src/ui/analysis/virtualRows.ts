@@ -90,6 +90,15 @@ export function bodySegments(
   return segments;
 }
 
+/** Every row, as the body draws them when it is not drawn virtually. */
+export function allRows(count: number): BodySegment[] {
+  return Array.from({ length: count }, (_, index) => ({
+    kind: 'row' as const,
+    index,
+    key: index,
+  }));
+}
+
 /** What the table needs to draw its rows virtually. */
 interface VirtualRows {
   /** The body as drawn; `null` when every row is drawn. */

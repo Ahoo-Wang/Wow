@@ -48,8 +48,8 @@ export interface PieContext {
   /** Whether the measured column adds up, so a donut may write its whole. */
   adds: boolean;
   /**
-   * The rows are the first groups of more (`FamilyProps.cutShort`): their
-   * sum is not the total, and a donut writes none (#9932).
+   * The rows are not every group (`FamilyProps.cutShort`): their sum is not
+   * the total, and a donut writes none (#9932).
    */
   cutShort?: boolean;
   animate: boolean;

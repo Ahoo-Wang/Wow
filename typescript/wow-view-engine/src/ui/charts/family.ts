@@ -124,9 +124,10 @@ export interface FamilyProps<D> {
    */
   adds?: (alias: string | undefined) => boolean;
   /**
-   * The rows are the first groups of more (`AnalysisProjection.truncated` or
-   * `atLimit`): a family that draws shares of a whole says they are shares
-   * of the groups shown.
+   * The rows are not every group: some are past the limit or may be, some
+   * 「只保留」 dropped, some the source may have hidden (`groupsLeftOut`). A
+   * family that draws a whole, or shares of one, says that it is of the
+   * groups shown.
    */
   cutShort?: boolean;
   /**

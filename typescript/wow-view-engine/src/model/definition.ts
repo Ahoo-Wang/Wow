@@ -405,6 +405,14 @@ export interface AnalysisCapability {
    * a dimension stands outside the counting unit.
    */
   rootGroups?: boolean;
+  /**
+   * Whether the source leaves the groups of few records out of its answers,
+   * as its descriptor says (`analysis.hidesGroups`: a dataset policy's
+   * minimum group count). A group the rows lack is then not known to have had
+   * no records, and is drawn as not known, never as 0. Left out, it leaves
+   * none out.
+   */
+  hidesGroups?: boolean;
   limits?: AnalysisLimits;
 }
 

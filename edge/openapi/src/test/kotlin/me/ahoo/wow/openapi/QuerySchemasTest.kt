@@ -235,6 +235,14 @@ class QuerySchemasTest {
     fun `wow QueryDescriptor should describe every descriptor section, excludedKeys and open vocabularies`() {
         OpenApiChecks.validate(document, WowSchemas.QUERY_DESCRIPTOR, SAMPLE_DESCRIPTOR).assert().isEmpty()
 
+        // hidesGroups is left out unless a dataset policy hides small groups, and then it is a boolean (#10806).
+        listOf(""""hidesGroups":true""" to true, """"hidesGroups":"yes"""" to false).forEach { (member, valid) ->
+            OpenApiChecks.validate(
+                document,
+                WowSchemas.QUERY_DESCRIPTOR,
+                SAMPLE_DESCRIPTOR.replace(""""rootGroups":true""", """"rootGroups":true,$member"""),
+            ).isEmpty().assert().describedAs(member).isEqualTo(valid)
+        }
         // excludedKeys must be string[][] (per {key} slot, #9162).
         OpenApiChecks.validate(
             document,

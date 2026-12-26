@@ -51,7 +51,9 @@ const CN: FilterTree = {
 function open(
   source: ViewSource,
   config: Partial<AnalysisViewConfig> = {},
+  hidesGroups = false,
 ): { source: ViewSource } {
+  const orders = ordersDefinition();
   const view: ViewInstance = {
     id: 'orders-1',
     definitionId: 'orders',
@@ -61,7 +63,10 @@ function open(
     config: analysisConfig(config),
   };
   const engine = new ViewEngine({
-    resources: resourcesOf([ordersDefinition()], () => source),
+    resources: resourcesOf(
+      [{ ...orders, analysis: { ...orders.analysis!, hidesGroups } }],
+      () => source,
+    ),
     store: new MemoryViewStore({ instances: [view] }),
   });
   render(
@@ -306,6 +311,27 @@ describe('the analysis result when no group matched', () => {
       }),
     );
     await waitFor(() => expect(slot('analysis-tray')).not.toBeNull());
+  });
+
+  /**
+   * A source that hides the groups of few records answers no row over three
+   * orders as over none, so nothing here may say that there were none
+   * (#10806). The way out is the same.
+   */
+  it('says that small groups are left out, not that there were no records, where the source hides them', async () => {
+    open(nothing(), { filter: CN }, true);
+    const empty = await waitFor(() => {
+      const found = slot('analysis-empty');
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    expect(empty.getAttribute('data-way-out')).toBe('edit');
+    const button = within(empty).getByRole('button', {
+      name: defaultMessages['label.analysis.empty-edit'],
+    });
+    expect(empty.textContent).toBe(
+      `${defaultMessages['label.analysis.empty-hidden']}${button.textContent}`,
+    );
   });
 
   it('takes a view whose conditions moved back to the saved ones', async () => {

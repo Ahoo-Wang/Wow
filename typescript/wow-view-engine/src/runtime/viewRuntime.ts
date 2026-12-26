@@ -50,6 +50,7 @@ import {
 import { RefreshTimer } from './refreshTimer.js';
 import {
   IDLE,
+  misreadGroups,
   ScopeHold,
   scopeQueryPatch,
   shouldRunAfterRenarrow,
@@ -523,12 +524,14 @@ export class DataViewRuntime<
    * Takes the source's current descriptor: the definition and the limits
    * narrowed again, the draft and the applied config judged again. A config
    * still admitted keeps its result on screen — only what the editors offer
-   * moves; one that is not waits to be fixed like any error, and nothing
-   * more is sent for it (capabilities.md 6「版本变了」, Q2).
+   * moves, but for an analysis whose missing groups now read otherwise
+   * (`misreadGroups`), which is asked again; one that is not waits to be
+   * fixed like any error, and nothing more is sent for it (capabilities.md
+   * 6「版本变了」, Q2).
    */
   private renarrow(): void {
     if (this.disposed || !this.capabilities) return;
-    const wasAdmitted = this.appliedAdmitted;
+    const before = this.context.definition;
     try {
       const { definition, limits } = this.capabilities.effective();
       this.refusal = null;
@@ -541,13 +544,14 @@ export class DataViewRuntime<
       this.refusal = toIssue(error, 'view.definition.invalid');
     }
     this.candidates.reset();
+    const misread = misreadGroups(before, this.context.definition, this.state);
+    if (misread) this.runner.cancel(this.id);
+    const ran = this.appliedAdmitted && !misread;
     this.appliedAdmitted = !hasError(this.admit(this.state.applied));
-    this.store.setState({ issues: this.admit(this.state.draft) });
+    this.store.setState({ issues: this.admit(this.state.draft), ...misread });
     this.store.retime();
     if (this.hold.refused) this.setScopeFilter(this.hold.refused);
-    else if (
-      shouldRunAfterRenarrow(wasAdmitted, this.appliedAdmitted, this.state)
-    )
+    else if (shouldRunAfterRenarrow(ran, this.appliedAdmitted, this.state))
       this.execute();
   }
 

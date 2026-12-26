@@ -154,6 +154,7 @@ interface AnalysisCapability {
     // (undocumented)
     having?: boolean;
     havingMetrics?: AnalysisMetric['type'][];
+    hidesGroups?: boolean;
     // (undocumented)
     limits?: AnalysisLimits;
     metricSort?: boolean;
@@ -358,6 +359,7 @@ interface AnalysisProjection {
     atLimit?: number;
     chart?: ChartData;
     columns: AnalysisColumnView[];
+    hidesGroups?: true;
     narrowed?: true;
     overall?: RecordData;
     rows: RecordData[];
@@ -658,6 +660,7 @@ interface CartesianData {
     derived?: DerivedLine[];
     extremes?: SeriesExtremes;
     gaps?: CartesianGap[];
+    hidesGroups?: true;
     partial?: unknown[];
     points: {
         x: unknown;
@@ -1509,7 +1512,7 @@ type DerivedFormat = {
 };
 
 // @public
-type DerivedGap = 'split' | 'not-time' | 'not-sorted' | 'shares' | 'narrowed' | 'cut-short' | 'holes' | 'not-additive' | 'negative' | 'too-few' | 'unsupported';
+type DerivedGap = 'split' | 'not-time' | 'not-sorted' | 'shares' | 'narrowed' | 'cut-short' | 'hidden' | 'holes' | 'not-additive' | 'negative' | 'too-few' | 'unsupported';
 
 // @public
 type DerivedKind = 'trend' | 'moving-average' | 'cumulative' | 'cumulative-share' | 'previous' | 'previous-year';
@@ -2521,6 +2524,7 @@ const enCatalogue: {
     'label.chart.gap.not-sorted': string;
     'label.chart.gap.not-time': string;
     'label.chart.gap.narrowed': string;
+    'label.chart.gap.hidden': string;
     'label.chart.gap.cut-short': string;
     'label.chart.gap.holes': string;
     'label.chart.gap.not-additive': string;
@@ -3054,6 +3058,7 @@ const enCatalogue: {
     'label.analysis.totals-hidden.cut': string;
     'label.analysis.totals-hidden.maybe-cut': string;
     'label.analysis.totals-hidden.kept': string;
+    'label.analysis.totals-hidden.few': string;
     'label.analysis.approximate': string;
     'label.analysis.any-note': string;
     'label.analysis.first-last-note': string;
@@ -3088,6 +3093,7 @@ const enCatalogue: {
     'label.analysis.function-of': string;
     'label.analysis.remove-metric': string;
     'label.analysis.empty': string;
+    'label.analysis.empty-hidden': string;
     'label.analysis.empty-hint': string;
     'label.analysis.empty-view': string;
     'label.analysis.empty-none': string;

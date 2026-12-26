@@ -56,6 +56,7 @@ import {
   formatBoundedList,
 } from './errorHints.js';
 import { elementScopesOf, innerElementScope } from '../core/elementScope.js';
+import { GROUPS_HIDDEN } from '../core/groupsHidden.js';
 import { isNonBlankString, isSensitivityAggregatable } from './fieldLookup.js';
 import { unreadAggregateArguments } from './readArguments.js';
 import { readOptions } from './readOptions.js';
@@ -508,6 +509,7 @@ export function createWowAggregateTool(
                 `Result reached limit (${clampedLimit}); additional groups may exist. Raise limit (up to ${maxAllowedLimit}) to inspect more.`,
               );
             }
+            if (descriptor.analysis.hidesGroups) warnings.push(GROUPS_HIDDEN);
             if (containsRedactedMarker(sliced, REDACTED_VALUE)) {
               warnings.push(
                 'Some field values were redacted as [REDACTED] due to sensitivity or access policy.',

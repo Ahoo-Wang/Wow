@@ -511,6 +511,7 @@ label.analysis.element-condition-title
 label.analysis.empty
 label.analysis.empty-clear
 label.analysis.empty-edit
+label.analysis.empty-hidden
 label.analysis.empty-hint
 label.analysis.empty-none
 label.analysis.empty-restore
@@ -604,6 +605,7 @@ label.analysis.top-title
 label.analysis.top-within
 label.analysis.totals
 label.analysis.totals-hidden.cut
+label.analysis.totals-hidden.few
 label.analysis.totals-hidden.kept
 label.analysis.totals-hidden.maybe-cut
 label.analysis.totals-scope
@@ -792,6 +794,7 @@ label.chart.funnel.key
 label.chart.funnel.largest-drop
 label.chart.funnel.overall
 label.chart.gap.cut-short
+label.chart.gap.hidden
 label.chart.gap.holes
 label.chart.gap.narrowed
 label.chart.gap.negative

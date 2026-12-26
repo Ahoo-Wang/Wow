@@ -23,6 +23,7 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from '../components/empty.js';
+import { TableCell, TableRow } from '../components/table.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
 import type { MessageKey } from '../kit/messages.js';
 import type { EmptyWayOut } from '../record/emptyWayOut.js';
@@ -37,6 +38,12 @@ interface AnalysisEmptyProps {
   wayOut?: EmptyWayOut;
   /** The one way out; without it the state is a sentence and nothing more. */
   onAction?(): void;
+  /**
+   * The source leaves out the groups of few records
+   * (`AnalysisProjection.hidesGroups`), so no row does not say that there
+   * were no records: the state says that instead, and gives no reason.
+   */
+  hidesGroups?: boolean;
 }
 
 /**
@@ -65,7 +72,11 @@ interface AnalysisEmptyProps {
  * The record view differs here on purpose: there, adding a condition is at
  * least a question somebody might want to ask of the rows that arrive.
  */
-export function AnalysisEmpty({ wayOut, onAction }: AnalysisEmptyProps = {}) {
+export function AnalysisEmpty({
+  wayOut,
+  onAction,
+  hidesGroups = false,
+}: AnalysisEmptyProps = {}) {
   const messages = useViewMessages();
   return (
     <Empty data-slot="analysis-empty" data-way-out={wayOut}>
@@ -73,8 +84,14 @@ export function AnalysisEmpty({ wayOut, onAction }: AnalysisEmptyProps = {}) {
         <EmptyMedia variant="icon">
           <SigmaIcon />
         </EmptyMedia>
-        <EmptyTitle>{messages.label('label.analysis.empty')}</EmptyTitle>
-        {wayOut && (
+        <EmptyTitle>
+          {messages.label(
+            hidesGroups
+              ? 'label.analysis.empty-hidden'
+              : 'label.analysis.empty',
+          )}
+        </EmptyTitle>
+        {wayOut && !hidesGroups && (
           <EmptyDescription>{messages.label(HINT[wayOut])}</EmptyDescription>
         )}
       </EmptyHeader>
@@ -86,6 +103,24 @@ export function AnalysisEmpty({ wayOut, onAction }: AnalysisEmptyProps = {}) {
         </EmptyContent>
       )}
     </Empty>
+  );
+}
+
+/**
+ * The body of a table whose every group the source left out, above the totals
+ * it stays for (`tableIsEmpty`): the empty state's sentence, as its one row.
+ */
+export function GroupsHidden({ span }: { span: number }) {
+  const messages = useViewMessages();
+  return (
+    <TableRow data-slot="groups-hidden">
+      <TableCell
+        colSpan={span}
+        className="fve:text-center fve:whitespace-normal"
+      >
+        {messages.label('label.analysis.empty-hidden')}
+      </TableCell>
+    </TableRow>
   );
 }
 

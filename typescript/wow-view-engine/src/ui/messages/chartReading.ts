@@ -30,6 +30,8 @@ export const chartReadingMessages = {
     'the horizontal axis is not time, and these lines are computed along time only.',
   'label.chart.gap.narrowed':
     '“Keep only” dropped some groups, so the line would be incomplete.',
+  'label.chart.gap.hidden':
+    'the data source leaves out groups with too few records, so the line may be incomplete.',
   'label.chart.gap.cut-short':
     'the result shows only the first {limit} groups, so the line would be incomplete.',
   'label.chart.gap.holes':

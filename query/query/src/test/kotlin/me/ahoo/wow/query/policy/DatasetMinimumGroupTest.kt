@@ -48,9 +48,11 @@ import me.ahoo.wow.query.dataset.DatasetQueryGateway
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetLineage
 import me.ahoo.wow.query.dataset.QueryDatasets
+import me.ahoo.wow.query.descriptor.QueryModelDescriptor
 import me.ahoo.wow.query.descriptor.SemanticMetricDescriptor
 import me.ahoo.wow.query.engine.QueryEngine
 import me.ahoo.wow.query.error.QueryRequestException
+import me.ahoo.wow.query.json.QueryJson
 import me.ahoo.wow.query.memory.InMemoryDatasetStorage
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.spi.json.WowJson
@@ -92,13 +94,17 @@ class DatasetMinimumGroupTest {
     private fun derived(expression: DerivedExpression, alias: String = "derived") =
         AggregationMetric.Derived(alias, expression)
 
-    /** One record of 900 on the first day, two of 10 on the second, one of which has a discount of 3. */
-    private fun gateway(minGroupCount: Int?): DatasetQueryGateway =
-        gateway({ _, _, _ -> DatasetPolicyDecision.of(minGroupCount = minGroupCount) })
+    /** By default one record of 900 on the first day, two of 10 on the second, one of which has a discount of 3. */
+    private fun gateway(minGroupCount: Int?, records: List<Pair<Long, Int>> = RECORDS): DatasetQueryGateway =
+        gateway({ _, _, _ -> DatasetPolicyDecision.of(minGroupCount = minGroupCount) }, records = records)
 
-    private fun gateway(policy: DatasetPolicyResolver, entryPolicy: QueryEntryPolicy? = null): DatasetQueryGateway {
+    private fun gateway(
+        policy: DatasetPolicyResolver,
+        entryPolicy: QueryEntryPolicy? = null,
+        records: List<Pair<Long, Int>> = RECORDS,
+    ): DatasetQueryGateway {
         val storage = InMemoryDatasetStorage().apply {
-            val rows = listOf(0L to 900, DAY to 10, DAY to 10).mapIndexed { index, (at, amount) ->
+            val rows = records.mapIndexed { index, (at, amount) ->
                 val discount = if (index == 1) ""","discount":3""" else ""
                 WowJson.mapper.readTree(
                     """{"tenant_id":"t1","order_id":"o$index","placed_at":$at,"amount":$amount$discount}""",
@@ -154,9 +160,45 @@ class DatasetMinimumGroupTest {
             assertThrows<ReadDeniedException> { gateway(composed).aggregate(total, ann).toList() }
             listOf(QueryCaller.of(Caller.ofService("reports", "t1")), QueryCaller.of(null)).forEach { caller ->
                 gateway(composed).aggregate(total, caller).toList().assert().hasSize(2)
-                gateway(composed).describe(QueryEntry.HTTP, caller).analysis.windows.assert().isNotEmpty()
+                val analysis = gateway(composed).describe(QueryEntry.HTTP, caller).analysis
+                analysis.windows.assert().isNotEmpty()
+                analysis.hidesGroups.assert().isFalse()
             }
+            gateway(composed).describe(QueryEntry.HTTP, ann).analysis.hidesGroups.assert().isTrue()
         }
+
+    @Test
+    fun `the descriptor says that groups may be hidden, and says nothing where none is (#10806)`(): Unit = runTest {
+        val hiding = gateway(minGroupCount = 2).describe(QueryEntry.HTTP, ann)
+        hiding.analysis.hidesGroups.assert().isTrue()
+        val json = QueryJson.mapper.writeValueAsString(hiding)
+        QueryJson.mapper.readTree(json)["analysis"]["hidesGroups"].booleanValue().assert().isTrue()
+        QueryJson.mapper.readValue(json, QueryModelDescriptor::class.java).assert().isEqualTo(hiding)
+        // A minimum of 1 hides no group, as none at all: the member is left out, and read back as false.
+        listOf(1, null).forEach { min ->
+            val whole = gateway(min).describe(QueryEntry.HTTP, ann)
+            whole.analysis.hidesGroups.assert().describedAs("$min").isFalse()
+            whole.version.assert().isNotEqualTo(hiding.version)
+            val written = QueryJson.mapper.writeValueAsString(whole)
+            QueryJson.mapper.readTree(written)["analysis"].has("hidesGroups").assert().describedAs("$min").isFalse()
+            QueryJson.mapper.readValue(written, QueryModelDescriptor::class.java).assert().isEqualTo(whole)
+        }
+    }
+
+    @Test
+    fun `a dense fill brings back neither a hidden bucket nor an empty one (#10806)`(): Unit = runTest {
+        // Two records on the first and the fourth day, one on the second, none on the third.
+        val records = listOf(0L to 10, 0L to 10, DAY to 900, 3 * DAY to 10, 3 * DAY to 10)
+        val filled = AggregationQuery(
+            groupBy = listOf(day.copy(dense = true)),
+            metrics = listOf(AggregationMetric.Count("n")),
+            sort = listOf(byDay),
+        )
+        gateway(minGroupCount = null, records).aggregate(filled, ann).toList()
+            .map { it["n"].asInt() }.assert().containsExactly(2, 1, 0, 2)
+        gateway(minGroupCount = 2, records).aggregate(filled, ann).toList()
+            .map { it["n"].asInt() }.assert().containsExactly(2, 2)
+    }
 
     @Test
     fun `the descriptor offers no window, no row paging, and no declared metric that has one, while small groups are hidden`(): Unit =
@@ -399,5 +441,6 @@ class DatasetMinimumGroupTest {
 
     private companion object {
         const val DAY = 86_400_000L
+        val RECORDS = listOf(0L to 900, DAY to 10, DAY to 10)
     }
 }

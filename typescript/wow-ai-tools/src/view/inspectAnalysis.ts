@@ -35,6 +35,7 @@ import type {
   AnalysisViewRuntime,
   ViewEngine,
 } from '@ahoo-wang/wow-view-engine';
+import { GROUPS_HIDDEN } from '../core/groupsHidden.js';
 import type { AnalysisInspectOutput, ViewInspectBase } from './inspectTypes.js';
 import {
   chartInsightsShown,
@@ -109,6 +110,7 @@ function buildAnalysisCapability(
     metricSort: cap.metricSort ?? true,
     dense: cap.dense ?? true,
     rootGroups: cap.rootGroups ?? false,
+    hidesGroups: cap.hidesGroups ?? false,
     limits: {
       maxGroups: cap.limits?.maxGroups ?? null,
       maxMetrics: cap.limits?.maxMetrics ?? null,
@@ -160,8 +162,9 @@ function cutPeriodsOf(
 
 /**
  * In what an analysis's answer is not whole or not exact, for a summary that
- * lists no columns: the estimated metrics by alias, and each date's period
- * still under way or cut short, or that the periods are withheld.
+ * lists no columns: that a group it lacks may have been left out
+ * ({@link GROUPS_HIDDEN}), the estimated metrics by alias, and each date's
+ * period still under way or cut short, or that the periods are withheld.
  */
 export function analysisMarks(
   view: AnalysisProjection,
@@ -183,6 +186,7 @@ export function analysisMarks(
     truncated: view.truncated,
     atLimit: view.atLimit ?? null,
     ...(view.narrowed ? { narrowed: true } : {}),
+    ...(view.hidesGroups ? { hidesGroups: true } : {}),
     ...(approximate.length > 0 ? { approximate } : {}),
     ...(withholdsPeriods(answer)
       ? { periodsWithheld: PERIODS_WITHHELD }
@@ -207,6 +211,7 @@ function collectAnalysisWarnings(params: {
     readonly rows: readonly unknown[];
     readonly truncated: boolean;
     readonly atLimit?: number;
+    readonly hidesGroups?: true;
     readonly columns: readonly {
       readonly approximate?: boolean;
       readonly function?: string;
@@ -248,6 +253,7 @@ function collectAnalysisWarnings(params: {
     if (params.resultView.columns.some(col => isEstimated(col, approximate))) {
       warnings.push('One or more analysis metric columns are approximate.');
     }
+    if (params.resultView.hidesGroups) warnings.push(GROUPS_HIDDEN);
     if (params.arePeriodsWithheld) warnings.push(PERIODS_WITHHELD);
   }
   if (params.draftIssueCount > 0) {
@@ -432,6 +438,7 @@ export function buildAnalysisInspect({
           truncated: resultView.truncated || resultView.rows.length > rowLimit,
           atLimit: resultView.atLimit ?? null,
           narrowed: resultView.narrowed === true,
+          hidesGroups: resultView.hidesGroups === true,
           totals: resultView.totals
             ? analysisRowShown(
                 resultView.totals,

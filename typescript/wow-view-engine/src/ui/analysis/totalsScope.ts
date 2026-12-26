@@ -15,15 +15,22 @@ import type { AnalysisProjection } from '../../analysis/index.js';
 import type { MessageFormatters } from '../kit/MessagesProvider.js';
 import { formatNumber } from '../../runtime/reading/numbers.js';
 
+/** What of an analysis says that its totals hold more than its rows do. */
+type TotalsScope = Pick<
+  AnalysisProjection,
+  'rows' | 'truncated' | 'atLimit' | 'narrowed' | 'hidesGroups'
+>;
+
 /**
  * What an analysis's totals hold that no row above them shows: the groups
  * past the first N, those a result filled to its limit may have left out,
- * the groups 「只保留」 dropped. The totals keep their meaning — every
- * record in the range — and the difference is said beside them, in the
- * table and in the file alike (#9956).
+ * the groups 「只保留」 dropped, and those the source may have left out for
+ * their few records (#10806). The totals keep their meaning — every record
+ * in the range — and the difference is said beside them, in the table and in
+ * the file alike (#9956).
  */
 export function totalsHidden(
-  view: Pick<AnalysisProjection, 'rows' | 'truncated' | 'atLimit' | 'narrowed'>,
+  view: TotalsScope,
   messages: MessageFormatters,
   locale: string | undefined,
 ): string[] {
@@ -45,6 +52,9 @@ export function totalsHidden(
     ...(view.narrowed
       ? [messages.label('label.analysis.totals-hidden.kept')]
       : []),
+    ...(view.hidesGroups
+      ? [messages.label('label.analysis.totals-hidden.few')]
+      : []),
   ];
 }
 
@@ -53,7 +63,7 @@ export function totalsHidden(
  * it holds that the rows do not, as the table says them under the word.
  */
 export function totalsCellText(
-  view: Pick<AnalysisProjection, 'rows' | 'truncated' | 'atLimit' | 'narrowed'>,
+  view: TotalsScope,
   messages: MessageFormatters,
   locale: string | undefined,
 ): string {

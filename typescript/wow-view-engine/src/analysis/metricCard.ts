@@ -16,7 +16,6 @@ import type {
   AnalysisViewConfig,
   RecordData,
 } from '../model/index.js';
-import { SortDirections } from '../model/index.js';
 import { isExactNumberText, measuredNumber } from '../model/values.js';
 import {
   absenceReader,
@@ -34,7 +33,9 @@ import {
   configWindow,
   knownWindow,
   forwardInTime,
+  latestFirst,
   timeGroup,
+  unfilled,
   withoutHoles,
   type DateGroup,
 } from './timeAxis.js';
@@ -107,8 +108,8 @@ export interface MetricCardData {
   /**
    * The headline is the whole range, over a trend read as `whole`. Its
    * `value` is null where the totals row did not answer and the buckets are
-   * not every group (cut by the limit, or 「只保留」 in force): the groups
-   * left out hold what nobody put a number on.
+   * not every group (`wholeUnknown`): the groups left out hold what nobody
+   * put a number on.
    */
   whole?: true;
   /**
@@ -122,9 +123,9 @@ export interface MetricCardData {
   cut?: { limit: number };
   /**
    * Over a trend read as `whole`: the totals row did not answer and the
-   * buckets are not every group (cut by the limit, or 「只保留」 in force),
-   * so the whole has no number — `value` is null for that reason, not for
-   * want of records.
+   * buckets are not every group (cut by the limit, 「只保留」 in force, or a
+   * source that hides the groups of few records), so the whole has no
+   * number — `value` is null for that reason, not for want of records.
    */
   wholeUnknown?: true;
   /**
@@ -210,9 +211,9 @@ export interface MetricPeriod {
  * aggregation, right for any metric — and otherwise the buckets added up,
  * which validation admits only for a metric read off sums: one that adds,
  * or a ratio of sums, divided from the summed operands (D38). Added up only
- * when they are every group: a group the limit cut or 「只保留」 dropped
- * would count as 0 in the sum, which it is not known to be
- * (`absenceReader`), so there the whole has no number.
+ * when they are every group (`everyGroup`): one left out would count as 0
+ * in the sum, which it is not known to be (`absenceReader`), so there the
+ * whole has no number.
  *
  * Compare and target read the same span as the headline: the same period's
  * row, or the whole. So a comparison with another metric is this period's
@@ -356,24 +357,13 @@ export function metricCard(
 
 /**
  * Whether the rows are every group there is: none cut by the limit, none
- * dropped by 「只保留」.
+ * dropped by 「只保留」, none a source may have hidden for its few records.
  */
 function everyGroup(
   config: AnalysisViewConfig,
   context: MetricContext,
 ): boolean {
-  return context.cutShort !== true && !narrowsGroups(config);
-}
-
-/**
- * Whether the rows run latest first on the trend's axis — the view sorted
- * by it descending before anything else — so a limit cuts the earliest
- * buckets off and the latest is always among the rows. Any other order,
- * cut short, may have left the latest out.
- */
-function latestFirst(config: AnalysisViewConfig, x: string): boolean {
-  const first = Array.isArray(config.sort) ? config.sort[0] : undefined;
-  return first?.alias === x && first.direction === SortDirections.DESC;
+  return !(context.cutShort || context.hidesGroups || narrowsGroups(config));
 }
 
 /**
@@ -397,6 +387,8 @@ interface MetricContext {
   now: Date | undefined;
   /** The rows are the first groups of more (`ShapeContext.cutShort`). */
   cutShort?: boolean;
+  /** The source leaves out groups of few records (`ShapeContext.hidesGroups`). */
+  hidesGroups?: boolean;
   /** `ANY`/`FIRST`/`LAST` metric aliases over `kind === 'number'` fields (#9152). */
   numericMetrics?: readonly string[];
 }
@@ -419,7 +411,8 @@ const FILLED = new WeakMap<RecordData, ReadonlySet<string>>();
  * The run reaches out to the card's own window (`knownWindow`), not only
  * between the buckets that came back: a card over 「近 7 天」 is seven days,
  * and with orders on the last day alone the six before it are six known
- * zeros — the one right before is what 「较前一日」 compares with (D39).
+ * zeros — the one right before is what 「较前一日」 compares with (D39) —
+ * or six not known, where the source hides small groups.
  */
 function trendRows(
   x: string,
@@ -438,7 +431,7 @@ function trendRows(
     const empty = answeredEmpty(config);
     return forward.map(row => knownEmpty(row, config, empty));
   }
-  const absent = absenceReader(config, rows);
+  const absent = absenceReader(config, rows, context.hidesGroups === true);
   const outAt = bucketReach(config, context);
   return withoutHoles(
     forward,
@@ -460,7 +453,14 @@ function trendRows(
       FILLED.set(hole, filled);
       return hole;
     },
-    knownWindow(axis, config, rows.length, context.now, timeZone),
+    knownWindow(
+      axis,
+      config,
+      rows.length,
+      context.now,
+      timeZone,
+      context.hidesGroups,
+    ),
   );
 }
 
@@ -630,10 +630,11 @@ function yearAgo(
  * (`RuntimeStoreHost.expiresAt`), and the answer is the card of the new day.
  */
 export function periodRollover(
-  config: AnalysisViewConfig,
+  asked: AnalysisViewConfig,
   rows: readonly RecordData[],
-  context: { timeZone: string; now: Date },
+  context: { timeZone: string; now: Date; hidesGroups?: boolean },
 ): number | undefined {
+  const config = context.hidesGroups ? unfilled(asked) : asked;
   const spec = config.chart.type === 'metric' ? config.chart.metric : undefined;
   const trend = spec?.trend;
   if (!trend || trend.headline === 'whole') return undefined;
