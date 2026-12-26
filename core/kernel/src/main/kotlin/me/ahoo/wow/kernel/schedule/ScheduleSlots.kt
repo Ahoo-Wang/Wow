@@ -39,9 +39,9 @@ import java.util.Collections
  *   [Timer.skipped] and never sent; [Misfire.CATCH_UP] sends each in turn. A slot moved to is always a time its rule
  *   names, and it is due at that time ([Timer.dueAt] and [Timer.slotDueAt] alike), so how late it is, and whether it
  *   expired, is judged from its own time. Beyond [MAX_COUNTED] ([ScheduleContext.MAX_SKIPPED]) missed slots,
- *   [Timer.slot] still advances past already-sent slots from the rule's period so rebuilding the timer store from the
- *   log never reuses an old slot, while [Timer.skipped] stops at [MAX_COUNTED] ("at least that many"), never reporting
- *   an estimate.
+ *   [Timer.slot] advances by the maximum whole-second cron slots elapsed (`(latest - due) / 1_000`) so rebuilding the
+ *   timer store from the log can never undershoot or reuse an already-sent slot even across gapped or DST rules, while
+ *   [Timer.skipped] stops at [MAX_COUNTED] ("at least that many"), never reporting an estimate.
  */
 @InternalWowApi
 object ScheduleSlots {
@@ -211,8 +211,9 @@ object ScheduleSlots {
 
     /**
      * The latest time of [rule] due by [now] from [from], a time of it, and the slot advance from [from]: exact up to
-     * [MAX_COUNTED], and past it derived from the period so [Timer.slot] stays ahead of already-sent slots across
-     * timer-store rebuilds (callers cap [Timer.skipped] at [MAX_COUNTED]).
+     * [MAX_COUNTED], and past it `steps + (latest - due) / 1_000` (since cron slots are strictly increasing whole
+     * seconds, this upper bound guarantees [Timer.slot] never falls behind already-sent slots across timer-store
+     * rebuilds, even for gapped or DST rules; callers cap [Timer.skipped] at [MAX_COUNTED]).
      */
     private fun latest(rule: ScheduleRule.Cron, from: Long, now: Long): Pair<Long, Long> {
         val parsed = Parsed(rule)
@@ -227,8 +228,7 @@ object ScheduleSlots {
             steps++
             if (steps == MAX_COUNTED) {
                 val latest = latestBy(parsed, due, now)
-                val period = maxOf(1L, (due - from) / steps)
-                return latest to steps + (latest - due) / period
+                return latest to steps + (latest - due) / 1_000L
             }
         }
     }

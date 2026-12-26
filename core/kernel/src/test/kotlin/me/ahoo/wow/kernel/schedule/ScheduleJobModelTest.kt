@@ -461,6 +461,49 @@ class ScheduleJobModelTest {
             }
         }
     }
+
+    @Test
+    fun `a gapped cron timer rebuilt past MAX_SKIPPED still advances past already-run slots`() {
+        // Every second of business hours on weekdays: first 100,000 slots span a weekend so average spacing is wider
+        // than the long-run average; the 1-second upper bound still guarantees the rebuilt slot strictly exceeds the
+        // exact 4,158,000 slots run between Thu 2026-01-01 20:00Z and Wed 2026-07-01 12:00Z.
+        val businessHours = ScheduleRule.Cron("* * 9-17 * * MON-FRI")
+        val job = ScheduleJob("business", businessHours)
+        val businessModel = ScheduleJobModel.model("billing", listOf(job))
+        val ref = ScheduleJobModel.refOf("billing", "business")
+        val setAt = Instant.parse("2026-01-01T20:00:00Z").toEpochMilli()
+        val scheduleSet = ScheduleSet.of(ScheduleJobs.TICK_KEY, businessHours, ref, ScheduleJobs.TICK_JOB, commandOf())
+        val originalStream = EventStreamRecord(
+            ref = ref,
+            version = 1,
+            commandId = "c-1",
+            requestId = "r-1",
+            commandType = ScheduleJobs.ENABLE_JOB,
+            commitTime = setAt,
+            events = listOf(EventRecord(ScheduleJobs.JOB_ENABLED, 1, "{}")),
+            scope = Scope.NONE,
+        )
+        val rebuilt = ScheduleSlots.timerOf(originalStream, scheduleSet, partitions = 1)
+        val priorSlot = 4_158_000L
+        val priorDue = Instant.parse("2026-07-01T11:59:59Z").toEpochMilli()
+        val rebuildNow = Instant.parse("2026-07-01T12:00:00Z").toEpochMilli()
+        val caught = ScheduleSlots.caughtUp(rebuilt, rebuildNow)
+        caught.slot.assert().isGreaterThan(priorSlot)
+        caught.slotDueAt.assert().isEqualTo(rebuildNow)
+        caught.skipped.assert().isEqualTo(JobTicked.MAX_SKIPPED)
+
+        aggregateSpec(
+            businessModel,
+            id = "business",
+            tenantId = Caller.DEFAULT_TENANT,
+            start = Instant.ofEpochMilli(rebuildNow),
+        ) {
+            given(JobEnabled("business", businessHours), JobTicked(rebuilt.id, priorSlot, priorDue, 0L))
+            whenCommand(TickJob(), headers = caught.context.headers()) {
+                expectEvents(JobTicked(rebuilt.id, caught.slot, caught.slotDueAt, JobTicked.MAX_SKIPPED))
+            }
+        }
+    }
 }
 
 private fun commandOf(vararg fields: Pair<String, String>): ObjectNode =
