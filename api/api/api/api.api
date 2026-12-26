@@ -1840,6 +1840,7 @@ public final class me/ahoo/wow/api/schedule/JobScope : java/lang/Enum {
 
 public final class me/ahoo/wow/api/schedule/JobTicked {
 	public static final field Companion Lme/ahoo/wow/api/schedule/JobTicked$Companion;
+	public static final field MAX_SKIPPED J
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getDue ()J
 	public final fun getSkipped ()J
@@ -1896,6 +1897,7 @@ public final class me/ahoo/wow/api/schedule/ScheduleContext {
 	public static final field DUE Ljava/lang/String;
 	public static final field HEADERS Ljava/util/Set;
 	public static final field KEY Ljava/lang/String;
+	public static final field MAX_SKIPPED J
 	public static final field SKIPPED Ljava/lang/String;
 	public static final field SLOT Ljava/lang/String;
 	public static final field TIMER Ljava/lang/String;
@@ -2029,6 +2031,7 @@ public final class me/ahoo/wow/api/schedule/ScheduleSet$Companion {
 
 public final class me/ahoo/wow/api/schedule/ScheduleTick {
 	public static final field Companion Lme/ahoo/wow/api/schedule/ScheduleTick$Companion;
+	public static final field MAX_SKIPPED J
 	public final fun age-5sfh64U (J)J
 	public static synthetic fun age-5sfh64U$default (Lme/ahoo/wow/api/schedule/ScheduleTick;JILjava/lang/Object;)J
 	public fun equals (Ljava/lang/Object;)Z

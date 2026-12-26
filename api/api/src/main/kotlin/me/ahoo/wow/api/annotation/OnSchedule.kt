@@ -36,7 +36,8 @@ import me.ahoo.wow.api.schedule.ScheduleRule
  * @param scope who the job runs for ([JobScope]): one instance for the service, one per tenant, or one per log
  *   partition.
  * @param misfire what a slot missed while no node ran the job does: by default only the latest runs, and the tick
- *   counts the others as skipped.
+ *   counts the others as skipped up to [me.ahoo.wow.api.schedule.ScheduleTick.MAX_SKIPPED] (which means at least that
+ *   many).
  */
 @Target(AnnotationTarget.FUNCTION)
 @MustBeDocumented

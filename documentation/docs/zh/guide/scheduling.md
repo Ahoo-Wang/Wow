@@ -71,7 +71,7 @@ fun onCommand(command: ConfirmOrderStock, paymentPolicy: PaymentPolicy, scope: D
 
 ## 定时命令如何投递 {#how-a-scheduled-command-is-delivered}
 
-- **至少一次、绝不提前、至多决定一次：** 定时器按 `wow.timers.poll-interval`（默认 `1 秒`）轮询，携带确定性请求 ID `wow:timer#slot`（可在 `command.schedule` 读取），并继承预约提交的调用范围与因果链。
+- **至少一次、绝不提前、至多决定一次：** 定时器按 `wow.timers.poll-interval`（默认 `1 秒`）轮询，携带确定性请求 ID `wow:timer#slot`（可在 `command.schedule` 读取，其中合并错过的槽位数 `skipped` 在 `ScheduleContext.MAX_SKIPPED` 处停止，表示至少跳过了这么多），并继承预约提交的调用范围与因果链。
 - **业务拒绝属正常守卫：** 目标拒绝到期命令（如已支付订单拒绝 `CancelOrder`）时，定时器直接正常结束，不重试、不触发 `@OnRejected`。
 - **失败重试与停放：** 发送遇到的技术故障默认重试 `wow.timers.max-attempts`（10 次，指数退避），耗尽后停放在 `wow.timers.sends` 等待人工处理（[停放的聚合](./failures#parked-aggregates)；目标繁忙则隔 1 秒重试且不扣减尝试次数）。删除聚合会自动取消其全部待触发定时。
 - **滚动升级：** 存储的定时命令按宽容模式反序列化（丢弃未知字段），旧节点在设定或触发定时器时都会略去不认识的新字段（由定时器直接发往另一上下文旧节点时则会被目标入口拒绝）；当本服务 Manifest 调度的命令体新增字段时，`checkWowManifest` 与 `updateWowManifestBaseline` 会打印一条滚动升级提醒。请等旧节点全部升级完成后再预约包含新字段的命令（[升级部署](../operate/upgrades#your-code-the-contract)）。
@@ -96,7 +96,7 @@ fun onSchedule(tick: ScheduleTick): List<CommandRequest<ReceiveStock>> {
 }
 ```
 
-`ScheduleTick` 提供 `tenantId`、`job`、`slot`（从 1 计数的槽位号）、`due`（应触发毫秒时间戳）、`skipped`（错过的槽位数）与 `partition`（仅 `SHARDED` 任务）。每个任务由内置的 `<context>.schedule` 聚合驱动，经标准订阅交付给处理函数，天然具备确定性派生命令 ID、重试与停放。滚动升级或回滚期间，节点未声明的 `SHARDED` 任务会在下次触发时自动停用（待声明该任务的节点接手分区后再启用），而未声明的 `SYSTEM` 或 `TENANT` 任务会保持启用、按退避重试其触发定时器而不停放，并在 `schedules` 健康组件中报告为 `DEGRADED`，直到声明该任务的节点接手或运维发送 `disable-job`（永久移除上下文的最后一个任务前，请先趁其 HTTP 路由仍在时停用它）。
+`ScheduleTick` 提供 `tenantId`、`job`、`slot`（从 1 计数的槽位号）、`due`（应触发毫秒时间戳）、`skipped`（错过的槽位数）与 `partition`（仅 `SHARDED` 任务）。错过槽位的计数在 `ScheduleTick.MAX_SKIPPED`（与 `ScheduleContext.MAX_SKIPPED`、`JobTicked.MAX_SKIPPED` 相同，均为 `100,000`）处停止：低于该上限为精确计数，等于该上限表示**至少**跳过了这么多槽位（调度仍会精确落到最新到期的槽位，不做估算）。每个任务由内置的 `<context>.schedule` 聚合驱动，经标准订阅交付给处理函数，天然具备确定性派生命令 ID、重试与停放。滚动升级或回滚期间，节点未声明的 `SHARDED` 任务会在下次触发时自动停用（待声明该任务的节点接手分区后再启用），而未声明的 `SYSTEM` 或 `TENANT` 任务会保持启用、按退避重试其触发定时器而不停放，并在 `schedules` 健康组件中报告为 `DEGRADED`，直到声明该任务的节点接手或运维发送 `disable-job`（永久移除上下文的最后一个任务前，请先趁其 HTTP 路由仍在时停用它）。
 
 | `@OnSchedule` 配置 | 含义 |
 | --- | --- |
@@ -104,7 +104,7 @@ fun onSchedule(tick: ScheduleTick): List<CommandRequest<ReceiveStock>> {
 | `cron` | 六段 Spring Cron 表达式或宏（如 `@daily`）；星期步进（`*/2`）从周一开始计数 |
 | `timeZone` | Cron 时区（默认 `UTC`；日内高频规则建议使用 `UTC` 避免夏令时重复小时暂停） |
 | `scope` | `SYSTEM`（默认租户单实例）、`TENANT`（每租户一实例，经 `wow.schedule.EnableJob` 启用）或 `SHARDED`（每日志分区一实例，由分区属主本地执行） |
-| `misfire` | `COALESCE`（默认：仅执行最新错过槽位，其余计入 `tick.skipped`）或 `CATCH_UP`（逐一补跑所有错过槽位） |
+| `misfire` | `COALESCE`（默认：仅执行最新错过槽位，其余计入 `tick.skipped`，上限为 `ScheduleTick.MAX_SKIPPED`）或 `CATCH_UP`（逐一补跑所有错过槽位） |
 
 无需重新打包，可在 `application.yaml` 中按任务覆盖规则、启停与重试（耗时较长的批处理任务应同时调高 `retry.timeout` 与 `stalled-after`）：
 

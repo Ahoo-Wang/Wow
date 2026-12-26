@@ -18,6 +18,7 @@ import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.schedule.Misfire
+import me.ahoo.wow.api.schedule.ScheduleContext
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.api.schedule.ScheduleSet
 import me.ahoo.wow.spi.log.EventRecord
@@ -196,25 +197,63 @@ class ScheduleSlotsTest {
     }
 
     @Test
-    fun `beyond the counted slots, the rest are estimated from their period`() {
+    fun `missed slots are counted exactly below the bound and stop at MAX_SKIPPED at and beyond it`() {
+        ScheduleSlots.MAX_COUNTED.assert().isEqualTo(ScheduleContext.MAX_SKIPPED)
         val everySecond = ScheduleRule.Cron("* * * * * *")
         val from = at("2026-01-01T00:00:00Z")
-        val now = from + 2 * 86_400_000L + 500
-        val caught = ScheduleSlots.caughtUp(timer(everySecond, from), now)
-        caught.slotDueAt.assert().isEqualTo(now - 500)
-        caught.slot.assert().isEqualTo(1 + 2 * 86_400L)
-        caught.skipped.assert().isEqualTo(2 * 86_400L)
+        val bound = ScheduleContext.MAX_SKIPPED
+
+        val below = from + (bound - 1) * 1_000
+        val caughtBelow = ScheduleSlots.caughtUp(timer(everySecond, from), below + 500)
+        caughtBelow.slotDueAt.assert().isEqualTo(below)
+        caughtBelow.slot.assert().isEqualTo(bound)
+        caughtBelow.skipped.assert().isEqualTo(bound - 1)
+
+        val atBound = from + bound * 1_000
+        val caughtAt = ScheduleSlots.caughtUp(timer(everySecond, from), atBound + 500)
+        caughtAt.slotDueAt.assert().isEqualTo(atBound)
+        caughtAt.slot.assert().isEqualTo(1 + bound)
+        caughtAt.skipped.assert().isEqualTo(bound)
+
+        val onePast = from + (bound + 1) * 1_000
+        val caughtOnePast = ScheduleSlots.caughtUp(timer(everySecond, from), onePast + 500)
+        caughtOnePast.slotDueAt.assert().isEqualTo(onePast)
+        caughtOnePast.slot.assert().isEqualTo(1 + bound + 1)
+        caughtOnePast.skipped.assert().isEqualTo(bound)
+
+        val twoDays = from + 2 * 86_400_000L + 500
+        val caughtTwoDays = ScheduleSlots.caughtUp(timer(everySecond, from), twoDays)
+        caughtTwoDays.slotDueAt.assert().isEqualTo(twoDays - 500)
+        caughtTwoDays.slot.assert().isEqualTo(1 + 2 * 86_400L)
+        caughtTwoDays.skipped.assert().isEqualTo(bound)
+        caughtTwoDays.context.skipped.assert().isEqualTo(bound)
+        ScheduleContext.of(caughtTwoDays.context.headers()).assert().isEqualTo(caughtTwoDays.context)
+
+        val after = checkNotNull(ScheduleSlots.afterFired(timer(everySecond, from), twoDays))
+        after.slotDueAt.assert().isEqualTo(twoDays - 500)
+        after.slot.assert().isEqualTo(1 + 2 * 86_400L)
+        after.skipped.assert().isEqualTo(bound)
     }
 
     @Test
-    fun `a latest slot that is the last one counted is the slot moved to`() {
+    fun `repeated coalescing catch-ups on an unfired timer stay clamped at MAX_SKIPPED while slot advances`() {
         val everySecond = ScheduleRule.Cron("* * * * * *")
         val from = at("2026-01-01T00:00:00Z")
-        // The time due last is exactly the last one counted one by one: none after it is due yet.
-        val last = from + ScheduleSlots.MAX_COUNTED * 1_000
-        val caught = ScheduleSlots.caughtUp(timer(everySecond, from), last + 500)
-        caught.slotDueAt.assert().isEqualTo(last)
-        caught.skipped.assert().isEqualTo(ScheduleSlots.MAX_COUNTED)
+        val bound = ScheduleContext.MAX_SKIPPED
+
+        val firstHalf = ScheduleSlots.caughtUp(timer(everySecond, from), from + 60_000_500L)
+        firstHalf.skipped.assert().isEqualTo(60_000L)
+        val secondHalf = ScheduleSlots.caughtUp(firstHalf, from + 120_000_500L)
+        secondHalf.slotDueAt.assert().isEqualTo(from + 120_000_000L)
+        secondHalf.slot.assert().isEqualTo(120_001L)
+        secondHalf.skipped.assert().isEqualTo(bound)
+
+        val twoDays = from + 2 * 86_400_000L + 500
+        val capped = ScheduleSlots.caughtUp(timer(everySecond, from), twoDays)
+        val furtherMissed = ScheduleSlots.caughtUp(capped, twoDays + 5_000L)
+        furtherMissed.slotDueAt.assert().isEqualTo(twoDays - 500 + 5_000L)
+        furtherMissed.slot.assert().isEqualTo(capped.slot + 5L)
+        furtherMissed.skipped.assert().isEqualTo(bound)
     }
 
     @Test
@@ -227,6 +266,7 @@ class ScheduleSlotsTest {
         )
         acrossWeekend.slotDueAt.assert().isEqualTo(at("2026-11-06T23:59:59Z"))
         acrossWeekend.dueAt.assert().isEqualTo(acrossWeekend.slotDueAt)
+        acrossWeekend.skipped.assert().isEqualTo(ScheduleContext.MAX_SKIPPED)
         // Every second of business hours, over two weeks to a Saturday: Friday at 17:59:59.
         val businessHours = ScheduleRule.Cron("* * 9-17 * * MON-FRI")
         ScheduleSlots.caughtUp(timer(businessHours, at("2026-11-02T09:00:00Z")), at("2026-11-14T12:00:00Z"))

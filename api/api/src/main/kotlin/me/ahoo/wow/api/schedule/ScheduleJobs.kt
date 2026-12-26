@@ -208,14 +208,21 @@ class JobDisabled(val held: Boolean = false) {
 }
 
 /**
- * The system event `wow.schedule.JobTicked`: the instance ran the [slot] of its [timer], due at [due], after [skipped] slots the
- * schedule coalesced. Its fields are in [ScheduleContext]'s order: slot, due, skipped.
+ * The system event `wow.schedule.JobTicked`: the instance ran the [slot] of its [timer], due at [due], after [skipped]
+ * slots the schedule coalesced (exact below [MAX_SKIPPED]; a value equal to [MAX_SKIPPED] means at least that many
+ * slots were skipped). Its fields are in [ScheduleContext]'s order: slot, due, skipped.
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
 @Poko
 class JobTicked @InternalWowApi constructor(val timer: String, val slot: Long, val due: Long, val skipped: Long) {
     companion object {
+        /**
+         * The bound at which missed-slot counting stops for one tick: counts below it are exact, and a [skipped] value
+         * equal to [MAX_SKIPPED] means at least that many slots were skipped.
+         */
+        const val MAX_SKIPPED: Long = ScheduleContext.MAX_SKIPPED
+
         /** A JobTicked of the given fields; parameters added later come last, with a default. */
         @JvmStatic
         fun of(timer: String, slot: Long, due: Long, skipped: Long): JobTicked = JobTicked(timer, slot, due, skipped)
@@ -244,7 +251,8 @@ enum class TickOrigin {
 /**
  * What an [me.ahoo.wow.api.annotation.OnSchedule] handler receives: the [tenantId] of the instance
  * (the default tenant for a [JobScope.SYSTEM] or a [JobScope.SHARDED] job), the [job], the [slot] that was due at [due]
- * (epoch milliseconds), how many slots before it were [skipped] (coalesced, none by default), for a
+ * (epoch milliseconds), how many slots before it were [skipped] (coalesced, none by default; exact below [MAX_SKIPPED],
+ * while a value equal to [MAX_SKIPPED] means at least that many slots were skipped), for a
  * [JobScope.SHARDED] job the log [partition] whose aggregates this tick is for, and the tick's [origin] (live,
  * replayed, or manually triggered). A slot counts from 1. The slot's fields are in [ScheduleContext]'s order: slot,
  * due, skipped.
@@ -315,6 +323,12 @@ class ScheduleTick @InternalWowApi constructor(
         Instant.ofEpochMilli(due).atZone(zone).toLocalDate() == Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
 
     companion object {
+        /**
+         * The bound at which missed-slot counting stops for one tick: counts below it are exact, and a [skipped] value
+         * equal to [MAX_SKIPPED] means at least that many slots were skipped.
+         */
+        const val MAX_SKIPPED: Long = ScheduleContext.MAX_SKIPPED
+
         /** A ScheduleTick of the given fields; parameters added later come last, with a default. */
         @JvmStatic
         @JvmOverloads

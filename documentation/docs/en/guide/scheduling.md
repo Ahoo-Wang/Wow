@@ -71,7 +71,7 @@ Any saga handler can schedule or cancel timers on a target aggregate via `contex
 
 ## How a scheduled command is delivered
 
-- **At-least-once, never early, decided once:** Polled within `wow.timers.poll-interval` (`1 s` default) and stamped with deterministic request ID `wow:timer#slot` (accessible on `command.schedule`), inheriting the scheduling commit's caller scope and causation.
+- **At-least-once, never early, decided once:** Polled within `wow.timers.poll-interval` (`1 s` default) and stamped with deterministic request ID `wow:timer#slot` (accessible on `command.schedule`, whose `skipped` count stops at `ScheduleContext.MAX_SKIPPED` meaning at least that many slots were coalesced), inheriting the scheduling commit's caller scope and causation.
 - **State-guarded rejections:** If the target rejects a fired command (e.g., an already-paid order rejecting `CancelOrder`), the timer settles cleanly with no retry and no `@OnRejected`.
 - **Retries & parking:** Technical send failures retry up to `wow.timers.max-attempts` (`10` default, exponential backoff) before parking under `wow.timers.sends` for operator action ([Parked aggregates](./failures#parked-aggregates); busy targets retry after `1 s` without spending attempts). Deleting an aggregate cancels its pending schedules automatically.
 - **Rolling upgrades:** Stored scheduled commands read leniently (unknown properties dropped) both when an older node sets a timer and when it fires one (and a timer firing into another context's older node is rejected at intake); when a command scheduled by this service's Manifest gains a field, `checkWowManifest` and `updateWowManifestBaseline` print a rollout notice. Avoid scheduling commands with brand-new fields until older nodes finish rolling out ([Upgrades](../operate/upgrades#your-code-the-contract)).
@@ -96,7 +96,7 @@ fun onSchedule(tick: ScheduleTick): List<CommandRequest<ReceiveStock>> {
 }
 ```
 
-`ScheduleTick` provides `tenantId`, `job`, `slot` (1-based sequence), `due` (epoch ms), `skipped` (missed slots), and `partition` (for `SHARDED` jobs). Every job is backed by the built-in `<context>.schedule` aggregate and delivers ticks through a standard subscription (with deterministic derived command IDs, retries, and parking). During rolling upgrades or rollbacks, a node that does not declare a `SHARDED` job disables its instances at their next tick (re-enabled when a node with the job acquires the partition), whereas an undeclared `SYSTEM` or `TENANT` job stays enabled with its tick timer retrying on backoff without parking and is reported (`DEGRADED`) in the `schedules` health component until a node declaring it takes over or an operator sends `disable-job` (before removing a context's last job, disable it while its HTTP routes still exist).
+`ScheduleTick` provides `tenantId`, `job`, `slot` (1-based sequence), `due` (epoch ms), `skipped` (missed slots), and `partition` (for `SHARDED` jobs). Counting missed slots stops at `ScheduleTick.MAX_SKIPPED` (`ScheduleContext.MAX_SKIPPED`, `JobTicked.MAX_SKIPPED`, `100,000`): values below it are exact, while a `skipped` count equal to `MAX_SKIPPED` means **at least** that many slots were skipped (the schedule still fires at the exact latest missed slot, with no estimate). Every job is backed by the built-in `<context>.schedule` aggregate and delivers ticks through a standard subscription (with deterministic derived command IDs, retries, and parking). During rolling upgrades or rollbacks, a node that does not declare a `SHARDED` job disables its instances at their next tick (re-enabled when a node with the job acquires the partition), whereas an undeclared `SYSTEM` or `TENANT` job stays enabled with its tick timer retrying on backoff without parking and is reported (`DEGRADED`) in the `schedules` health component until a node declaring it takes over or an operator sends `disable-job` (before removing a context's last job, disable it while its HTTP routes still exist).
 
 | `@OnSchedule` setting | Purpose |
 | --- | --- |
@@ -104,7 +104,7 @@ fun onSchedule(tick: ScheduleTick): List<CommandRequest<ReceiveStock>> {
 | `cron` | 6-field Spring cron expression or macro (`@daily`); day-of-week steps (`*/2`) start on Monday |
 | `timeZone` | Cron timezone (`UTC` default; prefer `UTC` for intra-day rules to avoid DST pauses) |
 | `scope` | `SYSTEM` (1 instance in default tenant), `TENANT` (1 per tenant, enabled via `wow.schedule.EnableJob`), or `SHARDED` (1 per log partition, owned and run locally by each partition owner) |
-| `misfire` | `COALESCE` (default: runs only the latest missed slot, reporting the rest in `tick.skipped`) or `CATCH_UP` (runs every missed slot) |
+| `misfire` | `COALESCE` (default: runs only the latest missed slot, reporting the rest in `tick.skipped` up to `ScheduleTick.MAX_SKIPPED`) or `CATCH_UP` (runs every missed slot) |
 
 Override cron, timezone, misfire, enablement, or retries per job in `application.yaml` without rebuilding (for long-running batch jobs, raise both `retry.timeout` and `stalled-after`):
 
