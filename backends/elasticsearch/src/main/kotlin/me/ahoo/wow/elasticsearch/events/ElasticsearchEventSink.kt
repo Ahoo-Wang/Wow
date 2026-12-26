@@ -131,6 +131,7 @@ class ElasticsearchEventSink internal constructor(
     val index: String = names.events(type.context, type.name)
 
     private val indices = ElasticsearchIndices(client)
+    private val restoreCheck = ElasticsearchEventSinkRestoreCheck(client, index, type, sinkCheckpoints)
     private val preparation = Mutex()
 
     @Volatile
@@ -533,6 +534,7 @@ class ElasticsearchEventSink internal constructor(
             ) {
                 throw destinationRemoved()
             }
+            restoreCheck.requireAligned(result)
             ensured = result == ElasticsearchIndices.Ensured.PRESENT
         }
     }
@@ -540,8 +542,8 @@ class ElasticsearchEventSink internal constructor(
     /** An index that differs, is ahead of a restored log, or is missing under `validate` ([prepare]). */
     override suspend fun startupRefusal(): String? = try {
         val (kind, format) = ElasticsearchEventIndex.KIND to ElasticsearchEventIndex.FORMAT
-        val ensured = indices.inspect(index, kind, format, ElasticsearchEventIndex.DEFINITION, ddl, ::hasAdvanced)
-        ElasticsearchEventSinkRestoreCheck.refusal(ensured, client, index, type, sinkCheckpoints)
+        val found = indices.inspect(index, kind, format, ElasticsearchEventIndex.DEFINITION, ddl, ::hasAdvanced)
+        restoreCheck.refusal(found)
     } catch (refused: ElasticsearchIndexRefusedException) {
         refused.message
     }

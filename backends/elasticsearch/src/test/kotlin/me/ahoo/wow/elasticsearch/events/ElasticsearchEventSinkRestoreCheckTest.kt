@@ -30,6 +30,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.elasticsearch.ElasticsearchIndices
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.sink.SinkCheckpoints
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -255,4 +256,33 @@ class ElasticsearchEventSinkRestoreCheckTest {
             }
         }
     }
+
+    @Test
+    fun `transient startup error keeps restore check pending for prepare and caches only once aligned`(): Unit =
+        runBlocking {
+            val client = mockk<ElasticsearchAsyncClient>()
+            val check = ElasticsearchEventSinkRestoreCheck(client, index, type, checkpoints(false))
+
+            // 1) Startup search fails transiently -> check stays unverified.
+            every { client.search(any<SearchRequest>(), ObjectNode::class.java) } returns
+                CompletableFuture.failedFuture(IllegalStateException("503 unavailable"))
+            assertThrows<IllegalStateException> {
+                check.refusal(ElasticsearchIndices.Ensured.PRESENT)
+            }
+
+            // 2) When ES recovers during prepare(), requireAligned still detects ahead-of-log and throws systemic.
+            every { client.search(any<SearchRequest>(), ObjectNode::class.java) } returns searchResponse(streamSource())
+            val refusal = assertThrows<StorageUnavailableException> {
+                check.requireAligned(ElasticsearchIndices.Ensured.PRESENT)
+            }
+            refusal.message!!.assert().contains(index)
+            refusal.message!!.assert().contains("$ref@3")
+            refusal.message!!.assert().contains("sink.generation")
+
+            // 3) Once aligned, verified caches the result so subsequent requireAligned skips searching ES again.
+            val aligned = ElasticsearchEventSinkRestoreCheck(client, index, type, checkpoints(true))
+            aligned.refusal(ElasticsearchIndices.Ensured.PRESENT).assert().isNull()
+            aligned.requireAligned(ElasticsearchIndices.Ensured.PRESENT)
+            verify(exactly = 3) { client.search(any<SearchRequest>(), ObjectNode::class.java) }
+        }
 }

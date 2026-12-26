@@ -21,107 +21,139 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.elasticsearch.ElasticsearchFailures
 import me.ahoo.wow.elasticsearch.ElasticsearchIndices
 import me.ahoo.wow.elasticsearch.awaitElasticsearch
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.sink.SinkCheckpoints
 import tools.jackson.databind.node.ObjectNode
 
 /**
- * Startup check proving an existing Elasticsearch events index is not ahead of a restored event log (#10329): reads the
- * newest stream document by `commit_time desc, version desc` (read-only) and verifies the log holds that exact stream
- * (`ref`, `version`, `commandId`, `commitTime`) via [SinkCheckpoints.holds].
+ * Startup and preparation check proving an existing Elasticsearch events index is not ahead of a restored event log
+ * (#10329): reads the newest stream document by `commit_time desc, version desc` (read-only) and verifies the log holds
+ * that exact stream (`ref`, `version`, `commandId`, `commitTime`) via [SinkCheckpoints.holds].
+ *
+ * Once the check succeeds against an existing index, it remembers that result so [requireAligned] avoids re-running it
+ * during preparation; if startup could not decide (for example Elasticsearch or the log was unreachable),
+ * [requireAligned] runs the check inside [ElasticsearchEventSink.prepare] before any new write can bury stale rows.
  */
-internal object ElasticsearchEventSinkRestoreCheck {
-    private val SOURCE_FIELDS: List<String> = listOf(
-        ElasticsearchEventDocuments.TENANT_ID,
-        ElasticsearchEventDocuments.AGGREGATE_ID,
-        ElasticsearchEventDocuments.VERSION,
-        ElasticsearchEventDocuments.COMMAND_ID,
-        ElasticsearchEventDocuments.COMMIT_TIME,
-    )
+internal class ElasticsearchEventSinkRestoreCheck(
+    private val client: ElasticsearchAsyncClient,
+    private val index: String,
+    private val type: AggregateType,
+    private val sinkCheckpoints: SinkCheckpoints?,
+) {
+    @Volatile
+    private var verified = false
 
-    suspend fun refusal(
-        ensured: ElasticsearchIndices.Ensured,
-        client: ElasticsearchAsyncClient,
-        index: String,
-        type: AggregateType,
-        sinkCheckpoints: SinkCheckpoints?,
-    ): String? {
-        if (ensured != ElasticsearchIndices.Ensured.PRESENT || sinkCheckpoints == null) {
+    suspend fun refusal(ensured: ElasticsearchIndices.Ensured): String? {
+        if (verified || ensured != ElasticsearchIndices.Ensured.PRESENT || sinkCheckpoints == null) {
             return null
         }
-        val newest = newestStream(client, index, type) ?: return null
-        val held = sinkCheckpoints.holds(newest.ref, newest.version, newest.commandId, newest.commitTime)
-        if (held != false) {
-            return null
+        val reason = refusal(ensured, client, index, type, sinkCheckpoints)
+        if (reason == null) {
+            verified = true
         }
-        return "The Elasticsearch events index [$index] of $type holds stream ${newest.ref}@${newest.version} " +
-            "(commitTime=${newest.commitTime}), which the event log does not hold: the log was restored to an " +
-            "earlier backup while this index kept later or diverged commits. It holds nothing the log cannot " +
-            "rebuild: delete the concrete index behind [$index] and ${ElasticsearchIndices.REBUILD}; ddl auto then " +
-            "creates it again from the log."
+        return reason
     }
 
-    private suspend fun newestStream(
-        client: ElasticsearchAsyncClient,
-        index: String,
-        type: AggregateType,
-    ): SampledStream? {
-        val request = SearchRequest.of { search ->
-            search.index(index)
-                .size(1)
-                .source { source -> source.filter { filter -> filter.includes(SOURCE_FIELDS) } }
-                .sort { sort -> sort.field { it.field(ElasticsearchEventDocuments.COMMIT_TIME).order(SortOrder.Desc) } }
-                .sort { sort -> sort.field { it.field(ElasticsearchEventDocuments.VERSION).order(SortOrder.Desc) } }
-        }
-        val response = try {
-            client.search(request, ObjectNode::class.java).awaitElasticsearch()
-        } catch (
-            @Suppress("TooGenericExceptionCaught") // Only a vanished index/alias is treated as absent; others warn.
-            failure: Exception,
-        ) {
-            if (ElasticsearchFailures.isIndexNotFound(failure)) return null
-            throw failure
-        }
-        val failedShards = response.shards().failed().toInt()
-        check(!response.timedOut() && failedShards == 0) {
-            "Startup restore check search of [$index] was incomplete " +
-                "(timedOut=${response.timedOut()}, failedShards=$failedShards)."
-        }
-        val source = response.hits().hits().firstOrNull()?.source() ?: return null
-        return parseSampledStream(source, index, type)
+    suspend fun requireAligned(ensured: ElasticsearchIndices.Ensured) {
+        refusal(ensured)?.let { throw StorageUnavailableException(it) }
     }
 
-    private fun parseSampledStream(source: ObjectNode, index: String, type: AggregateType): SampledStream {
-        val tenantId = requireText(source, ElasticsearchEventDocuments.TENANT_ID, index)
-        val aggregateId = requireText(source, ElasticsearchEventDocuments.AGGREGATE_ID, index)
-        val commandId = requireText(source, ElasticsearchEventDocuments.COMMAND_ID, index)
-        val versionNode = source.get(ElasticsearchEventDocuments.VERSION)
-        check(versionNode != null && versionNode.isIntegralNumber) {
-            "The newest stream document in [$index] lacks integer ${ElasticsearchEventDocuments.VERSION}."
+    companion object {
+        private val SOURCE_FIELDS: List<String> = listOf(
+            ElasticsearchEventDocuments.TENANT_ID,
+            ElasticsearchEventDocuments.AGGREGATE_ID,
+            ElasticsearchEventDocuments.VERSION,
+            ElasticsearchEventDocuments.COMMAND_ID,
+            ElasticsearchEventDocuments.COMMIT_TIME,
+        )
+
+        suspend fun refusal(
+            ensured: ElasticsearchIndices.Ensured,
+            client: ElasticsearchAsyncClient,
+            index: String,
+            type: AggregateType,
+            sinkCheckpoints: SinkCheckpoints?,
+        ): String? {
+            if (ensured != ElasticsearchIndices.Ensured.PRESENT || sinkCheckpoints == null) {
+                return null
+            }
+            val newest = newestStream(client, index, type) ?: return null
+            val held = sinkCheckpoints.holds(newest.ref, newest.version, newest.commandId, newest.commitTime)
+            if (held != false) {
+                return null
+            }
+            return "The Elasticsearch events index [$index] of $type holds stream ${newest.ref}@${newest.version} " +
+                "(commitTime=${newest.commitTime}), which the event log does not hold: the log was restored to an " +
+                "earlier backup while this index kept later or diverged commits. It holds nothing the log cannot " +
+                "rebuild: delete the concrete index behind [$index] and ${ElasticsearchIndices.REBUILD}; ddl auto " +
+                "then creates it again from the log."
         }
-        val commitTimeNode = source.get(ElasticsearchEventDocuments.COMMIT_TIME)
-        check(commitTimeNode != null && commitTimeNode.isIntegralNumber) {
-            "The newest stream document in [$index] lacks integer ${ElasticsearchEventDocuments.COMMIT_TIME}."
+
+        private suspend fun newestStream(
+            client: ElasticsearchAsyncClient,
+            index: String,
+            type: AggregateType,
+        ): SampledStream? {
+            val request = SearchRequest.of { search ->
+                search.index(index)
+                    .size(1)
+                    .source { source -> source.filter { filter -> filter.includes(SOURCE_FIELDS) } }
+                    .sort { sort ->
+                        sort.field { it.field(ElasticsearchEventDocuments.COMMIT_TIME).order(SortOrder.Desc) }
+                    }
+                    .sort { sort -> sort.field { it.field(ElasticsearchEventDocuments.VERSION).order(SortOrder.Desc) } }
+            }
+            val response = try {
+                client.search(request, ObjectNode::class.java).awaitElasticsearch()
+            } catch (
+                @Suppress("TooGenericExceptionCaught") // Only a vanished index/alias is treated as absent; others warn.
+                failure: Exception,
+            ) {
+                if (ElasticsearchFailures.isIndexNotFound(failure)) return null
+                throw failure
+            }
+            val failedShards = response.shards().failed().toInt()
+            check(!response.timedOut() && failedShards == 0) {
+                "Startup restore check search of [$index] was incomplete " +
+                    "(timedOut=${response.timedOut()}, failedShards=$failedShards)."
+            }
+            val source = response.hits().hits().firstOrNull()?.source() ?: return null
+            return parseSampledStream(source, index, type)
         }
-        return SampledStream(
-            ref = type.ref(tenantId, aggregateId),
-            version = versionNode.intValue(),
-            commandId = commandId,
-            commitTime = commitTimeNode.longValue(),
+
+        private fun parseSampledStream(source: ObjectNode, index: String, type: AggregateType): SampledStream {
+            val tenantId = requireText(source, ElasticsearchEventDocuments.TENANT_ID, index)
+            val aggregateId = requireText(source, ElasticsearchEventDocuments.AGGREGATE_ID, index)
+            val commandId = requireText(source, ElasticsearchEventDocuments.COMMAND_ID, index)
+            val versionNode = source.get(ElasticsearchEventDocuments.VERSION)
+            check(versionNode != null && versionNode.isIntegralNumber) {
+                "The newest stream document in [$index] lacks integer ${ElasticsearchEventDocuments.VERSION}."
+            }
+            val commitTimeNode = source.get(ElasticsearchEventDocuments.COMMIT_TIME)
+            check(commitTimeNode != null && commitTimeNode.isIntegralNumber) {
+                "The newest stream document in [$index] lacks integer ${ElasticsearchEventDocuments.COMMIT_TIME}."
+            }
+            return SampledStream(
+                ref = type.ref(tenantId, aggregateId),
+                version = versionNode.intValue(),
+                commandId = commandId,
+                commitTime = commitTimeNode.longValue(),
+            )
+        }
+
+        private fun requireText(source: ObjectNode, field: String, index: String): String {
+            val node = source.get(field)
+            check(node != null && node.isString) {
+                "The newest stream document in [$index] lacks string $field."
+            }
+            return node.asString()
+        }
+
+        private data class SampledStream(
+            val ref: AggregateRef,
+            val version: Int,
+            val commandId: String,
+            val commitTime: Long,
         )
     }
-
-    private fun requireText(source: ObjectNode, field: String, index: String): String {
-        val node = source.get(field)
-        check(node != null && node.isString) {
-            "The newest stream document in [$index] lacks string $field."
-        }
-        return node.asString()
-    }
-
-    private data class SampledStream(
-        val ref: AggregateRef,
-        val version: Int,
-        val commandId: String,
-        val commitTime: Long,
-    )
 }

@@ -68,10 +68,11 @@ import java.util.concurrent.atomic.LongAdder
  *   schedules the kernel's after the stream, its last event time and operator the stream's, its first event time and
  *   first operator those of the aggregate's first stream. The kernel reloads a deleted aggregate from it as such.
  * - **Idempotent**: [SnapshotStore.save] only ever replaces a lower version, so a replay or an old owner running
- *   alongside the new one never moves a snapshot back. When the store already holds the stream's
- *   version or a later one, as this subscription last wrote or loaded it, nothing is rebuilt or saved, from a view
- *   or without one, and the subscription passes the aggregate's views up to that version: a view recorded after its
- *   entry was written without it never costs a second write.
+ *   alongside the new one never moves a snapshot back. When the store already holds a verified snapshot at the
+ *   stream's version (or a higher version), nothing is rebuilt or saved and the subscription passes the aggregate's
+ *   views up to that version. An unverified higher stored version is remembered only to skip earlier entries; once
+ *   the log reaches that version, the stored snapshot is checked against the log and rewritten in place on a
+ *   same-version mismatch (such as a snapshot left behind after restoring the log to an earlier backup).
  * - **What it remembers of the store ends with a partition**: a snapshot this subscription wrote may be lost with a
  *   crash of the store ([me.ahoo.wow.spi.store.CoveredSnapshots]), and the partition then starts again from a
  *   checkpoint before it. So whenever the runtime stops a partition, for whatever reason, everything remembered is
@@ -216,8 +217,9 @@ class SnapshotSubscription(
             return
         }
         val held = heldFor(entry)
-        if (held != null && held.version >= version) {
-            // A view recorded after this subscription wrote its version, without one, is never written again.
+        if (held != null && held.covers(version)) {
+            // A view recorded after this subscription wrote its version, without one, is never written again;
+            // an unverified higher stored version is still checked once the log reaches it.
             reader.pass(ref, held.version)
             return
         }
@@ -272,8 +274,14 @@ class SnapshotSubscription(
         // The node that wrote it may have ended before it marked the table, or wrote at a lower epoch.
         writes.tableMarks.passing(stored, epochOf?.invoke(ref.type) ?: 0)
         // Save is version-guarded (no-op while stored.version >= version); remember stored.version to skip
-        // reloading on later entries up to it.
-        remember(ref, firstOf(stored, stream) ?: known, stored.version, generation)
+        // reloading on earlier entries, keeping higher versions unverified until the log reaches them.
+        remember(
+            ref,
+            firstOf(stored, stream) ?: known,
+            stored.version,
+            generation,
+            verified = stored.version == stream.version,
+        )
     }
 
     /**
@@ -407,7 +415,7 @@ class SnapshotSubscription(
                 null
             }
             reloaded.version > snapshot.version -> {
-                remember(ref, null, reloaded.version, generation)
+                remember(ref, null, reloaded.version, generation, verified = false)
                 null
             }
             reloaded.version == snapshot.version && kernel.snapshotMatches(reloaded, stream) -> {
@@ -430,15 +438,24 @@ class SnapshotSubscription(
 
     /**
      * The store holds [ref] at [version] or later: this subscription is done with its views up to [version], and
-     * remembers it unless a partition stopped since the [generation] its write began in.
+     * remembers it unless a partition stopped since the [generation] its write began in. [verified] is true only when
+     * this subscription wrote [version] or proved the stored snapshot matches the log at [version].
      */
-    private fun remember(ref: AggregateRef, first: FirstCommit?, version: Int, generation: Long) {
-        written.putIn(generation, ref, Written(first, version))
+    private fun remember(
+        ref: AggregateRef,
+        first: FirstCommit?,
+        version: Int,
+        generation: Long,
+        verified: Boolean = true,
+    ) {
+        written.putIn(generation, ref, Written(first, version, verified))
         reader.pass(ref, version)
     }
 
     /** What this subscription knows the store holds of an aggregate: a lower bound of the stored version. */
-    private class Written(val first: FirstCommit?, val version: Int)
+    private class Written(val first: FirstCommit?, val version: Int, val verified: Boolean = true) {
+        fun covers(entryVersion: Int): Boolean = version > entryVersion || (version == entryVersion && verified)
+    }
 
     /** What this subscription remembers for [entry]: nothing for a retried one, which is written whatever was. */
     private fun heldFor(entry: SubscribedEntry): Written? = if (entry.retried) null else written[entry.ref]

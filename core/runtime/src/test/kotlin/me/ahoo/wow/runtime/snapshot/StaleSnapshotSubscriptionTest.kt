@@ -632,4 +632,79 @@ class StaleSnapshotSubscriptionTest : SnapshotSubscriptionFixtures() {
                 stuckSub.subscription.handle(stuckSub.subscription.decoder.decode(stream1, null, null))
             }
         }
+
+    private fun staleV3() = codec.snapshotOf(
+        counter,
+        ref("a"),
+        Counter().apply { total = 300 },
+        3,
+        Scope.NONE,
+        firstEventTime = now - 9_000L,
+        lastEventTime = now - 3_000L,
+        operator = lostCreator,
+        firstOperator = lostCreator,
+    )
+
+    @Test
+    fun `unverified higher stored version remembered on v2 is checked and rewritten when v3 arrives without view`(): Unit =
+        runBlocking {
+            runtime.start(setOf(0))
+            committedHere()
+            val firstStream = log.read(ref("a"), 1, 1).toList().single()
+            runtime.stop()
+
+            val noViewStore = RecordingStore()
+            noViewStore.save(staleV3()).written.assert().isTrue()
+            val noViewSub = SnapshotSubscription(
+                "shop",
+                listOf(counter),
+                noViewStore,
+                Kernel(log, codec, snapshots = noViewStore),
+                log,
+                codec,
+            )
+            val second = log.read(ref("a"), 2, 2).toList().single()
+            noViewSub.subscription.handle(noViewSub.subscription.decoder.decode(second, null, null))
+            noViewStore.load(ref("a"))!!.state.assert().isEqualTo("""{"total":300}""")
+
+            committedElsewhere(3)
+            val third = log.read(ref("a"), 3, 3).toList().single()
+            noViewSub.subscription.handle(noViewSub.subscription.decoder.decode(third, null, null))
+            noViewStore.load(ref("a"))!!.let {
+                it.version.assert().isEqualTo(3)
+                it.state.assert().isEqualTo("""{"total":3}""")
+                it.firstEventTime.assert().isEqualTo(firstStream.commitTime)
+                it.firstOperator.assert().isEqualTo(ALICE)
+            }
+            noViewSub.mismatchRewrites.assert().isEqualTo(1L)
+        }
+
+    @Test
+    fun `unverified higher stored version remembered on v2 is checked and rewritten when local v3 has a view`(): Unit =
+        runBlocking {
+            val localLog = RecordingLog(me.ahoo.wow.kernel.memory.InMemoryEventLog(partitions = 1))
+            val localStore = RecordingStore()
+            val localKernel = Kernel(localLog, codec, snapshots = localStore)
+            val localSub = SnapshotSubscription("shop", listOf(counter), localStore, localKernel, localLog, codec)
+            val localExec = me.ahoo.wow.runtime.Executor(localKernel, views = localSub.views)
+            localExec.execute(counter, add("a").copyWith(operator = ALICE))
+            localExec.execute(counter, add("a").copyWith(operator = BOB))
+            val localFirst = localLog.read(ref("a"), 1, 1).toList().single()
+            val localSecond = localLog.read(ref("a"), 2, 2).toList().single()
+            localStore.save(staleV3()).written.assert().isTrue()
+
+            val freshSub = SnapshotSubscription("shop", listOf(counter), localStore, localKernel, localLog, codec)
+            freshSub.subscription.handle(freshSub.subscription.decoder.decode(localSecond, null, null))
+            val freshExec = me.ahoo.wow.runtime.Executor(localKernel, views = freshSub.views)
+            freshExec.execute(counter, add("a").copyWith(operator = ALICE))
+            val localThird = localLog.read(ref("a"), 3, 3).toList().single()
+            freshSub.subscription.handle(freshSub.subscription.decoder.decode(localThird, null, null))
+            localStore.load(ref("a"))!!.let {
+                it.version.assert().isEqualTo(3)
+                it.state.assert().isEqualTo("""{"total":3}""")
+                it.firstEventTime.assert().isEqualTo(localFirst.commitTime)
+                it.firstOperator.assert().isEqualTo(ALICE)
+            }
+            freshSub.mismatchRewrites.assert().isEqualTo(1L)
+        }
 }
