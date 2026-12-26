@@ -15,7 +15,7 @@ Files from the user's project, shown inline:
 ```json
 {
   "model" : "snapshot",
-  "version" : "sha256:bd8afe04735317d6b3f4d3c4e758cccd90664d653a33c92cb911f0d9d88919d1",
+  "version" : "sha256:0610b57ca912ed6d3548893b079766806b3f020d7a55a4332021bdfafd3d45fd",
   "timeZone" : "Z",
   "record" : {
     "identity" : "aggregateId",
@@ -974,7 +974,99 @@ Files from the user's project, shown inline:
     "filter" : true,
     "aggregate" : true
   } ],
-  "dynamic" : [ ],
+  "dynamic" : [ {
+    "pattern" : "schedules.{key}",
+    "types" : [ "object" ],
+    "kind" : "object",
+    "nullable" : false,
+    "filter" : {
+      "operators" : [ "is-null", "is-not-null", "exists", "not-exists" ]
+    },
+    "sort" : {
+      "paged" : false,
+      "cursor" : false
+    }
+  }, {
+    "pattern" : "schedules.{key}.epochMillis",
+    "types" : [ "integer" ],
+    "kind" : "scalar",
+    "nullable" : false,
+    "semantic" : {
+      "type" : "temporal-epoch",
+      "timeUnit" : "milliseconds"
+    },
+    "filter" : {
+      "operators" : [ "eq", "ne", "gt", "gte", "lt", "lte", "in", "not-in", "between", "is-null", "is-not-null", "exists", "not-exists", "today", "before-today", "tomorrow", "this-week", "next-week", "last-week", "this-month", "last-month", "recent-days", "earlier-days", "yesterday", "next-month", "last-year", "this-year", "next-year", "before-now", "after-now" ]
+    },
+    "sort" : {
+      "paged" : true,
+      "cursor" : true
+    }
+  }, {
+    "pattern" : "schedules.{key}.expression",
+    "types" : [ "string" ],
+    "kind" : "scalar",
+    "nullable" : false,
+    "filter" : {
+      "operators" : [ "eq", "ne", "gt", "gte", "lt", "lte", "contains", "starts-with", "ends-with", "in", "not-in", "between", "is-empty-string", "is-not-empty-string", "is-null", "is-not-null", "exists", "not-exists" ]
+    },
+    "sort" : {
+      "paged" : true,
+      "cursor" : true
+    }
+  }, {
+    "pattern" : "schedules.{key}.millis",
+    "types" : [ "integer" ],
+    "kind" : "scalar",
+    "nullable" : false,
+    "semantic" : {
+      "type" : "duration",
+      "timeUnit" : "milliseconds"
+    },
+    "filter" : {
+      "operators" : [ "eq", "ne", "gt", "gte", "lt", "lte", "in", "not-in", "between", "is-null", "is-not-null", "exists", "not-exists" ]
+    },
+    "sort" : {
+      "paged" : true,
+      "cursor" : true
+    }
+  }, {
+    "pattern" : "schedules.{key}.misfire",
+    "types" : [ "string" ],
+    "kind" : "scalar",
+    "nullable" : false,
+    "filter" : {
+      "operators" : [ "eq", "ne", "gt", "gte", "lt", "lte", "contains", "starts-with", "ends-with", "in", "not-in", "between", "is-empty-string", "is-not-empty-string", "is-null", "is-not-null", "exists", "not-exists" ]
+    },
+    "sort" : {
+      "paged" : true,
+      "cursor" : true
+    }
+  }, {
+    "pattern" : "schedules.{key}.timeZone",
+    "types" : [ "string" ],
+    "kind" : "scalar",
+    "nullable" : false,
+    "filter" : {
+      "operators" : [ "eq", "ne", "gt", "gte", "lt", "lte", "contains", "starts-with", "ends-with", "in", "not-in", "between", "is-empty-string", "is-not-empty-string", "is-null", "is-not-null", "exists", "not-exists" ]
+    },
+    "sort" : {
+      "paged" : true,
+      "cursor" : true
+    }
+  }, {
+    "pattern" : "schedules.{key}.type",
+    "types" : [ "string" ],
+    "kind" : "scalar",
+    "nullable" : false,
+    "filter" : {
+      "operators" : [ "eq", "ne", "gt", "gte", "lt", "lte", "contains", "starts-with", "ends-with", "in", "not-in", "between", "is-empty-string", "is-not-empty-string", "is-null", "is-not-null", "exists", "not-exists" ]
+    },
+    "sort" : {
+      "paged" : true,
+      "cursor" : true
+    }
+  } ],
   "constraints" : [ {
     "type" : "null-or-empty-as-missing",
     "fields" : [ "firstOperator", "operator", "ownerId", "spaceId", "state.buyer.level", "state.buyer.nick", "state.channel", "state.items.qty", "state.items.sku", "state.items.title", "state.oldStatus", "state.paidAmount", "state.paidAt", "state.warehouse" ]
@@ -993,7 +1085,7 @@ Files from the user's project, shown inline:
 ```json
 {
   "model" : "snapshot",
-  "version" : "sha256:e5b58fe0fcc9adfeaeb203246c60c112e056e6c03fe5248d13faba48cb9f0a20",
+  "version" : "sha256:062bc6ef743c8ab7fa6815c9c4c7900117e3f2cf57c2df90c40a4622b68be5e9",
   "timeZone" : "Z",
   "record" : {
     "identity" : "aggregateId",
@@ -1970,7 +2062,99 @@ Files from the user's project, shown inline:
     "filter" : true,
     "aggregate" : true
   } ],
-  "dynamic" : [ ],
+  "dynamic" : [ {
+    "pattern" : "schedules.{key}",
+    "types" : [ "object" ],
+    "kind" : "object",
+    "nullable" : false,
+    "filter" : {
+      "operators" : [ "is-null", "is-not-null", "exists", "not-exists" ]
+    },
+    "sort" : {
+      "paged" : false,
+      "cursor" : false
+    }
+  }, {
+    "pattern" : "schedules.{key}.epochMillis",
+    "types" : [ "integer" ],
+    "kind" : "scalar",
+    "nullable" : false,
+    "semantic" : {
+      "type" : "temporal-epoch",
+      "timeUnit" : "milliseconds"
+    },
+    "filter" : {
+      "operators" : [ "eq", "ne", "gt", "gte", "lt", "lte", "in", "not-in", "between", "is-null", "is-not-null", "exists", "not-exists", "today", "before-today", "tomorrow", "this-week", "next-week", "last-week", "this-month", "last-month", "recent-days", "earlier-days", "yesterday", "next-month", "last-year", "this-year", "next-year", "before-now", "after-now" ]
+    },
+    "sort" : {
+      "paged" : true,
+      "cursor" : true
+    }
+  }, {
+    "pattern" : "schedules.{key}.expression",
+    "types" : [ "string" ],
+    "kind" : "scalar",
+    "nullable" : false,
+    "filter" : {
+      "operators" : [ "eq", "ne", "gt", "gte", "lt", "lte", "contains", "starts-with", "ends-with", "in", "not-in", "between", "is-empty-string", "is-not-empty-string", "is-null", "is-not-null", "exists", "not-exists" ]
+    },
+    "sort" : {
+      "paged" : true,
+      "cursor" : true
+    }
+  }, {
+    "pattern" : "schedules.{key}.millis",
+    "types" : [ "integer" ],
+    "kind" : "scalar",
+    "nullable" : false,
+    "semantic" : {
+      "type" : "duration",
+      "timeUnit" : "milliseconds"
+    },
+    "filter" : {
+      "operators" : [ "eq", "ne", "gt", "gte", "lt", "lte", "in", "not-in", "between", "is-null", "is-not-null", "exists", "not-exists" ]
+    },
+    "sort" : {
+      "paged" : true,
+      "cursor" : true
+    }
+  }, {
+    "pattern" : "schedules.{key}.misfire",
+    "types" : [ "string" ],
+    "kind" : "scalar",
+    "nullable" : false,
+    "filter" : {
+      "operators" : [ "eq", "ne", "gt", "gte", "lt", "lte", "contains", "starts-with", "ends-with", "in", "not-in", "between", "is-empty-string", "is-not-empty-string", "is-null", "is-not-null", "exists", "not-exists" ]
+    },
+    "sort" : {
+      "paged" : true,
+      "cursor" : true
+    }
+  }, {
+    "pattern" : "schedules.{key}.timeZone",
+    "types" : [ "string" ],
+    "kind" : "scalar",
+    "nullable" : false,
+    "filter" : {
+      "operators" : [ "eq", "ne", "gt", "gte", "lt", "lte", "contains", "starts-with", "ends-with", "in", "not-in", "between", "is-empty-string", "is-not-empty-string", "is-null", "is-not-null", "exists", "not-exists" ]
+    },
+    "sort" : {
+      "paged" : true,
+      "cursor" : true
+    }
+  }, {
+    "pattern" : "schedules.{key}.type",
+    "types" : [ "string" ],
+    "kind" : "scalar",
+    "nullable" : false,
+    "filter" : {
+      "operators" : [ "eq", "ne", "gt", "gte", "lt", "lte", "contains", "starts-with", "ends-with", "in", "not-in", "between", "is-empty-string", "is-not-empty-string", "is-null", "is-not-null", "exists", "not-exists" ]
+    },
+    "sort" : {
+      "paged" : true,
+      "cursor" : true
+    }
+  } ],
   "constraints" : [ {
     "type" : "null-or-empty-as-missing",
     "fields" : [ "firstOperator", "operator", "ownerId", "spaceId", "state.buyer.level", "state.buyer.nick", "state.buyer.tier", "state.channel", "state.items.qty", "state.items.sku", "state.items.title", "state.oldStatus", "state.paidAmount", "state.paidAt" ]

@@ -48,9 +48,7 @@ internal data class FieldBudget(
 /**
  * Counts a plan's [FieldBudget] and says how to raise the limit it does not fit. The access markers are kept free
  * though no request maps them: a document that marks an attribute maps its marker dynamically, and Elasticsearch would
- * refuse the document, parking its aggregate, on an index the plan filled to its limit. Dynamic `schedules` keys on a
- * snapshot index (3 to 5 fields per key) are not known ahead of time and therefore not counted here, so operators of
- * scheduled aggregates should leave headroom above this budget.
+ * refuse the document, parking its aggregate, on an index the plan filled to its limit.
  */
 internal object ElasticsearchFieldBudget {
     const val SETTING = "index.mapping.total_fields.limit"
@@ -101,9 +99,8 @@ internal object ElasticsearchFieldBudget {
         return "The Elasticsearch index [$index] cannot map every field its schema declares: it holds " +
             "${budget.stored} fields and would gain ${budget.planned}$reserved, ${budget.total} in all, where its " +
             "$SETTING is ${budget.limit}. An object, a nested list and the text sub-field of a string marked as " +
-            "prose count as a field each; a map (flattened) counts as one, whatever its keys. Dynamic schedules keys " +
-            "on a snapshot index (3 to 5 fields per key) are not counted, so leave headroom when aggregates schedule " +
-            "work. Nothing was mapped. Raise the limit on the index, " +
+            "prose count as a field each; a map (flattened) counts as one, whatever its keys. Nothing was mapped. " +
+            "Raise the limit on the index, " +
             "PUT /$index/_settings {\"$SETTING\": ${suggested(budget)}}, then start the node again (one that runs " +
             "loads the schema again by itself), and set it in an index template that matches the concrete index " +
             "[$concrete] (for example, index_patterns [\"$index*\"]), so that an index created later has it too."

@@ -51,7 +51,7 @@
 - **`scope` 是这次提交之后聚合归谁**，不是发命令的人：投影、授权与快照直接读它，不必回放。只有 `OwnerTransferred` 与 `SpaceTransferred` 会改它，内置的转移命令和领域自己的决定都可以产出这两个事件。守 `KernelScopeTest`。
 - **`operator` 是在谁名下提交的**，审计以它为准：主体的 ID、他自己的租户、是不是到别处行事（`actedElsewhere`）。派生、补偿与定时的命令继承根命令的操作人；没有人发起的，写 `system:<组件>`。
 - **`causation` 是因何提交**：`correlationId` 是整条链的根命令，`causationId` 是直接的上游，对 Saga 派生的命令就是它处理的那次提交。调用方直接发来的没有这一栏，它自己就是根。等待链按根命令关联。
-- **定时、删除与转移也是事件**：与领域事件同一次提交；定时器的存储、`deleted` 标记与快照里的定时都由它们推出，可以重建（[01](01-events-and-schedules.md)）。
+- **定时、删除与转移也是事件**：与领域事件同一次提交；定时器的存储、`deleted` 标记与快照里的定时都由它们推出，可以重建（[01](01-events-and-schedules.md)）。快照按键存定时；Elasticsearch 存成数组 `[{key, rule}]`，非数组即视为不可读、照日志重放（[05](05-queries.md)）。
 - **`access`、`access_as_of`、`access_as_of_epoch`**：事件流当前访问属性、版本与认领纪元（`Int`，`0` 无认领，认领从 `1` 递增）；快照行存 `claim_epoch`、`stale_version`。
 - **框架自己要记的少数几样写在 `headers` 里**，以 `wow.` 开头，不另开栏：随拒绝一起提交的拒绝、声明了发生时间的提交实际写入的时间、转换之前的命令，以及转换出的创建的 ID 是不是准入取的（`wow.transformed-assigned`，没有就是转换器指明的）。调用方不能写这些名字。
 - **预留不在日志里**，是 `wow_reservation__…` 的 `reservation` 一栏里的一段文本，只有 `:spi` 读写（`ReservationRow`）：`conf` 是按哪次提交归谁（`tenantId` `id` `version`），`holds` 是还没确认的占用（`id` `tenantId` `aggregateId` `requestId` `version` `expiresAt`）。空的不写，不认识的成员原样留着；存储只比文本，所以 PostgreSQL 用 `text`，不用会改写它的 `jsonb`。
@@ -112,7 +112,7 @@
 - **枚举加新值，看是哪一类**。结果的状态、阶段与函数种类，不认识的读作 `UNKNOWN`，绝不当成功或业务拒绝：状态不认识，Saga、定时器、作业与命令主题的接收端按“结果不明”带原请求 ID 重试，答给调用方的（HTTP、进程内与两种客户端）也是 `wow.command.unknown`；阶段不认识，就丢掉这一跳，等的人超时。没有 `UNKNOWN` 可退的（定时规则的种类、`Misfire`、`TimerStatus`），先读后写。`Recoverable` 与 `SnapshotFill` 在 10.x 里不加值。
 - **契约是 JSON，不是 Kotlin 的构造函数**：公开的线上与存储类型是普通类，构造函数标 `@InternalWowApi`，经工厂创建，加字段才不改公开的签名。`data class` 的 `copy` 与 `componentN` 会变，只留给字段就是身份的几个，如 `AggregateRef`、`Scope`。守 `SurfaceRulesTest`。只在节点间用、标了 `@InternalWowApi` 的（`ForwardCommand`、`ClusterMembers`、`CallWire` 等）没有公开的签名，可以是 `data class`。
 - **启动与激活核对版本**：先查租约活成员、加入后再核：跨主版本或次版本差过一即拒绝并点名，预发布按自身次版本算，缺或不可读仅告警。版本取 `META-INF/wow/version.properties`，运行中不停。守 `VersionSkewTest`。
-- **形状由冻结样本守**：各后端的 `*FrozenShapeGuardTest`、`KafkaFrozenWireGuardTest` 与 `FrozenWireShapesGuardTest`。10.0.0 发布前，格式号一直是 1，要改就就地改，在同一个 PR 里重写样本，不转换，也不为旧形状留代码；候选版存下的数据不延续，从空库开始。发布以后按[准则](principles.md)第十条，样本只增不改。
+- **形状由冻结样本守**：各后端的 `*FrozenShapeGuardTest`、`KafkaFrozenWireGuardTest` 与 `FrozenWireShapesGuardTest`。10.0.0 前格式号恒为 1，改动就地改并同步重写样本，不留旧形状代码，候选版数据从空库重建。发布后按[准则](principles.md)第十条只增不改。
 
 ### 节点间的协议不作公开接口冻结，只保证相邻次版本互通
 

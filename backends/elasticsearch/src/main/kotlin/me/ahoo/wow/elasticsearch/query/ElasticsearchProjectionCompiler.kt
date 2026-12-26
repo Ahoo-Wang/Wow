@@ -32,7 +32,9 @@ import tools.jackson.databind.node.ObjectNode
 internal object ElasticsearchProjectionCompiler {
     /**
      * The source filter of [projection]; null, for the whole `_source`, where it keeps any of the documents' field
-     * [payload], the one that may hold a decimal.
+     * [payload], the one that may hold a decimal. It names whole top-level fields: a part of one is stored elsewhere
+     * than the record shows it where the document's shape is its own, as a schedule is an entry of an array rather than
+     * the value of its key, so the record is first rebuilt of the whole field and then projected.
      */
     fun compile(projection: Projection, payload: String, admitted: AdmittedQuery<*>): SourceFilter? {
         if (projection.include.isEmpty()) {

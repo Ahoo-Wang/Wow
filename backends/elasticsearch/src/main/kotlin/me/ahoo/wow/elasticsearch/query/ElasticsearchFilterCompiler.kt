@@ -33,6 +33,7 @@ import co.elastic.clients.elasticsearch._types.query_dsl.QueryBuilders.terms
 import co.elastic.clients.elasticsearch._types.query_dsl.QueryBuilders.termsSet
 import co.elastic.clients.elasticsearch._types.query_dsl.QueryBuilders.wildcard
 import co.elastic.clients.elasticsearch._types.query_dsl.TextQueryType
+import co.elastic.clients.elasticsearch._types.query_dsl.UntypedRangeQuery
 import co.elastic.clients.json.JsonData
 import me.ahoo.wow.api.query.*
 import me.ahoo.wow.elasticsearch.ElasticsearchAccessPresence
@@ -49,7 +50,8 @@ import me.ahoo.wow.query.schema.Temporal
 
 /**
  * Compiles admitted filters to Elasticsearch queries. Every field, system fields included, compiles at the physical
- * path its admission resolved; a root exact match on `_id` becomes an `ids` query.
+ * path its admission resolved; a root exact match on `_id` becomes an `ids` query, and a condition on a schedule a
+ * `nested` query of its key's entry ([leaf]).
  */
 internal object ElasticsearchFilterCompiler {
     /**
@@ -129,35 +131,24 @@ internal object ElasticsearchFilterCompiler {
             if (field.addressesDocumentId(nested)) {
                 ids { it.values(filter.value.requiredOperandValue().toString()) }
             } else {
-                term { it.field(field).value(admitted.operand(filter.field, filter.value).fieldValue()) }
+                val value = admitted.operand(filter.field, filter.value).fieldValue()
+                admitted.leaf(filter.field) { path -> term { it.field(path).value(value) } }
             }
         }
         is NotEqualFilter -> bool {
             it.mustNot(compileNormalized(EqualFilter(filter.field, filter.value), admitted, nested))
         }
-        is GreaterThanFilter -> range {
-            it.untyped { range ->
-                range.field(admitted.physicalPath(filter.field))
-                    .gt(JsonData.of(admitted.operand(filter.field, filter.value)))
-            }
+        is GreaterThanFilter -> admitted.rangeOf(filter.field) {
+            it.gt(JsonData.of(admitted.operand(filter.field, filter.value)))
         }
-        is GreaterThanOrEqualFilter -> range {
-            it.untyped { range ->
-                range.field(admitted.physicalPath(filter.field))
-                    .gte(JsonData.of(admitted.operand(filter.field, filter.value)))
-            }
+        is GreaterThanOrEqualFilter -> admitted.rangeOf(filter.field) {
+            it.gte(JsonData.of(admitted.operand(filter.field, filter.value)))
         }
-        is LessThanFilter -> range {
-            it.untyped { range ->
-                range.field(admitted.physicalPath(filter.field))
-                    .lt(JsonData.of(admitted.operand(filter.field, filter.value)))
-            }
+        is LessThanFilter -> admitted.rangeOf(filter.field) {
+            it.lt(JsonData.of(admitted.operand(filter.field, filter.value)))
         }
-        is LessThanOrEqualFilter -> range {
-            it.untyped { range ->
-                range.field(admitted.physicalPath(filter.field))
-                    .lte(JsonData.of(admitted.operand(filter.field, filter.value)))
-            }
+        is LessThanOrEqualFilter -> admitted.rangeOf(filter.field) {
+            it.lte(JsonData.of(admitted.operand(filter.field, filter.value)))
         }
         is ContainsFilter -> admitted.literal(filter.field, filter.value, filter.stringComparison, true, true)
         is StartsWithFilter -> admitted.literal(filter.field, filter.value, filter.stringComparison, false, true)
@@ -168,24 +159,16 @@ internal object ElasticsearchFilterCompiler {
                 ids { it.values(filter.values.map { value -> value.requiredOperandValue().toString() }) }
             } else {
                 requireTermsCount(filter.values.size, filter.field)
-                terms {
-                    it.field(field).terms { terms ->
-                        terms.value(
-                            filter.values.map { value -> admitted.operand(filter.field, value).fieldValue() },
-                        )
-                    }
-                }
+                val values = filter.values.map { value -> admitted.operand(filter.field, value).fieldValue() }
+                admitted.leaf(filter.field) { path -> terms { it.field(path).terms { terms -> terms.value(values) } } }
             }
         }
         is NotInFilter -> bool {
             it.mustNot(compileNormalized(InFilter(filter.field, filter.values), admitted, nested))
         }
-        is BetweenFilter -> range {
-            it.untyped { range ->
-                range.field(admitted.physicalPath(filter.field))
-                    .gte(JsonData.of(admitted.operand(filter.field, filter.lowerBound)))
-                    .lte(JsonData.of(admitted.operand(filter.field, filter.upperBound)))
-            }
+        is BetweenFilter -> admitted.rangeOf(filter.field) {
+            it.gte(JsonData.of(admitted.operand(filter.field, filter.lowerBound)))
+                .lte(JsonData.of(admitted.operand(filter.field, filter.upperBound)))
         }
         is ContainsAllFilter -> {
             val unique = filter.values.map { admitted.operand(filter.field, it) }.distinct()
@@ -224,14 +207,31 @@ internal object ElasticsearchFilterCompiler {
     }
 
     /**
+     * [query] of the field [field] is stored in: every condition that a value meets is compiled through here, so one on
+     * a part of a schedule asks it of the entry of that key ([ElasticsearchSchedulePaths.query]). A negated filter
+     * negates the whole of it, from outside.
+     */
+    private fun AdmittedQuery<*>.leaf(field: QueryField<*>, query: (path: String) -> Query): Query =
+        ElasticsearchSchedulePaths.query(physicalPath(field), query)
+
+    /** A range over [field], within [bounds]. */
+    private fun AdmittedQuery<*>.rangeOf(
+        field: QueryField<*>,
+        bounds: (UntypedRangeQuery.Builder) -> UntypedRangeQuery.Builder,
+    ): Query = leaf(field) { path -> range { it.untyped { range -> bounds(range.field(path)) } } }
+
+    /**
      * Whether the document holds a value at [path]. A value longer than a keyword's `ignore_above` (or one
      * `ignore_malformed` drops) is not indexed, so `exists` misses it; Elasticsearch names such fields in the root
      * document's `_ignored`, which counts them as present. Without it a resource whose access attribute is over-long
-     * would read as one without it. Inside a nested query `_ignored`, a root document field, cannot be read.
+     * would read as one without it. Inside a nested query `_ignored`, a root document field, cannot be read, so a
+     * schedule's part is present when its entry indexes one. Every snapshot holds its schedules, an empty map when
+     * nothing is scheduled.
      */
     private fun present(path: String, nested: Boolean): Query {
-        val exists = exists { it.field(path) }
-        if (nested) return exists
+        if (path == ElasticsearchSchedulePaths.SCHEDULES) return matchAll { it }
+        val exists = ElasticsearchSchedulePaths.query(path) { field -> exists { it.field(field) } }
+        if (nested || ElasticsearchSchedulePaths.of(path) != null) return exists
         return bool {
             it.should(exists, term { ignored -> ignored.field(IGNORED_FIELD).value(path) }).minimumShouldMatch("1")
         }
@@ -335,9 +335,8 @@ internal object ElasticsearchFilterCompiler {
         comparison: StringComparison,
         leading: Boolean,
         trailing: Boolean,
-    ): Query {
-        val path = physicalPath(field)
-        return when {
+    ): Query = leaf(field) { path ->
+        when {
             comparison.ignoreCase -> regexp {
                 it.field(path).value(ElasticsearchCaseFolding.pattern(field, value, leading, trailing))
                     .flags(ElasticsearchCaseFolding.FLAGS)

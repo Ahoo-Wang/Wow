@@ -130,7 +130,10 @@ internal class ElasticsearchQuerySchemaAdapter(
             mapping: ElasticsearchIndexMapping,
             model: QueryModel = QueryModel.SNAPSHOT,
         ): QueryStorageFacts {
-            val nestedPaths = mapping.fields.filterValues { it.kind == Property.Kind.Nested }.keys
+            // A snapshot's schedules are nested in the index alone: a query names a key of them and no element.
+            val nestedPaths = mapping.fields.filter { (path, field) ->
+                field.kind == Property.Kind.Nested && !ElasticsearchScheduleBindings.covers(model, path.template())
+            }.keys
             val paths = mapping.logicalBindingPaths(logicalSchema, model)
             val arrayPaths = paths.filter { path ->
                 logicalSchema.value(path)?.hasArrayBranch() == true &&
@@ -203,6 +206,7 @@ internal class ElasticsearchQuerySchemaAdapter(
             nestedPaths: Set<String>,
             arrayPaths: Set<String>,
         ): Map<QueryCapability, QueryFieldBindingTemplate> = when {
+            ElasticsearchScheduleBindings.covers(model, path) -> ElasticsearchScheduleBindings.of(this, path, value)
             provisional && unmapped(source) -> provisionalBindings(path, value)
             source == null -> flattenedKeyBindings(path, value)
             else -> BUILT_IN_CAPABILITIES.mapNotNull { capability ->
@@ -308,7 +312,10 @@ internal class ElasticsearchQuerySchemaAdapter(
                 sourceAvailable(path.field(emptyList()).path)
             }
 
-        /** Specialize only observed keys, preserving the declaration's named overrides. */
+        /**
+         * Specialize only observed keys, preserving the declaration's named overrides. A schedule's key is never
+         * observed: the index maps `schedules.key` and `schedules.rule`, which no schedule is keyed by.
+         */
         private fun ElasticsearchIndexMapping.logicalBindingPaths(
             logicalSchema: LogicalQuerySchema,
             model: QueryModel,
@@ -316,6 +323,7 @@ internal class ElasticsearchQuerySchemaAdapter(
             buildSet {
                 addAll(logicalSchema.values.keys.filter { it.segments.isNotEmpty() })
                 logicalSchema.values.keys.filter { it.segments.any { part -> part is QueryPathSegment.Key } }
+                    .filterNot { ElasticsearchScheduleBindings.covers(model, it) }
                     .forEach { template ->
                         fields.keys.mapNotNullTo(this) { mapped ->
                             template.withMappedKeys(logicalPath(model, mapped.template()).field(emptyList()).path)

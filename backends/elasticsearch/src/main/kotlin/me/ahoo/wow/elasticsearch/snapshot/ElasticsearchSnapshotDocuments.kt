@@ -37,9 +37,10 @@ import tools.jackson.databind.node.ObjectNode
 /**
  * The snapshot document of the Elasticsearch snapshot index: each field of the snapshot record under its stored
  * `snake_case` name ([PHYSICAL]), at the top level: the state as the object `state`, the access attributes as an
- * object of them, the operators as `{id, tenant_id, acted_elsewhere}` or null, the schedules as the object of each
- * rule by its key, `{type, ...}`; beside them the store's own fields, which no record shows: the state's schema
- * fingerprint, its state revision and, when it is marked stale, the version it was marked at.
+ * object of them, the operators as `{id, tenant_id, acted_elsewhere}` or null, the schedules as an array of
+ * `{key, rule}` in the snapshot's order, a rule as Wow's JSON `{type, ...}`; beside them the store's own fields, which
+ * no record shows: the state's schema fingerprint, its state revision and, when it is marked stale, the version it was
+ * marked at.
  *
  * The state is written and read as Wow's JSON: its numbers keep their exact value and form, since Elasticsearch keeps
  * the `_source` it was given.
@@ -62,6 +63,10 @@ internal object ElasticsearchSnapshotDocuments {
     const val STATE_REVISION = "state_revision"
     const val CLAIM_EPOCH = "claim_epoch"
     const val STALE_VERSION = "stale_version"
+
+    /** What an entry of [SCHEDULES] holds: the schedule's key, and its rule. */
+    const val SCHEDULE_KEY = "key"
+    const val SCHEDULE_RULE = "rule"
 
     /** The stored name of each top-level field of a snapshot record, in the record's order (`SnapshotRecord.toQueryRecord()`). */
     val PHYSICAL: Map<String, String> = linkedMapOf(
@@ -128,8 +133,12 @@ internal object ElasticsearchSnapshotDocuments {
         set(FIRST_OPERATOR, ElasticsearchOperators.document(snapshot.firstOperator))
         set(
             SCHEDULES,
-            nodes.objectNode().also { rules ->
-                snapshot.schedules.forEach { (key, rule) -> rules.set(key, WowJson.mapper.valueToTree<JsonNode>(rule)) }
+            nodes.arrayNode().also { entries ->
+                snapshot.schedules.forEach { (key, rule) ->
+                    entries.addObject()
+                        .put(SCHEDULE_KEY, key)
+                        .set(SCHEDULE_RULE, WowJson.mapper.valueToTree<JsonNode>(rule))
+                }
             },
         )
         set(STATE, WowJson.mapper.readTree(snapshot.state))
@@ -140,22 +149,13 @@ internal object ElasticsearchSnapshotDocuments {
     }
 
     /**
-     * The snapshot of [type] that [document] holds, or null when its schedules hold a rule or misfire this version of
-     * Wow cannot read (a later version's): warned of once per value without quoting raw rule text, and skipped whole so
-     * the caller replays from the log instead of poisoning a batch or overwriting the schedule.
+     * The snapshot of [type] that [document] holds, or null when this version of Wow cannot read its schedules (a later
+     * version's rule or misfire, or a layout other than this one's): warned of once per value without quoting raw rule
+     * text, and skipped whole so the caller replays from the log instead of poisoning a batch or overwriting the
+     * schedule.
      */
     fun snapshot(type: AggregateType, document: ObjectNode): SnapshotRecord? {
-        val schedules = try {
-            document.path(SCHEDULES).let { rules ->
-                rules.propertyNames().associateWith { key ->
-                    reader.treeToValue(rules.path(key), ScheduleRule::class.java)
-                }
-            }
-        } catch (failure: JacksonException) {
-            val (field, value) = unreadableSchedule(failure)
-            unknown.warn(field, value)
-            return null
-        }
+        val schedules = schedulesOf(document) ?: return null
         return SnapshotRecord(
             ref = type.ref(document.path(TENANT_ID).stringValue(), document.path(AGGREGATE_ID).stringValue()),
             version = document.path(VERSION).intValue(),
@@ -174,6 +174,37 @@ internal object ElasticsearchSnapshotDocuments {
             epoch = claimEpochOf(document),
             staleVersion = staleVersionOf(document),
         )
+    }
+
+    /**
+     * The rules [document]'s schedules hold by their keys, in the stored order; null, and warned of, when they cannot be
+     * read. A document without the field holds none. One whose field is not an array (the object of rules by key a
+     * release candidate stored) is unreadable, never empty: read as empty, its schedules would be gone at the next save.
+     */
+    private fun schedulesOf(document: ObjectNode): Map<String, ScheduleRule>? {
+        val entries = document.get(SCHEDULES) ?: return emptyMap()
+        if (!entries.isArray) return unreadable(SCHEDULES, "${entries.nodeType}, not an array")
+        val rules = LinkedHashMap<String, ScheduleRule>()
+        for (entry in entries) {
+            val key = entry.path(SCHEDULE_KEY)
+            if (!key.isString) return unreadable("$SCHEDULES.$SCHEDULE_KEY", "${key.nodeType}, not a string")
+            val rule = entry.path(SCHEDULE_RULE)
+            if (!rule.isObject) return unreadable("$SCHEDULES.$SCHEDULE_RULE", "${rule.nodeType}, not an object")
+            rules[key.stringValue()] = try {
+                // The rule alone, so that a failure's path names the rule's field and not the entry it is in.
+                reader.treeToValue(rule, ScheduleRule::class.java)
+            } catch (failure: JacksonException) {
+                val (field, value) = unreadableSchedule(failure)
+                return unreadable(field, value)
+            }
+        }
+        return rules
+    }
+
+    /** Warns that [field] of the schedules holds [value], which this version cannot read; always null. */
+    private fun unreadable(field: String, value: String): Nothing? {
+        unknown.warn(field, value)
+        return null
     }
 
     /**
@@ -220,8 +251,8 @@ internal object ElasticsearchSnapshotDocuments {
 
     /**
      * The snapshot record [document] holds, the shape of `SnapshotRecord.toQueryRecord()`: each record field the
-     * document holds, in the record's order, without the store's own fields. A field a source filter left out is
-     * absent.
+     * document holds, in the record's order, without the store's own fields, the schedules as the object of each rule by
+     * its key. A field a source filter left out is absent.
      */
     fun record(document: ObjectNode): ObjectNode = nodes.objectNode().apply {
         PHYSICAL.forEach { (logical, physical) ->
@@ -229,10 +260,21 @@ internal object ElasticsearchSnapshotDocuments {
             when (logical) {
                 SnapshotFields.OPERATOR, SnapshotFields.FIRST_OPERATOR ->
                     set(logical, ElasticsearchOperators.record(value))
+                SnapshotFields.SCHEDULES -> set(logical, schedulesRecord(value))
                 else -> set(logical, value)
             }
         }
     }
+
+    /** The rules of [stored], the array of `{key, rule}`, as the object of each by its key, in the stored order. */
+    private fun schedulesRecord(stored: JsonNode): JsonNode =
+        if (stored.isArray) {
+            nodes.objectNode().also { rules ->
+                stored.forEach { rules.set(it.path(SCHEDULE_KEY).stringValue(), it.path(SCHEDULE_RULE)) }
+            }
+        } else {
+            stored
+        }
 
     private fun ObjectNode.textOrNull(field: String): String? = get(field)?.takeIf { it.isString }?.stringValue()
 }

@@ -21,11 +21,14 @@ import java.io.StringReader
  *
  * - The system fields are mapped explicitly: the ids, tenant, owner and space as `keyword`, the version and the state
  *   revision as `integer`, the event times as `long`, the operators as objects of `keyword` and `boolean`.
- * - The access attributes and the schedules are dynamic objects: each attribute's strings a `keyword` (none dropped as
- *   over-long, so an attribute's presence is exact), its integers a `long`, its booleans a `boolean`; each rule's
- *   `epochMillis` and `millis` a `long`, its other parts `keyword`. The query side maps the declared attributes so up
- *   front, those no document holds a value of yet among them
+ * - The access attributes are dynamic objects: each attribute's strings a `keyword` (none dropped as over-long, so an
+ *   attribute's presence is exact), its integers a `long`, its booleans a `boolean`. The query side maps the declared
+ *   attributes so up front, those no document holds a value of yet among them
  *   ([me.ahoo.wow.elasticsearch.query.ElasticsearchPayload.Access]).
+ * - The schedules are a `nested` array of `{key, rule}`, mapped here once and never dynamically: they take the same 9
+ *   fields of the index whatever keys an aggregate schedules under, and any key is queryable from the first start.
+ *   Elasticsearch keeps each schedule as a hidden document of its snapshot, so a snapshot holds at most
+ *   `index.mapping.nested_objects.limit` (10,000 by default) of them, counted with its state's `nested` objects.
  * - The state is **not** mapped dynamically (`dynamic: false`): a state field is indexed only once the index maps it,
  *   and the query side maps the fields of the aggregate's state schema (`ElasticsearchStateMappings`). An unmapped
  *   field (an array mixing numbers and objects, say) is kept in `_source` without failing the save, and a scalar of
@@ -53,14 +56,11 @@ internal object ElasticsearchSnapshotIndex {
     const val KEYWORD_LIMIT = 8191
 
     /** The dynamic templates of the index. */
-    private val DYNAMIC_TEMPLATES: String = """
+    private const val DYNAMIC_TEMPLATES = """
         [
-          { "access_strings": { "path_match": "access.*", "match_mapping_type": "string", "mapping": { "type": "keyword" } } },
-          { "schedule_epoch_millis": { "path_match": "schedules.*.epochMillis", "mapping": { "type": "long" } } },
-          { "schedule_millis": { "path_match": "schedules.*.millis", "mapping": { "type": "long" } } },
-          { "schedule_strings": { "path_match": "schedules.*", "match_mapping_type": "string", "mapping": { "type": "keyword", "ignore_above": $KEYWORD_LIMIT } } }
+          { "access_strings": { "path_match": "access.*", "match_mapping_type": "string", "mapping": { "type": "keyword" } } }
         ]
-    """.trimIndent()
+    """
 
     /** The mappings of the index (without its settings): what a missing index's queries are admitted against. */
     val MAPPINGS: String = """
@@ -96,7 +96,23 @@ internal object ElasticsearchSnapshotIndex {
                   "acted_elsewhere": { "type": "boolean" }
                 }
               },
-              "schedules": { "type": "object", "dynamic": true },
+              "schedules": {
+                "type": "nested",
+                "dynamic": false,
+                "properties": {
+                  "key": { "type": "keyword", "ignore_above": $KEYWORD_LIMIT },
+                  "rule": {
+                    "properties": {
+                      "type": { "type": "keyword" },
+                      "epochMillis": { "type": "long" },
+                      "millis": { "type": "long" },
+                      "expression": { "type": "keyword", "ignore_above": $KEYWORD_LIMIT },
+                      "timeZone": { "type": "keyword" },
+                      "misfire": { "type": "keyword" }
+                    }
+                  }
+                }
+              },
               "state": { "type": "object", "dynamic": false },
               "schema_fingerprint": { "type": "keyword", "index": false, "doc_values": false },
               "state_revision": { "type": "integer" },

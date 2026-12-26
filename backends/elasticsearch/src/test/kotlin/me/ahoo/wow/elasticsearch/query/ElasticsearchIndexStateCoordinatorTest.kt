@@ -272,11 +272,8 @@ class ElasticsearchIndexStateCoordinatorTest {
                 assertThrows<IllegalStateException> { mappings.manage(INDEX, schema) }.message.assert()
                     .contains("[$INDEX]", "holds 3 fields and would gain 2", "6 in all", "limit is 5")
                     .contains("""PUT /$INDEX/_settings {"${ElasticsearchFieldBudget.SETTING}": 1000}""")
-                    .contains(
-                        "Dynamic schedules keys",
-                        "[${ElasticsearchIndices.concreteOf(INDEX)}]",
-                        """["$INDEX*"]""",
-                    )
+                    .contains("[${ElasticsearchIndices.concreteOf(INDEX)}]", """["$INDEX*"]""")
+                    .doesNotContain("schedules")
             }
             assertThrows<IllegalStateException> { mappings.load(INDEX, schema, create = true) }
             // Query schema loads wrap the refusal so cluster paths and settings stay out of HTTP error details.

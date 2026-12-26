@@ -54,7 +54,7 @@ wow:
 - `ddl: auto` 用一个请求同时建出这一对：索引和它的别名。
 - `ddl: validate` 在别名缺失时拒绝存储，指名这一对，并检查别名之后那个索引的布局。
 - **事件索引在节点启动时检查**：凡由某个聚合的 `query.events.store` 指到这里的，都在节点接受命令和查询之前检查。在 `validate` 下缺失的，或如以下各条所说有所不同的，会让启动失败，且一次失败就指名所有这样的索引。在大于 0 的 Sink 检查点之下缺失，说明它是被删除的，不会让启动失败：Sink 暂停，见下文。集群无法访问，或账号无权读取索引（`403`），同样不会（接受连接却不应答的集群会先拖慢启动至多一个 `operation-timeout`）：节点照常启动，以一条警告指名这个 Sink，在后台重试，期间把 `sinks` 报告为 `DEGRADED`。
-- 在 `auto` 和 `validate` 下，已存在的别名之后的索引必须持有 Wow 定义所声明的每一项设置（例如 `index.mapping.ignore_malformed`），并按定义映射它声明的每个参数：`dynamic`、`date_detection`、`numeric_detection`、动态模板，以及每个属性的类型和参数，逐层深入每个 object 和 nested 属性。否则存储被拒绝，并按设置键或路径逐一指出不同之处（`index.mapping.ignore_malformed is "false", where this version declares "true"`、`properties.tenant_id.type is "text", where this version maps "keyword"`）。定义之外的设置（例如 `refresh_interval`、`number_of_shards` 或 `number_of_replicas`）以及索引在定义之外映射的东西（例如动态对象新增的属性）不构成理由。索引里没有日志之外的数据：删除 `<name>--1` 并从日志重建（[重建](#rebuild)），`ddl: auto` 会按声明创建它。
+- 在 `auto` 和 `validate` 下，已存在的别名之后的索引必须持有 Wow 定义所声明的每一项设置（例如 `index.mapping.ignore_malformed`），并按定义映射它声明的每个参数：`dynamic`、`date_detection`、`numeric_detection`、动态模板，以及每个属性的类型和参数，逐层深入每个 object 和 nested 属性。否则存储被拒绝，并按设置键或路径逐一指出不同之处（`index.mapping.ignore_malformed is "false", where this version declares "true"`、`properties.tenant_id.type is "text", where this version maps "keyword"`）。定义之外的设置（例如 `refresh_interval`、`number_of_shards` 或 `number_of_replicas`）以及索引在定义之外映射的东西（例如动态对象新增的属性）不构成理由。索引里没有日志之外的数据：删除 `<name>--1` 并从日志重建（[重建](#rebuild)），`ddl: auto` 会按声明创建它。把 `schedules` 映射为 object 的 10.0 候选版所建的快照索引，需要这样重建一次；在 `ddl: none` 下没有任何检查比对映射，重建之前，按调度查询它会被拒绝。
 - `ddl: none` 什么都不创建，只检查一件事：已存在的索引必须在映射的 `_meta`（`wow_index`、`wow_format`）里记录着本版本读取的布局，记录着别的布局的，在第一次使用时被拒绝，事件索引则在启动时。还不存在的索引每次使用都会再查一次，所以更新的版本在节点运行期间以另一种布局建出的索引也会被拒绝。写入一个缺失的别名会失败，并指名它。
 - 指向多个索引的别名，或不是其索引写入别名的别名，会被拒绝并指名；Wow 不经由这样的别名写入。
 - **节点运行中被删除的索引**会让下一次写入失败，而不是以猜测的映射被重新建出。在 `wow_snapshot_table` 中有记录的快照索引不会被重新建出：它的表在记录之下被删除了，在提高它的代数之前不再对外服务（[在记录之下被删除的快照表](./replay#fill-it-again-raise-its-generation)）；在每一种 `ddl` 下它的查询都被拒绝，包括 `none`。在当前一代大于 0 的 Sink 检查点之下缺失的事件索引同样不会被重新建出：写入与启动准备以公共故障（`SinkDestinationRemovedException`）失败，暂停该分区而不停放聚合，`events` 查询应答 `409` `wow.query.dataset-unavailable`（在 `ddl: none` 下或未运行 Sink 的节点上同样如此），直到提高 `wow.stores.<name>.sink.generation` 并重启节点（[重建](#rebuild)）。原地清空或手工重建的索引无法与完整索引区分：请改为提高代数。
@@ -172,9 +172,7 @@ curl -X POST "$ELASTICSEARCH_URL/_update_by_query/<node>:<id>/_rethrottle?reques
 - 标记了 [`@QueryText`](#full-text-search) 的字符串的 `text` 子字段；
 - 每个访问属性，以及它的标记 `access_present.<name>`：文档一旦持有该属性的值就会加上这个标记，所以要为它留出位置；
 - map 只算一个字段，不论有多少键；
-- Wow 自己的字段，每个索引约 25 个。
-
-快照索引上的动态 `schedules` 键（每个键占 3 到 5 个字段）无法提前获知，不计入这次检查；如果聚合使用定时调度，需要在上限中留出余量。
+- Wow 自己的字段，快照索引 33 个，事件索引 22 个。快照的 `schedules` 占其中 9 个，不论有多少个键。
 
 索引放不下全部字段时，一个也不加：不建立任何映射，也不留下待完成的重写。对快照索引，节点不会启动；对事件检索索引，该聚合的每个 `events` 查询都会失败，直到调高上限，Sink 则照常写入。存储以 ERROR 记录这次拒绝，写明索引已有的字段数、将要增加的字段数、上限，以及调高上限的请求。在索引上调高上限即可，不需要重建，这项设置也不在 Wow 的布局检查范围内；然后重新启动节点。运行中的节点会在下一次 `events` 查询时自行建立映射：
 
@@ -232,7 +230,7 @@ wow:
 - **`refresh: wait-for` 为这个存储上各类型的每条命令补上这个空隙。** 每次写入都等到检索看得到才返回，所以每条按默认等待的命令都可能晚至多一个刷新间隔才得到应答。这个存储的订阅也像副本那样，每个刷新间隔至多有四个进行中的写入，每个一批（[上文](#reading-your-own-write)）。超过这个上限它就会落后，未命中状态缓存的命令要重放更长的一段日志尾部。
 - **宕机时节点退出服务。** 类型自己的快照存储不论什么类型都在命令的路径上。它持续失败达 `wow.health.stores.down-after` 后，节点即未就绪。仍到达节点的命令照样提交，加载时重放日志，但默认等待会超时（`504 wow.wait.timeout`，结果为已提交）。加载最多等待 `wow.snapshot.load-timeout`（默认 2 秒）取得快照：完全不应答的存储（被暂停，或连接已断开）让每条命令多花这么久外加一次重放，命令随即交还它在节点上限中的名额。连续三次加载失败或超时，或者存储的健康探测失败后，它的加载就被跳过：命令不再调用这个存储，立即重放日志，直到某次加载或探测（每 `wow.node.sample-interval`，10 秒）再次应答。节点的健康仍只看探测，与之前相同。加载的请求在客户端中继续运行，直到服务器应答，或客户端自己的响应超时将其结束（[服务器不再应答](#a-server-that-stops-answering)）。状态读取应答 `503 wow.storage.unavailable`。每次失败的加载都计入 `wow.store.fallbacks`（`snapshot-load`，原因为 `failed`，在超时时放弃的为 `timed-out`，被跳过的为 `skipped`），只有第一次记为 warning 日志；加载被跳过时另记一条 warning，恢复时记一条 `INFO`。这个存储的订阅暂停，Elasticsearch 恢复后再追上。命令不能依赖 Elasticsearch 的类型，把快照留在日志的数据库上，另在 Elasticsearch 上加一份副本，它宕机时只是检索停下（[选择存储](./choosing-storage#elasticsearch-is-never-the-log)）。
 
-- **索引拒绝的状态会让它的聚合停放。** 状态的映射没有动态字段，所以新字段或其他类型的值只是不被索引。索引仍然拒绝的文档会让这个聚合在该存储的订阅中立即停放，每种存储对它永远存不下的快照都这样处理（[停放的聚合](./replay#parked-aggregates)）。对 Elasticsearch，是映射里是值的地方出现对象或反过来、映射为 `nested` 的字段中出现超过 10,000 个对象的列表（Elasticsearch 默认的 `index.mapping.nested_objects.limit`；运维可以在索引上调高这项设置，它不在 Wow 的布局检查范围内），或访问属性、动态 `schedules` 键超过索引的字段上限（[见上文](#field-limit)）；对 MongoDB，是超过 16 MiB 文档上限或 BSON 存不下的状态；对 PostgreSQL，是它作为数据拒绝的值。Elasticsearch 是这个聚合唯一的快照存储，所以此后它不再有更新的快照：
+- **索引拒绝的状态会让它的聚合停放。** 状态的映射没有动态字段，所以新字段或其他类型的值只是不被索引。索引仍然拒绝的文档会让这个聚合在该存储的订阅中立即停放，每种存储对它永远存不下的快照都这样处理（[停放的聚合](./replay#parked-aggregates)）。对 Elasticsearch，是映射里是值的地方出现对象或反过来、映射为 `nested` 的字段中合计超过 10,000 个对象，聚合保有的每个调度也算一个（Elasticsearch 默认的 `index.mapping.nested_objects.limit`；运维可以在索引上调高这项设置，它不在 Wow 的布局检查范围内），或访问属性多到索引的字段上限容不下（[见上文](#field-limit)）；对 MongoDB，是超过 16 MiB 文档上限或 BSON 存不下的状态；对 PostgreSQL，是它作为数据拒绝的值。Elasticsearch 是这个聚合唯一的快照存储，所以此后它不再有更新的快照：
   - 它的命令照样提交，默认等待以失败结束（`wow.subscription.parked`）；
   - 未命中状态缓存的命令从最后写入的快照重放它的日志，没有快照时从头重放；
   - 它的状态读取应答那个快照，没有时应答重放的日志，列表显示那个快照或者没有它。

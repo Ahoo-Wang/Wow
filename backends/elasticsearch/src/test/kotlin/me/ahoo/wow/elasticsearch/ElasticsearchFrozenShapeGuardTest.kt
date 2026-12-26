@@ -69,8 +69,8 @@ import kotlin.io.path.writeText
 /**
  * Golden fail-on-change guard for every frozen Elasticsearch storage shape (#8631):
  * - Snapshot, event-stream, and snapshot-table registry definitions (`_meta` values, `ignore_malformed`, root
- *   `dynamic`/`date_detection`/`numeric_detection`, all four dynamic templates, `ignore_above`, and every system
- *   property type and parameter).
+ *   `dynamic`/`date_detection`/`numeric_detection`, the access attributes' dynamic template, `ignore_above`, and every
+ *   system property type and parameter, the fixed `nested` schedules among them).
  * - Concrete index `--1` suffix and `is_write_index: true` alias creation captured from [ElasticsearchIndices.ensure].
  * - Index naming, cut-name SHA-256 hash (`ElasticsearchNames.limited`), document `_id`, stream `_id`, bounded `_id`
  *   over 512 UTF-8 bytes, and snapshot registry `_id`.

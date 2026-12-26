@@ -40,29 +40,6 @@
             "type" : "keyword"
           }
         }
-      }, {
-        "schedule_epoch_millis" : {
-          "path_match" : "schedules.*.epochMillis",
-          "mapping" : {
-            "type" : "long"
-          }
-        }
-      }, {
-        "schedule_millis" : {
-          "path_match" : "schedules.*.millis",
-          "mapping" : {
-            "type" : "long"
-          }
-        }
-      }, {
-        "schedule_strings" : {
-          "path_match" : "schedules.*",
-          "match_mapping_type" : "string",
-          "mapping" : {
-            "type" : "keyword",
-            "ignore_above" : 8191
-          }
-        }
       } ],
       "properties" : {
         "tenant_id" : {
@@ -127,8 +104,37 @@
           }
         },
         "schedules" : {
-          "type" : "object",
-          "dynamic" : true
+          "type" : "nested",
+          "dynamic" : false,
+          "properties" : {
+            "key" : {
+              "type" : "keyword",
+              "ignore_above" : 8191
+            },
+            "rule" : {
+              "properties" : {
+                "type" : {
+                  "type" : "keyword"
+                },
+                "epochMillis" : {
+                  "type" : "long"
+                },
+                "millis" : {
+                  "type" : "long"
+                },
+                "expression" : {
+                  "type" : "keyword",
+                  "ignore_above" : 8191
+                },
+                "timeZone" : {
+                  "type" : "keyword"
+                },
+                "misfire" : {
+                  "type" : "keyword"
+                }
+              }
+            }
+          }
         },
         "state" : {
           "type" : "object",
@@ -307,29 +313,6 @@
               "type" : "keyword"
             }
           }
-        }, {
-          "schedule_epoch_millis" : {
-            "path_match" : [ "schedules.*.epochMillis" ],
-            "mapping" : {
-              "type" : "long"
-            }
-          }
-        }, {
-          "schedule_millis" : {
-            "path_match" : [ "schedules.*.millis" ],
-            "mapping" : {
-              "type" : "long"
-            }
-          }
-        }, {
-          "schedule_strings" : {
-            "path_match" : [ "schedules.*" ],
-            "match_mapping_type" : [ "string" ],
-            "mapping" : {
-              "type" : "keyword",
-              "ignore_above" : 8191
-            }
-          }
         } ],
         "_meta" : {
           "wow_format" : 1,
@@ -395,8 +378,38 @@
             "type" : "keyword"
           },
           "schedules" : {
-            "type" : "object",
-            "dynamic" : true
+            "type" : "nested",
+            "properties" : {
+              "rule" : {
+                "type" : "object",
+                "properties" : {
+                  "expression" : {
+                    "type" : "keyword",
+                    "ignore_above" : 8191
+                  },
+                  "misfire" : {
+                    "type" : "keyword"
+                  },
+                  "timeZone" : {
+                    "type" : "keyword"
+                  },
+                  "epochMillis" : {
+                    "type" : "long"
+                  },
+                  "type" : {
+                    "type" : "keyword"
+                  },
+                  "millis" : {
+                    "type" : "long"
+                  }
+                }
+              },
+              "key" : {
+                "type" : "keyword",
+                "ignore_above" : 8191
+              }
+            },
+            "dynamic" : false
           },
           "first_operator" : {
             "type" : "object",

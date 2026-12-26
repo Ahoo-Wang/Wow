@@ -28,18 +28,21 @@
       "tenant_id" : "t1",
       "acted_elsewhere" : false
     },
-    "schedules" : {
-      "expire" : {
+    "schedules" : [ {
+      "key" : "expire",
+      "rule" : {
         "type" : "after",
         "millis" : 60000
-      },
-      "daily" : {
+      }
+    }, {
+      "key" : "daily",
+      "rule" : {
         "type" : "cron",
         "expression" : "0 0 9 * * *",
         "timeZone" : "UTC",
         "misfire" : "coalesce"
       }
-    },
+    } ],
     "state" : {
       "total" : 19.50,
       "status" : "PAID"
