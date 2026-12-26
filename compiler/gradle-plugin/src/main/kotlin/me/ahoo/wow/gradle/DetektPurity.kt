@@ -126,7 +126,8 @@ internal object DetektPurity {
         val toolchains = project.extensions.getByType(JavaToolchainService::class.java)
         val fragmentDir = project.layout.buildDirectory.dir(FRAGMENT_DIRECTORY)
         val mainSources = main.allSource.matching { it.include("**/*.kt", "**/*.kts") }
-        val jdkHome = toolchains.launcherFor(java.toolchain).map { it.metadata.installationPath }
+        val jvmTarget = detektJvmTargetOf(project, java)
+        val jdkHome = detektJdkHomeOf(project, java, toolchains)
         val reportsDir = project.layout.buildDirectory.dir(REPORTS_DIR).map { it.asFile }
 
         val purityTask = project.tasks.register(PURITY_TASK, taskClass) { task ->
@@ -139,7 +140,7 @@ internal object DetektPurity {
             val detektClasspath = invokeGetter<ConfigurableFileCollection>(task, "getDetektClasspath")
             invokeGetter<ConfigurableFileCollection>(task, "getClasspath")
                 .setFrom(purityClasspath(main.compileClasspath, detektClasspath))
-            task.javaClass.getMethod("setJvmTarget", String::class.java).invoke(task, jvmTargetOf(java))
+            jvmTargetPropertyOf(task).convention(jvmTarget)
             invokeGetter<DirectoryProperty>(task, "getJdkHome").convention(jdkHome)
             invokeGetter<Property<File>>(task, "getReportsDir").set(reportsDir)
             task.setSource(mainSources)
@@ -322,17 +323,65 @@ internal object DetektPurity {
     private fun <T> invokeGetter(target: Any, getterName: String): T =
         target.javaClass.getMethod(getterName).invoke(target) as T
 
+    @Suppress("UNCHECKED_CAST")
+    private fun jvmTargetPropertyOf(target: Any): Property<String> {
+        val getter = target.javaClass.methods.first {
+            it.name.startsWith("getJvmTargetProp") && it.parameterCount == 0
+        }
+        return getter.invoke(target) as Property<String>
+    }
+
     private fun setDetektBoolean(target: Any, setterName: String, value: Boolean) {
         target.javaClass.getMethod(setterName, Boolean::class.javaPrimitiveType).invoke(target, value)
     }
 
-    internal fun jvmTargetOf(java: JavaPluginExtension): String {
-        val version = java.toolchain.languageVersion.orNull?.asInt()
-            ?: java.targetCompatibility.majorVersion.toInt()
-        return if (version <= LEGACY_JAVA_VERSION) "1.$version" else version.toString()
+    /**
+     * Resolves the lazy `jvmTarget` convention for [PURITY_TASK], preferring `compileKotlin`'s `compilerOptions`
+     * target over the Java toolchain / `targetCompatibility` and capping at [MAX_DETEKT_JVM_TARGET] so modules
+     * compiling with a newer toolchain (e.g. JDK 25) do not exceed Detekt's embedded Kotlin compiler ceiling.
+     */
+    internal fun detektJvmTargetOf(project: Project, java: JavaPluginExtension): Provider<String> {
+        val kotlinTarget = project.tasks.named(COMPILE_KOTLIN_TASK).flatMap(::kotlinJvmTargetOf)
+        val javaTarget = java.toolchain.languageVersion
+            .map { it.asInt().toString() }
+            .orElse(project.provider { java.targetCompatibility.majorVersion })
+        return kotlinTarget.orElse(javaTarget).map(::capDetektJvmTarget)
     }
 
+    private fun kotlinJvmTargetOf(compileTask: Task): Provider<String> {
+        val options = compileTask.javaClass.getMethod("getCompilerOptions").invoke(compileTask)
+
+        @Suppress("UNCHECKED_CAST")
+        val jvmTarget = options.javaClass.getMethod("getJvmTarget").invoke(options) as Property<Any>
+        return jvmTarget.map { target -> target.javaClass.getMethod("getTarget").invoke(target) as String }
+    }
+
+    /**
+     * Resolves the lazy `jdkHome` convention for [PURITY_TASK]: uses the project's Java toolchain when its major
+     * version is within [MAX_DETEKT_JVM_TARGET], and falls back to the Gradle daemon's JDK (`java.home`) when the
+     * module targets a newer toolchain (e.g. JDK 25) whose class files Detekt's embedded Kotlin compiler cannot read.
+     */
+    internal fun detektJdkHomeOf(
+        project: Project,
+        java: JavaPluginExtension,
+        toolchains: JavaToolchainService,
+    ): Provider<Directory> {
+        val daemonJdk = project.layout.dir(project.providers.systemProperty("java.home").map(::File))
+        val toolchainJdk = toolchains.launcherFor(java.toolchain).map { it.metadata.installationPath }
+        return java.toolchain.languageVersion.flatMap { version ->
+            if (version.asInt() > MAX_DETEKT_JVM_TARGET) daemonJdk else toolchainJdk
+        }.orElse(toolchainJdk)
+    }
+
+    internal fun capDetektJvmTarget(raw: String): String {
+        val parsed = raw.substringAfter('.').toInt()
+        val capped = parsed.coerceAtMost(MAX_DETEKT_JVM_TARGET)
+        return if (capped <= LEGACY_JAVA_VERSION) "1.$capped" else capped.toString()
+    }
+
+    private const val COMPILE_KOTLIN_TASK = "compileKotlin"
     private const val LEGACY_JAVA_VERSION = 8
+    internal const val MAX_DETEKT_JVM_TARGET = 22
 
     /**
      * Configuration-cache safe [Spec] matching any [FileTreeElement] located under [generatedDir]. Captures only the

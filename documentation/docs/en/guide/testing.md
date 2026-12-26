@@ -88,7 +88,7 @@ Core expectations inside `whenCommand { … }` (full table in [Test DSL Referenc
 ::: tip Automatic invariants checked on every commit
 Even without explicit assertions, `aggregateSpec` automatically fails your test if:
 1. A command function mutates `state` directly instead of returning events.
-2. Rebuilding state from the committed events produces different JSON (catches non-deterministic `Instant.now()` or random reads).
+2. Rebuilding state from the committed events produces different JSON under a later wall clock and alternate JVM default time zones (`GMT+14:00`, `GMT-11:00`) and locales (`tr-TR`, `en-US`) — catching non-deterministic `Instant.now()`, random reads, and implicit default-zone or default-locale reads. If your build enables parallel JUnit 5 execution (`junit.jupiter.execution.parallel.enabled=true`), annotate spec classes (and any other default-sensitive tests) with `@ResourceLock(Resources.TIME_ZONE)` and `@ResourceLock(Resources.LOCALE)`.
 3. Any committed event or state disagrees with the compiled Manifest schema or leaks a `@Sensitive` value outside marked paths.
 4. Sourcing depends on a map's key order or shares one mutable object across two state members: events are kept with map keys in PostgreSQL `jsonb` order ([JSON Values](../reference/json-values)), and each command decides on the state read back in that order (so assertions on its outcome catch command logic that assumes insertion order).
 :::

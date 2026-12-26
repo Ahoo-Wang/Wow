@@ -21,6 +21,8 @@ import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.aggregate
 import org.junit.jupiter.api.RepeatedTest
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.parallel.ResourceLock
+import org.junit.jupiter.api.parallel.Resources
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
@@ -32,6 +34,8 @@ import kotlin.time.Duration.Companion.minutes
  * A state the specification rebuilds from its log once the clock has moved on is the state each command left: a read
  * of the clock or of a random source, in a property or a sourcing function, fails every run, not now and then.
  */
+@ResourceLock(Resources.TIME_ZONE)
+@ResourceLock(Resources.LOCALE)
 class ReplayCheckSpecTest {
     data class Open(val holder: String)
     data class Touch(val note: String)
@@ -130,21 +134,73 @@ class ReplayCheckSpecTest {
     }
 
     @Test
-    fun `alternateZoneFor and alternateLocaleFor always pick a different calendar date and locale`() {
-        val midnightUtc = Instant.parse("2026-01-01T00:00:00Z").toEpochMilli()
-        val noonUtc = Instant.parse("2026-01-01T12:00:00Z").toEpochMilli()
-        listOf("UTC", "America/Los_Angeles", "Asia/Shanghai", "Pacific/Kiritimati", "Pacific/Niue").forEach { id ->
+    fun `a sourcing function that reads the default time zone at noon UTC under UTC host should fail`() {
+        val previous = TimeZone.getDefault()
+        TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+        try {
+            val noonUtc = Instant.parse("2026-01-01T12:00:00Z")
+            val zoned = model {
+                note = noonUtc.atZone(ZoneId.systemDefault()).toLocalDate().toString()
+            }
+            assertThrownBy<AssertionError> {
+                aggregateSpec(zoned) {
+                    given(Opened("alice"))
+                    whenCommand(Touch("seen")) { expectEventTypes(Touched::class) }
+                }
+            }.hasMessageContaining("  note: expected \"2026-01-01\"")
+        } finally {
+            TimeZone.setDefault(previous)
+        }
+    }
+
+    @Test
+    @Suppress("ImplicitDefaultLocale") // Intentionally exercises implicit default-locale formatting under de-DE.
+    fun `a sourcing function that formats decimals under a comma-decimal host locale should still fail`() {
+        val previous = Locale.getDefault()
+        val previousDisplay = Locale.getDefault(Locale.Category.DISPLAY)
+        val previousFormat = Locale.getDefault(Locale.Category.FORMAT)
+        Locale.setDefault(Locale.GERMANY)
+        try {
+            val localized = model {
+                note = String.format("%.2f", 12.5)
+            }
+            assertThrownBy<AssertionError> {
+                aggregateSpec(localized) {
+                    given(Opened("alice"))
+                    whenCommand(Touch("seen")) { expectEventTypes(Touched::class) }
+                }
+            }.hasMessageContaining("  note: expected \"12,50\"")
+        } finally {
+            Locale.setDefault(previous)
+            Locale.setDefault(Locale.Category.DISPLAY, previousDisplay)
+            Locale.setDefault(Locale.Category.FORMAT, previousFormat)
+        }
+    }
+
+    @Test
+    fun `alternate default pairs always include a different calendar date and decimal locale`() {
+        val instants = listOf(
+            Instant.parse("1990-06-15T12:00:00Z"),
+            Instant.parse("2026-01-01T00:00:00Z"),
+            Instant.parse("2026-01-01T12:00:00Z"),
+        )
+        listOf("UTC", "America/Los_Angeles", "Europe/Berlin", "Asia/Shanghai", "GMT+14:00", "GMT-11:00").forEach { id ->
             val current = TimeZone.getTimeZone(id)
-            listOf(midnightUtc, noonUtc).forEach { millis ->
-                val alternate = ReplayCheck.alternateZoneFor(current, millis)
-                alternate.id.assert().isNotEqualTo(current.id)
-                val instant = Instant.ofEpochMilli(millis)
-                instant.atZone(alternate.toZoneId()).toLocalDate().assert()
-                    .isNotEqualTo(instant.atZone(current.toZoneId()).toLocalDate())
+            instants.forEach { instant ->
+                val currentDate = instant.atZone(current.toZoneId()).toLocalDate()
+                val differs = ReplayCheck.ALTERNATE_DEFAULTS.any { (zone, _) ->
+                    instant.atZone(zone.toZoneId()).toLocalDate() != currentDate
+                }
+                differs.assert().isTrue()
             }
         }
-        ReplayCheck.alternateLocaleFor(Locale.US).language.assert().isEqualTo("tr")
-        ReplayCheck.alternateLocaleFor(Locale.forLanguageTag("tr-TR")).assert().isEqualTo(Locale.US)
+        listOf(Locale.US, Locale.GERMANY, Locale.forLanguageTag("tr-TR")).forEach { current ->
+            val currentFormatted = String.format(current, "%.2f", 12.5)
+            val differs = ReplayCheck.ALTERNATE_DEFAULTS.any { (_, locale) ->
+                String.format(locale, "%.2f", 12.5) != currentFormatted
+            }
+            differs.assert().isTrue()
+        }
     }
 
     /** A ticket whose age it writes, read from the clock once it is opened: before, the purity check sees a 0. */

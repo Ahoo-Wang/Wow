@@ -23,7 +23,10 @@ import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.plugins.JavaPluginExtension
 import org.gradle.api.tasks.InputFiles
 import org.gradle.jvm.toolchain.JavaLanguageVersion
+import org.gradle.jvm.toolchain.JavaToolchainService
 import org.gradle.testfixtures.ProjectBuilder
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -60,25 +63,6 @@ class DetektPurityTest {
         writeTask.write()
         val purityFile = writeTask.outputFile.get().asFile
         purityFile.isFile.assert().isTrue()
-        purityFile.readText(Charsets.UTF_8).assert().contains(
-            "ForbiddenMethodCall:",
-            "java.time.Instant.now",
-            "java.time.MonthDay.now",
-            "java.util.Calendar.getInstance",
-            "java.time.Clock.system",
-            "java.lang.System.currentTimeMillis",
-            "java.util.UUID.randomUUID",
-            "kotlin.collections.random",
-            "kotlin.collections.shuffled",
-            "java.time.ZoneId.systemDefault",
-            "java.util.TimeZone.getDefault",
-            "java.util.Locale.getDefault",
-            "ForbiddenImport:",
-            "kotlin.random.Random",
-            "@ServiceRoute",
-            "@Suppress(\"ForbiddenMethodCall\")",
-            "@file:Suppress(\"ForbiddenImport\")",
-        )
 
         val detektMain = project.tasks.getByName(DetektPurity.DETEKT_MAIN_TASK) as Detekt
         val files = detektMain.config.files.toList()
@@ -94,6 +78,49 @@ class DetektPurityTest {
         purityTask.onlyIf.isSatisfiedBy(purityTask).assert().isTrue()
         val check = project.tasks.getByName("check")
         check.taskDependencies.getDependencies(check).map { it.name }.assert().contains(DetektPurity.PURITY_TASK)
+    }
+
+    @Test
+    fun `bundled detekt-purity yaml declares exact forbidden method calls and imports`() {
+        val project = domainProject("bundled-yaml")
+        project.pluginManager.apply(DetektPurity.DETEKT_PLUGIN_ID)
+        val writeTask = project.tasks.getByName(DetektPurity.WRITE_CONFIG_TASK) as DetektPurity.WriteDetektPurityConfig
+        writeTask.write()
+        val yamlText = writeTask.outputFile.get().asFile.readText(Charsets.UTF_8)
+        val yamlValues = Regex("""^\s*-\s*value:\s*'([^']+)'""", RegexOption.MULTILINE)
+            .findAll(yamlText)
+            .map { it.groupValues[1] }
+            .toList()
+        yamlValues.assert().contains(
+            "java.time.Instant.now",
+            "java.time.MonthDay.now",
+            "java.time.OffsetTime.now",
+            "java.util.Calendar.getInstance",
+            "java.time.Clock.system",
+            "kotlin.time.Clock.System.now",
+            "java.lang.System.currentTimeMillis",
+            "java.util.UUID.randomUUID",
+            "kotlin.uuid.Uuid.Companion.random",
+            "kotlin.collections.random",
+            "kotlin.collections.randomOrNull",
+            "kotlin.collections.shuffled(kotlin.collections.Iterable)",
+            "kotlin.collections.shuffle(kotlin.collections.MutableList)",
+            "kotlin.sequences.shuffled(kotlin.sequences.Sequence)",
+            "java.util.Collections.shuffle(kotlin.collections.MutableList)",
+            "java.time.ZoneId.systemDefault",
+            "java.util.TimeZone.getDefault",
+            "java.util.Locale.getDefault",
+            "kotlin.random.Random",
+            "kotlin.time.Clock",
+            "kotlin.time.Clock.System",
+        )
+        yamlText.assert().contains(
+            "ForbiddenMethodCall:",
+            "ForbiddenImport:",
+            "@ServiceRoute",
+            "@Suppress(\"ForbiddenMethodCall\")",
+            "@file:Suppress(\"ForbiddenImport\")",
+        )
     }
 
     @Test
@@ -284,7 +311,7 @@ class DetektPurityTest {
     }
 
     @Test
-    fun `purityClasspath, jvmTargetOf, and malformed fragments are handled cleanly`() {
+    fun `purityClasspath, jvmTarget capping, jdkHome fallback, and malformed fragments are handled cleanly`() {
         val project = domainProject("helpers-extra")
         project.pluginManager.apply(DetektPurity.DETEKT_PLUGIN_ID)
 
@@ -299,14 +326,38 @@ class DetektPurityTest {
         DetektPurity.purityClasspath(compile, detektCp).files.assert()
             .containsExactlyInAnyOrder(appJar, stdlibPom, detektStdlib)
 
-        // jvmTargetOf reads Java targetCompatibility / toolchain lazily (including legacy 1.8 format).
+        // capDetektJvmTarget formats legacy 1.8 and caps targets above Detekt's ceiling (22).
+        DetektPurity.capDetektJvmTarget("1.8").assert().isEqualTo("1.8")
+        DetektPurity.capDetektJvmTarget("17").assert().isEqualTo("17")
+        DetektPurity.capDetektJvmTarget("21").assert().isEqualTo("21")
+        DetektPurity.capDetektJvmTarget("25").assert().isEqualTo(DetektPurity.MAX_DETEKT_JVM_TARGET.toString())
+
+        // detektJvmTargetOf prefers compileKotlin.compilerOptions.jvmTarget and falls back to Java toolchain/compat.
         val javaExt = project.extensions.getByType(JavaPluginExtension::class.java)
+        val toolchains = project.extensions.getByType(JavaToolchainService::class.java)
+        val compileKotlin = project.tasks.named("compileKotlin", KotlinCompile::class.java).get()
+        compileKotlin.compilerOptions.jvmTarget.convention(null as JvmTarget?)
+        compileKotlin.compilerOptions.jvmTarget.set(null as JvmTarget?)
         javaExt.targetCompatibility = JavaVersion.VERSION_1_8
-        DetektPurity.jvmTargetOf(javaExt).assert().isEqualTo("1.8")
+        DetektPurity.detektJvmTargetOf(project, javaExt).get().assert().isEqualTo("1.8")
+        javaExt.toolchain.languageVersion.set(JavaLanguageVersion.of(25))
+        DetektPurity.detektJvmTargetOf(project, javaExt).get().assert()
+            .isEqualTo(DetektPurity.MAX_DETEKT_JVM_TARGET.toString())
+        // Toolchain > 22 falls back to daemon JDK (java.home) for Detekt's jdkHome.
+        DetektPurity.detektJdkHomeOf(project, javaExt, toolchains).get().asFile.canonicalFile.assert()
+            .isEqualTo(File(System.getProperty("java.home")).canonicalFile)
+        // Toolchain <= 22 uses the toolchain JDK.
         javaExt.toolchain.languageVersion.set(JavaLanguageVersion.of(21))
-        DetektPurity.jvmTargetOf(javaExt).assert().isEqualTo("21")
+        DetektPurity.detektJdkHomeOf(project, javaExt, toolchains).get().asFile.isDirectory.assert().isTrue()
+        // Explicit Kotlin compilerOptions.jvmTarget takes precedence over Java toolchain.
+        compileKotlin.compilerOptions.jvmTarget.set(JvmTarget.JVM_17)
+        DetektPurity.detektJvmTargetOf(project, javaExt).get().assert().isEqualTo("17")
+
+        // User explicit jvmTarget on Detekt task overrides our convention rather than being clobbered.
         val purityTask = project.tasks.getByName(DetektPurity.PURITY_TASK) as Detekt
-        purityTask.jvmTarget.assert().isEqualTo("21")
+        purityTask.jvmTarget.assert().isEqualTo("17")
+        purityTask.jvmTarget = "11"
+        purityTask.jvmTarget.assert().isEqualTo("11")
 
         // Malformed or non-JSON files under fragment directory return false.
         val badDir = File(project.projectDir, "bad-fragments").apply { mkdirs() }

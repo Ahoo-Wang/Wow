@@ -38,7 +38,10 @@ import java.util.stream.Stream
  * ```
  *
  * The kernel checks that deciding never changes the state: a decide function or after hook that assigns state
- * fails the specification.
+ * fails the specification. Each committed state is also rebuilt from its events under alternate JVM default time zones
+ * (`GMT+14:00`, `GMT-11:00`) and locales (`tr-TR`, `en-US`) and restored in `finally`; projects that enable parallel
+ * JUnit execution (`junit.jupiter.execution.parallel.enabled=true`) should annotate spec classes (and any other
+ * default-sensitive tests) with `@ResourceLock(Resources.TIME_ZONE)` and `@ResourceLock(Resources.LOCALE)`.
  *
  * Time stands still at [start] until [AggregateSpec.advanceTime] moves it: the time a decision reads
  * ([me.ahoo.wow.api.decide.DecideScope.now]), which its commit is recorded at, and the due times of
