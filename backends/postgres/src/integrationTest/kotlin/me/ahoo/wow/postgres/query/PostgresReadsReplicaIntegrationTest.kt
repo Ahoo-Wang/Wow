@@ -30,6 +30,7 @@ import me.ahoo.wow.query.DefaultQueryGateway
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.schema.FixedQueryModelSchemaProvider
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.store.StoreQueries
 import me.ahoo.wow.query.store.StoreQueryOptions
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -140,7 +141,7 @@ class PostgresReadsReplicaIntegrationTest {
         schema: me.ahoo.wow.query.schema.QueryModelSchema,
         readsReplica: Boolean,
     ): DefaultQueryGateway = DefaultQueryGateway(
-        aggregateType = type,
+        ref = QueryModelRef.Snapshot(type),
         backend = backend,
         schemaProvider = FixedQueryModelSchemaProvider(schema),
         freshness = { if (readsReplica) FreshnessSignal.UNKNOWN else FreshnessSignal.CURRENT },

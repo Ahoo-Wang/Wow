@@ -184,12 +184,9 @@ class SnapshotMaintenance(
     internal fun queryTypesOf(store: String): Set<AggregateType> =
         stored.getValue(store).filterTo(LinkedHashSet()) { targets.placementOf(it).query == store }
 
-    /** The current model's state schema fingerprint for [type], without any `LeftOutFields` suffix. */
-    internal fun fingerprintOf(type: AggregateType): String = codec.stateSchemaFingerprint(models.getValue(type))
-
     /** Whether [store] holds any snapshot of [type] in an older state schema shape than this node's model. */
     internal suspend fun outdatedShape(store: String, type: AggregateType): Boolean =
-        storeOf(store).rebuilds.outdated(type, fingerprintOf(type))
+        storeOf(store).rebuilds.outdated(type, codec.stateSchemaFingerprint(models.getValue(type)))
 
     /**
      * Refreshes the cached table records of [store] for standby freshness sampling without claiming or acquiring
