@@ -48,6 +48,7 @@ import me.ahoo.wow.ops.api.parked.RecordParked
 import me.ahoo.wow.ops.api.parked.Retry
 import me.ahoo.wow.ops.server.topology.TopologyReadFailure
 import me.ahoo.wow.ops.server.topology.TopologyReader
+import me.ahoo.wow.platform.console.ConsoleProperties
 import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.policy.ReadAction
@@ -63,6 +64,7 @@ import org.springframework.beans.factory.ObjectProvider
 import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.core.env.MapPropertySource
 import org.springframework.core.env.StandardEnvironment
+import org.springframework.http.client.ReactorResourceFactory
 import java.time.Clock
 import java.util.function.Supplier
 
@@ -259,6 +261,31 @@ class OpsConfigurationTest {
         reader.health().status.assert().isEqualTo(TopologyReader.DEGRADED)
         reader.reads().contexts.single().failure.assert().isEqualTo(TopologyReadFailure.NOT_RECORDED)
         reader.stop()
+    }
+
+    @Test
+    fun `console view-store router should work with or without a ReactorResourceFactory bean`() {
+        val configuration = OpsConfiguration()
+        val lifecycle = configuration.opsRelayLifecycle()
+        val factory = ReactorResourceFactory().apply {
+            isUseGlobalResources = false
+            afterPropertiesSet()
+        }
+        try {
+            listOf<ReactorResourceFactory?>(null, factory).forEach { resourceFactory ->
+                val provider = mockk<ObjectProvider<ReactorResourceFactory>> {
+                    every { ifAvailable } returns resourceFactory
+                }
+                configuration.opsConsoleViewStoreRouter(
+                    ConsoleProperties(),
+                    provider,
+                    StandardEnvironment(),
+                    lifecycle,
+                ).assert().isNotNull()
+            }
+        } finally {
+            factory.destroy()
+        }
     }
 
     /** A list of the parked entries over HTTP. */

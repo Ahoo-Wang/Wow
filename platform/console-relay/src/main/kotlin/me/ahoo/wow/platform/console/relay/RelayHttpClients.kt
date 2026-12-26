@@ -22,8 +22,8 @@ import reactor.netty.http.client.HttpClient
 import java.time.Duration
 
 /**
- * Shared Reactor Netty [WebClient] factory used by the Wow Insights relays (view-store relay and federated dataset BFF)
- * and available to other platform console hosts:
+ * Shared Reactor Netty [WebClient] factory used by all platform console hosts (Ops, Analytics Catalog, and Wow
+ * Insights) for view-store relays and the Insights federated dataset BFF:
  * - Never follows 3xx redirects (`followRedirect(false)`) so caller credentials and `CoSec-Identity` are never sent to
  *   a redirected target.
  * - Disables transparent decompression (`compress(false)`) so relayed gzip responses preserve raw bytes,

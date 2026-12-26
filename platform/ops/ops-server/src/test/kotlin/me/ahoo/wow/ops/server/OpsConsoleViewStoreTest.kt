@@ -16,11 +16,20 @@ package me.ahoo.wow.ops.server
 import com.sun.net.httpserver.HttpServer
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.platform.console.ConsoleViewStoreRoutes
+import me.ahoo.wow.platform.console.relay.RelayLifecycle
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.springframework.http.HttpHeaders
 import org.springframework.http.MediaType
+import org.springframework.http.client.ReactorResourceFactory
+import java.io.ByteArrayOutputStream
 import java.net.InetSocketAddress
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.zip.GZIPOutputStream
 
 /**
  * Wiring of the shared `:console-relay` (`GET /console-config.json` and `/view-store/...`) on the ops server, behind
@@ -95,8 +104,92 @@ class OpsConsoleViewStoreTest {
             .doesNotContain(secret, token)
     }
 
+    @Test
+    fun `ops view-store relay returns 302 unchanged without following redirects to another server`() {
+        val secondHits = AtomicInteger(0)
+        val second = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/") { exchange ->
+                secondHits.incrementAndGet()
+                exchange.use { it.sendResponseHeaders(OK, -1) }
+            }
+            start()
+        }
+        val redirectLocation = "http://127.0.0.1:${second.address.port}/target"
+        val upstream = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/view-store/redirect") { exchange ->
+                exchange.use {
+                    it.responseHeaders.add(HttpHeaders.LOCATION, redirectLocation)
+                    it.sendResponseHeaders(FOUND, -1)
+                }
+            }
+            start()
+        }
+        try {
+            startOps(
+                "wow.console.view-store.enabled" to true,
+                "wow.console.view-store.upstream-url" to "http://127.0.0.1:${upstream.address.port}/",
+            ).use { ops ->
+                ops.context.getBean(RelayLifecycle::class.java).isRunning.assert().isTrue()
+                val httpClient = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build()
+                val request = HttpRequest.newBuilder(URI.create("${ops.server.http.base}/view-store/redirect"))
+                    .apply { Who.OPERATOR.headers.forEach { (k, v) -> header(k, v) } }
+                    .GET()
+                    .build()
+                val response = httpClient.send(request, HttpResponse.BodyHandlers.ofString())
+                response.statusCode().assert().isEqualTo(FOUND)
+                response.headers().firstValue(HttpHeaders.LOCATION).orElse(null).assert().isEqualTo(redirectLocation)
+                secondHits.get().assert().isZero()
+            }
+        } finally {
+            upstream.stop(0)
+            second.stop(0)
+        }
+    }
+
+    @Test
+    fun `ops view-store relay passes gzip responses through transparently with a ReactorResourceFactory`() {
+        val rawText = """{"compressed":true,"payload":"${"z".repeat(500)}"}"""
+        val gzipped = ByteArrayOutputStream().apply {
+            GZIPOutputStream(this).use { it.write(rawText.toByteArray()) }
+        }.toByteArray()
+        val upstream = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/view-store/gzip") { exchange ->
+                exchange.use {
+                    it.responseHeaders.add(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
+                    it.responseHeaders.add(HttpHeaders.CONTENT_ENCODING, "gzip")
+                    it.sendResponseHeaders(OK, gzipped.size.toLong())
+                    it.responseBody.write(gzipped)
+                }
+            }
+            start()
+        }
+        try {
+            startOps(
+                "wow.console.view-store.enabled" to true,
+                "wow.console.view-store.upstream-url" to "http://127.0.0.1:${upstream.address.port}/",
+            ).use { ops ->
+                ops.context.getBeanProvider(ReactorResourceFactory::class.java).ifAvailable.assert().isNotNull()
+                val httpClient = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build()
+                val request = HttpRequest.newBuilder(URI.create("${ops.server.http.base}/view-store/gzip"))
+                    .apply { Who.OPERATOR.headers.forEach { (k, v) -> header(k, v) } }
+                    .header(HttpHeaders.ACCEPT_ENCODING, "gzip")
+                    .GET()
+                    .build()
+                val response = httpClient.send(request, HttpResponse.BodyHandlers.ofByteArray())
+                response.statusCode().assert().isEqualTo(OK)
+                response.headers().firstValue(HttpHeaders.CONTENT_ENCODING).orElse(null).assert().isEqualTo("gzip")
+                response.headers().firstValueAsLong(HttpHeaders.CONTENT_LENGTH).asLong.assert()
+                    .isEqualTo(gzipped.size.toLong())
+                response.body().contentEquals(gzipped).assert().isTrue()
+            }
+        } finally {
+            upstream.stop(0)
+        }
+    }
+
     private companion object {
         const val OK = 200
+        const val FOUND = 302
         const val NOT_FOUND = 404
     }
 }
