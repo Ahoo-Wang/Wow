@@ -77,6 +77,8 @@ class ClickHouseSinkDistributedRemovedTest {
             "${localDb(schema.events)}.${schema.events}_local",
         )
         val hiddenLocals = mutableSetOf<String>()
+        val droppedFronts = mutableSetOf<String>()
+        val brokenSelectViews = mutableSetOf<String>()
         val missingDatabases = mutableSetOf<String>()
         val existsProbeCount = AtomicInteger(0)
         val failInsert = AtomicReference<Throwable?>(null)
@@ -99,14 +101,15 @@ class ClickHouseSinkDistributedRemovedTest {
                 else -> "View"
             }
             val full = if (isDistributed) engineFull(obj.name) else engine
-            val asSelect = when (obj.name) {
-                schema.stateView ->
+            val asSelect = when {
+                obj.name in brokenSelectViews -> "SELECT id FROM ${schema.qualified(schema.stateEvents)} WHERE 1 = 0"
+                obj.name == schema.stateView ->
                     schema.expectedView(
                         schema.stateView,
                         ClickHouseSql.qualified(localDb(schema.stateEvents), "${schema.stateEvents}_local"),
                         ClickHouseSql.qualified(localDb(schema.state), "${schema.state}_local"),
                     )!!.select
-                schema.eventsView ->
+                obj.name == schema.eventsView ->
                     schema.expectedView(
                         schema.eventsView,
                         ClickHouseSql.qualified(localDb(schema.stateEvents), "${schema.stateEvents}_local"),
@@ -189,7 +192,7 @@ class ClickHouseSinkDistributedRemovedTest {
             return when (sql) {
                 ClickHouseMetadata.BATCH_SNAPSHOT_TABLES_SQL ->
                     if (db == schema.database) {
-                        schema.expected.filter { it.name in names }.map(::tableRow)
+                        schema.expected.filter { it.name in names && it.name !in droppedFronts }.map(::tableRow)
                     } else {
                         emptyList()
                     }
@@ -217,7 +220,8 @@ class ClickHouseSinkDistributedRemovedTest {
                 qualified in hiddenLocals -> CompletableFuture.failedFuture(
                     ServerException(ClickHouseFailures.ACCESS_DENIED_CODE, "ACCESS_DENIED", 403, "q-497"),
                 )
-                qualified in presentLocals || (db == schema.database && schema.expected.any { it.name == name }) ->
+                qualified in presentLocals ||
+                    (db == schema.database && name !in droppedFronts && schema.expected.any { it.name == name }) ->
                     jsonResponse("""{"result":1}""" + "\n")
                 else -> jsonResponse("""{"result":0}""" + "\n")
             }
@@ -519,5 +523,72 @@ class ClickHouseSinkDistributedRemovedTest {
             assertThrows<SinkDestinationRemovedException> {
                 validator.checkNotRemoved(ClickHouseSinks.processorOf(2), checkpoints, snapshot = missingLocalSnapshot)
             }.message.assert().contains("${schema.state} -> ${schema.database}.$localName")
+        }
+
+    @Test
+    fun `startupRefusal with history allows dropped _local or front table under advanced checkpoint and refuses at checkpoint 0`(): Unit =
+        runTest {
+            val schema = newSchema()
+            val removals = listOf<Pair<String, ClusterFixture.() -> Unit>>(
+                "drop _state_events_local" to { presentLocals.remove("${schema.database}.${schema.stateEvents}_local") },
+                "drop _state_local" to { presentLocals.remove("${schema.database}.${schema.state}_local") },
+                "drop _events_local" to { presentLocals.remove("${schema.database}.${schema.events}_local") },
+                "drop front _events" to { droppedFronts += schema.events },
+                "drop front _state_events" to { droppedFronts += schema.stateEvents },
+            )
+            for (ddl in listOf(Ddl.AUTO, Ddl.VALIDATE)) {
+                for ((label, remove) in removals) {
+                    val fixture = ClusterFixture(schema).apply(remove)
+                    val sink = ClickHouseSink(
+                        schema = schema,
+                        statements = fixture.statements(),
+                        ddl = ddl,
+                        processor = ClickHouseSinks.processorOf(2),
+                        sinkCheckpoints = checkpoints,
+                    )
+                    advanced.set(false)
+                    sink.startupRefusal().assert().describedAs("$ddl $label at checkpoint 0").isNotNull()
+
+                    advanced.set(true)
+                    sink.startupRefusal().assert().describedAs("$ddl $label under advanced checkpoint").isNull()
+                }
+            }
+        }
+
+    @Test
+    fun `startupRefusal still refuses unrelated MV SELECT mismatch when _events_local is dropped, and throws on hidden _local`(): Unit =
+        runTest {
+            val schema = newSchema()
+            for (ddl in listOf(Ddl.AUTO, Ddl.VALIDATE)) {
+                // Unrelated broken SELECT on _events_mv (source _state_events is resolved) still refuses even under advanced checkpoint.
+                val broken = ClusterFixture(schema).apply {
+                    presentLocals.remove("${schema.database}.${schema.events}_local")
+                    brokenSelectViews += schema.eventsView
+                }
+                advanced.set(true)
+                ClickHouseSink(
+                    schema = schema,
+                    statements = broken.statements(),
+                    ddl = ddl,
+                    processor = ClickHouseSinks.processorOf(2),
+                    sinkCheckpoints = checkpoints,
+                ).startupRefusal()!!.assert().contains("${schema.eventsView} selects")
+
+                // Grant-hidden _events_local (497) throws instead of returning a refusal so startup warns and starts.
+                val hidden = ClusterFixture(schema).apply {
+                    presentLocals.remove("${schema.database}.${schema.events}_local")
+                    hiddenLocals += "${schema.database}.${schema.events}_local"
+                }
+                advanced.set(false)
+                assertThrows<IllegalStateException>("$ddl hidden _events_local") {
+                    ClickHouseSink(
+                        schema = schema,
+                        statements = hidden.statements(),
+                        ddl = ddl,
+                        processor = ClickHouseSinks.processorOf(2),
+                        sinkCheckpoints = checkpoints,
+                    ).startupRefusal()
+                }.message.assert().contains("${schema.events} -> ${schema.database}.${schema.events}_local")
+            }
         }
 }

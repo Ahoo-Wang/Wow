@@ -153,6 +153,32 @@ class RemovedSinkDestinationTest {
         @TempDir config: Path,
     ) = warehouseRemoved(config, listOf("DROP DATABASE $prefix SYNC", "CREATE DATABASE $prefix"))
 
+    @Test
+    fun `_state dropped between two runs does not keep a node under validate from starting, only its sink paused`(
+        @TempDir config: Path,
+    ) {
+        prepareWarehouse(config)
+        try {
+            val processor = startHost(*clickHouse(config), sources = CH_SOURCES).use { host ->
+                repeat(3) { host.openWith(deposits = 0) }
+                eventually("3 accounts") { host.accounts().counted() == 3L }
+                val processor = host.awaitSinkCheckpoint(CLICKHOUSE)
+                execute("DROP TABLE $prefix.bank__account__state SYNC")
+                processor
+            }
+
+            startHost(*(clickHouse(config) + ("wow.clickhouse.ddl" to "validate")), sources = CH_SOURCES).use { host ->
+                eventually("ch sink paused with SinkDestinationRemovedException under validate") {
+                    host.isSubscriptionPaused("$processor.${ACCOUNT.name}")
+                }
+                exists("bank__account__state").assert().isFalse()
+                host.accounts().assertUnavailable()
+            }
+        } finally {
+            execute("DROP DATABASE IF EXISTS $prefix SYNC")
+        }
+    }
+
     private fun warehouseControl(config: Path) {
         prepareWarehouse(config)
         try {
