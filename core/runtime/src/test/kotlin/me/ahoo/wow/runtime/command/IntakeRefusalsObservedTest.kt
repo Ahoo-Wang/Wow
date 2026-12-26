@@ -41,6 +41,7 @@ import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.runtime.admission.CommandValidator
 import me.ahoo.wow.runtime.admission.CommittedRequests
 import me.ahoo.wow.runtime.admission.CreationIds
+import me.ahoo.wow.runtime.admission.UnprovenRefusalException
 import me.ahoo.wow.runtime.admission.admissionOf
 import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.CommandWire
@@ -195,9 +196,25 @@ class IntakeRefusalsObservedTest : CommandIntakeFixtures() {
             val reply = ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-1"), 1)
             val expected = refusals.mapValues { (_, refusal) -> listOf(refusal.second) }
 
-            // Nobody waits and no receipt is asked for, then both.
+            // Nobody waits and no receipt is asked for: every refusal settles and is observed once.
             observedOf { intake.execute(it.copyWith(replyTo = null), null) }.assert().isEqualTo(expected)
-            observedOf { intake.execute(it.copyWith(replyTo = it.replyTo ?: reply), wait) }.assert().isEqualTo(expected)
+            // With a live wait and no receipt: still observed once.
+            observedOf { intake.execute(it.copyWith(replyTo = null), wait) }.assert().isEqualTo(expected)
+            // With replyTo set, refusals proven in the lane (or voided / blank-id / ledger) settle and are observed;
+            // unproven ACCEPTED refusals throw UnprovenRefusalException and are not observed.
+            val unproven = setOf("denied", "unknown aggregate type", "no aggregate named")
+            refusals.forEach { (name, refusal) ->
+                refused.clear()
+                val withReply = refusal.first.copyWith(replyTo = refusal.first.replyTo ?: reply)
+                if (name in unproven) {
+                    runCatching { intake.execute(withReply, wait) }.exceptionOrNull()
+                        .assert().describedAs(name).isInstanceOf(UnprovenRefusalException::class.java)
+                    refused.assert().describedAs(name).isEmpty()
+                } else {
+                    intake.execute(withReply, wait)
+                    refused.toList().assert().describedAs(name).isEqualTo(listOf(refusal.second))
+                }
+            }
         }
 
     /** What is observed as refused while [handling] runs on each of [refusals], none of which fails. */

@@ -25,6 +25,7 @@ import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CommandOutcome
+import me.ahoo.wow.kernel.RefusedCommand
 import me.ahoo.wow.manifest.FrameworkErrors
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -106,11 +107,11 @@ object ResultCodes {
 /** The function of [command]'s decide function on [model]: the aggregate and the command's model name. */
 internal fun commandFunction(model: AggregateModel<*>, command: Command<*>): FunctionInfo {
     val type = command.ref.type
-    val bodyType = command.body.javaClass
-    val name = if (model.decider(bodyType) != null) {
-        model.commandType(bodyType).name.substringAfterLast('.')
-    } else {
-        bodyType.simpleName.ifBlank { bodyType.name }
+    val body = command.body
+    val name = when {
+        body is RefusedCommand -> body.type.substringAfterLast('.').ifBlank { body.type }
+        model.decider(body.javaClass) != null -> model.commandType(body.javaClass).name.substringAfterLast('.')
+        else -> body.javaClass.simpleName.ifBlank { body.javaClass.name }
     }
     return FunctionInfo(FunctionKind.COMMAND, type.context, type.name, name)
 }
@@ -179,7 +180,7 @@ internal fun CommandOutcome.toResult(command: Command<*>, function: FunctionInfo
             status = CommandResult.Status.REJECTED,
             version = version,
             duplicate = duplicate,
-            error = rejection.toError(),
+            error = rejectedError(command, this),
         )
 
         is CommandOutcome.Contended -> result.failed(
@@ -245,6 +246,22 @@ internal fun handledResult(
 
 /** The error of a command refused for this rejection: its code, message and extensions. */
 internal fun Rejection.toError(): ErrorInfo = ErrorInfo(code, message, extensions = extensions)
+
+/**
+ * The error of [outcome] for [command]: keeps the full [ErrorInfo] (including violations) when [command] is a
+ * [RefusedCommand] whose own admission refusal stood rather than a committed duplicate rejection.
+ */
+private fun rejectedError(command: Command<*>, outcome: CommandOutcome.Rejected): ErrorInfo {
+    val refused = (command.body as? RefusedCommand)?.refusal
+    return if (!outcome.duplicate && refused != null && refused.matches(outcome.rejection)) {
+        refused
+    } else {
+        outcome.rejection.toError()
+    }
+}
+
+private fun ErrorInfo.matches(rejection: Rejection): Boolean =
+    code == rejection.code && message == rejection.message && extensions == rejection.extensions
 
 /** This result, failed with [code] and [message]. */
 internal fun CommandResult.failed(code: String, message: String): CommandResult =

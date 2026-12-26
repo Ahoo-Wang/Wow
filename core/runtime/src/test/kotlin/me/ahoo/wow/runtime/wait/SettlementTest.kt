@@ -19,7 +19,9 @@ import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.ErrorInfo
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Hop
+import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.kernel.aggregate
 import org.junit.jupiter.api.Test
 
@@ -49,5 +51,38 @@ class SettlementTest {
         // Beside a status this node does not know, the code does not say that the command was not taken (#10379).
         Settlement(rejected.copyWith(status = CommandResult.Status.UNKNOWN)).busyOf(command).assert().isNull()
         Settlement(committed).busyOf(command).assert().isNull()
+    }
+
+    @Test
+    fun `only a COMMITTED, HANDLED, or request-voided rejection settles and ACCEPTED or UNKNOWN is unproven`() {
+        val error = ErrorInfo(FrameworkCodes.COMMAND_INVALID, "Invalid.")
+        fun at(hop: Hop, err: ErrorInfo = error) = Settlement(
+            committed.copyWith(hop = hop, status = CommandResult.Status.REJECTED, error = err),
+        )
+
+        val accepted = at(Hop.accepted("shop"))
+        accepted.rejection.assert().isNull()
+        accepted.unprovenRejection.assert().isTrue()
+        accepted.failed.assert().isTrue()
+
+        val unknownStage = at(Hop(Stage.UNKNOWN, "shop"))
+        unknownStage.rejection.assert().isNull()
+        unknownStage.unprovenRejection.assert().isTrue()
+        unknownStage.failed.assert().isTrue()
+
+        val proven = at(Hop.committed("shop"))
+        proven.rejection!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_INVALID)
+        proven.unprovenRejection.assert().isFalse()
+        proven.failed.assert().isFalse()
+
+        val handled = at(Hop.handled("sub", "shop"))
+        handled.rejection!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_INVALID)
+        handled.unprovenRejection.assert().isFalse()
+        handled.failed.assert().isFalse()
+
+        val voided = at(Hop.accepted("shop"), ErrorInfo(FrameworkCodes.COMMAND_REQUEST_VOIDED, "Voided."))
+        voided.rejection!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_REQUEST_VOIDED)
+        voided.unprovenRejection.assert().isFalse()
+        voided.failed.assert().isFalse()
     }
 }

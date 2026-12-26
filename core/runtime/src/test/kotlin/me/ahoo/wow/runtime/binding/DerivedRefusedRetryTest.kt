@@ -27,6 +27,7 @@ import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
+import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Hop
@@ -46,6 +47,7 @@ import me.ahoo.wow.runtime.admission.CommittedRequests
 import me.ahoo.wow.runtime.admission.CreationIds
 import me.ahoo.wow.runtime.admission.RefusingLater
 import me.ahoo.wow.runtime.admission.ServerCommandRequest
+import me.ahoo.wow.runtime.admission.UnprovenRefusalException
 import me.ahoo.wow.runtime.admission.admissionOf
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
 import me.ahoo.wow.runtime.node.AdmissionPlugins
@@ -78,7 +80,7 @@ class DerivedRefusedRetryTest {
     private val added = CopyOnWriteArrayList<Command<*>>()
     private val registry = WaitRegistry()
     private val coordinator = WaitCoordinator(
-        Executor(Kernel(log)),
+        Executor(Kernel(reads)),
         registry,
         SubscriptionDirectory.NONE,
         LocalSignalSender("node-1", registry),
@@ -120,8 +122,10 @@ class DerivedRefusedRetryTest {
             derived.execute(listOf(adding()), TENANT, null)
             reads.unavailable = true
 
-            runCatching { derived.execute(listOf(adding()), TENANT, null) }.exceptionOrNull()
-                .assert().isInstanceOf(StorageUnavailableException::class.java)
+            val failure = runCatching { derived.execute(listOf(adding()), TENANT, null) }.exceptionOrNull()
+            failure.assert().isInstanceOf(WowProblemException::class.java)
+            (failure as WowProblemException).code.assert().isEqualTo(FrameworkCodes.STORAGE_UNAVAILABLE)
+            failure.cause.assert().isInstanceOf(StorageUnavailableException::class.java)
 
             // An operator's trigger reports every command: this one failed, which says nothing of what it is.
             val reported = derived.executeDetailed(listOf(adding()), TENANT)
@@ -149,7 +153,7 @@ class DerivedRefusedRetryTest {
         }
 
     @Test
-    fun `an invalid unaddressed non-creation command is refused without looking up the log`(): Unit = runBlocking {
+    fun `an invalid unaddressed non-creation command fails the handling as unproven`(): Unit = runBlocking {
         val derived = derived(RefusingLater(RemoveItems::class.java, taken = 0))
         val unaddressed = Command(
             "c-rm",
@@ -159,10 +163,9 @@ class DerivedRefusedRetryTest {
             causation = root,
         )
 
-        val rejected = derived.execute(listOf(unaddressed), TENANT, null).rejected.single()
-
-        rejected.error.code.assert().isEqualTo(FrameworkCodes.COMMAND_INVALID)
-        reads.lookups.assert().isEmpty()
+        val failure = runCatching { derived.execute(listOf(unaddressed), TENANT, null) }.exceptionOrNull()
+        failure.assert().isInstanceOf(UnprovenRefusalException::class.java)
+        (failure as UnprovenRefusalException).code.assert().isEqualTo(FrameworkCodes.COMMAND_INVALID)
     }
 
     @Test

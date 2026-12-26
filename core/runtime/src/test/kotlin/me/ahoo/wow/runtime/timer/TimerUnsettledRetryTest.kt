@@ -60,29 +60,47 @@ class TimerUnsettledRetryTest {
     )
 
     @Test
-    fun `a slot fired again while its command is in flight, and refused by now, is a duplicate, not rejected`(): Unit =
-        runBlocking {
-            listOf(CART.ref(TENANT, "alice"), CART.unassigned(TENANT)).forEach { target ->
-                val held = HeldLog(log)
-                val owner = RemoteOwner(Executor(Kernel(held)))
-                val firer = ContextTimerFirer(
-                    listOf(cartModel()),
-                    RemoteOwner.coordinatorOf("node-1", Executor(Kernel(log)), owner),
-                    admissionOf(
-                        CreationIds(IdGenerators.DEFAULT, CommittedRequests.of(log)),
-                        listOf(RefusingLater(AddItems::class.java)),
-                    ),
-                )
-                val slot = timer(target)
-                runCatching { firer.fire(slot) }.exceptionOrNull().assert().isNotNull()
-                held.reached.await()
+    fun `a slot fired again while its command is in flight is duplicate for addressed and voided for id-less creation`():
+        Unit = runBlocking {
+        // Addressed timer command queues behind attempt 1 in the lane and returns DUPLICATE.
+        val addressedHeld = HeldLog(log)
+        val addressedOwner = RemoteOwner(Executor(Kernel(addressedHeld)))
+        val addressedFirer = ContextTimerFirer(
+            listOf(cartModel()),
+            RemoteOwner.coordinatorOf("node-1", Executor(Kernel(log)), addressedOwner),
+            admissionOf(
+                CreationIds(IdGenerators.DEFAULT, CommittedRequests.of(log)),
+                listOf(RefusingLater(AddItems::class.java)),
+            ),
+        )
+        val addressedSlot = timer(CART.ref(TENANT, "alice"))
+        runCatching { addressedFirer.fire(addressedSlot) }.exceptionOrNull().assert().isNotNull()
+        addressedHeld.reached.await()
 
-                val again = async(Dispatchers.Default) { firer.fire(slot) }
-                eventually { again.isCompleted || owner.received.size == 2 }
-                held.gate.complete(Unit)
+        val again = async(Dispatchers.Default) { addressedFirer.fire(addressedSlot) }
+        eventually { again.isCompleted || addressedOwner.received.size == 2 }
+        addressedHeld.gate.complete(Unit)
 
-                again.await().assert().isEqualTo(TimerOutcomes.DUPLICATE)
-            }
-            (0 until log.partitions).sumOf { log.head(it) ?: 0L }.assert().isEqualTo(2L)
-        }
+        again.await().assert().isEqualTo(TimerOutcomes.DUPLICATE)
+
+        // Id-less creation voids the request atomically if it wins before attempt 1 appends.
+        val creationHeld = HeldLog(log)
+        val creationOwner = RemoteOwner(Executor(Kernel(creationHeld)))
+        val creationFirer = ContextTimerFirer(
+            listOf(cartModel()),
+            RemoteOwner.coordinatorOf("node-1", Executor(Kernel(log)), creationOwner),
+            admissionOf(
+                CreationIds(IdGenerators.DEFAULT, CommittedRequests.of(log)),
+                listOf(RefusingLater(AddItems::class.java)),
+            ),
+        )
+        val creationSlot = timer(CART.unassigned(TENANT))
+        runCatching { creationFirer.fire(creationSlot) }.exceptionOrNull().assert().isNotNull()
+        creationHeld.reached.await()
+
+        creationFirer.fire(creationSlot).assert().isEqualTo(TimerOutcomes.REJECTED)
+        creationHeld.gate.complete(Unit)
+        // Only the addressed slot committed; the voided creation wrote nothing.
+        (0 until log.partitions).sumOf { log.head(it) ?: 0L }.assert().isEqualTo(1L)
+    }
 }

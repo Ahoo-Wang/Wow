@@ -147,38 +147,29 @@ class DerivedCommandsTest {
         }
 
     @Test
-    fun `a command naming no cart that creates none is rejected as malformed, as the gateway refuses it (#7494)`():
-        Unit = runBlocking {
-        // A saga that left out its target's id: the command cannot be given one. Rejected, never failed, so its saga's
-        // @OnRejected handler takes it and nothing is retried or parked.
+    fun `a command naming no cart that creates none fails as unproven (#11185)`(): Unit = runBlocking {
+        // Without an aggregate id or a readable creation, no lane can prove an earlier attempt is not in flight.
         val remove =
             Command("c-remove", "c-remove", CART.unassigned(TENANT), RemoveItems(listOf("apple")), causation = root)
-        val executed = derived.execute(listOf(remove), TENANT, null)
-        executed.executed.assert().containsExactly("c-remove")
-        val rejected = executed.rejected.single()
-        rejected.command.assert().isEqualTo(remove)
-        rejected.commandType.assert().isEqualTo("shop.cart.RemoveItems")
-        rejected.rejection.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
-        rejected.rejection.message.assert().isEqualTo("shop.cart.RemoveItems needs an aggregate id.")
-        executed.committed.assert().isEmpty()
+        val failure = runCatching { derived.execute(listOf(remove), TENANT, null) }.exceptionOrNull()
+        failure.assert().isInstanceOf(me.ahoo.wow.runtime.admission.UnprovenRefusalException::class.java)
+        (failure as me.ahoo.wow.runtime.admission.UnprovenRefusalException).code
+            .assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
         decided.assert().isEmpty()
     }
 
     @Test
-    fun `a command to a wallet naming none and with no owner is rejected as malformed, not failed (#6558)`(): Unit =
+    fun `a command to a wallet naming none and with no owner fails as unproven (#11185)`(): Unit =
         runBlocking {
-            // A wallet's id is its owner's: a derived or scheduled command with no owner has none to take.
             val owning = DerivedCommands(listOf(wallet), coordinator, admission = admissionOf())
             val type = wallet.type
             val unowned = Command("w-1", "w-1", type.unassigned(TENANT), AddItems(listOf("apple")), causation = root)
+            val failure = runCatching { owning.execute(listOf(unowned), TENANT, null) }.exceptionOrNull()
+            failure.assert().isInstanceOf(me.ahoo.wow.runtime.admission.UnprovenRefusalException::class.java)
+            (failure as me.ahoo.wow.runtime.admission.UnprovenRefusalException).code
+                .assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
             val owned = unowned.copyWith(id = "w-2", requestId = "w-2", scope = Scope("alice"))
-            val executed = owning.execute(listOf(unowned, owned), TENANT, null)
-            executed.executed.assert().containsExactly("w-1", "w-2")
-            val rejected = executed.rejected.single()
-            rejected.command.assert().isEqualTo(unowned)
-            rejected.commandType.assert().isEqualTo("shop.wallet.AddItems")
-            rejected.rejection.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
-            rejected.rejection.message.assert().isEqualTo("This caller has no owner; address the aggregate by its id.")
+            val executed = owning.execute(listOf(owned), TENANT, null)
             executed.committed.single().result.ref.assert().isEqualTo(type.ref(TENANT, "alice"))
         }
 

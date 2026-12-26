@@ -54,7 +54,6 @@ import me.ahoo.wow.runtime.binding.SHOP_SERVICE
 import me.ahoo.wow.runtime.binding.cartModel
 import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.CommandWire
-import me.ahoo.wow.runtime.cluster.ReplyTo
 import me.ahoo.wow.runtime.node.SourceTopics
 import me.ahoo.wow.runtime.subscription.HandledEntry
 import me.ahoo.wow.runtime.subscription.RuntimeFailures
@@ -71,7 +70,6 @@ import me.ahoo.wow.spi.log.CreationClaim
 import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.subscription.FailureClass
 import me.ahoo.wow.spi.tenant.TenantPolicy
-import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spi.wait.WaitContext
 import org.junit.jupiter.api.Test
@@ -254,7 +252,6 @@ class IntakeRelayedAuthorizationTest {
         return ClusterCodec.wire(
             type,
             command,
-            ReplyTo("desk", "DeskSaga.onAsked", ref.type.ref(ref.tenantId, "order-1"), 1),
             actingTenant = acting,
             target = target,
             relayed = marked,
@@ -270,9 +267,7 @@ class IntakeRelayedAuthorizationTest {
     private fun addItems(caller: Caller, tenant: String = "acme", target: TargetScope? = null, acting: String? = "acme") =
         wire("shop.cart.AddItems", AddItems(listOf("apple")), CART.ref(tenant, "alice"), caller, acting, target)
 
-    private fun refusals() = topics.messages(sourceTopics.receiptsOf("desk")).map {
-        CommandMessages.rejectedOf(EnvelopeCodec.decode(it.value)).error
-    }
+    private fun refusals() = signalled.mapNotNull { it.result.error }
 
     /**
      * What this node's authorizer refuses at its port it refuses here, with the denial's own code and words, as the
@@ -283,7 +278,7 @@ class IntakeRelayedAuthorizationTest {
         runBlocking {
             val intake = intake()
             val request = addItems(alice)
-            intake.execute(request, null)
+            intake.execute(request, waiting)
             refusals().single().let { it.code to it.message }.assert()
                 .isEqualTo(DENIAL.code to DENIAL.message)
             log.read(CART.ref("acme", "alice")).toList().assert().isEmpty()
@@ -449,16 +444,16 @@ class IntakeRelayedAuthorizationTest {
             steps.distinct().assert().containsExactly("authorized", "body", "validated", "store")
             // Refused by the caller admission (a target this node does not reserve): the authorizer is not asked.
             steps.clear()
-            intake.execute(addItems(alice, target = TargetScope.of(scope = Scope("(team)"))), null)
+            intake.execute(addItems(alice, target = TargetScope.of(scope = Scope("(team)"))), waiting)
             steps.assert().isEmpty()
             refusals().last().code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
             // Denied: no body, no validator, no store.
             allows = false
-            intake.execute(pack(alice, id = AggregateRef.UNASSIGNED), null)
+            intake.execute(pack(alice, id = AggregateRef.UNASSIGNED), waiting)
             steps.assert().containsExactly("authorized")
             // Denied, its body unreadable: the denial, not the body's error.
             val unreadable = addItems(alice).copyWith(body = JsonNodeFactory.instance.objectNode())
-            intake.execute(unreadable, null)
+            intake.execute(unreadable, waiting)
             refusals().last().code.assert().isEqualTo(DENIAL.code)
             asked.assert().hasSize(3)
         }
@@ -500,7 +495,7 @@ class IntakeRelayedAuthorizationTest {
      */
     @Test
     fun `a mounted command is unhandled before the authorizer is asked`(): Unit = runBlocking {
-        intake().execute(wire("shop.parcel.Ship", Ship("post"), parcel.ref("acme", "p-1"), alice), null)
+        intake().execute(wire("shop.parcel.Ship", Ship("post"), parcel.ref("acme", "p-1"), alice), waiting)
         refusals().single().let { it.code to it.message }.assert()
             .isEqualTo(FrameworkCodes.COMMAND_UNHANDLED to "shop.parcel has no command type shop.parcel.Ship.")
         asked.assert().isEmpty()
@@ -514,7 +509,7 @@ class IntakeRelayedAuthorizationTest {
     fun `an internal command is unhandled before the authorizer is asked`(): Unit = runBlocking {
         intake().execute(
             wire("shop.box.Seal", Seal("audit"), box.ref("acme", "b-1"), alice),
-            null,
+            waiting,
         )
         refusals().single().let { it.code to it.message }.assert()
             .isEqualTo(FrameworkCodes.COMMAND_UNHANDLED to "shop.box has no command type shop.box.Seal.")

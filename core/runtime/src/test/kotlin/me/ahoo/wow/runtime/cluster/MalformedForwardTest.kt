@@ -111,7 +111,8 @@ class MalformedForwardTest : ClusterTestCase() {
             }
 
             settlement.committed.assertRefused()
-            settlement.rejection!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+            settlement.failed.assert().isTrue()
+            settlement.rejection.assert().isNull()
             one.decided.assert().isEmpty()
             two.decided.assert().isEmpty()
         }

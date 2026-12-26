@@ -22,6 +22,8 @@ import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CommandType
+import me.ahoo.wow.kernel.FailureReasons
+import me.ahoo.wow.kernel.RefusedCommand
 import me.ahoo.wow.runtime.admission.CommandBodies
 import me.ahoo.wow.runtime.admission.CommandBody
 import me.ahoo.wow.runtime.admission.Decoded
@@ -29,6 +31,7 @@ import me.ahoo.wow.runtime.admission.Undecodable
 import me.ahoo.wow.runtime.admission.error
 import me.ahoo.wow.spi.json.CommandBodyJson
 import me.ahoo.wow.spi.json.WowJson
+import tools.jackson.core.JacksonException
 import tools.jackson.databind.DeserializationFeature
 import tools.jackson.databind.json.JsonMapper
 
@@ -147,20 +150,32 @@ object ClusterCodec {
     }
 
     /** [command], a command of [model], in its wire form. */
-    fun wire(model: AggregateModel<*>, command: Command<*>): CommandWire =
-        wire(model.commandType(command.body.javaClass).name, command)
+    fun wire(model: AggregateModel<*>, command: Command<*>): CommandWire {
+        val type = if (command.body is RefusedCommand) {
+            RefusedCommand.WIRE_TYPE
+        } else {
+            model.commandType(command.body.javaClass).name
+        }
+        return wire(type, command)
+    }
 
     /**
      * [command], a command of [model], in its wire form for inter-node forwarding: serializes the body directly to JSON
      * text with [CommandBodyJson.text] without constructing an intermediate `JsonNode` DOM tree.
      */
-    internal fun wireForForward(model: AggregateModel<*>, command: Command<*>): CommandWire =
-        CommandWire.fromRawText(
-            type = model.commandType(command.body.javaClass).name,
+    internal fun wireForForward(model: AggregateModel<*>, command: Command<*>): CommandWire {
+        val body = command.body
+        val (type, rawBodyText) = if (body is RefusedCommand) {
+            RefusedCommand.WIRE_TYPE to mapper.writeValueAsString(body)
+        } else {
+            model.commandType(body.javaClass).name to CommandBodyJson.text(body)
+        }
+        return CommandWire.fromRawText(
+            type = type,
             id = command.id,
             requestId = command.requestId,
             ref = command.ref,
-            rawBodyText = CommandBodyJson.text(command.body),
+            rawBodyText = rawBodyText,
             expectedVersion = command.expectedVersion,
             scope = command.scope,
             headers = command.headers,
@@ -170,6 +185,7 @@ object ClusterCodec {
             assigned = command.assigned,
             decidedAt = command.decidedAt,
         )
+    }
 
     /**
      * [command], of the command type named [type], in its wire form, with the [replyTo] of a rejection, sent for the
@@ -222,8 +238,28 @@ object ClusterCodec {
      * model has no command type of that name. One read of the tree: the reader differs from [mapper]'s in refusing an
      * unknown property, but for one that holds `null`.
      */
-    fun command(model: AggregateModel<*>, wire: CommandWire): WireCommand =
-        model.findCommandType(wire.type)?.let { command(it, wire) } ?: WireCommand.UnknownType
+    fun command(model: AggregateModel<*>, wire: CommandWire): WireCommand {
+        if (wire.type == RefusedCommand.WIRE_TYPE) {
+            return refusedCommand(wire)
+        }
+        return model.findCommandType(wire.type)?.let { command(it, wire) } ?: WireCommand.UnknownType
+    }
+
+    /** Reads a forwarded [RefusedCommand] leniently so newer fields are ignored across rolling upgrades. */
+    private fun refusedCommand(wire: CommandWire): WireCommand.Read {
+        val raw = wire.rawBytes()
+        val body = try {
+            if (raw != null) {
+                mapper.readValue(raw, RefusedCommand::class.java)
+            } else {
+                mapper.treeToValue(wire.body, RefusedCommand::class.java)
+            }
+        } catch (malformed: JacksonException) {
+            val message = "The body is not a ${RefusedCommand.WIRE_TYPE}: ${FailureReasons.DEFAULT.reasonOf(malformed)}"
+            return WireCommand.Malformed(ErrorInfo(FrameworkCodes.COMMAND_MALFORMED, message))
+        }
+        return built(wire, body)
+    }
 
     /**
      * The command [wire] holds, its body read as [type], the command type its name resolves to, by the rule [command]

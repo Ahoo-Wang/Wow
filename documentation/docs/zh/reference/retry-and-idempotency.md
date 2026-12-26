@@ -18,8 +18,8 @@ Wow 的前两项核心价值——**写**（同一 `Wow-Request-Id` 至多变更
 - **按命令类型比对，不比对命令体**：同一命令类型（或已知 `@Alias`）沿用同一请求 ID 重试时，无论请求体是否修改都会返回首次提交结果——修改后的命令必须使用**新的**请求 ID。将同一请求 ID 复用于不同的已知命令类型或同类型的另一聚合会被拒绝（`409 wow.command.request-id-reused`；MongoDB 上唯一性按分区生效）。若已提交的命令（或转换器输入）记录的是当前版本不认识的名字（例如滚动升级跨越 `@Alias` 改名），旧节点无法排除别名关系，会返回 `503 wow.command.unknown`（`retry: same-request`）而非终局拒绝，重试落到新节点后即可得到原提交结果。
 - **重复应答的可见性**：仅向在该次提交前有权访问该聚合的调用方（例如所有权转移前的原所有者）返回重复结果。同租户内其他所有者复用该请求 ID 时得到 `404 wow.aggregate.not-found`，不泄露任何聚合或提交信息。若同一租户内连“该请求 ID 是否存在”也不能被推断，请使用 `SecureRandom` 生成请求 ID，而非依赖默认 UUIDv7 / CosId。
 - **保留前缀**：调用方传入的请求 ID 不得使用 `wow:` 前缀（由框架保留给 Saga、定时器及派生请求）。
-- **重试时的过期校验**：准入会在 Bean Validation 拒绝前先查已提交的请求 ID（中继至对端上下文的命令和分片定时作业除外），因此已提交的命令在时间型约束过期后重试仍会返回原始重复结果。首次尝试的结果未定时（应答丢失后的五分钟内），由同一发送方在同一节点上重试，会按当初准入的内容重发该命令；超过这段时间、换到其他节点或节点重启后则会被拒绝，请继续保留请求 ID。Saga 通过 `context.call` 调用有多个副本的服务时也是如此：重试通常会到达另一个副本，在那里被拒绝后会触发 `@OnRejected`，而首次尝试仍可能提交。
-- **重试时格式已变**：服务自己发出的命令（Saga、定时器或 `context.call`）若已提交，即使当前版本已读不懂其请求体、ID 或命令类型，也返回原提交结果（`context.call` 先经授权；配了授权器且命令类型已删无法授权，或发送与已提交的命令名不同且任一侧为当前版本未知时，返回故障 `wow.command.unknown` 而非拒绝；不覆盖在途尝试、节点间转发接收方拒收，以及转换器增删或输入类型已删）；调用方的格式错误请求直接拒绝，不查询。
+- **重试时的过期校验**：对于携带 `Wow-Request-Id` 的外部请求，准入会在 Bean Validation 拒绝前先查已提交的请求 ID（中继至对端上下文的命令和分片定时作业除外），因此已提交的命令在时间型约束过期后重试仍返回原始重复结果；首次尝试仍在途时，外部重试在 `ACCEPTED` 阶段返回 `400`（客户端按未结算继续保留同一 `Wow-Request-Id` 重试）。对于服务自己发出的命令（Saga、定时器、命令入口及已授权的自身 `context.call`），可定位到聚合的校验拒绝会作为拒绝探针送进目标聚合车道，由内核在任意在途尝试之后于 `COMMITTED` 阶段证伪（或对无 ID 创建原子作废），绝不让 `@OnRejected` 误判。
+- **重试时格式已变**：服务自己发出的命令（Saga、定时器、无调用方的命令入口记录或已授权的自身 `context.call`）若因格式被拒（请求体不可读、ID 超长、租户冲突或命令类型已删），同样送进目标聚合车道在 `COMMITTED` 阶段证伪或返回原提交（无法定位聚合、被授权器拒绝，或配了授权器且命令类型已删时，留在 `ACCEPTED` 或失败为 `wow.command.unknown`，由 Saga 按预算重试后停放而不触发 `@OnRejected`；发送与已提交的命令名不同且任一侧为当前版本未知时亦失败为 `wow.command.unknown`；不覆盖转换器增删或输入类型已删）。调用方的格式错误请求直接在 `ACCEPTED` 拒绝，不查询。
 
 ## 未知结果与重试结算规则 {#unknown-outcomes-and-retry-settlement}
 
@@ -71,9 +71,9 @@ TypeScript 客户端（`@ahoo-wang/wow-client`）中的 `mayHaveCommitted(error)
 | --- | --- | --- |
 | **HTTP 调用方** | 调用方（无命令主题且仅等待 `accepted` 时为节点） | 调用方等待超过 `accepted` 时，服务端永不代重试 HTTP 请求——遇到 `409 wow.command.contended`、`429`、`503`、`504` 及非 Wow 网关 5xx 时用同一个 `Wow-Request-Id` 重试。无 Kafka 命令主题且在 `accepted` 已答复 `202` 时，运行中的节点会在最多 60 s 内用同一个请求 ID 重试非不可恢复的失败（绝不重试拒绝；200 ms → 5 s 抖动退避，最多 1,024 个并发，退避期间不占用 lane），并把仍未恢复的以 `skipOnly` 停放在 `wow.commands.accepted` 下。 |
 | **Kotlin `CommandClient` / `WowClient`** | 客户端 | 自动重试 `409 wow.command.contended`、`429` 与 `503`（`504 wow.wait.timeout`、`504 wow.command.decide-timeout` 与非 Wow 5xx 交由调用方决定）：**5 次尝试**，200 ms 起翻倍，遵循 ≤ 5 s 的 `Retry-After`（`wow.peer.retry.*`）。连接失败或节点处于关闭/启动/待命状态时自动切换其他对端节点且不消耗重试次数。 |
-| **Saga 派生命令** | 订阅 | 请求 ID 由 `(subscription, source ref@version, eventIndex, target, commandType, businessKey)` 确定性算出。拒绝路由至 `@OnRejected`（未处理则停放源聚合）；技术失败消耗处理器 `@Retry` 预算后停放；目标繁忙触发背压。 |
-| **定时命令** | 定时器循环 | 请求 ID 为 `wow:timer#slot`。拒绝即结案（不重试、不触发 `@OnRejected`）。技术失败（及旧节点读不懂的 cron 规则）从 1 s 翻倍至 5 min 重试 **10 次**（`wow.timers.max-attempts`），耗尽后停放在 `wow.timers.sends`。目标繁忙每 1 s 重试一次，最多连续 20 次不消耗尝试次数。 |
-| **Kafka 命令入口** | 订阅 | 重复命令返回原提交；拒绝返回回执（不重试、不停放）；技术失败消耗订阅重试预算后将该目标聚合停放在对应 offset，阻塞该聚合后续命令；目标繁忙触发背压。 |
+| **Saga 派生命令** | 订阅 | 请求 ID 由 `(subscription, source ref@version, eventIndex, target, commandType, businessKey)` 确定性算出。已证伪拒绝（`COMMITTED`/`HANDLED` 或 `wow.command.request-voided`）路由至 `@OnRejected`（未处理则停放源聚合）；未证伪的准入拒绝（`ACCEPTED`）按 `wow.command.unknown` 消耗处理器 `@Retry` 预算后停放；目标繁忙触发背压。 |
+| **定时命令** | 定时器循环 | 请求 ID 为 `wow:timer#slot`。已证伪拒绝即结案（不重试、不触发 `@OnRejected`）。未证伪准入拒绝与技术失败（及旧节点读不懂的 cron 规则）从 1 s 翻倍至 5 min 重试 **10 次**（`wow.timers.max-attempts`），耗尽后停放在 `wow.timers.sends`。目标繁忙每 1 s 重试一次，最多连续 20 次不消耗尝试次数。 |
+| **Kafka 命令入口** | 订阅 | 重复命令返回原提交；已证伪拒绝返回回执（不重试、不停放）；带 `replyTo` 的未证伪拒绝与技术失败消耗订阅重试预算后将该目标聚合停放在对应 offset，阻塞该聚合后续命令；目标繁忙触发背压。 |
 
 ## Saga 确定性请求 ID 规则 {#deterministic-saga-request-ids}
 

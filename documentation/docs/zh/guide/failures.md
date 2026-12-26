@@ -18,7 +18,7 @@ outline: deep
 4. **人工重试或跳过：** 运维人员修复根因后，在 [Ops 控制台](../operate/ops-console)选择**重试**（从停滞版本起按序重放）或**跳过**（越过被阻塞的事件继续处理后续事件）。
 
 ::: tip 业务拒绝不是异常崩溃
-Saga 派生命令被拒（或 `context.call` 未捕获的 `CommandRejectedException`）绝不重试，而是直接路由到 `@OnRejected`（[处理业务拒绝](./sagas#handle-a-rejection)）；若未声明处理函数，则立即停放源聚合。在投影或反应器中，`CommandRejectedException` 按普通处理失败重试并停放。
+Saga 派生命令的已证伪拒绝（位于 `COMMITTED`/`HANDLED` 阶段，或 `wow.command.request-voided`，含 `context.call` 未捕获的 `CommandRejectedException`）绝不重试，而是直接路由到 `@OnRejected`（[处理业务拒绝](./sagas#handle-a-rejection)）；若未声明处理函数，则立即停放源聚合。停留在 `ACCEPTED` 的未证伪准入拒绝（如权限拒绝或无法定位聚合）按 `wow.command.unknown` 在预算内重试后停放，防止 `@OnRejected` 误撤销在途或已提交的尝试。在投影或反应器中，`CommandRejectedException` 按普通处理失败重试并停放。
 :::
 
 ## 为处理函数配置专属预算 {#give-a-handler-its-own-budget}

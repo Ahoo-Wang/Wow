@@ -25,6 +25,7 @@ import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.WritePolicies
@@ -70,11 +71,17 @@ class CallRetriesTest : CommandGatewayFixtures() {
 
     private fun gateway(model: AggregateModel<*>, authorizer: CommandAuthorizer? = null) = CommandGateway(
         ModelRegistry(listOf(model)),
-        mapOf(CONTEXT to coordinator),
+        mapOf(CONTEXT to coordinator(executor = me.ahoo.wow.runtime.Executor(Kernel(reads)))),
         authorizer = authorizer,
         committed = CommittedRequests.of(reads),
         policies = WritePolicies.NONE,
     )
+
+    private fun CommandResult.assertProvenRefusal(code: String) {
+        status.assert().describedAs(toString()).isEqualTo(CommandResult.Status.REJECTED)
+        hop.stage.assert().isEqualTo(Stage.COMMITTED)
+        error!!.code.assert().isEqualTo(code)
+    }
 
     private val service = Caller(subject = "service:basket", service = true)
 
@@ -184,9 +191,9 @@ class CallRetriesTest : CommandGatewayFixtures() {
             val ref = owned.type.ref(TENANT, owner)
             val call = call(scope = Scope(owner))
             val gateway = gateway(owned, authorizer)
-            // Uncommitted: refused as malformed after lookup.
+            // Uncommitted: refused as malformed at COMMITTED after proving in lane.
             gateway.execute(called(aggregateId = null, requestId = "r-owned-new", call = call))
-                .assertRefused(FrameworkCodes.COMMAND_MALFORMED)
+                .assertProvenRefusal(FrameworkCodes.COMMAND_MALFORMED)
 
             // Committed under an earlier release that accepted the owner id.
             Kernel(log).execute(
@@ -229,6 +236,8 @@ class CallRetriesTest : CommandGatewayFixtures() {
     fun `a call the authorizer denies stays refused, and has nothing looked up`(): Unit = runBlocking {
         val gateway = gateway(model, authorizer)
         gateway.execute(called())
+        reads.inPartition.clear()
+        reads.acrossType.clear()
         denied = "cart-1"
         gateway.execute(called(body = "[]")).assertRefused("shop.closed")
         // Refused before the authorizer is asked: it is, before the log is.
@@ -241,9 +250,9 @@ class CallRetriesTest : CommandGatewayFixtures() {
         val gateway = gateway(model, authorizer)
         val first = gateway.execute(called())
         gateway.execute(called().copyWith(expectedVersion = -1)).assertCommitted(first)
-        // Its id is too long by now: the first attempt committed under it.
+        // Its id is too long by now: the first attempt committed under it; uncommitted is proven at COMMITTED.
         val long = "r".repeat(300)
-        gateway.execute(called(requestId = long)).assertRefused(FrameworkCodes.COMMAND_MALFORMED)
+        gateway.execute(called(requestId = long)).assertProvenRefusal(FrameworkCodes.COMMAND_MALFORMED)
         reads.lookups.assert().contains(long)
     }
 
@@ -254,11 +263,14 @@ class CallRetriesTest : CommandGatewayFixtures() {
             val first = gateway(shelf()).execute(stock)
             gateway(shelf(dropped = true)).execute(stock).assertCommitted(first)
 
+            // With an authorizer, a dropped type stays REJECTED at ACCEPTED with zero lookups (saga treats as unknown).
+            reads.inPartition.clear()
+            reads.acrossType.clear()
             val unknown = gateway(shelf(dropped = true), authorizer).execute(stock)
-            unknown.status.assert().isEqualTo(CommandResult.Status.FAILED)
-            unknown.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
-            gateway(shelf(dropped = true), authorizer).execute(called("Stock", "{}", null, "r-unused"))
-                .assertRefused(FrameworkCodes.COMMAND_UNHANDLED)
+            val unused = gateway(shelf(dropped = true), authorizer).execute(called("Stock", "{}", null, "r-unused"))
+            unknown.assertRefused(FrameworkCodes.COMMAND_UNHANDLED)
+            unknown.error.assert().isEqualTo(unused.error)
+            reads.lookups.assert().isEmpty()
         }
 
     @Test
@@ -283,37 +295,38 @@ class CallRetriesTest : CommandGatewayFixtures() {
         // Mirror: Release 1 committed AddItem; Release 2 sends unknown future name FutureItem to Release 1.
         val r1Commit = gateway(model).execute(called("AddItem", """{"sku":"apple"}""", "cart-1", "r-mirror"))
         r1Commit.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
-        // Authorizer denies recorded AddItem on cart-1 -> keeps exact form refusal (unhandled), no disclosure!
+        // With an authorizer, unknown FutureItem stays REJECTED at ACCEPTED with zero lookups (saga treats as unknown).
         var denyCommand: String? = "AddItem"
         val commandAuth = CommandAuthorizer { _, action ->
             asked += action
             if (action.type.name.endsWith(".$denyCommand") || action.ref.id == denied) DENIAL else Authorization.Allowed
         }
         val mirrorGateway = gateway(model, commandAuth)
+        reads.inPartition.clear()
+        reads.acrossType.clear()
         val mirrorDenied = mirrorGateway.execute(called("FutureItem", "{}", "cart-1", "r-mirror"))
         val mirrorUnused = mirrorGateway.execute(called("FutureItem", "{}", "cart-1", "r-mirror-unused"))
         mirrorDenied.assertRefused(FrameworkCodes.COMMAND_UNHANDLED)
         mirrorDenied.error.assert().isEqualTo(mirrorUnused.error)
+        reads.lookups.assert().isEmpty()
 
-        // Authorizer allows recorded AddItem on cart-1 -> FAILED wow.command.unknown (checked on recorded type & creation).
-        denyCommand = null
-        asked.clear()
-        val mirrorAllowed = mirrorGateway.execute(called("FutureItem", "{}", "cart-1", "r-mirror"))
+        // Without an authorizer, unknown FutureItem reaches the lane and yields FAILED wow.command.unknown.
+        val mirrorAllowed = gateway(model).execute(called("FutureItem", "{}", "cart-1", "r-mirror"))
         mirrorAllowed.status.assert().isEqualTo(CommandResult.Status.FAILED)
         mirrorAllowed.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
-        asked.single().type.name.assert().isEqualTo("${model.type}.AddItem")
-        asked.single().creation.assert().isEqualTo(Creation.ALLOWED)
-        asked.single().ref.assert().isEqualTo(first.ref.type.ref(TENANT, "cart-1"))
     }
 
     @Test
     fun `a call whose request is another command's, voided, or cannot be looked up`(): Unit = runBlocking {
         val gateway = gateway(model)
         gateway.execute(called())
-        gateway.execute(called("OpenCart", "[]")).assertRefused(FrameworkCodes.COMMAND_MALFORMED)
-        gateway.execute(called(body = "[]", aggregateId = "cart-2")).assertRefused(FrameworkCodes.COMMAND_MALFORMED)
+        gateway.execute(called("OpenCart", "[]")).assertProvenRefusal(FrameworkCodes.COMMAND_MALFORMED)
+        gateway.execute(
+            called(body = "[]", aggregateId = "cart-2")
+        ).assertProvenRefusal(FrameworkCodes.COMMAND_MALFORMED)
         log.voidRequest(model.type.ref(TENANT, "cart-1"), "r-void")
-        gateway.execute(called(body = "[]", requestId = "r-void")).assertRefused(FrameworkCodes.COMMAND_REQUEST_VOIDED)
+        // A void proves the original refusal at COMMITTED so @OnRejected(codes) keeps matching.
+        gateway.execute(called(body = "[]", requestId = "r-void")).assertProvenRefusal(FrameworkCodes.COMMAND_MALFORMED)
         reads.unavailable = true
         val failed = gateway.execute(called(body = "[]"))
         failed.status.assert().isEqualTo(CommandResult.Status.FAILED)
@@ -338,6 +351,8 @@ class CallRetriesTest : CommandGatewayFixtures() {
     fun `a caller's request, or one that is no service's call, has nothing looked up`(): Unit = runBlocking {
         val gateway = gateway(model, authorizer)
         gateway.execute(called())
+        reads.inPartition.clear()
+        reads.acrossType.clear()
         val vouched = call(request = CallRequest())
         listOf(
             request(body = "[]", requestId = "r-1"),
@@ -347,11 +362,25 @@ class CallRetriesTest : CommandGatewayFixtures() {
             called("Gone", caller = alice),
             called("Gone", target = TargetScope(TENANT)),
         ).forEach { gateway.execute(it).status.assert().isEqualTo(CommandResult.Status.REJECTED) }
-        // Unfindable ids (NUL and lone surrogate) are refused without touching the store.
+        // Unfindable ids (NUL and lone surrogate) are proven refused at COMMITTED without touching the store.
         listOf("r-\u0000", "r-\uD800").forEach { badId ->
-            gateway.execute(called(body = "[]", requestId = badId)).assertRefused(FrameworkCodes.COMMAND_MALFORMED)
+            gateway.execute(called(body = "[]", requestId = badId))
+                .assertProvenRefusal(FrameworkCodes.COMMAND_MALFORMED)
         }
+        // Unfindable id on a validator-refused own call is also proven refused via RefusalProofs.admit without store lookup.
+        val validating = gateway(
+            validators = listOf(RefusingLater(AddItem::class.java, taken = 0)),
+            committed = CommittedRequests.of(reads),
+        )
+        validating.execute(called(requestId = "r-val-\u0000"))
+            .assertProvenRefusal(FrameworkCodes.COMMAND_INVALID)
         reads.lookups.assert().isEmpty()
+
+        // Voided unlocatable own call: without authorizer returns request-voided; with authorizer stays ACCEPTED malformed.
+        log.voidRequest(model.type.ref(TENANT, "cart-void"), "r-unloc-void")
+        val unlocatable = called("Checkout", "[]", aggregateId = null, requestId = "r-unloc-void")
+        gateway(model).execute(unlocatable).assertRefused(FrameworkCodes.COMMAND_REQUEST_VOIDED)
+        gateway(model, authorizer).execute(unlocatable).assertRefused(FrameworkCodes.COMMAND_MALFORMED)
     }
 
     private companion object {

@@ -18,10 +18,11 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CallerAdmission
 import me.ahoo.wow.kernel.CommandType
-import me.ahoo.wow.kernel.RetryCheckUnknownException
+import me.ahoo.wow.kernel.RefusedCommand
 import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.runtime.admission.CommandGateway.Companion.UNADDRESSED
 import me.ahoo.wow.runtime.wait.WaitCoordinator
@@ -37,22 +38,19 @@ internal fun AggregateModel<*>.commandNamed(name: String): CommandType? =
         ?: findMountedCommandType("$type.$name")
 
 /**
- * The commit of a service's own call (a saga's `context.call`, [ServerCommandRequest.derived]) that [CommandGateway]
- * refuses for its form ([Facts.form], #11059): a body it no longer reads, an id too long by now, a command type it no
- * longer has. The first attempt may have committed before a release changed that, its answer lost: refused, the calling
- * saga's `@OnRejected` handler would undo what stands. The request of a caller, at a port or made for it by a service
- * ([ServerCommandRequest.vouched]), is looked up nowhere, and learns nothing by it.
+ * Proves form refusals ([Facts.form]) of a service's own call (`context.call`, [ServerCommandRequest.derived]) through
+ * the aggregate's lane (#11185, #11059) once authorized. A caller's request — its own or one a service vouches for
+ * ([ServerCommandRequest.vouched]) — is untouched and learns nothing.
  *
- * It is told of the commit only when it passes what the first attempt did before its body was read: the call is a
- * service's, its caller is admitted ([CallerAdmission.admit]), and [authorizer] allows the command on its aggregate. It
- * is asked first what step 3 asks, unless it was; where the aggregate is not known without the commit (`@AggregateId`
- * in an unread body, a non-creating command naming no aggregate, or an owner-id aggregate with no owner), it is asked
- * about the one that committed once that is found and before anything is told of it. A denial keeps the refusal of the
- * form, word for word. A command type the node does not have cannot be authorized: with an authorizer, the outcome of
- * one that committed is unknown.
- *
- * A type a transformer takes is [TransformedRetries]' alone, by the input its commit records (adding or dropping a
- * transformer, or dropping its input type, is not matched here). In-flight attempts not yet committed are not looked up.
+ * - Where the target lane is known (named aggregate, owner-id aggregate with owner, or readable id-less creation) and
+ *   [authorizer] allows the command (or the type is dropped and no authorizer is configured), the refusal is routed
+ *   through [RefusalProofs] as a [RefusedCommand] so the kernel proves it at `COMMITTED` (or returns an earlier commit).
+ * - Where the aggregate cannot be located before lookup (`@AggregateId` in an unread body, non-creating command naming
+ *   none, owner-id without owner, or dropped type without an id), an existing commit is checked and authorized on
+ *   `held.ref` before routing to its lane; if nothing is found, the refusal stays at `ACCEPTED`, which the calling saga
+ *   reads as unknown rather than final.
+ * - Any authorizer denial, or a dropped command type when an authorizer is configured, stays at `ACCEPTED` with zero
+ *   log lookups, so nothing leaks and the calling saga retries instead of running `@OnRejected`.
  */
 internal class CallRetries(
     private val registry: ModelRegistry,
@@ -63,15 +61,36 @@ internal class CallRetries(
     private val committed: CommittedRequests,
     private val coordinators: Map<String, WaitCoordinator>,
     private val transformedRetries: TransformedRetries,
+    private val refusalProofs: RefusalProofs,
 ) {
-    /** How [request] ends when [refusal] refuses its form and its request committed or was voided; null when it stands. */
+    /** How [request] ends when [refusal] refuses its form; null when the refusal stays at `ACCEPTED`. */
     suspend fun of(request: ServerCommandRequest, facts: Facts, refusal: Admission): Admission? {
         if (refusal !is Admission.Refused || !refusal.form) return null
+        val error = refusal.result.error ?: return null
         val asked = askedOf(request, facts) ?: return null
         val type = asked.type
-        // Whom the authorizer refuses learns nothing, and nothing is looked up, where it can be asked before.
+        if (type == null && authorizer !== CommandAuthorizer.ALLOW_ALL) return null
         if (type != null && !asked.unread && !allows(asked, type, asked.ref)) return null
-        return if (type != null && type.name in transformed) ofTransformed(asked, type) else ofCommitted(asked)
+        if (type != null && type.name in transformed) return ofTransformed(asked, type)
+        return if (asked.unread) ofUnread(asked, error) else proveInLane(asked, error)
+    }
+
+    /** Routes a locatable own-call refusal through [RefusalProofs] into its aggregate's lane. */
+    private suspend fun proveInLane(asked: Asked, error: ErrorInfo): Admission {
+        val coordinator = coordinators.getValue(asked.model.type.context)
+        val draft = asked.draftCommand(coordinator)
+        val sent = asked.sentName()
+        return when (val proof = refusalProofs.prove(asked.model, sent, draft, error, asked.creation)) {
+            is RefusalProof.Routed -> {
+                asked.facts.ref = proof.command.ref
+                Admission.Admitted(asked.model, proof.command, null, asked.call)
+            }
+
+            is RefusalProof.Known -> {
+                asked.facts.ref = proof.command.ref
+                Admission.Admitted(asked.model, proof.command, null, asked.call, known = proof.known)
+            }
+        }
     }
 
     /** [request], a service's own call its caller is admitted for, as steps 1 and 2 decide it; null for any other. */
@@ -90,23 +109,28 @@ internal class CallRetries(
             called = true,
             acting = call.actingTenant,
         ) as? CallerAdmission ?: return null
-        return Asked(request, call, facts, model, origin).takeIf { findable(it.ref, facts.requestId) }
+        return Asked(request, call, facts, model, origin)
     }
 
     /** What [asked], of a [type] a transformer takes, committed as, by the input the commit records. */
     private suspend fun ofTransformed(asked: Asked, type: CommandType): Admission? {
+        if (!findable(asked.ref, asked.facts.requestId)) return null
         if (asked.unread && !allows(asked, type, asked.ref)) return null
         val (request, facts, origin) = Triple(asked.request, asked.facts, asked.origin)
-        // Allowed just now, or at step 3.
         facts.ref = asked.ref
         val headers = AdmissionIdentity.headersOf(request, origin)
         val input = TransformerRequest(request, facts, type, Unit, headers, request.caller, origin)
         return transformedRetries.ofRejected(input) as Admission?
     }
 
-    /** What [asked] committed as, looked up where its aggregate is, or across the type when the request names none. */
-    private suspend fun ofCommitted(asked: Asked): Admission? {
+    /**
+     * What an unlocatable [asked] committed as: checks if an earlier attempt already committed, authorizes on
+     * `held.ref`, and routes to its lane so the kernel settles it; otherwise returns null so it stays at `ACCEPTED`
+     * (treated as unknown by the calling saga).
+     */
+    private suspend fun ofUnread(asked: Asked, error: ErrorInfo): Admission? {
         val (ref, facts) = asked.ref to asked.facts
+        if (!findable(ref, facts.requestId)) return null
         val held = findOrUnknown {
             if (ref.isAssigned) {
                 committed.find(ref, facts.requestId)
@@ -116,29 +140,25 @@ internal class CallRetries(
         }
         return when (held) {
             null -> null
-            RequestLookup.Voided -> CreationIds.voided(facts.requestId).let { facts.refuse(it.code, it.message) }
-            is EventStreamRecord -> answer(asked, held)
+            RequestLookup.Voided -> if (authorizer === CommandAuthorizer.ALLOW_ALL) {
+                CreationIds.voided(facts.requestId).let { facts.refuse(it.code, it.message) }
+            } else {
+                null
+            }
+
+            is EventStreamRecord -> answerCommitted(asked, held, error)
         }
     }
 
-    /** [asked] answered by [held], when the kernel would and its sender may be told of it; null else. */
-    private suspend fun answer(asked: Asked, held: EventStreamRecord): Admission? {
-        val (type, name) = asked.type to asked.request.command
-        if (type != null && asked.unread && !allows(asked, type, held.ref)) return null
-        if (type == null) {
-            val committed = asked.model.knownCommandType(held.commandType)
-            if (committed != null && !allows(asked, committed, held.ref)) return null
-        }
+    /** Routes [asked] to [held]'s lane once authorized on [held]'s aggregate; null if denied. */
+    private suspend fun answerCommitted(asked: Asked, held: EventStreamRecord, error: ErrorInfo): Admission? {
+        val type = asked.type
+        if (type != null && !allows(asked, type, held.ref)) return null
         val coordinator = coordinators.getValue(held.ref.type.context)
-        val sent = type?.name ?: if ('.' in name) name else "${asked.model.type}.$name"
-        val retry = coordinator.unreadRetryOf(asked.model, sent, asked.unreadCommand(coordinator), held)
-            ?: return null
-        if (type == null && authorizer !== CommandAuthorizer.ALLOW_ALL) {
-            val gone = "${held.ref.type} has no command $name, which committed: nobody can authorize its retry."
-            throw RetryCheckUnknownException(IllegalStateException(gone))
-        }
+        val body = RefusedCommand(asked.sentName(), error)
+        val command = asked.draftCommand(coordinator).asRefused(held.ref, body)
         asked.facts.ref = held.ref
-        return Admission.Admitted(asked.model, retry.command, null, asked.call, known = retry.known)
+        return Admission.Admitted(asked.model, command, null, asked.call)
     }
 
     /** Whether [authorizer] allows [asked]'s command, of [type], on [ref], unless it was asked just that (step 3). */
@@ -179,8 +199,11 @@ internal class CallRetries(
                 model.idSource == AggregateIdSource.OWNER
             )
 
+        fun sentName(): String =
+            type?.name ?: if ('.' in request.command) request.command else "${model.type}.${request.command}"
+
         /** The command it is, without its body and what a command's build may refuse. */
-        fun unreadCommand(coordinator: WaitCoordinator): Command<Unit> = Command(
+        fun draftCommand(coordinator: WaitCoordinator): Command<Unit> = Command(
             id = facts.commandId,
             requestId = facts.requestId,
             ref = ref,

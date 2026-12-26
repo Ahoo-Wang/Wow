@@ -149,21 +149,21 @@ class TimerAdmissionTest {
         }
 
     @Test
-    fun `a command to an aggregate whose id is its owner's takes the owner's, and is rejected without one`(): Unit =
-        runBlocking {
-            firer.fire(timer(wallet.type.unassigned(TENANT))).assert().isEqualTo(TimerOutcomes.REJECTED)
-            firer.fire(timer(wallet.type.unassigned(TENANT), slot = 2).copyWith(scope = Scope("alice")))
-                .assert().isEqualTo(TimerOutcomes.COMMITTED)
-            log.read(wallet.type.ref(TENANT, "alice")).toList().size.assert().isEqualTo(1)
-        }
+    fun `a command to an aggregate whose id is its owner's takes the owner's, and fails as unproven without one`():
+        Unit = runBlocking {
+        runCatching { firer.fire(timer(wallet.type.unassigned(TENANT))) }.exceptionOrNull()
+            .assert().isInstanceOf(me.ahoo.wow.runtime.admission.UnprovenRefusalException::class.java)
+        firer.fire(timer(wallet.type.unassigned(TENANT), slot = 2).copyWith(scope = Scope("alice")))
+            .assert().isEqualTo(TimerOutcomes.COMMITTED)
+        log.read(wallet.type.ref(TENANT, "alice")).toList().size.assert().isEqualTo(1)
+    }
 
     @Test
-    fun `a command that names no aggregate and creates none is rejected, as the gateway refuses it`(): Unit =
+    fun `a command that names no aggregate and creates none fails as unproven (#11185)`(): Unit =
         runBlocking {
-            // #7494: it cannot be given an id. Before, admission's assignment threw, and the timer parked after its
-            // retries.
             val removing = timer(CART.unassigned(TENANT)).copyWith(commandType = "$CART.RemoveItems")
-            firer.fire(removing).assert().isEqualTo(TimerOutcomes.REJECTED)
+            runCatching { firer.fire(removing) }.exceptionOrNull()
+                .assert().isInstanceOf(me.ahoo.wow.runtime.admission.UnprovenRefusalException::class.java)
             log.findByRequestId(CART, SHARED, removing.requestId).assert().isNull()
         }
 

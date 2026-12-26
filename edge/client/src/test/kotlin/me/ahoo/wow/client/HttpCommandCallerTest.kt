@@ -157,7 +157,7 @@ class HttpCommandCallerTest {
             val result = caller().call(call)
             result.status.assert().describedAs(id).isEqualTo(CommandResult.Status.REJECTED)
             result.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
-            result.hop.assert().isEqualTo(Hop.accepted("mail"))
+            result.hop.assert().isEqualTo(Hop.committed("mail"))
             result.function.assert().isEqualTo(FunctionInfo(FunctionKind.COMMAND, "mail", "box", "DeliverItems"))
             listOf(result.commandId, result.requestId).assert().containsExactly("c-1", "r-1")
             result.ref.assert().isEqualTo(call.command.ref)

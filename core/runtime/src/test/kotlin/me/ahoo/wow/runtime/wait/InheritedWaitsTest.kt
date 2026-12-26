@@ -152,7 +152,7 @@ class InheritedWaitsTest {
     }
 
     @Test
-    fun `a derived command its owner refused, unread, is signalled at the ACCEPTED the owner answered (#10749)`(): Unit =
+    fun `a derived command its owner refused, unread, is treated as failed and not signalled as final (#11185)`(): Unit =
         runBlocking {
             val refused = ClusterCodec.wire(model, command)
                 .refused(ErrorInfo(FrameworkCodes.COMMAND_MALFORMED, "The body is not a shop.order.Place."), 0L)
@@ -167,8 +167,10 @@ class InheritedWaitsTest {
                 Observer.NONE,
                 executions,
             )
-            waits.forward(model, command, waitFor(Hop.committed("shop")))
-            signalled.single().hop.assert().isEqualTo(Hop.accepted("shop"))
+            val settlement = waits.forward(model, command, waitFor(Hop.committed("shop")))
+            settlement.failed.assert().isTrue()
+            settlement.rejection.assert().isNull()
+            signalled.assert().isEmpty()
         }
 
     @Test

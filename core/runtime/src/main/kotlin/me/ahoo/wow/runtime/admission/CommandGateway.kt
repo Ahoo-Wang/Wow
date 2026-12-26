@@ -139,9 +139,8 @@ import kotlin.time.Duration
  *    that may have been sent before is looked up in [committed] once its transformer answered: one that committed is
  *    answered by that commit, whatever its transformer makes of it now (#10876, [TransformedRetries]).
  * 6. Validate the [CommandCandidate] with [validators]: their violations, together, are [FrameworkCodes.COMMAND_INVALID].
- *    A request that may have been sent before, under the request id it names, is looked up in [committed] first: one that
- *    committed, which the kernel would answer as its duplicate, is no refused command but that commit's retry, and goes
- *    on to be answered by it (#10852, [RefusedRetries]); one still in flight goes on as it was admitted (#11058).
+ *    For an external request that may have been sent before, [committed] is looked up first (#10852, [RefusedRetries]).
+ *    For a service's own call, the refusal is proven inside the aggregate's lane ([RefusalProofs], #11185).
  * 7. Give a creation that names no aggregate its id: the id of the aggregate its request id already created in
  *    [committed], within the caller's scope, else a new one from [ids]' generator of the aggregate type, so a retry
  *    keeps it ([CreationIds]). Admission reads a store for a request here and in steps 5 and 6 alone, each at most once
@@ -151,13 +150,10 @@ import kotlin.time.Duration
  *    [default timeout][me.ahoo.wow.runtime.wait.WaitOptions.defaultTimeout] ([defaultWaitTimeout]) when it names none;
  *    its timeout capped by the coordinator's [maximum][me.ahoo.wow.runtime.wait.WaitOptions.maxTimeout].
  *
- * A service's own call (a saga's `context.call`) that its form refuses, in steps 1, 2 and 4, is looked up in [committed]
- * once it is authorized: one that committed is answered by that commit ([CallRetries], #11059). A caller's is not.
- *
- * The coordinator then checks the plan, routes the command and waits for it; deduplication by request id and the
- * check that an existing aggregate belongs to the command's scope are the kernel's.
- *
- * The transformers are checked when the gateway is built ([Transformations]).
+ * A service's own call (a saga's `context.call`) refused for its form in steps 1, 2 and 4 is proven in the aggregate's
+ * lane once authorized ([CallRetries], #11059, #11185); a caller's is refused at ACCEPTED with zero lookups.
+ * The coordinator then checks the plan, routes and waits; deduplication and scope checks are the kernel's.
+ * Transformers are checked on construction ([Transformations]).
  *
  * A refusal is a result at ACCEPTED, REJECTED with its code, and the only result the flow emits. Until the command
  * is built, it names the facts decided so far; its ref names the aggregate id [UNADDRESSED] when none was decided.
@@ -227,6 +223,7 @@ class CommandGateway @InternalWowApi constructor(
 
     private val creations = CreationIds(ids, committed)
     private val refusedRetries = RefusedRetries(creations)
+    private val refusalProofs = RefusalProofs(creations)
 
     /** How a body is read as its command type. */
     private val bodies = CommandBodies(mapper)
@@ -244,10 +241,10 @@ class CommandGateway @InternalWowApi constructor(
     private val transformations =
         Transformations(registry, transformers, tenants, this.authorizer, policies, transformedRetries)
 
-    /** What a service's own call refused for its form is, when its request was used before. */
-    private val callRetries = transformations.transformers.keys.let {
-        CallRetries(registry, it, tenants, this.authorizer, policies, committed, this.coordinators, transformedRetries)
-    }
+    private val callRetries = CallRetries(
+        registry, transformations.transformers.keys, tenants, this.authorizer, policies, committed,
+        this.coordinators, transformedRetries, refusalProofs,
+    )
 
     /** Whether the node admits commands now, by its state; the node's lifecycle opens it once the node can join. */
     internal val gate = NodeGate(started)
@@ -652,9 +649,10 @@ class CommandGateway @InternalWowApi constructor(
         if (violations.isNotEmpty()) {
             val invalid = "${command.type.name} is invalid."
             val refused = facts.refuse(FrameworkCodes.COMMAND_INVALID, invalid, violations = violations)
-            // A new request id was never used, a sharded job's request commits under its shards' ids alone, and a
-            // commit withheld from the caller is not told here either.
             if (!facts.sentBefore || sharded != null || facts.withheld) return refused
+            if (request.derived) {
+                return refusalProofs.admit(command.model, command.type, drafted, refused.result.error!!, facts, call)
+            }
             return when (val retry = refusedRetries.of(command.model, drafted, coordinator)) {
                 null -> refused
                 is RefusedRetry.Voided -> facts.refuse(retry.error.code, retry.error.message)

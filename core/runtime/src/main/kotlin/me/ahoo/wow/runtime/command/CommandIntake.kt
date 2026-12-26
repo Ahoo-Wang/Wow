@@ -28,11 +28,13 @@ import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.CommandType
+import me.ahoo.wow.kernel.RefusedCommand
 import me.ahoo.wow.kernel.StartFrom
 import me.ahoo.wow.runtime.InFlightLimit
+import me.ahoo.wow.runtime.admission.AdmittedCommand
 import me.ahoo.wow.runtime.admission.AuthorizerFailedException
 import me.ahoo.wow.runtime.admission.ServiceCommandAdmission
-import me.ahoo.wow.runtime.admission.UnreadRetry
+import me.ahoo.wow.runtime.admission.UnprovenRefusalException
 import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.CommandWire
 import me.ahoo.wow.runtime.cluster.WireCommand
@@ -242,12 +244,34 @@ class CommandIntake internal constructor(
         }
         val relayed = admission.asItsCallers(model, received, wire.target, wire.actingTenant)
         // For the tenant its sender sent it for: without one, the tenant its ref names counts.
-        val command = admission.admit(model, relayed, wire.actingTenant, coordinator, lookUpForm = !wire.relayed) {
-            return refuse(wire, wait, at, it)
+        return dispatchAdmitted(
+            model,
+            wire,
+            wait,
+            at,
+            admission.admit(model, relayed, wire.actingTenant, coordinator, isServerOwn = wire.isServerOwn),
+        )
+    }
+
+    /** Runs or answers [admitted] produced by [ServiceCommandAdmission] for [wire]. */
+    private suspend fun dispatchAdmitted(
+        model: AggregateModel<*>,
+        wire: CommandWire,
+        wait: WaitContext?,
+        at: LogPosition?,
+        admitted: AdmittedCommand,
+    ): HandledEntry = when (admitted) {
+        is AdmittedCommand.Refused -> refuse(wire, wait, at, admitted.error)
+        is AdmittedCommand.Answered ->
+            settled(wire, admitted.command, coordinator.answered(model, admitted.command, wait, admitted.known), wait)
+
+        is AdmittedCommand.Run -> {
+            if (admitted.command.body !is RefusedCommand) {
+                awaitDue(admitted.command)
+            }
+            val settlement = limit.intakes.withPermit { coordinator.forward(model, admitted.command, wait) }
+            settled(wire, admitted.command, settlement, wait)
         }
-        awaitDue(command)
-        val settlement = limit.intakes.withPermit { coordinator.forward(model, command, wait) }
-        return settled(wire, command, settlement, wait)
     }
 
     /** Answers [settlement], how [command], [wire]'s, ended: its receipt is sent, or its technical failure thrown (3). */
@@ -260,7 +284,11 @@ class CommandIntake internal constructor(
         // A receipt carries the rest of the command's chain on, past its commit.
         val next = wait?.afterCommitted()?.takeIf { it.remaining.isNotEmpty() }
         settlement.rejection?.let { rejection ->
-            receipts.rejected(wire, rejection.toError(), next, settlement.committed.version, command.ref)
+            val error = settlement.committed.error ?: rejection.toError()
+            receipts.rejected(wire, error, next, settlement.committed.version, command.ref)
+            if (command.body is RefusedCommand && !settlement.committed.duplicate) {
+                observer.observed(ObservedEvent.Refused(wire.ref.type, error.code))
+            }
             return handledOf(settlement)
         }
         // A busy node is backpressure: the subscription retries without spending its budget.
@@ -273,9 +301,8 @@ class CommandIntake internal constructor(
     }
 
     /**
-     * Refuses [wire], which this node does not read as a command of [type] of [model] (null when it has none of the
-     * name), with [error], unless the server itself made it and its request committed: that commit then answers it, a
-     * duplicate, and nothing runs ([ServiceCommandAdmission.unreadRetryOf], #11059).
+     * Proves [error] for [wire], which this node does not read as a command of [type] of [model] (null when it has
+     * none of the name), routing server-owned records through the aggregate's lane (#11185, #11059).
      */
     private suspend fun unread(
         model: AggregateModel<*>,
@@ -284,13 +311,8 @@ class CommandIntake internal constructor(
         wait: WaitContext?,
         at: LogPosition?,
         error: ErrorInfo,
-    ): HandledEntry = when (val retry = admission.unreadRetryOf(model, type, wire, coordinator)) {
-        null -> refuse(wire, wait, at, error)
-        is UnreadRetry.Voided -> refuse(wire, wait, at, retry.error)
-        is UnreadRetry.Answered -> {
-            settled(wire, retry.command, coordinator.answered(model, retry.command, wait, retry.known), wait)
-        }
-    }
+    ): HandledEntry =
+        dispatchAdmitted(model, wire, wait, at, admission.proveUnread(model, type, wire, error, wire.isServerOwn))
 
     /**
      * [refuse]s [wire], of [type] of [model], when this node does not admit its caller
@@ -372,11 +394,23 @@ class CommandIntake internal constructor(
         at: LogPosition?,
         error: ErrorInfo,
         cause: Throwable? = null,
-    ): HandledEntry = settleRefused(wire, at, error, cause) {
-        logger.warn { "Command ${wire.id} (${wire.type}) on ${wire.ref} is refused: ${error.code}." }
-        wait?.takeUnless { it.expiredAt(clock.millis()) }
-            ?.let { coordinator.signal(it, wire.refused(error, clock.millis())) }
-        receipts.rejected(wire, error, null)
+    ): HandledEntry {
+        // A refusal left at ACCEPTED is unproven: never send a final rejection receipt or settle a server-owned
+        // command silently, except when its request is permanently voided (final at any hop), its id is blank, or its
+        // requestId is blank (no command with a blank requestId can ever commit).
+        val unproven = error.code != FrameworkCodes.COMMAND_REQUEST_VOIDED &&
+            wire.id.isNotBlank() &&
+            wire.requestId.isNotBlank() &&
+            (wire.replyTo != null || wire.isServerOwn)
+        if (unproven) {
+            throw UnprovenRefusalException(error.code)
+        }
+        return settleRefused(wire, at, error, cause) {
+            logger.warn { "Command ${wire.id} (${wire.type}) on ${wire.ref} is refused: ${error.code}." }
+            wait?.takeUnless { it.expiredAt(clock.millis()) }
+                ?.let { coordinator.signal(it, wire.refused(error, clock.millis())) }
+            receipts.rejected(wire, error, null)
+        }
     }
 
     /**
@@ -477,6 +511,10 @@ class CommandIntake internal constructor(
         // Guard against Long subtraction overflow if `now` is negative and `due` is near Long.MAX_VALUE.
         delay(if (remaining < 0) maxScheduleWait else minOf(remaining.milliseconds, maxScheduleWait))
     }
+
+    /** Whether [this] command wire is server-owned (no caller, not relayed, derived or expecting a saga receipt). */
+    private val CommandWire.isServerOwn: Boolean
+        get() = !relayed && caller == null && (causation != null || replyTo != null)
 
     @InternalWowApi
     companion object {

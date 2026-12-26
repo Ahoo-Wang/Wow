@@ -90,6 +90,7 @@ class CommandMatrixTest {
     companion object {
         private val COMMITTED = Expected.Exactly(CommandAnswer.Committed)
         private val MALFORMED = Expected.Exactly(CommandAnswer.Refused(FrameworkCodes.COMMAND_MALFORMED))
+        private val UNKNOWN = Expected.Exactly(CommandAnswer.Refused(FrameworkCodes.COMMAND_UNKNOWN))
         private val UNHANDLED = Expected.Exactly(CommandAnswer.Refused(FrameworkCodes.COMMAND_UNHANDLED))
         private val SCHEDULE_REFUSES = Expected.Exactly(CommandAnswer.Refused(CommandCell.SCHEDULE_REFUSAL))
 
@@ -117,16 +118,22 @@ class CommandMatrixTest {
                 CommandRow.ADDED_NULLABLE -> if (path == CommandPath.CLIENT) MALFORMED else COMMITTED
                 // A timer's stored command is read leniently: a stored command carries no revision, so a property
                 // N+1 added is ignored as one N's class dropped would be, and `note` is lost (#7722).
-                CommandRow.ADDED_NULLABLE_GIVEN -> if (path == CommandPath.SCHEDULE) WITHOUT_NOTE else MALFORMED
-                CommandRow.ADDED_DEFAULTED -> if (path == CommandPath.SCHEDULE) COMMITTED else MALFORMED
+                CommandRow.ADDED_NULLABLE_GIVEN -> addedPropertyOnN(path, WITHOUT_NOTE)
+                CommandRow.ADDED_DEFAULTED -> addedPropertyOnN(path, COMMITTED)
                 CommandRow.ADDED_COMPUTED -> COMMITTED
-                CommandRow.ADDED_WRITE_ONLY -> if (path == CommandPath.SCHEDULE) SCHEDULE_REFUSES else MALFORMED
+                CommandRow.ADDED_WRITE_ONLY -> addedPropertyOnN(path, SCHEDULE_REFUSES)
                 CommandRow.RENAMED -> renamedOnN(path)
 
                 CommandRow.WRITE_ONLY_ID, CommandRow.WRITE_ONLY_OCCURRED_AT -> COMMITTED
 
                 CommandRow.UNWRITTEN_READ, CommandRow.STORED_OCCURRED_AT -> error("${row.key} is out of contract")
             }
+
+        private fun addedPropertyOnN(path: CommandPath, scheduleExpected: Expected): Expected = when (path) {
+            CommandPath.SCHEDULE -> scheduleExpected
+            CommandPath.REROUTE -> UNKNOWN
+            else -> MALFORMED
+        }
 
         /**
          * A command renamed on N+1, sent under its new name, which a receiver of N does not know: refused, or a timer's

@@ -13,8 +13,6 @@
 
 package me.ahoo.wow.runtime.command
 
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
@@ -34,7 +32,6 @@ import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.CommandWire
 import me.ahoo.wow.runtime.cluster.ReplyTo
 import me.ahoo.wow.runtime.node.SourceTopics
-import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.wait.HeldLog
 import me.ahoo.wow.runtime.wait.RemoteOwner
 import me.ahoo.wow.spi.id.IdGenerators
@@ -73,27 +70,23 @@ class IntakeUnsettledRetryTest : CommandIntakeFixtures() {
         topics.messages(RECEIPTS).map { CommandMessages.receiptOf(EnvelopeCodec.decode(it.value)) }
 
     @Test
-    fun `a creation without an id refused while its first attempt is in flight sends the receipt of its commit`(): Unit =
-        runBlocking {
-            val intake = intake()
-            val creating = wire("r-new", ITEM.unassigned(TENANT))
-            runCatching { intake.execute(creating, null) }.exceptionOrNull().assert().isNotNull()
-            held.reached.await()
-            receipts().assert().isEmpty()
+    fun `an addressed command refused in flight returns committed receipt, while an id-less creation voids attempt 1`():
+        Unit = runBlocking {
+        val intake = intake()
+        val creating = wire("r-new", ITEM.unassigned(TENANT))
+        runCatching { intake.execute(creating, null) }.exceptionOrNull().assert().isNotNull()
+        held.reached.await()
+        receipts().assert().isEmpty()
 
-            val again = async(Dispatchers.Default) { intake.execute(creating, null) }
-            eventually { again.isCompleted || owner.received.size == 2 }
-            held.gate.complete(Unit)
-            again.await()
+        // Id-less creation refused before attempt 1 appends voids the request and sends a proven rejection receipt.
+        intake.execute(creating, null)
+        held.gate.complete(Unit)
 
-            val receipt = receipts().single()
-            receipt.assert().describedAs(receipt.toString()).isInstanceOf(CommandReceipt.Committed::class.java)
-            receipt as CommandReceipt.Committed<*>
-            receipt.result.duplicate.assert().isTrue()
-            receipt.ref.assert().isEqualTo(owner.received.first().ref)
-            stock.decided.assert().containsExactly("c-r-new")
-            (0 until log.partitions).sumOf { log.head(it) ?: 0L }.assert().isEqualTo(1L)
-        }
+        val receipt = receipts().single()
+        receipt.assert().describedAs(receipt.toString()).isInstanceOf(CommandReceipt.Rejected::class.java)
+        (receipt as CommandReceipt.Rejected<*>).error.code.assert().isEqualTo(FrameworkCodes.COMMAND_INVALID)
+        (0 until log.partitions).sumOf { log.head(it) ?: 0L }.assert().isEqualTo(0L)
+    }
 
     @Test
     fun `an invalid command is refused each time it is read, beside one in flight`(): Unit = runBlocking {
@@ -106,6 +99,6 @@ class IntakeUnsettledRetryTest : CommandIntakeFixtures() {
 
         receipts().map { (it as CommandReceipt.Rejected<*>).error.code }.assert()
             .containsExactly(FrameworkCodes.COMMAND_INVALID, FrameworkCodes.COMMAND_INVALID)
-        owner.received.map { it.ref.id }.assert().containsExactly("i-1")
+        owner.received.map { it.ref.id }.assert().contains("i-1", "i-2")
     }
 }

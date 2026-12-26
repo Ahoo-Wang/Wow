@@ -130,8 +130,14 @@ class CommandCell(private val row: CommandRow, private val column: CommandColumn
     private fun owner(cluster: TestCluster, id: String): String =
         Hrw.owner(cluster.partitionOf(id), cluster.running.map { it.name }, cluster.partitions)!!
 
-    private fun commandOf(id: String, sent: Sent): Command<Any> =
-        Command("c-$id", "r-$id", TestNode.ref(id), sent.body, wait = WaitPlan.COMMITTED)
+    private fun commandOf(id: String, sent: Sent): Command<Any> = Command(
+        "c-$id",
+        "r-$id",
+        TestNode.ref(id),
+        sent.body,
+        causation = me.ahoo.wow.api.decide.Causation("root-$id", "root-$id"),
+        wait = WaitPlan.COMMITTED,
+    )
 
     /** node-1 forwards the sender's command object to node-2, its owner, as a saga's or an admitted command goes. */
     private suspend fun forward(one: TestNode, id: String, sent: Sent): CommandResult =
@@ -153,14 +159,19 @@ class CommandCell(private val row: CommandRow, private val column: CommandColumn
         val written = ClusterCodec.wire("$CONTEXT.account.${sent.name}", command, REPLY)
         val partition = Partitioner.partitionOf(command.ref, PARTITIONS)
         val record = CommandMessages.commandOf(EnvelopeCodec.decode(CommandMessages.command(written, partition).value))
-        CommandIntake(
-            CONTEXT,
-            listOf(model),
-            node.coordinator,
-            SourceTopics(topics, "", topics, intake = true),
-            admissionOf()
-        )
-            .execute(record, null)
+        val failure = runCatching {
+            CommandIntake(
+                CONTEXT,
+                listOf(model),
+                node.coordinator,
+                SourceTopics(topics, "", topics, intake = true),
+                admissionOf(),
+            ).execute(record, null)
+        }.exceptionOrNull()
+        if (failure is me.ahoo.wow.api.problem.WowProblemException) {
+            return CommandAnswer.Refused(failure.code)
+        }
+        if (failure != null) throw failure
         val refusal = topics.messages(RECEIPTS).singleOrNull()
             ?.let { CommandMessages.rejectedOf(EnvelopeCodec.decode(it.value)) }
         return when {

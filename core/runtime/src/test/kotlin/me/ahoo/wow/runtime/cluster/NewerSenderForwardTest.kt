@@ -443,19 +443,20 @@ class NewerSenderForwardTest : ClusterTestCase() {
         }
 
     @Test
-    fun `the intake's re-route on a hand-off, its defaulted property left unset, is refused by release N`(): Unit =
+    fun `the intake's re-route on a hand-off, its defaulted property left unset, is unknown to release N`(): Unit =
         runBlocking {
             val (one, two) = ownedByNodeTwo()
             val id = idOwnedBy("node-2")
 
-            // The re-route writes the object the intake read: its default, which the record did not hold (#7534).
-            one.reroute(newer<PrioritisedDeposit>(), id, """{"amount":1}""")
-
+            // The owner's unread refusal stays at ACCEPTED, which internal callers treat as unknown (#11185).
+            val failure = runCatching { one.reroute(newer<PrioritisedDeposit>(), id, """{"amount":1}""") }
+                .exceptionOrNull() as me.ahoo.wow.api.problem.WowProblemException
+            failure.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
             two.decided.assert().isEmpty()
         }
 
     @Test
-    fun `a timer's own command is written from its object, its default refused by its owner of release N`(): Unit =
+    fun `a timer's own command is written from its object, its default unknown to its owner of release N`(): Unit =
         runBlocking {
             val (one, two) = ownedByNodeTwo()
             val target = TestNode.ref(idOwnedBy("node-2"))
@@ -474,7 +475,9 @@ class NewerSenderForwardTest : ClusterTestCase() {
                 body = """{"amount":1}""",
             )
 
-            firer.fire(timer).assert().isEqualTo(TimerOutcomes.REJECTED)
+            val failure = runCatching { firer.fire(timer) }
+                .exceptionOrNull() as me.ahoo.wow.api.problem.WowProblemException
+            failure.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
             two.decided.assert().isEmpty()
         }
 

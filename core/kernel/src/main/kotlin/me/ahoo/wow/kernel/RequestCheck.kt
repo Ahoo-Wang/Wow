@@ -100,15 +100,19 @@ internal class RequestCheck(
      * A cancellation, a fatal error, or a [StorageUnavailableException] is thrown as it is: the runtime answers an
      * unavailable store [me.ahoo.wow.api.result.FrameworkCodes.STORAGE_UNAVAILABLE], never "committed nothing" (#8159).
      */
-    suspend fun lookUp(): CommandOutcome? = lookUp(suppress = null)
+    suspend fun lookUp(void: Boolean = false): CommandOutcome? = lookUp(suppress = null, void = void)
 
     /**
      * [lookUp], attaching [suppress] to a failing lookup's throwable when non-null (for a command whose own failure
      * preceded the lookup and is not shared with other commands carrying different causes).
      */
-    private suspend fun lookUp(suppress: Throwable?): CommandOutcome? {
+    private suspend fun lookUp(suppress: Throwable?, void: Boolean = false): CommandOutcome? {
         val existing = try {
-            log.findByRequestId(command.ref, command.requestId)
+            if (void) {
+                log.voidRequest(command.ref, command.requestId)
+            } else {
+                log.findByRequestId(command.ref, command.requestId)
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (unavailable: StorageUnavailableException) {

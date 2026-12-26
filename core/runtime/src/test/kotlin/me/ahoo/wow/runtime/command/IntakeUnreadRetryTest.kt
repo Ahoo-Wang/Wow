@@ -20,6 +20,7 @@ import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
+import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
@@ -28,13 +29,13 @@ import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.api.subscribe.CommandReceipt
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.Kernel
-import me.ahoo.wow.kernel.RetryCheckUnknownException
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.admission.AdmissionReads
 import me.ahoo.wow.runtime.admission.CommittedRequests
 import me.ahoo.wow.runtime.admission.CreationIds
+import me.ahoo.wow.runtime.admission.UnprovenRefusalException
 import me.ahoo.wow.runtime.admission.admissionOf
 import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.CommandWire
@@ -83,7 +84,7 @@ class IntakeUnreadRetryTest : CommandIntakeFixtures() {
         STOCK,
         listOf(model),
         WaitCoordinator(
-            Executor(Kernel(log)),
+            Executor(Kernel(reads)),
             WaitRegistry(),
             SubscriptionDirectory.NONE,
             SignalSender { _, signal, _ -> signals += signal },
@@ -183,15 +184,21 @@ class IntakeUnreadRetryTest : CommandIntakeFixtures() {
         runBlocking {
             intake().execute(derived(), null)
             reads.unavailable = true
-            runCatching { intake().execute(derived().unreadable(), null) }.exceptionOrNull()
-                .assert().isInstanceOf(StorageUnavailableException::class.java)
+            val unavail = runCatching { intake().execute(derived().unreadable(), null) }.exceptionOrNull()
+            unavail.assert().isInstanceOf(WowProblemException::class.java)
+            (unavail as WowProblemException).code.assert().isEqualTo(FrameworkCodes.STORAGE_UNAVAILABLE)
+            unavail.cause.assert().isInstanceOf(StorageUnavailableException::class.java)
             reads.unavailable = false
             // Both names unknown and different.
-            runCatching { intake(later(alias = false)).execute(derived().copyWith(type = "stock.item.Book"), null) }
-                .exceptionOrNull().assert().isInstanceOf(RetryCheckUnknownException::class.java)
+            (
+                runCatching { intake(later(alias = false)).execute(derived().copyWith(type = "stock.item.Book"), null) }
+                    .exceptionOrNull() as WowProblemException
+                ).code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
             // Mirror (#11246): sent unknown (Book), recorded known (Reserve).
-            runCatching { intake().execute(derived().copyWith(type = "stock.item.Book"), null) }
-                .exceptionOrNull().assert().isInstanceOf(RetryCheckUnknownException::class.java)
+            (
+                runCatching { intake().execute(derived().copyWith(type = "stock.item.Book"), null) }
+                    .exceptionOrNull() as WowProblemException
+                ).code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
             // Rolling upgrade (#11246): Release 2 commits Hold (@Alias Reserve), Release 1 receives unreadable Reserve retry.
             val renamedWire = ClusterCodec.wire(
                 "stock.item.Hold",
@@ -201,8 +208,10 @@ class IntakeUnreadRetryTest : CommandIntakeFixtures() {
             )
             intake(later(alias = true)).execute(renamedWire, null)
             val receiptsBefore = topics.messages(RECEIPTS).size
-            runCatching { intake().execute(derived("r-ren").unreadable(), null) }
-                .exceptionOrNull().assert().isInstanceOf(RetryCheckUnknownException::class.java)
+            (
+                runCatching { intake().execute(derived("r-ren").unreadable(), null) }
+                    .exceptionOrNull() as WowProblemException
+                ).code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
             topics.messages(RECEIPTS).assert().hasSize(receiptsBefore)
         }
 
@@ -216,7 +225,8 @@ class IntakeUnreadRetryTest : CommandIntakeFixtures() {
 
             log.voidRequest(ITEM.ref(TENANT, "i-1"), "r-void")
             intake.execute(derived("r-void").unreadable(), null)
-            refusal().code.assert().isEqualTo(FrameworkCodes.COMMAND_REQUEST_VOIDED)
+            // A void proves the original refusal code so @OnRejected(codes) stays consistent.
+            refusal().code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
 
             intake.execute(derived(), null)
             // On another aggregate, and of another type.
@@ -231,27 +241,37 @@ class IntakeUnreadRetryTest : CommandIntakeFixtures() {
         }
 
     @Test
-    fun `a record with a caller, or none of its server's making, has nothing looked up`(): Unit = runBlocking {
+    fun `a record with a caller, or none of its server's making, has nothing looked up and throws when replyTo is set`():
+        Unit = runBlocking {
         val intake = intake()
         intake.execute(derived(), null)
+        reads.inPartition.clear()
+        reads.acrossType.clear()
         val alice = Caller.of(TENANT, subject = "alice")
         listOf(
             derived(caller = alice, causation = null),
             derived(caller = alice, causation = null, relayed = true),
             derived(caller = alice),
             derived(relayed = true),
-            derived(causation = null),
         ).forEach { wire ->
-            intake.execute(wire.unreadable(), null)
-            refusal().code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
-            intake.execute(wire.copyWith(type = "stock.item.Book"), null)
-            refusal().code.assert().isEqualTo(FrameworkCodes.COMMAND_UNHANDLED)
+            runCatching { intake.execute(wire.unreadable(), null) }.exceptionOrNull()
+                .assert().isInstanceOf(UnprovenRefusalException::class.java)
+            runCatching { intake.execute(wire.copyWith(type = "stock.item.Book"), null) }.exceptionOrNull()
+                .assert().isInstanceOf(UnprovenRefusalException::class.java)
         }
+        // A record with neither causation nor replyTo is not server-owned: refused at ACCEPTED with zero lookups.
+        val unmarked = derived(causation = null).copyWith(replyTo = null)
+        intake.execute(unmarked.unreadable(), null)
+        intake.execute(unmarked.copyWith(type = "stock.item.Book"), null)
+        // Unknown aggregate type throws UnprovenRefusalException with no lookup.
+        val unknownAgg = derived(ref = me.ahoo.wow.api.aggregate.AggregateType(STOCK, "ghost").ref(TENANT, "g-1"))
+        runCatching { intake.execute(unknownAgg, null) }.exceptionOrNull()
+            .assert().isInstanceOf(UnprovenRefusalException::class.java)
         // Relayed records with no caller do not look up via ServiceCommandAdmission.admit either.
         val fixed = intake(tenants = TenantPolicy.fixed(mapOf(ITEM to "one")))
-        fixed.execute(derived(relayed = true).copyWith(actingTenant = "other"), null)
-        refusal().code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
-        // No log holds a stream under such an id (NUL or lone surrogate): asking one would fail.
+        runCatching { fixed.execute(derived(relayed = true).copyWith(actingTenant = "other"), null) }.exceptionOrNull()
+            .assert().isInstanceOf(UnprovenRefusalException::class.java)
+        // No log holds a stream under such an id (NUL or lone surrogate): proven refused without touching the store.
         listOf("r-\u0000", "r-\uD800").forEach { badId ->
             intake.execute(derived(badId).unreadable(), null)
             refusal().code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)

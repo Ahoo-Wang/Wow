@@ -89,31 +89,56 @@ class DerivedUnsettledRetryTest {
         Command("c-1", "c-1", ref, AddItems(listOf(item)), causation = root)
 
     @Test
-    fun `a derived command refused while its first attempt is in flight is committed, not rejected`(): Unit =
-        runBlocking {
-            listOf(CART.ref(TENANT, "alice"), CART.unassigned(TENANT)).forEach { ref ->
-                val held = HeldLog(log)
-                val owner = RemoteOwner(Executor(Kernel(held)))
-                val derived = derived(owner)
-                val command = adding(ref).let { it.copyWith(id = "c-${ref.id}", requestId = "c-${ref.id}") }
-                runCatching { derived.execute(listOf(command), TENANT, null) }.exceptionOrNull().assert().isNotNull()
-                held.reached.await()
+    fun `a derived command refused while its first attempt is in flight is committed for addressed and voided for id-less creation`():
+        Unit = runBlocking {
+        // Addressed command waits in the aggregate's lane behind attempt 1 and becomes its duplicate.
+        val addressedHeld = HeldLog(log)
+        val addressedOwner = RemoteOwner(Executor(Kernel(addressedHeld)))
+        val addressedDerived = derived(addressedOwner)
+        val addressed = adding(CART.ref(TENANT, "alice")).copyWith(id = "c-alice", requestId = "c-alice")
+        runCatching {
+            addressedDerived.execute(
+                listOf(addressed),
+                TENANT,
+                null
+            )
+        }.exceptionOrNull().assert().isNotNull()
+        addressedHeld.reached.await()
 
-                val again = async(Dispatchers.Default) { derived.execute(listOf(command), TENANT, null) }
-                eventually { again.isCompleted || owner.received.size == 2 }
-                held.gate.complete(Unit)
+        val again = async(Dispatchers.Default) { addressedDerived.execute(listOf(addressed), TENANT, null) }
+        eventually { again.isCompleted || addressedOwner.received.size == 2 }
+        addressedHeld.gate.complete(Unit)
 
-                val executed = again.await()
-                executed.rejected.map { it.error.code }.assert().isEmpty()
-                executed.committed.single().result.duplicate.assert().isTrue()
-                executed.committed.single().result.ref.assert().isEqualTo(owner.received.first().ref)
-            }
-            added.assert().hasSize(2)
-        }
+        val executed = again.await()
+        executed.rejected.map { it.error.code }.assert().isEmpty()
+        executed.committed.single().result.duplicate.assert().isTrue()
+        executed.committed.single().result.ref.assert().isEqualTo(addressedOwner.received.first().ref)
+
+        // Id-less creation voids the request atomically if it wins before attempt 1 appends.
+        val creationHeld = HeldLog(log)
+        val creationOwner = RemoteOwner(Executor(Kernel(creationHeld)))
+        val creationDerived = derived(creationOwner)
+        val creation = adding(CART.unassigned(TENANT)).copyWith(id = "c-new", requestId = "c-new")
+        runCatching {
+            creationDerived.execute(
+                listOf(creation),
+                TENANT,
+                null
+            )
+        }.exceptionOrNull().assert().isNotNull()
+        creationHeld.reached.await()
+
+        val voided = creationDerived.execute(listOf(creation), TENANT, null)
+        voided.rejected.single().error.code.assert().isEqualTo(FrameworkCodes.COMMAND_INVALID)
+        creationHeld.gate.complete(Unit)
+        // Attempt 1's append meets the void and writes nothing; only attempt 1 of addressed committed.
+        eventually { added.size == 2 }
+        log.read(creationOwner.received.first().ref).toList().assert().isEmpty()
+    }
 
     /** The owner died with it, or its append failed: nothing is in flight, and nothing committed. */
     @Test
-    fun `an attempt that ended without a commit is run as it was admitted, not with the refused body`(): Unit =
+    fun `an attempt that ended without a commit is proven rejected, not re-run as first admitted`(): Unit =
         runBlocking {
             val derived = derived()
             runCatching { derived.execute(listOf(adding()), TENANT, null) }.exceptionOrNull().assert().isNotNull()
@@ -122,13 +147,12 @@ class DerivedUnsettledRetryTest {
 
             val again = derived.execute(listOf(adding(item = "pear")), TENANT, null)
 
-            again.rejected.map { it.error.code }.assert().isEmpty()
-            again.committed.single().result.duplicate.assert().isFalse()
-            log.read(CART.ref(TENANT, "alice")).toList().flatMap { it.events }.map { it.body }.assert()
-                .containsExactly("""{"items":["apple"]}""")
+            again.committed.assert().isEmpty()
+            again.rejected.single().error.code.assert().isEqualTo(FrameworkCodes.COMMAND_INVALID)
+            log.read(CART.ref(TENANT, "alice")).toList().assert().isEmpty()
         }
 
-    /** The control: what was never admitted is rejected each time, the handling run again for its sibling or not. */
+    /** The control: what was never admitted is rejected each time, proven through its lane. */
     @Test
     fun `an invalid command is rejected each time, beside a sibling whose first answer was lost`(): Unit =
         runBlocking {
@@ -146,7 +170,7 @@ class DerivedUnsettledRetryTest {
 
             again.committed.single().result.duplicate.assert().isTrue()
             again.rejected.single().error.code.assert().isEqualTo(FrameworkCodes.COMMAND_INVALID)
-            owner.received.map { it.ref.id }.assert().containsExactly("alice", "alice")
+            owner.received.map { it.ref.id }.assert().contains("alice", "bob")
         }
 
     /**

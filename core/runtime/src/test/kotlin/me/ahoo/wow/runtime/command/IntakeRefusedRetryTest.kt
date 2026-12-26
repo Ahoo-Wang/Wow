@@ -21,8 +21,12 @@ import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.PlatformRoles
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.result.Hop
+import me.ahoo.wow.api.result.Stage
+import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.api.subscribe.CommandReceipt
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
@@ -33,6 +37,7 @@ import me.ahoo.wow.runtime.admission.CommandPermits
 import me.ahoo.wow.runtime.admission.CommittedRequests
 import me.ahoo.wow.runtime.admission.CreationIds
 import me.ahoo.wow.runtime.admission.RefusingLater
+import me.ahoo.wow.runtime.admission.UnprovenRefusalException
 import me.ahoo.wow.runtime.admission.admissionOf
 import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.CommandWire
@@ -51,6 +56,7 @@ import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.wait.Origin
+import me.ahoo.wow.spi.wait.WaitContext
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -64,6 +70,7 @@ class IntakeRefusedRetryTest : CommandIntakeFixtures() {
     private val log = InMemoryEventLog()
     private val reads = AdmissionReads(log)
     private val refused = CopyOnWriteArrayList<ObservedEvent.Refused>()
+    private val signals = CopyOnWriteArrayList<WaitSignal>()
     private val observer = object : Observer {
         override fun observed(event: ObservedEvent) {
             if (event is ObservedEvent.Refused) refused += event
@@ -84,10 +91,10 @@ class IntakeRefusedRetryTest : CommandIntakeFixtures() {
         STOCK,
         listOf(stock.model),
         WaitCoordinator(
-            Executor(Kernel(log)),
+            Executor(Kernel(reads)),
             WaitRegistry(),
             SubscriptionDirectory.NONE,
-            SignalSender { _, _, _ -> },
+            SignalSender { _, signal, _ -> signals += signal },
             Origin(STOCK_SERVICE, "stock-1"),
             WaitOptions(),
         ),
@@ -117,6 +124,7 @@ class IntakeRefusedRetryTest : CommandIntakeFixtures() {
         relayed: Boolean = true,
         service: Boolean = false,
         roles: List<String> = emptyList(),
+        replyTo: ReplyTo? = null,
     ): CommandWire {
         val scope = if (service) Scope.NONE else Scope(subject)
         val caller = Caller.of(TENANT, scope, subject, service = service, roles = roles)
@@ -129,9 +137,15 @@ class IntakeRefusedRetryTest : CommandIntakeFixtures() {
             operator = caller.toOperator(),
             caller = caller,
         )
-        val reply = ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-1"), 1, committed = true)
-        return ClusterCodec.wire("stock.item.Reserve", command, reply, actingTenant = TENANT, relayed = relayed)
+        return ClusterCodec.wire("stock.item.Reserve", command, replyTo, actingTenant = TENANT, relayed = relayed)
     }
+
+    private fun liveWait() = WaitContext(
+        "w-1",
+        Origin(SALES_SERVICE, "sales-1"),
+        listOf(Hop.committed(STOCK)),
+        System.currentTimeMillis() + 60_000,
+    )
 
     private fun receipts(): List<Any> =
         topics.messages(RECEIPTS).map { CommandMessages.receiptOf(EnvelopeCodec.decode(it.value)) }
@@ -173,8 +187,10 @@ class IntakeRefusedRetryTest : CommandIntakeFixtures() {
             reads.unavailable = true
 
             // Thrown: the subscription reads the command again, and pauses for a store that is down.
-            runCatching { intake.execute(derived(), null) }.exceptionOrNull()
-                .assert().isInstanceOf(StorageUnavailableException::class.java)
+            val failure = runCatching { intake.execute(derived(), null) }.exceptionOrNull()
+            failure.assert().isInstanceOf(WowProblemException::class.java)
+            (failure as WowProblemException).code.assert().isEqualTo(FrameworkCodes.STORAGE_UNAVAILABLE)
+            failure.cause.assert().isInstanceOf(StorageUnavailableException::class.java)
 
             receipts().assert().hasSize(1)
             refused.assert().isEmpty()
@@ -198,19 +214,30 @@ class IntakeRefusedRetryTest : CommandIntakeFixtures() {
     @Test
     fun `a caller this node refuses is told nothing of a commit, and has nothing looked up`(): Unit = runBlocking {
         val intake = intake()
-        intake.execute(called("alice"), null)
+        val reply = ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-1"), 1, committed = true)
+        intake.execute(called("alice", replyTo = reply), null)
         receipts().single().assert().isInstanceOf(CommandReceipt.Committed::class.java)
+        reads.inPartition.clear()
+        reads.acrossType.clear()
 
         suspend fun answered(wire: (String) -> CommandWire): ErrorInfo {
-            intake.execute(wire("r-unused"), null)
-            val unused = refusal()
-            intake.execute(wire("r-1"), null)
-            refusal().assert().isEqualTo(unused)
-            return unused
+            signals.clear()
+            intake.execute(wire("r-unused"), liveWait())
+            val unused = signals.single().result
+            unused.hop.stage.assert().isEqualTo(Stage.ACCEPTED)
+            signals.clear()
+            intake.execute(wire("r-1"), liveWait())
+            val used = signals.single().result
+            used.hop.stage.assert().isEqualTo(Stage.ACCEPTED)
+            used.error.assert().isEqualTo(unused.error)
+            return used.error!!
         }
 
         allows = false
         answered { called("alice", it) }.code.assert().isEqualTo(DENIAL.code)
+        // With replyTo set, an unproven ACCEPTED refusal throws instead of sending a rejection receipt (#11059).
+        runCatching { intake.execute(called("alice", "r-1", replyTo = reply), null) }.exceptionOrNull()
+            .assert().isInstanceOf(UnprovenRefusalException::class.java)
         allows = true
         answered { called("alice", it, roles = listOf(PLATFORM_ADMIN)) }
             .code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
@@ -227,12 +254,15 @@ class IntakeRefusedRetryTest : CommandIntakeFixtures() {
             val intake = intake()
             intake.execute(called("alice"), null)
 
-            intake.execute(called("bob", "r-unused"), null)
-            val unused = refusal()
-            intake.execute(called("bob"), null)
+            signals.clear()
+            intake.execute(called("bob", "r-unused"), liveWait())
+            val unused = signals.single().result.error!!
+            signals.clear()
+            intake.execute(called("bob"), liveWait())
+            val used = signals.single().result.error!!
 
             unused.code.assert().isEqualTo(FrameworkCodes.COMMAND_INVALID)
-            refusal().assert().isEqualTo(unused)
+            used.assert().isEqualTo(unused)
             stock.decided.assert().containsExactly("c-r-1")
         }
 

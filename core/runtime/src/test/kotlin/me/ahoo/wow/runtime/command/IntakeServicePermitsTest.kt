@@ -15,7 +15,6 @@ package me.ahoo.wow.runtime.command
 
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.Alias
@@ -27,6 +26,7 @@ import me.ahoo.wow.api.lifecycle.DeleteAggregate
 import me.ahoo.wow.api.lifecycle.Lifecycle
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.kernel.aggregate
@@ -44,7 +44,6 @@ import me.ahoo.wow.runtime.admission.CommandPermits
 import me.ahoo.wow.runtime.admission.ServerCommandRequest
 import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
-import me.ahoo.wow.runtime.cluster.ReplyTo
 import me.ahoo.wow.runtime.contract.ContractDirectory
 import me.ahoo.wow.runtime.node.AdmissionPlugins
 import me.ahoo.wow.runtime.node.InMemoryBackends
@@ -54,8 +53,8 @@ import me.ahoo.wow.runtime.node.fastNodeOptions
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.wait.SignalSender
 import me.ahoo.wow.spi.log.Partitioner
-import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.wait.Origin
+import me.ahoo.wow.spi.wait.WaitContext
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.node.JsonNodeFactory
@@ -86,9 +85,14 @@ class IntakeServicePermitsTest {
     private val channel = LoopbackClusterChannel()
     private val nodes = CopyOnWriteArrayList<ServiceNode>()
     private val decided = CopyOnWriteArrayList<String>()
+    private val rejected = CopyOnWriteArrayList<CommandResult>()
 
     private val signals = SignalSender { origin: Origin, signal: WaitSignal, _ ->
-        nodes.firstOrNull { it.node == origin.node }?.waits?.signal(signal)
+        if (origin.service == "desk-service") {
+            if (signal.result.status == CommandResult.Status.REJECTED) rejected += signal.result
+        } else {
+            nodes.firstOrNull { it.node == origin.node }?.waits?.signal(signal)
+        }
     }
 
     private val model = aggregate<StockState>(STOCK, "item") {
@@ -204,21 +208,23 @@ class IntakeServicePermitsTest {
         malformedBody: Boolean = false,
     ) {
         val ref = ITEM.ref(TENANT, id)
-        val reply = ReplyTo("desk", "DeskSaga.onItem", AggregateType("desk", "desk").ref(TENANT, "d-1"), 1)
         val raw = ClusterCodec.wire(
             type,
             Command(id, id, ref, body, scope = Scope(id), caller = caller),
-            reply,
             relayed = relayed
         )
         val wire = if (malformedBody) raw.copyWith(body = JsonNodeFactory.instance.objectNode()) else raw
         val partition = Partitioner.partitionOf(ref, PARTITIONS)
-        topics.send(COMMANDS, CommandMessages.command(wire, partition))
+        val wait = WaitContext(
+            "w-$id",
+            Origin("desk-service", "desk-1"),
+            listOf(Hop.committed(STOCK)),
+            System.currentTimeMillis() + 60_000,
+        )
+        topics.send(COMMANDS, CommandMessages.command(wire, partition, wait))
     }
 
-    private fun receipts() = topics.messages(RECEIPTS).map {
-        CommandMessages.rejectedOf(EnvelopeCodec.decode(it.value))
-    }
+    private fun receipts() = rejected.toList()
 
     @Test
     fun `a peer service relaying an unlisted internal command as itself is refused with CALL_COMMAND_FORBIDDEN`(): Unit =
@@ -275,7 +281,7 @@ class IntakeServicePermitsTest {
                 relayed = true
             )
             eventually { receipts().size == 4 }
-            val byId = receipts().associate { it.commandId to (it.error.code to it.error.message) }
+            val byId = receipts().associate { it.commandId to (it.error!!.code to it.error!!.message) }
             byId["c-alias"]!!.first.assert().isEqualTo(FrameworkCodes.CALL_COMMAND_FORBIDDEN)
             byId["c-alias"]!!.second.assert().contains("stock.item.AuditRestock")
             byId["c-sys"]!!.first.assert().isEqualTo(FrameworkCodes.CALL_COMMAND_FORBIDDEN)
@@ -313,7 +319,7 @@ class IntakeServicePermitsTest {
                 "AuditRestock:c-saga",
                 "AuditRestock:c-local-user"
             )
-            receipts().single().let { it.commandId to it.error.code }.assert()
+            receipts().single().let { it.commandId to it.error!!.code }.assert()
                 .isEqualTo("c-bare" to FrameworkCodes.CALL_COMMAND_FORBIDDEN)
         }
 
@@ -333,7 +339,7 @@ class IntakeServicePermitsTest {
                 sendWire(type, id, body, Caller.ofService(service, TENANT), relayed = true)
             }
             eventually { receipts().size == commands.size }
-            receipts().forEach { it.error.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED) }
+            receipts().forEach { it.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED) }
             decided.assert().isEmpty()
         }
 
