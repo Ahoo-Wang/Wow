@@ -111,8 +111,8 @@ internal class SubscriptionProgress(
     )
 
     /**
-     * [positions], in the partitions of its context's log this runtime reads now. None of a topic, whose head may stand
-     * past its last record for good (#10556); nor of a partition held back, waiting for a catch-up permit or stopping;
+     * [positions], in the partitions of its context's log this runtime reads now. None of a topic (waiting health
+     * tracks log partitions only, #10643); nor of a partition held back, waiting for a catch-up permit or stopping;
      * nor of a subscription there that still looks for its start ([PartitionRunner.readsFor]), nor of an unprepared
      * [me.ahoo.wow.spi.sink.PreparableSink] still waiting for `prepare()` to succeed, each of which stands still though
      * its log lacks nothing (#10643).

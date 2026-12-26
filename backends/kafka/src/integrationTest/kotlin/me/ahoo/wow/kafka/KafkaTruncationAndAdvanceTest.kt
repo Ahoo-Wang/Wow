@@ -15,6 +15,7 @@ package me.ahoo.wow.kafka
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.take
@@ -28,10 +29,12 @@ import me.ahoo.wow.spi.transport.OffsetGapPolicy
 import me.ahoo.wow.spi.transport.ReadPosition
 import me.ahoo.wow.spi.transport.SourceGap
 import me.ahoo.wow.spi.transport.SourceMessage
+import me.ahoo.wow.spi.transport.SourceSignal
 import me.ahoo.wow.spi.transport.TopicMessage
 import me.ahoo.wow.spi.transport.TruncatedPartitionException
 import org.apache.kafka.clients.CommonClientConfigs
 import org.apache.kafka.clients.admin.RecordsToDelete
+import org.apache.kafka.clients.consumer.ConsumerConfig
 import org.apache.kafka.clients.producer.KafkaProducer
 import org.apache.kafka.clients.producer.ProducerConfig
 import org.apache.kafka.clients.producer.ProducerRecord
@@ -46,10 +49,143 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Real-broker integration tests for [ReadPosition] seeks, aborted-transaction [AdvancedTo] with leader epochs,
+ * Real-broker integration tests for [ReadPosition] seeks, transactional-producer [AdvancedTo] with leader epochs,
  * `EARLIEST` gap skip + restart safety, and real-broker compaction detection.
  */
 class KafkaTruncationAndAdvanceTest {
+    @Test
+    fun `committed Kafka transaction advances reader past commit marker via AdvancedTo on shared and dedicated paths`():
+        Unit = runBlocking {
+        val topic = KafkaFixture.newTopic(1, "wow.it.commit")
+        transactionalProducer("wow-it-commit-${System.nanoTime()}").use { tx ->
+            tx.commitSingle(topic, "k0", "committed-0")
+            val endAfterFirst = awaitEndAtLeast(topic, 2L)
+            endAfterFirst.assert().isEqualTo(2L)
+
+            KafkaPartitionedSource.create(KafkaFixture.options, OffsetGapPolicy.FAIL, admin = admin).use { source ->
+                val sharedSignals = withTimeout(30.seconds) {
+                    source.read(topic, 0, ReadPosition.First.of(0L)).take(2).toList()
+                }
+                val firstMessage = sharedSignals[0] as SourceMessage
+                firstMessage.offset.assert().isEqualTo(0L)
+                String(firstMessage.value).assert().isEqualTo("committed-0")
+                val firstEpoch = checkNotNull(firstMessage.leaderEpoch)
+                sharedSignals[1].assert().isEqualTo(AdvancedTo.of(endAfterFirst, leaderEpoch = firstEpoch))
+
+                val bounded = withTimeout(30.seconds) {
+                    source.read(topic, 0, ReadPosition.First.of(0L), until = endAfterFirst).toList()
+                }
+                bounded.size.assert().isEqualTo(2)
+                (bounded[0] as SourceMessage).offset.assert().isEqualTo(0L)
+                bounded[1].assert().isEqualTo(AdvancedTo.of(endAfterFirst, leaderEpoch = firstEpoch))
+
+                val resumedAtMarker = withTimeout(30.seconds) {
+                    source.read(topic, 0, ReadPosition.Resume.of(1L, leaderEpoch = firstEpoch)).take(1).toList()
+                }
+                resumedAtMarker.assert().containsExactly(AdvancedTo.of(endAfterFirst, leaderEpoch = firstEpoch))
+
+                verifyConcurrentDedicatedAdvance(source, topic, endAfterFirst, firstEpoch)
+                verifyLiveCommitAdvance(source, tx, topic, endAfterFirst, firstEpoch)
+            }
+        }
+    }
+
+    @Test
+    fun `committed Kafka transaction advances via AdvancedTo when record and marker split across polls`():
+        Unit = runBlocking {
+        val topic = KafkaFixture.newTopic(1, "wow.it.commit.split")
+        transactionalProducer("wow-it-commit-split-${System.nanoTime()}").use { tx ->
+            tx.commitSingle(topic, "k0", "committed-0")
+            tx.commitSingle(topic, "k1", "committed-1")
+        }
+        val end = awaitEndAtLeast(topic, 4L)
+        end.assert().isEqualTo(4L)
+        // max.poll.records=1 splits record and trailing commit marker into separate polls: poll 1 delivers offset 0,
+        // poll 2 skips marker 1 and delivers offset 2, and poll 3 returns empty records advancing past marker 3 to 4.
+        val singleRecordOptions = KafkaOptions(
+            KafkaFixture.options.bootstrapServers,
+            mapOf(ConsumerConfig.MAX_POLL_RECORDS_CONFIG to "1"),
+        )
+        KafkaPartitionedSource.create(singleRecordOptions, OffsetGapPolicy.FAIL, admin = admin).use { source ->
+            val splitSignals: List<SourceSignal> = withTimeout(30.seconds) {
+                source.read(topic, 0, ReadPosition.First.of(0L)).take(3).toList()
+            }
+            (splitSignals[0] as SourceMessage).offset.assert().isEqualTo(0L)
+            (splitSignals[1] as SourceMessage).offset.assert().isEqualTo(2L)
+            splitSignals[2].assert().isEqualTo(AdvancedTo.of(end, leaderEpoch = 0))
+        }
+    }
+
+    private fun transactionalProducer(transactionalId: String): KafkaProducer<String, ByteArray> =
+        KafkaProducer<String, ByteArray>(
+            mapOf(
+                CommonClientConfigs.BOOTSTRAP_SERVERS_CONFIG to KafkaFixture.options.bootstrapServers,
+                ProducerConfig.TRANSACTIONAL_ID_CONFIG to transactionalId,
+                ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG to StringSerializer::class.java,
+                ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG to ByteArraySerializer::class.java,
+            ),
+        ).also { it.initTransactions() }
+
+    private fun KafkaProducer<String, ByteArray>.commitSingle(topic: String, key: String, value: String) {
+        beginTransaction()
+        send(ProducerRecord(topic, 0, key, value.toByteArray())).get()
+        commitTransaction()
+    }
+
+    private suspend fun verifyConcurrentDedicatedAdvance(
+        source: KafkaPartitionedSource,
+        topic: String,
+        expectedEnd: Long,
+        expectedEpoch: Int,
+    ) = coroutineScope {
+        val holderReady = CompletableDeferred<Unit>()
+        val holder = async {
+            source.read(topic, 0, ReadPosition.First.of(0L)).collect { holderReady.complete(Unit) }
+        }
+        try {
+            withTimeout(15.seconds) { holderReady.await() }
+            val dedicated = withTimeout(30.seconds) {
+                source.read(topic, 0, ReadPosition.First.of(0L)).take(2).toList()
+            }
+            (dedicated[0] as SourceMessage).offset.assert().isEqualTo(0L)
+            dedicated[1].assert().isEqualTo(AdvancedTo.of(expectedEnd, leaderEpoch = expectedEpoch))
+        } finally {
+            holder.cancel()
+        }
+    }
+
+    private suspend fun verifyLiveCommitAdvance(
+        source: KafkaPartitionedSource,
+        tx: KafkaProducer<String, ByteArray>,
+        topic: String,
+        fromOffset: Long,
+        expectedEpoch: Int,
+    ) = coroutineScope {
+        val live = async {
+            withTimeout(30.seconds) {
+                source.read(topic, 0, ReadPosition.Resume.of(fromOffset, leaderEpoch = expectedEpoch)).take(2).toList()
+            }
+        }
+        delay(200.milliseconds)
+        tx.commitSingle(topic, "k1", "committed-1")
+        val endAfterSecond = awaitEndAtLeast(topic, fromOffset + 2L)
+        endAfterSecond.assert().isEqualTo(fromOffset + 2L)
+        val liveSignals = live.await()
+        val secondMessage = liveSignals[0] as SourceMessage
+        secondMessage.offset.assert().isEqualTo(fromOffset)
+        String(secondMessage.value).assert().isEqualTo("committed-1")
+        liveSignals[1].assert().isEqualTo(AdvancedTo.of(endAfterSecond, leaderEpoch = expectedEpoch))
+    }
+
+    private suspend fun awaitEndAtLeast(topic: String, target: Long): Long = withTimeout(15.seconds) {
+        var observed = admin.offsets(topic, listOf(0)).getValue(0).end
+        while (observed < target) {
+            delay(25.milliseconds)
+            observed = admin.offsets(topic, listOf(0)).getValue(0).end
+        }
+        observed
+    }
+
     @Test
     fun `aborted Kafka transaction advances reader via AdvancedTo carrying the real leader epoch`(): Unit =
         runBlocking {

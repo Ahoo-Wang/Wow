@@ -13,22 +13,48 @@
 
 package me.ahoo.wow.spring.boot
 
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.lifecycle.Lifecycle
 import me.ahoo.wow.kafka.KafkaOptions
 import me.ahoo.wow.kafka.KafkaPartitionedSource
 import me.ahoo.wow.kafka.KafkaTopicAdmin
 import me.ahoo.wow.kafka.KafkaTopicProducer
 import me.ahoo.wow.kernel.StartFrom
+import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
+import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
+import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.ContextManifest
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.ManifestFragment
+import me.ahoo.wow.manifest.PublishedManifest
+import me.ahoo.wow.manifest.ServiceInfo
+import me.ahoo.wow.manifest.StateManifest
+import me.ahoo.wow.manifest.SystemCommands
+import me.ahoo.wow.observability.NodeMetrics
+import me.ahoo.wow.observability.WowMetrics
 import me.ahoo.wow.runtime.cluster.ClusterOptions
+import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
 import me.ahoo.wow.runtime.cluster.topicGroup
+import me.ahoo.wow.runtime.contract.ContractDirectory
+import me.ahoo.wow.runtime.node.BackendFactory
+import me.ahoo.wow.runtime.node.ContextBackends
+import me.ahoo.wow.runtime.node.ContextNode
+import me.ahoo.wow.runtime.node.NodeSampler
+import me.ahoo.wow.runtime.node.ServiceNode
+import me.ahoo.wow.runtime.node.ServiceNodeOptions
+import me.ahoo.wow.runtime.node.SourceTopics
+import me.ahoo.wow.runtime.node.SourcedSubscription
+import me.ahoo.wow.runtime.node.SubscriptionFactory
 import me.ahoo.wow.runtime.source.TopicSubscriptions
 import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.runtime.subscription.RetryPolicy
@@ -44,13 +70,21 @@ import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.transport.OffsetGapPolicy
+import me.ahoo.wow.spi.transport.TopicMessage
 import me.ahoo.wow.tck.containers.WowContainers
+import org.apache.kafka.clients.CommonClientConfigs
 import org.apache.kafka.clients.admin.Admin
 import org.apache.kafka.clients.admin.AdminClientConfig
 import org.apache.kafka.clients.admin.NewPartitions
 import org.apache.kafka.clients.admin.NewTopic
 import org.apache.kafka.clients.admin.RecordsToDelete
+import org.apache.kafka.clients.producer.KafkaProducer
+import org.apache.kafka.clients.producer.ProducerConfig
+import org.apache.kafka.clients.producer.ProducerRecord
 import org.apache.kafka.common.TopicPartition
+import org.apache.kafka.common.header.internals.RecordHeader
+import org.apache.kafka.common.serialization.ByteArraySerializer
+import org.apache.kafka.common.serialization.StringSerializer
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -316,6 +350,202 @@ class KafkaSourcedSubscriptionTest {
         handled.size.assert().isEqualTo(2)
         checkpoints.loadCheckpoint(group, BOARD, 0)?.position.assert().isEqualTo(5L)
     }
+
+    @Test
+    fun `a transactional producer committing a state event leaves a caught-up subscription with backlog 0 (#10556)`():
+        Unit = runBlocking {
+        val topic = newTopic(1)
+        val ref = ORDER.ref("t", "o-tx")
+        val groupName = "topic:$topic"
+        val nodeCheckpoints = InMemoryCheckpointStore()
+        val nodeLeases = InMemoryLeaseStore()
+        val nodeLedger = InMemoryFailureLedger()
+        val group = CheckpointGroup.of(topicGroup(SERVICE, topic), checkNotNull(topicAdmin.topicId(topic)))
+
+        transactionalProducer("wow-it-state-tx-${System.nanoTime()}").use { tx ->
+            tx.commitState(topic, ref, 1)
+            eventually { endOf(topic, 0) == 2L }
+
+            withTransactionalNode(topic, nodeCheckpoints, nodeLeases, nodeLedger) { meters, metrics ->
+                eventually { versionsOf(ref) == listOf(1) }
+                awaitCondition(10.seconds) {
+                    nodeCheckpoints.loadCheckpoint(group, BOARD, 0)?.position == 2L
+                }
+                assertTopicMetrics(meters, metrics, groupName, backlog = 0.0, progress = 1.0, position = 2.0)
+                nodeCheckpoints.loadCheckpoint(group, BOARD, 0)?.position.assert().isEqualTo(2L)
+
+                // Live-committed second transaction (offset 2 + commit marker 3 -> end 4) and aborted transaction
+                // (offset 4 + abort marker 5 -> end 6) both advance backlog back to 0.
+                tx.commitState(topic, ref, 2)
+                tx.abortState(topic, ref, 99)
+                eventually { endOf(topic, 0) == 6L && versionsOf(ref) == listOf(1, 2) }
+                awaitCondition(10.seconds) {
+                    nodeCheckpoints.loadCheckpoint(group, BOARD, 0)?.position == 6L
+                }
+                assertTopicMetrics(meters, metrics, groupName, backlog = 0.0, progress = 1.0, position = 6.0)
+                nodeCheckpoints.loadCheckpoint(group, BOARD, 0)?.position.assert().isEqualTo(6L)
+            }
+
+            // Restart from the checkpoint advanced past control markers: stays at backlog 0 and handles next commit.
+            withTransactionalNode(topic, nodeCheckpoints, nodeLeases, nodeLedger) { meters, metrics ->
+                assertTopicMetrics(meters, metrics, groupName, backlog = 0.0, progress = 1.0, position = 6.0)
+                tx.commitState(topic, ref, 3)
+                eventually { versionsOf(ref) == listOf(1, 2, 3) && endOf(topic, 0) == 8L }
+                awaitCondition(10.seconds) {
+                    metrics.sample()
+                    topicGauge(meters, groupName, WowMetrics.BACKLOG.name) == 0.0 &&
+                        topicGauge(meters, groupName, WowMetrics.POSITION.name) == 8.0
+                }
+                assertTopicMetrics(meters, metrics, groupName, backlog = 0.0, progress = 1.0, position = 8.0)
+            }
+        }
+    }
+
+    private suspend fun awaitCondition(timeout: Duration, condition: suspend () -> Boolean) {
+        withTimeoutOrNull(timeout) {
+            while (!condition()) {
+                delay(20)
+            }
+        }
+    }
+
+    private fun transactionalProducer(transactionalId: String): KafkaProducer<String, ByteArray> =
+        KafkaProducer<String, ByteArray>(
+            mapOf(
+                CommonClientConfigs.BOOTSTRAP_SERVERS_CONFIG to options.bootstrapServers,
+                ProducerConfig.TRANSACTIONAL_ID_CONFIG to transactionalId,
+                ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG to StringSerializer::class.java,
+                ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG to ByteArraySerializer::class.java,
+            ),
+        ).also { it.initTransactions() }
+
+    private fun KafkaProducer<String, ByteArray>.commitState(topic: String, ref: AggregateRef, version: Int) {
+        beginTransaction()
+        send(stateProducerRecord(topic, EnvelopeCodec.placed(record(ref, version), 1))).get()
+        commitTransaction()
+    }
+
+    private fun KafkaProducer<String, ByteArray>.abortState(topic: String, ref: AggregateRef, version: Int) {
+        beginTransaction()
+        send(stateProducerRecord(topic, EnvelopeCodec.placed(record(ref, version), 1))).get()
+        abortTransaction()
+    }
+
+    private fun stateProducerRecord(topic: String, message: TopicMessage): ProducerRecord<String, ByteArray> =
+        ProducerRecord(
+            topic,
+            0,
+            message.key,
+            message.value,
+            message.headers.map { (k, v) -> RecordHeader(k, v.toByteArray(Charsets.UTF_8)) },
+        )
+
+    private suspend fun withTransactionalNode(
+        topic: String,
+        nodeCheckpoints: InMemoryCheckpointStore,
+        nodeLeases: InMemoryLeaseStore,
+        nodeLedger: InMemoryFailureLedger,
+        block: suspend (SimpleMeterRegistry, NodeMetrics) -> Unit,
+    ) {
+        val source = KafkaPartitionedSource.create(options, OffsetGapPolicy.FAIL, admin = topicAdmin)
+        val node = buildTransactionalNode(topic, source, nodeCheckpoints, nodeLeases, nodeLedger)
+        try {
+            node.start()
+            node.topicSubscriptions.getValue(topic).awaitStarted()
+            val meters = SimpleMeterRegistry()
+            block(meters, NodeMetrics(node, meters, NodeSampler(node)))
+        } finally {
+            node.stop()
+            source.close()
+        }
+    }
+
+    private fun buildTransactionalNode(
+        topic: String,
+        source: KafkaPartitionedSource,
+        nodeCheckpoints: InMemoryCheckpointStore,
+        nodeLeases: InMemoryLeaseStore,
+        nodeLedger: InMemoryFailureLedger,
+    ): ServiceNode {
+        val boardCommands = Lifecycle.COMMANDS.keys.map { SystemCommands.lifecycle("board", "item", it) }
+        val serviceManifest = Manifest(
+            service = ServiceInfo(SERVICE),
+            contexts = listOf(
+                ContextManifest(
+                    "board",
+                    aggregates = listOf(
+                        AggregateManifest(
+                            "item",
+                            state = StateManifest(Manifest.schemaRef("board.item")),
+                            commands = boardCommands,
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val published = ManifestFragment(
+            ORDER.context,
+            Manifest(
+                contexts = listOf(
+                    ContextManifest(
+                        ORDER.context,
+                        published = listOf(PublishedManifest(ORDER.name, topic)),
+                    ),
+                ),
+            ),
+        )
+        return ServiceNode(
+            service = SERVICE,
+            node = "node-tx",
+            address = "node-tx.internal:9090",
+            models = listOf(aggregate<Any>("board", "item") { initial { Any() } }),
+            manifest = serviceManifest,
+            backends = BackendFactory {
+                ContextBackends(InMemoryEventLog(1), nodeCheckpoints, nodeLeases, nodeLedger)
+            },
+            channel = LoopbackClusterChannel(),
+            options = ServiceNodeOptions(
+                cluster = CLUSTER,
+                subscription = SubscriptionOptions(checkpointInterval = 20.milliseconds),
+            ),
+            subscriptions = object : SubscriptionFactory {
+                override fun subscriptions(context: ContextNode): List<Subscription> = emptyList()
+
+                override fun sourced(context: ContextNode): List<SourcedSubscription> = listOf(
+                    SourcedSubscription(
+                        Subscription(
+                            BOARD,
+                            SubscriptionFilter(ORDER.context, setOf(ORDER.name)),
+                            context = "board",
+                        ) { handled += Triple("node-tx", it.ref, it.version) },
+                        setOf(ORDER),
+                    ),
+                )
+            },
+            contracts = ContractDirectory(serviceManifest, listOf(published)),
+            topics = SourceTopics(source, producer = producer, admin = topicAdmin),
+        )
+    }
+
+    private suspend fun assertTopicMetrics(
+        meters: SimpleMeterRegistry,
+        metrics: NodeMetrics,
+        groupName: String,
+        backlog: Double,
+        progress: Double,
+        position: Double,
+    ) {
+        metrics.sample()
+        topicGauge(meters, groupName, WowMetrics.BACKLOG.name).assert().isEqualTo(backlog)
+        topicGauge(meters, groupName, WowMetrics.PROGRESS.name).assert().isEqualTo(progress)
+        topicGauge(meters, groupName, WowMetrics.POSITION.name).assert().isEqualTo(position)
+    }
+
+    private fun topicGauge(meters: SimpleMeterRegistry, groupName: String, metricName: String): Double = checkNotNull(
+        meters.find(metricName)
+            .tags(WowMetrics.GROUP, groupName, WowMetrics.SUBSCRIPTION, BOARD, WowMetrics.PARTITION, "0")
+            .gauge(),
+    ).value()
 
     /** Deletes the records of partition 0 of [topic] before [offset], as its retention does. */
     private fun deleteBefore(topic: String, offset: Long) {

@@ -13,9 +13,11 @@
 
 package me.ahoo.wow.spring.boot
 
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
@@ -53,14 +55,19 @@ import me.ahoo.wow.manifest.PeerContracts
 import me.ahoo.wow.manifest.ServiceInfo
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.SystemCommands
+import me.ahoo.wow.observability.NodeMetrics
+import me.ahoo.wow.observability.WowMetrics
 import me.ahoo.wow.runtime.admission.ServerCommandRequest
 import me.ahoo.wow.runtime.binding.SubscriptionBindings
 import me.ahoo.wow.runtime.cluster.ClusterOptions
+import me.ahoo.wow.runtime.cluster.CommandWire
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
 import me.ahoo.wow.runtime.command.CommandIntake
+import me.ahoo.wow.runtime.command.CommandMessages
 import me.ahoo.wow.runtime.contract.ContractDirectory
 import me.ahoo.wow.runtime.node.BackendFactory
 import me.ahoo.wow.runtime.node.ContextBackends
+import me.ahoo.wow.runtime.node.NodeSampler
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.node.ServiceNodeOptions
 import me.ahoo.wow.runtime.node.SourceTopics
@@ -69,15 +76,23 @@ import me.ahoo.wow.runtime.subscription.SubscriptionOptions
 import me.ahoo.wow.runtime.wait.ResultCodes
 import me.ahoo.wow.runtime.wait.SignalSender
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.tck.containers.WowContainers
+import org.apache.kafka.clients.CommonClientConfigs
 import org.apache.kafka.clients.admin.Admin
 import org.apache.kafka.clients.admin.AdminClientConfig
 import org.apache.kafka.clients.admin.NewTopic
+import org.apache.kafka.clients.producer.KafkaProducer
+import org.apache.kafka.clients.producer.ProducerConfig
+import org.apache.kafka.clients.producer.ProducerRecord
+import org.apache.kafka.common.header.internals.RecordHeader
+import org.apache.kafka.common.serialization.ByteArraySerializer
+import org.apache.kafka.common.serialization.StringSerializer
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -319,6 +334,68 @@ class KafkaCommandIntakeTest {
                 .assert().isEqualTo(mapOf("auto.wow.stock.commands" to PARTITIONS))
             eventually { checkNotNull(stock.context(STOCK).intake).partitions == (0 until PARTITIONS).toSet() }
         }
+
+    @Test
+    fun `a transactional producer committing a command leaves the intake subscription with backlog 0 (#10556)`():
+        Unit = runBlocking {
+        val prefix = "tx."
+        val topic = prefix + "wow.stock.commands"
+        admin.createVisible(options, NewTopic(topic, PARTITIONS, 1.toShort()))
+        val ref = ITEM.ref(TENANT, "tx-1")
+        val partition = Partitioner.partitionOf(ref, PARTITIONS)
+        val message = CommandMessages.command(
+            CommandWire(
+                id = "cmd-tx-1",
+                requestId = "req-tx-1",
+                type = "$ITEM.Reserve",
+                ref = ref,
+                body = WowJson.mapper.valueToTree(Reserve(2)),
+                scope = Scope("clerk"),
+            ),
+            partition,
+        )
+        KafkaProducer<String, ByteArray>(
+            mapOf(
+                CommonClientConfigs.BOOTSTRAP_SERVERS_CONFIG to options.bootstrapServers,
+                ProducerConfig.TRANSACTIONAL_ID_CONFIG to "wow-it-cmd-tx-${System.nanoTime()}",
+                ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG to StringSerializer::class.java,
+                ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG to ByteArraySerializer::class.java,
+            ),
+        ).use { tx ->
+            tx.initTransactions()
+            tx.beginTransaction()
+            val headers = message.headers.map { (k, v) -> RecordHeader(k, v.toByteArray(Charsets.UTF_8)) }
+            tx.send(ProducerRecord(topic, partition, message.key, message.value, headers)).get()
+            tx.commitTransaction()
+        }
+        KafkaPartitionedSource.create(options).use { src -> eventually { src.offsets(topic, partition).end == 2L } }
+
+        val stock = stockNode(topics(prefix, intake = true)).also { it.start() }
+        val meters = SimpleMeterRegistry()
+        val metrics = NodeMetrics(stock, meters, NodeSampler(stock))
+        fun gauge(name: String): Double = checkNotNull(
+            meters.find(name).tags(
+                WowMetrics.GROUP,
+                "intake:$STOCK",
+                WowMetrics.SUBSCRIPTION,
+                CommandIntake.NAME,
+                WowMetrics.PARTITION,
+                "$partition",
+            ).gauge(),
+        ).value()
+        eventually { "tx-1" in reservations }
+        withTimeoutOrNull(10.seconds) {
+            while (true) {
+                metrics.sample()
+                if (gauge(WowMetrics.BACKLOG.name) == 0.0 && gauge(WowMetrics.POSITION.name) == 2.0) break
+                delay(20)
+            }
+        }
+        metrics.sample()
+        gauge(WowMetrics.BACKLOG.name).assert().isEqualTo(0.0)
+        gauge(WowMetrics.PROGRESS.name).assert().isEqualTo(1.0)
+        gauge(WowMetrics.POSITION.name).assert().isEqualTo(2.0)
+    }
 
     private suspend fun eventually(timeout: Duration = 60.seconds, condition: suspend () -> Boolean) {
         withTimeout(timeout) {
