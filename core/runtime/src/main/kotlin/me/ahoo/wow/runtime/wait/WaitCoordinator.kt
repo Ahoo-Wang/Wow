@@ -42,8 +42,8 @@ import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.cluster.CommandRouter
 import me.ahoo.wow.runtime.cluster.TopicRouter
 import me.ahoo.wow.runtime.cluster.executionExtras
-import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.health.asyncRecorded
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.id.GlobalIdGenerator
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
@@ -479,7 +479,7 @@ class WaitCoordinator(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Throwable) {
-            if (NodeFatals.isFatal(failure)) throw failure
+            Fatals.fatalIn(failure)?.let { throw it }
             logger.warn(failure) { "Command ${command.id} on ${command.ref} failed after it was accepted." }
             waiting.offer(failedAfterAcceptance(command, function, failure, clock.millis()))
             return

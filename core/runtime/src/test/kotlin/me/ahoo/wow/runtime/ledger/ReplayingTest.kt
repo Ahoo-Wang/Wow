@@ -16,6 +16,9 @@ package me.ahoo.wow.runtime.ledger
 import kotlinx.coroutines.CancellationException
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.runtime.cancelledByFatal
+import me.ahoo.wow.runtime.carrying
+import me.ahoo.wow.runtime.overflown
 import org.junit.jupiter.api.Test
 
 /** A replay's failure ([replaying]): the aggregate's data, an `Error` of the application's code too, but the JVM's. */
@@ -40,6 +43,19 @@ class ReplayingTest {
         val fatal = OutOfMemoryError("heap")
         failureOf(fatal).assert().isSameAs(fatal)
         val cancelled = CancellationException("stopping")
+        failureOf(cancelled).assert().isSameAs(cancelled)
+    }
+
+    @Test
+    fun `a fatal error below what a replay threw should be thrown, never the history's`() {
+        val fatal = OutOfMemoryError("heap")
+        carrying(fatal).forEach { thrown ->
+            failureOf(thrown).assert().describedAs(thrown.toString()).isSameAs(fatal)
+        }
+        val overflown = overflown()
+        failureOf(overflown).assert().isInstanceOf(UnreplayableHistoryException::class.java)
+        failureOf(overflown)!!.cause.assert().isSameAs(overflown)
+        val cancelled = cancelledByFatal()
         failureOf(cancelled).assert().isSameAs(cancelled)
     }
 }

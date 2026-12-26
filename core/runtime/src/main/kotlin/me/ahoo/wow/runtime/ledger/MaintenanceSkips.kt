@@ -19,10 +19,10 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.kernel.FailureClassification
-import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.snapshot.LruMap
 import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.runtime.subscription.RuntimeFailures
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkAttempt
 import me.ahoo.wow.spi.ledger.ParkedAggregate
@@ -133,7 +133,7 @@ class MaintenanceSkips(
         ) {
             val target = ledgers(ref.type)
             if (target == null || !skippable(failure)) {
-                throw failure
+                throw Fatals.fatalIn(failure) ?: failure
             }
             park(target, ref, reasonOf(failure), failure)
             return false
@@ -174,7 +174,7 @@ class MaintenanceSkips(
             throw cancelled
         } catch (failure: Exception) {
             if (!skippable(failure)) {
-                throw failure
+                throw Fatals.fatalIn(failure) ?: failure
             }
             logger.warn(failure) { "The retry of $ref under ${subscription.name} failed again; it stays parked." }
             false
@@ -258,10 +258,15 @@ class MaintenanceSkips(
         return if (listed.all) listed.parkingIdOf(ref) else target.ledger.parked(subscription, ref)?.parkingId
     }
 
-    /** Whether [failure] skips its aggregate: its history did not replay, or the node classifies it unrecoverable. */
-    fun skippable(failure: Throwable): Boolean =
-        failure is UnreplayableHistoryException ||
-            classification.classify(failure, null) == FailureClass.UNRECOVERABLE
+    /**
+     * Whether [failure] skips its aggregate: its history did not replay, or the node classifies it unrecoverable. One
+     * with a fatal error in it ([Fatals.fatalIn]) never does: that is the JVM's, not the aggregate's.
+     */
+    fun skippable(failure: Throwable): Boolean = when {
+        Fatals.fatalIn(failure) != null -> false
+        failure is UnreplayableHistoryException -> true
+        else -> classification.classify(failure, null) == FailureClass.UNRECOVERABLE
+    }
 
     private suspend fun park(target: SkipLedger, ref: AggregateRef, reason: String, failure: Exception?) {
         val partition = Partitioner.partitionOf(ref, target.partitions)
@@ -413,7 +418,7 @@ class UnreplayableHistoryException(val ref: AggregateRef, cause: Throwable) :
  * Runs [replay], a replay of [ref]'s history with no store, any failure of it an [UnreplayableHistoryException], an
  * `Error` of the application's code too (a `NotImplementedError` in its `evolve`, a stack overflow on this history), as
  * a subscription's handler takes it: the aggregate is parked, and the walk or the rewrite goes on. But a cancellation,
- * the node stopping mid-replay, which is not the aggregate's data, and a fatal error ([NodeFatals.isFatal]), which is
+ * the node stopping mid-replay, which is not the aggregate's data, and a fatal error in it ([Fatals.fatalIn]), which is
  * the JVM's, are thrown as they are, so the work stops and parks nothing.
  */
 @InternalWowApi
@@ -423,8 +428,6 @@ inline fun <T> replaying(ref: AggregateRef, replay: () -> T): T = try {
 } catch (cancelled: CancellationException) {
     throw cancelled
 } catch (failure: Throwable) {
-    if (NodeFatals.isFatal(failure)) {
-        throw failure
-    }
+    Fatals.fatalIn(failure)?.let { throw it }
     throw UnreplayableHistoryException(ref, failure)
 }

@@ -97,6 +97,7 @@ internal class LogGroupRouter(
             val share = stopped?.let { failure -> untriedOutcomes(group, failure) } ?: try {
                 log.appendAll(group)
             } catch (cancelled: CancellationException) {
+                Fatals.fatalIn(cancelled)?.let { throw it }
                 // The caller's own only when its context is cancelled: a store's, once a share may have committed, is
                 // that group's failure, and the call answers every part (#5814, #9776).
                 if (!written || !currentCoroutineContext().isActive) throw cancelled
@@ -106,7 +107,8 @@ internal class LogGroupRouter(
                 @Suppress("TooGenericExceptionCaught") // Whatever a group's log threw, what the others committed stands.
                 failure: Throwable,
             ) {
-                if (!written || Fatals.isFatal(failure)) throw failure
+                Fatals.fatalIn(failure)?.let { throw it }
+                if (!written) throw failure
                 stopped = failure
                 thrownOutcomes(group, failure)
             }

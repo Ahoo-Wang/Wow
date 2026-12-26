@@ -31,6 +31,7 @@ import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import java.io.IOException
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration.Companion.milliseconds
@@ -97,6 +98,16 @@ class BlockingDispatcherTest {
         val fatal = OutOfMemoryError("The child ran out of memory.")
         thrownBy { child { throw fatal }.join() }.assert().isSameAs(fatal)
     }
+
+    @Test
+    fun `a fatal error in what the call threw should leave it, and a stack overflow in it should not`(): Unit =
+        runBlocking {
+            val fatal = OutOfMemoryError("The call ran out of memory.")
+            thrownBy { throw IOException("lost", fatal) }.assert().isSameAs(fatal)
+            thrownBy { throw IOException("lost").apply { addSuppressed(fatal) } }.assert().isSameAs(fatal)
+            val overflown = IOException("lost", StackOverflowError("nested"))
+            thrownBy { throw overflown }.assert().isSameAs(overflown)
+        }
 
     @Test
     fun `a child's fatal error as the timeout cancels the call should leave the attempt`(): Unit = runBlocking {

@@ -21,6 +21,7 @@ import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.kernel.AttemptWatch
 import me.ahoo.wow.kernel.HandlerRetry
 import me.ahoo.wow.kernel.RetryDefaults
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -418,6 +419,7 @@ internal suspend fun <T> retryForever(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
+            Fatals.fatalIn(failure)?.let { throw it }
             failures++
             failed(failure)
             val backoff = readBackoff(policy, failures)

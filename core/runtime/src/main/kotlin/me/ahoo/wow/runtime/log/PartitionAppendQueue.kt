@@ -449,13 +449,14 @@ class PartitionAppendQueue(
     private suspend fun awaitUnit(pending: Pending): Result<List<AppendOutcome>> = try {
         Result.success(pending.outcome.await())
     } catch (cancelled: CancellationException) {
+        Fatals.fatalIn(cancelled)?.let { throw it }
         if (!currentCoroutineContext().isActive) throw cancelled
         Result.failure(cancelled)
     } catch (
         @Suppress("TooGenericExceptionCaught") // Rethrown unless another unit may have committed (#8109).
         failure: Throwable,
     ) {
-        if (Fatals.isFatal(failure)) throw failure
+        Fatals.fatalIn(failure)?.let { throw it }
         Result.failure(failure)
     }
 

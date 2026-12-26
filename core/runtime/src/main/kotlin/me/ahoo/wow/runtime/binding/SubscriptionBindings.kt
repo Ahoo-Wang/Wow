@@ -49,6 +49,7 @@ import me.ahoo.wow.runtime.subscription.HandledEntry
 import me.ahoo.wow.runtime.subscription.SubscribedEntry
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.wait.WaitContext
 
 /**
@@ -392,11 +393,8 @@ class SubscriptionBindings(private val processors: Map<String, List<ProcessorBin
             receipts: SagaReceipts,
         ): HandledEntry {
             val name = handler.name
-            val hops = if (handler.isShared) {
-                (listOf(name) + handler.members.map { it.name }).toSet()
-            } else {
-                setOf(name)
-            }
+            // A handler that is not shared has no members.
+            val hops = setOf(name) + handler.members.map { it.name }
             val wait = DerivedCommands.waitOf(entry.transport?.wait, context.context, hops)
             // The tenant the execution acts for, its commit's or its job instance's: its calls' and its derived commands'.
             val acting = event.ref.tenantId
@@ -413,6 +411,7 @@ class SubscriptionBindings(private val processors: Map<String, List<ProcessorBin
                         queries = context.queries,
                     )
                 } catch (rejected: MemberCallRejectedException) {
+                    Fatals.fatalIn(rejected)?.let { throw it }
                     return callRejected(rejected.rejected, calls, rejected.executionId, receipts)
                 }
                 val commands = derivedCommands.map { it.command }
@@ -427,6 +426,7 @@ class SubscriptionBindings(private val processors: Map<String, List<ProcessorBin
             val commands = try {
                 call(handler, event, execution)
             } catch (rejected: CommandRejectedException) {
+                Fatals.fatalIn(rejected)?.let { throw it }
                 return callRejected(rejected, calls, execution.executionId, receipts)
             }
             receipts.checkReads(name, commands)

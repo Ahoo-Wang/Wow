@@ -174,7 +174,7 @@ internal class DerivedCommands(
     /**
      * Executes [commands] for a manual ops trigger, recording every command's full outcome (including technical
      * failures, non-fatal [Error]s, and local cancellations instead of throwing) so the caller receives a complete
-     * report of every derived command. Fatal JVM errors ([Fatals.isFatal]) and the caller's own cancellation still
+     * report of every derived command. Fatal JVM errors ([Fatals.fatalIn]) and the caller's own cancellation still
      * propagate. Remote commands that fail before any broker send (missing transport, unknown command contract, or an
      * aggregate type of this context not hosted here) report [FrameworkCodes.COMMAND_FAILED]; unacknowledged broker
      * sends report [FrameworkCodes.COMMAND_UNKNOWN] since the message may have been written (#10562).
@@ -234,7 +234,7 @@ internal class DerivedCommands(
         val (command, settlement) = try {
             admitAndForward(model, derived, acting, wait = null)
         } catch (failure: Throwable) {
-            if (Fatals.isFatal(failure)) throw failure
+            Fatals.fatalIn(failure)?.let { throw it }
             currentCoroutineContext().ensureActive()
             logger.warn(failure) { "Derived command ${derived.id} on ${derived.ref} was neither admitted nor refused." }
             return failed(derived, commandType, derived.ref, notAdmitted(derived, failure))

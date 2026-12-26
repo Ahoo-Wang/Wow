@@ -351,8 +351,21 @@ class KernelAccessPolicyTest {
         // What needs no replay is answered meanwhile: a retry of a stream that moved nothing.
         kernel.execute(model, command(Retitle("plan"), both, requestId = "title")).assert()
             .isInstanceOf(CommandOutcome.AlreadyCommitted::class.java)
-        replays.failure = OutOfMemoryError("fatal")
-        runCatching { retry() }.exceptionOrNull().assert().isInstanceOf(OutOfMemoryError::class.java)
+        val fatal = OutOfMemoryError("fatal")
+        listOf(
+            fatal,
+            IllegalStateException("wrapped", fatal),
+            IllegalStateException("outer").apply { addSuppressed(fatal) },
+            CancellationException("stopped").apply { addSuppressed(fatal) },
+        ).forEach { failure ->
+            replays.failure = failure
+            runCatching { retry() }.exceptionOrNull().assert().describedAs("$failure")
+                .isInstanceOf(OutOfMemoryError::class.java)
+        }
+        replays.failure = IllegalStateException("overflown", StackOverflowError("nested"))
+        retry().assert().isInstanceOf(CommandOutcome.Unknown::class.java)
+        replays.failure = CancellationException("stopped").apply { initCause(OutOfMemoryError("The parent's.")) }
+        runCatching { retry() }.exceptionOrNull().assert().isInstanceOf(CancellationException::class.java)
         replays.failure = CancellationException("stopped")
         runCatching { retry() }.exceptionOrNull().assert().isInstanceOf(CancellationException::class.java)
     }

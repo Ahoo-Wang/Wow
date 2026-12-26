@@ -20,8 +20,8 @@ import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.RetryCheckUnknownException
-import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.wait.WaitCoordinator
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.RequestLookup
@@ -62,17 +62,16 @@ internal class RefusedRetries(private val creations: CreationIds) {
 /**
  * What [find], admission's lookup of a request it would otherwise refuse, answers. One that fails leaves unknown whether
  * the request committed, never refused: a store that is unavailable is thrown as it is, any other failure as a
- * [RetryCheckUnknownException].
+ * [RetryCheckUnknownException], but for a fatal error in either ([Fatals.fatalIn]), which is thrown itself.
  */
 @Suppress("TooGenericExceptionCaught")
 internal suspend fun <T> findOrUnknown(find: suspend () -> T): T = try {
     find()
 } catch (unavailable: StorageUnavailableException) {
+    Fatals.fatalIn(unavailable)?.let { throw it }
     throw unavailable
 } catch (failure: Throwable) {
-    if (NodeFatals.isFatal(failure)) {
-        throw failure
-    }
+    Fatals.fatalIn(failure)?.let { throw it }
     currentCoroutineContext().ensureActive()
     throw RetryCheckUnknownException(failure)
 }

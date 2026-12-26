@@ -20,6 +20,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.withContext
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -77,7 +78,7 @@ internal class Appends(
                 @Suppress("TooGenericExceptionCaught") // Whatever failed, the append was not made.
                 failure: Throwable,
             ) {
-                if (isFatal(failure)) throw failure
+                Fatals.fatalIn(failure)?.let { throw it }
                 appending.failed(failure)
                 return@observe AppendOutcome.Unwritable(failure)
             }
@@ -144,7 +145,7 @@ internal class Appends(
         // Surely not appended: the command fails with its cause, a duplicate instead when its request is committed. A
         // cause fatal to the JVM is the node's: thrown, and nothing compensated, as in a batch.
         is AppendOutcome.Unwritable -> {
-            if (isFatal(appended.cause)) throw appended.cause
+            Fatals.fatalIn(appended.cause)?.let { throw it }
             attempt.compensate(appended.cause)
             requests.failed(appended.cause)
         }
@@ -163,6 +164,7 @@ internal class Appends(
     internal suspend fun settledUncancelled(stream: EventStreamRecord, outcome: AppendOutcome): AppendOutcome = try {
         settled(stream, outcome)
     } catch (backend: CancellationException) {
+        Fatals.fatalIn(backend)?.let { throw it }
         logger.debug(backend) { "Settling the append of ${stream.ref}@${stream.version} was cancelled by its backend." }
         if (outcome is AppendOutcome.AlreadyCommitted) AppendOutcome.Unknown(backend) else outcome
     }
@@ -211,7 +213,7 @@ internal class Appends(
      * such a failure.
      */
     internal fun unknownOf(failure: Throwable, caller: CoroutineContext): AppendOutcome.Unknown {
-        if (isFatal(failure)) throw failure
+        Fatals.fatalIn(failure)?.let { throw it }
         if (failure is CancellationException) caller.ensureActive()
         return AppendOutcome.Unknown(failure)
     }
@@ -237,7 +239,7 @@ internal class Appends(
             @Suppress("TooGenericExceptionCaught") // Whatever non-fatal failure stops the lookup, the conflict stands.
             failure: Throwable,
         ) {
-            if (isFatal(failure)) throw failure
+            Fatals.fatalIn(failure)?.let { throw it }
             logger.debug(failure) { "The request of ${stream.ref}@${stream.version} could not be looked up again." }
             null
         }
@@ -258,7 +260,7 @@ internal class Appends(
             @Suppress("TooGenericExceptionCaught") // Whatever non-fatal failure stops the read, it stays unknown.
             failure: Throwable,
         ) {
-            if (isFatal(failure)) throw failure
+            Fatals.fatalIn(failure)?.let { throw it }
             unknown.cause.suppress(failure)
             return unknown
         }
@@ -284,7 +286,7 @@ internal class Appends(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Throwable) {
-            if (isFatal(failure)) throw failure
+            Fatals.fatalIn(failure)?.let { throw it }
             return AppendOutcome.Unknown(failure)
         }
         val existing = duplicate.existing

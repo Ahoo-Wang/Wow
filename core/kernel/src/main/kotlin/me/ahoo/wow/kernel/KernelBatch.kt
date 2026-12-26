@@ -21,6 +21,7 @@ import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.call.DecidingCommand
 import me.ahoo.wow.spi.log.Append
@@ -146,7 +147,7 @@ internal class Batching(
         @Suppress("TooGenericExceptionCaught") // Answered by the command alone, after its request's lookup.
         failure: Throwable,
     ) {
-        if (isFatal(failure)) throw failure
+        Fatals.fatalIn(failure)?.let { throw it }
         logger.debug(failure) { "A batch of ${model.type} starts nothing: its first command's state does not load." }
         null
     }
@@ -158,7 +159,7 @@ internal class Batching(
      * going down, as when a compensation meets one.
      */
     internal suspend fun abandon(members: BatchMembers, abandoned: Throwable) = members.closing {
-        if (isFatal(abandoned)) return@closing
+        if (Fatals.fatalIn(abandoned) != null) return@closing
         members.streams.forEachIndexed { at, member ->
             if (at == 0) {
                 member.attempt.compensate(abandoned)
@@ -232,7 +233,7 @@ internal class Batching(
         ) {
             // A fatal error of the JVM is the node's: it abandons the batch. Any other failure is this command's own,
             // answered to nobody here, so what its compensations meet is logged.
-            if (isFatal(failure)) attempt.abandoned(command, leading = executing != null, failure)
+            Fatals.fatalIn(failure)?.let { attempt.abandoned(command, leading = executing != null, it) }
             attempt.compensateLogged(command, failure)
             members.tainted = true
             return null
@@ -264,7 +265,7 @@ internal class Batching(
         @Suppress("TooGenericExceptionCaught") // Decided again alone, where execute looks up the request (#8163).
         failure: Throwable,
     ) {
-        if (isFatal(failure)) throw failure
+        Fatals.fatalIn(failure)?.let { throw it }
         false
     }
 
@@ -373,6 +374,7 @@ internal class Batching(
                 @Suppress("TooGenericExceptionCaught") // A refused stream fails its own command, as in execute.
                 failure: Exception,
             ) {
+                Fatals.fatalIn(failure)?.let { throw it }
                 member.executing.ended(failure)
                 BatchOutcome.Failed(failure)
             }
@@ -399,7 +401,7 @@ internal class Batching(
             @Suppress("TooGenericExceptionCaught") // Whatever failed, the append was not made.
             failure: Throwable,
         ) {
-            if (isFatal(failure)) throw failure
+            Fatals.fatalIn(failure)?.let { throw it }
             return List(batch.size) { AppendOutcome.Unwritable(failure) }
         }
         val outcomes = try {
@@ -411,7 +413,7 @@ internal class Batching(
             val unknown = appends.unknownOf(failure, caller)
             return List(batch.size) { unknown }
         }
-        outcomes.forEach { if (it is AppendOutcome.Unwritable && isFatal(it.cause)) throw it.cause }
+        outcomes.forEach { if (it is AppendOutcome.Unwritable) Fatals.fatalIn(it.cause)?.let { fatal -> throw fatal } }
         return outcomes
     }
 
@@ -454,7 +456,7 @@ private suspend fun BatchMember.failedWith(
         lookupFailure: Throwable,
     ) {
         // A fatal error ends the node: thrown, as a fatal error deciding is.
-        if (isFatal(lookupFailure)) throw lookupFailure
+        Fatals.fatalIn(lookupFailure)?.let { throw it }
         executing.ended(lookupFailure)
         return BatchOutcome.Failed(lookupFailure)
     }
@@ -507,7 +509,7 @@ private class FailedLookups {
             @Suppress("TooGenericExceptionCaught") // Remembered (StorageUnavailableException), then thrown unchanged.
             lookupFailure: Throwable,
         ) {
-            if (!isFatal(lookupFailure)) failed = lookupFailure
+            if (Fatals.fatalIn(lookupFailure) == null) failed = lookupFailure
             throw lookupFailure
         }
     }

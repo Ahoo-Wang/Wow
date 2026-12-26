@@ -17,7 +17,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import me.ahoo.wow.kernel.AttemptSlot
-import me.ahoo.wow.runtime.health.NodeFatals
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.observation.Observation
 import kotlin.coroutines.CoroutineContext
 
@@ -192,9 +192,7 @@ internal class LaneRuns<I, L : AttemptSlot>(
             try {
                 entries += handling.decode(taken.entry)
             } catch (failure: Throwable) {
-                if (NodeFatals.isFatal(failure)) {
-                    throw failure
-                }
+                Fatals.fatalIn(failure)?.let { throw it }
                 currentCoroutineContext().ensureActive()
                 break
             }

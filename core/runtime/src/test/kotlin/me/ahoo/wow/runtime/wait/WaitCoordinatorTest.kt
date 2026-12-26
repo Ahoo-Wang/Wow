@@ -37,8 +37,10 @@ import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.runtime.Executor
+import me.ahoo.wow.runtime.carrying
 import me.ahoo.wow.runtime.cluster.CommandRouter
 import me.ahoo.wow.runtime.committed
+import me.ahoo.wow.runtime.overflown
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -419,6 +421,23 @@ class WaitCoordinatorTest : WaitCoordinatorFixtures() {
             // Not a FAILED result and a warning: the error reaches the node as NodeFatals expects it (#6817).
             generateSequence(thrown) { it.cause }.any { it === fatal }.assert().describedAs("$thrown").isTrue()
             accepted.get().assert().isTrue()
+            registry.size.assert().isZero()
+        }
+
+    @Test
+    fun `a fatal error below a failure after acceptance fails the flow too, any other failure ends it FAILED`(): Unit =
+        runBlocking {
+            suspend fun streamed(index: Int, failure: Throwable): Result<List<CommandResult>> {
+                val (coordinator, duplicate) = committedOverFailing(index, failure)
+                return runCatching {
+                    withContext(StreamedWait {}) { coordinator.stream(order, duplicate()).toList() }
+                }
+            }
+            carrying(OutOfMemoryError("heap")).forEachIndexed { index, failure ->
+                streamed(index, failure).exceptionOrNull().assert().describedAs(failure.toString())
+                    .isInstanceOf(OutOfMemoryError::class.java).hasMessage("heap")
+            }
+            streamed(2, overflown()).getOrThrow().last().status.assert().isEqualTo(CommandResult.Status.FAILED)
             registry.size.assert().isZero()
         }
 

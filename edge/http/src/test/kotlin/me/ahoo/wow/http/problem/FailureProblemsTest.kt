@@ -151,6 +151,26 @@ class FailureProblemsTest {
     }
 
     @Test
+    fun `a fatal error below what a mapper threw escapes, any other failure gives no opinion (#11233)`() {
+        val fatal = OutOfMemoryError("heap")
+        listOf(
+            IllegalStateException("The mapper broke.", fatal),
+            IllegalStateException("The mapper broke.").apply { addSuppressed(fatal) },
+        ).forEach { failure ->
+            val breaking = mapper("breaking") { throw failure }
+            assertThrows<OutOfMemoryError> { problems(breaking, upstream()).problemOf(UpstreamException()) }
+                .assert().isSameAs(fatal)
+        }
+        listOf(
+            IllegalStateException("The mapper broke.", StackOverflowError()),
+            CancellationException("The mapper's own read was cancelled.", fatal),
+        ).forEach { failure ->
+            val breaking = mapper("breaking") { throw failure }
+            problems(breaking, upstream()).problemOf(UpstreamException()).code.assert().isEqualTo(UPSTREAM)
+        }
+    }
+
+    @Test
     fun `a failing mapper logs value-free and rate-limited warnings per mapper class (#8180)`() {
         val clock = TestTimeSource()
         val failingMapper = ProblemMapper { throw IllegalStateException("mapper-secret-value") }

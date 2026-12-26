@@ -15,6 +15,7 @@ package me.ahoo.wow.spi.snapshot
 
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.spi.Fatals
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
@@ -79,13 +80,14 @@ interface SnapshotStore {
      * order ([SnapshotSaveOutcome.rounds]). A snapshot the backend fails to save alone is [SnapshotSaveOutcome.Failed];
      * a failure of the whole call, the database unreachable say, is thrown. By default they are saved one by one.
      */
-    @Suppress("TooGenericExceptionCaught") // Whatever one save throws is that snapshot's failure.
+    @Suppress("TooGenericExceptionCaught") // Whatever one save throws, a fatal error aside, is that snapshot's failure.
     suspend fun saveAll(snapshots: List<SnapshotRecord>): List<SnapshotSaveOutcome> = snapshots.map { snapshot ->
         try {
             save(snapshot)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
+            Fatals.fatalIn(failure)?.let { throw it }
             SnapshotSaveOutcome.Failed(failure)
         }
     }

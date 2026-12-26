@@ -38,6 +38,7 @@ import me.ahoo.wow.kernel.retries
 import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.state.SharedStates
 import me.ahoo.wow.runtime.wait.ExecutionDeadline
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
 import me.ahoo.wow.spi.observation.TraceContext
@@ -77,7 +78,7 @@ import kotlin.time.Duration.Companion.minutes
  * [close] stops taking commands at once (a late command fails instead of waiting on a lane nobody will run) and
  * returns when the commands already taken have finished, or its timeout passed.
  *
- * A fatal error ([NodeFatals.isFatal]: out of memory, say) a batch meets is recorded as the node's ([fatals]) and fails
+ * A fatal error ([Fatals.fatalIn]: out of memory, say) a batch meets is recorded as the node's ([fatals]) and fails
  * the batch's leader; the node then hands its partitions off. A [StackOverflowError] fails the batch as any error does.
  *
  * Each lane bounds its commands' decisions ([DecideSlot]): a decide function and after hooks that are not pure run in
@@ -234,6 +235,7 @@ class Executor(
         return if (batch == null) leadSingle(lane, own, model) else leadBatch(lane, own, batch, model)
     }
 
+    @Suppress("TooGenericExceptionCaught") // Rethrown, the fatal error in it first.
     private suspend fun leadBatch(
         lane: Lane,
         own: Queued,
@@ -257,10 +259,9 @@ class Executor(
                 }
             }
             return outcomes.first()
-        } catch (fatal: VirtualMachineError) {
-            // The node's fatal error, unless it is a stack overflow; its caller fails with it, and the lane moves on.
-            fatals.record(Component.EXECUTOR, model.type.toString(), fatal)
-            throw fatal
+        } catch (failure: Throwable) {
+            throwFatalIn(model, failure)
+            throw failure
         } finally {
             // Before the lane moves on: the aggregate's next batch expects its own.
             views?.forget(own.command.ref)
@@ -278,6 +279,7 @@ class Executor(
     }
 
     /** Single-command fast path: avoids batch/outcome list allocations and skips redundant [SharedStates.forget]. */
+    @Suppress("TooGenericExceptionCaught") // Rethrown, the fatal error in it first.
     private suspend fun leadSingle(lane: Lane, own: Queued, model: AggregateModel<*>): BatchOutcome {
         var pendingCleared = false
         try {
@@ -287,10 +289,9 @@ class Executor(
                 pendingCleared = recordView(views, model, outcome, expectedOnly = false)
             }
             return BatchOutcome.Done(outcome)
-        } catch (fatal: VirtualMachineError) {
-            // The node's fatal error, unless it is a stack overflow; its caller fails with it, and the lane moves on.
-            fatals.record(Component.EXECUTOR, model.type.toString(), fatal)
-            throw fatal
+        } catch (failure: Throwable) {
+            throwFatalIn(model, failure)
+            throw failure
         } finally {
             if (!pendingCleared) {
                 views?.forget(own.command.ref)
@@ -299,6 +300,13 @@ class Executor(
                 handOff(lane)
             }
         }
+    }
+
+    /** Records and throws any fatal error in [failure] so the batch's caller fails with it and the lane moves on. */
+    private fun throwFatalIn(model: AggregateModel<*>, failure: Throwable) {
+        val fatal = Fatals.fatalIn(failure) as? VirtualMachineError ?: return
+        fatals.record(Component.EXECUTOR, model.type.toString(), fatal)
+        throw fatal
     }
 
     /** Hands [lane] to the command at the head of its queue, or leaves it without a leader; under [lane]'s monitor. */

@@ -115,9 +115,7 @@ class TimersSubscription(
         val timer = try {
             ScheduleSlots.timerOf(stream, set, partitions)
         } catch (failure: Throwable) {
-            if (Fatals.isFatal(failure)) {
-                throw failure
-            }
+            Fatals.fatalIn(failure)?.let { throw it }
             val unreadable = UnreadableScheduleRuleException.of(set.key, set.rule, failure)
             logger.debug(unreadable) {
                 "The rule of schedule ${set.key} on ${stream.ref}@${stream.version} cannot be read on this node."
@@ -139,9 +137,7 @@ class TimersSubscription(
     private fun decodeScheduleSet(stream: EventStreamRecord, body: String): ScheduleSet = try {
         json.readValue(body, ScheduleSet::class.java)
     } catch (failure: Throwable) {
-        if (Fatals.isFatal(failure)) {
-            throw failure
-        }
+        Fatals.fatalIn(failure)?.let { throw it }
         val key = scheduleKeyOf(body)
         val unreadable = UnreadableScheduleRuleException(
             key,

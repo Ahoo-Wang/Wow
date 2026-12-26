@@ -27,8 +27,8 @@ import me.ahoo.wow.kernel.FailureClassification
 import me.ahoo.wow.kernel.HandlerTimeoutException
 import me.ahoo.wow.kernel.HandlingRejectedException
 import me.ahoo.wow.runtime.CommandBusyException
-import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.wait.ResultCodes
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.observation.Observation
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.ObservedOutcome
@@ -150,9 +150,7 @@ internal class EntryHandling(
         val handled = try {
             timed(slot, entered.grant) { block() } ?: RunHandled(0, timeoutOf(first))
         } catch (failure: Throwable) {
-            if (NodeFatals.isFatal(failure)) {
-                throw failure
-            }
+            Fatals.fatalIn(failure)?.let { throw it }
             currentCoroutineContext().ensureActive()
             RunHandled(0, failure)
         } finally {
@@ -168,7 +166,7 @@ internal class EntryHandling(
      * A handler may fail with anything: a [CancellationException] that is not this lane's own, such as
      * the handler's own `withTimeout` firing, or an [Error] such as [NotImplementedError] or [StackOverflowError], is a
      * failure like any other, retried and then parked, so the lane goes on and the checkpoint moves. Only the
-     * cancellation of the lane itself stops the retries, and a fatal error ([NodeFatals.isFatal]: out of memory, say)
+     * cancellation of the lane itself stops the retries, and a fatal error ([Fatals.fatalIn]: out of memory, say)
      * propagates at once, to stop the lane ([drain]).
      *
      * Each failure is classified ([classification]): an unrecoverable one returns at once, so
@@ -211,14 +209,13 @@ internal class EntryHandling(
                 succeeded(ref)
                 return Result.success(handled)
             } catch (rejected: HandlingRejectedException) {
+                Fatals.fatalIn(rejected)?.let { throw it }
                 // The handler reached a decision: what it depends on answers.
                 succeeded(ref)
                 return Result.failure(rejected)
             } catch (failure: Throwable) {
-                if (NodeFatals.isFatal(failure)) {
-                    // Never retried: the lane stops ([drain]).
-                    throw failure
-                }
+                // Never retried: the lane stops ([drain]).
+                Fatals.fatalIn(failure)?.let { throw it }
                 // The lane's own cancellation propagates; any other is the handler's failure.
                 currentCoroutineContext().ensureActive()
                 failure

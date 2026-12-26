@@ -489,4 +489,90 @@ class ParkStatesTest {
         parking.parkedAgain(x, result, 4L, entry(x, 4))
         parking.retriedCopy(x, 3L).assert().isFalse()
     }
+
+    @Test
+    fun `SubscriptionWorker records a wrapped fatal error escaping a lane with its partition`(): Unit = runBlocking {
+        val log = InMemoryEventLog(partitions = 1)
+        val appender = Appender(log)
+        val fatals = me.ahoo.wow.runtime.health.NodeFatals("node-nested")
+        val failingObserver = object : me.ahoo.wow.spi.observation.Observer {
+            override fun handling(
+                group: me.ahoo.wow.spi.subscription.CheckpointGroup,
+                subscription: String,
+                context: String,
+                stream: me.ahoo.wow.spi.log.EventStreamRecord,
+                trace: Map<String, String>,
+                topic: String?,
+            ): me.ahoo.wow.spi.observation.Observation =
+                throw IllegalStateException("wrapped", OutOfMemoryError("worker-oom"))
+        }
+        val subscription = Subscription("nested-fatal", SubscriptionFilter("shop", events = setOf(ADDED))) {}
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + fatals.handler)
+        try {
+            val worker = SubscriptionWorker(
+                testGroup("group"),
+                subscription,
+                partition = 3,
+                LogSource(log),
+                InMemoryFailureLedger(),
+                testOptions(maxAttempts = 1),
+                Clock.systemUTC(),
+                scope,
+                SignalSender.NONE,
+                checkpoint = 0L,
+                parked = emptyMap(),
+                observer = failingObserver,
+                fatals = fatals,
+            )
+            appender.append("x")
+            worker.accept(SourcedEntry(log.tail(0, null).first()))
+            eventually { fatals.isFatal }
+            val expected = me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component.SUBSCRIPTION
+            fatals.first!!.component.assert().isEqualTo(expected)
+            fatals.first!!.partition.assert().isEqualTo(3)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `retryForever rethrows a wrapped fatal error instead of retrying forever`(): Unit = runBlocking {
+        val ledgerClass = me.ahoo.wow.spi.ledger.FailureLedger::class.java
+        val failingLedger = java.lang.reflect.Proxy.newProxyInstance(
+            ledgerClass.classLoader,
+            arrayOf(ledgerClass),
+        ) { _, _, _ -> throw IllegalStateException("wrapped", OutOfMemoryError("ledger-oom")) }
+            as me.ahoo.wow.spi.ledger.FailureLedger
+        val log = InMemoryEventLog(partitions = 1)
+        val appender = Appender(log)
+        val fatals = me.ahoo.wow.runtime.health.NodeFatals("node-retry")
+        val subscription = Subscription("retry-fatal", SubscriptionFilter("shop", events = setOf(ADDED))) {
+            error("trigger-park")
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + fatals.handler)
+        try {
+            val worker = SubscriptionWorker(
+                testGroup("group"),
+                subscription,
+                partition = 4,
+                LogSource(log),
+                failingLedger,
+                testOptions(maxAttempts = 1),
+                Clock.systemUTC(),
+                scope,
+                SignalSender.NONE,
+                checkpoint = 0L,
+                parked = emptyMap(),
+                fatals = fatals,
+            )
+            appender.append("x")
+            worker.accept(SourcedEntry(log.tail(0, null).first()))
+            eventually { fatals.isFatal }
+            val expected = me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component.SUBSCRIPTION
+            fatals.first!!.component.assert().isEqualTo(expected)
+            fatals.first!!.partition.assert().isEqualTo(4)
+        } finally {
+            scope.cancel()
+        }
+    }
 }

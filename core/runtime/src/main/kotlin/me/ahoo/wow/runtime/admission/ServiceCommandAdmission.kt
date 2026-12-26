@@ -34,9 +34,9 @@ import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.runtime.admission.AdmissionIdentity.actingCaller
 import me.ahoo.wow.runtime.admission.AdmissionIdentity.unaddressed
 import me.ahoo.wow.runtime.cluster.CommandWire
-import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.wait.KnownAnswer
 import me.ahoo.wow.runtime.wait.WaitCoordinator
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.tenant.TenantConflictException
 import me.ahoo.wow.spi.tenant.TenantPolicy
 
@@ -290,7 +290,7 @@ internal class ServiceCommandAdmission(
      * An authorizer that fails gives no answer, which refuses nothing and allows nothing: it is thrown as an
      * [AuthorizerFailedException], for the intake's subscription to ask again, pause the partition or park the
      * aggregate, by what it failed with. So is a cancellation of the authorizer's own, the caller still active (a
-     * timeout of its own). A node's fatal error ([NodeFatals.isFatal]) and the caller's own cancellation, checked
+     * timeout of its own). A node's fatal error ([Fatals.fatalIn]) and the caller's own cancellation, checked
      * whatever reached the catch, are thrown as they are.
      *
      * A record no relaying node marked (the service's own topic-routed command, a saga's, a timer's, a producer's, an
@@ -338,9 +338,7 @@ internal class ServiceCommandAdmission(
         val denied = try {
             authorizer.refusalOf(caller, action)
         } catch (failure: Throwable) {
-            if (NodeFatals.isFatal(failure)) {
-                throw failure
-            }
+            Fatals.fatalIn(failure)?.let { throw it }
             // The caller's own cancellation propagates, whatever reached here.
             currentCoroutineContext().ensureActive()
             throw AuthorizerFailedException(failure)

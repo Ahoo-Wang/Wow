@@ -34,7 +34,6 @@ import me.ahoo.wow.api.schedule.JobScope
 import me.ahoo.wow.api.schedule.RescheduleJob
 import me.ahoo.wow.kernel.schedule.ScheduleJob
 import me.ahoo.wow.kernel.schedule.ScheduleJobModel
-import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.wait.ResultCodes
 import me.ahoo.wow.runtime.wait.StreamedWait
 import me.ahoo.wow.runtime.wait.WaitCoordinator
@@ -43,6 +42,7 @@ import me.ahoo.wow.runtime.wait.commandFunction
 import me.ahoo.wow.runtime.wait.correlationId
 import me.ahoo.wow.runtime.wait.failedAfterAcceptance
 import me.ahoo.wow.runtime.wait.reachedResult
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
 import java.security.MessageDigest
@@ -291,7 +291,7 @@ class ShardedJobs private constructor(
                     try {
                         execute(shard)
                     } catch (failure: Throwable) {
-                        if (NodeFatals.isFatal(failure)) throw failure
+                        Fatals.fatalIn(failure)?.let { throw it }
                         currentCoroutineContext().ensureActive()
                         logger.warn(failure) {
                             "Sharded job command ${parent.id} on ${parent.ref} failed on shard ${shard.ref}."

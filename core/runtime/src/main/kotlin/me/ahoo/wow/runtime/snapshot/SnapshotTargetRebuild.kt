@@ -65,7 +65,7 @@ internal class SnapshotTargetRebuild(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Throwable) {
-                if (Fatals.isFatal(failure)) throw failure
+                Fatals.fatalIn(failure)?.let { throw it }
                 Result.failure(failure)
             }.also { settled = it }
             outcome.getOrThrow()

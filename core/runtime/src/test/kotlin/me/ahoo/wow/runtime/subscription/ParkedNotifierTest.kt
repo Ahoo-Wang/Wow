@@ -27,6 +27,9 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.runtime.cancelledByFatal
+import me.ahoo.wow.runtime.carrying
+import me.ahoo.wow.runtime.overflown
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -126,6 +129,18 @@ class ParkedNotifierTest {
     fun `a notifier's fatal error is thrown as it is`(): Unit = runBlocking {
         val fatal = OutOfMemoryError("heap")
         runCatching { ParkedNotifier { throw fatal }.notifyQuietly(notice) }.exceptionOrNull().assert().isSameAs(fatal)
+    }
+
+    @Test
+    fun `a fatal error below what a notifier throws is thrown, any other failure swallowed`(): Unit = runBlocking {
+        carrying(OutOfMemoryError("heap")).forEach { failure ->
+            runCatching { ParkedNotifier { throw failure }.notifyQuietly(notice) }.exceptionOrNull().assert()
+                .describedAs(failure.toString()).isInstanceOf(OutOfMemoryError::class.java).hasMessage("heap")
+        }
+        listOf(overflown(), cancelledByFatal()).forEach { failure ->
+            runCatching { ParkedNotifier { throw failure }.notifyQuietly(notice) }.exceptionOrNull().assert()
+                .describedAs(failure.toString()).isNull()
+        }
     }
 
     @Test

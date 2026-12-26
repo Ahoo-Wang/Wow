@@ -575,9 +575,12 @@ class KernelFailedRetryTest {
             governedKernel.executeBatch(governed, listOf(QueuedCommand(cmd(Add(1), "cancel-g"))))
         }.exceptionOrNull().assert().isInstanceOf(CancellationException::class.java)
 
-        admissionFailure = OutOfMemoryError("fatal admission")
-        runCatching {
-            governedKernel.executeBatch(governed, listOf(QueuedCommand(cmd(Add(1), "fatal-g"))))
-        }.exceptionOrNull().assert().isInstanceOf(OutOfMemoryError::class.java)
+        val fatal = OutOfMemoryError("fatal admission")
+        listOf(fatal, IOException("w", fatal), IOException("s").apply { addSuppressed(fatal) }).forEach { failure ->
+            admissionFailure = failure
+            runCatching {
+                governedKernel.executeBatch(governed, listOf(QueuedCommand(cmd(Add(1), "fatal-g"))))
+            }.exceptionOrNull().assert().describedAs("$failure").isInstanceOf(OutOfMemoryError::class.java)
+        }
     }
 }

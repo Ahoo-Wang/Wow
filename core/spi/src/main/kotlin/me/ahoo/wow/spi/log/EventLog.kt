@@ -128,8 +128,8 @@ interface EventLog {
      * throws while the caller's coroutine stays active included) is [AppendOutcome.Unknown], and so are the other
      * aggregates' streams after it, which were not tried, unless what was thrown says that the store is out of reach.
      * They were not appended either, but a failure that is no answer of the store is no cause to fail them with: their
-     * caller looks them up, and may send them again. The caller's own cancellation, and an error fatal to the JVM, are
-     * always rethrown.
+     * caller looks them up, and may send them again. The caller's own cancellation, and an error fatal to the JVM
+     * wherever it is in what [append] threw, are always thrown.
      */
     suspend fun appendAll(streams: List<Append>): List<AppendOutcome> {
         requireGroup(streams)
@@ -143,14 +143,13 @@ interface EventLog {
             val outcome = untried ?: try {
                 append(stream, next.transport)
             } catch (cancelled: CancellationException) {
-                currentCoroutineContext().ensureActive()
-                if (!written) throw cancelled
-                AppendOutcome.Unknown(cancelled).also { untried = it }
+                unknownOrThrow(cancelled, written).also { untried = it }
             } catch (
                 @Suppress("TooGenericExceptionCaught") // Whatever the store threw, what it committed stands.
                 failure: Throwable,
             ) {
-                if (!written || Fatals.isFatal(failure)) throw failure
+                Fatals.fatalIn(failure)?.let { throw it }
+                if (!written) throw failure
                 AppendOutcome.Unknown(failure).also { untried = it }
             }
             written = written || outcome.mayHaveCommitted
@@ -367,4 +366,11 @@ private fun requireGroup(streams: List<Append>) {
     val context = streams.first().stream.ref.type.context
     require(streams.all { it.stream.ref.type.context == context }) { "A group commit appends streams of $context." }
     requireChains(streams)
+}
+
+private suspend fun unknownOrThrow(cancelled: CancellationException, written: Boolean): AppendOutcome {
+    Fatals.fatalIn(cancelled)?.let { throw it }
+    currentCoroutineContext().ensureActive()
+    if (!written) throw cancelled
+    return AppendOutcome.Unknown(cancelled)
 }

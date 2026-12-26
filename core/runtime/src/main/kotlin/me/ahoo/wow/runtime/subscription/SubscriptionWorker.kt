@@ -509,8 +509,8 @@ internal class SubscriptionWorker(
         logger.warn { "Subscription ${subscription.name} stopped at $ref in partition $partition: $failure." }
         // An operator's retry or skip fails with it, whatever it is, rather than wait on a lane that stops.
         (item as? LaneItem.Action)?.result?.completeExceptionally(failure)
-        if (failure is VirtualMachineError) {
-            fatals.record(Component.SUBSCRIPTION, "${group.display}/${subscription.name}", failure, partition)
+        (me.ahoo.wow.spi.Fatals.fatalIn(failure) as? VirtualMachineError)?.let {
+            fatals.record(Component.SUBSCRIPTION, "${group.display}/${subscription.name}", it, partition)
         }
     }
 

@@ -69,15 +69,13 @@ class UnreadableScheduleRuleException(
             return UnreadableScheduleRuleException(key, part, failure)
         }
 
-        /** Whether [read] fails; a fatal error ([Fatals.isFatal]) is not an answer, and passes. */
+        /** Whether [read] fails; a fatal error in it ([Fatals.fatalIn]) is not an answer, and is thrown. */
         @Suppress("TooGenericExceptionCaught") // Any failure but a fatal one is the part failing to read.
         private inline fun fails(read: () -> Unit): Boolean = try {
             read()
             false
         } catch (failure: Throwable) {
-            if (Fatals.isFatal(failure)) {
-                throw failure
-            }
+            Fatals.fatalIn(failure)?.let { throw it }
             true
         }
     }

@@ -202,6 +202,38 @@ class AppendAllTest {
             .assert().isSameAs(fatal)
     }
 
+    @Test
+    fun `a fatal error in what the store threw is thrown itself, whether or not a stream committed before it`() {
+        val fatal = OutOfMemoryError("not really")
+        val streams = listOf(stream("a"), stream("b"), stream("c"))
+        mapOf(
+            "its cause" to IOException("lost", fatal),
+            "suppressed by it" to IOException("lost").apply { addSuppressed(fatal) },
+            "suppressed by a cancellation" to CancellationException("timed out").apply { addSuppressed(fatal) },
+        ).forEach { (how, failure) ->
+            listOf("a", "b").forEach { failing ->
+                val log = Scripted(mapOf(failing to failure))
+                assertThrows<OutOfMemoryError> { runBlocking { log.appendAll(streams) } }
+                    .assert().describedAs("$how, of $failing").isSameAs(fatal)
+                log.appended.last().assert().isEqualTo(failing)
+            }
+        }
+    }
+
+    @Test
+    fun `a cancellation a fatal error caused, and a stack overflow in a failure, stay unknown after a commit`(): Unit =
+        runBlocking {
+            listOf(
+                CancellationException("timed out").apply { initCause(OutOfMemoryError("The parent's.")) },
+                IOException("lost", StackOverflowError("nested")),
+                IOException("lost").apply { addSuppressed(StackOverflowError("suppressed")) },
+            ).forEach { failure ->
+                val outcomes = Scripted(mapOf("b" to failure)).appendAll(listOf(stream("a"), stream("b")))
+                outcomes[0].assert().isInstanceOf(AppendOutcome.Committed::class.java)
+                (outcomes[1] as AppendOutcome.Unknown).cause.assert().isSameAs(failure)
+            }
+        }
+
     /**
      * A log whose append fails for the ids in [failures], conflicts for [conflicts], is unknown for [unknown] and
      * unwritable for [unwritable], and commits the others.

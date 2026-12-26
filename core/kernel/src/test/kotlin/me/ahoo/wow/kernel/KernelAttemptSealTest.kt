@@ -526,9 +526,15 @@ class KernelAttemptSealTest {
         nonFatal.assert().isInstanceOf(Misuse.State::class.java)
         nonFatal!!.suppressed.any { it is IOException }.assert().isTrue()
 
-        val fatal = runLateAbandon("fatal-ab", OutOfMemoryError("abandon oom"))
-        fatal.assert().isInstanceOf(OutOfMemoryError::class.java)
-        fatal!!.suppressed.any { it is Misuse.State }.assert().isTrue()
+        mapOf(
+            "fatal-ab" to OutOfMemoryError("abandon oom"),
+            "caused-ab" to IOException("abandon boom", OutOfMemoryError("abandon oom")),
+            "suppressed-ab" to IOException("abandon boom").apply { addSuppressed(OutOfMemoryError("abandon oom")) },
+        ).forEach { (key, failure) ->
+            val fatal = runLateAbandon(key, failure)
+            fatal.assert().describedAs(key).isInstanceOf(OutOfMemoryError::class.java)
+            fatal!!.suppressed.any { it is Misuse.State }.assert().describedAs(key).isTrue()
+        }
     }
 
     private companion object {

@@ -29,9 +29,9 @@ import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.FailureClassification
-import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.ledger.SkipLedger
 import me.ahoo.wow.runtime.subscription.RuntimeFailures
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.causesOf
 import me.ahoo.wow.spi.ledger.ParkAttempt
@@ -183,7 +183,7 @@ class AcceptedCommands internal constructor(
                 AttemptOutcome.Failed(retryable = true, code = FrameworkCodes.COMMAND_UNKNOWN, cause = null)
         }
     } catch (failure: Throwable) {
-        if (NodeFatals.isFatal(failure)) throw failure
+        Fatals.fatalIn(failure)?.let { throw it }
         currentCoroutineContext().ensureActive()
         val retryable = classification.classify(failure, null) != FailureClass.UNRECOVERABLE
         val code = if (causesOf(failure).any { it is StorageUnavailableException }) {
@@ -268,7 +268,7 @@ class AcceptedCommands internal constructor(
         writeToLedger(target, command.ref, sanitizeControlChars(command.id), entryReason, attempt)
         true
     } catch (failure: Throwable) {
-        if (NodeFatals.isFatal(failure)) throw failure
+        Fatals.fatalIn(failure)?.let { throw it }
         currentCoroutineContext().ensureActive()
         logger.warn(failure) {
             "Failed to record lost detached command ${command.id} on ${command.ref} in failure ledger."

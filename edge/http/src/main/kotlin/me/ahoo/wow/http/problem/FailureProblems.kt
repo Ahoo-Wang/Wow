@@ -66,7 +66,7 @@ import kotlin.time.Duration.Companion.milliseconds
  *    even wrapped. The first problem one gives is the answer, as the host configures its code's status, once it
  *    passes the checks a mapped problem must ([ProblemMapper]); one that fails them is answered as no mapper's,
  *    logged once by the mapper and code. A mapper that throws a non-fatal [Throwable] (an [Error] such as
- *    [NotImplementedError] included, [Fatals.isFatal]) is taken as one that does not know the failure, warned of
+ *    [NotImplementedError] included, [Fatals.fatalIn]) is taken as one that does not know the failure, warned of
  *    value-free at most once a minute per mapper class ([RepeatedWarnings], #8180).
  * 3. Else the branch's answer to an unexpected failure: by default a 500 that says nothing of its cause, which is
  *    logged.
@@ -195,9 +195,7 @@ class FailureProblems(
     private fun ask(mapper: ProblemMapper, cause: Exception): WowProblemException? = try {
         mapper.problemOf(cause)
     } catch (broken: Throwable) {
-        if (Fatals.isFatal(broken)) {
-            throw broken
-        }
+        Fatals.fatalIn(broken)?.let { throw it }
         warnMapper(mapper, broken)
         null
     }
