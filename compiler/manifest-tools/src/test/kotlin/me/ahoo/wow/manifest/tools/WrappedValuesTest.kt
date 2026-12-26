@@ -19,6 +19,7 @@ import me.ahoo.wow.manifest.tools.ValueClassPayloads.outcomeOf
 import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.probe.UnheldEventMembers
 import me.ahoo.wow.manifest.tools.probe.UnheldStateMembers
+import me.ahoo.wow.manifest.tools.probe.UnwrittenReads
 import me.ahoo.wow.manifest.tools.probe.WrittenModelRefusals
 import me.ahoo.wow.spi.json.StateJson
 import org.junit.jupiter.api.Test
@@ -221,7 +222,6 @@ class WrappedValuesTest {
             WvHolderIgnoreMap::class.java to "IGNORED",
             WvHolderIgnoreNullable::class.java to "IGNORED",
             WvHolderIncludeList::class.java to "EXCLUDED",
-            WvHolderIgnoreValued::class.java to "IGNORED",
         ).forEach { (payload, expectedWhy) ->
             listOf(false, true).forEach { event ->
                 unheldOf(payload, WvHolderLine::class.java, event).assert()
@@ -229,11 +229,49 @@ class WrappedValuesTest {
                     .containsExactly("attempts" to expectedWhy)
             }
         }
+        // On a @JsonValue wrapper, holder @JsonIgnoreProperties suppresses writing `attempts` while Jackson's delegate
+        // deserializer still reads it — so it loses `attempts` on round-trip and UnwrittenReads refuses it (once).
         val mapper = StateJson.mapper
         val ignored = WvHolderIgnoreValued(WvHolderLineValue(WvHolderLine("s1").apply { attempts = 3 }))
         val ignoredJson = mapper.writeValueAsString(ignored)
         ignoredJson.assert().doesNotContain("attempts")
         mapper.readValue(ignoredJson, WvHolderIgnoreValued::class.java).line.line.attempts.assert().isZero()
+        unheldOf(WvHolderIgnoreValued::class.java, WvHolderLine::class.java, event = false).assert().isEmpty()
+        unheldOf(WvHolderIgnoreValued::class.java, WvHolderLine::class.java, event = true).assert().isEmpty()
+        listOf(UnwrittenReads.Writer.SNAPSHOT, UnwrittenReads.Writer.WOW_JSON).forEach { writer ->
+            UnwrittenReads.problems("p", WvHolderIgnoreValued::class.java, writer, WrittenModels())
+                .map { it.what }
+                .assert()
+                .describedAs("WvHolderIgnoreValued as $writer")
+                .containsExactly("line.attempts, a setter of ${WvHolderLine::class.java.name}")
+        }
+    }
+
+    @Test
+    fun `WRITE_ONLY members behind value classes, JsonValue, and any-getter entries are refused on states and events (#11158)`() {
+        val places = listOf(
+            Place(WvWriteOnlyDirect::class.java, "held.secret"),
+            Place(WvWriteOnlyBoxed::class.java, "lines[].secret"),
+            Place(WvWriteOnlyValued::class.java, "valued.secret", WvWriteOnlyValue::class.java),
+            Place(WvWriteOnlyEntries::class.java, "{}.secret"),
+        )
+        places.forEach { place ->
+            listOf(UnwrittenReads.Writer.SNAPSHOT, UnwrittenReads.Writer.WOW_JSON).forEach { writer ->
+                UnwrittenReads.problems("p", place.payload, writer, WrittenModels())
+                    .map { it.what }
+                    .assert()
+                    .describedAs("${place.payload.simpleName} as $writer")
+                    .containsExactly("${place.path}, a setter of ${WvWriteOnly::class.java.name}")
+            }
+            unheldOf(place.payload, WvWriteOnly::class.java, event = false).assert().isEmpty()
+            unheldOf(place.payload, WvWriteOnly::class.java, event = true).assert().isEmpty()
+            listOf(ValueClassPayload.STATE, ValueClassPayload.EVENT).forEach { payload ->
+                outcomeOf(place.payload, payload, place.declared).assert()
+                    .describedAs("${place.payload.simpleName} as $payload")
+                    .isNotNull()
+                    .contains("secret")
+            }
+        }
     }
 
     @Test
@@ -262,62 +300,62 @@ class WrappedValuesTest {
     }
 
     @Test
-    fun `a JsonValue class writing an object whose only creator takes a scalar is refused (#10531)`() {
+    fun `a JsonValue class writing an object whose only creator takes a scalar or enum is refused (#10531)`() {
         val declared = setOf(
             WvMismatchedKind::class.java.name,
             WvMismatchedMap::class.java.name,
+            WvMismatchedUuid::class.java.name,
+            WvMismatchedUuidMap::class.java.name,
+            WvMismatchedEnum::class.java.name,
             S4ObjectEnum::class.java.name,
         )
-        listOf(false, true).forEach { command ->
-            refusalOf(WvMismatchedKindHeld::class.java, command, declared).assert()
-                .describedAs("WvMismatchedKindHeld, command=$command")
-                .isNotNull()
-                .contains("(${WvMismatchedKind::class.java.name}): written as a JSON object")
-            refusalOf(WvMismatchedMapHeld::class.java, command, declared).assert()
-                .describedAs("WvMismatchedMapHeld, command=$command")
-                .isNotNull()
-                .contains("(${WvMismatchedMap::class.java.name}): written as a JSON object")
+        listOf(
+            WvMismatchedKindHeld::class.java to WvMismatchedKind::class.java,
+            WvMismatchedMapHeld::class.java to WvMismatchedMap::class.java,
+            WvMismatchedUuidHeld::class.java to WvMismatchedUuid::class.java,
+            WvMismatchedUuidMapHeld::class.java to WvMismatchedUuidMap::class.java,
+            WvMismatchedEnumHeld::class.java to WvMismatchedEnum::class.java,
+        ).forEach { (holder, wrapper) ->
+            listOf(false, true).forEach { command ->
+                refusalOf(holder, command, declared).assert()
+                    .describedAs("${holder.simpleName}, command=$command")
+                    .isNotNull()
+                    .contains("(${wrapper.name}): written as a JSON object")
+            }
         }
     }
 
+    private inline fun <reified T> roundTrip(value: T): T =
+        StateJson.mapper.readValue(StateJson.mapper.writeValueAsString(value), T::class.java)
+
     @Test
     fun `valid JsonValue object creators, computed getters, and custom owners stay accepted and round-trip`() {
-        val mapper = StateJson.mapper
-        val prop = mapper.readValue(
-            mapper.writeValueAsString(WvPropCreatorHeld(WvPropCreatorValue.of("alpha"))),
-            WvPropCreatorHeld::class.java,
-        )
-        prop.value.name.assert().isEqualTo("alpha")
-
-        val def = mapper.readValue(
-            mapper.writeValueAsString(WvDefaultAndScalarHeld(WvDefaultAndScalarValue.of("beta"))),
-            WvDefaultAndScalarHeld::class.java,
-        )
-        def.value.name.assert().isEqualTo("beta")
-
-        val comp = mapper.readValue(
-            mapper.writeValueAsString(WvComputedMismatchedHeld("gamma")),
-            WvComputedMismatchedHeld::class.java,
-        )
-        comp.id.assert().isEqualTo("gamma")
-
-        val custom = mapper.readValue(
-            mapper.writeValueAsString(WvCustomMismatchedOwner("delta", WvMismatchedKind("delta"))),
-            WvCustomMismatchedOwner::class.java,
-        )
-        custom.id.assert().isEqualTo("delta")
+        roundTrip(WvPropCreatorHeld(WvPropCreatorValue.of("alpha"))).value.name.assert().isEqualTo("alpha")
+        roundTrip(WvDefaultAndScalarHeld(WvDefaultAndScalarValue.of("beta"))).value.name.assert().isEqualTo("beta")
+        roundTrip(WvMapDelegateHeld(WvMapDelegateValue(mapOf("name" to "m1")))).value.name.assert().isEqualTo("m1")
+        val nodeValue = WvJsonNodeDelegateValue.of(StateJson.mapper.readTree("""{"code":"n1"}"""))
+        roundTrip(WvJsonNodeDelegateHeld(nodeValue)).value.name.assert().isEqualTo("n1")
+        roundTrip(WvComputedMismatchedHeld("gamma")).id.assert().isEqualTo("gamma")
+        roundTrip(WvCustomMismatchedOwner("delta", WvMismatchedKind("delta"))).id.assert().isEqualTo("delta")
+        roundTrip(WvCustomPropMismatchedHeld("eps", WvMismatchedKindHeld(WvMismatchedKind("eps"))))
+            .id.assert().isEqualTo("eps")
 
         val declared = setOf(
             WvPropCreatorValue::class.java.name,
             WvDefaultAndScalarValue::class.java.name,
+            WvMapDelegateValue::class.java.name,
+            WvJsonNodeDelegateValue::class.java.name,
             WvMismatchedKind::class.java.name,
             WvCustomMismatchedOwner::class.java.name,
         )
         listOf(
             WvPropCreatorHeld::class.java,
             WvDefaultAndScalarHeld::class.java,
+            WvMapDelegateHeld::class.java,
+            WvJsonNodeDelegateHeld::class.java,
             WvComputedMismatchedHeld::class.java,
             WvCustomMismatchedOwner::class.java,
+            WvCustomPropMismatchedHeld::class.java,
         ).forEach { type ->
             listOf(false, true).forEach { command ->
                 refusalOf(type, command, declared).assert()

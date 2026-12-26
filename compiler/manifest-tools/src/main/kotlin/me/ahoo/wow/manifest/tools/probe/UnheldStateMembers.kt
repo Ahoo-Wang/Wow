@@ -32,8 +32,6 @@ import tools.jackson.databind.introspect.BeanPropertyDefinition
 import java.lang.reflect.Field
 import java.lang.reflect.Member
 import java.lang.reflect.Modifier
-import java.util.Collections
-import java.util.IdentityHashMap
 import me.ahoo.wow.manifest.tools.model.WrittenNode as Node
 
 /**
@@ -146,9 +144,8 @@ internal object UnheldStateMembers {
         val reading = StateJson.mapper._deserializationContext()
         // The classes whose members a probe was asked of: told to [warn] where it could not round-trip one.
         val probed = LinkedHashSet<JavaType>()
-        val direct = Collections.newSetFromMap(IdentityHashMap<Node.Object, Boolean>()).apply { addAll(model.objects) }
         val found = ReachedObjects.readBackIn(model).filter { it.readsProperties && !isPlatform(it.type.rawClass) }
-            .flatMap { owner -> unheld(writing, reading, owner, owner in direct, partly) { probed += owner.type } }
+            .flatMap { owner -> unheld(writing, reading, owner, partly) { probed += owner.type } }
         probed.forEach { type -> UnprobedClasses.reasonOf(type)?.let { warn(UnprobedClasses.warning(type, it)) } }
         return found
             .map { (member, why) ->
@@ -186,7 +183,6 @@ internal object UnheldStateMembers {
         writing: SerializationContext,
         reading: DeserializationContext,
         owner: Node.Object,
-        direct: Boolean,
         partly: Boolean,
         onProbed: () -> Unit,
     ): List<Pair<Assignable, Why>> {
@@ -221,7 +217,7 @@ internal object UnheldStateMembers {
                 held -> heldPartialWhy(member, heldProperties, names, onProbed)
                 unpairedAnyGetter -> member to Why.UNREAD
                 // [UnwrittenReads]' to refuse, or a value a written property's setter sets again, or a back reference.
-                names.any { it in read } && (direct || holderWhy == null) -> null
+                names.any { it in read } -> null
                 holderWhy != null -> member to holderWhy
                 else -> classifyUnheld(
                     onProbed,

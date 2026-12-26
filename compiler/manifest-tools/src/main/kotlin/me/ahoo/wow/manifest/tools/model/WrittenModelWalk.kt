@@ -180,7 +180,7 @@ internal class WrittenModelWalk(writer: JsonMapper, reader: JsonMapper) : Walked
                 )
             },
             by = Node.DeclaredBy.JSON_VALUE,
-            canReadObject = canReadObject(scope.lookups.readerOf(type, null)),
+            canReadObject = canReadObject(scope.lookups.readerOf(type, null), scope.reading, scope.lookups),
         )
     }
 
@@ -257,9 +257,15 @@ internal class WrittenModelWalk(writer: JsonMapper, reader: JsonMapper) : Walked
         }
         val declared = base.copy(
             written = base.held?.let {
-                laterOf(it, kotlin = writtenKotlin, property = property, readProperty = readProperty)
+                laterOf(
+                    it,
+                    kotlin = writtenKotlin,
+                    property = property.takeIf { base.by != Node.DeclaredBy.VALUE_FUNCTION },
+                    readProperty = readProperty,
+                )
             },
-            canReadObject = base.by == Node.DeclaredBy.OWN || canReadObject(scope.lookups.readerOf(type, null)),
+            canReadObject = base.by == Node.DeclaredBy.OWN ||
+                canReadObject(scope.lookups.readerOf(type, null), scope.reading, scope.lookups),
         )
         val heldType = heldValues.boxedContainerHeld(type, serializer, declared) ?: return declared
         val nullable = KotlinArguments.nullableIn(KotlinArguments.seenAs(heldType, seen))

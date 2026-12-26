@@ -27,6 +27,7 @@ import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ValueDeserializer
 import tools.jackson.databind.annotation.JsonDeserialize
 import java.util.Optional
+import java.util.UUID
 
 // The payloads of [WrappedValuesTest] (#11158, #10531): each class held at four places, one payload each: directly
 // (`…Direct`), in a value class (`…Boxed`), behind a class's `@JsonValue` (`…Valued`), and as an any-getter's entry
@@ -262,7 +263,7 @@ value class WvTree(val all: List<WvTree>)
 
 class WvRecursive(val node: WvNodeBox, val tree: WvTree)
 
-// F1: holder-level @JsonIgnoreProperties / @JsonIncludeProperties on boxed value classes and @JsonValue wrappers.
+// Holder-level @JsonIgnoreProperties / @JsonIncludeProperties on boxed value classes and @JsonValue wrappers (#11158).
 class WvHolderLine(val sku: String) {
     var attempts: Int = 0
 }
@@ -289,7 +290,7 @@ class WvHolderIncludeList(@field:JsonIncludeProperties("sku") val lines: List<Wv
 
 class WvHolderIgnoreValued(@field:JsonIgnoreProperties("attempts") val line: WvHolderLineValue)
 
-// F2: @JvmInline value class written by its own @JsonValue function (ValueClassStaticJsonValueSerializer).
+// @JvmInline value classes written by their own @JsonValue function (#11158, #10531).
 @JvmInline
 value class WvReadOnlyFunBox(val held: WvReadOnly) {
     @JsonValue
@@ -332,7 +333,7 @@ value class WvNullFunBox(val held: NuGetter) {
 
 class WvNullFunBoxed(val box: WvNullFunBox)
 
-// F3: @JsonAnyGetter paired with a JsonNode @JsonAnySetter (owner parses entries itself) or custom deserializer.
+// @JsonAnyGetter paired with a JsonNode @JsonAnySetter (owner parses entries itself) or custom deserializer (#10531).
 class WvJsonNodeAnySetter(val id: String) {
     private val map = linkedMapOf<String, NuGetter>()
 
@@ -361,7 +362,7 @@ class WvCustomAnyGetterReader : ValueDeserializer<WvCustomAnyGetterOwner>() {
         WvCustomAnyGetterOwner(ctxt.readTree(p).get("id").asString())
 }
 
-// F4: @JsonValue writes a JSON object while the class's only @JsonCreator takes a scalar.
+// @JsonValue classes writing a JSON object (bean or map) while their creator only takes a scalar (#10531).
 class WvMismatchedKind
 @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
 constructor(val name: String) {
@@ -380,8 +381,37 @@ constructor(val name: String) {
 
 class WvMismatchedMapHeld(val kind: WvMismatchedMap)
 
-// R2-1: valid @JsonValue classes & contexts that MUST stay accepted and round-trip through Jackson.
-/** R2-1(1): explicit @JsonProperty creator (properties mode) reads the JSON object written by @JsonValue. */
+class WvMismatchedUuid
+@JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+constructor(val id: UUID) {
+    @get:JsonValue
+    val held: WvPart = WvPart(id.toString())
+}
+
+class WvMismatchedUuidHeld(val kind: WvMismatchedUuid)
+
+class WvMismatchedUuidMap
+@JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+constructor(val id: UUID) {
+    @get:JsonValue
+    val held: Map<String, String> = mapOf("id" to id.toString())
+}
+
+class WvMismatchedUuidMapHeld(val kind: WvMismatchedUuidMap)
+
+enum class WvKindTag { ALPHA, BETA }
+
+class WvMismatchedEnum
+@JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+constructor(val tag: WvKindTag) {
+    @get:JsonValue
+    val held: WvPart = WvPart(tag.name)
+}
+
+class WvMismatchedEnumHeld(val kind: WvMismatchedEnum)
+
+// Valid @JsonValue classes and contexts that must stay accepted and round-trip through Jackson (#10531).
+/** Explicit @JsonProperty creator (properties mode) reads the JSON object written by @JsonValue. */
 class WvPropCreatorValue private constructor(val name: String) {
     @get:JsonValue
     val view: Map<String, String> get() = mapOf("name" to name)
@@ -395,7 +425,7 @@ class WvPropCreatorValue private constructor(val name: String) {
 
 class WvPropCreatorHeld(val value: WvPropCreatorValue)
 
-/** R2-1(2): no-arg constructor + setter alongside a delegating String creator reads JSON objects via default ctor. */
+/** No-arg constructor + setter alongside a delegating String creator reads JSON objects via default constructor. */
 class WvDefaultAndScalarValue {
     var name: String = ""
 
@@ -411,12 +441,38 @@ class WvDefaultAndScalarValue {
 
 class WvDefaultAndScalarHeld(val value: WvDefaultAndScalarValue)
 
-/** R2-1(3): computed getter (read == null) returning a @JsonValue view class is never read back. */
+/** Delegating Map creator reads the JSON object written by @JsonValue. */
+class WvMapDelegateValue
+@JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+constructor(private val fields: Map<String, String>) {
+    val name: String get() = fields["name"].orEmpty()
+
+    @JsonValue
+    fun view(): Map<String, String> = fields
+}
+
+class WvMapDelegateHeld(val value: WvMapDelegateValue)
+
+/** Delegating JsonNode creator reads the JSON object written by @JsonValue. */
+class WvJsonNodeDelegateValue private constructor(val name: String) {
+    @JsonValue
+    fun view(): WvPart = WvPart(name)
+
+    companion object {
+        @JvmStatic
+        @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+        fun of(tree: JsonNode): WvJsonNodeDelegateValue = WvJsonNodeDelegateValue(tree.get("code").asString())
+    }
+}
+
+class WvJsonNodeDelegateHeld(val value: WvJsonNodeDelegateValue)
+
+/** Computed getter (not read back) returning a @JsonValue view class is never read back. */
 class WvComputedMismatchedHeld(val id: String) {
     val summary: WvMismatchedKind get() = WvMismatchedKind(id)
 }
 
-/** R2-1(4): custom-deserialized owner holds a @JsonValue class whose creator takes a scalar. */
+/** Custom-deserialized owner holds a @JsonValue class whose creator takes a scalar. */
 @JsonDeserialize(using = WvCustomMismatchedOwnerReader::class)
 class WvCustomMismatchedOwner(val id: String, val kind: WvMismatchedKind)
 
@@ -427,7 +483,21 @@ class WvCustomMismatchedOwnerReader : ValueDeserializer<WvCustomMismatchedOwner>
     }
 }
 
-// R2-2: list-valued @JsonAnyGetter / @JsonValue paired with a JsonNode or List<JsonNode> reader.
+/** Property-level custom deserializer reads a nested bean holding a mismatched @JsonValue wrapper whole. */
+class WvCustomPropMismatchedHeld(
+    val id: String,
+    @field:JsonDeserialize(using = WvMismatchedKindHeldReader::class)
+    val nested: WvMismatchedKindHeld,
+)
+
+class WvMismatchedKindHeldReader : ValueDeserializer<WvMismatchedKindHeld>() {
+    override fun deserialize(p: JsonParser, ctxt: DeserializationContext): WvMismatchedKindHeld {
+        ctxt.readTree(p)
+        return WvMismatchedKindHeld(WvMismatchedKind("custom"))
+    }
+}
+
+// List-valued @JsonAnyGetter / @JsonValue paired with a JsonNode or List<JsonNode> reader (#10531).
 class WvListJsonNodeAnySetter(val id: String) {
     private val map = linkedMapOf<String, List<NuGetter>>()
 
@@ -472,7 +542,28 @@ class WvListJsonNodeValue private constructor(private val items: List<NuGetter>)
 
 class WvListJsonNodeValued(val items: WvListJsonNodeValue)
 
-// R2-3: allowGetters = true on a @JsonValue holder does not suppress reading the inner delegate's property.
+// Holder allowGetters = true on a @JsonValue wrapper does not suppress reading the inner delegate's property (#11158).
 class WvHolderAllowGettersValued(
     @field:JsonIgnoreProperties("attempts", allowGetters = true) val line: WvHolderLineValue,
 )
+
+// WRITE_ONLY member held directly, in a boxed value class, behind @JsonValue, and as an @JsonAnyGetter entry (#11158).
+class WvWriteOnly(val sku: String = "s") {
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+    var secret: String? = null
+}
+
+class WvWriteOnlyDirect(val held: WvWriteOnly)
+
+@JvmInline
+value class WvWriteOnlyBox(val held: WvWriteOnly)
+
+class WvWriteOnlyBoxed(val lines: List<WvWriteOnlyBox>)
+
+class WvWriteOnlyValue
+@JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+constructor(@get:JsonValue val held: WvWriteOnly)
+
+class WvWriteOnlyValued(val valued: WvWriteOnlyValue)
+
+class WvWriteOnlyEntries(val id: String) : WvEntries<WvWriteOnly>()

@@ -105,7 +105,8 @@ internal class RoundTripWalk(private val checkWriteRoundTrip: Boolean = true) {
         }
         val checkKeys = firstVisit && owner.readerKind != Node.ReaderKind.CUSTOM
         for (property in owner.properties) {
-            val propReadBack = ownerReadBack && property.read != null
+            val propReadBack = ownerReadBack && property.read != null &&
+                (!property.readWhole || property.convertedFrom != null)
             walkNode(model, property.node, "$path.${property.name}", checkKeys, propReadBack, property)
         }
         WrappedValues.readBackEntryOf(model, owner)?.let {

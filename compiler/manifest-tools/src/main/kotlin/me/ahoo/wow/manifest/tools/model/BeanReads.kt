@@ -15,6 +15,7 @@ package me.ahoo.wow.manifest.tools.model
 
 import com.fasterxml.jackson.annotation.Nulls
 import tools.jackson.databind.BeanProperty
+import tools.jackson.databind.DeserializationContext
 import tools.jackson.databind.JavaType
 import tools.jackson.databind.ValueDeserializer
 import tools.jackson.databind.deser.AbstractDeserializer
@@ -47,15 +48,26 @@ internal fun hasAbstractDeserializer(settable: SettableBeanProperty?): Boolean =
 
 /**
  * Whether [raw] can read a JSON object: true for any non-bean deserializer (custom, converter, enum, etc.), or for a
- * [BeanDeserializerBase] whose `ValueInstantiator` has a delegate, properties, or default creator; false when Jackson's
- * bean deserializer only has scalar creators (or none) and therefore rejects `{ ... }`.
+ * [BeanDeserializerBase] whose `ValueInstantiator` has a delegate creator taking a non-scalar/custom-deserialized type
+ * (Jackson prefers a delegate creator over properties/default), or otherwise a properties or default creator; false
+ * when Jackson's bean deserializer only accepts scalars (including `UUID`, `Instant`, `enum`, etc.) or nothing.
  */
-internal fun canReadObject(raw: ValueDeserializer<*>?): Boolean {
+internal fun canReadObject(
+    raw: ValueDeserializer<*>?,
+    reading: DeserializationContext,
+    lookups: WrittenLookups,
+): Boolean {
     val bean = raw as? BeanDeserializerBase ?: return true
     val creators = bean.valueInstantiator ?: return false
-    return creators.canCreateUsingDelegate() ||
-        creators.canCreateFromObjectWith() ||
-        creators.canCreateUsingDefault()
+    if (creators.canCreateUsingDelegate()) {
+        val delegate = creators.getDelegateType(reading.config) ?: return true
+        val delegateRaw = delegate.rawClass
+        if (!delegateRaw.isEnum && delegateRaw !in WireScalars.SCALARS) return true
+        val delegateReader = lookups.readerOf(delegate, null) ?: return false
+        val name = delegateReader.javaClass.name
+        return !name.startsWith("tools.jackson.") && !name.startsWith("me.ahoo.wow.spi.json.")
+    }
+    return creators.canCreateFromObjectWith() || creators.canCreateUsingDefault()
 }
 
 /**

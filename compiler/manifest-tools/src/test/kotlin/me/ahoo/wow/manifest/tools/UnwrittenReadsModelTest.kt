@@ -416,8 +416,6 @@ class UnwrittenReadsModelTest {
                             "(consumed by @JsonTypeInfo as its type id; set visible = true on @JsonTypeInfo)"
                     ),
                 ),
-                Row(UrValued::class.java, it, listOf("knock.pin, $KNOCK"), emptyList()),
-                Row(UrHoldsValued::class.java, it, listOf("valued.knock.pin, $KNOCK"), emptyList()),
                 Row(UrHoldsConverted::class.java, it, listOf("knock.pin, $KNOCK"), emptyList()),
                 Row(UrKeyed::class.java, it, listOf("byKnock{key}.pin, $KNOCK"), emptyList()),
                 Row(UrClassOf::class.java, it, listOf("type.pin, $KNOCK"), emptyList()),

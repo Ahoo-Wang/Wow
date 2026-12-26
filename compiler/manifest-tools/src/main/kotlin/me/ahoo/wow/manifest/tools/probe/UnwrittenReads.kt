@@ -183,22 +183,26 @@ internal object UnwrittenReads {
         private val checkedUnknowns = HashSet<JavaType>()
         private val unwrappedWalked = Collections.newSetFromMap(IdentityHashMap<Node.Object, Boolean>())
         private val checkedHiddenIds = IdentityHashMap<Node.Object, MutableSet<String>>()
+        private val wrapped = EnteredValues()
 
         fun walk(model: WrittenModel, path: String) = walk(model, model.root, path)
 
-        private fun walk(model: WrittenModel, node: Node, path: String) {
+        private fun walk(model: WrittenModel, node: Node, path: String, property: Node.Property? = null) {
             when (node) {
                 is Node.Bean -> if (walked.add(model to node.ref)) objectAt(model, model.objectOf(node), path)
                 is Node.Object -> objectAt(model, node, path)
-                is Node.Array -> walk(model, node.element, "$path[]")
+                is Node.Array -> walk(model, node.element, "$path[]", property)
                 is Node.Map -> {
-                    walk(model, node.key, "$path{key}")
-                    walk(model, node.value, "$path{}")
+                    walk(model, node.key, "$path{key}", property)
+                    walk(model, node.value, "$path{}", property)
                 }
-                is Node.Reference -> walk(model, node.content, path)
+                is Node.Reference -> walk(model, node.content, path, property)
                 is Node.Union -> unionAt(model, node, path)
                 is Node.Unknown -> unknownAt(node, path)
-                is Node.Declared, is Node.Scalar, is Node.Enum, is Node.Tree -> Unit
+                is Node.Declared -> if (wrapped.enter(node) && WrappedValues.isReadBack(node, property)) {
+                    WrappedValues.insideOf(model, node)?.let { walk(model, it, path) }
+                }
+                is Node.Scalar, is Node.Enum, is Node.Tree -> Unit
             }
         }
 
@@ -338,8 +342,10 @@ internal object UnwrittenReads {
                 if (inner !== owner && checksType(inner.type) && checked.add(inner)) {
                     found += unwrittenInPlace(inner, path)
                 }
-                walk(model, property.node, if (platform || property.unwrapped != null) path else at(path, placed.name))
+                val nextPath = if (platform || property.unwrapped != null) path else at(path, placed.name)
+                walk(model, property.node, nextPath, property)
             }
+            WrappedValues.readBackEntryOf(model, owner)?.let { walk(model, it, "$path{}") }
             // A member written in its owner's place whose class writes nothing is placed nowhere: what it reads is lost
             // at any unwrapping depth (#9192).
             unwrappedAt(model, owner, path)

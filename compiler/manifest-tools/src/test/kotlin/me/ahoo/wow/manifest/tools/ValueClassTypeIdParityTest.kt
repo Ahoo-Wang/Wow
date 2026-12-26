@@ -56,7 +56,12 @@ class ValueClassTypeIdParityTest {
 
     data class BadCard(val last4: String) : BadPay
 
-    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.EXISTING_PROPERTY, property = "kind")
+    @JsonTypeInfo(
+        use = JsonTypeInfo.Id.NAME,
+        include = JsonTypeInfo.As.EXISTING_PROPERTY,
+        property = "kind",
+        visible = true,
+    )
     @JsonSubTypes(JsonSubTypes.Type(BadExistingCard::class, names = ["card"]))
     sealed interface BadExistingPay {
         val kind: String
@@ -84,7 +89,12 @@ class ValueClassTypeIdParityTest {
 
     data class GoodCard(val last4: String) : GoodPay
 
-    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.EXISTING_PROPERTY, property = "kind")
+    @JsonTypeInfo(
+        use = JsonTypeInfo.Id.NAME,
+        include = JsonTypeInfo.As.EXISTING_PROPERTY,
+        property = "kind",
+        visible = true,
+    )
     @JsonSubTypes(JsonSubTypes.Type(GoodExistingCard::class, name = "card"))
     sealed interface GoodExistingPay {
         val kind: String
