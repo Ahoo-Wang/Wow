@@ -14,7 +14,6 @@
 package me.ahoo.wow.runtime.access
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
@@ -28,12 +27,12 @@ import me.ahoo.wow.kernel.CachedState
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.replay
 import me.ahoo.wow.runtime.health.launchLoop
+import me.ahoo.wow.runtime.health.reportRound
 import me.ahoo.wow.runtime.ledger.MaintenanceSkips
 import me.ahoo.wow.runtime.ledger.replaying
 import me.ahoo.wow.runtime.snapshot.LogProgress
 import me.ahoo.wow.runtime.state.ReplayGate
 import me.ahoo.wow.runtime.subscription.RetryOutcome
-import me.ahoo.wow.spi.StorageTimeoutException
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessStamps
@@ -165,28 +164,10 @@ class AccessWalking(
     /** Runs [maintain] in [scope], at once and again immediately while a walk remains on this node, else after interval. */
     fun start(scope: CoroutineScope) {
         loop = scope.launchLoop("access walks of $context") {
-            val walking = try {
-                maintain()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (
-                @Suppress("TooGenericExceptionCaught") // A run that fails is logged; the next one tries again.
-                failure: Exception,
-            ) {
-                logFailure(failure)
-                false
-            }
-            if (!walking) {
+            val walking = reportRound("advance the access walks") { maintain() }
+            if (walking != true) {
                 delay(options.interval)
             }
-        }
-    }
-
-    private fun logFailure(failure: Exception) {
-        if (failure is StorageUnavailableException || failure is StorageTimeoutException) {
-            logger.warn(failure) { "The access walks of $context failed; they run again." }
-        } else {
-            logger.error(failure) { "The access walks of $context failed; they run again: ${failure.message}" }
         }
     }
 

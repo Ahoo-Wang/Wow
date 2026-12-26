@@ -46,7 +46,7 @@ fun interface ParkedNotifier {
         fun of(notifiers: List<ParkedNotifier>): ParkedNotifier = when (notifiers.size) {
             0 -> NONE
             1 -> notifiers.single()
-            else -> ParkedNotifier { notice -> notifiers.forEach { it.notifyQuietly(notice) } }
+            else -> ParkedNotifier { notice -> notifiers.forEach { it.notifyIsolated(notice) } }
         }
     }
 }
@@ -157,7 +157,7 @@ class ParkedNotice @InternalWowApi constructor(
  * cancellation the notifier throws while its caller is still active is its own (a `withTimeout` inside it, or
  * cancelling its own scope), a failure like any other.
  */
-internal suspend fun ParkedNotifier.notifyQuietly(notice: ParkedNotice) {
+internal suspend fun ParkedNotifier.notifyIsolated(notice: ParkedNotice) {
     if (this === ParkedNotifier.NONE) {
         return
     }

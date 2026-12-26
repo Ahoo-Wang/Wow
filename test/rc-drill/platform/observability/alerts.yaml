@@ -29,6 +29,12 @@ groups:
         # Timers fire late.
         expr: max by (service_name) (deriv({__name__=~"wow_timer_delay(_seconds|_milliseconds)?_max"}[5m])) > 0
         for: 10m
+      - alert: WowTimerOverdueGrowing
+        # Due timers wait unsent (wow.timer.delay records only those that fire); also check loops in /actuator/health/wow.
+        expr: |
+          max by (service_name) (deriv({__name__=~"wow_timer_overdue(_seconds)?"}[5m])) > 0
+            and max by (service_name) ({__name__=~"wow_timer_overdue(_seconds)?"}) > 30
+        for: 5m
       - alert: WowOffsetGaps
         # A subscription skipped or stopped at retained data.
         expr: sum by (service_name) (increase({__name__=~"wow_subscription_offset_gaps(_total)?"}[5m])) > 0

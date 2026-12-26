@@ -13,8 +13,6 @@
 
 package me.ahoo.wow.runtime.access
 
-import io.github.oshai.kotlinlogging.KotlinLogging
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
@@ -23,6 +21,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.runtime.health.launchLoop
+import me.ahoo.wow.runtime.health.reportRound
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.subscription.Member
@@ -133,16 +132,7 @@ class ModelMembership(
             if (wait.isPositive()) {
                 delay(wait)
             }
-            try {
-                heartbeat()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (
-                @Suppress("TooGenericExceptionCaught") // Logged; the next heartbeat tries again.
-                failure: Exception,
-            ) {
-                logger.warn(failure) { "A heartbeat of $node's model membership ($membership) failed; it runs again." }
-            }
+            reportRound("heartbeat the model membership $membership") { heartbeat() }
         }
     }
 
@@ -210,8 +200,6 @@ class ModelMembership(
         const val HEARTBEATS_PER_TTL: Int = 3
         private const val HELD_NUMERATOR = 2
         private const val HELD_DENOMINATOR = 3
-
-        private val logger = KotlinLogging.logger {}
 
         /** Group tag advertised for [type] at [stateRevision] and [accessSchema]: `<aggregate>@<rev>/<schemaHash>`. */
         fun groupOf(type: AggregateType, stateRevision: Int, accessSchema: String): String =

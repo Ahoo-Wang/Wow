@@ -38,6 +38,7 @@ import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
 import me.ahoo.wow.runtime.clockOf
+import me.ahoo.wow.runtime.health.RoundFailure
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.snapshot.PendingSnapshot
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
@@ -175,9 +176,11 @@ class SnapshotPendingLeaseTest {
         ).also { it.prepare() }
     }
 
+    /** A run's failure names the table, and holds what the store failed its part with. */
     private fun Throwable?.assertUnavailable(message: String) {
-        assert().isInstanceOf(StorageUnavailableException::class.java)
-        assert().hasMessage(message)
+        val round = checkNotNull(this as RoundFailure?)
+        round.message.assert().contains("counter").endsWith("failed")
+        round.cause.assert().isInstanceOf(StorageUnavailableException::class.java).hasMessage(message)
     }
 
     private suspend fun SlowStore.isRebuilding(): Boolean = checkNotNull(memory.table(type)).rebuilding

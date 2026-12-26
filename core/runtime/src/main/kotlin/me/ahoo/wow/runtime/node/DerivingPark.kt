@@ -29,7 +29,7 @@ import me.ahoo.wow.runtime.cluster.ParkedNotification
 import me.ahoo.wow.runtime.subscription.ParkedNotice
 import me.ahoo.wow.runtime.subscription.ParkedNotifier
 import me.ahoo.wow.runtime.subscription.ParkedRetryOptions
-import me.ahoo.wow.runtime.subscription.notifyQuietly
+import me.ahoo.wow.runtime.subscription.notifyIsolated
 import me.ahoo.wow.spi.id.GlobalIdGenerator
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkAttempt
@@ -286,7 +286,7 @@ internal class DerivingPark(
         if (notifier === ParkedNotifier.NONE) {
             return
         }
-        notifier.notifyQuietly(ParkedNotice(kind, group, entry, spec, at))
+        notifier.notifyIsolated(ParkedNotice(kind, group, entry, spec, at))
     }
 
     private companion object {

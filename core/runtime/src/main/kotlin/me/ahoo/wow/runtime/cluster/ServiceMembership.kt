@@ -14,7 +14,6 @@
 package me.ahoo.wow.runtime.cluster
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -30,6 +29,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.runtime.health.launchLoop
+import me.ahoo.wow.runtime.health.reportRound
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.subscription.Member
@@ -301,13 +301,7 @@ class ServiceMembership(
     private fun CoroutineScope.every(interval: kotlin.time.Duration, action: String, block: suspend () -> Unit) =
         launchLoop(action) {
             delay(interval)
-            try {
-                block()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
-                logger.warn(failure) { "$node failed to $action in $service; retrying on the next round." }
-            }
+            reportRound(action, block)
         }
 
     private companion object {

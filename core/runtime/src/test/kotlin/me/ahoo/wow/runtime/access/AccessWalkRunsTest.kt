@@ -28,14 +28,19 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
+import me.ahoo.wow.runtime.health.LoopReport
+import me.ahoo.wow.runtime.health.NodeFatals
+import me.ahoo.wow.runtime.health.failingLoopNames
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.timer.TestClock
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AggregatePage
+import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -139,7 +144,8 @@ class AccessWalkRunsTest : AccessWalkingFixtures() {
         unstamped(log, listOf("d-1"), "sales")
         val leases = InMemoryLeaseStore()
         var broken = false
-        val logger = LoggerFactory.getLogger(AccessWalking::class.java) as Logger
+        val attempts = AtomicInteger()
+        val logger = LoggerFactory.getLogger(LoopReport::class.java) as Logger
         val warnings = ListAppender<ILoggingEvent>().apply { start() }
         logger.addAppender(warnings)
         val walking = AccessWalking(
@@ -148,7 +154,13 @@ class AccessWalkRunsTest : AccessWalkingFixtures() {
             "n-1",
             listOf(model),
             Kernel(log),
-            { if (broken) error("The log is down.") else log },
+            {
+                if (broken) {
+                    attempts.incrementAndGet()
+                    error("The log is down.")
+                }
+                log
+            },
             leases,
             AccessStampOptions(walkRate = 1_000_000, interval = 50.milliseconds),
             observer = observer,
@@ -157,8 +169,15 @@ class AccessWalkRunsTest : AccessWalkingFixtures() {
         val scope = CoroutineScope(Dispatchers.Default)
         walking.enter(scope)
         walking.start(scope)
-        // Two runs failed, each logged once it ended: the second ran after the first.
-        eventually { synchronized(warnings) { warnings.list.count { "they run again" in it.formattedMessage } } >= 2 }
+        // Multiple runs failed, logged once at WARN while the loop keeps trying.
+        eventually { attempts.get() >= 2 }
+        eventually {
+            synchronized(warnings) {
+                warnings.list.count {
+                    it.level == Level.WARN && "advance the access walks" in it.formattedMessage
+                }
+            } == 1
+        }
         logger.detachAppender(warnings)
         log.accessWalks.walk(type).assert().isNull()
         broken = false
@@ -171,49 +190,80 @@ class AccessWalkRunsTest : AccessWalkingFixtures() {
     }
 
     @Test
-    fun `a run the store refuses is an error naming it, once a run, and one the store was down for a warning`(): Unit =
-        runBlocking {
-            val log = InMemoryEventLog()
-            unstamped(log, listOf("d-1"), "sales")
-            val refusal = "This store's account may not update the registry wow_log_aggregate, where the access " +
-                "walks of [office.document] record their claim and their progress."
-            var failure: Exception = IllegalStateException(refusal)
-            val claims = AtomicInteger()
-            val refusing = object : WalkLog(log) {
-                override suspend fun replace(type: AggregateType, before: AccessWalk?, after: AccessWalk): Boolean {
-                    claims.incrementAndGet()
-                    throw failure
-                }
+    fun `a run the store refuses is logged once redacted via LoopReport and named in loops without raw message`():
+        Unit = runBlocking {
+        val log = InMemoryEventLog()
+        unstamped(log, listOf("d-1"), "sales")
+        val secretMessage = "secret-key-xyz-98765"
+        val claims = AtomicInteger()
+        val refusing = object : WalkLog(log) {
+            override suspend fun replace(type: AggregateType, before: AccessWalk?, after: AccessWalk): Boolean {
+                claims.incrementAndGet()
+                throw IllegalStateException(secretMessage)
             }
-            val logger = LoggerFactory.getLogger(AccessWalking::class.java) as Logger
-            val logged = ListAppender<ILoggingEvent>().apply { start() }
-            logger.addAppender(logged)
-            val walking = AccessWalking(
-                "office",
-                LeaseGroup.of("service", "office"),
-                "n-1",
-                listOf(model),
-                Kernel(log),
-                { refusing },
-                InMemoryLeaseStore(),
-                AccessStampOptions(walkRate = 1_000_000, interval = 50.milliseconds),
-                observer = observer,
-            )
-            val scope = CoroutineScope(Dispatchers.Default)
-            walking.start(scope)
-            fun events(level: Level) = synchronized(logged) { logged.list.filter { it.level == level }.toList() }
-            eventually { events(Level.ERROR).size >= 2 }
-            failure = StorageUnavailableException("MongoDB is unavailable; retry later.")
-            eventually { events(Level.WARN).isNotEmpty() }
-            scope.cancel()
-            logger.detachAppender(logged)
-            val errors = events(Level.ERROR)
-            errors.forEach { it.formattedMessage.assert().endsWith("they run again: $refusal") }
-            // One line a run, each run claiming once.
-            (errors.size + events(Level.WARN).size).assert().isLessThanOrEqualTo(claims.get())
-            events(Level.WARN).first().formattedMessage.assert()
-                .isEqualTo("The access walks of office failed; they run again.")
         }
+        val reportLogger = LoggerFactory.getLogger(LoopReport::class.java) as Logger
+        val walkLogger = LoggerFactory.getLogger(AccessWalking::class.java) as Logger
+        val logged = ListAppender<ILoggingEvent>().apply { start() }
+        reportLogger.addAppender(logged)
+        walkLogger.addAppender(logged)
+        val fatals = NodeFatals("node-1")
+        val walking = AccessWalking(
+            "office",
+            LeaseGroup.of("service", "office"),
+            "n-1",
+            listOf(model),
+            Kernel(log),
+            { refusing },
+            InMemoryLeaseStore(),
+            AccessStampOptions(walkRate = 1_000_000, interval = 20.milliseconds),
+            observer = observer,
+        )
+        val scope = CoroutineScope(Dispatchers.Default + fatals.contextOf(Component.NODE, "background"))
+        try {
+            walking.start(scope)
+            eventually { claims.get() >= 3 }
+            eventually { fatals.failingLoopNames() == listOf("node/background/access walks of office") }
+            fatals.failingLoops.single().failing?.error.assert().isEqualTo(IllegalStateException::class.java.name)
+        } finally {
+            scope.cancel()
+            reportLogger.detachAppender(logged)
+            walkLogger.detachAppender(logged)
+        }
+        val events = synchronized(logged) { logged.list.toList() }
+        val warnings = events.filter { it.level == Level.WARN && "advance the access walks" in it.formattedMessage }
+        warnings.assert().hasSize(1)
+        events.filter { it.level == Level.ERROR }.assert().isEmpty()
+        events.forEach { event ->
+            event.formattedMessage.assert().doesNotContain(secretMessage)
+            (event.throwableProxy?.message ?: "").assert().doesNotContain(secretMessage)
+        }
+    }
+
+    @Test
+    fun `runs the store keeps failing should be named in the node's loops, until one works`(): Unit = runBlocking {
+        val log = InMemoryEventLog()
+        unstamped(log, listOf("d-1"), "sales")
+        val down = AtomicBoolean(true)
+        val failing = object : WalkLog(log) {
+            override suspend fun walk(type: AggregateType): AccessWalk? {
+                if (down.get()) throw StorageUnavailableException("The walks cannot be read.")
+                return super.walk(type)
+            }
+        }
+        val walking = walkingOf(failing, options = AccessStampOptions(walkRate = 1_000_000, interval = 10.milliseconds))
+        val fatals = NodeFatals("node-1")
+        val scope = CoroutineScope(Dispatchers.Default + fatals.contextOf(Component.NODE, "background"))
+        try {
+            walking.start(scope)
+            eventually { fatals.failingLoopNames() == listOf("node/background/access walks of office") }
+
+            down.set(false)
+            eventually { fatals.failingLoops.isEmpty() }
+        } finally {
+            scope.cancel()
+        }
+    }
 
     @Test
     fun `a walk past its run's deadline is left for the next run, which goes on from its cursor`() = runTest {

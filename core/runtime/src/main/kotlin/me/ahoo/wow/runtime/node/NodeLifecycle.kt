@@ -38,6 +38,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.kernel.AttemptWatch
 import me.ahoo.wow.runtime.admission.CommandGateway
+import me.ahoo.wow.runtime.cluster.runPast
 import me.ahoo.wow.runtime.command.CommandIntake
 import me.ahoo.wow.runtime.command.IntakeIncarnation
 import me.ahoo.wow.runtime.health.NodeFatal
@@ -402,7 +403,8 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
         CoroutineScope(SupervisorJob() + Dispatchers.Default + assembly.fatals.contextOf(Component.NODE, "background"))
 
     /** Runs [round] in the node's background while it returns true, until the node stops ([ServiceNode.launchWorker]). */
-    internal fun launchWorker(loop: String, round: suspend () -> Boolean): Job = background.launchWorker(loop, round)
+    internal fun launchWorker(loop: String, round: suspend () -> Boolean): Job =
+        background.launchWorker(loop, round = round)
 
     /** Runs the step-out a fatal error starts, apart from [background], which a stop cancels. */
     private val stepping =
@@ -441,42 +443,27 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
         supervisorScope {
             ledgerPublisher?.let { publisher ->
                 launch {
-                    withTimeoutOrNull(bound) { quietly("stop publishing its ledger") { publisher.stop() } }
+                    withTimeoutOrNull(bound) {
+                        runPast(node, service, "stop publishing its ledger", STEPPING_OUT) { publisher.stop() }
+                    }
                 }
             }
             contexts.values.forEach { context ->
                 launch { context.ownership.stepOut(bound) }
                 launch {
                     withTimeoutOrNull(bound) {
-                        quietly("leave the snapshot maintenance of ${context.context}") {
+                        val name = context.context
+                        runPast(node, name, "leave the snapshot maintenance", STEPPING_OUT) {
                             context.snapshotMaintenance?.stop()
                         }
-                        quietly("leave the access walks of ${context.context}") { context.accessWalking?.stop() }
-                        quietly("leave the model membership of ${context.context}") { context.modelMembership?.leave() }
+                        runPast(node, name, "leave the access walks", STEPPING_OUT) { context.accessWalking?.stop() }
+                        runPast(node, name, "leave the model membership", STEPPING_OUT) {
+                            context.modelMembership?.leave()
+                        }
                     }
                 }
             }
             topicSubscriptions.values.forEach { launch { it.stepOut(bound) } }
-        }
-    }
-
-    /**
-     * Runs [action], a step of the step-out: one that fails leaves the next ones to run, one that ends with a
-     * cancellation of its own (a timeout that escaped it, say) too; the step-out's own cancellation, its bound's
-     * included, ends it (#9778).
-     */
-    @Suppress("TooGenericExceptionCaught") // A step of the step-out that fails leaves the next ones to run.
-    private suspend fun quietly(action: String, block: suspend () -> Unit) {
-        try {
-            block()
-        } catch (cancelled: CancellationException) {
-            currentCoroutineContext().ensureActive()
-            logger.warn(cancelled) {
-                "Node $node of $service failed to $action after its fatal error, with a cancellation of its own; " +
-                    "stepping out on."
-            }
-        } catch (failure: Exception) {
-            logger.warn(failure) { "Node $node of $service failed to $action after its fatal error; stepping out on." }
         }
     }
 
@@ -632,6 +619,9 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
 
     private companion object {
         val WAIT_POLL = 10.milliseconds
+
+        /** What follows a step of the step-out that failed. */
+        const val STEPPING_OUT = "stepping out on after its fatal error"
 
         /** The node's own log category, as before its lifecycle had a type of its own. */
         val logger = KotlinLogging.logger(ServiceNode::class.java.name)

@@ -28,6 +28,7 @@ import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.kernel.lacksLessThan
 import me.ahoo.wow.kernel.misfitOf
+import me.ahoo.wow.runtime.health.currentReport
 import me.ahoo.wow.runtime.health.launchLoop
 import me.ahoo.wow.runtime.ledger.UnreplayableHistoryException
 import me.ahoo.wow.runtime.state.ReplayGate
@@ -48,8 +49,8 @@ import kotlin.time.Duration.Companion.seconds
  * that leaves out a field of the events is the exception: it writes over no snapshot that lacks less ([refresh]).
  *
  * After a refresh that fails, of a store that is down or a gate that refuses its replay, the next one waits
- * [failureBackoff], so those queued do not all press that store at once. The first failure is logged as a warning, the
- * later ones at debug level, until a snapshot is written again.
+ * [failureBackoff], so those queued do not all press that store at once. The loop fails from its first failure until a
+ * snapshot is written again ([me.ahoo.wow.runtime.health.LoopReport]); a log that does not replay is no failure of it.
  */
 @InternalWowApi
 class SnapshotRefreshes(
@@ -66,9 +67,6 @@ class SnapshotRefreshes(
     @Volatile
     private var loop: Job? = null
 
-    /** Whether a failure was warned of since a snapshot was last written; the loop's alone. */
-    private var warned = false
-
     /** Queues [ref], unless it is [held] or there is no room; it never waits, for a command's load calls it. */
     fun offer(ref: AggregateRef) {
         if (held.add(ref) && !queue.trySend(ref).isSuccess) {
@@ -81,7 +79,7 @@ class SnapshotRefreshes(
      * whether it wrote the snapshot, rather than left it as it is.
      */
     internal fun start(scope: CoroutineScope, refresh: suspend (AggregateRef) -> Boolean) {
-        loop = scope.launchLoop("snapshot refreshes of $context") {
+        loop = scope.launchLoop("snapshot refreshes of $context", onDemand = true) {
             if (!refreshed(queue.receive(), refresh)) {
                 delay(failureBackoff)
             }
@@ -90,15 +88,17 @@ class SnapshotRefreshes(
 
     /** Runs [refresh] of [ref], held no longer after it; false when it failed in a way that waiting may mend. */
     private suspend fun refreshed(ref: AggregateRef, refresh: suspend (AggregateRef) -> Boolean): Boolean {
+        val action = "rewrite the snapshot of $ref"
+        val report = currentReport(action)
         try {
             if (refresh(ref)) {
-                warned = false
+                report.succeeded()
             }
             return true
         } catch (cancelled: CancellationException) {
             // The loop's own stop goes on; a cancellation out of the refresh alone is a failure of it.
             currentCoroutineContext().ensureActive()
-            failed(ref, cancelled)
+            report.failed(action, cancelled)
         } catch (failure: UnreplayableHistoryException) {
             // The aggregate's own data, no outage. The read that offered it may have asked for an earlier version only.
             logger.debug(failure) {
@@ -110,23 +110,11 @@ class SnapshotRefreshes(
             @Suppress("TooGenericExceptionCaught") // Whatever the stores throw, the snapshot is offered again.
             failure: Exception,
         ) {
-            failed(ref, failure)
+            report.failed(action, failure)
         } finally {
             held.remove(ref)
         }
         return false
-    }
-
-    private fun failed(ref: AggregateRef, failure: Exception) {
-        if (warned) {
-            logger.debug(failure) { "Writing the snapshot of $ref again failed; the next load asks again." }
-        } else {
-            warned = true
-            logger.warn(failure) {
-                "Writing the snapshot of $ref again failed; the next load asks again. Later failures are logged at " +
-                    "debug level until a snapshot is written again."
-            }
-        }
     }
 
     /** Stops the refreshes, the one running included. */

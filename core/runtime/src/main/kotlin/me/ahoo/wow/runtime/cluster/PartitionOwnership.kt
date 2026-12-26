@@ -29,6 +29,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.runtime.health.launchLoop
+import me.ahoo.wow.runtime.health.reportRound
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.runtime.withBoundedLock
 import me.ahoo.wow.spi.observation.Observer
@@ -386,18 +387,19 @@ class PartitionOwnership internal constructor(
         // Watched from the first reconcile on (RT-12): one stuck in a start fences the group as any other does.
         run.membership.every(options.heartbeatInterval, "check the reconcile") { fence.check(running?.upkeep) }
         try {
-            reconcile(reads ?: own)
+            reconcile(reads ?: own, throwStartFailures = false)
         } finally {
             release?.cancel()
             own?.complete()
         }
-        run.membership.launchLoop("reconcile") {
-            quietly("reconcile") { reconcile() }
+        run.membership.launchLoop("reconcile", onDemand = true) {
+            // One that held its acquisitions back asked the store for none: what failed before may fail still.
+            reportRound("reconcile", { !membership.acquisitions.open }) { reconcile() }
             withTimeoutOrNull(options.reconcileInterval) { wakeReconcile.receive() }
         }
         run.upkeep.launchLoop("route refresh") {
             withTimeoutOrNull(options.routeRefreshInterval) { wakeRefresh.receive() }
-            quietly("refresh routes") { refreshRoutes() }
+            reportRound("refresh the routes") { refreshRoutes() }
         }
     }
 
@@ -582,7 +584,7 @@ class PartitionOwnership internal constructor(
     suspend fun reconcile(): Unit = reconcile(null)
 
     /** [reconcile], the partitions it acquires reading once [reads] completes when given. */
-    private suspend fun reconcile(reads: Job?): Unit = reconcileLock.withLock {
+    private suspend fun reconcile(reads: Job?, throwStartFailures: Boolean = true): Unit = reconcileLock.withLock {
         if (running == null || isSteppedOut) {
             return@withLock
         }
@@ -595,7 +597,7 @@ class PartitionOwnership internal constructor(
             peerRoutes.membersSeen(members)
             val goal = Hrw.partitionsOf(node, members + node, partitions)
             target = goal
-            round.move(goal, reads)
+            round.move(goal, reads, throwStartFailures)
         } finally {
             reconciling = null
             fence.reconcileEnded()
@@ -605,12 +607,8 @@ class PartitionOwnership internal constructor(
     private fun CoroutineScope.every(interval: Duration, action: String, block: suspend () -> Unit) =
         launchLoop(action) {
             delay(interval)
-            quietly(action, block = block)
+            reportRound(action, block)
         }
-
-    /** [block], [action] of this node in [group]; a failure is logged with what follows it, [then], and not thrown. */
-    private suspend fun quietly(action: String, then: String = NEXT_ROUND, block: suspend () -> Unit) =
-        runLogged(node, group, action, then, block)
 
     /** [block], [action] of this node on its way out of [group], as [runPast]: a failure is logged, then [then]. */
     private suspend fun onTheWayOut(action: String, then: String, block: suspend () -> Unit) =
