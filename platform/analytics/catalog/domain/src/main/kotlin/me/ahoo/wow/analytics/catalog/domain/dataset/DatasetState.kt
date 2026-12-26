@@ -74,9 +74,12 @@ class DatasetState {
     var stillServing: Boolean = false
         private set
 
-    /** Whether a retired dataset's views were dropped. */
-    var dropped: Boolean = false
+    /** Versions whose warehouse views were dropped after retirement and have not been recreated since. */
+    var droppedVersions: List<Int> = emptyList()
         private set
+
+    /** Whether a retired dataset's current version's view was dropped. */
+    val dropped: Boolean get() = status == DatasetStatus.RETIRED && current in droppedVersions
 
     /** How the dataset is distributed across subscribing applications and channels. */
     var distribution: DatasetDistribution = DatasetDistribution.DEFAULT
@@ -125,7 +128,6 @@ class DatasetState {
         versions = versions + DatasetVersion(event.artifact, event.definition)
         current = event.artifact.version
         status = DatasetStatus.PUBLISHED
-        dropped = false
         requested = null
         requestReasons = emptyList()
         problems = emptyList()
@@ -135,7 +137,7 @@ class DatasetState {
     fun onSourcing(event: DatasetRolledBack) {
         current = event.version
         status = DatasetStatus.PUBLISHED
-        dropped = false
+        droppedVersions = droppedVersions - event.version
         problems = emptyList()
         stillServing = false
     }
@@ -164,10 +166,16 @@ class DatasetState {
 
     fun onSourcing(@Suppress("UNUSED_PARAMETER") event: DatasetRetired) {
         status = DatasetStatus.RETIRED
+        requested = null
+        requestReasons = emptyList()
     }
 
-    fun onSourcing(@Suppress("UNUSED_PARAMETER") event: DatasetViewsDropped) {
-        dropped = true
+    fun onSourcing(event: DatasetViewsDropped) {
+        val views = event.views.toSet()
+        val newlyDropped = versions
+            .filter { "${it.artifact.database}.${it.artifact.view}" in views }
+            .map { it.artifact.version }
+        droppedVersions = (droppedVersions + newlyDropped).distinct().sorted()
     }
 
     fun onSourcing(event: DatasetDistributionConfigured) {

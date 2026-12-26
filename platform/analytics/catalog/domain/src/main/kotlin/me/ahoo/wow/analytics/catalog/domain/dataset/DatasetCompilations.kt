@@ -14,6 +14,7 @@
 package me.ahoo.wow.analytics.catalog.domain.dataset
 
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetApproval
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetReadUse
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
@@ -60,6 +61,15 @@ internal class DatasetCompilations(
     companion object {
         fun sourcesOf(definition: DatasetDefinition): List<String> =
             (definition.sources.map { it.sourceId } + definition.rollups.map { it.sourceId }).distinct()
+
+        /** Whether [next] compiles to what [serving] is, but for its version. */
+        fun same(serving: DatasetArtifact, next: DatasetArtifact): Boolean =
+            next.copy(
+                version = serving.version,
+                view = serving.view,
+                ddl = next.ddl.replace(next.view, serving.view),
+                columns = serving.columns,
+            ) == serving
     }
 }
 

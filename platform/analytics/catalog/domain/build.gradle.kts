@@ -15,6 +15,7 @@ wow {
 dependencies {
     api(project(":analytics-catalog-api"))
     implementation("me.ahoo.wow:wow-query-api")
+    implementation("io.github.oshai:kotlin-logging-jvm")
     testImplementation("me.ahoo.wow:wow-test")
     // The real query side the recompilation saga reads its datasets from.
     testImplementation("me.ahoo.wow:wow-test-query")

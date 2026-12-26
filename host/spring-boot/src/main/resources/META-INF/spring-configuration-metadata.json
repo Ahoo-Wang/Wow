@@ -1383,7 +1383,7 @@
   }, {
     "name" : "wow.query.dataset.catalog.reconcile-interval",
     "type" : "java.time.Duration",
-    "description" : "How often the subscriber runs a full reconciliation without `since` to catch removals or target changes.",
+    "description" : "How often the subscriber runs a full reconciliation without `since` to reconcile missed changes or deleted datasets (incremental polls already emit `RETIRED` withdrawal tombstones for retired, retargeted, or unmapped-channel datasets).",
     "sourceType" : "me.ahoo.wow.spring.boot.query.QueryProperties$Dataset$Catalog",
     "defaultValue" : "PT5M"
   }, {

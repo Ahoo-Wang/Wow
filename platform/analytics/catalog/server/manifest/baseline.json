@@ -13,7 +13,7 @@
       "description" : "A wide table over the catalog's sources: its definition, its versions and where each is published",
       "state" : {
         "schema" : "#/$defs/analytics-catalog.dataset",
-        "fingerprint" : "9b6920c0227d8843"
+        "fingerprint" : "4afe941f10db36d3"
       },
       "snapshot" : {
         "enabled" : true
@@ -247,7 +247,7 @@
           "path" : "/analytics-catalog/dataset/events/query"
         } ]
       } ],
-      "schedules" : [ "analytics-catalog.dataset.DropDatasetViews" ],
+      "schedules" : [ "analytics-catalog.dataset.DropDatasetViews", "analytics-catalog.dataset.RecompileDataset" ],
       "ownership" : "tenant"
     }, {
       "name" : "source",
@@ -1917,7 +1917,15 @@
           "$ref" : "#/$defs/analytics-catalog.DatasetDistribution"
         },
         "dropped" : {
-          "type" : "boolean"
+          "type" : "boolean",
+          "readOnly" : true
+        },
+        "droppedVersions" : {
+          "type" : "array",
+          "items" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
         },
         "exists" : {
           "type" : "boolean",
@@ -1979,7 +1987,7 @@
           }
         }
       },
-      "required" : [ "context", "current", "distribution", "dropped", "exists", "name", "problems", "requestReasons", "sources", "status", "stillServing", "versions" ],
+      "required" : [ "context", "current", "distribution", "dropped", "droppedVersions", "exists", "name", "problems", "requestReasons", "sources", "status", "stillServing", "versions" ],
       "x-wow-class" : "me.ahoo.wow.analytics.catalog.domain.dataset.DatasetState"
     },
     "analytics-catalog.dataset.ApproveDatasetPublication" : {

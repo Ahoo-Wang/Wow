@@ -400,7 +400,11 @@ class QueryProperties {
             /** How often the subscriber polls the publication feed for incremental updates. */
             var pollInterval: Duration = DEFAULT_CATALOG_POLL_INTERVAL
 
-            /** How often the subscriber runs a full reconciliation without `since` to catch removals or target changes. */
+            /**
+             * How often the subscriber runs a full reconciliation without `since` to reconcile missed changes or
+             * deleted datasets (incremental polls already emit `RETIRED` withdrawal tombstones for retired,
+             * retargeted, or unmapped-channel datasets).
+             */
             var reconcileInterval: Duration = DEFAULT_CATALOG_RECONCILE_INTERVAL
 
             /**

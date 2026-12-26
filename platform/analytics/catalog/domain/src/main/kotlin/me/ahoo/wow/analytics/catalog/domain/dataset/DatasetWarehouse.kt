@@ -25,17 +25,23 @@ import kotlin.time.Duration.Companion.days
 interface DatasetWarehouse {
     /**
      * Runs [artifact]'s DDL, creating (or replacing) its view, and gives the view's columns, in order; a
-     * [DatasetWarehouseException] says why it did not, or why a query node could not serve the view it made.
+     * [DatasetWarehouseException] says why it did not, or why a query node could not serve the view it made. Throws
+     * [me.ahoo.wow.spi.StorageUnavailableException] when the warehouse cannot give a verdict now (unreachable,
+     * overloaded, timed out, or out of memory).
      */
     suspend fun create(artifact: DatasetArtifact): List<SourceColumn>
 
     /**
      * The columns [select] gives now, in order, as the warehouse describes it without running it; null when the
-     * warehouse cannot (a column it reads is gone, say).
+     * warehouse refuses it as a verdict (a column it reads is gone, say). Throws
+     * [me.ahoo.wow.spi.StorageUnavailableException] when the warehouse cannot give a verdict now.
      */
     suspend fun describe(select: String): List<SourceColumn>?
 
-    /** Drops the [views] of [database] that are there. */
+    /**
+     * Drops the [views] of [database] that are there; throws [me.ahoo.wow.spi.StorageUnavailableException] when the
+     * warehouse cannot be reached or gives no verdict now.
+     */
     suspend fun drop(database: String, views: List<String>)
 
     companion object {
