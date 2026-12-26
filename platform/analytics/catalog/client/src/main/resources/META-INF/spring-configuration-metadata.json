@@ -1,0 +1,79 @@
+{
+  "groups" : [ {
+    "name" : "wow.query.dataset",
+    "type" : "me.ahoo.wow.analytics.catalog.client.DatasetCatalogProperties",
+    "description" : "The `wow.query.dataset.*` settings of a node's subscription to an analytics catalog."
+  }, {
+    "name" : "wow.query.dataset.catalog",
+    "type" : "me.ahoo.wow.analytics.catalog.client.DatasetCatalogProperties$Catalog",
+    "description" : "Subscription to an analytics catalog's incremental publication feed (`wow.query.dataset.catalog.*`).",
+    "sourceType" : "me.ahoo.wow.analytics.catalog.client.DatasetCatalogProperties"
+  } ],
+  "properties" : [ {
+    "name" : "wow.query.dataset.catalog.app",
+    "type" : "java.lang.String",
+    "description" : "Optional application identifier sent as the `app` selector of the publication feed.",
+    "sourceType" : "me.ahoo.wow.analytics.catalog.client.DatasetCatalogProperties$Catalog"
+  }, {
+    "name" : "wow.query.dataset.catalog.channel",
+    "type" : "java.lang.String",
+    "description" : "Distribution channel requested from the publication feed (`stable` by default).",
+    "sourceType" : "me.ahoo.wow.analytics.catalog.client.DatasetCatalogProperties$Catalog",
+    "defaultValue" : "stable"
+  }, {
+    "name" : "wow.query.dataset.catalog.contexts",
+    "type" : "java.util.List<java.lang.String>",
+    "description" : "Bounded contexts sent as the `contexts` selector of the publication feed (OR matched).",
+    "sourceType" : "me.ahoo.wow.analytics.catalog.client.DatasetCatalogProperties$Catalog"
+  }, {
+    "name" : "wow.query.dataset.catalog.enabled",
+    "type" : "java.lang.Boolean",
+    "description" : "Whether this node subscribes to an analytics catalog's publication feed.",
+    "sourceType" : "me.ahoo.wow.analytics.catalog.client.DatasetCatalogProperties$Catalog",
+    "defaultValue" : false
+  }, {
+    "name" : "wow.query.dataset.catalog.endpoint",
+    "type" : "java.lang.String",
+    "description" : "Base URL of the analytics catalog service (for example `http://analytics-catalog:8087`).",
+    "sourceType" : "me.ahoo.wow.analytics.catalog.client.DatasetCatalogProperties$Catalog"
+  }, {
+    "name" : "wow.query.dataset.catalog.headers",
+    "type" : "java.util.Map<java.lang.String,java.lang.String>",
+    "description" : "Additional HTTP headers sent on requests to the analytics catalog publication feed.",
+    "sourceType" : "me.ahoo.wow.analytics.catalog.client.DatasetCatalogProperties$Catalog"
+  }, {
+    "name" : "wow.query.dataset.catalog.lkg-path",
+    "type" : "java.lang.String",
+    "description" : "Optional disk path prefix for storing the last-known-good publication snapshot atomically for cold-start fallback. Each selection (`endpoint`, `app`, `contexts`, `tags`, and `channel`, with `contexts` and `tags` in their configured order, excluding `headers` and endpoint user info) has its own copy at `<lkg-path>.<digest>`, where `<digest>` is the first 16 hex digits of the selection URL's SHA-256.",
+    "sourceType" : "me.ahoo.wow.analytics.catalog.client.DatasetCatalogProperties$Catalog"
+  }, {
+    "name" : "wow.query.dataset.catalog.poll-interval",
+    "type" : "java.time.Duration",
+    "description" : "How often the subscriber polls the publication feed for incremental updates.",
+    "sourceType" : "me.ahoo.wow.analytics.catalog.client.DatasetCatalogProperties$Catalog",
+    "defaultValue" : "PT30S"
+  }, {
+    "name" : "wow.query.dataset.catalog.reconcile-interval",
+    "type" : "java.time.Duration",
+    "description" : "How often the subscriber runs a full reconciliation without `since` to reconcile missed changes or deleted datasets (incremental polls already emit `RETIRED` withdrawal tombstones for retired, retargeted, or unmapped-channel datasets); `0` makes every poll a full one.",
+    "sourceType" : "me.ahoo.wow.analytics.catalog.client.DatasetCatalogProperties$Catalog",
+    "defaultValue" : "PT5M"
+  }, {
+    "name" : "wow.query.dataset.catalog.request-timeout",
+    "type" : "java.time.Duration",
+    "description" : "HTTP request timeout for each call to the analytics catalog publication feed.",
+    "sourceType" : "me.ahoo.wow.analytics.catalog.client.DatasetCatalogProperties$Catalog",
+    "defaultValue" : "PT10S"
+  }, {
+    "name" : "wow.query.dataset.catalog.tags",
+    "type" : "java.util.List<java.lang.String>",
+    "description" : "Domain tags sent as the `tags` selector of the publication feed (OR matched).",
+    "sourceType" : "me.ahoo.wow.analytics.catalog.client.DatasetCatalogProperties$Catalog"
+  }, {
+    "name" : "wow.query.dataset.precedence",
+    "type" : "me.ahoo.wow.analytics.catalog.client.DatasetPrecedence",
+    "description" : "How conflicts between file-declared dataset definitions and catalog-published datasets of the same name are resolved: `file-first` (default), `catalog-first`, or `reject-conflict`.",
+    "sourceType" : "me.ahoo.wow.analytics.catalog.client.DatasetCatalogProperties",
+    "defaultValue" : "file-first"
+  } ]
+}

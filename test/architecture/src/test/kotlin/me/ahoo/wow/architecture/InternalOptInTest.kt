@@ -162,9 +162,6 @@ class InternalOptInTest {
         private const val CATALOG_ACTIONS =
             "platform/analytics/catalog/server/src/main/kotlin/me/ahoo/wow/analytics/catalog/server/" +
                 "DatasetReferenceActions.kt"
-        private const val CATALOG_DESCRIPTORS =
-            "platform/analytics/catalog/server/src/main/kotlin/me/ahoo/wow/analytics/catalog/server/" +
-                "PublishedDatasetDescriptors.kt"
 
         /**
          * The analytics catalog server's reading of a command body's schema goes through `wow-manifest`'s one reader of
@@ -178,23 +175,12 @@ class InternalOptInTest {
             "platform/ops/ops-server/src/main/kotlin/me/ahoo/wow/ops/server/OpsConfiguration.kt"
 
         /**
-         * The ops topology reader launches its background polling loop through `ServiceNode.launchWorker` so a fatal
-         * error marks node liveness DOWN, following #10347.
+         * The ops topology reader reads `ServiceNode.standby`, so that a node on standby is not taken for one whose
+         * polling loop (`ServiceNode.launchWorker`, #10347) fails.
          */
         val OPS_TOPOLOGY_LOOP: Map<String, String> = mapOf(
             "$OPS_CONFIGURATION#opsTopologyReader" to
-                "runs the ops topology polling loop through ServiceNode.launchWorker (#10347)",
-        )
-
-        /**
-         * The analytics catalog server decodes its published descriptors through `wow-query`'s one publication codec
-         * so the catalog node and remote host subscribers decode identical publications identically.
-         */
-        val CATALOG_PUBLICATION_CODEC: Map<String, String> = mapOf(
-            "$CATALOG_DESCRIPTORS#decode" to
-                "decodes published dataset descriptors through wow-query's DatasetPublicationCodec",
-            "$CATALOG_DESCRIPTORS#unavailableDataset" to
-                "builds unavailable placeholders through wow-query's DatasetPublicationCodec",
+                "reads ServiceNode.standby for the ops topology polling loop (#10347)",
         )
 
         private const val CONSOLE_RELAY_ROUTES =
@@ -214,6 +200,6 @@ class InternalOptInTest {
         )
 
         val ALLOWED: Map<String, String> = BENCHMARK_INSTRUMENTS + CATALOG_PROTOCOL_READERS +
-            CATALOG_SCHEMA_READERS + OPS_TOPOLOGY_LOOP + CATALOG_PUBLICATION_CODEC + CONSOLE_RELAY_HEADERS
+            CATALOG_SCHEMA_READERS + OPS_TOPOLOGY_LOOP + CONSOLE_RELAY_HEADERS
     }
 }

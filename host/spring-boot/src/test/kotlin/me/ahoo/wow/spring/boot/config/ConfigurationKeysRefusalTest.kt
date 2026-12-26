@@ -46,6 +46,14 @@ class ConfigurationKeysRefusalTest {
     private fun refusal(environment: MockEnvironment): String =
         assertThrows<WowConfigurationException> { keys.check(environment) }.message.orEmpty()
 
+    /** The analytics catalog's client declares these keys: without it on the class path they are no one's. */
+    @Test
+    fun `a subscription's keys are unknown to a host without the module that declares them`() {
+        listOf("wow.query.dataset.catalog.enabled", "wow.query.dataset.precedence").forEach { key ->
+            refusal(environment(files = mapOf(key to "true"))).assert().contains(key)
+        }
+    }
+
     @Test
     fun `an unreadable value's refusal names its type, never the value`() {
         val message = refusal(

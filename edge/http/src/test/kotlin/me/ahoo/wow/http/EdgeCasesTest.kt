@@ -23,10 +23,13 @@ import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.kernel.EventCodec
+import me.ahoo.wow.manifest.Manifest
 import org.junit.jupiter.api.Test
 import org.springframework.http.MediaType
+import org.springframework.mock.web.reactive.function.server.MockServerRequest
 import org.springframework.test.web.reactive.server.WebTestClient
 import org.springframework.web.reactive.function.server.ServerRequest
+import java.net.URI
 
 /** The edges of the public routes: defaults, unreadable headers and the less common forms of the standard ones. */
 class EdgeCasesTest {
@@ -174,5 +177,12 @@ class EdgeCasesTest {
             .header("Accept", "text/event-stream").header(WowHeaders.IF_MATCH, "\"0\"")
             .header("Content-Type", "application/json").bodyValue("""{"sku":1""").answer()
             .assertStatus(400, FrameworkCodes.COMMAND_MALFORMED)
+    }
+
+    @Test
+    fun `wowFallbackRoutes on an empty manifest builds and routes no request`() {
+        val fallback = wowFallbackRoutes(Manifest(), CallerResolver { Caller.ANONYMOUS })
+        val request = MockServerRequest.builder().uri(URI("/any/path")).build()
+        fallback.route(request).block().assert().isNull()
     }
 }

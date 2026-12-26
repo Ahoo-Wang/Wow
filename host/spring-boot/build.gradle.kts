@@ -104,6 +104,7 @@ tasks.named<Test>("test") {
     // tests' classpath (#6984): committed files, not a build's outputs, so declared as files.
     inputs.files(
         listOf(
+            "platform/analytics/catalog/client",
             "platform/analytics/catalog/server",
             "platform/view-store/view-store-server",
             "extensions/cosid",

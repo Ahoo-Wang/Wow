@@ -102,7 +102,7 @@ data class DatasetEnumValue(
 )
 
 /**
- * Explicit semantic type declared on a [DatasetColumn] or [DatasetMetric], propagated to `PublishedDatasetDescriptor`
+ * Explicit semantic type declared on a [DatasetColumn] or [DatasetMetric], propagated to the dataset's publication
  * and `QueryDataset` instead of inferring only from warehouse physical column types.
  */
 data class DatasetColumnSemantic(
@@ -176,7 +176,7 @@ data class DatasetMetricFilter(
 
 /**
  * A predefined business KPI metric declared on a [DatasetDefinition] (for example `gmv`, `aov`, `paid_orders`),
- * carried through `PublishedDatasetDescriptor` to `QueryDataset.metrics`.
+ * carried through the dataset's publication to `QueryDataset.metrics`.
  */
 data class DatasetMetric(
     val name: String,

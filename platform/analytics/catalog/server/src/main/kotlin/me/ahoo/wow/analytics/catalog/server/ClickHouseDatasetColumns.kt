@@ -17,9 +17,12 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumnSemantic
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetEnumValue
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetReference
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitivity
-import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetField
-import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetSemantic
+import me.ahoo.wow.analytics.catalog.client.PublicationEnumValue
+import me.ahoo.wow.analytics.catalog.client.PublicationField
+import me.ahoo.wow.analytics.catalog.client.PublicationSemantic
+import me.ahoo.wow.analytics.catalog.client.PublicationSensitivity
 import me.ahoo.wow.api.query.QueryValueKind
+import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.query.schema.QueryFieldDeclarationBuilder
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.schema.Temporal
@@ -35,6 +38,7 @@ internal object ClickHouseDatasetColumns {
     private const val LOW_CARDINALITY = "LowCardinality("
     private val INTEGER = Regex("U?Int(8|16|32|64|128|256)")
     private val TEXT_ARRAY = Regex("Array\\((LowCardinality\\()?(String|FixedString\\(\\d+\\))\\)?\\)")
+    private val DATE = PublicationSemantic(type = DatasetColumnSemantic.TEMPORAL_DATE)
 
     /** Whether a dataset's queries can serve a column of [type]. */
     fun servable(type: String): Boolean = valueOf(base(type)) != null || TEXT_ARRAY.matches(base(type))
@@ -57,7 +61,7 @@ internal object ClickHouseDatasetColumns {
         if (base.startsWith("Date")) field.semantic(Temporal.Date)
     }
 
-    /** Translates a ClickHouse column [type] and catalog field metadata into a storage-neutral [PublishedDatasetField]. */
+    /** How a publication declares a column of [type], with what the catalog knows of the field. */
     @Suppress("LongParameterList")
     fun toField(
         type: String?,
@@ -69,62 +73,45 @@ internal object ClickHouseDatasetColumns {
         explicitSemantic: DatasetColumnSemantic? = null,
         enumValues: List<DatasetEnumValue> = emptyList(),
         exactNumber: Boolean? = null,
-    ): PublishedDatasetField {
-        val effectiveSensitivity = sensitivity?.takeIf { it.level != null }
-        val declaredSemantic = explicitSemantic?.let(PublishedDatasetSemantic::from)
-            ?: reference?.let { PublishedDatasetSemantic.reference(it.context, it.aggregate, it.tenantField) }
-        if (type == null) {
-            return PublishedDatasetField(
-                title = title,
-                description = description,
-                group = group,
-                exactNumber = exactNumber,
-                semantic = declaredSemantic,
-                enumValues = enumValues,
-                sensitive = effectiveSensitivity,
-            )
-        }
-        val base = base(type)
-        if (TEXT_ARRAY.matches(base)) {
-            return PublishedDatasetField(
-                kind = QueryValueKind.ARRAY,
-                title = title,
-                description = description,
-                group = group,
-                exactNumber = exactNumber,
-                semantic = declaredSemantic,
-                enumValues = enumValues,
-                items = PublishedDatasetField(
-                    kind = QueryValueKind.SCALAR,
-                    types = listOf(QueryValueType.STRING.value),
-                ),
-                sensitive = effectiveSensitivity,
-            )
-        }
-        val value = valueOf(base)
-            ?: return PublishedDatasetField(
-                title = title,
-                description = description,
-                group = group,
-                exactNumber = exactNumber,
-                semantic = declaredSemantic,
-                enumValues = enumValues,
-                sensitive = effectiveSensitivity,
-            )
-        val semantic = declaredSemantic ?: PublishedDatasetSemantic.DATE.takeIf { base.startsWith("Date") }
-        return PublishedDatasetField(
-            kind = QueryValueKind.SCALAR,
-            types = listOf(value.value),
-            nullable = unwrap(type, LOW_CARDINALITY).startsWith(NULLABLE),
+    ): PublicationField {
+        val declared = PublicationField(
             title = title,
             description = description,
             group = group,
             exactNumber = exactNumber,
-            semantic = semantic,
-            enumValues = enumValues,
-            sensitive = effectiveSensitivity,
+            semantic = explicitSemantic?.let(PublishedDatasetDescriptors::toPublication)
+                ?: reference?.let(::referenceTo),
+            enumValues = enumValues.map { PublicationEnumValue(it.value, it.description) },
+            sensitive = sensitivity?.level?.let {
+                PublicationSensitivity(WireNames.of(it), sensitivity.keepPrefix, sensitivity.keepSuffix)
+            },
+        )
+        if (type == null) return declared
+        val base = base(type)
+        if (TEXT_ARRAY.matches(base)) {
+            return declared.copy(
+                kind = WireNames.of(QueryValueKind.ARRAY),
+                items = PublicationField(
+                    kind = WireNames.of(QueryValueKind.SCALAR),
+                    types = listOf(QueryValueType.STRING.value),
+                ),
+            )
+        }
+        val value = valueOf(base) ?: return declared
+        return declared.copy(
+            kind = WireNames.of(QueryValueKind.SCALAR),
+            types = listOf(value.value),
+            nullable = unwrap(type, LOW_CARDINALITY).startsWith(NULLABLE),
+            semantic = declared.semantic ?: DATE.takeIf { base.startsWith("Date") },
         )
     }
+
+    private fun referenceTo(reference: DatasetReference) = PublicationSemantic(
+        type = DatasetColumnSemantic.REFERENCE,
+        contextName = reference.context,
+        aggregateName = reference.aggregate,
+        tenantField = reference.tenantField,
+    )
 
     private fun valueOf(base: String): QueryValueType? = when {
         base == "String" || base == "UUID" || base.startsWith("FixedString(") -> QueryValueType.STRING

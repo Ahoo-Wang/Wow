@@ -16,7 +16,7 @@ package me.ahoo.wow.analytics.catalog.server
 import kotlinx.coroutines.flow.toList
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistribution
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetStatus
-import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetFeed
+import me.ahoo.wow.analytics.catalog.client.PublicationFeed
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetState
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.dsl.listQuery
@@ -39,7 +39,7 @@ import org.springframework.web.reactive.function.server.coRouter
  * Incremental HTTP publication feed (`GET /analytics-catalog/publications`):
  *
  * - Authenticated by [callers] and restricted to [AnalyticsCatalogRoles.READERS] in the `(platform)` tenant
- *   (because descriptors carry physical storage bindings across the control-plane → query-node boundary).
+ *   (because publications carry physical storage bindings across the control-plane → query-node boundary).
  * - Filters by OR-matched `app`, `contexts`, and `tags`, resolves per-dataset version via `appOverrides` >
  *   `channels[channel]` > `channels[stable]` > `current` (when `channels` is empty), and supports incremental `since`
  *   cursor filtering: active matching datasets on full fetch; on incremental fetch (`since` set), retired datasets and
@@ -47,7 +47,7 @@ import org.springframework.web.reactive.function.server.coRouter
  *   the dataset name alone (no table, schema, or policy).
  * - An incremental answer starts [DatasetPublicationWatcher.CLOCK_MARGIN] before `since`, as the node's own watcher
  *   reads: a change's time is its event's, and one of an earlier time may become readable after the cursor moved on. So
- *   the last changes are answered again, and a subscriber applies a descriptor it has already as no change.
+ *   the last changes are answered again, and a subscriber applies a publication it has already as no change.
  * - Responds with `Cache-Control: private, no-cache`.
  */
 class DatasetPublicationsRoute(
@@ -76,7 +76,7 @@ class DatasetPublicationsRoute(
             .bodyValueAndAwait(bytes)
     }
 
-    internal suspend fun loadFeed(query: FeedQuery): PublishedDatasetFeed {
+    internal suspend fun loadFeed(query: FeedQuery): PublicationFeed {
         val rows = queries().trusted().unbounded().snapshots<DatasetState>().list(
             listQuery {
                 query.since?.let { since ->
@@ -87,11 +87,11 @@ class DatasetPublicationsRoute(
         ).toList()
 
         val incremental = query.since != null
-        val descriptors = rows.asSequence()
+        val publications = rows.asSequence()
             .filter { it.state.status != DatasetStatus.DRAFT }
             .mapNotNull { row ->
                 val state = row.state
-                val descriptor = state.takeIf {
+                val publication = state.takeIf {
                     it.status != DatasetStatus.RETIRED &&
                         it.distribution.targets.matches(
                             app = query.app,
@@ -106,7 +106,7 @@ class DatasetPublicationsRoute(
                         updatedAt = row.lastEventTime,
                     )
                 }
-                descriptor ?: if (incremental) {
+                publication ?: if (incremental) {
                     PublishedDatasetDescriptors.withdrawal(
                         state = state,
                         channel = query.channel,
@@ -121,11 +121,11 @@ class DatasetPublicationsRoute(
 
         val maxEventTime = rows.maxOfOrNull { it.lastEventTime } ?: 0L
         val cursor = maxOf(query.since ?: 0L, maxEventTime)
-        return PublishedDatasetFeed(
+        return PublicationFeed(
             channel = query.channel,
             cursor = cursor,
             incremental = incremental,
-            datasets = descriptors,
+            datasets = publications,
         )
     }
 

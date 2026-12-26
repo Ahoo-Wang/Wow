@@ -12,7 +12,7 @@ description: 部署分析目录的控制台，让数据负责人登录，并用�
 - **安全的行级领域命令闭环：** 数据负责人可在数据集数据行上直接发起对应聚合的领域命令，由目录以**调用者自身凭证**转发给所属服务并由领域服务亲自鉴权，绝不绕过领域不变量。
 
 > [!NOTE]
-> 分析目录目前处于孵化阶段：每次发布均提供服务端容器镜像，但模块暂不作为 Maven 制品发布（[平台服务](../migrate/platform#dataset-registry-→-analytics-catalog)）。
+> 分析目录目前处于孵化阶段：每次发布均提供服务端容器镜像与 `wow-analytics-catalog-client`，其余模块暂不作为 Maven 制品发布（[平台服务](../migrate/platform#dataset-registry-→-analytics-catalog)）。
 
 ## 它们怎样协作 {#how-it-fits-together}
 

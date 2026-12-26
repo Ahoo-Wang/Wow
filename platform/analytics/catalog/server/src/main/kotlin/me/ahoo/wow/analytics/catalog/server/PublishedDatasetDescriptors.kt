@@ -15,50 +15,42 @@ package me.ahoo.wow.analytics.catalog.server
 
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumnSemantic
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistribution
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetMetric
-import me.ahoo.wow.analytics.catalog.api.dataset.DatasetScope
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetStatus
-import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetDescriptor
-import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetField
-import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetMetric
-import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetSchema
-import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetSemantic
-import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetStorage
+import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetAccessSource
+import me.ahoo.wow.analytics.catalog.client.DecodedPublication
+import me.ahoo.wow.analytics.catalog.client.Publication
+import me.ahoo.wow.analytics.catalog.client.PublicationAccessSource
+import me.ahoo.wow.analytics.catalog.client.PublicationCodec
+import me.ahoo.wow.analytics.catalog.client.PublicationField
+import me.ahoo.wow.analytics.catalog.client.PublicationMetric
+import me.ahoo.wow.analytics.catalog.client.PublicationMetricFilter
+import me.ahoo.wow.analytics.catalog.client.PublicationSchema
+import me.ahoo.wow.analytics.catalog.client.PublicationScope
+import me.ahoo.wow.analytics.catalog.client.PublicationSemantic
+import me.ahoo.wow.analytics.catalog.client.PublicationStorage
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetState
-import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.api.annotation.InternalWowApi
-import me.ahoo.wow.query.dataset.CatalogDatasetPublications
-import me.ahoo.wow.query.dataset.DatasetPublicationCodec
 import me.ahoo.wow.query.dataset.QueryDataset
-import me.ahoo.wow.spi.json.WowJson
-import java.security.MessageDigest
-import java.util.HexFormat
-
-/** Result of decoding a [PublishedDatasetDescriptor] through the shared [DatasetPublicationCodec]. */
-internal sealed interface DecodedPublication {
-    class Servable(val dataset: QueryDataset, val skippedKpis: List<String>) : DecodedPublication
-    class Withheld(val reason: String, val cause: Throwable?, val protection: Boolean) : DecodedPublication
-}
 
 /**
- * Converts compiled catalog artifacts into storage-neutral [PublishedDatasetDescriptor] contracts and materializes
- * them into runtime [QueryDataset] instances through the same wire JSON decoder ([DatasetPublicationCodec]) that
- * remote hosts use.
+ * The publications of the catalog's compiled datasets, as its nodes and the services that subscribe read them: each is
+ * decoded by the one [PublicationCodec].
  */
 internal object PublishedDatasetDescriptors {
-    private const val DIGEST_HEX_LENGTH = 16
+    private const val CLICKHOUSE_BACKEND = "clickhouse"
 
     /**
-     * Resolves the active [PublishedDatasetDescriptor] of [state] for [channel] and optional [app], or `null` when
-     * the dataset is a draft, retired, or not mapped to [channel].
+     * The publication of [state] for [channel] and optional [app], or `null` when the dataset is a draft, retired, or
+     * not mapped to [channel].
      */
     fun fromState(
         state: DatasetState,
         channel: String = DatasetDistribution.STABLE_CHANNEL,
         app: String? = null,
         updatedAt: Long = 0L,
-    ): PublishedDatasetDescriptor? {
+    ): Publication? {
         if (state.status == DatasetStatus.DRAFT || state.status == DatasetStatus.RETIRED) return null
         val version = state.resolvedVersion(channel = channel, app = app) ?: return null
         val unavailable = DatasetPublicationWatcher.NEEDS_REVISION.takeIf { !state.serves() }
@@ -77,24 +69,19 @@ internal object PublishedDatasetDescriptors {
         state: DatasetState,
         channel: String = DatasetDistribution.STABLE_CHANNEL,
         updatedAt: Long = 0L,
-    ): PublishedDatasetDescriptor = PublishedDatasetDescriptor(
+    ): Publication = Publication(
         name = AnalyticsCatalogContext.datasetIdOf(state.context, state.name),
         context = state.context,
         dataset = state.name,
-        schema = PublishedDatasetSchema(emptyMap()),
-        scope = DatasetScope(),
-        storage = PublishedDatasetStorage(backend = "", table = ""),
-        catalogVersion = 0,
+        schema = PublicationSchema(emptyMap()),
+        scope = PublicationScope(),
+        storage = PublicationStorage(),
         channel = channel,
-        etag = "",
-        status = DatasetStatus.RETIRED,
+        status = DatasetStatus.RETIRED.name,
         updatedAt = updatedAt,
     )
 
-    /**
-     * Builds a storage-neutral [PublishedDatasetDescriptor] from a compiled [artifact], stripping ClickHouse physical
-     * `ddl`, `select`, and raw warehouse column type strings.
-     */
+    /** The publication of a compiled [artifact]: none of its `ddl`, `select` or warehouse column types. */
     fun fromArtifact(
         artifact: DatasetArtifact,
         channel: String = DatasetDistribution.STABLE_CHANNEL,
@@ -102,12 +89,12 @@ internal object PublishedDatasetDescriptors {
         unavailable: String? = null,
         tags: Set<String> = emptySet(),
         updatedAt: Long = 0L,
-    ): PublishedDatasetDescriptor {
+    ): Publication {
         val types = artifact.columns.associate { it.name to it.type }
         val scope = artifact.scope
         val fieldNames = (listOfNotNull(scope.tenant, scope.owner, scope.space) + artifact.fields.map { it.name })
             .distinct()
-        val fields = linkedMapOf<String, PublishedDatasetField>()
+        val fields = linkedMapOf<String, PublicationField>()
         for (name in fieldNames) {
             val column = artifact.fields.firstOrNull { it.name == name }
             fields[name] = ClickHouseDatasetColumns.toField(
@@ -122,84 +109,76 @@ internal object PublishedDatasetDescriptors {
                 exactNumber = column?.exactNumber,
             )
         }
-        val publishedMetrics = artifact.metrics.map(::toPublishedMetric)
-        val descriptor = PublishedDatasetDescriptor(
+        return Publication(
             name = AnalyticsCatalogContext.datasetIdOf(artifact.context, artifact.name),
             context = artifact.context,
             dataset = artifact.name,
             title = artifact.title,
             description = artifact.description,
-            schema = PublishedDatasetSchema(fields),
-            scope = scope,
+            schema = PublicationSchema(fields),
+            scope = PublicationScope(scope.tenant, scope.owner, scope.space, scope.tenantless),
             identity = artifact.identity,
             eventTime = artifact.eventTime,
-            storage = PublishedDatasetStorage(
-                backend = PublishedDatasetStorage.CLICKHOUSE_BACKEND,
-                table = "${artifact.database}.${artifact.view}",
-                deduplicate = PublishedDatasetStorage.DEDUPLICATE_NONE,
-            ),
-            accessSources = artifact.accessSources,
-            metrics = publishedMetrics,
+            storage = PublicationStorage(backend = CLICKHOUSE_BACKEND, table = "${artifact.database}.${artifact.view}"),
+            accessSources = artifact.accessSources.map(::toPublication),
+            metrics = artifact.metrics.map(::toPublication),
             catalogVersion = artifact.version,
             channel = channel,
-            etag = "",
-            status = status,
+            status = status.name,
             unavailable = unavailable,
             tags = tags.toSortedSet(),
             updatedAt = updatedAt,
         )
-        val digest = digestOf(WowJson.mapper.writeValueAsBytes(descriptor.copy(updatedAt = 0L)))
-        return descriptor.copy(etag = "${artifact.version}-$digest")
     }
 
-    /** Decodes [descriptor] through the shared wire JSON codec ([DatasetPublicationCodec]). */
-    @OptIn(InternalWowApi::class)
-    fun decode(descriptor: PublishedDatasetDescriptor): DecodedPublication =
-        when (val decoded = DatasetPublicationCodec.decode(WowJson.mapper.writeValueAsBytes(descriptor))) {
-            is DatasetPublicationCodec.Decoded.Servable ->
-                DecodedPublication.Servable(decoded.dataset, decoded.skippedKpis)
-            is DatasetPublicationCodec.Decoded.Withheld ->
-                DecodedPublication.Withheld(decoded.reason, decoded.cause, decoded.protection)
+    /** The dataset of [publication], throwing what withheld it. */
+    fun toQueryDataset(publication: Publication): QueryDataset =
+        when (val decoded = PublicationCodec.decode(publication)) {
+            is DecodedPublication.Servable -> decoded.dataset
+            is DecodedPublication.Withheld -> throw decoded.cause
         }
 
-    /** Builds an unavailable [QueryDataset] placeholder from [name] and optional [descriptor] without re-parsing JSON. */
-    @OptIn(InternalWowApi::class)
-    fun unavailableDataset(
-        name: AggregateType,
-        reason: String,
-        descriptor: PublishedDatasetDescriptor? = null,
-    ): QueryDataset {
-        val storage = descriptor?.storage?.let {
-            CatalogDatasetPublications.Storage(
-                backend = it.backend,
-                table = it.table,
-                deduplicate = it.deduplicate,
-            )
-        } ?: CatalogDatasetPublications.Storage()
-        return DatasetPublicationCodec.unavailableOf(name, storage, reason)
-    }
-
-    /** Materializes a storage-neutral [descriptor] into a runtime [QueryDataset], throwing if withheld. */
-    fun toQueryDataset(descriptor: PublishedDatasetDescriptor): QueryDataset = when (val decoded = decode(descriptor)) {
-        is DecodedPublication.Servable -> decoded.dataset
-        is DecodedPublication.Withheld -> throw (
-            decoded.cause as? RuntimeException ?: IllegalArgumentException(decoded.reason, decoded.cause)
-            )
-    }
-
-    private fun toPublishedMetric(m: DatasetMetric): PublishedDatasetMetric = PublishedDatasetMetric(
-        name = m.name,
-        title = m.title,
-        description = m.description,
-        metric = m.kind.name.lowercase(),
-        field = m.field,
-        quantile = m.quantile,
-        filter = m.filter,
-        semantic = m.semantic?.let(PublishedDatasetSemantic::from),
-        group = m.group,
+    /** What [semantic] says of a value, as a publication states it. */
+    fun toPublication(semantic: DatasetColumnSemantic): PublicationSemantic = PublicationSemantic(
+        type = semantic.type,
+        contextName = semantic.contextName,
+        aggregateName = semantic.aggregateName,
+        tenantField = semantic.tenantField,
+        currency = semantic.currency,
+        currencyField = semantic.currencyField,
+        scale = semantic.scale,
+        timeUnit = semantic.timeUnit,
+        pattern = semantic.pattern,
     )
 
-    /** First 64 bits (16 hex digits) of the SHA-256 digest of [bytes]. */
-    private fun digestOf(bytes: ByteArray): String =
-        HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)).take(DIGEST_HEX_LENGTH)
+    /** A source's access policy, without the attributes it was compiled from: a node applies the policy alone. */
+    private fun toPublication(source: PublishedDatasetAccessSource): PublicationAccessSource = PublicationAccessSource(
+        alias = source.alias,
+        context = source.context,
+        aggregate = source.aggregate,
+        joinKind = source.joinKind.name,
+        role = source.role.name,
+        accessMode = source.accessMode.name,
+        allowUnmatched = source.allowUnmatched,
+        accessColumnPrefix = source.accessColumnPrefix,
+        rawAccessColumn = source.rawAccessColumn,
+        dependentColumns = source.dependentColumns,
+        ownership = source.ownership,
+        policyMode = source.policyMode,
+        policyDigest = source.policyDigest,
+        policyRule = source.policyRule,
+        service = source.service,
+    )
+
+    private fun toPublication(metric: DatasetMetric): PublicationMetric = PublicationMetric(
+        name = metric.name,
+        title = metric.title,
+        description = metric.description,
+        metric = metric.kind.name.lowercase(),
+        field = metric.field,
+        quantile = metric.quantile,
+        filter = metric.filter?.let { PublicationMetricFilter(it.field, it.value, it.values) },
+        semantic = metric.semantic?.let(::toPublication),
+        group = metric.group,
+    )
 }

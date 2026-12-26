@@ -235,11 +235,6 @@
     "description" : "The datasets, and the bound of their queries.",
     "sourceType" : "me.ahoo.wow.spring.boot.query.QueryProperties"
   }, {
-    "name" : "wow.query.dataset.catalog",
-    "type" : "me.ahoo.wow.spring.boot.query.QueryProperties$Dataset$Catalog",
-    "description" : "Subscription to an analytics catalog's incremental publication feed (`wow.query.dataset.catalog.*`).",
-    "sourceType" : "me.ahoo.wow.spring.boot.query.QueryProperties$Dataset"
-  }, {
     "name" : "wow.query.events",
     "type" : "me.ahoo.wow.spring.boot.query.QueryProperties$Events",
     "description" : "The `events` model, served from each aggregate's log store, or the store its `wow.aggregates.[<context>.<aggregate>].query.events.store` names.",
@@ -1338,66 +1333,6 @@
     "sourceType" : "me.ahoo.wow.spring.boot.query.QueryProperties$CountCache",
     "defaultValue" : "PT30S"
   }, {
-    "name" : "wow.query.dataset.catalog.app",
-    "type" : "java.lang.String",
-    "description" : "Optional application identifier sent as the `app` selector of the publication feed.",
-    "sourceType" : "me.ahoo.wow.spring.boot.query.QueryProperties$Dataset$Catalog"
-  }, {
-    "name" : "wow.query.dataset.catalog.channel",
-    "type" : "java.lang.String",
-    "description" : "Distribution channel requested from the publication feed (`stable` by default).",
-    "sourceType" : "me.ahoo.wow.spring.boot.query.QueryProperties$Dataset$Catalog",
-    "defaultValue" : "stable"
-  }, {
-    "name" : "wow.query.dataset.catalog.contexts",
-    "type" : "java.util.List<java.lang.String>",
-    "description" : "Bounded contexts sent as the `contexts` selector of the publication feed (OR matched).",
-    "sourceType" : "me.ahoo.wow.spring.boot.query.QueryProperties$Dataset$Catalog"
-  }, {
-    "name" : "wow.query.dataset.catalog.enabled",
-    "type" : "java.lang.Boolean",
-    "description" : "Whether this host subscribes to an analytics catalog's publication feed.",
-    "sourceType" : "me.ahoo.wow.spring.boot.query.QueryProperties$Dataset$Catalog",
-    "defaultValue" : false
-  }, {
-    "name" : "wow.query.dataset.catalog.endpoint",
-    "type" : "java.lang.String",
-    "description" : "Base URL of the analytics catalog service (for example `http://analytics-catalog:8087`).",
-    "sourceType" : "me.ahoo.wow.spring.boot.query.QueryProperties$Dataset$Catalog"
-  }, {
-    "name" : "wow.query.dataset.catalog.headers",
-    "type" : "java.util.Map<java.lang.String,java.lang.String>",
-    "description" : "Additional HTTP headers sent on requests to the analytics catalog publication feed.",
-    "sourceType" : "me.ahoo.wow.spring.boot.query.QueryProperties$Dataset$Catalog"
-  }, {
-    "name" : "wow.query.dataset.catalog.lkg-path",
-    "type" : "java.lang.String",
-    "description" : "Optional disk path prefix for storing the last-known-good publication snapshot atomically for cold-start fallback. Each selection (`endpoint`, `app`, `contexts`, `tags`, and `channel`, with `contexts` and `tags` in their configured order, excluding `headers` and endpoint user info) has its own copy at `<lkg-path>.<digest>`, where `<digest>` is the first 16 hex digits of the selection URL's SHA-256.",
-    "sourceType" : "me.ahoo.wow.spring.boot.query.QueryProperties$Dataset$Catalog"
-  }, {
-    "name" : "wow.query.dataset.catalog.poll-interval",
-    "type" : "java.time.Duration",
-    "description" : "How often the subscriber polls the publication feed for incremental updates.",
-    "sourceType" : "me.ahoo.wow.spring.boot.query.QueryProperties$Dataset$Catalog",
-    "defaultValue" : "PT30S"
-  }, {
-    "name" : "wow.query.dataset.catalog.reconcile-interval",
-    "type" : "java.time.Duration",
-    "description" : "How often the subscriber runs a full reconciliation without `since` to reconcile missed changes or deleted datasets (incremental polls already emit `RETIRED` withdrawal tombstones for retired, retargeted, or unmapped-channel datasets).",
-    "sourceType" : "me.ahoo.wow.spring.boot.query.QueryProperties$Dataset$Catalog",
-    "defaultValue" : "PT5M"
-  }, {
-    "name" : "wow.query.dataset.catalog.request-timeout",
-    "type" : "java.time.Duration",
-    "description" : "HTTP request timeout for each call to the analytics catalog publication feed.",
-    "sourceType" : "me.ahoo.wow.spring.boot.query.QueryProperties$Dataset$Catalog",
-    "defaultValue" : "PT10S"
-  }, {
-    "name" : "wow.query.dataset.catalog.tags",
-    "type" : "java.util.List<java.lang.String>",
-    "description" : "Domain tags sent as the `tags` selector of the publication feed (OR matched).",
-    "sourceType" : "me.ahoo.wow.spring.boot.query.QueryProperties$Dataset$Catalog"
-  }, {
     "name" : "wow.query.dataset.config-directory",
     "type" : "java.lang.String",
     "description" : "The working directory whose `wow/dataset/` holds dataset files, `{context}.{dataset}.json`; each takes precedence over the class path's `META-INF/wow/dataset/` file of the same dataset.",
@@ -1419,12 +1354,6 @@
     "type" : "java.time.Duration",
     "description" : "How long a dataset query beyond `max-concurrent` waits for a permit; `wow.query.max-wait` when not set.",
     "sourceType" : "me.ahoo.wow.spring.boot.query.QueryProperties$Dataset"
-  }, {
-    "name" : "wow.query.dataset.precedence",
-    "type" : "me.ahoo.wow.spring.boot.query.DatasetPrecedence",
-    "description" : "How conflicts between file-declared dataset definitions and catalog-published datasets of the same name are resolved: `file-first` (default), `catalog-first`, or `reject-conflict`.",
-    "sourceType" : "me.ahoo.wow.spring.boot.query.QueryProperties$Dataset",
-    "defaultValue" : "file-first"
   }, {
     "name" : "wow.query.enabled",
     "type" : "java.lang.Boolean",

@@ -16,6 +16,7 @@ package me.ahoo.wow.runtime.node
 import kotlinx.coroutines.Job
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.ContextQueries
 import me.ahoo.wow.kernel.Dependencies
@@ -458,7 +459,7 @@ class ServiceNode @InternalWowApi constructor(
      * node's loops do: it answers a store's refusal or failure itself, logs it, and asks again. Only what escapes it, a
      * bug or a fatal error, ends the loop, as the node's own loops end: the node's liveness `DOWN`, naming [loop].
      */
-    @InternalWowApi
+    @WowSpi
     fun launchWorker(loop: String, round: suspend () -> Boolean): Job = lifecycle.launchWorker(loop, round)
 
     /**

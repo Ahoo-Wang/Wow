@@ -35,7 +35,6 @@ public abstract interface class me/ahoo/wow/spring/boot/node/ServiceNodeListener
 }
 
 public final class me/ahoo/wow/spring/boot/observability/HealthAutoConfiguration {
-	public static final field DATASET_CATALOG Ljava/lang/String;
 	public static final field LIVENESS_INDICATOR Ljava/lang/String;
 	public static final field QUERIES Ljava/lang/String;
 	public static final field READINESS_INDICATOR Ljava/lang/String;

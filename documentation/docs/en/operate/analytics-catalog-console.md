@@ -12,7 +12,7 @@ The **Analytics Catalog** (*Wow Analytics Catalog* in the UI) turns raw ClickHou
 - **Closed-loop row actions:** Data owners can trigger domain commands straight from a dataset row — relayed safely to the owning service under the caller's own credentials and authorized by the owning domain, never bypassing domain invariants.
 
 > [!NOTE]
-> The analytics catalog is incubating: each release ships its container image, while its modules are not published as Maven artifacts ([Platform Services](../migrate/platform#dataset-registry-→-analytics-catalog)).
+> The analytics catalog is incubating: each release ships its container image and `wow-analytics-catalog-client`, while its other modules are not published as Maven artifacts ([Platform Services](../migrate/platform#dataset-registry-→-analytics-catalog)).
 
 ## How it fits together {#how-it-fits-together}
 

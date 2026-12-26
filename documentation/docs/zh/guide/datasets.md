@@ -110,4 +110,4 @@ outline: deep
 
 ## 跨服务的数据集 {#datasets-across-services}
 
-需要关联多个服务数仓表、或由分析师评审发布而无需发版的数据集，应交由**分析目录**管理：分析目录将每个版本发布为 ClickHouse 视图，由目录节点以及开启 `wow.query.dataset.catalog.enabled: true` 订阅的各服务节点共同提供查询（[数据集与分析目录](../data/datasets)）。
+需要关联多个服务数仓表、或由分析师评审发布而无需发版的数据集，应交由**分析目录**管理：分析目录将每个版本发布为 ClickHouse 视图，由目录节点以及订阅它的各服务节点（加上 `me.ahoo.wow:wow-analytics-catalog-client` 并开启 `wow.query.dataset.catalog.enabled: true`）共同提供查询（[数据集与分析目录](../data/datasets)）。

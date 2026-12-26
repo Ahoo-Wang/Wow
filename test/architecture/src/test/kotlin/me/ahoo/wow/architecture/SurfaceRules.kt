@@ -84,6 +84,22 @@ object SurfaceRules {
         "me/ahoo/wow/viewstore/api/wording/SetDatasetWording",
     )
 
+    /** The wire types of the analytics catalog's publication feed, which the catalog writes and its nodes read. */
+    private val PUBLICATION_FEED = listOf(
+        "Publication",
+        "PublicationAccessSource",
+        "PublicationEnumValue",
+        "PublicationFeed",
+        "PublicationField",
+        "PublicationMetric",
+        "PublicationMetricFilter",
+        "PublicationSchema",
+        "PublicationScope",
+        "PublicationSemantic",
+        "PublicationSensitivity",
+        "PublicationStorage",
+    ).map { "me/ahoo/wow/analytics/catalog/client/$it" }
+
     /**
      * The data classes the ABI dumps may keep, by their JVM names, each with why: closed value types, whose fields are
      * their identity, so a new field would make another type; and the platform's messages.
@@ -94,7 +110,8 @@ object SurfaceRules {
         "me/ahoo/wow/api/aggregate/Scope" to "the owner and space dimensions of authorization (D56, D189)",
         "me/ahoo/wow/api/decide/Causation" to "the causal link of a command: its correlation and causation ids",
         "me/ahoo/wow/spi/log/LogPosition" to "a position in the log: a partition and a sequence",
-    ) + PLATFORM_MESSAGES.associateWith { "a platform context's message type, governed by its Manifest" }
+    ) + PLATFORM_MESSAGES.associateWith { "a platform context's message type, governed by its Manifest" } +
+        PUBLICATION_FEED.associateWith { "a message of the analytics catalog's publication feed, read by name" }
 
     private val ABI_CLASS = Regex("""^public (?:final |abstract |open |sealed )*class ([\w/$]+)""")
     private val DATA_CLASS_MEMBER = Regex("""\bfun (?:copy|copy\${'$'}default|component\d+) \(""")

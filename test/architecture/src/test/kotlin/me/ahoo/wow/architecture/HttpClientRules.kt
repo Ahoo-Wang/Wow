@@ -30,6 +30,7 @@ import java.io.File
 object HttpClientRules {
     /** Modules whose main Kotlin sources are audited for JDK `HttpClient` ownership and exchange safety. */
     private val MODULES: List<WowProject> = listOf(
+        ArchitectureRules.ANALYTICS_CATALOG_CLIENT,
         ArchitectureRules.HTTP,
         ArchitectureRules.CLIENT,
         ArchitectureRules.OPENAPI,

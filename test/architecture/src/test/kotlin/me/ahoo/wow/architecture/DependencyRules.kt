@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.architecture
 
+import me.ahoo.wow.architecture.ArchitectureRules.ANALYTICS_CATALOG_CLIENT
 import me.ahoo.wow.architecture.ArchitectureRules.API
 import me.ahoo.wow.architecture.ArchitectureRules.CLICKHOUSE
 import me.ahoo.wow.architecture.ArchitectureRules.CLIENT
@@ -178,7 +179,7 @@ object DependencyRules {
         "index.QueryIndexDeclaration", "index.QueryIndexPlan", "dataset.QueryDatasets", "dataset.QueryDatasetFiles", "dataset.QueryDataset",
         "dataset.QueryDatasetChange", "dataset.QueryDatasetListener", "dataset.DatasetQueryGateways",
         "dataset.QueryDatasetProvider", "dataset.QueryDatasetConfig",
-        "dataset.RoutingDatasetBindings", "dataset.CatalogDatasetPublications",
+        "dataset.RoutingDatasetBindings",
         // The read paths it hands out.
         "read.InProcessQueryApi", "read.ReadModels", "mask.PayloadMasks",
     ).map { "me.ahoo.wow.query.$it" }
@@ -228,10 +229,13 @@ object DependencyRules {
         forbidden = listOf("io.opentelemetry", "io.micrometer"),
     )
 
-    /** Only the host, and the kit that starts it for a test, depend on Spring Boot. */
+    /**
+     * Only the host, the kit that starts it for a test, and what a service adds to the host for a catalog's datasets
+     * (#10485) depend on Spring Boot.
+     */
     val ONLY_HOST_USES_SPRING_BOOT = DependencyRule(
-        name = "only wow-spring-boot and wow-test-spring-boot import Spring Boot",
-        modules = (MODULES - SPRING_BOOT - TEST_SPRING_BOOT).map { it.dir },
+        name = "only wow-spring-boot, wow-test-spring-boot and wow-analytics-catalog-client import Spring Boot",
+        modules = (MODULES - SPRING_BOOT - TEST_SPRING_BOOT - ANALYTICS_CATALOG_CLIENT).map { it.dir },
         forbidden = listOf("org.springframework.boot"),
     )
 

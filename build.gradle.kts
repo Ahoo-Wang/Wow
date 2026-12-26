@@ -100,7 +100,8 @@ val moduleProjects = listOf(
     "test-dsl", "test-query", "test-spring-boot", "tck", "tck-containers", "test-matrix", "simulation",
     "console-relay", "ops-api", "ops-domain", "ops-server",
     "view-store-api", "view-store-domain", "view-store-server",
-    "analytics-catalog-api", "analytics-catalog-domain", "analytics-catalog-server", "analytics-insights-server",
+    "analytics-catalog-api", "analytics-catalog-domain", "analytics-catalog-server", "analytics-catalog-client",
+    "analytics-insights-server",
     "compiler", "gradle-plugin", "manifest-tools",
     "routing-spike", "lease-spike", "benchmark-server", "benchmark-search-server", "benchmark-subscriptions-server",
     "migration-rehearsal", "spi-consumer",
@@ -122,7 +123,7 @@ val abiProjects = includedProjects(
     ":postgres", ":mongo", ":kafka", ":clickhouse", ":elasticsearch", ":openapi", ":http", ":client", ":cosec",
     ":observability", ":spring-boot",
     ":cosid", ":cocache-api", ":cocache", ":spring-cloud", ":models", ":test-dsl", ":test-query", ":test-spring-boot", ":tck", ":query-tck", ":tck-containers", ":test-matrix", ":ops-api", ":view-store-api",
-    ":compiler", ":gradle-plugin",
+    ":compiler", ":gradle-plugin", ":analytics-catalog-client",
 )
 // What a 10.x release publishes to Maven (R.1, D205): the published modules above, :migrate-data and :manifest-tools
 // (published, without a dump), and the BOM. :wow-dependencies goes out with them (see `releaseProjects`'
@@ -135,7 +136,7 @@ val releaseProjects = publishedLibraries + bomProject
 val userProjects = exampleProjects + includedProjects(
     ":console-relay", ":ops-domain", ":ops-server", ":view-store-domain", ":view-store-server", ":analytics-catalog-domain",
     ":analytics-catalog-server", ":analytics-insights-server", ":architecture", ":benchmark-server", ":benchmark-search-server",
-    ":benchmark-subscriptions-server", ":migration-rehearsal", ":spi-consumer",
+    ":benchmark-subscriptions-server", ":migration-rehearsal", ":spi-consumer", ":analytics-catalog-client",
 )
 // Projects whose compile classpath carries no `:annotations` (no Wow module dependencies): passing Wow's opt-in markers
 // to their Kotlin compilation only emits unresolved-marker warnings. `:gradle-plugin` adds `:manifest`/`:kernel` in its
@@ -200,6 +201,7 @@ val integrationTestProjects = includedProjects(
     ":ops-server",
     ":view-store-server",
     ":analytics-catalog-server",
+    ":analytics-catalog-client",
     ":migrate-data",
 )
 // ci.yml runs the integration tests in shards (its `integration` matrix): `-Pwow.integration.projects=":mongo :postgres"`
@@ -227,7 +229,7 @@ val checkShards = mapOf(
     "host" to includedProjects(":spring-boot", ":cosec", ":http", ":client"),
     "apps" to includedProjects(
         ":console-relay", ":ops-server", ":view-store-server", ":analytics-catalog-server", ":analytics-catalog-domain",
-        ":analytics-insights-server",
+        ":analytics-insights-server", ":analytics-catalog-client",
         ":eshop-catalog-server", ":eshop-basket-server", ":eshop-ordering-server", ":eshop-inventory-server",
         ":eshop-payment-server", ":quickstart", ":query", ":query-api", ":query-tck",
         ":elasticsearch", ":migrate-data",

@@ -61,6 +61,7 @@ API 只是升级要保持兼容的三样东西之一。在同一个主版本内�
 | `me.ahoo.wow.api.ledger.LedgerRequest` | class | `wow-api` |
 | `me.ahoo.wow.api.query.CaseFolding` | object | `wow-query-api` |
 | `me.ahoo.wow.spi.Ddl` | class | `wow-spi` |
+| `me.ahoo.wow.spi.Fatals` | object | `wow-spi` |
 | `me.ahoo.wow.spi.StorageBusyException` | class | `wow-spi` |
 | `me.ahoo.wow.spi.StorageRefusedException` | class | `wow-spi` |
 | `me.ahoo.wow.spi.StorageTimeoutException` | class | `wow-spi` |
@@ -179,6 +180,7 @@ API 只是升级要保持兼容的三样东西之一。在同一个主版本内�
 | `me.ahoo.wow.runtime.node.SnapshotTailReaders` | class | `wow-runtime` |
 | `me.ahoo.wow.runtime.node.LogGroupBackends` | class | `wow-runtime` |
 | `me.ahoo.wow.runtime.node.BackendFactory` | interface | `wow-runtime` |
+| `me.ahoo.wow.runtime.node.ServiceNode.launchWorker` | fun | `wow-runtime` |
 | `me.ahoo.wow.runtime.node.SourceTopics` | class | `wow-runtime` |
 | `me.ahoo.wow.runtime.subscription.ParkedNotice.group` | val | `wow-runtime` |
 | `me.ahoo.wow.runtime.subscription.ParkedNotice.entry` | val | `wow-runtime` |
@@ -206,6 +208,9 @@ API 只是升级要保持兼容的三样东西之一。在同一个主版本内�
 | `me.ahoo.wow.query.backend.CachedQueryBindings` | class | `wow-query` |
 | `me.ahoo.wow.query.backend.PositionedRecord` | class | `wow-query` |
 | `me.ahoo.wow.query.backend.chunks` | fun | `wow-query` |
+| `me.ahoo.wow.query.dataset.datasetMaskOf` | fun | `wow-query` |
+| `me.ahoo.wow.query.dataset.withRunnableMetrics` | fun | `wow-query` |
+| `me.ahoo.wow.query.dataset.DECLARABLE_TYPES` | val | `wow-query` |
 | `me.ahoo.wow.query.dataset.QueryDatasetLineage.DECLARED` | enum entry | `wow-query` |
 | `me.ahoo.wow.query.dataset.QueryDatasetSources` | interface | `wow-query` |
 | `me.ahoo.wow.query.dataset.QueryDatasetProvider` | interface | `wow-query` |

@@ -396,7 +396,7 @@ jobs:
       # Canonical shard-to-project partition (checked by integration-shards.mjs & ci-scope.mjs).
       INTEGRATION_PROJECTS_eshop: ':eshop-e2e :eshop-ordering-server'
       INTEGRATION_PROJECTS_host: ':spring-boot'
-      INTEGRATION_PROJECTS_platform: ':cocache :spring-cloud :console-relay :ops-server :view-store-server :analytics-catalog-server'
+      INTEGRATION_PROJECTS_platform: ':cocache :spring-cloud :console-relay :ops-server :view-store-server :analytics-catalog-server :analytics-catalog-client'
       INTEGRATION_PROJECTS_kafka_elasticsearch_clickhouse: ':kafka :elasticsearch :clickhouse :routing-spike'
       INTEGRATION_PROJECTS_mongo_postgres: ':mongo :postgres :migrate-data :lease-spike'
     strategy:

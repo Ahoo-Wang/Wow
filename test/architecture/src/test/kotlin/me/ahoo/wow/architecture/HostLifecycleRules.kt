@@ -84,13 +84,17 @@ object HostLifecycleRules {
         return text.substring(openParenIndex + 1)
     }
 
-    private fun sources(repositoryRoot: File): List<Pair<String, String>> {
-        val root = File(repositoryRoot, "${ArchitectureRules.SPRING_BOOT.dir}/src/main/kotlin")
-        if (!root.isDirectory) return emptyList()
-        return root.walkTopDown().filter { it.isFile && it.extension == "kt" }.sortedBy { it.path }.map { file ->
-            file.relativeTo(repositoryRoot).invariantSeparatorsPath to blankComments(file.readText())
-        }.toList()
-    }
+    private fun sources(repositoryRoot: File): List<Pair<String, String>> =
+        listOf(ArchitectureRules.SPRING_BOOT, ArchitectureRules.ANALYTICS_CATALOG_CLIENT).flatMap { project ->
+            val root = File(repositoryRoot, "${project.dir}/src/main/kotlin")
+            if (!root.isDirectory) {
+                emptyList()
+            } else {
+                root.walkTopDown().filter { it.isFile && it.extension == "kt" }.sortedBy { it.path }.map { file ->
+                    file.relativeTo(repositoryRoot).invariantSeparatorsPath to blankComments(file.readText())
+                }.toList()
+            }
+        }
 
     private fun blankComments(source: String): String =
         source.replace(BLOCK_COMMENT) { match -> "\n".repeat(match.value.count { it == '\n' }) }

@@ -293,6 +293,11 @@ public final class me/ahoo/wow/query/dataset/DatasetAccessSourceRole : java/lang
 	public static fun values ()[Lme/ahoo/wow/query/dataset/DatasetAccessSourceRole;
 }
 
+public final class me/ahoo/wow/query/dataset/DatasetDeclarationsKt {
+	public static final fun datasetMaskOf (Ljava/lang/String;IIZ)Lme/ahoo/wow/query/schema/QueryMask;
+	public static final fun withRunnableMetrics (Lme/ahoo/wow/query/dataset/QueryDataset;Lkotlin/jvm/functions/Function2;)Lme/ahoo/wow/query/dataset/QueryDataset;
+}
+
 public final class me/ahoo/wow/query/dataset/DatasetJoinAccessMode : java/lang/Enum {
 	public static final field MASK_COLUMNS Lme/ahoo/wow/query/dataset/DatasetJoinAccessMode;
 	public static final field REFERENCE_ONLY Lme/ahoo/wow/query/dataset/DatasetJoinAccessMode;
@@ -498,6 +503,10 @@ public final class me/ahoo/wow/query/dataset/QueryDatasetConfig$Companion {
 	public final fun of (Ljava/lang/String;Ljava/util/Map;)Lme/ahoo/wow/query/dataset/QueryDatasetConfig;
 	public final fun of (Ljava/lang/String;Ljava/util/Map;Lme/ahoo/wow/spi/store/StoreResources;)Lme/ahoo/wow/query/dataset/QueryDatasetConfig;
 	public static synthetic fun of$default (Lme/ahoo/wow/query/dataset/QueryDatasetConfig$Companion;Ljava/lang/String;Ljava/util/Map;Lme/ahoo/wow/spi/store/StoreResources;ILjava/lang/Object;)Lme/ahoo/wow/query/dataset/QueryDatasetConfig;
+}
+
+public final class me/ahoo/wow/query/dataset/QueryDatasetDocumentsKt {
+	public static final fun getDECLARABLE_TYPES ()Ljava/util/List;
 }
 
 public final class me/ahoo/wow/query/dataset/QueryDatasetFiles {

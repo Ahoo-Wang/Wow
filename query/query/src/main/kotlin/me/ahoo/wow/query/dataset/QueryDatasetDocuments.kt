@@ -14,6 +14,7 @@
 package me.ahoo.wow.query.dataset
 
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
@@ -151,7 +152,7 @@ internal object QueryDatasetProperties {
     internal val DEPRECATED_PROPERTIES = setOf(MESSAGE)
     internal val INDEX_PROPERTIES = setOf(NAME, KEYS, DESCENDING)
 
-    /** The lineages a file may state: [QueryDatasetLineage.DECLARED] is the analytics catalog's alone. */
+    /** The lineages a file may state: [QueryDatasetLineage.DECLARED] is for datasets built by code alone. */
     internal val FILE_LINEAGES = listOf(QueryDatasetLineage.SOURCE, QueryDatasetLineage.NONE)
     internal val SCOPE_PROPERTIES = setOf(TENANT, OWNER, SPACE, TENANTLESS, ACCESS)
     internal val ACCESS_PROPERTIES = setOf(AGGREGATE, ID)
@@ -176,8 +177,10 @@ internal object QueryDatasetProperties {
 /** Unions, `null` and unknown values are inferred, never declared. */
 private val DECLARABLE_KINDS = listOf(QueryValueKind.SCALAR, QueryValueKind.OBJECT, QueryValueKind.ARRAY)
 
-internal val DECLARABLE_TYPES =
-    setOf(QueryValueType.STRING, QueryValueType.INTEGER, QueryValueType.DECIMAL, QueryValueType.BOOLEAN)
+/** The value types a dataset's field may declare. */
+@WowSpi
+val DECLARABLE_TYPES: List<QueryValueType> =
+    listOf(QueryValueType.STRING, QueryValueType.INTEGER, QueryValueType.DECIMAL, QueryValueType.BOOLEAN)
 
 /** Parses a dataset file ([QueryDatasetProperties]) of [name]; an [IllegalArgumentException] says what is wrong. */
 internal fun parseDatasetDocument(name: AggregateType, json: String): QueryDataset {

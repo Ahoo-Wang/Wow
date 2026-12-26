@@ -12,7 +12,7 @@ description: 在 ClickHouse 上定义受治理的跨服务宽表：自动继承�
 - **脱敏与权限血缘自动传递：** 列自动继承 `wow_catalog` 中的 `@Sensitive` 保护级别与聚合 `AccessPolicy`；`LEFT` 关联无权查看的来源时，只遮盖右表列而不丢弃主表行，主表汇总依然准确。
 - **架构级防跨租户误关联：** 关联必须配对租户列（经审批的共享维表除外），定义使用受限表达式而非原始 SQL。
 - **版本化视图与零 DDL 发布回滚：** 每次发布编译为独立 ClickHouse 视图（`ds_<context>_<name>_<digest>_v<N>`），`stable`/`canary` 灰度固定与回滚只需切换版本号。
-- **目录停机不影响查询：** 订阅发布流的服务（`wow.query.dataset.catalog.enabled: true`，默认关闭）提前在本地缓存已发布定义（可配 `lkg-path` 落盘），查询直接命中本地节点与数仓，不依赖分析目录在线。
+- **目录停机不影响查询：** 订阅发布流的服务（加上 `implementation("me.ahoo.wow:wow-analytics-catalog-client")` 并设 `wow.query.dataset.catalog.enabled: true`，默认关闭）提前在本地缓存已发布定义（可配 `lkg-path` 落盘），查询直接命中本地节点与数仓，不依赖分析目录在线。
 
 仅基于单个服务自有表的数据集，可直接在服务内用 JSON 文件声明（[从服务发布数据集](../guide/datasets)）。面向业务租户开放自助探索与看板，请部署 [Wow Insights](./insights)。
 

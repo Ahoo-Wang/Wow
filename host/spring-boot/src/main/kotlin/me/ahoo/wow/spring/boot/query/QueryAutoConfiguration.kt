@@ -239,7 +239,8 @@ class QueryAutoConfiguration {
 
         /**
          * Which of the service's aggregates its access policies govern, as its [QueryEngine] resolved them: what the
-         * ClickHouse Sink records of each aggregate in `wow_catalog`, so that the analytics catalog refuses their rows.
+         * ClickHouse Sink records of each aggregate in `wow_catalog`, so that whoever reads those tables directly
+         * refuses their rows.
          * Asked when a Sink describes its tables, once the node has started.
          */
         @Bean
@@ -511,29 +512,6 @@ class QueryAutoConfiguration {
         ): DatasetQueryGateways = engine.datasets.also {
             datasetBindings.bindings?.let { HostDatasets.forgetOnRemoval(datasets, it) }
         }
-
-        /**
-         * Subscribes this host's [QueryDatasets] to an analytics catalog's incremental publication feed when
-         * `wow.query.dataset.catalog.enabled=true`.
-         */
-        @Bean
-        @ConditionalOnMissingBean
-        @ConditionalOnProperty(
-            prefix = "${QueryProperties.PREFIX}.dataset.catalog",
-            name = ["enabled"],
-            havingValue = "true",
-        )
-        @InternalWowApi
-        fun wowDatasetCatalogSubscriber(
-            datasets: QueryDatasets,
-            properties: QueryProperties,
-            node: ServiceNode,
-            @Suppress("UnusedParameter") engine: QueryEngine,
-        ): HostDatasetCatalogSubscriber = HostDatasetCatalogSubscriber(
-            datasets = datasets,
-            options = HostDatasetCatalogOptions.from(properties.dataset),
-            launch = node::launchWorker,
-        )
 
         /**
          * The count cache of the snapshot gateways, unless `wow.query.count-cache.enabled` is off: each

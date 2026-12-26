@@ -249,67 +249,6 @@ class QueryDatasetsUpgradeTest {
     }
 
     @Test
-    fun `CatalogDatasetPublications should deserialize wire feed and convert all descriptor fields`() {
-        val json = """
-            {
-              "channel": "canary",
-              "cursor": 42,
-              "incremental": true,
-              "datasets": [{
-                "name": "shop.metrics",
-                "context": "shop",
-                "dataset": "metrics",
-                "title": "Sales Metrics",
-                "schema": {
-                  "fields": {
-                    "owner_id": {"kind": "scalar", "types": ["string"], "nullable": false, "title": "Owner", "description": "Owner id"},
-                    "space_id": {"kind": "scalar", "types": ["string"]},
-                    "tags": {"kind": "LIST", "items": {"kind": "scalar", "types": ["string"]}},
-                    "secret": {"kind": "scalar", "types": ["string"], "sensitive": {"level": "CONFIDENTIAL", "keepPrefix": 0, "keepSuffix": 4}},
-                    "no_level": {"kind": "scalar", "types": ["string"], "sensitive": null},
-                    "created_on": {"kind": "scalar", "types": ["string"], "semantic": {"type": "TEMPORAL_DATE"}},
-                    "order_id": {"kind": "scalar", "types": ["string"], "semantic": {"type": "REFERENCE", "contextName": "shop", "aggregateName": "order"}},
-                    "bad_ref": {"kind": "scalar", "types": ["string"], "semantic": {"type": "REFERENCE", "contextName": "", "aggregateName": ""}},
-                    "other_sem": {"kind": "scalar", "types": ["string"], "semantic": {"type": "UNKNOWN"}}
-                  }
-                },
-                "scope": {"owner": "owner_id", "space": "space_id", "tenantless": true},
-                "identity": "order_id",
-                "eventTime": "created_on",
-                "storage": {"backend": "postgres", "table": "public.metrics", "deduplicate": "LAST_EVENT"},
-                "accessSources": [{"alias": "o", "context": "shop", "aggregate": "order", "joinKind": "LEFT", "accessColumnPrefix": "o_", "rawAccessColumn": "raw"}],
-                "metrics": [{"name": "gmv", "title": "GMV", "description": "Total", "metric": "SUM", "field": "amount"}],
-                "catalogVersion": 3,
-                "channel": "canary",
-                "etag": "3-xyz",
-                "status": "PUBLISHED",
-                "aFieldThisHostDoesNotKnow": "from a catalog of another version",
-                "unavailable": "rebuilding",
-                "tags": ["finance"],
-                "updatedAt": 12345
-              }]
-            }
-        """.trimIndent()
-        val feed = WowJson.mapper.readValue(json, CatalogDatasetPublications.Feed::class.java)
-        feed.channel.assert().isEqualTo("canary")
-        feed.cursor.assert().isEqualTo(42L)
-        feed.incremental.assert().isTrue()
-        val descriptor = feed.datasets.single()
-        descriptor.accessSources.single().alias.assert().isEqualTo("o")
-        descriptor.metrics.single().name.assert().isEqualTo("gmv")
-        val converted = CatalogDatasetPublications.toQueryDataset(descriptor)
-        converted.name.assert().isEqualTo(AggregateType("shop", "metrics"))
-        converted.scope.tenantless.assert().isTrue()
-        converted.scope.owner?.path.assert().isEqualTo("owner_id")
-        converted.scope.space?.path.assert().isEqualTo("space_id")
-        converted.backend.assert().isEqualTo("postgres")
-        converted.storage["deduplicate"].asString().assert().isEqualTo("LAST_EVENT")
-        converted.unavailable.assert().isEqualTo("rebuilding")
-        converted.lineage.assert().isEqualTo(QueryDatasetLineage.DECLARED)
-        CatalogDatasetPublications.LkgSnapshot().datasets.assert().isEmpty()
-    }
-
-    @Test
     fun `dynamically added and replaced datasets should resolve live schema provider after QueryDatasets swap`(): Unit =
         runBlocking {
             val storage = InMemoryDatasetStorage()
@@ -344,60 +283,6 @@ class QueryDatasetsUpgradeTest {
                 .list(listQuery {}, QueryCaller.IN_PROCESS).toList()
             v2Rows.map { it["amount"].asInt() }.assert().containsExactly(25)
         }
-
-    @Test
-    fun `CatalogDatasetPublications should propagate accessSources service, role, mode, ownership, and declarative rule`() {
-        val descriptor = CatalogDatasetPublications.Descriptor(
-            name = "analytics.orders_with_customer",
-            context = "analytics",
-            dataset = "orders_with_customer",
-            schema = CatalogDatasetPublications.Schema(
-                mapOf("tenant_id" to CatalogDatasetPublications.Field(types = listOf("string"))),
-            ),
-            scope = CatalogDatasetPublications.Scope(tenant = "tenant_id"),
-            storage = CatalogDatasetPublications.Storage("clickhouse", "wow_datasets.orders_with_customer"),
-            accessSources = listOf(
-                CatalogDatasetPublications.AccessSource(
-                    alias = "o",
-                    context = "ordering",
-                    aggregate = "order",
-                    role = "PRIMARY",
-                    accessMode = "RESTRICT",
-                    allowUnmatched = false,
-                    accessColumnPrefix = "__access_o_",
-                    rawAccessColumn = "__access_o__raw",
-                    dependentColumns = listOf("order_id"),
-                    ownership = "owner",
-                    policyMode = "declarative",
-                    policyRule = """{"type":"allow"}""",
-                    service = "ordering-service",
-                ),
-                CatalogDatasetPublications.AccessSource(
-                    alias = "c",
-                    context = "crm",
-                    aggregate = "customer",
-                    joinKind = "LEFT",
-                    role = "LEFT",
-                    accessMode = "MASK_COLUMNS",
-                    accessColumnPrefix = "__access_c_",
-                    rawAccessColumn = "__access_c__raw",
-                    dependentColumns = listOf("customer_name"),
-                    ownership = "tenant",
-                    policyMode = "delegated",
-                    service = "crm-service",
-                ),
-            ),
-        )
-        val sources = CatalogDatasetPublications.toQueryDataset(descriptor).scope.accessSources
-        sources.size.assert().isEqualTo(2)
-        sources[0].service.assert().isEqualTo("ordering-service")
-        sources[0].role.assert().isEqualTo(DatasetAccessSourceRole.PRIMARY)
-        sources[0].accessRule.assert().isNotNull()
-        sources[1].service.assert().isEqualTo("crm-service")
-        sources[1].role.assert().isEqualTo(DatasetAccessSourceRole.LEFT)
-        sources[1].mode.assert().isEqualTo(DatasetJoinAccessMode.MASK_COLUMNS)
-        sources[1].accessRule.assert().isNull()
-    }
 
     @Test
     fun `QueryDatasetAccessSource should normalize blank service to null and include service in value semantics`() {
