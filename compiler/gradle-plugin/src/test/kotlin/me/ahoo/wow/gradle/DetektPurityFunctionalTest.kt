@@ -368,4 +368,182 @@ class DetektPurityFunctionalTest {
             "@Suppress(\"ForbiddenMethodCall\")",
         )
     }
+
+    @Test
+    @Suppress("LongMethod") // End-to-end TestKit verification for #10429.
+    fun `check runs wowDetektPurity for clocks, randoms, zones, and locales without firing unrelated detekt rules`() {
+        // Put a strict unrelated rule (MaxLineLength = 40) in the user's detekt.yml that `wowDetektPurity` must NOT
+        // enforce (only `detekt` / `detektMain` enforce user rules; `detekt` itself is disabled here so we isolate
+        // `wowDetektPurity` in `check`).
+        write(
+            "config/user-detekt.yml",
+            """
+            style:
+              MaxLineLength:
+                active: true
+                maxLineLength: 40
+            """,
+        )
+        writeBuild(
+            extra = """
+            extensions.configure<io.gitlab.arturbosch.detekt.extensions.DetektExtension>("detekt") {
+                config.setFrom(files("config/user-detekt.yml"))
+            }
+            tasks.named("detekt") { enabled = false }
+            """.trimIndent(),
+        )
+
+        // 1. ./gradlew check fails when sourcing reads LocalDate.now().
+        writeDomain(
+            imports = "import java.time.LocalDate",
+            body = "productId = event.productId + LocalDate.now()",
+        )
+        val localDateFailure = runner("check").buildAndFail()
+        localDateFailure.task(":${DetektPurity.PURITY_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.FAILED)
+        localDateFailure.output.assert().contains("ForbiddenMethodCall", "LocalDate.now")
+
+        // 2. ./gradlew check catches all newly added forbidden clock, random, default-zone, and default-locale calls.
+        writeDomain(
+            imports = """
+                import java.time.Clock
+                import java.time.MonthDay
+                import java.time.ZoneId
+                import java.time.ZoneOffset
+                import java.util.Calendar
+                import java.util.Locale
+                import java.util.TimeZone
+            """.trimIndent(),
+            body = """
+                val md = MonthDay.now()
+                val cal = Calendar.getInstance()
+                val clk = Clock.system(ZoneOffset.UTC)
+                val pick = listOf("a", "b").random()
+                val shuf = listOf("a", "b").shuffled()
+                val zone = ZoneId.systemDefault()
+                val tz = TimeZone.getDefault()
+                val loc = Locale.getDefault()
+                productId = "${'$'}{event.productId}-${'$'}md-${'$'}{cal.timeInMillis}-${'$'}clk-${'$'}pick-${'$'}shuf-${'$'}zone-${'$'}tz-${'$'}loc"
+            """.trimIndent(),
+        )
+        val allNewFailures = runner("check").buildAndFail()
+        allNewFailures.task(":${DetektPurity.PURITY_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.FAILED)
+        allNewFailures.output.assert().contains(
+            "MonthDay.now",
+            "Calendar.getInstance",
+            "Clock.system",
+            "random",
+            "shuffled",
+            "ZoneId.systemDefault",
+            "TimeZone.getDefault",
+            "Locale.getDefault",
+        )
+
+        // 3. Pure domain code (even with long lines that violate user-detekt.yml's MaxLineLength=40) passes check
+        //    and reuses the configuration cache.
+        writeDomain(
+            body = "val aVeryLongPureAssignmentExceedingFortyChars = event.productId\n                    productId = aVeryLongPureAssignmentExceedingFortyChars",
+        )
+        val pureFirst = runner("check", "--configuration-cache").build()
+        pureFirst.task(":${DetektPurity.PURITY_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.SUCCESS)
+        val pureSecond = runner("check", "--configuration-cache").build()
+        pureSecond.output.assert().contains("Configuration cache entry reused")
+
+        // 4. Opting out via `wow { detektPurity = false }` skips wowDetektPurity in check.
+        writeBuild(
+            extra = """
+            wow {
+                detektPurity = false
+            }
+            tasks.named("detekt") { enabled = false }
+            """.trimIndent(),
+        )
+        writeDomain(
+            imports = "import java.time.LocalDate",
+            body = "productId = event.productId + LocalDate.now()",
+        )
+        val optedOut = runner("check").build()
+        optedOut.task(":${DetektPurity.PURITY_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.SKIPPED)
+    }
+
+    @Test
+    @Suppress("LongMethod") // End-to-end split vs single-module me.ahoo.wow.service verification for #10429.
+    fun `wowDetektPurity skips split service modules with no aggregates and enforces single-module services`() {
+        val daemonJdk = File(
+            requireNotNull(System.getProperty("wow-test.jdk.daemon")) {
+                "System property wow-test.jdk.daemon is not set."
+            },
+        )
+        write("settings.gradle.kts", """rootProject.name = "ops-server"""")
+        write(
+            "gradle.properties",
+            """
+            kotlin.compiler.execution.strategy=in-process
+            org.gradle.jvmargs=-Xmx1g
+            org.gradle.java.home=${daemonJdk.invariantSeparatorsPath}
+            """,
+        )
+        write(
+            "build.gradle.kts",
+            """
+            plugins {
+                id("org.jetbrains.kotlin.jvm")
+                id("me.ahoo.wow.service")
+                id("io.gitlab.arturbosch.detekt")
+            }
+
+            java {
+                sourceCompatibility = JavaVersion.VERSION_21
+                targetCompatibility = JavaVersion.VERSION_21
+            }
+
+            kotlin {
+                compilerOptions {
+                    jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+                }
+            }
+
+            tasks.withType<io.gitlab.arturbosch.detekt.Detekt>().configureEach {
+                jvmTarget = "21"
+            }
+
+            repositories {
+                ${FixtureRepositories.central}
+                maven { url = uri("${System.getProperty("wow-test.fixture.repository")}") }
+            }
+
+            dependencies {
+                implementation(files(${classpath("wow-test.fixture.compileClasspath")}))
+                ksp(files(${classpath("wow-test.fixture.processorClasspath")}))
+                wowTools(files(${classpath("wow-test.fixture.toolsClasspath")}))
+            }
+
+            tasks.named("detekt") { enabled = false }
+            tasks.named("checkWowManifest") { enabled = false }
+            """,
+        )
+
+        // 1. Split server module (0 aggregates of its own) using Clock.systemUTC() skips wowDetektPurity cleanly.
+        write(
+            "src/main/kotlin/sample/ServerWiring.kt",
+            """
+            package sample
+
+            import java.time.Clock
+
+            class ServerWiring(val clock: Clock = Clock.systemUTC())
+            """,
+        )
+        val splitResult = runner("check").build()
+        splitResult.task(":${DetektPurity.PURITY_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.SKIPPED)
+
+        // 2. Adding an @AggregateRoot turns it into a single-module service: wowDetektPurity runs and catches LocalDate.now().
+        File(projectDir, "src/main/kotlin/sample/ServerWiring.kt").delete()
+        writeDomain(
+            imports = "import java.time.LocalDate",
+            body = "productId = event.productId + LocalDate.now()",
+        )
+        val singleModuleFailure = runner("check").buildAndFail()
+        singleModuleFailure.task(":${DetektPurity.PURITY_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.FAILED)
+        singleModuleFailure.output.assert().contains("ForbiddenMethodCall", "LocalDate.now")
+    }
 }

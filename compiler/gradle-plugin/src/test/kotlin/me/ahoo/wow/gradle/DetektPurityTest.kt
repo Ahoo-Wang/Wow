@@ -17,9 +17,12 @@ import io.gitlab.arturbosch.detekt.Detekt
 import io.gitlab.arturbosch.detekt.extensions.DetektExtension
 import me.ahoo.test.asserts.assert
 import org.gradle.api.DefaultTask
+import org.gradle.api.JavaVersion
 import org.gradle.api.Project
 import org.gradle.api.file.ConfigurableFileCollection
+import org.gradle.api.plugins.JavaPluginExtension
 import org.gradle.api.tasks.InputFiles
+import org.gradle.jvm.toolchain.JavaLanguageVersion
 import org.gradle.testfixtures.ProjectBuilder
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -60,8 +63,16 @@ class DetektPurityTest {
         purityFile.readText(Charsets.UTF_8).assert().contains(
             "ForbiddenMethodCall:",
             "java.time.Instant.now",
+            "java.time.MonthDay.now",
+            "java.util.Calendar.getInstance",
+            "java.time.Clock.system",
             "java.lang.System.currentTimeMillis",
             "java.util.UUID.randomUUID",
+            "kotlin.collections.random",
+            "kotlin.collections.shuffled",
+            "java.time.ZoneId.systemDefault",
+            "java.util.TimeZone.getDefault",
+            "java.util.Locale.getDefault",
             "ForbiddenImport:",
             "kotlin.random.Random",
             "@ServiceRoute",
@@ -73,6 +84,16 @@ class DetektPurityTest {
         val files = detektMain.config.files.toList()
         files.map { it.canonicalFile }.assert().containsExactly(purityFile.canonicalFile, userConfig.canonicalFile)
         detektMain.excludes.assert().contains(DetektPurity.GENERATED_SOURCES_PATTERN)
+
+        val purityTask = project.tasks.getByName(DetektPurity.PURITY_TASK) as Detekt
+        purityTask.buildUponDefaultConfig.assert().isFalse()
+        purityTask.allRules.assert().isFalse()
+        purityTask.autoCorrect.assert().isFalse()
+        purityTask.config.files.map { it.canonicalFile }.assert().containsExactly(purityFile.canonicalFile)
+        purityTask.excludes.assert().contains(DetektPurity.GENERATED_SOURCES_PATTERN)
+        purityTask.onlyIf.isSatisfiedBy(purityTask).assert().isTrue()
+        val check = project.tasks.getByName("check")
+        check.taskDependencies.getDependencies(check).map { it.name }.assert().contains(DetektPurity.PURITY_TASK)
     }
 
     @Test
@@ -105,6 +126,40 @@ class DetektPurityTest {
         val detektMain = project.tasks.getByName(DetektPurity.DETEKT_MAIN_TASK) as Detekt
         detektMain.config.files.map { it.canonicalFile }.assert().containsExactly(userConfig.canonicalFile)
         detektMain.excludes.assert().contains(DetektPurity.GENERATED_SOURCES_PATTERN)
+
+        val purityTask = project.tasks.getByName(DetektPurity.PURITY_TASK) as Detekt
+        purityTask.config.files.assert().isEmpty()
+        purityTask.onlyIf.isSatisfiedBy(purityTask).assert().isFalse()
+    }
+
+    @Test
+    fun `hasOwnAggregates and PurityEnabledSpec skip split service modules with zero own aggregates`() {
+        val dir = File(directory, "split-service").apply { mkdirs() }
+        val project = wowProject(dir, kotlin = true, id = WowPlugin.SERVICE_ID)
+        project.pluginManager.apply(DetektPurity.DETEKT_PLUGIN_ID)
+
+        val purityTask = project.tasks.getByName(DetektPurity.PURITY_TASK) as Detekt
+        val fragmentDir = project.layout.buildDirectory.dir(DomainRole.FRAGMENT_DIRECTORY).get().asFile
+        // No fragment yet -> skipped on a service module.
+        DetektPurity.hasOwnAggregates(fragmentDir).assert().isFalse()
+        purityTask.onlyIf.isSatisfiedBy(purityTask).assert().isFalse()
+
+        // Service fragment with routes only (empty aggregates) -> still skipped.
+        val fragment = File(fragmentDir, "META-INF/wow/manifest/ops-server.json").apply {
+            parentFile.mkdirs()
+            writeText("""{"format":1,"contexts":[{"name":"ops","aggregates":[],"routes":[{"name":"r"}]}]}""")
+        }
+        DetektPurity.hasOwnAggregates(fragmentDir).assert().isFalse()
+        purityTask.onlyIf.isSatisfiedBy(purityTask).assert().isFalse()
+
+        // Single-module service fragment with an aggregate -> enabled.
+        fragment.writeText("""{"format":1,"contexts":[{"name":"shop","aggregates":[{"name":"cart"}]}]}""")
+        DetektPurity.hasOwnAggregates(fragmentDir).assert().isTrue()
+        purityTask.onlyIf.isSatisfiedBy(purityTask).assert().isTrue()
+
+        // Opting out disables even when own aggregates exist.
+        project.extensions.getByType(WowExtension::class.java).detektPurity.set(false)
+        purityTask.onlyIf.isSatisfiedBy(purityTask).assert().isFalse()
     }
 
     @Test
@@ -226,6 +281,41 @@ class DetektPurityTest {
         action.execute(detektMain)
         project.extensions.getByType(WowExtension::class.java).detektPurity.set(false)
         action.execute(detektMain)
+    }
+
+    @Test
+    fun `purityClasspath, jvmTargetOf, and malformed fragments are handled cleanly`() {
+        val project = domainProject("helpers-extra")
+        project.pluginManager.apply(DetektPurity.DETEKT_PLUGIN_ID)
+
+        // purityClasspath replaces kotlin-stdlib*.jar from compileClasspath with detektClasspath's copy.
+        val appJar = File(project.projectDir, "libs/app.jar")
+        val newStdlib = File(project.projectDir, "libs/kotlin-stdlib-2.4.21.jar")
+        val stdlibPom = File(project.projectDir, "libs/kotlin-stdlib.pom")
+        val detektStdlib = File(project.projectDir, "libs/kotlin-stdlib-2.0.21.jar")
+        val detektCli = File(project.projectDir, "libs/detekt-cli-1.23.8.jar")
+        val compile = project.files(appJar, newStdlib, stdlibPom)
+        val detektCp = project.files(detektStdlib, detektCli)
+        DetektPurity.purityClasspath(compile, detektCp).files.assert()
+            .containsExactlyInAnyOrder(appJar, stdlibPom, detektStdlib)
+
+        // jvmTargetOf reads Java targetCompatibility / toolchain lazily (including legacy 1.8 format).
+        val javaExt = project.extensions.getByType(JavaPluginExtension::class.java)
+        javaExt.targetCompatibility = JavaVersion.VERSION_1_8
+        DetektPurity.jvmTargetOf(javaExt).assert().isEqualTo("1.8")
+        javaExt.toolchain.languageVersion.set(JavaLanguageVersion.of(21))
+        DetektPurity.jvmTargetOf(javaExt).assert().isEqualTo("21")
+        val purityTask = project.tasks.getByName(DetektPurity.PURITY_TASK) as Detekt
+        purityTask.jvmTarget.assert().isEqualTo("21")
+
+        // Malformed or non-JSON files under fragment directory return false.
+        val badDir = File(project.projectDir, "bad-fragments").apply { mkdirs() }
+        File(badDir, "notes.txt").writeText("ignored")
+        File(badDir, "broken.json").writeText("{not valid json")
+        File(badDir, "array-root.json").writeText("""["not-an-object"]""")
+        File(badDir, "no-contexts.json").writeText("""{"format":1}""")
+        File(badDir, "non-object-context.json").writeText("""{"contexts":["bad",{}]}""")
+        DetektPurity.hasOwnAggregates(badDir).assert().isFalse()
     }
 
     abstract class ConfigOnlyTask : DefaultTask() {

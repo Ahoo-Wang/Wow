@@ -13,48 +13,66 @@
 
 package me.ahoo.wow.gradle
 
+import groovy.json.JsonSlurper
+import me.ahoo.wow.gradle.DomainRole.FRAGMENT_DIRECTORY
+import me.ahoo.wow.gradle.WowPlugin.Companion.GENERATE_FRAGMENT_TASK
 import org.gradle.api.Action
 import org.gradle.api.DefaultTask
 import org.gradle.api.Project
 import org.gradle.api.Task
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.Directory
+import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.FileCollection
 import org.gradle.api.file.FileTreeElement
 import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.plugins.JavaPluginExtension
 import org.gradle.api.provider.Property
 import org.gradle.api.provider.Provider
 import org.gradle.api.specs.Spec
 import org.gradle.api.tasks.CacheableTask
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.OutputFile
+import org.gradle.api.tasks.SourceSet
+import org.gradle.api.tasks.SourceSetContainer
 import org.gradle.api.tasks.SourceTask
 import org.gradle.api.tasks.TaskAction
+import org.gradle.jvm.toolchain.JavaToolchainService
+import org.gradle.language.base.plugins.LifecycleBasePlugin
+import java.io.File
 
 /**
- * Automatically wires Wow's aggregate `decide`-purity detekt rules (`ForbiddenMethodCall` and `ForbiddenImport` for
- * non-deterministic clock and random reads) into `detektMain` when the Detekt Gradle plugin
- * (`io.gitlab.arturbosch.detekt`) is applied to a module built with `me.ahoo.wow` or `me.ahoo.wow.service` (#9279).
+ * Automatically wires Wow's aggregate `decide`- and state-purity detekt rules (`ForbiddenMethodCall` and
+ * `ForbiddenImport` for non-deterministic clock, random, default time zone, and default locale reads) into:
+ *
+ * - a dedicated [PURITY_TASK] (`wowDetektPurity`) task wired into `check` that runs ONLY Wow's purity YAML
+ *   (`buildUponDefaultConfig = false`, `allRules = false`, `autoCorrect = false`) with type resolution, so a project's
+ *   other detekt rules never unexpectedly start failing `check` (#10429); and
+ * - `detektMain`, layered before the project's own `detekt { config }` files so Detekt's `CompositeConfig` lets user
+ *   overrides take precedence (#9279).
+ *
+ * On split `me.ahoo.wow.service` modules that declare zero aggregates in their own Manifest fragment (such as a server
+ * module whose aggregates live in a separate `-domain` module), [PURITY_TASK] skips automatically so server wiring and
+ * background watchers are not stopped; single-module `me.ahoo.wow.service` projects with aggregates and all
+ * `me.ahoo.wow` domain modules are checked. Setting [WowExtension.detektPurity] to `false` opts out completely.
  *
  * The plugin carries no compile or runtime dependency on Detekt: it reacts only when `io.gitlab.arturbosch.detekt` is
- * applied and accesses `DetektExtension.getConfig()` and `Detekt.getConfig()` through their public Gradle
- * [ConfigurableFileCollection] signatures. Wow's purity YAML is layered before the project's own `detekt { config }`
- * files so Detekt's `CompositeConfig` lets user overrides take precedence. Setting [WowExtension.detektPurity] to
- * `false` opts out of the purity rules completely.
- *
- * When wiring `detektMain`, the plugin also excludes `<buildDir>/generated` (such as KSP-generated `*Model.kt` and
- * `*StateProperties.kt` under `build/generated/ksp/main/kotlin`) from the task's [SourceTask] inputs so project rules
- * like `detekt-formatting` never scan generated sources (#9545).
+ * applied and accesses Detekt task/extension properties reflectively through their public Gradle signatures. Both
+ * [PURITY_TASK] and `detektMain` exclude `<buildDir>/generated` (such as KSP-generated `*Model.kt` and
+ * `*StateProperties.kt`) from their [SourceTask] inputs so generated sources are never scanned (#9545).
  */
 internal object DetektPurity {
     const val DETEKT_PLUGIN_ID = "io.gitlab.arturbosch.detekt"
     const val DETEKT_EXTENSION = "detekt"
     const val DETEKT_MAIN_TASK = "detektMain"
+    const val PURITY_TASK = "wowDetektPurity"
     const val WRITE_CONFIG_TASK = "writeWowDetektPurityConfig"
     const val RESOURCE_PATH = "/META-INF/wow/detekt-purity.yml"
     const val OUTPUT_FILE = "wow/detekt-purity.yml"
+    const val REPORTS_DIR = "reports/detekt/wow-purity"
     const val GENERATED_DIRECTORY = "generated"
     const val GENERATED_SOURCES_PATTERN = "**/build/generated/**"
+    private const val DETEKT_TASK_CLASS = "io.gitlab.arturbosch.detekt.Detekt"
 
     private val bundledYaml: String by lazy {
         DetektPurity::class.java.getResourceAsStream(RESOURCE_PATH)!!.bufferedReader(Charsets.UTF_8).use {
@@ -63,17 +81,17 @@ internal object DetektPurity {
     }
 
     /**
-     * Sets [WowExtension.detektPurity] convention to `true` and attaches Wow's purity rules to `detektMain` whenever
-     * the Detekt plugin is applied to [project].
+     * Sets [WowExtension.detektPurity] convention to `true`, attaches Wow's purity rules to `detektMain`, and
+     * registers [PURITY_TASK] wired into `check` whenever the Detekt plugin is applied to [project].
      */
-    fun register(project: Project, extension: WowExtension) {
+    fun register(project: Project, extension: WowExtension, service: Boolean) {
         extension.detektPurity.convention(true)
         project.pluginManager.withPlugin(DETEKT_PLUGIN_ID) {
-            configure(project, extension)
+            configure(project, extension, service)
         }
     }
 
-    private fun configure(project: Project, extension: WowExtension) {
+    private fun configure(project: Project, extension: WowExtension, service: Boolean) {
         val writeConfig = project.tasks.register(WRITE_CONFIG_TASK, WriteDetektPurityConfig::class.java) { task ->
             task.description = "Writes Wow's bundled aggregate decide-purity detekt configuration."
             task.content.convention(bundledYaml)
@@ -91,6 +109,56 @@ internal object DetektPurity {
                 attach(task, purityFiles, extensionConfig, generatedDir, extension.detektPurity)
             }
         }
+        registerPurityTask(project, extension, service, purityFiles, generatedDir)
+    }
+
+    private fun registerPurityTask(
+        project: Project,
+        extension: WowExtension,
+        service: Boolean,
+        purityFiles: Provider<FileCollection>,
+        generatedDir: Provider<Directory>,
+    ) {
+        val taskClass = detektTaskClass(project)
+        val main = project.extensions.getByType(SourceSetContainer::class.java)
+            .getByName(SourceSet.MAIN_SOURCE_SET_NAME)
+        val java = project.extensions.getByType(JavaPluginExtension::class.java)
+        val toolchains = project.extensions.getByType(JavaToolchainService::class.java)
+        val fragmentDir = project.layout.buildDirectory.dir(FRAGMENT_DIRECTORY)
+        val mainSources = main.allSource.matching { it.include("**/*.kt", "**/*.kts") }
+        val jdkHome = toolchains.launcherFor(java.toolchain).map { it.metadata.installationPath }
+        val reportsDir = project.layout.buildDirectory.dir(REPORTS_DIR).map { it.asFile }
+
+        val purityTask = project.tasks.register(PURITY_TASK, taskClass) { task ->
+            task.group = LifecycleBasePlugin.VERIFICATION_GROUP
+            task.description = "Checks aggregate decide and state purity using Wow's bundled detekt rules."
+            setDetektBoolean(task, "setBuildUponDefaultConfig", false)
+            setDetektBoolean(task, "setAllRules", false)
+            setDetektBoolean(task, "setAutoCorrect", false)
+            invokeGetter<ConfigurableFileCollection>(task, "getConfig").setFrom(purityFiles)
+            val detektClasspath = invokeGetter<ConfigurableFileCollection>(task, "getDetektClasspath")
+            invokeGetter<ConfigurableFileCollection>(task, "getClasspath")
+                .setFrom(purityClasspath(main.compileClasspath, detektClasspath))
+            task.javaClass.getMethod("setJvmTarget", String::class.java).invoke(task, jvmTargetOf(java))
+            invokeGetter<DirectoryProperty>(task, "getJdkHome").convention(jdkHome)
+            invokeGetter<Property<File>>(task, "getReportsDir").set(reportsDir)
+            task.setSource(mainSources)
+            excludeGeneratedSources(task, generatedDir)
+            if (service) {
+                task.dependsOn(GENERATE_FRAGMENT_TASK)
+            }
+            task.onlyIf(PurityEnabledSpec(extension.detektPurity, service, fragmentDir))
+        }
+        project.tasks.named(LifecycleBasePlugin.CHECK_TASK_NAME) { check ->
+            check.dependsOn(purityTask)
+        }
+    }
+
+    /** Loads `io.gitlab.arturbosch.detekt.Detekt` from the applied Detekt plugin's class loader. */
+    @Suppress("UNCHECKED_CAST")
+    private fun detektTaskClass(project: Project): Class<out SourceTask> {
+        val plugin = project.plugins.getPlugin(DETEKT_PLUGIN_ID)
+        return Class.forName(DETEKT_TASK_CLASS, false, plugin.javaClass.classLoader) as Class<out SourceTask>
     }
 
     /**
@@ -118,6 +186,42 @@ internal object DetektPurity {
         }
         if (task is SourceTask) {
             excludeGeneratedSources(task, generatedDir)
+        }
+    }
+
+    /**
+     * Returns whether any JSON fragment file under [fragmentDir] declares at least one aggregate in its `contexts`
+     * array. Split `me.ahoo.wow.service` modules with no aggregates of their own return `false`.
+     */
+    internal fun hasOwnAggregates(fragmentDir: File): Boolean {
+        if (!fragmentDir.isDirectory) return false
+        return fragmentDir.walkTopDown()
+            .filter { it.isFile && it.extension.equals("json", ignoreCase = true) }
+            .any(::fragmentHasAggregates)
+    }
+
+    private fun fragmentHasAggregates(file: File): Boolean {
+        val root = runCatching { JsonSlurper().parse(file) }.getOrNull() as? Map<*, *> ?: return false
+        val contexts = root["contexts"] as? Collection<*> ?: return false
+        return contexts.any { context ->
+            val aggregates = (context as? Map<*, *>)?.get("aggregates") as? Collection<*>
+            aggregates != null && aggregates.isNotEmpty()
+        }
+    }
+
+    /**
+     * Configuration-cache safe `onlyIf` predicate for [PURITY_TASK]: disabled when [detektPurity] is `false`, and
+     * skipped on split `me.ahoo.wow.service` modules whose own Manifest fragment declares zero aggregates.
+     */
+    internal class PurityEnabledSpec(
+        private val detektPurity: Provider<Boolean>,
+        private val service: Boolean,
+        private val fragmentDir: Provider<Directory>,
+    ) : Spec<Task> {
+        override fun isSatisfiedBy(task: Task): Boolean {
+            if (!detektPurity.getOrElse(true)) return false
+            if (!service) return true
+            return hasOwnAggregates(fragmentDir.get().asFile)
         }
     }
 
@@ -189,6 +293,46 @@ internal object DetektPurity {
             ?: return null
         return getter.invoke(target) as? ConfigurableFileCollection
     }
+
+    /**
+     * Builds the type-resolution classpath for [PURITY_TASK]. Detekt embeds its own Kotlin compiler (e.g. Kotlin 2.0
+     * in Detekt 1.23.x), which rejects `kotlin-stdlib` jars built by a newer Kotlin toolchain (e.g. 2.4.x) and would
+     * silently skip stdlib calls such as `Collection.random()` and `Collection.shuffled()`. Substituting the
+     * `kotlin-stdlib` jars from [detektClasspath] lets Detekt resolve stdlib extensions cleanly while keeping all
+     * project dependencies from [compileClasspath].
+     */
+    internal fun purityClasspath(
+        compileClasspath: FileCollection,
+        detektClasspath: FileCollection,
+    ): FileCollection {
+        val detektStdlib = detektClasspath.filter(KotlinStdlibJarSpec(include = true))
+        val nonStdlib = compileClasspath.filter(KotlinStdlibJarSpec(include = false))
+        return nonStdlib.plus(detektStdlib)
+    }
+
+    /** Configuration-cache safe [Spec] matching `kotlin-stdlib*.jar` files. */
+    internal class KotlinStdlibJarSpec(private val include: Boolean) : Spec<File> {
+        override fun isSatisfiedBy(file: File): Boolean {
+            val isStdlib = file.name.startsWith("kotlin-stdlib") && file.name.endsWith(".jar")
+            return isStdlib == include
+        }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun <T> invokeGetter(target: Any, getterName: String): T =
+        target.javaClass.getMethod(getterName).invoke(target) as T
+
+    private fun setDetektBoolean(target: Any, setterName: String, value: Boolean) {
+        target.javaClass.getMethod(setterName, Boolean::class.javaPrimitiveType).invoke(target, value)
+    }
+
+    internal fun jvmTargetOf(java: JavaPluginExtension): String {
+        val version = java.toolchain.languageVersion.orNull?.asInt()
+            ?: java.targetCompatibility.majorVersion.toInt()
+        return if (version <= LEGACY_JAVA_VERSION) "1.$version" else version.toString()
+    }
+
+    private const val LEGACY_JAVA_VERSION = 8
 
     /**
      * Configuration-cache safe [Spec] matching any [FileTreeElement] located under [generatedDir]. Captures only the

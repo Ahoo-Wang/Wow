@@ -17,16 +17,20 @@ import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.EventCodec
 import tools.jackson.databind.JsonNode
+import java.time.Instant
+import java.util.Locale
+import java.util.TimeZone
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Whether a state is a function of its events alone, as every node that replays the log rebuilds it: each state a
  * commit left is written as JSON when it commits ([record]), and once the JVM's clock has moved on, the state at that
- * version is rebuilt from what the specification was given, its events or its given state, and the streams since
- * ([replay]), and written again ([verify]). A property or a sourcing function that reads a clock finer than a
- * millisecond, or a random source, makes the two differ every time; one that reads a date, or compares with a
- * deadline, only across its boundary, which a detekt rule catches instead. There is nothing to allow: a state that
- * its events do not determine differs between the nodes that rebuild it.
+ * version is rebuilt under another default time zone and locale from what the specification was given, its events or
+ * its given state, and the streams since ([replay]), and written again ([verify]). A property or a sourcing function
+ * that reads a clock finer than a millisecond, a random source, or the JVM's default time zone or locale makes the two
+ * differ every time; one that reads a coarse date, or compares with a deadline, only across its boundary, which a
+ * detekt purity rule catches at build time instead. There is nothing to allow: a state that its events do not
+ * determine differs between the nodes that rebuild it.
  *
  * [replay] goes by the events alone, as the log gives them back, and never reads the state from its JSON: the state the
  * commit left was decided on and evolved from one read back so ([AggregateSpec]), and a rebuild that took the same way
@@ -37,7 +41,13 @@ internal class ReplayCheck(
     private val stored: StoredForm,
     private val replay: (Int) -> Any,
 ) {
-    private class Left(val command: String, val version: Int, val state: JsonNode, val writtenAt: Long)
+    private class Left(
+        val command: String,
+        val version: Int,
+        val state: JsonNode,
+        val writtenAt: Long,
+        val commitTime: Long,
+    )
 
     private val left = mutableListOf<Left>()
 
@@ -45,7 +55,13 @@ internal class ReplayCheck(
     fun record(command: Command<*>, outcome: CommandOutcome) {
         if (outcome !is CommandOutcome.Committed) return
         val name = "${command.body.javaClass.simpleName} (${command.id})"
-        left += Left(name, outcome.stream.version, treeOf(outcome.state), System.currentTimeMillis())
+        left += Left(
+            name,
+            outcome.stream.version,
+            treeOf(outcome.state),
+            System.currentTimeMillis(),
+            outcome.stream.commitTime,
+        )
     }
 
     /**
@@ -55,9 +71,9 @@ internal class ReplayCheck(
     private fun treeOf(state: Any): JsonNode = codec.mapper.readTree(stored.of(codec.stateText(state)))
 
     /**
-     * Rebuilds each state [record] wrote, once the clock has moved past the time it was written at, and fails, by
-     * [located], on the first that differs: never on a coroutine's thread, which a wait of up to a millisecond would
-     * hold.
+     * Rebuilds each state [record] wrote, once the clock has moved past the time it was written at, under another
+     * default time zone and locale, and fails, by [located], on the first that differs: never on a coroutine's thread,
+     * which a wait of up to a millisecond would hold.
      */
     fun verify(located: (AssertionError, String) -> AssertionError) {
         // The last was written last.
@@ -65,16 +81,56 @@ internal class ReplayCheck(
         val checked = left.toList()
         left.clear()
         awaitTick(written)
-        checked.forEach {
-            val differences = StructuralDiff.of(it.state, treeOf(replay(it.version)))
+        checked.forEach { entry ->
+            val rebuilt = withAlternateDefaults(entry.commitTime) { treeOf(replay(entry.version)) }
+            val differences = StructuralDiff.of(entry.state, rebuilt)
             if (differences.isNotEmpty()) {
-                throw located(AssertionError(MESSAGE + StructuralDiff.lines(differences) + "\n" + WAY_OUT), it.command)
+                throw located(
+                    AssertionError(MESSAGE + StructuralDiff.lines(differences) + "\n" + WAY_OUT),
+                    entry.command,
+                )
             }
         }
     }
 
     internal companion object {
         private val MAX_WAIT = 100.milliseconds
+        private val DEFAULTS_LOCK = Any()
+        private val PLUS_FOURTEEN = TimeZone.getTimeZone("Pacific/Kiritimati")
+        private val MINUS_ELEVEN = TimeZone.getTimeZone("Pacific/Niue")
+        private val TURKISH = Locale.forLanguageTag("tr-TR")
+
+        /**
+         * Runs [block] while the JVM default [TimeZone] and [Locale] are temporarily switched to values guaranteed to
+         * differ from the current defaults (including a different calendar date at [commitTime], since UTC+14 and
+         * UTC-11 are 25 hours apart), restoring both in `finally` under [DEFAULTS_LOCK].
+         */
+        internal fun <T> withAlternateDefaults(commitTime: Long, block: () -> T): T = synchronized(DEFAULTS_LOCK) {
+            val previousZone = TimeZone.getDefault()
+            val previousLocale = Locale.getDefault()
+            val previousDisplay = Locale.getDefault(Locale.Category.DISPLAY)
+            val previousFormat = Locale.getDefault(Locale.Category.FORMAT)
+            TimeZone.setDefault(alternateZoneFor(previousZone, commitTime))
+            Locale.setDefault(alternateLocaleFor(previousLocale))
+            try {
+                block()
+            } finally {
+                TimeZone.setDefault(previousZone)
+                Locale.setDefault(previousLocale)
+                Locale.setDefault(Locale.Category.DISPLAY, previousDisplay)
+                Locale.setDefault(Locale.Category.FORMAT, previousFormat)
+            }
+        }
+
+        internal fun alternateZoneFor(current: TimeZone, commitTime: Long): TimeZone {
+            val instant = Instant.ofEpochMilli(commitTime)
+            val currentDate = instant.atZone(current.toZoneId()).toLocalDate()
+            val plusDate = instant.atZone(PLUS_FOURTEEN.toZoneId()).toLocalDate()
+            return if (plusDate != currentDate) PLUS_FOURTEEN else MINUS_ELEVEN
+        }
+
+        internal fun alternateLocaleFor(current: Locale): Locale =
+            if (current.language.equals(TURKISH.language, ignoreCase = true)) Locale.US else TURKISH
 
         /**
          * Waits for the JVM's clock ([wallClock], milliseconds) to move past [millis], spinning: under a millisecond,
@@ -103,8 +159,9 @@ internal class ReplayCheck(
         private const val MESSAGE = "Rebuilt from its log once the clock had moved on, the state is not the one the " +
             "command left (expected the command's, was the rebuilt one's):"
         private const val WAY_OUT = "A state is a function of its events: take the time from the event, its commit " +
-            "or the command's @OccurredAt, not the clock; a random value is made in the command function and carried " +
-            "by the event. A map's keys come back in another order: go by the key, sort them, or keep the order in a " +
-            "list. One mutable object held in two members comes back as two: keep it in one, and its id in the other."
+            "or the command's @OccurredAt, not the clock; pass an explicit ZoneId or Locale rather than the JVM " +
+            "default; a random value is made in the command function and carried by the event. A map's keys come back " +
+            "in another order: go by the key, sort them, or keep the order in a list. One mutable object held in two " +
+            "members comes back as two: keep it in one, and its id in the other."
     }
 }

@@ -1,57 +1,91 @@
-# Aggregate decide-purity detekt rules applied automatically to `detektMain` by the `me.ahoo.wow` Gradle plugin (#9279, #9545).
-# Aggregate `decide` handlers and state logic must not read clocks or random sources directly;
-# time comes from `scope.now`, the event, or `commit.commitTime`, and ids / random values from `scope.ids` or the event.
-# Non-aggregate adapters in a domain module (e.g. `@ServiceRoute`) that legitimately read a clock or random source
-# can suppress locally with `@Suppress("ForbiddenMethodCall")` / `@file:Suppress("ForbiddenImport")`, override rule
-# `excludes` in the project's `detekt.yml`, or disable these rules via `wow { detektPurity = false }`.
+# Aggregate decide- and state-purity detekt rules applied automatically to `wowDetektPurity` (run by `check`) and
+# `detektMain` by the `me.ahoo.wow` / `me.ahoo.wow.service` Gradle plugins (#9279, #9545, #10429).
+# Aggregate `decide` handlers and state logic must not read clocks, random sources, or the JVM's default time zone or
+# locale directly; time comes from `scope.now`, the event, or `commit.commitTime`, ids / random values from `scope.ids`
+# or the event, and zones / locales from explicit parameters or the event.
+# Non-aggregate adapters in a domain module (e.g. `@ServiceRoute`) that legitimately read a clock, random source, or
+# JVM default can suppress locally with `@Suppress("ForbiddenMethodCall")` / `@file:Suppress("ForbiddenImport")`,
+# exclude the file on `wowDetektPurity` / `detektMain`, or disable these rules via `wow { detektPurity = false }`.
+build:
+  maxIssues: 0
+
 style:
+  active: true
   ForbiddenMethodCall:
     active: true
     excludes:
       - '**/build/generated/**'
     methods:
       - value: 'java.lang.System.currentTimeMillis'
-        reason: 'Aggregate decide and state logic must not read a clock directly: use scope.now, the event, or commit.commitTime. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path in detekt.yml.'
+        reason: 'Aggregate decide and state logic must not read a clock directly: use scope.now, the event, or commit.commitTime. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path.'
       - value: 'java.lang.System.nanoTime'
-        reason: 'Aggregate decide and state logic must not read a clock directly: use scope.now, the event, or commit.commitTime. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path in detekt.yml.'
+        reason: 'Aggregate decide and state logic must not read a clock directly: use scope.now, the event, or commit.commitTime. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path.'
       - value: 'java.time.Instant.now'
-        reason: 'Aggregate decide and state logic must not read a clock directly: use scope.now, the event, or commit.commitTime. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path in detekt.yml.'
+        reason: 'Aggregate decide and state logic must not read a clock directly: use scope.now, the event, or commit.commitTime. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path.'
       - value: 'java.time.LocalDate.now'
-        reason: 'Aggregate decide and state logic must not read a clock directly: use scope.now, the event, or commit.commitTime. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path in detekt.yml.'
+        reason: 'Aggregate decide and state logic must not read a clock directly: use scope.now, the event, or commit.commitTime. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path.'
       - value: 'java.time.LocalDateTime.now'
-        reason: 'Aggregate decide and state logic must not read a clock directly: use scope.now, the event, or commit.commitTime. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path in detekt.yml.'
+        reason: 'Aggregate decide and state logic must not read a clock directly: use scope.now, the event, or commit.commitTime. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path.'
       - value: 'java.time.LocalTime.now'
-        reason: 'Aggregate decide and state logic must not read a clock directly: use scope.now, the event, or commit.commitTime. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path in detekt.yml.'
+        reason: 'Aggregate decide and state logic must not read a clock directly: use scope.now, the event, or commit.commitTime. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path.'
       - value: 'java.time.OffsetDateTime.now'
-        reason: 'Aggregate decide and state logic must not read a clock directly: use scope.now, the event, or commit.commitTime. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path in detekt.yml.'
+        reason: 'Aggregate decide and state logic must not read a clock directly: use scope.now, the event, or commit.commitTime. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path.'
+      - value: 'java.time.OffsetTime.now'
+        reason: 'Aggregate decide and state logic must not read a clock directly: use scope.now, the event, or commit.commitTime. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path.'
       - value: 'java.time.ZonedDateTime.now'
-        reason: 'Aggregate decide and state logic must not read a clock directly: use scope.now, the event, or commit.commitTime. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path in detekt.yml.'
+        reason: 'Aggregate decide and state logic must not read a clock directly: use scope.now, the event, or commit.commitTime. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path.'
       - value: 'java.time.YearMonth.now'
-        reason: 'Aggregate decide and state logic must not read a clock directly: use scope.now, the event, or commit.commitTime. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path in detekt.yml.'
+        reason: 'Aggregate decide and state logic must not read a clock directly: use scope.now, the event, or commit.commitTime. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path.'
       - value: 'java.time.Year.now'
-        reason: 'Aggregate decide and state logic must not read a clock directly: use scope.now, the event, or commit.commitTime. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path in detekt.yml.'
+        reason: 'Aggregate decide and state logic must not read a clock directly: use scope.now, the event, or commit.commitTime. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path.'
+      - value: 'java.time.MonthDay.now'
+        reason: 'Aggregate decide and state logic must not read a clock directly: use scope.now, the event, or commit.commitTime. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path.'
+      - value: 'java.util.Calendar.getInstance'
+        reason: 'Aggregate decide and state logic must not read a clock directly: use scope.now, the event, or commit.commitTime. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path.'
       - value: 'java.time.Clock.systemUTC'
-        reason: 'Aggregate decide and state logic must not read a clock directly: use scope.now, the event, or commit.commitTime. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path in detekt.yml.'
+        reason: 'Aggregate decide and state logic must not read a clock directly: use scope.now, the event, or commit.commitTime. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path.'
       - value: 'java.time.Clock.systemDefaultZone'
-        reason: 'Aggregate decide and state logic must not read a clock directly: use scope.now, the event, or commit.commitTime. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path in detekt.yml.'
+        reason: 'Aggregate decide and state logic must not read a clock directly: use scope.now, the event, or commit.commitTime. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path.'
+      - value: 'java.time.Clock.system'
+        reason: 'Aggregate decide and state logic must not read a clock directly: use scope.now, the event, or commit.commitTime. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path.'
       - value: 'kotlin.time.Clock.System.now'
-        reason: 'Aggregate decide and state logic must not read a clock directly: use scope.now, the event, or commit.commitTime. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path in detekt.yml.'
+        reason: 'Aggregate decide and state logic must not read a clock directly: use scope.now, the event, or commit.commitTime. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path.'
       - value: 'java.util.Date.<init>()'
-        reason: 'Aggregate decide and state logic must not read a clock directly: use scope.now, the event, or commit.commitTime. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path in detekt.yml.'
+        reason: 'Aggregate decide and state logic must not read a clock directly: use scope.now, the event, or commit.commitTime. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path.'
       - value: 'java.util.UUID.randomUUID'
-        reason: 'Aggregate decide and state logic must not read a random source directly: use scope.ids or carry the value on the event. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path in detekt.yml.'
+        reason: 'Aggregate decide and state logic must not read a random source directly: use scope.ids or carry the value on the event. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path.'
       - value: 'kotlin.uuid.Uuid.Companion.random'
-        reason: 'Aggregate decide and state logic must not read a random source directly: use scope.ids or carry the value on the event. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path in detekt.yml.'
+        reason: 'Aggregate decide and state logic must not read a random source directly: use scope.ids or carry the value on the event. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path.'
       - value: 'java.lang.Math.random'
-        reason: 'Aggregate decide and state logic must not read a random source directly: use scope.ids or carry the value on the event. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path in detekt.yml.'
+        reason: 'Aggregate decide and state logic must not read a random source directly: use scope.ids or carry the value on the event. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path.'
       - value: 'java.util.Random.<init>()'
-        reason: 'Aggregate decide and state logic must not read a random source directly: use scope.ids or carry the value on the event. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path in detekt.yml.'
+        reason: 'Aggregate decide and state logic must not read a random source directly: use scope.ids or carry the value on the event. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path.'
       - value: 'java.util.concurrent.ThreadLocalRandom.current'
-        reason: 'Aggregate decide and state logic must not read a random source directly: use scope.ids or carry the value on the event. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path in detekt.yml.'
+        reason: 'Aggregate decide and state logic must not read a random source directly: use scope.ids or carry the value on the event. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path.'
+      - value: 'kotlin.collections.random'
+        reason: 'Aggregate decide and state logic must not read a random source directly: use scope.ids or carry the value on the event. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path.'
+      - value: 'kotlin.collections.randomOrNull'
+        reason: 'Aggregate decide and state logic must not read a random source directly: use scope.ids or carry the value on the event. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path.'
+      - value: 'kotlin.collections.shuffled'
+        reason: 'Aggregate decide and state logic must not read a random source directly: use scope.ids or carry the value on the event. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path.'
+      - value: 'kotlin.ranges.random'
+        reason: 'Aggregate decide and state logic must not read a random source directly: use scope.ids or carry the value on the event. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path.'
+      - value: 'kotlin.ranges.randomOrNull'
+        reason: 'Aggregate decide and state logic must not read a random source directly: use scope.ids or carry the value on the event. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path.'
+      - value: 'kotlin.text.random'
+        reason: 'Aggregate decide and state logic must not read a random source directly: use scope.ids or carry the value on the event. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path.'
+      - value: 'kotlin.text.randomOrNull'
+        reason: 'Aggregate decide and state logic must not read a random source directly: use scope.ids or carry the value on the event. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path.'
+      - value: 'java.time.ZoneId.systemDefault'
+        reason: 'Aggregate decide and state logic must not read the JVM default time zone: pass an explicit ZoneId or carry it on the event. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path.'
+      - value: 'java.util.TimeZone.getDefault'
+        reason: 'Aggregate decide and state logic must not read the JVM default time zone: pass an explicit ZoneId or carry it on the event. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path.'
+      - value: 'java.util.Locale.getDefault'
+        reason: 'Aggregate decide and state logic must not read the JVM default locale: pass an explicit Locale (e.g. Locale.ROOT) or carry it on the event. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @Suppress("ForbiddenMethodCall") or exclude the path.'
   ForbiddenImport:
     active: true
     excludes:
       - '**/build/generated/**'
     imports:
       - value: 'kotlin.random.Random'
-        reason: 'Aggregate decide and state logic must not import a random source directly: use scope.ids or carry the value on the event. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @file:Suppress("ForbiddenImport") or exclude the path in detekt.yml.'
+        reason: 'Aggregate decide and state logic must not import a random source directly: use scope.ids or carry the value on the event. For non-aggregate adapters in :domain (e.g. @ServiceRoute), annotate with @file:Suppress("ForbiddenImport") or exclude the path.'

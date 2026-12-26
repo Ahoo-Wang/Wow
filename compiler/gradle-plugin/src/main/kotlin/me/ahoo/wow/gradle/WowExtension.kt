@@ -163,17 +163,21 @@ abstract class WowExtension {
     abstract val alignJackson: Property<Boolean>
 
     /**
-     * Whether the plugin automatically applies Wow's aggregate `decide`-purity detekt rules (`ForbiddenMethodCall` and
-     * `ForbiddenImport` for non-deterministic clock and random reads) to `detektMain` when the Detekt Gradle plugin
-     * (`io.gitlab.arturbosch.detekt`) is applied to this module (`true` by default).
+     * Whether the plugin automatically enforces Wow's aggregate `decide`- and state-purity detekt rules
+     * (`ForbiddenMethodCall` and `ForbiddenImport` for non-deterministic clock, random, default time zone, and default
+     * locale reads) when the Detekt Gradle plugin (`io.gitlab.arturbosch.detekt`) is applied to this module (`true` by
+     * default).
      *
-     * Does nothing when Detekt is not applied (the plugin never adds a Detekt dependency). When Detekt is applied,
-     * `detektMain` also excludes `<buildDir>/generated` (such as KSP-generated `*Model.kt` and `*StateProperties.kt`)
-     * from its source inputs without replacing user exclusions. Wow's purity config is layered before the project's
-     * own `detekt { config }` files so any custom rules or `excludes` in the project's configuration take precedence;
-     * non-aggregate adapters in a domain module (such as `@ServiceRoute` handlers) that legitimately read a clock or
-     * random source can annotate locally with `@Suppress("ForbiddenMethodCall")` / `@file:Suppress("ForbiddenImport")`.
-     * Set to `false` to opt out of the purity rules completely.
+     * Does nothing when Detekt is not applied (the plugin never adds a Detekt dependency). When Detekt is applied, the
+     * plugin registers a dedicated `wowDetektPurity` task (running only Wow's purity rules with type resolution, so
+     * unrelated detekt rules do not start failing `check`) and wires it into `check`, while also layering the purity
+     * config before the project's own `detekt { config }` files on `detektMain`. Both tasks exclude
+     * `<buildDir>/generated` (such as KSP-generated `*Model.kt` and `*StateProperties.kt`) without replacing user
+     * exclusions. On split `me.ahoo.wow.service` modules that declare no aggregates of their own, `wowDetektPurity`
+     * skips automatically. Non-aggregate adapters in a domain module (such as `@ServiceRoute` handlers) that
+     * legitimately read a clock, random source, or JVM default can annotate locally with
+     * `@Suppress("ForbiddenMethodCall")` / `@file:Suppress("ForbiddenImport")` or exclude the file on
+     * `wowDetektPurity`. Set to `false` to opt out of the purity rules completely.
      */
     abstract val detektPurity: Property<Boolean>
 }

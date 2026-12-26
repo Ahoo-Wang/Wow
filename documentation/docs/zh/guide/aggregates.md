@@ -385,64 +385,9 @@ fun onSourcing(event: OrderPaid, commit: EventStream) {
 
 ### 不要读取时钟 {#read-no-clock}
 
-状态必须是事件的纯函数：**严禁在状态属性或溯源函数中读取系统时钟或随机源**。时间取自事件或 `commit.commitTime`，ID 取自决策时的 `scope.ids`，状态只存截止时间而不计算 `isExpired`。
+状态必须是事件的纯函数：**严禁在状态属性或溯源函数中读取系统时钟、随机源，或 JVM 默认时区与区域设置**。时间取自事件或 `commit.commitTime`，ID 取自决策时的 `scope.ids`，时区与区域显式传入（如 `ZoneOffset.UTC`、`Locale.ROOT`），状态只存截止时间而不计算 `isExpired`。
 
-`aggregateSpec` 在每次提交后会等待 JVM 时钟前进并重放状态，若序列化 JSON 不同立即失败。若要在构建期拦截粗粒度日期调用（如 `LocalDate.now()`），可在领域模块启用 detekt 的 `ForbiddenMethodCall` 与 `ForbiddenImport`（需在带类型解析的 `detektMain` 中运行）：
-
-<details>
-<summary>在领域模块禁止时钟与随机源调用的 detekt 配置</summary>
-
-```yaml
-style:
-  ForbiddenMethodCall:
-    active: true
-    methods:
-      - value: 'java.lang.System.currentTimeMillis'
-        reason: 'A state reads no clock: the time comes from the event or the commit.'
-      - value: 'java.lang.System.nanoTime'
-        reason: 'A state reads no clock: the time comes from the event or the commit.'
-      - value: 'java.time.Instant.now'
-        reason: 'A state reads no clock: the time comes from the event or the commit.'
-      - value: 'java.time.LocalDate.now'
-        reason: 'A state reads no clock: the time comes from the event or the commit.'
-      - value: 'java.time.LocalDateTime.now'
-        reason: 'A state reads no clock: the time comes from the event or the commit.'
-      - value: 'java.time.LocalTime.now'
-        reason: 'A state reads no clock: the time comes from the event or the commit.'
-      - value: 'java.time.OffsetDateTime.now'
-        reason: 'A state reads no clock: the time comes from the event or the commit.'
-      - value: 'java.time.ZonedDateTime.now'
-        reason: 'A state reads no clock: the time comes from the event or the commit.'
-      - value: 'java.time.YearMonth.now'
-        reason: 'A state reads no clock: the time comes from the event or the commit.'
-      - value: 'java.time.Year.now'
-        reason: 'A state reads no clock: the time comes from the event or the commit.'
-      - value: 'java.time.Clock.systemUTC'
-        reason: 'A state reads no clock: the time comes from the event or the commit.'
-      - value: 'java.time.Clock.systemDefaultZone'
-        reason: 'A state reads no clock: the time comes from the event or the commit.'
-      - value: 'kotlin.time.Clock.System.now'
-        reason: 'A state reads no clock: the time comes from the event or the commit.'
-      - value: 'java.util.Date.<init>()'
-        reason: 'A state reads no clock: the time comes from the event or the commit.'
-      - value: 'java.util.UUID.randomUUID'
-        reason: 'A state reads no random source: the event carries the value.'
-      - value: 'kotlin.uuid.Uuid.Companion.random'
-        reason: 'A state reads no random source: the event carries the value.'
-      - value: 'java.lang.Math.random'
-        reason: 'A state reads no random source: the event carries the value.'
-      - value: 'java.util.Random.<init>()'
-        reason: 'A state reads no random source: the event carries the value.'
-      - value: 'java.util.concurrent.ThreadLocalRandom.current'
-        reason: 'A state reads no random source: the event carries the value.'
-  ForbiddenImport:
-    active: true
-    imports:
-      - value: 'kotlin.random.Random'
-        reason: 'A state reads no random source: the event carries the value.'
-```
-
-</details>
+`aggregateSpec` 在每次提交后会等待 JVM 时钟前进，并在另一套默认时区与区域设置下重放状态，若序列化 JSON 不同立即失败。应用 Detekt Gradle 插件（`io.gitlab.arturbosch.detekt`）时，`me.ahoo.wow`（以及自身声明了聚合的单模块 `me.ahoo.wow.service`）默认在 `check` 中通过 `wowDetektPurity` 自动执行 Wow 内置的纯度规则（`wow { detektPurity = true }`，设 `detektPurity = false` 可关闭），在构建期拒绝时钟、随机源、默认时区与默认区域调用——非聚合适配器（如 `@ServiceRoute`）可局部标注 `@Suppress("ForbiddenMethodCall")` 或 `@file:Suppress("ForbiddenImport")`。
 
 ## 在每条命令之后执行代码 {#run-code-after-every-command}
 
