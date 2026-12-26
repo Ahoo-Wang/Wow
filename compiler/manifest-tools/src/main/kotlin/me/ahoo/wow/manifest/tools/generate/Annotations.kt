@@ -59,29 +59,39 @@ internal object Annotations {
 internal class MemberAnnotations(private val member: DescribedMember) {
     private val sites: List<Member> = listOfNotNull(member.member, member.beanGetter)
 
-    /** Jackson's [annotation] of the property (checking overridden getters when the member is a bridge); null for none. */
+    /**
+     * Jackson's [annotation] of the property: the member's own annotations (and those of overridden getters when the
+     * member is a JVM bridge, which classmate skips in favour of the interface method it forwards to); null for none.
+     */
     fun <A : Annotation> jackson(annotation: Class<A>): A? = sites.firstNotNullOfOrNull { site ->
         Annotations.of(site as AnnotatedElement, annotation, Annotations.JACKSON)
-            ?: overridden(site).firstNotNullOfOrNull { parent ->
-                Annotations.of(parent, annotation, Annotations.JACKSON)
+            ?: if (isBridgeOrSynthetic(site)) {
+                overridden(site).firstNotNullOfOrNull { parent ->
+                    Annotations.of(parent, annotation, Annotations.JACKSON)
+                }
+            } else {
+                null
             }
     }
 
     /**
-     * Jakarta's [annotation] of the property: composed `@Constraint` bundles on the member itself, else direct
-     * (or `@Inherited`-composed) annotations on overridden getters; null for none.
+     * Jakarta's [annotation] of the property: direct annotations on the member or overridden getters precede composed
+     * `@Constraint` bundles (unpacked on the member itself, on overridden getters of a JVM bridge, or from `@Inherited`
+     * supertype annotations), matching victools' `JakartaValidationModule`; null for none.
      */
     fun <A : Annotation> jakarta(annotation: Class<A>): A? = sites.firstNotNullOfOrNull { site ->
         val own = (site as AnnotatedElement).annotations.asList()
-        Annotations.among(own, annotation, Annotations.JAKARTA) ?: overridden(site).firstNotNullOfOrNull { parent ->
-            val parentOwn = parent.annotations.asList()
-            parentOwn.firstOrNull(annotation::isInstance)?.let(annotation::cast)
-                ?: Annotations.among(
-                    parentOwn.filter { it.annotationClass.java.isAnnotationPresent(Inherited::class.java) },
-                    annotation,
-                    Annotations.JAKARTA,
-                )
+        val bridge = isBridgeOrSynthetic(site)
+        val inherited = overridden(site).flatMap { parent ->
+            if (bridge) {
+                parent.annotations.asList()
+            } else {
+                parent.annotations.filter {
+                    annotation.isInstance(it) || it.annotationClass.java.isAnnotationPresent(Inherited::class.java)
+                }
+            }
         }
+        Annotations.among(own + inherited, annotation, Annotations.JAKARTA)
     }
 
     /** Jakarta's [annotation] of the argument [index] of the property's type (`List<@Size(max = 8) String>`). */
@@ -90,6 +100,8 @@ internal class MemberAnnotations(private val member: DescribedMember) {
         val argument = (type as? AnnotatedParameterizedType)?.annotatedActualTypeArguments?.getOrNull(index)
         argument?.let { Annotations.of(it, annotation, Annotations.JAKARTA) }
     }
+
+    private fun isBridgeOrSynthetic(site: Member): Boolean = site is Method && (site.isBridge || site.isSynthetic)
 
     private fun overridden(site: Member): List<Method> {
         if (site !is Method) return emptyList()

@@ -53,16 +53,26 @@ internal object ShadowComparison {
         }
 
     /** The first place under [place] where the values differ, in the order of the keywords; null for the same value. */
-    private fun differenceOf(place: String, victools: Any?, model: Any?): Difference? = when {
+    private fun differenceOf(
+        place: String,
+        victools: Any?,
+        model: Any?,
+        inPropertiesMap: Boolean = false,
+    ): Difference? = when {
         victools is Map<*, *> && model is Map<*, *> ->
             (victools.keys + model.keys).map { it.toString() }.sorted().firstNotNullOfOrNull { keyword ->
                 val path = "$place/$keyword"
                 when {
                     keyword !in model -> Difference(path, "only victools writes it", victools[keyword], null)
                     keyword !in victools -> Difference(path, "only the model writes it", null, model[keyword])
-                    else -> differenceOf(path, victools[keyword], model[keyword])
+                    else -> differenceOf(
+                        path,
+                        victools[keyword],
+                        model[keyword],
+                        inPropertiesMap = !inPropertiesMap && keyword == PROPERTIES,
+                    )
                 }
-            } ?: propertyOrderDiff(place, victools, model)
+            } ?: if (inPropertiesMap) propertyOrderDiff(place, victools, model) else null
         victools is List<*> && model is List<*> && victools.size == model.size ->
             victools.indices.firstNotNullOfOrNull { differenceOf("$place/$it", victools[it], model[it]) }
         victools == model -> null
@@ -71,11 +81,12 @@ internal object ShadowComparison {
 
     /** Reports a `properties` insertion-order mismatch so Manifest JSON property ordering stays identical on cutover. */
     private fun propertyOrderDiff(place: String, victools: Map<*, *>, model: Map<*, *>): Difference? {
-        if (!place.endsWith("/properties")) return null
         val vKeys = victools.keys.map { it.toString() }
         val mKeys = model.keys.map { it.toString() }
         return if (vKeys == mKeys) null else Difference("$place#order", "property order differs", vKeys, mKeys)
     }
+
+    private const val PROPERTIES = "properties"
 
     /** One difference: its [place], `<definition>/<path>`, [what] it is, and the two values there. */
     data class Difference(val place: String, val what: String, val victools: Any?, val model: Any?) {

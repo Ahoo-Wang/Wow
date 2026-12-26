@@ -185,20 +185,18 @@ internal class SchemaIntrospector(
         // What is to replace victools writes the same schemas and indexes, once every shape neither describes is refused (#8862).
         val indexedDefs = (defs + queryIndexes(normalized, queryKeywords::propertyIndexes, defs)).toSortedMap()
         val shadow = GenerationInputs(models, declaredOverrides, states.toSet(), leftOut)
-        val modelResult = runShadow(shadow, types, fragment.defs.keys)
-        ShadowComparison.require(victools = generated, model = modelResult.schemas)
-        val modelIndexedDefs = (defs + queryIndexes(normalized, modelResult.propertyIndexes, defs)).toSortedMap()
+        val (modelSchemas, modelIndexedDefs) = runShadow {
+            val result = shadowGenerator(shadow, types, fragment.defs.keys, ::loadOrNull)
+            result.schemas to (defs + queryIndexes(normalized, result.propertyIndexes, defs)).toSortedMap()
+        }
+        ShadowComparison.require(victools = generated, model = modelSchemas)
         ShadowComparison.require(victools = indexedDefs, model = modelIndexedDefs)
         return withFingerprints(normalized, defs).copyWith(defs = indexedDefs)
     }
 
     @Suppress("TooGenericExceptionCaught")
-    private fun runShadow(
-        inputs: GenerationInputs,
-        types: Map<String, Class<*>>,
-        existing: Set<String>,
-    ): ModelSchemaGenerator.Generated = try {
-        shadowGenerator(inputs, types, existing, ::loadOrNull)
+    private fun <T> runShadow(block: () -> T): T = try {
+        block()
     } catch (failure: Exception) {
         throw IllegalStateException(
             "The walked-model schema generator failed while comparing against the active generator, " +

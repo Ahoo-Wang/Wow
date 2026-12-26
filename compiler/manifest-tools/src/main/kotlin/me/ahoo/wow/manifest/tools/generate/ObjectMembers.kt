@@ -69,19 +69,28 @@ internal class ObjectMembers(private val models: WrittenModels) {
     }
 
     /**
-     * The concrete method on [owner] or its nearest superclass implementing [accessor] (including a `-jvm-default`
-     * bridge declared on [owner]), falling back to [accessor] itself when no class in the hierarchy redeclares it.
+     * The concrete method on [owner] or its nearest superclass implementing [accessor]: prefers a non-bridge,
+     * non-synthetic, non-private declaration anywhere in the class hierarchy (so a subclass's synthetic bridge for a
+     * generic interface never hides a superclass's real getter), falling back to a `-jvm-default` bridge when the
+     * implementation lives on an interface, else [accessor] itself.
      */
-    private fun resolvedGetterOf(owner: Class<*>, accessor: Method): Method =
-        generateSequence(owner) { it.superclass }.firstNotNullOfOrNull { current ->
-            val candidates = current.declaredMethods.filter {
-                it.name == accessor.name && it.parameterCount == 0 && !Modifier.isStatic(it.modifiers)
-            }
-            candidates.firstOrNull { !it.isBridge && !it.isSynthetic }
-                ?: candidates.firstOrNull { it.returnType == accessor.returnType }
+    private fun resolvedGetterOf(owner: Class<*>, accessor: Method): Method {
+        val hierarchy = generateSequence(owner) { it.superclass }.toList()
+        return hierarchy.firstNotNullOfOrNull { current ->
+            candidatesOn(current, accessor).firstOrNull { !it.isBridge && !it.isSynthetic }
+        } ?: hierarchy.firstNotNullOfOrNull { current ->
+            val candidates = candidatesOn(current, accessor)
+            candidates.firstOrNull { it.returnType == accessor.returnType && it.returnType != Any::class.java }
                 ?: candidates.firstOrNull { it.returnType != Any::class.java }
+                ?: candidates.firstOrNull { it.returnType == accessor.returnType }
                 ?: candidates.firstOrNull()
         } ?: accessor
+    }
+
+    private fun candidatesOn(owner: Class<*>, accessor: Method): List<Method> = owner.declaredMethods.filter {
+        it.name == accessor.name && it.parameterCount == 0 &&
+            !Modifier.isStatic(it.modifiers) && !Modifier.isPrivate(it.modifiers)
+    }
 
     /** The unwrapped members of [type]: the fields as they are declared, then the getters by their property's name. */
     fun unwrappedOf(type: SchemaType): List<UnwrappedMember> {

@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.jackson.annotation.JsonPropertyDescription
 import com.tschuchort.compiletesting.KotlinCompilation
 import com.tschuchort.compiletesting.SourceFile
 import jakarta.validation.Constraint
@@ -57,6 +58,56 @@ annotation class SgPhone(
     val message: String = "invalid phone",
     val groups: Array<KClass<*>> = [],
     val payload: Array<KClass<out Payload>> = [],
+)
+
+@Constraint(validatedBy = [])
+@Size(max = 32)
+@Target(AnnotationTarget.PROPERTY_GETTER, AnnotationTarget.FIELD, AnnotationTarget.VALUE_PARAMETER)
+@Retention(AnnotationRetention.RUNTIME)
+annotation class SgSkuCode(
+    val message: String = "invalid sku",
+    val groups: Array<KClass<*>> = [],
+    val payload: Array<KClass<out Payload>> = [],
+)
+
+interface SgHasCode {
+    @get:Size(max = 64)
+    val code: String
+}
+
+data class SgSku(
+    val id: String,
+    @get:SgSkuCode override val code: String,
+) : SgHasCode
+
+interface SgTitled {
+    @get:JsonPropertyDescription("The title")
+    val title: String
+}
+
+data class SgProduct(
+    val id: String,
+    override val title: String,
+) : SgTitled
+
+class SgComputedProduct(val id: String) : SgTitled {
+    override val title: String get() = id
+}
+
+interface SgLabeled<T> {
+    val label: T
+}
+
+open class SgBaseLabeled {
+    open val label: String get() = "x"
+}
+
+class SgSubLabeled(val id: String) : SgBaseLabeled(), SgLabeled<String>
+
+class SgWithPropertiesField(
+    val id: String,
+    @field:JsonPropertyDescription("Bag of labels")
+    val properties: Map<String, String>,
 )
 
 interface SgHasPhone {
@@ -116,10 +167,7 @@ class SgAllValidationBounds(
     @field:NegativeOrZero val nonPositive: Int,
     @field:NotEmpty
     @field:Size(min = 1, max = 5)
-    val tags: List<
-        @Size(max = 8)
-        String,
-        >,
+    val tags: List<String>,
     @field:NotEmpty
     @field:Size(min = 1, max = 4)
     val labels: Map<String, String>,
@@ -165,6 +213,26 @@ class ShadowSchemaGeneratorTest {
         )
         ShadowComparison.differences(victools, reorderedProps).map { it.place to it.what }.assert()
             .containsExactly("a.Item/properties#order" to "property order differs")
+
+        // A user property literally named `properties` is a property schema, not a `properties` map: its keyword order
+        // must not trigger property-order diffs.
+        val namedPropertiesVictools = mapOf(
+            "a.Bag" to mapOf(
+                "type" to "object",
+                "properties" to mapOf(
+                    "properties" to mapOf("type" to "object", "description" to "Bag"),
+                ),
+            ),
+        )
+        val namedPropertiesModel = mapOf(
+            "a.Bag" to mapOf(
+                "type" to "object",
+                "properties" to mapOf(
+                    "properties" to mapOf("description" to "Bag", "type" to "object"),
+                ),
+            ),
+        )
+        ShadowComparison.differences(namedPropertiesVictools, namedPropertiesModel).assert().isEmpty()
     }
 
     @Test
@@ -235,6 +303,17 @@ class ShadowSchemaGeneratorTest {
         wrapped!!.message.assert().contains("walked-model schema generator failed", "issues/8862", "boom")
         wrapped.cause.assert().isInstanceOf(IllegalStateException::class.java)
 
+        val overflowing = SchemaIntrospector(
+            javaClass.classLoader,
+            models = WrittenModels(),
+            shadowGenerator = { _, _, _, _ -> throw StackOverflowError("cycle") },
+        )
+        val wrappedOverflow = runCatching { overflowing.complete(stateFragment(SgAllValidationBounds::class.java)) }
+            .exceptionOrNull()
+        wrappedOverflow.assert().isInstanceOf(IllegalStateException::class.java)
+        wrappedOverflow!!.message.assert().contains("overflowed the stack", "issues/8862")
+        wrappedOverflow.cause.assert().isInstanceOf(StackOverflowError::class.java)
+
         val missingIndexes = SchemaIntrospector(
             javaClass.classLoader,
             models = WrittenModels(),
@@ -268,6 +347,26 @@ class ShadowSchemaGeneratorTest {
         (allProps["note"] as Map<*, *>)["maxLength"].assert().isEqualTo(8)
         (allProps["mustBeNull"] as Map<*, *>)["type"].assert().isEqualTo(listOf("string", "null"))
 
+        val sku = SchemaIntrospector(javaClass.classLoader, models = WrittenModels())
+            .complete(stateFragment(SgSku::class.java))
+        val skuProps = (sku.defs.values.single() as Map<*, *>)["properties"] as Map<*, *>
+        (skuProps["code"] as Map<*, *>)["maxLength"].assert().isEqualTo(64)
+
+        listOf(SgProduct::class.java, SgComputedProduct::class.java).forEach { type ->
+            val completed = SchemaIntrospector(javaClass.classLoader, models = WrittenModels())
+                .complete(stateFragment(type))
+            val props = (completed.defs.values.single() as Map<*, *>)["properties"] as Map<*, *>
+            (props["title"] as Map<*, *>)["description"].assert().describedAs(type.simpleName).isNull()
+        }
+
+        val labeled = SchemaIntrospector(javaClass.classLoader, models = WrittenModels())
+            .complete(stateFragment(SgSubLabeled::class.java))
+        val labeledDef = labeled.defs.values.single() as Map<*, *>
+        ((labeledDef["properties"] as Map<*, *>)["label"] as Map<*, *>)["type"].assert().isEqualTo("string")
+        (labeledDef["required"] as List<*>).assert().contains("label")
+
+        SchemaIntrospector(javaClass.classLoader, models = WrittenModels())
+            .complete(stateFragment(SgWithPropertiesField::class.java))
         listOf(SgUserFromInterface::class.java, SgUserFromSuperclass::class.java).forEach { type ->
             val completed = SchemaIntrospector(javaClass.classLoader, models = WrittenModels())
                 .complete(stateFragment(type))
@@ -284,7 +383,10 @@ class ShadowSchemaGeneratorTest {
     ) {
         val compiled = KotlinCompilation().apply {
             inheritClassPath = true
-            sources = listOf(SourceFile.kotlin("InheritedDefaults.kt", INHERITED_DEFAULTS))
+            sources = listOf(
+                SourceFile.kotlin("InheritedDefaults.kt", INHERITED_DEFAULTS),
+                SourceFile.java("JavaTitled.java", JAVA_TITLED),
+            )
             kotlincArguments = listOf("-jvm-default=$mode", "-Xemit-jvm-type-annotations")
             jvmTarget = "21"
         }.compile()
@@ -296,6 +398,20 @@ class ShadowSchemaGeneratorTest {
         val props = stateDef["properties"] as Map<*, *>
         (props["title"] as Map<*, *>)["description"].assert().describedAs("mode=$mode").isEqualTo("Computed title")
         (props["optionalNote"] as Map<*, *>)["maxLength"].assert().describedAs("mode=$mode").isEqualTo(8)
+
+        val nonNullKeyed = SchemaIntrospector(loader, models = WrittenModels())
+            .complete(stateFragment(loader.loadClass("sg.NonNullKeyedState")))
+        val nonNullDef = nonNullKeyed.defs.values.single() as Map<*, *>
+        val expectedKeyType: Any = if (mode == "enable") listOf("string", "null") else "string"
+        ((nonNullDef["properties"] as Map<*, *>)["key"] as Map<*, *>)["type"].assert()
+            .describedAs("mode=$mode").isEqualTo(expectedKeyType)
+        if (mode != "enable") {
+            (nonNullDef["required"] as List<*>).assert().describedAs("mode=$mode").contains("key")
+        }
+
+        listOf("sg.JavaTitledState", "sg.CompiledSubLabeledState").forEach { name ->
+            SchemaIntrospector(loader, models = WrittenModels()).complete(stateFragment(loader.loadClass(name)))
+        }
 
         // Under -jvm-default=enable, an interface default getter with @QueryIndex compiles to a bridge on the state
         // class itself, so both victools and the walked-model generator accept it and emit identical x-wow-index.
@@ -333,7 +449,28 @@ class ShadowSchemaGeneratorTest {
                 override val name: String = "",
                 override val first: String? = null,
                 val optionalNote: Optional<@Size(max = 8) String> = Optional.empty(),
+                val typedTags: List<@Size(max = 8) String> = emptyList(),
+                val typedLabels: Map<String, @Size(max = 8) String> = emptyMap(),
             ) : Described, Keyed<String?>
+
+            class NonNullKeyedState(
+                val id: String,
+                override val first: String = "",
+            ) : Keyed<String>
+
+            class JavaTitledState(val id: String) : JavaTitled {
+                override fun getTitle(): String = id
+            }
+
+            interface CompiledLabeled<T> {
+                val label: T
+            }
+
+            open class CompiledBaseLabeled {
+                open val label: String get() = "x"
+            }
+
+            class CompiledSubLabeledState(val id: String) : CompiledBaseLabeled(), CompiledLabeled<String>
 
             interface IndexedTitled {
                 val name: String
@@ -346,6 +483,17 @@ class ShadowSchemaGeneratorTest {
                 val id: String,
                 override val name: String = "",
             ) : IndexedTitled
+        """.trimIndent() + "\n"
+
+        val JAVA_TITLED = """
+            package sg;
+
+            import com.fasterxml.jackson.annotation.JsonPropertyDescription;
+
+            public interface JavaTitled {
+                @JsonPropertyDescription("Java title")
+                String getTitle();
+            }
         """.trimIndent() + "\n"
     }
 }
