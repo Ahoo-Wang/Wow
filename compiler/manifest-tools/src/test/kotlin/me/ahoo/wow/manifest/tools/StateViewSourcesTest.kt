@@ -494,6 +494,9 @@ class StateViewSourcesTest {
                 "properties" to mapOf(
                     "openMap" to mapOf("type" to "object", "additionalProperties" to emptyMap<String, Any?>()),
                     "freeArray" to mapOf("type" to "array"),
+                    "nullableText" to mapOf(
+                        "anyOf" to listOf(mapOf("type" to listOf("null")), mapOf("type" to "string")),
+                    ),
                 ),
             ),
         )
@@ -502,8 +505,15 @@ class StateViewSourcesTest {
         val sources = StateViewSources(defs, mapOf("shop" to "shop.contract")) { false }
         val text = sources.of(context).single().text
         text.assert()
+            .contains(
+                "/**\n" +
+                    " * The state of `shop.edge` as another context reads it, from its contract.\n" +
+                    " */\n" +
+                    "@me.ahoo.wow.api.read.StateView(\"shop.edge\")",
+            )
             .contains("val openMap: tools.jackson.databind.node.ObjectNode?")
             .contains("val freeArray: kotlin.collections.List<tools.jackson.databind.JsonNode>?")
+            .contains("val nullableText: kotlin.String? = null,")
 
         val missing = AggregateManifest(name = "gone", state = StateManifest(Manifest.schemaRef("shop.missing")))
         sources.typeOf(context, missing, mapOf("type" to "string"), "gone.x").assert().isNull()
@@ -530,5 +540,14 @@ class StateViewSourcesTest {
         assertThrows<IllegalStateException> {
             viewWith(mapOf("type" to "mystery"))
         }.message.assert().contains("its type is mystery")
+        assertThrows<IllegalStateException> {
+            viewWith(
+                mapOf(
+                    "type" to "array",
+                    "prefixItems" to listOf(mapOf("type" to "string")),
+                    "items" to false,
+                ),
+            )
+        }.message.assert().contains("its schema is no object")
     }
 }

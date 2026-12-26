@@ -146,10 +146,16 @@ class PublishedSensitiveCompatibilityTest {
         // An anyOf of one alternative is still an alternative, a hand-written schema's.
         val single = itemAddedWith("payment" to mapOf("anyOf" to listOf(ref("shop.Card")))).def("shop.Card", card)
         sensitive(single).assert().containsExactly("BREAKING $itemAdded.payment.anyOf[shop.Card].number")
-        // A nullable value is its value.
+        // A nullable value is its value, including an annotated or list-typed null alternative.
         val nullable = itemAddedWith("payment" to mapOf("anyOf" to listOf(mapOf("type" to "null"), ref("shop.Card"))))
             .def("shop.Card", card)
         sensitive(nullable).assert().containsExactly("BREAKING $itemAdded.payment.number")
+        val annotatedNull = itemAddedWith(
+            "payment" to mapOf(
+                "anyOf" to listOf(mapOf("type" to "null", "description" to "absent"), ref("shop.Card")),
+            ),
+        ).def("shop.Card", card)
+        sensitive(annotatedNull).assert().containsExactly("BREAKING $itemAdded.payment.number")
     }
 
     @Test

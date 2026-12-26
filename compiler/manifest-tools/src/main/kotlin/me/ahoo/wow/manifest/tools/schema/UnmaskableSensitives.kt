@@ -17,8 +17,6 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.manifest.Additional
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Schema
-import me.ahoo.wow.manifest.SchemaDialect
-import me.ahoo.wow.manifest.SchemaDialect.Role
 import me.ahoo.wow.manifest.Schemas
 import me.ahoo.wow.manifest.SensitiveSchemas
 import me.ahoo.wow.manifest.tools.codegen.ManifestPayload
@@ -49,7 +47,6 @@ import me.ahoo.wow.manifest.tools.codegen.ManifestPayload
 internal object UnmaskableSensitives {
     private const val REF = "\$ref"
     private const val PROPERTIES = "properties"
-    internal val ALTERNATIVES = SchemaDialect.keywords(Role.ALTERNATIVE)
     private const val STATE = "state"
     private const val BODY = "body"
 
@@ -92,13 +89,13 @@ internal object UnmaskableSensitives {
     fun writeOnly(contexts: List<ContextManifest>, defs: Map<String, Any?>): List<String> = buildList {
         val schemas = Schemas(defs)
         ManifestPayload.of(contexts).forEach { payload ->
-            val root = mapOf(REF to payload.ref)
+            val root = schemas.of(mapOf(REF to payload.ref))
             // A command's schema is not refused for a removal below a union: its scheduled body is answered null.
             val unions = payload.kind != ManifestPayload.Kind.COMMAND
-            SensitiveSchemas.removals(root, defs, payload.root, unions) { QueryField.isSegment(it) }
+            SensitiveSchemas.removals(root, payload.root, unions) { QueryField.isSegment(it) }
                 .forEach { add("${payload.label}: $it") }
             Cycles(schemas, "the write-only", { writeOnlyIn(schemas, it) }) { add("${payload.label}: $it: $FLAT_TREE") }
-                .walk(schemas.of(root), payload.root)
+                .walk(root, payload.root)
         }
     }.distinct()
 
@@ -158,7 +155,7 @@ internal object UnmaskableSensitives {
             if (schema == null) return
             schema.refKey?.let { key -> if (entered.add(key)) walk(schemas[key], path) }
             schema.properties.forEach { (name, property) ->
-                if (SensitiveSchemas.writeOnly(property.tree, schemas.defs)) return@forEach
+                if (SensitiveSchemas.writeOnly(property)) return@forEach
                 if (!QueryField.isSegment(name)) {
                     if (holdsSensitive(schemas, property.tree, emptySet())) found("$path[\"$name\"]")
                 } else {
@@ -200,7 +197,7 @@ internal object UnmaskableSensitives {
                 }
             }
             schema.properties.forEach { (name, property) ->
-                if (!SensitiveSchemas.writeOnly(property.tree, schemas.defs)) walk(property, "$path.$name")
+                if (!SensitiveSchemas.writeOnly(property)) walk(property, "$path.$name")
             }
             childrenOf(schema).forEach { walk(it, path) }
         }
@@ -217,12 +214,11 @@ internal object UnmaskableSensitives {
             if (schema == null) return
             own(schema, path)
             listOf(schema.anyOf, schema.oneOf).filter { it.size > 1 }.forEach { branches ->
-                SensitiveSchemas.conflict(branches.map { it.tree }, schemas.defs)
-                    ?.let { found("$path: its alternatives $it") }
+                SensitiveSchemas.conflict(branches)?.let { found("$path: its alternatives $it") }
             }
             schema.refKey?.let { key -> if (entered.add(key)) walk(schemas[key], path) }
             schema.properties.forEach { (name, property) ->
-                if (!SensitiveSchemas.writeOnly(property.tree, schemas.defs)) walk(property, "$path.$name")
+                if (!SensitiveSchemas.writeOnly(property)) walk(property, "$path.$name")
             }
             childrenOf(schema).forEach { walk(it, path) }
         }
@@ -233,7 +229,7 @@ internal object UnmaskableSensitives {
          */
         private fun own(schema: Schema, path: String) {
             if (SensitiveSchemas.SENSITIVE in schema.tree) {
-                SensitiveSchemas.unmaskable(schema.tree, schemas.defs)?.let { found("$path $it") }
+                SensitiveSchemas.unmaskable(schema)?.let { found("$path $it") }
             }
             SensitiveSchemas.unread(schema.tree, schemas.defs).forEach { key ->
                 found("$path holds a @Sensitive value below $key, which no read walks")
@@ -295,7 +291,7 @@ internal object UnmaskableSensitives {
             is Map<*, *> -> {
                 val schema = schemas.of(node)
                 schema.properties.entries.firstNotNullOfOrNull { (name, child) ->
-                    "$place.$name".takeIf { SensitiveSchemas.writeOnly(child.tree, schemas.defs) }
+                    "$place.$name".takeIf { SensitiveSchemas.writeOnly(child) }
                         ?: find(child.tree, "$place.$name")
                 }
                     ?: schema.refKey?.takeIf(seen::add)?.let { find(schemas[it]?.tree, it) }

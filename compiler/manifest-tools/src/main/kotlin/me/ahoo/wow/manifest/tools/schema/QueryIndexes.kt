@@ -16,8 +16,6 @@ package me.ahoo.wow.manifest.tools.schema
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.annotation.QueryIndex
 import me.ahoo.wow.manifest.Schema
-import me.ahoo.wow.manifest.SchemaDialect
-import me.ahoo.wow.manifest.SchemaDialect.Role
 import me.ahoo.wow.manifest.Schemas
 import me.ahoo.wow.spi.json.query.SnapshotFields
 import java.security.MessageDigest
@@ -155,11 +153,4 @@ internal object QueryIndexes {
         if (holds(schema.items, segments, next)) return true
         return (schema.prefixItems + schema.parts + schema.alternatives).any { holds(it, segments, next) }
     }
-
-    /**
-     * The keywords whose schemas are read at the path they stand at: a tuple's positions (`prefixItems`), which a query
-     * reads as the array's items as it does `items`, and the parts and alternatives of a value; as
-     * [QueryAliasPlaces.AT_PATH] reads them.
-     */
-    internal val AT_PATH = SchemaDialect.keywords(Role.POSITION, Role.PART, Role.ALTERNATIVE)
 }

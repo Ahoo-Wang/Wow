@@ -19,12 +19,8 @@ import me.ahoo.wow.manifest.SchemaDialect
 import me.ahoo.wow.manifest.SchemaDialect.Role
 import me.ahoo.wow.manifest.SensitiveSchemas
 import me.ahoo.wow.manifest.tools.compat.SchemaCompatibility
-import me.ahoo.wow.manifest.tools.schema.QueryAliasPlaces
-import me.ahoo.wow.manifest.tools.schema.QueryIndexes
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes
-import me.ahoo.wow.manifest.tools.schema.SensitiveLeaves
-import me.ahoo.wow.manifest.tools.schema.UnmaskableSensitives
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
@@ -85,8 +81,7 @@ class SchemaDialectTest {
         val classed = SchemaShapes.LOWER_BOUNDS + SchemaShapes.UPPER_BOUNDS + SchemaShapes.ANNOTATIONS +
             SchemaShapes.CONTAINED.keys + SchemaShapes.BRANCHES + SensitiveSchemas.WALKED +
             SchemaCompatibility.SHAPES + SchemaCompatibility.HANDLED + SchemaCompatibility.IGNORED +
-            SchemaCompatibility.CONSTRAINTS + SchemaCompatibility.QUERY_SEMANTICS + SensitiveLeaves.ALTERNATIVES +
-            UnmaskableSensitives.ALTERNATIVES + QueryIndexes.AT_PATH + QueryAliasPlaces.AT_PATH
+            SchemaCompatibility.CONSTRAINTS + SchemaCompatibility.QUERY_SEMANTICS
         classed.assert().isSubsetOf(SchemaDialect.KEYWORDS.keys)
     }
 
@@ -95,9 +90,8 @@ class SchemaDialectTest {
         val shaping = SchemaDialect.keywords(Role.REFERENCE, Role.SHAPE, Role.POSITION, Role.PART, Role.ALTERNATIVE)
         (shaping - SchemaCompatibility.SHAPES).assert().isEmpty()
         val atPath = SchemaDialect.keywords(Role.POSITION, Role.PART, Role.ALTERNATIVE).toSet()
-        listOf(QueryIndexes.AT_PATH, QueryAliasPlaces.AT_PATH, SensitiveSchemas.BRANCHES).assert().allSatisfy {
-            it.toSet().assert().containsAll(atPath)
-        }
+        SensitiveSchemas.BRANCHES.toSet().assert().containsAll(atPath)
+        SensitiveSchemas.WALKED.assert().containsAll(atPath + SchemaDialect.keywords(Role.REFERENCE))
     }
 
     /**

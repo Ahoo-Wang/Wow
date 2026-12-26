@@ -253,13 +253,16 @@ internal class StateViewSources(
             JsonType.BOOLEAN -> "kotlin.Boolean"
             JsonType.INTEGER -> integerType(schema, field)
             JsonType.NUMBER -> schema.format?.let(WireTypes.TYPES::get) ?: "kotlin.Double"
-            JsonType.ARRAY -> {
-                val item = schema.items?.let { typeOf(it, "$field[]") } ?: Type(JSON_NODE, nullable = false)
-                val collection = if (schema.uniqueItems) "kotlin.collections.Set" else "kotlin.collections.List"
-                "$collection<${item.text}>"
-            }
+            JsonType.ARRAY -> arrayType(schema, field)
             JsonType.OBJECT -> mapType(schema, field)
             else -> fail(field, "its type is ${schema[TYPE] ?: "not given"}")
+        }
+
+        private fun arrayType(schema: Schema, field: String): String {
+            if (schema.itemsClosed) fail("$field[]", "its schema is no object")
+            val item = schema.items?.let { typeOf(it, "$field[]") } ?: Type(JSON_NODE, nullable = false)
+            val collection = if (schema.uniqueItems) "kotlin.collections.Set" else "kotlin.collections.List"
+            return "$collection<${item.text}>"
         }
 
         private fun integerType(schema: Schema, field: String): String {

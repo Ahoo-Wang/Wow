@@ -17,8 +17,6 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.manifest.Additional
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Schema
-import me.ahoo.wow.manifest.SchemaDialect
-import me.ahoo.wow.manifest.SchemaDialect.Role
 import me.ahoo.wow.manifest.Schemas
 import me.ahoo.wow.manifest.SensitiveSchemas
 import me.ahoo.wow.manifest.tools.codegen.ManifestPayload
@@ -56,7 +54,6 @@ import me.ahoo.wow.spi.json.query.SnapshotFields
 internal object QueryAliasPlaces {
     private const val REF = "\$ref"
     private const val KEY = "{key}"
-    internal val AT_PATH = SchemaDialect.keywords(Role.POSITION, Role.PART, Role.ALTERNATIVE)
     private const val EVENT_BODIES = "${EventStreamFields.EVENTS}.${EventFields.BODY}"
 
     private val OPERATOR_FIELDS = listOf(OperatorFields.ID, OperatorFields.TENANT_ID, OperatorFields.ACTED_ELSEWHERE)
@@ -220,7 +217,7 @@ internal object QueryAliasPlaces {
                 }
             }
             schema.properties.forEach { (name, property) ->
-                if (!SensitiveSchemas.writeOnly(property.tree, schemas.defs) && QueryField.isSegment(name)) {
+                if (!SensitiveSchemas.writeOnly(property) && QueryField.isSegment(name)) {
                     walk(property, "$path.$name")
                 }
             }

@@ -15,8 +15,6 @@ package me.ahoo.wow.manifest.tools.schema
 
 import me.ahoo.wow.manifest.Additional
 import me.ahoo.wow.manifest.Schema
-import me.ahoo.wow.manifest.SchemaDialect
-import me.ahoo.wow.manifest.SchemaDialect.Role
 import me.ahoo.wow.manifest.Schemas
 import me.ahoo.wow.manifest.SensitiveSchemas
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.ANY_OF
@@ -29,8 +27,8 @@ import me.ahoo.wow.manifest.tools.schema.SchemaShapes.REF
  * items by `[]` (`lines[].card`), a map's values by `{}` (`meta{}.card`), an alternative of `anyOf` or `oneOf` by the
  * definition it refers to, else by its position (`payment.oneOf[shop.CardPayment].card`), a tuple's position
  * (`prefixItems`, a `WRAPPER_ARRAY` subtype's `[type id, value]`) by its index (`shape[1].code`), and a member of
- * `allOf` in place. It takes every keyword [UnmaskableSensitives] walks, one list for both ([SchemaShapes.CONTAINED],
- * [SchemaShapes.BRANCHES]). A nullable value (`anyOf` of `null` and one schema) is its value. A marked schema is one
+ * `allOf` in place. It walks every keyword in [SensitiveSchemas.WALKED], as [UnmaskableSensitives] does. A nullable
+ * value (`anyOf` of `null` and one schema) is its value. A marked schema is one
  * place, whatever it holds; a definition already on the path is not entered again, so a recursive type ends.
  *
  * Two schemas' places compare as what a reader of each would mask: a place the current schema holds and the baseline's
@@ -58,7 +56,7 @@ internal class SensitiveLeaves(private val defs: Map<String, Any?>) {
         schema.refKey?.let { key -> if (key !in entered) properties(schemas[key], path, entered + key) }
         schema.properties.forEach { (name, property) ->
             val place = join(path, name)
-            val writeOnly = SensitiveSchemas.writeOnly(property.tree, defs)
+            val writeOnly = SensitiveSchemas.writeOnly(property)
             put(place, getOrDefault(place, false) || writeOnly)
             if (!writeOnly) properties(property, place, entered)
         }
@@ -119,8 +117,4 @@ internal class SensitiveLeaves(private val defs: Map<String, Any?>) {
     }
 
     private fun join(path: String, name: String) = if (path.isEmpty()) name else "$path.$name"
-
-    internal companion object {
-        val ALTERNATIVES = SchemaDialect.keywords(Role.ALTERNATIVE).toSet()
-    }
 }
