@@ -20,6 +20,7 @@ import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QueryStorageFamily
 import me.ahoo.wow.query.schema.QueryValueSchema
 import me.ahoo.wow.query.schema.QueryValueType
+import me.ahoo.wow.query.schema.Temporal
 import me.ahoo.wow.query.schema.alternativesOrSelf
 import me.ahoo.wow.query.schema.operationValues
 import me.ahoo.wow.query.schema.storageFamilies
@@ -55,7 +56,9 @@ internal fun ElasticsearchMappedField.supports(
         capability == QueryCapability.PRESENCE ||
             logical.proves(capability, kind) ||
             flattenedDescendant && capability == QueryCapability.EXACT_MATCH && logical.alternativesOrSelf().all {
-                it.kind == QueryValueKind.SCALAR && it.valueTypes == setOf(QueryValueType.STRING)
+                // ElasticsearchFilterCompiler compares a date as its instant, and a flattened key holds its text.
+                it.kind == QueryValueKind.SCALAR && it.valueTypes == setOf(QueryValueType.STRING) &&
+                    it.semanticType != Temporal.Date
             }
         )
 }

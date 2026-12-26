@@ -81,6 +81,10 @@ export function textNumbersFromDescriptor(
   );
   for (const field of descriptor.fields) {
     if (typeof field.scope === 'string') arrays.add(field.scope);
+    if (field.kind === 'array') arrays.add(field.path);
+  }
+  for (const entry of descriptor.dynamic ?? []) {
+    if (entry.kind === 'array') arrays.add(entry.pattern);
   }
   const root = node();
   const nodeAt = (path: string): Node => {

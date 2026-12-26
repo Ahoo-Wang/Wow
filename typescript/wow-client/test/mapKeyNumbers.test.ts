@@ -553,6 +553,136 @@ describe('queries over map keys through QueryModelClient and DatasetClient (#903
     ]);
   });
 
+  it('reads exact numbers in a list of maps and an event body map with empty operators (#10790)', async () => {
+    // On Elasticsearch a List<Map<String, Long>> (`state.rows`) is mapped `flattened`, so it is absent from
+    // `elements` and has no `scope` pointing to it; `fields` lists it with `kind: 'array'`, and `dynamic` lists
+    // `state.rows.{key}` (as well as `events.body.limits.{key}` and `state.grouped.{key}.qty`) with empty operators.
+    const snapshotDesc = {
+      model: QueryModels.SNAPSHOT,
+      version: 'sha256:1',
+      fields: [
+        {
+          path: 'state.rows',
+          types: ['array'],
+          kind: QueryValueKind.ARRAY,
+          nullable: false,
+          project: true,
+          filter: { operators: [] },
+        },
+      ],
+      elements: [],
+      dynamic: [
+        {
+          pattern: 'state.rows.{key}',
+          types: [QueryValueTypes.INTEGER],
+          kind: QueryValueKind.SCALAR,
+          nullable: false,
+          filter: { operators: [] },
+        },
+        {
+          pattern: 'state.grouped.{key}',
+          types: ['array'],
+          kind: QueryValueKind.ARRAY,
+          nullable: false,
+          filter: { operators: [] },
+        },
+        {
+          pattern: 'state.grouped.{key}.qty',
+          types: [QueryValueTypes.INTEGER],
+          kind: QueryValueKind.SCALAR,
+          nullable: false,
+          filter: { operators: [] },
+        },
+      ],
+    } as unknown as QueryModelDescriptor;
+
+    stubFetch(request =>
+      request.method === 'GET'
+        ? json(JSON.stringify(snapshotDesc))
+        : json(
+            '{"list":[{"state":{"rows":[{"daily":' +
+              BIG +
+              ',"small":5}],"grouped":{"eu":[{"qty":' +
+              BIG2 +
+              '}]}}}],"limited":false}',
+          ),
+    );
+    const snapshots = new QueryModelClient('shop/orders/query', {
+      fetcher: testFetcher(),
+    });
+    const described = await snapshots.describe();
+    expect(described.notModified).toBe(false);
+    if (described.notModified) {
+      throw new Error('expected descriptor');
+    }
+    const describedSnapshots = snapshots.withDescriptor(described.descriptor);
+    expect(describedSnapshots.readsNumberExactly('state.rows.daily')).toBe(
+      true,
+    );
+    expect(describedSnapshots.readsNumberExactly('state.grouped.eu.qty')).toBe(
+      true,
+    );
+    const res = await describedSnapshots.list({ filter: filter.matchAll() });
+    expect(res.list).toEqual([
+      {
+        state: {
+          rows: [{ daily: BIG, small: 5 }],
+          grouped: { eu: [{ qty: BIG2 }] },
+        },
+      },
+    ]);
+
+    const eventsDesc = {
+      model: QueryModels.EVENT_STREAM,
+      version: 'sha256:1',
+      fields: [],
+      elements: [{ path: 'events' }],
+      dynamic: [
+        {
+          pattern: 'events.body.limits.{key}',
+          types: [QueryValueTypes.INTEGER],
+          kind: QueryValueKind.SCALAR,
+          nullable: false,
+          filter: { operators: [] },
+        },
+      ],
+    } as unknown as QueryModelDescriptor;
+
+    stubFetch(request =>
+      request.method === 'GET'
+        ? json(JSON.stringify(eventsDesc))
+        : json(
+            `{"list":[{"events":[{"name":"Priced","revision":1,"body":{"limits":{"daily":${BIG},"small":3}}}]}],"limited":false}`,
+          ),
+    );
+    const events = new QueryModelClient('shop/orders/events/query', {
+      fetcher: testFetcher(),
+    });
+    const describedEventResp = await events.describe();
+    expect(describedEventResp.notModified).toBe(false);
+    if (describedEventResp.notModified) {
+      throw new Error('expected descriptor');
+    }
+    const describedEvents = events.withDescriptor(
+      describedEventResp.descriptor,
+    );
+    expect(describedEvents.readsNumberExactly('events.body.limits.daily')).toBe(
+      true,
+    );
+    const eventRes = await describedEvents.list({ filter: filter.matchAll() });
+    expect(eventRes.list).toEqual([
+      {
+        events: [
+          {
+            name: 'Priced',
+            revision: 1,
+            body: { limits: { daily: BIG, small: 3 } },
+          },
+        ],
+      },
+    ]);
+  });
+
   it('supports a root-level dynamic map pattern "{key}"', async () => {
     const rootMap = {
       model: QueryModels.DATASET,

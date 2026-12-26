@@ -116,7 +116,7 @@ class ElasticsearchFieldKindsTest {
     }
 
     @Test
-    fun `a flattened descendant matches exactly only a declared string`() {
+    fun `a flattened descendant matches exactly only a declared string that is no date`() {
         val flattened = field(Property.Kind.Flattened)
         flattened.supports(QueryCapability.EXACT_MATCH, string).assert().isFalse()
         flattened.supports(QueryCapability.EXACT_MATCH, string, flattenedDescendant = true).assert().isTrue()
@@ -124,6 +124,14 @@ class ElasticsearchFieldKindsTest {
         flattened.supports(QueryCapability.EXACT_MATCH, union(string, nullOnly), flattenedDescendant = true)
             .assert().isFalse()
         flattened.supports(QueryCapability.SORT, string, flattenedDescendant = true).assert().isFalse()
+        // A date's operand is its instant, which the text a key holds never equals: `eq` would match nothing.
+        val date = QueryValueSchema(
+            QueryValueKind.SCALAR,
+            valueTypes = setOf(QueryValueType.STRING),
+            semanticType = Temporal.Date,
+        )
+        flattened.supports(QueryCapability.EXACT_MATCH, date, flattenedDescendant = true).assert().isFalse()
+        flattened.supports(QueryCapability.PRESENCE, date, flattenedDescendant = true).assert().isTrue()
     }
 
     @Test

@@ -128,7 +128,15 @@ fun elasticsearchResponseTimeout(): Rest5ClientBuilderCustomizer = object : Rest
 
 另一种做法是让这个类型的查询留在它自己的存储上，不要副本。这样它的列表读取命令所写的数据库，`queryable` 与 `snapshot` 是同一个等待，也没有任何东西等待刷新。只为搜索引擎比数据库更擅长的查询选择副本：全文检索、对大量数据的聚合。
 
-状态或事件 body 里的 map（键不固定的对象，如 `Map<String, Item>` 属性）映射为一个 `flattened` 字段，所以它某个键下的值只能做存在性与精确匹配的过滤：没有范围、相对时间、排序和聚合。描述符的 `dynamic` 模式列出的正是这些算子。
+map（键不固定的对象，如 `Map<String, String>` 或 `Map<String, Item>` 属性）映射为一个带 `ignore_above: 8191` 的 `flattened` 字段，无论它在状态上、在状态某个列表的元素里，还是在事件的 body 里。在列表元素或事件 body 里时，对键的过滤写在其数组的 `element-match` 之内。键下的值能做什么，由这个字段决定：
+
+- **字符串按整个值匹配**：`eq`、`ne`、`in`、`not-in` 和 `is-empty-string`；键下是字符串列表时还有 `contains-all`。超过 8,191 个字符的字符串会保存但不会被索引，所以 `eq` 和 `in` 会漏掉它，`ne` 和 `not-in` 会保留它。
+- **`exists`、`is-null` 及其反面会被拒绝**，因为 Elasticsearch 不会指出 `flattened` 字段因过长而略去了哪个值。`is-not-empty-string` 也要判断存在性，同样被拒绝。只有你自己映射、且 `flattened` 字段没有设置 `ignore_above` 的索引才接受它们。
+- **数字、布尔值和日期不能按值匹配。** 这个字段把每个值作为文本索引，而查询按数值大小比较数字，按时刻比较日期。
+- **键下的任何值都不支持** `starts-with`、`contains`、`ends-with`、范围、相对时间、排序和聚合。
+- **直接作为列表元素的 map（`List<Map<...>>`）以及键下对象列表中的字符串（`Map<String, List<Item>>`）**会在 `dynamic` 中以空算子列出以供读取：它们的数组落在 `flattened` 字段内而非 `nested`，因此在 Elasticsearch 上不支持 `element-match` 或过滤算子。
+
+用到上述任何一种的查询都会被拒绝（`unsupported-capability`）。描述符的 `dynamic` 列出查询能读取的每个 map 的模式，算子与上文完全一致。`Map<String, Long>` 的算子为空，而它的 `types` 仍告诉客户端要精确读取其中的数字。
 
 快照的文档和事件检索的文档还保存 `access_present`：聚合持有的每个访问属性下为 `true`，单值属性有值时，多值属性无论空或不空。Elasticsearch 不为空数组建立任何索引，所以访问策略从这里读出某个属性是否存在，在 Elasticsearch 上授予的聚合与在任何存储上、与状态读取时相同。属性声明之前写下的文档没有它，就像属性在其中缺失一样，直到聚合的下一次提交或访问遍历再次写它。
 

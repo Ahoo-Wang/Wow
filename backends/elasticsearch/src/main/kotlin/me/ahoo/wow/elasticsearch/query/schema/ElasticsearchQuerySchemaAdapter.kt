@@ -208,7 +208,7 @@ internal class ElasticsearchQuerySchemaAdapter(
         ): Map<QueryCapability, QueryFieldBindingTemplate> = when {
             ElasticsearchScheduleBindings.covers(model, path) -> ElasticsearchScheduleBindings.of(this, path, value)
             provisional && unmapped(source) -> provisionalBindings(path, value)
-            source == null -> flattenedKeyBindings(path, value)
+            source == null -> flattenedKeyBindings(path, value, invalidNested, nestedPaths)
             else -> BUILT_IN_CAPABILITIES.mapNotNull { capability ->
                 (
                     documentIdBinding(model, source, capability)
@@ -282,20 +282,27 @@ internal class ElasticsearchQuerySchemaAdapter(
         }
 
         /**
-         * A map key below a `flattened` field: the mapping never lists its
-         * keys, so the path is bound with its key, as the field indexes each key's values, for what a flattened key
-         * executes: presence and exact string matches.
+         * A map key below a `flattened` field, one of the record or of an array's elements (`state.attrs.{key}`,
+         * `state.lines[].attrs.{key}`, `events[].body.limits.{key}`): the mapping never lists its keys, so the path is
+         * bound with its key, as the field indexes each key's values, for what a flattened key executes: presence,
+         * where the field drops no value (no `ignore_above`), and exact matches of a string that is no date.
          */
         private fun ElasticsearchIndexMapping.flattenedKeyBindings(
             path: QueryPathTemplate,
             value: QueryValueSchema,
+            invalidNested: Set<String>,
+            nestedPaths: Set<String>,
         ): Map<QueryCapability, QueryFieldBindingTemplate> {
-            val prefix = path.segments.takeWhile { it is QueryPathSegment.Property }
-                .joinToString(".") { (it as QueryPathSegment.Property).name }
+            // The map's own field: an array has no part of its own in a physical path.
+            val prefix = path.segments.takeWhile { it !is QueryPathSegment.Key }
+                .filterIsInstance<QueryPathSegment.Property>()
+                .joinToString(".") { it.name }
+            if (invalidNested.any { prefix.startsWith("$it.") }) return emptyMap()
             val mapped = fields[prefix]?.takeIf { it.kind == Property.Kind.Flattened } ?: return emptyMap()
             val physical = QueryFieldBindingTemplate(
-                QueryPathTemplate(path.segments.filter { it != QueryPathSegment.Item }),
-                setOf(QueryStorageType(mapped.kind.jsonValue())),
+                physicalPath = QueryPathTemplate(path.segments.filter { it != QueryPathSegment.Item }),
+                storageTypes = setOf(QueryStorageType(mapped.kind.jsonValue())),
+                physicalScope = nestedPaths.innermostAbove(prefix),
             )
             // A key of several values (a tag's) indexes each one as the key's value.
             val element = value.items?.takeIf { value.kind == QueryValueKind.ARRAY } ?: value
@@ -391,9 +398,7 @@ internal class ElasticsearchQuerySchemaAdapter(
             return QueryFieldBindingTemplate(
                 physicalPath = selected.first.template(),
                 storageTypes = setOf(QueryStorageType(selected.second.kind.jsonValue())),
-                // The innermost nested mapping the field lies in: a sort addresses the field through it.
-                physicalScope = nestedPaths.filter { selected.first.startsWith("$it.") }.maxByOrNull { it.length }
-                    ?.let(::QueryField),
+                physicalScope = nestedPaths.innermostAbove(selected.first),
             )
         }
 
@@ -504,6 +509,10 @@ private fun QueryPathTemplate.atRecord(): Boolean {
 }
 
 private fun String.atOrBelow(parent: String): Boolean = this == parent || startsWith("$parent.")
+
+/** The innermost of these nested mappings that [path] lies in, null for none: a sort addresses the field through it. */
+private fun Set<String>.innermostAbove(path: String): QueryField<*>? =
+    filter { path.startsWith("$it.") }.maxByOrNull { it.length }?.let(::QueryField)
 
 private fun String.template(): QueryPathTemplate =
     QueryPathTemplate(split('.').map(QueryPathSegment::Property))

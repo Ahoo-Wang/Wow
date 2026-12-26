@@ -128,7 +128,15 @@ A page that reloads a list after it submits waits `queryable` on a store with `r
 
 The alternative is to leave the type's queries on its own store, with no copy. Its lists then read the database the commands write, `queryable` and `snapshot` are one wait, and nothing waits for a refresh. Choose the copy for the queries a search engine serves better than the database: full-text search, aggregations over a large population.
 
-A map in the state or in an event body (an object of any keys, such as a `Map<String, Item>` property) is mapped as one `flattened` field, so a value under one of its keys takes presence and exact-match filters only: no range, no relative time, no sort and no aggregation. The descriptor's `dynamic` patterns list exactly those operators.
+A map (an object of any keys, such as a `Map<String, String>` or `Map<String, Item>` property) is mapped as one `flattened` field with `ignore_above: 8191`, whether the state holds it, an item of one of the state's lists does, or an event's body. In a list item or an event's body, a filter asks for a key inside the `element-match` of its array. What a value under a key takes follows from the field:
+
+- **A string is matched by its whole value**: `eq`, `ne`, `in`, `not-in` and `is-empty-string`, and `contains-all` where the key holds a list of strings. A string longer than 8,191 characters is stored but not indexed, so `eq` and `in` miss it, and `ne` and `not-in` keep it.
+- **`exists`, `is-null` and their opposites are refused**, since Elasticsearch does not name a value that a `flattened` field left out as too long. So is `is-not-empty-string`, which asks for presence too. Only an index you map yourself, whose `flattened` field sets no `ignore_above`, takes them.
+- **A number, a boolean or a date takes no match by its value.** The field indexes each value as text, and a query compares a number by its amount and a date by its instant.
+- **Nothing under a key takes** `starts-with`, `contains` or `ends-with`, a range, a relative time, a sort or an aggregation.
+- **A map that is itself a list item (`List<Map<...>>`) and strings inside a list of objects under a key (`Map<String, List<Item>>`)** are listed in `dynamic` for reading with empty operators: their array is inside a `flattened` field rather than `nested`, so it takes no `element-match` or filter operators on Elasticsearch.
+
+A query that asks for any of these is refused (`unsupported-capability`). The descriptor's `dynamic` lists the pattern of every map that a query can read, with exactly the operators above. Those of a `Map<String, Long>` are empty, and its `types` still tell a client to read its numbers exactly.
 
 A snapshot's document, and an event search document, also hold `access_present`: `true` under each access attribute the aggregate holds, a single one with a value, a multiple one empty or not. Elasticsearch indexes nothing for an empty array, so an access policy reads there whether an attribute is present, and grants on Elasticsearch the aggregates it grants on any store and to a state read. A document written before an attribute was declared lacks it, as the attribute is missing from it, until the aggregate's next commit or the access walk writes it again.
 
