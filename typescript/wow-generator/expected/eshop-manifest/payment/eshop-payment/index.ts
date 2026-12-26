@@ -2,7 +2,6 @@
 
 export * from './client.js';
 export * from './contract.js';
-export * from './enums.js';
 export * from './manifest.js';
 export * from './payment/index.js';
 export * from './types.js';

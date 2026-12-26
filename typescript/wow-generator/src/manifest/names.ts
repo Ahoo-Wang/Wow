@@ -66,8 +66,6 @@ export const LIFECYCLE_BODIES: Readonly<Record<string, string>> = {
 const CONTEXT_DECLARATIONS = [
   'Client',
   'Contract',
-  'EnumWordingKey',
-  'EnumWordingKeys',
   'ErrorCode',
   'Manifest',
   'Routes',
