@@ -49,8 +49,8 @@ class AggregateSinkOptions @InternalWowApi constructor(
  * - [maxBatchBytes]: the most UTF-8 bytes one `INSERT`'s `JSONEachRow` body carries before splitting; a single record
  *   larger than this still inserts on its own. An access walk holds as many bytes of the rows it stamps, and one row.
  * - [insertInterval]: the least time between the starts of two inserts of one aggregate type's Sink on a node, unless
- *   [batchSize] records are waiting ([me.ahoo.wow.spi.sink.Sink.minWriteInterval]); zero inserts as often as one
- *   returns.
+ *   [batchSize] records are waiting, or those built leave no room for another in the memory the Sink's records may take
+ *   ([me.ahoo.wow.spi.sink.Sink.minWriteInterval]); zero inserts as often as one returns.
  * - [deduplicationWindow]: the `non_replicated_deduplication_window` of the tables it creates: how many recent insert
  *   blocks each remembers, so that a retried insert (the same `ref@version` token) is dropped.
  * - [aggregates]: per aggregate type, how its commits are kept; [AggregateSinkOptions] defaults else.

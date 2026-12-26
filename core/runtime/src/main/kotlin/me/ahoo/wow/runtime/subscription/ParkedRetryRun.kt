@@ -29,10 +29,10 @@ import me.ahoo.wow.spi.ledger.tokenInPartition
  * changed under the worker's monitor ([lock]), as the worker's own paths do.
  *
  * An automatic retry ([LaneItem.Retry.leasedUntil]) is counted in the ledger just before its handler first runs, the
- * partition's pause and throttle passed, not when it is queued: one whose source cannot be read, or that a stop cancels
- * before that, a wait at either included, spends none of the entry's retries, and one whose lease is gone handles
- * nothing (#10767). One that ends with no handler run, at a gap or since the source dropped its entries, is counted as
- * it ends.
+ * partition's pause and throttle passed and, for a sink's, room for its record had ([RecordBudget]), not when it is
+ * queued: one whose source cannot be read, or that a stop cancels before that, a wait for any of these included, spends
+ * none of the entry's retries, and one whose lease is gone handles nothing (#10767). One that ends with no handler run,
+ * at a gap or since the source dropped its entries, is counted as it ends.
  */
 internal class ParkedRetryRun(
     private val subscription: Subscription,

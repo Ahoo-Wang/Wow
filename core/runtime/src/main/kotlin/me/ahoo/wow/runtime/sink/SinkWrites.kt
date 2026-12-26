@@ -17,6 +17,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import me.ahoo.wow.runtime.subscription.LeaderBatches
+import me.ahoo.wow.runtime.subscription.RecordBudget
 import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.sink.Sink
@@ -48,7 +49,11 @@ internal class Written(val done: Int, val failure: Throwable?)
  * - **Paced** ([Sink.minWriteInterval]): a write starts no sooner than the sink's interval after the previous one
  *   started, unless [maxBatch] records are waiting, and the runs arriving meanwhile join it. Without it, a sink whose
  *   write is fast is written as often as it returns, each write carrying only what arrived during the last: the
- *   ClickHouse sink's inserts took 7 ms under the rc drill's load, 3,250 a minute of a few rows each (#6494).
+ *   ClickHouse sink's inserts took 7 ms under the rc drill's load, 3,250 a minute of a few rows each (#6494). Where the
+ *   bytes the records hold are bounded ([RecordBudget]), one starts early too once those built leave no room for
+ *   another ([RecordBudget.pressured]): large ones never come to [maxBatch], and a backlog of them would drain one
+ *   bound an interval. While there is room it waits, however much of the bound is taken, so each early write is as
+ *   large as the bound allows.
  *
  * - **Leader per slot, as [LeaderBatches]**: a run finding fewer than the limit leading, and no leader gathering, leads
  *   one at once; the runs arriving while it runs wait for the next, which a leader writes too, until its own run is
@@ -80,14 +85,28 @@ internal class SinkWrites(
     committers: Int = 1,
     catchUp: Int = committers,
     retireBelow: Int = if (catchUp > committers) maxBatch / RETIRE_FRACTION else 0,
-) : LeaderBatches<Written, SinkWrites.Run>(maxBatch, committers, catchUp, retireBelow, interval, time) {
+    /** What bounds the bytes the records hold; null for no bound. */
+    budget: RecordBudget? = null,
+) : LeaderBatches<Written, SinkWrites.Run>(
+    maxBatch,
+    committers,
+    catchUp,
+    retireBelow,
+    interval,
+    time,
+    pressured = { budget?.pressured == true },
+) {
     init {
         require(maxBatch >= 1) { "A sink write batch holds at least one record." }
+        budget?.onPressure(::recheck)
     }
 
-    /** Writes [records], a run of one aggregate's, with the runs waiting with it; how many are durable. */
-    suspend fun write(records: List<StateEventRecord>): Written =
-        if (records.isEmpty()) Written(0, null) else submit(Run(records))
+    /**
+     * Writes [records], a run of one aggregate's, with the runs waiting with it; how many are durable. What they hold
+     * of the budget, [held], is given back as their write ends, before a leader decides when the next one starts.
+     */
+    suspend fun write(records: List<StateEventRecord>, held: RecordBudget.Grant? = null): Written =
+        if (records.isEmpty()) Written(0, null) else submit(Run(records, held))
 
     /** Writes [batch] with one [Sink.write], and ends its runs. */
     @Suppress("TooGenericExceptionCaught") // Whatever the sink throws ends the runs of the batch, never the leader.
@@ -187,10 +206,15 @@ internal class SinkWrites(
         return Written(records.size, null)
     }
 
-    class Run(val records: List<StateEventRecord>) : LeaderBatches.Request<Written>() {
+    class Run(
+        val records: List<StateEventRecord>,
+        private val held: RecordBudget.Grant?,
+    ) : LeaderBatches.Request<Written>() {
         override val size: Int get() = records.size
 
         fun end(written: Written) {
+            // By the writer, not by the lanes as they go on: until then a leader would take these for no room left.
+            held?.close()
             // A cancellation the sink met is its failure, not the waiting lane's own cancellation.
             val failure = written.failure
             result.complete(

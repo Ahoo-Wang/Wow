@@ -152,8 +152,9 @@ class ClickHouseSinkProvider : SinkProvider {
         val INSERT_INTERVAL: ProviderOption.Defaulted<Duration> = ProviderOption.duration(
             "sink.insert-interval",
             "the least time between the starts of two inserts of one aggregate type's Sink on a node, unless " +
-                "batch-size records are waiting; the commits arriving meanwhile join the next insert. At most half " +
-                "the subscription's handler timeout; 0 inserts as often as one returns.",
+                "batch-size records are waiting, or the commits waiting leave no room for another in the Sink's " +
+                "share of the heap; the commits arriving meanwhile join the next insert. At most half the " +
+                "subscription's handler timeout; 0 inserts as often as one returns.",
             ClickHouseSinkOptions.DEFAULT_INSERT_INTERVAL,
         )
 

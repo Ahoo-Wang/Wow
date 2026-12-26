@@ -165,9 +165,11 @@ internal class ParkWrites(
      * A count that threw may have landed, its answer lost: left at that, a last retry would be spent with no handler
      * run and nobody told. So it is asked once more, for the same start: it counts now when the first did not land, and
      * is refused when it did, by the entry that carries that count ([carries]). The retry then goes on, and a last one
-     * that fails is told as exhausted as any other. It is asked no more than that, since the caller holds the
-     * partition's throttle, and its probe while it is paused: a second failure is thrown, and the entry is due again
-     * when the lease ends, or, had a count landed all the same, that retry is spent.
+     * that fails is told as exhausted as any other. It is asked no more than that, since the caller holds a place under
+     * the partition's throttle, its probe while it is paused, and, for a sink's, the room of one record, which all the
+     * sink's partitions share ([RecordBudget]): a second failure is thrown, and the entry is due again when the lease
+     * ends, or, had a count landed all the same, that retry is spent. No handler's timeout runs yet, so what bounds how
+     * long all that is held is the time the ledger's store gives each of its calls (its `operation-timeout`), twice.
      */
     suspend fun countRetry(parked: ParkedAggregate, until: Long): ParkedAggregate? {
         val token = parked.tokenInPartition

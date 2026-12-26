@@ -14,6 +14,7 @@
 package me.ahoo.wow.runtime.subscription
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.onCompletion
@@ -22,6 +23,7 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.ledger.LedgerRequest
+import me.ahoo.wow.kernel.StartFrom
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
@@ -86,28 +88,34 @@ class ParkedRetriesBoundTest {
         handled += entry.ref.id
     }
 
-    private val runtime = SubscriptionRuntime(
+    private val runtime = runtime(subscription, IN_FLIGHT)
+
+    /** The runtime of [subscription], started on the one partition by [parked]. */
+    private fun runtime(subscription: Subscription, maxInFlight: Int) = SubscriptionRuntime(
         testGroup("group"),
         log,
         InMemoryCheckpointStore(),
         ledger,
         listOf(subscription),
         // Several aggregates failing at once is no outage here: the partition is not paused for it.
-        testOptions(maxInFlight = IN_FLIGHT, maxAttempts = 1).copyWith(
+        testOptions(maxInFlight = maxInFlight, maxAttempts = 1).copyWith(
             parked = ParkedRetryOptions(SPEC, scanInterval = 5.milliseconds),
             systemic = SystemicFailureOptions(failingAggregates = Int.MAX_VALUE),
         ),
         clock,
     )
 
+    private var started: SubscriptionRuntime? = null
+
     @AfterEach
-    fun stop(): Unit = runBlocking { runtime.stop() }
+    fun stop(): Unit = runBlocking { started?.stop() }
 
     /**
-     * Parks [ids], each on its first attempt and one after another, as an outage parks them over time, then makes their
-     * retries due unless [due] is false.
+     * Parks [ids] in [runtime], each on its first attempt and one after another, as an outage parks them over time,
+     * then makes their retries due unless [due] is false.
      */
-    private suspend fun parked(vararg ids: String, due: Boolean = true) {
+    private suspend fun parked(vararg ids: String, due: Boolean = true, runtime: SubscriptionRuntime = this.runtime) {
+        started = runtime
         runtime.start(setOf(0))
         ids.forEachIndexed { index, ref ->
             appender.append(ref)
@@ -138,6 +146,46 @@ class ParkedRetriesBoundTest {
             eventually { ledger.list(id).isEmpty() }
             handled.assert().containsAll(ids)
         }
+
+    /**
+     * What an outage parked comes due together (#10807): each retry is leased, those whose records the sink's budget
+     * has no room for wait before their attempt without burning a retry count (#10767), holding no records.
+     */
+    @Test
+    fun `a sink's retries due together should hold no more records than its budget has room for`(): Unit = runBlocking {
+        val budget = RecordBudget(slots = ROOM) { ROOM * RECORD }
+        val gate = CompletableDeferred<Unit>()
+        val held = AtomicInteger()
+        val mostHeld = AtomicInteger()
+        val sink = Subscription.sink(
+            NAME,
+            SubscriptionFilter("shop"),
+            StartFrom.BEGINNING,
+            EntryDecoder.RECORDS,
+            takesEventless = false,
+            externalSink = ExternalSink(records = budget),
+        ) { entry ->
+            if (!retrying.get()) error("${entry.ref.id} fails")
+            checkNotNull(currentCoroutineContext()[RecordBudget.Grant]).built(RECORD)
+            mostHeld.accumulateAndGet(held.incrementAndGet(), ::maxOf)
+            gate.await()
+            held.decrementAndGet()
+            handled += entry.ref.id
+        }
+        val ids = List(OUTAGE) { "o-$it" }
+        parked(*ids.toTypedArray(), runtime = runtime(sink, maxInFlight = OUTAGE))
+
+        eventually { held.get() == ROOM && budget.waiters == OUTAGE - ROOM }
+        ids.count { retries(it) == 1 }.assert().isEqualTo(ROOM)
+        ids.count { retries(it) == 0 }.assert().isEqualTo(OUTAGE - ROOM)
+        budget.heldBytes.assert().isEqualTo(ROOM * RECORD)
+
+        gate.complete(Unit)
+        eventually { ledger.list(id).isEmpty() && budget.heldBytes == 0L }
+        handled.assert().containsExactlyInAnyOrderElementsOf(ids)
+        mostHeld.get().assert().isEqualTo(ROOM)
+        budget.waiters.assert().isEqualTo(0)
+    }
 
     @Test
     fun `live entries holding every live permit should not keep a due retry from starting`(): Unit = runBlocking {
@@ -253,6 +301,11 @@ class ParkedRetriesBoundTest {
         const val NAME = "bounded"
         const val IN_FLIGHT = 2
         const val SCANS = 10
+
+        /** The entries an outage parked, how many of their records there is room for, and what each weighs. */
+        const val OUTAGE = 20
+        const val ROOM = 4
+        const val RECORD = 100L
         val SPEC = ParkedRetrySpec(maxRetries = 3, initialBackoff = 1.seconds, claimTtl = 10.seconds)
     }
 }

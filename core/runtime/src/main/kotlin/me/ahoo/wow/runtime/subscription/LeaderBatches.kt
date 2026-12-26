@@ -37,8 +37,9 @@ import kotlin.time.TimeSource
  *   to the oldest request still waiting, so each lane goes on as soon as its own request is done. One leader gathers
  *   at a time, so the requests ready together are one batch.
  * - **Paced** ([interval], zero by default): a write starts no sooner than [interval] after the previous one started,
- *   unless [maxBatch] is waiting; a leader due to start one earlier waits, and the requests arriving meanwhile join
- *   its batch. The first write, and one after a pause of [interval] or more, starts at once.
+ *   unless [maxBatch] is waiting, or waiting on would bring no more requests ([pressured]); a leader due to start one
+ *   earlier waits, and the requests arriving meanwhile join its batch. The first write, and one after a pause of
+ *   [interval] or more, starts at once.
  * - **A leader writes its own request**: a request leading is taken by no other leader's batch, so a leader's batch
  *   always holds its own request until it is written.
  * - **Behind, more writes**: a take that was full with requests still waiting raises the limit from [committers] to
@@ -63,6 +64,11 @@ internal abstract class LeaderBatches<R, W : LeaderBatches.Request<R>>(
     private val retireBelow: Int,
     private val interval: Duration = Duration.ZERO,
     private val time: TimeSource.WithComparableMarks = TimeSource.Monotonic,
+    /**
+     * Whether what the requests hold until they are written keeps more from coming, which starts a paced write as
+     * [maxBatch] does. Asked under this object's monitor; when it changes with no request coming, [recheck] is told.
+     */
+    private val pressured: () -> Boolean = { false },
 ) {
     init {
         require(committers >= 1) { "Batched writes take at least one committer." }
@@ -74,7 +80,7 @@ internal abstract class LeaderBatches<R, W : LeaderBatches.Request<R>>(
     /** When the last write started, by [time]; null before the first. Guarded by this object's monitor. */
     private var lastStart: ComparableTimeMark? = null
 
-    /** Completed once [maxBatch] is waiting, so a paced leader starts at once. Guarded by this object's monitor. */
+    /** Completed once a batch is [full], to wake a leader that waits in [pace]. Guarded by this object's monitor. */
     private var filled = CompletableDeferred<Unit>()
 
     /** How many requests may lead now: [committers], or [catchUp] while behind. Guarded by this object's monitor. */
@@ -114,7 +120,7 @@ internal abstract class LeaderBatches<R, W : LeaderBatches.Request<R>>(
                 throw it
             }
             queue.addLast(request)
-            if (interval.isPositive() && waitingSize() >= maxBatch) {
+            if (interval.isPositive() && full()) {
                 filled.complete(Unit)
             }
             (leaders < limit && !gathering).also {
@@ -169,9 +175,6 @@ internal abstract class LeaderBatches<R, W : LeaderBatches.Request<R>>(
                 // The own request waits in the queue until this leader's batch takes it, so a batch is never empty.
                 taken = synchronized(this) {
                     lastStart = time.markNow()
-                    if (filled.isCompleted) {
-                        filled = CompletableDeferred()
-                    }
                     take(own).also {
                         if (!gathered) {
                             gathered = true
@@ -204,24 +207,45 @@ internal abstract class LeaderBatches<R, W : LeaderBatches.Request<R>>(
     }
 
     /**
-     * Waits until [interval] has passed since the last write started, or until [maxBatch] is waiting: at once when
-     * the writes are not paced, before the first write, and after a pause of [interval] or more.
+     * Waits until [interval] has passed since the last write started, or until a batch is [full]: at once when the
+     * writes are not paced, before the first write, and after a pause of [interval] or more. A leader woken by a
+     * pressure that is gone by then waits on.
      */
     private suspend fun pace() {
-        if (!interval.isPositive()) {
-            return
+        while (interval.isPositive()) {
+            val (signal, remaining) = synchronized(this) {
+                val last = lastStart ?: return
+                val remaining = interval - last.elapsedNow()
+                if (!remaining.isPositive() || full()) return
+                if (filled.isCompleted) {
+                    // Of a batch written since, or of a pressure that is gone: the batch that waits now is not full.
+                    filled = CompletableDeferred()
+                }
+                filled to remaining
+            }
+            withTimeoutOrNull(remaining) { signal.await() }
         }
-        val (signal, remaining) = synchronized(this) {
-            val last = lastStart ?: return
-            val remaining = interval - last.elapsedNow()
-            if (!remaining.isPositive() || waitingSize() >= maxBatch) return
-            filled to remaining
-        }
-        withTimeoutOrNull(remaining) { signal.await() }
     }
 
-    /** Called under the monitor: the size of the requests waiting, which a paced write (one committer) takes. */
-    private fun waitingSize(): Int = queue.sumOf { it.size }
+    /**
+     * Starts the paced write a leader waits to start, if the batch is [full] now: [pressured] may have become true with
+     * no request coming to see it.
+     */
+    fun recheck() {
+        if (interval.isPositive()) {
+            synchronized(this) {
+                if (full()) {
+                    filled.complete(Unit)
+                }
+            }
+        }
+    }
+
+    /**
+     * Called under the monitor: whether the requests waiting, which a paced write (one committer) takes, are a batch to
+     * write at once: by their sizes, or since no more would come ([pressured]).
+     */
+    private fun full(): Boolean = queue.sumOf { it.size } >= maxBatch || pressured()
 
     /**
      * Writes [batch]; when the write throws anything but the leader's cancellation, which puts the batch back, each of

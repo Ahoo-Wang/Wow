@@ -43,6 +43,7 @@ import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.node.SubscriptionFactory
 import me.ahoo.wow.runtime.node.fastNodeOptions
 import me.ahoo.wow.runtime.source.orderRecord
+import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.AppendOutcome
@@ -208,6 +209,21 @@ class PublishedSinksTest {
             others.single().state.assert().isNull()
             records("dev.custom.cart").single().state.assert().isNull()
         }
+
+    /** #10807: whatever [PublishedSinks] they come from, each has a budget of its own, a tenth of the heap together. */
+    @Test
+    fun `the sinks of a node should split the heap their records take evenly between them`() {
+        val published = PublishedSinks.publishedOf(manifest)
+        val topic = PublishedSinks.topics(manifest, topics, UNMASKED, PARTITIONS, topicPrefix = "dev.")
+        val data = PublishedSinks(published, "analytics-sink", masks = null) { _, _ -> Sink { } }
+        val both = topic.factory + data.factory
+        val sinks = ArrayList<Subscription>()
+        node(subscriptions = SubscriptionFactory { context -> both.subscriptions(context).also { sinks += it } })
+        val budgets = sinks.map { checkNotNull(it.externalSink?.records) }
+        budgets.toSet().assert().hasSize(4)
+        val tenth = (Runtime.getRuntime().maxMemory() * SinkHeap.HEAP_SHARE).toLong()
+        budgets.assert().allMatch { it.limit == tenth / 4 }
+    }
 
     @Test
     fun `the transport sink should publish states and event bodies masked as a read that reveals nothing`(): Unit =

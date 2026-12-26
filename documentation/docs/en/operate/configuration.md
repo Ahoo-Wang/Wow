@@ -109,7 +109,7 @@ The nodes of one service form one cluster, so some settings must be the same on 
 
 ## What Wow derives {#what-wow-derives}
 
-A node derives these values from its environment, so most services set none of them. Each key overrides what it derives:
+A node derives these values from its environment, so most services set none of them. Each key, where there is one, overrides what it derives:
 
 | Value | Derived from | Key |
 | --- | --- | --- |
@@ -117,6 +117,7 @@ A node derives these values from its environment, so most services set none of t
 | The node's id | A new one each start | `wow.node.id` |
 | The address the node advertises, and the one its internal port binds | `127.0.0.1` in a development profile; otherwise the address this host's name resolves to, refused when it is a public address | `wow.node.address`, `wow.internal.host` |
 | The state cache | A tenth of the maximum heap, split between the node's contexts | `wow.state-cache.capacity` |
+| The memory the commits waiting in the node's sinks may take | A tenth of the maximum heap, split evenly between the sinks, one for each aggregate type each destination takes. A sink passes its share for a moment when large states come in a first burst, up to 16 at once, or when one is larger than the share | None: it follows the heap |
 | How many queries a store runs at once | Its pool: a quarter of a pool the appends share (at least 2), as on MongoDB or on PostgreSQL without a `query-data-source`; all of a pool of the queries' own, such as a PostgreSQL `query-data-source`; 16 when the pool does not say its size | `wow.query.max-concurrent` |
 | A topic's partitions, replication and `min.insync.replicas` | The log's partitions; the broker's defaults | `wow.log.partitions`, `wow.kafka.topics.*` |
 | The backend | The application's `DataSource` or `MongoClient` | `wow.backend` |

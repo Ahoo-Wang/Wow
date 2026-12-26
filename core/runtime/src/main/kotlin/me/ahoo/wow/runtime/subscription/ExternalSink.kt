@@ -54,11 +54,13 @@ internal class SinkPreparation(private val sink: PreparableSink) {
  * [history] checks what the sink wrote against the log it was written from, before the node starts or, where that could
  * not tell, before the sink takes an entry of the partition ([PartitionRunner]); null for a sink whose destination
  * names no commit. [preparation] gates a [PreparableSink]'s subscriptions until [PreparableSink.prepare] succeeds on
- * this node; null for a sink that does not prepare tables or indices.
+ * this node; null for a sink that does not prepare tables or indices. [records] bounds the bytes its records hold while
+ * they are built, wait and are written; null for no bound.
  */
 internal class ExternalSink(
     val history: SinkHistory? = null,
     val preparation: SinkPreparation? = null,
+    val records: RecordBudget? = null,
 )
 
 /** Whether this subscription writes to a [PreparableSink] whose [PreparableSink.prepare] has not succeeded here yet. */

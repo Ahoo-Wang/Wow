@@ -99,6 +99,7 @@ class PublishedSinks @InternalWowApi constructor(
                     },
                     afterRetry = walking?.let { walks -> { ref -> walks.stampRetried(ref, stamps) } },
                     accessEpochOf = context.accessEpochs::get,
+                    budget = context.sinkHeap.budget(),
                 ).subscription
             }
 
