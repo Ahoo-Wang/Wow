@@ -167,6 +167,58 @@ export function approvalText(
   }
 }
 
+const APPROVAL_KINDS: Record<DatasetApproval["kind"], true> = {
+  "sensitive-read": true,
+  "protection-lowered": true,
+  "policy-exempted": true,
+  "rollup-keys-omitted": true,
+  "every-publication": true,
+};
+
+function isDatasetApproval(value: unknown): value is DatasetApproval {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "kind" in value &&
+    typeof value.kind === "string" &&
+    Object.hasOwn(APPROVAL_KINDS, value.kind)
+  );
+}
+
+function unknownApprovalKind(value: unknown): string | null {
+  if (
+    typeof value === "object" &&
+    value !== null &&
+    "kind" in value &&
+    typeof value.kind === "string" &&
+    value.kind.trim() !== ""
+  ) {
+    return value.kind;
+  }
+  return null;
+}
+
+/**
+ * Formats a `state.requestReasons` value as one localized line of approval
+ * sentences, or `""` when empty or absent.
+ */
+export function requestReasonsText(
+  reasons: unknown,
+  locale: Locale = "en",
+): string {
+  if (!Array.isArray(reasons) || reasons.length === 0) return "";
+  const parts: string[] = [];
+  for (const reason of reasons) {
+    if (isDatasetApproval(reason)) {
+      parts.push(approvalText(reason, locale));
+    } else {
+      const kind = unknownApprovalKind(reason);
+      if (kind !== null) parts.push(kind);
+    }
+  }
+  return parts.join(" ");
+}
+
 /** A definition as the editor writes it: indented JSON. */
 export function definitionText(
   definition: DatasetDefinition | null | undefined,

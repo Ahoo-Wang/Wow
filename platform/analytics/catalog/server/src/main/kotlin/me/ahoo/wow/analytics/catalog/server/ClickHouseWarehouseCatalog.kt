@@ -82,24 +82,6 @@ class ClickHouseWarehouseCatalog(
 
     override val engine: String = ENGINE
 
-    suspend fun tables(database: String): List<WarehouseTableInfo> {
-        val listed = rows(
-            "SELECT name, toString(uuid) AS uuid, engine, engine_full, comment, sorting_key, " +
-                "toString(metadata_modification_time) AS modified, " +
-                "toString(fingerprint) AS columns FROM system.tables " +
-                "LEFT JOIN (SELECT table, cityHash64(arraySort(groupArray((position, name, type)))) AS fingerprint " +
-                "FROM system.columns WHERE database = {database:String} GROUP BY table) AS columns " +
-                "ON columns.table = system.tables.name " +
-                "WHERE database = {database:String} AND ${ClickHouseCatalogProtocol.SOURCE_TABLES_FILTER} ORDER BY name",
-            mapOf("database" to database),
-        )
-        val scanned = listed.associate { row ->
-            (database to row.text("name")) to
-                ScannedTableMeta(row.text("engine"), row.text("engine_full"), row.text("sorting_key"))
-        }
-        return listed.map { row -> tableInfoOf(database, row, scanned) }
-    }
-
     private suspend fun tableInfoOf(
         database: String,
         row: JsonNode,
@@ -499,24 +481,6 @@ class ClickHouseWarehouseCatalog(
             throw ClickHouseCatalogPresence.hidden(database, failure)
         }
         throw failure
-    }
-
-    suspend fun catalogChanges(database: String): Map<String, String> {
-        if (!catalogPresence.isPresent(database)) {
-            return emptyMap()
-        }
-        val listing = queryCatalogListing(database)
-        return try {
-            ClickHouseWarehouseSpreads.changesFor(database, mapOf(database to listing), spreads(), databases)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (
-            @Suppress("TooGenericExceptionCaught") // Any warehouse error invalidates cached catalog metadata.
-            failure: Exception,
-        ) {
-            catalogPresence.invalidate(database)
-            throw failure
-        }
     }
 
     private fun isSourceTable(name: String, engine: String): Boolean =

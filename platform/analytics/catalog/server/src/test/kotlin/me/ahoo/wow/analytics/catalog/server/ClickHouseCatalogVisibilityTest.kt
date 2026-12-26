@@ -35,7 +35,7 @@ import java.util.concurrent.CompletableFuture
 
 /**
  * Verifies distinguishing grant-hidden tables from absent tables across `wow_catalog` lookups (`catalogRows`,
- * `catalogChanges`, `watchSnapshot`, `CatalogInserterWatcher`) and backing `_state` inspection behind `_state_flat`.
+ * `watchSnapshot`, `CatalogInserterWatcher`) and backing `_state` inspection behind `_state_flat`.
  */
 class ClickHouseCatalogVisibilityTest {
     private fun responseOf(body: String): CompletableFuture<QueryResponse> {
@@ -49,7 +49,7 @@ class ClickHouseCatalogVisibilityTest {
     )
 
     @Test
-    fun `hidden wow_catalog is refused on catalogRows and catalogChanges and never cached`(): Unit = runBlocking {
+    fun `hidden wow_catalog is refused on catalogRows and watchSnapshot and never cached`(): Unit = runBlocking {
         var existsCalls = 0
         val client = mockk<Client>()
         every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } answers {
@@ -79,10 +79,9 @@ class ClickHouseCatalogVisibilityTest {
             runBlocking { catalog.catalogRows("hidden_db", "t1") }
         }
         rowsErr2.message.assert().contains("hidden_db.wow_catalog", "SELECT")
-        val changesErr = assertThrows<ClickHouseCatalogHiddenException> {
-            runBlocking { catalog.catalogChanges("hidden_db") }
-        }
-        changesErr.message.assert().contains("hidden_db.wow_catalog", "SELECT")
+        val watchErr = checkNotNull(catalog.watchSnapshot().getValue("hidden_db").failure)
+        watchErr.assert().isInstanceOf(ClickHouseCatalogHiddenException::class.java)
+        watchErr.message.assert().contains("hidden_db.wow_catalog", "SELECT")
         // Never cached: all three calls probed EXISTS TABLE.
         existsCalls.assert().isEqualTo(3)
     }
@@ -427,16 +426,11 @@ class ClickHouseCatalogVisibilityTest {
                 runBlocking { catalog.catalogRows("show_db", "orders") }
             }.message.assert().contains("show_db.wow_catalog", "SELECT")
 
-            // Direct 497 from catalogChanges / watchSnapshot listing -> ClickHouseCatalogHiddenException with cause.
-            val changesErr = assertThrows<ClickHouseCatalogHiddenException> {
-                runBlocking { catalog.catalogChanges("show_db") }
-            }
-            changesErr.message.assert().contains("show_db.wow_catalog", "SELECT")
-            changesErr.cause.assert().isNotNull()
-
-            val watchFailure = catalog.watchSnapshot().getValue("show_db").failure
+            // Direct 497 from watchSnapshot listing -> ClickHouseCatalogHiddenException with cause.
+            val watchFailure = checkNotNull(catalog.watchSnapshot().getValue("show_db").failure)
             watchFailure.assert().isInstanceOf(ClickHouseCatalogHiddenException::class.java)
-            watchFailure?.cause.assert().isNotNull()
+            watchFailure.message.assert().contains("show_db.wow_catalog", "SELECT")
+            watchFailure.cause.assert().isNotNull()
         }
 
     @Test

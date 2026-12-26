@@ -89,6 +89,9 @@ class ClickHouseCatalogIntegrationTest {
         client.execute(sql).get(1, TimeUnit.MINUTES).close()
     }
 
+    private suspend fun ClickHouseWarehouseCatalog.okSnapshot(database: String) =
+        watchSnapshot().getValue(database).also { it.failure.assert().isNull() }
+
     /** Appends the Sink's row of `shop__order__state`, with the table's own uuid, column hash, and column list. */
     private fun appendRow(fingerprint: String) {
         val table = checkNotNull(runBlocking { catalog.table(DATABASE, STATE) })
@@ -131,10 +134,10 @@ class ClickHouseCatalogIntegrationTest {
                 )
             }
             append("whole", "default")
-            val before = spread.catalogChanges(db)
+            val before = spread.okSnapshot(db).changes
             before.keys.assert().containsExactlyInAnyOrder("whole", "part", "second", "over")
             append("whole", "policy")
-            spread.catalogChanges(db).getValue("part").assert().isNotEqualTo(before.getValue("part"))
+            spread.okSnapshot(db).changes.getValue("part").assert().isNotEqualTo(before.getValue("part"))
 
             append("part", "policy")
             execute("RENAME TABLE $db.part TO $db.renamed")
@@ -165,10 +168,10 @@ class ClickHouseCatalogIntegrationTest {
 
                 val multi = ClickHouseWarehouseCatalog(client, "warehouse", listOf(dbA, dbB))
                 val initial = multi.watchSnapshot()
+                initial.getValue(dbA).failure.assert().isNull()
+                initial.getValue(dbB).failure.assert().isNull()
                 initial.getValue(dbA).tables.map { it.name }.assert().containsExactly("part", "whole")
                 initial.getValue(dbB).tables.map { it.name }.assert().containsExactly("plain", "remote")
-                initial.getValue(dbA).tables.assert().isEqualTo(multi.tables(dbA))
-                initial.getValue(dbB).tables.assert().isEqualTo(multi.tables(dbB))
 
                 val wholeUuid = checkNotNull(multi.table(dbA, "whole")).uuid
                 execute(
@@ -176,13 +179,14 @@ class ClickHouseCatalogIntegrationTest {
                         "VALUES (1, '$dbA', 'whole', '$wholeUuid', 'whole', 'policy')",
                 )
                 val afterCatalog = multi.watchSnapshot()
-                afterCatalog.getValue(dbA).changes.assert().isEqualTo(multi.catalogChanges(dbA))
+                afterCatalog.getValue(dbA).failure.assert().isNull()
+                afterCatalog.getValue(dbB).failure.assert().isNull()
                 afterCatalog.getValue(dbA).changes.keys.assert().containsExactlyInAnyOrder("whole", "part")
                 afterCatalog.getValue(dbB).changes.keys.assert().containsExactly("remote")
 
                 val beforeColumns = afterCatalog.getValue(dbB).tables.single { it.name == "plain" }.columns
                 execute("ALTER TABLE $dbB.plain ADD COLUMN note String DEFAULT ''")
-                val afterAlter = multi.watchSnapshot().getValue(dbB).tables.single { it.name == "plain" }.columns
+                val afterAlter = multi.okSnapshot(dbB).tables.single { it.name == "plain" }.columns
                 afterAlter.assert().isNotEqualTo(beforeColumns)
             } finally {
                 execute("DROP DATABASE IF EXISTS $dbA")
@@ -192,8 +196,9 @@ class ClickHouseCatalogIntegrationTest {
 
     @Test
     fun `the catalog should list the tables and views, read their columns and the Sink's rows`(): Unit = runBlocking {
-        catalog.tables(DATABASE).map { it.name }.assert().containsExactly("orders", "orders_view", STATE)
-        catalog.tables(DATABASE).first().uuid.assert().hasSize(UUID_LENGTH)
+        val listedTables = catalog.okSnapshot(DATABASE).tables
+        listedTables.map { it.name }.assert().containsExactly("orders", "orders_view", STATE)
+        listedTables.first().uuid.assert().hasSize(UUID_LENGTH)
         val orders = checkNotNull(catalog.table(DATABASE, "orders"))
         orders.tableEngine.assert().isEqualTo("MergeTree")
         orders.columns.assert().containsExactly(
@@ -224,26 +229,27 @@ class ClickHouseCatalogIntegrationTest {
             "ALTER TABLE $DATABASE.wow_catalog UPDATE access = 'policy' WHERE fingerprint = 'f-1' SETTINGS mutations_sync = 1"
         )
         catalog.catalogRows(DATABASE, STATE).single { it.fingerprint == "f-1" }.access.assert().isEqualTo("policy")
-        val changes = catalog.catalogChanges(DATABASE)
+        val changes = catalog.okSnapshot(DATABASE).changes
         changes.keys.assert().containsExactly(STATE)
-        catalog.catalogChanges(DATABASE).assert().isEqualTo(changes)
+        catalog.okSnapshot(DATABASE).changes.assert().isEqualTo(changes)
         // A row that is not the table's last one changes the listing too.
         execute(
             "ALTER TABLE $DATABASE.wow_catalog UPDATE access = 'default' WHERE fingerprint = 'f-1' " +
                 "SETTINGS mutations_sync = 1"
         )
-        catalog.catalogChanges(DATABASE).assert().isNotEqualTo(changes)
+        catalog.okSnapshot(DATABASE).changes.assert().isNotEqualTo(changes)
         val table = checkNotNull(catalog.table(DATABASE, STATE))
         CatalogTrust.evaluate(table, listOf(row), TrustedWriters.of(mapOf(container.username to listOf("shop"))))
             .assert().isEqualTo(CatalogTrust.Verdict.Trusted(row))
         catalog.catalogRows("default", STATE).assert().isEmpty()
-        catalog.catalogChanges("default").assert().isEmpty()
+        ClickHouseWarehouseCatalog(client, "warehouse", listOf("default"))
+            .okSnapshot("default").changes.assert().isEmpty()
         catalog.toString().assert().contains("warehouse")
         // An ALTER in the same second as a look shows in the columns' fingerprint, if not in the metadata time.
         execute("CREATE TABLE $DATABASE.altered (id String) ENGINE = MergeTree ORDER BY id")
-        val before = catalog.tables(DATABASE).single { it.name == "altered" }
+        val before = catalog.okSnapshot(DATABASE).tables.single { it.name == "altered" }
         execute("ALTER TABLE $DATABASE.altered ADD COLUMN note String")
-        val after = catalog.tables(DATABASE).single { it.name == "altered" }
+        val after = catalog.okSnapshot(DATABASE).tables.single { it.name == "altered" }
         after.columns.assert().isNotEqualTo(before.columns).isNotEmpty()
         execute("DROP TABLE $DATABASE.altered")
     }
@@ -492,24 +498,26 @@ class ClickHouseCatalogIntegrationTest {
         }
 
     @Test
-    fun `dot-prefixed internal and temporary tables are excluded from tables and table lookups`(): Unit = runBlocking {
-        val dotTables = listOf(".tmp.inner_id.test", ".inner_id.test")
-        try {
-            dotTables.forEach { table ->
-                execute("CREATE TABLE $DATABASE.`$table` (id String) ENGINE = MergeTree ORDER BY id")
-            }
-            catalog.tables(DATABASE).map { it.name }.assert().containsExactly("orders", "orders_view", STATE)
-            dotTables.forEach { table ->
-                catalog.table(DATABASE, table).assert().isNull()
-            }
-            val orders = checkNotNull(catalog.table(DATABASE, "orders"))
-            orders.tableEngine.assert().isEqualTo("MergeTree")
-        } finally {
-            dotTables.forEach { table ->
-                execute("DROP TABLE IF EXISTS $DATABASE.`$table`")
+    fun `dot-prefixed internal and temporary tables are excluded from watchSnapshot and table lookups`(): Unit =
+        runBlocking {
+            val dotTables = listOf(".tmp.inner_id.test", ".inner_id.test")
+            try {
+                dotTables.forEach { table ->
+                    execute("CREATE TABLE $DATABASE.`$table` (id String) ENGINE = MergeTree ORDER BY id")
+                }
+                catalog.okSnapshot(DATABASE).tables.map { it.name }.assert()
+                    .containsExactly("orders", "orders_view", STATE)
+                dotTables.forEach { table ->
+                    catalog.table(DATABASE, table).assert().isNull()
+                }
+                val orders = checkNotNull(catalog.table(DATABASE, "orders"))
+                orders.tableEngine.assert().isEqualTo("MergeTree")
+            } finally {
+                dotTables.forEach { table ->
+                    execute("DROP TABLE IF EXISTS $DATABASE.`$table`")
+                }
             }
         }
-    }
 
     private fun createPreMigrationCatalog(db: String) {
         execute(

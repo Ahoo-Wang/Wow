@@ -103,7 +103,7 @@ Every name `@ahoo-wang/wow-view-engine/ui` exports, with its kind and the first 
 | `QuickTableProps` | interface | Props of `QuickTable`: full-featured L1 direct-embed dataset detail table with zero `ViewStore` and zero `instanceId`. | — |
 | `RecordCards` | function | The same result as cards, drawn from the card half of the saved config. | — |
 | `RecordCardsProps` | interface | Props of `RecordCards`. | — |
-| `RecordCell` | interface | One cell a host's `renderCell` draws: its column, row, key and value. | — |
+| `RecordCell` | interface | One cell a host's `renderCell` draws: its column, row, key, value and drawing surface. | — |
 | `RecordDetailOptions` | interface | What a host says about the record detail (G2): who holds which record is open (`RecordDetailControl`, as `instanceId` and `onInstanceChange` hold the open view), and what the host adds to it. | — |
 | `RecordKanban` | function | The result as lanes, one per stage: the lane field's options in the definition's order, each a named region holding its cards — the very cards the card layout draws — with its count, its summaries and, while it has more, a「加载更多」of its own. | — |
 | `RecordKanbanProps` | interface | Props of `RecordKanban`. | — |

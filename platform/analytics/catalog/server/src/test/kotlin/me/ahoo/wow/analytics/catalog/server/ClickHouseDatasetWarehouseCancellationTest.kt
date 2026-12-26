@@ -361,7 +361,7 @@ class ClickHouseDatasetWarehouseCancellationTest {
                 }
 
                 val catalog = ClickHouseWarehouseCatalog(client, "default", listOf("analytics"))
-                val job = launch(Dispatchers.Default) { catalog.tables("analytics") }
+                val job = launch(Dispatchers.Default) { catalog.watchSnapshot() }
                 started.await()
                 job.cancelAndJoin()
                 release.countDown()
@@ -504,15 +504,17 @@ class ClickHouseDatasetWarehouseCancellationTest {
                     .hasMessage("refused")
             }
 
-            val rowJson = """{"name":"orders","uuid":"u-1","engine":"MergeTree","modified":"2026-01-01","columns":"42"}"""
+            val rowJson =
+                """{"database":"analytics","name":"orders_dist","engine_full":"Distributed('c','analytics','orders')"}"""
             val catalogResponse = mockk<QueryResponse>(relaxed = true) {
                 every { inputStream } returns ByteArrayInputStream("$rowJson\n".toByteArray())
             }
             every {
                 client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>())
             } returns CompletableFuture.completedFuture(catalogResponse)
-            val tables = ClickHouseWarehouseCatalog(client, "default", listOf("analytics")).tables("analytics")
-            tables.map { it.name }.assert().containsExactly("orders")
+            val peers = ClickHouseWarehouseCatalog(client, "default", listOf("analytics"))
+                .sameRows("analytics", "orders")
+            peers.map { it.table }.assert().containsExactly("orders_dist")
             verify(exactly = 1) { catalogResponse.close() }
         }
 

@@ -19,6 +19,7 @@ import { ViewHost } from "@ahoo-wang/wow-view-engine/ui";
 import { useI18n } from "@/i18n.tsx";
 import { callerKey } from "@/services/caller.ts";
 import { consoleBindings } from "@/views/bindings.ts";
+import { datasetCellRenderers } from "@/views/datasetCells.tsx";
 import { engineMessages } from "@/views/messages.ts";
 import {
   REFERENCE_WORDS,
@@ -145,6 +146,7 @@ export function CatalogHost({ children }: { children: ReactNode }) {
     }),
     [locale, served.references],
   );
+  const cellRenderers = useMemo(() => datasetCellRenderers(locale), [locale]);
   return (
     <ServedProvider served={served}>
       <ViewHost
@@ -153,6 +155,7 @@ export function CatalogHost({ children }: { children: ReactNode }) {
         locale={locale}
         messages={messages}
         bindings={bindings}
+        cellRenderers={cellRenderers}
         brand={BRAND}
         rememberColorMode={COLOR_MODE_STORAGE_KEY}
       >

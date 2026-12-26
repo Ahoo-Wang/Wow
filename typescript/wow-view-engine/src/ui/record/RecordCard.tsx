@@ -82,16 +82,20 @@ export function RecordCard({
   const messages = useViewMessages();
   const display = useSurfaceDisplay();
   const card = table.card;
-  const render =
-    renderCell ??
-    (found =>
-      cellValue(
-        found.value,
-        inRowCurrency(found.column, found.row),
-        messages,
-        display,
-        'card',
-      ));
+  const defaultRender = (found: RecordCell) =>
+    cellValue(
+      found.value,
+      inRowCurrency(found.column, found.row),
+      messages,
+      display,
+      'card',
+    );
+  const render = renderCell
+    ? (found: RecordCell) => {
+        const rendered = renderCell(found);
+        return rendered === undefined ? defaultRender(found) : rendered;
+      }
+    : defaultRender;
   // The column a card field stands in for: what a host's renderer reads
   // is the same shape the table hands it, with the parts a card never has
   // at their "no" values.
@@ -105,6 +109,7 @@ export function RecordCard({
       row: row.data,
       key: row.key,
       value,
+      surface: 'card',
     };
   };
 

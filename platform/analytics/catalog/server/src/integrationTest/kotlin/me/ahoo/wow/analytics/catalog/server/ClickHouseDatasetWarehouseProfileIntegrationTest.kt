@@ -178,7 +178,8 @@ class ClickHouseDatasetWarehouseProfileIntegrationTest {
 
                     connect("cat_lock0", "pw0").use { c0 ->
                         val catalog = ClickHouseWarehouseCatalog(c0, "warehouse", listOf("lock_shop"))
-                        catalog.tables("lock_shop").map { it.name }.assert().containsExactly("orders")
+                        catalog.watchSnapshot().getValue("lock_shop").also { it.failure.assert().isNull() }
+                            .tables.map { it.name }.assert().containsExactly("orders")
                         val warehouse = ClickHouseDatasetWarehouse(c0)
                         val cols = warehouse.create(artifact("v_lock0", "SELECT 'a' AS id"))
                         cols.map { it.name }.assert().containsExactly("id")
@@ -187,7 +188,7 @@ class ClickHouseDatasetWarehouseProfileIntegrationTest {
                     }
                     connect("cat_lock1", "pw1").use { c1 ->
                         val catalog = ClickHouseWarehouseCatalog(c1, "warehouse", listOf("lock_shop"))
-                        val catalogErr = assertThrows<Exception> { runBlocking { catalog.tables("lock_shop") } }
+                        val catalogErr = checkNotNull(catalog.watchSnapshot().getValue("lock_shop").failure)
                         ClickHouseFailures.codeOf(catalogErr).assert().isEqualTo(SETTING_CONSTRAINT_VIOLATION_CODE)
                         val warehouse = ClickHouseDatasetWarehouse(c1)
                         val createErr = assertThrows<StorageUnavailableException> {

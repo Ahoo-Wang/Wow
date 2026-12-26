@@ -82,18 +82,16 @@ class ClickHouseCatalogVisibilityIntegrationTest {
                 assertThrows<ClickHouseCatalogHiddenException> {
                     runBlocking { catalog.catalogRows("vis_hidden", "orders") }
                 }.message.assert().contains("vis_hidden.wow_catalog", "SELECT")
-                assertThrows<ClickHouseCatalogHiddenException> {
-                    runBlocking { catalog.catalogChanges("vis_hidden") }
-                }.message.assert().contains("vis_hidden.wow_catalog", "SELECT")
 
                 // vis_future has GRANT SELECT on wow_catalog even though the table does not exist yet -> Absent.
                 catalog.catalogRows("vis_future", "orders").assert().isEmpty()
-                catalog.catalogChanges("vis_future").assert().isEmpty()
 
                 val snapshots = catalog.watchSnapshot()
-                snapshots.getValue("vis_hidden").failure.assert()
-                    .isInstanceOf(ClickHouseCatalogHiddenException::class.java)
+                val hiddenFailure = checkNotNull(snapshots.getValue("vis_hidden").failure)
+                hiddenFailure.assert().isInstanceOf(ClickHouseCatalogHiddenException::class.java)
+                hiddenFailure.message.assert().contains("vis_hidden.wow_catalog", "SELECT")
                 snapshots.getValue("vis_future").failure.assert().isNull()
+                snapshots.getValue("vis_future").changes.assert().isEmpty()
                 snapshots.getValue("vis_future").tables.map { it.name }.assert().containsExactly("orders")
 
                 // CatalogInserterWatcher flags vis_hidden.wow_catalog rather than skipping it silently.
@@ -109,7 +107,8 @@ class ClickHouseCatalogVisibilityIntegrationTest {
                         "VALUES (1, 'vis_future', 'orders', '$uuid', 'fp-1', 'default')",
                 )
                 catalog.catalogRows("vis_future", "orders").single().table.assert().isEqualTo("orders")
-                catalog.catalogChanges("vis_future").assert().containsKey("orders")
+                catalog.watchSnapshot().getValue("vis_future").also { it.failure.assert().isNull() }
+                    .changes.assert().containsKey("orders")
             }
         }
 
@@ -246,11 +245,9 @@ class ClickHouseCatalogVisibilityIntegrationTest {
                 assertThrows<ClickHouseCatalogHiddenException> {
                     runBlocking { catalog.catalogRows("vis_dist", "shop__ok__state_flat") }
                 }.message.assert().contains("vis_dist.wow_catalog", "SELECT")
-                assertThrows<ClickHouseCatalogHiddenException> {
-                    runBlocking { catalog.catalogChanges("vis_dist") }
-                }.message.assert().contains("vis_dist.wow_catalog", "SELECT")
-                catalog.watchSnapshot().getValue("vis_dist").failure.assert()
-                    .isInstanceOf(ClickHouseCatalogHiddenException::class.java)
+                val watchFailure = checkNotNull(catalog.watchSnapshot().getValue("vis_dist").failure)
+                watchFailure.assert().isInstanceOf(ClickHouseCatalogHiddenException::class.java)
+                watchFailure.message.assert().contains("vis_dist.wow_catalog", "SELECT")
             }
         }
 }

@@ -202,12 +202,16 @@ export interface RecordTableProps {
   name?: string;
 }
 
-/** One cell a host's `renderCell` draws: its column, row, key and value. */
+const TABLE_SURFACE: NonNullable<RecordCell['surface']> = 'table';
+
+/** One cell a host's `renderCell` draws: its column, row, key, value and drawing surface. */
 export interface RecordCell {
   column: RecordColumnView;
   row: RecordData;
   key: RecordKey;
   value: unknown;
+  /** Which surface is drawing this cell (`'table'` in a table, `'card'` on a card). */
+  surface?: 'table' | 'card';
 }
 
 /**
@@ -242,16 +246,30 @@ export function RecordTable({
   // sentence to stand in for it either.
   const { say, region } = useSurfaceAnnouncer('column-width-announcement');
   const display = useSurfaceDisplay();
-  const renderOne =
-    renderCell ??
-    (found =>
-      cellValue(
-        found.value,
-        inRowCurrency(found.column, found.row),
-        messages,
-        display,
-        'table',
-      ));
+  const renderOne = (
+    column: RecordColumnView,
+    row: RecordRow,
+    value: unknown,
+  ) => {
+    const cell: RecordCell = {
+      column,
+      row: row.data,
+      key: row.key,
+      value,
+      surface: TABLE_SURFACE,
+    };
+    if (renderCell) {
+      const rendered = renderCell(cell);
+      if (rendered !== undefined) return rendered;
+    }
+    return cellValue(
+      cell.value,
+      inRowCurrency(cell.column, cell.row),
+      messages,
+      display,
+      TABLE_SURFACE,
+    );
+  };
   const allSelected =
     table.rows.length > 0 && table.selection.length === table.rows.length;
   const columns = table.columns;
@@ -516,12 +534,7 @@ export function RecordTable({
                             )
                       }
                     >
-                      {renderOne({
-                        column,
-                        row: row.data,
-                        key: row.key,
-                        value,
-                      })}
+                      {renderOne(column, row, value)}
                     </TableCell>
                   );
                 })}

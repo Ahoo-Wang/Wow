@@ -41,8 +41,11 @@ class ClickHouseWarehouseCatalogTest {
         return CompletableFuture.completedFuture(response)
     }
 
+    private suspend fun ClickHouseWarehouseCatalog.okSnapshot(database: String) =
+        watchSnapshot().getValue(database).also { it.failure.assert().isNull() }
+
     @Test
-    fun `tables and table queries exclude all dot-prefixed internal tables`(): Unit = runBlocking {
+    fun `watchSnapshot and table queries exclude all dot-prefixed internal tables`(): Unit = runBlocking {
         val queries = mutableListOf<String>()
         val client = mockk<Client>()
         every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } answers {
@@ -51,9 +54,11 @@ class ClickHouseWarehouseCatalogTest {
             queries += sql
             when {
                 "LEFT JOIN" in sql -> responseOf(
-                    """{"name":"orders","uuid":"u-orders","engine":"MergeTree",""" +
+                    """{"database":"wow_finance","name":"orders","uuid":"u-orders","engine":"MergeTree",""" +
+                        """"engine_full":"","comment":"","sorting_key":"",""" +
                         """"modified":"2026-01-01 00:00:00","columns":"123"}""" + "\n",
                 )
+                "EXISTS TABLE" in sql -> responseOf("""{"result":0}""" + "\n")
                 "FROM system.tables" in sql -> {
                     val table = params["table"].toString()
                     if (table.startsWith(".")) {
@@ -68,10 +73,11 @@ class ClickHouseWarehouseCatalogTest {
         }
         val catalog = ClickHouseWarehouseCatalog(client, "ch", listOf("wow_finance"))
 
-        val listed = catalog.tables("wow_finance")
+        val listed = catalog.okSnapshot("wow_finance").tables
         listed.map { it.name }.assert().containsExactly("orders")
-        queries.last().assert().contains("NOT startsWith(name, '.')")
-        queries.last().assert().doesNotContain("'.inner'")
+        val watchSql = queries.first { "LEFT JOIN" in it }
+        watchSql.assert().contains("NOT startsWith(name, '.')")
+        watchSql.assert().doesNotContain("'.inner'")
 
         val hidden = catalog.table("wow_finance", ".tmp.inner_id.365a65c4-1a79-4224-bf9c-000000000000")
         hidden.assert().isNull()
@@ -88,10 +94,23 @@ class ClickHouseWarehouseCatalogTest {
 
     @Test
     fun `the tables a Distributed definition links should be followed within the catalog's databases`(): Unit = runBlocking {
+        val watchRows = listOf(
+            watchRow("a", "wow_catalog", "ReplacingMergeTree"),
+            watchRow("a", "part", "MergeTree", sortingKey = "id"),
+            watchRow("a", "whole", "Distributed", "Distributed('c', 'a', 'part')"),
+            watchRow("a", "empty_db", "Distributed", "Distributed('c', '', 'part')"),
+            watchRow("a", "braced", "Distributed", "Distributed('c', 'a', 'part{1}')"),
+            watchRow("a", "far", "Distributed", "Distributed('c', 'outside', 'part')"),
+            watchRow("a", "odd", "Distributed", "Distributed('c', concat('a', 'b'), 'part')"),
+            watchRow("b", "whole", "Distributed", "Distributed('c', 'a', 'part')"),
+        ).joinToString("\n")
         val client = mockk<Client>()
         every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } answers {
             val sql = firstArg<String>()
             when {
+                "LEFT JOIN" in sql -> responseOf("$watchRows\n")
+                "EXISTS TABLE" in sql -> responseOf("""{"result":0}""" + "\n")
+                "SELECT engine, sorting_key FROM system.tables" in sql -> responseOf("")
                 "engine = 'Distributed'" in sql -> responseOf(
                     listOf(
                         spread("a", "whole", "Distributed('c', 'a', 'part')"),
@@ -102,7 +121,6 @@ class ClickHouseWarehouseCatalogTest {
                         spread("b", "whole", "Distributed('c', 'a', 'part')"),
                     ).joinToString("\n"),
                 )
-                "SELECT name FROM system.tables" in sql -> responseOf("""{"name":"wow_catalog"}""")
                 "GROUP BY `table`" in sql -> responseOf("""{"table":"part","written_at":"t1","rows":"7"}""")
                 else -> error("Unexpected SQL: $sql")
             }
@@ -125,8 +143,14 @@ class ClickHouseWarehouseCatalogTest {
         // One over a table the catalog does not read, and one whose definition it cannot read, are linked to none.
         catalog.sameRows("a", "far").assert().isEmpty()
         catalog.sameRows("a", "odd").assert().isEmpty()
-        catalog.catalogChanges("a").assert().isEqualTo(
+        val snapshots = catalog.watchSnapshot()
+        snapshots.getValue("a").failure.assert().isNull()
+        snapshots.getValue("a").changes.assert().isEqualTo(
             mapOf("part" to "t1|7", "whole" to "part=t1|7", "empty_db" to "part=t1|7"),
+        )
+        snapshots.getValue("b").failure.assert().isNull()
+        snapshots.getValue("b").changes.assert().isEqualTo(
+            mapOf("whole" to "a.part=t1|7"),
         )
     }
 
@@ -189,7 +213,7 @@ class ClickHouseWarehouseCatalogTest {
     fun `state_flat views inherit UNSUPPORTED read mode from their backing _state table`(): Unit = runBlocking {
         val catalog = ClickHouseWarehouseCatalog(stateFlatClient(), "ch", listOf("db"))
 
-        val listed = catalog.tables("db").associateBy { it.name }
+        val listed = catalog.okSnapshot("db").tables.associateBy { it.name }
         listed.getValue("shop__bad__state_flat").readState.assert()
             .contains("UNSUPPORTED", "shop__bad__state", "rand()")
         listed.getValue("shop__good__state_flat").readState.assert().isEqualTo("DIRECT")
@@ -301,10 +325,10 @@ class ClickHouseWarehouseCatalogTest {
             "shop__good__state_flat" to """{"uuid":"u4","engine":"View","engine_full":"","comment":"wow-sink-format:1"}""" + "\n",
         )
         val listBody = listOf(
-            """{"name":"shop__bad__state","uuid":"u1","engine":"Distributed","engine_full":"Distributed('c', 'db', 'bad_local', rand())","comment":"wow-sink-format:1","modified":"2026-01-01 00:00:00","columns":"1"}""",
-            """{"name":"shop__bad__state_flat","uuid":"u2","engine":"View","engine_full":"","comment":"wow-sink-format:1","modified":"2026-01-01 00:00:00","columns":"2"}""",
-            """{"name":"shop__good__state","uuid":"u3","engine":"Distributed","engine_full":"Distributed('c', 'db', 'good_local', sipHash64(tenant_id, aggregate_id))","comment":"wow-sink-format:1","modified":"2026-01-01 00:00:00","columns":"3"}""",
-            """{"name":"shop__good__state_flat","uuid":"u4","engine":"View","engine_full":"","comment":"wow-sink-format:1","modified":"2026-01-01 00:00:00","columns":"4"}""",
+            """{"database":"db","name":"shop__bad__state","uuid":"u1","engine":"Distributed","engine_full":"Distributed('c', 'db', 'bad_local', rand())","comment":"wow-sink-format:1","modified":"2026-01-01 00:00:00","columns":"1"}""",
+            """{"database":"db","name":"shop__bad__state_flat","uuid":"u2","engine":"View","engine_full":"","comment":"wow-sink-format:1","modified":"2026-01-01 00:00:00","columns":"2"}""",
+            """{"database":"db","name":"shop__good__state","uuid":"u3","engine":"Distributed","engine_full":"Distributed('c', 'db', 'good_local', sipHash64(tenant_id, aggregate_id))","comment":"wow-sink-format:1","modified":"2026-01-01 00:00:00","columns":"3"}""",
+            """{"database":"db","name":"shop__good__state_flat","uuid":"u4","engine":"View","engine_full":"","comment":"wow-sink-format:1","modified":"2026-01-01 00:00:00","columns":"4"}""",
         ).joinToString("\n")
         val client = mockk<Client>()
         every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } answers {
@@ -312,6 +336,7 @@ class ClickHouseWarehouseCatalogTest {
             val table = secondArg<Map<String, Any>>()["table"]?.toString()
             when {
                 "LEFT JOIN" in sql -> responseOf(listBody)
+                "EXISTS TABLE" in sql -> responseOf("""{"result":0}""" + "\n")
                 "FROM system.columns" in sql -> responseOf("""{"name":"tenant_id","type":"String"}""" + "\n")
                 "SELECT engine, sorting_key FROM system.tables" in sql -> responseOf(localRows[table].orEmpty())
                 "SELECT engine, engine_full, sorting_key FROM system.tables" in sql ->
