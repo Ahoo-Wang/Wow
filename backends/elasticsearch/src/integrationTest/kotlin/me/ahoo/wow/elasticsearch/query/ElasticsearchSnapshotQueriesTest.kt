@@ -296,8 +296,8 @@ class ElasticsearchSnapshotQueriesTest {
                 field("state.active") { types(QueryValueType.BOOLEAN) }
             }
             val queries = queries()
-            queries.prepare(type)
-            queries.manageIndexes(type, QueryIndexPlan.of(schema(queries(Ddl.NONE), decl), emptyList()))
+            queries.indexes.prepare(type)
+            queries.indexes.manage(type, QueryIndexPlan.of(schema(queries(Ddl.NONE), decl), emptyList()))
             store.save(snapshot("a", """{"happenedAt":"2025-01-01T00:00:00Z","active":true}"""))
             store.save(snapshot("b", """{"happenedAt":"2025-01-02T00:00:00Z","active":false}"""))
             val schema = schema(queries, decl)
