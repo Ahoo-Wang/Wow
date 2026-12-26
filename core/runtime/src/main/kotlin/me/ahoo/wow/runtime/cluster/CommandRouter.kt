@@ -23,6 +23,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.Hop
+import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.runtime.wait.ExecutionDeadline
 import me.ahoo.wow.runtime.wait.ResultCodes
@@ -75,8 +76,9 @@ fun interface CommandRouter {
  *
  * - A command of a context this node has no lease group for in [groups] (keyed by context) runs locally.
  * - A command for a partition this node holds and accepts runs here, counted for the partition's hand-off.
- * - Otherwise it is forwarded over [channel] to [PartitionOwnership.forwardTarget] by its deadline,
- *   [ClusterOptions.forwardTimeout] from then, capped by the command's own wait deadline. The timeout is the
+ * - Otherwise it is forwarded over [channel] to [PartitionOwnership.forwardTarget] by its deadline: the command's own
+ *   wait or inherited execution deadline (or [defaultWait] from then when it has none), further capped by
+ *   [ClusterOptions.forwardTimeout] from then when set. The timeout is the
  *   request's: the channel [connects][ClusterChannel.connect] to the peer first, within the wait's deadline, so the
  *   first forward to a peer that started a moment ago does not spend its second opening a connection. The forward
  *   then [reserves][ClusterChannel.reserve] one of the peer's streams, waiting its turn while they are all taken,
@@ -129,6 +131,8 @@ class PartitionedRouter(
     /** Sees the forwards that did not get the owner's settlement. */
     private val observer: Observer = Observer.NONE,
     private val clock: Clock = Clock.systemUTC(),
+    /** Used as the forward's deadline when [ClusterOptions.forwardTimeout] is unset and the command has no wait. */
+    private val defaultWait: Duration = WaitPlan.DEFAULT_TIMEOUT,
 ) : CommandRouter {
     private val groups: Map<String, PartitionOwnership> = groups.associateBy { it.group.name }
     private val inFlight = ConcurrentHashMap<String, AtomicInteger>()
@@ -143,6 +147,7 @@ class PartitionedRouter(
 
     init {
         require(this.groups.size == groups.size) { "A context has one lease group on a node." }
+        require(defaultWait.isPositive()) { "The default wait is positive." }
     }
 
     override suspend fun route(
@@ -279,11 +284,21 @@ class PartitionedRouter(
         return ForwardCommand(
             command = ClusterCodec.wireForForward(model, command),
             transport = if (wait == null && trace.isEmpty()) null else Transport(wait = wait, trace = trace),
-            deadline = minOf(
-                clock.millis() + options.forwardTimeout.inWholeMilliseconds,
-                callerDeadline ?: Long.MAX_VALUE,
-            ),
+            deadline = forwardDeadline(callerDeadline),
         )
+    }
+
+    /**
+     * Deadline of a forward started now: capped by [ClusterOptions.forwardTimeout] when set, otherwise the caller's
+     * deadline (wait or inherited [ExecutionDeadline]), falling back to [defaultWait] when the command has neither.
+     */
+    private fun forwardDeadline(callerDeadline: Long?): Long {
+        val now = clock.millis()
+        val cap = options.forwardTimeout?.let { now + it.inWholeMilliseconds }
+        return when {
+            cap != null -> minOf(cap, callerDeadline ?: Long.MAX_VALUE)
+            else -> callerDeadline ?: (now + defaultWait.inWholeMilliseconds)
+        }
     }
 
     /**

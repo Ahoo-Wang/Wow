@@ -57,7 +57,7 @@ TypeScript 客户端（`@ahoo-wang/wow-client`）中的 `mayHaveCommitted(error)
 
 - **版本冲突**：乐观追加冲突时，内核先按后进先出顺序无超时等待执行所有 `onAppendFailure` 补偿（单个补偿失败会记录日志并计入 `wow.command.hook.failures`，不阻断其余补偿），再加载最新状态重新决策——最多 **3 次尝试**（固定），耗尽后返回 `409 wow.command.contended`（`Retry-After: 1`）。
 - **缓存过期**：在缓存状态上被拒绝或返回 `Decision.NoOp` 的命令会回查日志；若日志已有更新事件，内核先执行补偿再基于新状态重决，且不消耗冲突重试次数。
-- **追加应答丢失与转发超时**：追加结果不确定时，内核先回读目标版本号（判定成功、重复或冲突），仍无法判定时才返回 `503 wow.command.unknown`（`Retry-After: 1`）。转发至分区属主节点在 `wow.cluster.forward-timeout + 2s` 内无响应时同样返回 `wow.command.unknown`，绝不在本机重复执行（仅确认未送达属主时才本机执行）。
+- **追加应答丢失与转发超时**：追加结果不确定时，内核先回读目标版本号（判定成功、重复或冲突），仍无法判定时才返回 `503 wow.command.unknown`（`Retry-After: 1`）。转发至分区属主节点在转发截止时间（命令自身的等待截止时间，无等待时为 `wow.wait.default-timeout`，设置了 `wow.cluster.forward-timeout` 时受其封顶）加 2 秒内无响应时同样返回 `wow.command.unknown`，绝不在本机重复执行（仅确认未送达属主时才本机执行）。
 - **决策超时**：涉及 I/O 的决策函数（`suspend`、`@Blocking`、Reactor）连同其 `@AfterCommand` 钩子共用 `wow.executor.decide-timeout`（默认 2 分钟，可按聚合覆盖；`0` 表示不限时）。超时会中断 `@Blocking` 虚拟线程并返回 `504 wow.command.decide-timeout`（不提交任何事件）。注意：中断 `@Blocking` 线程会关闭正在使用的 `FileChannel`（如 H2 等嵌入式文件库）并断开在途 JDBC 套接字。无 I/O 的纯同步决策函数不受此限时约束。
 
 ### 决策函数与服务路由中的派生请求 ID {#derived-request-ids-in-decide-functions-and-service-routes}

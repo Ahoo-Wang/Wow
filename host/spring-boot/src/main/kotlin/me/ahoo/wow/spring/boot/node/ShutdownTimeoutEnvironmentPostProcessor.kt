@@ -62,10 +62,9 @@ internal class ShutdownTimeoutEnvironmentPostProcessor : EnvironmentPostProcesso
         fun required(environment: Environment): Duration = stopBound(WowProperties.of(environment))
 
         private fun stopBound(properties: WowProperties): Duration {
-            // The waits first: a forward waits the default wait unless set, so a refused wait is named as the wait's.
             val wait = configured("wow.wait") { properties.wait.options() }
             return ServiceNodeOptions(
-                cluster = configured("wow.cluster") { properties.cluster.options(properties.wait.defaultTimeout) },
+                cluster = configured("wow.cluster") { properties.cluster.options() },
                 wait = wait,
                 subscription = configured("wow.subscription") { properties.subscription.options() },
             ).stopBound.toJavaDuration()

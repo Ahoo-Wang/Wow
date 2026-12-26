@@ -14,7 +14,6 @@
 package me.ahoo.wow.runtime.cluster
 
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.result.WaitPlan
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import kotlin.time.Duration
@@ -72,8 +71,9 @@ class ClusterOptionsTest {
     }
 
     @Test
-    fun `a forward should wait the default wait unless it is told otherwise`() {
-        // Waiting less than the command would only fail it sooner (the forwardTimeout KDoc).
-        ClusterOptions().forwardTimeout.assert().isEqualTo(WaitPlan.DEFAULT_TIMEOUT)
+    fun `a forward timeout should stay unset by default and require a positive duration when set`() {
+        ClusterOptions().forwardTimeout.assert().isNull()
+        ClusterOptions(forwardTimeout = 5.seconds).forwardTimeout.assert().isEqualTo(5.seconds)
+        assertThrows<IllegalArgumentException> { ClusterOptions(forwardTimeout = Duration.ZERO) }
     }
 }

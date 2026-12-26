@@ -62,10 +62,12 @@ class ClusterProperties {
     var routeRefreshInterval: Duration = DEFAULT_CLUSTER.routeRefreshInterval.toJavaDuration()
 
     /**
-     * How long a forward waits for the owner's reply, capped by the command's own deadline:
-     * `wow.wait.default-timeout` when not set, so a node whose waits are longer forwards as long. A forward the
-     * owner received and did not answer by then is reported unknown (`wow.command.unknown`), not run here, so the
-     * command never runs twice and a retry with the same request id is safe.
+     * Explicit upper bound on how long a forward waits for the owner's reply, capped by the command's own deadline.
+     * When not set, a forward follows the command's wait deadline (up to `wow.wait.max-timeout`), or
+     * `wow.wait.default-timeout` for a command without a wait. Setting a value below callers' waits caps every forward
+     * and makes slow commands answer unknown (`wow.command.unknown`) sooner on non-owner nodes. A forward the owner
+     * received and did not answer by its deadline is reported unknown, not run here, so the command never runs twice
+     * and a retry with the same request id is safe.
      */
     var forwardTimeout: Duration? = null
 
@@ -92,18 +94,15 @@ class ClusterProperties {
      */
     var reconcileTimeout: Duration = DEFAULT_CLUSTER.reconcileTimeout.toJavaDuration()
 
-    /** The cluster options, a forward waiting [ClusterOptions]' default when [forwardTimeout] is not set. */
-    fun options(): ClusterOptions = options(DEFAULT_CLUSTER.forwardTimeout.toJavaDuration())
-
-    /** The cluster options, a forward waiting [defaultWaitTimeout] when [forwardTimeout] is not set. */
-    fun options(defaultWaitTimeout: Duration): ClusterOptions = ClusterOptions(
+    /** The cluster options, leaving [ClusterOptions.forwardTimeout] unset (`null`) when [forwardTimeout] is not set. */
+    fun options(): ClusterOptions = ClusterOptions(
         leaseTtl = leaseTtl.toKotlinDuration(),
         renewInterval = renewInterval.toKotlinDuration(),
         memberTtl = memberTtl.toKotlinDuration(),
         heartbeatInterval = heartbeatInterval.toKotlinDuration(),
         reconcileInterval = reconcileInterval.toKotlinDuration(),
         routeRefreshInterval = routeRefreshInterval.toKotlinDuration(),
-        forwardTimeout = (forwardTimeout ?: defaultWaitTimeout).toKotlinDuration(),
+        forwardTimeout = forwardTimeout?.toKotlinDuration(),
         maxInFlightPerNode = maxInFlightPerNode,
         drainTimeout = drainTimeout.toKotlinDuration(),
         leaseParallelism = leaseParallelism,

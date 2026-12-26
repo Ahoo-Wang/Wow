@@ -342,10 +342,10 @@ public final class me/ahoo/wow/runtime/admission/ServiceRouteAuthorizer$Companio
 }
 
 public final class me/ahoo/wow/runtime/cluster/ClusterOptions {
-	public synthetic fun <init> (JJJJJJJIJIJILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (JJJJJJLkotlin/time/Duration;IJIJILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getDrainTimeout-UwyO8pc ()J
-	public final fun getForwardTimeout-UwyO8pc ()J
+	public final fun getForwardTimeout-FghU774 ()Lkotlin/time/Duration;
 	public final fun getHeartbeatInterval-UwyO8pc ()J
 	public final fun getLeaseParallelism ()I
 	public final fun getLeaseTtl-UwyO8pc ()J

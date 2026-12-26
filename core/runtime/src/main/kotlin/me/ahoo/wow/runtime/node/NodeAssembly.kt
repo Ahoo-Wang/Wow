@@ -359,7 +359,14 @@ internal class NodeAssembly(
 
     /** Where commands run: [Routing.PARTITIONED] over every context's lease group, or [Routing.LOCAL]. */
     val router: CommandRouter = when (options.routing) {
-        Routing.PARTITIONED -> PartitionedRouter(parts.map { it.ownership }, channel, options.cluster, observer, clock)
+        Routing.PARTITIONED -> PartitionedRouter(
+            parts.map { it.ownership },
+            channel,
+            options.cluster,
+            observer,
+            clock,
+            options.wait.defaultTimeout,
+        )
         Routing.LOCAL -> CommandRouter.LOCAL
     }
 
