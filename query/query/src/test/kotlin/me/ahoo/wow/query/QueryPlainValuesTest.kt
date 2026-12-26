@@ -16,6 +16,7 @@ package me.ahoo.wow.query
 import io.mockk.mockk
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.QueryField
@@ -116,6 +117,7 @@ class QueryPlainValuesTest {
         val FIELD = QueryField("a")
         val ORDERS: QueryDataset = QueryDatasetTest.orders()
 
+        @OptIn(InternalWowApi::class)
         val SAMPLES: List<Any> = listOf(
             PageWindow.Offset.of(offset = 1, limit = 2, withTotal = true, totalLimit = 3),
             PageWindow.Keyset.of(after = CursorPosition(listOf("a")), limit = 2),
@@ -143,37 +145,38 @@ class QueryPlainValuesTest {
             QueryMask.Strategy.of("a"),
             Temporal.Epoch.of(),
             Temporal.Formatted.of("yyyy"),
-            QueryViolation.UnknownField.of(FIELD),
-            QueryViolation.UnsupportedCapability.of(FIELD, setOf(QueryCapability.entries.first())),
-            QueryViolation.ElementScopeRequired.of(FIELD),
-            QueryViolation.ValueMismatch.of(FIELD),
-            QueryViolation.NotCollection.of(FIELD),
-            QueryViolation.NotSingleString.of(FIELD),
+            QueryViolation.UnknownField(FIELD),
+            QueryViolation.UnsupportedCapability(FIELD, setOf(QueryCapability.entries.first())),
+            QueryViolation.ElementScopeRequired(FIELD),
+            QueryViolation.ValueMismatch(FIELD),
+            QueryViolation.NotCollection(FIELD),
+            QueryViolation.NotSingleString(FIELD),
             QueryViolation.CursorNotAllowed.of(FIELD),
-            QueryViolation.ProtectedAggregation.of(FIELD),
-            QueryViolation.ProtectedComparison.of(FIELD),
-            QueryViolation.MissingKeyRequiresString.of(FIELD),
-            QueryViolation.MetricFilterArrayField.of(FIELD),
-            QueryViolation.NotProjectable.of(FIELD),
-            QueryViolation.TemporalRepresentationRequired.of(FIELD),
-            QueryViolation.TemporalAggregationUnsupported.of(FIELD),
-            QueryViolation.FirstLastRequiresSingleValue.of(FIELD),
-            QueryViolation.FirstLastRequiresOrderBy.of(FIELD),
-            QueryViolation.ParallelArraySort.of(FIELD, QueryField("b")),
-            QueryViolation.ArrayEquality.of(FIELD),
-            QueryViolation.SortTooMany.of(1),
-            QueryViolation.DuplicateSortField.of(FIELD),
-            QueryViolation.IdentityUndefined.of(QueryModel.SNAPSHOT),
+            QueryViolation.ProtectedAggregation(FIELD),
+            QueryViolation.ProtectedComparison(FIELD),
+            QueryViolation.MissingKeyRequiresString(FIELD),
+            QueryViolation.MetricFilterArrayField(FIELD),
+            QueryViolation.NotProjectable(FIELD),
+            QueryViolation.TemporalRepresentationRequired(FIELD),
+            QueryViolation.TemporalAggregationUnsupported(FIELD),
+            QueryViolation.FirstLastRequiresSingleValue(FIELD),
+            QueryViolation.FirstLastRequiresOrderBy(FIELD),
+            QueryViolation.ParallelArraySort(FIELD, QueryField("b")),
+            QueryViolation.ArrayEquality(FIELD),
+            QueryViolation.SortTooMany(1),
+            QueryViolation.DuplicateSortField(FIELD),
+            QueryViolation.IdentityUndefined(QueryModel.SNAPSHOT),
             QueryViolation.StorageUnsupported.of("a", FIELD),
-            QueryViolation.PreviousUnshiftable.of(FIELD),
+            QueryViolation.PreviousUnshiftable(FIELD),
             QueryViolation.SizeOutOfRange.of("a", "b", 1, 0, 2, "c"),
-            QueryViolation.FilterTooLarge.of("a", "b", 2, 1, "c"),
-            QueryViolation.ExpensiveOperatorDisabled.of("a", "b", true, "c"),
-            QueryViolation.ExactCountDisabled.of("a"),
-            QueryViolation.CountRequiresFilter.of("a"),
-            QueryViolation.ResidualGroupsExceeded.of("a", 1),
-            QueryViolation.CursorSortDuplicate.of(FIELD),
-            QueryViolation.CursorSortTooMany.of(1),
+            QueryViolation.FilterTooLarge("a", "b", 2, 1, "c"),
+            QueryViolation.ExpensiveOperatorDisabled("a", "b", true, "c"),
+            QueryViolation.ExactCountDisabled("a"),
+            QueryViolation.CountRequiresFilter("a"),
+            QueryViolation.ResidualGroupsExceeded("a", 1),
+            QueryViolation.TooManyGroups(1),
+            QueryViolation.CursorSortDuplicate(FIELD),
+            QueryViolation.CursorSortTooMany(1),
         )
     }
 }
