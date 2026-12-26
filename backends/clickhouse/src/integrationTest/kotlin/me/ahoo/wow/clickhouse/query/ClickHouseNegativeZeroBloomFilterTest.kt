@@ -59,7 +59,8 @@ class ClickHouseNegativeZeroBloomFilterTest {
             "CREATE TABLE $database.$table (" +
                 "id String, tenant_id String, amount $nativeType, " +
                 "INDEX idx_amount amount TYPE bloom_filter GRANULARITY 1" +
-                ") ENGINE = MergeTree ORDER BY id SETTINGS index_granularity = 1",
+                ") ENGINE = MergeTree ORDER BY id " +
+                "SETTINGS index_granularity = 1, ratio_of_defaults_for_sparse_serialization = 1",
         )
         // Insert one row per part so each granule's bloom filter hashes only that row's raw IEEE-754 bits.
         rows.forEach { (rowId, sqlExpr) ->
