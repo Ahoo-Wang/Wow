@@ -201,8 +201,9 @@ internal class Preparation(
     ): Prepared {
         val version = loaded.version
         val events = codec.settledEvents(model, decided)
-        // The decision's own time: what it read as `now` is the time its events are committed at.
-        val commitTime = scope.now
+        // The stream's physical commit time: `@OccurredAt` when declared, else the node's real clock (`writtenAt`),
+        // even when an operational trigger (`command.decidedAt`) overrode `DecideScope.now` (#11369).
+        val commitTime = scope.commitTime
 
         @Suppress("UNCHECKED_CAST") // The ref names the aggregate type, so the loaded state is this model's.
         val state = loaded.state as S

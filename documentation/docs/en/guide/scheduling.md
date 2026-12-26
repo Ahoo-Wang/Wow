@@ -123,7 +123,7 @@ Operators can also enable, reschedule, or disable jobs via `POST /<context>/sche
 
 When `wow.http.ops.enabled: true` is configured, Wow exposes two operationally authorized endpoints under `/wow/ops/schedules` for historical backfills, manual advancement, and testing (see [Ops Service and Console](../operate/ops-console) and [HTTP API Reference](../reference/http) for full request/response contracts):
 
-- **`POST /wow/ops/schedules/run-job`** — runs an `@OnSchedule` job once (optionally scoped by `tenantId`, `aggregateIds`, `partition`, or a per-call simulated `now` that propagates to `scope.now` without touching the node clock), coordinating with live ticks via atomic timer claims:
+- **`POST /wow/ops/schedules/run-job`** — runs an `@OnSchedule` job once (optionally scoped by `tenantId`, `aggregateIds`, `partition`, or a per-call simulated `now` that propagates to `scope.now` without touching the node clock; physical stream `commitTime`, relative `after`/cron follow-up schedules, and `@OccurredAt`'s upper bound remain on the node clock, so carry the decision time on the event if domain state needs it), coordinating with live ticks via atomic timer claims:
 
 ```json
 {

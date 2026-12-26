@@ -292,7 +292,7 @@ Unexpected read errors fail the command (`500 wow.command.failed`). In `aggregat
 | Member | Does |
 | --- | --- |
 | `command` | The admitted `Command<*>` |
-| `now` | Decision timestamp in epoch ms (recorded as commit time — always use this instead of system clock so tests control time) |
+| `now` | Decision timestamp in epoch ms (normally recorded as commit time — always use this instead of system clock so tests control time; under manual `run-job` / `fire-timer` with `now`, `now` holds the simulated instant while the stream commits at the node clock) |
 | `ids` | Node ID generators |
 | `putResult(key, value)` | Attaches transient key/value to the caller's response (not persisted; omitted on duplicate retries) |
 | `reject(code, message)` | Rejects the command with code and optional `extensions` ([Rejections](./rejections#reject-with-a-code)) |
@@ -382,7 +382,7 @@ fun onSourcing(event: OrderPaid, commit: EventStream) {
 }
 ```
 
-`commit.commitTime` equals the decision's `scope.now`. Immutable states take `(event, commit): OrderState`; DSL models use `evolve<E> { event, commit -> … }`.
+`commit.commitTime` equals the decision's `scope.now` for normal and `@OccurredAt` commands; when a manual `run-job` or `fire-timer` passes an explicit `now`, `scope.now` holds that simulated instant while `commit.commitTime` stays on the node clock (carry the decision time on the event if domain state needs it). Immutable states take `(event, commit): OrderState`; DSL models use `evolve<E> { event, commit -> … }`.
 
 ### Read no clock
 
