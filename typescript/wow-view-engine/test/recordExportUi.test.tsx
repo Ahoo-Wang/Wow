@@ -33,7 +33,7 @@ import {
   type ViewSource,
 } from '../src/index.js';
 import { memorySource } from '../src/testing/index.js';
-import { DataWorkbench } from '../src/ui/index.js';
+import { DataWorkbench, ViewHost } from '../src/ui/index.js';
 import {
   ordersDefinition,
   recordConfig,
@@ -690,5 +690,160 @@ describe('DataWorkbench export', () => {
     ).toBe(
       'The records changed while the file was written, so some may be missing; export again for a whole one.',
     );
+  });
+
+  it('uses ViewHost cellRenderers object { render, text } for CSV export with formula neutralization and fallbacks (#11319)', async () => {
+    stubObjectUrls();
+    const onExported = vi.fn();
+    const base = ordersDefinition();
+    const definition: DataViewDefinition = {
+      ...base,
+      id: 'orders.custom-text',
+      source: 'orders.custom-text',
+      fields: [
+        ...base.fields,
+        { name: 'reasons', label: 'Reasons', kind: 'array' },
+        { name: 'tag', label: 'Tag', kind: 'string' },
+        { name: 'note', label: 'Note', kind: 'string' },
+      ],
+      views: [
+        {
+          id: 'all',
+          title: 'All orders',
+          config: recordConfig({
+            table: {
+              columns: [
+                { field: 'id' },
+                { field: 'reasons' },
+                { field: 'tag' },
+                { field: 'note' },
+              ],
+            },
+          }),
+        },
+      ],
+    };
+    const rows: RecordData[] = [
+      {
+        id: 'o-1',
+        warehouse: 'CN',
+        status: 'PENDING',
+        amount: 10,
+        reasons: [{ summary: 'Approved by Alice' }],
+        tag: 'vip',
+        note: 'plain',
+      },
+      {
+        id: 'o-2',
+        warehouse: 'US',
+        status: 'PENDING',
+        amount: 20,
+        reasons: [{ summary: '=SUM(A1:A2), risky' }],
+        tag: 'fallback',
+        note: 'second',
+      },
+      {
+        id: 'o-3',
+        warehouse: 'EU',
+        status: 'PENDING',
+        amount: 30,
+        reasons: [],
+        tag: 'plus',
+        note: 'third',
+      },
+    ];
+    const engine = new ViewEngine({
+      resources: [{ definition, source: memorySource(rows) }],
+      store: new MemoryViewStore(),
+    });
+    const textCalls: Array<{ field: string; rowId: unknown }> = [];
+    const renderWorkbench = (prefix: string) => (
+      <ViewHost
+        engine={engine}
+        cellRenderers={{
+          reasons: {
+            render: cell => {
+              const items = cell.value as Array<{ summary: string }>;
+              if (!Array.isArray(items) || items.length === 0) return null;
+              return (
+                <span data-slot="custom-reasons">
+                  {items.map(item => `${prefix}${item.summary}`).join('; ')}
+                </span>
+              );
+            },
+            text: (value, column, row) => {
+              textCalls.push({ field: column.field, rowId: row.id });
+              const items = value as Array<{ summary: string }>;
+              if (!Array.isArray(items) || items.length === 0) return '';
+              return items.map(item => `${prefix}${item.summary}`).join('; ');
+            },
+          },
+          tag: {
+            render: cell => (
+              <span data-slot="custom-tag">{String(cell.value)}</span>
+            ),
+            text: value => {
+              if (value === 'fallback') return undefined;
+              if (value === 'plus') return '+cmd|calc';
+              return `TAG:${String(value)}`;
+            },
+          },
+          note: cell => (
+            <span data-slot="fn-note">{String(cell.value).toUpperCase()}</span>
+          ),
+        }}
+      >
+        <DataWorkbench
+          definitionId="orders.custom-text"
+          record={{ onExported }}
+        />
+      </ViewHost>
+    );
+
+    const { rerender } = render(renderWorkbench(''));
+    await waitFor(() =>
+      expect(screen.getByText('Approved by Alice')).toBeTruthy(),
+    );
+    // Plain function renderer and { render, text } object both render on screen.
+    expect(screen.getByText('PLAIN')).toBeTruthy();
+    expect(screen.queryByText(/items/i)).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Export' }));
+
+    await waitFor(() => expect(onExported).toHaveBeenCalledTimes(1));
+    const file = onExported.mock.calls[0][0] as { text: string };
+    expect(file.text).toBe(
+      '\uFEFFOrder,Reasons,Tag,Note\r\n' +
+        'o-1,Approved by Alice,TAG:vip,plain\r\n' +
+        'o-2,"\'=SUM(A1:A2), risky",fallback,second\r\n' +
+        "o-3,,'+cmd|calc,third\r\n",
+    );
+    expect(textCalls).toEqual([
+      { field: 'reasons', rowId: 'o-1' },
+      { field: 'reasons', rowId: 'o-2' },
+      { field: 'reasons', rowId: 'o-3' },
+    ]);
+
+    // Updating cellRenderers updates the exported text without remounting.
+    fireEvent.click(
+      dialog.querySelector('[data-slot="export-close"]') as HTMLElement,
+    );
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    rerender(renderWorkbench('[EN] '));
+    await waitFor(() =>
+      expect(screen.getByText('[EN] Approved by Alice')).toBeTruthy(),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+    const updatedDialog = await screen.findByRole('dialog');
+    fireEvent.click(
+      within(updatedDialog).getByRole('button', { name: 'Export' }),
+    );
+
+    await waitFor(() => expect(onExported).toHaveBeenCalledTimes(2));
+    const updatedFile = onExported.mock.calls[1][0] as { text: string };
+    expect(updatedFile.text).toContain('o-1,[EN] Approved by Alice,');
   });
 });

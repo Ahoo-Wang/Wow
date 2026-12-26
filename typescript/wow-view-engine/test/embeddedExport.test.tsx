@@ -21,8 +21,9 @@ import {
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MemoryViewStore, ViewEngine } from '../src/index.js';
-import type { ViewInstance } from '../src/index.js';
-import { EmbeddedView } from '../src/ui/index.js';
+import type { DataViewDefinition, ViewInstance } from '../src/index.js';
+import { memorySource } from '../src/testing/index.js';
+import { EmbeddedView, ViewHost } from '../src/ui/index.js';
 import {
   ordersDefinition,
   recordConfig,
@@ -130,5 +131,94 @@ describe('an embed with the export on', () => {
     );
     expect(screen.queryByRole('button', { name: /Export/ })).toBeNull();
     expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
+  });
+
+  it('uses ViewHost cellRenderers { render, text } on both embedded screen cells and CSV export (#11319)', async () => {
+    const createObjectURL = stubObjectUrls();
+    const user = userEvent.setup();
+    const base = ordersDefinition();
+    const definition: DataViewDefinition = {
+      ...base,
+      fields: [
+        ...base.fields,
+        { name: 'reasons', label: 'Reasons', kind: 'array' },
+      ],
+    };
+    const instance: ViewInstance = {
+      ...mine,
+      config: recordConfig({
+        table: { columns: [{ field: 'id' }, { field: 'reasons' }] },
+      }),
+    };
+    const rows = [
+      {
+        id: 'o-1',
+        warehouse: 'CN',
+        status: 'PENDING',
+        amount: 10,
+        reasons: [{ summary: 'Approved by Bob' }],
+      },
+      {
+        id: 'o-2',
+        warehouse: 'US',
+        status: 'PENDING',
+        amount: 20,
+        reasons: [{ summary: '=FORMULA()' }],
+      },
+      {
+        id: 'o-3',
+        warehouse: 'EU',
+        status: 'PENDING',
+        amount: 30,
+        reasons: [],
+      },
+    ];
+    const customEngine = new ViewEngine({
+      resources: [{ definition, source: memorySource(rows) }],
+      store: new MemoryViewStore({ instances: [instance] }),
+    });
+    render(
+      <ViewHost
+        engine={customEngine}
+        cellRenderers={{
+          reasons: {
+            render: cell => {
+              const list = cell.value as Array<{ summary: string }>;
+              if (!Array.isArray(list) || list.length === 0) return null;
+              return (
+                <span data-slot="embed-custom-reasons">
+                  {list.map(item => item.summary).join('; ')}
+                </span>
+              );
+            },
+            text: value => {
+              const list = value as Array<{ summary: string }>;
+              if (!Array.isArray(list) || list.length === 0) return '';
+              return list.map(item => item.summary).join('; ');
+            },
+          },
+        }}
+      >
+        <EmbeddedView
+          instanceId="orders-1"
+          interaction="interactive"
+          withExport
+        />
+      </ViewHost>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByText('Approved by Bob')).toBeTruthy(),
+    );
+    expect(screen.queryByText(/items?/i)).toBeNull();
+
+    await user.click(await screen.findByRole('button', { name: /Export/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Export' });
+    await user.click(within(dialog).getByRole('button', { name: 'Export' }));
+    await waitFor(() => expect(createObjectURL).toHaveBeenCalledTimes(1));
+    const blob = createObjectURL.mock.calls[0][0];
+    expect(await blob.text()).toBe(
+      "Order,Reasons\r\no-1,Approved by Bob\r\no-2,'=FORMULA()\r\no-3,\r\n",
+    );
   });
 });

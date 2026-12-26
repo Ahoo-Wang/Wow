@@ -28,6 +28,7 @@ import { downloadFile, fileName } from '../kit/download.js';
 import type { ExportWindowOptions } from '../kit/ExportDialog.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
 import { useSurfaceDisplay } from '../kit/ViewSurface.js';
+import { useHostCellRenderers } from './hostCellRenderers.js';
 
 /** The media type every export is handed over as: a UTF-8 CSV. */
 export const CSV_TYPE = 'text/csv;charset=utf-8';
@@ -59,9 +60,13 @@ export interface ExportedFile {
  * The rows go out as a CSV of the columns the table is drawing, in its
  * order, each value through the same reading the cell above it uses: an
  * export that said `1789723315014` where the screen said a date would be a
- * second, quieter view of the data. The host's scope narrows the export
- * exactly as it narrows the rows, so the window names both kinds of
- * condition.
+ * second, quieter view of the data. When an enclosing `ViewHost` registered a
+ * `cellRenderers[column.field]` object with a `text(value, column, row)` hook,
+ * that hook is asked first; returning `undefined` falls back to `csvCell`, and
+ * any returned string is written as non-numeric text (`numeric: false`) so
+ * `writeCsv` still applies RFC 4180 escaping and formula neutralization
+ * (`neutralizeFormulas`). The host's scope narrows the export exactly as it
+ * narrows the rows, so the window names both kinds of condition.
  *
  * Everything else it reads for itself: the wording and the language and zone
  * a value reads in from the surface it is drawn on, the clock from the
@@ -85,6 +90,7 @@ export function useExportOffer({
   onExported?(file: ExportedFile): void;
 }): ExportWindowOptions {
   const messages = useViewMessages();
+  const cellRenderers = useHostCellRenderers();
   // The language and zone a value reads in, as the cells read it, and the
   // runtime's reference names where the surface carries none: the
   // export waits for them before it hands the rows over.
@@ -119,14 +125,23 @@ export function useExportOffer({
         })),
         {
           words: messages,
-          cell: (value, column) => csvCell(value, column, messages, display),
+          cell: (value, column, row) => {
+            const custom = cellRenderers[column.field];
+            if (custom && typeof custom !== 'function' && custom.text) {
+              const formatted = custom.text(value, column, row);
+              if (formatted !== undefined) {
+                return { value: formatted, text: formatted, numeric: false };
+              }
+            }
+            return csvCell(value, column, messages, display);
+          },
         },
         { neutralizeFormulas },
       );
       downloadFile({ name, content: text, type: CSV_TYPE });
       onExported?.({ name, text, scope, rows: rows.length });
     },
-    [columns, display, messages, neutralizeFormulas, onExported],
+    [cellRenderers, columns, display, messages, neutralizeFormulas, onExported],
   );
   const control = useRecordExport(runtime, { table, deliver });
   return {

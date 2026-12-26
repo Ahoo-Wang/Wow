@@ -54,7 +54,7 @@ Record 工作台的结果区组件。三种视图共用的骨架、状态条、�
 - **二、跑起来**：shadcn `Progress`（`role="progressbar"`）加「已拉取 {fetched} / {total} 条」，总数未知时不定态（`value={null}`）；只有「取消」，**在途时 Esc 与点遮罩就是取消**。「选中」那一路直接到结果，不闪进度条；
 - **三、结果**：「已导出 {count} 条」加文件名，被上限截断时多一句（总数未知时不编数），只有「关闭」。关窗 `reset()`，下次重新问；
 - **四、失败**：`export.failed` 旁边「重试」与「关闭」，原地重试。所以状态行里没有导出的事，`RecordWorkbench` 的 `strips` 只有查询失败；取消什么也不说；
-- **值就是表上那一份**：值走 `cellText`（枚举取标签、时间按 `ViewSurface` 的时区与语言、数字按 `numberFormat`）；但**文件里的数字是数**（`csvCell`）：没配格式的写成 534897 而不是 534,897，否则表格软件当文本、没法求和；声明了格式的照声明写（test/display.test.ts「csvCell」）；读法来自描述语义的数（`RecordColumnView.numeric`：金额、小数）写原数，金额后面另起「{列名}（币种）」一列，写固定币种或这一行的币种（[D50](../decisions.md#d50-金额与小数按描述的语义读2026-09-25)，test/money.test.tsx）；
+- **值就是表上那一份**：宿主在 `ViewHost.cellRenderers` 里为某列提供了 `{ render, text }` 时，`useExportOffer` 先问 `cellRenderers[field].text(value, column, row)`；返回 `undefined` 退回 `csvCell`，返回字符串一律按非数字文本（`numeric: false`）写出，仍走 `writeCsv` 的 RFC 4180 转义与公式中和（`neutralizeFormulas`）；屏幕上工作台、仪表盘记录面板与嵌入记录视图都走同一份 `cellRenderers`，保证屏幕与 CSV 口径一致。其余列走 `cellText`（枚举取标签、时间按 `ViewSurface` 的时区与语言、数字按 `numberFormat`）；但**文件里的数字是数**（`csvCell`）：没配格式的写成 534897 而不是 534,897，否则表格软件当文本、没法求和；声明了格式的照声明写（test/display.test.ts「csvCell」）；读法来自描述语义的数（`RecordColumnView.numeric`：金额、小数）写原数，金额后面另起「{列名}（币种）」一列，写固定币种或这一行的币种（[D50](../decisions.md#d50-金额与小数按描述的语义读2026-09-25)，test/money.test.tsx）；
 - **公式缺省中和**（[D37](../decisions.md#d37-导出文件缺省中和公式2026-09-24)）：文件会离开页面、在别人的 Excel 里打开，所以文本以 `=`、`+`、`-`、`@`、制表符或回车开头的格子（表头也算）前面加 `'`；值是数的格子与文本就是一个纯数的格子不动（规则见 [kernels.md#导出序列化](../kernels.md#导出序列化)）。宿主要原样的文本，把 `limits.exportNeutralizeFormulas` 设成 `false`（test/recordExportUi.test.tsx「neutralizes a formula in the file, unless the host turned that off」）；
 - **分层**：序列化在内核（`record/export.ts` 的 `serializeCsv`，见 [kernels.md#导出序列化](../kernels.md#导出序列化)），拉全量在运行时（[runtime.md#导出](../runtime.md#导出)），口径与状态在 `useRecordExport`（[react.md#userecordexport](../react.md#userecordexport)），**只有下载在 `/ui`**：`ui/kit/download.ts` 的 `downloadFile`（Blob → object URL → `<a download>` → 立刻 revoke）。宿主要留痕的，`RecordWorkbench` 的 `onExported` 把文件交出来；
 - **工具栏只认一个 `exporter`**：`ResultToolbar` 收 `{ control, conditions, nameFile }`（`ExportOffer`），列与上限自己从 `table` 与 `runtime.limits` 取。`nameFile()` 是一次**问**：窗口开时问一次，名字随 `run(scope, fileName)` 交给 `deliver`，工作台不在 render 里读时钟。不传就没有按钮（test/resultToolbar.test.tsx「ResultToolbar export」、test/recordExportUi.test.tsx「DataWorkbench export」，跨午夜在后者；故事「Record 工作台/导出」）。
@@ -216,7 +216,7 @@ Record 工作台的结果区组件。三种视图共用的骨架、状态条、�
 
 ### 数组对象的一列
 
-一列落在对象数组上（Wow 事件流的 `body`、订单明细），读法由定义的 `elementTitle` 说（[model.md#数组对象在单元格里按元素的标题读](../model.md#数组对象在单元格里按元素的标题读)）：每个元素一枚 `ToneBadge`，字是标题字段的读法，语气取那个选项的语气（单选且带语气时），否则中性。没声明标题就是「3 项」，对象是「2 个字段」——**单元格里从来不出现 JSON**。读法在 `display.ts` 的 `heldReading`，`cellValue` 与 `cellText` 都先问它，表格、卡片、CSV 与 `title` 说同一份。
+一列落在对象数组上（Wow 事件流的 `body`、订单明细），读法由定义的 `elementTitle` 说（[model.md#数组对象在单元格里按元素的标题读](../model.md#数组对象在单元格里按元素的标题读)）：每个元素一枚 `ToneBadge`，字是标题字段的读法，语气取那个选项的语气（单选且带语气时），否则中性。没声明标题就是「3 项」，对象是「2 个字段」——**单元格里从来不出现 JSON**。读法在 `display.ts` 的 `heldReading`，`cellValue` 与 `cellText` 都先问它，表格、卡片、CSV 与 `title` 说同一份；若宿主通过 `ViewHost.cellRenderers` 为未声明 `elementTitle` 的结构化列提供了 `{ render, text }`，则屏幕（工作台、仪表盘记录面板与嵌入视图）走 `render`，CSV 导出先问 `text`（返回 `undefined` 或未提供时退回 `csvCell` / `heldReading`）。
 
 - **表格里最多三个位置**（`TABLE_ELEMENTS`）：对象数组没有天花板，「宽度归内容」会把列撑出屏幕；三个一眼收得下，也够一条事件流。**超过三个画前两个、第三位写 `+k`**——画三个再写 `+1` 是拿藏起来的那个的位置说它被藏了；
 - **什么都没丢**：整张清单在 `title` 里；`+k` 只给眼睛（`aria-hidden`），读屏听到元素本身（`sr-only`）；CSV 全写；卡片全画、折行；

@@ -29,6 +29,7 @@ import { RecordCards } from '../record/RecordCards.js';
 import { RecordKanban, recordResultLayout } from '../record/RecordKanban.js';
 import { RecordPagination } from '../record/RecordPagination.js';
 import { RecordTable } from '../record/RecordTable.js';
+import { useHostRenderCell } from '../record/hostCellRenderers.js';
 import { useExportOffer } from '../record/exportOffer.js';
 import { emptyHintOf } from '../record/EmptyResult.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
@@ -84,6 +85,7 @@ export function EmbeddedRecord({
   const layout = recordResultLayout(table, kanban, state?.result?.config);
   const filter = useFilterEditor(runtime);
   const messages = useViewMessages();
+  const renderCell = useHostRenderCell();
   const searchBox = useSearchBox(runtime);
   // A hook is called either way; without the detail it holds no runtime,
   // so it reads nothing and no row opens anything.
@@ -165,6 +167,7 @@ export function EmbeddedRecord({
             table={table}
             stale={stale}
             kanban={kanban}
+            renderCell={renderCell}
             rowActions={rowActions}
             onOpen={onOpen}
             emptyDescription={emptyDescription}
@@ -173,6 +176,7 @@ export function EmbeddedRecord({
           <RecordCards
             table={table}
             stale={stale}
+            renderCell={renderCell}
             rowActions={rowActions}
             selectable={selectable}
             onOpen={onOpen}
@@ -182,6 +186,7 @@ export function EmbeddedRecord({
           <RecordTable
             table={table}
             stale={stale}
+            renderCell={renderCell}
             rowActions={rowActions}
             selectable={selectable}
             readOnly={!interactive}

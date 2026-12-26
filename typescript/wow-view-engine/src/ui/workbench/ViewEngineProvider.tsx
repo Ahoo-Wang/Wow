@@ -33,7 +33,11 @@ import {
 import type { ViewMessages } from '../kit/messages.js';
 import type { ViewBinding } from './bindings.js';
 import type { EntityBinding } from './entityBindings.js';
-import type { RecordCell } from '../record/RecordTable.js';
+import {
+  HostCellRenderersContext,
+  useHostCellRenderers,
+  type HostCellRenderers,
+} from '../record/hostCellRenderers.js';
 import type { ViewRolePreset } from '../../runtime/viewStoreCapabilities.js';
 import {
   resolveNavigation,
@@ -45,10 +49,10 @@ import {
   useCharacterKeys,
 } from '../kit/characterKeys.js';
 
-/** Custom cell renderers keyed by field path (`ViewHostProps.cellRenderers`). */
-export type HostCellRenderers = Readonly<
-  Record<string, (cell: RecordCell) => ReactNode>
->;
+export {
+  useHostCellRenderers,
+  type HostCellRenderers,
+} from '../record/hostCellRenderers.js';
 
 /** Height mode of workbenches under `ViewHost`: `'fill'` fills container, `'auto'` sizes to content. */
 export type ViewHostHeight = 'fill' | 'auto';
@@ -63,8 +67,6 @@ interface HostContext {
   bindings: ReadonlyMap<string, ViewBinding>;
   /** Entity-level bindings (`bindEntity`), keyed by `{context}.{aggregate}`. */
   entities: ReadonlyMap<string, EntityBinding>;
-  /** Per-field custom cell renderers merged from `ViewHostProps.cellRenderers`. */
-  cellRenderers: HostCellRenderers;
   /** Role-based capability preset (`'viewer' | 'analyst' | 'admin'`). */
   rolePreset: ViewRolePreset | undefined;
   /** Height sizing mode (`'fill' | 'auto'`). */
@@ -88,13 +90,11 @@ interface HostContext {
 
 const NO_BINDINGS: ReadonlyMap<string, ViewBinding> = new Map();
 const NO_ENTITIES: ReadonlyMap<string, EntityBinding> = new Map();
-const NO_CELL_RENDERERS: HostCellRenderers = {};
 
 const Context = createContext<HostContext>({
   navigate: undefined,
   bindings: NO_BINDINGS,
   entities: NO_ENTITIES,
-  cellRenderers: NO_CELL_RENDERERS,
   rolePreset: undefined,
   height: 'fill',
   worded: new Set(),
@@ -200,6 +200,7 @@ export function ViewEngineProvider({
 }: ViewEngineProviderProps) {
   const outer = useContext(Context);
   const outerKeys = useCharacterKeys();
+  const outerCellRenderers = useHostCellRenderers();
   const outerEngine = useContext(EngineContext);
   const engine = own ?? outerEngine;
   const wording = useMergedMessages(messages, locale);
@@ -230,9 +231,9 @@ export function ViewEngineProvider({
   }, [outer.entities, entities]);
 
   const mergedRenderers = useMemo<HostCellRenderers>(() => {
-    if (!cellRenderers) return outer.cellRenderers;
-    return { ...outer.cellRenderers, ...cellRenderers };
-  }, [outer.cellRenderers, cellRenderers]);
+    if (!cellRenderers) return outerCellRenderers;
+    return { ...outerCellRenderers, ...cellRenderers };
+  }, [outerCellRenderers, cellRenderers]);
 
   const effectiveRolePreset = rolePreset ?? outer.rolePreset;
 
@@ -241,7 +242,6 @@ export function ViewEngineProvider({
       navigate: navigate ?? outer.navigate,
       bindings: bound,
       entities: boundEntities,
-      cellRenderers: mergedRenderers,
       rolePreset: effectiveRolePreset,
       height: height ?? outer.height,
       worded:
@@ -260,7 +260,6 @@ export function ViewEngineProvider({
       outer.navigate,
       bound,
       boundEntities,
-      mergedRenderers,
       effectiveRolePreset,
       height,
       outer.height,
@@ -280,15 +279,17 @@ export function ViewEngineProvider({
   return (
     <EngineContext.Provider value={engine}>
       <RolePresetContext.Provider value={effectiveRolePreset}>
-        <Context.Provider value={value}>
-          <CharacterKeysContext.Provider value={characterKeys ?? outerKeys}>
-            <StartingWords engine={engine}>
-              <MessagesProvider messages={messages} locale={locale}>
-                {children}
-              </MessagesProvider>
-            </StartingWords>
-          </CharacterKeysContext.Provider>
-        </Context.Provider>
+        <HostCellRenderersContext.Provider value={mergedRenderers}>
+          <Context.Provider value={value}>
+            <CharacterKeysContext.Provider value={characterKeys ?? outerKeys}>
+              <StartingWords engine={engine}>
+                <MessagesProvider messages={messages} locale={locale}>
+                  {children}
+                </MessagesProvider>
+              </StartingWords>
+            </CharacterKeysContext.Provider>
+          </Context.Provider>
+        </HostCellRenderersContext.Provider>
       </RolePresetContext.Provider>
     </EngineContext.Provider>
   );
@@ -429,11 +430,6 @@ export function useHosted(): boolean {
 /** Bound entities (`bindEntity`) registered on enclosing `ViewHost`s. */
 export function useEntityBindings(): ReadonlyMap<string, EntityBinding> {
   return useContext(Context).entities;
-}
-
-/** Custom cell renderers registered on enclosing `ViewHost`s. */
-export function useHostCellRenderers(): HostCellRenderers {
-  return useContext(Context).cellRenderers;
 }
 
 /** Role preset registered on enclosing `ViewHost` (`'viewer' | 'analyst' | 'admin'`). */
