@@ -110,11 +110,16 @@ class ElasticsearchSnapshotStoreTest : SnapshotStoreSpec() {
         val context = ElasticsearchFixture.newContext()
         val validating = ElasticsearchFixture.store(Ddl.VALIDATE).snapshots(context)
         val ref = AggregateType(context, "aggregate").ref("tenant", "a")
+        val ref2 = AggregateType(context, "aggregate").ref("tenant", "b")
         assertThrownBy<IllegalStateException> { runBlocking { validating.load(ref) } }
-        ElasticsearchFixture.store(Ddl.NONE).snapshots(context).load(ref).assert().isNull()
+        assertThrownBy<IllegalStateException> { runBlocking { validating.loadAll(listOf(ref, ref2)) } }
+        val none = ElasticsearchFixture.store(Ddl.NONE).snapshots(context)
+        none.load(ref).assert().isNull()
+        none.loadAll(listOf(ref, ref2)).assert().isEmpty()
         // Created once, a validating store reads it.
         (ElasticsearchFixture.store().snapshots(context) as ElasticsearchSnapshotStore).createIndex("aggregate")
         validating.load(ref).assert().isNull()
+        validating.loadAll(listOf(ref, ref2)).assert().isEmpty()
     }
 
     @Test
@@ -248,6 +253,7 @@ class ElasticsearchSnapshotStoreTest : SnapshotStoreSpec() {
             it.index(ElasticsearchIndices.concreteOf(ElasticsearchFixture.names.snapshots(context, "aggregate")))
         }.get()
         store.load(newer.ref).assert().isNull()
+        store.loadAll(listOf(newer.ref, type.ref("tenant", "b"))).assert().isEmpty()
     }
 
     @Test
@@ -508,8 +514,13 @@ class ElasticsearchSnapshotStoreTest : SnapshotStoreSpec() {
             store.load(ref)?.version.assert().isEqualTo(2)
             store.saveAll(listOf(snapshot("a", 3, aggregate = type), snapshot("b", 1, aggregate = type)))
                 .assert().containsExactly(SnapshotSaveOutcome.Written, SnapshotSaveOutcome.Written)
+            val refB = type.ref("tenant", "b")
             store.load(ref)?.version.assert().isEqualTo(3)
-            store.load(type.ref("tenant", "b"))?.version.assert().isEqualTo(1)
+            store.load(refB)?.version.assert().isEqualTo(1)
+            val batchLoaded = store.loadAll(listOf(ref, refB, type.ref("tenant", "absent")))
+            batchLoaded.keys.assert().containsExactly(ref, refB)
+            batchLoaded.getValue(ref).version.assert().isEqualTo(3)
+            batchLoaded.getValue(refB).version.assert().isEqualTo(1)
             ElasticsearchFixture.client.count { it.index(index) }.get().count().assert().isZero()
         }
 

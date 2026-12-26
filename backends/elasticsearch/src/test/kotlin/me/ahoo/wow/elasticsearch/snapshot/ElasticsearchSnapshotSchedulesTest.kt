@@ -19,6 +19,9 @@ import ch.qos.logback.core.read.ListAppender
 import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
 import co.elastic.clients.elasticsearch.core.GetRequest
 import co.elastic.clients.elasticsearch.core.GetResponse
+import co.elastic.clients.elasticsearch.core.MgetRequest
+import co.elastic.clients.elasticsearch.core.MgetResponse
+import co.elastic.clients.elasticsearch.core.mget.MultiGetResponseItem
 import co.elastic.clients.elasticsearch.indices.ElasticsearchIndicesAsyncClient
 import co.elastic.clients.elasticsearch.indices.GetMappingRequest
 import co.elastic.clients.elasticsearch.indices.GetMappingResponse
@@ -191,13 +194,22 @@ class ElasticsearchSnapshotSchedulesTest {
                     }
                     CompletableFuture.completedFuture(response)
                 }
+                every { mget(any<MgetRequest>(), ObjectNode::class.java) } answers {
+                    val req = firstArg<MgetRequest>()
+                    val items = req.ids().map { id ->
+                        val doc = docsById[id]
+                        MultiGetResponseItem.of<ObjectNode> { item ->
+                            item.result { res ->
+                                res.index(req.index()).id(id).found(doc != null)
+                                doc?.let { res.source(it).seqNo(1L).primaryTerm(1L) }
+                                res
+                            }
+                        }
+                    }
+                    CompletableFuture.completedFuture(MgetResponse.of<ObjectNode> { it.docs(items) })
+                }
             }
-            val store = ElasticsearchSnapshotStore(
-                client = client,
-                names = ElasticsearchNames(),
-                context = "shop",
-                ddl = Ddl.NONE,
-            )
+            val store = ElasticsearchSnapshotStore(client, ElasticsearchNames(), "shop", ddl = Ddl.NONE)
 
             store.load(bad).assert().isNull()
 
