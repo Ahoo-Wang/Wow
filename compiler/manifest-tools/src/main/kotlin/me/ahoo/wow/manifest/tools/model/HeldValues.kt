@@ -32,13 +32,17 @@ internal class HeldValues(
     private val writing: SerializationContext,
     private val lookups: WrittenLookups,
 ) {
-    /** Deduplication key for a held place so recursive value classes terminate on the same [Node.Declared.ref]. */
+    /**
+     * Deduplication key for a held place so recursive value classes terminate on the same [Node.Declared.ref];
+     * [nullable] tells where the held type's Kotlin arguments take null ([KotlinArguments.nullableIn]).
+     */
     data class Place(
         val type: JavaType,
         val member: AnnotatedMember?,
         val readMember: AnnotatedMember?,
         val typed: Boolean,
         val checkMapKey: Boolean,
+        val nullable: Set<String>,
     )
 
     private val nodes = mutableListOf<Node?>()
@@ -52,12 +56,15 @@ internal class HeldValues(
     fun isWrittenAsHeld(valueClass: Class<*>): Boolean =
         lookups.plainOf(writing.constructType(valueClass))?.let(WrittenModelWalkHelpers::isValueClassWriter) == true
 
-    /** Whether [serializer] boxes a value class that Wow's `ValueClasses$Writer` writes as what it holds. */
-    fun isConvertedHeld(serializer: StdConvertingSerializer): Boolean {
+    /** The boxed value class [serializer] converts to, or null when [serializer]'s converter is not a box converter. */
+    fun boxedClassOf(serializer: StdConvertingSerializer): Class<*>? {
         val converter = serializer.converter
-        val boxedClass = attempt { converter.javaClass.getMethod("getBoxedClass").invoke(converter) as? Class<*> }
-        return boxedClass != null && isWrittenAsHeld(boxedClass)
+        return attempt { converter.javaClass.getMethod("getBoxedClass").invoke(converter) as? Class<*> }
     }
+
+    /** Whether [serializer] boxes a value class that Wow's `ValueClasses$Writer` writes as what it holds. */
+    fun isConvertedHeld(serializer: StdConvertingSerializer): Boolean =
+        boxedClassOf(serializer)?.let(::isWrittenAsHeld) == true
 
     /**
      * The held container type when [type] is a boxed collection or map value class written by `ValueClasses$Writer`;
@@ -116,18 +123,21 @@ internal class HeldValues(
  * and fails on none, unless a user asks.
  */
 internal class LaterValues {
-    /** A value of [type], by the [serializer] the writer already has for it, null for the one it finds. */
-    private data class Value(val type: JavaType, val serializer: ValueSerializer<*>?)
+    /**
+     * A value of [type], by the [serializer] the writer already has for it, null for the one it finds; [nullable] tells
+     * where its Kotlin arguments take null ([KotlinArguments.nullableIn]).
+     */
+    private data class Value(val type: JavaType, val serializer: ValueSerializer<*>?, val nullable: Set<String>)
 
     private val refs = HashMap<Value, Int>()
     private val walks = mutableListOf<() -> Node>()
     private val nodes = HashMap<Int, Node>()
 
-    /** The value of [type] written by [serializer], which [walk] walks when it is first asked for. */
-    fun of(type: JavaType, serializer: ValueSerializer<*>?, walk: () -> Node): Node.Later =
+    /** The value of [type] written by [serializer], [nullable] where, which [walk] walks when it is first asked for. */
+    fun of(type: JavaType, serializer: ValueSerializer<*>?, nullable: Set<String>, walk: () -> Node): Node.Later =
         Node.Later(
             type,
-            refs.getOrPut(Value(type, serializer)) {
+            refs.getOrPut(Value(type, serializer, nullable)) {
                 walks += walk
                 walks.lastIndex
             },

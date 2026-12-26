@@ -26,6 +26,7 @@ import tools.jackson.databind.introspect.AnnotatedParameter
 import tools.jackson.databind.jsontype.TypeSerializer
 import tools.jackson.databind.ser.BeanPropertyWriter
 import tools.jackson.databind.util.NameTransformer
+import kotlin.reflect.KType
 import me.ahoo.wow.manifest.tools.model.WrittenNode as Node
 
 /** The part of a [walk] that is at a property of an object: one the writer writes, or one the reader alone sets. */
@@ -41,8 +42,10 @@ internal class WrittenPropertyWalk(private val scope: WalkScope, private val wal
         val reads = owner.reads
         val definition = WrittenModelWalkHelpers.definitionOf(written, owner.writes)
         val internalName = definition?.internalName ?: written.name
+        val members = membersNamed(internalName, owner)
+        val kotlin = owner.kotlin.typeOf(listOfNotNull(member) + members)
         val unwrapping = written.takeIf { it.isUnwrapping }?.getAnnotation(JsonUnwrapped::class.java)
-            ?.let { Node.Unwrapping(it.prefix, it.suffix, mayBeNull(member, internalName, reads)) }
+            ?.let { unwrappingOf(it, mayBeNull(member, internalName, reads), kotlin) }
         val names = unwrapping?.let(::namesIn)
         val own = serializerOf(written, names)
         val plain = lookups.plainOf(written.type)
@@ -59,7 +62,7 @@ internal class WrittenPropertyWalk(private val scope: WalkScope, private val wal
             internalName = internalName,
             declaring = member?.declaringClass,
             reading = settable?.member?.declaringClass,
-            node = writtenPropertyNode(written, settable, owner, names, own),
+            node = writtenPropertyNode(written, settable, owner, names, own, kotlin),
             written = true,
             read = read,
             required = settable?.isRequired == true,
@@ -88,12 +91,24 @@ internal class WrittenPropertyWalk(private val scope: WalkScope, private val wal
             convertedFrom = convertedFrom(reading, mutator),
             owner = owner.type.rawClass,
             accessor = member,
-            members = membersNamed(internalName, owner),
+            members = members,
             aliases = aliasesOf(settable, owner),
             format = formatOf(written, config),
             parameter = parameterOf(settable),
         )
     }
+
+    /**
+     * An unwrapping by [mark] of a value whose class says that it [takesNull] and that its object holds as [kotlin]: a
+     * type parameter as the argument given to it (#10549).
+     */
+    private fun unwrappingOf(mark: JsonUnwrapped, takesNull: Boolean, kotlin: KType?): Node.Unwrapping =
+        Node.Unwrapping(
+            mark.prefix,
+            mark.suffix,
+            takesNull,
+            mayHoldNull = takesNull || kotlin != null && KotlinMembers.takesNull(kotlin),
+        )
 
     /** The names the properties of a value unwrapped so take, in the place of the object the walk is in. */
     private fun namesIn(unwrapping: Node.Unwrapping): NameTransformer = NameTransformer.chainedTransformer(
@@ -117,6 +132,7 @@ internal class WrittenPropertyWalk(private val scope: WalkScope, private val wal
         owner: WalkedOwner,
         names: NameTransformer?,
         own: ValueSerializer<*>?,
+        kotlin: KType?,
     ): Node {
         if (names != null && written.type.rawClass in scope.unwrappedClasses) {
             // Jackson builds another unwrapping serializer at each level: a walk of it would never end.
@@ -136,6 +152,7 @@ internal class WrittenPropertyWalk(private val scope: WalkScope, private val wal
                 readProperty = settable,
                 readMembers = readMembers,
                 checkMapKey = checkMapKey,
+                kotlin = kotlin,
             )
         }
     }
@@ -157,19 +174,21 @@ internal class WrittenPropertyWalk(private val scope: WalkScope, private val wal
             }
         }
         val inclusion = owner.sent[settable.name]
+        val members = membersNamed(internalName, owner)
+        val kotlin = owner.kotlin.typeOf(listOfNotNull(member) + members)
         return Node.Property(
             name = settable.name,
             internalName = internalName,
             declaring = member?.declaringClass,
             reading = member?.declaringClass,
-            node = readNodeOf(settable, owner),
+            node = readNodeOf(settable, owner, kotlin),
             written = false,
             read = readKindOf(settable, owner.builder),
             required = settable.isRequired,
             suppressed = WrittenModelWalkHelpers.suppressedFrom(inclusion?.valueInclusion),
             // Read in its owner's place where its reader unwraps it, though no writer writes it there.
             unwrapped = member?.getAnnotation(JsonUnwrapped::class.java)?.takeIf { it.enabled }
-                ?.let { Node.Unwrapping(it.prefix, it.suffix, mayBeNull(member, internalName, owner.reads)) },
+                ?.let { unwrappingOf(it, mayBeNull(member, internalName, owner.reads), kotlin) },
             ownSerializer = null,
             sensitive = isSensitive(member, settable.type),
             writeOnlyMark = writeOnlyMarked(internalName, owner),
@@ -181,28 +200,44 @@ internal class WrittenPropertyWalk(private val scope: WalkScope, private val wal
             contentNullHandling = contentNullHandlingOf(settable),
             backReference = member != null && WrittenModelWalkHelpers.isBackReference(config, introspector, member),
             owner = owner.type.rawClass,
-            members = membersNamed(internalName, owner),
+            members = members,
             aliases = aliasesOf(settable, owner),
             format = formatOf(settable, reading.config),
             parameter = parameterOf(settable),
         )
     }
 
-    private fun readNodeOf(settable: SettableBeanProperty, owner: WalkedOwner): Node {
+    private fun readNodeOf(settable: SettableBeanProperty, owner: WalkedOwner, kotlin: KType?): Node {
         if (isReadWhole(reading, settable.member, settable.type)) {
             return Node.Declared(settable.type, "a deserializer of its property's own")
         }
         val readMembers = owner.reads.firstOrNull { it.name == settable.name }?.let(::membersOf)
             ?: listOfNotNull(settable.member)
         fun nodeOf(type: JavaType, typed: TypeSerializer?): Node = scope.unwrappedIn(null, type.rawClass) {
-            walk.nodeOf(type, typed, settable, null, readProperty = settable, readMembers = readMembers)
+            walk.nodeOf(
+                type,
+                typed,
+                settable,
+                null,
+                readProperty = settable,
+                readMembers = readMembers,
+                kotlin = kotlin,
+            )
         }
         fun typedFor(type: JavaType): TypeSerializer? =
             if (type.isContainerType || type.isReferenceType) null else scope.typeSerializerOf(type, settable)
         val heldValues = scope.heldValues
         val unboxed = heldValues.unboxedType(settable) ?: return nodeOf(settable.type, typedFor(settable.type))
         val typed = typedFor(unboxed)
-        val place = HeldValues.Place(unboxed, settable.member, settable.member, typed != null, checkMapKey = true)
+        val nullable = KotlinArguments.nullableIn(KotlinArguments.seenAs(unboxed, kotlin))
+        val place = HeldValues.Place(
+            unboxed,
+            settable.member,
+            settable.member,
+            typed != null,
+            checkMapKey = true,
+            nullable,
+        )
         val ref = heldValues.refAt(place) { nodeOf(unboxed, typed) }
         return Node.Declared(settable.type, "an unboxed value class parameter", held = unboxed, ref = ref)
     }

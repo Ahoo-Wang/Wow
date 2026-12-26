@@ -73,7 +73,10 @@ class WiContentMark(val id: String) {
     var labels: Map<String, String?> = emptyMap()
 }
 
-/** A command with a custom deserializer whose write-only body property is omitted when empty. */
+/**
+ * The request of a service's route with a deserializer of its own, whose write-only property a body leaves out when
+ * empty. No command is read so: the build refuses one, whose schema it cannot hold against what reads it.
+ */
 @JsonDeserialize(using = WiCustomReaderDeserializer::class)
 class WiCustomReader(val id: String) {
     @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
@@ -179,7 +182,7 @@ class WriteOnlyInclusionTest {
     }
 
     @Test
-    fun `a command with a custom deserializer should not require a write-only property its body may omit`() {
+    fun `a service route request with a custom deserializer should not require a write-only property it may omit`() {
         val requiredness = Requiredness(WrittenModels())
         requiredness.required(fieldOf(WiCustomReader::class.java, "id")).assert().isTrue()
         requiredness.required(fieldOf(WiCustomReader::class.java, "pin")).assert().isFalse()

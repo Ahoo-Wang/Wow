@@ -72,23 +72,58 @@ internal object UnheldCollections {
             }.map { it.declaring to it.name }
         }.distinct()
 
-    /** The objects a state read from its JSON holds: not one a computed property gives, which is made anew. */
+    /**
+     * The objects a state read from its JSON holds, wrapped ones ([WrappedValues]) and the entries its any-setter takes
+     * among them (#11158): not one a computed property gives, which is made anew.
+     */
     private fun readBackOf(model: WrittenModel): Collection<Node.Object> {
         val held = Collections.newSetFromMap(IdentityHashMap<Node.Object, Boolean>())
-        fun walk(node: Node) {
-            when (node) {
-                is Node.Array -> walk(node.element)
-                is Node.Map -> walk(node.value)
-                is Node.Reference -> walk(node.content)
-                is Node.Union -> node.branches.forEach { walk(it.node) }
-                else -> {
-                    val owner = model.objectOf(node) ?: return
-                    if (held.add(owner)) owner.properties.filter { it.read != null }.forEach { walk(it.node) }
-                }
-            }
-        }
-        walk(model.root)
+        val wrapped = EnteredValues()
+        walkReadBack(model, model.root, null, held, wrapped)
         return held
+    }
+
+    private fun walkReadBack(
+        model: WrittenModel,
+        node: Node,
+        property: Node.Property?,
+        held: MutableSet<Node.Object>,
+        wrapped: EnteredValues,
+    ) {
+        when (node) {
+            is Node.Array -> walkReadBack(model, node.element, property, held, wrapped)
+            is Node.Map -> walkReadBack(model, node.value, property, held, wrapped)
+            is Node.Reference -> walkReadBack(model, node.content, property, held, wrapped)
+            is Node.Union -> node.branches.forEach { walkReadBack(model, it.node, property, held, wrapped) }
+            is Node.Declared -> walkReadBackDeclared(model, node, property, held, wrapped)
+            else -> walkReadBackObject(model, node, held, wrapped)
+        }
+    }
+
+    private fun walkReadBackDeclared(
+        model: WrittenModel,
+        node: Node.Declared,
+        property: Node.Property?,
+        held: MutableSet<Node.Object>,
+        wrapped: EnteredValues,
+    ) {
+        if (wrapped.enter(node) && WrappedValues.isReadBack(node, property)) {
+            WrappedValues.insideOf(model, node)?.let { walkReadBack(model, it, null, held, wrapped) }
+        }
+    }
+
+    private fun walkReadBackObject(
+        model: WrittenModel,
+        node: Node,
+        held: MutableSet<Node.Object>,
+        wrapped: EnteredValues,
+    ) {
+        val owner = model.objectOf(node) ?: return
+        if (!held.add(owner)) return
+        owner.properties.filter { it.read != null }.forEach { walkReadBack(model, it.node, it, held, wrapped) }
+        owner.anyGetterValue?.takeIf { owner.anySetter != null }
+            ?.let { WrappedValues.entryOf(model, it) }
+            ?.let { walkReadBack(model, it, null, held, wrapped) }
     }
 
     /** The failure of the vals [found]: each state's, the cause and the ways out. */

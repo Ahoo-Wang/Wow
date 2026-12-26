@@ -1,0 +1,255 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.manifest.tools
+
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.manifest.tools.ValueClassPayloads.ANY_OBJECT
+import me.ahoo.wow.manifest.tools.ValueClassPayloads.outcomeOf
+import me.ahoo.wow.manifest.tools.model.WrittenModels
+import me.ahoo.wow.manifest.tools.probe.UnheldEventMembers
+import me.ahoo.wow.manifest.tools.probe.UnheldStateMembers
+import me.ahoo.wow.manifest.tools.probe.WrittenModelRefusals
+import org.junit.jupiter.api.Test
+
+/**
+ * What Wow's JSON writes in the place of a value (a value class's, a `@JsonValue` class's) or as an any-getter's entry
+ * is checked as what is held directly is: for the members a snapshot or the log does not hold (#11158), and for what is
+ * written and not read back (#10531).
+ */
+class WrappedValuesTest {
+    /** The payload that holds a class at each place, the path of it there, and the class whose schema is declared. */
+    private class Place(val payload: Class<*>, val path: String, val wrapper: Class<*>? = null) {
+        val declared: Map<String, String> = wrapper?.let { mapOf(it.name to ANY_OBJECT) }.orEmpty()
+    }
+
+    /** What nothing reads back: the [text] of the refusal, at [at] below each of [places]. */
+    private class Hazard(val at: String, val text: String, val places: List<Place>)
+
+    private val hazards = listOf(
+        Hazard(
+            "",
+            "(${WvUnpaired::class.java.name}): declares @JsonAnyGetter without @JsonAnySetter",
+            unpaired,
+        ),
+        Hazard(
+            "",
+            "(${S4ObjectEnum::class.java.name}): enum written as JSON object",
+            listOf(
+                Place(WvEnumDirect::class.java, ".held"),
+                Place(WvEnumBoxed::class.java, ".box"),
+                Place(WvEnumValued::class.java, ".valued", WvEnumValue::class.java),
+                Place(WvEnumEntries::class.java, "{}"),
+            ),
+        ),
+        Hazard(
+            ".home",
+            "(${NuGetter::class.java.name}#home)",
+            listOf(
+                Place(WvNullDirect::class.java, ".held"),
+                Place(WvNullBoxed::class.java, ".box"),
+                Place(WvNullValued::class.java, ".valued", WvNullValue::class.java),
+                Place(WvNullEntries::class.java, "{}"),
+            ),
+        ),
+        Hazard(
+            "",
+            "(${S4DelegatingOnly::class.java.name}): written as a JSON object but read by a delegating",
+            listOf(
+                Place(WvTextMadeDirect::class.java, ".held"),
+                Place(WvTextMadeBoxed::class.java, ".box"),
+                Place(WvTextMadeValued::class.java, ".valued", WvTextMadeValue::class.java),
+                Place(WvTextMadeEntries::class.java, "{}"),
+            ),
+        ),
+        Hazard(
+            "",
+            "(${InLines.Line::class.java.name}): is an inner class",
+            listOf(
+                Place(WvInnerDirect::class.java, ".held"),
+                Place(WvInnerBoxed::class.java, ".box"),
+                Place(WvInnerValued::class.java, ".valued", WvInnerValue::class.java),
+                Place(WvInnerEntries::class.java, "{}"),
+            ),
+        ),
+        Hazard(
+            ".counts{key}",
+            "(${UnreadableJsonKey::class.java.name}): map key has no KeyDeserializer",
+            listOf(
+                Place(WvKeyedDirect::class.java, ".held"),
+                Place(WvKeyedBoxed::class.java, ".box"),
+                Place(WvKeyedValued::class.java, ".valued", WvKeyedValue::class.java),
+                Place(WvKeyedEntries::class.java, "{}"),
+            ),
+        ),
+    )
+
+    /** What [WrittenModelRefusals] alone stops with, for [type] as a state or an event, or as a [command]. */
+    private fun refusalOf(type: Class<*>, command: Boolean, declared: Set<String> = emptySet()): String? = runCatching {
+        WrittenModelRefusals.requireSupported(
+            all = emptyList(),
+            statesAndEvents = listOf(type).filterNot { command },
+            commands = listOf(type).filter { command },
+            declared = declared,
+            models = WrittenModels(),
+        )
+    }.exceptionOrNull()?.let { it.message.orEmpty() }
+
+    @Test
+    fun `what does not read back is refused at each of the four places, whatever schema is declared (#10531)`() {
+        hazards.forEach { hazard ->
+            hazard.places.forEach { place ->
+                listOf(false, true).forEach { command ->
+                    val at = "${place.payload.simpleName}, command: $command"
+                    listOf(emptySet<String>(), place.declared.keys + place.payload.name).forEach { declared ->
+                        refusalOf(place.payload, command, declared).assert().describedAs("$at, $declared declared")
+                            .isNotNull().contains("${place.payload.name}${place.path}${hazard.at} ${hazard.text}")
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `none of them builds in a state, an event or a command (#10531)`() {
+        val schemas = mapOf(S4ObjectEnum::class.java.name to ANY_OBJECT)
+        hazards.flatMap { it.places }.forEach { place ->
+            stored.forEach { payload ->
+                outcomeOf(place.payload, payload, place.declared + schemas).assert()
+                    .describedAs("${place.payload.simpleName} as $payload").isNotNull()
+            }
+        }
+    }
+
+    @Test
+    fun `a value that reads back builds at each of the four places`() {
+        parts.forEach { place ->
+            stored.forEach { payload ->
+                outcomeOf(place.payload, payload, place.declared).assert()
+                    .describedAs("${place.payload.simpleName} as $payload").isNull()
+            }
+        }
+    }
+
+    /** The members of [type] that [payload], a state or an [event], does not hold, by name, and why. */
+    private fun unheldOf(payload: Class<*>, type: Class<*>, event: Boolean): List<Pair<String, String>> {
+        val found = if (event) {
+            UnheldEventMembers.problems("e", payload, WrittenModels())
+        } else {
+            UnheldStateMembers.problems("s", payload, WrittenModels())
+        }
+        return found.filter { it.type == type }.map { it.name to it.why.name }
+    }
+
+    private fun assertUnheldAlike(type: Class<*>, member: String, places: List<Place>, event: Boolean) {
+        val direct = unheldOf(places.first().payload, type, event)
+        direct.map { it.first }.assert().describedAs("${type.simpleName} held directly").containsExactly(member)
+        places.drop(1).forEach { place ->
+            unheldOf(place.payload, type, event).assert().describedAs(place.payload.simpleName).isEqualTo(direct)
+        }
+    }
+
+    @Test
+    fun `a member no snapshot holds is found at each of the four places (#11158)`() {
+        assertUnheldAlike(WvReadOnly::class.java, "seen", readOnly, event = false)
+        assertUnheldAlike(WvIgnored::class.java, "attempts", ignored, event = false)
+        assertUnheldAlike(WvUnpaired::class.java, "extras", unpaired, event = false)
+        assertUnheldAlike(WvFilled::class.java, "refunded", filled, event = false)
+        assertUnheldAlike(WvReadOnly::class.java, "seen", readOnly.take(1) + deep, event = false)
+    }
+
+    @Test
+    fun `a member the log does not hold is found at each of the four places (#11158)`() {
+        assertUnheldAlike(WvReadOnly::class.java, "seen", readOnly, event = true)
+        assertUnheldAlike(WvIgnored::class.java, "attempts", ignored, event = true)
+        assertUnheldAlike(WvUnpaired::class.java, "extras", unpaired, event = true)
+        assertUnheldAlike(WvReadOnly::class.java, "seen", readOnly.take(1) + deep, event = true)
+    }
+
+    @Test
+    fun `a state or an event with such a member does not build, by the member's name (#11158)`() {
+        val members = mapOf(
+            "${WvReadOnly::class.java.name}#seen" to readOnly,
+            "${WvIgnored::class.java.name}#attempts" to ignored,
+        )
+        members.forEach { (member, places) ->
+            places.forEach { place ->
+                listOf(ValueClassPayload.STATE, ValueClassPayload.EVENT).forEach { payload ->
+                    outcomeOf(place.payload, payload, place.declared).assert()
+                        .describedAs("${place.payload.simpleName} as $payload").isNotNull().contains(member)
+                }
+            }
+        }
+        filled.forEach { place ->
+            outcomeOf(place.payload, ValueClassPayload.STATE, place.declared).assert()
+                .describedAs(place.payload.simpleName).isNotNull().contains("${WvFilled::class.java.name}#refunded")
+        }
+    }
+
+    @Test
+    fun `what is held only by a class with a reader of its own is that reader's to keep`() {
+        val type = WvOwnReadHeld::class.java
+        unheldOf(type, WvReadOnly::class.java, event = false).assert().isEmpty()
+        unheldOf(type, WvReadOnly::class.java, event = true).assert().isEmpty()
+        listOf(false, true).forEach { command -> refusalOf(type, command).assert().isNull() }
+    }
+
+    @Test
+    fun `a value that holds itself through a value class ends each walk`() {
+        val type = WvRecursive::class.java
+        UnheldStateMembers.problems("s", type, WrittenModels()).assert().isEmpty()
+        UnheldEventMembers.problems("e", type, WrittenModels()).assert().isEmpty()
+        listOf(false, true).forEach { command -> refusalOf(type, command).assert().isNull() }
+    }
+
+    private companion object {
+        val stored = listOf(ValueClassPayload.STATE, ValueClassPayload.EVENT, ValueClassPayload.COMMAND)
+
+        val parts = listOf(
+            Place(WvPartDirect::class.java, ".held"),
+            Place(WvPartBoxed::class.java, ".box"),
+            Place(WvPartValued::class.java, ".valued", WvPartValue::class.java),
+            Place(WvPartEntries::class.java, "{}"),
+        )
+
+        val readOnly = listOf(
+            Place(WvReadOnlyDirect::class.java, ".held"),
+            Place(WvReadOnlyBoxed::class.java, ".box"),
+            Place(WvReadOnlyValued::class.java, ".valued", WvReadOnlyValue::class.java),
+            Place(WvReadOnlyEntries::class.java, "{}"),
+        )
+
+        val deep = Place(WvReadOnlyDeep::class.java, ".all[]")
+
+        val ignored = listOf(
+            Place(WvIgnoredDirect::class.java, ".held"),
+            Place(WvIgnoredBoxed::class.java, ".box"),
+            Place(WvIgnoredValued::class.java, ".valued", WvIgnoredValue::class.java),
+            Place(WvIgnoredEntries::class.java, "{}"),
+        )
+
+        val unpaired = listOf(
+            Place(WvUnpairedDirect::class.java, ".held"),
+            Place(WvUnpairedBoxed::class.java, ".box"),
+            Place(WvUnpairedValued::class.java, ".valued", WvUnpairedValue::class.java),
+            Place(WvUnpairedEntries::class.java, "{}"),
+        )
+
+        val filled = listOf(
+            Place(WvFilledDirect::class.java, ".held"),
+            Place(WvFilledBoxed::class.java, ".box"),
+            Place(WvFilledValued::class.java, ".valued", WvFilledValue::class.java),
+            Place(WvFilledEntries::class.java, "{}"),
+        )
+    }
+}

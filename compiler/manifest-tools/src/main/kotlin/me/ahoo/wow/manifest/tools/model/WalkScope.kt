@@ -67,7 +67,8 @@ internal class WalkScope(val writer: JsonMapper, reader: JsonMapper) {
 
 /**
  * The object whose properties the walk is at: its [type], the properties Jackson's descriptions say the writer [writes]
- * and the reader [reads] of it, whether a [builder] reads it and whether no reader of its properties does ([unreadable]).
+ * and the reader [reads] of it, whether a [builder] reads it and whether no reader of its properties does
+ * ([unreadable]), and what its [kotlin] type says of its properties' ([KotlinHolder]).
  */
 internal class WalkedOwner(
     val type: JavaType,
@@ -75,6 +76,7 @@ internal class WalkedOwner(
     val reads: List<BeanPropertyDefinition>,
     val builder: Boolean,
     val unreadable: Boolean,
+    val kotlin: KotlinHolder,
     sentInclusions: () -> Map<String, JsonInclude.Value>,
 ) {
     /** The inclusion of each property a command's body holds, by its name, found when a property only read asks. */

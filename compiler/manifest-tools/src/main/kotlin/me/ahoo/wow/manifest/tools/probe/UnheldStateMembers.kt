@@ -32,13 +32,6 @@ import tools.jackson.databind.introspect.BeanPropertyDefinition
 import java.lang.reflect.Field
 import java.lang.reflect.Member
 import java.lang.reflect.Modifier
-import kotlin.reflect.KMutableProperty
-import kotlin.reflect.KMutableProperty1
-import kotlin.reflect.KVisibility
-import kotlin.reflect.full.declaredMemberProperties
-import kotlin.reflect.jvm.javaField
-import kotlin.reflect.jvm.javaGetter
-import kotlin.reflect.jvm.javaSetter
 import me.ahoo.wow.manifest.tools.model.WrittenNode as Node
 
 /**
@@ -50,9 +43,11 @@ import me.ahoo.wow.manifest.tools.model.WrittenNode as Node
  * Such a member is a Kotlin `var` with a backing field (a private one, a `lateinit` one, a `@JvmField` one, a delegated
  * one's delegate; not a property a subclass overrides) or a Java field neither static nor final, of the state's class
  * or of any object its JSON holds (a value object, an unwrapped member's class, a container's element, a polymorphic
- * value's branch: the state's model, [WrittenModel]). It is refused when it is itself explicitly ignored: an
- * `@JsonIgnore` on its field or one of its accessors (as Jackson's introspection reads it, a bundle or a mix-in
- * included), its name in the class's `@JsonIgnoreProperties`, or a `@JvmField @Transient` field; and when the model,
+ * value's branch, what a value class, a `@JsonValue` class or a converted value is written as, an any-getter's entry:
+ * the state's model, [WrittenModel], and what is written in its values' place, [ReachedObjects]). It is refused when it
+ * is itself explicitly ignored: an `@JsonIgnore` on its field or one of its accessors (as Jackson's introspection reads
+ * it, a bundle or a mix-in included), its name in the class's `@JsonIgnoreProperties`, or a `@JvmField @Transient`
+ * field; and when the model,
  * at the object's position, does not both write and read back any property Jackson makes of it (every definition its
  * field, getter or setter belongs to), as a snapshot round trip of an instance ([StateSnapshotProbe]) shows. Where
  * the build cannot decide by one (no instance of the class, or no value of the member's type, to probe), a transient
@@ -63,7 +58,8 @@ import me.ahoo.wow.manifest.tools.model.WrittenNode as Node
  * Not refused, since the build cannot tell which member they set: the members of an object whose class, at any level,
  * has a property Wow's JSON writes and reads back through a setter or a creator's parameter of no field of its own,
  * or whose any-setter reads back its any-getter's entries; an ignored member among them is a known miss. Not walked: a
- * class its reader reads whole (a delegating creator, a deserializer of its own).
+ * class its reader reads whole (a delegating creator, a deserializer of its own), nor what a wrapper so read, or read as
+ * another value, is written as.
  */
 internal object UnheldStateMembers {
     /** Why a member is not held: what Wow's JSON does with it. */
@@ -148,7 +144,7 @@ internal object UnheldStateMembers {
         val reading = StateJson.mapper._deserializationContext()
         // The classes whose members a probe was asked of: told to [warn] where it could not round-trip one.
         val probed = LinkedHashSet<JavaType>()
-        val found = model.objects.filter { it.readsProperties && !isPlatform(it.type.rawClass) }
+        val found = ReachedObjects.readBackIn(model).filter { it.readsProperties && !isPlatform(it.type.rawClass) }
             .flatMap { owner -> unheld(writing, reading, owner, partly) { probed += owner.type } }
         probed.forEach { type -> UnprobedClasses.reasonOf(type)?.let { warn(UnprobedClasses.warning(type, it)) } }
         return found
@@ -197,7 +193,7 @@ internal object UnheldStateMembers {
         val read = owner.properties.filter { it.read != null }.mapTo(HashSet()) { it.internalName }
         // An any-setter reads back what an any-getter writes, from members the build cannot tell.
         val entriesHeld = owner.open?.anyGetter != null && owner.anySetter != null
-        val members = assignableOf(type)
+        val members = AssignableMembers.of(type)
         // A setter or a creator's parameter of no field of its own anywhere in the object's class may set any member.
         val bridging = isBridging(writes, reads, written, read, members)
         val classIgnoredNames = attempt {
@@ -219,8 +215,8 @@ internal object UnheldStateMembers {
             val holderWhy = holderUnheldWhy(owner, wireNames, names.any { it in written })
             when {
                 held -> heldProperties.filter { it.internalName in names }.let { properties ->
-                    if (properties.any(::isPartiallyHeld)) onProbed()
-                    partialHoldWhy(member, properties, bridged = false)?.let { member to it }
+                    if (properties.any(PartialHolds::isPartiallyHeld)) onProbed()
+                    PartialHolds.whyLost(member.roundTripSlot, properties, bridged = false)?.let { member to it }
                 }
                 unpairedAnyGetter -> member to Why.UNREAD
                 // [UnwrittenReads]' to refuse, or a value a written property's setter sets again, or a back reference.
@@ -301,7 +297,7 @@ internal object UnheldStateMembers {
             StateSnapshotProbe.roundTrips(it)
         }
         val why = when (roundTrip) {
-            true -> partialHoldWhy(member, heldProperties, bridged = true)
+            true -> PartialHolds.whyLost(member.roundTripSlot, heldProperties, bridged = true)
             false -> whyRoundTripLost(ignoredType, excluded, isWritten, explicitlyIgnored, member.transientField)
             null -> whyStaticallyUnheld(
                 hasBridge,
@@ -382,67 +378,6 @@ internal object UnheldStateMembers {
             .introspectClassAnnotations(reading.constructType(valueType))
         reading.annotationIntrospector.isIgnorableType(reading.config, annotated)
     } == true
-
-    /** Whether [property] is written or read for some values only, which the round-trip probe checks. */
-    internal fun isPartiallyHeld(property: Node.Property): Boolean =
-        property.suppressed !in UNSUPPRESSED || property.contentSuppressed !in UNSUPPRESSED ||
-            property.nullHandling != Node.NullHandling.SET || property.contentNullHandling != Node.NullHandling.SET
-
-    private val UNSUPPRESSED = setOf(Node.Suppressed.NEVER, Node.Suppressed.CUSTOM)
-
-    private fun partialHoldWhy(
-        member: Assignable,
-        properties: List<Node.Property>,
-        bridged: Boolean,
-    ): Why? = partialHoldWhy(member.roundTripSlot, properties, bridged)
-
-    /**
-     * Checks whether a held or bridged member loses values omitted by `@JsonInclude` (value or content) or
-     * skipped/replaced by `@JsonSetter(nulls / contentNulls = SKIP / AS_EMPTY)` when round-tripped through
-     * [StateJson.mapper] (#9212, #9291, #9320, #10175).
-     */
-    internal fun partialHoldWhy(
-        slot: StateRoundTripProbe.Slot?,
-        properties: List<Node.Property>,
-        bridged: Boolean,
-    ): Why? {
-        if (slot == null) return null
-        val suppressedModes = properties.asSequence()
-            .map { it.suppressed }
-            .filter { it != Node.Suppressed.NEVER && it != Node.Suppressed.CUSTOM }
-            .distinct()
-        if (suppressedModes.any { StateRoundTripProbe.losesSuppressed(slot, it) }) {
-            return Why.PARTIAL_INCLUDE
-        }
-        val contentSuppressedModes = properties.asSequence()
-            .map { it.contentSuppressed }
-            .filter { it != Node.Suppressed.NEVER && it != Node.Suppressed.CUSTOM }
-            .distinct()
-        if (contentSuppressedModes.any {
-                StateRoundTripProbe.losesContentSuppressed(slot, it, fallbackWhenUninstantiable = !bridged)
-            }
-        ) {
-            return Why.PARTIAL_INCLUDE
-        }
-        val nullModes = properties.asSequence()
-            .map { it.nullHandling }
-            .filter { it != Node.NullHandling.SET }
-            .distinct()
-        if (nullModes.any { StateRoundTripProbe.losesNull(slot, it, fallbackWhenUninstantiable = !bridged) }) {
-            return Why.NULLS_HANDLING
-        }
-        val contentNullModes = properties.asSequence()
-            .map { it.contentNullHandling }
-            .filter { it != Node.NullHandling.SET }
-            .distinct()
-        if (contentNullModes.any {
-                StateRoundTripProbe.losesContentNull(slot, it, fallbackWhenUninstantiable = !bridged)
-            }
-        ) {
-            return Why.NULLS_HANDLING
-        }
-        return null
-    }
 
     /**
      * The Java members of the class Jackson's introspection finds an ignoral marker on (`@JsonIgnore`, in a bundle or a
@@ -526,72 +461,6 @@ internal object UnheldStateMembers {
             it.internalName in writtenNames && it.internalName in read && fieldless(it) &&
                 (attempt { it.setter } != null || it.constructorParameters.hasNext())
         }
-    }
-
-    /** A member a sourcing function can assign: [accessors] are its field, getter and setter. */
-    private class Assignable(
-        val declaring: Class<*>,
-        val name: String,
-        val valueType: Class<*>,
-        val accessors: List<Member>,
-        val transientField: Boolean = false,
-        val snapshotSlot: StateSnapshotProbe.Slot? = null,
-        val roundTripSlot: StateRoundTripProbe.Slot? = null,
-    )
-
-    /**
-     * [ownerType]'s members assignable after construction, its own and its supertypes', each level read as it is
-     * written with type parameters resolved against [ownerType]. A Kotlin property a subclass overrides is not one:
-     * its accessors dispatch to the override, so nothing assigns its field.
-     */
-    private fun assignableOf(ownerType: JavaType): List<Assignable> {
-        val overridden = HashSet<String>()
-        return generateSequence(ownerType.rawClass) { it.superclass }.takeWhile { !isPlatform(it) }.flatMap { level ->
-            if (level.isAnnotationPresent(Metadata::class.java)) {
-                val own = kotlinAssignable(ownerType, level, overridden).toList()
-                overridden += level.kotlin.declaredMemberProperties.map { it.name }
-                own.asSequence()
-            } else {
-                javaAssignable(ownerType, level)
-            }
-        }.toList()
-    }
-
-    private fun kotlinAssignable(ownerType: JavaType, level: Class<*>, overridden: Set<String>): Sequence<Assignable> {
-        val levelBindings = StateSnapshotProbe.bindingsOf(ownerType, level)
-        return level.kotlin.declaredMemberProperties.asSequence()
-            .filterIsInstance<KMutableProperty<*>>()
-            .filter { it.visibility == KVisibility.PRIVATE || it.name !in overridden }
-            .mapNotNull { property ->
-                val field = attempt { property.javaField } ?: return@mapNotNull null
-                val getter = attempt { property.javaGetter }
-                val accessors = listOfNotNull(field, getter, attempt { property.javaSetter })
-                // A `@JvmField` property has no getter; `@Transient` makes its field transient.
-                val jvmFieldTransient = getter == null && Modifier.isTransient(field.modifiers)
-                val valueType = StateSnapshotProbe.resolveKType(property.returnType, levelBindings)?.rawClass
-                    ?: field.type
-                val mutableProperty = property as? KMutableProperty1<*, *>
-                val snapshotSlot = mutableProperty?.let { StateSnapshotProbe.kotlinSlot(ownerType, level, it, field) }
-                val roundTripSlot = mutableProperty?.let { StateRoundTripProbe.kotlinSlot(ownerType, level, it, field) }
-                Assignable(level, property.name, valueType, accessors, jvmFieldTransient, snapshotSlot, roundTripSlot)
-            }
-    }
-
-    private fun javaAssignable(ownerType: JavaType, level: Class<*>): Sequence<Assignable> {
-        val levelBindings = StateSnapshotProbe.bindingsOf(ownerType, level)
-        return level.declaredFields.asSequence()
-            .filter { !it.isSynthetic && !Modifier.isStatic(it.modifiers) && !Modifier.isFinal(it.modifiers) }
-            .map {
-                val valueType = StateJson.mapper.typeFactory.resolveMemberType(it.genericType, levelBindings).rawClass
-                Assignable(
-                    level,
-                    it.name,
-                    valueType,
-                    listOf(it),
-                    snapshotSlot = StateSnapshotProbe.javaSlot(ownerType, level, it),
-                    roundTripSlot = StateRoundTripProbe.javaSlot(ownerType, level, it),
-                )
-            }
     }
 
     internal fun isPlatform(type: Class<*>): Boolean = WrittenShapes.UNWALKED_PACKAGES.any { type.name.startsWith(it) }

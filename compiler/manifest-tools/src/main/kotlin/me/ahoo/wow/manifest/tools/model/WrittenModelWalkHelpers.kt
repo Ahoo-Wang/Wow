@@ -285,25 +285,29 @@ private const val BEAN_REF_HASH_MULTIPLIER = 31
 /**
  * Lookup key for bean references: identity equality on [serializer] and contextual [deserializer], structural
  * equality on [type] and [readType], so one class held at two positions with different holder-level read ignorals
- * (such as `allowGetters = true`) gets two distinct objects even when Jackson reuses its serializer (#9195).
+ * (such as `allowGetters = true`) gets two distinct objects even when Jackson reuses its serializer (#9195). So does one
+ * whose Kotlin type arguments take null at one of them alone, [nullable] being where ([KotlinArguments.nullableIn]).
  */
 internal class BeanRefKey(
     val serializer: ValueSerializer<*>,
     val deserializer: ValueDeserializer<*>?,
     val type: JavaType,
-    val readType: JavaType
+    val readType: JavaType,
+    val nullable: Set<String>,
 ) {
     override fun equals(other: Any?): Boolean = other is BeanRefKey &&
         serializer === other.serializer &&
         deserializer === other.deserializer &&
         type == other.type &&
-        readType == other.readType
+        readType == other.readType &&
+        nullable == other.nullable
 
     override fun hashCode(): Int {
         var result = System.identityHashCode(serializer)
         result = BEAN_REF_HASH_MULTIPLIER * result + System.identityHashCode(deserializer)
         result = BEAN_REF_HASH_MULTIPLIER * result + type.hashCode()
         result = BEAN_REF_HASH_MULTIPLIER * result + readType.hashCode()
+        result = BEAN_REF_HASH_MULTIPLIER * result + nullable.hashCode()
         return result
     }
 }

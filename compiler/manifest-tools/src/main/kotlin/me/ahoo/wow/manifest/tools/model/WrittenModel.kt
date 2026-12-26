@@ -32,10 +32,12 @@ import kotlin.reflect.KType
  * A bean is one [WrittenNode.Object] in [objects] for each serializer the writer builds of it: the same class is
  * written otherwise where a property's `@JsonIgnoreProperties`, `@JsonIncludeProperties` or `@JsonFormat` gives it
  * a serializer of its own, so a position holds a [WrittenNode.Bean] of the object met there, and a recursive type ends
- * on the object it is already in. The model decides nothing: a shape whose verdict is refused, or a serializer no row
- * classes, is reported where it stands ([WrittenNode.Object.shapes], [WrittenNode.Property.shapes],
- * [WrittenNode.Unknown]), and each user decides what to do with it. A user reads what an object writes in its own
- * place through [writtenOf], never by unwrapping a property itself.
+ * on the object it is already in. A generic class is an object for each way its Kotlin type arguments take null
+ * (`Box<Home>`, `Box<Home?>`), which its [JavaType] does not tell ([KotlinArguments]). The model decides nothing: a
+ * shape whose verdict is refused, or a serializer no row classes, is reported where it stands
+ * ([WrittenNode.Object.shapes], [WrittenNode.Property.shapes], [WrittenNode.Unknown]), and each user decides what to do
+ * with it. A user reads what an object writes in its own place through [writtenOf], never by unwrapping a property
+ * itself.
  *
  * What a node refers to by an index, the walk that made the model has, which goes on for a value that is no place of
  * the model's own ([WrittenNode.Later]) when that is first asked for ([laterAt]).
@@ -321,10 +323,17 @@ internal sealed interface WrittenNode {
     enum class Suppressed { NEVER, NULL, ABSENT, EMPTY, DEFAULT, CUSTOM }
 
     /**
-     * An unwrapped property's [prefix] and [suffix], as `@JsonUnwrapped` gives them, and whether its value may be null
-     * ([takesNull]), of which Jackson writes no name.
+     * An unwrapped property's [prefix] and [suffix], as `@JsonUnwrapped` gives them, and whether its value may be null,
+     * of which Jackson writes no name: as the class that declares it says ([takesNull], a type parameter's taken as
+     * never null), and as the object it is of holds it ([mayHoldNull]), with what a subclass or a holder gives that type
+     * parameter (`Base<Home?>`, #10549).
      */
-    data class Unwrapping(val prefix: String, val suffix: String, val takesNull: Boolean)
+    data class Unwrapping(
+        val prefix: String,
+        val suffix: String,
+        val takesNull: Boolean,
+        val mayHoldNull: Boolean = takesNull,
+    )
 
     /**
      * What an object writes beside its properties: its any-getter's entries, which take the place of the property

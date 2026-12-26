@@ -27,6 +27,7 @@ import tools.jackson.databind.ser.BeanPropertyWriter
 import tools.jackson.databind.ser.VirtualBeanPropertyWriter
 import tools.jackson.databind.ser.bean.BeanSerializerBase
 import java.lang.reflect.Method
+import kotlin.reflect.KType
 import me.ahoo.wow.manifest.tools.model.WrittenNode as Node
 
 /**
@@ -38,7 +39,10 @@ internal class WrittenObjectWalk(private val scope: WalkScope, private val walk:
     private val properties = WrittenPropertyWalk(scope, walk)
     private val objects = mutableListOf<Node.Object?>()
 
-    /** Each object's index, by serializer identity, contextual deserializer identity, written type, and read target type. */
+    /**
+     * Each object's index, by serializer identity, contextual deserializer identity, written type, read target type, and
+     * where the type's Kotlin arguments take null.
+     */
     private val refs = HashMap<BeanRefKey, Int>()
 
     /** How many objects the walk has met. */
@@ -47,22 +51,24 @@ internal class WrittenObjectWalk(private val scope: WalkScope, private val walk:
     /** The object of the index [ref], once walked. */
     fun objectAt(ref: Int): Node.Object = checkNotNull(objects[ref])
 
-    /** The object [serializer] writes of a value of [type] at [property], read there at [readProperty]. */
+    /** The object [serializer] writes of a value of [type], [kotlin]'s, at [property], read there at [readProperty]. */
     fun beanOf(
         type: JavaType,
         serializer: BeanSerializerBase,
         property: BeanProperty?,
         holder: JavaType?,
         readProperty: BeanProperty?,
+        kotlin: KType?,
     ): Node {
         val readType = readTargetOf(type, property, holder)
         val deserializer = scope.lookups.readerOf(readType, readProperty)
-        val key = BeanRefKey(serializer, deserializer, type, readType)
+        val seen = KotlinArguments.seenAs(type, kotlin)
+        val key = BeanRefKey(serializer, deserializer, type, readType, KotlinArguments.nullableIn(seen))
         refs[key]?.let { return Node.Bean(type, it) }
         val ref = objects.size
         objects += null
         refs[key] = ref
-        objects[ref] = objectOf(type, readType, serializer, deserializer, property, readProperty)
+        objects[ref] = objectOf(type, readType, serializer, deserializer, property, readProperty, seen)
         return Node.Bean(type, ref)
     }
 
@@ -79,6 +85,7 @@ internal class WrittenObjectWalk(private val scope: WalkScope, private val walk:
         rawDeserializer: ValueDeserializer<*>?,
         property: BeanProperty?,
         readProperty: BeanProperty?,
+        kotlin: KType?,
     ): Node.Object {
         val deserializer = rawDeserializer as? BeanDeserializerBase
         val holderReadIgnored = holderReadIgnoredOf(reading, readProperty)
@@ -89,6 +96,7 @@ internal class WrittenObjectWalk(private val scope: WalkScope, private val walk:
             reads = attempt { reading.introspectBeanDescription(readType).findProperties() }.orEmpty(),
             builder = deserializer is BuilderBasedDeserializer,
             unreadable = deserializer == null,
+            kotlin = KotlinHolder(type.rawClass, kotlin),
         ) { sentInclusionsOf(type) }
         // A bean serializer holds its writers as bean property writers, whatever its iterator's type says.
         val writers = serializer.properties().asSequence().filterIsInstance<BeanPropertyWriter>().toList()
@@ -113,7 +121,7 @@ internal class WrittenObjectWalk(private val scope: WalkScope, private val walk:
             holderWriteIgnoredOf(scope.config, scope.introspector, property),
             holderIncluded,
             convertedFrom(rawDeserializer),
-            anyGetterValue = anyGetter?.let { anyGetterValueOf(type) },
+            anyGetterValue = anyGetter?.let { anyGetterValueOf(owner) },
             anySetterValue = anySetter?.let { anySetterValueOf(it, readType) },
             appendedTypes = appended.associate { it.name to it.type },
         )
@@ -149,10 +157,14 @@ internal class WrittenObjectWalk(private val scope: WalkScope, private val walk:
     private fun sentInclusionsOf(type: JavaType): Map<String, JsonInclude.Value> =
         scope.lookups.built(clearWriterOnException = false) { CommandBodyJson.inclusions(type) }.orEmpty()
 
-    /** A value of the map the any-getter of [type] gives; null where its type says none. */
-    private fun anyGetterValueOf(type: JavaType): Node.Later? =
-        attempt { scope.writing.introspectBeanDescription(type).findAnyGetter()?.type?.contentType }
-            ?.let { walk.laterOf(it) }
+    /** A value of the map the any-getter of [owner] gives; null where its type says none. */
+    private fun anyGetterValueOf(owner: WalkedOwner): Node.Later? {
+        val getter = attempt { scope.writing.introspectBeanDescription(owner.type).findAnyGetter() } ?: return null
+        val given = attempt { getter.type } ?: return null
+        val value = given.contentType ?: return null
+        val kotlin = KotlinArguments.contentOf(given, owner.kotlin.typeOf(listOf(getter)))
+        return walk.laterOf(value, kotlin = kotlin)
+    }
 
     /**
      * A value the any-setter of [reader] takes, the class read as [readType] or that class's builder: a method's last

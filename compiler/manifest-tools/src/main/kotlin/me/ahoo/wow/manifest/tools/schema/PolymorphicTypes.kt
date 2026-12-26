@@ -283,12 +283,6 @@ internal object PolymorphicTypes {
         }
     }
 
-    /**
-     * The subtypes Wow's JSON writes a value of [type] as, that a walk of what it writes visits ([WrittenPlaces]): a
-     * Kotlin or Java sealed type's subclasses, and those its `@JsonSubTypes` lists.
-     */
-    fun subtypesOf(type: Class<*>): List<Class<*>> = TypeIds.subtypesOf(type)
-
     /** Why no schema can describe what Wow's JSON writes of [type]; null when one can, or it has no type id. */
     fun problemOf(type: Class<*>): String? {
         val owner = idOwnerOf(type) ?: return null
