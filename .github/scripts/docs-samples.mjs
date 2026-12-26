@@ -3,10 +3,16 @@
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { trackedFiles } from './docs-layout.mjs';
+import {
+  isLiveSamplePath,
+  jsonMember,
+  requiredProtocolSamples,
+  sqlSection,
+} from './docs-frozen-samples.mjs';
 
 // Holds the code samples of the documentation to the sources they show, so a
 // sample compiles and its tests pass, or this check fails. A fenced block that
@@ -51,6 +57,11 @@ const WHOLE_FILE = new Set(['kotlin', 'kt', 'java']);
 const MARKER = /^\s*(?:\/\/|#|<!--)\s*(end)?region\b\s*([\w.-]*)/;
 const LICENSE_HEADER = /^\/\*[\s\S]*?\*\/\n+/;
 
+const PROTOCOL_PAGES = [
+  'documentation/docs/en/reference/protocols.md',
+  'documentation/docs/zh/reference/protocols.md',
+];
+
 /** The fenced blocks of a page: `{ line, info, body, sample }`, sample the comment before it, if any. */
 export function blocks(text) {
   const lines = text.split('\n');
@@ -93,7 +104,7 @@ const dedent = lines => {
   return lines.map(line => line.slice(Number.isFinite(indent) ? indent : 0));
 };
 
-/** The text a sample shows: the file without its license header, or one region; undefined if there is none. */
+/** The text a sample shows: the file without its license header, one region, one SQL `-- ==` section, or one JSON dot-path member; undefined if there is none. */
 export function sampleText(source, region) {
   const lines = source.replace(LICENSE_HEADER, '').split('\n');
   if (!region) {
@@ -106,21 +117,106 @@ export function sampleText(source, region) {
     const marker = MARKER.exec(line);
     return marker && !marker[1] && marker[2] === region;
   });
-  if (start < 0) return undefined;
-  // Its own endregion: regions nest.
-  let depth = 0;
-  let end = lines.length;
-  for (let i = start + 1; i < lines.length; i++) {
-    const marker = MARKER.exec(lines[i]);
-    if (!marker) continue;
-    if (!marker[1]) depth++;
-    else if (depth-- === 0) {
-      end = i;
-      break;
+  if (start >= 0) {
+    // Its own endregion: regions nest.
+    let depth = 0;
+    let end = lines.length;
+    for (let i = start + 1; i < lines.length; i++) {
+      const marker = MARKER.exec(lines[i]);
+      if (!marker) continue;
+      if (!marker[1]) depth++;
+      else if (depth-- === 0) {
+        end = i;
+        break;
+      }
+    }
+    const body = lines.slice(start + 1, end).filter(line => !MARKER.test(line));
+    return dedent(body).join('\n').trimEnd();
+  }
+  return sqlSection(lines, region) ?? jsonMember(source, region);
+}
+
+/** Rewrites every `<!-- sample: path[#region] -->` fenced block in `text` from its live file under `root`. */
+export function syncSamples(
+  text,
+  root = ROOT,
+  { expandEmptyLive = true } = {},
+) {
+  const lines = text.split('\n');
+  const out = [];
+  let sample;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const comment = SAMPLE.exec(line);
+    if (comment) {
+      sample = comment[1];
+      out.push(line);
+      continue;
+    }
+    const fence = FENCE.exec(line);
+    if (fence) {
+      const end = lines.findIndex(
+        (candidate, j) =>
+          j > i &&
+          candidate.startsWith(fence[1]) &&
+          candidate.trim() === fence[1],
+      );
+      const close = end < 0 ? lines.length : end;
+      out.push(line);
+      const bodyLines = lines.slice(i + 1, close);
+      const currentBody = bodyLines.join('\n');
+      let replacement;
+      if (sample && sample !== 'fragment' && sample !== '9.x') {
+        const [path, region] = sample.split('#');
+        if (
+          expandEmptyLive ||
+          currentBody.trim() !== '' ||
+          !isLiveSamplePath(path)
+        ) {
+          const file = join(root, path);
+          if (existsSync(file)) {
+            replacement = sampleText(readFileSync(file, 'utf8'), region);
+          }
+        }
+      }
+      if (replacement !== undefined) {
+        out.push(replacement);
+      } else {
+        for (const bodyLine of bodyLines) out.push(bodyLine);
+      }
+      if (end >= 0) out.push(lines[close]);
+      sample = undefined;
+      i = close;
+      continue;
+    }
+    if (line.trim() !== '') sample = undefined;
+    out.push(line);
+  }
+  return out.join('\n');
+}
+
+/** Ensures both EN and ZH protocols reference pages include every message envelope and stored log frozen sample. */
+export function protocolSampleProblems(root = ROOT) {
+  const required = requiredProtocolSamples(root);
+  const problems = [];
+  for (const page of PROTOCOL_PAGES) {
+    const file = join(root, page);
+    if (!existsSync(file)) {
+      problems.push(`${page}: missing protocols reference page`);
+      continue;
+    }
+    const included = new Set(
+      blocks(readFileSync(file, 'utf8'))
+        .map(block => block.sample?.path)
+        .filter(Boolean),
+    );
+    for (const sample of required) {
+      if (!included.has(sample)) {
+        problems.push(`${page}: missing sample ${sample}`);
+      }
     }
   }
-  const body = lines.slice(start + 1, end).filter(line => !MARKER.test(line));
-  return dedent(body).join('\n').trimEnd();
+  return problems;
 }
 
 /** The names the ABI dumps declare: a predicate over imported names. */
@@ -214,6 +310,12 @@ export function sampleProblems(page, text, root = ROOT, declared) {
     const expected = sampleText(readFileSync(file, 'utf8'), region);
     if (expected === undefined) {
       problems.push(`${where}: ${path} has no region ${region}`);
+    } else if (
+      block.body.trim() === '' &&
+      page.startsWith('documentation/docs/') &&
+      isLiveSamplePath(path)
+    ) {
+      // Live frozen/protocol samples have no second copy in Markdown; VitePress fills them from disk.
     } else if (block.body.trimEnd() !== expected) {
       problems.push(
         `${where}: the sample differs from ${block.sample.path}; copy the source into the page`,
@@ -328,17 +430,38 @@ if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
+  const write = process.argv.includes('--write');
   const pages = trackedFiles().filter(isSampled);
+  if (write) {
+    let written = 0;
+    for (const page of pages) {
+      const file = join(ROOT, page);
+      const before = readFileSync(file, 'utf8');
+      const after = syncSamples(before, ROOT, {
+        expandEmptyLive: !page.startsWith('documentation/docs/'),
+      });
+      if (after !== before) {
+        writeFileSync(file, after, 'utf8');
+        console.log(`Updated ${page}`);
+        written++;
+      }
+    }
+    console.log(`Synced ${written} documentation page(s)`);
+    process.exit(0);
+  }
   const known = knownArtifacts();
-  const problems = pages.flatMap(page => {
-    const text = readFileSync(join(ROOT, page), 'utf8');
-    return [
-      ...sampleProblems(page, text),
-      ...(page.startsWith('skills/')
-        ? artifactProblems(page, text, known)
-        : []),
-    ];
-  });
+  const problems = [
+    ...pages.flatMap(page => {
+      const text = readFileSync(join(ROOT, page), 'utf8');
+      return [
+        ...sampleProblems(page, text),
+        ...(page.startsWith('skills/')
+          ? artifactProblems(page, text, known)
+          : []),
+      ];
+    }),
+    ...protocolSampleProblems(ROOT),
+  ];
   for (const problem of problems) console.error(problem);
   if (problems.length > 0) process.exit(1);
   console.log(

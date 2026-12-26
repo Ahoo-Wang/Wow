@@ -201,7 +201,7 @@ The tail of partition 3 of shop has waited at sequence 1041, which no open block
 
 | 集合 | 保存 |
 | --- | --- |
-| `wow_log__<context>__<aggregate>` | 一个聚合类型的日志，每条已提交的流一个文档、没有流占用的序号的占位，以及请求的作废记录（见下文） |
+| `wow_log__<context>__<aggregate>` | 一个聚合类型的日志，每条已提交的流一个文档、没有流占用的序号的占位，以及请求的作废记录（见下文）；完整文档与索引格式见[日志的存储格式](../reference/protocols#stored-log-mongodb) |
 | `wow_log_partition__<context>` | 上下文日志的每个分区一个计数器文档：已分出的序号，以及尚未封口的段 |
 | `wow_log_aggregate` | 每个上下文的日志有哪些聚合集合 |
 | `wow_snapshot__<context>__<aggregate>` | 每个聚合一个文档：它最新的快照，`_id` 为 `{t: 租户, a: 聚合 ID}` |

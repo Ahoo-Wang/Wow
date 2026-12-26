@@ -17,9 +17,11 @@ import {
   artifactProblems,
   isSampled,
   knownArtifacts,
+  protocolSampleProblems,
   publishedArtifacts,
   sampleProblems,
   sampleText,
+  syncSamples,
 } from './docs-samples.mjs';
 
 const root = mkdtempSync(join(tmpdir(), 'docs-samples-'));
@@ -340,5 +342,230 @@ test('a Skill names an artifact 10.x does not publish only as 9.x', () => {
       known,
     ).length,
     1,
+  );
+});
+
+test('a SQL section sample extracts between -- == markers without the markers', () => {
+  const sql = page(
+    '-- == wow_format ==',
+    'CREATE TABLE wow_format (v int);',
+    '',
+    '-- == event_log_aggregate ==',
+    'CREATE TABLE "wow_log__shop__order" (',
+    '    partition integer NOT NULL',
+    ');',
+    '',
+    '-- == snapshot ==',
+    'CREATE TABLE snap (id text);',
+  );
+  assert.equal(
+    sampleText(sql, 'event_log_aggregate'),
+    'CREATE TABLE "wow_log__shop__order" (\n    partition integer NOT NULL\n);',
+  );
+  assert.equal(sampleText(sql, 'missing_section'), undefined);
+});
+
+test('a JSON dot-path sample preserves exact decimal scales and formats cleanly', () => {
+  const json = `{
+  "log_stream_write" : {
+    "amount" : 19.50,
+    "empty_obj" : { },
+    "empty_arr" : [ ],
+    "nested" : {
+      "items" : [ {
+        "k" : "v"
+      } ]
+    }
+  }
+}`;
+  assert.equal(
+    sampleText(json, 'log_stream_write'),
+    page(
+      '{',
+      '  "amount": 19.50,',
+      '  "empty_obj": {},',
+      '  "empty_arr": [],',
+      '  "nested": {',
+      '    "items": [',
+      '      {',
+      '        "k": "v"',
+      '      }',
+      '    ]',
+      '  }',
+      '}',
+    ),
+  );
+  assert.equal(
+    sampleText(json, 'log_stream_write.nested.items'),
+    page('[', '  {', '    "k": "v"', '  }', ']'),
+  );
+  assert.equal(sampleText(json, 'log_stream_write.missing'), undefined);
+});
+
+test('syncSamples rewrites drifted sample blocks from their live sources and leaves fragments alone', () => {
+  const md = page(
+    '<!-- sample: src/Account.kt#open -->',
+    '',
+    '```kotlin',
+    'stale()',
+    '```',
+    '',
+    '<!-- sample: fragment -->',
+    '```kotlin',
+    'keep()',
+    '```',
+  );
+  assert.equal(
+    syncSamples(md, root),
+    page(
+      '<!-- sample: src/Account.kt#open -->',
+      '',
+      '```kotlin',
+      'fun open() {',
+      '    state = OPEN',
+      '}',
+      '```',
+      '',
+      '<!-- sample: fragment -->',
+      '```kotlin',
+      'keep()',
+      '```',
+    ),
+  );
+});
+
+test('empty fenced blocks are allowed only for resolvable live frozen/protocol samples on site pages', () => {
+  const fake = mkdtempSync(join(tmpdir(), 'docs-live-empty-'));
+  mkdirSync(join(fake, 'backends/mongo/src/test/resources/frozen'), {
+    recursive: true,
+  });
+  writeFileSync(
+    join(fake, 'backends/mongo/src/test/resources/frozen/mongo-documents.json'),
+    '{\n  "log_stream" : { "amount" : 19.50 }\n}\n',
+  );
+  const validLive = page(
+    '<!-- sample: backends/mongo/src/test/resources/frozen/mongo-documents.json#log_stream -->',
+    '',
+    '```json',
+    '```',
+  );
+  assert.deepEqual(
+    sampleProblems(
+      'documentation/docs/en/reference/protocols.md',
+      validLive,
+      fake,
+    ),
+    [],
+  );
+  // Outside documentation/docs/ (e.g. README or Skills), empty live fences are not expanded by VitePress and must fail.
+  assert.match(
+    sampleProblems('README.md', validLive, fake)[0],
+    /the sample differs from backends\/mongo\/src\/test\/resources\/frozen\/mongo-documents\.json#log_stream/,
+  );
+  assert.match(
+    sampleProblems('skills/wow-develop/SKILL.md', validLive, fake)[0],
+    /the sample differs from backends\/mongo\/src\/test\/resources\/frozen\/mongo-documents\.json#log_stream/,
+  );
+  // `--write` mode (`expandEmptyLive: false`) keeps empty live fences empty; VitePress expands them.
+  assert.equal(
+    syncSamples(validLive, fake, { expandEmptyLive: false }),
+    validLive,
+  );
+  assert.ok(syncSamples(validLive, fake).includes('"amount": 19.50'));
+  // Missing selector still fails even with an empty fence.
+  const missingRegion = page(
+    '<!-- sample: backends/mongo/src/test/resources/frozen/mongo-documents.json#log_missing -->',
+    '```json',
+    '```',
+  );
+  assert.match(
+    sampleProblems(
+      'documentation/docs/en/reference/protocols.md',
+      missingRegion,
+      fake,
+    )[0],
+    /has no region log_missing/,
+  );
+  // Non-live Kotlin sample with an empty fence still fails even on a site page.
+  const emptyKotlin = page(
+    '<!-- sample: src/Account.kt#open -->',
+    '```kotlin',
+    '```',
+  );
+  assert.match(
+    sampleProblems(
+      'documentation/docs/en/guide/aggregates.md',
+      emptyKotlin,
+      root,
+    )[0],
+    /the sample differs from src\/Account\.kt#open/,
+  );
+});
+
+test('protocolSampleProblems dynamically discovers new log samples and fails when protocols.md omits them', () => {
+  const fake = mkdtempSync(join(tmpdir(), 'docs-proto-'));
+  mkdirSync(join(fake, 'core/runtime/src/test/resources/protocols'), {
+    recursive: true,
+  });
+  mkdirSync(join(fake, 'backends/postgres/src/test/resources/frozen'), {
+    recursive: true,
+  });
+  mkdirSync(join(fake, 'backends/mongo/src/test/resources/frozen'), {
+    recursive: true,
+  });
+  mkdirSync(join(fake, 'documentation/docs/en/reference'), { recursive: true });
+  mkdirSync(join(fake, 'documentation/docs/zh/reference'), { recursive: true });
+  writeFileSync(
+    join(fake, 'core/runtime/src/test/resources/protocols/state-event.json'),
+    '{}\n',
+  );
+  writeFileSync(
+    join(fake, 'backends/postgres/src/test/resources/frozen/postgres-ddl.sql'),
+    '-- == event_log_aggregate ==\nCREATE TABLE t();\n-- == event_log_registry_and_partitions ==\nCREATE TABLE r();\n',
+  );
+  writeFileSync(
+    join(fake, 'backends/mongo/src/test/resources/frozen/mongo-documents.json'),
+    '{\n  "log_counter" : {},\n  "log_stream" : {},\n  "log_extra" : {}\n}\n',
+  );
+  writeFileSync(
+    join(fake, 'documentation/docs/en/reference/protocols.md'),
+    '<!-- sample: core/runtime/src/test/resources/protocols/state-event.json -->\n```json\n{}\n```\n',
+  );
+  writeFileSync(
+    join(fake, 'documentation/docs/zh/reference/protocols.md'),
+    '# empty\n',
+  );
+  const problems = protocolSampleProblems(fake);
+  assert.ok(
+    problems.some(p =>
+      p.includes(
+        'documentation/docs/en/reference/protocols.md: missing sample backends/postgres/src/test/resources/frozen/postgres-ddl.sql#event_log_aggregate',
+      ),
+    ),
+    problems.join('\n'),
+  );
+  assert.ok(
+    problems.some(p =>
+      p.includes(
+        'documentation/docs/en/reference/protocols.md: missing sample backends/mongo/src/test/resources/frozen/mongo-documents.json#log_extra',
+      ),
+    ),
+    problems.join('\n'),
+  );
+  assert.ok(
+    !problems.some(
+      p =>
+        p.includes('#log_counter') ||
+        p.includes('#event_log_registry_and_partitions'),
+    ),
+    problems.join('\n'),
+  );
+  assert.ok(
+    problems.some(p =>
+      p.includes(
+        'documentation/docs/zh/reference/protocols.md: missing sample core/runtime/src/test/resources/protocols/state-event.json',
+      ),
+    ),
+    problems.join('\n'),
   );
 });

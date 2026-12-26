@@ -37,6 +37,15 @@ tasks.withType<Test>().configureEach {
     val root = rootDir
     inputs.files(rootProject.fileTree("documentation/docs") { include("*/reference/protocols.md") })
         .withPropertyName("protocolsReference").withPathSensitivity(PathSensitivity.RELATIVE).ignoreEmptyDirectories()
+    inputs.files(
+        rootProject.files(
+            "core/spi/src/test/resources/protocols/partitioner-golden.json",
+            "backends/postgres/src/test/resources/frozen/postgres-ddl.sql",
+            "backends/postgres/src/test/resources/frozen/postgres-rows.json",
+            "backends/mongo/src/test/resources/frozen/mongo-documents.json",
+            "backends/mongo/src/test/resources/frozen/mongo-indexes.json",
+        ),
+    ).withPropertyName("protocolFrozenSamples").withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.file(rootProject.file("gradle.properties"))
         .withPropertyName("projectVersion").withPathSensitivity(PathSensitivity.NONE)
     systemProperty("wow-test.repository.root", root.path)

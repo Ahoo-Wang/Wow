@@ -21,6 +21,7 @@ import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.decide.Rejection
 import me.ahoo.wow.api.decide.RequestFacts
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.ErrorInfo
@@ -101,6 +102,25 @@ class ProtocolSamplesTest {
             operator = operator,
         )
         check("state-event", EnvelopeCodec.message(record).value)
+    }
+
+    @Test
+    fun `a rejection's published state event`() {
+        val rejection = Rejection("bank.account.insufficient-balance", "The balance is 20.", mapOf("balance" to 20))
+        val record = StateEventRecord(
+            ref = ref,
+            version = 3,
+            commandId = "c-3",
+            requestId = "r-3",
+            commandType = "bank.account.Withdraw",
+            commitTime = 1760950801000,
+            events = listOf(StateEventPayload("bank.account.WithdrawalRefused", 1, tree("""{"amount":150}"""))),
+            state = PublishedState(3, FINGERPRINT, tree("""{"owner":"Alice","balance":20}""")),
+            scope = Scope("u-42"),
+            headers = mapOf(RequestFacts.APP_ID to "teller-app") + EventStreamRecord.rejectionHeaders(rejection),
+            operator = operator,
+        )
+        check("rejection-state-event", EnvelopeCodec.message(record).value)
     }
 
     @Test
@@ -189,7 +209,7 @@ class ProtocolSamplesTest {
                         missing += "$page: missing section #$anchor for ${spec.type.simpleName}"
                         emptySet()
                     } else {
-                        codeTokensOf(text)
+                        codeTokensOf(text, root)
                     }
                 }.toSet()
                 if (spec.sections.any { it !in sections }) continue
@@ -231,6 +251,58 @@ class ProtocolSamplesTest {
         missing.assert().describedAs(missing.joinToString("\n")).isEmpty()
     }
 
+    @Test
+    fun `every EventStreamRecord system header constant should appear in the Event stream headers row in both languages`() {
+        val root = File(requireNotNull(System.getProperty(ROOT)) { "System property $ROOT is not set." })
+        val headers = EventStreamRecord::class.java.declaredFields
+            .filter { Modifier.isStatic(it.modifiers) && Modifier.isFinal(it.modifiers) && it.type == String::class.java }
+            .map { it.get(null) as String }
+            .filter { it.startsWith("wow.") && !it.endsWith(".") } + "wow.migrate.owner"
+        headers.assert().isNotEmpty()
+        val missing = mutableListOf<String>()
+        for (language in LANGUAGES) {
+            val page = "documentation/docs/$language/reference/protocols.md"
+            val section = requireNotNull(sectionsOf(File(root, page).readText())["event-stream"]) {
+                "$page: missing #event-stream"
+            }
+            val row = section.lineSequence().firstOrNull { it.startsWith("| `headers` |") }
+            if (row == null) {
+                missing += "$page (#event-stream): missing row '| `headers` |'"
+                continue
+            }
+            val spans = INLINE_CODE.findAll(row).map { it.groupValues[1] }.toSet()
+            for (header in headers) {
+                if (header !in spans) {
+                    missing += "$page (#event-stream, headers row): missing `$header`"
+                }
+            }
+        }
+        missing.assert().describedAs(missing.joinToString("\n")).isEmpty()
+    }
+
+    @Test
+    fun `every protocol envelope and stored log sample should appear in the protocols page in both languages`() {
+        val root = File(requireNotNull(System.getProperty(ROOT)) { "System property $ROOT is not set." })
+        val expected = (
+            SAMPLES.listFiles().orEmpty()
+                .filter { it.isFile && it.name.endsWith(".json") }
+                .map { "core/runtime/src/test/resources/protocols/${it.name}" } +
+                requiredStoredLogSamples(root)
+            ).sorted()
+        expected.assert().isNotEmpty()
+        val missing = mutableListOf<String>()
+        for (language in LANGUAGES) {
+            val page = "documentation/docs/$language/reference/protocols.md"
+            val included = SAMPLE_COMMENT.findAll(File(root, page).readText()).map { it.groupValues[1] }.toSet()
+            for (sample in expected) {
+                if (sample !in included) {
+                    missing += "$page: missing <!-- sample: $sample -->"
+                }
+            }
+        }
+        missing.assert().describedAs(missing.joinToString("\n")).isEmpty()
+    }
+
     private fun check(name: String, bytes: ByteArray) {
         val actual = pretty(WowJson.mapper.readTree(bytes)) + "\n"
         val file = File(SAMPLES, "$name.json")
@@ -252,6 +324,35 @@ class ProtocolSamplesTest {
         const val UPDATE = "WOW_UPDATE_PROTOCOL_SAMPLES"
         val LANGUAGES = listOf("en", "zh")
         val HEADER_ROW_LABELS = mapOf("en" to "Headers", "zh" to "头")
+        val SAMPLE_COMMENT = Regex("""^<!-- sample: (\S+) -->[ \t]*$""", RegexOption.MULTILINE)
+        val SQL_SECTION = Regex("""^-- == ([\w.-]+) ==[ \t]*$""")
+        const val PARTITIONER_GOLDEN = "core/spi/src/test/resources/protocols/partitioner-golden.json"
+        const val PG_DDL = "backends/postgres/src/test/resources/frozen/postgres-ddl.sql"
+        const val PG_ROWS = "backends/postgres/src/test/resources/frozen/postgres-rows.json"
+        const val MONGO_DOCS = "backends/mongo/src/test/resources/frozen/mongo-documents.json"
+        const val MONGO_INDEXES = "backends/mongo/src/test/resources/frozen/mongo-indexes.json"
+        val EXCLUDED_LOG_SAMPLES = setOf(
+            "$PG_DDL#event_log_registry_and_partitions",
+            "$MONGO_DOCS#log_counter",
+        )
+
+        /** Discovers all stored-log frozen samples dynamically so new `log_*`/`event_log*` entries cannot be missed. */
+        fun requiredStoredLogSamples(root: File): List<String> {
+            val pgDdlSections = File(root, PG_DDL).readLines()
+                .mapNotNull { SQL_SECTION.matchEntire(it)?.groupValues?.get(1) }
+                .filter { it.startsWith("event_log") }
+                .map { "$PG_DDL#$it" }
+            val pgRowKeys = WowJson.mapper.readTree(File(root, PG_ROWS)).propertyNames()
+                .filter { it.startsWith("log_") }
+                .map { "$PG_ROWS#$it" }
+            val mongoDocKeys = WowJson.mapper.readTree(File(root, MONGO_DOCS)).propertyNames()
+                .filter { it.startsWith("log_") }
+                .map { "$MONGO_DOCS#$it" }
+            val mongoIndex = listOf("$MONGO_INDEXES#indexes.event_log")
+                .filter { WowJson.mapper.readTree(File(root, MONGO_INDEXES)).path("indexes").has("event_log") }
+            return (listOf(PARTITIONER_GOLDEN) + pgDdlSections + pgRowKeys + mongoDocKeys + mongoIndex)
+                .filterNot { it in EXCLUDED_LOG_SAMPLES }
+        }
         val HEADING_ANCHOR = Regex("""\{#([a-z0-9-]+)\}\s*$""")
         val INLINE_CODE = Regex("""`([^`]+)`""")
         val IDENTIFIER = Regex("""[A-Za-z][A-Za-z0-9_-]*""")
@@ -344,39 +445,57 @@ class ProtocolSamplesTest {
             return sections.mapValues { it.value.toString() }
         }
 
-        /** Field names written as code in [section]: inline code spans, `{…}` forms, and JSON example keys. */
-        fun codeTokensOf(section: String): Set<String> {
+        /**
+         * Field names written as code in [section]: inline code spans, `{…}` forms, and JSON example keys
+         * (expanding live empty fences from [root]).
+         */
+        fun codeTokensOf(section: String, root: File): Set<String> {
             val tokens = hashSetOf<String>()
             var inJson = false
             var inFence = false
+            var pendingSample: String? = null
             for (line in section.lineSequence()) {
                 val trimmed = line.trimStart()
                 if (trimmed.startsWith("```")) {
-                    if (!inFence) {
-                        inFence = true
-                        inJson = trimmed.removePrefix("```").trim().startsWith("json")
-                    } else {
-                        inFence = false
-                        inJson = false
-                    }
+                    inFence = !inFence
+                    inJson = inFence && trimmed.removePrefix("```").trim().startsWith("json")
+                    if (inJson) addSampleJsonKeys(pendingSample, root, tokens)
+                    pendingSample = null
                     continue
                 }
                 if (inFence) {
-                    if (inJson) {
-                        JSON_KEY.findAll(line).forEach { tokens += it.groupValues[1] }
-                    }
+                    if (inJson) addJsonKeys(line, tokens)
                     continue
                 }
-                for (match in INLINE_CODE.findAll(line)) {
-                    val code = match.groupValues[1].trim()
-                    if (code.startsWith("{") && code.endsWith("}")) {
-                        IDENTIFIER.findAll(code).forEach { tokens += it.value }
-                    } else {
-                        tokens += code
-                    }
+                val sampleMatch = SAMPLE_COMMENT.matchEntire(trimmed)
+                if (sampleMatch != null) {
+                    pendingSample = sampleMatch.groupValues[1]
+                    continue
                 }
+                if (trimmed.isNotEmpty()) pendingSample = null
+                addInlineTokens(line, tokens)
             }
             return tokens
+        }
+
+        private fun addSampleJsonKeys(sample: String?, root: File, tokens: MutableSet<String>) {
+            val file = sample?.substringBefore('#')?.let { File(root, it) } ?: return
+            if (file.isFile) addJsonKeys(file.readText(), tokens)
+        }
+
+        private fun addJsonKeys(text: String, tokens: MutableSet<String>) {
+            JSON_KEY.findAll(text).forEach { tokens += it.groupValues[1] }
+        }
+
+        private fun addInlineTokens(line: String, tokens: MutableSet<String>) {
+            for (match in INLINE_CODE.findAll(line)) {
+                val code = match.groupValues[1].trim()
+                if (code.startsWith("{") && code.endsWith("}")) {
+                    IDENTIFIER.findAll(code).forEach { tokens += it.value }
+                } else {
+                    tokens += code
+                }
+            }
         }
 
         /** A state schema fingerprint as the kernel computes it: the first 16 hex characters of a SHA-256. */

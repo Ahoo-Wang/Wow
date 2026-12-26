@@ -72,13 +72,83 @@ The event stream is the fact: the events one command produced, committed by one 
 | `accessVersion` | The version `access` is of: this commit's own when it was committed with them, a later commit's once that one changed them. Every copy of the attributes, in the log, an index of the streams or a sink's table, keeps the one of the later version; null with `access`. |
 | `accessEpoch` | The claim epoch of the access walk under which `access` was written (`0` before any claim). Among two stamps of the same `accessVersion`, the higher epoch stands. |
 | `causation` | The chain the command belongs to, if a saga sent it. |
-| `headers` | The request facts admission recorded, such as `app_id`. |
+| `headers` | The request facts admission recorded, such as `app_id`, together with Wow's own stream headers: `wow.rejection.code`, `wow.rejection.message`, and `wow.rejection.extensions` (a JSON object, absent when empty) on a rejection that carried events so a reader tells it from an accepted command; `wow.commit.written-at` (epoch milliseconds in decimal) when a creation declared `@OccurredAt` or when `migrate-data` imported the commit from 9.x, in which case `commitTime` is the declared or 9.x time and `wow.commit.written-at` is when it was written; `wow.transformed-from`, `wow.transformed-from-id` (absent when the original request named no aggregate id), and `wow.transformed-assigned` (`"true"` when admission chose the id) when a command transformer rewrote the request; and `wow.migrate.owner` when `migrate-data` filled a missing owner from 9.x. |
 | `operator` | Whose name the commit is recorded under; null for an anonymous caller. |
 | `keyChanges` | The [reserved keys](../guide/unique-keys) this commit took and gave up; null when it changed none. Only the log keeps them, as `key_changes`, one JSON text `{"hold", "reserved": [{"namespace", "digest", "system"}], "released": […]}`: the id of the hold the commit reserved its keys by, left out when it reserved none, and each key [by its digest](../guide/unique-keys#what-is-stored-of-a-key); an empty list, and a `system` that is false, are left out. No query and no published record shows them. |
 
 Beside the facts, a log entry has a **position**, its sequence number within its partition, and may have **transport data**: the wait context of an open wait, and trace context.
 
 Transport data has one form wherever it goes, the JSON object `{wait, trace}` the envelope and the cluster channel embed; an absent wait and an empty trace are left out. A log stores it as the bytes the node wrote and gives them back unchanged, without reading them, so a field a newer version adds needs no change to any backend.
+
+## Stored log format {#stored-log-format}
+
+Each log backend stores one aggregate type's streams in its own table or collection (`wow_log__<context>__<aggregate>`). The samples below are read directly from the frozen files that the backend shape tests verify; fields not already named in [Event stream](#event-stream) are listed beneath each backend.
+
+### PostgreSQL {#stored-log-postgresql}
+
+Table definition (`CREATE TABLE`):
+
+<!-- sample: backends/postgres/src/test/resources/frozen/postgres-ddl.sql#event_log_aggregate -->
+
+```sql
+```
+
+One committed stream row (the column values bound on write; `partition` and `sequence` are assigned by the append statement, `headers` and `key_changes` are stored as JSON text, `events` and `access` as `jsonb`, and `transport` as raw UTF-8 `bytea` bytes):
+
+<!-- sample: backends/postgres/src/test/resources/frozen/postgres-rows.json#log_stream_write -->
+
+```json
+```
+
+Columns and constraints beyond the logical event stream:
+
+- **`partition`, `sequence`**: the log entry's position — `partition` is the aggregate's log partition (`-1` for a void row that reserves only `request_id` with `NULL` facts), and `sequence` is its monotonic sequence within that partition (the `PRIMARY KEY`).
+- **`tenant_id`, `aggregate_id`**: the flattened `ref` columns (the aggregate type comes from the table name); `(tenant_id, aggregate_id, version)` is the unique `version_key` and `(tenant_id, request_id)` is the unique `request_key`.
+- **`owner_id`, `space_id`**: the flattened `scope` columns.
+- **`correlation_id`, `causation_id`**: the flattened `causation` columns.
+- **`operator_id`, `operator_tenant_id`, `operator_acted_elsewhere`**: the flattened `operator` columns.
+- **`access_as_of_epoch`**: the stored column name for `accessEpoch`.
+- **`events`, `headers`, `key_changes`, `transport`, `access`**: `events` and `access` are `jsonb`, `headers` and `key_changes` are JSON `text`, and `transport` is opaque UTF-8 JSON `bytea`.
+- **`...__shape` `CHECK` constraint**: enforces that every row is either a void (`partition = -1` with all seven required fact columns `NULL`) or a stream (`partition >= 0` with `aggregate_id`, `version`, `command_id`, `command_type`, `commit_time`, `events`, and `headers` non-null); optional columns (`owner_id`, `space_id`, `correlation_id`, `causation_id`, `key_changes`, `transport`, `operator_*`, `access`, `access_version`, and `access_as_of_epoch`) may be `NULL`.
+
+### MongoDB {#stored-log-mongodb}
+
+One committed stream document (Canonical Extended JSON; shows the pre-insert template with `sequence: 0`, before insert assigns `sequence >= 1` and `_id`):
+
+<!-- sample: backends/mongo/src/test/resources/frozen/mongo-documents.json#log_stream -->
+
+```json
+```
+
+One request-void document (reserves `(partition, tenant_id, request_id)` without taking a sequence or aggregate version):
+
+<!-- sample: backends/mongo/src/test/resources/frozen/mongo-documents.json#log_void -->
+
+```json
+```
+
+Collection indexes (`shard_key` is created only when Wow shards the collection on a sharded cluster; replica sets create only `version_key` and `request_key`):
+
+<!-- sample: backends/mongo/src/test/resources/frozen/mongo-indexes.json#indexes.event_log -->
+
+```json
+```
+
+Fields and indexes beyond the logical event stream:
+
+- **`_id`**: packed 64-bit integer `(partition << 51) | sequence` assigned at insert time from `partition` and `sequence` (not repeated in the pre-insert template above).
+- **`partition`, `sequence`**: the aggregate's log partition and monotonic sequence within that partition (allocated in 256-sequence blocks from `wow_log_partition__<context>`).
+- **Omitted optional fields**: unlike PostgreSQL columns, MongoDB omits optional fields that have no value rather than storing `null` (inside `access`, empty `owner` and `space` are omitted while declared attributes keep explicit `null` or `[]`).
+- **`tenant_id`, `aggregate_id`**: the flattened `ref` fields (the aggregate type comes from the collection name).
+- **`owner_id`, `space_id`**: the flattened `scope` fields.
+- **`causation`, `operator`**: embedded BSON documents using snake_case (`correlation_id`, `causation_id`; `id`, `tenant_id`, `acted_elsewhere`).
+- **`events`**: embedded BSON array of `{name, revision, body}` where decimals and integers beyond signed 64-bit (`Long`, scale 0) use BSON `Decimal128` (`$numberDecimal`) to preserve exact values and scale.
+- **`headers`, `key_changes`**: `headers` is an embedded BSON document of string key-value pairs; `key_changes` is a JSON string.
+- **`access_key`**: store-internal tenant-prefixed lookup keys derived from `access` (`<tenantLength>:<tenant><value>`, prefixed with `L` for integers and `B` for booleans) backing sparse per-attribute `access_<name>` indexes; never read back into the record.
+- **`access_as_of_epoch`**: the stored field name for `accessEpoch`.
+- **`transport`**: BSON `Binary` (`subType: "00"`) holding the opaque UTF-8 JSON bytes of `{wait, trace}`.
+- **`void`, `gap`, `gap_to`, `gap_node`**: non-stream entries in the same collection — a request void holds only `{partition, tenant_id, request_id, void: true}`; a gap placeholder fills unused sequences so tails never stall on holes, carrying `_id`, `partition`, `sequence`, `gap` (`"failed"`, `"unknown"`, `"closed"`, or `"sealed"`), and `gap_node` (the node that wrote the placeholder, present on every gap placeholder), plus `gap_to` on `closed` placeholders (the last sequence of a multi-sequence range), with no `version` or `request_id`.
+- **`version_key`, `request_key`, `shard_key`**: `version_key` (`{partition, aggregate_id, tenant_id, version}`, unique where `version` exists) covers streams only; `request_key` (`{partition, tenant_id, request_id}`, unique where `request_id` exists) covers both streams and voids so a voided request can never commit; neither covers gap placeholders. `shard_key` (`{partition: 1, _id: 1}`) is created only when Wow shards the collection on a sharded cluster (`wow.mongo.sharding: auto` with `ddl: auto`) to support the `{partition: 1}` shard key ([Sharded clusters](../operate/mongodb#sharded-clusters)).
 
 ## State event
 
@@ -121,65 +191,16 @@ A published state event:
 <!-- sample: core/runtime/src/test/resources/protocols/state-event.json -->
 
 ```json
-{
-  "format": 1,
-  "kind": "state-event",
-  "id": "bank.account/t1/alice@2",
-  "type": "bank.account",
-  "payload": {
-    "ref": {
-      "type": {
-        "context": "bank",
-        "name": "account"
-      },
-      "tenantId": "t1",
-      "id": "alice"
-    },
-    "version": 2,
-    "commandId": "c-2",
-    "requestId": "r-2",
-    "commandType": "bank.account.Deposit",
-    "commitTime": 1760950800000,
-    "events": [
-      {
-        "name": "bank.account.Deposited",
-        "revision": 1,
-        "body": {
-          "amount": 100
-        }
-      }
-    ],
-    "state": {
-      "version": 2,
-      "schemaFingerprint": "43bfa906ccc015f9",
-      "state": {
-        "owner": "Alice",
-        "balance": 100
-      }
-    },
-    "scope": {
-      "ownerId": "u-42",
-      "spaceId": null
-    },
-    "deleted": false,
-    "access": null,
-    "accessVersion": null,
-    "accessEpoch": 0,
-    "causation": null,
-    "headers": {
-      "app_id": "teller-app"
-    },
-    "operator": {
-      "id": "u-42",
-      "tenantId": "t1",
-      "actedElsewhere": false
-    }
-  },
-  "transport": null
-}
 ```
 
 An event's body and the state are embedded JSON objects, not escaped strings, so a consumer reads values by path.
+
+A rejection that carries events (`reject(code, message, events)`) commits and publishes the same structure, with its rejection recorded in `headers` under `wow.rejection.*` so consumers tell it from an accepted command:
+
+<!-- sample: core/runtime/src/test/resources/protocols/rejection-state-event.json -->
+
+```json
+```
 
 ## Commands on a topic
 
@@ -206,86 +227,13 @@ The topic's partition is the one the target context's log assigns to `ref`, so t
 <!-- sample: core/runtime/src/test/resources/protocols/command.json -->
 
 ```json
-{
-  "format": 1,
-  "kind": "command",
-  "id": "c-3",
-  "type": "bank.account.Withdraw",
-  "payload": {
-    "type": "bank.account.Withdraw",
-    "id": "c-3",
-    "requestId": "wow:b3281c3c-75c1-38a4-8549-5990c7fa0812",
-    "ref": {
-      "type": {
-        "context": "bank",
-        "name": "account"
-      },
-      "tenantId": "t1",
-      "id": "alice"
-    },
-    "body": {
-      "amount": 30
-    },
-    "expectedVersion": null,
-    "scope": {
-      "ownerId": null,
-      "spaceId": null
-    },
-    "headers": {},
-    "causation": {
-      "correlationId": "c-1",
-      "causationId": "bank.transfer/t1/tr-9@1"
-    },
-    "operator": {
-      "id": "u-42",
-      "tenantId": "t1",
-      "actedElsewhere": false
-    },
-    "replyTo": {
-      "context": "bank",
-      "subscription": "TransferSaga.onRequested",
-      "ref": {
-        "type": {
-          "context": "bank",
-          "name": "transfer"
-        },
-        "tenantId": "t1",
-        "id": "tr-9"
-      },
-      "version": 1,
-      "committed": false
-    },
-    "caller": null,
-    "actingTenant": null,
-    "target": null,
-    "relayed": false,
-    "assigned": false
-  },
-  "transport": {
-    "wait": {
-      "waitId": "w-7",
-      "origin": {
-        "node": "bank-1",
-        "service": "bank-service"
-      },
-      "remaining": [
-        {
-          "stage": "handled",
-          "context": "bank",
-          "subscription": "wow.snapshot"
-        }
-      ],
-      "deadline": 1760950810000
-    }
-  }
-}
 ```
 
 The wait context names only the service and node id the command came from (`origin`: `service` and `node`, never an internal `host:port` address), the hops still to reach and the absolute deadline. When a signalling node delivers a signal, it resolves `(service, node)` to an internal `host:port` address on its own side — from its live lease memberships within the same service, or from peer discovery (`wow-node` metadata when available, else `GET /wow/internal/members` on a seed of the origin service) across services — and checks that the resolved address is a host and a port (a DNS name, an IPv4 literal or an IPv6 literal in brackets, and a port from 1 to 65535, with no path, query, fragment, user info or scheme) before dialling. When an origin cannot be resolved or resolves to no valid host and port, the signal is dropped cleanly and the waiter ends at its deadline.
 
 ## Receipts
 
-The target of a cross-context command writes a receipt to the sending context's receipts topic before it acknowledges the command. A receipt is keyed by the reference of the commit the saga handled, so the receipts of one saga aggregate stay in order, and its `id` is the command's. A rejection writes nothing to the log, so a target that stops after the receipt, before its checkpoint passes the command, reads the command again and sends its receipt again, with the same `id`; the aggregate's next command on the topic waited for that checkpoint, so the command is decided again on the state it was rejected on, unless a commit reached the aggregate another way meanwhile (a request at the port for a type not routed through the topic, a command derived in process, a forward from another node), which nothing holds: it is then decided on the state it finds.
+The target of a cross-context command writes a receipt to the sending context's receipts topic before it acknowledges the command. A receipt is keyed by the reference of the commit the saga handled, so the receipts of one saga aggregate stay in order, and its `id` is the command's. A rejection without events writes nothing to the log, so a target that stops after the receipt, before its checkpoint passes the command, reads the command again and sends its receipt again, with the same `id`; the aggregate's next command on the topic waited for that checkpoint, so the command is decided again on the state it was rejected on, unless a commit reached the aggregate another way meanwhile (a request at the port for a type not routed through the topic, a command derived in process, a forward from another node), which nothing holds: it is then decided on the state it finds. A rejection that carries events commits them to the log before sending the receipt ([Reject with events](../guide/rejections#reject-with-events)), so a replay after a crash finds the request id already committed and answers with the recorded rejection.
 
 | Receipt | Payload |
 | --- | --- |
@@ -299,59 +247,6 @@ A receipt is not signed. What names its subject comes from the command's record 
 <!-- sample: core/runtime/src/test/resources/protocols/command-receipt.json -->
 
 ```json
-{
-  "format": 1,
-  "kind": "command-receipt",
-  "id": "c-3",
-  "type": "bank.account.Withdraw",
-  "payload": {
-    "commandId": "c-3",
-    "commandType": "bank.account.Withdraw",
-    "ref": {
-      "type": {
-        "context": "bank",
-        "name": "account"
-      },
-      "tenantId": "t1",
-      "id": "alice"
-    },
-    "error": {
-      "code": "bank.account.insufficient-balance",
-      "message": "The balance is 20.",
-      "violations": [],
-      "extensions": {}
-    },
-    "causation": {
-      "correlationId": "c-1",
-      "causationId": "bank.transfer/t1/tr-9@1"
-    },
-    "executionId": {
-      "context": "bank",
-      "subscription": "TransferSaga.onRequested",
-      "ref": {
-        "type": {
-          "context": "bank",
-          "name": "transfer"
-        },
-        "tenantId": "t1",
-        "id": "tr-9"
-      },
-      "version": 1
-    },
-    "operator": {
-      "id": "u-42",
-      "tenantId": "t1",
-      "actedElsewhere": false
-    },
-    "scope": {
-      "ownerId": "u-42",
-      "spaceId": null
-    },
-    "headers": {},
-    "version": 4
-  },
-  "transport": null
-}
 ```
 
 ## Command result
@@ -398,45 +293,6 @@ A hop that completes sends a signal straight to the internal port of the node th
 <!-- sample: core/runtime/src/test/resources/protocols/wait-signal.json -->
 
 ```json
-{
-  "format": 1,
-  "waitId": "w-7",
-  "result": {
-    "format": 1,
-    "commandId": "c-2",
-    "requestId": "r-2",
-    "correlationId": "c-2",
-    "ref": {
-      "type": {
-        "context": "bank",
-        "name": "account"
-      },
-      "tenantId": "t1",
-      "id": "alice"
-    },
-    "hop": {
-      "stage": "handled",
-      "context": "bank",
-      "subscription": "wow.snapshot"
-    },
-    "function": {
-      "kind": "system",
-      "context": "bank",
-      "processor": "wow",
-      "name": "snapshot"
-    },
-    "status": "succeeded",
-    "version": 2,
-    "duplicate": false,
-    "error": null,
-    "results": {},
-    "derived": [],
-    "signalTime": 1760950800042,
-    "transformedFrom": null,
-    "chainEnded": false,
-    "pending": []
-  }
-}
 ```
 
 A node may send several signals to one node as a JSON array of them. The receiving node deduplicates a signal by its wait id, its hop, its command and the function that produced its result (its context and subscription). A rejection at `ACCEPTED`, which a command topic's reader gives a command it refuses before any aggregate decides it, is no copy of the `ACCEPTED` the wait reached: it ends the wait. The node answers 400 to a body that is not signals, or holds a signal of a format it does not read, and 413 to one larger than its internal port takes (`spring.http.codecs.max-in-memory-size`): the sender sends a batch refused as malformed again one signal a request, and one refused as too large by halves, so that a signal the node cannot take costs only itself.
@@ -504,286 +360,6 @@ Non-JVM implementations (such as Rust, Go or TypeScript backends and producers) 
 <!-- sample: core/spi/src/test/resources/protocols/partitioner-golden.json -->
 
 ```json
-{
-  "slots": 4096,
-  "fnv1a64": {
-    "offsetBasis": "0xcbf29ce484222325",
-    "prime": "0x100000001b3"
-  },
-  "fmix64": {
-    "shift": 33,
-    "mul1": "0xff51afd7ed558ccd",
-    "mul2": "0xc4ceb9fe1a85ec53"
-  },
-  "raw": [
-    {
-      "text": "",
-      "fnv1a64": "0xcbf29ce484222325",
-      "mixed": "0xefd01f60ba992926",
-      "slot": 2342
-    },
-    {
-      "text": "a",
-      "fnv1a64": "0xaf63dc4c8601ec8c",
-      "mixed": "0x82a2a958a9bece5b",
-      "slot": 3675
-    },
-    {
-      "text": "foobar",
-      "fnv1a64": "0x85944171f73967e8",
-      "mixed": "0x2c22194922d1672b",
-      "slot": 1835
-    },
-    {
-      "text": "example.cart//id-1",
-      "fnv1a64": "0xe7bca5c568bf6ac2",
-      "mixed": "0x35a109321e04e2fb",
-      "slot": 763
-    }
-  ],
-  "aggregates": [
-    {
-      "context": "example",
-      "aggregate": "cart",
-      "tenant": "tenant",
-      "id": "id-1",
-      "key": "example.cart/tenant/id-1",
-      "fnv1a64": "0x122c4afdb049964a",
-      "mixed": "0x94f3d1e6861f2146",
-      "slot": 326,
-      "p2": 0,
-      "p8": 6,
-      "p32": 6,
-      "p64": 6
-    },
-    {
-      "context": "example",
-      "aggregate": "cart",
-      "tenant": "(0)",
-      "id": "id-1",
-      "key": "example.cart/(0)/id-1",
-      "fnv1a64": "0x289c94d0553c790f",
-      "mixed": "0xe68a3c07bde91e0a",
-      "slot": 3594,
-      "p2": 0,
-      "p8": 2,
-      "p32": 10,
-      "p64": 10
-    },
-    {
-      "context": "example",
-      "aggregate": "cart",
-      "tenant": "a/b",
-      "id": "c",
-      "key": "example.cart/a/b/c",
-      "fnv1a64": "0x4ec56e178ea5f164",
-      "mixed": "0xdd0dda8d0ef75f05",
-      "slot": 3845,
-      "p2": 1,
-      "p8": 5,
-      "p32": 5,
-      "p64": 5
-    },
-    {
-      "context": "example",
-      "aggregate": "cart",
-      "tenant": "a",
-      "id": "b/c",
-      "key": "example.cart/a/b/c",
-      "fnv1a64": "0x4ec56e178ea5f164",
-      "mixed": "0xdd0dda8d0ef75f05",
-      "slot": 3845,
-      "p2": 1,
-      "p8": 5,
-      "p32": 5,
-      "p64": 5
-    },
-    {
-      "context": "example",
-      "aggregate": "cart",
-      "tenant": "t",
-      "id": "50%",
-      "key": "example.cart/t/50%",
-      "fnv1a64": "0x132af664d9eb7263",
-      "mixed": "0x435135f5355ca39c",
-      "slot": 924,
-      "p2": 0,
-      "p8": 4,
-      "p32": 28,
-      "p64": 28
-    },
-    {
-      "context": "c",
-      "aggregate": "a",
-      "tenant": "t",
-      "id": "a",
-      "key": "c.a/t/a",
-      "fnv1a64": "0x75dcd9efe7acd8b8",
-      "mixed": "0x8fc00521779e0de9",
-      "slot": 3561,
-      "p2": 1,
-      "p8": 1,
-      "p32": 9,
-      "p64": 41
-    },
-    {
-      "context": "c",
-      "aggregate": "a",
-      "tenant": "t",
-      "id": "A",
-      "key": "c.a/t/A",
-      "fnv1a64": "0x75dcb9efe7aca258",
-      "mixed": "0x3e83f2eac8c53fbe",
-      "slot": 4030,
-      "p2": 0,
-      "p8": 6,
-      "p32": 30,
-      "p64": 62
-    },
-    {
-      "context": "shop",
-      "aggregate": "order",
-      "tenant": "café",
-      "id": "straße",
-      "key": "shop.order/café/straße",
-      "fnv1a64": "0xd5b617a84304296a",
-      "mixed": "0x610dc3d2350729cb",
-      "slot": 2507,
-      "p2": 1,
-      "p8": 3,
-      "p32": 11,
-      "p64": 11
-    },
-    {
-      "context": "shop",
-      "aggregate": "order",
-      "tenant": "租户",
-      "id": "订单-1",
-      "key": "shop.order/租户/订单-1",
-      "fnv1a64": "0x7a6af700141ed6d0",
-      "mixed": "0xdc05b62acf7d4a89",
-      "slot": 2697,
-      "p2": 1,
-      "p8": 1,
-      "p32": 9,
-      "p64": 9
-    },
-    {
-      "context": "shop",
-      "aggregate": "order",
-      "tenant": "tenant",
-      "id": "😀-1",
-      "key": "shop.order/tenant/😀-1",
-      "fnv1a64": "0x088c94e9de146d22",
-      "mixed": "0x53f9711db74cc3f2",
-      "slot": 1010,
-      "p2": 0,
-      "p8": 2,
-      "p32": 18,
-      "p64": 50
-    }
-  ],
-  "requests": [
-    {
-      "context": "example",
-      "aggregate": "cart",
-      "tenant": "tenant",
-      "requestId": "request-1",
-      "key": "example.cart/tenant?request-1",
-      "fnv1a64": "0xf761ee974949543c",
-      "mixed": "0xc2adafe9bbc998ab",
-      "slot": 2219,
-      "p2": 1,
-      "p8": 3,
-      "p32": 11,
-      "p64": 43
-    },
-    {
-      "context": "example",
-      "aggregate": "cart",
-      "tenant": "tenant",
-      "requestId": "request-2",
-      "key": "example.cart/tenant?request-2",
-      "fnv1a64": "0xf761f19749495955",
-      "mixed": "0x3dfd1868cbfe63e2",
-      "slot": 994,
-      "p2": 0,
-      "p8": 2,
-      "p32": 2,
-      "p64": 34
-    },
-    {
-      "context": "example",
-      "aggregate": "cart",
-      "tenant": "other",
-      "requestId": "request-1",
-      "key": "example.cart/other?request-1",
-      "fnv1a64": "0xaabbf91580855a12",
-      "mixed": "0x35f45192212fec81",
-      "slot": 3201,
-      "p2": 1,
-      "p8": 1,
-      "p32": 1,
-      "p64": 1
-    },
-    {
-      "context": "example",
-      "aggregate": "cart",
-      "tenant": "(0)",
-      "requestId": "request-1",
-      "key": "example.cart/(0)?request-1",
-      "fnv1a64": "0x767a27320458364b",
-      "mixed": "0x2b2b2b6da06b3069",
-      "slot": 105,
-      "p2": 1,
-      "p8": 1,
-      "p32": 9,
-      "p64": 41
-    },
-    {
-      "context": "example",
-      "aggregate": "cart",
-      "tenant": "",
-      "requestId": "request-1",
-      "key": "example.cart/?request-1",
-      "fnv1a64": "0x1dc7bc85267a7c54",
-      "mixed": "0x01c09d057f1ef568",
-      "slot": 1384,
-      "p2": 0,
-      "p8": 0,
-      "p32": 8,
-      "p64": 40
-    },
-    {
-      "context": "shop",
-      "aggregate": "order",
-      "tenant": "租户",
-      "requestId": "请求-1",
-      "key": "shop.order/租户?请求-1",
-      "fnv1a64": "0xd514417337a2f7fe",
-      "mixed": "0xdff4d98dc266024f",
-      "slot": 591,
-      "p2": 1,
-      "p8": 7,
-      "p32": 15,
-      "p64": 15
-    },
-    {
-      "context": "shop",
-      "aggregate": "order",
-      "tenant": "tenant",
-      "requestId": "😀-req",
-      "key": "shop.order/tenant?😀-req",
-      "fnv1a64": "0x6f50da9469a1f06d",
-      "mixed": "0x75a79c00672e89aa",
-      "slot": 2474,
-      "p2": 0,
-      "p8": 2,
-      "p32": 10,
-      "p64": 42
-    }
-  ]
-}
 ```
 
 ## Format versions

@@ -72,13 +72,83 @@ JSON 示例由 Wow 自己写出：一个测试对每个示例编码，线上形�
 | `accessVersion` | `access` 所属的版本：随提交写入时是这次提交自己的版本，之后某次提交改变了属性时是那次提交的版本。属性的每一份副本（日志、流的索引、Sink 的表）都保留版本更晚的那一份；与 `access` 一同为 null。 |
 | `accessEpoch` | 写入 `access` 时所属访问属性遍历认领的纪元（尚未认领时为 `0`）。同一 `accessVersion` 的两次盖章以纪元更高者为准。 |
 | `causation` | 命令所属的链，如果它是 Saga 发出的。 |
-| `headers` | 准入记录的请求事实，例如 `app_id`。 |
+| `headers` | 准入记录的请求事实（例如 `app_id`），以及 Wow 自身写入流的系统头：携带事件的拒绝写 `wow.rejection.code`、`wow.rejection.message` 与 `wow.rejection.extensions`（JSON 对象，为空时省略），让读者将其与已受理的命令区分开；创建命令声明 `@OccurredAt` 或 `migrate-data` 从 9.x 导入提交时写 `wow.commit.written-at`（十进制纪元毫秒），出现该头时 `commitTime` 为所声明或 9.x 的时间、`wow.commit.written-at` 为写入时间；命令转换器改写请求时写 `wow.transformed-from`、`wow.transformed-from-id`（原请求未指定聚合 ID 时省略）与 `wow.transformed-assigned`（由准入分配聚合 ID 时为 `"true"`）；`migrate-data` 从 9.x 补填缺失所有者时写 `wow.migrate.owner`。 |
 | `operator` | 提交以谁的名义记录；匿名调用方为 null。 |
 | `keyChanges` | 这次提交占用的和放弃的[预留键](../guide/unique-keys)；没有改动任何键时为 null。只有日志保存它们，名为 `key_changes`，是一段 JSON 文本 `{"hold", "reserved": [{"namespace", "digest", "system"}], "released": […]}`：`hold` 是这次提交预留键时所用持有的 id，没有预留键时省略；每个键[只记摘要](../guide/unique-keys#what-is-stored-of-a-key)；空列表和为 false 的 `system` 都省略。任何查询、任何发布的记录都不显示它们。 |
 
 在事实之外，日志条目还有一个**位置**，即它在分区内的序号，并且可能带有**传输段**：未结束的等待的等待上下文，以及追踪上下文。
 
 传输段无论到哪里都只有一种形式，即信封与集群通道嵌入的 JSON 对象 `{wait, trace}`；没有等待、追踪为空时都省略。日志把它当作节点写下的字节原样保存、原样返回，从不解读，所以新版本给它加字段时，任何后端都不用改。
+
+## 日志的存储格式 {#stored-log-format}
+
+每个日志后端都把一个聚合类型的事件流存放在各自的表或集合（`wow_log__<context>__<aggregate>`）里。下面的示例直接读取后端形状测试校验的冻结文件；[事件流](#event-stream)逻辑表尚未列出的字段在各后端下方逐一说明。
+
+### PostgreSQL {#stored-log-postgresql}
+
+表定义（`CREATE TABLE`）：
+
+<!-- sample: backends/postgres/src/test/resources/frozen/postgres-ddl.sql#event_log_aggregate -->
+
+```sql
+```
+
+一条已提交事件流的行（写入时绑定的列值；`partition` 与 `sequence` 由追加语句分配，`headers` 与 `key_changes` 以 JSON 文本保存，`events` 与 `access` 为 `jsonb`，`transport` 为原始 UTF-8 `bytea` 字节）：
+
+<!-- sample: backends/postgres/src/test/resources/frozen/postgres-rows.json#log_stream_write -->
+
+```json
+```
+
+逻辑事件流表之外的列与约束：
+
+- **`partition`、`sequence`**：日志条目的位置——`partition` 是聚合的日志分区（仅保留 `request_id`、事实列全为 `NULL` 的作废行记为 `-1`），`sequence` 是该分区内单调递增的序号（构成 `PRIMARY KEY`）。
+- **`tenant_id`、`aggregate_id`**：展开后的 `ref` 列（聚合类型由表名给出）；`(tenant_id, aggregate_id, version)` 构成唯一键 `version_key`，`(tenant_id, request_id)` 构成唯一键 `request_key`。
+- **`owner_id`、`space_id`**：展开后的 `scope` 列。
+- **`correlation_id`、`causation_id`**：展开后的 `causation` 列。
+- **`operator_id`、`operator_tenant_id`、`operator_acted_elsewhere`**：展开后的 `operator` 列。
+- **`access_as_of_epoch`**：`accessEpoch` 的存储列名。
+- **`events`、`headers`、`key_changes`、`transport`、`access`**：`events` 与 `access` 为 `jsonb`，`headers` 与 `key_changes` 为 JSON `text`，`transport` 为不透明 UTF-8 JSON `bytea`。
+- **`...__shape` `CHECK` 约束**：强制每一行要么是作废行（`partition = -1` 且七个必需事实列全为 `NULL`），要么是事件流行（`partition >= 0` 且 `aggregate_id`、`version`、`command_id`、`command_type`、`commit_time`、`events`、`headers` 均非空）；可选列（`owner_id`、`space_id`、`correlation_id`、`causation_id`、`key_changes`、`transport`、`operator_*`、`access`、`access_version`、`access_as_of_epoch`）均可为 `NULL`。
+
+### MongoDB {#stored-log-mongodb}
+
+一条已提交事件流的文档（Canonical Extended JSON；展示插入前模板，其中 `sequence: 0`，插入时分配 `sequence >= 1` 与 `_id`）：
+
+<!-- sample: backends/mongo/src/test/resources/frozen/mongo-documents.json#log_stream -->
+
+```json
+```
+
+一条请求作废文档（仅占住 `(partition, tenant_id, request_id)`，不占用序号也没有聚合版本）：
+
+<!-- sample: backends/mongo/src/test/resources/frozen/mongo-documents.json#log_void -->
+
+```json
+```
+
+集合索引（`shard_key` 仅在 Wow 于分片集群上对集合分片时创建；副本集只创建 `version_key` 与 `request_key`）：
+
+<!-- sample: backends/mongo/src/test/resources/frozen/mongo-indexes.json#indexes.event_log -->
+
+```json
+```
+
+逻辑事件流表之外的字段与索引：
+
+- **`_id`**：插入时由 `partition` 与 `sequence` 打包而成的 64 位整数 `(partition << 51) | sequence`（未在上方插入前模板中重复列出）。
+- **`partition`、`sequence`**：聚合的日志分区与分区内单调递增的序号（从 `wow_log_partition__<context>` 按 256 个序号一块分配）。
+- **省略的可选字段**：与 PostgreSQL 列不同，MongoDB 对没有值的可选字段直接省略而不存 `null`（在 `access` 内部，空的 `owner` 与 `space` 会被省略，声明的访问属性则保留显式 `null` 或 `[]`）。
+- **`tenant_id`、`aggregate_id`**：展开后的 `ref` 字段（聚合类型由集合名给出）。
+- **`owner_id`、`space_id`**：展开后的 `scope` 字段。
+- **`causation`、`operator`**：采用蛇形命名的嵌套 BSON 文档（`correlation_id`、`causation_id`；`id`、`tenant_id`、`acted_elsewhere`）。
+- **`events`**：嵌套的 `{name, revision, body}` BSON 数组，其中小数以及超出有符号 64 位整数（`Long`，标度为 0）范围的整数使用 BSON `Decimal128`（`$numberDecimal`）保留精确值与标度。
+- **`headers`、`key_changes`**：`headers` 是字符串键值对组成的嵌套 BSON 文档；`key_changes` 是 JSON 字符串。
+- **`access_key`**：由 `access` 派生的存储内部租户前缀查询键（`<租户长度>:<租户><值>`，整数前加 `L`、布尔前加 `B`），支撑各属性的稀疏索引 `access_<name>`；从不读回领域记录。
+- **`access_as_of_epoch`**：`accessEpoch` 的存储字段名。
+- **`transport`**：保存 `{wait, trace}` 不透明 UTF-8 JSON 字节的 BSON `Binary`（`subType: "00"`）。
+- **`void`、`gap`、`gap_to`、`gap_node`**：同一集合中的非流条目——请求作废文档只含 `{partition, tenant_id, request_id, void: true}`；空洞占位文档填补未使用的序号以免尾随读卡在空洞上，包含 `_id`、`partition`、`sequence`、`gap`（`"failed"`、`"unknown"`、`"closed"` 或 `"sealed"`）与 `gap_node`（写下该占位文档的节点名，出现在每个空洞占位文档上），并在 `closed` 占位文档上附带 `gap_to`（多序号范围的末尾序号），不含 `version` 与 `request_id`。
+- **`version_key`、`request_key`、`shard_key`**：`version_key`（`{partition, aggregate_id, tenant_id, version}`，仅在 `version` 存在时唯一）只覆盖事件流文档；`request_key`（`{partition, tenant_id, request_id}`，仅在 `request_id` 存在时唯一）同时覆盖事件流与作废文档，确保已作废的请求永远无法提交；两者都不覆盖空洞占位文档。`shard_key`（`{partition: 1, _id: 1}`）仅在 Wow 于分片集群上对集合分片时（`wow.mongo.sharding: auto` 且 `ddl: auto`）创建，用于支撑 `{partition: 1}` 分片键（[分片集群](../operate/mongodb#sharded-clusters)）。
 
 ## 状态事件 {#state-event}
 
@@ -121,65 +191,16 @@ Wow 写入 Kafka 的每条消息都是一个信封。
 <!-- sample: core/runtime/src/test/resources/protocols/state-event.json -->
 
 ```json
-{
-  "format": 1,
-  "kind": "state-event",
-  "id": "bank.account/t1/alice@2",
-  "type": "bank.account",
-  "payload": {
-    "ref": {
-      "type": {
-        "context": "bank",
-        "name": "account"
-      },
-      "tenantId": "t1",
-      "id": "alice"
-    },
-    "version": 2,
-    "commandId": "c-2",
-    "requestId": "r-2",
-    "commandType": "bank.account.Deposit",
-    "commitTime": 1760950800000,
-    "events": [
-      {
-        "name": "bank.account.Deposited",
-        "revision": 1,
-        "body": {
-          "amount": 100
-        }
-      }
-    ],
-    "state": {
-      "version": 2,
-      "schemaFingerprint": "43bfa906ccc015f9",
-      "state": {
-        "owner": "Alice",
-        "balance": 100
-      }
-    },
-    "scope": {
-      "ownerId": "u-42",
-      "spaceId": null
-    },
-    "deleted": false,
-    "access": null,
-    "accessVersion": null,
-    "accessEpoch": 0,
-    "causation": null,
-    "headers": {
-      "app_id": "teller-app"
-    },
-    "operator": {
-      "id": "u-42",
-      "tenantId": "t1",
-      "actedElsewhere": false
-    }
-  },
-  "transport": null
-}
 ```
 
 事件的 `body` 和状态是内嵌的 JSON 对象，而不是转义的字符串，所以消费者可以按路径读取值。
+
+携带事件的拒绝（`reject(code, message, events)`）提交并发布相同的结构，并在 `headers` 中以 `wow.rejection.*` 记录拒绝信息，使消费者能够将其与已受理的命令区分开：
+
+<!-- sample: core/runtime/src/test/resources/protocols/rejection-state-event.json -->
+
+```json
+```
 
 ## 主题上的命令 {#commands-on-a-topic}
 
@@ -206,86 +227,13 @@ Wow 写入 Kafka 的每条消息都是一个信封。
 <!-- sample: core/runtime/src/test/resources/protocols/command.json -->
 
 ```json
-{
-  "format": 1,
-  "kind": "command",
-  "id": "c-3",
-  "type": "bank.account.Withdraw",
-  "payload": {
-    "type": "bank.account.Withdraw",
-    "id": "c-3",
-    "requestId": "wow:b3281c3c-75c1-38a4-8549-5990c7fa0812",
-    "ref": {
-      "type": {
-        "context": "bank",
-        "name": "account"
-      },
-      "tenantId": "t1",
-      "id": "alice"
-    },
-    "body": {
-      "amount": 30
-    },
-    "expectedVersion": null,
-    "scope": {
-      "ownerId": null,
-      "spaceId": null
-    },
-    "headers": {},
-    "causation": {
-      "correlationId": "c-1",
-      "causationId": "bank.transfer/t1/tr-9@1"
-    },
-    "operator": {
-      "id": "u-42",
-      "tenantId": "t1",
-      "actedElsewhere": false
-    },
-    "replyTo": {
-      "context": "bank",
-      "subscription": "TransferSaga.onRequested",
-      "ref": {
-        "type": {
-          "context": "bank",
-          "name": "transfer"
-        },
-        "tenantId": "t1",
-        "id": "tr-9"
-      },
-      "version": 1,
-      "committed": false
-    },
-    "caller": null,
-    "actingTenant": null,
-    "target": null,
-    "relayed": false,
-    "assigned": false
-  },
-  "transport": {
-    "wait": {
-      "waitId": "w-7",
-      "origin": {
-        "node": "bank-1",
-        "service": "bank-service"
-      },
-      "remaining": [
-        {
-          "stage": "handled",
-          "context": "bank",
-          "subscription": "wow.snapshot"
-        }
-      ],
-      "deadline": 1760950810000
-    }
-  }
-}
 ```
 
 等待上下文只写明命令来自的服务名和节点 ID（`origin`：仅 `service` 与 `node`，从不携带内部 `host:port` 地址）、还要到达的跳，以及绝对截止时间。发信号的节点在自己这一侧把 `(service, node)` 解析为内部 `host:port` 地址——同一服务内从活着的租约成员解析，跨服务经对端发现（支持时直接用 `wow-node` 元数据，否则向来源服务的种子节点请求 `GET /wow/internal/members`）解析——并在连接前校验解析出的地址只是主机与端口（DNS 名、IPv4 字面量或放在方括号里的 IPv6 字面量，加上 1 到 65535 的端口，不带路径、查询、片段、用户信息或协议）。来源无法解析或解析不出有效主机与端口时，信号干净丢弃，等待方在截止时间结束。
 
 ## 回执 {#receipts}
 
-跨上下文命令的目标在确认这条命令之前，把回执写进发送方上下文的回执主题。回执以 Saga 处理的那次提交的引用为键，所以一个 Saga 聚合的回执保持顺序；回执的 `id` 就是命令的 ID。拒绝不往日志写任何东西，所以目标在写出回执之后、检查点越过这条命令之前停止时，会再次读到这条命令并再次发送回执，`id` 相同；该聚合在主题上的下一条命令一直在等这个检查点，所以这条命令再次按它被拒时的状态决定，除非此间有提交经其他途径到达该聚合（端口上对未经主题路由的类型的请求、进程内派生的命令、来自另一个节点的转发），这类提交不受约束：此时它按看到的状态决定。
+跨上下文命令的目标在确认这条命令之前，把回执写进发送方上下文的回执主题。回执以 Saga 处理的那次提交的引用为键，所以一个 Saga 聚合的回执保持顺序；回执的 `id` 就是命令的 ID。不带事件的拒绝不往日志写任何东西，所以目标在写出回执之后、检查点越过这条命令之前停止时，会再次读到这条命令并再次发送回执，`id` 相同；该聚合在主题上的下一条命令一直在等这个检查点，所以这条命令再次按它被拒时的状态决定，除非此间有提交经其他途径到达该聚合（端口上对未经主题路由的类型的请求、进程内派生的命令、来自另一个节点的转发），这类提交不受约束：此时它按看到的状态决定。携带事件的拒绝会在发送回执之前把这些事件提交到日志（[携带事件的拒绝](../guide/rejections#reject-with-events)），因此崩溃重放时会发现该请求 ID 已提交并直接回答已记录的拒绝。
 
 | 回执 | 载荷 |
 | --- | --- |
@@ -299,59 +247,6 @@ Wow 写入 Kafka 的每条消息都是一个信封。
 <!-- sample: core/runtime/src/test/resources/protocols/command-receipt.json -->
 
 ```json
-{
-  "format": 1,
-  "kind": "command-receipt",
-  "id": "c-3",
-  "type": "bank.account.Withdraw",
-  "payload": {
-    "commandId": "c-3",
-    "commandType": "bank.account.Withdraw",
-    "ref": {
-      "type": {
-        "context": "bank",
-        "name": "account"
-      },
-      "tenantId": "t1",
-      "id": "alice"
-    },
-    "error": {
-      "code": "bank.account.insufficient-balance",
-      "message": "The balance is 20.",
-      "violations": [],
-      "extensions": {}
-    },
-    "causation": {
-      "correlationId": "c-1",
-      "causationId": "bank.transfer/t1/tr-9@1"
-    },
-    "executionId": {
-      "context": "bank",
-      "subscription": "TransferSaga.onRequested",
-      "ref": {
-        "type": {
-          "context": "bank",
-          "name": "transfer"
-        },
-        "tenantId": "t1",
-        "id": "tr-9"
-      },
-      "version": 1
-    },
-    "operator": {
-      "id": "u-42",
-      "tenantId": "t1",
-      "actedElsewhere": false
-    },
-    "scope": {
-      "ownerId": "u-42",
-      "spaceId": null
-    },
-    "headers": {},
-    "version": 4
-  },
-  "transport": null
-}
 ```
 
 ## 命令结果 {#command-result}
@@ -398,45 +293,6 @@ Wow 写入 Kafka 的每条消息都是一个信封。
 <!-- sample: core/runtime/src/test/resources/protocols/wait-signal.json -->
 
 ```json
-{
-  "format": 1,
-  "waitId": "w-7",
-  "result": {
-    "format": 1,
-    "commandId": "c-2",
-    "requestId": "r-2",
-    "correlationId": "c-2",
-    "ref": {
-      "type": {
-        "context": "bank",
-        "name": "account"
-      },
-      "tenantId": "t1",
-      "id": "alice"
-    },
-    "hop": {
-      "stage": "handled",
-      "context": "bank",
-      "subscription": "wow.snapshot"
-    },
-    "function": {
-      "kind": "system",
-      "context": "bank",
-      "processor": "wow",
-      "name": "snapshot"
-    },
-    "status": "succeeded",
-    "version": 2,
-    "duplicate": false,
-    "error": null,
-    "results": {},
-    "derived": [],
-    "signalTime": 1760950800042,
-    "transformedFrom": null,
-    "chainEnded": false,
-    "pending": []
-  }
-}
 ```
 
 一个节点可以把发往同一节点的几个信号放在一个 JSON 数组里发送。接收节点按等待 ID、跳、命令，以及产生结果的函数（它的上下文和订阅）来对信号去重。`ACCEPTED` 上的拒绝，是命令主题的读取方在任何聚合裁决之前就拒绝了命令，它不算等待已到的 `ACCEPTED` 的重复，会结束等待。请求体不是信号、或含有它不读的格式的信号时，它回 400；大于其内部端口所接受的（`spring.http.codecs.max-in-memory-size`）时回 413：发送方把以畸形被拒的一批逐条重发，把过大被拒的一批对半拆开重发，于是节点收不了的信号只让它自己落空。
@@ -504,286 +360,6 @@ Wow 写入 Kafka 的每条消息都是一个信封。
 <!-- sample: core/spi/src/test/resources/protocols/partitioner-golden.json -->
 
 ```json
-{
-  "slots": 4096,
-  "fnv1a64": {
-    "offsetBasis": "0xcbf29ce484222325",
-    "prime": "0x100000001b3"
-  },
-  "fmix64": {
-    "shift": 33,
-    "mul1": "0xff51afd7ed558ccd",
-    "mul2": "0xc4ceb9fe1a85ec53"
-  },
-  "raw": [
-    {
-      "text": "",
-      "fnv1a64": "0xcbf29ce484222325",
-      "mixed": "0xefd01f60ba992926",
-      "slot": 2342
-    },
-    {
-      "text": "a",
-      "fnv1a64": "0xaf63dc4c8601ec8c",
-      "mixed": "0x82a2a958a9bece5b",
-      "slot": 3675
-    },
-    {
-      "text": "foobar",
-      "fnv1a64": "0x85944171f73967e8",
-      "mixed": "0x2c22194922d1672b",
-      "slot": 1835
-    },
-    {
-      "text": "example.cart//id-1",
-      "fnv1a64": "0xe7bca5c568bf6ac2",
-      "mixed": "0x35a109321e04e2fb",
-      "slot": 763
-    }
-  ],
-  "aggregates": [
-    {
-      "context": "example",
-      "aggregate": "cart",
-      "tenant": "tenant",
-      "id": "id-1",
-      "key": "example.cart/tenant/id-1",
-      "fnv1a64": "0x122c4afdb049964a",
-      "mixed": "0x94f3d1e6861f2146",
-      "slot": 326,
-      "p2": 0,
-      "p8": 6,
-      "p32": 6,
-      "p64": 6
-    },
-    {
-      "context": "example",
-      "aggregate": "cart",
-      "tenant": "(0)",
-      "id": "id-1",
-      "key": "example.cart/(0)/id-1",
-      "fnv1a64": "0x289c94d0553c790f",
-      "mixed": "0xe68a3c07bde91e0a",
-      "slot": 3594,
-      "p2": 0,
-      "p8": 2,
-      "p32": 10,
-      "p64": 10
-    },
-    {
-      "context": "example",
-      "aggregate": "cart",
-      "tenant": "a/b",
-      "id": "c",
-      "key": "example.cart/a/b/c",
-      "fnv1a64": "0x4ec56e178ea5f164",
-      "mixed": "0xdd0dda8d0ef75f05",
-      "slot": 3845,
-      "p2": 1,
-      "p8": 5,
-      "p32": 5,
-      "p64": 5
-    },
-    {
-      "context": "example",
-      "aggregate": "cart",
-      "tenant": "a",
-      "id": "b/c",
-      "key": "example.cart/a/b/c",
-      "fnv1a64": "0x4ec56e178ea5f164",
-      "mixed": "0xdd0dda8d0ef75f05",
-      "slot": 3845,
-      "p2": 1,
-      "p8": 5,
-      "p32": 5,
-      "p64": 5
-    },
-    {
-      "context": "example",
-      "aggregate": "cart",
-      "tenant": "t",
-      "id": "50%",
-      "key": "example.cart/t/50%",
-      "fnv1a64": "0x132af664d9eb7263",
-      "mixed": "0x435135f5355ca39c",
-      "slot": 924,
-      "p2": 0,
-      "p8": 4,
-      "p32": 28,
-      "p64": 28
-    },
-    {
-      "context": "c",
-      "aggregate": "a",
-      "tenant": "t",
-      "id": "a",
-      "key": "c.a/t/a",
-      "fnv1a64": "0x75dcd9efe7acd8b8",
-      "mixed": "0x8fc00521779e0de9",
-      "slot": 3561,
-      "p2": 1,
-      "p8": 1,
-      "p32": 9,
-      "p64": 41
-    },
-    {
-      "context": "c",
-      "aggregate": "a",
-      "tenant": "t",
-      "id": "A",
-      "key": "c.a/t/A",
-      "fnv1a64": "0x75dcb9efe7aca258",
-      "mixed": "0x3e83f2eac8c53fbe",
-      "slot": 4030,
-      "p2": 0,
-      "p8": 6,
-      "p32": 30,
-      "p64": 62
-    },
-    {
-      "context": "shop",
-      "aggregate": "order",
-      "tenant": "café",
-      "id": "straße",
-      "key": "shop.order/café/straße",
-      "fnv1a64": "0xd5b617a84304296a",
-      "mixed": "0x610dc3d2350729cb",
-      "slot": 2507,
-      "p2": 1,
-      "p8": 3,
-      "p32": 11,
-      "p64": 11
-    },
-    {
-      "context": "shop",
-      "aggregate": "order",
-      "tenant": "租户",
-      "id": "订单-1",
-      "key": "shop.order/租户/订单-1",
-      "fnv1a64": "0x7a6af700141ed6d0",
-      "mixed": "0xdc05b62acf7d4a89",
-      "slot": 2697,
-      "p2": 1,
-      "p8": 1,
-      "p32": 9,
-      "p64": 9
-    },
-    {
-      "context": "shop",
-      "aggregate": "order",
-      "tenant": "tenant",
-      "id": "😀-1",
-      "key": "shop.order/tenant/😀-1",
-      "fnv1a64": "0x088c94e9de146d22",
-      "mixed": "0x53f9711db74cc3f2",
-      "slot": 1010,
-      "p2": 0,
-      "p8": 2,
-      "p32": 18,
-      "p64": 50
-    }
-  ],
-  "requests": [
-    {
-      "context": "example",
-      "aggregate": "cart",
-      "tenant": "tenant",
-      "requestId": "request-1",
-      "key": "example.cart/tenant?request-1",
-      "fnv1a64": "0xf761ee974949543c",
-      "mixed": "0xc2adafe9bbc998ab",
-      "slot": 2219,
-      "p2": 1,
-      "p8": 3,
-      "p32": 11,
-      "p64": 43
-    },
-    {
-      "context": "example",
-      "aggregate": "cart",
-      "tenant": "tenant",
-      "requestId": "request-2",
-      "key": "example.cart/tenant?request-2",
-      "fnv1a64": "0xf761f19749495955",
-      "mixed": "0x3dfd1868cbfe63e2",
-      "slot": 994,
-      "p2": 0,
-      "p8": 2,
-      "p32": 2,
-      "p64": 34
-    },
-    {
-      "context": "example",
-      "aggregate": "cart",
-      "tenant": "other",
-      "requestId": "request-1",
-      "key": "example.cart/other?request-1",
-      "fnv1a64": "0xaabbf91580855a12",
-      "mixed": "0x35f45192212fec81",
-      "slot": 3201,
-      "p2": 1,
-      "p8": 1,
-      "p32": 1,
-      "p64": 1
-    },
-    {
-      "context": "example",
-      "aggregate": "cart",
-      "tenant": "(0)",
-      "requestId": "request-1",
-      "key": "example.cart/(0)?request-1",
-      "fnv1a64": "0x767a27320458364b",
-      "mixed": "0x2b2b2b6da06b3069",
-      "slot": 105,
-      "p2": 1,
-      "p8": 1,
-      "p32": 9,
-      "p64": 41
-    },
-    {
-      "context": "example",
-      "aggregate": "cart",
-      "tenant": "",
-      "requestId": "request-1",
-      "key": "example.cart/?request-1",
-      "fnv1a64": "0x1dc7bc85267a7c54",
-      "mixed": "0x01c09d057f1ef568",
-      "slot": 1384,
-      "p2": 0,
-      "p8": 0,
-      "p32": 8,
-      "p64": 40
-    },
-    {
-      "context": "shop",
-      "aggregate": "order",
-      "tenant": "租户",
-      "requestId": "请求-1",
-      "key": "shop.order/租户?请求-1",
-      "fnv1a64": "0xd514417337a2f7fe",
-      "mixed": "0xdff4d98dc266024f",
-      "slot": 591,
-      "p2": 1,
-      "p8": 7,
-      "p32": 15,
-      "p64": 15
-    },
-    {
-      "context": "shop",
-      "aggregate": "order",
-      "tenant": "tenant",
-      "requestId": "😀-req",
-      "key": "shop.order/tenant?😀-req",
-      "fnv1a64": "0x6f50da9469a1f06d",
-      "mixed": "0x75a79c00672e89aa",
-      "slot": 2474,
-      "p2": 0,
-      "p8": 2,
-      "p32": 10,
-      "p64": 42
-    }
-  ]
-}
 ```
 
 ## 格式版本 {#format-versions}

@@ -462,6 +462,11 @@ const RULES = [
   // clients (documentation/test/typescript-samples.mjs); the eshop-web jobs
   // checks the eShop web app itself.
   [/^examples\/eshop\/web\/src\/generated\//, [DOCS]],
+  // Frozen backend and protocol samples expanded live by the documentation site.
+  [
+    /^(?:backends\/(?:postgres|mongo)\/src\/test\/resources\/frozen|core\/(?:runtime|spi)\/src\/test\/resources\/protocols)\//,
+    [DOCS],
+  ],
   // The modules (documentation/designs/06-modules.md §4; their tests
   // live under test/, below), the BOM, the dependency versions, the examples
   // and the end-to-end benchmark: the JVM jobs (JVM_PATH); no client or site builds
