@@ -611,7 +611,7 @@ class AggregationQueryDslTest {
             derived("cumByAliasDesc") { running("gmv", "month", "province", direction = Sort.Direction.DESC) }
             derived("maByAlias") { running("gmv", "month", "province", frame = 3, function = RunningFunction.AVG) }
             derived("maBySort") { running("gmv", month, "province", frame = 3, function = RunningFunction.AVG) }
-            having(HavingExpression.gt("gmv", 0L))
+            having(HavingExpression.Condition.of("gmv", ComparisonOperator.GT, 0L))
         }
         query.metrics.filterIsInstance<AggregationMetric.Derived>().map { it.expression }.assert().containsExactly(
             DerivedExpression.Running("gmv", month),

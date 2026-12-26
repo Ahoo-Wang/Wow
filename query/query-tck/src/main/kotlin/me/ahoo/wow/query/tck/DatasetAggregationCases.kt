@@ -286,13 +286,13 @@ abstract class DatasetAggregationCases internal constructor() : DatasetRecordCas
         // A sort that names no limit asks for no top N either: past the default limit it is refused, not cut.
         val many = labelled((0..AggregationQuery.DEFAULT_LIMIT).map { "g${100 + it}" to "label" })
         fun sorted(group: AggregationGroup, by: String, limit: Int? = null, without: String = "none") =
-            AggregationQuery.builder()
-                .filter(NotEqualFilter(QueryField(ID), without))
-                .group(group)
-                .count("count")
-                .sortDesc(by)
-                .apply { limit?.let(::limit) }
-                .build()
+            AggregationQuery(
+                filter = NotEqualFilter(QueryField(ID), without),
+                groupBy = listOf(group),
+                metrics = listOf(AggregationMetric.Count("count")),
+                sort = listOf(Sort(QueryField(by), Sort.Direction.DESC)),
+                limit = limit,
+            )
         // By the storage, and by the core, which orders by a metric itself after a dense fill it computes.
         listOf(
             AggregationGroup.Terms(QueryField(ID), "group"),

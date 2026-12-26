@@ -15,16 +15,19 @@ package me.ahoo.wow.query.policy
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.AggregationExpression
+import me.ahoo.wow.api.query.AggregationExpressionOperator
 import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.AggregationGroup
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.AndFilter
+import me.ahoo.wow.api.query.ComparisonOperator
 import me.ahoo.wow.api.query.DateDiffUnit
 import me.ahoo.wow.api.query.HavingExpression
 import me.ahoo.wow.api.query.IsNotNullFilter
 import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.query.error.QueryErrors
 import me.ahoo.wow.query.error.QueryRequestException
 import me.ahoo.wow.query.schema.QueryCapability
@@ -38,6 +41,7 @@ import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.node.ObjectNode
+import java.math.BigDecimal
 
 /** What the minimum group count counts a metric's records by, and how a row is judged by those counts. */
 class KAnonymityTest {
@@ -53,7 +57,11 @@ class KAnonymityTest {
             metrics = listOf(
                 AggregationMetric.Percentile(AggregationExpression.Field(a), 50.0, "p"),
                 AggregationMetric.DistinctCount(
-                    AggregationExpression.Field(a).add(AggregationExpression.Constant(1.0)),
+                    AggregationExpression.Binary(
+                        AggregationExpressionOperator.ADD,
+                        AggregationExpression.Field(a),
+                        AggregationExpression.Constant(1.0),
+                    ),
                     "d",
                 ),
                 AggregationMetric.Numeric(
@@ -80,7 +88,11 @@ class KAnonymityTest {
 
     @Test
     fun `a query that names no limit names none once its records are counted`() {
-        val query = AggregationQuery.builder().terms("channel", "ch").count("n").sortDesc("n").build()
+        val query = AggregationQuery(
+            groupBy = listOf(AggregationGroup.Terms(QueryField("channel"), "ch")),
+            metrics = listOf(AggregationMetric.Count("n")),
+            sort = listOf(Sort(QueryField("n"), Sort.Direction.DESC)),
+        )
         enforceKAnonymity(query, 3) { true }.query.limit.assert().isNull()
         enforceKAnonymity(query.copy(limit = 7), 3) { true }.query.limit.assert().isEqualTo(7)
     }
@@ -120,15 +132,15 @@ class KAnonymityTest {
 
     @Test
     fun `a non-AND having already at maximum depth is refused with 400 while top-level AND keeps its depth`() {
-        var nested: HavingExpression = HavingExpression.gt("n", 1L)
+        var nested: HavingExpression = HavingExpression.Condition.of("n", ComparisonOperator.GT, 1L)
         repeat(AggregationQuery.MAX_EXPRESSION_DEPTH - 2) {
-            nested = HavingExpression.and(nested)
+            nested = HavingExpression.And.of(listOf(nested))
         }
         val leaves = listOf(
             nested,
-            HavingExpression.between("n", 1L, 10L),
-            HavingExpression.isIn("n", 1L, 2L),
-            HavingExpression.isNull("n"),
+            HavingExpression.Between.of("n", 1L, 10L),
+            HavingExpression.In.of("n", listOf(BigDecimal.ONE, BigDecimal.valueOf(2L))),
+            HavingExpression.IsNull.of("n"),
         )
         val groupBy = listOf(AggregationGroup.Terms.of(QueryField("channel"), "ch"))
         val metrics = listOf(AggregationMetric.Count("n"))
@@ -136,7 +148,7 @@ class KAnonymityTest {
         val deepOr = AggregationQuery(
             groupBy = groupBy,
             metrics = metrics,
-            having = HavingExpression.or(*leaves.toTypedArray()),
+            having = HavingExpression.Or.of(leaves),
         )
         val refused = assertThrows<QueryRequestException> {
             enforceKAnonymity(deepOr, 3) { false }
@@ -148,10 +160,10 @@ class KAnonymityTest {
         val deepAnd = AggregationQuery(
             groupBy = groupBy,
             metrics = metrics,
-            having = HavingExpression.and(*leaves.toTypedArray()),
+            having = HavingExpression.And.of(leaves),
         )
         val plan = enforceKAnonymity(deepAnd, 3) { false }
         val combined = plan.query.having as HavingExpression.And
-        combined.operands.assert().contains(HavingExpression.gte("n", 3L))
+        combined.operands.assert().contains(HavingExpression.Condition.of("n", ComparisonOperator.GTE, 3L))
     }
 }

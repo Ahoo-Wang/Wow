@@ -18,6 +18,7 @@ import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.AndFilter
+import me.ahoo.wow.api.query.ComparisonOperator
 import me.ahoo.wow.api.query.DerivedExpression
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.HavingExpression
@@ -221,8 +222,10 @@ private fun combineHaving(
     minimum: Long,
 ): HavingExpression {
     val own = (having as? HavingExpression.And)?.operands ?: listOfNotNull(having)
-    val bounds = own + (listOf(countAlias) + filteredCountAliases).map { HavingExpression.gte(it, minimum) }
-    val combined = bounds.singleOrNull() ?: HavingExpression.and(*bounds.toTypedArray())
+    val bounds = own + (listOf(countAlias) + filteredCountAliases).map {
+        HavingExpression.Condition.of(it, ComparisonOperator.GTE, minimum)
+    }
+    val combined = bounds.singleOrNull() ?: HavingExpression.And.of(bounds)
     if (combined.depth() > AggregationQuery.MAX_EXPRESSION_DEPTH) {
         throw QueryRequestException(
             message = "Aggregation query having expression reaches depth " +

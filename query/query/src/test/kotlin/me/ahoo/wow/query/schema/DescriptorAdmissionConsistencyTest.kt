@@ -594,9 +594,18 @@ private fun kpiDatasetFixture(): QueryDataset {
         AggregationMetric.Count("vip", ContainsFilter(QueryField("name"), "vip")),
         AggregationMetric.Count("two", InFilter(QueryField("name"), listOf("a", "b"))),
         AggregationMetric.Count("deep", AndFilter(listOf(eqPaid, EqualFilter(QueryField("count"), 1)))),
-        AggregationMetric.Derived("aov", rev.divide(DerivedExpression.MetricRef("orders"))),
-        AggregationMetric.Derived("share", rev.divide(DerivedExpression.Total("revenue"))),
-        AggregationMetric.Derived("p95Ratio", DerivedExpression.MetricRef("p95").divide(rev)),
+        AggregationMetric.Derived(
+            "aov",
+            DerivedExpression.Binary(AggregationExpressionOperator.DIVIDE, rev, DerivedExpression.MetricRef("orders")),
+        ),
+        AggregationMetric.Derived(
+            "share",
+            DerivedExpression.Binary(AggregationExpressionOperator.DIVIDE, rev, DerivedExpression.Total("revenue")),
+        ),
+        AggregationMetric.Derived(
+            "p95Ratio",
+            DerivedExpression.Binary(AggregationExpressionOperator.DIVIDE, DerivedExpression.MetricRef("p95"), rev),
+        ),
     )
     return QueryDataset.of(AggregateType("sales", "kpis")) {
         tenant("tenantId")

@@ -59,7 +59,6 @@ class ApiLevelMarkersTest {
 
         listOf(
             "me/ahoo/wow/api/query/AggregationQuery",
-            "me/ahoo/wow/api/query/AggregationQuery\$Builder",
             "me/ahoo/wow/api/query/AggregationElement",
             "me/ahoo/wow/api/query/AggregationGroup",
             "me/ahoo/wow/api/query/AggregationMetric",

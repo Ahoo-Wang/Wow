@@ -326,13 +326,13 @@ abstract class SnapshotAggregationCases internal constructor() : SnapshotKeysetC
             val least = 1000
             fun named(amount: Int) = snapshot("g$amount", """{"name":"n$amount","amount":$amount}""")
             val many = given((least..least + AggregationQuery.DEFAULT_LIMIT).map(::named))
-            fun sorted(by: String, limit: Int? = null, from: Int = least) = AggregationQuery.builder()
-                .filter(GreaterThanOrEqualFilter(AMOUNT, from))
-                .terms("state.name", "name")
-                .metrics(listOf(AggregationMetric.Count("count"), numeric(AggregationFunction.SUM, "total")))
-                .sortDesc(by)
-                .apply { limit?.let(::limit) }
-                .build()
+            fun sorted(by: String, limit: Int? = null, from: Int = least) = AggregationQuery(
+                filter = GreaterThanOrEqualFilter(AMOUNT, from),
+                groupBy = listOf(AggregationGroup.Terms(QueryField("state.name"), "name")),
+                metrics = listOf(AggregationMetric.Count("count"), numeric(AggregationFunction.SUM, "total")),
+                sort = listOf(Sort(QueryField(by), Sort.Direction.DESC)),
+                limit = limit,
+            )
             // By the key, by a metric every storage orders by, and by one Elasticsearch leaves to the core.
             listOf("name", "count", "total").forEach { by ->
                 val cut = runCatching { many.aggregate(sorted(by)) }.exceptionOrNull()

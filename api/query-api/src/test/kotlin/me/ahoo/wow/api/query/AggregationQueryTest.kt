@@ -17,6 +17,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.dsl.aggregationQuery
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.math.BigDecimal
 
 @Suppress("LargeClass")
 class AggregationQueryTest {
@@ -140,17 +141,15 @@ class AggregationQueryTest {
         listOf(
             AggregationQuery(metrics = metrics),
             AggregationQuery.of(metrics = metrics),
-            AggregationQuery.builder().metrics(metrics).build(),
             aggregationQuery { count("count") },
         ).forEach { query ->
             query.limit.assert().isNull()
-            query.toBuilder().build().limit.assert().isNull()
             query.withFilter(IdFilter("id-1")).limit.assert().isNull()
             query.copy(filter = IdFilter("id-1")).limit.assert().isNull()
             // Its default is what it is answered with, not what it says: the two are other queries.
-            query.assert().isNotEqualTo(query.toBuilder().limit(AggregationQuery.DEFAULT_LIMIT).build())
+            query.assert().isNotEqualTo(query.copy(limit = AggregationQuery.DEFAULT_LIMIT))
         }
-        named.toBuilder().build().limit.assert().isEqualTo(20)
+        named.copy().limit.assert().isEqualTo(20)
         named.withFilter(IdFilter("id-1")).limit.assert().isEqualTo(20)
     }
 
@@ -449,5 +448,82 @@ class AggregationQueryTest {
             )
         }
         error.message.assert().isEqualTo("dense requires DATE_HISTOGRAM to be the only groupBy.")
+    }
+
+    @Test
+    fun `terms and histogram of factories take a field or an expression without null placeholders`() {
+        val status = QueryField.of<Any>("state.status")
+        val amount = QueryField.of<Any>("amount")
+        val expr = AggregationExpression.Binary.of(
+            AggregationExpressionOperator.MULTIPLY,
+            AggregationExpression.Field.of(QueryField.of<Any>("price")),
+            AggregationExpression.Field.of(QueryField.of<Any>("qty")),
+        )
+
+        AggregationGroup.Terms.of(status, "status").field.assert().isEqualTo(status)
+        AggregationGroup.Terms.of(status, "status", "UNKNOWN").missingKey.assert().isEqualTo("UNKNOWN")
+        AggregationGroup.Terms.of(status, "status", "UNKNOWN", AggregationGroupScope.ROOT)
+            .scope.assert().isEqualTo(AggregationGroupScope.ROOT)
+        AggregationGroup.Terms.of(expr, "band").let {
+            it.expression.assert().isEqualTo(expr)
+            it.field.assert().isNull()
+        }
+        AggregationGroup.Terms.of(expr, "band", AggregationGroupScope.ELEMENT)
+            .scope.assert().isEqualTo(AggregationGroupScope.ELEMENT)
+
+        AggregationGroup.Histogram.of(amount, "bucket", 10.0).interval.assert().isEqualTo(10.0)
+        AggregationGroup.Histogram.of(amount, "bucket", 10.0, AggregationGroupScope.ROOT)
+            .scope.assert().isEqualTo(AggregationGroupScope.ROOT)
+        AggregationGroup.Histogram.of(expr, "exprBucket", 50.0).expression.assert().isEqualTo(expr)
+        AggregationGroup.Histogram.of(expr, "exprBucket", 50.0, AggregationGroupScope.ELEMENT)
+            .scope.assert().isEqualTo(AggregationGroupScope.ELEMENT)
+
+        // The old always-failing Terms.of(String) and Histogram.of(String, double) overloads are gone.
+        AggregationGroup.Terms::class.java.methods.any { method ->
+            method.name == "of" && method.parameterCount == 1 && method.parameterTypes[0] == String::class.java
+        }.assert().isFalse()
+        AggregationGroup.Histogram::class.java.methods.any { method ->
+            method.name == "of" && method.parameterCount == 2 && method.parameterTypes[0] == String::class.java
+        }.assert().isFalse()
+    }
+
+    @Test
+    fun `having of factories preserve exact long, double and BigDecimal operands`() {
+        val pastSafeInt = 9_007_199_254_740_993L
+        HavingExpression.Condition.of("c", ComparisonOperator.EQ, pastSafeInt).let {
+            it.value.assert().isEqualTo(BigDecimal.valueOf(pastSafeInt))
+            it.operator.assert().isEqualTo(ComparisonOperator.EQ)
+        }
+        HavingExpression.Condition.of("c", ComparisonOperator.NE, 2.5).value.assert()
+            .isEqualTo(BigDecimal.valueOf(2.5))
+        HavingExpression.Condition.of("c", ComparisonOperator.GTE, BigDecimal.TEN).value.assert()
+            .isEqualTo(BigDecimal.TEN)
+
+        HavingExpression.Between.of("c", 1L, pastSafeInt).upper.assert().isEqualTo(BigDecimal.valueOf(pastSafeInt))
+        HavingExpression.Between.of("c", 1.5, 2.5).lower.assert().isEqualTo(BigDecimal.valueOf(1.5))
+        HavingExpression.Between.of("c", BigDecimal.ONE, BigDecimal.TEN).upper.assert().isEqualTo(BigDecimal.TEN)
+
+        HavingExpression.In.of("c", listOf(BigDecimal.ONE, BigDecimal.valueOf(pastSafeInt))).values.assert()
+            .containsExactly(BigDecimal.ONE, BigDecimal.valueOf(pastSafeInt))
+        HavingExpression.In.of("c", listOf(1.5, 2.5)).values.assert().hasSize(2)
+
+        HavingExpression.IsNull.of("c").negated.assert().isFalse()
+        HavingExpression.IsNull.of("c", true).negated.assert().isTrue()
+
+        val combined = HavingExpression.And.of(
+            listOf(
+                HavingExpression.Condition.of("c", ComparisonOperator.GT, 0L),
+                HavingExpression.Or.of(
+                    listOf(
+                        HavingExpression.Condition.of("c", ComparisonOperator.EQ, 1L),
+                        HavingExpression.Condition.of("c", ComparisonOperator.EQ, 2L),
+                    ),
+                ),
+            ),
+        )
+        combined.operands.assert().hasSize(2)
+        assertThrows<IllegalArgumentException> {
+            HavingExpression.Condition.of("c", ComparisonOperator.GT, Double.NaN)
+        }
     }
 }

@@ -25,46 +25,6 @@ import me.ahoo.wow.api.annotation.Poko
  * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.
  */
 sealed interface AggregationExpression {
-    /** `this + other`. */
-    fun add(other: AggregationExpression): AggregationExpression =
-        Binary(AggregationExpressionOperator.ADD, this, other)
-
-    /** `this - other`. */
-    fun subtract(other: AggregationExpression): AggregationExpression =
-        Binary(AggregationExpressionOperator.SUBTRACT, this, other)
-
-    /** `this * other`. */
-    fun multiply(other: AggregationExpression): AggregationExpression =
-        Binary(AggregationExpressionOperator.MULTIPLY, this, other)
-
-    /** `this / other`. */
-    fun divide(other: AggregationExpression): AggregationExpression =
-        Binary(AggregationExpressionOperator.DIVIDE, this, other)
-
-    companion object {
-        /** The numeric value of the field at [path]. */
-        @JvmStatic
-        fun field(path: String): Field = Field(QueryField(path))
-
-        /** The numeric value of [field]. */
-        @JvmStatic
-        fun field(field: QueryField<*>): Field = Field(field)
-
-        /** A finite numeric constant. */
-        @JvmStatic
-        fun constant(value: Double): Constant = Constant(value)
-
-        /** The elapsed time from [from] to [to] in [unit]. */
-        @JvmStatic
-        fun dateDiff(from: String, to: String, unit: DateDiffUnit): DateDiff =
-            DateDiff(QueryField(from), QueryField(to), unit)
-
-        /** The elapsed time from [from] to [to] in [unit]. */
-        @JvmStatic
-        fun dateDiff(from: QueryField<*>, to: QueryField<*>, unit: DateDiffUnit): DateDiff =
-            DateDiff(from, to, unit)
-    }
-
     @Poko
     class Field @InternalWowApi constructor(val field: QueryField<*>) : AggregationExpression {
         companion object {
