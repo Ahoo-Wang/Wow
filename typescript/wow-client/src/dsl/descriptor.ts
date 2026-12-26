@@ -101,6 +101,20 @@ export const QueryConstraintTypes = Object.freeze({
   /** `STARTS_WITH` needs a non-empty, case-sensitive prefix. */
   STARTS_WITH_REQUIRES_PREFIX: 'starts-with-requires-prefix',
   /**
+   * Model-wide, without `fields`: a filter (root, element, or metric filter)
+   * must not use `nor` (including single-operand negation); the entry refuses
+   * it as `expensive-operator-disabled`.
+   */
+  NOR_REFUSED: 'nor-refused',
+  /**
+   * Model-wide, without `fields`: when a query names a `sort` (`single`,
+   * `list`, `paged`, `cursor`, or streamed `list`), its first written sort
+   * field must not have `sort.indexed === false`. An unindexed field may still
+   * follow an indexed or unknown (`indexed == null`) leading field, and
+   * default order, appended tie-breakers, and aggregation sorts are not judged.
+   */
+  SORT_STARTS_INDEXED: 'sort-starts-indexed',
+  /**
    * A sort names at most one of the constraint's `fields`: they are
    * array-valued and the storage cannot order by two independent arrays.
    * Fields on one array path, one nested in the other, may still combine.
@@ -132,8 +146,9 @@ export const QueryConstraintTypes = Object.freeze({
    * Model-wide, without `fields`: a computed expression (`expression` filter,
    * expression group, expression metric, or a derived metric without a window)
    * whose value exceeds the finite range of a double is omitted as "no value"
-   * rather than refusing the query. A derived metric that reads a window turns
-   * non-finite values into `null` on every backend.
+   * rather than refusing the query. Arithmetic over a window overflowing turns
+   * non-finite values into `null` on every backend (a bare `TOTAL` or
+   * `RUNNING` `SUM` leaving double range fails the query).
    */
   COMPUTED_OVERFLOW_OMITTED: 'computed-overflow-omitted',
   /**

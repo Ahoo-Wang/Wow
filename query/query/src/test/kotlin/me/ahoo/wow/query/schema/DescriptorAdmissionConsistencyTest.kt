@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.query.schema
 
+import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.AfterNowFilter
@@ -61,6 +62,7 @@ import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.NextMonthFilter
 import me.ahoo.wow.api.query.NextWeekFilter
 import me.ahoo.wow.api.query.NextYearFilter
+import me.ahoo.wow.api.query.NorFilter
 import me.ahoo.wow.api.query.NotEqualFilter
 import me.ahoo.wow.api.query.NotExistsFilter
 import me.ahoo.wow.api.query.NotInFilter
@@ -76,19 +78,25 @@ import me.ahoo.wow.api.query.ThisWeekFilter
 import me.ahoo.wow.api.query.ThisYearFilter
 import me.ahoo.wow.api.query.TodayFilter
 import me.ahoo.wow.api.query.TomorrowFilter
+import me.ahoo.wow.api.query.TotalMode
 import me.ahoo.wow.api.query.WindowFunction
 import me.ahoo.wow.api.query.YesterdayFilter
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.api.wire.WireNames
+import me.ahoo.wow.query.QueryCaller
+import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.admission.QueryBudget
+import me.ahoo.wow.query.admission.QueryOperation
 import me.ahoo.wow.query.dataset.DatasetQueryModelProfile
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetLineage
+import me.ahoo.wow.query.descriptor.ConstraintDescriptor
 import me.ahoo.wow.query.descriptor.FieldDescriptor
 import me.ahoo.wow.query.descriptor.QueryModelDescriptor
 import me.ahoo.wow.query.descriptor.SemanticMetricDescriptor
 import me.ahoo.wow.query.memory.InMemoryDatasetStorage
+import me.ahoo.wow.query.policy.QueryEntryPolicy
 import me.ahoo.wow.query.policy.parts
 import me.ahoo.wow.query.spec.OperatorTarget
 import me.ahoo.wow.query.spec.ValueRule
@@ -108,6 +116,7 @@ class DescriptorAdmissionConsistencyTest {
     private val root = objectFixture(
         "aggregateId" to scalarFixture(),
         "tenantId" to scalarFixture(),
+        "deleted" to scalarFixture(QueryValueType.BOOLEAN),
         "lastEventTime" to scalarFixture(QueryValueType.INTEGER, Temporal.Epoch(TimeUnit.MILLISECONDS)),
         "state" to objectFixture(
             "name" to scalarFixture(),
@@ -146,6 +155,16 @@ class DescriptorAdmissionConsistencyTest {
         "exact match and presence only" to compiled(
             boundSchemaFixture(root, fieldCapabilities = setOf(QueryCapability.PRESENCE, QueryCapability.EXACT_MATCH)),
         ),
+        "indexed and unindexed sorts" to compiled(
+            boundSchemaFixture(
+                root,
+                sortIndexed = mapOf(
+                    "state.name" to true,
+                    "state.count" to false,
+                    "state.attributes.{key}" to false,
+                ),
+            ),
+        ),
         "storage without keyset, HAVING, top-N, dense fill, PERCENTILE, DISTINCT_COUNT, FIRST/LAST or root groups" to
             compiled(
                 boundSchemaFixture(root),
@@ -170,6 +189,11 @@ class DescriptorAdmissionConsistencyTest {
     private val budgets: Map<String, QueryBudget> = mapOf(
         "HTTP" to QueryBudget.HTTP_DEFAULT,
         "HTTP without expensive operators" to QueryBudget(QueryBudget.HTTP_LABEL, allowExpensiveOperators = false),
+        "HTTP without expensive operators or unindexed sorts" to QueryBudget(
+            QueryBudget.HTTP_LABEL,
+            allowExpensiveOperators = false,
+            unindexedSortExpensive = true,
+        ),
     )
 
     /** Every field operator has a sample node here, so a listed operator can never be skipped. */
@@ -195,22 +219,142 @@ class DescriptorAdmissionConsistencyTest {
             }
         }
 
-    /** Sorts are gated by no cost class; `COUNT_REQUIRES_FILTER` states the paged query's own gate. */
+    /**
+     * A leading sort is admitted when the field lists that paging sort and either `sort-starts-indexed` is absent or
+     * the field is not known unindexed (`indexed != false`). Uses entry admission with `TotalMode.NONE` so
+     * `count-requires-filter` does not mask the sort check (#10439).
+     */
     @TestFactory
     fun `listed sorts are admitted and unlisted ones rejected`(): List<DynamicTest> =
-        cases { schema, _, field ->
+        cases { schema, budget, field ->
+            val descriptor = schema.describe(budget, defaultListSize = null)
+            val requiresIndexed = descriptor.constraints.any { it.type == ConstraintDescriptor.SORT_STARTS_INDEXED }
+            val blockedByIndex = requiresIndexed && field.sort.indexed == false
             val sort = listOf(Sort(QueryField(field.path), Sort.Direction.ASC))
+            val admission = entryAdmission(budget)
+            val http = QueryCaller(entry = QueryEntry.HTTP)
             listOf(
-                Case("${field.path} paged sort", field.sort.paged) {
-                    QueryAdmission.Trusted.paged(
-                        PagedQuery(MatchAllFilter, sort = sort, pagination = Pagination(1, 1)),
-                        schema,
-                    )
+                Case("${field.path} paged sort", field.sort.paged && !blockedByIndex) {
+                    runBlocking {
+                        admission.admit(
+                            QueryOperation.PAGED,
+                            PagedQuery(
+                                MatchAllFilter,
+                                sort = sort,
+                                pagination = Pagination(1, 1),
+                                total = TotalMode.NONE,
+                            ),
+                            http,
+                            { schema },
+                        )
+                    }
                 },
-                Case("${field.path} cursor sort", field.sort.cursor) {
-                    QueryAdmission.Trusted.cursor(CursorQuery(MatchAllFilter, sort = sort, size = 1), schema)
+                Case("${field.path} cursor sort", field.sort.cursor && !blockedByIndex) {
+                    runBlocking {
+                        admission.admit(
+                            QueryOperation.CURSOR,
+                            CursorQuery(MatchAllFilter, sort = sort, size = 1),
+                            http,
+                            { schema },
+                        )
+                    }
                 },
             )
+        }
+
+    /** `nor` is admitted in root, element, and metric filters exactly when `nor-refused` is absent (#10439). */
+    @TestFactory
+    fun `nor is admitted exactly when nor-refused is absent`(): List<DynamicTest> =
+        schemas.flatMap { (schemaName, schema) ->
+            budgets.flatMap { (budgetName, budget) ->
+                val descriptor = schema.describe(budget, defaultListSize = null)
+                val norAllowed = descriptor.constraints.none { it.type == ConstraintDescriptor.NOR_REFUSED }
+                val admission = entryAdmission(budget)
+                val http = QueryCaller(entry = QueryEntry.HTTP)
+                val rootNor = NorFilter(listOf(EqualFilter(QueryField("state.name"), "a")))
+                val elementNor = ElementMatchFilter(
+                    QueryField("state.items"),
+                    NorFilter(listOf(EqualFilter(QueryField("sku"), "a"))),
+                )
+                listOf(
+                    Case("root NOR", norAllowed) {
+                        runBlocking {
+                            admission.admit(QueryOperation.LIST, ListQuery(rootNor, limit = 1), http, { schema })
+                        }
+                    },
+                    Case("element NOR", norAllowed, items(descriptor)) {
+                        runBlocking {
+                            admission.admit(QueryOperation.LIST, ListQuery(elementNor, limit = 1), http, { schema })
+                        }
+                    },
+                    Case("metric filter NOR", norAllowed) {
+                        runBlocking {
+                            admission.admit(
+                                QueryOperation.AGGREGATION,
+                                AggregationQuery(metrics = listOf(AggregationMetric.Count("c", rootNor))),
+                                http,
+                                { schema },
+                            )
+                        }
+                    },
+                ).filter { it.applies }.map { test("$schemaName, $budgetName", it) }
+            }
+        }
+
+    /** A dynamic pattern's leading sort obeys `sort-starts-indexed`, while an unindexed second key stays admitted. */
+    @TestFactory
+    fun `dynamic leading sorts obey sort-starts-indexed and an unindexed second key stays admitted`(): List<DynamicTest> =
+        schemas.flatMap { (schemaName, schema) ->
+            budgets.flatMap { (budgetName, budget) ->
+                val descriptor = schema.describe(budget, defaultListSize = null)
+                val requiresIndexed = descriptor.constraints.any { it.type == ConstraintDescriptor.SORT_STARTS_INDEXED }
+                val admission = entryAdmission(budget)
+                val http = QueryCaller(entry = QueryEntry.HTTP)
+                val dynamic = descriptor.dynamic.firstOrNull { it.pattern == "state.attributes.{key}" }
+                val count = descriptor.fields.first { it.path == "state.count" }
+                val name = descriptor.fields.first { it.path == "state.name" }
+                buildList {
+                    if (dynamic != null) {
+                        val blocked = requiresIndexed && dynamic.sort.indexed == false
+                        val sort = listOf(Sort(QueryField("state.attributes.k"), Sort.Direction.ASC))
+                        add(
+                            Case("state.attributes.k paged sort", dynamic.sort.paged && !blocked) {
+                                runBlocking {
+                                    admission.admit(
+                                        QueryOperation.PAGED,
+                                        PagedQuery(
+                                            MatchAllFilter,
+                                            sort = sort,
+                                            pagination = Pagination(1, 1),
+                                            total = TotalMode.NONE,
+                                        ),
+                                        http,
+                                        { schema },
+                                    )
+                                }
+                            },
+                        )
+                    }
+                    if (name.sort.paged && count.sort.paged) {
+                        val secondKeySort = listOf(
+                            Sort(QueryField("state.name"), Sort.Direction.ASC),
+                            Sort(QueryField("state.count"), Sort.Direction.ASC),
+                        )
+                        add(
+                            Case("state.name then unindexed state.count", true) {
+                                runBlocking {
+                                    admission.admit(
+                                        QueryOperation.LIST,
+                                        ListQuery(MatchAllFilter, sort = secondKeySort, limit = 1),
+                                        http,
+                                        { schema },
+                                    )
+                                }
+                            },
+                        )
+                    }
+                }.map { test("$schemaName, $budgetName", it) }
+            }
         }
 
     @TestFactory
@@ -447,6 +591,9 @@ class DescriptorAdmissionConsistencyTest {
 
     /** Whether `state.items` may be expanded, which the ROOT group case needs. */
     private fun items(descriptor: QueryModelDescriptor): Boolean = descriptor.elements.any { it.path == "state.items" }
+
+    private fun entryAdmission(budget: QueryBudget): QueryAdmission =
+        QueryAdmission(AggregateType("sales", "order"), entryPolicy = QueryEntryPolicy(http = budget))
 
     private fun aggregate(query: AggregationQuery, schema: QueryModelSchema, budget: QueryBudget): Any {
         budget.check(query)

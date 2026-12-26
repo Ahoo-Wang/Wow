@@ -262,7 +262,7 @@ outline: deep
 }
 ```
 
-计算值在每个后端上都是双精度，正如 `AggregationExpression` 所声明的：`expression` 过滤、基于表达式的指标或分组，以及派生指标。所以 `amount * 3 > 0.3` 会匹配 `amount` 为 0.1 的记录，因为 0.1 × 3 是 0.30000000000000004；`amount / 0.1 < 3` 会匹配 0.3。需要精确的地方（如金额），比较存储的字段，而不是计算值：在每个存储十进制数的后端上，字段与值的比较都是精确的。超出双精度范围的计算值（`expression` 过滤、表达式分组、表达式指标，或不读窗口的派生指标）是无值（在允许表达式时由描述符约束 `computed-overflow-omitted` 声明），下溢的计算值是 0；只有 PostgreSQL 例外，它会拒绝该查询（`wow.query.out-of-range`），下溢也是如此；读取窗口的派生指标在每个后端上都会把非有限值转为 `null`。作为常量或比较值的次正规双精度数（小于 2.2250738585072014E-308 的非零值），除 ClickHouse 外的每个后端都会计算；ClickHouse 读不了这种值，会拒绝该查询（`storage-unsupported`）。
+计算值在每个后端上都是双精度，正如 `AggregationExpression` 所声明的：`expression` 过滤、基于表达式的指标或分组，以及派生指标。所以 `amount * 3 > 0.3` 会匹配 `amount` 为 0.1 的记录，因为 0.1 × 3 是 0.30000000000000004；`amount / 0.1 < 3` 会匹配 0.3。需要精确的地方（如金额），比较存储的字段，而不是计算值：在每个存储十进制数的后端上，字段与值的比较都是精确的。超出双精度范围的计算值（`expression` 过滤、表达式分组、表达式指标，或不读窗口的派生指标）是无值（在允许表达式时由描述符约束 `computed-overflow-omitted` 声明），下溢的计算值是 0；只有 PostgreSQL 例外，它会拒绝该查询（`wow.query.out-of-range`），下溢也是如此；基于窗口的算术溢出在每个后端上都会把非有限值转为 `null`（纯 `total` 或 `running` `sum` 本身超出双精度范围时查询失败）。作为常量或比较值的次正规双精度数（小于 2.2250738585072014E-308 的非零值），除 ClickHouse 外的每个后端都会计算；ClickHouse 读不了这种值，会拒绝该查询（`storage-unsupported`）。
 
 普通字段的聚合按存储的十进制数计算，只有后端按有限精度计算的地方例外；各后端在描述符的 `analysis.rounding` 中列出受影响的字段、函数与精度（`double` 或 `decimal128`）：
 
@@ -306,7 +306,7 @@ outline: deep
 
 ### 上限与开销 {#limits-and-cost}
 
-经 HTTP 时，一个过滤至多 `wow.query.budgets.http.max-filter-nodes` 个节点（128，调用方的范围也计入），每个节点至多列出 `max-filter-values` 个值（1000），例如 `in` 的值（`filter-too-large`）。有些操作符无法使用索引：`nor`、`ne`、`not-in`、`contains`、`ends-with`、不区分大小写或为空的 `starts-with`、`is-empty`、`is-not-empty-string`、`is-null`（以及值为 `null` 的 `eq`，二者问的是同一件事）、`is-not-null`、`not-exists` 和 `expression`。设置 `wow.query.budgets.http.allow-expensive-operators: false` 时，它们会被拒绝（`expensive-operator-disabled`）。
+经 HTTP 时，一个过滤至多 `wow.query.budgets.http.max-filter-nodes` 个节点（128，调用方的范围也计入），每个节点至多列出 `max-filter-values` 个值（1000），例如 `in` 的值（`filter-too-large`）。有些操作符无法使用索引：`nor`、`ne`、`not-in`、`contains`、`ends-with`、不区分大小写或为空的 `starts-with`、`is-empty`、`is-not-empty-string`、`is-null`（以及值为 `null` 的 `eq`，二者问的是同一件事）、`is-not-null`、`not-exists` 和 `expression`。设置 `wow.query.budgets.http.allow-expensive-operators: false` 时，它们会被拒绝（`expensive-operator-disabled`）：描述符会移除被拒绝的字段操作符，并在 `constraints` 中列出 `nor-refused`（覆盖根过滤、元素过滤和指标过滤中的 `nor`）。若同时设置 `wow.query.budgets.http.unindexed-sort-expensive: true` 且存储将至少一个可排序字段或动态模式标记为 `sort.indexed: false`，`constraints` 会列出 `sort-starts-indexed`：`single`、`list`、`paged`、`cursor` 或流式 `list` 中调用方所写的首个排序键不能是 `sort.indexed: false`（无索引字段仍可排在有索引或未知 `indexed: null` 的首个排序键之后，因此 `sort.paged` 与 `sort.cursor` 保持 `true`；默认顺序、追加的决胜键与聚合排序不受此约束判定）。
 
 预算允许更多值（`max-filter-values: 0` 表示不设上限）或没有预算的调用方，会碰到存储自己的上限，在发出任何请求之前被拒绝（`storage-unsupported`）：在 Elasticsearch 上，`in`、`not-in` 或 `ids` 的值超过 65,536 个，即 terms 查询所能容纳的上限；在 ClickHouse 上，语句超过 262,144 字节（长的 `in` 就会如此），或值合计超过约 1 MiB（它们随请求的 URI 发送）；在 PostgreSQL 上，绑定的值超过 65,535 个，集合上同样多值的 `in` 或 `contains-all` 就会如此。在 PostgreSQL 上，含 NUL 的 `terms` 分组 `missingKey` 同样被拒绝，因为它的文本无法容纳 NUL；过滤操作数中的 NUL 则与其他后端的回答一致。
 

@@ -141,6 +141,7 @@ private class QueryModelDescription(private val schema: QueryModelSchema, privat
                 parallelArraySortFields(fields),
                 absentAsMissingFields(fields),
                 overlongKeywordFieldsOf(schema, sortedFields, sortedDynamic, dynamicFieldSchemas),
+                hasUnindexedSort(sortedFields, sortedDynamic),
             ),
             metrics = metrics(),
             access = datasetAccess(sortedFields),
@@ -474,6 +475,7 @@ private class QueryModelDescription(private val schema: QueryModelSchema, privat
         parallelArraySort: List<String>,
         absentAsMissing: List<String>,
         overlongKeywordSkipped: List<String>,
+        unindexedSort: Boolean,
     ): List<ConstraintDescriptor> = listOfNotNull(
         ConstraintDescriptor(ConstraintDescriptor.PARALLEL_ARRAY_SORT, fields = parallelArraySort)
             .takeIf { parallelArraySort.size > 1 },
@@ -494,6 +496,10 @@ private class QueryModelDescription(private val schema: QueryModelSchema, privat
         },
         ConstraintDescriptor(ConstraintDescriptor.COUNT_REQUIRES_FILTER).takeUnless { allowExpensive },
         ConstraintDescriptor(ConstraintDescriptor.STARTS_WITH_REQUIRES_PREFIX).takeUnless { allowExpensive },
+        ConstraintDescriptor(ConstraintDescriptor.NOR_REFUSED).takeUnless { allowExpensive },
+        ConstraintDescriptor(ConstraintDescriptor.SORT_STARTS_INDEXED).takeIf {
+            budget != null && !budget.allowExpensiveOperators && budget.unindexedSortExpensive && unindexedSort
+        },
     )
 }
 

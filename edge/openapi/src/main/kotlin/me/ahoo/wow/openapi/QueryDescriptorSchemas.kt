@@ -121,6 +121,8 @@ internal object QueryDescriptorSchemas {
         "cursor-unique-sort",
         "count-requires-filter",
         "starts-with-requires-prefix",
+        "nor-refused",
+        "sort-starts-indexed",
         "parallel-array-sort",
         "null-or-empty-as-missing",
         "array-equality",

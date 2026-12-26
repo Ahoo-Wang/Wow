@@ -5887,8 +5887,8 @@
         "properties" : {
           "type" : {
             "type" : "string",
-            "description" : "The combination rule. Known values: `cursor-unique-sort`, `count-requires-filter`, `starts-with-requires-prefix`, `parallel-array-sort`, `null-or-empty-as-missing`, `array-equality`, `overlong-keyword-skipped`, `computed-overflow-omitted`, `aggregate-required`. A later minor may add a value, which a client reads leniently, as one it does not know.",
-            "examples" : [ "cursor-unique-sort", "count-requires-filter", "starts-with-requires-prefix", "parallel-array-sort", "null-or-empty-as-missing", "array-equality", "overlong-keyword-skipped", "computed-overflow-omitted", "aggregate-required" ]
+            "description" : "The combination rule. Known values: `cursor-unique-sort`, `count-requires-filter`, `starts-with-requires-prefix`, `nor-refused`, `sort-starts-indexed`, `parallel-array-sort`, `null-or-empty-as-missing`, `array-equality`, `overlong-keyword-skipped`, `computed-overflow-omitted`, `aggregate-required`. A later minor may add a value, which a client reads leniently, as one it does not know.",
+            "examples" : [ "cursor-unique-sort", "count-requires-filter", "starts-with-requires-prefix", "nor-refused", "sort-starts-indexed", "parallel-array-sort", "null-or-empty-as-missing", "array-equality", "overlong-keyword-skipped", "computed-overflow-omitted", "aggregate-required" ]
           },
           "appended" : {
             "type" : "string"

@@ -78,3 +78,12 @@ internal fun overlongKeywordFieldsOf(
         if (queryable && dynamicFields[descriptor.pattern]?.skipsOverlong == true) add(descriptor.pattern)
     }
 }.sorted()
+
+/**
+ * Whether any listed sortable field or dynamic pattern is known unindexed (`sort.indexed == false`), so an entry with
+ * `allowExpensiveOperators = false` and `unindexedSortExpensive = true` can refuse a sort that leads with it (#10439).
+ */
+internal fun hasUnindexedSort(
+    fields: List<FieldDescriptor>,
+    dynamic: List<DynamicFieldDescriptor>,
+): Boolean = fields.any { it.sort.indexed == false } || dynamic.any { it.sort.indexed == false }

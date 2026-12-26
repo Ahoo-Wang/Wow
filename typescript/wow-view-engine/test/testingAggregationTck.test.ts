@@ -832,6 +832,26 @@ describe('the aggregation TCK (SnapshotAggregationCases)', () => {
       docs,
     );
     expect(row).toEqual({ sum: 1.0000000000000001e307 });
+    const [derivedRow] = await ask(
+      {
+        filter: ALL,
+        metrics: [
+          sum(field('state.amount'), 'total'),
+          {
+            type: 'derived',
+            alias: 'overflow',
+            expression: {
+              type: 'binary',
+              operator: MULTIPLY,
+              left: { type: 'metric-ref', alias: 'total' },
+              right: { type: 'constant', value: OVER },
+            },
+          },
+        ],
+      },
+      docs,
+    );
+    expect(derivedRow).toEqual({ total: 2.1, overflow: null });
   });
 
   it('a subnormal constant is computed, or the query refused where listed', async () => {
