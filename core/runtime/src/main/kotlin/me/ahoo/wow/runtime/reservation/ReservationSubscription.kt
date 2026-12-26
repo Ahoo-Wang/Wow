@@ -33,9 +33,10 @@ import me.ahoo.wow.spi.reservation.ReservationScope
  * committed entry reserved (held already or not), then releases the keys it released, as the kernel records them in
  * the stream itself ([me.ahoo.wow.spi.log.EventStreamRecord.keyChanges]).
  * It alone confirms a key, by the hold the entry names; the kernel still releases right after an append so a released
- * key is free immediately after `Committed` (for another aggregate, a saga handover, or routing by key) rather than
- * waiting for this subscription. Here `release` starts directly from the majority read (`ReservationRows.release`), so
- * the healthy path takes one read instead of two and stays out of the kernel's delete.
+ * key is normally free immediately after `Committed` (for another aggregate, a saga handover, or routing by key) rather
+ * than waiting for this subscription. Here `release` starts directly from the majority read (`ReservationRows.release`),
+ * removing the redundant plain read on the healthy path (while a lost race with the kernel's delete retries with a
+ * second majority read).
  * Until it reaches an entry, the entry's hold keeps the key: whoever asks for it looks the hold up in the log first,
  * expired or not ([KeyReservations]).
  *

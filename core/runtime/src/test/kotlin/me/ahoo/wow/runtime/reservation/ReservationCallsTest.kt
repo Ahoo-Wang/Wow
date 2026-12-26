@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.runtime.reservation
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Creation
@@ -161,6 +163,72 @@ class ReservationCallsTest {
                 ReservationScope.of(model.type, "t", KEYS),
                 ReservationScope.of(model.type, "t", KEYS).digestOf("k"),
             ).assert().isEqualTo(model.type.ref("t", "b"))
+        }
+
+    @Test
+    fun `a subscription release that loses a race with the kernel's delete retries with a second majority read`(): Unit =
+        runBlocking {
+            val checkpoints = InMemoryCheckpointStore()
+            committed("a", Take("k"))
+            settling(checkpoints)
+
+            val subReadRow = CompletableDeferred<Unit>()
+            val kernelDeleted = CompletableDeferred<Unit>()
+            val gatedKernelStore = object : ReservationStore by kernels {
+                override suspend fun replace(
+                    scope: ReservationScope,
+                    digest: String,
+                    before: String?,
+                    after: String?,
+                ): Boolean {
+                    subReadRow.await()
+                    return kernels.replace(scope, digest, before, after).also { kernelDeleted.complete(Unit) }
+                }
+            }
+            val gatedSubStore = object : ReservationStore by subscriptions {
+                override suspend fun read(scope: ReservationScope, digest: String, majority: Boolean): String? =
+                    subscriptions.read(scope, digest, majority).also {
+                        if (majority && it != null) subReadRow.complete(Unit)
+                    }
+
+                override suspend fun replace(
+                    scope: ReservationScope,
+                    digest: String,
+                    before: String?,
+                    after: String?,
+                ): Boolean {
+                    kernelDeleted.await()
+                    return subscriptions.replace(scope, digest, before, after)
+                }
+            }
+
+            kernels.taken()
+            subscriptions.taken()
+            val racingKernel = Kernel(log, reservations = gatedKernelStore)
+            val commitJob = async {
+                racingKernel.execute(model, Command("c-r", "r-r", model.type.ref("t", "a"), Give("k")))
+                    .assert().isInstanceOf(CommandOutcome.Committed::class.java)
+            }
+            // Wait until the release stream is in the log, then drive the subscription while the kernel's delete waits.
+            eventually { log.head(0) == 2L }
+            val runtime = SubscriptionRuntime(
+                testGroup("shop"),
+                log,
+                checkpoints,
+                InMemoryFailureLedger(),
+                listOf(ReservationSubscription("shop", KeyReservations(gatedSubStore, log)).subscription),
+                testOptions(),
+            )
+            try {
+                runtime.start(setOf(0))
+                commitJob.await()
+                eventually { checkpoints.list(testGroup("shop")).singleOrNull()?.position == 2L }
+            } finally {
+                runtime.stop()
+            }
+            kernels.taken().assert().containsExactly("read", "delete")
+            subscriptions.taken().assert().containsExactly("read majority", "delete", "read majority")
+            rows.rows().assert().isEmpty()
         }
 
     private companion object {

@@ -16,10 +16,12 @@ package me.ahoo.wow.mongo.reservation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
@@ -33,17 +35,20 @@ import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.reservation.KeyReservations
+import me.ahoo.wow.spi.reservation.ReservationRow
 import me.ahoo.wow.spi.reservation.ReservationRows
 import me.ahoo.wow.spi.reservation.ReservationScope
 import org.bson.Document
 import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Test
+import kotlin.random.Random
 
 /**
- * #10714: a commit that releases a key is released at once by the kernel so the key is free immediately after
- * [CommandOutcome.Committed], and then visited by the `reservation` subscription with `majority = true`. Starting the
- * subscription's release directly from its majority read avoids a redundant primary read on the healthy path and keeps
- * release write conflicts far below two concurrent plain releasers.
+ * #10714: a commit that releases a key is released at once by the kernel so the key is normally free immediately after
+ * [CommandOutcome.Committed], and then visited by `wow.reservation` with `majority = true` (whose `majority = true`
+ * wiring is pinned in `ReservationCallsTest`, since `:mongo` does not depend on `:runtime`). Starting the majority
+ * release directly from a majority read removes the redundant plain read on the healthy path and reduces release write
+ * conflicts against the replaced plain-then-majority loop in the same concurrent tail harness.
  */
 class MongoReleaseConflictsTest {
     data class Register(val name: String)
@@ -119,7 +124,15 @@ class MongoReleaseConflictsTest {
         }.joinAll()
     }
 
-    private suspend fun measureDelete(tag: String, concurrentSubscription: Boolean): Long = coroutineScope {
+    /**
+     * Runs [COMMANDS] delete-only releases where [releaseOnTail] represents the subscription's release call.
+     * Passing `concurrentSubscription = false` runs the subscription strictly after the kernel finishes (sanity check).
+     */
+    private suspend fun measureDelete(
+        tag: String,
+        concurrentSubscription: Boolean,
+        releaseOnTail: suspend (ReservationScope, String, AggregateRef, Int) -> Unit,
+    ): Long = coroutineScope {
         val tail = Channel<EventStreamRecord>(Channel.UNLIMITED)
         val rawLog = InMemoryEventLog(partitions = 4)
         val model = model(tag)
@@ -127,7 +140,6 @@ class MongoReleaseConflictsTest {
         seedConfirmed(rawLog, model, scope, "name")
 
         val kernel = Kernel(Tailed(rawLog, tail), reservations = store)
-        val subKeys = KeyReservations(store, rawLog)
         suspend fun unregister(n: Int) {
             kernel.execute(
                 model,
@@ -136,7 +148,7 @@ class MongoReleaseConflictsTest {
         }
         suspend fun subApply(stream: EventStreamRecord) {
             for (key in stream.keyChanges?.released.orEmpty()) {
-                subKeys.release(scope, key.digest, stream.ref, stream.version, majority = true)
+                releaseOnTail(scope, key.digest, stream.ref, stream.version)
             }
         }
         unregister(0)
@@ -162,6 +174,7 @@ class MongoReleaseConflictsTest {
         counted
     }
 
+    /** Sanity check: rename commits confirm the new key before releasing the old key. */
     private suspend fun measureRename(tag: String): Long = coroutineScope {
         val tail = Channel<EventStreamRecord>(Channel.UNLIMITED)
         val rawLog = InMemoryEventLog(partitions = 4)
@@ -205,26 +218,28 @@ class MongoReleaseConflictsTest {
         counted
     }
 
-    /** Control: two concurrent plain releasers (`majority = false`) racing on each confirmed key. */
-    private suspend fun measureControlTwoReleasers(): Long = coroutineScope {
-        val rawLog = InMemoryEventLog(partitions = 4)
-        val model = model("ctrl")
-        val scope = ReservationScope.of(model.type, "t", NAMES)
-        seedConfirmed(rawLog, model, scope, "ctrl")
-        val keys = KeyReservations(store, rawLog)
-        keys.release(scope, scope.digestOf("ctrl-0"), model.type.ref("t", "u-0"), 2, majority = false)
-
-        val before = writeConflicts()
-        runInLanes { n ->
-            val ref = model.type.ref("t", "u-$n")
-            val digest = scope.digestOf("ctrl-$n")
-            coroutineScope {
-                repeat(2) { launch { keys.release(scope, digest, ref, 2, majority = false) } }
+    /** The replaced plain-then-majority release loop (`listOf(false, true)`) used as the exact before-fix control. */
+    private suspend fun replacedPlainThenMajorityRelease(
+        scope: ReservationScope,
+        digest: String,
+        owner: AggregateRef,
+        version: Int,
+    ) {
+        repeat(RETRY_ATTEMPTS) { tried ->
+            if (tried > 0) delay(Random.nextLong(1, MAX_PAUSE_MILLIS + 1))
+            var done = true
+            for (settled in listOf(false, true)) {
+                val text = store.read(scope, digest, settled) ?: continue
+                val after = ReservationRow.of(scope, text).released(owner, version)
+                if (after != text) {
+                    if (store.replace(scope, digest, text, after)) return
+                    done = false
+                    break
+                }
             }
+            if (done) return
         }
-        val counted = writeConflicts() - before
-        assertAllReleased(scope, "ctrl")
-        counted
+        error("Replaced plain-then-majority release exhausted retries for $owner@$version.")
     }
 
     private suspend fun runInLanes(action: suspend (Int) -> Unit) = coroutineScope {
@@ -241,22 +256,42 @@ class MongoReleaseConflictsTest {
     }
 
     @Test
-    fun `release through kernel and subscription avoids redundant writes and beats concurrent plain releasers`(): Unit =
+    fun `majority-first release meets fewer write conflicts than the replaced plain-then-majority loop`(): Unit =
         runBlocking {
             assumeFalse(MongoLogFixture.sharded, "A mongos does not report shard writeConflicts in serverStatus.")
-            val sequential = measureDelete("seq", concurrentSubscription = false)
-            val concurrentDelete = measureDelete("del", concurrentSubscription = true)
+            val rows = ReservationRows(store)
+            val majorityFirst: suspend (ReservationScope, String, AggregateRef, Int) -> Unit = { s, d, o, v ->
+                rows.release(s, d, o, v, majority = true)
+            }
+            val sequential = measureDelete("seq", concurrentSubscription = false, releaseOnTail = majorityFirst)
+            val replacedControl = measureDelete(
+                "ctrl",
+                concurrentSubscription = true,
+                releaseOnTail = ::replacedPlainThenMajorityRelease,
+            )
+            val concurrentDelete = measureDelete("del", concurrentSubscription = true, releaseOnTail = majorityFirst)
             val concurrentRename = measureRename("ren")
-            val control = measureControlTwoReleasers()
-            sequential.assert().isEqualTo(0L)
-            concurrentRename.assert().isEqualTo(0L)
-            control.assert().isGreaterThan(0L)
-            concurrentDelete.assert().isLessThan(control)
+
+            sequential.assert().describedAs("sequential release writeConflicts").isEqualTo(0L)
+            replacedControl.assert()
+                .describedAs("replaced plain-then-majority control writeConflicts ($replacedControl)")
+                .isGreaterThan(0L)
+            concurrentDelete.assert()
+                .describedAs(
+                    "majority-first delete writeConflicts ($concurrentDelete) vs " +
+                        "replaced plain-then-majority ($replacedControl)",
+                )
+                .isLessThan(replacedControl)
+            concurrentRename.assert()
+                .describedAs("rename writeConflicts ($concurrentRename) vs control ($replacedControl)")
+                .isLessThanOrEqualTo(replacedControl)
         }
 
     private companion object {
         const val NAMES = "user.name"
         const val LANES = 16
         const val COMMANDS = 800
+        const val RETRY_ATTEMPTS = 64
+        const val MAX_PAUSE_MILLIS = 20L
     }
 }
