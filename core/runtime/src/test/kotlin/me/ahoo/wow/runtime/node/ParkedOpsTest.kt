@@ -268,6 +268,37 @@ class ParkedOpsTest {
     }
 
     @Test
+    fun `two log groups of one context are counted and listed apart, by the groups they are shown as`(): Unit =
+        runBlocking {
+            // Both keep their checkpoints under the context's name (#11118): the shown group alone tells them apart.
+            val shop = InMemoryFailureLedger()
+            val archive = InMemoryFailureLedger()
+            fun runtime(ledger: InMemoryFailureLedger, shown: String) = SubscriptionRuntime(
+                testGroup("shop"),
+                log,
+                InMemoryCheckpointStore(),
+                ledger,
+                listOf(Subscription("wow.snapshot", SubscriptionFilter("shop")) { }),
+                shown = testGroup(shown),
+            )
+            suspend fun left(ledger: InMemoryFailureLedger, id: String) = ParkedAggregates(ledger).park(
+                ParkedAggregate.of(SubscriptionId("shop", "wow.snapshot"), CART.ref("t", id), 0, 1, "failed", 0),
+            )
+            left(shop, "a")
+            left(archive, "b")
+            left(archive, "c")
+            val both = ParkedOps.of(listOf(runtime(shop, "shop"), runtime(archive, "shop#archive")))
+            val inShop = ParkedSubscription(testGroup("shop"), "wow.snapshot")
+            val inArchive = ParkedSubscription(testGroup("shop#archive"), "wow.snapshot")
+
+            both.groupedSubscriptions.assert().containsExactly(inShop, inArchive)
+            both.count(inShop, 10).assert().isEqualTo(1)
+            both.count(inArchive, 10).assert().isEqualTo(2)
+            both.list(SubscriptionId("shop", "wow.snapshot")).entries.map { it.entry.ref.id to it.group }.assert()
+                .containsExactly("a" to inShop.group, "b" to inArchive.group, "c" to inArchive.group)
+        }
+
+    @Test
     fun `unfenced ops follow concurrent replacements while fenced skip rejects same-ms reparks`(): Unit = runBlocking {
         val inner = InMemoryFailureLedger()
         val ref = cart("amend-race")

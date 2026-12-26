@@ -52,6 +52,8 @@ class RenamedServiceTest : ServiceNodeFixtures() {
             .contains("wow.service")
             .contains("spring.application.name")
             .contains("wow { service }")
+            // The default log group is stored as it is shown: named once.
+            .doesNotContain("stored as")
         renamed.state.assert().isEqualTo(ServiceNode.State.STOPPED)
 
         val store = backends.opened.getValue(BANK)

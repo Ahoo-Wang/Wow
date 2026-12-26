@@ -37,6 +37,8 @@ import kotlin.time.Duration
  */
 internal class CheckpointFlush(
     private val group: CheckpointGroup,
+    /** The group its messages name ([SubscriptionRuntime.shown]). */
+    private val shown: () -> CheckpointGroup,
     private val checkpoints: CheckpointStore,
     private val interval: Duration,
     private val covering: CoveringCheckpoints? = null,
@@ -75,7 +77,7 @@ internal class CheckpointFlush(
         } catch (failure: Exception) {
             // The watermarks stay ahead of the stored checkpoints until a save succeeds.
             logger.warn(failure) {
-                "Failed to save the checkpoints of the subscription partitions of group ${group.display}; retrying on the next tick."
+                "Failed to save the checkpoints of the subscription partitions of group ${shown().display}; retrying on the next tick."
             }
             return false
         }

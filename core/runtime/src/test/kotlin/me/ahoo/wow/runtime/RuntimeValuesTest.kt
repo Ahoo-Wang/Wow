@@ -274,7 +274,7 @@ class RuntimeValuesTest {
         val backends = ContextBackends.of(log, checkpoints, leases, ledger, null, null, null)
         backends.store.assert().isEqualTo(ContextBackends.DEFAULT_STORE)
         val invoices = setOf(AggregateType("sales", "invoice"))
-        val group = LogGroupBackends("other", invoices, InMemoryEventLog(2), checkpoints, ledger)
+        val group = LogGroupBackends("other", invoices, InMemoryEventLog(2), InMemoryCheckpointStore(), ledger)
         valueSemantics(
             backends,
             ContextBackends(log, checkpoints, leases, ledger),
@@ -287,11 +287,11 @@ class RuntimeValuesTest {
         backends.copyWith(store = "main").store.assert().isEqualTo("main")
         valueSemantics(
             group,
-            LogGroupBackends("other", invoices, group.log, checkpoints, ledger),
+            LogGroupBackends("other", invoices, group.log, group.checkpoints, ledger),
             group.copyWith(store = "third"),
         )
         group.toString().assert().isEqualTo(
-            "LogGroupBackends(store=other, types=${group.types}, log=${group.log}, checkpoints=$checkpoints, " +
+            "LogGroupBackends(store=other, types=${group.types}, log=${group.log}, checkpoints=${group.checkpoints}, " +
                 "ledger=$ledger, timers=null, reservations=null)",
         )
     }

@@ -21,12 +21,13 @@ import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
 
 /**
- * The checkpoints a [SubscriptionRuntime]'s [group] holds of a subscription it no longer has, a renamed or removed one,
+ * The checkpoints a [SubscriptionRuntime]'s group holds of a subscription it no longer has, a renamed or removed one,
  * with what it parked under the name in [ledger]: found among the [directory] of the group's subscriptions, reported to
  * the operator ([GroupOrphans.orphans]) and told once at the runtime's first start ([tellOrphans]).
  */
 internal class GroupOrphans(
-    private val group: CheckpointGroup,
+    /** The group operators see them under ([SubscriptionRuntime.shown]). */
+    private val shown: () -> CheckpointGroup,
     private val ledger: FailureLedger,
     /** The group's registered subscriptions by name, as the runtime keeps them. */
     private val directory: Map<String, Subscription>,
@@ -51,7 +52,7 @@ internal class GroupOrphans(
             .map { (name, positions) ->
                 val parked = directory.values.mapTo(HashSet()) { it.context }
                     .sumOf { ledger.count(SubscriptionId(it, name), maxParked) }.coerceAtMost(maxParked)
-                OrphanCheckpoints(group, name, positions.sortedBy { it.partition }, parked)
+                OrphanCheckpoints(shown(), name, positions.sortedBy { it.partition }, parked)
             }
     }
 
@@ -81,7 +82,7 @@ internal class GroupOrphans(
             "${orphan.name} ($at; $held parked)"
         }
         logger.warn {
-            "Subscription group ${group.display} has checkpoints of subscriptions it no longer has: " +
+            "Subscription group ${shown().display} has checkpoints of subscriptions it no longer has: " +
                 "${described.joinToString("; ")}. A renamed subscription starts again under its new name, as its " +
                 "start says; to keep its position, pin its @Name to the old one. What is left under an old name " +
                 "is not read again." + if (orphans.any { it.name.startsWith(RESERVED) }) {
@@ -97,9 +98,9 @@ internal class GroupOrphans(
 }
 
 /**
- * The checkpoints a subscription of [group] left behind: [name], a name the group no longer has, saved its [positions],
- * one per partition, and has [parked] entries under it, counted up to a limit. A checkpoint holds a subscription's name
- * alone, without its context.
+ * The checkpoints a subscription of [group], as operators see it ([SubscriptionRuntime.shown]), left behind: [name], a
+ * name the group no longer has, saved its [positions], one per partition, and has [parked] entries under it, counted up
+ * to a limit. A checkpoint holds a subscription's name alone, without its context.
  */
 @InternalWowApi
 data class OrphanCheckpoints(

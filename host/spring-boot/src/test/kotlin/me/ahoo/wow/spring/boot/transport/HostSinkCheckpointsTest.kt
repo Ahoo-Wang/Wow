@@ -102,8 +102,10 @@ class HostSinkCheckpointsTest {
         defaultCheckpoints.saveAll(defaultCpGroup, listOf(Checkpoint("wow.clickhouse-sink@2.order", 1, 5L)))
         sinkCheckpoints.hasAdvanced(order, "wow.clickhouse-sink@2").assert().isTrue()
 
-        // Named log group uses LeaseGroup(service, "$context#$store").
-        val namedCpGroup = CheckpointGroup.of(LeaseGroup.of("svc", "shop#billing"))
+        // A named log group keeps its checkpoints in its own store, under the context alone: its store's name is not
+        // part of the key, so a renamed store still reads them (#11118). The default store's are not the group's.
+        val namedCpGroup = CheckpointGroup.of(LeaseGroup.of("svc", "shop"))
+        defaultCheckpoints.saveAll(defaultCpGroup, listOf(Checkpoint("wow.clickhouse-sink@2.invoice", 0, 7L)))
         sinkCheckpoints.hasAdvanced(invoice, "wow.clickhouse-sink@2").assert().isFalse()
         namedCheckpoints.saveAll(namedCpGroup, listOf(Checkpoint("wow.clickhouse-sink@2.invoice", 0, 3L)))
         sinkCheckpoints.hasAdvanced(invoice, "wow.clickhouse-sink@2").assert().isTrue()
@@ -117,6 +119,36 @@ class HostSinkCheckpointsTest {
         sinkCheckpoints.settingOf(order, "elasticsearch", "history.enabled").assert().isNull()
         sinkCheckpoints.settingOf(invoice, "clickhouse", "history.enabled").assert().isEqualTo("true")
         sinkCheckpoints.settingOf(AggregateType("shop", "unset"), "clickhouse", "history.enabled").assert().isNull()
+    }
+
+    @Test
+    fun `hasAdvanced still finds a named log group's checkpoints once its store is renamed`(): Unit = runBlocking {
+        val checkpoints = InMemoryCheckpointStore()
+        fun sinkCheckpointsOn(store: String): HostSinkCheckpoints {
+            val group = LogGroupBackends(
+                store = store,
+                types = setOf(invoice),
+                log = InMemoryEventLog(partitions = 2),
+                checkpoints = checkpoints,
+                ledger = InMemoryFailureLedger(),
+            )
+            val backends = ContextBackends(
+                log = InMemoryEventLog(partitions = 2),
+                checkpoints = InMemoryCheckpointStore(),
+                leases = InMemoryLeaseStore(),
+                ledger = InMemoryFailureLedger(),
+                groups = listOf(group),
+            )
+            val host = HostBackends("memory") { _, _ -> backends }.also { it.factory.backends("shop") }
+            return HostSinkCheckpoints(providerOf(host), providerOf(identity), providerOf(null), providerOf(null))
+        }
+        sinkCheckpointsOn("billing").hasAdvanced(invoice, "wow.clickhouse-sink@2").assert().isFalse()
+        checkpoints.saveAll(
+            CheckpointGroup.of(LeaseGroup.of("svc", "shop")),
+            listOf(Checkpoint("wow.clickhouse-sink@2.invoice", 1, 4L)),
+        )
+        sinkCheckpointsOn("billing").hasAdvanced(invoice, "wow.clickhouse-sink@2").assert().isTrue()
+        sinkCheckpointsOn("ledger").hasAdvanced(invoice, "wow.clickhouse-sink@2").assert().isTrue()
     }
 
     @Test

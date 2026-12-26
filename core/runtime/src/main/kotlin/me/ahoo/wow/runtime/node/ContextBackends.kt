@@ -41,6 +41,7 @@ import me.ahoo.wow.spi.timer.TimerStore
  * named [store]: every aggregate type of the context that no other group names. Each of [groups] is another store's,
  * with the aggregate types it holds. Partitions and leases stay per context: every group has the context's partitions,
  * and the owner of a partition reads it in every group. One store, no [groups]: one group, the whole context in it.
+ * Every group keeps its checkpoints under the context's name, so each has a [CheckpointStore] of its own.
  *
  * Fields may be added: construct it with [of]; the constructor, which also takes the log groups and
  * snapshot targets the host configures, is internal to Wow.
@@ -101,6 +102,11 @@ class ContextBackends @InternalWowApi constructor(
         val stores = groups.map { it.store }
         require(store !in stores && stores.toSet().size == stores.size) {
             "Each log group is on a store of its own: $store and $stores."
+        }
+        val kept = listOf(checkpoints) + groups.map { it.checkpoints }
+        require(kept.indices.all { index -> kept.indexOfFirst { it === kept[index] } == index }) {
+            "Two of the log groups on $store and $stores share one checkpoint store. Each group keeps its checkpoints " +
+                "under the context's name, so in one store they would overwrite each other's: give each its own."
         }
         val types = groups.flatMap { it.types }
         require(types.toSet().size == types.size) { "An aggregate type is in one log group: $types." }

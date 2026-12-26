@@ -22,7 +22,6 @@ import me.ahoo.wow.runtime.state.ReplayGate
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotTable
-import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import java.util.concurrent.ConcurrentHashMap
 
@@ -108,22 +107,23 @@ internal class SnapshotBackfills(
 
     /**
      * Marks [type]'s [table] in [store] backfilled ([mark]) once the subscription its record names reached, in every
-     * partition of every log group, the [heads] the log had at the previous run; and, for a backfill, once it holds no
-     * aggregate parked in any group's ledger. A parked aggregate's entries count as done for the checkpoint, its
-     * snapshot never written, and the mark ends the backfill ([backfillOf]'s `active`): its retry would then resolve the
-     * entry and write nothing. So the table stays rebuilding until each is retried, and written, or skipped.
+     * partition of every log group, the [heads] that group's log had at the previous run, by its [LogProgress]: the
+     * groups share one [LogProgress.group]. And, for a backfill, once it holds no aggregate parked in any group's
+     * ledger. A parked aggregate's entries count as done for the checkpoint, its snapshot never written, and the mark
+     * ends the backfill ([backfillOf]'s `active`): its retry would then resolve the entry and write nothing. So the
+     * table stays rebuilding until each is retried, and written, or skipped.
      */
     suspend fun check(
         store: String,
         type: AggregateType,
         table: SnapshotTable,
-        heads: Map<Pair<LeaseGroup, Int>, Long>,
+        heads: Map<Pair<LogProgress, Int>, Long>,
         mark: suspend () -> SnapshotTable?,
     ) {
         val subscription = fillerOf(store, type, table)
         val reached = progress.all { group ->
             (0 until group.log.partitions).all { partition ->
-                val head = heads[group.group to partition] ?: return@all true
+                val head = heads[group to partition] ?: return@all true
                 val saved = group.checkpoints.loadCheckpoint(group.checkpointGroup, subscription, partition)
                 (saved?.position ?: 0L) >= head
             }

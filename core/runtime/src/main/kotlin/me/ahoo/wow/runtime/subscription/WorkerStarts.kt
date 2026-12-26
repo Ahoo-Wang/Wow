@@ -39,7 +39,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 internal class WorkerStarts(
     private val group: CheckpointGroup,
-    /** The group operator-facing messages name it by: [group], or an intake's under its incarnation. */
+    /** The group operator-facing messages name it by ([SubscriptionRuntime.shown]). */
     private val shown: () -> CheckpointGroup,
     private val source: EntrySource,
     private val checkpoints: CheckpointStore,
@@ -96,7 +96,7 @@ internal class WorkerStarts(
         if (holders.isEmpty() || group.group.service in holders) {
             return
         }
-        val failure = RenamedServiceException(shown(), holders)
+        val failure = RenamedServiceException(shown(), group, holders)
         logger.error { failure.message }
         throw failure
     }
@@ -484,7 +484,7 @@ internal class WorkerStarts(
             return
         }
         val ordered = past.sortedWith(compareBy(PastHead::subscription, PastHead::partition))
-        val failure = CheckpointPastHeadException(shown(), source.name, ordered)
+        val failure = CheckpointPastHeadException(shown(), group, source.name, ordered)
         logger.error { failure.message }
         throw failure
     }
@@ -566,22 +566,23 @@ internal data class PastHead(
 )
 
 /**
- * One or more saved checkpoints of [group] are past what [source] reaches ([past]): the log was restored behind its
- * checkpoints or its counters were reset on an emptied log. Starting from them would skip every entry written below
- * each checkpoint in silence, so the start refuses (#8764).
+ * One or more saved checkpoints of [group], kept under [stored], are past what [source] reaches ([past]): the log was
+ * restored behind its checkpoints or its counters were reset on an emptied log. Starting from them would skip every
+ * entry written below each checkpoint in silence, so the start refuses (#8764).
  */
 internal class CheckpointPastHeadException(
     val group: CheckpointGroup,
+    val stored: CheckpointGroup,
     val source: String,
     val past: List<PastHead>,
-) : IllegalStateException(describe(group, source, past)) {
+) : IllegalStateException(describe(group.displayStoredAs(stored), source, past)) {
     companion object {
-        private fun describe(group: CheckpointGroup, source: String, past: List<PastHead>): String {
+        private fun describe(group: String, source: String, past: List<PastHead>): String {
             val listed = past.joinToString("; ") { entry ->
                 val at = entry.head?.let { "head $it" } ?: "not a partition of $source"
                 "${entry.subscription} partition ${entry.partition} at ${entry.checkpoint} ($at)"
             }
-            return "Subscription group ${group.display} has checkpoints past $source: $listed. " +
+            return "Subscription group $group has checkpoints past $source: $listed. " +
                 "Reading from them would skip every entry written below those positions. " +
                 "With every node of the service stopped, restore a consistent backup of the log and its " +
                 "checkpoints together, or reset the checkpoints to match the restored log (operate/backup)."

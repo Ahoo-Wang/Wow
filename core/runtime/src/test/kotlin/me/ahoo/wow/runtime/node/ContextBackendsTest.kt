@@ -22,6 +22,7 @@ import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.spi.log.SnapshotTailReader
 import me.ahoo.wow.spi.store.Store
+import me.ahoo.wow.spi.subscription.CheckpointStore
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
@@ -31,7 +32,7 @@ class ContextBackendsTest {
     private val checkpoints = InMemoryCheckpointStore()
     private val ledger = InMemoryFailureLedger()
 
-    private fun group(store: String, type: String) =
+    private fun group(store: String, type: String, checkpoints: CheckpointStore = InMemoryCheckpointStore()) =
         LogGroupBackends(store, setOf(AggregateType("sales", type)), InMemoryEventLog(2), checkpoints, ledger)
 
     private fun backends(vararg groups: LogGroupBackends) =
@@ -42,6 +43,22 @@ class ContextBackendsTest {
         backends(group("other", "invoice")).groups.size.assert().isEqualTo(1)
         assertThrows<IllegalArgumentException> { backends(group("main", "invoice")) }
         assertThrows<IllegalArgumentException> { backends(group("other", "invoice"), group("other", "bill")) }
+    }
+
+    @Test
+    fun `log groups sharing one checkpoint store are refused, since each keeps its checkpoints under the context`() {
+        // With the default group's, then with one another's: the store names and the types add up in both.
+        assertThrows<IllegalArgumentException> { backends(group("other", "invoice", checkpoints)) }
+            .message.assert().contains("share one checkpoint store")
+        val shared = InMemoryCheckpointStore()
+        assertThrows<IllegalArgumentException> {
+            backends(
+                group("other", "invoice", shared),
+                group("third", "bill", shared)
+            )
+        }
+            .message.assert().contains("share one checkpoint store")
+        backends(group("other", "invoice"), group("third", "bill")).groups.size.assert().isEqualTo(2)
     }
 
     @Test
