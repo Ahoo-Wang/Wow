@@ -245,11 +245,11 @@ class MongoAbandonedBlockTest : MongoLogFixtures() {
             MongoEventLog(countingTakenClient(takenPositions), MongoLogFixture.DATABASE, ctx, partitions),
         )
         val committedByPartition = List(partitions) { ArrayList<String>() }
-        runPauseRounds(nodes, order, cart, committedByPartition, cutSeals, seed)
+        runPauseRounds(nodes, order, cart, committedByPartition, seed)
         (cutSeals.get() > 0).assert()
             .describedAs("randomized run must cut at least one seal short").isTrue()
         (takenPositions.get() > 0).assert()
-            .describedAs("randomized run must exercise abandon() on partially sealed blocks").isTrue()
+            .describedAs("randomized run must exercise abandon() on sealed blocks").isTrue()
         verifyAllPartitionsDelivered(ctx, partitions, committedByPartition, seed)
     }
 
@@ -299,7 +299,6 @@ class MongoAbandonedBlockTest : MongoLogFixtures() {
         order: AggregateType,
         cart: AggregateType,
         committedByPartition: List<MutableList<String>>,
-        cutSeals: AtomicInteger,
         seed: Long,
     ) = coroutineScope {
         val partitions = committedByPartition.size
@@ -331,7 +330,6 @@ class MongoAbandonedBlockTest : MongoLogFixtures() {
                 }
             }.awaitAll()
             // Node 1 appends past open blocks and tails past the stall grace so partial seals land on open blocks.
-            val cutsBefore = cutSeals.get()
             val tailJobs = (0 until partitions).map { partition ->
                 launch(Dispatchers.IO) {
                     val s = stream(idForPartition(order, partition, partitions, sequence), 1, aggregate = order)
@@ -343,9 +341,7 @@ class MongoAbandonedBlockTest : MongoLogFixtures() {
                     }
                     runCatching {
                         withTimeout(MongoEventLog.STALL_GRACE.inWholeMilliseconds * 2) {
-                            nodes[1].tail(partition).collect {
-                                if (cutSeals.get() > cutsBefore) return@collect
-                            }
+                            nodes[1].tail(partition).take(committedByPartition[partition].size).toList()
                         }
                     }
                 }

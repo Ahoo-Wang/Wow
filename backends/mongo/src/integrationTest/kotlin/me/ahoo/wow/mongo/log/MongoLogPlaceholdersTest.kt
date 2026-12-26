@@ -391,12 +391,12 @@ class MongoLogPlaceholdersTest {
     }
 
     @Test
-    fun `a closing moved elsewhere stops trying later candidates once a partial seal abandons the block`() {
+    fun `a closing moved elsewhere passes over a partly held candidate without abandoning the block`() {
         val collections = collectionsOn(MongoLogFixture.client)
         val cart = collections.of(CART)
         val item = collections.of("item")
         val order = collections.of(ORDER)
-        // Candidate 1 (cart) holds part of the closing's range; candidate 2 (item) is empty.
+        // Candidate 1 (cart) holds part of the closing's range; candidate 2 (item) is empty and takes the closing.
         cart.log.insertMany((2L..PART).map { placeholder(it) })
 
         val inserts = ArrayList<List<Document>>()
@@ -406,11 +406,11 @@ class MongoLogPlaceholdersTest {
             placeholders.close(closing, deadline = null)
         }
 
-        verify(exactly = 1) { sequencer.abandon(0, closing.from) }
-        verify(exactly = 0) { sequencer.settle(any<MongoSequencer.Closing>()) }
-        // Candidate 2 (item) must not receive a redundant closing placeholder, and no MOVES/NONE_TOOK warning is logged.
-        item.log.countDocuments().assert().isEqualTo(0L)
-        logged.assert().isEmpty()
+        verify(exactly = 0) { sequencer.abandon(any(), any()) }
+        verify(exactly = 1) { sequencer.settle(closing) }
+        item.log.find(Document("_id", MongoEventLog.positionId(0, closing.from)))
+            .map { it.getString("gap") }.toList().assert().containsExactly(MongoEventLog.GAP_CLOSED)
+        logged.single().formattedMessage.assert().contains("is sent to ${item.name} instead")
     }
 
     @Test
