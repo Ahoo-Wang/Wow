@@ -889,9 +889,9 @@ object ArchitectureRules {
         return i
     }
 
-    /** The Kotlin and Java production sources of [MODULES]. */
+    /** The Kotlin and Java production sources of [MODULES] and [PLATFORM_SERVERS]. */
     internal fun productionSources(repositoryRoot: File): List<File> =
-        MODULES.flatMap { module ->
+        (MODULES + PLATFORM_SERVERS).flatMap { module ->
             listOf("src/main/kotlin", "src/main/java")
                 .map { File(repositoryRoot, "${module.dir}/$it") }
                 .filter { it.isDirectory }

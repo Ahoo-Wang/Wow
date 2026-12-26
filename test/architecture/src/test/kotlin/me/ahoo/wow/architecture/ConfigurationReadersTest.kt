@@ -60,8 +60,47 @@ class ConfigurationReadersTest {
             fun named(name: String, count: Int) = environment.getProperty(SPRING_KEY)
             """.trimIndent(),
         )
-        ConfigurationReaderRules.wowKeyReaders(root).map { it.substringAfter("Reads.kt:").substringBefore(':') }
-            .assert().containsExactly("4", "5", "7", "10")
+        ConfigurationReaderRules.wowKeyReaders(root)
+            .map { "${it.substringAfterLast('/').substringBefore(':')}:${it.substringAfter(':').substringBefore(':')}" }
+            .assert().containsExactly("Reads.kt:4", "Reads.kt:5", "Reads.kt:7", "Reads.kt:10")
+    }
+
+    @Test
+    fun `the rule should catch multi-line and cross-type constant reads in platform servers`(@TempDir root: File) {
+        File(root, "${ArchitectureRules.VIEW_STORE_SERVER.dir}/src/main/kotlin/me/ahoo/wow/viewstore/Keys.kt").apply {
+            parentFile.mkdirs()
+        }.writeText(
+            """
+            package me.ahoo.wow.viewstore
+
+            internal object SomeRoutes {
+                const val PAGE_KEY: String = "wow.query.budgets.http.max-page-size"
+            }
+            """.trimIndent(),
+        )
+        File(
+            root,
+            "${ArchitectureRules.VIEW_STORE_SERVER.dir}/src/main/kotlin/me/ahoo/wow/viewstore/ServerReads.kt",
+        ).apply {
+            parentFile.mkdirs()
+        }.writeText(
+            """
+            package me.ahoo.wow.viewstore
+
+            val page = environment.getProperty(
+                SomeRoutes.PAGE_KEY,
+                Int::class.java,
+                100,
+            )
+            val bound = Binder.get(environment).bind(
+                SomeRoutes.PAGE_KEY,
+                String::class.java,
+            )
+            """.trimIndent(),
+        )
+        ConfigurationReaderRules.wowKeyReaders(root)
+            .map { "${it.substringAfterLast('/').substringBefore(':')}:${it.substringAfter(':').substringBefore(':')}" }
+            .assert().containsExactly("ServerReads.kt:3", "ServerReads.kt:8")
     }
 
     @Test
@@ -137,6 +176,15 @@ class ConfigurationReadersTest {
                 "module imports no Spring Boot (D118): it reads its key, WowCosIdProperties holding the one default",
             "extensions/cocache/src/main/kotlin/me/ahoo/wow/cocache/WowCoCacheAutoConfiguration.kt" to
                 "module imports no Spring Boot (D118): it reads its keys, WowCoCacheProperties holding the defaults",
+            "platform/analytics/catalog/client/src/main/kotlin/me/ahoo/wow/analytics/catalog/client/" +
+                "DatasetCatalogAutoConfiguration.kt" to
+                "binds DatasetCatalogProperties itself, the one reader of its wow.query.dataset.catalog.* keys",
+            "platform/analytics/catalog/server/src/main/kotlin/me/ahoo/wow/analytics/catalog/server/" +
+                "AnalyticsCatalogConfiguration.kt" to
+                "binds the wow.clickhouse.* map handed to ClickHouseClients.of(settings), matching PortProviders",
+            "platform/analytics/insights/server/src/main/kotlin/me/ahoo/wow/analytics/insights/server/" +
+                "AnalyticsInsightsConfiguration.kt" to
+                "reads wow.bff.datasets.upstreams in a startup condition until #10486 binds it through properties",
         )
     }
 }

@@ -13,29 +13,25 @@
 
 package me.ahoo.wow.viewstore.server
 
+import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.client.CommandClient
+import me.ahoo.wow.api.read.Queries
+import me.ahoo.wow.api.route.RouteCall
 import me.ahoo.wow.api.wire.DevelopmentHeaders
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.cosec.CoSecIdentity
-import me.ahoo.wow.http.WowHttpOptions
-import me.ahoo.wow.http.caller.CallerResolver
-import me.ahoo.wow.http.caller.PublicCallers
-import me.ahoo.wow.http.problem.GlobalErrors
-import me.ahoo.wow.manifest.Manifest
-import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spring.boot.query.QueryProperties
 import me.ahoo.wow.viewstore.api.ViewStoreContext
 import me.ahoo.wow.viewstore.domain.view.ViewConfigs
 import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.support.StaticListableBeanFactory
 import org.springframework.http.HttpHeaders
-import org.springframework.test.web.reactive.server.WebTestClient
-import org.springframework.web.reactive.function.server.RouterFunctions
-import org.springframework.web.server.handler.ExceptionHandlingWebHandler
 import tools.jackson.databind.JsonNode
-import java.time.Duration
 
 /**
  * Authoritative `GET /view-store/capabilities` endpoint: verifies 1:1 `ViewPermissions` capability derivation across
@@ -226,8 +222,19 @@ class ViewStoreCapabilitiesTest {
     }
 
     @Test
-    @OptIn(InternalWowApi::class)
-    fun `capabilities should refuse service identities and derive read-only for null or reserved-owner callers`() {
+    fun `capabilities should enforce edge route rules for query parameters, Accept, and Wow-Scope (#10493)`() {
+        startViewStore().use { store ->
+            val alice = Who.user("alice")
+            store.get("$CAPABILITIES?unexpected=1", alice).status.assert().isEqualTo(BAD_REQUEST)
+            store.get(CAPABILITIES, alice.with(HttpHeaders.ACCEPT, "text/plain")).status.assert()
+                .isEqualTo(NOT_ACCEPTABLE)
+            store.get(CAPABILITIES, alice.with(WowHeaders.SCOPE, """owner="bob""""))
+                .assertProblem(FORBIDDEN, "wow.auth.forbidden")
+        }
+    }
+
+    @Test
+    fun `capabilities should derive read-only for null or reserved-owner callers`() {
         val limits = ViewStoreCapabilityLimits(maxPageSize = DEFAULT_MAX_PAGE_SIZE)
         val nullCaps = ViewStoreCapabilities.of(null, limits)
         nullCaps.available.assert().isTrue()
@@ -267,22 +274,24 @@ class ViewStoreCapabilitiesTest {
             ),
         )
         ViewStoreCapabilities.of(nonPlatformSystemWriter, limits).audiences.system.edit.assert().isFalse()
+    }
 
-        // Service identity is refused with 403 on the public capabilities route.
-        val serviceCaller = Caller.ofService("analytics-catalog")
-        startViewStore().use { store ->
-            val options = store.context.getBean(WowHttpOptions::class.java)
-            val callers = PublicCallers({ CallerResolver { serviceCaller } }, { options }, { Manifest() })
-            val routes = ViewStoreCapabilitiesRoutes.router(callers, limits)
-            val handler = ExceptionHandlingWebHandler(
-                RouterFunctions.toWebHandler(routes),
-                listOf(GlobalErrors(Manifest(), options)),
-            )
-            val body = WebTestClient.bindToWebHandler(handler).configureClient()
-                .responseTimeout(Duration.ofSeconds(30)).build().get().uri(CAPABILITIES).exchange()
-                .expectStatus().isForbidden.expectBody(ByteArray::class.java).returnResult().responseBody!!
-            WowJson.mapper.readTree(body)["code"].asString().assert().isEqualTo("wow.auth.forbidden")
+    @Test
+    @OptIn(InternalWowApi::class)
+    fun `capabilities route bean should fall back to default QueryProperties limits when query bean is absent`() {
+        val emptyProvider = StaticListableBeanFactory().getBeanProvider(QueryProperties::class.java)
+        val route = ViewStoreConfiguration().viewStoreCapabilitiesRoute(emptyProvider)
+        val call = object : RouteCall {
+            override val caller: Caller = Caller.ANONYMOUS
+            override val tenantId: String = Caller.DEFAULT_TENANT
+            override val scope: Scope = Scope.NONE
+            override val requestId: String = "req-1"
+            override val commands: CommandClient get() = error("unused")
+            override val queries: Queries get() = error("unused")
         }
+        val caps = runBlocking { route.capabilities(call) }
+        caps.limits.maxPageSize.assert().isEqualTo(DEFAULT_MAX_PAGE_SIZE)
+        caps.limits.maxViewConfigBytes.assert().isEqualTo(ViewConfigs.MAX_CONFIG_BYTES)
     }
 
     private fun JsonNode.assertCapabilities(
@@ -319,7 +328,9 @@ class ViewStoreCapabilitiesTest {
     private companion object {
         const val CAPABILITIES = "/view-store/capabilities"
         const val DEFAULT_MAX_PAGE_SIZE = 100
+        const val BAD_REQUEST = 400
         const val UNAUTHORIZED = 401
         const val FORBIDDEN = 403
+        const val NOT_ACCEPTABLE = 406
     }
 }

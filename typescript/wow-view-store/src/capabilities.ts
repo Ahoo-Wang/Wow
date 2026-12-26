@@ -11,8 +11,6 @@
  * limitations under the License.
  */
 
-import type { Fetcher } from '@ahoo-wang/fetcher';
-import { readProblem, WowProblemError } from '@ahoo-wang/wow-client';
 import {
   type ReadOptions,
   type ViewPermissions,
@@ -20,6 +18,7 @@ import {
   viewPermissionsFromCapabilities,
 } from '@ahoo-wang/wow-view-engine';
 import { failureOf, guard } from './errors.js';
+import type { ViewStoreRoutes } from './generated/view-store/routes.js';
 
 /** CRUD write capabilities for one view audience (`personal` or `shared`). */
 export interface AudienceCapabilities {
@@ -118,40 +117,29 @@ export function toViewPermissions(
   return viewPermissionsFromCapabilities(capabilities, resolveScope);
 }
 
-const CAPABILITIES_PATH = '/view-store/capabilities';
-
 /**
- * Probes `GET ${basePath}/view-store/capabilities` using `fetcher`, returning
- * {@link UNAVAILABLE_VIEW_STORE_CAPABILITIES} on `404` or `501`.
+ * Probes `GET /view-store/capabilities` through the generated service routes,
+ * returning {@link UNAVAILABLE_VIEW_STORE_CAPABILITIES} on `404` or `501`.
  */
 export function probeCapabilities(
-  fetcher: Fetcher,
-  basePath: string | undefined,
+  routes: ViewStoreRoutes,
   options: ReadOptions = {},
 ): Promise<ViewStoreCapabilities> {
   return guard(async () => {
-    const url = `${basePath ?? ''}${CAPABILITIES_PATH}`;
-    let response: Response;
+    let raw: unknown;
     try {
-      response = await fetcher.fetch(url, {
-        method: 'GET',
-        headers: { Accept: 'application/json' },
-        ...(options.signal === undefined ? {} : { signal: options.signal }),
-      });
+      raw = await routes.capabilities(
+        options.signal === undefined ? {} : { signal: options.signal },
+      );
     } catch (error) {
+      if (error instanceof SyntaxError) throw error;
       const failure = await failureOf(error);
       if (isUnavailableStatus(failure.problem?.status)) {
         return UNAVAILABLE_VIEW_STORE_CAPABILITIES;
       }
       throw failure;
     }
-    if (isUnavailableStatus(response.status)) {
-      return UNAVAILABLE_VIEW_STORE_CAPABILITIES;
-    }
-    if (!response.ok) {
-      throw await failureOf(new WowProblemError(await readProblem(response)));
-    }
-    return parseCapabilities(await response.json());
+    return parseCapabilities(raw);
   });
 }
 

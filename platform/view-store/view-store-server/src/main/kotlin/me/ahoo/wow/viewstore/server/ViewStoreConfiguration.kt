@@ -18,16 +18,17 @@ import me.ahoo.wow.api.access.AccessPolicy
 import me.ahoo.wow.api.access.AccessScope
 import me.ahoo.wow.api.access.accessPolicy
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.PlatformRoles
 import me.ahoo.wow.api.caller.ReservedTargets
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.cosec.CoSecCallerResolver
 import me.ahoo.wow.http.caller.CallerResolver
-import me.ahoo.wow.http.caller.PublicCallers
 import me.ahoo.wow.query.policy.ReadAuthorizer
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.runtime.admission.CommandTransformer
+import me.ahoo.wow.spring.boot.query.QueryProperties
 import me.ahoo.wow.spring.boot.security.DevelopmentCallerResolver
 import me.ahoo.wow.viewstore.domain.preferences.ViewPreferencesState
 import me.ahoo.wow.viewstore.domain.preferences.ViewPreferencesStateAccess
@@ -46,9 +47,6 @@ import org.springframework.beans.factory.config.BeanPostProcessor
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
-import org.springframework.core.env.Environment
-import org.springframework.web.reactive.function.server.RouterFunction
-import org.springframework.web.reactive.function.server.ServerResponse
 
 /**
  * The view store's beans: its callers, its write rules, its derived ids, its access policies and the application its
@@ -160,19 +158,13 @@ class ViewStoreConfiguration {
     @Bean
     fun viewStoreRoutes(reads: ViewReads): ViewStoreRoutes = ViewStoreRoutes(reads)
 
-    /** Authoritative capability probe (`GET /view-store/capabilities`) aligned with `ViewPermissions` and HTTP limits. */
+    /** Authoritative capability probe (`GET /view-store/capabilities`) mounted from the Manifest. */
     @Bean
-    fun viewStoreCapabilitiesRoutes(
-        callers: PublicCallers,
-        environment: Environment,
-    ): RouterFunction<ServerResponse> {
-        val configuredMaxPageSize = environment.getProperty(
-            ViewStoreCapabilitiesRoutes.MAX_PAGE_SIZE_PROPERTY,
-            Int::class.java,
-            ViewStoreCapabilitiesRoutes.DEFAULT_MAX_PAGE_SIZE,
-        )
+    @OptIn(InternalWowApi::class)
+    fun viewStoreCapabilitiesRoute(queryProperties: ObjectProvider<QueryProperties>): ViewStoreCapabilitiesRoute {
+        val configuredMaxPageSize = (queryProperties.ifAvailable ?: QueryProperties()).budgets.http.maxPageSize
         val limits = ViewStoreCapabilityLimits(maxPageSize = configuredMaxPageSize.takeIf { it > 0 })
-        return ViewStoreCapabilitiesRoutes.router(callers, limits)
+        return ViewStoreCapabilitiesRoute(limits)
     }
 
     companion object {

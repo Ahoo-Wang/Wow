@@ -41,6 +41,7 @@ export const ViewStoreManifest: RoutingManifest = {
       routes: [
         { name: 'systemViews', route: { method: 'GET', path: '/view-store/system-views' } },
         { name: 'view', route: { method: 'GET', path: '/view-store/views/{id}' } },
+        { name: 'capabilities', route: { method: 'GET', path: '/view-store/capabilities' } },
       ],
     },
   ],
