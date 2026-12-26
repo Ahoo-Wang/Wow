@@ -19,7 +19,6 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.Dependencies
 import me.ahoo.wow.kernel.ModelProvider
-import me.ahoo.wow.kernel.aggregate
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.json.JsonMapper
 import java.io.ByteArrayInputStream
@@ -33,15 +32,8 @@ import java.util.Enumeration
 class ManifestAssertionsTest {
     private val mapper = JsonMapper.builder().build()
 
-    data class OrderState(val status: String = "")
-    data class EmptyState(val id: String = "")
-
-    private val orderModel: AggregateModel<OrderState> = aggregate("shop", "order") {
-        initial { OrderState() }
-    }
-    private val emptyModel: AggregateModel<EmptyState> = aggregate("shop", "empty") {
-        initial { EmptyState() }
-    }
+    private val orderType = AggregateType("shop", "order")
+    private val emptyType = AggregateType("shop", "empty")
 
     @Test
     fun `DeclaredQueryIndex validates invariants and implements value semantics`() {
@@ -84,7 +76,7 @@ class ManifestAssertionsTest {
     }
 
     @Test
-    fun `queryIndexesOf and queryIndexKeysOf read x-wow-index from completed Manifest fragments on a ClassLoader`() {
+    fun `queryIndexesOf reads x-wow-index from completed Manifest fragments on a ClassLoader`() {
         val loader = classLoaderWithFragment(
             "META-INF/wow/manifest/shop-indexes.json",
             SHOP_MANIFEST_JSON,
@@ -100,25 +92,14 @@ class ManifestAssertionsTest {
             ),
         )
 
-        queryIndexesOf(AggregateType("shop", "order"), loader).assert().containsExactly(*expected.toTypedArray())
-        queryIndexesOf("shop", "order", loader).assert().containsExactly(*expected.toTypedArray())
-        queryIndexesOf(orderModel, loader).assert().containsExactly(*expected.toTypedArray())
-
-        queryIndexKeysOf(AggregateType("shop", "order"), loader).assert().containsExactly(
-            listOf("lastEventTime"),
-            listOf("state.status", "state.createdAt"),
-        )
-        queryIndexKeysOf("shop", "order", loader).assert().containsExactly(
-            listOf("lastEventTime"),
-            listOf("state.status", "state.createdAt"),
-        )
-        queryIndexKeysOf(orderModel, loader).assert().containsExactly(
+        val declared = queryIndexesOf(orderType, loader)
+        declared.assert().containsExactly(*expected.toTypedArray())
+        declared.map { it.keys }.assert().containsExactly(
             listOf("lastEventTime"),
             listOf("state.status", "state.createdAt"),
         )
 
-        queryIndexesOf(emptyModel, loader).assert().isEmpty()
-        queryIndexKeysOf(emptyModel, loader).assert().isEmpty()
+        queryIndexesOf(emptyType, loader).assert().isEmpty()
     }
 
     @Test
@@ -129,20 +110,14 @@ class ManifestAssertionsTest {
             ShopIndexesProvider::class.java,
         )
 
-        val byType = stateSchemaOf(AggregateType("shop", "order"), loader)
-        val byNames = stateSchemaOf("shop", "order", loader)
-        val byModel = stateSchemaOf(orderModel, loader)
+        val byType = stateSchemaOf(orderType, loader)
         byType.get("type").asString().assert().isEqualTo("object")
-        byNames.assert().isEqualTo(byType)
-        byModel.assert().isEqualTo(byType)
 
-        statePropertiesOf(AggregateType("shop", "order"), loader).assert().containsExactly("status", "createdAt")
-        statePropertiesOf("shop", "order", loader).assert().containsExactly("status", "createdAt")
-        statePropertiesOf(orderModel, loader).assert().containsExactly("status", "createdAt")
-        statePropertiesOf(emptyModel, loader).assert().isEmpty()
+        statePropertiesOf(orderType, loader).assert().containsExactly("status", "createdAt")
+        statePropertiesOf(emptyType, loader).assert().isEmpty()
 
         assertThrownBy<IllegalStateException> {
-            stateSchemaOf("shop", "missing", loader)
+            stateSchemaOf(AggregateType("shop", "missing"), loader)
         }.hasMessageContaining("Found: shop.empty, shop.order")
     }
 
@@ -156,14 +131,10 @@ class ManifestAssertionsTest {
                 SHOP_MANIFEST_JSON,
                 ShopIndexesProvider::class.java,
             )
-            val expectedSchema = stateSchemaOf(AggregateType("shop", "order"))
+            val expectedSchema = stateSchemaOf(orderType)
             expectedSchema.get("type").asString().assert().isEqualTo("object")
-            stateSchemaOf("shop", "order").assert().isEqualTo(expectedSchema)
-            stateSchemaOf(orderModel).assert().isEqualTo(expectedSchema)
 
-            statePropertiesOf(AggregateType("shop", "order")).assert().containsExactly("status", "createdAt")
-            statePropertiesOf("shop", "order").assert().containsExactly("status", "createdAt")
-            statePropertiesOf(orderModel).assert().containsExactly("status", "createdAt")
+            statePropertiesOf(orderType).assert().containsExactly("status", "createdAt")
 
             val nonObjectProps = mapper.readTree("""{"type":"object","properties":"not-an-object"}""")
             statePropertiesOf(nonObjectProps).assert().isEmpty()
@@ -181,8 +152,7 @@ class ManifestAssertionsTest {
         )
 
         val declared = expectQueryIndexKeys(
-            "shop",
-            "order",
+            orderType,
             listOf("state.status", "state.createdAt"),
             listOf("lastEventTime"),
             classLoader = loader,
@@ -191,17 +161,11 @@ class ManifestAssertionsTest {
             "ix_order_last_event_time",
             "ix_order_status_created_at_desc",
         )
-        expectQueryIndexKeys(
-            orderModel,
-            listOf("lastEventTime"),
-            listOf("state.status", "state.createdAt"),
-            classLoader = loader,
-        )
-        expectQueryIndexKeys(emptyModel, classLoader = loader).assert().isEmpty()
+        expectQueryIndexKeys(emptyType, classLoader = loader).assert().isEmpty()
 
         assertThrownBy<AssertionError> {
             expectQueryIndexKeys(
-                AggregateType("shop", "order"),
+                orderType,
                 listOf("lastEventTime"),
                 listOf("state.customerId", "lastEventTime"),
                 classLoader = loader,
@@ -211,7 +175,7 @@ class ManifestAssertionsTest {
 
         assertThrownBy<AssertionError> {
             expectQueryIndexKeys(
-                AggregateType("shop", "order"),
+                orderType,
                 listOf("lastEventTime"),
                 classLoader = loader,
             )
@@ -219,7 +183,7 @@ class ManifestAssertionsTest {
 
         assertThrownBy<AssertionError> {
             expectQueryIndexKeys(
-                AggregateType("shop", "order"),
+                orderType,
                 listOf("lastEventTime"),
                 listOf("lastEventTime"),
                 listOf("state.status", "state.createdAt"),
@@ -232,7 +196,7 @@ class ManifestAssertionsTest {
     fun `queryIndexesOf reports missing fragments, unknown aggregates, and missing state schemas`() {
         val emptyLoader = emptyModelProviderClassLoader()
         assertThrownBy<IllegalStateException> {
-            queryIndexesOf("shop", "order", emptyLoader)
+            queryIndexesOf(orderType, emptyLoader)
         }.hasMessageContaining("generateWowManifestFragment")
 
         val loader = classLoaderWithFragment(
@@ -241,7 +205,7 @@ class ManifestAssertionsTest {
             ShopIndexesProvider::class.java,
         )
         assertThrownBy<IllegalStateException> {
-            queryIndexesOf("shop", "missing", loader)
+            queryIndexesOf(AggregateType("shop", "missing"), loader)
         }.hasMessageContaining("Found: shop.empty, shop.order")
 
         val noStateSchemas = ClassPathSchemas.of(
@@ -279,19 +243,12 @@ class ManifestAssertionsTest {
                 listOf("lastEventTime"),
                 listOf("state.status", "state.createdAt"),
             )
-            queryIndexesOf(AggregateType("shop", "order")).map { it.keys }.assert().containsExactly(*expectedKeys)
-            queryIndexesOf("shop", "order").map { it.keys }.assert().containsExactly(*expectedKeys)
-            queryIndexesOf(orderModel).map { it.keys }.assert().containsExactly(*expectedKeys)
-            queryIndexKeysOf(AggregateType("shop", "order")).assert().containsExactly(*expectedKeys)
-            queryIndexKeysOf("shop", "order").assert().containsExactly(*expectedKeys)
-            queryIndexKeysOf(orderModel).assert().containsExactly(*expectedKeys)
-            expectQueryIndexKeys(AggregateType("shop", "order"), *expectedKeys).assert().hasSize(2)
-            expectQueryIndexKeys("shop", "order", *expectedKeys).assert().hasSize(2)
-            expectQueryIndexKeys(orderModel, *expectedKeys).assert().hasSize(2)
+            queryIndexesOf(orderType).map { it.keys }.assert().containsExactly(*expectedKeys)
+            expectQueryIndexKeys(orderType, *expectedKeys).assert().hasSize(2)
 
             thread.contextClassLoader = null
             assertThrownBy<IllegalStateException> {
-                queryIndexesOf("shop", "nonexistent")
+                queryIndexesOf(AggregateType("shop", "nonexistent"))
             }
         } finally {
             thread.contextClassLoader = original

@@ -206,19 +206,19 @@ class PublishStateEventTest {
     }
 
     @Test
-    fun `single-event publishStateEvent should handle data object, null state, JsonNode state, and PublishedState`() {
+    fun `publishStateEvent should handle data object, null state, JsonNode state, and PublishedState`() {
         val topics = InMemoryTopics(1)
 
-        topics.publishStateEvent(parcelRef, ParcelDelivered, version = 1)
+        topics.publishStateEvent(parcelRef, listOf(ParcelDelivered), version = 1)
         topics.publishStateEvent(
             ref = parcelRef,
-            event = ParcelDelivered,
+            events = listOf(ParcelDelivered),
             state = WowJson.mapper.readTree("""{"status":"DONE"}"""),
             version = 2,
         )
         topics.publishStateEvent(
             ref = parcelRef,
-            event = ParcelDelivered,
+            events = listOf(ParcelDelivered),
             state = PublishedState.of(3, "custom-fp", WowJson.mapper.readTree("""{"status":"ARCHIVED"}""")),
             version = 3,
         )
@@ -240,9 +240,6 @@ class PublishStateEventTest {
     @Test
     fun `publishStateEvent should refuse a collection passed as an event`() {
         val topics = InMemoryTopics(1)
-        assertThrows<IllegalArgumentException> {
-            topics.publishStateEvent(ref = parcelRef, event = listOf(ParcelDelivered))
-        }.message.assert().contains("events: List<Any>")
         assertThrows<IllegalArgumentException> {
             topics.publishStateEvent(ref = parcelRef, events = listOf(listOf(ParcelDelivered)))
         }.message.assert().contains("events: List<Any>")

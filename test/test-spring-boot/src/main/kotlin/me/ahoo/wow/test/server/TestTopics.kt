@@ -138,51 +138,6 @@ fun InMemoryTopics.publishStateEvent(
     publishStateEvent(record = record, topic = topic, topicPrefix = topicPrefix, partitions = partitions)
 }
 
-/**
- * Publishes a peer aggregate's committed state event carrying a single [event] for [ref]; shorthand for the
- * `events: List<Any>` overload of [publishStateEvent].
- */
-fun InMemoryTopics.publishStateEvent(
-    ref: AggregateRef,
-    event: Any,
-    state: Any? = null,
-    version: Int = 1,
-    commandType: String = "${ref.type}.Command",
-    commandId: String = "command-$version",
-    requestId: String = "request-$version",
-    commitTime: Long = System.currentTimeMillis(),
-    scope: Scope = Scope.NONE,
-    deleted: Boolean = false,
-    causation: Causation? = null,
-    headers: Map<String, String> = emptyMap(),
-    operator: Operator? = null,
-    topic: String = PublishedManifest.defaultTopic(ref.type.context, ref.type.name),
-    topicPrefix: String = "",
-    partitions: Int? = null,
-    schemaFingerprint: String = DEFAULT_SCHEMA_FINGERPRINT,
-) {
-    require(event !is Collection<*>) { "Pass multiple events through the events: List<Any> overload." }
-    publishStateEvent(
-        ref = ref,
-        events = listOf(event),
-        state = state,
-        version = version,
-        commandType = commandType,
-        commandId = commandId,
-        requestId = requestId,
-        commitTime = commitTime,
-        scope = scope,
-        deleted = deleted,
-        causation = causation,
-        headers = headers,
-        operator = operator,
-        topic = topic,
-        topicPrefix = topicPrefix,
-        partitions = partitions,
-        schemaFingerprint = schemaFingerprint,
-    )
-}
-
 private fun payloadOf(ref: AggregateRef, event: Any): StateEventPayload = when (event) {
     is StateEventPayload -> event
     is PublishedEvent -> StateEventPayload.of(event.name, event.revision, WowJson.mapper.readTree(event.body))

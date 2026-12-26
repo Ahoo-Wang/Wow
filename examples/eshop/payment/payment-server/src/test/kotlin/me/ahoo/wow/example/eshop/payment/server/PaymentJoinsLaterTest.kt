@@ -40,7 +40,7 @@ object ConfirmedBeforeTopics {
         val order = PaymentJoinsLaterTest.ORDER
         publishStateEvent(
             ref = order,
-            event = OrderStockConfirmed,
+            events = listOf(OrderStockConfirmed),
             state = OrderStateView(
                 items = listOf(OrderItem("kite", BigDecimal("21.00"), 2)),
                 confirmedProducts = setOf("kite"),

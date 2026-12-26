@@ -76,10 +76,6 @@ fun peerContractOf(
 fun Manifest.aggregateOf(type: AggregateType): AggregateManifest? =
     contexts.firstOrNull { it.name == type.context }?.aggregates?.firstOrNull { it.name == type.name }
 
-/** The [AggregateManifest] of [aggregate] in [context] declared in this [Manifest], or `null` when absent. */
-fun Manifest.aggregateOf(context: String, aggregate: String): AggregateManifest? =
-    aggregateOf(AggregateType(context, aggregate))
-
 /**
  * The resolved state JSON Schema map of [type] from [Manifest.defs], or `null` when [type] is absent or its state
  * schema reference is not defined in [Manifest.defs].
@@ -90,10 +86,6 @@ fun Manifest.stateSchemaOf(type: AggregateType): Map<String, Any?>? {
     @Suppress("UNCHECKED_CAST")
     return defs[Manifest.schemaKey(schemaRef)] as? Map<String, Any?>
 }
-
-/** The resolved state JSON Schema map of [aggregate] in [context] from [Manifest.defs], or `null` when absent. */
-fun Manifest.stateSchemaOf(context: String, aggregate: String): Map<String, Any?>? =
-    stateSchemaOf(AggregateType(context, aggregate))
 
 /**
  * The top-level property names declared on [type]'s resolved state JSON Schema in this [Manifest]; empty when [type]
@@ -110,10 +102,6 @@ fun Manifest.statePropertiesOf(type: AggregateType): Set<String> {
     return names
 }
 
-/** The top-level property names declared on [aggregate] in [context]'s resolved state JSON Schema. */
-fun Manifest.statePropertiesOf(context: String, aggregate: String): Set<String> =
-    statePropertiesOf(AggregateType(context, aggregate))
-
 internal fun defaultTestClassLoader(): ClassLoader =
     Thread.currentThread().contextClassLoader ?: Manifest::class.java.classLoader
 
@@ -122,7 +110,7 @@ private fun loadPeerContracts(classLoader: ClassLoader): List<ManifestFragment> 
         WowJson.mapper.readValue(bytes, Map::class.java)
     }
 
-private fun readFragment(classLoader: ClassLoader, source: String): ManifestFragment {
+internal fun readFragment(classLoader: ClassLoader, source: String): ManifestFragment {
     val bytes = checkNotNull(classLoader.getResourceAsStream(source)?.use { it.readBytes() }) {
         "The Manifest fragment $source is not on the class path."
     }
