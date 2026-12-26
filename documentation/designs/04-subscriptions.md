@@ -141,7 +141,7 @@
 投影补齐历史；Saga 与反应器读本日志从末尾，不重做旧事。读别的上下文：分区无人读过就从头，已有则从末尾（Manifest 写 `JOIN`）。首批由 `CheckpointStore.begin` 一次存齐，免得误判后加。检查点只在别的服务名下（改了名），拒启。`@OnEvent(start)` 与 `wow.subscriptions.[…].start` 可另定；定为时刻的，扫过分区才找得到：不拦启动与别的订阅，找到才存，之前不算追平。
 
 - 没取：读别的上下文一律从头：给已接入的服务加一个处理函数，就把整段历史再做一遍
-- 守住：`:manifest QueryRoutesTest` `JoinEarlierIncarnationTest` `PaymentJoinsLaterTest` `:runtime FirstCheckpointAtomicityTest` `RenamedServiceTest` `InstantStartActivationTest`
+- 守住：`:compiler SubscriptionManifestTest` `JoinEarlierIncarnationTest` `PaymentJoinsLaterTest` `:runtime FirstCheckpointAtomicityTest` `RenamedServiceTest` `InstantStartActivationTest`
 - 来历：D154、D194、D347
 
 ## 4. 抄到别处：Sink

@@ -56,7 +56,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * view [StateView] marks, each at the aggregate's version: what a [StateViewCache] reads, and what the owner's
  * [StateViewWriter] writes after each commit.
  *
- * Everything about a cache follows from its view, the same on the owner and on every reader ([rawSpecOf], [specOf]):
+ * Everything about a cache follows from its view, the same on the owner and on every reader ([rawSpecOf]):
  * - its name is `wow.<context>.<aggregate>` ([nameOf]), the aggregate the view's `@StateView` names;
  * - its key is the aggregate's [StateKey], stored as `<tenantId>/<id>`, each escaped as the aggregate's ref escapes
  *   them ([textOf]), so no two aggregates share one entry whatever their tenants and ids hold;
@@ -306,27 +306,6 @@ class StateViewCaches(private val factory: CoCacheFactory, private val queries: 
         private const val RESERVED = "%/"
 
         /**
-         * The typed spec of the cache of the states [viewType] views, misses read through [queries].
-         *
-         * It declares a fill's lifetimes ([FILL_TTL]), but holds no one to them: a factory that applies longer settings
-         * of the application to it fills for as long as they say. The caches of [StateViewCaches] do not.
-         *
-         * [StateViewCaches] itself uses [rawSpecOf] so the shared cache holds raw masked JSON and never writes back a
-         * truncated view from an older minor.
-         */
-        fun <V : Any> specOf(viewType: Class<V>, queries: () -> QueryApi): VersionedCacheSpec<StateKey, V> {
-            val type = typeOf(viewType)
-            val codec = StateViewCodec(viewType)
-            val rawLoader = StateViewLoader(type, queries)
-            return versionedCacheSpec(nameOf(type)) {
-                keyEncoder = KeyEncoder(::textOf)
-                this.codec = codec
-                suspendingVersionedLoader(TypedStateViewLoader(rawLoader, codec))
-                policy { fills() }
-            }
-        }
-
-        /**
          * The spec of the shared raw JSON cache of [type]'s states, misses read through [queries], and of the marks
          * beside them ([StateViewMarks]): its keys are [StateKey]s and [MarkKey]s.
          */
@@ -346,21 +325,6 @@ private class StatesLoader(private val states: StateViewLoader) : SuspendingCach
 
     override suspend fun loadAll(keys: Collection<Any>): Map<Any, Versioned<JsonNode?>> =
         LinkedHashMap<Any, Versioned<JsonNode?>>(states.loadAll(keys.filterIsInstance<StateKey>()))
-}
-
-/** Projects [raw]'s loaded JSON trees through [codec] for callers using [StateViewCaches.specOf] directly. */
-private class TypedStateViewLoader<V : Any>(
-    private val raw: StateViewLoader,
-    private val codec: StateViewCodec<V>,
-) : SuspendingCacheLoader<StateKey, Versioned<V?>> {
-    override suspend fun load(key: StateKey): Versioned<V?>? = raw.load(key)?.let {
-        Versioned(it.value?.let(codec::viewOf), it.version)
-    }
-
-    override suspend fun loadAll(keys: Collection<StateKey>): Map<StateKey, Versioned<V?>> =
-        raw.loadAll(keys).mapValues { (_, versioned) ->
-            Versioned(versioned.value?.let(codec::viewOf), versioned.version)
-        }
 }
 
 /**

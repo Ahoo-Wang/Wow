@@ -376,15 +376,11 @@ public final class me/ahoo/wow/manifest/SubscriptionSource {
 
 public final class me/ahoo/wow/manifest/SubscriptionStart : java/lang/Enum {
 	public static final field BEGINNING Lme/ahoo/wow/manifest/SubscriptionStart;
-	public static final field Companion Lme/ahoo/wow/manifest/SubscriptionStart$Companion;
 	public static final field END Lme/ahoo/wow/manifest/SubscriptionStart;
 	public static final field JOIN Lme/ahoo/wow/manifest/SubscriptionStart;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Lme/ahoo/wow/manifest/SubscriptionStart;
 	public static fun values ()[Lme/ahoo/wow/manifest/SubscriptionStart;
-}
-
-public final class me/ahoo/wow/manifest/SubscriptionStart$Companion {
 }
 
 public final class me/ahoo/wow/manifest/SystemCommands {
