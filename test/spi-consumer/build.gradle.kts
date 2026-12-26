@@ -15,8 +15,8 @@ description = "Wow SPI consumer: a third-party store on the public SPI alone, ru
 
 // A store as a backend outside Wow writes it, in a project that opts in to nothing (`userProjects`): if the store
 // SPI it implements or the query facet it gives reached an internal or experimental type, this would not compile.
-// Its Store holds snapshots only (so StoreTck's log specs skip here by design, not as a gap); AcmeLog.kt also
-// compiles a minimal EventLog and an `EventLog by` wrapper against `@WowSpi` alone to verify public type closure.
+// Its Store holds snapshots only (so StoreTck's log specs skip here by design, not as a gap); AcmeLogCompileTest.kt
+// also compiles a minimal EventLog and an `EventLog by` wrapper against `@WowSpi` alone to verify public type closure.
 // Never published; outside the ABI checks.
 dependencies {
     implementation(project(":spi"))
