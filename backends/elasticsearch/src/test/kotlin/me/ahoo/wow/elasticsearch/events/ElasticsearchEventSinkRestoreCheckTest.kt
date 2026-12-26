@@ -1,0 +1,296 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.elasticsearch.events
+
+import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
+import co.elastic.clients.elasticsearch._types.ElasticsearchException
+import co.elastic.clients.elasticsearch._types.ErrorCause
+import co.elastic.clients.elasticsearch._types.ErrorResponse
+import co.elastic.clients.elasticsearch._types.ShardStatistics
+import co.elastic.clients.elasticsearch.core.SearchRequest
+import co.elastic.clients.elasticsearch.core.SearchResponse
+import co.elastic.clients.elasticsearch.core.search.Hit
+import co.elastic.clients.elasticsearch.core.search.HitsMetadata
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import kotlinx.coroutines.runBlocking
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.elasticsearch.ElasticsearchIndices
+import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.sink.SinkCheckpoints
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import tools.jackson.databind.node.JsonNodeFactory
+import tools.jackson.databind.node.ObjectNode
+import java.util.concurrent.CompletableFuture
+
+/**
+ * Unit coverage of [ElasticsearchEventSinkRestoreCheck] and default [SinkCheckpoints.holds] (#10329).
+ */
+class ElasticsearchEventSinkRestoreCheckTest {
+    private val type = AggregateType("shop", "order")
+    private val index = "wow_events__shop__order"
+    private val ref = type.ref("t1", "order-9")
+
+    private fun checkpoints(answer: Boolean?): SinkCheckpoints = object : SinkCheckpoints {
+        override suspend fun hasAdvanced(type: AggregateType, processor: String): Boolean = false
+        override suspend fun holds(ref: AggregateRef, version: Int, commandId: String, commitTime: Long): Boolean? =
+            answer
+    }
+
+    private fun searchResponse(
+        source: ObjectNode? = null,
+        timedOut: Boolean = false,
+        failedShards: Int = 0,
+    ): CompletableFuture<SearchResponse<ObjectNode>> {
+        val hits = if (source == null) {
+            emptyList()
+        } else {
+            listOf(Hit.of<ObjectNode> { it.index(index).id("doc-1").source(source) })
+        }
+        return CompletableFuture.completedFuture(
+            SearchResponse.of { response ->
+                response.took(1)
+                    .timedOut(timedOut)
+                    .shards(
+                        ShardStatistics.of {
+                            it.total(1).successful(1 - failedShards).skipped(0).failed(failedShards)
+                        },
+                    )
+                    .hits(HitsMetadata.of { it.hits(hits) })
+            },
+        )
+    }
+
+    private fun streamSource(
+        tenantId: String? = ref.tenantId,
+        aggregateId: String? = ref.id,
+        version: Int? = 3,
+        commandId: String? = "cmd-3",
+        commitTime: Long? = 123_456L,
+    ): ObjectNode = JsonNodeFactory.instance.objectNode().apply {
+        tenantId?.let { put(ElasticsearchEventDocuments.TENANT_ID, it) }
+        aggregateId?.let { put(ElasticsearchEventDocuments.AGGREGATE_ID, it) }
+        version?.let { put(ElasticsearchEventDocuments.VERSION, it) }
+        commandId?.let { put(ElasticsearchEventDocuments.COMMAND_ID, it) }
+        commitTime?.let { put(ElasticsearchEventDocuments.COMMIT_TIME, it) }
+    }
+
+    @Test
+    fun `default SinkCheckpoints holds answers null`(): Unit = runBlocking {
+        val bare = object : SinkCheckpoints {
+            override suspend fun hasAdvanced(type: AggregateType, processor: String): Boolean = false
+        }
+        bare.holds(ref, 1, "cmd-1", 10L).assert().isNull()
+    }
+
+    @Test
+    fun `missing, removed, or standalone sinks skip searching`(): Unit = runBlocking {
+        val client = mockk<ElasticsearchAsyncClient>()
+        ElasticsearchEventSinkRestoreCheck.refusal(
+            ElasticsearchIndices.Ensured.MISSING,
+            client,
+            index,
+            type,
+            checkpoints(false),
+        ).assert().isNull()
+        ElasticsearchEventSinkRestoreCheck.refusal(
+            ElasticsearchIndices.Ensured.REMOVED,
+            client,
+            index,
+            type,
+            checkpoints(false),
+        ).assert().isNull()
+        ElasticsearchEventSinkRestoreCheck.refusal(
+            ElasticsearchIndices.Ensured.PRESENT,
+            client,
+            index,
+            type,
+            null,
+        ).assert().isNull()
+        verify(exactly = 0) { client.search(any<SearchRequest>(), ObjectNode::class.java) }
+    }
+
+    @Test
+    fun `empty index, matching log, or unknown holds answer null`(): Unit = runBlocking {
+        val client = mockk<ElasticsearchAsyncClient>()
+        every { client.search(any<SearchRequest>(), ObjectNode::class.java) } returns searchResponse(source = null)
+        ElasticsearchEventSinkRestoreCheck.refusal(
+            ElasticsearchIndices.Ensured.PRESENT,
+            client,
+            index,
+            type,
+            checkpoints(false),
+        ).assert().isNull()
+
+        every { client.search(any<SearchRequest>(), ObjectNode::class.java) } returns searchResponse(streamSource())
+        ElasticsearchEventSinkRestoreCheck.refusal(
+            ElasticsearchIndices.Ensured.PRESENT,
+            client,
+            index,
+            type,
+            checkpoints(true),
+        ).assert().isNull()
+        ElasticsearchEventSinkRestoreCheck.refusal(
+            ElasticsearchIndices.Ensured.PRESENT,
+            client,
+            index,
+            type,
+            checkpoints(null),
+        ).assert().isNull()
+    }
+
+    @Test
+    fun `ahead-of-log newest stream refuses naming index, type, stream, delete step, and sink generation`(): Unit =
+        runBlocking {
+            val client = mockk<ElasticsearchAsyncClient>()
+            every { client.search(any<SearchRequest>(), ObjectNode::class.java) } returns searchResponse(streamSource())
+            val refusal = ElasticsearchEventSinkRestoreCheck.refusal(
+                ElasticsearchIndices.Ensured.PRESENT,
+                client,
+                index,
+                type,
+                checkpoints(false),
+            )
+            refusal.assert().isNotNull()
+            refusal!!.assert().contains(index)
+            refusal.assert().contains(type.toString())
+            refusal.assert().contains("$ref@3")
+            refusal.assert().contains("delete the concrete index")
+            refusal.assert().contains("sink.generation")
+        }
+
+    @Test
+    fun `index_not_found_exception returns null while other search errors and incomplete shards throw`(): Unit =
+        runBlocking {
+            val client = mockk<ElasticsearchAsyncClient>()
+            val notFound = ElasticsearchException(
+                "search",
+                ErrorResponse.of { err ->
+                    err.status(404).error(
+                        ErrorCause.of { it.type("index_not_found_exception").reason("no such index") },
+                    )
+                },
+            )
+            every { client.search(any<SearchRequest>(), ObjectNode::class.java) } returns
+                CompletableFuture.failedFuture(notFound)
+            ElasticsearchEventSinkRestoreCheck.refusal(
+                ElasticsearchIndices.Ensured.PRESENT,
+                client,
+                index,
+                type,
+                checkpoints(false),
+            ).assert().isNull()
+
+            every { client.search(any<SearchRequest>(), ObjectNode::class.java) } returns
+                CompletableFuture.failedFuture(IllegalStateException("cluster unreachable"))
+            assertThrows<IllegalStateException> {
+                ElasticsearchEventSinkRestoreCheck.refusal(
+                    ElasticsearchIndices.Ensured.PRESENT,
+                    client,
+                    index,
+                    type,
+                    checkpoints(false),
+                )
+            }
+
+            every { client.search(any<SearchRequest>(), ObjectNode::class.java) } returns
+                searchResponse(streamSource(), timedOut = true)
+            assertThrows<IllegalStateException> {
+                ElasticsearchEventSinkRestoreCheck.refusal(
+                    ElasticsearchIndices.Ensured.PRESENT,
+                    client,
+                    index,
+                    type,
+                    checkpoints(false),
+                )
+            }
+
+            every { client.search(any<SearchRequest>(), ObjectNode::class.java) } returns
+                searchResponse(streamSource(), failedShards = 1)
+            assertThrows<IllegalStateException> {
+                ElasticsearchEventSinkRestoreCheck.refusal(
+                    ElasticsearchIndices.Ensured.PRESENT,
+                    client,
+                    index,
+                    type,
+                    checkpoints(false),
+                )
+            }
+        }
+
+    @Test
+    fun `malformed newest document throws so startup warns instead of certifying`(): Unit = runBlocking {
+        val client = mockk<ElasticsearchAsyncClient>()
+        listOf(
+            streamSource(tenantId = null),
+            streamSource(version = null),
+            streamSource(commitTime = null),
+            streamSource().apply { put(ElasticsearchEventDocuments.TENANT_ID, 42) },
+            streamSource().apply { put(ElasticsearchEventDocuments.VERSION, "3") },
+            streamSource().apply { put(ElasticsearchEventDocuments.COMMIT_TIME, "123") },
+        ).forEach { broken ->
+            every { client.search(any<SearchRequest>(), ObjectNode::class.java) } returns searchResponse(broken)
+            assertThrows<IllegalStateException> {
+                ElasticsearchEventSinkRestoreCheck.refusal(
+                    ElasticsearchIndices.Ensured.PRESENT,
+                    client,
+                    index,
+                    type,
+                    checkpoints(true),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `transient startup error keeps restore check pending for prepare and caches only once aligned`(): Unit =
+        runBlocking {
+            val client = mockk<ElasticsearchAsyncClient>()
+            val check = ElasticsearchEventSinkRestoreCheck(client, index, type, checkpoints(false))
+
+            // 1) Startup search fails transiently -> check stays unverified.
+            every { client.search(any<SearchRequest>(), ObjectNode::class.java) } returns
+                CompletableFuture.failedFuture(IllegalStateException("503 unavailable"))
+            assertThrows<IllegalStateException> {
+                check.refusal(ElasticsearchIndices.Ensured.PRESENT)
+            }
+
+            // 2) When ES recovers during prepare(), requireAligned detects ahead-of-log with a distinct systemic type
+            // so SinkPreparationLifecycle logs and reports it even after a prior StorageUnavailableException outage.
+            every { client.search(any<SearchRequest>(), ObjectNode::class.java) } returns searchResponse(streamSource())
+            val refusal = assertThrows<ElasticsearchEventsIndexAheadException> {
+                check.requireAligned(ElasticsearchIndices.Ensured.PRESENT)
+            }
+            refusal.assert().isInstanceOf(StorageUnavailableException::class.java)
+            refusal.javaClass.name.assert().isNotEqualTo(StorageUnavailableException::class.java.name)
+            refusal.message!!.assert().contains(index)
+            refusal.message!!.assert().contains("$ref@3")
+            refusal.message!!.assert().contains("sink.generation")
+
+            // A second requireAligned call on the same instance must still refuse (verified was not flipped on refusal).
+            assertThrows<ElasticsearchEventsIndexAheadException> {
+                check.requireAligned(ElasticsearchIndices.Ensured.PRESENT)
+            }
+
+            // 3) Once aligned, verified caches the result so subsequent requireAligned skips searching ES again.
+            val aligned = ElasticsearchEventSinkRestoreCheck(client, index, type, checkpoints(true))
+            aligned.refusal(ElasticsearchIndices.Ensured.PRESENT).assert().isNull()
+            aligned.requireAligned(ElasticsearchIndices.Ensured.PRESENT)
+            verify(exactly = 4) { client.search(any<SearchRequest>(), ObjectNode::class.java) }
+        }
+}

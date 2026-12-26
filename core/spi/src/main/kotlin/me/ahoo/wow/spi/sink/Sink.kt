@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.spi.sink
 
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
@@ -169,4 +170,11 @@ interface SinkCheckpoints {
      * (under `wow.aggregates.[<context>.<aggregate>].sinks.<sinkType>.<key>`), or `null` when unset or blank.
      */
     fun settingOf(type: AggregateType, sinkType: String, key: String): String? = null
+
+    /**
+     * Whether [ref]'s event log holds a stream at [version] with [commandId] and [commitTime], or `null` when the log
+     * cannot be consulted (for example in a standalone sink without a host). Used at startup to detect a sink
+     * destination that kept commits from a lost history after the log was restored to an earlier backup.
+     */
+    suspend fun holds(ref: AggregateRef, version: Int, commandId: String, commitTime: Long): Boolean? = null
 }

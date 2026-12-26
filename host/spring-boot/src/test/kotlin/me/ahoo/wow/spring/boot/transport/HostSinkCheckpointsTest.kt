@@ -18,12 +18,15 @@ import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.runtime.node.ContextBackends
 import me.ahoo.wow.runtime.node.LogGroupBackends
+import me.ahoo.wow.spi.log.EventRecord
+import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.LeaseGroup
@@ -176,5 +179,63 @@ class HostSinkCheckpointsTest {
         assertThrows<IllegalStateException> { noBackends.hasAdvanced(order, "p") }
         assertThrows<IllegalStateException> { noIdentity.hasAdvanced(order, "p") }
         assertThrows<IllegalStateException> { noContext.hasAdvanced(order, "p") }
+        assertThrows<IllegalStateException> { noBackends.holds(order.ref("t", "1"), 1, "c1", 10L) }
+        assertThrows<IllegalStateException> { noContext.holds(order.ref("t", "1"), 1, "c1", 10L) }
     }
+
+    private fun stream(ref: me.ahoo.wow.api.aggregate.AggregateRef, version: Int, commandId: String, commitTime: Long) =
+        EventStreamRecord(
+            ref = ref,
+            version = version,
+            commandId = commandId,
+            requestId = "req-$commandId",
+            commandType = "${ref.type.context}.${ref.type.name}.Act",
+            commitTime = commitTime,
+            events = listOf(EventRecord.of("${ref.type.context}.${ref.type.name}.Acted", 1, "{}")),
+            scope = Scope.NONE,
+        )
+
+    @Test
+    fun `holds verifies stream ref, version, commandId, and commitTime across default and named log groups`(): Unit =
+        runBlocking {
+            val defaultLog = InMemoryEventLog(partitions = 2)
+            val namedLog = InMemoryEventLog(partitions = 2)
+            val namedGroup = LogGroupBackends(
+                store = "billing",
+                types = setOf(invoice),
+                log = namedLog,
+                checkpoints = InMemoryCheckpointStore(),
+                ledger = InMemoryFailureLedger(),
+            )
+            val contextBackends = ContextBackends(
+                log = defaultLog,
+                checkpoints = InMemoryCheckpointStore(),
+                leases = InMemoryLeaseStore(),
+                ledger = InMemoryFailureLedger(),
+                groups = listOf(namedGroup),
+            )
+            val hostBackends = HostBackends("memory") { _, _ -> contextBackends }
+            hostBackends.factory.backends("shop")
+            val sinkCheckpoints = HostSinkCheckpoints(
+                providerOf(hostBackends),
+                providerOf(identity),
+                providerOf(null),
+                providerOf(null),
+            )
+
+            val orderRef = order.ref("t", "o-1")
+            val invoiceRef = invoice.ref("t", "i-1")
+            defaultLog.append(stream(orderRef, 1, "cmd-o-1", 1_000L), null)
+            namedLog.append(stream(invoiceRef, 1, "cmd-i-1", 1_500L), null)
+            namedLog.append(stream(invoiceRef, 2, "cmd-i-2", 2_000L), null)
+
+            sinkCheckpoints.holds(orderRef, 1, "cmd-o-1", 1_000L).assert().isTrue()
+            sinkCheckpoints.holds(orderRef, 2, "cmd-o-2", 1_500L).assert().isFalse()
+            sinkCheckpoints.holds(orderRef, 1, "cmd-other", 1_000L).assert().isFalse()
+            sinkCheckpoints.holds(orderRef, 1, "cmd-o-1", 9_999L).assert().isFalse()
+
+            sinkCheckpoints.holds(invoiceRef, 2, "cmd-i-2", 2_000L).assert().isTrue()
+            sinkCheckpoints.holds(invoiceRef, 2, "cmd-i-other", 2_000L).assert().isFalse()
+            sinkCheckpoints.holds(invoiceRef, 3, "cmd-i-3", 3_000L).assert().isFalse()
+        }
 }

@@ -17,7 +17,9 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.runInterruptible
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.manifest.Manifest
@@ -321,6 +323,19 @@ internal class HostSinkCheckpoints(
     override fun settingOf(type: AggregateType, sinkType: String, key: String): String? =
         properties.ifAvailable?.aggregates?.get("${type.context}.${type.name}")
             ?.sinks?.get(sinkType)?.get(key)?.trim()?.takeIf { it.isNotEmpty() }
+
+    override suspend fun holds(ref: AggregateRef, version: Int, commandId: String, commitTime: Long): Boolean {
+        val hostBackends = checkNotNull(backends.ifAvailable) {
+            "HostBackends is required to verify log history for $ref@$version."
+        }
+        val contextBackends = checkNotNull(hostBackends.contexts[ref.type.context]) {
+            "No opened backends for context [${ref.type.context}] to verify log history for $ref@$version."
+        }
+        val logGroup = contextBackends.groups.firstOrNull { ref.type in it.types }
+        val log = logGroup?.log ?: contextBackends.log
+        val stream = log.read(ref, version, version).firstOrNull() ?: return false
+        return stream.commandId == commandId && stream.commitTime == commitTime
+    }
 }
 
 /**

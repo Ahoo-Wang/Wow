@@ -17,6 +17,7 @@ import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
 import co.elastic.clients.elasticsearch._types.ElasticsearchException
 import co.elastic.clients.elasticsearch._types.ErrorCause
 import co.elastic.clients.elasticsearch._types.ErrorResponse
+import co.elastic.clients.elasticsearch._types.ShardStatistics
 import co.elastic.clients.elasticsearch.cluster.ElasticsearchClusterAsyncClient
 import co.elastic.clients.elasticsearch.cluster.HealthRequest
 import co.elastic.clients.elasticsearch.cluster.HealthResponse
@@ -27,9 +28,11 @@ import co.elastic.clients.elasticsearch.core.CountRequest
 import co.elastic.clients.elasticsearch.core.MgetRequest
 import co.elastic.clients.elasticsearch.core.MgetResponse
 import co.elastic.clients.elasticsearch.core.SearchRequest
+import co.elastic.clients.elasticsearch.core.SearchResponse
 import co.elastic.clients.elasticsearch.core.bulk.BulkResponseItem
 import co.elastic.clients.elasticsearch.core.bulk.OperationType
 import co.elastic.clients.elasticsearch.core.mget.MultiGetResponseItem
+import co.elastic.clients.elasticsearch.core.search.HitsMetadata
 import co.elastic.clients.elasticsearch.indices.CreateIndexRequest
 import co.elastic.clients.elasticsearch.indices.ElasticsearchIndicesAsyncClient
 import co.elastic.clients.elasticsearch.indices.GetIndexRequest
@@ -139,9 +142,18 @@ class ElasticsearchRemovedDestinationTest {
                 health(any<Function<HealthRequest.Builder, ObjectBuilder<HealthRequest>>>())
             } returns CompletableFuture.completedFuture(healthResponse)
         }
+        val emptySearch = SearchResponse.of<ObjectNode> { response ->
+            response.took(1)
+                .timedOut(false)
+                .shards(ShardStatistics.of { it.total(1).successful(1).skipped(0).failed(0) })
+                .hits(HitsMetadata.of { it.hits(emptyList()) })
+        }
         return mockk {
             every { indices() } returns indices
             every { cluster() } returns cluster
+            every {
+                search(any<SearchRequest>(), ObjectNode::class.java)
+            } returns CompletableFuture.completedFuture(emptySearch)
         }
     }
 
