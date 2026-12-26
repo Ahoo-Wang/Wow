@@ -15,7 +15,7 @@ Files from the user's project, shown inline:
 ```json
 {
   "model" : "snapshot",
-  "version" : "sha256:8590fed868e0f54ed518b18f90769def68cb3c80f17397cb6a10714d6031244c",
+  "version" : "sha256:bd8afe04735317d6b3f4d3c4e758cccd90664d653a33c92cb911f0d9d88919d1",
   "timeZone" : "Z",
   "record" : {
     "identity" : "aggregateId",
@@ -469,6 +469,7 @@ Files from the user's project, shown inline:
     "sensitivity" : {
       "level" : "confidential",
       "comparable" : false,
+      "aggregationFilterable" : false,
       "aggregatable" : false,
       "mask" : "full"
     },
@@ -489,6 +490,7 @@ Files from the user's project, shown inline:
     "sensitivity" : {
       "level" : "confidential",
       "comparable" : false,
+      "aggregationFilterable" : false,
       "aggregatable" : false,
       "mask" : "full"
     },
@@ -566,6 +568,7 @@ Files from the user's project, shown inline:
     "sensitivity" : {
       "level" : "display",
       "comparable" : false,
+      "aggregationFilterable" : false,
       "aggregatable" : false,
       "mask" : "full"
     },
@@ -990,7 +993,7 @@ Files from the user's project, shown inline:
 ```json
 {
   "model" : "snapshot",
-  "version" : "sha256:71e95a657708d802c73286418f1e1e4fd29df04965f546f2e6832af8f61dd9d3",
+  "version" : "sha256:e5b58fe0fcc9adfeaeb203246c60c112e056e6c03fe5248d13faba48cb9f0a20",
   "timeZone" : "Z",
   "record" : {
     "identity" : "aggregateId",
@@ -1444,6 +1447,7 @@ Files from the user's project, shown inline:
     "sensitivity" : {
       "level" : "confidential",
       "comparable" : false,
+      "aggregationFilterable" : false,
       "aggregatable" : false,
       "mask" : "full"
     },
@@ -1464,6 +1468,7 @@ Files from the user's project, shown inline:
     "sensitivity" : {
       "level" : "confidential",
       "comparable" : false,
+      "aggregationFilterable" : false,
       "aggregatable" : false,
       "mask" : "full"
     },
@@ -1544,6 +1549,7 @@ Files from the user's project, shown inline:
     "sensitivity" : {
       "level" : "display",
       "comparable" : false,
+      "aggregationFilterable" : false,
       "aggregatable" : false,
       "mask" : "full"
     },
@@ -1894,6 +1900,7 @@ Files from the user's project, shown inline:
     "sensitivity" : {
       "level" : "display",
       "comparable" : false,
+      "aggregationFilterable" : false,
       "aggregatable" : false,
       "mask" : "full"
     },
