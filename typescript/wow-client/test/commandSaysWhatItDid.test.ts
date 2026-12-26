@@ -14,12 +14,14 @@
 /** A call says what it did: a command failed or refused before sending, a read of pages what it read. */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { filter } from '../src/dsl.js';
 import {
   CommandClient,
   CommandResultStatus,
   isCommandFailedError,
   isWowProblemError,
   isWowRequestError,
+  SnapshotQueryClient,
   type RoutingManifest,
 } from '../src/index.js';
 import { commandResultOf } from '../src/testing.js';
@@ -204,6 +206,136 @@ describe('#9883 a header a request cannot carry is refused before anything is se
     expect(isWowRequestError(badNumber)).toBe(true);
     expect(String((badNumber as Error).message)).toContain('Not a JSON number');
     expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe('#11177 outer HTTP whitespace (SP / HTAB) on headers is refused before sending', () => {
+  const outerWhitespaceValues: Array<[string, string]> = [
+    ['leading space', ' east'],
+    ['trailing space', 'east '],
+    ['leading and trailing space', ' east '],
+    ['single space', ' '],
+    ['leading tab', '\teast'],
+    ['trailing tab', 'east\t'],
+    ['leading and trailing tab', '\teast\t'],
+    ['single tab', '\t'],
+    ['mixed outer space and tab', ' \teast\t '],
+  ];
+
+  it.each(outerWhitespaceValues)(
+    'refuses %s in Wow-Space, configured spaceHeader, and caller-supplied headers without sending or echoing the value',
+    async (_label, value) => {
+      const fetch = vi.fn(async () => new Response(null, { status: 500 }));
+      stubFetch(fetch);
+
+      const defaultSpaceCommands = new CommandClient(
+        { fetcher: testFetcher() },
+        { manifest: MANIFEST },
+      );
+      const customSpaceCommands = new CommandClient(
+        { fetcher: testFetcher(), spaceHeader: 'CoSec-Space-Id' },
+        { manifest: MANIFEST },
+      );
+      const queries = new SnapshotQueryClient(
+        { context: 'shop', name: 'order' },
+        { fetcher: testFetcher() },
+      );
+
+      const cases: Array<[string, string, () => Promise<unknown>]> = [
+        [
+          'Wow-Space',
+          value,
+          () =>
+            defaultSpaceCommands.wait({
+              command: 'shop.order.CreateOrder',
+              body: {},
+              space: value,
+            }),
+        ],
+        [
+          'CoSec-Space-Id',
+          value,
+          () =>
+            customSpaceCommands.wait({
+              command: 'shop.order.CreateOrder',
+              body: {},
+              space: value,
+            }),
+        ],
+        [
+          'X-Trace',
+          value,
+          () =>
+            defaultSpaceCommands.wait({
+              command: 'shop.order.CreateOrder',
+              body: {},
+              headers: { 'X-Trace': value },
+            }),
+        ],
+        [
+          'Authorization',
+          value.includes('east')
+            ? value.replace('east', 'Bearer secret')
+            : value,
+          () =>
+            queries.count(
+              { filter: filter.matchAll() },
+              {
+                headers: {
+                  Authorization: value.includes('east')
+                    ? value.replace('east', 'Bearer secret')
+                    : value,
+                },
+              },
+            ),
+        ],
+      ];
+
+      for (const [headerName, rawValue, invoke] of cases) {
+        const error = await invoke().catch((e: unknown) => e);
+        expect(isWowRequestError(error), headerName).toBe(true);
+        expect(error, headerName).toBeInstanceOf(TypeError);
+        const message = (error as Error).message;
+        expect(message, headerName).toContain(headerName);
+        expect(message, headerName).toContain('nothing was sent');
+        // Never echo header values (such as Authorization tokens) in error messages.
+        if (rawValue.includes('secret')) {
+          expect(message, headerName).not.toContain('secret');
+        }
+      }
+
+      expect(fetch).not.toHaveBeenCalled();
+    },
+  );
+
+  it('allows internal spaces, internal tabs, and empty header values unchanged', async () => {
+    const { requests } = stubFetch(
+      () =>
+        new Response('{"count":0,"exact":true}', {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+    );
+    const queries = new SnapshotQueryClient(
+      { context: 'shop', name: 'order' },
+      { fetcher: testFetcher(), spaceHeader: 'CoSec-Space-Id' },
+    );
+
+    await queries.count(
+      { filter: filter.matchAll() },
+      {
+        space: 'east west',
+        headers: {
+          'X-Inner-Tab': 'a\tb',
+          'X-Empty': '',
+        },
+      },
+    );
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0].headers.get('CoSec-Space-Id')).toBe('east west');
+    expect(requests[0].headers.get('X-Inner-Tab')).toBe('a\tb');
+    expect(requests[0].headers.get('X-Empty')).toBe('');
   });
 });
 

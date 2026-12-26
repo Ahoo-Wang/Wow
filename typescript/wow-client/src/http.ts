@@ -19,6 +19,7 @@ import {
   responseToWowProblemError,
   toWowProblemError,
 } from './problem.js';
+import { checkHeaderValues } from './headerValues.js';
 import { checkRequestId } from './requestId.js';
 import { WowRequestError } from './requestError.js';
 import { sanitizeCause } from './sanitizeError.js';
@@ -489,36 +490,6 @@ function checkHeaders(
     if (field !== undefined) {
       throw new WowRequestError(
         `The header ${name} is the client's own: set the request's ${field} instead of passing it in headers.`,
-      );
-    }
-  }
-}
-
-/** An HTTP field name: an RFC 9110 token. */
-const FIELD_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
-
-/**
- * Refuses, before anything is sent, a header `fetch` would refuse to send
- * (#9883): a name that is no token, or a value holding a control
- * character other than a tab, or a code point above U+00FF. `fetch` throws on these before the request
- * leaves, which a sender would otherwise take for a transport failure after
- * sending, an outcome unknown and worth retrying, when every retry fails
- * alike. Scope ids outside ASCII are sent spelt (`formatScope`); request ids
- * are checked more strictly before manifest lookup (`checkRequestId`, #11154);
- * a space or a caller's header is sent as given, so it must be a value a
- * header can hold.
- */
-function checkHeaderValues(headers: Readonly<Record<string, string>>): void {
-  for (const [name, value] of Object.entries(headers)) {
-    if (!FIELD_NAME.test(name)) {
-      throw new WowRequestError(
-        `The header name ${JSON.stringify(name)} is not a token a request can carry: nothing was sent.`,
-      );
-    }
-    // RFC 9110's field-value: HTAB, visible ASCII, SP and obs-text.
-    if (/[^\t\x20-\x7e\x80-\xff]/u.test(value)) {
-      throw new WowRequestError(
-        `The header ${name} holds a control character or a character beyond Latin-1, which a request cannot carry: nothing was sent.`,
       );
     }
   }
