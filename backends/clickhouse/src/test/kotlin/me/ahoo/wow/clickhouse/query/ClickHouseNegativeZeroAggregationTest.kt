@@ -21,7 +21,9 @@ import me.ahoo.wow.api.query.AggregationGroup
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.CountQuery
+import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.FilterExpression
+import me.ahoo.wow.api.query.GreaterThanFilter
 import me.ahoo.wow.api.query.InFilter
 import me.ahoo.wow.api.query.NotEqualFilter
 import me.ahoo.wow.api.query.NotInFilter
@@ -33,6 +35,7 @@ import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
+import java.math.BigDecimal
 
 /**
  * Verifies that [ClickHouseAggregationCompiler] normalizes `-0.0` to `+0.0` across `TERMS`, `HISTOGRAM`, and
@@ -170,6 +173,82 @@ class ClickHouseNegativeZeroAggregationTest {
         nonZero32Params.values.toList().assert().containsExactly(1.5f.toRawBits().toUInt().toString())
     }
 
+    @Test
+    fun `binds both positive and negative zero bit patterns for float EQ and NE zero filters (#11291)`() {
+        fun where(filter: FilterExpression): Pair<String, Map<String, Any>> {
+            val admitted = QueryAdmission.Trusted.count(CountQuery(filter), SCHEMA)
+            val params = SqlParameters()
+            val sql = ClickHouseFilterCompiler(admitted, TABLE, params).compile(admitted.query.filter)
+            return sql to params.statement(sql).parameters
+        }
+
+        val zeroBits64 = listOf(
+            0.0.toRawBits().toULong().toString(),
+            (-0.0).toRawBits().toULong().toString(),
+        )
+        val zeroBits32 = listOf(
+            0.0f.toRawBits().toUInt().toString(),
+            (-0.0f).toRawBits().toUInt().toString(),
+        )
+
+        listOf<Any>(0, 0L, 0.0, -0.0, BigDecimal.ZERO, BigDecimal("0.00")).forEach { zero ->
+            val (eq64Sql, eq64Params) = where(EqualFilter(RATE64, zero))
+            eq64Sql.assert().describedAs("EQ64 $zero")
+                .isEqualTo("`rate64` IN (reinterpretAsFloat64({p0:UInt64}), reinterpretAsFloat64({p1:UInt64}))")
+            eq64Params.values.toList().assert().containsExactlyElementsOf(zeroBits64)
+
+            val (ne64Sql, ne64Params) = where(NotEqualFilter(RATE64, zero))
+            ne64Sql.assert().describedAs("NE64 $zero")
+                .isEqualTo("`rate64` NOT IN (reinterpretAsFloat64({p0:UInt64}), reinterpretAsFloat64({p1:UInt64}))")
+            ne64Params.values.toList().assert().containsExactlyElementsOf(zeroBits64)
+        }
+
+        val (neNullable64Sql, neNullable64Params) = where(NotEqualFilter(NULLABLE_RATE64, 0.0))
+        neNullable64Sql.assert().isEqualTo(
+            "(`nullable_rate64` NOT IN (reinterpretAsFloat64({p0:UInt64}), reinterpretAsFloat64({p1:UInt64})) " +
+                "OR isNull(`nullable_rate64`))",
+        )
+        neNullable64Params.values.toList().assert().containsExactlyElementsOf(zeroBits64)
+
+        val (eq32Sql, eq32Params) = where(EqualFilter(RATE32, -0.0f))
+        eq32Sql.assert()
+            .isEqualTo("`rate32` IN (reinterpretAsFloat32({p0:UInt32}), reinterpretAsFloat32({p1:UInt32}))")
+        eq32Params.values.toList().assert().containsExactlyElementsOf(zeroBits32)
+
+        val (neNullable32Sql, neNullable32Params) = where(NotEqualFilter(NULLABLE_RATE32, BigDecimal.ZERO))
+        neNullable32Sql.assert().isEqualTo(
+            "(`nullable_rate32` NOT IN (reinterpretAsFloat32({p0:UInt32}), reinterpretAsFloat32({p1:UInt32})) " +
+                "OR isNull(`nullable_rate32`))",
+        )
+        neNullable32Params.values.toList().assert().containsExactlyElementsOf(zeroBits32)
+
+        val (eqLcSql, eqLcParams) = where(EqualFilter(LC_RATE64, 0.0))
+        eqLcSql.assert()
+            .isEqualTo("`lc_rate64` IN (reinterpretAsFloat64({p0:UInt64}), reinterpretAsFloat64({p1:UInt64}))")
+        eqLcParams.values.toList().assert().containsExactlyElementsOf(zeroBits64)
+
+        val (neLcNullableSql, neLcNullableParams) = where(NotEqualFilter(LC_NULLABLE_RATE64, -0.0))
+        neLcNullableSql.assert().isEqualTo(
+            "(`lc_nullable_rate64` NOT IN (reinterpretAsFloat64({p0:UInt64}), reinterpretAsFloat64({p1:UInt64})) " +
+                "OR isNull(`lc_nullable_rate64`))",
+        )
+        neLcNullableParams.values.toList().assert().containsExactlyElementsOf(zeroBits64)
+
+        // Non-zero EQ/NE and ordering comparisons keep a single bound parameter.
+        val (eqNonZeroSql, eqNonZeroParams) = where(EqualFilter(RATE64, 1.5))
+        eqNonZeroSql.assert().isEqualTo("`rate64` = reinterpretAsFloat64({p0:UInt64})")
+        eqNonZeroParams.values.toList().assert().containsExactly(1.5.toRawBits().toULong().toString())
+
+        val (neNonZeroSql, neNonZeroParams) = where(NotEqualFilter(NULLABLE_RATE32, 1.5))
+        neNonZeroSql.assert()
+            .isEqualTo("(`nullable_rate32` != reinterpretAsFloat32({p0:UInt32}) OR isNull(`nullable_rate32`))")
+        neNonZeroParams.values.toList().assert().containsExactly(1.5f.toRawBits().toUInt().toString())
+
+        val (gtZeroSql, gtZeroParams) = where(GreaterThanFilter(RATE64, 0.0))
+        gtZeroSql.assert().isEqualTo("`rate64` > reinterpretAsFloat64({p0:UInt64})")
+        gtZeroParams.values.toList().assert().containsExactly(0.0.toRawBits().toULong().toString())
+    }
+
     private fun compile(query: AggregationQuery): String {
         val admitted = QueryAdmission.Trusted.aggregate(query, SCHEMA)
         return ClickHouseAggregationCompiler(admitted, TABLE, TABLE.qualifiedName).compile(GroupWindow.All).sql
@@ -188,6 +267,8 @@ class ClickHouseNegativeZeroAggregationTest {
         val NULLABLE_RATE64 = QueryField("nullable_rate64")
         val RATE32 = QueryField("rate32")
         val NULLABLE_RATE32 = QueryField("nullable_rate32")
+        val LC_RATE64 = QueryField("lc_rate64")
+        val LC_NULLABLE_RATE64 = QueryField("lc_nullable_rate64")
 
         val TABLE = ClickHouseTable(
             "bi",
@@ -203,6 +284,8 @@ class ClickHouseNegativeZeroAggregationTest {
                 ClickHouseColumn("nullable_rate64", "Nullable(Float64)"),
                 ClickHouseColumn("rate32", "Float32"),
                 ClickHouseColumn("nullable_rate32", "Nullable(Float32)"),
+                ClickHouseColumn("lc_rate64", "LowCardinality(Float64)"),
+                ClickHouseColumn("lc_nullable_rate64", "LowCardinality(Nullable(Float64))"),
             ),
         )
 
@@ -216,13 +299,13 @@ class ClickHouseNegativeZeroAggregationTest {
                     nullable(false)
                 }
             }
-            listOf("amount", "rate64", "rate32").forEach {
+            listOf("amount", "rate64", "rate32", "lc_rate64").forEach {
                 field(it) {
                     types(QueryValueType.DECIMAL)
                     nullable(false)
                 }
             }
-            listOf("nullable_rate64", "nullable_rate32").forEach {
+            listOf("nullable_rate64", "nullable_rate32", "lc_nullable_rate64").forEach {
                 field(it) {
                     types(QueryValueType.DECIMAL)
                     nullable(true)
