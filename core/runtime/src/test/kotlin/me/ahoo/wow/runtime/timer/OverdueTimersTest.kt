@@ -161,6 +161,103 @@ class OverdueTimersTest : TimerRunnerFixtures() {
     }
 
     @Test
+    fun `rescheduling a retrying timer for a later slot should drop the replaced version from overdue`():
+        Unit = runTimerTest {
+        answers["pay"] = IllegalStateException("The target refuses it.")
+        store.put(timer("pay"))
+        val runner = runner(timers = timers, loop = loop(maxAttempts = 5))
+        runner.startPartition(0)
+        awaitUntil { status("pay").attempts == 1 }
+        clock.advance(1.seconds)
+        awaitUntil { status("pay").attempts == 2 }
+        advanceRounds(2)
+        runner.overdue().assert().isEqualTo(1.seconds)
+
+        // ScheduleSet writes a new version due tomorrow and offers it (without calling cancelled).
+        val tomorrow = clock.millis() + 10.minutes.inWholeMilliseconds
+        val rescheduled = Timer(
+            id = "${order("o-1")}#pay@2",
+            owner = order("o-1"),
+            key = "pay",
+            version = 2,
+            partition = 0,
+            rule = ScheduleRule.At(tomorrow),
+            dueAt = tomorrow,
+            target = order("o-1"),
+            commandType = "shop.order.CancelOrder",
+            body = """{"reason":"unpaid"}""",
+        )
+        store.put(rescheduled)
+        runner.offer(rescheduled)
+        runner.overdue().assert().isEqualTo(Duration.ZERO)
+    }
+
+    @Test
+    fun `truncation should be checked per partition so multi-partition load still evicts finished retrying timers`():
+        Unit = runTimerTest {
+        // batch = 2: 1 future timer in partition 0 and 1 in partition 1 => 2 total (>= batch) but neither partition is full.
+        val smallBatchLoop = TimerLoop(
+            TimerOptions(
+                pollInterval = 5.milliseconds,
+                lookahead = 1.seconds,
+                batch = 2,
+                retry = me.ahoo.wow.runtime.subscription.RetryPolicy(
+                    maxAttempts = 5,
+                    initialBackoff = 1.seconds,
+                    maxBackoff = 1.minutes,
+                ),
+            ),
+            clock,
+            context = loopContext,
+            timeSource = loopTimeSource,
+        ).also { loops += it }
+        answers["pay"] = IllegalStateException("The target refuses it.")
+        store.put(timer("pay", partition = 0))
+        val runner = runner(timers = timers, loop = smallBatchLoop)
+        runner.startPartition(0)
+        runner.startPartition(1)
+        awaitUntil { status("pay").attempts == 1 }
+        clock.advance(1.seconds)
+        awaitUntil { status("pay").attempts == 2 }
+        // pay is in 2s backoff (dueAt = now + 2s, > 1s lookahead).
+        advanceRounds(2, smallBatchLoop)
+        runner.overdue().assert().isEqualTo(1.seconds)
+
+        // Another node fires/cancels pay in the store while 2 other due-soon timers exist across partitions 0 and 1.
+        store.cancel(order("o-1"), "pay", version = 2)
+        store.put(timer("other-0", dueIn = 1800.milliseconds, partition = 0))
+        store.put(timer("other-1", dueIn = 1800.milliseconds, partition = 1))
+
+        // Advance so pay's old dueAt (now + 2s) is inside the 1s lookahead: partition 0 returns 1 timer (< batch 2),
+        // so pay is evicted even though total across partitions is 2 (>= batch 2).
+        clock.advance(1500.milliseconds)
+        advanceRounds(2, smallBatchLoop)
+        runner.overdue().assert().isEqualTo(Duration.ZERO)
+    }
+
+    @Test
+    fun `a failed operator fireNow during a backoff past the lookahead should keep overdue positive and growing`():
+        Unit = runTimerTest {
+        answers["pay"] = IllegalStateException("The target refuses it.")
+        store.put(timer("pay"))
+        val runner = runner(timers = timers, loop = loop(maxAttempts = 5))
+        runner.startPartition(0)
+        awaitUntil { status("pay").attempts == 1 }
+        clock.advance(1.seconds)
+        awaitUntil { status("pay").attempts == 2 }
+        // In 2s backoff (> 1s lookahead): overdue is 1s.
+        advanceRounds(2)
+        runner.overdue().assert().isEqualTo(1.seconds)
+
+        // Operator invokes fireNow while target still throws; putBack restores the retrying timer atomically.
+        val result = runner.fireNow(order("o-1"), "pay")
+        result.status.assert().isEqualTo(me.ahoo.wow.runtime.node.TriggerStatus.FAILED)
+        clock.advance(500.milliseconds)
+        advanceRounds(2)
+        runner.overdue().assert().isEqualTo(1500.milliseconds)
+    }
+
+    @Test
     fun `while due-timer reads keep failing with nothing known due, overdue should omit 0 until reads recover`():
         Unit = runTimerTest {
         timers.readsDown = true

@@ -23,6 +23,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
@@ -94,8 +95,9 @@ internal class PartitionRuns(
         }
     }
 
-    private suspend fun start(partition: Int, reads: Job?, failures: RoundFailures?): Boolean =
-        withContext(NonCancellable) {
+    private suspend fun start(partition: Int, reads: Job?, failures: RoundFailures?): Boolean {
+        val caller = currentCoroutineContext()
+        return withContext(NonCancellable) {
             val asked = timeSource.markNow()
             acquireLease(partition) ?: return@withContext false
             // Tracked from now on, so the renewals keep the lease while the partition starts; it takes no command yet.
@@ -117,8 +119,14 @@ internal class PartitionRuns(
                     timers.forEach { it.startPartition(partition) }
                 }
             } catch (cancelled: CancellationException) {
-                // A start cancelled from within takes the same way out, then goes on up: no gate is left behind.
-                failedStart(partition, gate, cancelled, log = true)
+                // A start cancelled from within takes the same way out: when the caller itself stays active, a round
+                // records it as a partition failure (#9778, #10056); otherwise it propagates as cancellation.
+                val localFailure = failures != null && caller.isActive
+                failedStart(partition, gate, cancelled, log = !localFailure)
+                if (localFailure) {
+                    failures.record("partition $partition", cancelled)
+                    return@withContext false
+                }
                 throw cancelled
             } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
                 failedStart(partition, gate, failure, log = failures == null)
@@ -140,6 +148,7 @@ internal class PartitionRuns(
                 true
             }
         }
+    }
 
     /** Logs a single INFO summary line for all partitions acquired during a reconcile wave. */
     internal fun logAcquired(partitions: Collection<Int>) {

@@ -13,12 +13,15 @@
 
 package me.ahoo.wow.runtime.cluster
 
+import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import me.ahoo.wow.runtime.health.RoundFailures
+import me.ahoo.wow.spi.redacted
 import java.util.concurrent.ConcurrentLinkedQueue
 
 /**
@@ -48,10 +51,27 @@ internal class ReconcileRound(private val runs: PartitionRuns, private val gates
             }
         }
         try {
-            listOf(dropping, moving).awaitEach()
+            try {
+                listOf(dropping, moving).awaitEach()
+            } catch (cancelled: CancellationException) {
+                failures?.failure()?.let {
+                    logger.warn(it.redacted()) { "Partition starts failed before reconcile cancelled: ${it.message}" }
+                }
+                throw cancelled
+            } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
+                if (failures != null) {
+                    failures.record("reconcile", failure)
+                    failures.throwAll()
+                }
+                throw failure
+            }
             failures?.throwAll()
         } finally {
             runs.logAcquired(acquired)
         }
+    }
+
+    private companion object {
+        val logger = KotlinLogging.logger(PartitionOwnership::class.java.name)
     }
 }

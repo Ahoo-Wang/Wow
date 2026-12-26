@@ -63,27 +63,37 @@ internal class TimerPart(val partition: Int, loop: TimerLoop, private val timeSo
 
     /**
      * Puts [due], the timers of this partition the store just listed up to [until], in the [wheel], but those being
-     * sent. Drops delayed-retry entries now back in the store's list, or due within [until] when the read was not
-     * [truncated] by the batch limit (cancelled, fired, or parked since).
+     * sent or already settled to a later retry beyond [until]. Drops delayed-retry entries now back in the store's
+     * list (with a non-older `dueAt`), or covered by [until] / the truncated page's horizon without being listed
+     * (cancelled, fired, or parked since).
      */
     fun load(due: List<Timer>, until: Long, truncated: Boolean): Unit = synchronized(this) {
         loaded = true
         wheel.clear()
         // What the store lists is due from the wheel again: only what is being sent is out of it.
         taken.keys.retainAll(sending)
-        val listed = due.mapTo(HashSet(due.size)) { it.id }
+        val listed = due.associateBy { it.id }
+        val coveredUntil = if (!truncated) until else due.maxOfOrNull { it.dueAt } ?: Long.MIN_VALUE
         retrying.entries.removeIf { (id, timer) ->
-            id in listed || (!truncated && timer.dueAt <= until && id !in sending)
+            val fresh = listed[id]
+            when {
+                fresh != null -> timer.dueAt <= until && fresh.dueAt >= timer.dueAt
+                id in sending -> false
+                !truncated -> timer.dueAt <= until
+                else -> timer.dueAt < coveredUntil
+            }
         }
-        due.filterNot { it.id in sending }.forEach(wheel::add)
+        due.filterNot { it.id in sending || retrying.containsKey(it.id) }.forEach(wheel::add)
     }
 
     /**
      * Puts [timer] into the [wheel] when its [Timer.dueAt] is within [until], or remembers it as retrying when it is
-     * a delayed retry (`dueAt > slotDueAt`) past [until]. Returns true when [wheel] changed and the loop should wake.
+     * a delayed retry (`dueAt > slotDueAt`) past [until]. Drops any older retrying entry for the same `(owner, key)`
+     * replaced by a reschedule. Returns true when [wheel] changed and the loop should wake.
      */
     fun offer(timer: Timer, until: Long): Boolean = synchronized(this) {
         if (timer.id in sending) return false
+        retrying.values.removeIf { it.owner == timer.owner && it.key == timer.key && it.id != timer.id }
         wheel.removeIf { it.id == timer.id }
         if (timer.dueAt <= until) {
             retrying.remove(timer.id)
@@ -126,9 +136,21 @@ internal class TimerPart(val partition: Int, loop: TimerLoop, private val timeSo
         retrying.remove(id)
     }
 
-    /** Forgets any delayed-retry entry for [id] (e.g. when claimed locally by an operator's `fireNow`). */
-    fun clearRetrying(id: String) {
-        retrying.remove(id)
+    /** Reserves [timer] locally for an operator or manual run, keeping it in view while in flight. */
+    fun reserve(timer: Timer): Boolean = synchronized(this) {
+        if (!sending.add(timer.id)) {
+            return false
+        }
+        taken[timer.id] = timer
+        wheel.removeIf { it.id == timer.id }
+        retrying.remove(timer.id)
+        true
+    }
+
+    /** Releases a local reservation for [timerId] and atomically offers [offered] back into the wheel or retrying view. */
+    fun release(timerId: String, offered: Timer?, until: Long): Boolean = synchronized(this) {
+        done(timerId)
+        offered != null && offer(offered, until)
     }
 
     /** Drops delayed-retry entries for [owner]'s cancelled timer (or all of [owner]'s timers when [key] is null). */

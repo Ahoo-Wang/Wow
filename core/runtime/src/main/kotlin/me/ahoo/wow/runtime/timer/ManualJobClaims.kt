@@ -58,7 +58,7 @@ internal class ManualJobClaims(private val runner: TimerRunner) {
             return ManualTimerClaim.None
         }
         val part = runner.partOf(loaded.partition)
-        if (part != null && !runner.reserveLocal(part, loaded.id)) {
+        if (part != null && !runner.reserveLocal(part, loaded)) {
             return ManualTimerClaim.InProgress
         }
         val claim = loaded.copyWith(
@@ -66,11 +66,13 @@ internal class ManualJobClaims(private val runner: TimerRunner) {
             dueAt = realNow + options.claimTtl.inWholeMilliseconds,
         )
         var won = false
+        var threw = true
         try {
             won = store.settle(listOf(TimerChange(loaded, claim))).single()
+            threw = false
         } finally {
             if (!won) {
-                part?.sending?.remove(loaded.id)
+                runner.releaseLocal(part, loaded.id, if (threw) loaded else null)
             }
         }
         if (!won) {
@@ -185,6 +187,7 @@ internal class ManualJobClaims(private val runner: TimerRunner) {
         withContext(NonCancellable) { released(claim, advance, realNow) }
 
     private suspend fun released(claim: ManualTimerClaim.Held, advance: Boolean, realNow: Long): Boolean {
+        var offered: Timer? = null
         try {
             val next = if (advance) {
                 runCatching { ScheduleSlots.afterFired(claim.claimed, realNow) }.getOrNull()
@@ -199,11 +202,14 @@ internal class ManualJobClaims(private val runner: TimerRunner) {
                 }
                 when (written) {
                     true -> {
-                        runner.offer(next)
+                        offered = next
                         return true
                     }
 
-                    null -> return true
+                    null -> {
+                        offered = next
+                        return true
+                    }
 
                     false -> when (heldNow(claim)) {
                         ManualClaimState.HELD -> Unit // Released from that row at once.
@@ -214,7 +220,7 @@ internal class ManualJobClaims(private val runner: TimerRunner) {
             }
             return true
         } finally {
-            claim.part?.sending?.remove(claim.loaded.id)
+            runner.releaseLocal(claim.part, claim.loaded.id, offered)
         }
     }
 

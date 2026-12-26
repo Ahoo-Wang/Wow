@@ -133,7 +133,7 @@ class TimerLoop(
                 return@forEach
             }
             val due = runner.reads.attempt("read the timers due") { runner.store.due(owned, until, options.batch) }
-            due?.let { runner.load(it, until) }
+            due?.let { runner.load(it, owned, until) }
             // Its last partition may have been handed off while the store was asked, and no poll follows.
             runner.forgetFailuresIfIdle()
         }

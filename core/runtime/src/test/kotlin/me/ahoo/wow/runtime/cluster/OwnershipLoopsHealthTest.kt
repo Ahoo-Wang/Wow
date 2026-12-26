@@ -16,6 +16,7 @@ package me.ahoo.wow.runtime.cluster
 import ch.qos.logback.classic.Level
 import io.mockk.coEvery
 import io.mockk.mockk
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -197,6 +198,32 @@ class OwnershipLoopsHealthTest {
             } finally {
                 ownership.abort()
             }
+        }
+    }
+
+    @Test
+    fun `a reconcile whose partition start throws a store cancellation should still name reconcile`() = runTest {
+        val fatals = NodeFatals(NODE, nanos = { testScheduler.currentTime * NANOS_PER_MILLI })
+        val memory = InMemoryLeaseStore(clockOf { testScheduler.currentTime })
+        memory.acquire(LEASES, 0, "crashed", 3.seconds).assert().isNotNull()
+        var cancelZero = true
+        val subscriptions = mockk<SubscriptionRuntime>(relaxed = true)
+        coEvery { subscriptions.startPartition(0, any()) } coAnswers {
+            if (cancelZero) throw CancellationException("store read timed out")
+        }
+        val ownership = ownership(memory, fatals, subscriptions)
+        ownership.start()
+        try {
+            ownership.owned.assert().containsExactlyInAnyOrder(1, 2, 3)
+            delay(30.seconds)
+            fatals.failing().assert().containsExactly(Call.ACQUIRE.loop)
+
+            cancelZero = false
+            delay(10.seconds)
+            fatals.failingLoops.assert().isEmpty()
+            ownership.owned.assert().hasSize(PARTITIONS)
+        } finally {
+            ownership.abort()
         }
     }
 

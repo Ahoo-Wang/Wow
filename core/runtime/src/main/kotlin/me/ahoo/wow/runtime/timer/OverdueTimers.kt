@@ -26,7 +26,8 @@ import kotlin.time.Duration.Companion.milliseconds
  * lookahead), or missed on claim/settle until sent, parked, cancelled, or expired.
  *
  * Only a timer past [TimerOptions.expiresAfter], which the application asked not to send, is excluded: it is
- * cancelled, or moved on to its next slot, not sent late.
+ * cancelled, or moved on to its next slot, not sent late. After a restart or partition hand-off, a timer whose retry
+ * backoff exceeds [TimerOptions.lookahead] enters the gauge once its retry approaches the lookahead window.
  */
 internal fun TimerRunner.overdue(now: Long = clock.millis()): Duration? {
     if (partitions.isEmpty()) {

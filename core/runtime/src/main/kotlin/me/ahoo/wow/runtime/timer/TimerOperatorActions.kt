@@ -75,7 +75,7 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
             )
         }
         val part = runner.partOf(loaded.partition)
-        if (part != null && !runner.reserveLocal(part, loaded.id)) {
+        if (part != null && !runner.reserveLocal(part, loaded)) {
             return TimerTriggerResult(
                 status = TriggerStatus.IN_PROGRESS,
                 owner = owner,
@@ -110,18 +110,21 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
     ): TimerTriggerResult {
         var claimed: Timer? = null
         var sent: TimerFireResult? = null
+        var offered: Timer? = null
         val restored = runner.restoredPending(loaded)
         try {
             val claim = claimOf(loaded, realNow)
             if (!runner.store.settle(listOf(TimerChange(loaded, claim))).single()) {
-                return raceLostResult(owner, key, effectiveInstant, runner.store.find(owner, key), realNow)
+                val current = runner.store.find(owner, key)
+                offered = current?.takeIf { it.status == TimerStatus.PENDING }
+                return raceLostResult(owner, key, effectiveInstant, current, realNow)
             }
             claimed = claim
             val firedResult = fireDetailed(claim, now?.toEpochMilli(), realNow).also { sent = it }
             if (firedResult.failed != null) {
                 val failed = putBack(claim, restored, reasonOf(firedResult))
                 claimed = null
-                runner.offer(failed)
+                offered = failed
                 return TimerTriggerResult(
                     status = TriggerStatus.FAILED,
                     owner = owner,
@@ -136,17 +139,19 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
             val next = runner.fired(claim, checkNotNull(firedResult.outcome).value, runner.clock.millis(), probe)
             if (!runner.store.settle(listOf(TimerChange(claim, next))).single()) {
                 claimed = null
+                val current = runner.store.find(owner, key)
+                offered = current?.takeIf { it.status == TimerStatus.PENDING }
                 return raceLostResult(
                     owner,
                     key,
                     effectiveInstant,
-                    runner.store.find(owner, key),
+                    current,
                     runner.clock.millis(),
                     listOf(firedResult.command),
                 )
             }
             claimed = null
-            runner.offer(next)
+            offered = next
             return TimerTriggerResult(
                 status = TriggerStatus.EXECUTED,
                 owner = owner,
@@ -157,11 +162,11 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
                 commands = listOf(firedResult.command),
             )
         } catch (cancelled: CancellationException) {
-            claimed?.let { putBackAfter(cancelled, it, restored) }
+            offered = if (claimed == null) restored else putBackAfter(cancelled, claimed, restored)
             throw cancelled
         } catch (failure: Exception) {
             Fatals.fatalIn(failure)?.let { throw it }
-            claimed?.let { putBackAfter(failure, it, restored) }
+            offered = if (claimed == null) restored else putBackAfter(failure, claimed, restored)
             return TimerTriggerResult(
                 status = TriggerStatus.FAILED,
                 owner = owner,
@@ -173,7 +178,7 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
                 reason = runner.classification.reasonOf(failure),
             )
         } finally {
-            part?.sending?.remove(loaded.id)
+            runner.releaseLocal(part, loaded.id, offered)
         }
     }
 
@@ -193,10 +198,10 @@ internal class TimerOperatorActions(private val runner: TimerRunner) {
         }
 
     /** [putBack] after [failure], which the fire ends with whatever this one fails with but a fatal error. */
-    private suspend fun putBackAfter(failure: Exception, claimed: Timer, restored: Timer) {
+    private suspend fun putBackAfter(failure: Exception, claimed: Timer, restored: Timer): Timer? =
         runCatching { putBack(claimed, restored, runner.classification.reasonOf(failure)) }
             .onFailure { failed -> Fatals.fatalIn(failed)?.let { throw it } }
-    }
+            .getOrElse { restored }
 
     /** Why a fire failed: its command's error, else its failure as the node classifies it. */
     private fun reasonOf(fired: TimerFireResult): String =

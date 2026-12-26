@@ -212,13 +212,21 @@ class TimerRunner(
     /** The partition [partition] this runner sends, or null when it does not own it. */
     internal fun partOf(partition: Int): TimerPart? = parts[partition]
 
-    internal fun reserveLocal(part: TimerPart, timerId: String): Boolean = synchronized(part) {
-        if (!part.sending.add(timerId)) {
-            return false
+    internal fun reserveLocal(part: TimerPart, timer: Timer): Boolean = part.reserve(timer)
+
+    internal fun releaseLocal(part: TimerPart?, timerId: String, offered: Timer? = null) {
+        if (part != null) {
+            val pending = offered?.takeIf { it.status == TimerStatus.PENDING && it.partition == part.partition }
+            val until = loop.clock.millis() + options.lookahead.inWholeMilliseconds
+            if (part.release(timerId, pending, until)) {
+                loop.wakeUp()
+            }
+            if (offered != null && pending == null) {
+                offer(offered)
+            }
+            return
         }
-        part.wheel.removeIf { it.id == timerId }
-        part.clearRetrying(timerId)
-        true
+        offered?.let(::offer)
     }
 
     internal fun restoredPending(loaded: Timer): Timer = if (loaded.status == TimerStatus.PENDING) {
@@ -256,11 +264,20 @@ class TimerRunner(
      */
     suspend fun skip(target: AggregateRef, parkingId: String? = null): Int? = operatorActions.skip(target, parkingId)
 
-    /** Takes [due], the timers the loop just read up to [until], into the wheel of each partition, but those being sent. */
-    internal fun load(due: List<Timer>, until: Long = loop.clock.millis() + options.lookahead.inWholeMilliseconds) {
+    /**
+     * Takes [due], the timers the loop just read for [queried] partitions up to [until], into the wheel of each
+     * queried partition, keeping truncation per partition as [TimerStore.due] applies [TimerOptions.batch].
+     */
+    internal fun load(
+        due: List<Timer>,
+        queried: Set<Int> = parts.keys,
+        until: Long = loop.clock.millis() + options.lookahead.inWholeMilliseconds,
+    ) {
         val byPartition = due.groupBy { it.partition }
-        val truncated = due.size >= options.batch
-        parts.values.forEach { part -> part.load(byPartition[part.partition].orEmpty(), until, truncated) }
+        queried.mapNotNull { parts[it] }.forEach { part ->
+            val partDue = byPartition[part.partition].orEmpty()
+            part.load(partDue, until, truncated = partDue.size >= options.batch)
+        }
     }
 
     /** Whether every partition this runner owns has completed at least one due-timer read. */
