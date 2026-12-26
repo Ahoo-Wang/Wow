@@ -25,26 +25,19 @@ class SchemasTest {
     fun `every non-document keyword in SchemaDialect has a typed accessor on Schema`() {
         val schemas = Schemas(mapOf("Target" to mapOf("type" to "object"), "Sample" to allKeywordsDef()))
         val s = checkNotNull(schemas["Sample"])
-        val typedChecks = typedAccessors(s)
+        val typedChecks = typedExpectations(s)
         val documentKeywords = SchemaDialect.keywords(SchemaDialect.Role.DOCUMENT).toSet()
         documentKeywords.assert().containsExactlyInAnyOrder("\$schema", "\$id", "\$defs")
         typedChecks.keys.assert().isEqualTo(SchemaDialect.KEYWORDS.keys - documentKeywords)
-        typedChecks.forEach { (keyword, read) -> read().assert().describedAs(keyword).isNotNull() }
+        typedChecks.forEach { (keyword, pair) ->
+            val (actual, expected) = pair
+            actual.assert().describedAs(keyword).isEqualTo(expected)
+        }
 
         s.refKey.assert().isEqualTo("Target")
         checkNotNull(s.target).types.assert().containsExactly(JsonType.OBJECT)
-        s.types.assert().containsExactlyInAnyOrder(JsonType.STRING, JsonType.NULL)
         s.values.assert().containsExactly("A")
         s.words.hasDefault.assert().isTrue()
-        s.additional.assert().isInstanceOf(Additional.Of::class.java)
-        s.wow.sensitive.assert().isEqualTo(WowSensitive("confidential"))
-        s.wow.mask.assert().isEqualTo(WowMask.Keep(2, 4))
-        s.wow.temporal.assert().isEqualTo(WowTemporal.Epoch("milliseconds"))
-        s.wow.decimal.assert().isEqualTo(WowDecimal(2))
-        s.wow.money.assert().isEqualTo(WowMoney("USD", null, 2))
-        s.wow.duration.assert().isEqualTo(WowDuration("seconds"))
-        s.wow.reference.assert().isEqualTo(WowReference("customer", "crm", "tid"))
-        s.wow.indexes.assert().containsExactly(WowIndex("by_name", listOf("state.name", "state.id"), setOf("state.id")))
     }
 
     private fun allKeywordsDef(): Map<String, Any?> = mapOf(
@@ -75,7 +68,7 @@ class SchemasTest {
         "minProperties" to 3,
         "minimum" to 0,
         "exclusiveMinimum" to 1,
-        "maxLength" to 10,
+        "maxLength" to 2_147_483_648L,
         "maxItems" to 20,
         "maxProperties" to 30,
         "maximum" to 100,
@@ -102,57 +95,59 @@ class SchemasTest {
         ),
     )
 
-    private fun typedAccessors(s: Schema): Map<String, () -> Any?> = linkedMapOf(
-        "\$ref" to { s.ref },
-        "type" to { s.types },
-        "enum" to { s.enumValues },
-        "const" to { s.constValue },
-        "properties" to { s.properties },
-        "items" to { s.items },
-        "additionalProperties" to { s.additional },
-        "propertyNames" to { s.propertyNames },
-        "prefixItems" to { s.prefixItems },
-        "allOf" to { s.parts },
-        "anyOf" to { s.anyOf },
-        "oneOf" to { s.oneOf },
-        "required" to { s.required },
-        "\$comment" to { s.words.comment },
-        "title" to { s.words.title },
-        "description" to { s.words.description },
-        SchemaDialect.ENUM_DESCRIPTIONS to { s.words.enumDescriptions },
-        "default" to { s.words.defaultValue },
-        "examples" to { s.words.examples },
-        "deprecated" to { s.words.deprecated },
-        "readOnly" to { s.words.readOnly },
-        "writeOnly" to { s.words.writeOnly },
-        "minLength" to { s.bounds.minLength },
-        "minItems" to { s.bounds.minItems },
-        "minProperties" to { s.bounds.minProperties },
-        "minimum" to { s.bounds.minimum },
-        "exclusiveMinimum" to { s.bounds.exclusiveMinimum },
-        "maxLength" to { s.bounds.maxLength },
-        "maxItems" to { s.bounds.maxItems },
-        "maxProperties" to { s.bounds.maxProperties },
-        "maximum" to { s.bounds.maximum },
-        "exclusiveMaximum" to { s.bounds.exclusiveMaximum },
-        "pattern" to { s.bounds.pattern },
-        "multipleOf" to { s.bounds.multipleOf },
-        "format" to { s.format },
-        "uniqueItems" to { s.uniqueItems },
-        SchemaDialect.CLASS to { s.wow.className },
-        SchemaDialect.GIVEN_UP to { s.wow.givenUp },
-        SchemaDialect.JSON_ALIAS to { s.wow.jsonAliases },
-        SchemaDialect.JSON_READER to { s.wow.jsonReader },
-        SchemaDialect.SENSITIVE to { s.wow.sensitive },
-        SchemaDialect.MASK to { s.wow.mask },
-        SchemaDialect.TEMPORAL to { s.wow.temporal },
-        SchemaDialect.DECIMAL to { s.wow.decimal },
-        SchemaDialect.MONEY to { s.wow.money },
-        SchemaDialect.DURATION to { s.wow.duration },
-        SchemaDialect.REFERENCE to { s.wow.reference },
-        SchemaDialect.ALIAS to { s.wow.aliases },
-        SchemaDialect.TEXT to { s.wow.text },
-        SchemaDialect.INDEX to { s.wow.indexes },
+    private fun typedExpectations(s: Schema): Map<String, Pair<Any?, Any?>> = linkedMapOf(
+        "\$ref" to (s.ref to Manifest.schemaRef("Target")),
+        "type" to (s.types to setOf(JsonType.STRING, JsonType.NULL)),
+        "enum" to (s.enumValues to listOf("A", "B")),
+        "const" to (s.constValue to "A"),
+        "properties" to (s.properties.mapValues { it.value.tree } to mapOf("name" to mapOf("type" to "string"))),
+        "items" to (s.items?.tree to mapOf("type" to "integer")),
+        "additionalProperties" to ((s.additional as? Additional.Of)?.schema?.tree to mapOf("type" to "boolean")),
+        "propertyNames" to (s.propertyNames?.tree to mapOf("type" to "string")),
+        "prefixItems" to (s.prefixItems.map { it.tree } to listOf(mapOf("const" to "tag"))),
+        "allOf" to (s.parts.map { it.tree } to listOf(mapOf("type" to "object"))),
+        "anyOf" to (s.anyOf.map { it.tree } to listOf(mapOf("type" to "null"), mapOf("type" to "string"))),
+        "oneOf" to (s.oneOf.map { it.tree } to listOf(mapOf("type" to "integer"))),
+        "required" to (s.required to setOf("name")),
+        "\$comment" to (s.words.comment to "note"),
+        "title" to (s.words.title to "Order"),
+        "description" to (s.words.description to "An order"),
+        SchemaDialect.ENUM_DESCRIPTIONS to (s.words.enumDescriptions to mapOf("A" to "Active")),
+        "default" to (s.words.defaultValue to "A"),
+        "examples" to (s.words.examples to listOf("A")),
+        "deprecated" to (s.words.deprecated to true),
+        "readOnly" to (s.words.readOnly to true),
+        "writeOnly" to (s.words.writeOnly to true),
+        "minLength" to (s.bounds.minLength to 1L),
+        "minItems" to (s.bounds.minItems to 2L),
+        "minProperties" to (s.bounds.minProperties to 3L),
+        "minimum" to (s.bounds.minimum to 0),
+        "exclusiveMinimum" to (s.bounds.exclusiveMinimum to 1),
+        "maxLength" to (s.bounds.maxLength to 2_147_483_648L),
+        "maxItems" to (s.bounds.maxItems to 20L),
+        "maxProperties" to (s.bounds.maxProperties to 30L),
+        "maximum" to (s.bounds.maximum to 100),
+        "exclusiveMaximum" to (s.bounds.exclusiveMaximum to 99),
+        "pattern" to (s.bounds.pattern to "^[A-Z]+$"),
+        "multipleOf" to (s.bounds.multipleOf to 5),
+        "format" to (s.format to "date-time"),
+        "uniqueItems" to (s.uniqueItems to true),
+        SchemaDialect.CLASS to (s.wow.className to "com.example.Order"),
+        SchemaDialect.GIVEN_UP to (s.wow.givenUp to setOf("legacy")),
+        SchemaDialect.JSON_ALIAS to (s.wow.jsonAliases to mapOf("name" to listOf("oldName"))),
+        SchemaDialect.JSON_READER to (s.wow.jsonReader to "own"),
+        SchemaDialect.SENSITIVE to (s.wow.sensitive to WowSensitive("confidential")),
+        SchemaDialect.MASK to (s.wow.mask to WowMask.Keep(2, 4)),
+        SchemaDialect.TEMPORAL to (s.wow.temporal to WowTemporal.Epoch("milliseconds")),
+        SchemaDialect.DECIMAL to (s.wow.decimal to WowDecimal(2)),
+        SchemaDialect.MONEY to (s.wow.money to WowMoney("USD", null, 2)),
+        SchemaDialect.DURATION to (s.wow.duration to WowDuration("seconds")),
+        SchemaDialect.REFERENCE to (s.wow.reference to WowReference("customer", "crm", "tid")),
+        SchemaDialect.ALIAS to (s.wow.aliases to listOf("state.old")),
+        SchemaDialect.TEXT to (s.wow.text to true),
+        SchemaDialect.INDEX to (
+            s.wow.indexes to listOf(WowIndex("by_name", listOf("state.name", "state.id"), setOf("state.id")))
+            ),
     )
 
     @Test
@@ -261,6 +256,13 @@ class SchemasTest {
         malformed.wow.reference.assert().isNull()
         malformed.wow.indexes.assert().containsExactly(WowIndex("ok", listOf("a"), emptySet()))
         schemas.of(mapOf(SchemaDialect.MASK to mapOf("keepPrefix" to -1))).wow.mask.assert().isNull()
+        schemas.of(mapOf(SchemaDialect.MASK to mapOf("keepPrefix" to "bad"))).wow.mask.assert().isNull()
+        schemas.of(mapOf(SchemaDialect.MASK to mapOf("redact" to false))).wow.mask.assert().isNull()
+        schemas.of(mapOf(SchemaDialect.MASK to mapOf("redact" to false, "keepPrefix" to 3))).wow.mask.assert().isNull()
+        schemas.of(mapOf(SchemaDialect.MASK to mapOf("strategy" to "", "keepPrefix" to 3))).wow.mask.assert().isNull()
+        schemas.of(mapOf(SchemaDialect.MASK to mapOf("redact" to true, "strategy" to 5))).wow.mask.assert().isNull()
+        schemas.of(mapOf(SchemaDialect.TEMPORAL to mapOf("unit" to "days", "pattern" to ""))).wow.temporal
+            .assert().isNull()
         schemas.of(mapOf(SchemaDialect.MASK to mapOf("keepPrefix" to 2))).wow.mask
             .assert().isEqualTo(WowMask.Keep(2, 0))
         schemas.of(mapOf(SchemaDialect.MASK to mapOf("keepSuffix" to 3))).wow.mask

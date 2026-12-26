@@ -143,30 +143,37 @@ class WowKeywords internal constructor(private val tree: Map<String, Any?>) {
 
     private fun parseMask(raw: Map<*, *>?): WowMask? {
         if (raw == null || raw.isEmpty()) return null
-        val redact = raw["redact"] == true
-        val strategy = (raw["strategy"] as? String)?.takeIf(String::isNotEmpty)
+        val hasRedact = "redact" in raw
+        val hasStrategy = "strategy" in raw
         val hasKeep = "keepPrefix" in raw || "keepSuffix" in raw
-        val modes = listOf(redact, strategy != null, hasKeep).count { it }
-        if (modes != 1) return null
+        if (listOf(hasRedact, hasStrategy, hasKeep).count { it } != 1) return null
         return when {
-            redact -> WowMask.Redact
-            strategy != null -> WowMask.Strategy(strategy)
-            else -> {
-                val prefix = (raw["keepPrefix"] as? Number)?.toInt() ?: 0
-                val suffix = (raw["keepSuffix"] as? Number)?.toInt() ?: 0
-                if (prefix < 0 || suffix < 0) null else WowMask.Keep(prefix, suffix)
-            }
+            hasRedact -> if (raw["redact"] == true) WowMask.Redact else null
+            hasStrategy -> (raw["strategy"] as? String)?.takeIf(String::isNotEmpty)?.let(WowMask::Strategy)
+            else -> parseKeepMask(raw)
         }
     }
 
+    private fun parseKeepMask(raw: Map<*, *>): WowMask.Keep? {
+        val prefix = nonNegativeCount(raw, "keepPrefix") ?: return null
+        val suffix = nonNegativeCount(raw, "keepSuffix") ?: return null
+        return WowMask.Keep(prefix, suffix)
+    }
+
+    private fun nonNegativeCount(raw: Map<*, *>, key: String): Int? =
+        if (key !in raw) 0 else (raw[key] as? Number)?.toInt()?.takeIf { it >= 0 }
+
     private fun parseTemporal(raw: Map<*, *>?): WowTemporal? {
         if (raw == null) return null
-        val unit = (raw["unit"] as? String)?.takeIf(String::isNotEmpty)
-        val pattern = (raw["pattern"] as? String)?.takeIf(String::isNotEmpty)
-        return when {
-            unit != null && pattern == null -> WowTemporal.Epoch(unit)
-            pattern != null && unit == null -> WowTemporal.Formatted(pattern)
-            else -> null
+        val rawUnit = raw["unit"]
+        val rawPattern = raw["pattern"]
+        val hasUnit = rawUnit != null
+        val hasPattern = rawPattern != null
+        if (hasUnit == hasPattern) return null
+        return if (hasUnit) {
+            (rawUnit as? String)?.takeIf(String::isNotEmpty)?.let(WowTemporal::Epoch)
+        } else {
+            (rawPattern as? String)?.takeIf(String::isNotEmpty)?.let(WowTemporal::Formatted)
         }
     }
 

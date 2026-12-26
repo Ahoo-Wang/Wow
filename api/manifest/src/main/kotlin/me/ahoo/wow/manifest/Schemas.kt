@@ -69,12 +69,12 @@ sealed interface Additional {
 /** Typed view of the validation bounds and constraints on a [Schema]. */
 @InternalWowApi
 class SchemaBounds internal constructor(private val tree: Map<String, Any?>) {
-    val minLength: Int? get() = (tree["minLength"] as? Number)?.toInt()
-    val maxLength: Int? get() = (tree["maxLength"] as? Number)?.toInt()
-    val minItems: Int? get() = (tree["minItems"] as? Number)?.toInt()
-    val maxItems: Int? get() = (tree["maxItems"] as? Number)?.toInt()
-    val minProperties: Int? get() = (tree["minProperties"] as? Number)?.toInt()
-    val maxProperties: Int? get() = (tree["maxProperties"] as? Number)?.toInt()
+    val minLength: Long? get() = (tree["minLength"] as? Number)?.toLong()
+    val maxLength: Long? get() = (tree["maxLength"] as? Number)?.toLong()
+    val minItems: Long? get() = (tree["minItems"] as? Number)?.toLong()
+    val maxItems: Long? get() = (tree["maxItems"] as? Number)?.toLong()
+    val minProperties: Long? get() = (tree["minProperties"] as? Number)?.toLong()
+    val maxProperties: Long? get() = (tree["maxProperties"] as? Number)?.toLong()
     val minimum: Number? get() = tree["minimum"] as? Number
     val exclusiveMinimum: Number? get() = tree["exclusiveMinimum"] as? Number
     val maximum: Number? get() = tree["maximum"] as? Number
@@ -260,7 +260,12 @@ class Schema internal constructor(
             if (named?.contains(JsonType.ARRAY) ?: (ITEMS in tree || PREFIX_ITEMS in tree)) add(JsonType.ARRAY)
         }
 
-    /** Whether this object schema closes its object under Wow's closed-object rule ([SensitiveSchemas.closes]). */
+    /**
+     * Whether this schema, as an object, holds no name but those it declares, as the reader reads it: a class
+     * (`x-wow-class`) or a schema that lists `properties`, which allows no others (`additionalProperties` absent or
+     * `false`), and one that says it allows no other (`additionalProperties: false`) whatever else it says. A `data
+     * object` of a sealed type, a class of no property, is closed.
+     */
     val closes: Boolean
         get() = additional == Additional.Closed ||
             (wow.className != null || PROPERTIES in tree) && additional == Additional.Unsaid
@@ -328,3 +333,6 @@ class Schema internal constructor(
         }
     }
 }
+
+/** Shared empty [Schemas] view for wrapping standalone schema maps without `$defs`. */
+internal val EmptySchemas: Schemas = Schemas(emptyMap())

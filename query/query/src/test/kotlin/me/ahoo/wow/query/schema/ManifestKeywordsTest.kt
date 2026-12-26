@@ -38,4 +38,27 @@ class ManifestKeywordsTest {
         assertThrows<QuerySchemaConflictException> { declare(decimal) }.message.assert()
             .isEqualTo("Invalid x-wow-decimal on [state.value]: scale is required")
     }
+
+    @Test
+    fun `contradictory mask and temporal keywords fail with exact refusal messages`() {
+        val sensitive = ManifestQueryKeywords.SENSITIVE to mapOf("level" to "confidential")
+        val mask = ManifestQueryKeywords.MASK
+        val temporal = ManifestQueryKeywords.TEMPORAL
+        val cases = listOf(
+            mapOf("type" to "string", sensitive, mask to mapOf("redact" to false, "keepPrefix" to 3)) to
+                "Invalid x-wow-mask on [state.value]: redact must be true when present",
+            mapOf("type" to "string", sensitive, mask to mapOf("strategy" to "", "keepPrefix" to 3)) to
+                "Invalid x-wow-mask on [state.value]: a custom strategy keeps no prefix or suffix",
+            mapOf("type" to "string", sensitive, mask to mapOf("redact" to false, "strategy" to "X")) to
+                "Invalid x-wow-mask on [state.value]: redact must be true when present",
+            mapOf("type" to "string", sensitive, mask to mapOf("redact" to true, "strategy" to 5)) to
+                "Invalid x-wow-mask on [state.value]: a redacted mask keeps no strategy, prefix or suffix",
+            mapOf("type" to "integer", temporal to mapOf("unit" to "days", "pattern" to "")) to
+                "Invalid x-wow-temporal on [state.value]: declares either a unit or a pattern, not both",
+        )
+        cases.forEach { (property, expected) ->
+            assertThrows<QuerySchemaConflictException> { declare(property) }.message
+                .assert().describedAs("$property").isEqualTo(expected)
+        }
+    }
 }

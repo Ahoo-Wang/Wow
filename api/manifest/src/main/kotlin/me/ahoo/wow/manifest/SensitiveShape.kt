@@ -83,16 +83,22 @@ internal sealed interface SensitiveShape {
                         },
                     )
                 }
-                schema.parts.forEach { add(of(it, resolving)) }
-                listOf(schema.anyOf, schema.oneOf).filter { it.isNotEmpty() }.forEach { branches ->
-                    add(anyOf(branches.map { of(it, resolving) }))
+                (schema["allOf"] as? List<*>)?.forEach { add(ofRaw(it, schema.owner, resolving)) }
+                SensitiveSchemas.ALTERNATIVES.forEach { keyword ->
+                    (schema[keyword] as? List<*>)?.takeIf { it.isNotEmpty() }?.let { branches ->
+                        add(anyOf(branches.map { ofRaw(it, schema.owner, resolving) }))
+                    }
                 }
             }
             return parts.reduceOrNull(::merge) ?: Unknown
         }
 
+        private fun ofRaw(node: Any?, owner: Schemas, resolving: Set<String>): SensitiveShape =
+            (node as? Map<*, *>)?.let { of(owner.of(it), resolving) } ?: Unknown
+
         private fun structure(schema: Schema, resolving: Set<String>): SensitiveShape? {
-            if (!schema.hasType) return untyped(schema, resolving)
+            val rawType = schema["type"]
+            if (rawType !is String && rawType !is List<*>) return untyped(schema, resolving)
             val types = schema.types
             val shapes = buildList {
                 types.filter { it.isScalar }.mapTo(LinkedHashSet()) { it.keyword }
@@ -107,7 +113,7 @@ internal sealed interface SensitiveShape {
         /** A schema without `type`: of the kinds its keywords say, else a scalar its values narrow. */
         private fun untyped(schema: Schema, resolving: Set<String>): SensitiveShape? {
             val kinds = schema.structures
-            val listed = schema.values
+            val listed = schema.constValue?.let(::listOf) ?: schema.enumValues
             return when {
                 kinds.isNotEmpty() ->
                     anyOf(kinds.map { if (it == JsonType.OBJECT) obj(schema, resolving) else array(schema, resolving) })
@@ -117,7 +123,10 @@ internal sealed interface SensitiveShape {
         }
 
         private fun array(schema: Schema, resolving: Set<String>): SensitiveShape {
-            val positions = (schema.prefixItems + listOfNotNull(schema.items)).map { of(it, resolving) }
+            val rawPrefix = (schema[SensitiveSchemas.PREFIX_ITEMS] as? List<*>).orEmpty()
+            val positions = (rawPrefix + listOfNotNull(schema[SensitiveSchemas.ITEMS])).map {
+                ofRaw(it, schema.owner, resolving)
+            }
             return Array(if (positions.isEmpty()) Unknown else anyOf(positions))
         }
 

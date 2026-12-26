@@ -83,13 +83,13 @@ internal class ManifestKeywords(private val schema: Schema, private val field: S
         }
     }
 
-    fun money(): NumericFormat? = keyword(ManifestQueryKeywords.MONEY)?.let { raw ->
+    fun money(): NumericFormat? = keyword(ManifestQueryKeywords.MONEY)?.let {
         declared(ManifestQueryKeywords.MONEY) {
             val money = schema.wow.money
             NumericFormat.Money.of(
-                currency = money?.currency ?: raw["currency"] as? String,
-                currencyField = money?.currencyField ?: raw["currencyField"] as? String,
-                scale = money?.scale ?: (raw["scale"] as? Number)?.toInt(),
+                currency = money?.currency,
+                currencyField = money?.currencyField,
+                scale = money?.scale,
             )
         }
     }

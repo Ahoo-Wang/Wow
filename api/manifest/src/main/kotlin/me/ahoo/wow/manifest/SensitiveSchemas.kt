@@ -115,17 +115,8 @@ object SensitiveSchemas {
      * for a scalar or a schema of neither. Said once here, for [reads] and the reader's reading of a schema without
      * `type`.
      */
-    fun structures(schema: Map<*, *>): Set<String> {
-        val types = when (val type = schema["type"]) {
-            is String -> setOf(type)
-            is List<*> -> type.mapTo(HashSet()) { "$it" }
-            else -> null
-        }
-        return buildSet {
-            if (types?.contains(OBJECT) ?: (PROPERTIES in schema || ADDITIONAL in schema)) add(OBJECT)
-            if (types?.contains(ARRAY) ?: (ITEMS in schema || PREFIX_ITEMS in schema)) add(ARRAY)
-        }
-    }
+    fun structures(schema: Map<*, *>): Set<String> =
+        EmptySchemas.of(schema).structures.mapTo(LinkedHashSet()) { it.keyword }
 
     /**
      * Whether a walk reads the key [key] of [schema] in the shape it holds there: one of [WALKED], `properties` (a
@@ -323,11 +314,8 @@ object SensitiveSchemas {
      * Whether [node] is a null alternative by its `type`: `null`, or a list that names `null` alone. The one predicate
      * the mark's resolution and the build's walk of unions ask; a null reached by a `$ref` or an `allOf` is not told.
      */
-    fun isNullAlternative(node: Any?): Boolean = when (val type = (node as? Map<*, *>)?.get("type")) {
-        "null" -> true
-        is List<*> -> type.isNotEmpty() && type.all { it == "null" }
-        else -> false
-    }
+    fun isNullAlternative(node: Any?): Boolean =
+        (node as? Map<*, *>)?.let { EmptySchemas.of(it).isNullAlternative } == true
 
     /** A property's write-only mark, resolved: [MIXED] when its alternatives disagree. */
     private enum class Mark { MARKED, UNMARKED, MIXED }
@@ -393,14 +381,8 @@ object SensitiveSchemas {
             "Hold the write-only value outside the polymorphic value, or raise it to a property of the payload; for a " +
             "tuple that holds no value after its prefixItems, say so with items: false"
 
-    /**
-     * Whether [schema], as an object, holds no name but those it declares, as the reader reads it: a class
-     * (`x-wow-class`) or a schema that lists `properties`, which allows no others (`additionalProperties` absent or
-     * `false`), and one that says it allows no other (`additionalProperties: false`) whatever else it says. A `data
-     * object` of a sealed type, a class of no property, is closed.
-     */
-    fun closes(schema: Map<*, *>): Boolean = schema[ADDITIONAL] == false ||
-        (schema[CLASS_KEYWORD] is String || PROPERTIES in schema) && schema[ADDITIONAL] == null
+    /** Whether [schema], as an object, holds no name but those it declares ([Schema.closes]). */
+    fun closes(schema: Map<*, *>): Boolean = EmptySchemas.of(schema).closes
 
     /**
      * Where the [alternatives] of one value mask one path by two rules, said after the value's place (`mask code by
