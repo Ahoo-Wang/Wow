@@ -35,7 +35,8 @@ class ReservationRows(private val store: ReservationStore) {
     /**
      * Gives up what [owner] holds of the key of [digest] up to its commit at [version], which released it. A key a
      * later commit of [owner] took, the hold of a later attempt, and what another aggregate holds stay. With
-     * [majority], that there is nothing to give up is only taken from what a majority holds.
+     * [majority], every attempt reads the row from a majority directly, so the healthy path takes one read when the key
+     * is already released and nothing-to-give-up is always taken from what a majority holds.
      *
      * @return whether anything was given up.
      */
@@ -73,12 +74,9 @@ class ReservationRows(private val store: ReservationStore) {
         majority: Boolean,
         change: (ReservationRow) -> String?,
     ): Boolean = retrying(scope) {
-        for (settled in if (majority) listOf(false, true) else listOf(false)) {
-            val row = read(scope, digest, settled) ?: continue
-            val after = change(row)
-            if (after != row.text) return@retrying store.replace(scope, digest, row.text, after).takeIf { it }
-        }
-        false
+        val row = read(scope, digest, majority) ?: return@retrying false
+        val after = change(row)
+        if (after == row.text) false else store.replace(scope, digest, row.text, after).takeIf { it }
     }
 
     /**
