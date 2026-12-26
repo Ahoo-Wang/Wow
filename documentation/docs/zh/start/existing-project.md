@@ -189,7 +189,7 @@ dependencies {
 | --- | --- | --- |
 | `manifestBaseline` | `manifest/baseline.json` | 兼容性检查对照的基线文件路径 |
 | `kubernetes { values; namespace }` | 无 | 渲染 `build/wow/k8s/` 所用的部署 values 与命名空间（[配合 Kustomize](../operate/kubernetes#with-kustomize)） |
-| `docker { baseImage; applicationName; httpPort; internalPort; javaOpts; outputFile }` | JDK 25、分发包名、端口 `8080`/`9093`、`-XX:+ExitOnOutOfMemoryError` | 覆盖 `generateWowDockerfile` 的默认镜像参数（[容器镜像](../operate/kubernetes#container-image)） |
+| `docker { baseImage; applicationName; javaOpts; appJarPatterns; outputFile }` | JDK 25、分发包名、`-XX:+ExitOnOutOfMemoryError` | 覆盖 `generateWowDockerfile` 的默认镜像参数（[容器镜像](../operate/kubernetes#container-image)） |
 
 将 `wow-postgres` 换成 `wow-mongo` 即可切换 MongoDB；引入 `wow-kafka` 即可跨上下文通信；引入 `wow-clickhouse` 即可启用数仓与数据集查询（[在 Spring Boot 上运行](../guide/spring-boot#what-the-class-path-decides)）。
 

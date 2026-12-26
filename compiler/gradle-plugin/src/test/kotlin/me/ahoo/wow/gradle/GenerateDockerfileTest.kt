@@ -22,7 +22,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
-import java.security.MessageDigest
 
 /**
  * [GenerateDockerfile]'s action and validation in process, and its wiring into `assemble` ([DockerRole]).
@@ -52,7 +51,7 @@ class GenerateDockerfileTest {
     }
 
     @Test
-    fun `default generation should write a multi-stage non-root Dockerfile with chart default ports`() {
+    fun `default generation should write a multi-stage non-root Dockerfile without EXPOSE`() {
         val project = project()
         val task = task(project)
 
@@ -78,12 +77,11 @@ class GenerateDockerfileTest {
             "COPY --from=build --chown=0:0 /stage/deps \${WORK_HOME}",
             "COPY --from=build --chown=0:0 /stage/app \${WORK_HOME}",
             "pin by digest in production",
-            "EXPOSE 8080 9093",
             "ENV JAVA_OPTS=\"-XX:+ExitOnOutOfMemoryError\"",
             "USER 10001",
             "STOPSIGNAL SIGTERM",
             "ENTRYPOINT [\"bin/shop\"]",
-        )
+        ).doesNotContain("EXPOSE")
         val depsCopy = text.indexOf("COPY --from=build --chown=0:0 /stage/deps \${WORK_HOME}")
         val appCopy = text.indexOf("COPY --from=build --chown=0:0 /stage/app \${WORK_HOME}")
         (depsCopy in 0 until appCopy).assert().isTrue()
@@ -131,48 +129,12 @@ class GenerateDockerfileTest {
     }
 
     @Test
-    fun `ports should be derived from kubernetes values files in order and overridden by docker extension`() {
+    fun `docker extension overrides should customize image, application name, javaOpts, and outputFile`() {
         val project = project()
         val extension = project.extensions.getByType(WowServiceExtension::class.java)
-        val baseValues = File(directory, "base-values.yaml").apply {
-            writeText(
-                """
-                # Service values
-                image:
-                  repository: shop
-                ports:
-                  # public http port
-                  http: 8083
-                  internal: "9093" # internal port
-                  nested:
-                    http: 9999
-                replicas: 2
-                """.trimIndent() + "\n",
-            )
-        }
-        val overlayValues = File(directory, "overlay-values.yaml").apply {
-            writeText(
-                """
-                ports:
-                  internal: 9193
-                """.trimIndent() + "\n",
-            )
-        }
-        extension.kubernetes {
-            it.values.from(baseValues, overlayValues)
-        }
         val task = task(project)
-        val expectedDigests = listOf(baseValues, overlayValues).map { file ->
-            MessageDigest.getInstance("SHA-256").digest(file.readBytes()).joinToString("") { "%02x".format(it) }
-        }
-        task.valuesOrder.get().assert().containsExactlyElementsOf(expectedDigests)
 
-        task.generate()
-        task.outputFile.get().asFile.readText().assert().contains("EXPOSE 8083 9193")
-
-        // Explicit wow { docker { ... } } overrides win over chart values.
         extension.docker {
-            it.httpPort.set(8085)
             it.baseImage.set("example.com/jdk:25@sha256:abcdef")
             it.applicationName.set("shop-custom")
             it.javaOpts.set("-XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError")
@@ -184,10 +146,9 @@ class GenerateDockerfileTest {
         customOutput.readText().assert().contains(
             "ARG BASE_IMAGE=example.com/jdk:25@sha256:abcdef",
             "ARG APP_NAME=shop-custom",
-            "EXPOSE 8085 9193",
             "ENV JAVA_OPTS=\"-XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError\"",
             "ENTRYPOINT [\"bin/shop-custom\"]",
-        )
+        ).doesNotContain("EXPOSE")
     }
 
     @Test
@@ -212,7 +173,7 @@ class GenerateDockerfileTest {
     }
 
     @Test
-    fun `invalid inputs and missing values files should fail with clear messages`() {
+    fun `invalid inputs should fail with clear messages`() {
         val project = project()
         val extension = project.extensions.getByType(WowServiceExtension::class.java)
         val task = task(project)
@@ -227,34 +188,6 @@ class GenerateDockerfileTest {
 
         extension.docker { it.javaOpts.set("bad\"opts") }
         assertThrows<GradleException> { task.generate() }.message.assert().contains("javaOpts")
-        extension.docker { it.javaOpts.set(GenerateDockerfile.DEFAULT_JAVA_OPTS) }
-
-        extension.docker { it.httpPort.set(70_000) }
-        assertThrows<GradleException> { task.generate() }.message.assert().contains("httpPort")
-
-        extension.docker {
-            it.httpPort.set(9093)
-            it.internalPort.set(9093)
-        }
-        assertThrows<GradleException> { task.generate() }.message.assert()
-            .contains("httpPort and internalPort must differ")
-
-        extension.docker {
-            it.httpPort.set(null as Int?)
-            it.internalPort.set(null as Int?)
-        }
-        val invalidPorts = File(directory, "bad-ports.yaml").apply {
-            writeText("ports:\n  http: not-a-number\n")
-        }
-        extension.kubernetes { it.values.setFrom(invalidPorts) }
-        assertThrows<GradleException> { task.generate() }.message.assert()
-            .contains("Invalid ports.http value \"not-a-number\"")
-
-        val missing = File(directory, "missing-values.yaml")
-        extension.kubernetes { it.values.setFrom(missing) }
-        assertThrows<GradleException> { task.valuesOrder.get() }.message.assert()
-            .contains(missing.path)
-            .contains("does not exist")
     }
 
     @Test

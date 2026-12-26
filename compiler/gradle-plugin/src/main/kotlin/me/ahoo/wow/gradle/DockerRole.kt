@@ -23,8 +23,7 @@ import org.gradle.api.tasks.TaskProvider
 /**
  * The service's container Dockerfile: `generateWowDockerfile` ([GenerateDockerfile]) writes a multi-stage non-root
  * JVM Dockerfile into `build/wow/docker/Dockerfile` from the service name [helmValues] writes, the Gradle distribution
- * name, the `ports` of `wow { kubernetes { values } }`, and any overrides in [WowDockerExtension]. It is part of
- * `assemble`.
+ * name, and any overrides in [WowDockerExtension]. It is part of `assemble`.
  */
 internal object DockerRole {
     fun docker(project: Project, extension: WowServiceExtension, helmValues: TaskProvider<GenerateHelmValues>) {
@@ -42,14 +41,11 @@ internal object DockerRole {
         }
         val dockerfile = project.tasks.register(DOCKERFILE_TASK, GenerateDockerfile::class.java) { task ->
             task.group = GROUP_NAME
-            task.description = "Writes the service's multi-stage non-root Dockerfile from its build and chart " +
-                "metadata into build/wow/docker/Dockerfile."
+            task.description = "Writes the service's multi-stage non-root Dockerfile from its build metadata into " +
+                "build/wow/docker/Dockerfile."
             task.generatedValues.set(helmValues.flatMap { it.outputFile })
-            task.kubernetesValues.from(extension.kubernetes.values)
             task.applicationName.set(docker.applicationName)
             task.baseImage.set(docker.baseImage)
-            task.httpPort.set(docker.httpPort)
-            task.internalPort.set(docker.internalPort)
             task.javaOpts.set(docker.javaOpts)
             task.appJarPatterns.set(docker.appJarPatterns)
             task.outputFile.set(docker.outputFile)

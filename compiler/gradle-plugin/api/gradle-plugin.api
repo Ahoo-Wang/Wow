@@ -14,8 +14,6 @@ public abstract class me/ahoo/wow/gradle/WowDockerExtension {
 	public abstract fun getAppJarPatterns ()Lorg/gradle/api/provider/ListProperty;
 	public abstract fun getApplicationName ()Lorg/gradle/api/provider/Property;
 	public abstract fun getBaseImage ()Lorg/gradle/api/provider/Property;
-	public abstract fun getHttpPort ()Lorg/gradle/api/provider/Property;
-	public abstract fun getInternalPort ()Lorg/gradle/api/provider/Property;
 	public abstract fun getJavaOpts ()Lorg/gradle/api/provider/Property;
 	public abstract fun getOutputFile ()Lorg/gradle/api/file/RegularFileProperty;
 }

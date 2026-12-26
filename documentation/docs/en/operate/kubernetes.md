@@ -7,7 +7,7 @@ outline: deep
 # Kubernetes
 
 ::: tip 4-step Golden Path on Kubernetes (no Operator, no ZooKeeper, no consumer groups)
-1. **Generate contract-derived values & Dockerfile:** `./gradlew :<server>:generateWowHelmValues :<server>:generateWowDockerfile` — emits service name, peer contracts, ports, and a non-root JDK 25 Dockerfile directly from your Manifest.
+1. **Generate contract-derived values & Dockerfile:** `./gradlew :<server>:generateWowHelmValues :<server>:generateWowDockerfile` — emits service name, peer contracts, and a non-root JDK 25 Dockerfile directly from your Manifest.
 2. **Add your environment `values.yaml`:** image, replicas, store Secret (`envFrom`), Kafka bootstrap servers, and `networkPolicy.public` gateway selector.
 3. **Install or upgrade with the official OCI chart:** `helm upgrade --install <release> oci://ghcr.io/ahoo-wang/wow-service --version <wow-version> -f build/wow/helm/values.yaml -f deploy/<service>/values.yaml --wait` (or render a plain Kustomize base via `generateWowKubernetes`).
 4. **Built-in production guardrails included out of the box:** auto-derived `terminationGracePeriodSeconds` (170 s default), non-root `readOnlyRootFilesystem`, strict `NetworkPolicy` isolation (plus CoSec `onlyGateway` validation), `PodDisruptionBudget`, Actuator probes, and optional HPA/KEDA/ServiceMonitor.
@@ -769,12 +769,13 @@ The schema accepts the umbrella's `global` values, which the chart does not read
 
 ## Container image {#container-image}
 
-`./gradlew :<server>:generateWowDockerfile`, which `assemble` runs, writes a multi-stage non-root JVM `Dockerfile` into `build/wow/docker/Dockerfile` from facts the build and chart values already hold:
+`./gradlew :<server>:generateWowDockerfile`, which `assemble` runs, writes a multi-stage non-root JVM `Dockerfile` into `build/wow/docker/Dockerfile` from facts the build already holds:
 
 - the service name from `generateWowHelmValues`;
 - the Gradle distribution and launcher name (`application.applicationName` when the `application` plugin is applied, else `project.name`);
-- `EXPOSE <http> <internal>` derived from `ports.http` and `ports.internal` in `wow { kubernetes { values } }` in file order (falling back to the chart defaults `8080` and `9093`);
 - a numeric non-root user (`10001`), `STOPSIGNAL SIGTERM`, and `ENV JAVA_OPTS="-XX:+ExitOnOutOfMemoryError"`.
+
+The chart names the container's ports itself; the generated Dockerfile omits `EXPOSE`.
 
 Override any value in `wow { docker { … } }` (or override the base image at build time with `--build-arg BASE_IMAGE=...`):
 
@@ -782,8 +783,6 @@ Override any value in `wow { docker { … } }` (or override the base image at bu
 wow {
     docker {
         baseImage = "eclipse-temurin:25-jre-noble"
-        httpPort = 8083
-        internalPort = 9093
     }
 }
 ```
@@ -799,7 +798,7 @@ docker build -f build/wow/docker/Dockerfile -t <service>:local .
 
 Existing CI pipelines that invoke `:server:installDist` and `:server:generateWowHelmValues` without `:server:assemble` do not run `generateWowDockerfile` automatically. To replace a hand-written `server/Dockerfile`:
 
-1. Configure any non-default image settings in `server/build.gradle.kts` (ports are derived automatically when `wow { kubernetes { values } }` is set; override only what differs):
+1. Configure any non-default image settings in `server/build.gradle.kts` (override only what differs):
 
    ```kotlin
    wow {

@@ -19,22 +19,18 @@ import org.gradle.api.provider.Property
 
 /**
  * The service's container Dockerfile, `wow { docker { … } }`: what `generateWowDockerfile` writes into
- * `build/wow/docker/Dockerfile` (part of `assemble`), from the service's build and chart metadata.
+ * `build/wow/docker/Dockerfile` (part of `assemble`), from the service's build metadata.
  *
  * ```kotlin
  * wow {
  *     docker {
  *         baseImage = "eclipse-temurin:25-jre-noble"
- *         httpPort = 8083
- *         internalPort = 9093
  *     }
  * }
  * ```
  *
  * Every property is optional. Unset, [applicationName] follows the Gradle `application` plugin's distribution name
- * (or the project's name), [httpPort] and [internalPort] are derived from `ports.http` and `ports.internal` in
- * `wow { kubernetes { values } }` when named (falling back to the `wow-service` chart's defaults `8080` and `9093`),
- * [baseImage] defaults to JDK 25 (`eclipse-temurin:25-jre-noble`), and [javaOpts] keeps
+ * (or the project's name), [baseImage] defaults to JDK 25 (`eclipse-temurin:25-jre-noble`), and [javaOpts] keeps
  * `-XX:+ExitOnOutOfMemoryError`.
  */
 abstract class WowDockerExtension {
@@ -51,19 +47,6 @@ abstract class WowDockerExtension {
      * applied, else the project's name.
      */
     abstract val applicationName: Property<String>
-
-    /**
-     * The public HTTP port declared in `EXPOSE`. Unset, derived from `ports.http` in `wow { kubernetes { values } }`
-     * (in file order, last wins), falling back to the `wow-service` chart default (`8080`).
-     */
-    abstract val httpPort: Property<Int>
-
-    /**
-     * The internal cluster/peer port declared in `EXPOSE`. Unset, derived from `ports.internal` in
-     * `wow { kubernetes { values } }` (in file order, last wins), falling back to the `wow-service` chart default
-     * (`9093`).
-     */
-    abstract val internalPort: Property<Int>
 
     /**
      * The container's default `JAVA_OPTS` (`ENV JAVA_OPTS="…"`). Defaults to `-XX:+ExitOnOutOfMemoryError` so an
