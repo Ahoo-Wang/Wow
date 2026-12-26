@@ -1447,6 +1447,20 @@ describe('wow_aggregate', () => {
           commits: [makeCommit(11, 4_000)],
         });
       }
+      if (
+        req.method === 'GET' &&
+        req.url.includes('/crm/customer/huge-last/state/trace')
+      ) {
+        return jsonResponse({
+          ref: {
+            type: { context: 'crm', name: 'customer' },
+            tenantId: 't1',
+            id: 'huge-last',
+          },
+          next: null,
+          commits: [makeCommit(20, 4_000)],
+        });
+      }
       return new Response(null, { status: 404 });
     });
 
@@ -1485,7 +1499,8 @@ describe('wow_aggregate', () => {
     expect(steps).toBeGreaterThan(1);
     expect(seen).toEqual([1, 2, 3, 4]);
 
-    // First commit alone exceeds budget, followed by commit 6 -> next is 6 and warning names version 5
+    // First commit alone exceeds budget (default includeState: false), followed by commit 6 -> next is 6,
+    // warning names version 5, says continue from data.next, and does not advise retrying with includeState: false
     const skippedWithNext = (await query.execute(
       { target, mode: 'trace', aggregateId: 'huge' },
       { signal },
@@ -1497,9 +1512,13 @@ describe('wow_aggregate', () => {
       returnedCount: 0,
       commits: [],
     });
-    expect(
-      (skippedWithNext.warnings as string[]).some(w => w.includes('version 5')),
-    ).toBe(true);
+    const skippedWithNextWarning = (skippedWithNext.warnings as string[]).join(
+      ' ',
+    );
+    expect(skippedWithNextWarning).toContain('version 5');
+    expect(skippedWithNextWarning).toContain('even with includeState: false');
+    expect(skippedWithNextWarning).toContain('continue from data.next');
+    expect(skippedWithNextWarning).not.toContain('inspect version 5');
 
     // Only commit on page exceeds budget -> next falls back to service's trace.next (12) and warning names 11
     const skippedOnly = (await query.execute(
@@ -1516,5 +1535,32 @@ describe('wow_aggregate', () => {
     expect(
       (skippedOnly.warnings as string[]).some(w => w.includes('version 11')),
     ).toBe(true);
+
+    // Oversized final commit (next: null) with includeState: true advises includeState: false and does not claim data.next
+    const skippedLastWithState = (await query.execute(
+      {
+        target,
+        mode: 'trace',
+        aggregateId: 'huge-last',
+        includeState: true,
+      },
+      { signal },
+    )) as Record<string, unknown>;
+    expect(skippedLastWithState.ok).toBe(true);
+    expect(skippedLastWithState.outputTruncated).toBe(true);
+    expect(skippedLastWithState.data).toMatchObject({
+      next: null,
+      returnedCount: 0,
+      commits: [],
+    });
+    const skippedLastWarning = (skippedLastWithState.warnings as string[]).join(
+      ' ',
+    );
+    expect(skippedLastWarning).toContain('version 20');
+    expect(skippedLastWarning).toContain(
+      'inspect version 20 with includeState: false',
+    );
+    expect(skippedLastWarning).toContain('no later commits remain');
+    expect(skippedLastWarning).not.toContain('continue from data.next');
   });
 });

@@ -118,6 +118,8 @@ export function buildPendingFormSnapshot(
     ([name, field]) => {
       const dynamicState = pending.fieldOptions?.[name];
       const rawOptions = resolveFieldOptions(name, field, pending);
+      const hasDynamicLookup =
+        field.optionsFor !== undefined && dynamicState?.status !== 'fallback';
       if (dynamicState?.status === 'error' && !(name in fieldErrors)) {
         fieldErrors[name] = dynamicState.reason ?? 'Failed to load options.';
       }
@@ -130,8 +132,7 @@ export function buildPendingFormSnapshot(
         readOnly: false,
         disabled: dynamicState?.status === 'loading',
         ...(rawOptions ? { options: toFormFieldOptions(rawOptions) } : {}),
-        ...(field.optionsFor !== undefined ||
-        (rawOptions && rawOptions.length > 0)
+        ...(hasDynamicLookup || (rawOptions && rawOptions.length > 0)
           ? { searchable: true }
           : {}),
       };

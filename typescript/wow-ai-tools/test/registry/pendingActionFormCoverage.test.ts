@@ -594,6 +594,10 @@ describe('createPendingActionHandle edge paths', () => {
             label: 'Error Without Reason',
             optionsFor: () => Promise.resolve([]),
           },
+          fallbackField: {
+            label: 'Fallback Field',
+            optionsFor: () => Promise.resolve([]),
+          },
         },
         run: () => Promise.resolve(),
       },
@@ -601,11 +605,21 @@ describe('createPendingActionHandle edge paths', () => {
         loadingField: { status: 'loading' },
         errorField: { status: 'error', reason: 'Directory offline' },
         errorNoReason: { status: 'error', reason: null },
+        fallbackField: { status: 'fallback' },
       },
     });
     const controller = makeController(pending);
     const { refs, controllerBox } = makeRefs(controller);
     const handle = createPendingActionHandle('action:assign:row', refs);
+
+    // Fallback optionsFor without static options is not marked searchable
+    const snap = handle.snapshot();
+    expect(
+      snap.fields.find(f => f.path === 'fallbackField')?.searchable,
+    ).toBeUndefined();
+    expect(snap.fields.find(f => f.path === 'loadingField')?.searchable).toBe(
+      true,
+    );
 
     await expect(handle.searchOptions?.('loadingField', '')).rejects.toThrow(
       'Options for "loadingField" are still loading.',

@@ -334,7 +334,7 @@ export function createFieldLookupValuesTool(deps: LookupValuesDeps): WowTool {
         }
         const next: Record<string, ToolJsonValue> = { ...budgeted };
         delete next.nextCursor;
-        if ('complete' in next) {
+        if (next.ok === true && next.mode !== 'resolve_ids') {
           next.complete = false;
         }
         warnings.push(

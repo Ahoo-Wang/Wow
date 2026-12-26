@@ -510,6 +510,56 @@ describe('catalog_discover and field_lookup_values', () => {
       ),
     ).toBe(true);
 
+    // When byte-budget truncation shrinks lists further, pre-budget limit ratios are not emitted
+    const tightDiscover = createViewEngineTools({
+      registry,
+      maxOutputBytes: 512,
+      catalogProvider: {
+        listCatalog: async () => ({
+          ok: true,
+          scope: 'all',
+          counts: { commands: 10 },
+          commands: Array.from({ length: 3 }, (_, i) => ({
+            command: `crm.order.Command${i + 1}`,
+            description: 'D'.repeat(120),
+          })),
+          warnings: [
+            'Catalog listing was cut by limit (commands: 3/10). Narrow with context, keyword, tag, or pass a higher limit (up to 100).',
+          ],
+          outputTruncated: false,
+        }),
+        describeModel: async () => ({ ok: true }),
+        describeCommand: async () => ({ ok: true }),
+        listRoutes: async () => ({ ok: true }),
+      },
+    }).find(t => t.name === 'catalog_discover')!;
+    const tightOut = (await tightDiscover.execute(
+      { action: 'list', scope: 'all', limit: 3 },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(tightOut.ok).toBe(true);
+    expect(tightOut.outputTruncated).toBe(true);
+    expect(tightOut.counts).toEqual({
+      definitions: 4,
+      dashboards: 0,
+      datasets: 3,
+    });
+    expect(
+      ((tightOut.warnings as string[] | undefined) ?? []).some(w =>
+        w.includes('definitions: 3/4'),
+      ),
+    ).toBe(false);
+    const tightProtocol = tightOut.protocol as ToolJsonObject;
+    expect(tightProtocol.outputTruncated).toBe(true);
+    expect(
+      (tightProtocol.warnings as string[]).some(w =>
+        w.includes('commands: 3/10'),
+      ),
+    ).toBe(false);
+    expect((tightProtocol.warnings as string[]).join(' ')).toMatch(
+      /byte budget/i,
+    );
+
     engine.dispose();
   });
 });

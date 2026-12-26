@@ -384,6 +384,8 @@ export async function executeDirectStateMode(params: {
       const warnings = buildQueryWarnings({
         outputTruncated,
         traceSkippedVersion: skippedVersion,
+        traceIncludeState: includeState,
+        traceHasNext: next !== null,
         traceOmittedState: !includeState && commits.length > 0,
         redacted: containsRedactedMarker(sliced, REDACTED_VALUE),
       });

@@ -128,7 +128,6 @@ async function executeCatalogList(
   }
   const out: Record<string, ToolJsonValue> = { ok: true, scope };
   const counts: Record<string, number> = {};
-  const cutByLimit: string[] = [];
   const warnings: string[] = [];
 
   if (
@@ -145,31 +144,18 @@ async function executeCatalogList(
     if (scope === 'dashboards') {
       const sliced = matchedDashboards.slice(0, limit);
       counts.dashboards = matchedDashboards.length;
-      if (sliced.length < matchedDashboards.length) {
-        cutByLimit.push(
-          `dashboards: ${sliced.length}/${matchedDashboards.length}`,
-        );
-      }
       out.dashboards = sliced.map(def =>
         summarizeDefinition(def, deps.textWords, hostCtx.textWords, engine),
       );
     } else {
       const slicedDefs = matched.slice(0, limit);
       counts.definitions = matched.length;
-      if (slicedDefs.length < matched.length) {
-        cutByLimit.push(`definitions: ${slicedDefs.length}/${matched.length}`);
-      }
       out.definitions = slicedDefs.map(def =>
         summarizeDefinition(def, deps.textWords, hostCtx.textWords, engine),
       );
       if (scope === 'all') {
         const slicedBoards = matchedDashboards.slice(0, limit);
         counts.dashboards = matchedDashboards.length;
-        if (slicedBoards.length < matchedDashboards.length) {
-          cutByLimit.push(
-            `dashboards: ${slicedBoards.length}/${matchedDashboards.length}`,
-          );
-        }
         out.dashboards = slicedBoards.map(def =>
           summarizeDefinition(def, deps.textWords, hostCtx.textWords, engine),
         );
@@ -204,11 +190,6 @@ async function executeCatalogList(
       );
     const slicedDatasets = matchedDatasets.slice(0, limit);
     counts.datasets = matchedDatasets.length;
-    if (slicedDatasets.length < matchedDatasets.length) {
-      cutByLimit.push(
-        `datasets: ${slicedDatasets.length}/${matchedDatasets.length}`,
-      );
-    }
     out.datasets = slicedDatasets.map(item =>
       toToolJsonObject({
         id: item.id,
@@ -228,11 +209,6 @@ async function executeCatalogList(
             )
           : undefined,
       }),
-    );
-  }
-  if (cutByLimit.length > 0) {
-    warnings.push(
-      `Catalog listing was cut by limit (${cutByLimit.join(', ')}). Narrow with keyword, tag, or pass a higher limit (up to 100).`,
     );
   }
 
@@ -335,7 +311,26 @@ async function executeCatalogList(
     maxBytes,
     [current => shrinkProtocolLists(current, maxBytes)],
   );
-  // Said after the cut: the budget halves every list, this one too.
+  // Said after the cut: the budget halves every list, this one too, and final
+  // lengths are only known once budgeting finishes.
+  if (budgeted.outputTruncated !== true) {
+    const cutByLimit = (['definitions', 'dashboards', 'datasets'] as const)
+      .filter(
+        key =>
+          key in counts &&
+          Array.isArray(budgeted[key]) &&
+          (budgeted[key] as readonly unknown[]).length < counts[key],
+      )
+      .map(
+        key =>
+          `${key}: ${(budgeted[key] as readonly unknown[]).length}/${counts[key]}`,
+      );
+    if (cutByLimit.length > 0) {
+      warnings.push(
+        `Catalog listing was cut by limit (${cutByLimit.join(', ')}). Narrow with keyword, tag, or pass a higher limit (up to 100).`,
+      );
+    }
+  }
   return warnings.length > 0 ? { ...budgeted, warnings } : budgeted;
 }
 

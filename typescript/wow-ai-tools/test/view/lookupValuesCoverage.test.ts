@@ -838,6 +838,147 @@ describe('field_lookup_values coverage', () => {
     expect('nextCursor' in budgetCut).toBe(false);
     expect((budgetCut.warnings as string[]).join(' ')).toMatch(/byte budget/i);
 
+    // 7) Byte-budget truncation on remote_options from a view field also marks complete: false and drops nextCursor
+    const remoteSource: OptionSource = {
+      search: async () => ({
+        items: Array.from({ length: 15 }, (_, i) => ({
+          value: `cust-${i}`,
+          label: `Customer ${i} ${'L'.repeat(40)}`,
+        })),
+        nextCursor: 'remote-p2',
+      }),
+      resolve: async () => [],
+    };
+    const remoteEngine = new ViewEngine({
+      resources: [
+        {
+          definition: makeOrdersWithRefs(),
+          source: memorySource([]),
+        },
+      ],
+      optionSource: key =>
+        key === 'customers'
+          ? remoteSource
+          : (undefined as unknown as OptionSource),
+      store: new MemoryViewStore(),
+    });
+    const remoteReg = createViewToolRegistry();
+    remoteReg.setHostContext({ engine: remoteEngine });
+    const tightRemoteLookup = createFieldLookupValuesTool({
+      registry: remoteReg,
+      maxOutputBytes: 512,
+    });
+    const remoteBudgetCut = (await tightRemoteLookup.execute(
+      {
+        source: 'definition',
+        definitionId: 'orders',
+        field: 'customerId',
+        mode: 'remote_options',
+        limit: 15,
+      },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(remoteBudgetCut.ok).toBe(true);
+    expect(remoteBudgetCut.outputTruncated).toBe(true);
+    expect(remoteBudgetCut.complete).toBe(false);
+    expect('nextCursor' in remoteBudgetCut).toBe(false);
+    expect((remoteBudgetCut.warnings as string[]).join(' ')).toMatch(
+      /byte budget/i,
+    );
+    remoteEngine.dispose();
+
+    // 8) Class-based FormToolHandle reading `this` in searchOptions preserves receiver on search and resolve_ids
+    class DirectoryFormHandle implements FormToolHandle {
+      readonly formId = 'class-form';
+      private readonly directory = [
+        { value: 'u1', label: 'Alice Director' },
+        { value: 'u2', label: 'Bob Manager' },
+      ];
+      isOpen() {
+        return true;
+      }
+      snapshot() {
+        return {
+          formId: this.formId,
+          sessionId: 'sess-class',
+          title: 'Class Form',
+          mode: 'action' as const,
+          risk: 'confirm' as const,
+          readOnly: false,
+          submitting: false,
+          dirty: false,
+          dirtyFields: [],
+          valid: true,
+          submitBlockedReason: null,
+          fields: [
+            {
+              path: 'assignee',
+              label: 'Assignee',
+              type: 'enum' as const,
+              searchable: true,
+              required: false,
+              visible: true,
+              disabled: false,
+              readOnly: false,
+            },
+          ],
+          values: {},
+          fieldErrors: {},
+          formErrors: [],
+        };
+      }
+      validate() {
+        return Promise.resolve([]);
+      }
+      prefill() {
+        return {
+          applied: [],
+          skipped: [],
+          rejected: [],
+          valid: true,
+          dirtyFields: [],
+          fieldErrors: {},
+          formErrors: [],
+        };
+      }
+      submit() {
+        return Promise.resolve({ ok: true as const });
+      }
+      async searchOptions(_field: string, q: string) {
+        const needle = q.trim().toLowerCase();
+        return {
+          items: this.directory.filter(
+            item =>
+              needle === '' ||
+              item.value.toLowerCase().includes(needle) ||
+              item.label.toLowerCase().includes(needle),
+          ),
+          nextCursor: null,
+        };
+      }
+    }
+    registry.registerForm(new DirectoryFormHandle());
+    const classSearch = (await lookup.execute(
+      { source: 'form', formId: 'class-form', field: 'assignee', query: 'ali' },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(classSearch.ok).toBe(true);
+    expect(classSearch.items).toEqual([
+      { value: 'u1', label: 'Alice Director' },
+    ]);
+    const classResolve = (await lookup.execute(
+      {
+        source: 'form',
+        formId: 'class-form',
+        field: 'assignee',
+        mode: 'resolve_ids',
+        ids: ['u2'],
+      },
+      callCtx(),
+    )) as ToolJsonObject;
+    expect(classResolve.ok).toBe(true);
+    expect(classResolve.items).toEqual([{ id: 'u2', label: 'Bob Manager' }]);
+
     engine.dispose();
   });
 });

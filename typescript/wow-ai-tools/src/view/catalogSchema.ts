@@ -168,7 +168,18 @@ export function shrinkProtocolLists(
     next = { ...next, protocol };
     changed = true;
   }
-  return changed ? next : null;
+  if (!changed) return null;
+  const budgetNote =
+    'Catalog output was truncated to fit the response byte budget. Narrow the query with scope, context, keyword, tag, or a smaller limit.';
+  const priorWarnings = Array.isArray(protocol.warnings)
+    ? protocol.warnings.filter(
+        w => typeof w !== 'string' || !w.startsWith('Catalog listing was cut'),
+      )
+    : [];
+  const nextWarnings = priorWarnings.includes(budgetNote)
+    ? priorWarnings
+    : [...priorWarnings, budgetNote];
+  return { ...next, protocol: { ...protocol, warnings: nextWarnings } };
 }
 
 /** Summarizes a view or dashboard definition for `catalog_discover(action="list")`. */

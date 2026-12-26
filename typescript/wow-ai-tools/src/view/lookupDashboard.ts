@@ -43,7 +43,7 @@ import {
 const MAX_FORM_RESOLVE_LIMIT = 50;
 
 async function searchFormOptions(
-  searchOptions: NonNullable<FormRegistrationEntry['handle']['searchOptions']>,
+  handle: FormRegistrationEntry['handle'],
   field: string,
   query: string,
   opts: {
@@ -63,7 +63,7 @@ async function searchFormOptions(
   | { readonly ok: false; readonly error: ToolJsonObject }
 > {
   try {
-    return { ok: true, page: await searchOptions(field, query, opts) };
+    return { ok: true, page: await handle.searchOptions!(field, query, opts) };
   } catch (error) {
     if (opts.signal.aborted) throw error;
     return {
@@ -442,12 +442,10 @@ export async function lookupFromForm(
         continue;
       }
       if (entry.handle.searchOptions && descriptor.searchable) {
-        const res = await searchFormOptions(
-          entry.handle.searchOptions,
-          field,
-          String(id),
-          { limit: MAX_FORM_RESOLVE_LIMIT, signal },
-        );
+        const res = await searchFormOptions(entry.handle, field, String(id), {
+          limit: MAX_FORM_RESOLVE_LIMIT,
+          signal,
+        });
         if (!res.ok) return res.error;
         const remoteMatch = res.page.items.find(item =>
           Object.is(item.value, id),
@@ -467,12 +465,11 @@ export async function lookupFromForm(
     });
   }
   if (entry.handle.searchOptions && descriptor.searchable) {
-    const res = await searchFormOptions(
-      entry.handle.searchOptions,
-      field,
-      query,
-      { ...(cursor ? { cursor } : {}), limit, signal },
-    );
+    const res = await searchFormOptions(entry.handle, field, query, {
+      ...(cursor ? { cursor } : {}),
+      limit,
+      signal,
+    });
     if (!res.ok) return res.error;
     const page = res.page;
     const cut = page.items.length > limit;
