@@ -50,7 +50,6 @@ import me.ahoo.wow.api.query.TenantIdFilter
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
-import me.ahoo.wow.query.QueryScope
 import me.ahoo.wow.query.admission.QueryTargetException
 import me.ahoo.wow.query.error.QueryDatasetUnavailableException
 import me.ahoo.wow.query.error.QueryErrors
@@ -457,7 +456,7 @@ internal class DatasetQueryGatewayTest : DatasetQueryGatewayFixtures() {
 
         // A tenant filter naming the default tenant matches every record of a tenantless dataset.
         val pinned = QueryCaller(entry = QueryEntry.HTTP).withScope(
-            QueryScope(authenticated = TenantIdFilter(Caller.DEFAULT_TENANT)),
+            TenantIdFilter(Caller.DEFAULT_TENANT),
         )
         gateway(backend, tenantless).count(CountQuery(MatchAllFilter), pinned)
             .assert().isEqualTo(CountResult(1, exact = true))

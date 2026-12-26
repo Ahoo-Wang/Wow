@@ -36,7 +36,6 @@ import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
-import me.ahoo.wow.query.QueryScope
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.admission.QueryBudget
 import me.ahoo.wow.query.admission.QueryOperation
@@ -231,7 +230,7 @@ class SensitiveContainerValuesTest {
 
             // Trusted admission scopes may still apply match-all ELEMENT_MATCH on a CONFIDENTIAL container.
             val caller = QueryCaller.IN_PROCESS.withScope(
-                QueryScope.of(authenticated = ElementMatchFilter(cards, MatchAllFilter)),
+                ElementMatchFilter(cards, MatchAllFilter),
             )
             val admitted = QueryAdmission(AggregateType("test", "card")).admit(
                 QueryOperation.COUNT,

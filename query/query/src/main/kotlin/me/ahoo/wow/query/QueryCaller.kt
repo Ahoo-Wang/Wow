@@ -15,56 +15,12 @@ package me.ahoo.wow.query
 
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
-import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.query.CrossTenant
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.MatchAllFilter
-
-/** Where a caller's scope came from. Only [AUTHENTICATED] scope is a security boundary. */
-internal enum class QueryScopeProvenance {
-    /** Taken from the caller's credentials, or checked against them by a trusted component. */
-    AUTHENTICATED,
-
-    /** Stated by the request itself (a path variable or a header): a filter, not a boundary. */
-    DECLARED,
-}
-
-/**
- * The caller's scope, split by [provenance][QueryScopeProvenance]: both halves restrict the query alike.
- */
-@WowSpi
-@Poko
-class QueryScope @InternalWowApi constructor(
-    val authenticated: FilterExpression = MatchAllFilter,
-    val declared: FilterExpression = MatchAllFilter,
-) {
-    /** The whole scope, as it restricts the query. */
-    val filter: FilterExpression
-        get() = authenticated.and(declared)
-
-    /** This scope with [scope] appended, half by half. */
-    fun append(scope: QueryScope): QueryScope =
-        QueryScope(authenticated.and(scope.authenticated), declared.and(scope.declared))
-
-    companion object {
-        val NONE = QueryScope()
-
-        /** A [QueryScope] of the given values. */
-        @JvmStatic
-        @JvmOverloads
-        fun of(
-            authenticated: FilterExpression = MatchAllFilter,
-            declared: FilterExpression = MatchAllFilter,
-        ): QueryScope = QueryScope(authenticated, declared)
-    }
-}
-
-/** This filter AND [other]; a match-all half adds no node, so it is neither budgeted nor seen by policies. */
-private fun FilterExpression.and(other: FilterExpression): FilterExpression =
-    if (other === MatchAllFilter) this else appendFilter(other)
 
 /**
  * Where a query came from; its [QueryCaller] states it.
@@ -94,12 +50,8 @@ enum class QueryEntry {
  * - [caller]: who; null for trusted in-process code, which is bound to no tenant, owner or space. Policies read it:
  *   [ScopeQueryPolicy] restricts a query to its tenant (through the host's `TenantPolicy`) and its scope.
  * - [entry]: where the query came from, which picks its budget.
- * - [selection]: what a route names in its URL (an aggregate id, a version range): an operation constraint, not
- *   caller scope. Admission appends it at step 2 with the scope, after every
- *   [QueryFilter][me.ahoo.wow.query.filter.QueryFilter], so a rewrite can neither see nor remove it, and it is neither
- *   budgeted as scope nor reported among the audit's scope fields.
- * - [scope]: the caller's scope as filters (tenant, owner, space) a trusted component stated, which admission step 2
- *   appends to the query with what the policies add.
+ * - [scope]: the caller's scope as a filter (tenant, owner, space) a trusted component stated, which admission step 2
+ *   appends to the query after every [QueryFilter][me.ahoo.wow.query.filter.QueryFilter], with what the policies add.
  * - [crossTenant]: the tenants a cross-tenant query reads in place of the caller's own; see
  *   [CrossTenant].
  * - [targetScope]: the scope the request named (`Wow-Scope`), which [QueryTargets] admitted: the [caller]
@@ -127,8 +79,7 @@ enum class QueryEntry {
 class QueryCaller @InternalWowApi constructor(
     val caller: Caller? = null,
     val entry: QueryEntry = QueryEntry.IN_PROCESS,
-    val selection: FilterExpression = MatchAllFilter,
-    val scope: QueryScope = QueryScope.NONE,
+    val scope: FilterExpression = MatchAllFilter,
     val crossTenant: CrossTenant? = null,
     val targetScope: TargetScope? = null,
     val revealsDisplay: Boolean = false,
@@ -159,15 +110,12 @@ class QueryCaller @InternalWowApi constructor(
     val principal: Scope get() = caller?.scope ?: Scope.NONE
 
     /** This caller with [scope] appended to its scope. */
-    fun withScope(scope: QueryScope): QueryCaller = copy(scope = this.scope.append(scope))
-
-    /** This caller with a route [selection] appended; see [selection]. */
-    fun withSelection(selection: FilterExpression): QueryCaller =
-        if (selection === MatchAllFilter) this else copy(selection = this.selection.appendFilter(selection))
+    fun withScope(scope: FilterExpression): QueryCaller =
+        if (scope === MatchAllFilter) this else copy(scope = this.scope.appendFilter(scope))
 
     /**
      * The caller of a query issued from inside a query extension, a policy or a cache loader: trusted in-process code,
-     * [IN_PROCESS]. The caller, scope, route selection, cross-tenant reach, entry, [revealsDisplay] and [vouched] are
+     * [IN_PROCESS]. The caller, scope, cross-tenant reach, entry, [revealsDisplay] and [vouched] are
      * all dropped, so an HTTP caller's budgets, tenant, scope and claims do not leak into a nested lookup, and a nested
      * lookup masks what the query it serves reveals.
      */
@@ -178,8 +126,7 @@ class QueryCaller @InternalWowApi constructor(
     fun copy(
         caller: Caller? = this.caller,
         entry: QueryEntry = this.entry,
-        selection: FilterExpression = this.selection,
-        scope: QueryScope = this.scope,
+        scope: FilterExpression = this.scope,
         crossTenant: CrossTenant? = this.crossTenant,
         targetScope: TargetScope? = this.targetScope,
         revealsDisplay: Boolean = this.revealsDisplay,
@@ -187,7 +134,6 @@ class QueryCaller @InternalWowApi constructor(
     ): QueryCaller = QueryCaller(
         caller,
         entry,
-        selection,
         scope,
         crossTenant,
         targetScope,
@@ -197,16 +143,16 @@ class QueryCaller @InternalWowApi constructor(
     )
 
     override fun equals(other: Any?): Boolean = this === other ||
-        other is QueryCaller && caller == other.caller && entry == other.entry && selection == other.selection &&
+        other is QueryCaller && caller == other.caller && entry == other.entry &&
         scope == other.scope && crossTenant == other.crossTenant && targetScope == other.targetScope &&
         revealsDisplay == other.revealsDisplay && vouched == other.vouched && originTenantId == other.originTenantId
 
     override fun hashCode(): Int =
-        listOf(caller, entry, selection, scope, crossTenant, targetScope, revealsDisplay, vouched, originTenantId)
+        listOf(caller, entry, scope, crossTenant, targetScope, revealsDisplay, vouched, originTenantId)
             .hashCode()
 
     override fun toString(): String =
-        "QueryCaller(caller=$caller, entry=$entry, selection=$selection, scope=$scope, crossTenant=$crossTenant, " +
+        "QueryCaller(caller=$caller, entry=$entry, scope=$scope, crossTenant=$crossTenant, " +
             "targetScope=$targetScope, revealsDisplay=$revealsDisplay, vouched=$vouched)"
 
     companion object {

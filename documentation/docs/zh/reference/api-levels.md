@@ -202,7 +202,6 @@ API 只是升级要保持兼容的三样东西之一。在同一个主版本内�
 | `me.ahoo.wow.runtime.subscription.ParkedNotice.entry` | val | `wow-runtime` |
 | `me.ahoo.wow.runtime.subscription.ParkedNotice.spec` | val | `wow-runtime` |
 | `me.ahoo.wow.runtime.subscription.ParkedNotice.of` | fun | `wow-runtime` |
-| `me.ahoo.wow.query.QueryScope` | class | `wow-query` |
 | `me.ahoo.wow.query.QueryCaller` | class | `wow-query` |
 | `me.ahoo.wow.query.admission.AdmittedQuery` | class | `wow-query` |
 | `me.ahoo.wow.query.admission.QueryBudget` | class | `wow-query` |
@@ -247,7 +246,6 @@ API 只是升级要保持兼容的三样东西之一。在同一个主版本内�
 | `me.ahoo.wow.query.memory.InMemoryQueryBackend` | class | `wow-query` |
 | `me.ahoo.wow.query.observe.QueryAudit` | class | `wow-query` |
 | `me.ahoo.wow.query.observe.QueryObserver` | interface | `wow-query` |
-| `me.ahoo.wow.query.policy.AccessRuleEvaluator` | object | `wow-query` |
 | `me.ahoo.wow.query.policy.AccessRuleJson` | object | `wow-query` |
 | `me.ahoo.wow.query.policy.ColumnAction` | class | `wow-query` |
 | `me.ahoo.wow.query.policy.DatasetPolicyDecision` | class | `wow-query` |

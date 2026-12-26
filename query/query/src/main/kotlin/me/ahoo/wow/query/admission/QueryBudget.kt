@@ -48,9 +48,8 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * Size limits and expensive-operator gates for one [QueryEntry], checked at admission step 0: against the query as
- * the caller submitted it plus the caller's scope from the edge, before any extension rewrites it. A route's
- * selection (what a load route names in its URL), policy conditions, the model's default scope and cursor
- * tie-breakers therefore never count, and a policy may use a gated operator.
+ * the caller submitted it plus the caller's scope from the edge, before any extension rewrites it. Policy conditions,
+ * the model's default scope and cursor tie-breakers therefore never count, and a policy may use a gated operator.
  *
  * A limit of `0` disables that limit. Every rejection is a request [QueryViolation] whose text [label] opens, e.g.
  * `HTTP page size[0] ...`. [maxFilterValues] bounds one filter node: each value of a list operator (`IN`, `NOT_IN`,

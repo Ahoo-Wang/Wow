@@ -22,7 +22,6 @@ import me.ahoo.wow.api.query.CountResult
 import me.ahoo.wow.api.query.CrossTenant
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.query.QueryCaller
-import me.ahoo.wow.query.QueryScope
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -144,7 +143,7 @@ class QueryCountCache(
         val tenantId: String?,
         val crossTenant: CrossTenant?,
         val principal: Scope,
-        val scope: QueryScope,
+        val scope: FilterExpression,
     )
 
     private class Entry(val validator: Long, val result: CountResult, val countedAt: Long)

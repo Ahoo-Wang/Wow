@@ -387,7 +387,7 @@ class PreviousWindowsTest {
     }
 
     @Test
-    fun `trusted scope, selection and policy date conditions stay unshifted across PREVIOUS windows`() = runTest {
+    fun `trusted scope date conditions stay unshifted across PREVIOUS windows`() = runTest {
         val rowsByPeriod = listOf(
             row("zj", JAN_2025, 100),
             row("zj", FEB_2025, 200),
@@ -416,7 +416,7 @@ class PreviousWindowsTest {
             backend = backend,
             schemaProvider = FixedQueryModelSchemaProvider(schema),
         )
-        val caller = QueryCaller.IN_PROCESS.withScope(QueryScope.of(authenticated = cutoff))
+        val caller = QueryCaller.IN_PROCESS.withScope(cutoff)
         val clientRange = AndFilter(
             listOf(
                 GreaterThanOrEqualFilter(createdAt, JAN_2026),
@@ -488,12 +488,10 @@ class PreviousWindowsTest {
             ),
         )
         val caller = QueryCaller.IN_PROCESS.withScope(
-            QueryScope.of(
-                authenticated = AndFilter(
-                    listOf(
-                        TenantIdFilter("t1"),
-                        GreaterThanOrEqualFilter(orderCreatedAt, FEB_2025 / 1000),
-                    ),
+            AndFilter(
+                listOf(
+                    TenantIdFilter("t1"),
+                    GreaterThanOrEqualFilter(orderCreatedAt, FEB_2025 / 1000),
                 ),
             ),
         )
@@ -506,8 +504,7 @@ class PreviousWindowsTest {
     fun `trusted date restriction without a client range does not issue a shifted earlier query`() = runTest {
         val cutoff = GreaterThanOrEqualFilter(createdAt, FEB_2025)
         listOf(
-            "caller scope" to (QueryCaller.IN_PROCESS.withScope(QueryScope.of(authenticated = cutoff)) to emptyList<QueryPolicy>()),
-            "route selection" to (QueryCaller.IN_PROCESS.withSelection(cutoff) to emptyList<QueryPolicy>()),
+            "caller scope" to (QueryCaller.IN_PROCESS.withScope(cutoff) to emptyList<QueryPolicy>()),
             "policy" to (QueryCaller.IN_PROCESS to listOf(QueryPolicy { _, _ -> cutoff })),
         ).forEach { (source, setup) ->
             val (caller, policies) = setup
@@ -535,7 +532,7 @@ class PreviousWindowsTest {
             backend = backend,
             schemaProvider = FixedQueryModelSchemaProvider(schema),
         )
-        val caller = QueryCaller.IN_PROCESS.withScope(QueryScope.of(authenticated = trustedOr))
+        val caller = QueryCaller.IN_PROCESS.withScope(trustedOr)
         gateway.aggregate(yoy(GreaterThanOrEqualFilter(createdAt, JAN_2026)), caller).toList()
 
         backend.aggregations.assert().hasSize(2)
@@ -573,7 +570,7 @@ class PreviousWindowsTest {
             schemaProvider = FixedQueryModelSchemaProvider(schema),
         )
         val caller = QueryCaller.IN_PROCESS.withScope(
-            QueryScope.of(authenticated = GreaterThanOrEqualFilter(createdAt, FEB_2025)),
+            GreaterThanOrEqualFilter(createdAt, FEB_2025),
         )
         val unshiftable = OrFilter(listOf(GreaterThanFilter(createdAt, JAN_2026), EqualFilter(paid, 1)))
         assertThrows<QuerySchemaValidationException> {

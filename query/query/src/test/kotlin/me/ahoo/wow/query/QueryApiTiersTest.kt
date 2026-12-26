@@ -171,7 +171,6 @@ class QueryApiTiersTest {
             QueryLogObserver::class.java,
             QueryAudit::class.java,
             QueryBudget::class.java,
-            QueryScope::class.java,
             QueryCaller::class.java,
             QueryError::class.java,
             QueryRequestException::class.java,

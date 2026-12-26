@@ -26,7 +26,7 @@ import me.ahoo.wow.query.filter.QueryContext
  * ([me.ahoo.wow.api.access.AccessPolicy]), whether it reads a model at all a [ReadAuthorizer]'s.
  *
  * Each policy reads the same query, the one every [QueryFilter][me.ahoo.wow.query.filter.QueryFilter] rewrite
- * produced with the caller's scope and route selection appended, and the [caller] (the identity is an
+ * produced with the caller's scope appended, and the [caller] (the identity is an
  * explicit argument, not a Reactor context), and returns one filter or throws.
  * [MatchAllFilter][me.ahoo.wow.api.query.MatchAllFilter] adds no restriction. Admission appends the policy filters
  * (ANDed) after every rewrite, so no filter can remove them; the model's default scope, validation and execution

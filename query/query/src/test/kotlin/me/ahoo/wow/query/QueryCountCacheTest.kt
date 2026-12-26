@@ -194,7 +194,7 @@ class QueryCountCacheTest {
             // The same tenant in another owner's scope, or with a stated scope, is counted on its own.
             gateway.count(query, QueryCaller(Caller(tenantId = "t1", scope = Scope("other")))).count.assert()
                 .isEqualTo(0)
-            gateway.count(query, t1.withScope(QueryScope(declared = TenantIdFilter("t1")))).count.assert()
+            gateway.count(query, t1.withScope(TenantIdFilter("t1"))).count.assert()
                 .isEqualTo(2)
             counted.assert().hasSize(4)
 

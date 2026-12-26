@@ -53,14 +53,16 @@ import java.lang.reflect.Modifier
 
 /**
  * The query engine's public types are plain values (finding R5.A-24): each is rebuilt equal, with the same hash and
- * text, by its public factory from its own properties, and one property changed makes another value.
+ * text, by its public factory or Wow-internal constructor from its own properties, and one property changed makes
+ * another value.
  */
 class QueryPlainValuesTest {
     @TestFactory
     fun `every query engine value should be rebuilt equal by its factory`(): List<DynamicTest> =
         SAMPLES.map { sample ->
             DynamicTest.dynamicTest(sample.javaClass.name.substringAfterLast('.')) {
-                // A type whose companion's `of` builds otherwise is rebuilt by its (Wow-internal) constructor.
+                // Types without a matching `of` factory (or whose `of` builds otherwise) are rebuilt by their
+                // Wow-internal constructor.
                 val factories: List<Executable> = sample.javaClass.methods
                     .filter { Modifier.isStatic(it.modifiers) && it.name == "of" }
                     .filter { of -> of.parameters.all { hasProperty(sample, it.name) } }
@@ -124,7 +126,6 @@ class QueryPlainValuesTest {
             GroupWindow.First.of(limit = 2),
             QueryBackendBinding.of(mockk<QueryBackend>(), mockk<QueryStorageAdapter>()),
             QueryEntryPolicy.of(inProcess = QueryBudget.IN_PROCESS_DEFAULT),
-            QueryScope.of(authenticated = MatchAllFilter),
             ORDERS,
             QueryDatasetScope.of(tenant = FIELD),
             QueryDatasetChange.Added.of(ORDERS),

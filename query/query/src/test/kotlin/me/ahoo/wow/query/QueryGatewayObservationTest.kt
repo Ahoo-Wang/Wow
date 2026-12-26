@@ -25,15 +25,12 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.api.query.AggregateIdFilter
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.CountResult
 import me.ahoo.wow.api.query.CrossTenant
-import me.ahoo.wow.api.query.DeletionFilter
-import me.ahoo.wow.api.query.DeletionState
 import me.ahoo.wow.api.query.ElementMatchFilter
 import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.IdsFilter
@@ -102,7 +99,7 @@ class QueryGatewayObservationTest {
             val query = ListQuery(EqualFilter(QueryField("aggregateId"), "secret-value"), limit = 10)
             val caller = QueryCaller(
                 entry = QueryEntry.HTTP,
-                scope = QueryScope(authenticated = TenantIdFilter("tenant"))
+                scope = TenantIdFilter("tenant"),
             )
             gateway.list(query, caller).toList().assert().hasSize(2)
             gateway.count(CountQuery(MatchAllFilter), QueryCaller.IN_PROCESS).assert()
@@ -129,26 +126,11 @@ class QueryGatewayObservationTest {
             // Scope fields come from each system filter's spec and each field predicate, not from its element predicate.
             val ids = OrFilter(listOf(IdsFilter(listOf("a")), EqualFilter(QueryField("state.region"), null)))
             val items = ElementMatchFilter(QueryField("state.items"), EqualFilter(QueryField("sku"), null))
-            val scoped = QueryCaller(scope = QueryScope(declared = AndFilter(listOf(ids, items))))
+            val scoped = QueryCaller(scope = AndFilter(listOf(ids, items)))
             assertThrows<QuerySchemaValidationException> { gateway.count(CountQuery(MatchAllFilter), scoped) }
             audits.last().scopeFields.assert().containsExactly("aggregateId", "state.region", "state.items")
             audits.last().outcome.assert().isEqualTo(QueryAudit.Outcome.ERROR)
             audits.last().errorCode!!.assert().startsWith("${QueryErrors.INVALID}:")
-        }
-    }
-
-    @Test
-    fun `the route selection restricts the query but is not audited as scope`() {
-        runTest {
-            val audits = mutableListOf<QueryAudit>()
-            val backend = GatewayBackend(row = ::snapshotNode)
-            val caller = QueryCaller.IN_PROCESS.withSelection(AggregateIdFilter("aggregate"))
-            gateway(backend, observer = auditObserver { audits += it }).single(SingleQuery(MatchAllFilter), caller)
-                .assert().isNotNull()
-            backend.filters.single().assert()
-                .isEqualTo(AndFilter(listOf(AggregateIdFilter("aggregate"), DeletionFilter(DeletionState.ACTIVE))))
-            audits.single().scopeFields.assert().isEmpty()
-            audits.single().rows.assert().isEqualTo(1)
         }
     }
 
