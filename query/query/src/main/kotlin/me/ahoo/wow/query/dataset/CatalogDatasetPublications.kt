@@ -81,7 +81,9 @@ object CatalogDatasetPublications {
     /**
      * Captures unrecognized non-null JSON members on wire DTOs without exposing a constructor parameter or bean
      * property that payload keys could collide with; `null` members are ignored so newer catalogs can add optional
-     * fields without breaking older nodes.
+     * fields (serializing as `null` when absent, not `false`/`0`/`[]`) without breaking older nodes. Kotlin data-class
+     * `copy()` does not preserve captured entries, so wire instances parsed from JSON should not be copied before
+     * decoding or LKG persistence.
      */
     @InternalWowApi
     abstract class UnknownAware internal constructor() {

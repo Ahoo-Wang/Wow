@@ -312,25 +312,33 @@ class CatalogDatasetPublicationsRefusalTest {
              "storage":{"backend":"clickhouse","table":"wow_datasets.orders"},"accessSources":$sources}
         """.trimIndent()
 
+        val validSource = """"alias":"o","context":"ordering","aggregate":"order","role":"PRIMARY",""" +
+            """"accessColumnPrefix":"__access_o_","rawAccessColumn":"__access_o__raw""""
+        val validDecoded = DatasetPublicationCodec.decode(rawDoc(sources = "[{$validSource}]").toByteArray())
+        (validDecoded is DatasetPublicationCodec.Decoded.Servable).assert().isTrue()
+
         val cases = listOf(
-            rawDoc(
+            "Sensitive" to rawDoc(
                 """"tenant_id":{"types":["string"]},""" +
                     """"phone":{"types":["string"],"Sensitive":{"level":"confidential"},"unknownProperties":{}}""",
             ),
-            rawDoc(
+            "strategy" to rawDoc(
                 """"tenant_id":{"types":["string"]},""" +
                     """"phone":{"types":["string"],"sensitive":{"level":"display","keepPrefix":3,""" +
                     """"strategy":"x","unknownProperties":{}}}""",
             ),
-            rawDoc(""""tenant_id":{"types":["string"]},"phone":{"types":["string"],"unknownProperties":{"types":5}}"""),
-            rawDoc(scope = """{"tenant":"tenant_id","Owner":"owner_id"}"""),
-            rawDoc(sources = """[{"alias":"o","context":"ordering","aggregate":"order","ruleVersion":2}]"""),
+            "unknownProperties" to rawDoc(
+                """"tenant_id":{"types":["string"]},"phone":{"types":["string"],"unknownProperties":{"types":5}}""",
+            ),
+            "Owner" to rawDoc(scope = """{"tenant":"tenant_id","Owner":"owner_id"}"""),
+            "ruleVersion" to rawDoc(sources = """[{$validSource,"ruleVersion":2}]"""),
         )
-        cases.forEach { raw ->
+        cases.forEach { (expectedKey, raw) ->
             val decoded = DatasetPublicationCodec.decode(raw.toByteArray())
             val withheld = decoded as DatasetPublicationCodec.Decoded.Withheld
             withheld.protection.assert().describedAs(raw).isTrue()
             (withheld.cause is UnreadableProtectionException).assert().isTrue()
+            withheld.reason.assert().contains(expectedKey)
         }
     }
 
