@@ -95,16 +95,6 @@ public final class me/ahoo/wow/api/query/AggregationElement$Companion {
 }
 
 public abstract interface class me/ahoo/wow/api/query/AggregationExpression {
-	public static final field Companion Lme/ahoo/wow/api/query/AggregationExpression$Companion;
-	public fun add (Lme/ahoo/wow/api/query/AggregationExpression;)Lme/ahoo/wow/api/query/AggregationExpression;
-	public static fun constant (D)Lme/ahoo/wow/api/query/AggregationExpression$Constant;
-	public static fun dateDiff (Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/query/DateDiffUnit;)Lme/ahoo/wow/api/query/AggregationExpression$DateDiff;
-	public static fun dateDiff (Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/DateDiffUnit;)Lme/ahoo/wow/api/query/AggregationExpression$DateDiff;
-	public fun divide (Lme/ahoo/wow/api/query/AggregationExpression;)Lme/ahoo/wow/api/query/AggregationExpression;
-	public static fun field (Ljava/lang/String;)Lme/ahoo/wow/api/query/AggregationExpression$Field;
-	public static fun field (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/AggregationExpression$Field;
-	public fun multiply (Lme/ahoo/wow/api/query/AggregationExpression;)Lme/ahoo/wow/api/query/AggregationExpression;
-	public fun subtract (Lme/ahoo/wow/api/query/AggregationExpression;)Lme/ahoo/wow/api/query/AggregationExpression;
 }
 
 public final class me/ahoo/wow/api/query/AggregationExpression$Binary : me/ahoo/wow/api/query/AggregationExpression {
@@ -120,14 +110,6 @@ public final class me/ahoo/wow/api/query/AggregationExpression$Binary : me/ahoo/
 
 public final class me/ahoo/wow/api/query/AggregationExpression$Binary$Companion {
 	public final fun of (Lme/ahoo/wow/api/query/AggregationExpressionOperator;Lme/ahoo/wow/api/query/AggregationExpression;Lme/ahoo/wow/api/query/AggregationExpression;)Lme/ahoo/wow/api/query/AggregationExpression$Binary;
-}
-
-public final class me/ahoo/wow/api/query/AggregationExpression$Companion {
-	public final fun constant (D)Lme/ahoo/wow/api/query/AggregationExpression$Constant;
-	public final fun dateDiff (Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/query/DateDiffUnit;)Lme/ahoo/wow/api/query/AggregationExpression$DateDiff;
-	public final fun dateDiff (Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/DateDiffUnit;)Lme/ahoo/wow/api/query/AggregationExpression$DateDiff;
-	public final fun field (Ljava/lang/String;)Lme/ahoo/wow/api/query/AggregationExpression$Field;
-	public final fun field (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/AggregationExpression$Field;
 }
 
 public final class me/ahoo/wow/api/query/AggregationExpression$Constant : me/ahoo/wow/api/query/AggregationExpression {
@@ -486,7 +468,6 @@ public final class me/ahoo/wow/api/query/AggregationQuery : me/ahoo/wow/api/quer
 	public static final field MAX_GROUPS I
 	public static final field MAX_LIMIT I
 	public static final field MAX_METRICS I
-	public static final fun builder ()Lme/ahoo/wow/api/query/AggregationQuery$Builder;
 	public final fun effectiveSort ()Ljava/util/List;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getElements ()Ljava/util/List;
@@ -504,184 +485,12 @@ public final class me/ahoo/wow/api/query/AggregationQuery : me/ahoo/wow/api/quer
 	public static final fun of (Lme/ahoo/wow/api/query/FilterExpression;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;)Lme/ahoo/wow/api/query/AggregationQuery;
 	public static final fun of (Lme/ahoo/wow/api/query/FilterExpression;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/lang/Integer;)Lme/ahoo/wow/api/query/AggregationQuery;
 	public static final fun of (Lme/ahoo/wow/api/query/FilterExpression;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/lang/Integer;Lme/ahoo/wow/api/query/HavingExpression;)Lme/ahoo/wow/api/query/AggregationQuery;
-	public final fun toBuilder ()Lme/ahoo/wow/api/query/AggregationQuery$Builder;
 	public fun toString ()Ljava/lang/String;
 	public fun withFilter (Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/api/query/AggregationQuery;
 	public synthetic fun withFilter (Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/api/query/RewritableFilter;
 }
 
-public final class me/ahoo/wow/api/query/AggregationQuery$Builder {
-	public final fun any (Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun any (Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun any (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun any (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public static synthetic fun any$default (Lme/ahoo/wow/api/query/AggregationQuery$Builder;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;ILjava/lang/Object;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public static synthetic fun any$default (Lme/ahoo/wow/api/query/AggregationQuery$Builder;Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;ILjava/lang/Object;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun avg (Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun avg (Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun avg (Lme/ahoo/wow/api/query/AggregationExpression;Ljava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun avg (Lme/ahoo/wow/api/query/AggregationExpression;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun avg (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun avg (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public static synthetic fun avg$default (Lme/ahoo/wow/api/query/AggregationQuery$Builder;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;ILjava/lang/Object;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public static synthetic fun avg$default (Lme/ahoo/wow/api/query/AggregationQuery$Builder;Lme/ahoo/wow/api/query/AggregationExpression;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;ILjava/lang/Object;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public static synthetic fun avg$default (Lme/ahoo/wow/api/query/AggregationQuery$Builder;Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;ILjava/lang/Object;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun build ()Lme/ahoo/wow/api/query/AggregationQuery;
-	public final fun count (Ljava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun count (Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public static synthetic fun count$default (Lme/ahoo/wow/api/query/AggregationQuery$Builder;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;ILjava/lang/Object;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun dateHistogram (Ljava/lang/String;Lme/ahoo/wow/api/query/AggregationDateUnit;Ljava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun dateHistogram (Ljava/lang/String;Lme/ahoo/wow/api/query/AggregationDateUnit;Ljava/lang/String;Ljava/time/ZoneId;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun dateHistogram (Ljava/lang/String;Lme/ahoo/wow/api/query/AggregationDateUnit;Ljava/lang/String;Ljava/time/ZoneId;Z)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun dateHistogram (Ljava/lang/String;Lme/ahoo/wow/api/query/AggregationDateUnit;Ljava/lang/String;Ljava/time/ZoneId;ZLme/ahoo/wow/api/query/AggregationGroupScope;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun dateHistogram (Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/AggregationDateUnit;Ljava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun dateHistogram (Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/AggregationDateUnit;Ljava/lang/String;Ljava/time/ZoneId;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun dateHistogram (Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/AggregationDateUnit;Ljava/lang/String;Ljava/time/ZoneId;Z)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun dateHistogram (Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/AggregationDateUnit;Ljava/lang/String;Ljava/time/ZoneId;ZLme/ahoo/wow/api/query/AggregationGroupScope;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public static synthetic fun dateHistogram$default (Lme/ahoo/wow/api/query/AggregationQuery$Builder;Ljava/lang/String;Lme/ahoo/wow/api/query/AggregationDateUnit;Ljava/lang/String;Ljava/time/ZoneId;ZLme/ahoo/wow/api/query/AggregationGroupScope;ILjava/lang/Object;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public static synthetic fun dateHistogram$default (Lme/ahoo/wow/api/query/AggregationQuery$Builder;Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/AggregationDateUnit;Ljava/lang/String;Ljava/time/ZoneId;ZLme/ahoo/wow/api/query/AggregationGroupScope;ILjava/lang/Object;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun datePart (Ljava/lang/String;Lme/ahoo/wow/api/query/AggregationDatePart;Ljava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun datePart (Ljava/lang/String;Lme/ahoo/wow/api/query/AggregationDatePart;Ljava/lang/String;Ljava/time/ZoneId;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun datePart (Ljava/lang/String;Lme/ahoo/wow/api/query/AggregationDatePart;Ljava/lang/String;Ljava/time/ZoneId;Z)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun datePart (Ljava/lang/String;Lme/ahoo/wow/api/query/AggregationDatePart;Ljava/lang/String;Ljava/time/ZoneId;ZLme/ahoo/wow/api/query/AggregationGroupScope;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun datePart (Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/AggregationDatePart;Ljava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun datePart (Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/AggregationDatePart;Ljava/lang/String;Ljava/time/ZoneId;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun datePart (Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/AggregationDatePart;Ljava/lang/String;Ljava/time/ZoneId;Z)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun datePart (Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/AggregationDatePart;Ljava/lang/String;Ljava/time/ZoneId;ZLme/ahoo/wow/api/query/AggregationGroupScope;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public static synthetic fun datePart$default (Lme/ahoo/wow/api/query/AggregationQuery$Builder;Ljava/lang/String;Lme/ahoo/wow/api/query/AggregationDatePart;Ljava/lang/String;Ljava/time/ZoneId;ZLme/ahoo/wow/api/query/AggregationGroupScope;ILjava/lang/Object;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public static synthetic fun datePart$default (Lme/ahoo/wow/api/query/AggregationQuery$Builder;Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/AggregationDatePart;Ljava/lang/String;Ljava/time/ZoneId;ZLme/ahoo/wow/api/query/AggregationGroupScope;ILjava/lang/Object;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun derived (Ljava/lang/String;Lme/ahoo/wow/api/query/DerivedExpression;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun distinctCount (Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun distinctCount (Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun distinctCount (Lme/ahoo/wow/api/query/AggregationExpression;Ljava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun distinctCount (Lme/ahoo/wow/api/query/AggregationExpression;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun distinctCount (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun distinctCount (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public static synthetic fun distinctCount$default (Lme/ahoo/wow/api/query/AggregationQuery$Builder;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;ILjava/lang/Object;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public static synthetic fun distinctCount$default (Lme/ahoo/wow/api/query/AggregationQuery$Builder;Lme/ahoo/wow/api/query/AggregationExpression;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;ILjava/lang/Object;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public static synthetic fun distinctCount$default (Lme/ahoo/wow/api/query/AggregationQuery$Builder;Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;ILjava/lang/Object;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun element (Lme/ahoo/wow/api/query/AggregationElement;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun elements (Ljava/util/List;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun expand (Ljava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun expand (Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun expand (Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun expand (Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public static synthetic fun expand$default (Lme/ahoo/wow/api/query/AggregationQuery$Builder;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;ILjava/lang/Object;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public static synthetic fun expand$default (Lme/ahoo/wow/api/query/AggregationQuery$Builder;Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/FilterExpression;ILjava/lang/Object;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun filter (Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun first (Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun first (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun first (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun first (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun first (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun first (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public static synthetic fun first$default (Lme/ahoo/wow/api/query/AggregationQuery$Builder;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;ILjava/lang/Object;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public static synthetic fun first$default (Lme/ahoo/wow/api/query/AggregationQuery$Builder;Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/FilterExpression;ILjava/lang/Object;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun group (Lme/ahoo/wow/api/query/AggregationGroup;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun groupBy (Ljava/util/List;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun having (Lme/ahoo/wow/api/query/HavingExpression;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun histogram (Ljava/lang/String;DLjava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun histogram (Ljava/lang/String;DLjava/lang/String;Lme/ahoo/wow/api/query/AggregationGroupScope;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun histogram (Lme/ahoo/wow/api/query/AggregationExpression;DLjava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun histogram (Lme/ahoo/wow/api/query/AggregationExpression;DLjava/lang/String;Lme/ahoo/wow/api/query/AggregationGroupScope;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun histogram (Lme/ahoo/wow/api/query/QueryField;DLjava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun histogram (Lme/ahoo/wow/api/query/QueryField;DLjava/lang/String;Lme/ahoo/wow/api/query/AggregationGroupScope;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public static synthetic fun histogram$default (Lme/ahoo/wow/api/query/AggregationQuery$Builder;Ljava/lang/String;DLjava/lang/String;Lme/ahoo/wow/api/query/AggregationGroupScope;ILjava/lang/Object;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public static synthetic fun histogram$default (Lme/ahoo/wow/api/query/AggregationQuery$Builder;Lme/ahoo/wow/api/query/AggregationExpression;DLjava/lang/String;Lme/ahoo/wow/api/query/AggregationGroupScope;ILjava/lang/Object;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public static synthetic fun histogram$default (Lme/ahoo/wow/api/query/AggregationQuery$Builder;Lme/ahoo/wow/api/query/QueryField;DLjava/lang/String;Lme/ahoo/wow/api/query/AggregationGroupScope;ILjava/lang/Object;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun last (Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun last (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun last (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun last (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun last (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun last (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public static synthetic fun last$default (Lme/ahoo/wow/api/query/AggregationQuery$Builder;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;ILjava/lang/Object;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public static synthetic fun last$default (Lme/ahoo/wow/api/query/AggregationQuery$Builder;Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;Lme/ahoo/wow/api/query/QueryField;Lme/ahoo/wow/api/query/FilterExpression;ILjava/lang/Object;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun limit (I)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun max (Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun max (Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun max (Lme/ahoo/wow/api/query/AggregationExpression;Ljava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun max (Lme/ahoo/wow/api/query/AggregationExpression;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun max (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun max (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public static synthetic fun max$default (Lme/ahoo/wow/api/query/AggregationQuery$Builder;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;ILjava/lang/Object;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public static synthetic fun max$default (Lme/ahoo/wow/api/query/AggregationQuery$Builder;Lme/ahoo/wow/api/query/AggregationExpression;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;ILjava/lang/Object;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public static synthetic fun max$default (Lme/ahoo/wow/api/query/AggregationQuery$Builder;Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;ILjava/lang/Object;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun median (Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun median (Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun median (Lme/ahoo/wow/api/query/AggregationExpression;Ljava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun median (Lme/ahoo/wow/api/query/AggregationExpression;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun median (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun median (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public static synthetic fun median$default (Lme/ahoo/wow/api/query/AggregationQuery$Builder;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;ILjava/lang/Object;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public static synthetic fun median$default (Lme/ahoo/wow/api/query/AggregationQuery$Builder;Lme/ahoo/wow/api/query/AggregationExpression;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;ILjava/lang/Object;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public static synthetic fun median$default (Lme/ahoo/wow/api/query/AggregationQuery$Builder;Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;ILjava/lang/Object;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun metric (Lme/ahoo/wow/api/query/AggregationMetric;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun metrics (Ljava/util/List;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun min (Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun min (Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun min (Lme/ahoo/wow/api/query/AggregationExpression;Ljava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun min (Lme/ahoo/wow/api/query/AggregationExpression;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun min (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun min (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public static synthetic fun min$default (Lme/ahoo/wow/api/query/AggregationQuery$Builder;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;ILjava/lang/Object;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public static synthetic fun min$default (Lme/ahoo/wow/api/query/AggregationQuery$Builder;Lme/ahoo/wow/api/query/AggregationExpression;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;ILjava/lang/Object;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public static synthetic fun min$default (Lme/ahoo/wow/api/query/AggregationQuery$Builder;Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;ILjava/lang/Object;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun percentile (Ljava/lang/String;DLjava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun percentile (Ljava/lang/String;DLjava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun percentile (Lme/ahoo/wow/api/query/AggregationExpression;DLjava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun percentile (Lme/ahoo/wow/api/query/AggregationExpression;DLjava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun percentile (Lme/ahoo/wow/api/query/QueryField;DLjava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun percentile (Lme/ahoo/wow/api/query/QueryField;DLjava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public static synthetic fun percentile$default (Lme/ahoo/wow/api/query/AggregationQuery$Builder;Ljava/lang/String;DLjava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;ILjava/lang/Object;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public static synthetic fun percentile$default (Lme/ahoo/wow/api/query/AggregationQuery$Builder;Lme/ahoo/wow/api/query/AggregationExpression;DLjava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;ILjava/lang/Object;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public static synthetic fun percentile$default (Lme/ahoo/wow/api/query/AggregationQuery$Builder;Lme/ahoo/wow/api/query/QueryField;DLjava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;ILjava/lang/Object;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun sort (Ljava/util/List;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun sort (Lme/ahoo/wow/api/query/Sort;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun sortAsc (Ljava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun sortDesc (Ljava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun stddev (Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun stddev (Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun stddev (Lme/ahoo/wow/api/query/AggregationExpression;Ljava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun stddev (Lme/ahoo/wow/api/query/AggregationExpression;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun stddev (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun stddev (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public static synthetic fun stddev$default (Lme/ahoo/wow/api/query/AggregationQuery$Builder;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;ILjava/lang/Object;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public static synthetic fun stddev$default (Lme/ahoo/wow/api/query/AggregationQuery$Builder;Lme/ahoo/wow/api/query/AggregationExpression;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;ILjava/lang/Object;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public static synthetic fun stddev$default (Lme/ahoo/wow/api/query/AggregationQuery$Builder;Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;ILjava/lang/Object;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun sum (Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun sum (Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun sum (Lme/ahoo/wow/api/query/AggregationExpression;Ljava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun sum (Lme/ahoo/wow/api/query/AggregationExpression;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun sum (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun sum (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public static synthetic fun sum$default (Lme/ahoo/wow/api/query/AggregationQuery$Builder;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;ILjava/lang/Object;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public static synthetic fun sum$default (Lme/ahoo/wow/api/query/AggregationQuery$Builder;Lme/ahoo/wow/api/query/AggregationExpression;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;ILjava/lang/Object;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public static synthetic fun sum$default (Lme/ahoo/wow/api/query/AggregationQuery$Builder;Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;ILjava/lang/Object;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun terms (Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun terms (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun terms (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/query/AggregationGroupScope;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun terms (Lme/ahoo/wow/api/query/AggregationExpression;Ljava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun terms (Lme/ahoo/wow/api/query/AggregationExpression;Ljava/lang/String;Lme/ahoo/wow/api/query/AggregationGroupScope;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun terms (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun terms (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun terms (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/query/AggregationGroupScope;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public static synthetic fun terms$default (Lme/ahoo/wow/api/query/AggregationQuery$Builder;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/query/AggregationGroupScope;ILjava/lang/Object;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public static synthetic fun terms$default (Lme/ahoo/wow/api/query/AggregationQuery$Builder;Lme/ahoo/wow/api/query/AggregationExpression;Ljava/lang/String;Lme/ahoo/wow/api/query/AggregationGroupScope;ILjava/lang/Object;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public static synthetic fun terms$default (Lme/ahoo/wow/api/query/AggregationQuery$Builder;Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/query/AggregationGroupScope;ILjava/lang/Object;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun variance (Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun variance (Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun variance (Lme/ahoo/wow/api/query/AggregationExpression;Ljava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun variance (Lme/ahoo/wow/api/query/AggregationExpression;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun variance (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public final fun variance (Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public static synthetic fun variance$default (Lme/ahoo/wow/api/query/AggregationQuery$Builder;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;ILjava/lang/Object;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public static synthetic fun variance$default (Lme/ahoo/wow/api/query/AggregationQuery$Builder;Lme/ahoo/wow/api/query/AggregationExpression;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;ILjava/lang/Object;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-	public static synthetic fun variance$default (Lme/ahoo/wow/api/query/AggregationQuery$Builder;Lme/ahoo/wow/api/query/QueryField;Ljava/lang/String;Lme/ahoo/wow/api/query/FilterExpression;ILjava/lang/Object;)Lme/ahoo/wow/api/query/AggregationQuery$Builder;
-}
-
 public final class me/ahoo/wow/api/query/AggregationQuery$Companion {
-	public final fun builder ()Lme/ahoo/wow/api/query/AggregationQuery$Builder;
 	public final fun of (Ljava/util/List;)Lme/ahoo/wow/api/query/AggregationQuery;
 	public final fun of (Lme/ahoo/wow/api/query/FilterExpression;Ljava/util/List;)Lme/ahoo/wow/api/query/AggregationQuery;
 	public final fun of (Lme/ahoo/wow/api/query/FilterExpression;Ljava/util/List;Ljava/util/List;)Lme/ahoo/wow/api/query/AggregationQuery;
@@ -962,23 +771,6 @@ public abstract interface class me/ahoo/wow/api/query/DerivedExpression {
 	public static final field MAX_FRAME I
 	public static final field MAX_SHIFT I
 	public static final field MAX_WINDOWS I
-	public fun add (Lme/ahoo/wow/api/query/DerivedExpression;)Lme/ahoo/wow/api/query/DerivedExpression;
-	public static fun constant (D)Lme/ahoo/wow/api/query/DerivedExpression$Constant;
-	public fun divide (Lme/ahoo/wow/api/query/DerivedExpression;)Lme/ahoo/wow/api/query/DerivedExpression;
-	public fun multiply (Lme/ahoo/wow/api/query/DerivedExpression;)Lme/ahoo/wow/api/query/DerivedExpression;
-	public static fun previous (Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/api/query/DerivedExpression$Previous;
-	public static fun previous (Ljava/lang/String;Ljava/lang/String;I)Lme/ahoo/wow/api/query/DerivedExpression$Previous;
-	public static fun previous (Ljava/lang/String;Ljava/lang/String;ILme/ahoo/wow/api/query/AggregationDateUnit;)Lme/ahoo/wow/api/query/DerivedExpression$Previous;
-	public static fun rank (Ljava/lang/String;)Lme/ahoo/wow/api/query/DerivedExpression$Rank;
-	public static fun rank (Ljava/lang/String;Ljava/util/List;)Lme/ahoo/wow/api/query/DerivedExpression$Rank;
-	public static fun rank (Ljava/lang/String;Ljava/util/List;Lme/ahoo/wow/api/query/Sort$Direction;)Lme/ahoo/wow/api/query/DerivedExpression$Rank;
-	public static fun ref (Ljava/lang/String;)Lme/ahoo/wow/api/query/DerivedExpression$MetricRef;
-	public static fun running (Ljava/lang/String;Lme/ahoo/wow/api/query/Sort;)Lme/ahoo/wow/api/query/DerivedExpression$Running;
-	public static fun running (Ljava/lang/String;Lme/ahoo/wow/api/query/Sort;Ljava/util/List;)Lme/ahoo/wow/api/query/DerivedExpression$Running;
-	public static fun running (Ljava/lang/String;Lme/ahoo/wow/api/query/Sort;Ljava/util/List;Ljava/lang/Integer;)Lme/ahoo/wow/api/query/DerivedExpression$Running;
-	public static fun running (Ljava/lang/String;Lme/ahoo/wow/api/query/Sort;Ljava/util/List;Ljava/lang/Integer;Lme/ahoo/wow/api/query/RunningFunction;)Lme/ahoo/wow/api/query/DerivedExpression$Running;
-	public fun subtract (Lme/ahoo/wow/api/query/DerivedExpression;)Lme/ahoo/wow/api/query/DerivedExpression;
-	public static fun total (Ljava/lang/String;[Ljava/lang/String;)Lme/ahoo/wow/api/query/DerivedExpression$Total;
 }
 
 public final class me/ahoo/wow/api/query/DerivedExpression$Binary : me/ahoo/wow/api/query/DerivedExpression {
@@ -1000,22 +792,6 @@ public final class me/ahoo/wow/api/query/DerivedExpression$Companion {
 	public static final field MAX_FRAME I
 	public static final field MAX_SHIFT I
 	public static final field MAX_WINDOWS I
-	public final fun constant (D)Lme/ahoo/wow/api/query/DerivedExpression$Constant;
-	public final fun previous (Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/api/query/DerivedExpression$Previous;
-	public final fun previous (Ljava/lang/String;Ljava/lang/String;I)Lme/ahoo/wow/api/query/DerivedExpression$Previous;
-	public final fun previous (Ljava/lang/String;Ljava/lang/String;ILme/ahoo/wow/api/query/AggregationDateUnit;)Lme/ahoo/wow/api/query/DerivedExpression$Previous;
-	public static synthetic fun previous$default (Lme/ahoo/wow/api/query/DerivedExpression$Companion;Ljava/lang/String;Ljava/lang/String;ILme/ahoo/wow/api/query/AggregationDateUnit;ILjava/lang/Object;)Lme/ahoo/wow/api/query/DerivedExpression$Previous;
-	public final fun rank (Ljava/lang/String;)Lme/ahoo/wow/api/query/DerivedExpression$Rank;
-	public final fun rank (Ljava/lang/String;Ljava/util/List;)Lme/ahoo/wow/api/query/DerivedExpression$Rank;
-	public final fun rank (Ljava/lang/String;Ljava/util/List;Lme/ahoo/wow/api/query/Sort$Direction;)Lme/ahoo/wow/api/query/DerivedExpression$Rank;
-	public static synthetic fun rank$default (Lme/ahoo/wow/api/query/DerivedExpression$Companion;Ljava/lang/String;Ljava/util/List;Lme/ahoo/wow/api/query/Sort$Direction;ILjava/lang/Object;)Lme/ahoo/wow/api/query/DerivedExpression$Rank;
-	public final fun ref (Ljava/lang/String;)Lme/ahoo/wow/api/query/DerivedExpression$MetricRef;
-	public final fun running (Ljava/lang/String;Lme/ahoo/wow/api/query/Sort;)Lme/ahoo/wow/api/query/DerivedExpression$Running;
-	public final fun running (Ljava/lang/String;Lme/ahoo/wow/api/query/Sort;Ljava/util/List;)Lme/ahoo/wow/api/query/DerivedExpression$Running;
-	public final fun running (Ljava/lang/String;Lme/ahoo/wow/api/query/Sort;Ljava/util/List;Ljava/lang/Integer;)Lme/ahoo/wow/api/query/DerivedExpression$Running;
-	public final fun running (Ljava/lang/String;Lme/ahoo/wow/api/query/Sort;Ljava/util/List;Ljava/lang/Integer;Lme/ahoo/wow/api/query/RunningFunction;)Lme/ahoo/wow/api/query/DerivedExpression$Running;
-	public static synthetic fun running$default (Lme/ahoo/wow/api/query/DerivedExpression$Companion;Ljava/lang/String;Lme/ahoo/wow/api/query/Sort;Ljava/util/List;Ljava/lang/Integer;Lme/ahoo/wow/api/query/RunningFunction;ILjava/lang/Object;)Lme/ahoo/wow/api/query/DerivedExpression$Running;
-	public final fun total (Ljava/lang/String;[Ljava/lang/String;)Lme/ahoo/wow/api/query/DerivedExpression$Total;
 }
 
 public final class me/ahoo/wow/api/query/DerivedExpression$Constant : me/ahoo/wow/api/query/DerivedExpression {
@@ -1360,37 +1136,8 @@ public final class me/ahoo/wow/api/query/GreaterThanOrEqualFilter$Companion {
 }
 
 public abstract interface class me/ahoo/wow/api/query/HavingExpression {
-	public static final field Companion Lme/ahoo/wow/api/query/HavingExpression$Companion;
 	public fun and (Lme/ahoo/wow/api/query/HavingExpression;)Lme/ahoo/wow/api/query/HavingExpression;
-	public static fun and ([Lme/ahoo/wow/api/query/HavingExpression;)Lme/ahoo/wow/api/query/HavingExpression$And;
-	public static fun between (Ljava/lang/String;DD)Lme/ahoo/wow/api/query/HavingExpression$Between;
-	public static fun between (Ljava/lang/String;JJ)Lme/ahoo/wow/api/query/HavingExpression$Between;
-	public static fun between (Ljava/lang/String;Ljava/math/BigDecimal;Ljava/math/BigDecimal;)Lme/ahoo/wow/api/query/HavingExpression$Between;
-	public static fun eq (Ljava/lang/String;D)Lme/ahoo/wow/api/query/HavingExpression$Condition;
-	public static fun eq (Ljava/lang/String;J)Lme/ahoo/wow/api/query/HavingExpression$Condition;
-	public static fun eq (Ljava/lang/String;Ljava/math/BigDecimal;)Lme/ahoo/wow/api/query/HavingExpression$Condition;
-	public static fun gt (Ljava/lang/String;D)Lme/ahoo/wow/api/query/HavingExpression$Condition;
-	public static fun gt (Ljava/lang/String;J)Lme/ahoo/wow/api/query/HavingExpression$Condition;
-	public static fun gt (Ljava/lang/String;Ljava/math/BigDecimal;)Lme/ahoo/wow/api/query/HavingExpression$Condition;
-	public static fun gte (Ljava/lang/String;D)Lme/ahoo/wow/api/query/HavingExpression$Condition;
-	public static fun gte (Ljava/lang/String;J)Lme/ahoo/wow/api/query/HavingExpression$Condition;
-	public static fun gte (Ljava/lang/String;Ljava/math/BigDecimal;)Lme/ahoo/wow/api/query/HavingExpression$Condition;
-	public static fun isIn (Ljava/lang/String;[D)Lme/ahoo/wow/api/query/HavingExpression$In;
-	public static fun isIn (Ljava/lang/String;[J)Lme/ahoo/wow/api/query/HavingExpression$In;
-	public static fun isIn (Ljava/lang/String;[Ljava/math/BigDecimal;)Lme/ahoo/wow/api/query/HavingExpression$In;
-	public static fun isNotNull (Ljava/lang/String;)Lme/ahoo/wow/api/query/HavingExpression$IsNull;
-	public static fun isNull (Ljava/lang/String;)Lme/ahoo/wow/api/query/HavingExpression$IsNull;
-	public static fun lt (Ljava/lang/String;D)Lme/ahoo/wow/api/query/HavingExpression$Condition;
-	public static fun lt (Ljava/lang/String;J)Lme/ahoo/wow/api/query/HavingExpression$Condition;
-	public static fun lt (Ljava/lang/String;Ljava/math/BigDecimal;)Lme/ahoo/wow/api/query/HavingExpression$Condition;
-	public static fun lte (Ljava/lang/String;D)Lme/ahoo/wow/api/query/HavingExpression$Condition;
-	public static fun lte (Ljava/lang/String;J)Lme/ahoo/wow/api/query/HavingExpression$Condition;
-	public static fun lte (Ljava/lang/String;Ljava/math/BigDecimal;)Lme/ahoo/wow/api/query/HavingExpression$Condition;
-	public static fun ne (Ljava/lang/String;D)Lme/ahoo/wow/api/query/HavingExpression$Condition;
-	public static fun ne (Ljava/lang/String;J)Lme/ahoo/wow/api/query/HavingExpression$Condition;
-	public static fun ne (Ljava/lang/String;Ljava/math/BigDecimal;)Lme/ahoo/wow/api/query/HavingExpression$Condition;
 	public fun or (Lme/ahoo/wow/api/query/HavingExpression;)Lme/ahoo/wow/api/query/HavingExpression;
-	public static fun or ([Lme/ahoo/wow/api/query/HavingExpression;)Lme/ahoo/wow/api/query/HavingExpression$Or;
 }
 
 public final class me/ahoo/wow/api/query/HavingExpression$And : me/ahoo/wow/api/query/HavingExpression {
@@ -1423,37 +1170,6 @@ public final class me/ahoo/wow/api/query/HavingExpression$Between$Companion {
 	public final fun of (Ljava/lang/String;DD)Lme/ahoo/wow/api/query/HavingExpression$Between;
 	public final fun of (Ljava/lang/String;JJ)Lme/ahoo/wow/api/query/HavingExpression$Between;
 	public final fun of (Ljava/lang/String;Ljava/math/BigDecimal;Ljava/math/BigDecimal;)Lme/ahoo/wow/api/query/HavingExpression$Between;
-}
-
-public final class me/ahoo/wow/api/query/HavingExpression$Companion {
-	public final fun and ([Lme/ahoo/wow/api/query/HavingExpression;)Lme/ahoo/wow/api/query/HavingExpression$And;
-	public final fun between (Ljava/lang/String;DD)Lme/ahoo/wow/api/query/HavingExpression$Between;
-	public final fun between (Ljava/lang/String;JJ)Lme/ahoo/wow/api/query/HavingExpression$Between;
-	public final fun between (Ljava/lang/String;Ljava/math/BigDecimal;Ljava/math/BigDecimal;)Lme/ahoo/wow/api/query/HavingExpression$Between;
-	public final fun eq (Ljava/lang/String;D)Lme/ahoo/wow/api/query/HavingExpression$Condition;
-	public final fun eq (Ljava/lang/String;J)Lme/ahoo/wow/api/query/HavingExpression$Condition;
-	public final fun eq (Ljava/lang/String;Ljava/math/BigDecimal;)Lme/ahoo/wow/api/query/HavingExpression$Condition;
-	public final fun gt (Ljava/lang/String;D)Lme/ahoo/wow/api/query/HavingExpression$Condition;
-	public final fun gt (Ljava/lang/String;J)Lme/ahoo/wow/api/query/HavingExpression$Condition;
-	public final fun gt (Ljava/lang/String;Ljava/math/BigDecimal;)Lme/ahoo/wow/api/query/HavingExpression$Condition;
-	public final fun gte (Ljava/lang/String;D)Lme/ahoo/wow/api/query/HavingExpression$Condition;
-	public final fun gte (Ljava/lang/String;J)Lme/ahoo/wow/api/query/HavingExpression$Condition;
-	public final fun gte (Ljava/lang/String;Ljava/math/BigDecimal;)Lme/ahoo/wow/api/query/HavingExpression$Condition;
-	public final fun isIn (Ljava/lang/String;[D)Lme/ahoo/wow/api/query/HavingExpression$In;
-	public final fun isIn (Ljava/lang/String;[J)Lme/ahoo/wow/api/query/HavingExpression$In;
-	public final fun isIn (Ljava/lang/String;[Ljava/math/BigDecimal;)Lme/ahoo/wow/api/query/HavingExpression$In;
-	public final fun isNotNull (Ljava/lang/String;)Lme/ahoo/wow/api/query/HavingExpression$IsNull;
-	public final fun isNull (Ljava/lang/String;)Lme/ahoo/wow/api/query/HavingExpression$IsNull;
-	public final fun lt (Ljava/lang/String;D)Lme/ahoo/wow/api/query/HavingExpression$Condition;
-	public final fun lt (Ljava/lang/String;J)Lme/ahoo/wow/api/query/HavingExpression$Condition;
-	public final fun lt (Ljava/lang/String;Ljava/math/BigDecimal;)Lme/ahoo/wow/api/query/HavingExpression$Condition;
-	public final fun lte (Ljava/lang/String;D)Lme/ahoo/wow/api/query/HavingExpression$Condition;
-	public final fun lte (Ljava/lang/String;J)Lme/ahoo/wow/api/query/HavingExpression$Condition;
-	public final fun lte (Ljava/lang/String;Ljava/math/BigDecimal;)Lme/ahoo/wow/api/query/HavingExpression$Condition;
-	public final fun ne (Ljava/lang/String;D)Lme/ahoo/wow/api/query/HavingExpression$Condition;
-	public final fun ne (Ljava/lang/String;J)Lme/ahoo/wow/api/query/HavingExpression$Condition;
-	public final fun ne (Ljava/lang/String;Ljava/math/BigDecimal;)Lme/ahoo/wow/api/query/HavingExpression$Condition;
-	public final fun or ([Lme/ahoo/wow/api/query/HavingExpression;)Lme/ahoo/wow/api/query/HavingExpression$Or;
 }
 
 public final class me/ahoo/wow/api/query/HavingExpression$Condition : me/ahoo/wow/api/query/HavingExpression {

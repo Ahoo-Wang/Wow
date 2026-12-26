@@ -215,10 +215,11 @@ class DatasetPolicyValidationTest {
 
     @Test
     fun `enforceKAnonymity reuses unfiltered Count, handles collisions and ungrouped queries, and rejects MAX_METRICS overflow`() {
+        val gtZero = HavingExpression.Condition.of("_k_count", ComparisonOperator.GT, 0L)
         val existingQuery = AggregationQuery(
             groupBy = listOf(AggregationGroup.Terms.of(QueryField("channel"), "ch")),
             metrics = listOf(AggregationMetric.Count("_k_count")),
-            having = HavingExpression.gt("_k_count", 0L),
+            having = gtZero,
         )
         val reusedPlan = enforceKAnonymity(existingQuery, 3) { true }
         reusedPlan.countAlias.assert().isEqualTo("_k_count")
@@ -229,14 +230,14 @@ class DatasetPolicyValidationTest {
         val anded = AggregationQuery(
             groupBy = existingQuery.groupBy,
             metrics = existingQuery.metrics,
-            having = HavingExpression.and(HavingExpression.gt("_k_count", 0L), HavingExpression.lt("_k_count", 9L)),
+            having = gtZero and HavingExpression.Condition.of("_k_count", ComparisonOperator.LT, 9L),
         )
         (enforceKAnonymity(anded, 3) { true }.query.having as HavingExpression.And).operands.assert().hasSize(3)
 
         val filteredCountQuery = AggregationQuery(
             groupBy = listOf(AggregationGroup.Terms.of(QueryField("channel"), "ch")),
             metrics = listOf(AggregationMetric.Count("_k_count", EqualFilter(QueryField("region"), "east"))),
-            having = HavingExpression.gt("_k_count", 0L),
+            having = gtZero,
         )
         val addedPlan = enforceKAnonymity(filteredCountQuery, 3) { true }
         addedPlan.countAlias.assert().isEqualTo("_k_count_1")

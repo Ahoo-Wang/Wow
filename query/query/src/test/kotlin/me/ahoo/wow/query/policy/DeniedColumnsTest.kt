@@ -19,6 +19,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.AggregationExpression
+import me.ahoo.wow.api.query.AggregationExpressionOperator
 import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
@@ -123,8 +124,14 @@ class DeniedColumnsTest {
             filter,
         )
 
-    private fun derived(alias: String, metric: String) =
-        AggregationMetric.Derived(alias, DerivedExpression.MetricRef(metric).add(DerivedExpression.MetricRef(metric)))
+    private fun derived(alias: String, metric: String) = AggregationMetric.Derived(
+        alias,
+        DerivedExpression.Binary(
+            AggregationExpressionOperator.ADD,
+            DerivedExpression.MetricRef(metric),
+            DerivedExpression.MetricRef(metric),
+        ),
+    )
 
     private fun gateway(dataset: QueryDataset, vararg denied: String): DatasetQueryGateway =
         QueryEngine.Builder(Manifest())

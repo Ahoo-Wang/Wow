@@ -2,7 +2,6 @@
   "limit": 600,
   "baselines": {
     "api/manifest/src/main/kotlin/me/ahoo/wow/manifest/ManifestTree.kt": 646,
-    "api/query-api/src/main/kotlin/me/ahoo/wow/api/query/AggregationQuery.kt": 723,
     "backends/mongo/src/main/kotlin/me/ahoo/wow/mongo/log/MongoEventLog.kt": 699,
     "backends/mongo/src/main/kotlin/me/ahoo/wow/mongo/log/MongoLogPlaceholders.kt": 630,
     "backends/mongo/src/main/kotlin/me/ahoo/wow/mongo/timer/MongoTimerStore.kt": 790,

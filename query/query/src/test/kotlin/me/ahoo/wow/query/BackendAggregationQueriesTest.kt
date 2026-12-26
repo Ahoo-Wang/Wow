@@ -142,8 +142,12 @@ internal class BackendAggregationQueriesTest : BackendQueriesFixtures() {
             )
             val default = AggregationQuery.DEFAULT_LIMIT
             fun groups(count: Int) = (1..count).map { group("n${1000 + it}", it.toLong()) }.asFlow()
-            fun sorted(by: String, limit: Int? = null) = AggregationQuery.builder().terms("name", "name").count("count")
-                .sortDesc(by).apply { limit?.let(::limit) }.build()
+            fun sorted(by: String, limit: Int? = null) = AggregationQuery(
+                groupBy = listOf(AggregationGroup.Terms(QueryField("name"), "name")),
+                metrics = listOf(AggregationMetric.Count("count")),
+                sort = listOf(Sort(QueryField(by), Sort.Direction.DESC)),
+                limit = limit,
+            )
             listOf(
                 Triple("name", native, GroupWindow.First(default + 1)),
                 Triple("count", native, GroupWindow.First(default + 1)),
@@ -186,8 +190,12 @@ internal class BackendAggregationQueriesTest : BackendQueriesFixtures() {
                 ),
             )
             fun groups(count: Int) = (1..count).map { group("n${100 + it}", it.toLong()) }.asFlow()
-            fun sorted(by: String, limit: Int? = null) = AggregationQuery.builder().terms("name", "name").count("count")
-                .sortDesc(by).apply { limit?.let(::limit) }.build()
+            fun sorted(by: String, limit: Int? = null) = AggregationQuery(
+                groupBy = listOf(AggregationGroup.Terms(QueryField("name"), "name")),
+                metrics = listOf(AggregationMetric.Count("count")),
+                sort = listOf(Sort(QueryField(by), Sort.Direction.DESC)),
+                limit = limit,
+            )
 
             listOf(
                 Triple("name", native, GroupWindow.First(cap + 1)),
@@ -237,8 +245,12 @@ internal class BackendAggregationQueriesTest : BackendQueriesFixtures() {
             val httpPolicy = QueryEntryPolicy(http = tight)
             val httpCaller = QueryCaller.of(null, QueryEntry.HTTP)
             fun groups(count: Int) = (1..count).map { group("n${100 + it}", it.toLong()) }.asFlow()
-            fun sorted(limit: Int? = null) = AggregationQuery.builder().terms("name", "name").count("count")
-                .sortDesc("name").apply { limit?.let(::limit) }.build()
+            fun sorted(limit: Int? = null) = AggregationQuery(
+                groupBy = listOf(AggregationGroup.Terms(QueryField("name"), "name")),
+                metrics = listOf(AggregationMetric.Count("count")),
+                sort = listOf(Sort(QueryField("name"), Sort.Direction.DESC)),
+                limit = limit,
+            )
 
             val httpSchema = boundSchemaFixture(
                 objectFixture(

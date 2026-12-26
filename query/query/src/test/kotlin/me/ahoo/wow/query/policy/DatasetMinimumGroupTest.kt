@@ -20,10 +20,12 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.AggregationDateUnit
 import me.ahoo.wow.api.query.AggregationExpression
+import me.ahoo.wow.api.query.AggregationExpressionOperator
 import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.AggregationGroup
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
+import me.ahoo.wow.api.query.ComparisonOperator
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.CountResult
 import me.ahoo.wow.api.query.DerivedExpression
@@ -85,10 +87,25 @@ class DatasetMinimumGroupTest {
             temporalEpoch()
         }
         metric(SemanticMetricDescriptor.of("amount", amount))
-        metric(SemanticMetricDescriptor.of("doubled", derived(MetricRef("amount").multiply(Constant(2.0)))))
-        metric(SemanticMetricDescriptor.of("share", derived(MetricRef("amount").divide(Total("amount")), "share")))
+        val doubledExpr = DerivedExpression.Binary(
+            AggregationExpressionOperator.MULTIPLY,
+            MetricRef("amount"),
+            Constant(2.0),
+        )
+        val shareExpr = DerivedExpression.Binary(
+            AggregationExpressionOperator.DIVIDE,
+            MetricRef("amount"),
+            Total("amount"),
+        )
+        val percentExpr = DerivedExpression.Binary(
+            AggregationExpressionOperator.MULTIPLY,
+            MetricRef("share"),
+            Constant(100.0),
+        )
+        metric(SemanticMetricDescriptor.of("doubled", derived(doubledExpr)))
+        metric(SemanticMetricDescriptor.of("share", derived(shareExpr, "share")))
         // Computed from a metric that has a window, so from the window too.
-        metric(SemanticMetricDescriptor.of("percent", derived(MetricRef("share").multiply(Constant(100.0)), "percent")))
+        metric(SemanticMetricDescriptor.of("percent", derived(percentExpr, "percent")))
     }
 
     private fun derived(expression: DerivedExpression, alias: String = "derived") =
@@ -131,7 +148,15 @@ class DatasetMinimumGroupTest {
             Total("amount"),
             Running("amount", byDay),
             Rank("amount"),
-            MetricRef("amount").subtract(Constant(1.0).multiply(Previous("amount", along = "day"))),
+            DerivedExpression.Binary(
+                AggregationExpressionOperator.SUBTRACT,
+                MetricRef("amount"),
+                DerivedExpression.Binary(
+                    AggregationExpressionOperator.MULTIPLY,
+                    Constant(1.0),
+                    Previous("amount", along = "day"),
+                ),
+            ),
         )
         windows.forEach { window ->
             val refused = assertThrows<ReadDeniedException>(window.toString()) {
@@ -144,7 +169,12 @@ class DatasetMinimumGroupTest {
             }
         }
         // What is computed from the row's own metrics holds no other group's.
-        gateway(minGroupCount = 2).aggregate(query(MetricRef("amount").multiply(Constant(2.0))), ann).toList()
+        val doubled = DerivedExpression.Binary(
+            AggregationExpressionOperator.MULTIPLY,
+            MetricRef("amount"),
+            Constant(2.0),
+        )
+        gateway(minGroupCount = 2).aggregate(query(doubled), ann).toList()
             .map { it["derived"].asInt() }.assert().containsExactly(40)
     }
 
@@ -243,7 +273,12 @@ class DatasetMinimumGroupTest {
     fun `a group where a metric's input holds a value on fewer records than the minimum is hidden`(): Unit = runTest {
         // The second day holds two records, one with a discount: its sum, or a value computed from it, is that one's.
         val discount = AggregationExpression.Field(QueryField("discount"))
-        listOf(discount, AggregationExpression.Field(QueryField("amount")).add(discount)).forEach { input ->
+        val amountPlusDiscount = AggregationExpression.Binary(
+            AggregationExpressionOperator.ADD,
+            AggregationExpression.Field(QueryField("amount")),
+            discount,
+        )
+        listOf(discount, amountPlusDiscount).forEach { input ->
             val sum = AggregationMetric.Numeric(AggregationFunction.SUM, input, "discount")
             val query = AggregationQuery(groupBy = listOf(day), metrics = listOf(sum), sort = listOf(byDay))
             gateway(minGroupCount = 2).aggregate(query, ann).toList().assert().describedAs("$input").isEmpty()
@@ -413,8 +448,12 @@ class DatasetMinimumGroupTest {
             }
 
             fun nestedOr(depth: Int): HavingExpression {
-                var current: HavingExpression = HavingExpression.gte("amount", 0.0)
-                repeat(depth - 1) { current = HavingExpression.or(current, HavingExpression.gte("amount", 0.0)) }
+                var current: HavingExpression = HavingExpression.Condition.of("amount", ComparisonOperator.GTE, 0.0)
+                repeat(depth - 1) {
+                    current = HavingExpression.Or.of(
+                        listOf(current, HavingExpression.Condition.of("amount", ComparisonOperator.GTE, 0.0)),
+                    )
+                }
                 return current
             }
             restricted.aggregate(
