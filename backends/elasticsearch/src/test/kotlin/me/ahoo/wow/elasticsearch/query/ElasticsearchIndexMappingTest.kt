@@ -323,19 +323,20 @@ class ElasticsearchIndexMappingTest {
         val first = ElasticsearchIndexMapping.from(
             "a",
             jacksonMapping(
-                """{"_meta":{"wow_index":"snapshot","wow_format":1,"custom":"keep","wow_rewrite":["state.a","state.a",42]},"properties":{"x":{"type":"keyword"}}}""",
+                """{"_meta":{"wow_index":"snapshot","wow_format":1,"custom":"keep","wow_rewrite":{"fields":["state.a","state.a",42]}},"properties":{"x":{"type":"keyword"}}}""",
             ),
         )
         val second = ElasticsearchIndexMapping.from(
             "b",
             jacksonMapping(
-                """{"_meta":{"wow_index":"snapshot","wow_format":1,"wow_rewrite":["state.b"]},"properties":{"x":{"type":"keyword"}}}""",
+                """{"_meta":{"wow_index":"snapshot","wow_format":1,"wow_rewrite":{"fields":["state.b"],"covers":["state.b"],"task":"node:1"}},"properties":{"x":{"type":"keyword"}}}""",
             ),
         )
+        // The array of fields a 10.0 release candidate wrote is no record: nothing it owed is carried over.
         val invalidRewrite = ElasticsearchIndexMapping.from(
             "c",
             jacksonMapping(
-                """{"_meta":{"wow_index":"snapshot","wow_format":1,"wow_rewrite":"not-an-array"},"properties":{"x":{"type":"keyword"}}}"""
+                """{"_meta":{"wow_index":"snapshot","wow_format":1,"wow_rewrite":["state.c"]},"properties":{"x":{"type":"keyword"}}}"""
             ),
         )
         first.owedRewrites.assert().containsExactly("state.a")
@@ -343,6 +344,8 @@ class ElasticsearchIndexMappingTest {
 
         val merged = ElasticsearchIndexMapping.common("alias", mapOf("a" to first, "b" to second))
         merged.owedRewrites.assert().containsExactly("state.a", "state.b")
+        merged.rewriteMeta.assert()
+            .isEqualTo(RewriteMeta(listOf("state.a", "state.b"), covers = listOf("state.b"), task = "node:1"))
         merged.meta["wow_index"]?.stringValue().assert().isEqualTo("snapshot")
         merged.meta["wow_format"]?.intValue().assert().isEqualTo(1)
 
@@ -350,13 +353,16 @@ class ElasticsearchIndexMappingTest {
         noDebt.owedRewrites.assert().isEmpty()
         noDebt.meta.containsKey("wow_rewrite").assert().isFalse()
 
-        val withDebt = ElasticsearchIndexMapping.metaWithRewrites(first.meta, listOf("state.a", "state.b", "state.a"))
+        val withDebt = ElasticsearchIndexMapping.metaWithRewrite(
+            first.meta,
+            RewriteMeta(listOf("state.a", "state.b", "state.a")),
+        )
         withDebt["wow_index"]?.stringValue().assert().isEqualTo("snapshot")
         withDebt["wow_format"]?.intValue().assert().isEqualTo(1)
         withDebt["custom"]?.stringValue().assert().isEqualTo("keep")
-        withDebt["wow_rewrite"]?.toList()?.map { it.stringValue() }.assert().containsExactly("state.a", "state.b")
+        withDebt["wow_rewrite"]?.toString().assert().isEqualTo("""{"fields":["state.a","state.b"]}""")
 
-        val cleared = ElasticsearchIndexMapping.metaWithRewrites(first.meta, emptyList())
+        val cleared = ElasticsearchIndexMapping.metaWithRewrite(first.meta, null)
         cleared["wow_index"]?.stringValue().assert().isEqualTo("snapshot")
         cleared["wow_format"]?.intValue().assert().isEqualTo(1)
         cleared["custom"]?.stringValue().assert().isEqualTo("keep")

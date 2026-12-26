@@ -95,6 +95,7 @@ internal class FakeMappingStore(
 ) {
     private var stored: ObjectNode? = WowJson.mapper.readTree(initialJson) as ObjectNode
     private val putsCounter = AtomicInteger()
+    private val fieldPutsCounter = AtomicInteger()
 
     /** The index's `index.mapping.total_fields.limit`, or null where it declares none. */
     @Volatile
@@ -102,6 +103,9 @@ internal class FakeMappingStore(
 
     /** The mapping requests sent, those refused among them. */
     val putCount: Int get() = putsCounter.get()
+
+    /** Those of [putCount] that map fields: the others set `_meta` alone, the record of a rewrite. */
+    val fieldPutCount: Int get() = fieldPutsCounter.get()
 
     @Synchronized
     fun delete() {
@@ -114,9 +118,18 @@ internal class FakeMappingStore(
     @Synchronized
     fun meta(): JsonNode = checkNotNull(stored)["_meta"]
 
+    /** What the index records of the rewrite it owes, as a node reads it. */
+    fun rewrite(): RewriteMeta? = RewriteMeta.read(meta()[ElasticsearchIndices.META_REWRITE])
+
+    fun owedRewrites(): List<String> = rewrite()?.fields.orEmpty()
+
+    /** Records [rewrite] as another node does, in place of what stands: unseen by the hooks of [client]. */
     @Synchronized
-    fun owedRewrites(): List<String> =
-        meta()[ElasticsearchIndices.META_REWRITE]?.toList()?.map { it.stringValue() }.orEmpty()
+    fun record(rewrite: RewriteMeta?) {
+        val root = checkNotNull(stored)
+        val existing = root["_meta"]?.properties()?.associate { it.key to it.value }.orEmpty()
+        root.set("_meta", ElasticsearchIndexMapping.metaWithRewrite(existing, rewrite))
+    }
 
     /** Puts [body] as another node does: unseen by the hooks of [client]. */
     @Synchronized
@@ -182,6 +195,7 @@ internal class FakeMappingStore(
         every { indices.putMapping(any<PutMappingRequest>()) } answers {
             val body = WowJson.mapper.readTree(JsonpUtils.toJsonString(firstArg<PutMappingRequest>(), JSONP_MAPPER))
             putsCounter.incrementAndGet()
+            if (body.has("properties")) fieldPutsCounter.incrementAndGet()
             val refusal = refuse(body)
             if (refusal != null) {
                 CompletableFuture.failedFuture(refusal)

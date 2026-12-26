@@ -57,6 +57,14 @@
 - 守住：`SnapshotFilterCases` `ElasticsearchScheduleBindingsTest` `ElasticsearchScheduleStorageAndQueryTest`
 - 来历：#10752、#10753
 
+### 一个索引的重写只跑一个任务，节点靠 `_meta` 里的认领分工
+
+滚动发布时每个节点都加载新 schema，各跑一遍重写，限速就按节点数翻倍。所以欠的字段、这次管哪些（`covers`）与任务都记在索引的 `_meta`，谁都能跟踪和了结。启动前先写认领，等 2 秒还在才启动；三分钟没变的认领由别的节点接手，分页续跑的每分钟更新一次。`_meta` 只能整个替换，写入耽搁过久仍可能多跑一个任务：只费时，不丢数据。
+
+- 没取：各节点只记在内存里，重启就忘，也各跑各的；另建锁索引做比较写入，多一样要授权、要清理的东西
+- 守住：`ElasticsearchRewriteCoordinationTest` `ElasticsearchRewriteCoordinationIntegrationTest`
+- 来历：#8958、#10755
+
 ### 查询给写入让路：超出上限先短排，再拒绝
 
 查询常和追加共用一个连接池。不限的话，慢查询与流式查询占满连接，命令就拿不到连接。所以每个存储限定同时跑几个查询，共用的池默认只给四分之一。但一个页面会同时发出一批查询，这不算过载：超出的先排队（`wow.query.max-wait`，默认 200 毫秒），队满或等不到才答 `wow.query.busy`（429）。数据集查询另有固定的上限（`wow.query.dataset.max-concurrent`，默认 8），免得拖住往同一个数仓写的 Sink。

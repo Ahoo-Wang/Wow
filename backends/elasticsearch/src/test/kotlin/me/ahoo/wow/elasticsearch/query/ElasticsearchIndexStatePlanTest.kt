@@ -54,7 +54,7 @@ class ElasticsearchIndexStatePlanTest {
     ): ElasticsearchIndexMapping = ElasticsearchIndexMapping.from(
         "orders",
         typeMappingOf(
-            """{"_meta":{"wow_index":"snapshot","wow_format":1,"wow_rewrite":[$owed]},"properties":{""" +
+            """{"_meta":{"wow_index":"snapshot","wow_format":1,"wow_rewrite":{"fields":[$owed]}},"properties":{""" +
                 """"state":{"type":"object","dynamic":false,"properties":{$stateFields}},""" +
                 """"access":{"type":"object","properties":{$accessFields}},""" +
                 """"access_present":{"type":"object","properties":{$markers}}}}""",

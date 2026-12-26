@@ -87,7 +87,19 @@ class ElasticsearchMappingRewriteTest {
         ElasticsearchPayload.Root(SnapshotFields.STATE),
         rewriteRate = -1,
         timeSource = time,
+        rewritePause = {},
     )
+
+    /** What the index records once it satisfies [until]: a rewrite starts apart from the load that owes it. */
+    private suspend fun recorded(until: (RewriteMeta?) -> Boolean): RewriteMeta? {
+        val resolver = ElasticsearchIndexMappingResolver(ElasticsearchFixture.client)
+        repeat(MAX_LOOKS) {
+            val record = resolver.refresh(index).rewriteMeta
+            if (until(record)) return record
+            delay(LOOK_PAUSE)
+        }
+        error("The rewrite record of [$index] did not come to what the row waits for.")
+    }
 
     /** An index whose `state` is not mapped dynamically, refreshed only when asked: A refreshed, B written after. */
     private fun twoDocuments() {
@@ -187,7 +199,7 @@ class ElasticsearchMappingRewriteTest {
         // The cluster applies the mapping; its answer is lost, as to a response timeout.
         every { indices.putMapping(any<PutMappingRequest>()) } answers {
             callOriginal().thenCompose { CompletableFuture.failedFuture(IOException("response timeout")) }
-        }
+        } andThenAnswer { callOriginal() }
         val mappings = mappings(client)
 
         runCatching { mappings.manage(index, schema) }.exceptionOrNull().assert().isNotNull()
@@ -235,7 +247,7 @@ class ElasticsearchMappingRewriteTest {
             PutMappingRequest.of {
                 it.index(index).withJson(
                     StringReader(
-                        """{"_meta":{"wow_index":"snapshot","wow_format":1,"wow_rewrite":["state.name"]},""" +
+                        """{"_meta":{"wow_index":"snapshot","wow_format":1,"wow_rewrite":{"fields":["state.name"]}},""" +
                             """"properties":{"state":{"properties":{"name":{"type":"keyword"}}}}}""",
                     ),
                 )
@@ -294,6 +306,8 @@ class ElasticsearchMappingRewriteTest {
         val node1 = mappings(failingClient)
         node1.manage(index, schema).created.assert().containsExactly("state.name")
         node1.owes(index).assert().isTrue()
+        // It stopped between its claim on the run and the run's start: the claim is all it leaves.
+        recorded { it?.claim != null }?.covers.assert().isEqualTo(listOf("state.name"))
         found("A").assert().isEqualTo(0L)
         found("B").assert().isEqualTo(0L)
 
@@ -306,7 +320,8 @@ class ElasticsearchMappingRewriteTest {
         )
         ElasticsearchIndexMapping.from(index, duringDebt).owedRewrites.assert().containsExactly("state.name")
 
-        // Node 2 starts fresh: state.name is already mapped (plan.created empty), yet it resumes the rewrite from _meta.
+        // Node 2 starts fresh: state.name is already mapped (plan.created empty), yet it resumes the rewrite from _meta,
+        // once it saw the claim of node 1 unchanged for three minutes.
         val node2 = mappings(client)
         node2.manage(index, schema).created.assert().isEmpty()
         node2.owes(index).assert().isTrue()
@@ -352,6 +367,7 @@ class ElasticsearchMappingRewriteTest {
         val jobA = launch(Dispatchers.Default) { nodeA.manage(index, schema) }
         aPutInFlight.await()
         nodeB.manage(index, schemaOther).created.assert().containsExactly("state.other")
+        recorded { it?.claim != null }?.covers.assert().isEqualTo(listOf("state.other"))
         releaseA.countDown()
         jobA.join()
 
@@ -365,18 +381,12 @@ class ElasticsearchMappingRewriteTest {
         ElasticsearchIndexMapping.from(index, afterRace).owedRewrites.assert()
             .containsExactlyInAnyOrder("state.name", "state.other")
 
-        // Node A finishes its rewrite and clears state.name, leaving state.other for a restarting peer.
+        // Node A's one run covers all the index owes, node B's field too: nothing is left for a restarting peer.
         nodeA.followed()
-        ElasticsearchIndexMapping.from(index, checkNotNull(indices.mapping(index))).owedRewrites.assert()
-            .containsExactly("state.other")
-
-        // Node C loads schemaOther: resumes and finishes state.other, clearing _meta.wow_rewrite completely.
+        ElasticsearchIndexMapping.from(index, checkNotNull(indices.mapping(index))).owedRewrites.assert().isEmpty()
         val nodeC = mappings(client)
         nodeC.manage(index, schemaOther).created.assert().isEmpty()
-        nodeC.owes(index).assert().isTrue()
-        nodeC.followed()
-
-        ElasticsearchIndexMapping.from(index, checkNotNull(indices.mapping(index))).owedRewrites.assert().isEmpty()
+        nodeC.owes(index).assert().isFalse()
         found("A").assert().isEqualTo(1L)
         found("B").assert().isEqualTo(1L)
         found("state.other", "X").assert().isEqualTo(1L)

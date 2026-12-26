@@ -20,6 +20,9 @@ import ch.qos.logback.core.read.ListAppender
 import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
 import co.elastic.clients.elasticsearch._types.ElasticsearchException
 import co.elastic.clients.elasticsearch._types.mapping.Property
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.elasticsearch.ElasticsearchIndices
@@ -71,12 +74,14 @@ class ElasticsearchIndexStateCoordinatorTest {
         concrete = ElasticsearchIndices.concreteOf(INDEX),
     )
 
-    /** One node's mappings of the snapshot index's two payloads. */
+    /** One node's mappings of the snapshot index's two payloads; the rewrites they owe start before a load returns. */
     private fun node(client: ElasticsearchAsyncClient): ElasticsearchStateMappings = ElasticsearchStateMappings(
         client,
         ElasticsearchIndexMappingResolver(client),
         ElasticsearchPayload.Root(SnapshotFields.STATE),
         ElasticsearchPayload.Access(SnapshotFields.ACCESS),
+        rewritePause = {},
+        rewriteScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
     )
 
     private fun schema(
@@ -106,7 +111,7 @@ class ElasticsearchIndexStateCoordinatorTest {
                 node.manage(INDEX, schema, create = false).assert().isEqualTo(unsettled)
                 node.manage(INDEX, schema).assert().isEqualTo(unsettled)
             }
-            store.putCount.assert().isEqualTo(1)
+            store.fieldPutCount.assert().isEqualTo(1)
         }
 
     @Test
@@ -131,7 +136,7 @@ class ElasticsearchIndexStateCoordinatorTest {
         checkNotNull(mappings.load(INDEX, absent, create = true)).provisional.assert().isTrue()
         mappings.manage(INDEX, absent).assert().isEqualTo(ElasticsearchMappingReport())
         reads.get().assert().isEqualTo(read + 2)
-        store.putCount.assert().isEqualTo(1)
+        store.fieldPutCount.assert().isEqualTo(1)
     }
 
     @Test
@@ -164,12 +169,12 @@ class ElasticsearchIndexStateCoordinatorTest {
             )
 
             report.created.assert().containsExactly("state.b", "access.region")
-            val request = puts.single()
+            val request = puts.single { it.has("properties") }
             request.path("properties").properties().map { it.key }.assert().containsExactlyInAnyOrder("state", "access")
             val meta = request.path("_meta")
             meta.path(ElasticsearchIndices.META_INDEX).stringValue().assert().isEqualTo("snapshot")
-            meta.path(ElasticsearchIndices.META_REWRITE).toList().map { it.stringValue() }.assert()
-                .containsExactly("state.b")
+            RewriteMeta.read(meta.path(ElasticsearchIndices.META_REWRITE)).assert()
+                .isEqualTo(RewriteMeta(listOf("state.b")))
         }
 
     @Test
@@ -228,7 +233,7 @@ class ElasticsearchIndexStateCoordinatorTest {
             // Lacking at first, and yet not created: a start that takes it for created would take it for settled.
             report.assert()
                 .isEqualTo(ElasticsearchMappingReport(created = listOf("state.b"), invalid = listOf("state.a")))
-            store.putCount.assert().isEqualTo(2)
+            store.fieldPutCount.assert().isEqualTo(2)
             store.owedRewrites().assert().containsExactly("state.b")
             errors.single().assert().contains("state.a is mapped as keyword and declared long")
         }
@@ -242,7 +247,7 @@ class ElasticsearchIndexStateCoordinatorTest {
             assertThrows<ElasticsearchException> {
                 node(refusing.client(refuse = { unexplained })).manage(INDEX, schema)
             }.assert().isSameAs(unexplained)
-            refusing.putCount.assert().isEqualTo(1)
+            refusing.fieldPutCount.assert().isEqualTo(1)
 
             // Each request loses one more field to another node.
             val racing = index()
@@ -256,7 +261,7 @@ class ElasticsearchIndexStateCoordinatorTest {
             )
             assertThrows<ElasticsearchException> { node(client).manage(INDEX, schema) }
                 .message.assert().contains("[state.f4]")
-            racing.putCount.assert().isEqualTo(4)
+            racing.fieldPutCount.assert().isEqualTo(4)
         }
 
     @Test
@@ -287,7 +292,7 @@ class ElasticsearchIndexStateCoordinatorTest {
             queryFailure.cause.assert().isInstanceOf(IllegalStateException::class.java)
             queryFailure.cause?.message.assert().contains(ElasticsearchFieldBudget.SETTING)
             // Nothing asked, nothing owed, and said once.
-            store.putCount.assert().isEqualTo(0)
+            store.fieldPutCount.assert().isEqualTo(0)
             store.snapshotJson().assert().isEqualTo(before)
             store.owedRewrites().assert().isEmpty()
             mappings.owes(INDEX).assert().isFalse()
@@ -299,7 +304,7 @@ class ElasticsearchIndexStateCoordinatorTest {
 
             store.fieldLimit = "6"
             mappings.manage(INDEX, schema).created.assert().containsExactly("state.b", "access.region")
-            store.putCount.assert().isEqualTo(1)
+            store.fieldPutCount.assert().isEqualTo(1)
         }
 
     @Test
@@ -321,7 +326,7 @@ class ElasticsearchIndexStateCoordinatorTest {
 
         failure.message.assert().contains("holds 4 fields and would gain 2, 6 in all", "limit is 5")
         failure.cause.assert().isSameAs(exceeded)
-        store.putCount.assert().isEqualTo(1)
+        store.fieldPutCount.assert().isEqualTo(1)
         store.owedRewrites().assert().isEmpty()
     }
 

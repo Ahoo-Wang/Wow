@@ -17,21 +17,21 @@ import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
 import co.elastic.clients.elasticsearch._types.Conflicts
 import co.elastic.clients.elasticsearch._types.ElasticsearchException
 import co.elastic.clients.elasticsearch._types.SlicesCalculation
-import co.elastic.clients.elasticsearch._types.mapping.Property
-import co.elastic.clients.elasticsearch.indices.PutMappingRequest
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CoroutineName
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import me.ahoo.wow.elasticsearch.ElasticsearchFailures
 import me.ahoo.wow.elasticsearch.ElasticsearchIndices
 import me.ahoo.wow.elasticsearch.awaitElasticsearch
 import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotIndex
 import me.ahoo.wow.query.schema.LogicalQuerySchema
 import me.ahoo.wow.query.schema.QueryValueSchema
-import me.ahoo.wow.spi.json.WowJson
-import tools.jackson.databind.node.JsonNodeFactory
-import tools.jackson.databind.node.ObjectNode
-import java.io.StringReader
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.Duration
 import kotlin.time.TimeSource
 
 /**
@@ -65,7 +65,8 @@ import kotlin.time.TimeSource
  * ([ElasticsearchRewrites], #8953). The owed fields are persisted in the index mapping's `_meta`
  * ([ElasticsearchIndices.META_REWRITE]) alongside `wow_index` and `wow_format` when the fields are mapped and removed
  * once the rewrite ends, so another node or a restarted one resumes an unfinished rewrite instead of recording the
- * index as managed (#8958).
+ * index as managed (#8958). The task is recorded there too, so every node that loads the schema follows the one that
+ * runs instead of starting its own (#10755). A load waits for none of it.
  */
 internal class ElasticsearchStateMappings(
     private val client: ElasticsearchAsyncClient,
@@ -78,11 +79,13 @@ internal class ElasticsearchStateMappings(
     timeSource: TimeSource = TimeSource.Monotonic,
     /** Page size of the paged fallback rewrite ([ElasticsearchPagedRewrite]); tests may lower it to force paging. */
     rewritePageSize: Int = ElasticsearchPagedRewrite.DEFAULT_PAGE_SIZE,
+    /** Waits out this node's claim on a rewrite ([ElasticsearchRewrites]); a test passes one that does not wait. */
+    rewritePause: suspend (Duration) -> Unit = { delay(it) },
+    /** Where the rewrites are started and looked at, apart from the loads and the queries that ask for them. */
+    rewriteScope: CoroutineScope =
+        CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineName("wow-elasticsearch-rewrites")),
 ) {
     private val payloads: List<ElasticsearchPayload> = payloads.toList()
-
-    /** Below which paths a field newly mapped owes a rewrite of the earlier documents. */
-    private val rewritten: List<String> = this.payloads.filter { it.rewrites }.map { "${it.path}." }
 
     /** The plan each index was read to hold whole, so a load maps nothing twice; no other plan is remembered. */
     private val managed = ConcurrentHashMap<String, IndexStatePlan>()
@@ -103,22 +106,30 @@ internal class ElasticsearchStateMappings(
         timeSource = timeSource,
     )
 
+    /** What each index's mapping records of the rewrite it owes: one for a field newly mapped below these payloads. */
+    private val records = ElasticsearchRewriteRecords(
+        client = client,
+        mappingResolver = mappingResolver,
+        rewritten = this.payloads.filter { it.rewrites }.map { "${it.path}." },
+    )
+
     /** The rewrites the indices owe, until their tasks end clean ([follow]). */
     private val rewrites = ElasticsearchRewrites(
         client = client,
         rewrite = ::rewrite,
-        mapped = ::mapsAny,
+        records = records,
+        rewritePaged = pagedRewrite::rewrite,
+        scope = rewriteScope,
         timeSource = timeSource,
-        clear = ::clearOwed,
-        rewritePaged = { index, _, active -> pagedRewrite.rewrite(index, active) },
+        pause = rewritePause,
     )
 
     /**
      * Maps the payload fields of [schema] that [index] lacks, when [create] (`auto`), else only reports them
      * (`validate`): the fields it created, and those the index still lacks or maps otherwise, as read back. When
      * [create] and the index's mapping `_meta` persists an unfinished rewrite ([ElasticsearchIndices.META_REWRITE]),
-     * it is resumed even if no new fields are created (#8958). Fails with an [IllegalStateException] that says how to
-     * raise the index's field limit when the fields do not fit it (#10757).
+     * it is followed even if no new fields are created (#8958), and resumed where no node runs it (#10755). Fails with
+     * an [IllegalStateException] that says how to raise the index's field limit when the fields do not fit it (#10757).
      */
     suspend fun manage(index: String, schema: LogicalQuerySchema, create: Boolean = true): ElasticsearchMappingReport {
         val settled = settle(index, schema, create) ?: return ElasticsearchMappingReport()
@@ -193,10 +204,10 @@ internal class ElasticsearchStateMappings(
         val mapping = checkNotNull(plan.mapping) { "The plan of [$index] maps nothing." }
         if (plan.rewriting.isEmpty()) {
             rewrites.resume(index, plan.owed)
-            putMapping(index, mapping)
+            records.putMapping(index, mapping)
         } else {
             // The rewrite is owed before the mapping is put: a mapping applied whose call failed owes it too.
-            rewrites.owe(index, plan.owed) { putMappingWithRewrites(index, mapping, plan.rewriting) }
+            rewrites.owe(index, plan.owed) { records.putOwing(index, mapping, plan.rewriting) }
         }
         null
     } catch (failure: ElasticsearchException) {
@@ -239,90 +250,6 @@ internal class ElasticsearchStateMappings(
                 "It holds nothing the log does not: delete [${ElasticsearchIndices.concreteOf(index)}] and " +
                 "${ElasticsearchIndices.REBUILD}; ddl auto then creates it as declared."
         }
-    }
-
-    /**
-     * Writes [mapping] with `_meta.wow_rewrite` merged from the latest cluster mapping, then reconciles the stored
-     * `_meta` after the write lands so a concurrent mapping write on another node never loses rewrite debt (#9416).
-     */
-    private suspend fun putMappingWithRewrites(
-        index: String,
-        mapping: ObjectNode,
-        created: List<String>,
-    ): Boolean {
-        val fresh = mappingResolver.refresh(index)
-        if (fresh.provisional) return false
-        val initialOwed = (fresh.owedRewrites + created).distinct()
-        val body = mapping.deepCopy().also {
-            it.set("_meta", ElasticsearchIndexMapping.metaWithRewrites(fresh.meta, initialOwed))
-        }
-        if (!putMapping(index, body)) return false
-        return reconcileOwed(
-            index = index,
-            initialFields = fresh.fields.keys,
-            mustKeep = created.toSet(),
-            excluded = emptySet(),
-            requiredFields = created,
-        )
-    }
-
-    /**
-     * Verifies `_meta.wow_rewrite` after a write that set `_meta`: if another node concurrently mapped payload fields
-     * or replaced `_meta` while the write was in flight, re-merges [mustKeep] and any concurrently mapped payload
-     * fields (outside [excluded]) into `_meta.wow_rewrite` (#9416).
-     */
-    private suspend fun reconcileOwed(
-        index: String,
-        initialFields: Set<String>,
-        mustKeep: Set<String>,
-        excluded: Set<String>,
-        requiredFields: List<String>,
-    ): Boolean {
-        var beforeFields = initialFields
-        var kept = mustKeep
-        repeat(MAX_META_MERGE_ATTEMPTS) {
-            val after = mappingResolver.refresh(index)
-            if (after.provisional || !requiredFields.all { it in after.fields }) return true
-            val concurrentFields = after.concurrentlyMapped(beforeFields, excluded + kept)
-            kept = kept + concurrentFields
-            val needed = (after.owedRewrites + kept).distinct()
-            if (needed.size == after.owedRewrites.size) return true
-            val repair = nodes.objectNode().also {
-                it.set("_meta", ElasticsearchIndexMapping.metaWithRewrites(after.meta, needed))
-            }
-            if (!putMapping(index, repair)) return false
-            beforeFields = after.fields.keys
-        }
-        return true
-    }
-
-    /**
-     * Payload fields mapped in `this` below a [rewritten] payload that were absent in [beforeFields] and are not in
-     * [excluded], omitting multi-fields whose newly mapped parent already carries the rewrite debt.
-     */
-    private fun ElasticsearchIndexMapping.concurrentlyMapped(
-        beforeFields: Set<String>,
-        excluded: Set<String>,
-    ): List<String> {
-        val newlyMapped = fields.entries
-            .filter { (path, field) ->
-                rewritten.any { path.startsWith(it) } && field.kind != Property.Kind.Object && path !in beforeFields
-            }
-            .mapTo(linkedSetOf()) { it.key }
-        val coveredMultiFields = newlyMapped.flatMapTo(hashSetOf()) { path ->
-            fields.getValue(path).multiFields
-        }
-        return newlyMapped.filterNot { it in excluded || it in coveredMultiFields }
-    }
-
-    private suspend fun putMapping(index: String, body: ObjectNode): Boolean {
-        val response = client.indices().putMapping(
-            PutMappingRequest.of {
-                it.index(index).withJson(StringReader(WowJson.mapper.writeValueAsString(body)))
-            },
-        ).awaitElasticsearch()
-        mappingResolver.evict(index)
-        return response.acknowledged()
     }
 
     /**
@@ -377,41 +304,6 @@ internal class ElasticsearchStateMappings(
      */
     fun follow(index: String): Job? = rewrites.follow(index)
 
-    /** Whether [index] maps any of [fields] now, read again from the cluster. */
-    private suspend fun mapsAny(index: String, fields: List<String>): Boolean {
-        val mapped = mappingResolver.refresh(index).fields
-        return fields.any { it in mapped }
-    }
-
-    /**
-     * Removes [fields] from the persisted rewrite debt in [index]'s mapping `_meta`, preserving every other `_meta`
-     * entry (`wow_index`, `wow_format`, ...) and any field added concurrently by another node (#8958, #9416).
-     */
-    private suspend fun clearOwed(index: String, fields: List<String>) {
-        val existing = mappingResolver.refresh(index)
-        if (existing.provisional) return
-        val current = existing.owedRewrites
-        val remaining = current.filterNot { it in fields }
-        if (remaining.size == current.size) return
-        val body = nodes.objectNode().also {
-            it.set("_meta", ElasticsearchIndexMapping.metaWithRewrites(existing.meta, remaining))
-        }
-        check(putMapping(index, body)) {
-            "Elasticsearch did not acknowledge clearing the rewrite debt of [$index]."
-        }
-        check(
-            reconcileOwed(
-                index = index,
-                initialFields = existing.fields.keys,
-                mustKeep = emptySet(),
-                excluded = fields.toSet(),
-                requiredFields = emptyList(),
-            ),
-        ) {
-            "Elasticsearch did not acknowledge preserving concurrent rewrite debt of [$index]."
-        }
-    }
-
     /** Whether [index] owes a rewrite of its earlier documents. */
     internal fun owes(index: String): Boolean = rewrites.owes(index)
 
@@ -421,13 +313,11 @@ internal class ElasticsearchStateMappings(
     internal companion object {
         /** How many documents a second a rewrite indexes again by default (`reindex-requests-per-second`). */
         const val DEFAULT_REWRITE_RATE = 1000
-        private const val MAX_META_MERGE_ATTEMPTS = 3
 
         /** How often a mapping request that lost a race is planned again. */
         private const val MAX_REPLANS = 3
 
         private val log = KotlinLogging.logger {}
-        private val nodes: JsonNodeFactory = JsonNodeFactory.instance
     }
 }
 
