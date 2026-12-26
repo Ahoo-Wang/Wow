@@ -181,33 +181,6 @@ class MapOrderSpecTest {
         }
     }
 
-    class Tray {
-        var items: MutableList<String> = ArrayList()
-    }
-
-    /** A state that keeps one mutable object in two members: two objects, once read back from its JSON. */
-    class Counter {
-        var trays: MutableList<Tray> = ArrayList()
-        var current: Tray? = null
-    }
-
-    @Test
-    fun `a state that keeps one mutable object in two members should fail, its JSON giving two back`() {
-        val counter = aggregate<Counter>("store", "counter") {
-            initial { Counter() }
-            decide<Mark>(Creation.ALLOWED) { _, _ -> Decision.events(Marked()) }
-            decide<Put> { _, body -> Decision.events(Added(body.name, body.value)) }
-            evolve<Marked> { current = Tray().also(trays::add) }
-            evolve<Added> { checkNotNull(current).items += it.name }
-        }
-        assertThrownBy<AssertionError> {
-            aggregateSpec(counter) {
-                whenCommand(Mark()) { expectEventTypes(Marked::class) }
-                whenCommand(Put("a", "1")) { expectEventTypes(Added::class) }
-            }
-        }.hasMessageContaining(rebuilt).hasMessageContaining("One mutable object held in two members")
-    }
-
     data class Ship(val label: String)
 
     @Test

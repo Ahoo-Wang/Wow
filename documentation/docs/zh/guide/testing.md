@@ -90,7 +90,7 @@ class AccountSpec {
 1. 命令函数直接修改了 `state`，而非通过返回事件演化状态。
 2. 在时钟前进以及切换到不同 JVM 默认时区（`GMT+14:00`、`GMT-11:00`）与区域设置（`tr-TR`、`en-US`）后，从已提交事件重算出的状态 JSON 与当前不一致——立即揪出非确定性的 `Instant.now()`、随机数，以及隐式默认时区或区域读取。若构建开启了 JUnit 5 并行执行（`junit.jupiter.execution.parallel.enabled=true`），请为测试类（及其他依赖默认时区/区域的测试）添加 `@ResourceLock(Resources.TIME_ZONE)` 与 `@ResourceLock(Resources.LOCALE)`。
 3. 提交的事件或状态不符合编译期 Manifest Schema，或在未标注路径泄露了 `@Sensitive` 值。
-4. 演化逻辑依赖映射的键序，或在两个状态成员间共享同一个可变对象：事件按 PostgreSQL `jsonb` 的键序保存（[JSON 中的值](../reference/json-values)），每条命令也基于按该顺序读回的状态做决定（因此针对结果的断言会捕获假定写入顺序的命令逻辑）。
+4. 演化逻辑依赖映射的键序，或在两个状态成员间共享同一个可变对象：事件按 PostgreSQL `jsonb` 的键序保存（[JSON 中的值](../reference/json-values)），每条命令都基于从其 JSON 按该顺序读回的状态（如同加载快照）做决定，而重放校验仅从事件重算——因此依赖写入顺序的演化，或修改由更早命令或 `given(...)` 加入的共享可变对象的命令，会触发重放失败（在 `givenState` 内构造的共享——重放同样从其 JSON 起步——或在 `given(...)` 历史内已完成的修改不会被检测到），针对结果的断言也会捕获假定写入顺序的命令逻辑。
 :::
 
 ### 直接从给定状态开始 {#start-from-a-state}

@@ -32,7 +32,8 @@ import kotlin.time.Duration.Companion.minutes
 
 /**
  * A state the specification rebuilds from its log once the clock has moved on is the state each command left: a read
- * of the clock or of a random source, in a property or a sourcing function, fails every run, not now and then.
+ * of the clock, a random source, or the JVM's default time zone/locale, as well as a mutable object shared across two
+ * state members (which splits into two copies on a snapshot JSON round trip, #10694), fails every run.
  */
 @ResourceLock(Resources.TIME_ZONE)
 @ResourceLock(Resources.LOCALE)
@@ -269,6 +270,139 @@ class ReplayCheckSpecTest {
             }
         }
         givenCommands(Touch("twice"))
+    }
+
+    data class AddLine(val sku: String)
+    data class SetQuantity(val quantity: Int)
+    data class LineAdded(val sku: String)
+    data class QuantitySet(val quantity: Int)
+
+    class Line(val sku: String, var quantity: Int = 1)
+
+    /** A state holding one mutable [Line] in two members: a snapshot writes two copies. */
+    class SharedLineDraft {
+        val lines = mutableListOf<Line>()
+        var current: Line? = null
+    }
+
+    /** The same draft holding the line in one member and its sku in the other. */
+    class KeyedLineDraft {
+        val lines = mutableListOf<Line>()
+        var currentSku: String? = null
+    }
+
+    /** A state whose private backing list is only exposed through a getter, so `EventCodec.decodeState` rejects its JSON. */
+    class PrivateListDraft {
+        private val backing = mutableListOf<String>()
+        val items: List<String> get() = backing
+
+        fun add(sku: String) {
+            backing += sku
+        }
+    }
+
+    /** A state whose evolve function puts a small `Long` into an untyped `Map<String, Any?>`. */
+    class LongInAnyMapDraft {
+        val counts: MutableMap<String, Any?> = linkedMapOf()
+    }
+
+    private fun sharedLineModel(): AggregateModel<SharedLineDraft> = aggregate("shop", "shared_draft") {
+        initial { SharedLineDraft() }
+        decide<AddLine>(Creation.ALLOWED) { _, body -> Decision.events(LineAdded(body.sku)) }
+        decide<SetQuantity> { _, body -> Decision.events(QuantitySet(body.quantity)) }
+        evolve<LineAdded> {
+            lines += Line(it.sku)
+            current = lines.last()
+        }
+        evolve<QuantitySet> { current?.quantity = it.quantity }
+    }
+
+    private fun keyedLineModel(): AggregateModel<KeyedLineDraft> = aggregate("shop", "keyed_draft") {
+        initial { KeyedLineDraft() }
+        decide<AddLine>(Creation.ALLOWED) { _, body -> Decision.events(LineAdded(body.sku)) }
+        decide<SetQuantity> { _, body -> Decision.events(QuantitySet(body.quantity)) }
+        evolve<LineAdded> {
+            lines += Line(it.sku)
+            currentSku = it.sku
+        }
+        evolve<QuantitySet> { lines.lastOrNull { line -> line.sku == currentSku }?.quantity = it.quantity }
+    }
+
+    @Test
+    fun `a state holding one mutable object in two members should fail, naming the diverged path (#10694)`() {
+        val rows = listOf<Pair<String, AggregateSpec<SharedLineDraft>.() -> Unit>>(
+            "by a command" to {
+                whenCommand(AddLine("sku-1")) { expectEventTypes(LineAdded::class) }
+                whenCommand(SetQuantity(5)) { expectEventTypes(QuantitySet::class) }
+            },
+            "by given(...)" to {
+                given(LineAdded("sku-1"))
+                whenCommand(SetQuantity(5)) { expectEventTypes(QuantitySet::class) }
+            },
+            "by a command after givenState" to {
+                givenState(version = 1) { }
+                whenCommand(AddLine("sku-1")) { expectEventTypes(LineAdded::class) }
+                whenCommand(SetQuantity(5)) { expectEventTypes(QuantitySet::class) }
+            },
+        )
+        rows.forEach { (case, scenario) ->
+            assertThrownBy<AssertionError> {
+                aggregateSpec(sharedLineModel(), block = scenario)
+            }.describedAs(case)
+                .hasMessageContaining("  lines[0].quantity: expected 1, was 5")
+                .hasMessageContaining(
+                    "One mutable object held in two members comes back as two: keep it in one, and its id in the other.",
+                )
+        }
+    }
+
+    @Test
+    fun `keeping the mutable object in one member and its id in the other should pass (#10694)`() {
+        listOf<AggregateSpec<KeyedLineDraft>.() -> Unit>(
+            {
+                whenCommand(AddLine("sku-1")) { expectEventTypes(LineAdded::class) }
+                whenCommand(SetQuantity(5)) { expectState { lines.single().quantity.assert().isEqualTo(5) } }
+            },
+            {
+                given(LineAdded("sku-1"))
+                whenCommand(SetQuantity(5)) { expectState { lines.single().quantity.assert().isEqualTo(5) } }
+            },
+            {
+                givenState(version = 1) { }
+                whenCommand(AddLine("sku-1")) { expectEventTypes(LineAdded::class) }
+                whenCommand(SetQuantity(5)) { expectState { lines.single().quantity.assert().isEqualTo(5) } }
+            },
+        ).forEach { scenario -> aggregateSpec(keyedLineModel(), block = scenario) }
+    }
+
+    @Test
+    fun `a state with a private list behind a getter that does not read back should pass (#10694)`() {
+        val privateListModel = aggregate<PrivateListDraft>("shop", "private_list_draft") {
+            initial { PrivateListDraft() }
+            decide<AddLine>(Creation.ALLOWED) { _, body -> Decision.events(LineAdded(body.sku)) }
+            evolve<LineAdded> { add(it.sku) }
+        }
+        aggregateSpec(privateListModel) {
+            whenCommand(AddLine("sku-1")) { expectState { items.assert().containsExactly("sku-1") } }
+            whenCommand(AddLine("sku-2")) { expectState { items.assert().containsExactly("sku-1", "sku-2") } }
+        }
+    }
+
+    @Test
+    fun `an evolve putting a small Long into a Map of Any should pass (#10694)`() {
+        val longInAnyMapModel = aggregate<LongInAnyMapDraft>("shop", "long_map_draft") {
+            initial { LongInAnyMapDraft() }
+            decide<AddLine>(Creation.ALLOWED) { _, body -> Decision.events(LineAdded(body.sku)) }
+            evolve<LineAdded> { counts[it.sku] = 1L }
+        }
+        aggregateSpec(longInAnyMapModel) {
+            whenCommand(AddLine("sku-1")) { expectEventTypes(LineAdded::class) }
+            whenCommand(AddLine("sku-2")) {
+                expectState {
+                    counts.keys.assert().containsExactly("sku-1", "sku-2")
+                }
+            }
+        }
     }
 }
 

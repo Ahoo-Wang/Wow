@@ -100,7 +100,7 @@ class Account(private val state: AccountState) {
 
 ## State and evolution
 
-- Evolve: on the state, `@OnSourcing` or `onSourcing`, one per produced event, even a no-op. Mutable in place by default, or returning the state type for an immutable state. No services, no I/O, no clock.
+- Evolve: on the state, `@OnSourcing` or `onSourcing`, one per produced event, even a no-op. Mutable in place by default, or returning the state type for an immutable state. No services, no I/O, no clock. Keep each mutable object in one state member and its identifier in any other: snapshots store JSON without object identity.
 - Every property initialized: the state is serialized as it is, and its schema fingerprint is in the Manifest.
 - Owner and space: the caller's scope places a new aggregate; the lifecycle commands move it (`TransferOwner`, `TransferSpace`). They are the two built-in **access attributes** every aggregate has; by default (no access policy) a caller reads and changes the aggregates of its own owner and space, and the kernel answers a command outside them `404 wow.aggregate.not-found` (`403 wow.aggregate.forbidden` for a creating one).
 - Further access attributes: `@Access` (`me.ahoo.wow.api.annotation`) on a member of the state, a fact that decides who may read and change the aggregate (a department, the users it is shared with, the application it was saved in):

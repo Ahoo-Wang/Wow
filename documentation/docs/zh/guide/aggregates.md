@@ -354,6 +354,7 @@ fun onSourcing(event: OrderSubmitted) {
 
 - **可变或不可变**：原地修改返回 `Unit`，不可变状态返回精确状态类型（返回可空、超类型或子类型在构建期被拒绝）。
 - **保证可序列化**：首个事件前为所有属性赋初值；可变集合放在公开 `val` 或带 `private set` 的 `var` 中（不要藏在仅含 getter 的私有字段后）；状态、根类和事件不得带泛型类型参数，也不得持有 `me.ahoo.wow.api.query` 类型。详见[Schema 内省与序列化规则](../reference/schema-and-serialization#states-and-snapshot-round-trip-probing)。
+- **不要在两个成员间共享同一个可变对象**：快照以 JSON 保存状态而不保留对象引用同一性，由两个成员共同持有的同一个可变对象在快照加载后会变成两个独立对象，后续通过其中一个成员修改会与另一个产生分歧。请将对象放在一个成员中，在另一个成员中保存其标识——当后续命令修改由更早命令或 `given(...)` 加入的对象时，`aggregateSpec` 会拦截此类共享（但不检测在 `givenState` 内构造的共享，或在 `given(...)` 历史内已完成的修改）。
 - **禁止在 `onCommand` 中改状态**：`aggregateSpec` 会在每次决策前后对比状态，直接修改状态即测试失败。
 - **访问属性**：在状态成员上标 `@Access` 以供 `AccessPolicy` 鉴权（[归属与访问](./ownership#declare-access-attributes)）。
 
