@@ -412,6 +412,16 @@
       },
       "errors" : [ "view-store.app-required", "view-store.not-found" ],
       "description" : "The view id as the caller reads it: its own personal view, else a shared view of its tenant, else a system view of its tenant and application; `view-store.not-found` when none is."
+    }, {
+      "name" : "capabilities",
+      "route" : {
+        "method" : "GET",
+        "path" : "/view-store/capabilities"
+      },
+      "response" : {
+        "$ref" : "#/$defs/view-store.ViewStoreCapabilities"
+      },
+      "description" : "The caller's write capabilities and configured limits of the view store."
     } ]
   } ],
   "errors" : [ {
@@ -650,6 +660,25 @@
     "retryAfter" : 1
   } ],
   "$defs" : {
+    "view-store.AudienceCapabilities" : {
+      "type" : "object",
+      "properties" : {
+        "create" : {
+          "type" : "boolean"
+        },
+        "delete" : {
+          "type" : "boolean"
+        },
+        "rename" : {
+          "type" : "boolean"
+        },
+        "save" : {
+          "type" : "boolean"
+        }
+      },
+      "required" : [ "create", "delete", "rename", "save" ],
+      "x-wow-class" : "me.ahoo.wow.viewstore.server.AudienceCapabilities"
+    },
     "view-store.SystemViewList" : {
       "type" : "object",
       "properties" : {
@@ -754,6 +783,79 @@
       "type" : "string",
       "enum" : [ "record", "analysis", "dashboard", "unknown" ],
       "x-wow-class" : "me.ahoo.wow.viewstore.api.ViewKind"
+    },
+    "view-store.ViewStoreCapabilities" : {
+      "type" : "object",
+      "properties" : {
+        "audiences" : {
+          "type" : "object",
+          "properties" : {
+            "personal" : {
+              "$ref" : "#/$defs/view-store.AudienceCapabilities"
+            },
+            "shared" : {
+              "$ref" : "#/$defs/view-store.AudienceCapabilities"
+            },
+            "system" : {
+              "type" : "object",
+              "properties" : {
+                "edit" : {
+                  "type" : "boolean"
+                }
+              },
+              "required" : [ "edit" ],
+              "x-wow-class" : "me.ahoo.wow.viewstore.server.SystemAudienceCapabilities"
+            }
+          },
+          "required" : [ "personal", "shared", "system" ],
+          "x-wow-class" : "me.ahoo.wow.viewstore.server.ViewStoreAudienceCapabilities"
+        },
+        "available" : {
+          "type" : "boolean"
+        },
+        "changeAudience" : {
+          "type" : "boolean"
+        },
+        "datasetWording" : {
+          "type" : "object",
+          "properties" : {
+            "edit" : {
+              "type" : "boolean"
+            }
+          },
+          "required" : [ "edit" ],
+          "x-wow-class" : "me.ahoo.wow.viewstore.server.DatasetWordingCapabilities"
+        },
+        "limits" : {
+          "type" : "object",
+          "properties" : {
+            "maxPageSize" : {
+              "type" : [ "integer", "null" ],
+              "format" : "int32"
+            },
+            "maxViewConfigBytes" : {
+              "type" : "integer",
+              "format" : "int32"
+            }
+          },
+          "x-wow-class" : "me.ahoo.wow.viewstore.server.ViewStoreCapabilityLimits"
+        },
+        "preferences" : {
+          "type" : "object",
+          "properties" : {
+            "reorder" : {
+              "type" : "boolean"
+            },
+            "setDefault" : {
+              "type" : "boolean"
+            }
+          },
+          "required" : [ "reorder", "setDefault" ],
+          "x-wow-class" : "me.ahoo.wow.viewstore.server.PreferenceCapabilities"
+        }
+      },
+      "required" : [ "audiences", "changeAudience", "datasetWording", "limits", "preferences" ],
+      "x-wow-class" : "me.ahoo.wow.viewstore.server.ViewStoreCapabilities"
     },
     "view-store.dataset_wording" : {
       "type" : "object",

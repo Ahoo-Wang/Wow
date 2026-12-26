@@ -3,7 +3,7 @@
 import type { WowClientOptions } from '@ahoo-wang/wow-client';
 import { type ServiceRouteOptions, ServiceRoutes } from '@ahoo-wang/wow-client/routes';
 import { ViewStoreManifest } from './manifest.js';
-import type { SystemViewList, ViewEntry } from './types.js';
+import type { SystemViewList, ViewEntry, ViewStoreCapabilities } from './types.js';
 
 /** The service routes of `view-store`: routes whose handler is the service's own code, each called by its Manifest's name. */
 export class ViewStoreRoutes {
@@ -29,5 +29,13 @@ export class ViewStoreRoutes {
    */
   view(id: string, options?: ServiceRouteOptions): Promise<ViewEntry> {
     return this.routes.call('view-store', 'view', { path: { id } }, options) as Promise<ViewEntry>;
+  }
+
+  /**
+   * The caller's write capabilities and configured limits of the view store.
+   * `GET /view-store/capabilities`
+   */
+  capabilities(options?: ServiceRouteOptions): Promise<ViewStoreCapabilities> {
+    return this.routes.call('view-store', 'capabilities', {}, options) as Promise<ViewStoreCapabilities>;
   }
 }

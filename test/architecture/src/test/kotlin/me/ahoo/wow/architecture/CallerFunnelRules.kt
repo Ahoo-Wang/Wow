@@ -67,9 +67,6 @@ object CallerFunnelRules {
             "operator schedule routes, authenticated via Authenticator.public",
         "edge/http/src/main/kotlin/me/ahoo/wow/http/ops/SubscriptionRoutes.kt" to
             "operator subscription routes on the public port, authenticated via Authenticator.public",
-        "platform/view-store/view-store-server/src/main/kotlin/me/ahoo/wow/viewstore/server/" +
-            "ViewStoreCapabilities.kt" to
-            "view store capabilities route, authenticated via PublicCallers",
         "test/test-spring-boot/src/main/kotlin/me/ahoo/wow/test/server/FakePeer.kt" to
             "in-process fake peer server for tests",
     )

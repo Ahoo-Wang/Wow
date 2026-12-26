@@ -199,7 +199,20 @@ class InternalOptInTest {
                 "shares wow-http's RelayHeaders sets and Connection-nominated hop-by-hop predicate",
         )
 
+        private const val VIEW_STORE_CONFIGURATION =
+            "platform/view-store/view-store-server/src/main/kotlin/me/ahoo/wow/viewstore/server/" +
+                "ViewStoreConfiguration.kt"
+
+        /**
+         * The view store's capabilities route reads `wow.query.budgets.http.max-page-size` from the host's bound
+         * `QueryProperties` bean so the key and its default live in one place (#10493).
+         */
+        val VIEW_STORE_LIMITS: Map<String, String> = mapOf(
+            "$VIEW_STORE_CONFIGURATION#viewStoreCapabilitiesRoute" to
+                "reads wow.query.budgets.http.max-page-size from the host's bound QueryProperties bean (#10493)",
+        )
+
         val ALLOWED: Map<String, String> = BENCHMARK_INSTRUMENTS + CATALOG_PROTOCOL_READERS +
-            CATALOG_SCHEMA_READERS + OPS_TOPOLOGY_LOOP + CONSOLE_RELAY_HEADERS
+            CATALOG_SCHEMA_READERS + OPS_TOPOLOGY_LOOP + CONSOLE_RELAY_HEADERS + VIEW_STORE_LIMITS
     }
 }

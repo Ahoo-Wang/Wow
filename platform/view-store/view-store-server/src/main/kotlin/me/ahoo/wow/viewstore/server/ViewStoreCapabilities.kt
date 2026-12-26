@@ -13,19 +13,13 @@
 
 package me.ahoo.wow.viewstore.server
 
+import me.ahoo.wow.api.annotation.RouteMethod
+import me.ahoo.wow.api.annotation.ServiceRoute
 import me.ahoo.wow.api.caller.Caller
-import me.ahoo.wow.http.caller.PublicCallers
-import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.api.route.RouteCall
 import me.ahoo.wow.viewstore.api.ViewStoreContext
 import me.ahoo.wow.viewstore.domain.ViewApps
 import me.ahoo.wow.viewstore.domain.view.ViewConfigs
-import org.springframework.http.HttpHeaders
-import org.springframework.http.MediaType
-import org.springframework.web.reactive.function.server.RouterFunction
-import org.springframework.web.reactive.function.server.ServerRequest
-import org.springframework.web.reactive.function.server.ServerResponse
-import org.springframework.web.reactive.function.server.bodyValueAndAwait
-import org.springframework.web.reactive.function.server.coRouter
 
 /** CRUD write capabilities for one view audience (`personal` or `shared`). */
 data class AudienceCapabilities(
@@ -113,33 +107,10 @@ data class ViewStoreCapabilities(
     }
 }
 
-/**
- * Serves `GET /view-store/capabilities` with `Cache-Control: private, no-cache`, enforcing the same public-port
- * caller authentication, reserved-subject, platform-role, and own-space checks as Wow's generated routes.
- */
-internal object ViewStoreCapabilitiesRoutes {
-    const val PATH: String = "/view-store/capabilities"
-    const val MAX_PAGE_SIZE_PROPERTY: String = "wow.query.budgets.http.max-page-size"
-    const val DEFAULT_MAX_PAGE_SIZE: Int = 100
-    private const val CACHE_CONTROL: String = "private, no-cache"
-
-    fun router(
-        callers: PublicCallers,
-        limits: ViewStoreCapabilityLimits,
-    ): RouterFunction<ServerResponse> = coRouter {
-        GET(PATH) { request -> handle(request, callers, limits) }
-    }
-
-    private suspend fun handle(
-        request: ServerRequest,
-        callers: PublicCallers,
-        limits: ViewStoreCapabilityLimits,
-    ): ServerResponse {
-        val caller = callers.callerOf(request)
-        val payload = WowJson.mapper.writeValueAsBytes(ViewStoreCapabilities.of(caller, limits))
-        return ServerResponse.ok()
-            .contentType(MediaType.APPLICATION_JSON)
-            .header(HttpHeaders.CACHE_CONTROL, CACHE_CONTROL)
-            .bodyValueAndAwait(payload)
-    }
+/** The view store's [ViewStoreCapabilities], a service route of the context: `GET /view-store/capabilities`. */
+class ViewStoreCapabilitiesRoute(private val limits: ViewStoreCapabilityLimits) {
+    /** The caller's write capabilities and configured limits of the view store. */
+    @ServiceRoute(method = RouteMethod.GET, path = "capabilities")
+    suspend fun capabilities(call: RouteCall): ViewStoreCapabilities =
+        ViewStoreCapabilities.of(call.caller, limits)
 }

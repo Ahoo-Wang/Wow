@@ -8,6 +8,12 @@ plugins {
     id("me.ahoo.wow.service")
 }
 
+// KSP reads the `@ServiceRoute` functions of the server, lists them in the module's Manifest fragment and binds them
+// in its model provider, as the domain module's aggregates and routes are (#10493).
+wow {
+    context = "view-store"
+}
+
 application {
     mainClass.set("me.ahoo.wow.viewstore.server.ViewStoreServerKt")
     // Silence JDK 25's restricted native-access warning from Netty (System::loadLibrary in unnamed module).
