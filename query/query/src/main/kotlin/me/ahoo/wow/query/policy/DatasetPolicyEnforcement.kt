@@ -48,8 +48,9 @@ import kotlin.coroutines.coroutineContext
  *   caller policy.
  * - Enforces k-anonymity [DatasetPolicyDecision.minGroupCount] fail-closed on row-level reads (`SINGLE`, `LIST`,
  *   `PAGED`, `CURSOR`, `STREAM`), normalizes counts below the minimum (`0..minGroupCount-1`) to `0` (`exact = false`),
- *   drops groups where the group or any metric is computed from fewer than `minGroupCount` records, and refuses window
- *   metrics whose values would hold those of hidden groups.
+ *   refuses counts whose entry budget `countLimit` is below `minGroupCount`, drops groups where the group or any
+ *   metric is computed from fewer than `minGroupCount` records, and refuses window metrics whose values would hold
+ *   those of hidden groups.
  */
 @InternalWowApi
 @OptIn(WowSpi::class)
@@ -64,6 +65,7 @@ internal object DatasetPolicyEnforcement {
         private val definition: suspend () -> LogicalQuerySchema?,
         private val query: Any? = null,
         private val positions: Boolean = false,
+        private val entryPolicy: QueryEntryPolicy = QueryEntryPolicy.DEFAULT,
     ) : AbstractCoroutineContextElement(Key) {
         /** The caller-scoped [EffectiveDataset]; unrestricted before [decide] runs or when no caller is present. */
         @Volatile
@@ -85,7 +87,7 @@ internal object DatasetPolicyEnforcement {
             val decided = evaluate(resolver, dataset, caller, action)
             val resolved = viewOf(dataset, decided, definition)
             if (query != null) {
-                resolved.admitQuery(query, positions)
+                resolved.admitQuery(query, positions, entryPolicy.budget(action.entry))
             } else if (positions) {
                 resolved.requirePositionAllowed()
             }

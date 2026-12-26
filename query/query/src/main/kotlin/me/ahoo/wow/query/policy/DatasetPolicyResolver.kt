@@ -61,7 +61,9 @@ enum class ColumnAction(val severity: Int) {
  *   schema (canonical names and aliases); any non-`ALLOW` action whose column does not resolve refuses the read, and
  *   static schema sensitivity is never weakened.
  * - [minGroupCount]: optional k-anonymity minimum group bucket threshold (`>= 1`). Above 1 it fails closed on
- *   row-level reads (`SINGLE`, `LIST`, `PAGED`, `CURSOR`, `STREAM`), normalizes every `COUNT` below `minGroupCount`
+ *   row-level reads (`SINGLE`, `LIST`, `PAGED`, `CURSOR`, `STREAM`), refuses every `COUNT` regardless of matches on
+ *   an entry whose budget `countLimit` is set and below `minGroupCount` (keep `minGroupCount` at or below
+ *   `wow.query.budgets.*.count-limit`, or set that limit to `0`), normalizes every `COUNT` below `minGroupCount`
  *   (`0..minGroupCount-1`) to `0` (`exact = false`), refuses the window metrics (`TOTAL`, `RUNNING`, `PREVIOUS`,
  *   `RANK`), which are computed from every group, the hidden ones among them, and hides an `AGGREGATION` group (or the
  *   ungrouped row) where the group or any metric is computed from fewer than `minGroupCount` records (`0` included):

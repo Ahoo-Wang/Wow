@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.query.policy
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
@@ -25,15 +26,22 @@ import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.query.admission.QueryBudget
 import me.ahoo.wow.query.aggregation.windows
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.error.QueryErrors
+import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.error.QueryRequestException
 import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QueryModelSchema
 import tools.jackson.databind.node.ObjectNode
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 private const val K_COUNT_PREFIX = "_k_count"
+internal const val MAX_COUNT_BUDGET_CONFLICT_LOGS = 256
+private val logger = KotlinLogging.logger {}
+internal val countBudgetConflictsLogged: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
 /** Whether this decision hides the groups of an aggregation that hold few records; a minimum of 1 hides none. */
 internal val DatasetPolicyDecision.hidesGroups: Boolean
@@ -49,6 +57,35 @@ internal fun refuseWindows(query: AggregationQuery, decision: DatasetPolicyDecis
         FrameworkCodes.AUTH_FORBIDDEN,
         "Dataset [${dataset.name}] computes no window metric while dataset policy hides small groups: " +
             "a window's value is computed from theirs too.",
+    )
+}
+
+/**
+ * Refuses a count when [decision]'s minimum group count exceeds [budget]'s [QueryBudget.countLimit]: the server cannot
+ * count far enough to judge the minimum, and the two settings contradict each other (#10346). Checked before counting
+ * so every count under that combination fails identically, whatever matches.
+ */
+internal fun refuseCountBudgetBelowMinimum(
+    decision: DatasetPolicyDecision,
+    dataset: QueryDataset,
+    budget: QueryBudget?,
+) {
+    val minimum = decision.minGroupCount?.takeIf { it > 1 } ?: return
+    val countLimit = budget?.totalLimit ?: return
+    if (minimum <= countLimit) return
+    val key = "${dataset.name}|${budget.label}|$minimum|$countLimit"
+    if (countBudgetConflictsLogged.size < MAX_COUNT_BUDGET_CONFLICT_LOGS && countBudgetConflictsLogged.add(key)) {
+        val property = "wow.query.budgets.${budget.label.lowercase(Locale.ROOT)}.count-limit"
+        logger.warn {
+            "Dataset [${dataset.name}] refuses count queries: dataset policy minGroupCount[$minimum] exceeds " +
+                "${budget.label} budget countLimit[$countLimit]; raise $property to at least $minimum (or 0 for " +
+                "unlimited), or lower minGroupCount to at most $countLimit."
+        }
+    }
+    throw QueryExecutionException(
+        "Dataset [${dataset.name}] cannot run count queries: dataset policy minGroupCount[$minimum] exceeds the " +
+            "${budget.label} budget countLimit[$countLimit]. Raise the ${budget.label} countLimit to at least " +
+            "$minimum (or 0 for unlimited), or lower minGroupCount to at most $countLimit.",
     )
 }
 

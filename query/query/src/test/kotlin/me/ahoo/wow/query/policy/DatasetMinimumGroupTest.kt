@@ -51,6 +51,8 @@ import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.descriptor.QueryModelDescriptor
 import me.ahoo.wow.query.descriptor.SemanticMetricDescriptor
 import me.ahoo.wow.query.engine.QueryEngine
+import me.ahoo.wow.query.error.QueryErrors
+import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.error.QueryRequestException
 import me.ahoo.wow.query.json.QueryJson
 import me.ahoo.wow.query.memory.InMemoryDatasetStorage
@@ -383,16 +385,138 @@ class DatasetMinimumGroupTest {
     }
 
     @Test
-    fun `a count whose budget is below the minimum answers 0, refused or not, never the budget's refusal`(): Unit =
+    fun `a count whose entry budget is below the minimum is refused identically for three, one and zero matches (#10346)`(): Unit =
         runTest {
-            val budget = QueryEntryPolicy(http = QueryBudget(QueryBudget.HTTP_LABEL, countLimit = 1))
-            val small = gateway({ _, _, _ -> DatasetPolicyDecision.of(minGroupCount = 2) }, budget)
+            val budget = QueryEntryPolicy(
+                http = QueryBudget(QueryBudget.HTTP_LABEL, countLimit = 2),
+                inProcess = QueryBudget(QueryBudget.IN_PROCESS_LABEL, countLimit = 1),
+            )
+            val gw = gateway({ _, _, _ -> DatasetPolicyDecision.of(minGroupCount = 3) }, budget)
             val http = QueryCaller.of(Caller.of(subject = "ann", tenantId = "t1"), QueryEntry.HTTP)
-            // Three match and one: the recount up to the minimum is past the budget, and both answer alike.
-            small.count(CountQuery(MatchAllFilter, limit = 1), http).assert().isEqualTo(CountResult(0, exact = false))
-            val one = CountQuery(EqualFilter(QueryField("order_id"), "o1"), limit = 1)
-            small.count(one, http).assert().isEqualTo(CountResult(0, exact = false))
+            val filters = listOf(
+                MatchAllFilter, // 3 matches
+                EqualFilter(QueryField("order_id"), "o1"), // 1 match
+                EqualFilter(QueryField("order_id"), "none"), // 0 matches
+            )
+
+            val httpMessages = filters.flatMap { filter ->
+                listOf(null, 1, 2, 5).map { limit ->
+                    val refused = assertThrows<QueryExecutionException>("filter=$filter, limit=$limit") {
+                        gw.count(CountQuery(filter, limit), http)
+                    }
+                    refused.errorCode.assert().isEqualTo(QueryErrors.FAILED)
+                    refused.message.assert()
+                        .contains("minGroupCount[3]")
+                        .contains("HTTP budget countLimit[2]")
+                        .contains("Raise the HTTP countLimit to at least 3")
+                        .contains("lower minGroupCount to at most 2")
+                    refused.message
+                }
+            }
+            httpMessages.distinct().assert().hasSize(1)
+
+            // In-process budget below minimum refuses with its own label and values.
+            val inProcess = QueryCaller.of(Caller.of(subject = "ann", tenantId = "t1"), QueryEntry.IN_PROCESS)
+            val inProcessRefused = assertThrows<QueryExecutionException> {
+                gw.count(CountQuery(MatchAllFilter), inProcess)
+            }
+            inProcessRefused.errorCode.assert().isEqualTo(QueryErrors.FAILED)
+            inProcessRefused.message.assert()
+                .contains("minGroupCount[3]")
+                .contains("In-process budget countLimit[1]")
+
+            // Unbounded entry and an entry with countLimit = 0 (unlimited) are not contradicted and answer normally.
+            val unbounded = QueryCaller.of(Caller.of(subject = "ann", tenantId = "t1"), QueryEntry.UNBOUNDED)
+            gw.count(CountQuery(MatchAllFilter), unbounded).assert().isEqualTo(CountResult(3, exact = true))
+            val unlimited = gateway(
+                { _, _, _ -> DatasetPolicyDecision.of(minGroupCount = 3) },
+                QueryEntryPolicy(http = QueryBudget(QueryBudget.HTTP_LABEL, countLimit = 0)),
+            )
+            unlimited.count(CountQuery(MatchAllFilter), http).assert().isEqualTo(CountResult(3, exact = true))
+
+            // Aggregation still runs under a count budget below the minimum.
+            val agg = AggregationQuery(groupBy = listOf(day), metrics = listOf(AggregationMetric.Count("n")))
+            gw.aggregate(agg, http).toList().assert().isEmpty()
+
+            // A denied caller gets the authorization refusal, never the budget contradiction.
+            val denied = gateway({ _, _, _ -> DatasetPolicyDecision.deny("denied") }, budget)
+            assertThrows<ReadDeniedException> { denied.count(CountQuery(MatchAllFilter), http) }
         }
+
+    @Test
+    fun `count budget conflict warning is deduplicated and bounded (#10346)`() {
+        countBudgetConflictsLogged.clear()
+        try {
+            val httpBudget = QueryBudget(QueryBudget.HTTP_LABEL, countLimit = 1)
+            // Non-hiding minimums (null, 1) do not conflict and log nothing.
+            refuseCountBudgetBelowMinimum(DatasetPolicyDecision.of(minGroupCount = null), dataset, httpBudget)
+            refuseCountBudgetBelowMinimum(DatasetPolicyDecision.of(minGroupCount = 1), dataset, httpBudget)
+            countBudgetConflictsLogged.assert().isEmpty()
+
+            // Repeated identical conflict logs once.
+            repeat(3) {
+                assertThrows<QueryExecutionException> {
+                    refuseCountBudgetBelowMinimum(DatasetPolicyDecision.of(minGroupCount = 2), dataset, httpBudget)
+                }
+            }
+            countBudgetConflictsLogged.assert().hasSize(1)
+
+            // Distinct conflicts are capped at MAX_COUNT_BUDGET_CONFLICT_LOGS so dynamic policies cannot grow the set.
+            for (min in 2..(MAX_COUNT_BUDGET_CONFLICT_LOGS + 20)) {
+                assertThrows<QueryExecutionException> {
+                    refuseCountBudgetBelowMinimum(DatasetPolicyDecision.of(minGroupCount = min), dataset, httpBudget)
+                }
+            }
+            countBudgetConflictsLogged.assert().hasSize(MAX_COUNT_BUDGET_CONFLICT_LOGS)
+        } finally {
+            countBudgetConflictsLogged.clear()
+        }
+    }
+
+    @Test
+    fun `a count whose minimum is at or below the entry budget answers as before (#10346)`(): Unit = runTest {
+        val http = QueryCaller.of(Caller.of(subject = "ann", tenantId = "t1"), QueryEntry.HTTP)
+        val atLimit = gateway(
+            { _, _, _ -> DatasetPolicyDecision.of(minGroupCount = 2) },
+            QueryEntryPolicy(http = QueryBudget(QueryBudget.HTTP_LABEL, countLimit = 2)),
+        )
+        // Minimum equals countLimit: three matches capped at 2, recount from limit 1 works, 1 and 0 still answer 0.
+        atLimit.count(CountQuery(MatchAllFilter), http).assert().isEqualTo(CountResult(2, exact = false))
+        atLimit.count(CountQuery(MatchAllFilter, limit = 1), http).assert().isEqualTo(CountResult(1, exact = false))
+        atLimit.count(CountQuery(EqualFilter(QueryField("amount"), 10)), http).assert()
+            .isEqualTo(CountResult(2, exact = true))
+        atLimit.count(CountQuery(EqualFilter(QueryField("amount"), 10), limit = 1), http).assert()
+            .isEqualTo(CountResult(1, exact = false))
+        atLimit.count(CountQuery(EqualFilter(QueryField("order_id"), "o1")), http).assert()
+            .isEqualTo(CountResult(0, exact = false))
+        atLimit.count(CountQuery(EqualFilter(QueryField("order_id"), "o1"), limit = 1), http).assert()
+            .isEqualTo(CountResult(0, exact = false))
+        atLimit.count(CountQuery(EqualFilter(QueryField("order_id"), "none")), http).assert()
+            .isEqualTo(CountResult(0, exact = false))
+        atLimit.count(CountQuery(EqualFilter(QueryField("order_id"), "none"), limit = 1), http).assert()
+            .isEqualTo(CountResult(0, exact = false))
+
+        // Minimum below countLimit: answers exact count up to countLimit and hides 0..min-1.
+        val belowLimit = gateway(
+            { _, _, _ -> DatasetPolicyDecision.of(minGroupCount = 2) },
+            QueryEntryPolicy(http = QueryBudget(QueryBudget.HTTP_LABEL, countLimit = 5)),
+        )
+        belowLimit.count(CountQuery(MatchAllFilter), http).assert().isEqualTo(CountResult(3, exact = true))
+        belowLimit.count(CountQuery(MatchAllFilter, limit = 1), http).assert().isEqualTo(CountResult(1, exact = false))
+        belowLimit.count(CountQuery(EqualFilter(QueryField("order_id"), "o1")), http).assert()
+            .isEqualTo(CountResult(0, exact = false))
+
+        // Minimum of 1 (or null) hides nothing and does not contradict countLimit = 1.
+        listOf(1, null).forEach { min ->
+            val noHide = gateway(
+                { _, _, _ -> DatasetPolicyDecision.of(minGroupCount = min) },
+                QueryEntryPolicy(http = QueryBudget(QueryBudget.HTTP_LABEL, countLimit = 1)),
+            )
+            noHide.count(CountQuery(MatchAllFilter), http).assert().isEqualTo(CountResult(1, exact = false))
+            noHide.count(CountQuery(EqualFilter(QueryField("order_id"), "o1")), http).assert()
+                .isEqualTo(CountResult(1, exact = true))
+        }
+    }
 
     @Test
     fun `descriptor metric and depth limits under a minimum group count match what admission accepts`(): Unit =
