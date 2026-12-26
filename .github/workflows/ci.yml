@@ -1976,7 +1976,7 @@ jobs:
           node .github/scripts/patch-coverage.mjs coverage
       - name: Upload jvm-unit-host
         if: hashFiles('coverage/coverage-jvm-unit-host/coverageReport.xml') != ''
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           use_oidc: true
           flags: jvm-unit
@@ -1987,7 +1987,7 @@ jobs:
           files: ./coverage/coverage-jvm-unit-host/coverageReport.xml
       - name: Upload jvm-unit-apps
         if: hashFiles('coverage/coverage-jvm-unit-apps/coverageReport.xml') != ''
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           use_oidc: true
           flags: jvm-unit
@@ -1998,7 +1998,7 @@ jobs:
           files: ./coverage/coverage-jvm-unit-apps/coverageReport.xml
       - name: Upload jvm-unit-runtime
         if: hashFiles('coverage/coverage-jvm-unit-runtime/coverageReport.xml') != ''
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           use_oidc: true
           flags: jvm-unit
@@ -2009,7 +2009,7 @@ jobs:
           files: ./coverage/coverage-jvm-unit-runtime/coverageReport.xml
       - name: Upload jvm-unit-gradle-plugin
         if: hashFiles('coverage/coverage-jvm-unit-gradle-plugin/coverageReport.xml') != ''
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           use_oidc: true
           flags: jvm-unit
@@ -2020,7 +2020,7 @@ jobs:
           files: ./coverage/coverage-jvm-unit-gradle-plugin/coverageReport.xml
       - name: Upload jvm-unit-compiler
         if: hashFiles('coverage/coverage-jvm-unit-compiler/coverageReport.xml') != ''
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           use_oidc: true
           flags: jvm-unit
@@ -2031,7 +2031,7 @@ jobs:
           files: ./coverage/coverage-jvm-unit-compiler/coverageReport.xml
       - name: Upload jvm-unit-manifest-tools
         if: hashFiles('coverage/coverage-jvm-unit-manifest-tools/coverageReport.xml') != ''
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           use_oidc: true
           flags: jvm-unit
@@ -2042,7 +2042,7 @@ jobs:
           files: ./coverage/coverage-jvm-unit-manifest-tools/coverageReport.xml
       - name: Upload jvm-unit-rest
         if: hashFiles('coverage/coverage-jvm-unit-rest/coverageReport.xml') != ''
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           use_oidc: true
           flags: jvm-unit
@@ -2053,7 +2053,7 @@ jobs:
           files: ./coverage/coverage-jvm-unit-rest/coverageReport.xml
       - name: Upload integration-eshop
         if: hashFiles('coverage/coverage-integration-eshop/integrationCoverageReport.xml') != ''
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           use_oidc: true
           flags: integration
@@ -2064,7 +2064,7 @@ jobs:
           files: ./coverage/coverage-integration-eshop/integrationCoverageReport.xml
       - name: Upload integration-host
         if: hashFiles('coverage/coverage-integration-host/integrationCoverageReport.xml') != ''
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           use_oidc: true
           flags: integration
@@ -2075,7 +2075,7 @@ jobs:
           files: ./coverage/coverage-integration-host/integrationCoverageReport.xml
       - name: Upload integration-platform
         if: hashFiles('coverage/coverage-integration-platform/integrationCoverageReport.xml') != ''
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           use_oidc: true
           flags: integration
@@ -2086,7 +2086,7 @@ jobs:
           files: ./coverage/coverage-integration-platform/integrationCoverageReport.xml
       - name: Upload integration-kafka-elasticsearch-clickhouse
         if: hashFiles('coverage/coverage-integration-kafka-elasticsearch-clickhouse/integrationCoverageReport.xml') != ''
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           use_oidc: true
           flags: integration
@@ -2097,7 +2097,7 @@ jobs:
           files: ./coverage/coverage-integration-kafka-elasticsearch-clickhouse/integrationCoverageReport.xml
       - name: Upload integration-mongo-postgres
         if: hashFiles('coverage/coverage-integration-mongo-postgres/integrationCoverageReport.xml') != ''
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           use_oidc: true
           flags: integration
@@ -2108,7 +2108,7 @@ jobs:
           files: ./coverage/coverage-integration-mongo-postgres/integrationCoverageReport.xml
       - name: Upload typescript-wow-client
         if: hashFiles('coverage/coverage-typescript-wow-client/coverage-final.json') != ''
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           use_oidc: true
           flags: typescript-wow-client
@@ -2119,7 +2119,7 @@ jobs:
           files: ./coverage/coverage-typescript-wow-client/coverage-final.json
       - name: Upload typescript-wow-react
         if: hashFiles('coverage/coverage-typescript-wow-react/coverage-final.json') != ''
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           use_oidc: true
           flags: typescript-wow-react
@@ -2130,7 +2130,7 @@ jobs:
           files: ./coverage/coverage-typescript-wow-react/coverage-final.json
       - name: Upload typescript-wow-generator
         if: hashFiles('coverage/coverage-typescript-wow-generator/coverage-final.json') != ''
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           use_oidc: true
           flags: typescript-wow-generator
@@ -2141,7 +2141,7 @@ jobs:
           files: ./coverage/coverage-typescript-wow-generator/coverage-final.json
       - name: Upload typescript-wow-view-store
         if: hashFiles('coverage/coverage-typescript-wow-view-store/coverage-final.json') != ''
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           use_oidc: true
           flags: typescript-wow-view-store
@@ -2152,7 +2152,7 @@ jobs:
           files: ./coverage/coverage-typescript-wow-view-store/coverage-final.json
       - name: Upload typescript-wow-view-engine
         if: hashFiles('coverage/coverage-typescript-wow-view-engine/coverage-final.json') != ''
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           use_oidc: true
           flags: typescript-wow-view-engine
@@ -2163,7 +2163,7 @@ jobs:
           files: ./coverage/coverage-typescript-wow-view-engine/coverage-final.json
       - name: Upload typescript-wow-ai-tools
         if: hashFiles('coverage/coverage-typescript-wow-ai-tools/coverage-final.json') != ''
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           use_oidc: true
           flags: typescript-wow-ai-tools
@@ -2173,7 +2173,7 @@ jobs:
           disable_search: true
           files: ./coverage/coverage-typescript-wow-ai-tools/coverage-final.json
       - name: Send Codecov's notifications
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           use_oidc: true
           run_command: send-notifications
