@@ -159,18 +159,31 @@ class SurfaceRulesTest {
         File(root, "${query.dir}/src/main/kotlin/me/ahoo/wow/query/Reads.kt").writeText(
             "package me.ahoo.wow.query\n\ninterface ReadHook\n\n@ExperimentalWowApi\nclass Trial\n",
         )
-        val http = ArchitectureRules.HTTP
-        File(root, "${http.dir}/src/main/kotlin/me/ahoo/wow/http").mkdirs()
-        File(root, "${http.dir}/src/main/kotlin/me/ahoo/wow/http/OptInFile.kt").writeText(
-            "@file:OptIn(InternalWowApi::class)\npackage me.ahoo.wow.http\n\nclass UnmarkedOptIn\n",
-        )
         val allowed = mapOf("me.ahoo.wow.query.ReadHook" to "an application bean", "me.ahoo.wow.query.Gone" to "gone")
         SurfaceRules.unmarkedDeclarations(root, allowed).assert().containsExactly(
             "${spi.dir}/src/main/kotlin/me/ahoo/wow/spi/Ports.kt:6: sealed interface Outcome",
             "${spi.dir}/src/main/kotlin/me/ahoo/wow/spi/Ports.kt:12: class Built @InternalWowApi constructor(val size: Int)",
             "${spi.dir}/src/main/kotlin/me/ahoo/wow/spi/Ports.kt:14: fun Marked.helper(): Int = 1",
-            "${http.dir}/src/main/kotlin/me/ahoo/wow/http/OptInFile.kt:4: class UnmarkedOptIn",
             "stale entry: me.ahoo.wow.query.Gone",
+        )
+    }
+
+    @Test
+    fun `unmarked rule should catch @file OptIn files and same-line annotated declarations`(@TempDir root: File) {
+        val http = ArchitectureRules.HTTP
+        File(root, "${http.dir}/src/main/kotlin/me/ahoo/wow/http").mkdirs()
+        File(root, "${http.dir}/src/main/kotlin/me/ahoo/wow/http/OptInFile.kt").writeText(
+            listOf(
+                "@file:OptIn(InternalWowApi::class)",
+                "package me.ahoo.wow.http",
+                "class UnmarkedOptIn",
+                "@JvmInline value class UnmarkedInline(val x: Int)",
+                "@InternalWowApi fun inlineMarked() = Unit",
+            ).joinToString("\n"),
+        )
+        SurfaceRules.unmarkedDeclarations(root, emptyMap()).assert().containsExactly(
+            "${http.dir}/src/main/kotlin/me/ahoo/wow/http/OptInFile.kt:3: class UnmarkedOptIn",
+            "${http.dir}/src/main/kotlin/me/ahoo/wow/http/OptInFile.kt:4: @JvmInline value class UnmarkedInline(val x: Int)",
         )
     }
 

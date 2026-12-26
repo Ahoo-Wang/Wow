@@ -101,6 +101,7 @@ class CommittedBinding<C : Any> private constructor(
  * version) of the commit whose saga execution derived the command, and the commands it derives are
  * [ExecutionReceiptContext]'s, deterministic per committed command; it takes its ids from [ids].
  */
+@InternalWowApi
 fun committedContextOf(
     handler: CommittedBinding<*>,
     committed: CommandReceipt.Committed<*>,

@@ -343,7 +343,6 @@ object SurfaceRules {
         "me.ahoo.wow.kernel.AggregateModelBuilder" to "Kotlin DSL builder for declaring an AggregateModel",
         "me.ahoo.wow.kernel.CommandType" to "command metadata exposed on AggregateModel",
         "me.ahoo.wow.kernel.CommittedBinding" to "generated binding for a saga @OnCommitted handler",
-        "me.ahoo.wow.kernel.committedContextOf" to "test helper constructing a CommittedContext",
         "me.ahoo.wow.kernel.Dependencies" to "dependency lookup given to generated ModelProvider bindings",
         "me.ahoo.wow.kernel.MissingDependencyException" to "thrown when a required handler dependency is missing",
         "me.ahoo.wow.kernel.AmbiguousDependencyException" to "thrown when multiple candidates match a handler dependency",
@@ -356,7 +355,6 @@ object SurfaceRules {
         "me.ahoo.wow.kernel.StartFrom" to "starting position declared on a ProcessorBinding",
         "me.ahoo.wow.kernel.ExecutionSagaContext" to "SagaContext implementation for unit-testing sagas directly",
         "me.ahoo.wow.kernel.RejectionBinding" to "generated binding for a saga @OnRejected handler",
-        "me.ahoo.wow.kernel.rejectionContextOf" to "test helper constructing a RejectionContext",
         "me.ahoo.wow.kernel.decisionOf" to "generated adapter normalizing decide function results",
         "me.ahoo.wow.kernel.eventsOf" to "generated adapter normalizing after-hook event results",
         "me.ahoo.wow.kernel.SagaMemberBinding" to "generated binding for one event handler of a saga",
@@ -376,8 +374,10 @@ object SurfaceRules {
         "me.ahoo.wow.http.bff.FederatedDatasetBffOptions" to "options for mounting the federated dataset BFF routes",
         "me.ahoo.wow.http.bff.federatedDatasetBffRoutes" to "router function mounting the federated dataset BFF",
         "me.ahoo.wow.http.caller.CallerResolver" to "bean an application provides to authenticate HTTP callers",
-        "me.ahoo.wow.http.caller.PublicCallers" to "caller resolution policy configured for public routes",
-        "me.ahoo.wow.http.internal.InternalPort" to "internal peer-port route marker",
+        "me.ahoo.wow.http.caller.PublicCallers" to
+            "bean resolving and checking public-port callers for custom controllers and filters",
+        "me.ahoo.wow.http.internal.InternalPort" to
+            "running internal server bean exposing boundPort and isRunning",
         "me.ahoo.wow.http.problem.Problem" to "RFC 9457 problem response model rendered by HTTP routes",
         // :client
         "me.ahoo.wow.client.UserCredential" to "callback supplying caller credentials on outbound client calls",
@@ -419,13 +419,12 @@ object SurfaceRules {
     private val LEVELED = listOf(SPI, ArchitectureRules.QUERY, KERNEL, HTTP, CLIENT, SPRING_BOOT, COSEC)
 
     private val TOP_LEVEL = Regex(
-        """^(?:public )?(?:(?:data|sealed|abstract|open|enum|value|inline|fun|annotation|const|suspend|operator|""" +
-            """infix) )*(class|interface|object|fun|val|var|typealias)\b\s*(?:<[^>]*>\s*)?(?:[\w.<>, ?*]+\.)?(`?\w+`?)""",
+        """^(?:@\w+(?:\([^)]*\))?\s+)*(?:public )?(?:(?:data|sealed|abstract|open|final|enum|value|inline|fun|""" +
+            """annotation|const|suspend|operator|infix|tailrec|lateinit|external) )*""" +
+            """(class|interface|object|fun|val|var|typealias)\b\s*(?:<[^>]*>\s*)?(?:[\w.<>, ?*]+\.)?(`?\w+`?)""",
     )
 
     private val LEVELS = listOf("@WowSpi", "@InternalWowApi", "@ExperimentalWowApi")
-
-    private val FILE_LEVEL = Regex("""^@file:(?:WowSpi|InternalWowApi|ExperimentalWowApi)\b""")
 
     /**
      * The public top-level declarations of [LEVELED]'s sources that carry no level, outside [APPLICATION_API], as
@@ -443,14 +442,13 @@ object SurfaceRules {
             root.walkTopDown().filter { it.isFile && it.extension == "kt" }.sortedBy { it.path }.forEach { file ->
                 val lines = file.readLines()
                 val pkg = lines.firstOrNull { it.startsWith("package ") }?.removePrefix("package ")?.trim().orEmpty()
-                val fileLevel = lines.any { line -> FILE_LEVEL.containsMatchIn(line) }
                 lines.forEachIndexed { index, line ->
                     val match = TOP_LEVEL.find(line) ?: return@forEachIndexed
                     val inline = LEVELS.any { it in line.substring(0, match.groups[1]!!.range.first) }
                     val annotations = lines.subList(0, index).asReversed()
                         .takeWhile { it.startsWith("@") || it.startsWith(" *") || it.startsWith("/**") }
                         .filter { it.startsWith("@") }
-                    if (fileLevel || inline || annotations.any { annotation -> LEVELS.any(annotation::startsWith) }) {
+                    if (inline || annotations.any { annotation -> LEVELS.any(annotation::startsWith) }) {
                         return@forEachIndexed
                     }
                     val path = file.relativeTo(repositoryRoot).invariantSeparatorsPath

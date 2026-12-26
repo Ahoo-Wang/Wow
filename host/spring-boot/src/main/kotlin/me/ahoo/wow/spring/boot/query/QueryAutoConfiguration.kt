@@ -124,6 +124,7 @@ class QueryAutoConfiguration {
     /** The node's queries, once it has a [ServiceNode]. */
     @Configuration(proxyBeanMethods = false)
     @ConditionalOnBean(ServiceNode::class)
+    @InternalWowApi
     class NodeQueries {
         @Bean
         @ConditionalOnMissingBean
