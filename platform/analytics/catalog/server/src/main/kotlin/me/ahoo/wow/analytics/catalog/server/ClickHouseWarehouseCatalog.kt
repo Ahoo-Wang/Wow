@@ -559,16 +559,18 @@ class ClickHouseWarehouseCatalog(
         private val json: JsonMapper = JsonMapper.builder().build()
         private val logger = KotlinLogging.logger {}
 
-        /** The levels this JVM's catalogs read that this version does not know, each warned of once. */
+        internal const val MAX_UNKNOWN_LEVELS: Int = 256
+
+        /** The catalog sources whose unrecognized sensitivity level has already been warned of (bounded). */
         internal val unknownLevels: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
-        /** The level [path] is marked at, by its wire name; one this version does not know as confidential. */
-        fun levelOf(path: String, level: String): SensitivityLevel =
+        /** The sensitivity level for wire name [level]; any unrecognized level is read fail-closed as confidential. */
+        fun levelOf(level: String, source: String = CATALOG): SensitivityLevel =
             WireNames.entryOf<SensitivityLevel>(level) ?: SensitivityLevel.CONFIDENTIAL.also {
-                if (unknownLevels.add(level)) {
+                if (unknownLevels.size < MAX_UNKNOWN_LEVELS && unknownLevels.add(source)) {
                     logger.warn {
-                        "The sensitivity level $level of $path is not one this version of Wow knows: read as " +
-                            "confidential, the strongest it enforces, masked and never compared."
+                        "An unrecognized sensitivity level in $CATALOG ($source) is not one this version of Wow " +
+                            "knows: read as confidential, the strongest it enforces, masked and never compared."
                     }
                 }
             }

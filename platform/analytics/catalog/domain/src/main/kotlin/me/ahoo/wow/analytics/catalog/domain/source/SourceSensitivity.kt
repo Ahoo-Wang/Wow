@@ -47,15 +47,16 @@ internal object SourceSensitivity {
 
     /** [sensitive] with each raw JSON column of [columns] above a value of it, at that value's highest level. */
     fun claimed(sensitive: List<FieldSensitivity>, columns: List<SourceColumn>): List<FieldSensitivity> {
+        val merged = mergeStrictest(sensitive).values.toList()
         val names = columns.mapTo(HashSet()) { it.name }
-        val listed = sensitive.mapTo(HashSet()) { it.keyOf() }
-        val raw = sensitive.filter { '.' in it.path }
+        val listed = merged.mapTo(HashSet()) { it.keyOf() }
+        val raw = merged.filter { '.' in it.path }
             .groupBy { it.path.substringBefore('.') }
             .filterKeys { it in names && it !in listed }
             .map { (column, values) ->
                 FieldSensitivity(column, values.mapNotNull { it.level }.reduceOrNull(SensitivityLevel::stricterOf))
             }
-        return sensitive + raw
+        return merged + raw
     }
 
     /** What the source gives once it adopts [claimed], from [current] and the [previous] claim, and the keys pending. */
@@ -67,7 +68,7 @@ internal object SourceSensitivity {
     ): Pair<List<FieldSensitivity>, List<String>> {
         val now = current.associateBy { it.keyOf() }
         val before = previous.associateBy { it.keyOf() }
-        val next = claimed.associateBy { it.keyOf() }
+        val next = mergeStrictest(claimed)
         val pendingNow = linkedSetOf<String>()
         val result = (now.keys + next.keys).map { key ->
             val held = now[key]
@@ -87,15 +88,49 @@ internal object SourceSensitivity {
     }
 
     /**
+     * Merges duplicate claims sharing the same [keyOf] commutatively by taking the strictest sensitivity level and
+     * strictest mask across all entries, so row order never weakens sensitivity tightening.
+     */
+    private fun mergeStrictest(marks: List<FieldSensitivity>): Map<String, FieldSensitivity> {
+        val merged = linkedMapOf<String, FieldSensitivity>()
+        for (mark in marks) {
+            val key = mark.keyOf()
+            val existing = merged[key]
+            merged[key] = if (existing == null) mark else combineStrictest(existing, mark)
+        }
+        return merged
+    }
+
+    private fun combineStrictest(left: FieldSensitivity, right: FieldSensitivity): FieldSensitivity {
+        val leftLevel = left.level ?: return right
+        val rightLevel = right.level ?: return left
+        val level = SensitivityLevel.stricterOf(leftLevel, rightLevel)
+        val leftStrategy = left.strategy
+        val rightStrategy = right.strategy
+        val strategy = when {
+            leftStrategy == null -> rightStrategy
+            rightStrategy == null -> leftStrategy
+            else -> minOf(leftStrategy, rightStrategy)
+        }
+        return left.copy(
+            level = level,
+            keepPrefix = if (strategy != null) 0 else minOf(left.keepPrefix, right.keepPrefix),
+            keepSuffix = if (strategy != null) 0 else minOf(left.keepSuffix, right.keepSuffix),
+            strategy = strategy,
+        )
+    }
+
+    /**
      * Merges [claim] into [held] without loosening protection: takes the higher level and the stricter mask of both,
      * preserving an existing custom strategy until an approver approves changing or removing it.
      */
     private fun tighten(held: FieldSensitivity, claim: FieldSensitivity): FieldSensitivity {
-        if (held.level == null) return claim
-        if (SensitivityLevel.compare(claim.level, held.level) < 0) return held
+        val heldLevel = held.level ?: return claim
+        val claimLevel = claim.level ?: return held
+        val level = SensitivityLevel.stricterOf(heldLevel, claimLevel)
         val strategy = held.strategy ?: claim.strategy
         return held.copy(
-            level = claim.level,
+            level = level,
             keepPrefix = if (strategy != null) 0 else minOf(held.keepPrefix, claim.keepPrefix),
             keepSuffix = if (strategy != null) 0 else minOf(held.keepSuffix, claim.keepSuffix),
             strategy = strategy,
@@ -108,7 +143,7 @@ internal object SourceSensitivity {
         claimed: List<FieldSensitivity>,
         keys: Set<String>
     ): List<FieldSensitivity> {
-        val next = claimed.associateBy { it.keyOf() }
+        val next = mergeStrictest(claimed)
         val kept = current.filter { it.keyOf() !in keys }
         val approved = keys.mapNotNull { next[it] }
         return kept + approved

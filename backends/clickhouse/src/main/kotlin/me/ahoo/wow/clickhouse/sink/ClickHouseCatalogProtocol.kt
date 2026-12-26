@@ -87,6 +87,19 @@ object ClickHouseCatalogProtocol {
     )
 
     /**
+     * Outer projection for `catalogRowsSql` / `catalogRowsByUuidSql`: casts `event_revisions` from
+     * `Map(String, UInt32)` to `Array(Tuple(String, UInt32))` so writer-controlled event names serialize as JSON string
+     * values rather than JSON object property names (avoiding Jackson's 50,000-char property-name length limit).
+     */
+    private val CATALOG_ROW_PROJECTION: List<String> = BASE_CATALOG_COLUMNS.map { column ->
+        if (column == "event_revisions") {
+            "CAST(event_revisions AS Array(Tuple(String, UInt32))) AS event_revisions"
+        } else {
+            column
+        }
+    }
+
+    /**
      * Settings sent on every analytics catalog read of `wow_catalog`, `system.*`, and dataset views: extends
      * [ClickHouseMetadata.READ_SETTINGS] with `additional_table_filters` (so no profile row filter can hide
      * `wow_catalog` entries) and `output_format_json_named_tuples_as_objects` (so named tuples serialize as objects).
@@ -116,9 +129,10 @@ object ClickHouseCatalogProtocol {
 
     /** Query reading all latest format-1 `wow_catalog` rows for `{database}` / `{table}` (by name or table UUID). */
     fun catalogRowsSql(database: String): String {
-        val plain = BASE_CATALOG_COLUMNS.joinToString()
-        val lastRows = lastRowsSql(database, "$plain, format, table_uuid, written_at")
-        return "SELECT $plain, ${ClickHouseCatalog.WRITER}, toString(c.table_uuid) AS table_uuid, " +
+        val inner = BASE_CATALOG_COLUMNS.joinToString()
+        val outer = CATALOG_ROW_PROJECTION.joinToString()
+        val lastRows = lastRowsSql(database, "$inner, format, table_uuid, written_at")
+        return "SELECT $outer, ${ClickHouseCatalog.WRITER}, toString(c.table_uuid) AS table_uuid, " +
             "toString(c.written_at) AS written_at " +
             "FROM $lastRows AS c " +
             "WHERE format = ${ClickHouseCatalog.FORMAT} AND (`table` = {table:String} OR " +
@@ -131,9 +145,10 @@ object ClickHouseCatalogProtocol {
      * (`{table_uuid}`) has already been fetched, avoiding an inline `system.tables` subquery.
      */
     fun catalogRowsByUuidSql(database: String): String {
-        val plain = BASE_CATALOG_COLUMNS.joinToString()
-        val lastRows = lastRowsSql(database, "$plain, format, table_uuid, written_at")
-        return "SELECT $plain, ${ClickHouseCatalog.WRITER}, toString(c.table_uuid) AS table_uuid, " +
+        val inner = BASE_CATALOG_COLUMNS.joinToString()
+        val outer = CATALOG_ROW_PROJECTION.joinToString()
+        val lastRows = lastRowsSql(database, "$inner, format, table_uuid, written_at")
+        return "SELECT $outer, ${ClickHouseCatalog.WRITER}, toString(c.table_uuid) AS table_uuid, " +
             "toString(c.written_at) AS written_at " +
             "FROM $lastRows AS c " +
             "WHERE format = ${ClickHouseCatalog.FORMAT} AND (`table` = {table:String} OR " +

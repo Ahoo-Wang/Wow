@@ -137,10 +137,20 @@ class CatalogTrustTest {
     }
 
     @Test
-    fun `malformed path_types row is refused per-row without blocking valid rows or policy claims`() {
+    fun `malformed catalog rows are refused per-row without blocking valid rows or policy claims`() {
         val malformedTrusted = stateRow(fingerprint = "fp-bad-pt", writtenAt = "2026-10-19 11:00:00.000")
             .copy(
-                pathTypesProblem = "Invalid wow_catalog column [path_types] for [analytics.shop__order__state] written by [wow_sink]: is not valid JSON."
+                parseProblems = listOf(
+                    "Invalid wow_catalog column [path_types] for [analytics.shop__order__state] written by [wow_sink]: is not valid JSON.",
+                ),
+            )
+        val malformedColumnsTrusted = stateRow(fingerprint = "fp-bad-cols", writtenAt = "2026-10-19 11:30:00.000")
+            .copy(
+                columns = emptyList(),
+                parseProblems = listOf(
+                    "Invalid wow_catalog column [columns] for [analytics.shop__order__state] written by [wow_sink]: must be a JSON array.",
+                    "Invalid wow_catalog column [declared_paths] for [analytics.shop__order__state] written by [wow_sink]: must be a JSON array.",
+                ),
             )
         val validTrusted = stateRow(fingerprint = "fp-good", writtenAt = "2026-10-19 10:00:00.000")
         val malformedUntrusted = stateRow(
@@ -149,7 +159,9 @@ class CatalogTrustTest {
             writtenAt = "2026-10-19 12:00:00.000",
             access = "policy",
         ).copy(
-            pathTypesProblem = "Invalid wow_catalog column [path_types] for [analytics.shop__order__state] written by [rogue]: is not valid JSON."
+            parseProblems = listOf(
+                "Invalid wow_catalog column [sensitive] for [analytics.shop__order__state] written by [rogue]: entry [0] field 'mask' is not valid JSON.",
+            ),
         )
 
         // Trusted malformed row alone becomes Verdict.Refused with refusedTrusted entry (never adopted).
@@ -158,15 +170,21 @@ class CatalogTrustTest {
         onlyBad.reasons.single().assert().contains("fp-bad-pt", "path_types", "wow_sink")
         onlyBad.refusedTrusted.single().row.assert().isEqualTo(malformedTrusted)
 
-        // Alongside a valid trusted row, the valid row is adopted while the malformed trusted row stays in refusedTrusted.
+        // A row with malformed columns reports its parseProblems ahead of empty-columns refusal.
+        val badCols = CatalogTrust.evaluate(STATE_TABLE, listOf(malformedColumnsTrusted), writers)
+            as CatalogTrust.Verdict.Refused
+        badCols.reasons.single().assert()
+            .contains("fp-bad-cols", "columns", "declared_paths")
+            .doesNotContain("lists no columns")
+
+        // Alongside a valid trusted row, the valid row is adopted while malformed trusted rows stay in refusedTrusted.
         val mixed = CatalogTrust.evaluate(
             STATE_TABLE,
-            listOf(validTrusted, malformedTrusted, malformedUntrusted),
-            writers
-        )
-            as CatalogTrust.Verdict.Trusted
+            listOf(validTrusted, malformedTrusted, malformedColumnsTrusted, malformedUntrusted),
+            writers,
+        ) as CatalogTrust.Verdict.Trusted
         mixed.row.assert().isEqualTo(validTrusted)
-        mixed.refusedTrusted.map { it.row }.assert().containsExactly(malformedTrusted)
+        mixed.refusedTrusted.map { it.row }.assert().containsExactly(malformedTrusted, malformedColumnsTrusted)
 
         // An untrusted writer's malformed row carrying a policy claim is still honored by governedBy.
         CatalogTrust.governedBy(

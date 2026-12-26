@@ -123,7 +123,9 @@ class SourcePathTypesSpec {
             writtenAt = "2026-01-01 00:02:00",
             sensitive = listOf(FieldSensitivity("state.phone", SensitivityLevel.CONFIDENTIAL)),
         ).copy(
-            pathTypesProblem = "Invalid wow_catalog column [path_types] for [analytics.shop__order__state] written by [wow_sink]: is not valid JSON.",
+            parseProblems = listOf(
+                "Invalid wow_catalog column [path_types] for [analytics.shop__order__state] written by [wow_sink]: is not valid JSON.",
+            ),
         )
         val malformedUntrustedPolicy = stateRow(
             writer = "rogue",
@@ -131,7 +133,9 @@ class SourcePathTypesSpec {
             writtenAt = "2026-01-01 00:03:00",
             access = "policy",
         ).copy(
-            pathTypesProblem = "Invalid wow_catalog column [path_types] for [analytics.shop__order__state] written by [rogue]: is not valid JSON.",
+            parseProblems = listOf(
+                "Invalid wow_catalog column [path_types] for [analytics.shop__order__state] written by [rogue]: is not valid JSON.",
+            ),
         )
         catalog.rows += listOf(valid, malformedTrusted, malformedUntrustedPolicy)
 
@@ -148,5 +152,139 @@ class SourcePathTypesSpec {
                 }
             }
         }
+    }
+
+    @Test
+    fun `malformed trusted row CONFIDENTIAL tightening holds even when an older live DISPLAY row is also present`() {
+        catalog.put(STATE_TABLE)
+        val displayPhone = FieldSensitivity("state.phone", SensitivityLevel.DISPLAY, keepPrefix = 3, keepSuffix = 4)
+        val confidentialPhone = FieldSensitivity("state.phone", SensitivityLevel.CONFIDENTIAL)
+        val oldLive = stateRow(
+            fingerprint = "fp-old",
+            writtenAt = "2026-01-01 00:01:00",
+            sensitive = listOf(displayPhone),
+        )
+        val newValid = stateRow(
+            fingerprint = "fp-new",
+            writtenAt = "2026-01-01 00:05:00",
+            sensitive = listOf(displayPhone),
+        )
+        val malformedTrusted = stateRow(
+            fingerprint = "fp-bad",
+            writtenAt = "2026-01-01 00:06:00",
+            sensitive = listOf(confidentialPhone),
+        ).copy(
+            parseProblems = listOf(
+                "Invalid wow_catalog column [sensitive] for [analytics.shop__order__state] written by [wow_sink]: entry [0] field 'mask' is not valid JSON.",
+            ),
+        )
+        catalog.rows += oldLive
+
+        sourceSpec {
+            whenCommand(SyncSource(FakeCatalog.DATABASE, STATE)) {
+                expectEventTypes(WowEnrichmentAdopted::class)
+                expectState { sensitivityOf("state.phone").assert().isEqualTo(displayPhone) }
+            }
+
+            // Rolling upgrade: fp-old stays live beside new valid fp-new and malformed fp-bad (CONFIDENTIAL).
+            catalog.rows += listOf(newValid, malformedTrusted)
+            whenCommand(SyncSource(FakeCatalog.DATABASE, STATE)) {
+                expectEventTypes(WowEnrichmentAdopted::class, WowEnrichmentRefused::class)
+                expectState {
+                    enrichment?.fingerprint.assert().isEqualTo("fp-new")
+                    sensitivityOf("state.phone").assert().isEqualTo(confidentialPhone)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `multiple refused trusted rows merge sensitivity commutatively to the strictest level and mask regardless of row order`() {
+        val displayPhone = FieldSensitivity("state.phone", SensitivityLevel.DISPLAY, keepPrefix = 3, keepSuffix = 4)
+        val refusedConfidential = stateRow(
+            table = STATE_TABLE.copy(
+                columns = STATE_TABLE.columns + me.ahoo.wow.analytics.catalog.api.source.SourceColumn("missing", "String"),
+            ),
+            fingerprint = "fp-refused-conf",
+            writtenAt = "2026-01-01 00:05:00",
+            sensitive = listOf(
+                FieldSensitivity("state.phone", SensitivityLevel.CONFIDENTIAL, keepPrefix = 3, keepSuffix = 4),
+            ),
+        )
+        val refusedMalformedDisplay = stateRow(
+            fingerprint = "fp-refused-bad-mask",
+            writtenAt = "2026-01-01 00:06:00",
+            sensitive = listOf(FieldSensitivity("state.phone", SensitivityLevel.DISPLAY)),
+        ).copy(
+            parseProblems = listOf(
+                "Invalid wow_catalog column [sensitive] for [analytics.shop__order__state] written by [wow_sink]: entry [0] field 'mask' is not valid JSON.",
+            ),
+        )
+
+        listOf(
+            listOf(refusedConfidential, refusedMalformedDisplay),
+            listOf(refusedMalformedDisplay, refusedConfidential),
+        ).forEach { refusedOrder ->
+            catalog.rows.clear()
+            catalog.put(STATE_TABLE)
+            catalog.rows += stateRow(
+                fingerprint = "fp-v1",
+                writtenAt = "2026-01-01 00:01:00",
+                sensitive = listOf(displayPhone),
+            )
+            sourceSpec {
+                whenCommand(SyncSource(FakeCatalog.DATABASE, STATE)) {
+                    expectEventTypes(WowEnrichmentAdopted::class)
+                    expectState { sensitivityOf("state.phone").assert().isEqualTo(displayPhone) }
+                }
+                catalog.rows.clear()
+                catalog.rows += refusedOrder
+                whenCommand(SyncSource(FakeCatalog.DATABASE, STATE)) {
+                    expectEventTypes(WowEnrichmentLost::class, WowEnrichmentRefused::class)
+                    expectState {
+                        sensitivityOf("state.phone").assert()
+                            .isEqualTo(FieldSensitivity("state.phone", SensitivityLevel.CONFIDENTIAL))
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `SourceSensitivity merges duplicate claims commutatively across null levels and custom strategies`() {
+        val open = FieldSensitivity("state.note")
+        val display = FieldSensitivity("state.note", SensitivityLevel.DISPLAY, keepPrefix = 2, keepSuffix = 2)
+        val stratA = FieldSensitivity("state.card", SensitivityLevel.CONFIDENTIAL, strategy = "mask.a")
+        val stratB = FieldSensitivity("state.card", SensitivityLevel.DISPLAY, strategy = "mask.b")
+        val noStrat = FieldSensitivity("state.card", SensitivityLevel.CONFIDENTIAL, keepPrefix = 4, keepSuffix = 4)
+
+        val forward = SourceSensitivity.claimed(listOf(open, display, stratB, stratA, noStrat), STATE_TABLE.columns)
+        val reverse = SourceSensitivity.claimed(listOf(display, open, noStrat, stratA, stratB), STATE_TABLE.columns)
+        forward.associateBy { it.path }.assert().isEqualTo(reverse.associateBy { it.path })
+        forward.first { it.path == "state.note" }.assert().isEqualTo(display)
+        forward.first { it.path == "state.card" }.assert()
+            .isEqualTo(FieldSensitivity("state.card", SensitivityLevel.CONFIDENTIAL, strategy = "mask.a"))
+
+        // Merging a strategy with a plain mask is also commutative.
+        val stratFirst = SourceSensitivity.claimed(listOf(stratA, noStrat), STATE_TABLE.columns)
+        val plainFirst = SourceSensitivity.claimed(listOf(noStrat, stratA), STATE_TABLE.columns)
+        stratFirst.first { it.path == "state.card" }.assert().isEqualTo(plainFirst.first { it.path == "state.card" })
+
+        // Lowering level with a narrower mask keeps the stricter level AND narrows the mask, and null claim keeps held.
+        val held = FieldSensitivity("state.phone", SensitivityLevel.CONFIDENTIAL, keepPrefix = 3, keepSuffix = 4)
+        val (narrowed, _) = SourceSensitivity.adopt(
+            current = listOf(held),
+            previous = listOf(held),
+            claimed = listOf(FieldSensitivity("state.phone", SensitivityLevel.DISPLAY)),
+            pending = emptyList(),
+        )
+        narrowed.single().assert().isEqualTo(FieldSensitivity("state.phone", SensitivityLevel.CONFIDENTIAL))
+        val (keptOnNull, _) = SourceSensitivity.adopt(
+            current = listOf(held),
+            previous = listOf(held),
+            claimed = listOf(FieldSensitivity("state.phone")),
+            pending = emptyList(),
+        )
+        keptOnNull.single().assert().isEqualTo(held)
     }
 }

@@ -367,7 +367,7 @@ class ClickHouseWarehouseCatalogTest {
             ),
         ).pathTypes.assert().containsExactly(SourcePathType("state.a", "future_kind"))
 
-        // Malformed path_types values record pathTypesProblem (never throwing or quoting content) for CatalogTrust.
+        // Malformed path_types values record parseProblems (never throwing or quoting content) for CatalogTrust.
         listOf(
             "123" to "123",
             "\"{\\\"a\\\":\\\"Int64\\\"}\"" to "Int64",
@@ -392,8 +392,8 @@ class ClickHouseWarehouseCatalogTest {
         ).forEach { (bad, secret) ->
             val badRow = ClickHouseWarehouseCatalog.catalogRowOf(rowJson(bad))
             badRow.pathTypes.assert().describedAs(bad).isEmpty()
-            badRow.pathTypesProblem.assert().describedAs(bad)
-                .isNotNull()
+            badRow.parseProblems.assert().describedAs(bad).hasSize(1)
+            badRow.parseProblems.single().assert().describedAs(bad)
                 .contains("db", "billing__invoice__state", "wow_sink", "path_types")
                 .doesNotContain(secret)
         }

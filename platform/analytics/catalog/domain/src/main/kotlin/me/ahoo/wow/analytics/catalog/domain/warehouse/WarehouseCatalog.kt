@@ -174,6 +174,6 @@ data class CatalogRow(
     val columns: List<SourceColumn> = emptyList(),
     /** Declared JSON sub-path type metadata adopted from `wow_catalog.path_types`. */
     val pathTypes: List<SourcePathType> = emptyList(),
-    /** Refusal reason when `wow_catalog.path_types` is malformed, or null when valid or blank. */
-    val pathTypesProblem: String? = null,
+    /** Refusal reasons when one or more `wow_catalog` columns are malformed, or empty when valid. */
+    val parseProblems: List<String> = emptyList(),
 )
