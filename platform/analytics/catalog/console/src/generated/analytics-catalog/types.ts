@@ -188,6 +188,7 @@ export interface DatasetPublicationRefused {
 export interface DatasetPublicationRequested {
   definition: DatasetDefinition;
   reasons: DatasetApproval[];
+  title?: string | null;
 }
 
 
@@ -261,6 +262,7 @@ export interface DatasetState {
   name: string;
   problems: string[];
   requestReasons: DatasetApproval[];
+  requestTitle?: string | null;
   requested?: null | DatasetDefinition;
   sources: string[];
   status: 'DRAFT' | 'PUBLISHED' | 'RETIRED' | 'NEEDS_REVISION';

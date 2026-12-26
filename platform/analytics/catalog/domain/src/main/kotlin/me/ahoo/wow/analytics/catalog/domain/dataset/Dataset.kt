@@ -158,26 +158,30 @@ class Dataset(private val state: DatasetState) {
             return eventsOf(DatasetPins(state).held(published, compilations))
         }
         val reasons = approvalReasons(artifact, policy)
-        if (reasons.isNotEmpty()) return requested(artifact, definition, reasons, warehouse)
+        if (reasons.isNotEmpty()) return requested(artifact, definition, state.title, reasons, warehouse)
         return served(published(artifact, definition, warehouse, scope), compilations)
     }
 
-    /** Requests approval for [definition] and [reasons], refusing [artifact] first if a key is invalid. */
+    /** Requests approval for [definition] under [title] and [reasons], refusing [artifact] first if a key is invalid. */
     private suspend fun requested(
         artifact: DatasetArtifact,
         definition: DatasetDefinition,
+        title: String?,
         reasons: List<DatasetApproval>,
         warehouse: DatasetWarehouse,
     ): Decision {
         DatasetKeys.requireDescribedKeys(artifact, warehouse)
-        if (state.requested == definition && state.requestReasons == reasons) return Decision.NoOp
-        return Decision.events(DatasetPublicationRequested(definition, reasons))
+        if (state.requested == definition && state.requestTitle == title && state.requestReasons == reasons) {
+            return Decision.NoOp
+        }
+        return Decision.events(DatasetPublicationRequested(definition, reasons, title))
     }
 
     /**
-     * Publishes the requested definition as it compiles against the sources now, for the reasons the request gave: one
-     * it did not cover (a value it reads marked sensitive since, or at a higher level) is refused, as the request says
-     * nothing of it. Publishing again, or switching back again, requests it with the reasons it has by then.
+     * Compiles and publishes the requested definition under the requested title against the sources as they are at
+     * approval time (the request records no compilation digest), for the reasons the request gave: one it did not cover
+     * (a value it reads marked sensitive since, or at a higher level) is refused, as the request says nothing of it.
+     * Publishing again, or switching back again, requests it with the reasons it has by then.
      */
     // Decision: the publication, and the pins it moves.
     @OnCommand(
@@ -197,10 +201,14 @@ class Dataset(private val state: DatasetState) {
             "No publication of ${state.context}.${state.name} awaits an approver.",
         )
         val compilations = DatasetCompilations(state, sources, policy)
-        val artifact = compilePublishable(requested, state.title, compilations)
+        val artifact = compilePublishable(requested, state.requestTitle, compilations)
         val unseen = state.requestReasons.uncovered(artifact.approvals)
         if (unseen.isNotEmpty()) {
-            val again = if (requested == state.definition) "Publish it" else "Switch the dataset back to it"
+            val again = if (requested == state.definition && state.requestTitle == state.title) {
+                "Publish it"
+            } else {
+                "Switch the dataset back to it"
+            }
             reject(
                 DatasetRejections.NOT_REQUESTED,
                 "The publication of ${state.context}.${state.name} was requested without a reason it takes an " +
@@ -388,7 +396,9 @@ class Dataset(private val state: DatasetState) {
         }
         val artifact = compilePublishable(version.definition, version.artifact.title, compilations)
         val reasons = approvalReasons(artifact, policy)
-        if (reasons.isNotEmpty()) return requested(artifact, version.definition, reasons, warehouse)
+        if (reasons.isNotEmpty()) {
+            return requested(artifact, version.definition, version.artifact.title, reasons, warehouse)
+        }
         if (!DatasetCompilations.same(version.artifact, artifact)) {
             return served(published(artifact, version.definition, warehouse, scope), compilations)
         }

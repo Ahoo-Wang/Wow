@@ -636,6 +636,37 @@ describe("a dataset's detail", () => {
     );
   });
 
+  it("shows working title and requested title distinctly when a pending rollback differs from the working title", async () => {
+    const { fact, page } = await reading((state) => {
+      state.title = "Working draft";
+      state.requestTitle = "Customer contacts v1";
+    });
+    expect(fact("Title")).toBe("Working draft");
+    expect(fact("Requested title")).toBe("Customer contacts v1");
+    expect(within(page).getByLabelText("Title")).toHaveValue(
+      "Customer contacts v1",
+    );
+  });
+
+  it("shows requested title in Chinese", async () => {
+    const { fact } = await reading((state) => {
+      state.title = "草稿标题";
+      state.requestTitle = "历史版标题";
+    }, "zh-CN");
+    expect(fact("标题")).toBe("草稿标题");
+    expect(fact("申请标题")).toBe("历史版标题");
+  });
+
+  it("keeps a null requested title distinct from the working title without falling back", async () => {
+    const { fact, page } = await reading((state) => {
+      state.title = "Orders draft";
+      (state as { requestTitle?: string | null }).requestTitle = null;
+    });
+    expect(fact("Title")).toBe("Orders draft");
+    expect(fact("Requested title")).toBe("—");
+    expect(within(page).getByLabelText("Title")).toHaveValue("");
+  });
+
   it("says what awaits an approver", async () => {
     renderConsole(EDITOR, {
       path: open("datasets", DATASET_ROWS[1].aggregateId),

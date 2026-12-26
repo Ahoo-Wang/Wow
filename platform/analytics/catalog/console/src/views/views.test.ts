@@ -40,13 +40,23 @@ describe("the catalog's views", () => {
     );
   });
 
-  it("list the publications awaiting an approver by the reasons kept for them", () => {
-    expect(view(datasets.views, "awaiting-approval").filter).toEqual({
+  it("list the publications awaiting an approver by the reasons kept for them and show requested title", () => {
+    const awaiting = view(datasets.views, "awaiting-approval");
+    expect(awaiting.filter).toEqual({
       op: "and",
       children: [
         { field: "state.requestReasons", operator: "is-not-null", value: null },
       ],
     });
+    expect(columns(awaiting)).toContain("state.requestTitle");
+    expect(columns(awaiting)).not.toContain("state.title");
+    expect(columns(view(datasets.views, "all"))).not.toContain(
+      "state.requestTitle",
+    );
+    expect(datasets.fields.map((field) => field.name)).toContain(
+      "state.requestTitle",
+    );
+    expect(datasets.record?.rowFields).toContain("state.requestTitle");
   });
 
   it("list the sources awaiting an approver: reviewed, not approved, and only where one is taken", () => {

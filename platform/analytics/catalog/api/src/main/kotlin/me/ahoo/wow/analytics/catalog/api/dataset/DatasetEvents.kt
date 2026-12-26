@@ -67,9 +67,13 @@ data class DatasetNeedsRevision(val problems: List<String>, val serving: Boolean
 @Summary("A dataset's version compiles again")
 data class DatasetRevisionCleared(val version: Int)
 
-/** Publishing [definition] takes an approver, for [reasons]: it is published once one approves. */
+/** Publishing [definition] under [title] takes an approver, for [reasons]: it is published once one approves. */
 @Summary("A dataset's publication was requested")
-data class DatasetPublicationRequested(val definition: DatasetDefinition, val reasons: List<DatasetApproval>)
+data class DatasetPublicationRequested(
+    val definition: DatasetDefinition,
+    val reasons: List<DatasetApproval>,
+    val title: String? = null,
+)
 
 /** The requested publication was refused, for [reason]. */
 @Summary("A dataset's publication was refused")

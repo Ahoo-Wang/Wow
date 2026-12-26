@@ -425,6 +425,7 @@ class DatasetLifecycleAndRecompilerSpec {
                 expectState {
                     status.assert().isEqualTo(DatasetStatus.RETIRED)
                     requested.assert().isNull()
+                    requestTitle.assert().isNull()
                     requestReasons.assert().isEmpty()
                 }
             }

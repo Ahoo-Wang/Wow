@@ -13,7 +13,7 @@
       "description" : "A wide table over the catalog's sources: its definition, its versions and where each is published",
       "state" : {
         "schema" : "#/$defs/analytics-catalog.dataset",
-        "fingerprint" : "4afe941f10db36d3"
+        "fingerprint" : "24b06c8e45142ed4"
       },
       "snapshot" : {
         "enabled" : true
@@ -1950,6 +1950,9 @@
             "$ref" : "#/$defs/analytics-catalog.DatasetApproval"
           }
         },
+        "requestTitle" : {
+          "type" : [ "string", "null" ]
+        },
         "requested" : {
           "anyOf" : [ {
             "type" : "null"
@@ -2105,6 +2108,9 @@
           "items" : {
             "$ref" : "#/$defs/analytics-catalog.DatasetApproval"
           }
+        },
+        "title" : {
+          "type" : [ "string", "null" ]
         }
       },
       "required" : [ "definition", "reasons" ],

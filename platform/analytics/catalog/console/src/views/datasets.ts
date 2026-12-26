@@ -47,6 +47,7 @@ export const DATASET_WORDS = {
     context: "Context",
     name: "Name",
     datasetTitle: "Title",
+    requestTitle: "Requested title",
     status: "Status",
     statusDraft: "Draft",
     statusPublished: "Published",
@@ -72,6 +73,7 @@ export const DATASET_WORDS = {
     context: "上下文",
     name: "名称",
     datasetTitle: "标题",
+    requestTitle: "申请标题",
     status: "状态",
     statusDraft: "草稿",
     statusPublished: "已发布",
@@ -100,6 +102,18 @@ const COLUMNS = ["aggregateId", "state.title", "state.status", "state.current"];
  * said only of those that need one, where it is the question.
  */
 const NEEDS_REVISION_COLUMNS = [...COLUMNS, "state.stillServing"];
+
+/**
+ * The requested title alongside the working title on publications awaiting an
+ * approver, since an approved rollback publishes under the target version's
+ * title rather than the working title.
+ */
+const AWAITING_APPROVAL_COLUMNS = [
+  "aggregateId",
+  "state.requestTitle",
+  "state.status",
+  "state.current",
+];
 
 /** A record view of the datasets `filter` keeps, by name. */
 export function datasetsView(
@@ -157,7 +171,15 @@ export function datasetViews(): SystemView[] {
     {
       id: "awaiting-approval",
       title: t.viewAwaitingApproval,
-      config: datasetsView([AWAITING_APPROVAL]),
+      config: datasetsView([AWAITING_APPROVAL], {
+        table: {
+          columns: AWAITING_APPROVAL_COLUMNS.map((field) => ({ field })),
+        },
+        card: {
+          title: "aggregateId",
+          fields: ["state.requestTitle", "state.status", "state.current"],
+        },
+      }),
     },
     {
       id: "published",
@@ -230,6 +252,7 @@ export const datasets: DataViewDefinition = {
     string("state.context", t.context),
     string("state.name", t.name),
     string("state.title", t.datasetTitle),
+    string("state.requestTitle", t.requestTitle),
     {
       name: "state.status",
       label: t.status,
@@ -278,6 +301,7 @@ export const datasets: DataViewDefinition = {
       "version",
       "state.status",
       "state.current",
+      "state.requestTitle",
       "state.requestReasons",
     ],
   },

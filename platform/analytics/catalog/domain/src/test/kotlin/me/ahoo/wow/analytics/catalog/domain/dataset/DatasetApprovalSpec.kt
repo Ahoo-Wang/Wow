@@ -17,17 +17,21 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
 import me.ahoo.wow.analytics.catalog.api.dataset.ApproveDatasetPublication
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetApproval
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublicationRefused
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublicationRequested
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetPublished
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetReadUse
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSensitiveValue
 import me.ahoo.wow.analytics.catalog.api.dataset.DraftDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishDataset
+import me.ahoo.wow.analytics.catalog.api.dataset.RecompileDataset
+import me.ahoo.wow.analytics.catalog.api.dataset.RefuseDatasetPublication
 import me.ahoo.wow.analytics.catalog.api.dataset.ReviseDataset
 import me.ahoo.wow.analytics.catalog.api.dataset.RollbackDataset
 import me.ahoo.wow.analytics.catalog.api.source.FieldSensitivity
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.DEFINITION
+import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.ORDERS_ID
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.REGIONS
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.REGIONS_ID
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.SOURCES
@@ -115,5 +119,97 @@ class DatasetApprovalSpec {
             expectState { requested.assert().isEqualTo(northern) }
         }
         whenCommand(ApproveDatasetPublication, expectedVersion = 8) { expectEventTypes(DatasetPublished::class) }
+    }
+
+    @Test
+    fun `a switch back with the same definition under another title tells the editor to switch back again`() = spec {
+        givenCommands(DraftDataset("shop", "orders", northern, title = "Northern v1"), PublishDataset)
+        whenCommand(ApproveDatasetPublication, expectedVersion = 2) { expectEventTypes(DatasetPublished::class) }
+        givenCommands(ReviseDataset(northern, title = "Northern v2"), PublishDataset)
+        whenCommand(ApproveDatasetPublication, expectedVersion = 5) { expectEventTypes(DatasetPublished::class) }
+        givenCommands(RollbackDataset(1))
+        regionNames(SensitivityLevel.DISPLAY)
+        refusedFor("Switch the dataset back to it again", version = 7)
+        whenCommand(RollbackDataset(1)) {
+            expectEventTypes(DatasetPublicationRequested::class)
+            expectState {
+                requested.assert().isEqualTo(northern)
+                requestTitle.assert().isEqualTo("Northern v1")
+            }
+        }
+        whenCommand(ApproveDatasetPublication, expectedVersion = 8) {
+            expectEventTypes(DatasetPublished::class)
+            expectState { serving()!!.title.assert().isEqualTo("Northern v1") }
+        }
+    }
+
+    @Test
+    fun `requestTitle follows the requested publication and clears on revision, refusal, and approval`() = spec {
+        val every = listOf(DatasetApproval.EveryPublication)
+        givenCommands(DraftDataset("shop", "orders", DEFINITION, title = "Working A"))
+        whenCommand(PublishDataset) {
+            expectEvents(DatasetPublicationRequested(DEFINITION, every, title = "Working A"))
+            expectState { requestTitle.assert().isEqualTo("Working A") }
+        }
+        whenCommand(ReviseDataset(DEFINITION, title = "Working B")) {
+            expectState {
+                requested.assert().isNull()
+                requestTitle.assert().isNull()
+                requestReasons.assert().isEmpty()
+            }
+        }
+        whenCommand(PublishDataset) {
+            expectEvents(DatasetPublicationRequested(DEFINITION, every, title = "Working B"))
+            expectState { requestTitle.assert().isEqualTo("Working B") }
+        }
+        whenCommand(RefuseDatasetPublication("hold"), expectedVersion = 4) {
+            expectEvents(DatasetPublicationRefused("hold"))
+            expectState {
+                requested.assert().isNull()
+                requestTitle.assert().isNull()
+                requestReasons.assert().isEmpty()
+            }
+        }
+        whenCommand(PublishDataset) {
+            expectEvents(DatasetPublicationRequested(DEFINITION, every, title = "Working B"))
+        }
+        whenCommand(ApproveDatasetPublication, expectedVersion = 6) {
+            expectEventTypes(DatasetPublished::class)
+            expectState {
+                serving()!!.title.assert().isEqualTo("Working B")
+                requested.assert().isNull()
+                requestTitle.assert().isNull()
+            }
+        }
+    }
+
+    @Test
+    fun `an automatic recompilation preserves an unrelated pending publication request and its title`() = spec {
+        val every = listOf(DatasetApproval.EveryPublication)
+        givenCommands(DraftDataset("shop", "orders", DEFINITION, title = "Orders v1"), PublishDataset)
+        whenCommand(ApproveDatasetPublication, expectedVersion = 2) { expectEventTypes(DatasetPublished::class) }
+        givenCommands(ReviseDataset(northern, title = "Northern pending"), PublishDataset)
+        catalog[ORDERS_ID] = DatasetFixtures.confidentialOrders()
+        whenCommand(RecompileDataset) {
+            expectEventTypes(DatasetPublished::class)
+            expectState {
+                current.assert().isEqualTo(2)
+                serving()!!.title.assert().isEqualTo("Orders v1")
+                requested.assert().isEqualTo(northern)
+                requestTitle.assert().isEqualTo("Northern pending")
+                requestReasons.assert().isEqualTo(every)
+            }
+        }
+        whenCommand(ApproveDatasetPublication, expectedVersion = 6) {
+            expectEventTypes(DatasetPublished::class)
+            expectState {
+                current.assert().isEqualTo(3)
+                published()!!.definition.assert().isEqualTo(northern)
+                serving()!!.title.assert().isEqualTo("Northern pending")
+                requested.assert().isNull()
+                requestTitle.assert().isNull()
+                requestReasons.assert().isEmpty()
+            }
+        }
     }
 }

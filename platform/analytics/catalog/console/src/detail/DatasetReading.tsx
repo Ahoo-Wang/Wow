@@ -60,7 +60,9 @@ function DefinitionForm({
   // Read, and copied from, by every caller; revised by an editor.
   const readOnly = !isEditor(useCaller());
   const saving = useSaving(refresh, edition);
-  const [title, setTitle] = useState(state.title ?? "");
+  const [title, setTitle] = useState(
+    (state.requested ? state.requestTitle : state.title) ?? "",
+  );
   const [text, setText] = useState(
     definitionText(state.requested ?? state.definition),
   );
@@ -322,6 +324,9 @@ export function DatasetReading({
         rows={[
           [t("name"), `${state.context}.${state.name}`],
           [t("title"), state.title],
+          ...(state.requested
+            ? [[t("requestTitle"), state.requestTitle] as [string, ReactNode]]
+            : []),
           [
             t("status"),
             <Badge variant="secondary">

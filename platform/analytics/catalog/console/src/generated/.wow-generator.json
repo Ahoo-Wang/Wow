@@ -3,7 +3,7 @@
   "files": {
     "analytics-catalog/client.ts": "15939c3e58596ddd988cba6304648603b7830ef6e0e758e415dad0a2b66ae084",
     "analytics-catalog/contract.ts": "5494b74206effac1ba2d85549e5eccf233f36b953fb97f3beb0f0abd11fc99dc",
-    "analytics-catalog/dataset/aggregate.ts": "966d5b82afddff0b9c31089569187ccdef716847803b40c73266a9db507356d6",
+    "analytics-catalog/dataset/aggregate.ts": "b32efe6b08d6f0f7888d1df5ebdad128572eade22eb1b19f1e18af200b9300ab",
     "analytics-catalog/dataset/commandClient.ts": "df8d7894bb505287c8835beaf49d14ea3933f40da45e790ff873ae5ace54d6b0",
     "analytics-catalog/dataset/index.ts": "93009e30d8920000d82a5628a33424d1dd4c38c65d6a354bdad8e4e8634633b7",
     "analytics-catalog/dataset/queryClient.ts": "67c0cd91be5c0c5417e7f86e2de3f8c66d041cf5f7aa55e2d6b4df9c6069a2f9",
@@ -15,7 +15,7 @@
     "analytics-catalog/source/commandClient.ts": "2b9fa1e20f2dbf0467e081ec1632b848539f3ac1b4576575d9a85cb3037f6216",
     "analytics-catalog/source/index.ts": "93009e30d8920000d82a5628a33424d1dd4c38c65d6a354bdad8e4e8634633b7",
     "analytics-catalog/source/queryClient.ts": "572c9ef845f40a5bc7ebaa5b0aea7dbb52557d614829efeac935cccc0192dfd7",
-    "analytics-catalog/types.ts": "25ac8f3cd86a4f263e1e594d90896a78001b02ff7251ea53437ea143d3855045",
+    "analytics-catalog/types.ts": "769ff9afa2076b0be3a4b6ff4f5dbf016c9ada094ba893d6338ece7f5918b299",
     "index.ts": "8967377c1d9185ff9a38139bfec65c29425ee5689daeeb06d46ab12bfbbce0f0"
   }
 }
