@@ -23,19 +23,27 @@ import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.WindowFunction
+import me.ahoo.wow.query.schema.BeanQuerySchemaSource
+import me.ahoo.wow.query.schema.DeclarationValue
+import me.ahoo.wow.query.schema.DefaultQueryModelSchemaProvider
 import me.ahoo.wow.query.schema.IntegerWidth
 import me.ahoo.wow.query.schema.LogicalQuerySchema
 import me.ahoo.wow.query.schema.NumericArithmetic
 import me.ahoo.wow.query.schema.QueryCapability
+import me.ahoo.wow.query.schema.QueryFieldDeclaration
+import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QueryPathSegment
 import me.ahoo.wow.query.schema.QueryPathTemplate
+import me.ahoo.wow.query.schema.QuerySchemaContext
+import me.ahoo.wow.query.schema.QuerySchemaDeclaration
+import me.ahoo.wow.query.schema.QuerySchemaRegistration
 import me.ahoo.wow.query.schema.QuerySchemaUnavailableException
-import me.ahoo.wow.query.schema.QueryStorageType
 import me.ahoo.wow.query.schema.QueryValueSchema
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.schema.SupportMode
 import me.ahoo.wow.query.schema.Temporal
+import me.ahoo.wow.query.schema.querySchema
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.VirtualThreads
 import org.bson.Document
@@ -73,12 +81,7 @@ class MongoQuerySchemaAdapterTest {
         checkNotNull(schema.field(QueryField("tenantId"))).let { field ->
             field.responseField.assert().isEqualTo(QueryField("tenantId"))
             field.projectionField.assert().isEqualTo(QueryField("tenant_id"))
-            field.binding(
-                QueryCapability.EXACT_MATCH
-            )?.storageTypes.assert().isEqualTo(setOf(QueryStorageType("string")))
         }
-        checkNotNull(schema.field(QueryField("version"))).binding(QueryCapability.RANGE)?.storageTypes
-            .assert().isEqualTo(setOf(QueryStorageType("int")))
     }
 
     @Test
@@ -120,38 +123,59 @@ class MongoQuerySchemaAdapterTest {
     }
 
     @Test
-    fun `a validator narrows what the stored types prove`() {
-        val validator = Document(
-            "bsonType",
-            "object",
-        ).append(
-            "properties",
-            Document("version", Document("bsonType", "string"))
-                .append(
-                    "state",
-                    Document("bsonType", "object").append(
-                        "properties",
-                        Document("amount", Document("bsonType", "string"))
-                            .append("quantity", Document("bsonType", listOf("int", "long")))
-                            .append("keywords", Document("bsonType", "object")),
-                    ),
-                ),
+    fun `declared maps, nested arrays, and unions decide MongoDB capabilities`() {
+        fun scalar(type: QueryValueType) = QueryFieldDeclaration(valueTypes = DeclarationValue.Set(setOf(type)))
+        fun array(item: QueryFieldDeclaration) = QueryFieldDeclaration(
+            kind = DeclarationValue.Set(QueryValueKind.ARRAY),
+            items = DeclarationValue.Set(item),
         )
-        val schema = MongoQueryTestSchemas.schema(MongoQueryTestSchemas.adapter(validator = validator))
-        schema.capabilities("version").assert().containsExactly(QueryCapability.PRESENCE)
-        schema.capabilities(
-            "state.amount"
-        ).assert().doesNotContain(QueryCapability.RANGE, QueryCapability.AGGREGATE_NUMERIC)
-        schema.capabilities("state.quantity").assert().contains(QueryCapability.RANGE, QueryCapability.CURSOR_SORT)
-        checkNotNull(schema.field(QueryField("state.quantity"))).binding(QueryCapability.RANGE)?.storageTypes
-            .assert().isEqualTo(setOf(QueryStorageType("int"), QueryStorageType("long")))
-        // A container the validator contradicts proves nothing below it.
-        schema.capabilities("state.keywords").assert().isEmpty()
+        fun objectOf(vararg properties: Pair<String, QueryFieldDeclaration>) = QueryFieldDeclaration(
+            kind = DeclarationValue.Set(QueryValueKind.OBJECT),
+            properties = DeclarationValue.Set(properties.toMap()),
+        )
+        fun union(vararg alternatives: QueryFieldDeclaration) =
+            QueryFieldDeclaration(alternatives = DeclarationValue.Set(alternatives.toList()))
+
+        val declaration = QuerySchemaDeclaration(
+            querySchema {
+                field("state.labels") { values { types(QueryValueType.STRING) } }
+                field("state.matrix") { items { items { types(QueryValueType.INTEGER) } } }
+            }.fields + mapOf(
+                QueryField("state.choice") to union(scalar(QueryValueType.STRING), array(scalar(QueryValueType.STRING))),
+                QueryField("state.either") to union(
+                    objectOf("a" to scalar(QueryValueType.STRING)),
+                    array(objectOf("a" to scalar(QueryValueType.STRING))),
+                ),
+                QueryField("state.number") to union(scalar(QueryValueType.INTEGER), scalar(QueryValueType.DECIMAL)),
+                QueryField("state.mixedArray") to union(
+                    array(scalar(QueryValueType.INTEGER)),
+                    array(scalar(QueryValueType.STRING)),
+                ),
+            ),
+        )
+        val context = QuerySchemaContext(MongoQueryTestSchemas.TYPE, QueryModel.SNAPSHOT)
+        val schema = runBlocking {
+            DefaultQueryModelSchemaProvider(
+                context,
+                listOf(BeanQuerySchemaSource(listOf(QuerySchemaRegistration(context, declaration)))),
+                MongoQueryTestSchemas.adapter(),
+            ).schema()
+        }
+        schema.capabilities("state.labels.en").assert()
+            .contains(QueryCapability.EXACT_MATCH, QueryCapability.CURSOR_SORT)
+        // An array of arrays has no single item to compare.
+        schema.capabilities("state.matrix").assert().doesNotContain(QueryCapability.EXACT_MATCH)
+        schema.capabilities("state.choice").assert().contains(QueryCapability.EXACT_MATCH, QueryCapability.SORT)
+        schema.capabilities("state.choice").assert().doesNotContain(QueryCapability.CURSOR_SORT)
+        schema.capabilities("state.either").assert().contains(QueryCapability.PRESENCE)
+        schema.capabilities("state.either").assert().doesNotContain(QueryCapability.ELEMENT_SCOPE)
+        schema.capabilities("state.number").assert().contains(QueryCapability.RANGE, QueryCapability.CURSOR_SORT)
+        schema.capabilities("state.mixedArray").assert().contains(QueryCapability.EXACT_MATCH)
+        schema.capabilities("state.mixedArray").assert().doesNotContain(QueryCapability.CURSOR_SORT)
     }
 
     @Test
-    fun `a union holding text that does not order keeps its bindings where the validator names its types`() {
-        // A `dd/MM/yyyy` string has no order, so no SORT families; the union's types are those its values are stored as.
+    fun `a union holding text that does not order keeps its bindings`() {
         val issuedOn = QueryValueSchema(
             QueryValueKind.UNION,
             alternatives = listOf(
@@ -170,29 +194,11 @@ class MongoQuerySchemaAdapterTest {
         )
         val state = QueryValueSchema(QueryValueKind.OBJECT, properties = mapOf("issuedOn" to issuedOn))
         val root = QueryValueSchema(QueryValueKind.OBJECT, properties = mapOf("state" to state))
-        val validator = Document("bsonType", "object").append(
-            "properties",
-            Document(
-                "state",
-                Document("bsonType", "object").append(
-                    "properties",
-                    Document("issuedOn", Document("bsonType", listOf("string", "object"))),
-                ),
-            ),
-        )
-        val bindings = MongoQuerySchemaAdapter.facts(LogicalQuerySchema(root), emptyList(), validator).bindings
+        val bindings = MongoQuerySchemaAdapter.facts(LogicalQuerySchema(root), emptyList()).bindings
         fun granted(path: String): Set<QueryCapability> =
             bindings.getValue(QueryPathTemplate(path.split('.').map(QueryPathSegment::Property))).bindings.keys
         granted("state.issuedOn").assert().contains(QueryCapability.PRESENCE)
         granted("state.issuedOn.day").assert().contains(QueryCapability.PRESENCE, QueryCapability.RANGE)
-    }
-
-    @Test
-    fun `the validator is read from the collection's options`() {
-        val schema = Document("bsonType", "object")
-        Document("options", Document("validator", Document("\$jsonSchema", schema))).validatorSchema()
-            .assert().isEqualTo(schema)
-        Document("options", Document()).validatorSchema().assert().isNull()
     }
 
     @Test
@@ -262,7 +268,7 @@ class MongoQuerySchemaAdapterTest {
                 ),
             ),
         )
-        val facts = MongoQuerySchemaAdapter.facts(logical, emptyList(), null)
+        val facts = MongoQuerySchemaAdapter.facts(logical, emptyList())
         val expected = mapOf(
             AggregationFunction.SUM to NumericArithmetic.DECIMAL128,
             AggregationFunction.AVG to NumericArithmetic.DECIMAL128,

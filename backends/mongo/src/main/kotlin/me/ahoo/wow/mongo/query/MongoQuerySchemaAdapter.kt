@@ -36,13 +36,13 @@ import me.ahoo.wow.query.schema.QueryStorageAdapter
 import me.ahoo.wow.query.schema.QueryStorageFacts
 import me.ahoo.wow.query.schema.QueryStorageFamily
 import me.ahoo.wow.query.schema.QueryStorageFamilyRules
-import me.ahoo.wow.query.schema.QueryStorageType
 import me.ahoo.wow.query.schema.QueryValueBindings
 import me.ahoo.wow.query.schema.QueryValueSchema
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.schema.StorageSupport
 import me.ahoo.wow.query.schema.SupportMode
 import me.ahoo.wow.query.schema.Temporal
+import me.ahoo.wow.query.schema.alternativesOrSelf
 import me.ahoo.wow.query.schema.operationValues
 import me.ahoo.wow.query.schema.storageFamilies
 import me.ahoo.wow.spi.StorageUnavailableException
@@ -50,10 +50,10 @@ import org.bson.Document
 import kotlin.time.Duration
 
 /**
- * The storage adapter of one aggregate type's snapshot collection, the 9.x adapter: it reads the
- * collection's `listIndexes()` and its `$jsonSchema` validator, and compiles what they prove ([facts]). A collection
- * that does not exist yet, before the aggregate type's first snapshot, yields provisional facts of the collection it
- * will be created as, so the Catalog asks again on the next load.
+ * The storage adapter of one aggregate type's snapshot collection: it lists the collection's indexes and compiles
+ * MongoDB's storage capabilities for [LogicalQuerySchema] ([facts]). A collection that does not exist yet, before the
+ * aggregate type's first snapshot, yields provisional facts of the collection it will be created as, so the Catalog
+ * asks again on the next load.
  */
 internal class MongoQuerySchemaAdapter internal constructor(
     private val database: MongoDatabase,
@@ -87,7 +87,7 @@ internal class MongoQuerySchemaAdapter internal constructor(
                 "Timed out reading the MongoDB snapshot collection $collection after $operationTimeout.",
             ),
         )
-        return facts(logicalSchema, indexes, info?.validatorSchema(), provisional = info == null)
+        return facts(logicalSchema, indexes, provisional = info == null)
     }
 
     companion object {
@@ -140,9 +140,9 @@ internal class MongoQuerySchemaAdapter internal constructor(
         }
 
         /**
-         * What the collection's indexes and validator prove about [logicalSchema]: per path, the capabilities its
-         * BSON types can execute (the Catalog applies the storage-independent rules), and model-wide text search
-         * where a text index covers the collection. Every logical path binds to its document path
+         * What MongoDB and the collection's indexes prove about [logicalSchema]: per path, the capabilities its
+         * declared types can execute under [RULES] (the Catalog applies the storage-independent rules), and model-wide
+         * text search where a text index covers the collection. Every logical path binds to its document path
          * ([MongoQueryDocuments.physical] of [documents], a snapshot's by default); a record names it by its logical
          * path. A sort's binding says whether an index backs it: its field leads, after the tenant, an index the model
          * declares ([LogicalQuerySchema.indexes]) or one of the collection's own ([MongoQueryDocuments.indexLeads]).
@@ -150,48 +150,19 @@ internal class MongoQuerySchemaAdapter internal constructor(
         internal fun facts(
             logicalSchema: LogicalQuerySchema,
             indexes: List<Document>,
-            validatorSchema: Document?,
             provisional: Boolean = false,
             documents: MongoQueryDocuments = MongoSnapshotDocuments,
         ): QueryStorageFacts {
-            val storageSchemas = documents.systemTypes.entries.associate { (field, types) ->
-                QueryPathTemplate(listOf(QueryPathSegment.Property(field))) to
-                    MongoStorageSchema(types.mapTo(linkedSetOf(), ::QueryStorageType))
-            }.toMutableMap()
-            validatorSchema.storageSchemas().forEach { (path, schema) ->
-                storageSchemas.merge(path, schema, MongoStorageSchema::intersect)
-            }
-            val nativeArrays = storageSchemas.filterValues { facts ->
-                facts.types?.any { it.value in ARRAY_TYPES } == true
-            }.keys
-            val nativePaths = storageSchemas.keys.map(documents::logical)
             val leads = sortLeads(logicalSchema, documents)
-            val paths = (
-                logicalSchema.values.keys + nativePaths +
-                    nativePaths.filter { it !in logicalSchema.values }.flatMap { native ->
-                        logicalSchema.values.keys.mapNotNull { logical -> logical.specialize(native) }
-                    }
-                ).filter { it.segments.isNotEmpty() && logicalSchema.value(it) != null }.toSet()
-            val bindings = paths.associateWith { path ->
-                val value = checkNotNull(logicalSchema.value(path))
+            val bindings = logicalSchema.values.filterKeys { it.segments.isNotEmpty() }.mapValues { (path, value) ->
                 val physical = documents.physical(path)
-                val storage = storageSchemas.storageAt(physical)
-                val invalidAncestor = (1..path.segments.size).any { size ->
-                    val ancestor = QueryPathTemplate(path.segments.take(size))
-                    val logical = logicalSchema.value(ancestor)
-                    logical != null &&
-                        !logical.containerSupported(storageSchemas.storageAt(documents.physical(ancestor)))
-                }
-                if (invalidAncestor) return@associateWith QueryValueBindings()
-                // A validator may declare an array the logical model does not know of (the Catalog rules out logical ones).
-                val nativeArrayAncestor = nativeArrays.any { it.isPhysicalAncestorOf(physical) }
-                val types = storage?.types?.takeIf { it.isNotEmpty() }
-                val capabilityBindings = FIELD_CAPABILITIES.filter { capability ->
-                    value.supports(capability, physical, storageSchemas) &&
-                        (capability != QueryCapability.CURSOR_SORT || !nativeArrayAncestor)
-                }.associateWith { capability ->
+                val capabilityBindings = capabilitiesOf(value).associateWith { capability ->
                     val sorts = capability == QueryCapability.SORT || capability == QueryCapability.CURSOR_SORT
-                    QueryFieldBindingTemplate(physical, types, indexed = if (sorts) path in leads else null)
+                    QueryFieldBindingTemplate(
+                        physical,
+                        storageTypes = null,
+                        indexed = if (sorts) path in leads else null,
+                    )
                 }
                 QueryValueBindings(
                     bindings = capabilityBindings,
@@ -214,6 +185,31 @@ internal class MongoQuerySchemaAdapter internal constructor(
             )
         }
 
+        private fun capabilitiesOf(value: QueryValueSchema): Set<QueryCapability> {
+            val capabilities = linkedSetOf(QueryCapability.PRESENCE)
+            if (value.alternativesOrSelf().any { it.kind == QueryValueKind.ARRAY }) {
+                capabilities += QueryCapability.ELEMENT_SCOPE
+            }
+            val scalars = value.operationValues().filter { it.kind != QueryValueKind.NULL }
+            if (scalars.isEmpty() || scalars.any { it.kind != QueryValueKind.SCALAR }) return capabilities
+            // A date string is stored as text: it only exists (see RULES).
+            if (scalars.any { it.semanticType == Temporal.Date }) return capabilities
+            VALUE_CAPABILITIES.forEach { capability ->
+                if (grants(capability, scalars.map { it.storageFamilies(capability, RULES) })) {
+                    capabilities += capability
+                }
+            }
+            return capabilities
+        }
+
+        private fun grants(capability: QueryCapability, families: List<List<Set<QueryStorageFamily>>>): Boolean =
+            families.all { sets -> sets.isNotEmpty() && sets.all(Set<*>::isNotEmpty) } &&
+                (capability != QueryCapability.CURSOR_SORT || families.withinOneCursorFamily())
+
+        /** Whether every value a cursor reads falls within one BSON kind: numbers, strings, booleans, or dates. */
+        private fun List<List<Set<QueryStorageFamily>>>.withinOneCursorFamily(): Boolean =
+            CURSOR_FAMILIES.any { family -> all { sets -> sets.all(family::containsAll) } }
+
         private fun roundingFor(
             value: QueryValueSchema,
             bindings: Map<QueryCapability, QueryFieldBindingTemplate>,
@@ -224,166 +220,9 @@ internal class MongoQuerySchemaAdapter internal constructor(
                 emptyMap()
             }
 
-        private fun QueryPathTemplate.specialize(prefix: QueryPathTemplate): QueryPathTemplate? {
-            if (prefix.segments.size > segments.size) return null
-            val compatible = segments.zip(prefix.segments).all { (logical, native) ->
-                if (logical is QueryPathSegment.Key) native != QueryPathSegment.Item else logical == native
-            }
-            if (!compatible) return null
-            var slot = 0
-            return QueryPathTemplate(
-                (prefix.segments + segments.drop(prefix.segments.size)).map {
-                    if (it is QueryPathSegment.Key) QueryPathSegment.Key(slot++) else it
-                },
-            )
-        }
-
-        private fun QueryPathTemplate.isPhysicalAncestorOf(other: QueryPathTemplate): Boolean {
-            val native = segments.filter { it != QueryPathSegment.Item }
-            val logical = other.segments.filter { it != QueryPathSegment.Item }
-            return native.size <= logical.size && native.zip(logical).all { (left, right) ->
-                left == right ||
-                    left is QueryPathSegment.Key && (right is QueryPathSegment.Property || right is QueryPathSegment.Key)
-            }
-        }
-
-        private fun QueryValueSchema.containerSupported(storage: MongoStorageSchema?): Boolean = when {
-            storage?.uncertain == true && (kind == QueryValueKind.OBJECT || kind == QueryValueKind.ARRAY) -> false
-            else -> when (kind) {
-                QueryValueKind.OBJECT -> storage?.types.proves(listOf(OBJECT_TYPES))
-                QueryValueKind.ARRAY -> storage?.types.proves(listOf(ARRAY_TYPES))
-                QueryValueKind.UNION -> {
-                    val types = alternatives.filter { it.kind != QueryValueKind.NULL }.mapNotNull {
-                        when (it.kind) {
-                            QueryValueKind.OBJECT -> OBJECT_TYPES
-                            QueryValueKind.ARRAY -> ARRAY_TYPES
-                            // The types a scalar is stored as, which a terms group reads of every value: SORT has
-                            // none for text that does not order as its values, and an empty set proves nothing.
-                            QueryValueKind.SCALAR ->
-                                it.storageRequirements(QueryCapability.AGGREGATE_TERMS).flatten().toSet()
-                            else -> null
-                        }
-                    }
-                    types.isEmpty() || storage?.types.proves(types)
-                }
-                else -> true
-            }
-        }
-
-        // One native capability gate preserves shape, representation and union checks.
-        @Suppress("CyclomaticComplexMethod")
-        private fun QueryValueSchema.supports(
-            capability: QueryCapability,
-            path: QueryPathTemplate,
-            native: Map<QueryPathTemplate, MongoStorageSchema>,
-        ): Boolean {
-            if (capability == QueryCapability.PRESENCE) return true
-            if (kind == QueryValueKind.UNION) return alternatives.supportsUnion(capability, path, native)
-
-            val storage = native.storageAt(path)
-            if (storage?.uncertain == true) return false
-            if (kind == QueryValueKind.ARRAY) return supportsArray(capability, path, native)
-            if (kind != QueryValueKind.SCALAR) return false
-            if (capability == QueryCapability.ELEMENT_SCOPE) return false
-            // A date string is stored as text: it only exists (see RULES).
-            if (semanticType == Temporal.Date) return false
-            val requirements = storageRequirements(capability)
-            if (requirements.isEmpty() || requirements.any { it.isEmpty() }) return false
-            if (!storage?.types.proves(requirements)) return false
-            return capability != QueryCapability.CURSOR_SORT || supportsCursorSort(storage?.types, requirements)
-        }
-
-        private fun QueryValueSchema.supportsArray(
-            capability: QueryCapability,
-            path: QueryPathTemplate,
-            native: Map<QueryPathTemplate, MongoStorageSchema>,
-        ): Boolean {
-            if (!native.storageAt(path)?.types.proves(listOf(ARRAY_TYPES))) return false
-            val item = checkNotNull(items)
-            val itemPath = QueryPathTemplate(path.segments + QueryPathSegment.Item)
-            if (capability == QueryCapability.ELEMENT_SCOPE) {
-                // `$elemMatch` reads any item; storage need only not contradict object items. Whether the logical
-                // items are objects (a union of objects included) is the Catalog's rule (QueryStorageFacts.compile).
-                val itemStorage = native.storageAt(itemPath)
-                return itemStorage?.uncertain != true && itemStorage?.types.proves(listOf(OBJECT_TYPES))
-            }
-            // Whether a logical array may order a cursor is the Catalog's rule (QueryStorageFacts.compile).
-            if (item.kind == QueryValueKind.ARRAY) return false
-            return item.supports(capability, itemPath, native)
-        }
-
-        private fun supportsCursorSort(types: Set<QueryStorageType>?, requirements: List<Set<String>>): Boolean {
-            if (types != null) {
-                return types.isNotEmpty() && CURSOR_STORAGE_FAMILIES.any { family -> types.all { it.value in family } }
-            }
-            return CURSOR_STORAGE_FAMILIES.any { family -> requirements.all { it.all(family::contains) } }
-        }
-
-        private fun QueryValueSchema.nonNullBranches(): List<QueryValueSchema> = when (kind) {
-            QueryValueKind.NULL -> emptyList()
-            QueryValueKind.UNION -> alternatives.flatMap { it.nonNullBranches() }
-            else -> listOf(this)
-        }
-
-        private fun List<QueryValueSchema>.supportsUnion(
-            capability: QueryCapability,
-            path: QueryPathTemplate,
-            native: Map<QueryPathTemplate, MongoStorageSchema>,
-        ): Boolean {
-            val values = flatMap { it.nonNullBranches() }
-            val declarationFacts = if (capability == QueryCapability.AGGREGATE_TEMPORAL) native else emptyMap()
-            if (values.isEmpty() || !values.all { it.supports(capability, path, declarationFacts) }) return false
-            val storage = native.storageAt(path)
-            if (storage?.uncertain == true) return false
-            val arrays = values.filter { it.kind == QueryValueKind.ARRAY }
-            if (arrays.isNotEmpty()) {
-                if (capability == QueryCapability.ELEMENT_SCOPE) {
-                    return values.all { it.supports(capability, path, native) }
-                }
-                val scalars = values - arrays.toSet()
-                val rootRequirements = listOf(ARRAY_TYPES) + scalars.flatMap { it.storageRequirements(capability) }
-                if (!storage?.types.proves(rootRequirements)) return false
-                if (scalars.isNotEmpty()) {
-                    val scalarStorage = storage?.copy(
-                        types = storage.types?.filterTo(linkedSetOf()) { it.value !in ARRAY_TYPES },
-                    )
-                    val scalarFacts = if (scalarStorage == null) native else native + (path to scalarStorage)
-                    if (!scalars.supportsUnion(capability, path, scalarFacts)) return false
-                }
-                return arrays.map { checkNotNull(it.items) }.supportsUnion(
-                    capability,
-                    QueryPathTemplate(path.segments + QueryPathSegment.Item),
-                    native,
-                )
-            }
-            val requirements = values.flatMap { it.storageRequirements(capability) }
-            if (!storage?.types.proves(requirements)) return false
-            return capability != QueryCapability.CURSOR_SORT || supportsCursorSort(storage?.types, requirements)
-        }
-
-        /** The BSON types [capability] needs: the Catalog's families ([storageFamilies]), each as its BSON types. */
-        internal fun QueryValueSchema.storageRequirements(capability: QueryCapability): List<Set<String>> =
-            storageFamilies(capability, RULES).map { families -> families.flatMapTo(linkedSetOf()) { it.bsonTypes() } }
-
-        /** The BSON types of [this] family. */
-        internal fun QueryStorageFamily.bsonTypes(): Set<String> = when (this) {
-            QueryStorageFamily.STRING, QueryStorageFamily.EXACT_STRING -> STRING_TYPES
-            QueryStorageFamily.INTEGRAL, QueryStorageFamily.SIGNED_INTEGRAL -> INTEGRAL_TYPES
-            QueryStorageFamily.NUMERIC -> NUMERIC_TYPES
-            QueryStorageFamily.BOOLEAN -> BOOLEAN_TYPES
-            QueryStorageFamily.DATE -> DATE_TYPES
-        }
-
         private fun List<Document>.hasTextIndex(): Boolean = any { index ->
             index["hidden"] != true && !index.containsKey("partialFilterExpression") &&
                 (index["key"] as? Document)?.values?.any { it == "text" } == true
-        }
-
-        private fun Set<QueryStorageType>?.proves(requirements: List<Set<String>>): Boolean {
-            if (this == null) return true
-            if (isEmpty() || requirements.isEmpty()) return false
-            return all { physical -> requirements.any { physical.value in it } } &&
-                requirements.all { expected -> any { physical -> physical.value in expected } }
         }
 
         /**
@@ -401,19 +240,22 @@ internal class MongoQuerySchemaAdapter internal constructor(
             AggregationFunction.AVG to NumericArithmetic.DECIMAL128,
         )
 
-        private val FIELD_CAPABILITIES = setOf(
-            QueryCapability.PRESENCE, QueryCapability.EXACT_MATCH, QueryCapability.LITERAL_MATCH,
-            QueryCapability.RANGE, QueryCapability.SORT, QueryCapability.CURSOR_SORT,
-            QueryCapability.ELEMENT_SCOPE, QueryCapability.AGGREGATE_TERMS,
-            QueryCapability.AGGREGATE_NUMERIC, QueryCapability.AGGREGATE_TEMPORAL,
+        private val VALUE_CAPABILITIES = listOf(
+            QueryCapability.EXACT_MATCH,
+            QueryCapability.LITERAL_MATCH,
+            QueryCapability.RANGE,
+            QueryCapability.SORT,
+            QueryCapability.CURSOR_SORT,
+            QueryCapability.AGGREGATE_TERMS,
+            QueryCapability.AGGREGATE_NUMERIC,
+            QueryCapability.AGGREGATE_TEMPORAL,
         )
 
-        private val CURSOR_STORAGE_FAMILIES = listOf(
-            NUMERIC_TYPES,
-            STRING_TYPES,
-            BOOLEAN_TYPES,
-            setOf("date"),
-            setOf("timestamp"),
+        private val CURSOR_FAMILIES = listOf(
+            setOf(QueryStorageFamily.INTEGRAL, QueryStorageFamily.SIGNED_INTEGRAL, QueryStorageFamily.NUMERIC),
+            setOf(QueryStorageFamily.STRING, QueryStorageFamily.EXACT_STRING),
+            setOf(QueryStorageFamily.BOOLEAN),
+            setOf(QueryStorageFamily.DATE),
         )
     }
 }

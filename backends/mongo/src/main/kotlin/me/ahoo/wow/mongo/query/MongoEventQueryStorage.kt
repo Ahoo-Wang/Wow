@@ -127,21 +127,6 @@ internal object MongoEventDocuments : MongoQueryDocuments {
     )
     private val nodes: JsonNodeFactory = JsonNodeFactory.instance
 
-    override val systemTypes: Map<String, Set<String>> = mapOf(
-        "aggregate_id" to STRING_TYPES,
-        "tenant_id" to STRING_TYPES,
-        "version" to setOf("int"),
-        "commit_time" to setOf("long"),
-        "command_id" to STRING_TYPES,
-        "request_id" to STRING_TYPES,
-        "command_type" to STRING_TYPES,
-        "owner_id" to STRING_TYPES,
-        "space_id" to STRING_TYPES,
-        "operator" to OBJECT_TYPES,
-        "access" to OBJECT_TYPES,
-        "events" to ARRAY_TYPES,
-    )
-
     /**
      * The log's own fields of a stream: its position, causation, headers, the keys its commit reserved and released, the
      * version and the tenant-scoped keys of its access attributes, and its transport bytes.
@@ -214,12 +199,11 @@ internal class MongoEventStreams(
 }
 
 /**
- * What a log collection proves about an `events` query model, for the collection `MongoEventLog`
- * creates (it declares no validator): the BSON types the log writes for each system field
- * ([MongoEventDocuments.systemTypes]), each logical path bound to its document path ([MongoEventDocuments.physical]),
- * compiled as a snapshot collection's facts are ([MongoQuerySchemaAdapter.facts]).
+ * What a log collection proves about an `events` query model, for the collection `MongoEventLog` creates: each logical
+ * path bound to its document path ([MongoEventDocuments.physical]), compiled as a snapshot collection's facts are
+ * ([MongoQuerySchemaAdapter.facts]).
  */
 internal object MongoEventStorageAdapter : QueryStorageAdapter {
     override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts =
-        MongoQuerySchemaAdapter.facts(logicalSchema, emptyList(), null, documents = MongoEventDocuments)
+        MongoQuerySchemaAdapter.facts(logicalSchema, emptyList(), documents = MongoEventDocuments)
 }

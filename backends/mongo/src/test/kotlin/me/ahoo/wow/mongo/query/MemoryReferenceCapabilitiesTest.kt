@@ -41,7 +41,7 @@ import org.junit.jupiter.api.assertThrows
 /**
  * The in-memory reference's snapshot model, which a `memoryQueries` spec and a node on the memory store read, against
  * MongoDB's: the query TCK's order state ([QueryBackendSpec.DECLARATION]) compiled once over the reference's facts and
- * once over [MongoQuerySchemaAdapter]'s facts of a collection with no index and no validator, as before the
+ * once over [MongoQuerySchemaAdapter]'s facts of a collection with no index, as before the
  * aggregate's first snapshot. The reference grants what MongoDB grants and nothing it refuses (#6968); what it grants
  * beyond PostgreSQL is held by the PostgreSQL module's test of the same name.
  */
@@ -53,7 +53,7 @@ class MemoryReferenceCapabilitiesTest {
         schemaOver(
             object : QueryStorageAdapter {
                 override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts =
-                    MongoQuerySchemaAdapter.facts(logicalSchema, indexes = emptyList(), validatorSchema = null)
+                    MongoQuerySchemaAdapter.facts(logicalSchema, indexes = emptyList())
             },
         )
     }
