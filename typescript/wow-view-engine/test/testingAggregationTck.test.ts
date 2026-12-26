@@ -27,6 +27,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
+  aggregation,
   AGGREGATION_LIMITS,
   AggregationDateUnit,
   AggregationGroupScope,
@@ -837,26 +838,14 @@ describe('the aggregation TCK (SnapshotAggregationCases)', () => {
         filter: ALL,
         metrics: [
           sum(field('state.amount'), 'total'),
-          {
-            type: 'derived',
-            alias: 'same',
-            expression: {
-              type: 'binary',
-              operator: MULTIPLY,
-              left: { type: 'metric-ref', metric: 'total' },
-              right: { type: 'constant', value: 1 },
-            },
-          },
-          {
-            type: 'derived',
-            alias: 'overflow',
-            expression: {
-              type: 'binary',
-              operator: MULTIPLY,
-              left: { type: 'metric-ref', metric: 'total' },
-              right: { type: 'constant', value: OVER },
-            },
-          },
+          aggregation.derived(
+            d => d.multiply(d.ref('total'), d.constant(1)),
+            'same',
+          ),
+          aggregation.derived(
+            d => d.multiply(d.ref('total'), d.constant(OVER)),
+            'overflow',
+          ),
         ],
       },
       docs,
