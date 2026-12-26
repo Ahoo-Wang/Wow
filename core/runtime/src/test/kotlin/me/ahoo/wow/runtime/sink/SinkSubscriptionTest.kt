@@ -62,6 +62,7 @@ import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.sink.Sink
 import me.ahoo.wow.spi.sink.SinkRefusedException
 import me.ahoo.wow.spi.state.StateEventRecord
+import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.transport.TopicMessage
 import me.ahoo.wow.spi.transport.TopicProducer
 import me.ahoo.wow.spi.wait.Origin
@@ -343,6 +344,27 @@ class SinkSubscriptionTest {
         record.events.map { it.name }.assert().containsExactly("shop.order.Priced")
         record.state!!.state.assert().isEqualTo(tree("""{"amount":1.20,"currency":"EUR"}"""))
     }
+
+    @Test
+    fun `a published event after a retired earlier event should carry its stored index on the wire`(): Unit =
+        runBlocking {
+            val discounted = EventRecord(DISCOUNTED, 1, """{"percent":10}""")
+            val priced = EventRecord("shop.order.Priced", 2, """{"amount":1.20,"currency":"EUR"}""")
+            val stream = EventStreamRecord(
+                ref = ref,
+                version = 1,
+                commandId = "c-1",
+                requestId = "r-1",
+                commandType = "shop.order.SetPrice",
+                commitTime = 1L,
+                events = listOf(discounted, priced),
+                scope = Scope.NONE,
+            )
+            log.append(stream).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+            handle(sink(everyCommit = true, published = true), stream)
+            val wire = tree(String(EnvelopeCodec.message(written.single()).value))["payload"]["events"][0]
+            wire["index"]?.intValue().assert().isEqualTo(1)
+        }
 
     @Test
     fun `a sink of every commit should write a stream of only retired events as a record that holds none`(): Unit =

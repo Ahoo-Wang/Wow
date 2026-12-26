@@ -37,7 +37,7 @@ flowchart LR
 
 Subscriptions guarantee **at-least-once** delivery. During partition hand-overs or crashes, an entry may be delivered twice. Instead of fragile distributed locks, Wow makes redelivery safe by design:
 
-- **Deterministic execution & invocation keys**: Every handler call receives a deterministic execution ID (`context`, subscription, aggregate, version) and `invocationKey` (adding the event's stored position in the commit—counting earlier retired events on own-context logs—for single-event handlers) to pass straight to external idempotency APIs.
+- **Deterministic execution & invocation keys**: Every handler call receives a deterministic execution ID (`context`, subscription, aggregate, version) and `invocationKey` (adding the event's stored position in the commit—counting earlier retired events—for single-event handlers) to pass straight to external idempotency APIs.
 - **Deterministic saga commands**: Every command a saga derives carries a deterministic `Request-Id` computed from its execution ID, target, and the command's stable wire name (its first `@Alias`, else its current or system name)—so re-running a saga never double-commits downstream commands, even after a command class is moved or renamed with `@Alias`.
 - **Version-guarded projections**: Projections check the applied aggregate version before updating read tables.
 

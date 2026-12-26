@@ -1517,15 +1517,19 @@ public final class me/ahoo/wow/spi/state/StateEventPayload {
 	public static final field Companion Lme/ahoo/wow/spi/state/StateEventPayload$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getBody ()Ltools/jackson/databind/JsonNode;
+	public final fun getIndex ()Ljava/lang/Integer;
 	public final fun getName ()Ljava/lang/String;
 	public final fun getRevision ()I
 	public fun hashCode ()I
 	public static final fun of (Ljava/lang/String;ILtools/jackson/databind/JsonNode;)Lme/ahoo/wow/spi/state/StateEventPayload;
+	public static final fun of (Ljava/lang/String;ILtools/jackson/databind/JsonNode;Ljava/lang/Integer;)Lme/ahoo/wow/spi/state/StateEventPayload;
 	public fun toString ()Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/spi/state/StateEventPayload$Companion {
 	public final fun of (Ljava/lang/String;ILtools/jackson/databind/JsonNode;)Lme/ahoo/wow/spi/state/StateEventPayload;
+	public final fun of (Ljava/lang/String;ILtools/jackson/databind/JsonNode;Ljava/lang/Integer;)Lme/ahoo/wow/spi/state/StateEventPayload;
+	public static synthetic fun of$default (Lme/ahoo/wow/spi/state/StateEventPayload$Companion;Ljava/lang/String;ILtools/jackson/databind/JsonNode;Ljava/lang/Integer;ILjava/lang/Object;)Lme/ahoo/wow/spi/state/StateEventPayload;
 }
 
 public final class me/ahoo/wow/spi/state/StateEventRecord {

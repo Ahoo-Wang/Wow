@@ -146,7 +146,7 @@ Commands and events are stored and routed by simple class name (or `@Name`).
 
 ## Retire an event {#retire-an-event}
 
-Delete the obsolete event class and sourcing function, and list its stored name in `@AggregateRoot(retiredEvents = [...])`. Replays skip retired records while preserving stream version numbers — and subscriptions skip them while keeping each remaining event's original position in the stored commit for derived request IDs and `invocationKey` on own-context logs.
+Delete the obsolete event class and sourcing function, and list its stored name in `@AggregateRoot(retiredEvents = [...])`. Replays skip retired records while preserving stream version numbers — and subscriptions skip them while keeping each remaining event's original position in the stored commit for derived request IDs and `invocationKey`. Another context's subscriptions get that position from the published record's [`index`](../reference/protocols#state-event).
 
 ::: warning Always retire across two releases
 Deploy release **N** that stops *producing* the event while keeping its class and sourcing function; only delete the class and add `retiredEvents` in release **N+1** after all older nodes are gone. Retiring in the same release risks dropping events committed by older nodes during a rolling upgrade ([Upgrade a Deployment](../operate/upgrades#your-code-events)).

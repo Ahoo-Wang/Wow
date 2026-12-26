@@ -134,6 +134,36 @@ class StateEventEnvelopeEncoderTest {
     }
 
     @Test
+    fun `streaming encoder should match EnvelopeCodec for events carrying their stored positions`() {
+        val body = """{"amount":12.50}"""
+        val tree = WowJson.mapper.readTree(body)
+        fun text(index: Int?) = StateEventPayload.ofText("shop.order.OrderPlaced", 1, body, index)
+        fun trees(index: Int?) = StateEventPayload.of("shop.order.OrderPlaced", 1, tree, index)
+        listOf(
+            listOf(text(1)),
+            listOf(trees(1)),
+            listOf(text(null), text(2)),
+            listOf(trees(1), text(3)),
+            // An explicit position equal to its place is written as given.
+            listOf(text(0)),
+            listOf(trees(0)),
+        ).forEach { events ->
+            val record = StateEventRecord.of(
+                ref = orderType.ref("t-1", "o-1"),
+                version = 1,
+                commandId = "cmd-1",
+                requestId = "req-1",
+                commandType = "shop.order.PlaceOrder",
+                commitTime = 1L,
+                events = events,
+            )
+            assertParity(record)
+            val written = WowJson.mapper.readTree(encoder.placed(record).value)["payload"]["events"]
+            events.indices.map { written[it]["index"]?.intValue() }.assert().isEqualTo(events.map { it.index })
+        }
+    }
+
+    @Test
     fun `topic sink should send empty, single, and multi-record batches with exact envelope parity`(): Unit =
         runBlocking {
             val sent = mutableListOf<List<TopicMessage>>()

@@ -61,15 +61,20 @@ import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.config.WowConfigurationException
+import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.observation.ObservedEvent
+import me.ahoo.wow.spi.state.StateEventPayload
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
+import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.transport.PartitionedSource
+import me.ahoo.wow.spi.transport.TopicMessage
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import tools.jackson.databind.node.ObjectNode
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -623,6 +628,48 @@ class SourcedNodeTest {
         // Decision D140: a handler of a state that is not nullable cannot read a stream published without it.
         assertThrows<ContractException> { node(manifest = manifest(nullable = false)) }
     }
+
+    @Test
+    fun `a sourced handler should receive the stored position carried in a published event's index`(): Unit =
+        runBlocking {
+            val node = node()
+            node.start()
+            node.topicSubscriptions.getValue(TOPIC).awaitStarted()
+            val message = EnvelopeCodec.placed(orderRecord("o-idx", 1), topics.partitions(TOPIC).size)
+            val tree = WowJson.mapper.readTree(message.value) as ObjectNode
+            (tree["payload"]["events"][0] as ObjectNode).put("index", 1)
+            val shifted = TopicMessage.of(
+                message.key,
+                WowJson.mapper.writeValueAsBytes(tree),
+                message.headers,
+                message.partition,
+            )
+            topics.send(TOPIC, listOf(shifted))
+            eventually { seen.size == 1 }
+            seen.single().positionOf(0).assert().isEqualTo(1)
+            node.stop()
+        }
+
+    @Test
+    fun `a sourced handler should keep each event's stored position, an unknown event's among them`(): Unit =
+        runBlocking {
+            val node = node()
+            node.start()
+            node.topicSubscriptions.getValue(TOPIC).awaitStarted()
+            val body = WowJson.mapper.readTree("""{"n":1}""")
+            val events = listOf(
+                StateEventPayload.of("sales.order.Unknown", 1, body),
+                StateEventPayload.of("sales.order.Placed", 1, body, 2),
+            )
+            topics.publish(orderRecord("o-1", 1).copyWith(events = events), topic = TOPIC)
+            eventually { seen.size == 1 }
+            val event = seen.single()
+            event.events.map { (it as PublishedEvent).name }.assert()
+                .containsExactly("sales.order.Unknown", "sales.order.Placed")
+            event.positionOf(0).assert().isEqualTo(0)
+            event.positionOf(1).assert().isEqualTo(2)
+            node.stop()
+        }
 
     private companion object {
         const val BANK = "bank"

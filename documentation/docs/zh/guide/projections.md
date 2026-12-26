@@ -97,7 +97,7 @@ class ShipmentNotifier(private val notifications: BuyerNotifications) {
 
 同一处理函数每次处理同一次提交时，`context.invocationKey` 的值完全相同——将其作为幂等键传递给外部系统，即可保证重复投递只发送一次通知：
 
-- **格式**：处理整条流时为 `executionId`（`context.subscription:ref@version`，其中订阅上下文不含点号，`ref` 格式为 `context.aggregate/tenant/id`）；处理单个事件类型时为 `executionId:position`（`position` 为该事件在本次提交中的 0 基存储位置，在本上下文日志中计入其前已退役事件，无退役事件时等同于 `eventIndex`）。
+- **格式**：处理整条流时为 `executionId`（`context.subscription:ref@version`，其中订阅上下文不含点号，`ref` 格式为 `context.aggregate/tenant/id`）；处理单个事件类型时为 `executionId:position`（`position` 为该事件在本次提交中的 0 基存储位置，计入其前已退役事件，无退役事件时等同于 `eventIndex`）。
 - **防冲突转义**：订阅名中的 `%`、`:`，以及租户或聚合 ID 中的 `%`、`/` 都会进行百分号转义（`%25`、`%3A`、`%2F`），确保不同执行绝不会产生相同键；不含这些字符的名称保持原样。
 - **重试预算**：`@Retry` 为反应器配置专属的重试退避、超时与不可恢复异常，详见[失败与重试](./failures)与[重试与幂等](../reference/retry-and-idempotency)。
 

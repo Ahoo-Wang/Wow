@@ -27,7 +27,9 @@ import tools.jackson.databind.module.SimpleModule
  * How Wow's JSON writes and reads a state event's [StateEventPayload] and [PublishedState]: `{name, revision, body}`
  * and `{version, schemaFingerprint, state}`, the fields in that order, as the envelope of a state event carries them.
  * An event's data is its `body`, as the log and the events query model name it; a record that names it otherwise is
- * refused, as one missing a field is.
+ * refused, as one missing a field is. An event whose stored position is not its place in the record's events, as an
+ * earlier one of its commit was retired, holds it in `index`, after `body`: an integer from 0, else it is refused;
+ * absent or null otherwise.
  *
  * One made from its JSON text ([StateEventPayload.ofText], [PublishedState.ofText]) is written with that text as it is
  * ([JsonGenerator.writeRawValue]) when the generator writes JSON text to an output ([JsonGeneratorBase]): the codec's
@@ -46,6 +48,7 @@ internal object StateEventJson {
     private const val NAME = "name"
     private const val REVISION = "revision"
     private const val BODY = "body"
+    private const val INDEX = "index"
     private const val VERSION = "version"
     private const val SCHEMA_FINGERPRINT = "schemaFingerprint"
     private const val STATE = "state"
@@ -82,6 +85,7 @@ internal object StateEventJson {
             gen.writeStringProperty(NAME, value.name)
             gen.writeNumberProperty(REVISION, value.revision)
             writeJson(gen, ctxt, BODY, value.bodyText) { value.body }
+            value.index?.let { gen.writeNumberProperty(INDEX, it) }
             gen.writeEndObject()
         }
     }
@@ -94,6 +98,19 @@ internal object StateEventJson {
                 required(ctxt, node, NAME, type).asString(),
                 required(ctxt, node, REVISION, type).asInt(),
                 required(ctxt, node, BODY, type),
+                indexOf(ctxt, node),
+            )
+        }
+
+        /** [node]'s `index`, null when absent or null; one that is no integer from 0 is refused, never coerced. */
+        private fun indexOf(ctxt: DeserializationContext, node: JsonNode): Int? {
+            val index = node.get(INDEX)?.takeUnless { it.isNull } ?: return null
+            if (index.isIntegralNumber && index.canConvertToInt() && index.intValue() >= 0) {
+                return index.intValue()
+            }
+            return ctxt.reportInputMismatch(
+                StateEventPayload::class.java,
+                "A StateEventPayload's index is an integer from 0.",
             )
         }
     }

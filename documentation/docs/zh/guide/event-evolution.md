@@ -146,7 +146,7 @@ internal fun withConfigKind(node: ObjectNode): ObjectNode {
 
 ## 退役事件 {#retire-an-event}
 
-删除不再使用的事件类及其 `onSourcing` 方法，并将原存储名列入 `@AggregateRoot(retiredEvents = [...])`。重放时内核会跳过已退役事件并保持流版本号连续；本上下文日志上的订阅同样跳过它们，同时保留其余事件在原提交中的位置以维持派生请求 ID 与 `invocationKey` 稳定。
+删除不再使用的事件类及其 `onSourcing` 方法，并将原存储名列入 `@AggregateRoot(retiredEvents = [...])`。重放时内核会跳过已退役事件并保持流版本号连续；订阅同样跳过它们，同时保留其余事件在原提交中的位置以维持派生请求 ID 与 `invocationKey` 稳定。别的上下文的订阅从发布记录的 [`index`](../reference/protocols#state-event) 得到这个位置。
 
 ::: warning 务必分两个版本完成退役
 先发布版本 **N** 停止*产生*该事件（保留类与演化函数）；待旧节点全部下线后，再在版本 **N+1** 删除类并加入 `retiredEvents`。在同一版本内直接退役会导致滚动升级期间旧节点提交的事件被新节点静默忽略（[升级部署](../operate/upgrades#your-code-events)）。

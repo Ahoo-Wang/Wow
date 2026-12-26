@@ -222,14 +222,14 @@ internal class SinkSubscription(
     }
 
     /**
-     * The record of [entry], its events at their current names and revisions without those the model retired. When
-     * every event of the stream is retired: a record that holds none for a sink of [everyCommit], else null: nothing
-     * is written, and the sink moves past it.
+     * The record of [entry], its events at their current names and revisions without those the model retired, one that
+     * followed a retired event with its stored position. When every event of the stream is retired: a record that holds
+     * none for a sink of [everyCommit], else null: nothing is written, and the sink moves past it.
      */
     internal suspend fun recordOf(entry: SubscribedEntry): StateEventRecord? {
         val stream = entry.stream
-        val events = liveEventsOf(stream.events)
-        if (events.isEmpty() && !everyCommit) {
+        val positions = codec.positionsOf(model, stream.events)
+        if ((positions?.isEmpty() ?: stream.events.isEmpty()) && !everyCommit) {
             return null
         }
         val view = entry.state()
@@ -251,7 +251,7 @@ internal class SinkSubscription(
             requestId = stream.requestId,
             commandType = stream.commandType,
             commitTime = stream.commitTime,
-            events = payloadsOf(events, entry.imported, view.hasLocalEvents(stream.events)),
+            events = payloadsOf(stream.events, positions, entry.imported, view.hasLocalEvents(stream.events)),
             state = if (includeState) stateOf(view) else null,
             scope = stream.scope,
             deleted = view.deleted,
@@ -266,23 +266,19 @@ internal class SinkSubscription(
         )
     }
 
-    private fun liveEventsOf(rawEvents: List<EventRecord>): List<EventRecord> {
-        for (event in rawEvents) {
-            if (model.isRetired(event.name)) {
-                return rawEvents.filterNot { model.isRetired(it.name) }
-            }
-        }
-        return rawEvents
-    }
-
+    /** The payloads of the [stored] events at [positions], those the model keeps; of all of them when null. */
     private fun payloadsOf(
-        events: List<EventRecord>,
+        stored: List<EventRecord>,
+        positions: List<Int>?,
         imported: Boolean,
         localEvents: Boolean,
-    ): List<StateEventPayload> = when (events.size) {
-        0 -> emptyList()
-        1 -> listOf(payloadOf(events[0], imported, localEvents))
-        else -> events.map { payloadOf(it, imported, localEvents) }
+    ): List<StateEventPayload> = when {
+        positions != null -> positions.mapIndexed { at, position ->
+            payloadOf(stored[position], imported, localEvents, position.takeIf { it != at })
+        }
+        stored.isEmpty() -> emptyList()
+        stored.size == 1 -> listOf(payloadOf(stored[0], imported, localEvents))
+        else -> stored.map { payloadOf(it, imported, localEvents) }
     }
 
     /**
@@ -323,7 +319,12 @@ internal class SinkSubscription(
      * [imported] commit's payload is the one text this node's codec did not write (migrate-data's, from 9.x): it is
      * parsed here, so a text that is not JSON fails its entry and is never written into an envelope.
      */
-    private fun payloadOf(record: EventRecord, imported: Boolean, localEvents: Boolean): StateEventPayload {
+    private fun payloadOf(
+        record: EventRecord,
+        imported: Boolean,
+        localEvents: Boolean,
+        index: Int? = null,
+    ): StateEventPayload {
         val current = model.eventType(record.name)
         val upgraded = record.name != current.name || record.revision != current.revision
         val text = if (upgraded) {
@@ -335,14 +336,14 @@ internal class SinkSubscription(
         val mask = resolved?.mask
         val bypass = mask == null || ((upgraded || localEvents) && resolved.conforms)
         if (!imported && bypass) {
-            return StateEventPayload.ofText(current.name, current.revision, text)
+            return StateEventPayload.ofText(current.name, current.revision, text, index)
         }
         val payload = TREE_READER.readTree(text)
         val masked = mask?.invoke(payload)
         if (!imported && masked == null) {
-            return StateEventPayload.ofText(current.name, current.revision, text)
+            return StateEventPayload.ofText(current.name, current.revision, text, index)
         }
-        return StateEventPayload(current.name, current.revision, masked ?: payload)
+        return StateEventPayload(current.name, current.revision, masked ?: payload, index)
     }
 
     private fun eventMaskOf(current: EventType, masks: RecordMasks): EventMask {

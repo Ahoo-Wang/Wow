@@ -196,6 +196,11 @@ internal class StateEventEnvelopeEncoder(private val partitions: Int) {
             gen.writeName(FIELD_BODY)
             val bodyText = event.bodyText
             if (bodyText != null) gen.writeRawValue(bodyText) else NODE_WRITER.writeValue(gen, event.body)
+            val index = event.index
+            if (index != null) {
+                gen.writeName(FIELD_INDEX)
+                gen.writeNumber(index)
+            }
             gen.writeEndObject()
         }
         gen.writeEndArray()
@@ -351,6 +356,7 @@ internal class StateEventEnvelopeEncoder(private val partitions: Int) {
         val FIELD_EVENTS = SerializedString("events")
         val FIELD_REVISION = SerializedString("revision")
         val FIELD_BODY = SerializedString("body")
+        val FIELD_INDEX = SerializedString("index")
         val FIELD_STATE = SerializedString("state")
         val FIELD_SCHEMA_FINGERPRINT = SerializedString("schemaFingerprint")
         val FIELD_SCOPE = SerializedString("scope")

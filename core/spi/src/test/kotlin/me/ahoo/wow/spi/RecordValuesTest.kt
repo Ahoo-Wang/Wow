@@ -237,6 +237,27 @@ class RecordValuesTest {
     }
 
     @Test
+    fun `a state event payload's stored position is part of its value and its text`() {
+        val body = json.objectNode().put("card", "4111")
+        val unmoved = StateEventPayload.of("a.b.C", 1, body)
+        val first = StateEventPayload.of("a.b.C", 1, body, 0)
+        val second = StateEventPayload.of("a.b.C", 1, body, 1)
+        valueSemantics({ StateEventPayload.of("a.b.C", 1, body, 0) }, unmoved)
+        valueSemantics({ StateEventPayload.of("a.b.C", 1, body, 0) }, second)
+        unmoved.index.assert().isNull()
+        first.index.assert().isEqualTo(0)
+        second.index.assert().isEqualTo(1)
+        unmoved.toString().assert().isEqualTo("StateEventPayload(name=a.b.C, revision=1)")
+        first.toString().assert().isEqualTo("StateEventPayload(name=a.b.C, revision=1, index=0)")
+        second.toString().assert().isEqualTo("StateEventPayload(name=a.b.C, revision=1, index=1)")
+        // Made from text or from a tree, equal with the same position, and not with another.
+        StateEventPayload.ofText("a.b.C", 1, body.toString(), 1).assert()
+            .isEqualTo(second)
+            .hasSameHashCodeAs(second)
+            .isNotEqualTo(first)
+    }
+
+    @Test
     fun `the timer, reservation, ledger and subscription records are values`() {
         valueSemantics({ timer() }, timer(2))
         timer().copyWith(slot = 2).assert().isEqualTo(timer(2))

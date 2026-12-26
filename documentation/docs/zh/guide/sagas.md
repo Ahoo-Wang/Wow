@@ -43,7 +43,7 @@ fun onOrderSubmitted(
 
 ### 确定性请求 ID 与幂等保障 {#deterministic-request-ids-idempotency}
 
-每条派生命令都会由 `(订阅名, 源聚合, 源版本, 事件存储位置, 目标聚合, 命令稳定线上名, 业务键)` 确定性地生成 `wow:` 前缀请求 ID——其中稳定线上名优先取首个 `@Alias`，否则取当前名或系统名（绝不使用 JVM 类名，因此移动包路径或带 `@Alias` 重命名均保持同一 ID），按事件触发的处理器使用事件在本次提交中的 0 基存储位置（本上下文日志计入其前已退役事件；测试中用 `ExecutionSagaContext.derivedId(…, eventIndex = position)`）。无论重试或重放多少次，目标聚合都只执行一次（详见[重试与幂等参考](../reference/retry-and-idempotency)）。
+每条派生命令都会由 `(订阅名, 源聚合, 源版本, 事件存储位置, 目标聚合, 命令稳定线上名, 业务键)` 确定性地生成 `wow:` 前缀请求 ID——其中稳定线上名优先取首个 `@Alias`，否则取当前名或系统名（绝不使用 JVM 类名，因此移动包路径或带 `@Alias` 重命名均保持同一 ID），按事件触发的处理器使用事件在本次提交中的 0 基存储位置（计入其前已退役事件；测试中用 `ExecutionSagaContext.derivedId(…, eventIndex = position)`）。无论重试或重放多少次，目标聚合都只执行一次（详见[重试与幂等参考](../reference/retry-and-idempotency)）。
 
 - **自动继承调用范围：** 派生命令携带原提交的操作者、所有者与空间（例如购物篮结账生成的订单自动归属该买家）。派生命令受信任、不经目标的范围守卫拦截，请在 `sagaSpec` 中验证目标归属。
 - **禁止附带等待参数：** 为派生请求设置 `wait` 或 `timeout` 会导致处理失败。
