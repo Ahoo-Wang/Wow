@@ -139,7 +139,12 @@ class DatasetMaskLineageAccessTest {
         .datasets[DatasetPublicationWatcher.datasetOf(published).name]!!
 
     private fun caller(regions: List<String>, depts: List<String> = emptyList()) = QueryCaller.of(
-        Caller.of(subject = "alice", tenantId = "t1", attributes = mapOf("region" to regions, "dept" to depts)),
+        Caller.of(
+            subject = "alice",
+            tenantId = "t1",
+            attributes = mapOf("region" to regions, "dept" to depts),
+            tenantLevel = true,
+        ),
     )
 
     private fun chainDefinition(

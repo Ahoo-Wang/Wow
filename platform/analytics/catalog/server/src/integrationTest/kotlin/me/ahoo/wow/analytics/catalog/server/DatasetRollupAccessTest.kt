@@ -207,7 +207,12 @@ class DatasetRollupAccessTest {
             .datasets(QueryDatasets(listOf(dataset)), bindings)
             .build()
             .datasets[dataset.name]!!
-        val caller = Caller.of(subject = "alice", tenantId = "t1", attributes = mapOf("region" to regions))
+        val caller = Caller.of(
+            subject = "alice",
+            tenantId = "t1",
+            attributes = mapOf("region" to regions),
+            tenantLevel = true,
+        )
         gateway.list(ListQuery(MatchAllFilter), QueryCaller.of(caller)).toList().associate { row ->
             row["order_id"].asString() to row["paid"].takeUnless { it.isNull }?.asLong()
         }
@@ -284,7 +289,12 @@ class DatasetRollupAccessTest {
                 .build()
                 .datasets[dataset.name]!!
             val caller = QueryCaller.of(
-                Caller.of(subject = "alice", tenantId = "t1", attributes = mapOf("region" to regions)),
+                Caller.of(
+                    subject = "alice",
+                    tenantId = "t1",
+                    attributes = mapOf("region" to regions),
+                    tenantLevel = true,
+                ),
             )
             val rows = mutableListOf<String>()
             var cursor: String? = null
