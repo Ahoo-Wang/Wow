@@ -393,18 +393,22 @@ class KernelHookRegistrationTest {
     @Test
     fun `cross-registering the opposite hook kind from a settled hook does not run it`(): Unit = runBlocking {
         val log = InMemoryEventLog()
+        var afterCrossError: Throwable? = null
+        var compCrossError: Throwable? = null
         val model = modelWith(
             onOpen = { cmd ->
                 afterAppend {
                     trail += "after"
-                    onAppendFailure { trail += "never-comp" }
+                    afterCrossError = runCatching { onAppendFailure { trail += "never-comp" } }.exceptionOrNull()
+                    trail += "after-cont"
                 }
                 Decision.events(Opened(cmd.by))
             },
             onAct = {
                 onAppendFailure {
                     trail += "comp"
-                    afterAppend { trail += "never-after" }
+                    compCrossError = runCatching { afterAppend { trail += "never-after" } }.exceptionOrNull()
+                    trail += "comp-cont"
                 }
                 Decision.reject("nope", "rejected")
             },
@@ -414,7 +418,9 @@ class KernelHookRegistrationTest {
             .assert().isInstanceOf(CommandOutcome.Committed::class.java)
         Kernel(log).execute(model, command(ref, Act(1)))
             .assert().isInstanceOf(CommandOutcome.Rejected::class.java)
-        trail.assert().containsExactly("after", "comp")
+        afterCrossError.assert().isNull()
+        compCrossError.assert().isNull()
+        trail.assert().containsExactly("after", "after-cont", "comp", "comp-cont")
     }
 
     private val soon = ScheduleRule.after(30.minutes)

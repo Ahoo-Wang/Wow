@@ -34,7 +34,8 @@ import me.ahoo.wow.api.schedule.ScheduleRule
  *
  * Parallel child coroutines launched inside a suspending decision may call members of [DecideScope] concurrently; all
  * reservations of an attempt share one hold. Once the decision has ended, [reserve], [release], [schedule], and
- * [cancelSchedule] fail with [Misuse.State].
+ * [cancelSchedule] fail with [Misuse.State]; once the attempt has settled (its hooks have finished draining or its
+ * outcome closed without running hooks), [onAppendFailure], [afterAppend], and [putResult] fail with [Misuse.State].
  *
  * Wow implements it and an application calls it: implementing it needs an opt-in to [InternalWowApi], which an
  * application does not give, so members may be added in a minor release.
@@ -61,7 +62,10 @@ interface DecideScope {
      */
     val ids: Ids
 
-    /** Adds [value] under [key] to what the caller is answered once the events are appended. */
+    /**
+     * Adds [value] under [key] to what the caller is answered once the events are appended. Fails with [Misuse.State]
+     * once the attempt has settled.
+     */
     fun putResult(key: String, value: Any)
 
     /**
@@ -85,7 +89,8 @@ interface DecideScope {
 
     /**
      * Registers [compensation] to run when this attempt's events are surely not appended, latest first: one that a
-     * running compensation registers runs next; one registered from [afterAppend] does not run.
+     * running compensation registers runs next; one registered from [afterAppend] does not run. Fails with
+     * [Misuse.State] once the attempt has settled.
      *
      * An act it undoes is keyed on this attempt alone: a Wow call sent with `requestId = attemptKey()`, a third-party
      * call with [attemptKey] as its idempotency key. A call keyed on the command, as a Wow client keys a call it sends
@@ -111,7 +116,8 @@ interface DecideScope {
     /**
      * Registers [action] to run once this attempt's events are appended, in the order registered: one that a running
      * action registers runs after those already registered; one registered from [onAppendFailure] does not run. A
-     * failure of it is logged, not raised.
+     * failure of it is logged, not raised. Fails with [Misuse.State] once the attempt has settled (or during append
+     * when the decision registered no after-append action).
      */
     fun afterAppend(action: suspend () -> Unit)
 

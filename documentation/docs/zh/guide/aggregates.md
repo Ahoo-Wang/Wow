@@ -301,7 +301,7 @@ suspend fun onCommand(command: LendBook, queries: NodeQueryApi, scope: DecideSco
 | `afterAppend { … }` | 提交成功后尽力执行的钩子（适合预热缓存；必须可靠执行的动作请放到 Saga/反应器） |
 | `schedule(key, rule, command, target)` / `cancelSchedule(key)` | 与事件原子提交定时命令或取消定时（命令类须在 `@OnCommand(schedules = [...])` 中声明） |
 
-挂起决策内启动的并发子协程可同时调用 `DecideScope`（同一次尝试的预留共用同一个占用 ID）；决策结束后再调用 `reserve`、`release`、`schedule` 或 `cancelSchedule` 会立即抛出 `Misuse.State`。
+挂起决策内启动的并发子协程可同时调用 `DecideScope`（同一次尝试的预留共用同一个占用 ID）；决策结束后再调用 `reserve`、`release`、`schedule` 或 `cancelSchedule`，或尝试尘埃落定后再调用 `onAppendFailure`、`afterAppend` 或 `putResult`，都会立即抛出 `Misuse.State`。
 
 <!-- sample: fragment -->
 
