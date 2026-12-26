@@ -178,7 +178,7 @@ internal class ClickHouseSinkValidator(
         FlatLineage.of(snapshot.comment(schema.stateFlat))
 
     /** Refuses any expected table or view whose comment declares a format other than [ClickHouseSinkSchema.FORMAT]. */
-    suspend fun checkFormats() {
+    suspend fun checkFormats(): TableMetadataSnapshot {
         val expected = ClickHouseSinkSchema.FORMAT.toString()
         val names = schema.expected.map { it.name }
         val snapshot = statements.snapshot(schema.database, names)
@@ -193,6 +193,7 @@ internal class ClickHouseSinkValidator(
                     "Use the version of Wow that created them.",
             )
         }
+        return snapshot
     }
 
     /**

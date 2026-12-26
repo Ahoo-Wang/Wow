@@ -565,6 +565,8 @@ ClickHouse 无法连接或不能写入时（连接被拒绝或超时、存活副
 
 Sink 是一个有自己检查点的订阅，所以数仓从来不是任何东西唯一的副本：Sink 的新一代从日志开头把它重新填满。
 
+在启动与首次写入准备前，Sink 会在所有 `ddl` 模式下抽查 `_state_events`（启用历史时）与 `_state` 的最新一行并对照事件日志核验。若事件日志已恢复到更早的备份而 ClickHouse 仍留有更晚或分叉的提交，节点会拒绝启动（启动时 ClickHouse 或日志不可达则随后在准备阶段以 `ClickHouseStateAheadException` 暂停），直到你删掉该聚合的 ClickHouse 表与视图**并**调高 `wow.clickhouse.sink.generation`（仅调高代数而保留旧表仍会被拒绝）。请为 Sink 账号授予 `_state`（启用历史时连同 `_state_events`）的 `SELECT` 权限以运行此检查；缺少 `SELECT` 权限、触发 ClickHouse 资源限制或 `ddl: none` 下表列不兼容时不会阻塞启动或写入，而会在 `sinks` 健康检查中报告（`restoreCheck`，`DEGRADED`，不影响就绪状态）。
+
 1. 等到该 Sink 所写的聚合类型没有一个的 `wow.access.walk.pending` 为 `1`。等不了时，先停下所有节点，在第 4 步把它们全部启动，不要滚动重启；如果遍历期间运行过更旧访问模式的节点，同时提高访问修订号（[访问属性](./replay#access-attributes)）。
 2. 删掉要重新填充的聚合类型的 Sink 表与视图（[表](#the-tables)），或者 Sink 的整个数据库。
 3. 把 `wow.clickhouse.sink.generation` 设为运行过的最高代数加一；最高代数可能比当前配置的值更高（`GET /wow/ops/subscriptions` 会在 `orphans` 里列出它）。默认是 2，所以第一次调高是调到 3。每个 `wow.subscriptions.[…wow.clickhouse-sink@<n>.<aggregate>]` 配置项也要一起改名：留在旧代数名字下的配置项会让启动被拒绝。

@@ -267,6 +267,11 @@ class ClickHouseSinkDistributedRemovedTest {
                     tables: Collection<String>,
                 ): List<CatalogRowFreshness> = emptyList()
                 override suspend fun serverVersion(): String = "25.3.1.1"
+                override suspend fun newestStateRow(
+                    database: String,
+                    name: String,
+                    maxExecutionTimeSeconds: Int?,
+                ): SampledStateRow? = null
             }
         }
 
