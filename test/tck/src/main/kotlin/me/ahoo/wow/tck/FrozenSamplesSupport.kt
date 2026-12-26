@@ -70,8 +70,8 @@ object FrozenSamplesSupport {
         }
     }
 
-    fun currentProjectRelease(): FrozenRelease {
-        val properties = findGradleProperties()
+    fun currentProjectRelease(start: Path = Path.of("").toAbsolutePath()): FrozenRelease {
+        val properties = findGradleProperties(start)
         val raw = properties.readLines()
             .firstOrNull { it.startsWith("version=") }
             ?.substringAfter("version=")
@@ -144,13 +144,13 @@ object FrozenSamplesSupport {
         }
     }
 
-    private fun findGradleProperties(): Path {
-        var dir: Path? = Path.of("").toAbsolutePath()
+    internal fun findGradleProperties(start: Path = Path.of("").toAbsolutePath()): Path {
+        var dir: Path? = start.toAbsolutePath()
         while (dir != null) {
             val candidate = dir.resolve("gradle.properties")
             if (candidate.exists()) return candidate
             dir = dir.parent
         }
-        error("Could not locate root gradle.properties from ${Path.of("").toAbsolutePath()}")
+        error("Could not locate root gradle.properties from ${start.toAbsolutePath()}")
     }
 }

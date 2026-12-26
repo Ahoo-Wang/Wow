@@ -108,19 +108,14 @@ import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerChange
 import me.ahoo.wow.spi.timer.TimerStatus
 import me.ahoo.wow.tck.FrozenSamplesSupport
-import me.ahoo.wow.tck.FrozenSamplesSupport.FrozenRelease
 import me.ahoo.wow.tck.FrozenSamplesSupport.UPDATE_PROP
 import org.bson.Document
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.assertThrows
-import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.io.path.createDirectories
 import kotlin.io.path.name
 import kotlin.io.path.readText
-import kotlin.io.path.writeText
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -161,44 +156,6 @@ class MongoFrozenSamplesTest {
                 verifyFrozenDirectory(directory)
             }
         }
-
-    @Test
-    fun `release version rules distinguish pre-releases from released minors and protect released directories on update`(
-        @TempDir root: Path,
-    ) {
-        val ga = FrozenRelease.parse("10.0.0")
-        val patch = FrozenRelease.parse("10.0.1")
-        val nextMinor = FrozenRelease.parse("10.1.0")
-        val dir10 = root.resolve("10.0.0").apply { createDirectories() }
-        dir10.resolve(INDEXES_FILE).writeText("{\"released\":true}\n")
-        dir10.resolve(RECORDS_FILE).writeText("{\"released\":true}\n")
-        val changed = mapOf(INDEXES_FILE to "{\"released\":false}\n", RECORDS_FILE to "{\"released\":false}\n")
-
-        FrozenSamplesSupport.verifyOrUpdateReleaseDirectory(root, ga, changed, update = false, "MongoDB")
-        FrozenSamplesSupport.verifyOrUpdateReleaseDirectory(root, ga, changed, update = true, "MongoDB")
-        FrozenSamplesSupport.verifyOrUpdateReleaseDirectory(root, patch, changed, update = true, "MongoDB")
-        dir10.resolve(INDEXES_FILE).readText().assert().isEqualTo("{\"released\":true}\n")
-
-        // A brand-new stable minor with no RC creates its missing directory, then stays locked.
-        FrozenSamplesSupport.verifyOrUpdateReleaseDirectory(root, nextMinor, changed, update = true, "MongoDB")
-        root.resolve("10.1.0/$RECORDS_FILE").readText().assert().isEqualTo("{\"released\":false}\n")
-        val later = mapOf(INDEXES_FILE to "{\"later\":true}\n", RECORDS_FILE to "{\"later\":true}\n")
-        FrozenSamplesSupport.verifyOrUpdateReleaseDirectory(root, nextMinor, later, update = true, "MongoDB")
-        root.resolve("10.1.0/$RECORDS_FILE").readText().assert().isEqualTo("{\"released\":false}\n")
-
-        assertThrows<IllegalStateException> {
-            FrozenSamplesSupport.verifyOrUpdateReleaseDirectory(
-                root,
-                FrozenRelease.parse("10.2.1"),
-                changed,
-                update = true,
-                "MongoDB",
-            )
-        }
-        root.resolve("9.9.0").createDirectories()
-        FrozenSamplesSupport.versionedDirectories(root, major = 10).map { it.name }
-            .assert().containsExactly("10.0.0", "10.1.0")
-    }
 
     private data class CapturedSample(val indexesJson: String, val recordsJson: String)
 
@@ -293,7 +250,7 @@ class MongoFrozenSamplesTest {
         }
         log.voidRequest(ORDER_REF, VOID_REQUEST_ID).assert().isEqualTo(RequestLookup.Voided)
 
-        // Partition 0: open foreign counter block (1..256) intentionally NOT handed off (tested by F2).
+        // Partition 0: open foreign counter block (1..256) intentionally NOT handed off so the reader must seal it.
         (log.append(expected.openBlockStream, STREAM_TRANSPORT) is AppendOutcome.Committed).assert().isTrue()
 
         writeSealedAndExtraPartitions(dbName, log, expected)
@@ -326,7 +283,7 @@ class MongoFrozenSamplesTest {
             .stream.ref.assert().isEqualTo(SEALED_REF)
         log.handedOff(SEALED_PARTITION)
 
-        // Partition 3: minimal stream (F11) + rejection stream (F6), cleanly handed off.
+        // Partition 3: minimal (unstamped/anonymous) stream + rejection stream, cleanly handed off.
         (log.append(expected.minimalStream) is AppendOutcome.Committed).assert().isTrue()
         (log.append(expected.rejectionStream) is AppendOutcome.Committed).assert().isTrue()
         log.handedOff(EXTRA_PARTITION)
@@ -418,6 +375,18 @@ class MongoFrozenSamplesTest {
 
         withIsolatedDatabase("frozen_read") { dbName ->
             restoreDatabase(MongoLogFixture.client.getDatabase(dbName), indexes, records)
+            // Verify removed=true under Ddl.NONE before Ddl.AUTO runs so markRemoved() cannot self-repair a drift.
+            val readOnlySnapshots = MongoSnapshotStore(
+                MongoLogFixture.client,
+                dbName,
+                CONTEXT,
+                ddl = Ddl.NONE,
+                sharding = MongoSharding.NONE,
+            )
+            readOnlySnapshots.rebuilds.table(REMOVED_TYPE).assert()
+                .describedAs("$release removed snapshot table under Ddl.NONE")
+                .isEqualTo(expected.removedSnapshotTable)
+
             val stores = openAndUpgradeStores(dbName, release)
 
             verifyLogAndReplay(release, stores.log, expected, sampleState)
@@ -641,7 +610,7 @@ class MongoFrozenSamplesTest {
         log: MongoEventLog,
         expected: ExpectedMongoSample,
     ) {
-        // F7: frontier and tail read gap_to=256 (closed) and gap=unknown (257) directly without sealing anything.
+        // Frontier and tail read gap_to=256 (closed) and gap=unknown (257) directly without sealing anything.
         val afterPlaceholders = expected.orderStreams.last().copyWith(
             version = 3,
             commandId = "cmd-after-gap",
@@ -673,7 +642,7 @@ class MongoFrozenSamplesTest {
         )
         log.append(voidedAttempt).assert().describedAs("$release void refusal").isEqualTo(AppendOutcome.Voided)
 
-        // F2: open foreign counter block on OPEN_BLOCK_PARTITION (1..256) is read, sealed, and removed from blocks.
+        // Open foreign counter block on OPEN_BLOCK_PARTITION (1..256) is read, sealed, and removed from blocks.
         val openV2 = expected.openBlockStream.copyWith(
             version = 2,
             commandId = "cmd-open-2",

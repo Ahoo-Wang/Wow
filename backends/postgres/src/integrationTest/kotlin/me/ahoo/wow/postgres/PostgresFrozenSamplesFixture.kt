@@ -40,7 +40,6 @@ import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.Partitioner
-import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -60,8 +59,8 @@ import java.time.ZoneOffset
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Shared domain model, release-pinned frozen sample literals, query schemas, and raw PostgreSQL dump/restore helpers
- * for [PostgresFrozenSamplesTest] (#10425).
+ * Shared domain model, release-pinned frozen sample literals, and query schemas for [PostgresFrozenSamplesTest]
+ * (#10425); raw PostgreSQL dump/restore helpers live in [PostgresFrozenSamplesIo].
  */
 internal object PostgresFrozenSamplesFixture {
     const val CONTEXT = "shop"
@@ -313,13 +312,9 @@ internal object PostgresFrozenSamplesFixture {
         ),
         accessVersion = 1,
         accessEpoch = 1,
-        keyChanges = KeyChanges.of(
-            reserved = listOf(
-                ReservationKey("order-no", ORDER_NO_DIGEST),
-                ReservationKey("sys-lock", SYSTEM_LOCK_DIGEST, system = true),
-            ),
-            released = emptyList(),
-            hold = "hold-1",
+        keyChanges = KeyChanges.ofText(
+            """{"hold":"hold-1","reserved":[{"namespace":"order-no","digest":"$ORDER_NO_DIGEST"},""" +
+                """{"namespace":"sys-lock","digest":"$SYSTEM_LOCK_DIGEST","system":true}]}""",
         ),
     )
 
@@ -355,10 +350,8 @@ internal object PostgresFrozenSamplesFixture {
         ),
         accessVersion = 2,
         accessEpoch = 1,
-        keyChanges = KeyChanges.of(
-            reserved = emptyList(),
-            released = listOf(ReservationKey("order-no", ORDER_NO_OLD_DIGEST)),
-            hold = null,
+        keyChanges = KeyChanges.ofText(
+            """{"released":[{"namespace":"order-no","digest":"$ORDER_NO_OLD_DIGEST"}]}""",
         ),
     )
 

@@ -96,17 +96,12 @@ import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerChange
 import me.ahoo.wow.spi.timer.TimerStatus
 import me.ahoo.wow.tck.FrozenSamplesSupport
-import me.ahoo.wow.tck.FrozenSamplesSupport.FrozenRelease
 import me.ahoo.wow.tck.FrozenSamplesSupport.UPDATE_PROP
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.assertThrows
-import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import javax.sql.DataSource
-import kotlin.io.path.createDirectories
 import kotlin.io.path.name
 import kotlin.io.path.readText
-import kotlin.io.path.writeText
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -181,62 +176,6 @@ class PostgresFrozenSamplesTest {
                 }
             }
         }
-
-    @Test
-    fun `release version rules distinguish pre-releases from released minors and protect released directories on update`(
-        @TempDir root: Path,
-    ) {
-        val rc = FrozenRelease.parse("10.0.0-rc.32")
-        rc.minorDirectory.assert().isEqualTo("10.0.0")
-        rc.isPreReleaseOfMinor.assert().isTrue()
-
-        val ga = FrozenRelease.parse("10.0.0")
-        ga.minorDirectory.assert().isEqualTo("10.0.0")
-        ga.isPreReleaseOfMinor.assert().isFalse()
-
-        val patch = FrozenRelease.parse("10.0.1")
-        patch.minorDirectory.assert().isEqualTo("10.0.0")
-        patch.isPreReleaseOfMinor.assert().isFalse()
-
-        val nextMinor = FrozenRelease.parse("10.1.0")
-        nextMinor.minorDirectory.assert().isEqualTo("10.1.0")
-        nextMinor.isPreReleaseOfMinor.assert().isFalse()
-
-        val dir10 = root.resolve("10.0.0").apply { createDirectories() }
-        dir10.resolve(SCHEMA_FILE).writeText("-- released 10.0.0\n")
-        dir10.resolve(RECORDS_FILE).writeText("{\"released\":true}\n")
-        val changed = mapOf(SCHEMA_FILE to "-- changed\n", RECORDS_FILE to "{\"released\":false}\n")
-
-        // Existing released 10.0.0 is never modified under GA or patch, even with update=true.
-        FrozenSamplesSupport.verifyOrUpdateReleaseDirectory(root, ga, changed, update = false, "PostgreSQL")
-        FrozenSamplesSupport.verifyOrUpdateReleaseDirectory(root, ga, changed, update = true, "PostgreSQL")
-        FrozenSamplesSupport.verifyOrUpdateReleaseDirectory(root, patch, changed, update = true, "PostgreSQL")
-        dir10.resolve(SCHEMA_FILE).readText().assert().isEqualTo("-- released 10.0.0\n")
-        dir10.resolve(RECORDS_FILE).readText().assert().isEqualTo("{\"released\":true}\n")
-
-        // A brand-new stable minor (10.1.0 with no RC) may create a missing 10.1.0/ directory on update=true.
-        FrozenSamplesSupport.verifyOrUpdateReleaseDirectory(root, nextMinor, changed, update = true, "PostgreSQL")
-        root.resolve("10.1.0/$SCHEMA_FILE").readText().assert().isEqualTo("-- changed\n")
-        // Once 10.1.0/ exists, further update=true calls leave it untouched.
-        val later = mapOf(SCHEMA_FILE to "-- later\n", RECORDS_FILE to "{\"later\":true}\n")
-        FrozenSamplesSupport.verifyOrUpdateReleaseDirectory(root, nextMinor, later, update = true, "PostgreSQL")
-        root.resolve("10.1.0/$SCHEMA_FILE").readText().assert().isEqualTo("-- changed\n")
-
-        // A patch release (10.2.1) with a missing minor directory is refused even on update=true.
-        assertThrows<IllegalStateException> {
-            FrozenSamplesSupport.verifyOrUpdateReleaseDirectory(
-                root,
-                FrozenRelease.parse("10.2.1"),
-                changed,
-                update = true,
-                "PostgreSQL",
-            )
-        }
-        // Major filter keeps only directories matching the current major.
-        root.resolve("9.9.0").createDirectories()
-        FrozenSamplesSupport.versionedDirectories(root, major = 10).map { it.name }
-            .assert().containsExactly("10.0.0", "10.1.0")
-    }
 
     private data class CapturedSample(val schemaSql: String, val recordsJson: String)
 

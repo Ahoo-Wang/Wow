@@ -41,7 +41,6 @@ import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.Partitioner
-import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -61,8 +60,8 @@ import java.time.ZoneOffset
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Shared domain model, release-pinned frozen sample literals, query schemas, and raw MongoDB BSON dump/restore
- * helpers for [MongoFrozenSamplesTest] (#10425).
+ * Shared domain model, release-pinned frozen sample literals, and query schemas for [MongoFrozenSamplesTest] (#10425);
+ * raw MongoDB BSON dump/restore helpers live in [MongoFrozenSamplesIo].
  */
 internal object MongoFrozenSamplesFixture {
     const val CONTEXT = "shop"
@@ -84,7 +83,7 @@ internal object MongoFrozenSamplesFixture {
     val DELETED_REF: AggregateRef = ORDER_TYPE.ref("t1", "ord-2")
     val ORDER_PARTITION: Int = Partitioner.partitionOf(ORDER_REF, PARTITIONS)
 
-    /** Partition 0: holds an open foreign block (`1..256`) that the reader seals on post-read append (`F2`). */
+    /** Partition 0: holds an open foreign counter block (`1..256`) that the reader seals on post-read append. */
     val OPEN_BLOCK_REF: AggregateRef = firstRefInPartition("ord-open", 0)
     val OPEN_BLOCK_PARTITION: Int = Partitioner.partitionOf(OPEN_BLOCK_REF, PARTITIONS)
 
@@ -92,7 +91,7 @@ internal object MongoFrozenSamplesFixture {
     val SEALED_REF: AggregateRef = firstRefInPartition("ord-sealed", 2)
     val SEALED_PARTITION: Int = Partitioner.partitionOf(SEALED_REF, PARTITIONS)
 
-    /** Partition 3: holds minimal (`F11`) and rejection (`F6`) streams isolated from partitions 0..2. */
+    /** Partition 3: holds minimal (unstamped/anonymous) and rejection streams isolated from partitions 0..2. */
     val MINIMAL_REF: AggregateRef = firstRefInPartition("ord-min", 3)
     val REJECTION_REF: AggregateRef = firstRefInPartition("ord-rej", 3)
     val EXTRA_PARTITION: Int = Partitioner.partitionOf(MINIMAL_REF, PARTITIONS)
@@ -330,13 +329,9 @@ internal object MongoFrozenSamplesFixture {
         ),
         accessVersion = 1,
         accessEpoch = 1,
-        keyChanges = KeyChanges.of(
-            reserved = listOf(
-                ReservationKey("order-no", ORDER_NO_DIGEST),
-                ReservationKey("sys-lock", SYSTEM_LOCK_DIGEST, system = true),
-            ),
-            released = emptyList(),
-            hold = "hold-1",
+        keyChanges = KeyChanges.ofText(
+            """{"hold":"hold-1","reserved":[{"namespace":"order-no","digest":"$ORDER_NO_DIGEST"},""" +
+                """{"namespace":"sys-lock","digest":"$SYSTEM_LOCK_DIGEST","system":true}]}""",
         ),
     )
 
@@ -372,10 +367,8 @@ internal object MongoFrozenSamplesFixture {
         ),
         accessVersion = 2,
         accessEpoch = 1,
-        keyChanges = KeyChanges.of(
-            reserved = emptyList(),
-            released = listOf(ReservationKey("order-no", ORDER_NO_OLD_DIGEST)),
-            hold = null,
+        keyChanges = KeyChanges.ofText(
+            """{"released":[{"namespace":"order-no","digest":"$ORDER_NO_OLD_DIGEST"}]}""",
         ),
     )
 
