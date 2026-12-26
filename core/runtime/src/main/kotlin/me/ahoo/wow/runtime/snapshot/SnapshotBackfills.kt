@@ -105,12 +105,12 @@ internal class SnapshotBackfills(
         mark: suspend () -> SnapshotTable?,
     ): SnapshotSubscription? {
         val subscription = targets.subscriptionOf(store)
+        // A node activated from standby or returning to a store may have met the table backfilled before it refilled.
+        caughtUp -= store to type
+        heldBack -= store to type
         if (table.fill == SnapshotFill.BACKFILL) {
             val backfill = backfillOf(store, type, table.generation)
             tracked[store to type] = backfill.name
-            // A node activated from standby may have met the table backfilled before it was to be filled again.
-            caughtUp -= store to type
-            heldBack -= store to type
             logger.info {
                 "Backfilling the snapshots of $type in $store with ${backfill.name}: the table does not hold yet all " +
                     "that $subscription passed."
@@ -198,23 +198,25 @@ internal class SnapshotBackfills(
         targets.backfillNameOf(store, type, generation)
 
     /** The subscription that backfills [type]'s target [store] alone, until it caught up. */
-    private fun backfillOf(store: String, type: AggregateType, generation: Int): SnapshotSubscription =
-        SnapshotSubscription(
+    private fun backfillOf(store: String, type: AggregateType, generation: Int): SnapshotSubscription {
+        val backfillName = nameOf(store, type, generation)
+        return SnapshotSubscription(
             context,
             listOf(models.getValue(type)),
             targets.stores.getValue(store),
             kernel,
             log,
             codec,
-            name = nameOf(store, type, generation),
+            name = backfillName,
             answers = { emptySet() },
-            active = { (store to it) !in caughtUp },
+            active = { tracked[store to it] == backfillName && (store to it) !in caughtUp },
             writeBatch = options.writeBatch,
             writesInFlight = options.writesInFlight,
             gate = gate,
             epochOf = { type -> epochOf(store, type) },
             membershipHeld = membershipHeld,
         )
+    }
 
     private companion object {
         /** The maintenance's own: these lines moved from it, and an operator's filter names it. */

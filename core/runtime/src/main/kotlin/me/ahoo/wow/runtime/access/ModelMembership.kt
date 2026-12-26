@@ -45,6 +45,7 @@ class ModelMembership(
     private val ttl: Duration,
     private val address: () -> String = { node },
     private val time: TimeSource = TimeSource.Monotonic,
+    extra: Set<String> = emptySet(),
 ) {
     /** The membership name of this context's served models within the service. */
     val membership: String = "${group.name}#model"
@@ -55,7 +56,10 @@ class ModelMembership(
     private val accessSuffix: Map<AggregateType, String> = models.associate { model ->
         model.type to "/${AccessSchema.hashOf(AccessSchema.of(model))}"
     }
-    private val served: Set<String> = own.values.toCollection(LinkedHashSet())
+    private val served: Set<String> = buildSet(own.size + extra.size) {
+        addAll(own.values)
+        addAll(extra)
+    }
 
     @Volatile
     private var kept: Job? = null
@@ -165,13 +169,11 @@ class ModelMembership(
     }
 
     /**
-     * Whether any member in [members] serves the context without [type], a release before it had the type say: its
-     * subscriptions pass the type's entries over.
+     * Whether any other live member in [members] does not advertise [tag]: a release without the type, a node writing
+     * its snapshots to another store or with snapshots disabled, or an older release before tags were advertised.
      */
-    internal fun lacks(type: AggregateType, members: List<Member>): Boolean {
-        val prefix = "${type.name}@"
-        return members.any { member -> member.groups.none { it.startsWith(prefix) } }
-    }
+    internal fun lacks(tag: String, members: List<Member>): Boolean =
+        members.any { it.node != node && tag !in it.groups }
 
     /** Whether any live member serves [type] at exact [revision] and [accessSchema]. */
     suspend fun serves(type: AggregateType, revision: Int, accessSchema: String): Boolean =

@@ -234,7 +234,9 @@ abstract class SnapshotRebuildSpec {
             eventually { IDS.all { snapshot(A, it)?.version == 1 } }
             first.stop()
             val moved = start("node-2", revision = 1, snapshot = B)
+            val created = "c-created"
             IDS.forEach { add(moved, it, 1, wait = null) }
+            add(moved, created, 5, wait = null)
             moved.stop()
 
             // `wow.snapshot` handled those commits for `b`, and `a` was marked backfilled before them: it is behind
@@ -248,6 +250,7 @@ abstract class SnapshotRebuildSpec {
                 !back.snapshotStatus.rebuilding(type)
             }
             IDS.forEach { snapshot(A, it)!!.assertCounter(revision = 1, version = 2, total = 4, adds = 0) }
+            snapshot(A, created)!!.assertCounter(revision = 1, version = 1, total = 5, adds = 0)
         }
 
     @Test

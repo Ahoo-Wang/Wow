@@ -22,6 +22,8 @@ import me.ahoo.wow.runtime.access.ClaimEpochs
 import me.ahoo.wow.runtime.snapshot.SnapshotAssembly
 import me.ahoo.wow.runtime.snapshot.SnapshotRebuildModel
 import me.ahoo.wow.runtime.snapshot.SnapshotRefreshes
+import me.ahoo.wow.runtime.snapshot.SnapshotTargets
+import me.ahoo.wow.runtime.snapshot.SnapshotWriter
 import me.ahoo.wow.runtime.snapshot.SnapshotWriters
 import me.ahoo.wow.runtime.state.ReplayGate
 import me.ahoo.wow.spi.log.EventLog
@@ -55,6 +57,10 @@ internal class NodeSnapshots(
             SnapshotRebuildModel.model(context, it.mapTo(LinkedHashSet()) { model -> model.type.name })
         }
     }
+
+    /** The `<context>#model` writer tags for the snapshotted models among [models] under [targets]. */
+    fun writerTags(models: Collection<AggregateModel<*>>, targets: SnapshotTargets?): Set<String> =
+        SnapshotWriter.tagsOf(models.filter(::enabled), targets)
 
     /**
      * The snapshot parts of [context]: its targets and the [models] whose snapshots it keeps, those of the [refreshes]
@@ -90,9 +96,9 @@ internal class NodeSnapshots(
 
 /**
  * Prepares the context's snapshot tables before the node joins, or before it stands by ([standby]), and registers their
- * backfills with each log group's runtime, those a start on standby registered but once. A node that keeps no snapshot
- * of the context records so too: its release may be one before the first aggregate type that has them
- * ([SnapshotWriters]).
+ * backfills with each log group's runtime once active (a standby node joins no subscription until activated, when this
+ * runs again with `standby = false`). A node that keeps no snapshot of the context records so too: its release may be
+ * one before the first aggregate type that has them ([SnapshotWriters]).
  */
 internal suspend fun ContextNode.prepareSnapshots(standby: Boolean) {
     val maintenance = snapshotMaintenance
@@ -102,7 +108,9 @@ internal suspend fun ContextNode.prepareSnapshots(standby: Boolean) {
         }
         return
     }
-    maintenance.prepare(standby).forEach { backfill ->
+    val backfills = maintenance.prepare(standby)
+    if (standby) return
+    backfills.forEach { backfill ->
         logGroups.map { it.subscriptions }
             .filter { runtime -> runtime.subscriptionIds.none { it.name == backfill.name } }
             .forEach { it.add(backfill.subscription) }

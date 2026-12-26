@@ -90,6 +90,7 @@ class SnapshotMaintenance(
         options.memberTtl,
         address,
         time,
+        extra = SnapshotWriter.tagsOf(models, targets),
     ),
     /** Shared monotonic claim epoch cache per `(store, type)`. */
     internal val epochs: ClaimEpochs<Pair<String, AggregateType>> = ClaimEpochs { membership.held },
@@ -149,13 +150,13 @@ class SnapshotMaintenance(
     private var round = 0L
 
     /**
-     * The heads a round read, and the types a live member of the context lacked just before: its subscriptions pass over
-     * what such a type commits after those heads, too.
+     * The heads a round read, and the `(store, type)` tables whose writer another live member of the context lacked
+     * just before: its subscriptions pass over what such a table's type commits after those heads, too.
      */
     private class ReadHeads(
         val round: Long,
         val heads: Map<Pair<LogProgress, Int>, Long>,
-        val lacking: Set<AggregateType>,
+        val lacking: Set<Pair<String, AggregateType>>,
     )
 
     /** The heads the last round read; null when it needed none. */
@@ -237,19 +238,21 @@ class SnapshotMaintenance(
 
     /** Records the tables this node's subscriptions write, each that was not written by them filled again first. */
     private suspend fun settleWriters(members: List<Member>) {
-        val active = stored.flatMap { (store, types) ->
-            types.map { SnapshotWriter(it, store, store == targets.default) }
-        }
+        val active = stored.flatMap { (store, types) -> types.map { writerOf(store, it) } }
         val running = members.map { it.node }.filter { it != node }.distinct()
         writers.settle(active) { writer, otherWrites ->
             val table = tables.getValue(writer.store to writer.type)
-            val refilled = refills.refilled(writer, otherWrites, table, running)
+            val lacked = membership.lacks(writer.memberTag, members)
+            val refilled = refills.refilled(writer, otherWrites, table, running, lacked)
             if (refilled != table) {
                 recorded(writer.store, writer.type, refilled)
                 generations.seen(writer.store, writer.type, refilled, round)
             }
         }
     }
+
+    private fun writerOf(store: String, type: AggregateType): SnapshotWriter =
+        SnapshotWriter(type, store, store == targets.default)
 
     private suspend fun backfillToStart(
         store: String,
@@ -341,8 +344,9 @@ class SnapshotMaintenance(
         skips.values.forEach { it.refresh() }
         val failures = RoundFailures()
         val catchingUp = catchingUp()
-        // Before the heads: a member that lacks a type and leaves only after they are read passes later entries over.
-        val lacking = if (catchingUp) failures.attempt("the members of its models") { lackedTypes() } else null
+        // Before the heads: a member that lacks a table's writer and leaves only after they are read passes later
+        // entries over.
+        val lacking = if (catchingUp) failures.attempt("the members of its models") { lackedTables() } else null
         val read = if (catchingUp) failures.attempt("the log's heads") { heads() } else null
         stored.forEach { (store, types) ->
             types.forEach { type -> failures.attempt("$type in $store") { maintainTable(store, type, lacking) } }
@@ -356,10 +360,18 @@ class SnapshotMaintenance(
         failures.throwAll()
     }
 
-    /** The types a live member of the context lacks: its subscriptions pass their entries over. */
-    private suspend fun lackedTypes(): Set<AggregateType> {
+    /** The `(store, type)` tables whose writer another live member of the context lacks. */
+    private suspend fun lackedTables(): Set<Pair<String, AggregateType>> {
         val members = membership.members()
-        return types.filterTo(HashSet()) { membership.lacks(it, members) }
+        return buildSet {
+            stored.forEach { (store, types) ->
+                types.forEach { type ->
+                    if (membership.lacks(writerOf(store, type).memberTag, members)) {
+                        add(store to type)
+                    }
+                }
+            }
+        }
     }
 
     /** Whether a table is still to be filled, as this node last saw them: only then are the log's heads read. */
@@ -367,7 +379,11 @@ class SnapshotMaintenance(
         types.any { type -> tables[store to type]?.let { it.backfilled || it.removed } != true }
     }
 
-    private suspend fun maintainTable(store: String, type: AggregateType, lacking: Set<AggregateType>?) {
+    private suspend fun maintainTable(
+        store: String,
+        type: AggregateType,
+        lacking: Set<Pair<String, AggregateType>>?,
+    ) {
         val table = claim(store, type)
         if (table.removed) {
             return
@@ -384,18 +400,19 @@ class SnapshotMaintenance(
     }
 
     /**
-     * Marks [table] backfilled once its filler reached the heads read before, but not while a live member lacks [type],
-     * nor by heads read while one did: the entries it passed over after them only the backfill writes, which the mark
-     * ends. [lacking] is null when this run could not read the members.
+     * Marks [table] backfilled once its filler reached the heads read before, but not while another live member lacks
+     * its writer, nor by heads read while one did: the entries it passed over after them only the backfill writes,
+     * which the mark ends. [lacking] is null when this run could not read the members.
      */
     private suspend fun checkBackfill(
         store: String,
         type: AggregateType,
         table: SnapshotTable,
-        lacking: Set<AggregateType>?,
+        lacking: Set<Pair<String, AggregateType>>?,
     ) {
         val read = previousHeads ?: return
-        if (lacking == null || type in lacking || type in read.lacking) return
+        val key = store to type
+        if (lacking == null || key in lacking || key in read.lacking) return
         if (generations.checkable(store, type, read.round)) {
             backfills.check(store, type, table, read.heads) { markedBackfilled(store, type, table.generation) }
         }
@@ -480,9 +497,13 @@ class SnapshotMaintenance(
         return checkNotNull(storeRebuilds.table(type)) { "Snapshot table of $type in $store disappeared during claim." }
     }
 
-    /** Who fills [type]'s first table in [store]: a backfill, too, while a live member lacks the type. */
+    /** Who fills [type]'s first table in [store]: a backfill, too, while another live member lacks its writer. */
     private suspend fun firstFill(store: String, type: AggregateType): SnapshotFill =
-        if (membership.lacks(type, membership.members())) SnapshotFill.BACKFILL else backfills.firstFill(store)
+        if (membership.lacks(writerOf(store, type).memberTag, membership.members())) {
+            SnapshotFill.BACKFILL
+        } else {
+            backfills.firstFill(store)
+        }
 
     private fun recorded(store: String, type: AggregateType, table: SnapshotTable) {
         epochs.learn(store to type, table.epoch, matchesModel(type, table))
@@ -524,7 +545,7 @@ class SnapshotMaintenance(
         table: SnapshotTable,
         members: List<Member>,
     ): SnapshotTable? {
-        if (membership.lacks(type, members)) return null
+        if (membership.lacks(writerOf(store, type).memberTag, members)) return null
         val filled = markedBackfilled(store, type, table.generation) ?: return null
         if (!filled.rebuilding || !matchesModel(type, filled) || membership.foreign(type, members)) {
             return filled

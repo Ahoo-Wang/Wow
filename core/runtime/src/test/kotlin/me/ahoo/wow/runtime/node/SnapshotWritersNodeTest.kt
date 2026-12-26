@@ -72,6 +72,8 @@ class SnapshotWritersNodeTest : ServiceNodeFixtures() {
         recorded().assert().isEqualTo(mapOf(TABLE to 1L, SCHEDULE to 1L))
 
         val standby = of("node-3").also { it.start(standby = true) }
+        standby.context(BANK).subscriptions.subscriptionIds.none { it.name.startsWith("wow.snapshot:default#") }
+            .assert().isTrue()
         val without = of("node-2", { stores.backends(it).copyWith(snapshots = null) }).also { it.start() }
         without.deposits()
         without.stop()
