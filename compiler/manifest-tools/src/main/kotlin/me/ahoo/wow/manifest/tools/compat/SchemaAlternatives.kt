@@ -13,9 +13,11 @@
 
 package me.ahoo.wow.manifest.tools.compat
 
+import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.tools.ChangeKind
 import me.ahoo.wow.manifest.tools.SchemaDirection
 import me.ahoo.wow.manifest.tools.compat.SchemaCompatibility.Comparison
+import me.ahoo.wow.manifest.tools.schema.JsonReading
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.ALL_OF
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.FALSE
@@ -85,7 +87,20 @@ internal fun asNullableAgainst(
     val (keyword, resolved) = loneNonNullAlternative(schema, defs, source, path) ?: return schema
     if (SchemaCompatibility.ALTERNATIVES.any { it in resolved }) return schema
     val types = ownOrObjectTypes(resolved, defs, source, path) ?: return schema
-    return resolved + (schema - keyword) + (TYPE to (types + NULL).sorted())
+    val lifted = buildMap<String, Any?> {
+        if (TYPE !in resolved) {
+            val body = SchemaShapes.parts(resolved, defs).firstOrNull { TYPE in it }
+            if (body != null) {
+                if (JsonReading.GIVEN_UP !in resolved && JsonReading.GIVEN_UP in body) {
+                    put(JsonReading.GIVEN_UP, body[JsonReading.GIVEN_UP])
+                }
+                if (CLASS_KEYWORD in body) {
+                    put(CLASS_KEYWORD, body[CLASS_KEYWORD])
+                }
+            }
+        }
+    }
+    return resolved + (schema - keyword) + lifted + (TYPE to (types + NULL).sorted())
 }
 
 /**
@@ -134,11 +149,7 @@ internal fun Comparison.compareAlternatives(
             .also { it.compare(at, old, new, queryPath) }
     }
     if (direction == SchemaDirection.OUTPUT) {
-        val paired = if (queryPath != null) {
-            sameSubtypes(keyword, old, oldAlternatives, new, newAlternatives)
-        } else {
-            null
-        }
+        val paired = if (queryPath != null) sameSubtypes(old, oldAlternatives, new, newAlternatives) else null
         compareProduced("$path.$keyword", keyword == ONE_OF, oldAlternatives, newAlternatives, paired, attempt)
         return
     }
@@ -146,25 +157,42 @@ internal fun Comparison.compareAlternatives(
     val tried = oldAlternatives.map { alternative ->
         newAlternatives.mapIndexed { at, candidate -> attempt("$path.$keyword[$at]", alternative, candidate) }
     }
-    val now by lazy { sameSubtypes(keyword, old, oldAlternatives, new, newAlternatives) }
-    // Each current alternative an old one matched, and whether it now accepts the old one's values unchanged.
+    val now by lazy { sameSubtypes(old, oldAlternatives, new, newAlternatives) }
+    val matched = matchInputAlternatives(path, keyword, oldAlternatives, tried, now, nullRefused)
+    if (direction == SchemaDirection.STORED && keyword in old && keyword in new) {
+        compareSubtypeLoss(path, keyword, old, new)
+    }
+    (newAlternatives.indices - matched.keys).forEach { additive("$path.$keyword[$it]", ALTERNATIVE_ADDED) }
+    if (keyword == ONE_OF) {
+        compareExclusive(path, newAlternatives, newAlternatives.indices.filter { matched[it] != true })
+    }
+}
+
+@Suppress("LongParameterList")
+private fun Comparison.matchInputAlternatives(
+    path: String,
+    keyword: String,
+    oldAlternatives: List<*>,
+    tried: List<List<Comparison>>,
+    now: List<Int>,
+    nullRefused: Boolean,
+): Map<Int, Boolean> {
     val matched = mutableMapOf<Int, Boolean>()
     tried.forEachIndexed { index, attempts ->
         val own = attempts.getOrNull(now[index])
         val match = matching(attempts, own)
         if (match == null) {
             unmatchedAlternative("$path.$keyword[$index]", oldAlternatives[index], attempts, own, nullRefused)
+            own?.let { lostNames.merge(it.lostNames) }
         } else {
             // Unchanged only when every old alternative it matched is.
             matched.merge(attempts.indexOf(match), match.unchanged, Boolean::and)
             changes += match.changes.filterNot { it in changes }
             rollouts += match.rollouts
+            lostNames.merge(match.lostNames)
         }
     }
-    (newAlternatives.indices - matched.keys).forEach { additive("$path.$keyword[$it]", ALTERNATIVE_ADDED) }
-    if (keyword == ONE_OF) {
-        compareExclusive(path, newAlternatives, newAlternatives.indices.filter { matched[it] != true })
-    }
+    return matched
 }
 
 private fun Comparison.unmatchedAlternative(
@@ -187,22 +215,21 @@ private fun Comparison.unmatchedAlternative(
 
 /**
  * Where each of [oldAlternatives], [old]'s, stands in [newAlternatives], [new]'s, whatever fields its class gained and
- * lost, -1 for nowhere: at the one of its type id ([TombstoneAlternatives.paired]), since the fields of a subtype its
- * union alone holds are written within the alternative and change its text, else at the one written as it was, which
- * refers to its class. The one subtype beside `null` stands at the one now there, as a type of one subtype compares.
+ * lost, -1 for nowhere: at the one of its type id ([SubtypeIds.paired]), since the fields of a subtype its union alone
+ * holds are written within the alternative and change its text, else at the one written as it was, which refers to its
+ * class. The one subtype beside `null` stands at the one now there, as a type of one subtype compares.
  */
 private fun Comparison.sameSubtypes(
-    keyword: String,
     old: Map<String, Any?>,
     oldAlternatives: List<*>,
     new: Map<String, Any?>,
     newAlternatives: List<*>,
 ): List<Int> {
-    val (before, after) = TombstoneAlternatives.paired(old, schemas.baselineDefs, new, schemas.currentDefs)
+    val (before, after) = SubtypeIds.paired(old, schemas.baselineDefs, new, schemas.currentDefs)
     return oldAlternatives.mapIndexed { index, alternative ->
-        val typeId = before.firstOrNull { it.at == "$keyword[$index]" }?.key
-        val at = after.firstOrNull { it.key == typeId }?.at
-        newAlternatives.indices.firstOrNull { "$keyword[$it]" == at } ?: newAlternatives.indexOf(alternative)
+        val sub = before.firstOrNull { it.at == index }
+        val paired = sub?.let { matched -> after.firstOrNull { it.id == matched.id } }?.at
+        paired ?: newAlternatives.indexOf(alternative)
     }
 }
 

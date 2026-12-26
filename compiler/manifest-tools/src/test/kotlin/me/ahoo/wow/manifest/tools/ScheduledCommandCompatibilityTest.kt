@@ -40,7 +40,7 @@ import me.ahoo.wow.manifest.tools.CompatibilityFixtures.context
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.def
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.schema
 import me.ahoo.wow.manifest.tools.compat.Baseline
-import me.ahoo.wow.manifest.tools.compat.StoredCommand
+import me.ahoo.wow.manifest.tools.compat.LostNames
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -247,8 +247,12 @@ class ScheduledCommandCompatibilityTest {
 
     private fun Held.baseline(line: Int = 10, generatorRevision: Int = SchemaIntrospector.REVISION): Baseline =
         if (this == Held.ONCE_SCHEDULED) {
-            val entry = mapOf("shop.cart.AddItem" to StoredCommand())
-            Baseline.of(scheduledBaseline.unscheduled(), line, generatorRevision, storedCommands = entry)
+            Baseline.of(
+                scheduledBaseline.unscheduled(),
+                line,
+                generatorRevision,
+                storedCommands = setOf("shop.cart.AddItem"),
+            )
         } else {
             Baseline.of(scheduledBaseline, line, generatorRevision)
         }
@@ -645,52 +649,28 @@ class ScheduledCommandCompatibilityTest {
         }
     }
 
-    /** An earlier Wow let a scheduled command lose a field and kept it in the baseline: the timers hold it all the same. */
+    /** A lost name kept in `lostNames` stays guarded until the class explicitly gives it up or never reads it again. */
     @ParameterizedTest
     @EnumSource(Held::class, names = ["SCHEDULED", "ONCE_SCHEDULED"])
-    fun `a field the baseline records as lost should be refused until its class names it`(
+    fun `a field kept in lostNames should refuse being read back and pass once given up`(
         held: Held,
         @TempDir directory: File,
     ) {
+        val lost = LostNames(classes = mapOf("shop.AddItem" to setOf("note")))
         fun recorded(manifest: Manifest) = Baseline.of(
             held.built(manifest),
             11,
-            storedCommands = mapOf("shop.cart.AddItem" to StoredCommand(mapOf("note" to nullableString))),
+            lostNames = lost,
+            storedCommands = if (held == Held.ONCE_SCHEDULED) setOf("shop.cart.AddItem") else emptySet(),
         )
         val gate = Gate(directory)
-        gate.given(recorded(withoutNote()), held.built(withoutNote()))
+        gate.given(recorded(withoutNote()), held.built(scheduledBaseline))
         gate.shouldRefuse("$cmdPath.schema.note")
 
         gate.given(recorded(withoutNote()), held.built(withoutNote(reading = GIVEN_UP)))
         gate.record()
         gate.check().assert().isZero()
     }
-
-    /** What the update records passes from then on: it refuses at once what the next build, unchanged, would be refused for. */
-    @Test
-    fun `the update should refuse a value held again that lost a field of its own while timers held it`(
-        @TempDir directory: File,
-    ) {
-        val pair = mapOf("type" to listOf("object", "null"), "properties" to mapOf("sku" to STRING))
-        val lost = StoredCommand(mapOf("pair" to pair, "pair.extra" to STRING))
-        val gate = Gate(directory)
-        gate.given(
-            Baseline.of(scheduledBaseline, 11, storedCommands = mapOf("shop.cart.AddItem" to lost)),
-            scheduledBaseline.def("shop.AddItem", withPair(pair)),
-        )
-        gate.shouldRefuse("$cmdPath.schema.pair.extra", { gate.record() })
-    }
-
-    private fun withPair(pair: Map<String, Any?>) = schema(
-        "productId" to STRING,
-        "quantity" to int64,
-        "kind" to enumAB,
-        "note" to nullableString,
-        "at" to offsetTime,
-        "label" to STRING,
-        "pair" to pair,
-        required = listOf("productId"),
-    ) + (CLASS_KEYWORD to "shop.AddItem")
 
     /** A baseline of generator revision 1 does not say how a class is read, but which fields it had. */
     @ParameterizedTest

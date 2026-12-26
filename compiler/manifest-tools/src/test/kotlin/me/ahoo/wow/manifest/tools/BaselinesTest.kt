@@ -26,7 +26,6 @@ import me.ahoo.wow.manifest.tools.CompatibilityFixtures.cart
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.context
 import me.ahoo.wow.manifest.tools.CompatibilityFixtures.schema
 import me.ahoo.wow.manifest.tools.compat.Baseline
-import me.ahoo.wow.manifest.tools.compat.StoredCommand
 import me.ahoo.wow.manifest.tools.compat.UnreadableBaselineException
 import me.ahoo.wow.manifest.tools.schema.MalformedSchemaException
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
@@ -449,7 +448,7 @@ class BaselinesTest {
         }
         // A command timers stored, which the baseline no longer schedules, removed: unreadable, as on one revision.
         Baseline.of(BASELINE, 10, generatorRevision = SchemaIntrospector.REVISION + 1)
-            .copy(storedCommands = mapOf("shop.cart.AddItem" to StoredCommand())).write(baseline)
+            .copy(storedCommands = setOf("shop.cart.AddItem")).write(baseline)
         ManifestJson.write(
             BASELINE.cart { it.copyWith(commands = it.commands - ADD_ITEM) }
                 .copyWith(service = ServiceInfo("shop-service", "10.2.0")),

@@ -18,6 +18,7 @@ import me.ahoo.wow.manifest.CommandReferences
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.tools.ChangeKind
 import me.ahoo.wow.manifest.tools.Changes
+import me.ahoo.wow.manifest.tools.ManifestChange
 import me.ahoo.wow.manifest.tools.SchemaDirection
 import me.ahoo.wow.spi.SystemCommandGroups
 
@@ -78,8 +79,8 @@ internal class ScheduledCommands(private val manifest: Manifest, peers: List<Man
 
 /**
  * Whether timers may hold [command]'s body, the aggregate [scope]'s: the baseline schedules it
- * ([ScheduledCommands.isScheduled]), or it has an entry ([StoredCommand]), which a command that left `schedules` keeps
- * for the timers stored while it was scheduled (#8943). The one witness of #8482's checks.
+ * ([ScheduledCommands.isScheduled]), or it has an entry in [storedCommands], which a command that left `schedules`
+ * keeps for the timers stored while it was scheduled (#8943, #10491). The one witness of #8482's checks.
  */
 internal fun Changes.isStored(scope: String, command: CommandManifest): Boolean =
     scheduled.isScheduled(scope, command) || "$scope.${command.name}" in storedCommands
@@ -144,11 +145,11 @@ internal fun Changes.compareScheduledCommandAliases(
 /**
  * The body schema of a command whose body timers store ([isStored]) compared as stored JSON ([SchemaDirection.STORED]).
  * `ClusterCodec.storedCommand` drops a name its class does not have without a word, and a command has no revision and no
- * `@Upgrade`, so what it reads is fixed for good, by the rule that fixes an event's at its revision ([EventRead], #10338):
- * a stored name, one the baseline records as lost among them ([StoredCommand]), is read as it was, given up by its class,
- * or taken over by one new property. A narrowing and a new required field leave those timers unreadable as well (#8482,
- * #8943). What breaks clients alone, and the rollout notice when a currently scheduled command's body gains a field
- * (#10339), are reported by the comparison of the body as an input.
+ * `@Upgrade`, so what it reads is fixed for good, by the rule that fixes an event's at its revision ([EventRead], #10338,
+ * #10491): a stored name is read as it was, given up by its class, or taken over by one new property. A narrowing and a
+ * new required field leave those timers unreadable as well (#8482, #8943). What breaks clients alone, and the rollout
+ * notice when a currently scheduled command's body gains a field (#10339), are reported by the comparison of the body as
+ * an input; any `ADDITIVE` line superseded by an unreadable change at the same or nested path is stripped.
  */
 internal fun Changes.compareScheduledCommandSchema(
     path: String,
@@ -157,52 +158,33 @@ internal fun Changes.compareScheduledCommandSchema(
     current: CommandManifest,
 ) {
     val timers = timerWords(scope, baseline, baseline.name).timers
-    val lost = storedCommands["$scope.${baseline.name}"]?.let { LostFields(it.fields, it.defs) }
-    val reads = reads(path, baseline.schema, current.schema, lost, HeldBy.timers(timers))
-    schemas.compare(path, baseline.schema, current.schema, direction = SchemaDirection.STORED, event = reads)
-        .forEach { change ->
-            when {
-                change.pinned || change.isWarned -> list += change
-                change.kind == ChangeKind.UNREADABLE -> unreadable(
-                    change.path,
-                    "${change.description}: $timers can no longer decode their stored command body (scheduled commands " +
-                        "have no revision or @Upgrade). Keep the field optional or give it a default, or keep the " +
-                        "former type",
-                )
-            }
+    val reads = reads(HeldBy.timers(timers))
+    val added = mutableListOf<ManifestChange>()
+    schemas.compare(
+        path,
+        baseline.schema,
+        current.schema,
+        direction = SchemaDirection.STORED,
+        event = reads,
+        lostNames = nextLostNames,
+    ).forEach { change ->
+        when {
+            change.pinned || change.isWarned -> added += change
+            change.kind == ChangeKind.UNREADABLE -> added += ManifestChange(
+                ChangeKind.UNREADABLE,
+                change.path,
+                "${change.description}: $timers can no longer decode their stored command body (scheduled commands " +
+                    "have no revision or @Upgrade). Keep the field optional or give it a default, or keep the " +
+                    "former type",
+            )
         }
-}
-
-/**
- * The fields [baseline]'s body lost while timers stored it ([StoredCommand]) that [current]'s holds again, by their names or
- * as a property that takes them over, compared as stored JSON ([SchemaDirection.STORED]) with the schema each last had, as
- * an event's are with its tombstones (#8486): a timer stored before the removal still holds the earlier value, which a
- * field back at a shape that does not read it leaves unreadable, whether the command is still scheduled or not (#8837).
- * Each such change takes the place of the additive one the comparison of the two bodies found at its field.
- */
-internal fun Changes.compareStoredCommandFields(
-    path: String,
-    scope: String,
-    baseline: CommandManifest,
-    current: CommandManifest,
-) {
-    val stored = storedCommands["$scope.${baseline.name}"] ?: return
-    val comparator = SchemaCompatibility(
-        stored.defs,
-        schemas.currentDefs,
-        schemas.baselineSource,
-        schemas.currentSource,
-    )
-    val bodies = baseline.schema to schemas.baselineDefs
-    val held = HeldBy.timers(timerWords(scope, baseline, baseline.name).timers)
-    val again = EventTombstones.heldAgain(path, bodies, current.schema, stored.fields, comparator, held) { field ->
-        "field '$field' was previously removed from ${baseline.name}, so timers stored before its removal still hold " +
-            "its earlier value and no longer read when they fire (a scheduled command has no revision or @Upgrade). " +
-            "Use a new field name, or keep the former type"
     }
-    if (again.isEmpty()) return
-    list.removeAll { change ->
-        change.kind == ChangeKind.ADDITIVE && again.any { it.path == change.path || it.path.isUnder(change.path) }
+    val unreadable = added.filter { it.kind == ChangeKind.UNREADABLE }
+    if (unreadable.isNotEmpty()) {
+        list.removeAll { change ->
+            change.kind == ChangeKind.ADDITIVE &&
+                unreadable.any { it.path == change.path || it.path.isUnder(change.path) }
+        }
     }
-    list += again
+    list += added
 }

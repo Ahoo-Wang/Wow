@@ -31,8 +31,7 @@ import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.defOf
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.eventFragment
 import me.ahoo.wow.manifest.tools.compat.Baseline
-import me.ahoo.wow.manifest.tools.compat.EventTombstone
-import me.ahoo.wow.manifest.tools.compat.EventTombstones
+import me.ahoo.wow.manifest.tools.compat.LostNames
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import me.ahoo.wow.manifest.withoutClassNames
 import me.ahoo.wow.spi.json.StateJson
@@ -955,132 +954,58 @@ class EventReadsTest {
         }
     }
 
-    /** The schema of an object the baseline recorded as removed: its first field a required text, the others [of] a type. */
-    private fun lost(first: String, vararg others: String, of: Map<String, Any?> = TEXT): Map<String, Any?> =
-        mapOf(
-            "type" to "object",
-            "properties" to mapOf(first to TEXT) + others.associateWith { of },
-            "required" to listOf(first),
-        )
-
-    /** The refusals of a build of [row]'s classes over a baseline that records [key], of the schema [was], as removed. */
-    private fun recorded(row: Row, key: String, was: Map<String, Any?>): List<String> {
-        val tombstones = mapOf("shop.plan.Noted" to EventTombstone(1, mapOf(key to was)))
+    /** The refusals of a build of [row]'s classes over a baseline carrying [lostNames]. */
+    private fun recorded(row: Row, lostNames: LostNames): List<String> {
         val (last, now) = completed(row.before) to completed(row.after)
-        return ManifestCompatibility.compare(last, now, emptyList(), "baseline", "current", tombstones)
+        return ManifestCompatibility.compare(last, now, emptyList(), "baseline", "current", lostNames)
             .unreadable.map { it.path.substringAfter(".schema") }.distinct()
     }
 
     @TestFactory
-    fun `a field the baseline recorded before should be given up too`(): List<DynamicTest> {
-        val text = mapOf("type" to "string")
+    fun `a name in lostNames should stay unread, and refuse any property or alias reading it`(): List<DynamicTest> {
+        fun lostOn(type: Class<*>, vararg names: String) = LostNames(classes = mapOf(type.name to names.toSet()))
         return listOf(
-            Triple(row<Bare, Bare>(".note"), "note", text),
-            Triple(row<Bare, Given>(), "note", text),
-            Triple(row<Bare, Counted>(".note"), "note", text),
-            Triple(row<Counted, Counted>(".note"), "note", text),
-            Triple(row<Counted, CountedGiven>(), "note", text),
-            Triple(row<Listed, ListedNote>(".note"), "note", text),
-            Triple(row<Bare, Bare>(".note"), "note", text + ("const" to "A")),
-            // Held again, as it was.
-            Triple(row<Bare, Note>(), "note", text),
-            // What the records hold beside it is known only of an alias the baseline's class had.
-            Triple(row<Remark, RemarkOfNote>(".note"), "note", text),
-            Triple(row<RemarkOfNote, RemarkOfNote>(), "note", text),
-            // Nothing read it.
-            Triple(row<Bare, Bare>(), "note", text + ("readOnly" to true)),
-            Triple(row<Bare, Bare>(), "kind", mapOf("const" to "card")),
-            Triple(row<HoldingLess, HoldingLess>(".lines[].qty"), "lines[].qty", text),
-            // Of an object that is gone, the object's name is asked for.
-            Triple(row<Bare, Bare>(".note"), "note.by", text),
-            Triple(row<Bare, Given>(), "note.by", text),
-            // Nothing read what a computed property holds, and a value of any names reads each still.
-            Triple(row<Computes, Computes>(), "line.note", text),
-            Triple(row<Computes, Computes>(), "held.bare.note", text),
-            Triple(row<HeldTree, HeldTree>(), "pair.note", text),
-            Triple(row<HeldValue, HeldValue>(), "pair.note", text),
-            Triple(row<HeldMap, HeldMap>(), "pair.note", text),
-            Triple(row<HeldValues, HeldValues>(), "pair[].note", text),
-            // Of an object that a property takes over, before or now, it is asked there.
-            Triple(row<HeldNote, HeldNote>(".pair.extra"), "pair.extra", text),
-            Triple(row<HeldNote, HeldSame>(".pair", ".two.extra"), "pair.extra", text),
-            Triple(row<HeldSame, HeldSame>(".two.extra"), "pair.extra", text),
-            Triple(row<HeldNote, HeldGiven>(), "pair.extra", text),
-            // Taken over by a property that does not read it.
-            Triple(row<RemarkOfNumber, RemarkOfNumber>(".remark"), "note", text),
-            Triple(row<Bare, RemarkOfNumber>(".remark"), "note", text),
-            // Taken over by one new property, which every record has where it is required.
-            Triple(row<Bare, RemarkOfNote>(), "note", text),
-            Triple(row<Bare, NeededAlias>(".note", ".remark"), "note", text),
-            Triple(row<Bare, GivenAlias>(".note"), "note", text),
-            Triple(row<Bare, TrimmedOfNote>(".note"), "note", text),
-            // Of the object taken over, each name it was recorded with is asked for; what it gained since is not.
-            Triple(row<HeldRemark, HeldRemark>(".two.note"), "pair", lost("sku", "note")),
-            Triple(row<HeldAlias, HeldAlias>(".two.note"), "pair", lost("sku", "note", "remark")),
-            Triple(row<HeldAlias, HeldAlias>(), "pair", lost("sku", "note")),
-            Triple(row<HeldSame, HeldSame>(), "pair", lost("sku", "note")),
-            Triple(row<HeldGiven, HeldGiven>(), "pair", lost("sku", "note", "extra")),
-            Triple(row<HeldGrown, HeldGrown>(), "pair", lost("sku", "note")),
-            Triple(row<HeldListed, HeldListed>(), "pair", lost("sku")),
-            Triple(row<HeldWide, HeldWide>(), "pair", lost("sku", "note", of = INT32)),
-            // Of a type within itself, a name is asked for where the type is first.
-            Triple(row<Noded, NodedGiven>(), "node.child.note", text),
-            Triple(row<NodedGiven, NodedGiven>(), "node.child.child.child.note", text),
-            Triple(row<NodedLess, NodedLess>(".node.note"), "node.child.child.child.note", text),
-            Triple(row<Noded, Noded>(".node.child.note"), "node.child.child.note", mapOf("type" to "integer")),
-            // An any-setter reads each name still, unless its class computes it or reads it as a former name.
-            Triple(row<Open, Open>(), "note", text),
-            Triple(row<Bare, Open>(), "note", text),
-            Triple(row<OpenCounted, OpenCounted>(".note"), "note", text),
-            Triple(row<OpenCountedGiven, OpenCountedGiven>(), "note", text),
-            Triple(row<Remark, OpenRemarkOfNote>(".note"), "note", text),
-            Triple(row<Remark, OpenDottedAlias>(".a.b"), "a.b", text),
-            Triple(row<Remark, ClosedDottedAlias>(".a.b"), "a.b", text),
-            Triple(row<OpenRemarkOfNote, OpenRemarkOfNote>(), "note", text),
-            Triple(row<OpenHiddenGiven, OpenHiddenGiven>(), "note", text),
-            Triple(row<Appended, Appended>(".note"), "note", text),
-            // A name with a dot is no field of the string before it.
-            Triple(row<Note, Note>(".note.by"), "note.by", text),
-        ).map { (row, key, was) -> recordedTest(row, key, was) }
-    }
-
-    private fun recordedTest(row: Row, key: String, was: Map<String, Any?>): DynamicTest =
-        dynamicTest("$key, ${row.before.simpleName} to ${row.after.simpleName}") {
-            recorded(row, key, was).assert().containsExactlyInAnyOrder(*row.at)
+            // Still absent, computed, or explicitly given up -> passes.
+            Triple(row<Bare, Bare>(), Bare::class.java, "note"),
+            Triple(row<Bare, Given>(), Bare::class.java, "note"),
+            Triple(row<Bare, Counted>(), Bare::class.java, "note"),
+            Triple(row<Counted, Counted>(), Counted::class.java, "note"),
+            Triple(row<Counted, CountedGiven>(), Counted::class.java, "note"),
+            Triple(row<Open, Open>(), Open::class.java, "note"),
+            Triple(row<OpenHiddenGiven, OpenHiddenGiven>(), OpenHiddenGiven::class.java, "note"),
+            // Read back as a real property or alias -> refused at any type (including on open classes).
+            Triple(row<Bare, Note>(".note"), Bare::class.java, "note"),
+            Triple(row<Bare, RemarkOfNote>(".note"), Bare::class.java, "note"),
+            Triple(row<Bare, NeededAlias>(".note", ".remark"), Bare::class.java, "note"),
+            Triple(row<Bare, GivenAlias>(".note"), Bare::class.java, "note"),
+            Triple(row<Listed, ListedNote>(".note"), Listed::class.java, "note"),
+            Triple(row<Remark, OpenRemarkOfNote>(".note"), Remark::class.java, "note"),
+            Triple(row<Remark, OpenDottedAlias>(".a.b"), Remark::class.java, "a.b"),
+            Triple(row<Remark, ClosedDottedAlias>(".a.b"), Remark::class.java, "a.b"),
+            // Nested value class carrying a lost name.
+            Triple(row<HoldingLess, Holding>(".line.qty", ".lines[].qty", ".by{}.qty"), LineLess::class.java, "qty"),
+            // Recursive type carrying a lost name.
+            Triple(row<NodeLess, Node>(".note", ".child.note"), NodeLess::class.java, "note"),
+        ).map { (row, owner, name) ->
+            dynamicTest("$name on ${owner.simpleName}, ${row.before.simpleName} to ${row.after.simpleName}") {
+                recorded(row, lostOn(owner, name)).assert().containsExactlyInAnyOrder(*row.at)
+            }
         }
-
-    @TestFactory
-    fun `a field recorded in a subtype should be given up by the one that reads it, or by the class it became`() = listOf(
-        row<PaidLess, PaidLess>(".pay.anyOf[0].holder") to "pay.anyOf[kind=\"card\"].holder",
-        // Of the one subtype left, but not of one that is gone.
-        row<PaidByCard, PaidByCard>(".pay.holder") to "pay.anyOf[kind=\"card\"].holder",
-        row<PaidByCard, PaidByCard>() to "pay.anyOf[kind=\"bank\"].iban",
-        row<PaidMaybe, PaidMaybe>(".pay.anyOf[1].holder") to "pay.anyOf[kind=\"card\"].holder",
-        row<PaidMaybe, PaidMaybe>() to "pay.anyOf[kind=\"bank\"].iban",
-        row<GrowArrayFieldLessHolder, GrowArrayFieldLessHolder>(".payment.allOf[0][1].iban") to
-            "payment.anyOf[[0]=\"card\"][1].iban",
-        // A class with no type id reads the values of each.
-        row<PaidAlone, PaidAlone>(".pay.holder") to "pay.anyOf[kind=\"card\"].holder",
-    ).map { (row, key) -> recordedTest(row, key, TEXT) }
-
-    @Test
-    fun `a field recorded in a class that is now a union whose type ids no schema tells should not be asked for`() {
-        fun body(name: String, schema: Any?) = mapOf("type" to "object", "properties" to mapOf(name to schema))
-        val text = mapOf("type" to "string")
-        val union = mapOf("anyOf" to listOf(body("sku", text), body("number", text)))
-        val event = completed(Bare::class.java)
-        val built = event.copyWith(defs = event.defs.mapValues { body("pair", union) })
-        val recorded = mapOf("shop.plan.Noted" to EventTombstone(1, mapOf("pair.note" to text)))
-        ManifestCompatibility.compare(built, built, emptyList(), "baseline", "current", recorded)
-            .changes.assert().isEmpty()
     }
 
     @Test
-    fun `a rename should be recorded, and pass from then on`() {
+    fun `a rename should be recorded in defs and pass from then on`() {
         val now = completed(RemarkOfNote::class.java)
-        val recorded = EventTombstones.next(Baseline.of(completed(Note::class.java), 10), now)
-        recorded.values.single().fields.keys.assert().containsExactly("note")
-        ManifestCompatibility.compare(now, now, emptyList(), "baseline", "current", recorded).changes.assert().isEmpty()
+        val comparison = ManifestCompatibility.compareForBaseline(
+            completed(Note::class.java),
+            now,
+            emptyList(),
+            "baseline",
+            "current",
+        )
+        comparison.lostNames.isEmpty().assert().isTrue()
+        ManifestCompatibility.compare(now, now, emptyList(), "baseline", "current", comparison.lostNames)
+            .changes.assert().isEmpty()
     }
 
     /** The baseline and the build's Manifest of one service, and the gate's two ends over them. */
@@ -1101,12 +1026,10 @@ class EventReadsTest {
     @TestFactory
     fun `a change that is recorded should pass, unchanged, from then on`(@TempDir directory: File): List<DynamicTest> =
         listOf(
-            row<ComputesNote, Computes>("held.bare.note", "line.note") to null,
-            // Nothing read what a computed property held once it is gone, either.
-            row<ComputesNote, Computes>("held", "held.bare.note", "line", "line.note") to Bare::class.java,
-            row<HeldNote, HeldTree>("pair.note", "pair.sku") to null,
-            row<Holding, HoldingGiven>("by{}.qty", "line.qty", "lines[].qty") to null,
-            row<HeldNote, HeldSame>("pair") to null,
+            row<ComputesNote, Computes>() to null,
+            row<ComputesNote, Computes>() to Bare::class.java,
+            row<Holding, HoldingGiven>() to null,
+            row<HeldNote, HeldSame>() to null,
         ).map { (row, next) ->
             val releases = listOfNotNull(row.before, row.after, next)
             dynamicTest(releases.joinToString(" to ") { it.simpleName }) {
@@ -1116,55 +1039,49 @@ class EventReadsTest {
                     gate.record()
                     gate.check().assert().isZero()
                 }
-                val recorded = Baseline.read(gate.baseline).eventTombstones.values.single()
-                recorded.fields.keys.assert().containsExactly(*row.at)
             }
         }
 
-    /** [type]'s build as a Wow before #10338 recorded it, with the field [lost], of the schema [was], recorded; none for null. */
-    private fun earlier(type: Class<*>, lost: String?, was: Map<String, Any?> = TEXT): Baseline =
-        earlier(type, listOfNotNull(lost).associateWith { was })
-
-    private fun earlier(type: Class<*>, lost: Map<String, Any?>): Baseline {
+    /** [type]'s build as a Wow of generator revision 1 recorded it (without x-wow-given-up/alias/reader). */
+    private fun earlier(type: Class<*>): Baseline {
         fun unsaid(node: Any?): Any? = when (node) {
             is Map<*, *> -> (node - setOf(GIVEN_UP, ALIAS, READER)).mapValues { unsaid(it.value) }
             is List<*> -> node.map(::unsaid)
             else -> node
         }
         val manifest = completed(type).let { it.copyWith(defs = it.defs.mapValues { (_, def) -> unsaid(def) }) }
-        val tombstones = mapOf("shop.plan.Noted" to EventTombstone(1, lost)).filterValues { lost.isNotEmpty() }
-        return Baseline.of(manifest, 10, generatorRevision = 1, eventTombstones = tombstones)
+        return Baseline.of(manifest, 10, generatorRevision = 1)
     }
 
     @TestFactory
     fun `an unchanged class should pass over a baseline that does not say how it is read`(
         @TempDir directory: File,
     ): List<DynamicTest> = listOf(
-        IncludedNote::class.java to null,
-        UnwrappedListedAll::class.java to null,
-        OpenAlias::class.java to null,
-        OpenRemarkOfNote::class.java to "note",
-        Appended::class.java to null,
-        OrderAlias::class.java to null,
-        PrefixedAlias::class.java to null,
-        CaptionOfAll::class.java to null,
-        GivenAlias::class.java to null,
-        CountedGiven::class.java to null,
-        RemarkOfNote::class.java to "note",
-        Given::class.java to "note",
-        HeldGiven::class.java to "pair.extra",
-        Own::class.java to null,
-    ).map { (type, lost) ->
-        dynamicTest("${type.simpleName}, ${lost ?: "nothing"} recorded") {
-            val gate = Gate(File(directory, "${type.simpleName}-$lost"))
-            val last = earlier(type, lost).also { it.write(gate.baseline) }
+        IncludedNote::class.java,
+        UnwrappedListedAll::class.java,
+        OpenAlias::class.java,
+        OpenRemarkOfNote::class.java,
+        Appended::class.java,
+        OrderAlias::class.java,
+        PrefixedAlias::class.java,
+        CaptionOfAll::class.java,
+        GivenAlias::class.java,
+        CountedGiven::class.java,
+        RemarkOfNote::class.java,
+        Given::class.java,
+        HeldGiven::class.java,
+        Computes::class.java,
+        Own::class.java,
+    ).map { type ->
+        dynamicTest(type.simpleName) {
+            val gate = Gate(File(directory, type.simpleName))
+            earlier(type).write(gate.baseline)
             gate.build(completed(type))
             assertThrows<IllegalStateException> { gate.check() }.message.assert().contains(
-                "run updateWowManifestBaseline"
+                "run updateWowManifestBaseline",
             )
             gate.record()
             gate.check().assert().isZero()
-            Baseline.read(gate.baseline).eventTombstones.assert().isEqualTo(last.eventTombstones)
         }
     }
 
@@ -1179,59 +1096,18 @@ class EventReadsTest {
     ).map { row ->
         dynamicTest("${row.before.simpleName} to ${row.after.simpleName}") {
             val gate = Gate(File(directory, row.before.simpleName))
-            earlier(row.before, null).write(gate.baseline)
+            earlier(row.before).write(gate.baseline)
             gate.build(completed(row.after))
             val message = assertThrows<IllegalStateException> { gate.record() }.message
             row.at.forEach { message.assert().contains("events[Noted].schema.$it: ") }
         }
     }
 
-    /** A field was lost of an object that was stored; then the class computed it, which no schema of that time says. */
-    @TestFactory
-    fun `an object that is gone, computed or not, should be asked for over such a baseline by a field it lost`(
-        @TempDir directory: File,
-    ): List<DynamicTest> = listOf(
-        Computes::class.java to mapOf("line.qty" to TEXT),
-        Bare::class.java to mapOf("line" to lost("sku") + ("readOnly" to true), "line.qty" to TEXT),
-    ).map { (type, recorded) ->
-        dynamicTest(type.simpleName) {
-            val gate = Gate(File(directory, type.simpleName))
-            earlier(type, recorded).write(gate.baseline)
-            gate.build(completed(Bare::class.java))
-            assertThrows<IllegalStateException> { gate.record() }.message.assert()
-                .contains("events[Noted].schema.line: records hold 'line', which")
-        }
-    }
-
     @Test
-    fun `a value held again should be refused when it is recorded, for a field it lost before`(
-        @TempDir directory: File
-    ) {
-        val gate = Gate(directory)
-        val pair = mapOf("type" to listOf("null", "object"))
-        val fields = mapOf("pair" to pair, "pair.extra" to mapOf("type" to "string"))
-        val tombstones = mapOf("shop.plan.Noted" to EventTombstone(1, fields))
-        Baseline.of(completed(Bare::class.java), 10, eventTombstones = tombstones).write(gate.baseline)
-        gate.build(completed(BareAndPair::class.java))
-        assertThrows<IllegalStateException> { gate.record() }.message.assert()
-            .contains("shop refuses to record 1 change(s)", "events[Noted].schema.pair.extra: records hold 'extra'")
-    }
-
-    @TestFactory
-    fun `a property that takes over a name whose values it does not read should be refused, whatever the flag`(
-        @TempDir directory: File,
-    ): List<DynamicTest> {
-        return listOf(
-            Triple(RemarkOfNumber::class.java, "note" to TEXT, ".remark: "),
-            Triple(HeldRemark::class.java, "pair" to lost("sku", "note"), ".two.note: records hold 'note'"),
-        ).map { (type, recorded, refusal) ->
-            dynamicTest(type.simpleName) {
-                val gate = Gate(File(directory, type.simpleName))
-                earlier(type, recorded.first, recorded.second).write(gate.baseline)
-                gate.build(completed(type))
-                assertThrows<IllegalStateException> { gate.record(discardHistory = true) }.message.assert()
-                    .contains("no flag allows", "events[Noted].schema$refusal")
-            }
+    fun `what gives a computed property up should read what was stored before`() {
+        val stored = StateJson.mapper.writeValueAsString(Note("s", "old"))
+        listOf(CountedGiven("s"), Given("s")).forEach {
+            StateJson.mapper.readValue(stored, it.javaClass).assert().isEqualTo(it)
         }
     }
 
@@ -1239,20 +1115,13 @@ class EventReadsTest {
     fun `a former name an earlier baseline does not tell of should be warned of, once`(
         @TempDir directory: File,
     ): List<DynamicTest> = listOf(
-        row<Remark, RemarkOfNote>("note") to "note",
-        row<RemarkOfNote, RemarkOfNote>("note") to "note",
-        row<Order, OrderAlias>("status") to null,
-        // In a subtype that gives another field up, which breaks its readers.
-        row<PaidRemark, PaidRemarkOfNote>("pay.anyOf[0].note") to "pay.anyOf[kind=\"card\"].note",
-        // One new property takes the name over: nothing else was read into it.
-        row<Bare, RemarkOfNote>() to "note",
-        row<Bare, Given>() to "note",
-        // Such a baseline tells no @JsonAppend from an any-setter, which the class may have had none of.
-        row<Appended, AppendedCounted>() to null,
-    ).map { (row, lost) ->
+        row<Order, OrderAlias>("status"),
+        row<Appended, AppendedCounted>(),
+        row<ComputesNote, Computes>(),
+    ).map { row ->
         dynamicTest("${row.before.simpleName} to ${row.after.simpleName}") {
             val gate = Gate(File(directory, "${row.before.simpleName}-${row.after.simpleName}"))
-            earlier(row.before, lost).write(gate.baseline)
+            earlier(row.before).write(gate.baseline)
             gate.build(completed(row.after))
             val told = List(2) { mutableListOf<String>().also { gate.record(warn = it::add) } }
             told.first().filter { "@JsonAlias" in it }.map { it.substringAfter(".schema.").substringBefore(':') }
@@ -1262,8 +1131,6 @@ class EventReadsTest {
     }
 
     private companion object {
-        val TEXT = mapOf("type" to "string")
-        val INT32 = mapOf("type" to "integer", "format" to "int32")
         const val GIVEN_UP = "x-wow-given-up"
         const val ALIAS = "x-wow-json-alias"
         const val READER = "x-wow-json-reader"

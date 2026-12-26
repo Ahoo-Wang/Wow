@@ -27,7 +27,6 @@ import me.ahoo.wow.manifest.tools.OneSubtypeFixtures.Build
 import me.ahoo.wow.manifest.tools.OneSubtypeFixtures.Member
 import me.ahoo.wow.manifest.tools.OneSubtypeFixtures.UNREADABLE
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
-import me.ahoo.wow.manifest.tools.compat.TombstoneAlternatives
 import me.ahoo.wow.manifest.tools.compat.asNullableAgainst
 import me.ahoo.wow.manifest.tools.compat.asUnionAgainst
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
@@ -90,7 +89,7 @@ class OneSubtypeUnionsTest {
         build.recordReport.readText().assert()
             .contains("${member.path}.schema.payment.anyOf[${form.added}]: alternative added")
             .doesNotContain("UNREADABLE", "field removed", "type widened")
-        build.fields(member).assert().isEmpty()
+        build.lostNames().isEmpty().assert().isTrue()
     }
 
     @ParameterizedTest(name = "{0}")
@@ -190,38 +189,6 @@ class OneSubtypeUnionsTest {
         )
         build.recordReport.readText().assert()
             .doesNotContain("BREAKING", "UNREADABLE", "payment{}", "values accepted", "field removed", "type widened")
-    }
-
-    @Test
-    fun `a key's place in the stored JSON leaves out each alternative's segment`() {
-        mapOf(
-            "payment.number" to "payment.number",
-            CARD_NUMBER to "payment.number",
-            "anyOf[kind=\"card\"].number" to "number",
-            "payment.anyOf[[0]=\"card\"][1].number" to "payment[1].number",
-            "payment.anyOf[\"card\"].card.number" to "payment.card.number",
-            "payment.anyOf[kind=\"card\\\"].x=1\"].issuer.oneOf[version=2].bic" to "payment.issuer.bic",
-            "lines[].anyOf[kind=\"a\\\\\"].qty" to "lines[].qty",
-            "payment.anyOf[kind=\"card].number" to "payment.anyOf[kind=\"card].number",
-            "payment.anyOf[kind].number" to "payment.anyOf[kind].number",
-            "payment.byAnyOf[kind=1].number" to "payment.byAnyOf[kind=1].number",
-            // A segment at the end, and keys this grammar never writes, which it leaves as they are.
-            "payment.anyOf[kind=\"card\"]" to "payment",
-            "payment.anyOf[" to "payment.anyOf[",
-            "payment.anyOf[kind=" to "payment.anyOf[kind=",
-            "payment.anyOf[kind=\"card\"" to "payment.anyOf[kind=\"card\"",
-            "payment.anyOf[kind=\"card\"x].number" to "payment.anyOf[kind=\"card\"x].number",
-            "anyOf[[0]=\"card\"][1].number" to "[1].number",
-            "anyOf[kind=\"card\"]" to "",
-        ).forEach { (key, stored) ->
-            TombstoneAlternatives.placed(key).stored.assert().describedAs(key).isEqualTo(stored)
-        }
-        val nested = TombstoneAlternatives.placed("payment.anyOf[kind=\"a\"].q.anyOf[kind=\"i\"].x")
-        nested.alternatives.assert().isEqualTo(mapOf(7 to "kind=\"a\"", 9 to "kind=\"i\""))
-        nested.agrees(TombstoneAlternatives.placed("payment.anyOf[kind=\"a\"].q.x")).assert().isTrue()
-        nested.agrees(TombstoneAlternatives.placed("payment.q.x")).assert().isTrue()
-        nested.agrees(TombstoneAlternatives.placed("payment.anyOf[kind=\"b\"].q.x")).assert().isFalse()
-        nested.agrees(TombstoneAlternatives.placed("payment.anyOf[kind=\"a\"].q.y")).assert().isFalse()
     }
 
     @Test
@@ -340,7 +307,6 @@ class OneSubtypeUnionsTest {
 
     companion object {
         private const val HOLDER = "Holder"
-        private const val CARD_NUMBER = "payment.anyOf[kind=\"card\"].number"
 
         private val FORMS = listOf(
             Form(

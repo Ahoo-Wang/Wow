@@ -24,17 +24,19 @@ import me.ahoo.wow.manifest.tools.codegen.FrameworkText
 import me.ahoo.wow.manifest.tools.codegen.ReferencedCommands
 import me.ahoo.wow.manifest.tools.compat.Baseline
 import me.ahoo.wow.manifest.tools.compat.EventFloors
-import me.ahoo.wow.manifest.tools.compat.EventTombstone
 import me.ahoo.wow.manifest.tools.compat.Exposure
+import me.ahoo.wow.manifest.tools.compat.LostNames
 import me.ahoo.wow.manifest.tools.compat.ScheduledCommands
 import me.ahoo.wow.manifest.tools.compat.SchemaCompatibility
-import me.ahoo.wow.manifest.tools.compat.StoredCommand
 import me.ahoo.wow.manifest.tools.compat.compareAggregate
 import me.ahoo.wow.manifest.tools.compat.compareContextCommand
 import me.ahoo.wow.manifest.tools.compat.comparePublished
 import me.ahoo.wow.manifest.tools.compat.compareServiceRoute
 import me.ahoo.wow.manifest.tools.compat.compareSubscription
 import me.ahoo.wow.manifest.tools.compat.removedSubscription
+
+/** Result of comparing a baseline with a built Manifest: the [report] and the [lostNames] carried forward (#10491). */
+internal data class BaselineComparison(val report: CompatibilityReport, val lostNames: LostNames)
 
 /** Whether a difference between two Manifests keeps the contract, and whether it keeps the service's own history. */
 enum class ChangeKind {
@@ -202,8 +204,8 @@ data class CompatibilityReport(val changes: List<ManifestChange>) {
  *   fixed as an event's is, for good, since a command has no revision: a stored name that it neither reads as before nor
  *   gives up or renames whole is unreadable too (`EventRead`, #10338); a field added to a command the current build
  *   schedules warns that an earlier node leaves it out until the rollout finishes (#10339). A command that leaves
- *   `schedules` keeps an entry in the baseline ([StoredCommand]) for the timers stored while it was scheduled, and the
- *   same holds of it from then on (#8943).
+ *   `schedules` keeps an entry in the baseline (`storedCommands`) for the timers stored while it was scheduled, and the
+ *   same holds of it from then on (#8943, #10491).
  */
 object ManifestCompatibility {
     /**
@@ -220,12 +222,37 @@ object ManifestCompatibility {
         peers: List<Manifest>,
         baselineSource: String,
         currentSource: String,
-        eventTombstones: Map<String, EventTombstone> = emptyMap(),
-        storedCommands: Map<String, StoredCommand> = emptyMap(),
+        lostNames: LostNames = LostNames.EMPTY,
+        storedCommands: Set<String> = emptySet(),
         schemas: Boolean = true,
         floors: EventFloors? = null,
         untold: Boolean = false,
-    ): CompatibilityReport {
+    ): CompatibilityReport = compareForBaseline(
+        baseline,
+        current,
+        peers,
+        baselineSource,
+        currentSource,
+        lostNames,
+        storedCommands,
+        schemas,
+        floors,
+        untold,
+    ).report
+
+    @Suppress("LongParameterList") // Both sides, peer contracts, baseline state, and comparison options.
+    internal fun compareForBaseline(
+        baseline: Manifest,
+        current: Manifest,
+        peers: List<Manifest>,
+        baselineSource: String,
+        currentSource: String,
+        lostNames: LostNames = LostNames.EMPTY,
+        storedCommands: Set<String> = emptySet(),
+        schemas: Boolean = true,
+        floors: EventFloors? = null,
+        untold: Boolean = false,
+    ): BaselineComparison {
         // Without [schemas], each side's `$defs` schemas compare as the empty schema; references are named as ever.
         fun compared(defs: Map<String, Any?>) = if (schemas) defs else defs.mapValues { emptyMap<String, Any?>() }
         val changes = Changes(
@@ -233,13 +260,13 @@ object ManifestCompatibility {
             ReferencedCommands(baseline, current, peers),
             ScheduledCommands(baseline, peers),
             ScheduledCommands(current, peers),
-            eventTombstones,
+            lostNames,
             storedCommands,
             floors,
             untold,
         )
         changes.compareManifest(baseline, current)
-        return CompatibilityReport(changes.list)
+        return BaselineComparison(CompatibilityReport(changes.list), changes.nextLostNames.build())
     }
 }
 
@@ -248,14 +275,17 @@ internal class Changes(
     val commands: ReferencedCommands,
     val scheduled: ScheduledCommands,
     val scheduledNow: ScheduledCommands,
-    val eventTombstones: Map<String, EventTombstone> = emptyMap(),
-    val storedCommands: Map<String, StoredCommand> = emptyMap(),
+    val lostNames: LostNames = LostNames.EMPTY,
+    val storedCommands: Set<String> = emptySet(),
     /** The earliest revisions typed consumers read of the events, as the gate reads them; null judges none (#7644). */
     val floors: EventFloors? = null,
     /** Whether the baseline does not say how a class is read (`EventRead.untold`). */
     val untold: Boolean = false,
 ) {
     val list = mutableListOf<ManifestChange>()
+
+    /** Unnamed lost names carried forward or newly collected during this comparison (#10491). */
+    val nextLostNames = LostNames.Collector()
 
     fun breaking(path: String, description: String) {
         list += ManifestChange(ChangeKind.BREAKING, path, description)

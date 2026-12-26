@@ -161,15 +161,17 @@ internal class SchemaCompatibility(
         rewriteRevision: Int? = null,
         event: EventRead? = null,
         scheduled: Boolean = false,
+        lostNames: LostNames.Collector? = null,
     ): List<ManifestChange> {
         val comparison = Comparison(
             direction,
             commandBody,
             rewriteRevision = rewriteRevision,
             event = event,
-            scheduled = scheduled
+            scheduled = scheduled,
         )
         comparison.compare(path, refSchema(baseline), refSchema(current), if (queryRoot) STATE else null)
+        lostNames?.merge(comparison.lostNames)
         return comparison.reported
     }
 
@@ -205,6 +207,9 @@ internal class SchemaCompatibility(
         val scheduled: Boolean = false,
     ) {
         val changes = mutableListOf<ManifestChange>()
+
+        /** Unnamed lost names carried or newly recorded during this comparison (#10491). */
+        val lostNames = LostNames.Collector()
 
         /**
          * The properties added to a command's body that break a rollout ([rollout]): kept apart from [changes], so an
@@ -273,6 +278,7 @@ internal class SchemaCompatibility(
             if (old === FALSE || new === FALSE) {
                 compareFalse(path, old, new)
             } else {
+                comparePolymorphicTransitions(path, resolvedOld, resolvedNew)
                 compareResolved(path, old, new, queryPath, refusesNull(path, baseline, current))
             }
             event = around
