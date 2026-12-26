@@ -84,7 +84,7 @@ internal class SnapshotWrites(
     private val epochOf: ((AggregateType) -> Int)? = null,
     /** Whether this node's model membership is still live; false refuses saves and checkpoint advancement. */
     private val membershipHeld: () -> Boolean = { true },
-) : LeaderBatches<Boolean, SnapshotWrites.Write>(maxBatch, committers, catchUp, retireBelow) {
+) : LeaderBatches<SnapshotWriteOutcome, SnapshotWrites.Write>(maxBatch, committers, catchUp, retireBelow) {
     init {
         require(maxBatch >= 1) { "A snapshot write batch holds at least one snapshot." }
     }
@@ -130,7 +130,18 @@ internal class SnapshotWrites(
      * made by hand, with no log position) never stops. One [alone] is saved by itself, with [SnapshotStore.save].
      */
     suspend fun save(snapshot: SnapshotRecord, partition: Int? = null, alone: Boolean = false): Boolean =
-        submit(Write(snapshot, partition, alone))
+        saveOutcome(snapshot, partition, alone).written
+
+    /**
+     * Saves [snapshot], distinguishing a write accepted by the store ([SnapshotWriteOutcome.WRITTEN]), one covered by a
+     * higher version of the same aggregate in the same batch ([SnapshotWriteOutcome.COALESCED]), and one refused by the
+     * store itself ([SnapshotWriteOutcome.REFUSED]).
+     */
+    suspend fun saveOutcome(
+        snapshot: SnapshotRecord,
+        partition: Int? = null,
+        alone: Boolean = false,
+    ): SnapshotWriteOutcome = submit(Write(snapshot, partition, alone))
 
     /**
      * Fails the saves of [partitions] that wait and lead nothing with [SnapshotSaveAbandoned], and every save of them
@@ -210,7 +221,7 @@ internal class SnapshotWrites(
             val covering = latest.getValue(write.snapshot.ref)
             if (covering !== write) {
                 val outcome = outcomes[writes.indexOf(covering)]
-                write.end(if (outcome is SnapshotSaveOutcome.Failed) outcome else SnapshotSaveOutcome.Refused)
+                if (outcome is SnapshotSaveOutcome.Failed) write.end(outcome) else write.coalesced()
             }
         }
     }
@@ -262,7 +273,7 @@ internal class SnapshotWrites(
 
     /** A save of [snapshot], of [partition]; one [alone] is in no batch's call, whatever batch takes it. */
     class Write(val snapshot: SnapshotRecord, val partition: Int?, alone: Boolean = false) :
-        LeaderBatches.Request<Boolean>() {
+        LeaderBatches.Request<SnapshotWriteOutcome>() {
         /** Whether it is saved by itself; read and set by the leader whose batch it is in alone. */
         var alone: Boolean = alone
             private set
@@ -281,6 +292,10 @@ internal class SnapshotWrites(
             return written
         }
 
+        fun coalesced() {
+            result.complete(SnapshotWriteOutcome.COALESCED)
+        }
+
         fun end(outcome: SnapshotSaveOutcome) {
             if (outcome is SnapshotSaveOutcome.Failed) {
                 // A cancellation the store met is its failure, not the waiting lane's own cancellation.
@@ -289,7 +304,9 @@ internal class SnapshotWrites(
                     if (cause is CancellationException) IllegalStateException(cause.message, cause) else cause,
                 )
             } else {
-                result.complete(outcome.written)
+                result.complete(
+                    if (outcome.written) SnapshotWriteOutcome.WRITTEN else SnapshotWriteOutcome.REFUSED,
+                )
             }
         }
 
@@ -300,6 +317,18 @@ internal class SnapshotWrites(
         /** Caught up once a take is under a quarter of a batch: four's steady take at the peak is about half of one. */
         const val RETIRE_FRACTION = 4
     }
+}
+
+/** Outcome of one [SnapshotWrites.saveOutcome] call. */
+internal enum class SnapshotWriteOutcome(val written: Boolean) {
+    /** The store wrote the snapshot. */
+    WRITTEN(true),
+
+    /** Covered by a higher version of the same aggregate in the same batch; not sent to the store. */
+    COALESCED(false),
+
+    /** Sent to the store and refused by its version or state-revision guard. */
+    REFUSED(false),
 }
 
 /** A save of [partition] given up as its partition stops: not written, so its entry's checkpoint stays before it. */

@@ -268,7 +268,21 @@ class SnapshotBackfillTest {
         }
         val refs = listOf(commit("a"), commit("b"))
         // Snapshots at the entries' versions and table's epoch: a write that runs loads one and finds nothing to save.
-        refs.forEach { memory.save(codec.snapshotOf(model, it, Counter(), 1, Scope.NONE, 0, 0, epoch = 1)) }
+        refs.forEach {
+            val stream = log.read(it, 1, 1).toList().single()
+            memory.save(
+                codec.snapshotOf(
+                    model,
+                    it,
+                    Counter(),
+                    1,
+                    Scope.NONE,
+                    stream.commitTime,
+                    stream.commitTime,
+                    epoch = 1,
+                ),
+            )
+        }
         memory.prepare(type)
         memory.replace(
             type,

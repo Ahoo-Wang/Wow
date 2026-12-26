@@ -56,6 +56,7 @@ class SnapshotAssemblyTest : SnapshotSubscriptionFixtures() {
     fun `a subscription remembers what it wrote of as many aggregates as its capacity`(): Unit = runBlocking {
         listOf("a", "b").forEach { executor.execute(counter, command(it, Add())) as CommandOutcome.Committed }
         callsForAgain(capacity = 2).assert().isZero()
-        callsForAgain(capacity = 1).assert().isEqualTo(1)
+        // Forgotten from capacity=1: re-saves (refused by version guard) and loads once to verify no same-version mismatch.
+        callsForAgain(capacity = 1).assert().isEqualTo(2)
     }
 }
