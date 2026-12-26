@@ -68,8 +68,9 @@ internal object CorpusSelection {
             (first + 1 until values.size).map { second -> Goal(listOf(values[first], values[second])) }
         }
         val triples = TRIPLES.map { Goal(it(case)) }
+        val valueType = Goal(listOf(case.form, case.place, case.container)).takeIf { case.place == Place.VALUE_TYPE }
         val fastPath = Goal(listOf(case.form, case.level), fastPath = true).takeIf { case.isFastPathShaped }
-        return pairs + triples + listOfNotNull(fastPath)
+        return pairs + triples + listOfNotNull(valueType, fastPath)
     }
 
     private fun select(): List<CorpusCase> {

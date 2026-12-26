@@ -27,22 +27,29 @@ class CorpusSelectionTest {
     fun `the product, the declarable cases and the goals are counted`() {
         CorpusSelection.product.size.assert().isEqualTo(77_760)
         CorpusSelection.declarable.size.assert().isEqualTo(22_275)
-        CorpusSelection.goals.size.assert().isEqualTo(694)
+        CorpusSelection.goals.size.assert().isEqualTo(706)
         CorpusSelection.goals.count { it.fastPath }.assert().isEqualTo(12)
         CorpusSelection.goals.count { !it.fastPath && it.values.size == 2 }.assert().isEqualTo(465)
-        CorpusSelection.goals.count { it.values.size == 3 }.assert().isEqualTo(217)
+        CorpusSelection.goals.count { it.values.size == 3 }.assert().isEqualTo(229)
     }
 
     @Test
     fun `the selected cases are counted, by their kind and by what a node does with them`() {
-        selected.size.assert().isEqualTo(56)
-        selected.count { it.kind == Kind.SENSITIVE }.assert().isEqualTo(31)
-        selected.count { it.kind == Kind.WRITE_ONLY }.assert().isEqualTo(25)
-        selected.count { it.isAnsweredNull }.assert().isEqualTo(9)
-        selected.count { it.isFastPathShaped }.assert().isEqualTo(14)
-        selected.sumOf { leavesOf(it).size }.assert().isEqualTo(111)
-        selected.sumOf { if (it.isSparse) 2 else 1 }.assert().isEqualTo(93)
-        selected.map { it.number }.assert().isEqualTo((1..56).toList())
+        selected.size.assert().isEqualTo(59)
+        selected.count { it.kind == Kind.SENSITIVE }.assert().isEqualTo(33)
+        selected.count { it.kind == Kind.WRITE_ONLY }.assert().isEqualTo(26)
+        selected.count { it.isAnsweredNull }.assert().isEqualTo(8)
+        selected.count { it.isFastPathShaped }.assert().isEqualTo(12)
+        selected.count { it.place == Place.VALUE_TYPE && !it.form.isJava }.assert().isEqualTo(9)
+        selected.count {
+            it.place == Place.VALUE_TYPE && !it.form.isJava && it.container == Container.SCALAR
+        }.assert().isEqualTo(2)
+        selected.count {
+            it.place == Place.VALUE_TYPE && !it.form.isJava && it.container != Container.SCALAR
+        }.assert().isEqualTo(7)
+        selected.sumOf { leavesOf(it).size }.assert().isEqualTo(118)
+        selected.sumOf { if (it.isSparse) 2 else 1 }.assert().isEqualTo(97)
+        selected.map { it.number }.assert().isEqualTo((1..59).toList())
     }
 
     @Test
@@ -84,7 +91,7 @@ class CorpusSelectionTest {
 
     @Test
     fun `the marked values are told apart, none within another`() {
-        val sentinels = selected.flatMap(::leavesOf).flatMap { it.sentinels }
+        val sentinels = selected.flatMap(::leavesOf).flatMap { it.sentinels + listOfNotNull(it.defaultSentinel) }
         sentinels.toSet().size.assert().isEqualTo(sentinels.size)
         sentinels.map { it.length }.toSet().assert().isEqualTo(setOf(9))
     }

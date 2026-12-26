@@ -46,7 +46,7 @@ internal object KotlinEmitter {
         val marked = leavesOf(case).filterNot { it.companion }.map { it.protection }
         return when (case.place) {
             Place.VALUE_TYPE -> marked.map {
-                valueTypeOf(it, inline = !case.form.isJava && case.container == Container.SCALAR)
+                valueTypeOf(it, inline = !case.form.isJava, boxedContainer = case.container != Container.SCALAR)
             }
             Place.META -> marked.map { bundleOf(it, isRequired = isRequiredComponent(case)) }
             else -> emptyList()
@@ -57,17 +57,18 @@ internal object KotlinEmitter {
         case.form == Form.JAVA_RECORD && case.omission == Omission.REQUIRED
 
     /**
-     * Kotlin `SCALAR` value types use `@JvmInline value class` (covering unboxed fields, mangled getters, and
-     * synthetic creators); Java forms and boxed `LIST`/`MAP` elements use a `@JsonValue` data class (Java callers
-     * cannot invoke mangled inline constructors, and `SchemaOverrides` expects `@JsonValue` for boxed element classes).
+     * Kotlin value types use `@JvmInline value class` (bare for unboxed `SCALAR` fields, mangled getters, and
+     * synthetic creators; `@get:JsonValue` for boxed `LIST`/`MAP` elements as `SchemaOverrides` expects); Java forms
+     * use a `@JsonValue` data class since Java callers cannot invoke Kotlin's mangled inline-class constructors.
      */
-    private fun valueTypeOf(protection: Protection, inline: Boolean): String {
+    private fun valueTypeOf(protection: Protection, inline: Boolean, boxedContainer: Boolean): String {
         val name = Names.valueTypeOf(protection)
         return if (inline) {
+            val member = if (boxedContainer) "@get:JsonValue val text: String" else "val text: String"
             """
                 @${MarkTexts.sensitive(protection)}
                 @JvmInline
-                value class $name(val text: String)
+                value class $name($member)
             """.trimIndent()
         } else {
             """

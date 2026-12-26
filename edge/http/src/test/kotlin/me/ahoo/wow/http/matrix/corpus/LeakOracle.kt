@@ -23,11 +23,11 @@ internal data class Leak(val leaf: String, val sentinel: String)
  */
 internal object LeakOracle {
     /** The leaks of [leaves] in [text], a read's that [reveals] the `DISPLAY` values or not, for full or [sparse]. */
-    fun findings(text: String, leaves: List<Leaf>, reveals: Boolean, sparse: Boolean = false): Set<Leak> =
+    fun findings(text: String, leaves: List<Leaf>, reveals: Boolean, sparse: Boolean): Set<Leak> =
         every(leaves.filterNot { reveals && it.protection == Protection.DISPLAY }, sparse)
             .filterTo(LinkedHashSet()) { it.sentinel in text }
 
     /** Every leak [leaves] could have on a full or [sparse] instance. */
-    fun every(leaves: List<Leaf>, sparse: Boolean = false): Set<Leak> =
+    fun every(leaves: List<Leaf>, sparse: Boolean): Set<Leak> =
         leaves.flatMap { leaf -> leaf.sentinels(sparse).map { Leak(leaf.name, it) } }.toSet()
 }
