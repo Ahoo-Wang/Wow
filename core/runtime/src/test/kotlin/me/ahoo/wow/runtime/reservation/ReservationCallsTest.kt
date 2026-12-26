@@ -129,23 +129,39 @@ class ReservationCallsTest {
         committed("a", Take("k"))
         kernels.taken().assert().containsExactly("insert", "read", "update")
         settling(checkpoints).assert().containsExactly("read", "update")
-        // A release, which the kernel applies once it committed, and the subscription finds applied.
+        // A release, which the kernel applies once it committed, and the subscription finds applied in one majority read.
         committed("a", Give("k"))
         kernels.taken().assert().containsExactly("read", "delete")
-        settling(checkpoints).assert().containsExactly("read", "read majority")
+        settling(checkpoints).assert().containsExactly("read majority")
     }
 
     @Test
-    fun `a release whose node died is the subscription's, in the same two calls`(): Unit = runBlocking {
+    fun `a release whose node died is the subscription's, in one majority read and one delete`(): Unit = runBlocking {
         val checkpoints = InMemoryCheckpointStore()
         committed("a", Take("k"))
         settling(checkpoints)
         val dying = Kernel(log, reservations = CrashingAfterAppend(rows))
         dying.execute(model, Command("c-d", "r-d", model.type.ref("t", "a"), Give("k")))
             .assert().isInstanceOf(CommandOutcome.Committed::class.java)
-        settling(checkpoints).assert().containsExactly("read", "delete")
+        settling(checkpoints).assert().containsExactly("read majority", "delete")
         rows.rows().assert().isEmpty()
     }
+
+    @Test
+    fun `another aggregate takes a confirmed key right after Committed without waiting for the subscription`(): Unit =
+        runBlocking {
+            val checkpoints = InMemoryCheckpointStore()
+            committed("a", Take("k"))
+            settling(checkpoints)
+            committed("a", Give("k"))
+            // Without running the subscription again, `b` can take the released key immediately.
+            committed("b", Take("k"))
+            settling(checkpoints)
+            KeyReservations(rows, log).find(
+                ReservationScope.of(model.type, "t", KEYS),
+                ReservationScope.of(model.type, "t", KEYS).digestOf("k"),
+            ).assert().isEqualTo(model.type.ref("t", "b"))
+        }
 
     private companion object {
         const val KEYS = "holder.key"
