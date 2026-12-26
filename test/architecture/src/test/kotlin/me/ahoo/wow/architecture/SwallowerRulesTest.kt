@@ -129,7 +129,10 @@ class SwallowerRulesTest {
                 null
             }
             fun kept(block: () -> Unit) {
-                try { block() } catch (failure: Throwable) { last = failure }
+                try { block() } catch (failure: Throwable) {
+                    Fatals.fatalIn(failure)?.let { throw it }
+                    last = failure
+                }
             }
             fun thrown(block: () -> Unit) {
                 try { block() } catch (failure: Exception) { throw Refused(failure) }
@@ -152,7 +155,7 @@ class SwallowerRulesTest {
             """,
         )
         SwallowerRules.swallowers(root).map { it.toString() }.assert()
-            .containsExactly("$path:5: swallowed", "$path:13: kept", "$path:25: runCaught", "$path:31: isolated")
+            .containsExactly("$path:5: swallowed", "$path:13: kept", "$path:28: runCaught", "$path:34: isolated")
     }
 
     @Test

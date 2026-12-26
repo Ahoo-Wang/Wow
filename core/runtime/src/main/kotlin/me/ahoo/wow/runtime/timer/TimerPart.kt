@@ -62,10 +62,9 @@ internal class TimerPart(val partition: Int, loop: TimerLoop, private val timeSo
     private var next: TimeMark = timeSource.markNow()
 
     /**
-     * Puts [due], the timers of this partition the store just listed up to [until], in the [wheel], but those being
-     * sent or already settled to a later retry beyond [until]. Drops delayed-retry entries now back in the store's
-     * list (with a non-older `dueAt`), or covered by [until] / the truncated page's horizon without being listed
-     * (cancelled, fired, or parked since).
+     * Puts [due], the timers of this partition the store just listed up to [until], in the [wheel], except those being
+     * sent. Drops delayed-retry entries now back in the store's list (with an advanced slot or non-older `dueAt`), or
+     * covered by [until] / the truncated page's horizon without being listed (cancelled, fired, or parked since).
      */
     fun load(due: List<Timer>, until: Long, truncated: Boolean): Unit = synchronized(this) {
         loaded = true

@@ -14,6 +14,7 @@
 package me.ahoo.wow.runtime.timer
 
 import me.ahoo.wow.api.schedule.ScheduleRule
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.timer.Timer
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -59,6 +60,7 @@ private fun TimerRunner.expired(timer: Timer, now: Long): Boolean {
     return try {
         ruleReading.slotsOf(timer, now).expired
     } catch (@Suppress("TooGenericExceptionCaught") unreadable: Exception) {
+        Fatals.fatalIn(unreadable)?.let { throw it }
         false // Its send logs the rule it cannot read, and parks the timer in the end.
     }
 }

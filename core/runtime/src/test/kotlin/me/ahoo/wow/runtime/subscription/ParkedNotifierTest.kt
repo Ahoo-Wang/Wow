@@ -134,11 +134,11 @@ class ParkedNotifierTest {
     @Test
     fun `a fatal error below what a notifier throws is thrown, any other failure swallowed`(): Unit = runBlocking {
         carrying(OutOfMemoryError("heap")).forEach { failure ->
-            runCatching { ParkedNotifier { throw failure }.notifyQuietly(notice) }.exceptionOrNull().assert()
+            runCatching { ParkedNotifier { throw failure }.notifyIsolated(notice) }.exceptionOrNull().assert()
                 .describedAs(failure.toString()).isInstanceOf(OutOfMemoryError::class.java).hasMessage("heap")
         }
         listOf(overflown(), cancelledByFatal()).forEach { failure ->
-            runCatching { ParkedNotifier { throw failure }.notifyQuietly(notice) }.exceptionOrNull().assert()
+            runCatching { ParkedNotifier { throw failure }.notifyIsolated(notice) }.exceptionOrNull().assert()
                 .describedAs(failure.toString()).isNull()
         }
     }

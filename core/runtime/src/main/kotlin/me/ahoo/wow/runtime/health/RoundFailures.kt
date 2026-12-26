@@ -14,6 +14,7 @@
 package me.ahoo.wow.runtime.health
 
 import kotlinx.coroutines.CancellationException
+import me.ahoo.wow.spi.Fatals
 
 /**
  * What failed in one round of a loop that has several parts, by part: one that fails leaves the others to run, and the
@@ -31,6 +32,7 @@ internal class RoundFailures {
         @Suppress("TooGenericExceptionCaught") // Thrown once the other parts are done ([throwAll]).
         failure: Exception,
     ) {
+        Fatals.fatalIn(failure)?.let { throw it }
         record(part, failure)
         null
     }

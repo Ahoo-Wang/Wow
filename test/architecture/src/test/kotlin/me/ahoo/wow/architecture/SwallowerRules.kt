@@ -90,7 +90,11 @@ object SwallowerRules {
     /** The functions that take a lambda and do not throw what it failed with, by path and name: where it goes. */
     val SWALLOWERS: Map<Pair<String, String>, String> = mapOf(
         ("$RUNTIME/access/WalkFailures.kt" to "attempt") to "kept, and thrown once the other types are done",
-        ("$RUNTIME/binding/DerivedCommands.kt" to "executeDetailed") to
+        ("$RUNTIME/admission/ShardedJobs.kt" to "runShards") to
+            "returned per shard in the caller's manual job run result",
+        ("$RUNTIME/binding/DetailedRemoteSends.kt" to "publishBatch") to
+            "records remote send failures in the caller's DetailedExecuted report",
+        ("$RUNTIME/binding/DetailedRemoteSends.kt" to "sendContextBatch") to
             "records remote send failures in the caller's DetailedExecuted report",
         ("$RUNTIME/cluster/LeaseRenewals.kt" to "inTime") to
             "a watch beside the renewal: the round takes the overdue leases as lost itself, after the answer",
@@ -107,6 +111,8 @@ object SwallowerRules {
             "the write is asked once more, and what that fails with is thrown",
         ("$RUNTIME/node/ContextStops.kt" to "failureOf") to "returned, and thrown once every part has stopped",
         ("$RUNTIME/node/ManualJobOutcomes.kt" to "ownOutcome") to "the outcome of that instance, answered to its caller",
+        ("$RUNTIME/node/ManualJobOutcomes.kt" to "runReceiptHook") to
+            "recorded as a failed receipt hook on the caller's manual job run outcome",
         ("$RUNTIME/node/NodeLifecycle.kt" to "run") to "kept, and thrown once every step of the stop has run",
         ("$RUNTIME/node/NodeSampler.kt" to "read") to
             "warned of as it starts and told as it ends; the sample names what it could not read",
@@ -114,11 +120,17 @@ object SwallowerRules {
         ("$RUNTIME/source/TopicIncarnations.kt" to "unadoptedAtStart") to
             "judged again before the topic is first read, and refused then",
         ("$RUNTIME/subscription/CheckpointFlush.kt" to "flushQuietly") to LATER,
+        ("$RUNTIME/subscription/EntryHandling.kt" to "attemptRun") to
+            "classified and retried, parked, or paused according to the subscription's retry policy",
+        ("$RUNTIME/subscription/EntryHandling.kt" to "retried") to
+            "classified and retried, parked, or paused according to the subscription's retry policy",
         ("$RUNTIME/subscription/FormerMembers.kt" to "adoptQuietly") to LATER,
         ("$RUNTIME/subscription/ParkedNotifier.kt" to "notifyIsolated") to
             "best-effort webhook notifier: fatal errors and caller cancellations are rethrown, failures are logged",
         ("$RUNTIME/subscription/SubscriptionOptions.kt" to "retryForever") to
             "tried again until it succeeds, each failure handed to the caller",
+        ("$RUNTIME/wait/AcceptedCommands.kt" to "attempt") to
+            "classified and answered to the waiting command's caller",
     )
 
     /** Where a rule is broken: `path:line: name`. */
@@ -180,6 +192,7 @@ object SwallowerRules {
     private val RUN_CATCHING = Regex("""\brunCatching\s*\{""")
     private val ISOLATED_FAILURE = Regex("""\bisolatedFailure\s*\{""")
     private val BROAD = Regex("""\w+\s*:\s*(?:(?:kotlin|java\.lang)\.)?(?:Exception|Throwable)\s*,?\s*$""")
+    private val FATAL_RETHROW = Regex("""Fatals\.fatalIn\([^)]*\)\?\.let\s*\{\s*throw\s+it\s*\}""")
     private val THROW = Regex("""\bthrow\b""")
 
     /** A source file: its [text], and its [code], the text with its comments and literals blanked, index by index. */
@@ -227,11 +240,11 @@ object SwallowerRules {
     private fun takesLambda(code: String, open: Int): Boolean =
         "->" in code.substring(open, balanced(code, open, '(', ')'))
 
-    /** Whether the `catch` whose parameter opens at [open] takes every exception and throws none. */
+    /** Whether the `catch` whose parameter opens at [open] takes every exception and throws none (beyond fatals). */
     private fun swallows(code: String, open: Int): Boolean {
         val close = balanced(code, open, '(', ')')
-        return BROAD.containsMatchIn(code.substring(open + 1, close)) &&
-            !THROW.containsMatchIn(blockAfter(code, close))
+        val body = FATAL_RETHROW.replace(blockAfter(code, close), "")
+        return BROAD.containsMatchIn(code.substring(open + 1, close)) && !THROW.containsMatchIn(body)
     }
 
     /** The `{...}` that follows the parenthesis closed at [close], empty when something else does. */

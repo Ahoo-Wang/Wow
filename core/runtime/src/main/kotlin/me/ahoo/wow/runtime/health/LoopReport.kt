@@ -17,6 +17,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.redacted
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
@@ -68,6 +69,7 @@ class LoopReport private constructor(
             @Suppress("TooGenericExceptionCaught") // Reported; the loop's next round tries again.
             failure: Exception,
         ) {
+            Fatals.fatalIn(failure)?.let { throw it }
             failed(action, failure)
             return null
         }
