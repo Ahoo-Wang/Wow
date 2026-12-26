@@ -77,6 +77,20 @@ class AccessPolicySpecTest {
     }
     // endregion
 
+    // region rulePolicy
+    private val documentRuleAccess = accessPolicy<Document> {
+        read(
+            anyOf(
+                DocumentAccess.DEPARTMENT isIn callerClaims("departments"),
+                DocumentAccess.SHARED_WITH contains callerSubject(),
+                DocumentAccess.OWNER eq callerSubject(),
+                callerHasRole("auditor"),
+            ),
+        )
+        write(DocumentAccess.DEPARTMENT isIn callerClaims("departments"))
+    }
+    // endregion
+
     // region spec
     @Test
     fun `a caller reads and changes what the policy grants on the aggregate its events leave`() =
@@ -97,6 +111,27 @@ class AccessPolicySpecTest {
             whenCaller(subject = "erin", roles = listOf("auditor")) { expectRead() }
         }
     // endregion
+
+    @Test
+    fun `a declarative rule policy grants the same reads and writes and exposes its readRule`() {
+        documentRuleAccess.readRule.assert().isNotNull()
+        accessPolicySpec(model, documentRuleAccess) {
+            given(Created("sales"), Shared("bob"))
+            whenCaller(subject = "bob", claims = mapOf("departments" to listOf("hr"))) {
+                expectRead()
+                expectNoWrite()
+            }
+            whenCaller(subject = "carol", claims = mapOf("departments" to listOf("sales"))) {
+                expectRead()
+                expectWrite()
+            }
+            whenCaller(subject = "dave") {
+                expectNoRead()
+                expectNoWrite()
+            }
+            whenCaller(subject = "erin", roles = listOf("auditor")) { expectRead() }
+        }
+    }
 
     @Test
     fun `the built-in owner and space are the aggregate's scope`() = accessPolicySpec(model, documentAccess) {

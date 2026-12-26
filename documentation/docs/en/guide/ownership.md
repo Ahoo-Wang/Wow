@@ -208,6 +208,29 @@ private val documentAccess = accessPolicy<Document> {
 }
 ```
 
+### Declarative rules (`read(rule)`) {#declarative-rules}
+
+You can also write a policy as a declarative rule instead of a Kotlin lambda — using `read(rule)`, `write(rule)`, or `readWrite(rule)` with `AccessPolicyBuilder`'s caller values (`callerClaim(name)`, `callerClaims(name)`, `callerHasRole(role)`, `callerSubject()`, `callerOwner()`, `callerSpace()`, `callerApp()`, `callerTenant()`) and `ownerAndSpace()` (plus `allOf(…)`, `anyOf(…)`, `not(…)`, `allowAll()`, `denyAll()`, and the same attribute predicates):
+
+<!-- sample: test/test-dsl/src/test/kotlin/me/ahoo/wow/test/AccessPolicySpecTest.kt#rulePolicy -->
+
+```kotlin
+private val documentRuleAccess = accessPolicy<Document> {
+    read(
+        anyOf(
+            DocumentAccess.DEPARTMENT isIn callerClaims("departments"),
+            DocumentAccess.SHARED_WITH contains callerSubject(),
+            DocumentAccess.OWNER eq callerSubject(),
+            callerHasRole("auditor"),
+        ),
+    )
+    write(DocumentAccess.DEPARTMENT isIn callerClaims("departments"))
+}
+```
+
+- **When to choose the rule form:** Prefer `read(rule)` whenever the read check compares only access attributes, literals, and caller claims, scope, or roles. The ClickHouse sink writes a declarative read rule into `wow_catalog`, so the analytics catalog and every subscribed service node evaluates it locally without calling the owning service. Use the code form (`read { caller -> … }`) only when evaluation requires arbitrary Kotlin code or external lookups — for datasets, reading nodes must then ask the owning service at query time and refuse the whole query (usually with `wow.peer.unavailable`, even on a `LEFT` join) whenever no owning node answers ([Datasets and the Analytics Catalog](../data/datasets#define-a-dataset)).
+- **Only `read` counts for datasets:** A policy that pairs a declarative `read(rule)` with a `write { caller -> … }` lambda in Kotlin code still travels with the table in `wow_catalog`.
+
 ### Default deny and the startup checks
 
 A node **refuses to start** if:
@@ -225,6 +248,20 @@ One `AccessPolicy` governs every read and write path uniformly:
 - **Commands:** evaluated **before** deciding (`404` if caller cannot read, `403` if caller can read or on creation) and **after** deciding on creations or attribute changes (`403` without appending if the decision would move the aggregate out of the caller's write reach; `TransferOwner`/`TransferSpace` are checked before deciding only).
 
 `ReadAuthorizer` / `CommandAuthorizer` run before policies; `@Sensitive` masks run after reads.
+
+### When a changed rule applies {#when-a-changed-rule-applies}
+
+On datasets served by the analytics catalog or by another subscribed service, a changed access policy takes effect after the polling and cache windows below:
+
+| The policy is | What passes before the new rule holds | Set by |
+| --- | --- | --- |
+| Code (`read { … }`) | The answer a reading node caches for a caller's identity — **20 s** by default, never more than **30 s** — from when the last node running the old code stops, or from when external data the policy consults changes | No configuration key (20 s default TTL, 30 s client cap) |
+| A rule (`read(rule)`) | The owning service's ClickHouse sink writes its updated `wow_catalog` row when it starts (or refreshes); the catalog watcher looks for changed rows, runs `SyncSource`, and recompiles and republishes affected datasets; catalog nodes reload publications and subscribed services poll the feed. Counted from the new row's `written_at` (excluding sink startup, failed writes or polls, and `SyncSource` backoff), recompiling and republishing one dataset takes under **1 s** (measured 66–145 ms across three ClickHouse runs with default intervals), so the **old rule stops being applied** within **about 36 s** on a catalog node (`30 s` + `5 s` + compile/publish) and **about 61 s** on a subscribed service (`30 s` + `30 s` + compile/publish). When changing an existing rule, datasets answer `409 wow.query.dataset-unavailable` while the previous release's last `wow_catalog` row remains within the 45-minute liveness window, and the **new rule starts answering** once that older row ages out (up to about 60 minutes after the old release stops, because running sinks refresh every 15 minutes) | `wow.analytics.catalog.refresh-interval` (30 s); then `wow.analytics.catalog.datasets.refresh-interval` (5 s) on catalog nodes, or `wow.query.dataset.catalog.poll-interval` (30 s) in a subscribed service |
+
+- **Catalog away or watcher disabled:** While the analytics catalog is unavailable, or with `wow.analytics.catalog.watch.enabled: false`, a changed rule does not reach readers at all, since they continue serving the published definition they hold.
+- **Sync failure backoff:** A table whose `SyncSource` fails is retried after ever longer pauses, up to **30 minutes**, for as long as its warehouse listing does not change (retrying immediately if the listing changes).
+- **Source approval required:** With `wow.analytics.catalog.require-source-approval: true`, adopting a changed access rule resets the source's `ApproveSource` approval, so affected datasets stay unavailable (`409 wow.query.dataset-unavailable`) with no time bound until an approver approves the source again.
+- **Differing rules within the 45-minute liveness window:** Because the catalog judges liveness from `wow_catalog.written_at` rather than process liveness, any two trusted rows with differing access rules written within 45 minutes of the newest row stop affected datasets from serving (`409 wow.query.dataset-unavailable`) until the older row ages out — on stop-then-start deployments as well as rolling upgrades (up to about an hour after the older release stops; see [Datasets and the Analytics Catalog](../data/datasets#sources)).
 
 ## What is trusted
 

@@ -72,7 +72,7 @@ A definition declares aliased `sources`, optional `rollups` (pre-aggregated one-
       }
     ],
     "columns": [
-      { "name": "order_id", "from": "o.id" },
+      { "name": "order_id", "from": "o.aggregate_id" },
       { "name": "customer", "from": "c.name" },
       { "name": "month", "expression": "toStartOfMonth(o.created_at)" }
     ],
@@ -86,8 +86,93 @@ A definition declares aliased `sources`, optional `rollups` (pre-aggregated one-
 Post this as `DraftDataset` to `POST /analytics-catalog/dataset/draft-dataset` (id `<context>.<name>`), and update drafts with `ReviseDataset`. The catalog validates every source, column, join key and expression before accepting the definition:
 
 - **Tenant-safe joins:** Joins must pair whole tenant columns (`<alias>.<column>`) unless the joined source is an approver-reviewed shared dimension. Other join keys may reference a whole column (`<alias>.<column>`), a declared JSON sub-path (`<alias>.<column>.<path>`), or an unnested array field on either side (subject to `wow_catalog.declared_paths` and sensitivity rules). Referencing a right-hand unnest alias wraps the right-hand source in a pre-unnest subquery with inner `ARRAY JOIN` before `ON` (dropping empty arrays rather than emitting blank match rows). Join keys use typed extraction only when both sides are integer; otherwise JSON text keys (including rollup keys sourced from JSON text) are wrapped in `nullIf(..., '')` so missing keys yield `NULL` and never false-match on `'' = ''`. `kind` defaults to `INNER`; `LEFT` yields `null` on missing matches.
-- **Unnests (`unnests`):** Expand a JSON array into one row per element. Top-level unnests compile to `LEFT ARRAY JOIN` (keeping a row with empty fields when the array is empty and wrapping nullable `LEFT`-join parents in `ifNull(..., '')`); unnests inside a rollup or right-hand pre-unnest subquery compile to inner `ARRAY JOIN`, dropping empty arrays. When `wow_catalog.path_types` is present, references crossing an un-unnested array are refused (referencing the array container itself, such as `length(o.state.items)`, remains allowed), and unrelated parallel unnests that would form a Cartesian product are refused unless linked by a join key or top-level `AND` equality filter.
-- **Rollups (`rollups`):** Pre-aggregate a 1:N source (`groupBy`, `metrics`, optional `filters` and optional inner `unnests`) before joining onto the subject so 1:N rows never multiply primary-table metrics. Each metric computes `SUM`, `COUNT`, `MIN` or `MAX` over `from` or a scalar `expression` (such as `if(item.kind = 'CREDIT', -item.amount, item.amount)`); `COUNT` may omit both. `SUM` rejects non-numeric columns, untyped JSON text paths and non-numeric expressions. All references across `unnests`, `groupBy`, `filters` and `metrics` (including condition branches and `COUNT` arguments) propagate sensitivity and trigger approval when sensitive. A join onto a rollup that leaves out one or more of its `groupBy` keys repeats subject rows: it is refused unless `identity` is omitted or references every omitted key (over a `LEFT` join, compute the key as non-null such as `ifNull(toString(pay.region), '')`; for a policy-governed rollup, join as `INNER`, or `LEFT` with `accessMode: RESTRICT` and a non-null expression such as `ifNull(...)`), and requires publication approval (naming the omitted keys) when allowed.
+- **Unmatched rows on restricted joins (`allowUnmatched`):** On a join, `allowUnmatched` (default `true`) counts only for a `LEFT` join with `accessMode: RESTRICT` onto a source or rollup whose aggregate has an `AccessPolicy`: `true` keeps subject rows that have no match on the right and drops rows whose matched right row the caller may not read; `false` drops both unmatched rows and unauthorized matches. On sources without an access policy, `allowUnmatched` has no effect (use `INNER` to drop unmatched rows).
+- **Unnests (`unnests`):** Expand a JSON array into one row per element with `{ "alias", "from": "<alias>.<column>[.<path>]" }`; `from` may reference a source or an earlier unnest, never a rollup. Top-level unnests compile to `LEFT ARRAY JOIN` (keeping a row with empty fields when the array is empty and wrapping nullable `LEFT`-join parents in `ifNull(..., '')`); unnests inside a rollup or right-hand pre-unnest subquery compile to inner `ARRAY JOIN`, dropping empty arrays. When `wow_catalog.path_types` is present, references crossing an un-unnested array are refused (referencing the array container itself, such as `length(o.state.items)`, remains allowed), and unrelated parallel unnests that would form a Cartesian product are refused unless linked by a join key or top-level `AND` equality filter.
+- **Rollups (`rollups`):** Pre-aggregate a 1:N source before joining onto the subject so 1:N rows do not multiply subject totals: `groupBy` (must include the source's tenant column unless the source is a shared dimension, which has none), `metrics` (`SUM`, `COUNT`, `MIN` or `MAX` over `from` or a scalar `expression` such as `if(item.kind = 'CREDIT', -item.amount, item.amount)`; only `COUNT` may omit both; `SUM` rejects non-numeric columns, untyped JSON text paths and non-numeric expressions), optional `filters` over its own source (or inner `unnests`), and optional inner `unnests`. A join onto a rollup keys on its `groupBy` keys. All references across `unnests`, `groupBy`, `filters` and `metrics` (including condition branches and `COUNT` arguments) propagate sensitivity and trigger approval when sensitive. A rollup produces one row for each combination of its `groupBy` keys: a join that leaves a `groupBy` key out gives the subject one row for each value of that key, so a sum or count over the subject counts it several times and `identity` names several rows (a plain join to a source with many rows repeats the subject in the same way). Join on every `groupBy` key or leave the extra key out of the rollup; omitting a key is refused unless `identity` is omitted or references every omitted key (over a `LEFT` join, compute the key as non-null such as `ifNull(toString(pay.region), '')`; for a policy-governed rollup, join as `INNER`, or `LEFT` with `accessMode: RESTRICT` and a non-null expression such as `ifNull(...)`) and requires publication approval naming the omitted keys.
+- **Predefined KPI metrics (`metrics`):** Named KPI aggregations offered on the dataset (`name`, `kind`, optional `field`, `quantile`, `filter`, `title`, `description`, `semantic`, `group`). `kind` is one of the nine `DatasetMetricKind` values: `COUNT`, `SUM`, `AVG`, `MIN`, `MAX`, `DISTINCT_COUNT`, `STDDEV`, `VARIANCE` or `PERCENTILE`. `COUNT` takes no `field`; every other kind requires a declared dataset column `field`. `PERCENTILE` requires a `quantile` strictly between `0` and `1` (other kinds refuse `quantile`). An optional `filter` holds a column `field` and either `value` or `values` (not both). Neither `field` nor `filter.field` may reference a sensitive column.
+
+Example of `allowUnmatched`, `rollups` and `metrics` inside an order-grain `definition` (where `crm__customer__state` is a Wow source governed by an `AccessPolicy`):
+
+<!-- sample: fragment -->
+
+```json
+{
+  "sources": [
+    { "alias": "o", "sourceId": "default:wow:shop__order__state" },
+    { "alias": "c", "sourceId": "default:wow:crm__customer__state" }
+  ],
+  "subject": "o",
+  "rollups": [
+    {
+      "alias": "pay",
+      "sourceId": "default:wow:shop__payment__state",
+      "groupBy": [
+        { "name": "tenant_id", "from": "pay.tenant_id" },
+        { "name": "order_id", "from": "pay.state.orderId" }
+      ],
+      "metrics": [
+        { "name": "paid_total", "function": "SUM", "from": "pay.state.amount" },
+        { "name": "payment_count", "function": "COUNT" }
+      ],
+      "filters": ["pay.state.status = 'CAPTURED'"]
+    }
+  ],
+  "joins": [
+    {
+      "alias": "c",
+      "kind": "LEFT",
+      "accessMode": "RESTRICT",
+      "allowUnmatched": true,
+      "on": [
+        { "left": "o.tenant_id", "right": "c.tenant_id" },
+        { "left": "o.owner_id", "right": "c.aggregate_id" }
+      ]
+    },
+    {
+      "alias": "pay",
+      "kind": "LEFT",
+      "on": [
+        { "left": "o.tenant_id", "right": "pay.tenant_id" },
+        { "left": "o.aggregate_id", "right": "pay.order_id" }
+      ]
+    }
+  ],
+  "columns": [
+    { "name": "order_id", "from": "o.aggregate_id" },
+    { "name": "paid_total", "from": "pay.paid_total" },
+    { "name": "status", "from": "o.state.status" }
+  ],
+  "identity": "order_id",
+  "metrics": [
+    { "name": "orders", "kind": "COUNT" },
+    {
+      "name": "paid_p95",
+      "kind": "PERCENTILE",
+      "field": "paid_total",
+      "quantile": 0.95,
+      "filter": { "field": "status", "value": "PAID" }
+    }
+  ]
+}
+```
+
+Example of top-level `unnests` (expanding an order's line items to one row per item):
+
+<!-- sample: fragment -->
+
+```json
+{
+  "unnests": [
+    { "alias": "item", "from": "o.state.items" }
+  ],
+  "columns": [
+    { "name": "order_id", "from": "o.aggregate_id" },
+    { "name": "sku", "from": "item.sku" },
+    { "name": "item_amount", "from": "item.amount" }
+  ]
+}
+```
+
 - **Lineage-tracked columns & expressions:** A column reads `<alias>.<column>`, a JSON sub-path `<alias>.<column>.<path>` (for Wow tables, only paths declared in `wow_catalog.declared_paths`, with `{key}` matching typed map keys), or a safe single-row `expression` (arithmetic, comparisons, boolean logic, `in`, `between`, `is null` and an allowlisted set of ClickHouse scalar functions—nothing that reads other rows, tables or server state). When `wow_catalog.path_types` is present on a `__state` source, scalar JSON sub-paths extract with their declared ClickHouse types (`Nullable(Int64)` for `int32`/`int64`, `Nullable(Int256)` for unbounded integers, `Nullable(Decimal(76, 38))` for `decimal`, `Nullable(Float64)` for other numbers, `Nullable(Bool)` for booleans), while strings stay `JSONExtractString(...)`.
 - **Protection & key constraints:** Any column derived from a sensitive value inherits its sensitivity; lowering it requires an approver. The subject's `tenant_id`, `owner_id` and `space_id` follow their source too (a dataset whose `tenant_id` is protected cannot use cursors or resumable streams). Neither `identity` nor `eventTime` may be a protected column (unless explicitly lowered with approval). Query nodes key a dataset on its scope columns (`tenant_id`, `owner_id`, `space_id`) and `identity`, which must be single non-null values: publishing refuses any view where a key column is `Nullable`, `LowCardinality(Nullable)`, `Dynamic`, `Variant` or `Array(...)` before creating it (or drops it if created; note that `if(isNull(x), '', x)` stays `Nullable` in ClickHouse—use `ifNull(...)` or `coalesce(...)` to produce a non-null type), and binding refuses any `identity` or `eventTime` that reads, directly or through another join, a `LEFT`-joined policy-governed source or rollup under `MASK_COLUMNS` (join it as `INNER`, or with `accessMode: RESTRICT` and a non-null expression such as `ifNull(...)` for `identity`, or drop it).
 - **Access policies enforced across joins and rollups:** A Wow table whose aggregate has an `AccessPolicy` is always read under that policy:
@@ -95,7 +180,7 @@ Post this as `DraftDataset` to `POST /analytics-catalog/dataset/draft-dataset` (
   - As a `LEFT` join, unauthorized rows stay in the result with that source's columns masked to `null` (so primary totals stay accurate), unless `accessMode: RESTRICT` is set to drop the row. The columns of every source or rollup whose `LEFT` join keys on it are masked with it. A definition filter, an `INNER` join, or a governed `LEFT` join with `RESTRICT` that reads a masked source is refused: set `accessMode: RESTRICT` on the masked join, or make it `INNER`.
   - A **rollup** of a policy-governed source outputs one row per group and shows the group's totals only to callers allowed to read *every* row in that group (`LEFT` blanks the rollup's columns for others; `INNER`/`RESTRICT` drops the row).
   - `REFERENCE_ONLY` bypasses the joined source's policy (requires an approver and forbids sensitive columns from that source).
-  - Declarative policies travel in `wow_catalog`; code-based policies ask the owning service at query time, any of its nodes. When none answers, the whole query is refused, usually with `wow.peer.unavailable`, a `LEFT` join's too: its columns are masked only where the service denies the caller or this node has no identity of the caller to send. Tables without access attributes/columns (or written by nodes with `wow.query.enabled: false`) are refused—serve those from a dataset file bound to the aggregate on the owning service instead ([Rows of an aggregate with an access policy](../guide/datasets#rows-of-an-aggregate-with-an-access-policy)).
+  - Declarative policies travel in `wow_catalog`; code-based policies ask the owning service at query time, any of its nodes. When none answers, the whole query is refused, usually with `wow.peer.unavailable`, a `LEFT` join's too: its columns are masked only where the service denies the caller or this node has no identity of the caller to send. Tables without access attributes/columns (or written by nodes with `wow.query.enabled: false`) are refused—serve those from a dataset file bound to the aggregate on the owning service instead ([Rows of an aggregate with an access policy](../guide/datasets#rows-of-an-aggregate-with-an-access-policy)). See [When a changed rule applies](../guide/ownership#when-a-changed-rule-applies) for how soon a changed rule or code policy takes effect on datasets served by the catalog and subscribed services.
 
 <details>
 <summary>ClickHouse expression precision, typed JSON sub-paths, nullability, case-folding & writer-liveness details</summary>

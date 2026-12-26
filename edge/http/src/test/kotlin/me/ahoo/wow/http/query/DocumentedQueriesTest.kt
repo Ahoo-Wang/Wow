@@ -19,6 +19,7 @@ import me.ahoo.wow.query.json.QueryJson
 import org.junit.jupiter.api.Test
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
+import tools.jackson.databind.node.ArrayNode
 import tools.jackson.databind.node.ObjectNode
 import java.io.File
 
@@ -56,9 +57,7 @@ class DocumentedQueriesTest {
     @Test
     fun `no code on a page should name an operator, a direction or a kind in another casing than the wire's`() {
         val cased = pages.flatMap { page ->
-            codeOf(page.readText()).flatMap { code ->
-                UPPER_CASED.findAll(code).map { "${relative(page)}: ${it.value}" }.toList()
-            }
+            upperCasedOf(page.readText()).map { "${relative(page)}: $it" }
         }
         cased.assert().isEmpty()
     }
@@ -72,8 +71,56 @@ class DocumentedQueriesTest {
         refusal(found[0]).assert().contains("unknown-type")
         refusal(found[1]).assert().contains("unknown-type")
         refusal(found[2]).assert().isNull()
-        codeOf(page).flatMap { code -> UPPER_CASED.findAll(code).map { it.value }.toList() }
-            .assert().containsExactly("\"op\": \"EQ\"", "\"op\":\"MATCH_ALL\"")
+        upperCasedOf(page).assert().containsExactly("\"op\": \"EQ\"", "\"op\":\"MATCH_ALL\"")
+    }
+
+    @Test
+    fun `dataset definition metrics COUNT is allowed while query COUNT and invalid dataset casings are caught`() {
+        val valid = """
+            ```json
+            {
+              "sources": [{ "alias": "o", "sourceId": "default:wow:shop__order__state" }],
+              "subject": "o",
+              "metrics": [{ "name": "orders", "kind": "COUNT" }]
+            }
+            ```
+            ```json
+            {
+              "context": "shop",
+              "name": "orders",
+              "definition": {
+                "sources": [{ "alias": "o", "sourceId": "default:wow:shop__order__state" }],
+                "subject": "o",
+                "metrics": [{ "name": "orders", "kind": "COUNT" }]
+              }
+            }
+            ```
+        """.trimIndent()
+        upperCasedOf(valid).assert().isEmpty()
+
+        val invalid = """
+            ```json
+            { "kind": "COUNT", "filter": { "op": "match-all" } }
+            ```
+            ```json
+            {
+              "sources": [{ "alias": "o", "sourceId": "default:wow:shop__order__state" }],
+              "subject": "o",
+              "metrics": [
+                { "name": "orders", "kind": "COUNT" },
+                { "name": "bad", "kind": "LIST" }
+              ],
+              "filters": [{ "op": "EQ" }]
+            }
+            ```
+            Inline `{"kind": "COUNT"}`.
+        """.trimIndent()
+        upperCasedOf(invalid).assert().containsExactly(
+            "\"kind\": \"COUNT\"",
+            "\"kind\":\"LIST\"",
+            "\"op\":\"EQ\"",
+            "\"kind\": \"COUNT\"",
+        )
     }
 
     /** Why the route would refuse [json] as malformed, or null when it reads it. */
@@ -109,6 +156,35 @@ class DocumentedQueriesTest {
 
     private fun JsonNode.isFilter(): Boolean = !has(QueryBodies.KIND) && get("op")?.isString == true
 
+    /** Upper-cased query wire tokens in [page], ignoring valid catalog dataset metric `kind` values. */
+    private fun upperCasedOf(page: String): List<String> = codeOf(page).flatMap { code ->
+        UPPER_CASED.findAll(withoutDatasetMetricKinds(code)).map { it.value }.toList()
+    }
+
+    /**
+     * Removes valid `DatasetMetricKind` `"kind"` fields from parsed catalog dataset definitions (`DefineDataset` /
+     * `DraftDataset`) so `"kind": "COUNT"` on a dataset KPI metric is not confused with a 9.x query `"kind": "COUNT"`.
+     */
+    private fun withoutDatasetMetricKinds(code: String): String {
+        val json = parsed(code) ?: return code
+        val definition = datasetDefinitionOf(json) ?: return code
+        val metrics = definition.get("metrics") as? ArrayNode ?: return code
+        var removed = false
+        for (metric in metrics) {
+            val node = metric as? ObjectNode ?: continue
+            val kind = node.get(QueryBodies.KIND)?.takeIf { it.isString }?.stringValue()
+            if (kind in DATASET_METRIC_KINDS) {
+                node.remove(QueryBodies.KIND)
+                removed = true
+            }
+        }
+        return if (removed) QueryJson.mapper.writeValueAsString(json) else code
+    }
+
+    private fun datasetDefinitionOf(json: ObjectNode): ObjectNode? =
+        json.takeIf { it.has("sources") && it.has("subject") }
+            ?: (json.get("definition") as? ObjectNode)?.takeIf { it.has("sources") && it.has("subject") }
+
     /** The fenced blocks and inline code spans of [page]. */
     private fun codeOf(page: String): List<String> {
         val fenced = FENCED.findAll(page).map { it.groupValues[1] }.toList()
@@ -131,6 +207,19 @@ class DocumentedQueriesTest {
         val UPPER_CASED = Regex(
             "\"op\"\\s*:\\s*\"[A-Z][A-Z_]*\"|\"direction\"\\s*:\\s*\"(?:ASC|DESC)\"|" +
                 "\"kind\"\\s*:\\s*\"(?:LIST|PAGED|CURSOR|SINGLE|COUNT|AGGREGATE)\"",
+        )
+
+        /** Valid uppercase `DatasetMetricKind` wire names in catalog dataset definitions (`DefineDataset`). */
+        val DATASET_METRIC_KINDS = setOf(
+            "COUNT",
+            "SUM",
+            "AVG",
+            "MIN",
+            "MAX",
+            "DISTINCT_COUNT",
+            "STDDEV",
+            "VARIANCE",
+            "PERCENTILE",
         )
     }
 }
