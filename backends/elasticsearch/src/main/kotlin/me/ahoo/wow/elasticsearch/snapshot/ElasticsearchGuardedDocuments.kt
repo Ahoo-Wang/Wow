@@ -41,12 +41,17 @@ internal class ElasticsearchGuardedDocuments(
      * Reads the document [id] of [index] in real time, lets [decide] choose, and writes what it chose guarded by the
      * read ([Stored.seqNo]); a write another one beat is read and decided again. The decision's result.
      */
-    suspend fun <T> decide(index: String, id: String, decide: (Stored?) -> Decision<T>): T {
+    suspend fun <T> decide(
+        index: String,
+        id: String,
+        refresh: Refresh = this.refresh,
+        decide: (Stored?) -> Decision<T>,
+    ): T {
         repeat(ElasticsearchSnapshotStore.MAX_ATTEMPTS) {
             val stored = read(index, id)
             when (val decision = decide(stored)) {
                 is Decision.Keep -> return decision.result
-                is Decision.Write -> if (write(index, id, decision.document, stored)) return decision.result
+                is Decision.Write -> if (write(index, id, decision.document, stored, refresh)) return decision.result
             }
         }
         throw IllegalStateException(
@@ -54,13 +59,18 @@ internal class ElasticsearchGuardedDocuments(
         )
     }
 
-    suspend fun read(index: String, id: String): Stored? = whenShardReady { readNow(index, id) }
+    suspend fun read(index: String, id: String, sourceIncludes: List<String>? = null): Stored? =
+        whenShardReady { readNow(index, id, sourceIncludes) }
 
-    private suspend fun readNow(index: String, id: String): Stored? {
+    private suspend fun readNow(index: String, id: String, sourceIncludes: List<String>?): Stored? {
         val response = try {
             client.get(
-                GetRequest.of { it.index(index).id(id).realtime(true) },
-                ObjectNode::class.java
+                GetRequest.of { req ->
+                    req.index(index).id(id).realtime(true)
+                    sourceIncludes?.let { req.sourceIncludes(it) }
+                    req
+                },
+                ObjectNode::class.java,
             ).awaitElasticsearch()
         } catch (failure: ElasticsearchException) {
             if (ElasticsearchFailures.isIndexNotFound(failure)) return null
@@ -75,10 +85,21 @@ internal class ElasticsearchGuardedDocuments(
     }
 
     /** Writes [document] in place of [stored], or creates it when [stored] is null; false when another write beat it. */
-    suspend fun write(index: String, id: String, document: ObjectNode, stored: Stored?): Boolean =
-        whenShardReady { writeNow(index, id, document, stored) }
+    suspend fun write(
+        index: String,
+        id: String,
+        document: ObjectNode,
+        stored: Stored?,
+        refresh: Refresh = this.refresh,
+    ): Boolean = whenShardReady { writeNow(index, id, document, stored, refresh) }
 
-    private suspend fun writeNow(index: String, id: String, document: ObjectNode, stored: Stored?): Boolean {
+    private suspend fun writeNow(
+        index: String,
+        id: String,
+        document: ObjectNode,
+        stored: Stored?,
+        refresh: Refresh,
+    ): Boolean {
         val request = IndexRequest.of<ObjectNode> { request ->
             request.index(index).requireAlias(true).id(id).document(document).refresh(refresh)
             if (stored == null) {
@@ -113,22 +134,35 @@ internal class ElasticsearchGuardedDocuments(
      * when a response exceeds the client/cluster memory limit), each as [read] does: a missing index returns nulls
      * without per-document retries, and any other per-document failure falls back to [read].
      */
-    suspend fun readAll(index: String, ids: List<String>, maxIds: Int = DEFAULT_MAX_MGET_IDS): List<Stored?> {
+    suspend fun readAll(
+        index: String,
+        ids: List<String>,
+        maxIds: Int = DEFAULT_MAX_MGET_IDS,
+        sourceIncludes: List<String>? = null,
+    ): List<Stored?> {
         require(maxIds >= 1) { "maxIds must be at least 1, was $maxIds." }
         if (ids.isEmpty()) return emptyList()
-        if (ids.size <= maxIds) return readAllChunk(index, ids)
+        if (ids.size <= maxIds) return readAllChunk(index, ids, sourceIncludes)
         val result = ArrayList<Stored?>(ids.size)
         var start = 0
         while (start < ids.size) {
             val end = minOf(start + maxIds, ids.size)
-            result.addAll(readAllChunk(index, ids.subList(start, end)))
+            result.addAll(readAllChunk(index, ids.subList(start, end), sourceIncludes))
             start = end
         }
         return result
     }
 
-    private suspend fun readAllChunk(index: String, ids: List<String>): List<Stored?> {
-        val request = MgetRequest.of { it.index(index).ids(ids).realtime(true) }
+    private suspend fun readAllChunk(
+        index: String,
+        ids: List<String>,
+        sourceIncludes: List<String>?,
+    ): List<Stored?> {
+        val request = MgetRequest.of { req ->
+            req.index(index).ids(ids).realtime(true)
+            sourceIncludes?.let { req.sourceIncludes(it) }
+            req
+        }
         val docs = try {
             whenShardReady { client.mget(request, ObjectNode::class.java).awaitElasticsearch() }.docs()
         } catch (cancelled: CancellationException) {
@@ -141,8 +175,8 @@ internal class ElasticsearchGuardedDocuments(
                         ElasticsearchFailures.isContentTooLarge(failure)
                     ) -> {
                     val mid = ids.size / 2
-                    return readAllChunk(index, ids.subList(0, mid)) +
-                        readAllChunk(index, ids.subList(mid, ids.size))
+                    return readAllChunk(index, ids.subList(0, mid), sourceIncludes) +
+                        readAllChunk(index, ids.subList(mid, ids.size), sourceIncludes)
                 }
                 else -> throw failure
             }
@@ -165,7 +199,7 @@ internal class ElasticsearchGuardedDocuments(
             } else if (ElasticsearchFailures.isIndexNotFound(item.failure().error().type())) {
                 null
             } else {
-                read(index, ids[at])
+                read(index, ids[at], sourceIncludes)
             }
         }
     }

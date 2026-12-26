@@ -94,6 +94,8 @@ wow:
     search:
       type: elasticsearch
       index-prefix: eshop
+      # Enabled for this small catalog demo so list queries see a command immediately; keep the default `none` on
+      # high-write production stores to avoid refresh and segment-merge amplification.
       refresh: wait-for
   log:
     store: main

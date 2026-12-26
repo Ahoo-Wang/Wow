@@ -37,11 +37,14 @@ internal object ElasticsearchBulk {
     internal const val ACTION_OVERHEAD: Long = 128L
 
     /**
-     * Conservative UTF-8 byte size of one `_bulk` NDJSON entry for [document] and optional [id], measured directly via
-     * [WowJson.mapper] into a zero-copy counting stream without allocating a byte array.
+     * Conservative UTF-8 byte size of one `_bulk` NDJSON entry for [document], optional [id], and optional [index],
+     * measured directly via [WowJson.mapper] into a zero-copy counting stream without allocating a byte array.
      */
-    fun entryBytes(document: Any?, id: String? = null): Long {
+    fun entryBytes(document: Any?, id: String? = null, index: String? = null): Long {
         val counter = CountingOutputStream()
+        if (index != null) {
+            WowJson.mapper.writeValue(counter, index)
+        }
         if (id != null) {
             WowJson.mapper.writeValue(counter, id)
         }

@@ -567,6 +567,31 @@ class ElasticsearchSnapshotStoreTest : SnapshotStoreSpec() {
         inFlight(null).assert().isEqualTo(SnapshotStore.DEFAULT_WRITES_IN_FLIGHT)
     }
 
+    @Test
+    fun `saveAll batches multiple aggregate types and preserves full state on MarkStale`(): Unit = runBlocking {
+        val context = ElasticsearchFixture.newContext()
+        val store = createStore(context)
+        val orders = AggregateType(context, "order")
+        val payments = AggregateType(context, "payment")
+        val newerOrder = snapshot("o1", 2, aggregate = orders).copyWith(
+            stateRevision = 2,
+            epoch = 2,
+            state = """{"id":"o1","keep":"preserved"}""",
+        )
+        store.save(newerOrder).assert().isEqualTo(SnapshotSaveOutcome.Written)
+        val staleAttempt = snapshot("o1", 5, aggregate = orders).copyWith(stateRevision = 1, epoch = 1)
+        val payment = snapshot("p1", 1, aggregate = payments)
+        store.saveAll(listOf(staleAttempt, payment)).assert().containsExactly(
+            SnapshotSaveOutcome.RefusedPending,
+            SnapshotSaveOutcome.Written,
+        )
+        val loaded = store.loadAll(listOf(newerOrder.ref, payment.ref))
+        loaded[newerOrder.ref]?.state.assert().isEqualTo("""{"id":"o1","keep":"preserved"}""")
+        loaded[newerOrder.ref]?.version.assert().isEqualTo(2)
+        loaded[payment.ref]?.version.assert().isEqualTo(1)
+        store.rebuilds.pending(orders, 2, limit = 10).map { it.ref }.assert().containsExactly(newerOrder.ref)
+    }
+
     private companion object {
         const val ALLOCATION_DELAY = 1_500L
         const val LONG_TENANT = 64
