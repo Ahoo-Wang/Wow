@@ -251,9 +251,9 @@ open class NtSelf<T : NtSelf<T>>
 data class NtSelfHolder(val self: NtSelf<*>)
 
 /** Definitely non-null `T & Any` properties (direct and inherited) and generic `Serializable` subtype of `Any`. */
-open class NtDefiniteValueBase<T>(val value: T & Any)
+open class NtDefiniteValueBase<T>(val value: T & Any, val items: List<T & Any>)
 
-class NtDefiniteValueSub(value: String) : NtDefiniteValueBase<String?>(value)
+class NtDefiniteValueSub(value: String, items: List<String>) : NtDefiniteValueBase<String?>(value, items)
 
 data class NtDefiniteValueBox<T>(val value: T & Any)
 
@@ -631,8 +631,9 @@ class NullableTypeArgumentsTest {
         KotlinMembers.boundTypeOf(JavaNtPassingSub::class.java, NtPassing::class.java.getDeclaredField("held"))
             .assert().isNotNull()
 
-        val definiteSubValue = ValueClassPayloads.propertiesOf(NtDefiniteValueSub::class.java)["value"] as Map<*, *>
-        definiteSubValue["type"].assert().isEqualTo("string")
+        val definiteSubProps = ValueClassPayloads.propertiesOf(NtDefiniteValueSub::class.java)
+        (definiteSubProps["value"] as Map<*, *>)["type"].assert().isEqualTo("string")
+        ((definiteSubProps["items"] as Map<*, *>)["items"] as Map<*, *>)["type"].assert().isEqualTo("string")
 
         val definiteBoxManifest = SchemaIntrospector(javaClass.classLoader)
             .complete(SchemaIntrospectorFixtures.stateFragment(NtDefiniteValueBoxHolder::class.java))

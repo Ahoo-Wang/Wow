@@ -22,7 +22,6 @@ import tools.jackson.databind.node.ObjectNode
 import java.lang.reflect.AnnotatedElement
 import java.util.Optional
 import kotlin.reflect.KType
-import kotlin.reflect.KTypeParameter
 
 /**
  * What a schema is written of when it is a property's: the [member], the [type] of its value, its declared one or one
@@ -60,7 +59,8 @@ internal class MemberWriter(private val writer: SchemaWriter) {
         val declared = writer.declared.declares(member)
         val kotlinType = KotlinMembers.boundTypeOf(member.described, member.member) ?: member.kotlinType
         val options = optionsOf(held, bare, kotlinType, annotations, declared)
-        val nullable = !declared && (References.isReference(bare) || takesNullFromArgument(held.type, kotlinType)) ||
+        val nullable = !declared &&
+            (References.isReference(bare) || SchemaTypes.keepsArgumentNull(held.type, kotlinType)) ||
             presence.takesNull(member, bare.raw) ||
             ValidationBounds.isAlwaysNull(annotations)
         val values = options.map { option ->
@@ -74,17 +74,6 @@ internal class MemberWriter(private val writer: SchemaWriter) {
         values.forEach { alternatives.add(write(it, nullable = false)) }
         return schema
     }
-
-    /**
-     * Whether a nullable type argument on [type] lets the property take null: false when [kotlinType] is explicitly
-     * non-null (a concrete non-null class or a definitely non-null `T & Any`).
-     */
-    private fun takesNullFromArgument(type: SchemaType, kotlinType: KType?): Boolean =
-        type.nullableValue != null && (
-            kotlinType == null ||
-                KotlinMembers.takesNull(kotlinType) ||
-                kotlinType.classifier is KTypeParameter && !kotlinType.toString().endsWith("& Any")
-            )
 
     /** The types a value of the property is described as: a reference's referent, else its own, else its subtypes. */
     private fun optionsOf(

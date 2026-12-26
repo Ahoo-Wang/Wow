@@ -25,6 +25,7 @@ import java.lang.reflect.Type
 import java.lang.reflect.TypeVariable
 import java.lang.reflect.WildcardType
 import kotlin.reflect.KType
+import kotlin.reflect.KTypeParameter
 
 /**
  * A type a schema is written of: the class [raw] with its [arguments] bound, an array of [component]s, or, as an
@@ -142,14 +143,24 @@ internal object SchemaTypes {
     }
 
     /**
-     * Marks [argument] nullable when [declared] is nullable (and not `Any?`), drops nullability on a definitely
-     * non-null `T & Any`, and preserves existing nullability while recursing into nested type arguments.
+     * Whether [type]'s nullable-argument wrapper stays nullable when read as [kotlinType]: true when [kotlinType] is
+     * absent, nullable, or an unconstrained type parameter (neither a concrete non-null class nor `T & Any`).
+     */
+    fun keepsArgumentNull(type: SchemaType, kotlinType: KType?): Boolean =
+        type.nullableValue != null && (
+            kotlinType == null ||
+                kotlinType.isMarkedNullable ||
+                kotlinType.classifier is KTypeParameter && !kotlinType.toString().endsWith("& Any")
+            )
+
+    /**
+     * Marks [argument] nullable when [declared] is nullable (and not `Any?`), drops nullability when [declared] is a
+     * concrete non-null class or `T & Any`, and preserves existing nullability while recursing into nested arguments.
      */
     private fun markProjection(argument: SchemaType, declared: KType): SchemaType {
         val bare = argument.value
         val inner = marked(bare, declared) ?: bare
-        val keepNull = (argument.nullableValue != null || declared.isMarkedNullable) &&
-            !declared.toString().endsWith("& Any")
+        val keepNull = declared.isMarkedNullable || keepsArgumentNull(argument, declared)
         return if (keepNull && !inner.isAny) SchemaType.nullableOf(inner) else inner
     }
 
