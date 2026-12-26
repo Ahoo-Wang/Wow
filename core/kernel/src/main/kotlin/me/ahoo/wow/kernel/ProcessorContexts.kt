@@ -46,14 +46,14 @@ import java.util.IdentityHashMap
  * The context of a projection's or a reactor's handler for one execution; its [queries] are [contextQueries]' of the
  * commit's tenant.
  */
-class ExecutionContext @InternalWowApi constructor(
+@InternalWowApi
+class ExecutionContext(
     override val executionId: ExecutionId,
     private val contextQueries: ContextQueries,
 ) : SubscriptionContext {
     /**
-     * The context of the execution [executionId], without queries: a domain module's test calls a projection or a
-     * reactor with it. It differs from the primary constructor in taking no [ContextQueries], the node's, which is an
-     * internal type the public API cannot name.
+     * The context of the execution [executionId], without queries: internal test plumbing for invoking a projection or
+     * reactor binding directly (domain module tests use `wow-test`).
      */
     constructor(executionId: ExecutionId) : this(executionId, ContextQueries.NONE)
 

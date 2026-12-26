@@ -29,7 +29,8 @@ import kotlin.time.Duration.Companion.seconds
  * resumes it. [close] ends every open stream with `node-stopping` and refuses new ones (`wow.node.closing`), so a node
  * that stops does not wait for its streams.
  */
-class QueryStreams @InternalWowApi constructor(
+@InternalWowApi
+class QueryStreams(
     val chunkSize: Int = QueryGateway.DEFAULT_STREAM_CHUNK_SIZE,
     val maxHold: Duration = DEFAULT_MAX_HOLD,
 ) {
@@ -56,6 +57,7 @@ class QueryStreams @InternalWowApi constructor(
 
     override fun toString(): String = "QueryStreams(chunkSize=$chunkSize, maxHold=$maxHold)"
 
+    @InternalWowApi
     companion object {
         /** How long a stream runs before it ends to be resumed, by default. */
         val DEFAULT_MAX_HOLD: Duration = 30.seconds

@@ -91,6 +91,7 @@ class TransportAutoConfiguration {
 
     @Configuration(proxyBeanMethods = false)
     @Conditional(TransportAutoConfiguration.OnTransport::class)
+    @InternalWowApi
     class Transport {
         /** The provider of the node's transport and the configuration it opens it from. */
         @Bean

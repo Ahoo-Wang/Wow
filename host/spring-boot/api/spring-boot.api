@@ -85,10 +85,6 @@ public final class me/ahoo/wow/spring/boot/query/QueryAutoConfiguration {
 	public fun <init> ()V
 }
 
-public final class me/ahoo/wow/spring/boot/query/QueryAutoConfiguration$NodeQueries {
-	public fun <init> ()V
-}
-
 public final class me/ahoo/wow/spring/boot/security/CoSecAuthorizersAutoConfiguration {
 	public fun <init> ()V
 }
@@ -179,9 +175,5 @@ public final class me/ahoo/wow/spring/boot/transport/TransportAutoConfiguration 
 }
 
 public final class me/ahoo/wow/spring/boot/transport/TransportAutoConfiguration$Companion {
-}
-
-public final class me/ahoo/wow/spring/boot/transport/TransportAutoConfiguration$Transport {
-	public fun <init> ()V
 }
 

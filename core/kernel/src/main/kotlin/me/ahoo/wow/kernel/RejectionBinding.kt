@@ -119,6 +119,7 @@ class RejectionBinding<C : Any> private constructor(
  * aggregate, version) of the commit whose saga execution derived the command, and the commands it derives are
  * [ExecutionReceiptContext]'s, deterministic per rejected command; it takes its ids from [ids].
  */
+@InternalWowApi
 fun rejectionContextOf(
     handler: RejectionBinding<*>,
     rejected: CommandReceipt.Rejected<*>,

@@ -85,7 +85,7 @@ class SurfaceRulesTest {
     }
 
     @Test
-    fun `an SPI value should be built with of, and every SPI type should say what it is`() {
+    fun `an SPI value should be built with of, and every leveled module declaration should say what it is`() {
         SurfaceRules.spiPublicConstructors(repositoryRoot).assert().isEmpty()
         SurfaceRules.unmarkedDeclarations(repositoryRoot).assert().isEmpty()
         SurfaceRules.doublyMarkedDeclarations(repositoryRoot).assert().isEmpty()
@@ -165,6 +165,25 @@ class SurfaceRulesTest {
             "${spi.dir}/src/main/kotlin/me/ahoo/wow/spi/Ports.kt:12: class Built @InternalWowApi constructor(val size: Int)",
             "${spi.dir}/src/main/kotlin/me/ahoo/wow/spi/Ports.kt:14: fun Marked.helper(): Int = 1",
             "stale entry: me.ahoo.wow.query.Gone",
+        )
+    }
+
+    @Test
+    fun `unmarked rule should catch @file OptIn files and same-line annotated declarations`(@TempDir root: File) {
+        val http = ArchitectureRules.HTTP
+        File(root, "${http.dir}/src/main/kotlin/me/ahoo/wow/http").mkdirs()
+        File(root, "${http.dir}/src/main/kotlin/me/ahoo/wow/http/OptInFile.kt").writeText(
+            listOf(
+                "@file:OptIn(InternalWowApi::class)",
+                "package me.ahoo.wow.http",
+                "class UnmarkedOptIn",
+                "@JvmInline value class UnmarkedInline(val x: Int)",
+                "@InternalWowApi fun inlineMarked() = Unit",
+            ).joinToString("\n"),
+        )
+        SurfaceRules.unmarkedDeclarations(root, emptyMap()).assert().containsExactly(
+            "${http.dir}/src/main/kotlin/me/ahoo/wow/http/OptInFile.kt:3: class UnmarkedOptIn",
+            "${http.dir}/src/main/kotlin/me/ahoo/wow/http/OptInFile.kt:4: @JvmInline value class UnmarkedInline(val x: Int)",
         )
     }
 

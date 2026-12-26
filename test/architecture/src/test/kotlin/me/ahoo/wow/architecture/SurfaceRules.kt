@@ -14,11 +14,16 @@
 package me.ahoo.wow.architecture
 
 import me.ahoo.wow.architecture.ArchitectureRules.API
+import me.ahoo.wow.architecture.ArchitectureRules.CLIENT
+import me.ahoo.wow.architecture.ArchitectureRules.COSEC
+import me.ahoo.wow.architecture.ArchitectureRules.HTTP
+import me.ahoo.wow.architecture.ArchitectureRules.KERNEL
 import me.ahoo.wow.architecture.ArchitectureRules.MANIFEST
 import me.ahoo.wow.architecture.ArchitectureRules.MIGRATE_DATA
 import me.ahoo.wow.architecture.ArchitectureRules.MODULES
 import me.ahoo.wow.architecture.ArchitectureRules.QUERY_API
 import me.ahoo.wow.architecture.ArchitectureRules.SPI
+import me.ahoo.wow.architecture.ArchitectureRules.SPRING_BOOT
 import me.ahoo.wow.architecture.ArchitectureRules.TEST_DSL
 import java.io.File
 
@@ -285,8 +290,8 @@ object SurfaceRules {
     }
 
     /**
-     * The application API `:spi` and `:query` keep public without a level, each with why an application uses it:
-     * every other public declaration of the two modules carries one (D483 ⑫).
+     * The application API the leveled modules keep public without a level, each with why an application or generated
+     * domain code uses it: every other public declaration of [LEVELED] carries one (D483 ⑫).
      */
     val APPLICATION_API: Map<String, String> = mapOf(
         "me.ahoo.wow.spi.auth.Authorization" to
@@ -330,22 +335,102 @@ object SurfaceRules {
             "the one system command an application could not name: the testing guide sends it, an authorizer names it",
         "me.ahoo.wow.spi.snapshot.SnapshotRebuilds" to
             "REBUILD_SNAPSHOT, the type an authorizer names; the rest is internal",
+        // :kernel
+        "me.ahoo.wow.kernel.DecideFunction" to "a decide handler held by AggregateModel",
+        "me.ahoo.wow.kernel.EventUpgrade" to "an event revision upgrade function registered on AggregateModelBuilder",
+        "me.ahoo.wow.kernel.AggregateModel" to "the compiled aggregate model returned by ModelProvider and aggregate DSL",
+        "me.ahoo.wow.kernel.aggregate" to "Kotlin DSL entry point for building an AggregateModel",
+        "me.ahoo.wow.kernel.AggregateModelBuilder" to "Kotlin DSL builder for declaring an AggregateModel",
+        "me.ahoo.wow.kernel.CommandType" to "command metadata exposed on AggregateModel",
+        "me.ahoo.wow.kernel.CommittedBinding" to "generated binding for a saga @OnCommitted handler",
+        "me.ahoo.wow.kernel.Dependencies" to "dependency lookup given to generated ModelProvider bindings",
+        "me.ahoo.wow.kernel.MissingDependencyException" to "thrown when a required handler dependency is missing",
+        "me.ahoo.wow.kernel.AmbiguousDependencyException" to "thrown when multiple candidates match a handler dependency",
+        "me.ahoo.wow.kernel.requestsOf" to "generated adapter normalizing derived command results",
+        "me.ahoo.wow.kernel.InvalidDerivedRequestException" to "thrown when a saga derives an invalid command request",
+        "me.ahoo.wow.kernel.EventType" to "event metadata exposed on AggregateModel",
+        "me.ahoo.wow.kernel.HandlerRetry" to "retry policy attached to a processor or saga binding",
+        "me.ahoo.wow.kernel.ModelProvider" to "SPI-free contract implemented by compiler-generated domain bindings",
+        "me.ahoo.wow.kernel.ProcessorBinding" to "generated binding for a projection, reactor or saga processor",
+        "me.ahoo.wow.kernel.StartFrom" to "starting position declared on a ProcessorBinding",
+        "me.ahoo.wow.kernel.ExecutionSagaContext" to "SagaContext implementation for unit-testing sagas directly",
+        "me.ahoo.wow.kernel.RejectionBinding" to "generated binding for a saga @OnRejected handler",
+        "me.ahoo.wow.kernel.decisionOf" to "generated adapter normalizing decide function results",
+        "me.ahoo.wow.kernel.eventsOf" to "generated adapter normalizing after-hook event results",
+        "me.ahoo.wow.kernel.SagaMemberBinding" to "generated binding for one event handler of a saga",
+        "me.ahoo.wow.kernel.UndeclaredSendException" to "thrown when a saga derives a command type not declared in sends",
+        "me.ahoo.wow.kernel.eachEvent" to "generated adapter dispatching a commit's events to a handler",
+        "me.ahoo.wow.kernel.Types" to "type-token helper emitted by compiler-generated bindings",
+        "me.ahoo.wow.kernel.UndeclaredEventException" to "thrown when a decide function emits an undeclared event type",
+        "me.ahoo.wow.kernel.UnreadableEventException" to "thrown when a stored event payload cannot be read",
+        "me.ahoo.wow.kernel.memory.InMemoryTopics" to "in-memory topic transport used in tests and development hosts",
+        "me.ahoo.wow.kernel.route.ServiceRouteHandler" to "generated binding for a service route handler",
+        "me.ahoo.wow.kernel.route.RouteRequest" to "request passed to a ServiceRouteHandler",
+        "me.ahoo.wow.kernel.route.MalformedRouteRequestException" to "thrown on a malformed service route parameter",
+        "me.ahoo.wow.kernel.schedule.ScheduleJob" to "compiled schedule job model exposed by ModelProvider",
+        "me.ahoo.wow.kernel.schedule.JobState" to "aggregate state of a declared schedule job",
+        // :http
+        "me.ahoo.wow.http.WowHttpOptions" to "HTTP route options configured by a host",
+        "me.ahoo.wow.http.bff.FederatedDatasetBffOptions" to "options for mounting the federated dataset BFF routes",
+        "me.ahoo.wow.http.bff.federatedDatasetBffRoutes" to "router function mounting the federated dataset BFF",
+        "me.ahoo.wow.http.caller.CallerResolver" to "bean an application provides to authenticate HTTP callers",
+        "me.ahoo.wow.http.caller.PublicCallers" to
+            "bean resolving and checking public-port callers for custom controllers and filters",
+        "me.ahoo.wow.http.internal.InternalPort" to
+            "running internal server bean exposing boundPort and isRunning",
+        "me.ahoo.wow.http.problem.Problem" to "RFC 9457 problem response model rendered by HTTP routes",
+        // :client
+        "me.ahoo.wow.client.UserCredential" to "callback supplying caller credentials on outbound client calls",
+        "me.ahoo.wow.client.ForwardedHeaders" to "coroutine context element carrying forwarded request headers",
+        "me.ahoo.wow.client.DatasetEntry" to "dataset entry returned by DatasetDirectory",
+        "me.ahoo.wow.client.DatasetList" to "dataset listing returned by DatasetDirectory",
+        "me.ahoo.wow.client.DatasetDirectory" to "client for discovering published datasets over HTTP",
+        "me.ahoo.wow.client.queries" to "reified Kotlin extension opening DatasetQueries from DatasetDirectory",
+        "me.ahoo.wow.client.Port" to "port selector (public or internal) used by EndpointResolver",
+        "me.ahoo.wow.client.EndpointResolver" to "callback resolving service endpoints for WowClient",
+        "me.ahoo.wow.client.NamedCommand" to "command identified by wire type name and JSON body",
+        "me.ahoo.wow.client.PeerMode" to "peer routing mode configured on WowClientOptions",
+        "me.ahoo.wow.client.RetryPolicy" to "retry policy configured on WowClientOptions",
+        "me.ahoo.wow.client.WowClient" to "JVM HTTP client entry point for commands and queries",
+        "me.ahoo.wow.client.WowClientOptions" to "options for building a WowClient",
+        // :spring-boot
+        "me.ahoo.wow.spring.boot.WowAutoConfiguration" to "core Spring Boot auto-configuration",
+        "me.ahoo.wow.spring.boot.config.DevelopmentMode" to "bean reporting whether the host runs in development mode",
+        "me.ahoo.wow.spring.boot.http.DatasetBffAutoConfiguration" to "auto-configuration for federated dataset BFF",
+        "me.ahoo.wow.spring.boot.node.ServiceNodeListener" to "lifecycle listener bean notified on ServiceNode events",
+        "me.ahoo.wow.spring.boot.observability.HealthAutoConfiguration" to "auto-configuration for Wow Actuator health",
+        "me.ahoo.wow.spring.boot.observability.NodeSamplerAutoConfiguration" to "auto-configuration for node sampling",
+        "me.ahoo.wow.spring.boot.observability.ObservabilityAutoConfiguration" to "auto-configuration for OTel metrics/spans",
+        "me.ahoo.wow.spring.boot.openapi.SpringdocAutoConfiguration" to "auto-configuration for OpenAPI / springdoc",
+        "me.ahoo.wow.spring.boot.openapi.WowOpenApiSecurity" to "bean declaring OpenAPI security schemes",
+        "me.ahoo.wow.spring.boot.query.QueryAutoConfiguration" to "auto-configuration for Wow query routes and engine",
+        "me.ahoo.wow.spring.boot.security.DecoratingCallerResolver" to "caller resolver wrapping another CallerResolver",
+        "me.ahoo.wow.spring.boot.security.SignedInCallerResolver" to "DecoratingCallerResolver enforcing signed-in callers",
+        "me.ahoo.wow.spring.boot.security.DevelopmentCallerResolver" to "development-mode CallerResolver bean",
+        "me.ahoo.wow.spring.boot.store.ClickHouseClientAutoConfiguration" to "auto-configuration for ClickHouse client",
+        "me.ahoo.wow.spring.boot.store.DataSourceAutoConfiguration" to "auto-configuration for PostgreSQL DataSource",
+        "me.ahoo.wow.spring.boot.store.MongoClientAutoConfiguration" to "auto-configuration for MongoDB client",
+        "me.ahoo.wow.spring.boot.store.MongoPoolAutoConfiguration" to "auto-configuration for MongoDB pool settings",
+        "me.ahoo.wow.spring.boot.store.HostBackends" to "bean holding the host's configured storage backends",
+        "me.ahoo.wow.spring.boot.transport.SinkAutoConfiguration" to "auto-configuration for event sinks",
+        "me.ahoo.wow.spring.boot.transport.TransportAutoConfiguration" to "auto-configuration for topic transports",
     )
 
-    private val LEVELED = listOf(SPI, ArchitectureRules.QUERY)
+    private val LEVELED = listOf(SPI, ArchitectureRules.QUERY, KERNEL, HTTP, CLIENT, SPRING_BOOT, COSEC)
 
     private val TOP_LEVEL = Regex(
-        """^(?:public )?(?:(?:data|sealed|abstract|open|enum|value|inline|fun|annotation|const|suspend|operator|""" +
-            """infix) )*(class|interface|object|fun|val|var|typealias)\b\s*(?:<[^>]*>\s*)?(?:[\w.<>, ?*]+\.)?(`?\w+`?)""",
+        """^(?:@\w+(?:\([^)]*\))?\s+)*(?:public )?(?:(?:data|sealed|abstract|open|final|enum|value|inline|fun|""" +
+            """annotation|const|suspend|operator|infix|tailrec|lateinit|external) )*""" +
+            """(class|interface|object|fun|val|var|typealias)\b\s*(?:<[^>]*>\s*)?(?:[\w.<>, ?*]+\.)?(`?\w+`?)""",
     )
 
     private val LEVELS = listOf("@WowSpi", "@InternalWowApi", "@ExperimentalWowApi")
 
     /**
-     * The public top-level declarations of `:spi`'s and `:query`'s sources that carry no level, outside
-     * [APPLICATION_API], as `file:line: declaration`, and each allowed declaration no source still declares unmarked
-     * (a stale entry). A declaration a backend uses is `@WowSpi`, one only Wow's own modules use `@InternalWowApi`
-     * (D483 ⑫): without one it would freeze for 10.x while the ports it serves may change in a minor.
+     * The public top-level declarations of [LEVELED]'s sources that carry no level, outside [APPLICATION_API], as
+     * `file:line: declaration`, and each allowed declaration no source still declares unmarked (a stale entry). A
+     * declaration a backend uses is `@WowSpi`, one only Wow's own modules use `@InternalWowApi` (D483 ⑫): without one
+     * it would freeze for 10.x while the ports or internals it serves may change in a minor.
      */
     fun unmarkedDeclarations(
         repositoryRoot: File,
@@ -357,14 +442,13 @@ object SurfaceRules {
             root.walkTopDown().filter { it.isFile && it.extension == "kt" }.sortedBy { it.path }.forEach { file ->
                 val lines = file.readLines()
                 val pkg = lines.firstOrNull { it.startsWith("package ") }?.removePrefix("package ")?.trim().orEmpty()
-                val fileLevel = lines.any { line -> line.startsWith("@file:") && LEVELS.any { it.drop(1) in line } }
                 lines.forEachIndexed { index, line ->
                     val match = TOP_LEVEL.find(line) ?: return@forEachIndexed
                     val inline = LEVELS.any { it in line.substring(0, match.groups[1]!!.range.first) }
                     val annotations = lines.subList(0, index).asReversed()
                         .takeWhile { it.startsWith("@") || it.startsWith(" *") || it.startsWith("/**") }
                         .filter { it.startsWith("@") }
-                    if (fileLevel || inline || annotations.any { annotation -> LEVELS.any(annotation::startsWith) }) {
+                    if (inline || annotations.any { annotation -> LEVELS.any(annotation::startsWith) }) {
                         return@forEachIndexed
                     }
                     val path = file.relativeTo(repositoryRoot).invariantSeparatorsPath
