@@ -7,7 +7,7 @@ description: 在 Elasticsearch 上保存服务的快照，作为供查询的副�
 
 Elasticsearch 为聚合快照与事件流提供全文搜索（`@QueryText`）与高维聚合分析，**无需双写，也绝不危及事实来源**：事件日志始终保存在 PostgreSQL 或 MongoDB 中，内置的快照与事件 Sink 异步流式同步数据（GCP C3 实测在 **8,000/s** 下保持 **0 积压**），并完整继承访问策略与脱敏规则。索引随时可从日志在线重建。模块为 `wow-elasticsearch`。
 
-Wow 针对 Elasticsearch 9.5.6 测试。Elasticsearch Java 客户端的版本由 Spring Boot 管理（Spring Boot 4.2 下是 9.5），它只保证对同等或更高小版本的服务端（[客户端的兼容规则](https://github.com/elastic/elasticsearch-java#compatibility)），所以服务端请用 9.5 或之后的 9.x。
+Wow 针对 Elasticsearch 9.5.6 测试。Elasticsearch Java 客户端的版本由 Spring Boot 管理（Spring Boot 4.2 下是 9.5），它只保证对同等或更高小版本的服务端（[客户端的兼容规则](https://github.com/elastic/elasticsearch-java#compatibility)），所以服务端请用 9.5 或之后的 9.x；Wow 启动时会探测一次服务端版本，低于 9.5 时记录一条告警（不拒绝启动；见[最低支持环境](./upgrades#minimum-supported-environment)）。
 
 ## `elasticsearch` 类型的存储 {#a-store-of-type-elasticsearch}
 

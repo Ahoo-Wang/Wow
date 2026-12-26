@@ -199,8 +199,13 @@ class WowPluginTest {
         WowPlugin.minimumKotlin("3.0.0").assert().isEqualTo("3.0")
         WowPlugin.minimumKotlin("2.5.0-Beta1").assert().isEqualTo("2.4")
         WowPlugin.minimumKotlin("3.0.0-RC2").assert().isEqualTo("3.0")
-        // The plugin's own: a real version, as requireKotlin compares and names it.
-        WowPlugin.minKotlin.assert().matches("""\d+\.\d+""")
+        // The plugin's own: pinned to 2.3 per the 10.x minor-release environment policy
+        // (documentation/docs/en/operate/upgrades.md#minimum-supported-environment) so a Kotlin build bump cannot
+        // silently raise the minimum without an explicit policy decision.
+        WowPlugin.minKotlin.assert().describedAs(
+            "10.x minor-release policy pins minimum Kotlin to 2.3 unless upstream security support ends " +
+                "(documentation/docs/en/operate/upgrades.md#minimum-supported-environment)",
+        ).isEqualTo("2.3")
     }
 
     @Test

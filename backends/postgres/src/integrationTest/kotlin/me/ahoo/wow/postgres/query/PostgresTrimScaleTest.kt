@@ -18,8 +18,7 @@ import me.ahoo.wow.postgres.PostgresFixture
 import org.junit.jupiter.api.Test
 
 /**
- * [trimScale], which PostgreSQL 12 can run, reads as `trim_scale` (PostgreSQL 13) does on every kind of `numeric`, on
- * the container's later server (#9795).
+ * [trimScale] reads as `trim_scale` does on every kind of `numeric`, verified across PostgreSQL 15+ (#9795).
  */
 class PostgresTrimScaleTest {
     @Test

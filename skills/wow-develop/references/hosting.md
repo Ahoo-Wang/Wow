@@ -2,7 +2,7 @@
 
 The job: turn a domain into a running service. Wiring lives in the host only; the domain module knows no Spring and no store. Read the keys and defaults from the target's configuration metadata (`META-INF/spring-configuration-metadata.json` of `wow-spring-boot`) or its generated reference, never from memory: a `wow.*` key no property names is reported at startup.
 
-Requirements: Gradle (there is no Maven build), JDK 21, Kotlin with KSP, Spring Boot 4 on the server, Jackson 3 (`tools.jackson`) in domain code that touches JSON.
+Requirements: Gradle 9+ (there is no Maven build), JDK 21+, Kotlin 2.3+ with KSP, Spring Boot 4.2+ on the server, Jackson 3 (`tools.jackson`) in domain code that touches JSON.
 
 ## Module layout and build
 

@@ -60,14 +60,24 @@ class PostgresIcuLocaleQueryBackendTest : QueryBackendSpec() {
     @Test
     fun `the database should collate by ICU's en-US`() {
         PostgresIcuDatabase.dataSource.connection.use { connection ->
+            // PostgreSQL 15–16 store the ICU locale in pg_database.daticulocale; PostgreSQL 17 renamed it to datlocale.
+            val localeColumn = if (connection.metaData.databaseMajorVersion >= PG_DATLOCALE_MAJOR) {
+                "datlocale"
+            } else {
+                "daticulocale"
+            }
             connection.createStatement().use { statement ->
                 statement.executeQuery(
-                    "SELECT datlocprovider, datlocale FROM pg_database WHERE datname = current_database()",
+                    "SELECT datlocprovider, $localeColumn FROM pg_database WHERE datname = current_database()",
                 ).use { rows ->
                     rows.next().assert().isTrue()
                     (rows.getString(1) to rows.getString(2)).assert().isEqualTo("i" to "en-US")
                 }
             }
         }
+    }
+
+    private companion object {
+        const val PG_DATLOCALE_MAJOR = 17
     }
 }

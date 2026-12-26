@@ -215,10 +215,12 @@ git clone https://github.com/Ahoo-Wang/Wow.git && cd Wow
 
 | 组件 | 版本 |
 | --- | --- |
-| Java | 构建需 JDK 21+（生产环境推荐 JDK 25） |
-| Kotlin | 2.4.21 |
+| Java | 构建与运行需 JDK 21+（生产环境推荐 JDK 25） |
+| Kotlin | 2.3+（构建版本 2.4.21） |
 | KSP | 2.3.14 |
-| Spring Boot | 4.2.1 |
+| Spring Boot | 4.2+（4.2.1） |
+
+各数据库最低服务端版本与 10.x 次版本支持策略见[最低支持环境](https://wow.ahoo.me/zh/operate/upgrades#minimum-supported-environment)。
 
 ## 从 9.x 迁移
 

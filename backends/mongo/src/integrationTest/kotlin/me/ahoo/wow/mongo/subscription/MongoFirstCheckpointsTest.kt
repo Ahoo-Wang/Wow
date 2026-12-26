@@ -264,10 +264,16 @@ class MongoFirstCheckpointsTest {
             }
         }
 
-    /** How many more writes the server would let into its storage engine now. */
-    private fun freeWriteTickets(server: MongoClient): Int =
-        server.getDatabase("admin").runCommand(Document("serverStatus", 1))
-            .getEmbedded(listOf("queues", "execution", "write", "available"), Number::class.java).toInt()
+    /** How many more writes the server would let into its storage engine now (MongoDB 8.0 and 7.0 paths). */
+    private fun freeWriteTickets(server: MongoClient): Int {
+        val status = server.getDatabase("admin").runCommand(Document("serverStatus", 1))
+        val available = status.getEmbedded(listOf("queues", "execution", "write", "available"), Number::class.java)
+            ?: status.getEmbedded(
+                listOf("wiredTiger", "concurrentTransactions", "write", "available"),
+                Number::class.java,
+            )
+        return checkNotNull(available) { "serverStatus reported no write ticket count." }.toInt()
+    }
 
     private companion object {
         val HELD = 300.milliseconds

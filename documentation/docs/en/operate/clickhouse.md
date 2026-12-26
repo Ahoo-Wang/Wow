@@ -10,7 +10,7 @@ ClickHouse is Wow's built-in analytics warehouse—**no external CDC connector o
 
 ## Connect a service
 
-The server must be ClickHouse 25.3 or later. From 25.3 the server carries a dataset's tenant condition into each merged (`FINAL`) source the dataset joins, so a tenant's query reads that tenant's rows of it; an older server reads the whole source for every query.
+The server must be ClickHouse 25.3 or later (Wow is tested against ClickHouse 25.3). From 25.3 the server carries a dataset's tenant condition into each merged (`FINAL`) source the dataset joins, so a tenant's query reads that tenant's rows of it; an older server reads the whole source for every query, and Wow probes the server version once on first use, logging a warning without refusing startup if it is older than 25.3 ([Minimum supported environment](./upgrades#minimum-supported-environment)).
 
 Put `wow-clickhouse` on the class path, set `wow.clickhouse.endpoint`, the server's HTTP endpoint, and switch the sink on with `wow.clickhouse.sink.enabled: true`. Writing every event to a warehouse is a cost a service chooses, so the sink is off until that setting says otherwise; neither an endpoint nor a client switches it on. The eShop's ordering service does both in its `clickhouse` profile:
 

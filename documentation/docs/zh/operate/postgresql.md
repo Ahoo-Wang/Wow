@@ -10,7 +10,7 @@ outline: deep
 
 ## 连接服务 {#connect-a-service}
 
-服务端需要 PostgreSQL 12 或更高版本（Wow 针对 PostgreSQL 17 测试）：查询侧依赖 SQL/JSON 路径函数（`jsonb_path_query_first`）、带时区的 `date_trunc`、窗口函数以及 `percentile_disc`。
+服务端需要 PostgreSQL 15 或更高版本（Wow 针对 PostgreSQL 15 和 17 测试）：查询侧依赖 SQL/JSON 路径函数（`jsonb_path_query_first`）、带时区的 `date_trunc`、窗口函数以及 `percentile_disc`，启动时会探测一次服务端版本，低于 15 时记录一条告警（不拒绝启动；见[最低支持环境](./upgrades#minimum-supported-environment)）。
 
 把 `wow-postgres` 和 HikariCP 放到类路径上，并设置 `spring.datasource.url` 以及 `spring.datasource.username`、`spring.datasource.password`：宿主用它们建一个带连接池的 `DataSource`，并选择 PostgreSQL。HikariCP 自己的设置放在 `spring.datasource.hikari.*` 下，例如 `maximum-pool-size`。连接池在第一次取连接时才打开。没有设置 URL 时，宿主不连接任何数据库。
 
@@ -121,7 +121,7 @@ ALTER SYSTEM SET wal_compression = 'lz4';
 SELECT pg_reload_conf();
 ```
 
-`max_wal_size` 应至少容纳一个完整 `checkpoint_timeout` 窗口内的峰值 WAL（高吞吐服务通常为 8 GB 到 16 GB），配合 `checkpoint_completion_target = 0.9`（PostgreSQL 14 起为默认值）让脏页在整个间隔内平滑刷盘。`wal_compression = lz4` 需要启用 LZ4 支持的 PostgreSQL 15 及以上版本（PostgreSQL 12–14 可改用 `pglz`）。
+`max_wal_size` 应至少容纳一个完整 `checkpoint_timeout` 窗口内的峰值 WAL（高吞吐服务通常为 8 GB 到 16 GB），配合 `checkpoint_completion_target = 0.9`（PostgreSQL 14 起为默认值）让脏页在整个间隔内平滑刷盘。`wal_compression = lz4` 需要启用了 LZ4 支持的 PostgreSQL 构建（若未编译 LZ4 支持，可改用 `pglz`）。
 
 **Wow 在事务内设置的上限。** 存储开启的每个事务，开头都有一批 `SET LOCAL`，与事务的第一条语句在同一次往返中发送（第一条语句若是批量写入，则先单独发送），由连接的超时（`wow.postgres.operation-timeout`，默认 30 秒）推导，没有单独的配置项：
 

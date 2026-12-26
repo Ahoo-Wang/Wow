@@ -64,7 +64,7 @@ import java.util.UUID
  * - rows excluded by tenant, non-numeric filters, or ordinary view `JOIN` / `WHERE` never fail;
  * - constrained `numeric(10, 2)` holding `'NaN'` still fails across filter, sort, group, and sum;
  * - finite values beyond `float8` range (`1e400`) filter, sort, and read cleanly without overflow;
- * - the guard runs on the stated minimum server version, PostgreSQL 12.
+ * - the guard runs on the stated minimum server version, PostgreSQL 15.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class PostgresDatasetNonFiniteNumericIntegrationTest {
@@ -368,24 +368,24 @@ class PostgresDatasetNonFiniteNumericIntegrationTest {
 
     @Test
     @Suppress("LongMethod")
-    fun `numeric non-finite guards run on PostgreSQL 12 across filter, sort, and sum`(): Unit = runBlocking {
-        PostgreSQLContainer(POSTGRES_12).use { pg12 ->
-            pg12.start()
+    fun `numeric non-finite guards run on PostgreSQL 15 across filter, sort, and sum`(): Unit = runBlocking {
+        PostgreSQLContainer(POSTGRES_15).use { pg15 ->
+            pg15.start()
             HikariDataSource(
                 HikariConfig().apply {
-                    jdbcUrl = pg12.jdbcUrl
-                    username = pg12.username
-                    password = pg12.password
+                    jdbcUrl = pg15.jdbcUrl
+                    username = pg15.username
+                    password = pg15.password
                     maximumPoolSize = 2
                 },
-            ).use { ds12 ->
-                val pg12Schema = "pg12_num"
-                ds12.connection.use { conn ->
+            ).use { ds15 ->
+                val pg15Schema = "pg15_num"
+                ds15.connection.use { conn ->
                     conn.createStatement().use { st ->
-                        st.execute("CREATE SCHEMA \"$pg12Schema\"")
+                        st.execute("CREATE SCHEMA \"$pg15Schema\"")
                         st.execute(
                             """
-                            CREATE TABLE "$pg12Schema"."amounts" (
+                            CREATE TABLE "$pg15Schema"."amounts" (
                                 id text NOT NULL,
                                 tenant_id text NOT NULL,
                                 amount numeric NOT NULL
@@ -394,7 +394,7 @@ class PostgresDatasetNonFiniteNumericIntegrationTest {
                         )
                         st.execute(
                             """
-                            INSERT INTO "$pg12Schema"."amounts" VALUES
+                            INSERT INTO "$pg15Schema"."amounts" VALUES
                             ('a1', 't1', 10.50),
                             ('a2', 't1', 1e400),
                             ('a3', 't1', 'NaN'::numeric)
@@ -402,12 +402,12 @@ class PostgresDatasetNonFiniteNumericIntegrationTest {
                         )
                     }
                 }
-                val pg12Bindings = PostgresDatasetBindings(ds12, PostgresDatasetOptions(pg12Schema))
-                val ds = dataset("amounts", pg12Schema)
-                val modelSchema = schemaOf(ds, pg12Bindings)
-                val backend = checkNotNull(pg12Bindings.binding(ds)).backend
+                val pg15Bindings = PostgresDatasetBindings(ds15, PostgresDatasetOptions(pg15Schema))
+                val ds = dataset("amounts", pg15Schema)
+                val modelSchema = schemaOf(ds, pg15Bindings)
+                val backend = checkNotNull(pg15Bindings.binding(ds)).backend
 
-                // Finite rows excluding a3 pass filter, sort, sum, histogram group, distinct count, and percentile on PG 12.
+                // Finite rows excluding a3 pass filter, sort, sum, histogram group, distinct count, and percentile on PG 15.
                 val finiteOnly = NotEqualFilter(QueryField("id"), "a3")
                 val rows = backend.list(
                     QueryAdmission.Trusted.list(
@@ -443,7 +443,7 @@ class PostgresDatasetNonFiniteNumericIntegrationTest {
                     .assert().isZero()
                 sumRow.path("distinct_amt").longValue().assert().isEqualTo(2L)
 
-                val pg12Grouped = backend.aggregate(
+                val pg15Grouped = backend.aggregate(
                     QueryAdmission.Trusted.aggregate(
                         AggregationQuery(
                             filter = EqualFilter(QueryField("id"), "a1"),
@@ -459,9 +459,9 @@ class PostgresDatasetNonFiniteNumericIntegrationTest {
                         modelSchema,
                     ),
                 ).toList().single()
-                pg12Grouped.path("p50").doubleValue().assert().isEqualTo(10.5)
+                pg15Grouped.path("p50").doubleValue().assert().isEqualTo(10.5)
 
-                // Visible NaN row fails filter, sort, sum, histogram group, distinct count, and percentile on PG 12.
+                // Visible NaN row fails filter, sort, sum, histogram group, distinct count, and percentile on PG 15.
                 assertThrows<QueryExecutionException> {
                     backend.list(
                         QueryAdmission.Trusted.list(
@@ -547,6 +547,6 @@ class PostgresDatasetNonFiniteNumericIntegrationTest {
     }
 
     private companion object {
-        const val POSTGRES_12 = "postgres:12-alpine"
+        const val POSTGRES_15 = "postgres:15-alpine"
     }
 }
