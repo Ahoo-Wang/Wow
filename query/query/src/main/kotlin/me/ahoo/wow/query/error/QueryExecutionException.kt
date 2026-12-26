@@ -17,6 +17,8 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.api.read.DatasetName
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.redacted
 import java.math.BigDecimal
@@ -128,9 +130,11 @@ class QueryOutOfRangeException(cause: Throwable? = null) : QueryExecutionExcepti
  */
 @InternalWowApi
 class QueryDatasetUnavailableException(
-    val dataset: AggregateType,
+    val ref: QueryModelRef,
     val reason: String,
-) : QueryExecutionException("Dataset [$dataset] cannot be queried now: $reason.") {
+) : QueryExecutionException("Dataset [$ref] cannot be queried now: $reason.") {
+    constructor(dataset: DatasetName, reason: String) : this(QueryModelRef.Dataset(dataset), reason)
+
     override val errorCode: String
         get() = QueryErrors.DATASET_UNAVAILABLE
 
@@ -148,14 +152,15 @@ class QueryDatasetUnavailableException(
             store: String,
             unmade: String? = null,
         ): QueryDatasetUnavailableException {
-            if (removedLogged.add(type to "snapshots:$store")) {
+            val ref = QueryModelRef.Snapshot(type)
+            if (removedLogged.add(ref to "snapshots:$store")) {
                 log.warn {
                     "Snapshots of [$type] were removed from the store [$store] and are not served until they are " +
                         "filled again from the log: ${refill(unmade)}"
                 }
             }
             return QueryDatasetUnavailableException(
-                type,
+                ref,
                 "its snapshots were removed from their store, and are not served until they are filled again from " +
                     "the log",
             )
@@ -180,7 +185,8 @@ class QueryDatasetUnavailableException(
          * generation fills it again from the log. The store and remedy are logged once per type and store at WARN.
          */
         fun eventsRemoved(type: AggregateType, store: String): QueryDatasetUnavailableException {
-            if (removedLogged.add(type to "events:$store")) {
+            val ref = QueryModelRef.Events(type)
+            if (removedLogged.add(ref to "events:$store")) {
                 log.warn {
                     "Events index of [$type] is missing from the store [$store] and is not served until it is filled " +
                         "again from the log: raise the store's sink generation (wow.stores.$store.sink.generation) " +
@@ -188,7 +194,7 @@ class QueryDatasetUnavailableException(
                 }
             }
             return QueryDatasetUnavailableException(
-                type,
+                ref,
                 "its events index was removed from its store, and is not served until it is filled again from the log",
             )
         }
@@ -200,12 +206,13 @@ class QueryDatasetUnavailableException(
          * names are logged once at WARN and omitted from the public message.
          */
         fun sinkTableRemoved(
-            dataset: AggregateType,
+            dataset: DatasetName,
             database: String,
             tables: Collection<String>,
         ): QueryDatasetUnavailableException {
+            val ref = QueryModelRef.Dataset(dataset)
             val missing = tables.distinct().sorted().joinToString(", ")
-            if (removedLogged.add(dataset to "sink:$database:$missing")) {
+            if (removedLogged.add(ref to "sink:$database:$missing")) {
                 log.warn {
                     "Dataset [$dataset] cannot be queried because ClickHouse sink table(s) [$missing] in database " +
                         "[$database] are missing: raise the sink generation (wow.clickhouse.sink.generation) and " +
@@ -213,7 +220,7 @@ class QueryDatasetUnavailableException(
                 }
             }
             return QueryDatasetUnavailableException(
-                dataset,
+                ref,
                 "its warehouse tables or views were removed, and are not served until they are filled again from the " +
                     "log",
             )
@@ -227,18 +234,19 @@ class QueryDatasetUnavailableException(
          * parsed [requiredGrant]) and omitted from the public message.
          */
         fun sinkTableUnreadable(
-            dataset: AggregateType,
+            dataset: DatasetName,
             database: String,
             table: String,
             cause: Throwable? = null,
             requiredGrant: String? = null,
         ): QueryDatasetUnavailableException {
+            val ref = QueryModelRef.Dataset(dataset)
             val key = if (requiredGrant != null) {
                 "sink-grant:$database:$table:$requiredGrant"
             } else {
                 "sink-grant:$database:$table"
             }
-            if (removedLogged.add(dataset to key)) {
+            if (removedLogged.add(ref to key)) {
                 val hint = requiredGrant?.let { "missing grant: $it" }
                     ?: "grant SELECT on the table or view to the query account"
                 val message = "Dataset [$dataset] cannot be queried because this service's ClickHouse account lacks " +
@@ -246,7 +254,7 @@ class QueryDatasetUnavailableException(
                 if (cause == null) log.warn { message } else log.warn(cause.redacted()) { message }
             }
             return QueryDatasetUnavailableException(
-                dataset,
+                ref,
                 "its warehouse table is not readable by this service's account",
             )
         }
@@ -257,17 +265,18 @@ class QueryDatasetUnavailableException(
          * not exist. Internal database and table names are logged once at WARN and omitted from the public message.
          */
         fun sourceTableMissing(
-            dataset: AggregateType,
+            dataset: DatasetName,
             database: String,
             table: String,
             missingSource: String? = null,
         ): QueryDatasetUnavailableException {
+            val ref = QueryModelRef.Dataset(dataset)
             val key = if (missingSource != null) {
                 "source-missing:$database:$table:$missingSource"
             } else {
                 "source-missing:$database:$table"
             }
-            if (removedLogged.add(dataset to key)) {
+            if (removedLogged.add(ref to key)) {
                 val detail = if (missingSource != null) {
                     "source table [$missingSource] read by [$database.$table]"
                 } else {
@@ -279,13 +288,13 @@ class QueryDatasetUnavailableException(
                 }
             }
             return QueryDatasetUnavailableException(
-                dataset,
+                ref,
                 "a source table or database it reads from does not exist",
             )
         }
 
         private val log = KotlinLogging.logger { }
 
-        private val removedLogged: MutableSet<Pair<AggregateType, String>> = ConcurrentHashMap.newKeySet()
+        private val removedLogged: MutableSet<Pair<QueryModelRef, String>> = ConcurrentHashMap.newKeySet()
     }
 }

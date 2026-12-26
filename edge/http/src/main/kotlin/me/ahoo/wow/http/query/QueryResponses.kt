@@ -15,10 +15,19 @@ package me.ahoo.wow.http.query
 
 import com.fasterxml.jackson.annotation.JsonInclude
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.manifest.QueryRoutes
+import me.ahoo.wow.query.schema.QueryModelRef
 import tools.jackson.databind.node.ObjectNode
 
 /** A query model of an aggregate type: the `{model}` of its route. */
-internal data class QueryTarget(val type: AggregateType, val model: String)
+internal data class QueryTarget(val type: AggregateType, val model: String) {
+    val ref: QueryModelRef
+        get() = when (model) {
+            QueryRoutes.SNAPSHOT -> QueryModelRef.Snapshot(type)
+            QueryRoutes.EVENTS -> QueryModelRef.Events(type)
+            else -> error("Unknown query model [$model] for [$type].")
+        }
+}
 
 /**
  * One dataset of `GET /wow/dataset`: its name (`{context}.{dataset}`), title, optional description/version/tags, and

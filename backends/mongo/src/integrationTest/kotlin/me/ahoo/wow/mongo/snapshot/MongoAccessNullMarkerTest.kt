@@ -45,7 +45,7 @@ import me.ahoo.wow.query.index.QueryIndexDeclaration
 import me.ahoo.wow.query.index.QueryIndexPlan
 import me.ahoo.wow.query.schema.BeanQuerySchemaSource
 import me.ahoo.wow.query.schema.DefaultQueryModelSchemaProvider
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QuerySchemaRegistration
@@ -92,7 +92,7 @@ class MongoAccessNullMarkerTest {
     }
 
     private suspend fun schemaOf(type: AggregateType, storage: MongoSnapshotQueryStorage): QueryModelSchema {
-        val context = QuerySchemaContext(type, QueryModel.SNAPSHOT)
+        val context = QuerySchemaContext(QueryModelRef.Snapshot(type))
         val declaration = querySchema {
             field("access.region") { types(QueryValueType.STRING) }
             field("access.department") { types(QueryValueType.STRING) }

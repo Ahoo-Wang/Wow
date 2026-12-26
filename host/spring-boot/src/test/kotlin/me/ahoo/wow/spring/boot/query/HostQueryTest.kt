@@ -38,7 +38,7 @@ import me.ahoo.wow.query.engine.QueryEngine
 import me.ahoo.wow.query.error.QueryRequestException
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
 import me.ahoo.wow.query.policy.QueryEntryPolicy
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.store.StoreTypes
@@ -198,8 +198,8 @@ class HostQueryTest {
             host.context.getBean(QueryIndexesLifecycle::class.java).reports.assert().isEmpty()
             host.context.getBean(QuerySchemaCatalog::class.java).let { catalog ->
                 // The snapshot model and, on the same engine, the events model (decision D235).
-                listOf(QueryModel.SNAPSHOT, QueryModel.EVENTS).forEach { model ->
-                    runBlocking { catalog.schema(ACCOUNT, model) }.model.assert().isEqualTo(model)
+                listOf(QueryModelRef.Snapshot(ACCOUNT), QueryModelRef.Events(ACCOUNT)).forEach { ref ->
+                    runBlocking { catalog.schema(ref) }.model.assert().isEqualTo(ref.model)
                 }
             }
             // In process, the same gateway answers without the HTTP budget.

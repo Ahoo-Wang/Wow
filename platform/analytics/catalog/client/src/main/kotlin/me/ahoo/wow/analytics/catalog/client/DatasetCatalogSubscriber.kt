@@ -59,7 +59,7 @@ internal class DatasetCatalogSubscriber(
         options.lkgPath?.let { DatasetCatalogLkgStore(DatasetCatalogLkgStore.pathFor(it, options)) }
 
     // The datasets the files declare, kept: one the catalog's replaced comes back when the catalog's leaves (#9805).
-    private val fileDatasets: Map<DatasetName, QueryDataset> = datasets.all.associateBy { it.datasetName }
+    private val fileDatasets: Map<DatasetName, QueryDataset> = datasets.all.associateBy { it.name }
     private val applied = linkedMapOf<DatasetName, Publication>()
     private val refusedByName = linkedMapOf<DatasetName, String>()
     private val skipped = HashSet<DatasetName>()

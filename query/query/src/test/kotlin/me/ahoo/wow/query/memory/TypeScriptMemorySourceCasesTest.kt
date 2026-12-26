@@ -27,7 +27,7 @@ import me.ahoo.wow.query.policy.QueryEntryPolicy
 import me.ahoo.wow.query.schema.BeanQuerySchemaSource
 import me.ahoo.wow.query.schema.DefaultQueryModelSchemaProvider
 import me.ahoo.wow.query.schema.FixedQueryModelSchemaProvider
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QuerySchemaRegistration
 import me.ahoo.wow.query.tck.QueryBackendSpec
@@ -169,7 +169,8 @@ class TypeScriptMemorySourceCasesTest {
         snapshots.forEach(storage::save)
         val type = TypeScriptMemorySourceCaseCatalog.TYPE
         val binding = storage.binding(type)
-        val context = QuerySchemaContext(type, QueryModel.SNAPSHOT)
+        val ref = QueryModelRef.Snapshot(type)
+        val context = QuerySchemaContext(ref)
         val schema = DefaultQueryModelSchemaProvider(
             context,
             listOf(BeanQuerySchemaSource(listOf(QuerySchemaRegistration(context, QueryBackendSpec.DECLARATION)))),
@@ -179,7 +180,7 @@ class TypeScriptMemorySourceCasesTest {
             http = QueryBudget(QueryBudget.HTTP_LABEL, timeout = Duration.ofSeconds(30).toKotlinDuration()),
         )
         val gateway = DefaultQueryGateway(
-            type,
+            ref,
             binding.backend,
             FixedQueryModelSchemaProvider(schema),
             entryPolicy = policy,

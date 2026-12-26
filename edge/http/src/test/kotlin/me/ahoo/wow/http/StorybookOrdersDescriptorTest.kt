@@ -33,8 +33,8 @@ import me.ahoo.wow.query.policy.OwnerRestrictions
 import me.ahoo.wow.query.policy.QueryOwnership
 import me.ahoo.wow.query.policy.ScopeQueryPolicy
 import me.ahoo.wow.query.schema.ManifestQuerySchemaSource
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.spi.tenant.TenantPolicy
 import org.junit.jupiter.api.Test
@@ -100,9 +100,9 @@ class StorybookOrdersDescriptorTest {
             QueryModelCompiler.of(listOf(ManifestQuerySchemaSource(manifest))),
         )
         val gateway = DefaultQueryGateway(
-            WalkthroughOrders.TYPE,
+            QueryModelRef.Snapshot(WalkthroughOrders.TYPE),
             checkNotNull(storage.binding(WalkthroughOrders.TYPE)).backend,
-            catalog.provider(WalkthroughOrders.TYPE, QueryModel.SNAPSHOT),
+            catalog.provider(QueryModelRef.Snapshot(WalkthroughOrders.TYPE)),
             policies = listOf(
                 ScopeQueryPolicy(
                     TenantPolicy.CALLERS,

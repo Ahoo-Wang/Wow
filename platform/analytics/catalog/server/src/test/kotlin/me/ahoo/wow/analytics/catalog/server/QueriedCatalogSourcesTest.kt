@@ -28,7 +28,7 @@ import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.Snapshot
 import me.ahoo.wow.api.read.SnapshotQueries
 import me.ahoo.wow.query.read.QueryNotServedException
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import org.junit.jupiter.api.Test
 
 /** The sources the catalog holds, read from their snapshots as a job reading the whole model. */
@@ -62,7 +62,7 @@ class QueriedCatalogSourcesTest {
         val source = AnalyticsCatalogContract.Source.TYPE
         val api = mockk<NodeQueryApi> {
             every { trusted().unbounded().snapshots(SourceState::class.java) } throws
-                QueryNotServedException(source, QueryModel.SNAPSHOT)
+                QueryNotServedException(QueryModelRef.Snapshot(source))
         }
         QueriedCatalogSources { api }.present("ch", "db").assert().isEmpty()
     }

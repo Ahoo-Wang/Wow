@@ -53,8 +53,8 @@ import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.error.QueryDatasetUnavailableException
 import me.ahoo.wow.query.policy.AccessPolicies
 import me.ahoo.wow.query.policy.AccessQueryPolicy
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QueryValueType
@@ -139,7 +139,7 @@ class ClickHouseRemovedTableIntegrationTest {
         val datasets = QueryDatasets(listOf(dataset))
         val binding = checkNotNull(bindings.binding(dataset))
         val schema = QueryModelCompiler.of(datasets = datasets)
-            .compile(QuerySchemaContext(dataset.name, QueryModel.DATASET), binding.storage)
+            .compile(QuerySchemaContext(QueryModelRef.Dataset(dataset.name)), binding.storage)
             .schema()
         return binding.backend.countBounded(QueryAdmission.Trusted.count(CountQuery(MatchAllFilter, 100), schema)).count
     }

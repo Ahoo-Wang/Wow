@@ -25,7 +25,7 @@ import me.ahoo.wow.http.ops.QueryIndexDrop
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.index.QueryIndexDeclaration
 import me.ahoo.wow.query.index.QueryIndexPlan
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.store.QueryIndexReport
 import me.ahoo.wow.query.store.StoreQueryIndexes
@@ -215,7 +215,7 @@ class QueryIndexesLifecycle(
         val declarations = QueryIndexDeclaration.of(manifest, type.context, type.name) +
             QueryIndexDeclaration.accessOf(manifest, type.context, type.name)
         // Always plan snapshot declarations even when indexes == null so invalid @QueryIndex keys still refuse startup.
-        target(type, QueryModel.SNAPSHOT, route, declarations)
+        target(QueryModelRef.Snapshot(type), route, declarations)
     }
 
     private fun logTargets(): List<Target> = eventTypes.mapNotNull { type ->
@@ -224,19 +224,19 @@ class QueryIndexesLifecycle(
         if (route.queries.indexes == null || route.queries.binding(type) == null) return@mapNotNull null
         val declarations = QueryIndexDeclaration.accessOf(manifest, type.context, type.name) +
             QueryIndexDeclaration.BUILT_IN_ACCESS
-        target(type, QueryModel.EVENTS, route, declarations)
+        target(QueryModelRef.Events(type), route, declarations)
     }
 
     private fun target(
-        type: AggregateType,
-        model: QueryModel,
+        ref: QueryModelRef,
         route: StoreQueryRoute,
         declarations: List<QueryIndexDeclaration>,
     ): Target? {
+        val type = checkNotNull(ref.aggregate)
         val indexes = route.queries.indexes
         indexes?.prepare(type)
-        val plan = QueryIndexPlan.of(runBlocking { catalog.schema(type, model) }, declarations)
-        return indexes?.let { Target(type, model == QueryModel.EVENTS, it, plan, route) }
+        val plan = QueryIndexPlan.of(runBlocking { catalog.schema(ref) }, declarations)
+        return indexes?.let { Target(type, ref is QueryModelRef.Events, it, plan, route) }
     }
 
     /** Refuses the start when [validating], the plans `validate` checks, leave a planned index missing or invalid. */

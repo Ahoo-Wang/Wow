@@ -32,6 +32,7 @@ import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.error.QueryTimeoutException
 import me.ahoo.wow.query.policy.QueryEntryPolicy
 import me.ahoo.wow.query.schema.FixedQueryModelSchemaProvider
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.tck.QueryBackendSpec
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import org.junit.jupiter.api.Test
@@ -127,7 +128,7 @@ class InMemoryQueryBackendTest : QueryBackendSpec() {
             val policy =
                 QueryEntryPolicy(http = QueryBudget(QueryBudget.HTTP_LABEL, timeout = timeout.toKotlinDuration()))
             val gateway = DefaultQueryGateway(
-                type,
+                QueryModelRef.Snapshot(type),
                 fixture.backend,
                 FixedQueryModelSchemaProvider(fixture.schema),
                 entryPolicy = policy,
@@ -148,7 +149,7 @@ class InMemoryQueryBackendTest : QueryBackendSpec() {
             val binding = slow.binding(type)
             val policy = QueryEntryPolicy(inProcessTimeout = Duration.ofMillis(50).toKotlinDuration())
             val gateway = DefaultQueryGateway(
-                type,
+                QueryModelRef.Snapshot(type),
                 binding.backend,
                 FixedQueryModelSchemaProvider(fixture.schema),
                 entryPolicy = policy,

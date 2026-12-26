@@ -174,7 +174,7 @@ object DependencyRules {
         "backend.QueryBackend", "backend.QueryBindings", "backend.QueryBackendBinding", "events.UnpinnedEvents",
         "memory.InMemoryQueryStorage", "memory.InMemoryEventQueryStorage",
         // The schemas, indexes and datasets the host loads and reports at startup.
-        "schema.QuerySchemaCatalog", "schema.QueryModel", "schema.QueryModelSchema",
+        "schema.QuerySchemaCatalog", "schema.QueryModel", "schema.QueryModelRef", "schema.QueryModelSchema",
         "index.QueryIndexDeclaration", "index.QueryIndexPlan", "dataset.QueryDatasets", "dataset.QueryDatasetFiles", "dataset.QueryDataset",
         "dataset.QueryDatasetChange", "dataset.QueryDatasetListener", "dataset.DatasetQueryGateways",
         "dataset.QueryDatasetProvider", "dataset.QueryDatasetConfig",

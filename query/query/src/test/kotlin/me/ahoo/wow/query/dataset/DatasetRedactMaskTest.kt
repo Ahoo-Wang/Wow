@@ -16,7 +16,6 @@ package me.ahoo.wow.query.dataset
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.AggregationGroup
@@ -31,6 +30,7 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.annotation.SensitiveValue
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
@@ -65,7 +65,7 @@ import org.junit.jupiter.api.assertThrows
  * `PROTECTED_AGGREGATION` and `PROTECTED_COMPARISON`.
  */
 class DatasetRedactMaskTest {
-    private val payroll = AggregateType("hr", "payroll")
+    private val payroll = DatasetName.of("hr", "payroll")
 
     private fun payrollDataset(): QueryDataset = QueryDataset.parse(
         payroll,
@@ -196,7 +196,7 @@ class DatasetRedactMaskTest {
     }
 
     private fun compDataset(): QueryDataset = QueryDataset.parse(
-        AggregateType("hr", "comp"),
+        DatasetName.of("hr", "comp"),
         """
         {
           "title": "Compensation",
@@ -238,7 +238,7 @@ class DatasetRedactMaskTest {
             val engine = QueryEngine.Builder(Manifest())
                 .datasets(QueryDatasets(listOf(compDataset())), storage)
                 .build()
-            val gateway = engine.datasets[AggregateType("hr", "comp")]!!
+            val gateway = engine.datasets[DatasetName.of("hr", "comp")]!!
 
             val row = gateway.list(ListQuery(MatchAllFilter, limit = 10), QueryCaller.IN_PROCESS).toList().single()
             row["salary"].isNull.assert().isTrue()

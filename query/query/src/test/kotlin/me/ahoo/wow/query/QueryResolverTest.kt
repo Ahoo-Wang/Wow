@@ -75,6 +75,7 @@ import me.ahoo.wow.query.schema.PagingSupport
 import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelProfile
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryValueSchema
@@ -161,7 +162,10 @@ class QueryResolverTest {
     @Test
     fun `a policy restriction must still fit the model`() {
         val policy = QueryPolicy { _, _ -> EqualFilter(QueryField("state.name"), text) }
-        val admission = QueryAdmission(AggregateType("resolver", "order"), policies = listOf(policy))
+        val admission = QueryAdmission(
+            QueryModelRef.Snapshot(AggregateType("resolver", "order")),
+            policies = listOf(policy)
+        )
         lateinit var admitted: AdmittedQuery<CountQuery>
         runTest {
             admitted = admission.admit(
@@ -177,7 +181,10 @@ class QueryResolverTest {
         val unknown = QueryPolicy { _, _ -> EqualFilter(QueryField("state.unknown"), text) }
         val error = runCatching {
             runTest {
-                QueryAdmission(AggregateType("resolver", "order"), policies = listOf(unknown)).admit(
+                QueryAdmission(
+                    QueryModelRef.Snapshot(AggregateType("resolver", "order")),
+                    policies = listOf(unknown)
+                ).admit(
                     QueryOperation.COUNT,
                     CountQuery(EqualFilter(QueryField("state.name"), text)) as CountQuery,
                     QueryCaller.IN_PROCESS,
@@ -479,7 +486,7 @@ class QueryResolverTest {
         val policy = QueryPolicy { _, _ -> expression }
         lateinit var admitted: AdmittedQuery<CountQuery>
         runTest {
-            admitted = QueryAdmission(AggregateType("resolver", "order"), policies = listOf(policy)).admit(
+            admitted = QueryAdmission(QueryModelRef.Snapshot(AggregateType("resolver", "order")), policies = listOf(policy)).admit(
                 QueryOperation.COUNT,
                 CountQuery(MatchAllFilter) as CountQuery,
                 QueryCaller.IN_PROCESS,

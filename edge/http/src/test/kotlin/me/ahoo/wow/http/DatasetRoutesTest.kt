@@ -16,7 +16,6 @@ package me.ahoo.wow.http
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.Operator
@@ -48,8 +47,8 @@ import me.ahoo.wow.query.policy.QueryOwnership
 import me.ahoo.wow.query.policy.ReadAction
 import me.ahoo.wow.query.policy.ReadAuthorizer
 import me.ahoo.wow.query.policy.ScopeQueryPolicy
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.runtime.admission.CallContext
@@ -67,8 +66,8 @@ import java.util.concurrent.CopyOnWriteArrayList
 /** The dataset query routes (decision D145): `/wow/dataset` and `/wow/dataset/{context}/{dataset}/query`. */
 class DatasetRoutesTest {
     private val storage = InMemoryDatasetStorage()
-    private val sales = AggregateType(CONTEXT, "sales")
-    private val regions = AggregateType("platform", "regions")
+    private val sales = DatasetName.of(CONTEXT, "sales")
+    private val regions = DatasetName.of("platform", "regions")
     private val datasets = QueryDatasets(listOf(salesDataset(), regionsDataset()))
     private val node = datasetNode(datasets)
 
@@ -304,8 +303,8 @@ class DatasetRoutesTest {
         refused.body.has("fields").assert().isFalse()
         refused.body.has("limits").assert().isFalse()
         asked.assert().containsExactly(
-            "alice" to ReadAction.of(sales, QueryModel.DATASET, QueryType.DESCRIBE, QueryEntry.HTTP),
-            "bob" to ReadAction.of(sales, QueryModel.DATASET, QueryType.DESCRIBE, QueryEntry.HTTP),
+            "alice" to ReadAction.of(QueryModelRef.Dataset(sales), QueryType.DESCRIBE, QueryEntry.HTTP),
+            "bob" to ReadAction.of(QueryModelRef.Dataset(sales), QueryType.DESCRIBE, QueryEntry.HTTP),
         )
     }
 
@@ -371,7 +370,7 @@ class DatasetRoutesTest {
     @Test
     fun `a dataset that joins, changes or leaves should be served as it is then`() {
         val count = """{"kind":"count","filter":{"op":"match-all"}}"""
-        val more = AggregateType(CONTEXT, "more")
+        val more = DatasetName.of(CONTEXT, "more")
         val path = "/wow/dataset/shop/more/query"
         val tenant = mapOf(WowHeaders.SCOPE to "tenant=\"acme\", owner=?0, space=?0", "X-Admin" to "yes")
         node.query(count, path = path, headers = tenant).status.assert().isEqualTo(404)

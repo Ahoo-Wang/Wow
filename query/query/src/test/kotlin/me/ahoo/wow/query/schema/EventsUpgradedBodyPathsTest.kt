@@ -77,7 +77,7 @@ class EventsUpgradedBodyPathsTest {
         )
         val storage = InMemoryEventQueryStorage({ emptyList() }).binding(type).storage.let(stored)
         QueryModelCompiler.of(events = EventsQuerySchemas(manifest))
-            .compile(QuerySchemaContext(type, QueryModel.EVENTS), storage).schema()
+            .compile(QuerySchemaContext(QueryModelRef.Events(type)), storage).schema()
     }
 
     private val priced = schema(

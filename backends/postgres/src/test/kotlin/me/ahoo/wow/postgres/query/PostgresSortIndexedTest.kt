@@ -27,8 +27,8 @@ import me.ahoo.wow.postgres.snapshot.PostgresSnapshotTables
 import me.ahoo.wow.query.schema.DefaultQueryModelSchemaProvider
 import me.ahoo.wow.query.schema.EventsQuerySchemas
 import me.ahoo.wow.query.schema.ManifestQuerySchemaSource
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import org.junit.jupiter.api.Test
@@ -72,7 +72,7 @@ class PostgresSortIndexedTest {
     private val snapshot: QueryModelSchema by lazy {
         runBlocking {
             DefaultQueryModelSchemaProvider(
-                QuerySchemaContext(type, QueryModel.SNAPSHOT),
+                QuerySchemaContext(QueryModelRef.Snapshot(type)),
                 listOf(ManifestQuerySchemaSource(manifest)),
                 PostgresSnapshotStorageAdapter,
             ).schema()
@@ -82,7 +82,7 @@ class PostgresSortIndexedTest {
     private val events: QueryModelSchema by lazy {
         runBlocking {
             QueryModelCompiler.of(events = EventsQuerySchemas(manifest))
-                .compile(QuerySchemaContext(type, QueryModel.EVENTS), PostgresEventStorageAdapter)
+                .compile(QuerySchemaContext(QueryModelRef.Events(type)), PostgresEventStorageAdapter)
                 .schema()
         }
     }

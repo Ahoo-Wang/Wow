@@ -16,7 +16,6 @@ package me.ahoo.wow.query.resolve
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.IdFilter
@@ -24,6 +23,7 @@ import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.MatchNoneFilter
 import me.ahoo.wow.api.query.TenantIdFilter
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.QueryBackendStorages
@@ -34,8 +34,8 @@ import me.ahoo.wow.query.memory.InMemoryDatasetStorage
 import me.ahoo.wow.query.policy.OwnerRestrictions
 import me.ahoo.wow.query.policy.QueryOwnership
 import me.ahoo.wow.query.policy.ScopeQueryPolicy
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryValueType
@@ -60,7 +60,7 @@ class SystemOperandsTest {
     fun `canonical integer tenant preserves pinnedTenant while non-canonical tenant fails closed through gateway`() =
         runTest {
             val storage = InMemoryDatasetStorage()
-            val name = AggregateType("shop", "int_tenant_orders")
+            val name = DatasetName.of("shop", "int_tenant_orders")
             val binding = storage.put(
                 name.name,
                 listOf(
@@ -81,7 +81,7 @@ class SystemOperandsTest {
                 compiler = QueryModelCompiler.of(datasets = datasets),
                 datasets = datasets,
             )
-            val schema = catalog.schema(dataset.name, QueryModel.DATASET)
+            val schema = catalog.schema(QueryModelRef.Dataset(dataset.name))
 
             val canonical = QueryAdmission.Trusted.list(ListQuery(TenantIdFilter("42")), schema)
             canonical.pinnedTenant.assert().isEqualTo("42")
@@ -118,7 +118,7 @@ class SystemOperandsTest {
     @Test
     fun `protected integer tenant still refuses explicit tenant filter before integer coercion`() = runTest {
         val storage = InMemoryDatasetStorage()
-        val name = AggregateType("shop", "protected_int_tenant")
+        val name = DatasetName.of("shop", "protected_int_tenant")
         val binding = storage.put(
             name.name,
             listOf(WowJson.mapper.readTree("""{"id":1,"tenant_id":42}""") as ObjectNode),
@@ -141,7 +141,7 @@ class SystemOperandsTest {
             compiler = QueryModelCompiler.of(datasets = datasets),
             datasets = datasets,
         )
-        val schema = catalog.schema(dataset.name, QueryModel.DATASET)
+        val schema = catalog.schema(QueryModelRef.Dataset(dataset.name))
         // Protection check runs before integer coercion, so even non-canonical "042" is refused as protected.
         assertThrows<QuerySchemaValidationException> {
             QueryAdmission.Trusted.list(ListQuery(TenantIdFilter("042")), schema)
@@ -172,7 +172,7 @@ class SystemOperandsTest {
 
         // In-memory DatasetSchemaBinding refuses array scope keys cleanly.
         val storage = InMemoryDatasetStorage()
-        val arrayDataset = QueryDataset.of(AggregateType("shop", "array_scope")) {
+        val arrayDataset = QueryDataset.of(DatasetName.of("shop", "array_scope")) {
             tenant("tenant_id")
             identity("id")
             storage(storage.put("array_scope", emptyList()))
@@ -186,7 +186,7 @@ class SystemOperandsTest {
             datasets = datasets,
         )
         assertThrows<QuerySchemaValidationException> {
-            catalog.schema(arrayDataset.name, QueryModel.DATASET)
+            catalog.schema(QueryModelRef.Dataset(arrayDataset.name))
         }
     }
 }

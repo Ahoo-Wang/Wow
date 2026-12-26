@@ -48,8 +48,8 @@ class ManifestQuerySchemaSource(
     private val declarations = ConcurrentHashMap<AggregateType, List<QuerySchemaDeclaration>>()
 
     override suspend fun load(context: QuerySchemaContext): List<QuerySchemaDeclaration> {
-        if (context.model != QueryModel.SNAPSHOT) return emptyList()
-        return declarations.computeIfAbsent(context.aggregateType, ::declare)
+        val snapshot = context.ref as? QueryModelRef.Snapshot ?: return emptyList()
+        return declarations.computeIfAbsent(snapshot.type, ::declare)
     }
 
     /**

@@ -19,7 +19,6 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.access.AccessAttribute
 import me.ahoo.wow.api.access.AccessOperator
 import me.ahoo.wow.api.access.AccessPredicate
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AggregationFunction
@@ -32,6 +31,7 @@ import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.postgres.PostgresFixture
@@ -93,7 +93,7 @@ class PostgresDatasetPolicyIntegrationTest {
     private fun bindings(): PostgresDatasetBindings =
         PostgresDatasetBindings(PostgresFixture.dataSource, PostgresDatasetOptions(schema = schema))
 
-    private fun dataset(): QueryDataset = QueryDataset.of(AggregateType("analytics", "orders_policy")) {
+    private fun dataset(): QueryDataset = QueryDataset.of(DatasetName.of("analytics", "orders_policy")) {
         tenant("tenant_id")
         identity("order_id")
         lineage(QueryDatasetLineage.NONE)

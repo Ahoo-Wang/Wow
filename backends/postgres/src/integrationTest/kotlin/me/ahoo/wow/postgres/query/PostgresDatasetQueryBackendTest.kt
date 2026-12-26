@@ -19,7 +19,6 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.CursorQuery
 import me.ahoo.wow.api.query.EqualFilter
@@ -36,6 +35,7 @@ import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.TotalMode
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.postgres.PostgresFixture
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.QueryBackendStorages
@@ -47,8 +47,8 @@ import me.ahoo.wow.query.backend.paged
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.error.QueryRequestException
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QuerySchemaUnavailableException
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
@@ -173,7 +173,7 @@ class PostgresDatasetQueryBackendTest : DatasetQueryBackendSpec() {
                 )
             }
         }
-        val dataset = QueryDataset.of(AggregateType(CONTEXT, viewName)) {
+        val dataset = QueryDataset.of(DatasetName.of(CONTEXT, viewName)) {
             tenant("tenant_id")
             identity("id")
             storage(WowJson.mapper.createObjectNode().put("table", "$schema.$viewName"))
@@ -182,7 +182,7 @@ class PostgresDatasetQueryBackendTest : DatasetQueryBackendSpec() {
         }
         val datasets = QueryDatasets(listOf(dataset))
         val pgBindings = localBindings()
-        val viewSchema = localCatalog(datasets, pgBindings).schema(dataset.name, QueryModel.DATASET)
+        val viewSchema = localCatalog(datasets, pgBindings).schema(QueryModelRef.Dataset(dataset.name))
         val backend = checkNotNull(pgBindings.binding(dataset)).backend
         backend.list(QueryAdmission.Trusted.list(ListQuery(MatchAllFilter), viewSchema)).toList()
             .assert().hasSize(5)
@@ -191,7 +191,7 @@ class PostgresDatasetQueryBackendTest : DatasetQueryBackendSpec() {
     @Test
     fun `missing tables and incompatible column types fail closed during schema resolution`(): Unit = runBlocking {
         ensureSchema()
-        val missing = QueryDataset.of(AggregateType(CONTEXT, "does_not_exist")) {
+        val missing = QueryDataset.of(DatasetName.of(CONTEXT, "does_not_exist")) {
             tenant("tenant_id")
             identity("id")
             storage(WowJson.mapper.createObjectNode().put("table", "$schema.does_not_exist"))
@@ -199,10 +199,10 @@ class PostgresDatasetQueryBackendTest : DatasetQueryBackendSpec() {
             field("tenant_id") { types(QueryValueType.STRING) }
         }
         assertThrows<QuerySchemaUnavailableException> {
-            localCatalog(QueryDatasets(listOf(missing))).schema(missing.name, QueryModel.DATASET)
+            localCatalog(QueryDatasets(listOf(missing))).schema(QueryModelRef.Dataset(missing.name))
         }
 
-        val wrongType = QueryDataset.of(AggregateType(CONTEXT, "orders_wrong_type")) {
+        val wrongType = QueryDataset.of(DatasetName.of(CONTEXT, "orders_wrong_type")) {
             tenant("tenant_id")
             identity("id")
             storage(WowJson.mapper.createObjectNode().put("table", "$schema.orders"))
@@ -211,7 +211,7 @@ class PostgresDatasetQueryBackendTest : DatasetQueryBackendSpec() {
             field("city") { types(QueryValueType.INTEGER) }
         }
         assertThrows<QuerySchemaValidationException> {
-            localCatalog(QueryDatasets(listOf(wrongType))).schema(wrongType.name, QueryModel.DATASET)
+            localCatalog(QueryDatasets(listOf(wrongType))).schema(QueryModelRef.Dataset(wrongType.name))
         }
     }
 
@@ -228,7 +228,7 @@ class PostgresDatasetQueryBackendTest : DatasetQueryBackendSpec() {
             compiler = QueryModelCompiler.of(datasets = datasets),
             datasets = datasets,
         )
-        val boundedSchema = boundedCatalog.schema(orders.dataset.name, QueryModel.DATASET)
+        val boundedSchema = boundedCatalog.schema(QueryModelRef.Dataset(orders.dataset.name))
         val backend = checkNotNull(bounded.binding(orders.dataset)).backend
         val error = runCatching {
             backend.paged(
@@ -255,7 +255,7 @@ class PostgresDatasetQueryBackendTest : DatasetQueryBackendSpec() {
                     )
                 }
             }
-            val dataset = QueryDataset.of(AggregateType(CONTEXT, slowView)) {
+            val dataset = QueryDataset.of(DatasetName.of(CONTEXT, slowView)) {
                 tenant("tenant_id")
                 identity("id")
                 storage(WowJson.mapper.createObjectNode().put("table", "$schema.$slowView"))
@@ -264,7 +264,7 @@ class PostgresDatasetQueryBackendTest : DatasetQueryBackendSpec() {
             }
             val datasets = QueryDatasets(listOf(dataset))
             val pgBindings = localBindings()
-            val slowSchema = localCatalog(datasets, pgBindings).schema(dataset.name, QueryModel.DATASET)
+            val slowSchema = localCatalog(datasets, pgBindings).schema(QueryModelRef.Dataset(dataset.name))
             val backend = checkNotNull(pgBindings.binding(dataset)).backend
 
             val timedOut = QueryAdmission.Trusted.count(CountQuery(MatchAllFilter), slowSchema)
@@ -372,7 +372,7 @@ class PostgresDatasetQueryBackendTest : DatasetQueryBackendSpec() {
                 st.execute("INSERT INTO $qualified VALUES ('r1', 't1', 'ok')")
             }
         }
-        val dataset = QueryDataset.of(AggregateType(CONTEXT, tableName)) {
+        val dataset = QueryDataset.of(DatasetName.of(CONTEXT, tableName)) {
             tenant("tenant_id")
             identity("id")
             storage(WowJson.mapper.createObjectNode().put("table", "$schema.$tableName"))
@@ -385,7 +385,7 @@ class PostgresDatasetQueryBackendTest : DatasetQueryBackendSpec() {
         val binding = checkNotNull(pgBindings.binding(dataset))
         val adapter = binding.storage
         val backend = binding.backend
-        val initialSchema = localCatalog(datasets, pgBindings).schema(dataset.name, QueryModel.DATASET)
+        val initialSchema = localCatalog(datasets, pgBindings).schema(QueryModelRef.Dataset(dataset.name))
         backend.countBounded(QueryAdmission.Trusted.count(CountQuery(MatchAllFilter), initialSchema))
             .count.assert().isEqualTo(1L)
 

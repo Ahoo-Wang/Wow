@@ -39,6 +39,7 @@ import me.ahoo.wow.query.observe.QueryObserver
 import me.ahoo.wow.query.policy.QueryEntryPolicy
 import me.ahoo.wow.query.policy.QueryPolicy
 import me.ahoo.wow.query.schema.FixedQueryModelSchemaProvider
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchemaProvider
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.node.ObjectNode
@@ -54,7 +55,7 @@ internal object QueryGatewayFixtures {
     }
 
     fun errorObserver(record: (Throwable) -> Unit) = object : QueryObserver {
-        override fun onError(aggregateType: AggregateType, queryType: QueryType, error: Throwable) = record(error)
+        override fun onError(ref: QueryModelRef, queryType: QueryType, error: Throwable) = record(error)
     }
 
     fun gateway(
@@ -64,7 +65,7 @@ internal object QueryGatewayFixtures {
         policies: List<QueryPolicy> = emptyList(),
         observer: QueryObserver = QueryObserver.NONE,
         entryPolicy: QueryEntryPolicy = QueryEntryPolicy.DEFAULT,
-    ) = DefaultQueryGateway(AGGREGATE, backend, provider, filters, policies, observer, entryPolicy)
+    ) = DefaultQueryGateway(AGGREGATE_REF, backend, provider, filters, policies, observer, entryPolicy)
 
     /**
      * Answers a page with [row] (a keyset page with one row per position asked for), streams [rows], counts
@@ -77,7 +78,7 @@ internal object QueryGatewayFixtures {
         private val matches: Long = 0,
         private val groups: () -> Flow<ObjectNode> = { emptyFlow() },
     ) : QueryBackend {
-        override val aggregateType: AggregateType = AGGREGATE
+        override val ref: QueryModelRef = AGGREGATE_REF
         override val cursorPositions: CursorPositionCodec = CursorPositionCodec.JSON
         val admitted = CopyOnWriteArrayList<AdmittedQuery<*>>()
         val windows = CopyOnWriteArrayList<PageWindow>()
@@ -114,6 +115,7 @@ internal object QueryGatewayFixtures {
     }
 
     val AGGREGATE = AggregateType("context", "aggregate")
+    val AGGREGATE_REF = QueryModelRef.Snapshot(AGGREGATE)
     val SCHEMA = gatewaySchema()
 
     fun snapshotNode(): ObjectNode = WowJson.mapper.readTree(

@@ -83,7 +83,7 @@ class DatasetPublicationWatcher(
 
     private val applied = HashMap<DatasetName, AppliedPublication>()
     private val refusedVersions = HashMap<DatasetName, Pair<Int, String>>()
-    private val files: Set<DatasetName> = datasets.all.map { it.datasetName }.toSet()
+    private val files: Set<DatasetName> = datasets.all.map { it.name }.toSet()
 
     /** The [files] whose publication gives way to them, each said once while it does, not at every read. */
     private val shadowing = HashSet<DatasetName>()

@@ -32,7 +32,7 @@ import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.policy.AccessFilters
 import me.ahoo.wow.query.schema.BeanQuerySchemaSource
 import me.ahoo.wow.query.schema.DefaultQueryModelSchemaProvider
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QuerySchemaRegistration
 import me.ahoo.wow.query.tck.AccessFilterSpec
@@ -112,7 +112,7 @@ class PostgresAccessFilterTest : AccessFilterSpec() {
             "not exists" to NotExistsFilter(fieldOf("org")),
         )
         val binding = binding(type)
-        val context = QuerySchemaContext(type, QueryModel.SNAPSHOT)
+        val context = QuerySchemaContext(QueryModelRef.Snapshot(type))
         val schema = DefaultQueryModelSchemaProvider(
             context,
             listOf(BeanQuerySchemaSource(listOf(QuerySchemaRegistration(context, declaration())))),

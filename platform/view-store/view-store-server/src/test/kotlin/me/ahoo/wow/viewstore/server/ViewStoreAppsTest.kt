@@ -24,15 +24,14 @@ import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.policy.ReadAction
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.spi.auth.Authorization
 import org.junit.jupiter.api.Test
 
 /** A read of the view store needs an application; which application's it reads is the access policies'. */
 class ViewStoreAppsTest {
     private val read = ReadAction.of(
-        AggregateType("view-store", "view"),
-        QueryModel.SNAPSHOT,
+        QueryModelRef.Snapshot(AggregateType("view-store", "view")),
         QueryType.LIST,
         QueryEntry.HTTP
     )

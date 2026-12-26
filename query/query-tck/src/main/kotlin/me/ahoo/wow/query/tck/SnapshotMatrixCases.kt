@@ -65,6 +65,7 @@ import me.ahoo.wow.query.backend.cursor
 import me.ahoo.wow.query.policy.QueryEntryPolicy
 import me.ahoo.wow.query.schema.FixedQueryModelSchemaProvider
 import me.ahoo.wow.query.schema.QueryCapability
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.tck.SnapshotAggregationCases.Companion.EXACT_PLAIN_AGGREGATE
 import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.json.query.SnapshotFields
@@ -714,7 +715,7 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotHavingOperan
         { gateway.list(query, HTTP).toList().map { it.id() } }
 
     private fun gateway(fixture: Fixture, budget: QueryBudget) = DefaultQueryGateway(
-        type,
+        QueryModelRef.Snapshot(type),
         fixture.backend,
         FixedQueryModelSchemaProvider(fixture.schema),
         entryPolicy = QueryEntryPolicy(http = budget),

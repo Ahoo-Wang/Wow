@@ -39,7 +39,7 @@ import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.policy.AccessPolicies
 import me.ahoo.wow.query.policy.ReadAction
 import me.ahoo.wow.query.policy.ReadAuthorizer
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.spi.access.AccessPredicateJson
 import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.json.WowJson
@@ -166,8 +166,7 @@ private class AccessResolveHandler(
             return deniedResult(item.aggregate, FrameworkCodes.AUTH_FORBIDDEN, 0)
         }
         val readAction = ReadAction.of(
-            type = item.aggregate,
-            model = QueryModel.SNAPSHOT,
+            ref = QueryModelRef.Snapshot(item.aggregate),
             operation = item.queryType,
             entry = QueryEntry.HTTP,
             vouched = false,

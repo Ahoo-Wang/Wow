@@ -18,8 +18,8 @@ import me.ahoo.wow.query.backend.QueryBackendStorages
 import me.ahoo.wow.query.backend.QueryBindings
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 
@@ -33,5 +33,5 @@ class DatasetTarget(val dataset: QueryDataset, factory: QueryBindings<QueryDatas
     )
     val backend: QueryBackend = checkNotNull(factory.binding(dataset)).backend
 
-    suspend fun schema(): QueryModelSchema = catalog.schema(dataset.name, QueryModel.DATASET)
+    suspend fun schema(): QueryModelSchema = catalog.schema(QueryModelRef.Dataset(dataset.name))
 }

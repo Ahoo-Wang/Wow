@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.query.schema
 
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
@@ -43,12 +42,15 @@ sealed interface DeclarationValue<out T> {
     }
 }
 
-/** The read model of one aggregate type a schema is compiled for. */
+/** The read model a schema is compiled for. */
 @InternalWowApi
 data class QuerySchemaContext(
-    val aggregateType: AggregateType,
-    val model: QueryModel,
-)
+    val ref: QueryModelRef,
+) {
+    /** The read model (`snapshot`, `events`, or `dataset`). */
+    val model: QueryModel
+        get() = ref.model
+}
 
 /** A [declaration] of [context]'s model, as [querySchemaRegistration] builds it. */
 @InternalWowApi

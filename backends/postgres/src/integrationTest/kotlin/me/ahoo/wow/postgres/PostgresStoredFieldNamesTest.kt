@@ -37,7 +37,7 @@ import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.index.QueryIndexDeclaration
 import me.ahoo.wow.query.index.QueryIndexPlan
 import me.ahoo.wow.query.schema.DefaultQueryModelSchemaProvider
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.AppendOutcome
@@ -98,7 +98,7 @@ class PostgresStoredFieldNamesTest {
 
         val binding = checkNotNull(PostgresSnapshotQueryStorage(PostgresFixture.dataSource, context).binding(type))
         val schema = DefaultQueryModelSchemaProvider(
-            QuerySchemaContext(type, QueryModel.SNAPSHOT),
+            QuerySchemaContext(QueryModelRef.Snapshot(type)),
             emptyList(),
             binding.storage,
         ).schema()

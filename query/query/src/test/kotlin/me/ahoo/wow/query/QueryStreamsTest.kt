@@ -55,6 +55,7 @@ import me.ahoo.wow.query.policy.ReadDeniedException
 import me.ahoo.wow.query.schema.FixedQueryModelSchemaProvider
 import me.ahoo.wow.query.schema.ManifestFixtures
 import me.ahoo.wow.query.schema.PagingSupport
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QueryModelSchemaProvider
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
@@ -91,7 +92,7 @@ class QueryStreamsTest {
 
     private suspend fun gateway(backend: QueryBackend = this.backend, schema: QueryModelSchema? = null) =
         DefaultQueryGateway(
-            ManifestFixtures.ORDER,
+            QueryModelRef.Snapshot(ManifestFixtures.ORDER),
             backend,
             FixedQueryModelSchemaProvider(schema ?: ManifestFixtures.orderSchema()),
         )
@@ -135,7 +136,7 @@ class QueryStreamsTest {
     fun `a stream reads at most its own limit, and no budget caps it`(): Unit = runTest {
         (1..5).forEach { save("o-$it", it) }
         val gateway = DefaultQueryGateway(
-            ManifestFixtures.ORDER,
+            QueryModelRef.Snapshot(ManifestFixtures.ORDER),
             backend,
             FixedQueryModelSchemaProvider(ManifestFixtures.orderSchema()),
             entryPolicy = QueryEntryPolicy(http = QueryBudget("HTTP", maxListSize = 2, maxPageSize = 1)),
@@ -284,7 +285,7 @@ class QueryStreamsTest {
                 }
             }
             val refused = DefaultQueryGateway(
-                ManifestFixtures.ORDER,
+                QueryModelRef.Snapshot(ManifestFixtures.ORDER),
                 backend,
                 countingSchema,
                 authorizer = ReadAuthorizer { _, _ -> Authorization.Denied.of("Not allowed.") },

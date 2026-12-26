@@ -27,7 +27,7 @@ import me.ahoo.wow.query.observe.QueryObserver
 import me.ahoo.wow.query.policy.QueryEntryPolicy
 import me.ahoo.wow.query.policy.QueryPolicy
 import me.ahoo.wow.query.policy.ReadAuthorizer
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchemaProvider
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.json.WowJson
@@ -87,7 +87,7 @@ object EventQueryGateways {
     ): QueryGateway {
         val refuses = unpinned == UnpinnedEvents.REFUSE
         return DefaultQueryGateway(
-            aggregateType = aggregateType,
+            ref = QueryModelRef.Events(aggregateType),
             backend = backend,
             schemaProvider = schemaProvider,
             filters = filters,
@@ -97,7 +97,6 @@ object EventQueryGateways {
             counts = counts,
             records = EventStreamRecords.reader(aggregateType, masks, reading),
             constraints = listOfNotNull(UnpinnedEventsPolicy.CONSTRAINT.takeIf { refuses }),
-            model = QueryModel.EVENTS,
             authorizer = authorizer,
             freshness = freshness,
         )

@@ -337,10 +337,10 @@ class DatasetCatalogSubscriberTest {
             object : me.ahoo.wow.query.dataset.QueryDatasetListener {
                 override fun validate(change: me.ahoo.wow.query.dataset.QueryDatasetChange) {
                     check(
-                        change.dataset.datasetName != DatasetName.of("shop", "orders")
+                        change.dataset.name != DatasetName.of("shop", "orders")
                     ) { "shop.orders is no aggregate of this node." }
                     require(
-                        change.dataset.datasetName != DatasetName.of("shop", "lines")
+                        change.dataset.name != DatasetName.of("shop", "lines")
                     ) { "shop.lines takes an aggregate's name." }
                 }
 

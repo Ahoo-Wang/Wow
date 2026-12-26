@@ -31,8 +31,8 @@ import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.dataset.AggregateLogPresence
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.schema.Temporal
@@ -84,7 +84,7 @@ class ClickHouseColdStartProvisionalIntegrationTest {
             val datasets = QueryDatasets(listOf(dataset))
             val binding = checkNotNull(bindings.binding(dataset))
             suspend fun compile() = QueryModelCompiler.of(datasets = datasets)
-                .compile(QuerySchemaContext(dataset.name, QueryModel.DATASET), binding.storage)
+                .compile(QuerySchemaContext(QueryModelRef.Dataset(dataset.name)), binding.storage)
                 .schema()
 
             val provisional = compile()
@@ -124,7 +124,7 @@ class ClickHouseColdStartProvisionalIntegrationTest {
             val datasets = QueryDatasets(listOf(dataset))
             val binding = checkNotNull(bindings.binding(dataset))
             suspend fun compile() = QueryModelCompiler.of(datasets = datasets)
-                .compile(QuerySchemaContext(dataset.name, QueryModel.DATASET), binding.storage)
+                .compile(QuerySchemaContext(QueryModelRef.Dataset(dataset.name)), binding.storage)
                 .schema()
 
             val provisional = compile()

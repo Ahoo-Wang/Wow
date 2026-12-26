@@ -21,6 +21,7 @@ import me.ahoo.wow.postgres.PostgresTimeouts
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotTables
 import me.ahoo.wow.query.backend.CachedQueryBindings
 import me.ahoo.wow.query.backend.QueryBackendBinding
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.store.QueryIndexReport
 import me.ahoo.wow.spi.VirtualThreads
 import javax.sql.DataSource
@@ -60,7 +61,13 @@ class PostgresSnapshotQueryStorage @JvmOverloads constructor(
         require(key.context == context) { "$key is not in context $context." }
         val tables = PostgresSnapshotTables(context, key.name)
         return QueryBackendBinding(
-            PostgresQueryBackend(key, dataSource, tables.snapshot, options, dispatcher) { missed(key) },
+            PostgresQueryBackend(
+                QueryModelRef.Snapshot(key),
+                dataSource,
+                tables.snapshot,
+                options,
+                dispatcher
+            ) { missed(key) },
             PostgresQuerySchemaAdapter(schemaSource, tables, dispatcher, operationTimeout),
         )
     }

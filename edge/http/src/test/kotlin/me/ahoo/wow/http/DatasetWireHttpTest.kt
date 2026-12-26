@@ -14,9 +14,9 @@
 package me.ahoo.wow.http
 
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.http.query.HttpQueries
 import me.ahoo.wow.query.backend.QueryBackendStorages
@@ -45,9 +45,9 @@ import org.springframework.http.HttpHeaders
  * - `GET /wow/dataset/{context}/{dataset}/query` `ETag`/304, top-level `metrics`/`access`, 403-before-409.
  */
 class DatasetWireHttpTest {
-    private val ordersName = AggregateType(CONTEXT, "orders")
-    private val plainName = AggregateType(CONTEXT, "plain")
-    private val staleName = AggregateType(CONTEXT, "stale")
+    private val ordersName = DatasetName.of(CONTEXT, "orders")
+    private val plainName = DatasetName.of(CONTEXT, "plain")
+    private val staleName = DatasetName.of(CONTEXT, "stale")
 
     private fun ordersDataset(storage: InMemoryDatasetStorage): QueryDataset = QueryDataset.of(ordersName) {
         tenant("tenant_id")

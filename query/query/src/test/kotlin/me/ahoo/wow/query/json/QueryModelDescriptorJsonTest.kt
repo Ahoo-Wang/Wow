@@ -25,6 +25,7 @@ import me.ahoo.wow.query.schema.FixedQueryModelSchemaProvider
 import me.ahoo.wow.query.schema.ManifestFixtures
 import me.ahoo.wow.query.schema.NumericFormat
 import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySemanticType
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.schema.Reference
@@ -111,7 +112,7 @@ class QueryModelDescriptorJsonTest {
         runTest {
             val schema = ManifestFixtures.orderSchema()
             val gateway = DefaultQueryGateway(
-                ManifestFixtures.ORDER,
+                QueryModelRef.Snapshot(ManifestFixtures.ORDER),
                 InMemoryQueryStorage().binding(ManifestFixtures.ORDER).backend,
                 FixedQueryModelSchemaProvider(schema),
             )

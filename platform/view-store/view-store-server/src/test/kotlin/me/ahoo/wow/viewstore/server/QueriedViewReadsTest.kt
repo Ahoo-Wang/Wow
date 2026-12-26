@@ -24,7 +24,7 @@ import me.ahoo.wow.api.query.SpaceIdFilter
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.RowQueries
 import me.ahoo.wow.query.read.QueryNotServedException
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.viewstore.api.ViewAudience
 import me.ahoo.wow.viewstore.api.ViewKind
@@ -89,7 +89,7 @@ class QueriedViewReadsTest {
             .assert().isEmpty()
 
         val unserved = mockk<NodeQueryApi> {
-            every { trusted().snapshots(view) } throws QueryNotServedException(view, QueryModel.SNAPSHOT)
+            every { trusted().snapshots(view) } throws QueryNotServedException(QueryModelRef.Snapshot(view))
         }
         QueriedViewReads(systemViews) { unserved }
             .savedViews("t1", "console", "v1", setOf("alice"), spaceId = "space-a")

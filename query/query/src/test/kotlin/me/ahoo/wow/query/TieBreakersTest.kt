@@ -14,7 +14,6 @@
 package me.ahoo.wow.query
 
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.CountQuery
@@ -27,6 +26,7 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.TenantIdFilter
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.dataset.QueryDataset
@@ -51,7 +51,7 @@ class TieBreakersTest {
         )
 
     private fun dataset(block: QueryDatasetBuilder.() -> Unit): QueryModelSchema {
-        val dataset = QueryDataset.of(AggregateType("shop", "sales")) {
+        val dataset = QueryDataset.of(DatasetName.of("shop", "sales")) {
             block()
             listOf("tenant", "id", "city").forEach { field(it) { types(QueryValueType.STRING) } }
         }
@@ -94,7 +94,7 @@ class TieBreakersTest {
     @Test
     fun `the tie-breakers are no part of the caller's sort, so the longest sort is admitted and ends with the key`() {
         val fields = (1..Sort.MAX_FIELDS).map { "f$it" }
-        val dataset = QueryDataset.of(AggregateType("shop", "wide")) {
+        val dataset = QueryDataset.of(DatasetName.of("shop", "wide")) {
             tenant("tenant")
             identity("id")
             (fields + listOf("tenant", "id")).forEach {

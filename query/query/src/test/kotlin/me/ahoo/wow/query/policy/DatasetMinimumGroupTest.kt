@@ -16,7 +16,6 @@ package me.ahoo.wow.query.policy
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.AggregationDateUnit
 import me.ahoo.wow.api.query.AggregationExpression
@@ -42,6 +41,7 @@ import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.WindowFunction
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
@@ -66,7 +66,7 @@ import tools.jackson.databind.node.ObjectNode
 
 /** What a policy's minimum group count hides is in no row that is left. */
 class DatasetMinimumGroupTest {
-    private val name = AggregateType("sales", "daily")
+    private val name = DatasetName.of("sales", "daily")
     private val day = AggregationGroup.DateHistogram(QueryField("placed_at"), "day", AggregationDateUnit.DAY)
     private val amount = AggregationMetric.Numeric(
         AggregationFunction.SUM,

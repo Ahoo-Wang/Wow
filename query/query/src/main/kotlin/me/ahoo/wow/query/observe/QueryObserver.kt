@@ -14,12 +14,11 @@
 package me.ahoo.wow.query.observe
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.backend.single
 import me.ahoo.wow.query.filter.QueryType
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.observation.Observation
 import me.ahoo.wow.spi.observation.ObservedOutcome
@@ -33,16 +32,16 @@ import kotlin.coroutines.cancellation.CancellationException
  * is audited whatever the observers: its audit is logged at INFO
  * ([QueryAudit.CROSS_TENANT_LOGGER]).
  *
- * [start] observes the query of a [QueryModel] as a stage of work: its span and its time, from its admission to its
+ * [start] observes the query of a [QueryModelRef] as a stage of work: its span and its time, from its admission to its
  * end; the gateway ends the [Observation] it returns once the query ends, telling it the failure it ended with.
  */
 @WowSpi
 interface QueryObserver {
-    fun start(aggregateType: AggregateType, queryType: QueryType, model: QueryModel): Observation = Observation.NONE
+    fun start(ref: QueryModelRef, queryType: QueryType): Observation = Observation.NONE
 
-    fun onComplete(aggregateType: AggregateType, queryType: QueryType) = Unit
-    fun onError(aggregateType: AggregateType, queryType: QueryType, error: Throwable) = Unit
-    fun onCancel(aggregateType: AggregateType, queryType: QueryType) = Unit
+    fun onComplete(ref: QueryModelRef, queryType: QueryType) = Unit
+    fun onError(ref: QueryModelRef, queryType: QueryType, error: Throwable) = Unit
+    fun onCancel(ref: QueryModelRef, queryType: QueryType) = Unit
 
     /** Whether this observer wants [onAudit]; the gateway builds audits only when one is wanted or must be logged. */
     val audits: Boolean
@@ -69,8 +68,8 @@ interface QueryObserver {
 private class CompositeQueryObserver(private val observers: List<QueryObserver>) : QueryObserver {
     override val audits: Boolean = observers.any { it.audits }
 
-    override fun start(aggregateType: AggregateType, queryType: QueryType, model: QueryModel): Observation {
-        val started = observers.map { it.started(aggregateType, queryType, model) }.filter { it !== Observation.NONE }
+    override fun start(ref: QueryModelRef, queryType: QueryType): Observation {
+        val started = observers.map { it.started(ref, queryType) }.filter { it !== Observation.NONE }
         return when (started.size) {
             0 -> Observation.NONE
             1 -> started.single()
@@ -78,14 +77,14 @@ private class CompositeQueryObserver(private val observers: List<QueryObserver>)
         }
     }
 
-    override fun onComplete(aggregateType: AggregateType, queryType: QueryType) =
-        observers.forEach { it.isolated { onComplete(aggregateType, queryType) } }
+    override fun onComplete(ref: QueryModelRef, queryType: QueryType) =
+        observers.forEach { it.isolated { onComplete(ref, queryType) } }
 
-    override fun onError(aggregateType: AggregateType, queryType: QueryType, error: Throwable) =
-        observers.forEach { it.isolated { onError(aggregateType, queryType, error) } }
+    override fun onError(ref: QueryModelRef, queryType: QueryType, error: Throwable) =
+        observers.forEach { it.isolated { onError(ref, queryType, error) } }
 
-    override fun onCancel(aggregateType: AggregateType, queryType: QueryType) =
-        observers.forEach { it.isolated { onCancel(aggregateType, queryType) } }
+    override fun onCancel(ref: QueryModelRef, queryType: QueryType) =
+        observers.forEach { it.isolated { onCancel(ref, queryType) } }
 
     override fun onAudit(audit: QueryAudit) =
         observers.filter { it.audits }.forEach { it.isolated { onAudit(audit) } }
@@ -132,27 +131,27 @@ private val crossTenantAudit = KotlinLogging.logger(QueryAudit.CROSS_TENANT_LOGG
 internal fun QueryObserver.audits(caller: QueryCaller): Boolean = audits || caller.crossTenant != null
 
 /**
- * Tells this observer how a query or a state read of [aggregateType] ended, then audits it on [trail]: a completion,
+ * Tells this observer how a query or a state read of [ref] ended, then audits it on [trail]: a completion,
  * a cancellation (the collector stopped early) or an error.
  */
 internal fun QueryObserver.finished(
-    aggregateType: AggregateType,
+    ref: QueryModelRef,
     queryType: QueryType,
     trail: QueryAuditTrail?,
     error: Throwable?,
 ) {
     val outcome = when (error) {
         null -> {
-            isolated { onComplete(aggregateType, queryType) }
+            isolated { onComplete(ref, queryType) }
             QueryAudit.Outcome.COMPLETE
         }
         is CancellationException -> {
-            isolated { onCancel(aggregateType, queryType) }
+            isolated { onCancel(ref, queryType) }
             QueryAudit.Outcome.CANCEL
         }
         else -> {
             trail?.error(error)
-            isolated { onError(aggregateType, queryType, error) }
+            isolated { onError(ref, queryType, error) }
             QueryAudit.Outcome.ERROR
         }
     }
@@ -171,9 +170,9 @@ internal fun QueryObserver.finished(
  * observer never fails a query.
  */
 @Suppress("TooGenericExceptionCaught")
-internal fun QueryObserver.started(aggregateType: AggregateType, queryType: QueryType, model: QueryModel): Observation =
+internal fun QueryObserver.started(ref: QueryModelRef, queryType: QueryType): Observation =
     try {
-        when (val observation = start(aggregateType, queryType, model)) {
+        when (val observation = start(ref, queryType)) {
             Observation.NONE, is GuardedObservation, is CompositeObservation -> observation
             else -> GuardedObservation(this, observation)
         }

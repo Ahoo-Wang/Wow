@@ -37,6 +37,7 @@ import me.ahoo.wow.query.admission.QueryTargetException
 import me.ahoo.wow.query.error.QueryErrors
 import me.ahoo.wow.query.memory.InMemoryEventQueryStorage
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.state.StateRead
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.tenant.TenantPolicy
@@ -138,7 +139,11 @@ class QueryEngineRecheckTest {
     @EnumSource(Model::class)
     fun `what the rules let a caller name, and in-process code, still read`(model: Model): Unit = runBlocking {
         val engine = engine(crossTenant = true)
-        engine.read(model, order, engine.targets.of(order, operator, reads = CrossTenant.ALL))
+        val ref = when (model) {
+            Model.EVENTS -> QueryModelRef.Events(order)
+            Model.SNAPSHOT, Model.STATE -> QueryModelRef.Snapshot(order)
+        }
+        engine.read(model, order, engine.targets.of(ref, operator, reads = CrossTenant.ALL))
         engine.read(model, ledger, QueryCaller(operator, QueryEntry.HTTP, crossTenant = CrossTenant(setOf("platform"))))
         engine.read(model, order, QueryCaller(operator, QueryEntry.HTTP, targetScope = TargetScope.of("other")))
         engine.read(model, order, QueryCaller.of(alice, QueryEntry.HTTP))

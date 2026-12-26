@@ -34,8 +34,8 @@ import me.ahoo.wow.query.json.QueryJson
 import me.ahoo.wow.query.mask.PayloadMasks
 import me.ahoo.wow.query.memory.InMemoryEventQueryStorage
 import me.ahoo.wow.query.schema.EventsQuerySchemas
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.spi.access.AccessValues
@@ -108,7 +108,7 @@ class FreeObjectBodyPathsTest {
             type,
             binding.backend,
             QueryModelCompiler.of(events = EventsQuerySchemas(manifest))
-                .compile(QuerySchemaContext(type, QueryModel.EVENTS), binding.storage),
+                .compile(QuerySchemaContext(QueryModelRef.Events(type)), binding.storage),
             masks = PayloadMasks(manifest),
         )
     }

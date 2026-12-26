@@ -26,6 +26,7 @@ import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.PagedQuery
 import me.ahoo.wow.api.query.SingleQuery
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.read.FreshnessSignal
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.ContextManifest
@@ -50,6 +51,7 @@ import me.ahoo.wow.query.freshness.ReadFreshnessSource
 import me.ahoo.wow.query.memory.InMemoryDatasetStorage
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
 import me.ahoo.wow.query.schema.FixedQueryModelSchemaProvider
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QueryModelSchemaProvider
 import me.ahoo.wow.query.schema.QueryValueType
@@ -65,7 +67,7 @@ import java.util.concurrent.atomic.AtomicReference
  */
 class QueryFreshnessContractTest {
     private val order = AggregateType("shop", "order")
-    private val sales = AggregateType("shop", "sales")
+    private val sales = DatasetName.of("shop", "sales")
 
     @Test
     fun `DefaultQueryGateway freshness merges backend rebuilding with source signal`() = runTest {
@@ -86,7 +88,7 @@ class QueryFreshnessContractTest {
             rebuilding = true,
         )
         val gateway = DefaultQueryGateway(
-            aggregateType = order,
+            ref = QueryModelRef.Snapshot(order),
             backend = backend,
             schemaProvider = FixedQueryModelSchemaProvider(provisionalSchema),
             freshness = { signal.get() },
@@ -103,7 +105,7 @@ class QueryFreshnessContractTest {
         gateway.checkFreshness().assert().isEqualTo(FreshnessSignal.HELD)
 
         val nonAware = DefaultQueryGateway(
-            aggregateType = order,
+            ref = QueryModelRef.Snapshot(order),
             backend = storage.binding(order).backend,
             schemaProvider = FixedQueryModelSchemaProvider(provisionalSchema),
             freshness = { FreshnessSignal.CURRENT },
@@ -202,7 +204,7 @@ class QueryFreshnessContractTest {
                 }
             }
             val gateway = DefaultQueryGateway(
-                aggregateType = order,
+                ref = QueryModelRef.Snapshot(order),
                 backend = aware.under(QueryBulkhead("es", maxConcurrent = 4)),
                 schemaProvider = schemaProvider,
                 freshness = { hostSignal.get() },
@@ -253,7 +255,7 @@ class QueryFreshnessContractTest {
             }
             val cache = QueryCountCache(SnapshotWriteCheckpoint { 1L })
             val gateway = DefaultQueryGateway(
-                aggregateType = order,
+                ref = QueryModelRef.Snapshot(order),
                 backend = aware,
                 schemaProvider = FixedQueryModelSchemaProvider(gatewaySchema()),
                 counts = cache,

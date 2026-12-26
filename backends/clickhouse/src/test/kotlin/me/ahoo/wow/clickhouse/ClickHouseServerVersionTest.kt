@@ -43,8 +43,8 @@ import me.ahoo.wow.manifest.ServiceInfo
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.spi.Ddl
@@ -230,11 +230,11 @@ class ClickHouseServerVersionTest {
         val compiler = QueryModelCompiler.of(datasets = QueryDatasets(listOf(dataset1, dataset2)))
         val datasetEvents = captureLogs {
             compiler.compile(
-                QuerySchemaContext(dataset1.name, QueryModel.DATASET),
+                QuerySchemaContext(QueryModelRef.Dataset(dataset1.name)),
                 bindings.binding(dataset1)!!.storage,
             ).schema()
             compiler.compile(
-                QuerySchemaContext(dataset2.name, QueryModel.DATASET),
+                QuerySchemaContext(QueryModelRef.Dataset(dataset2.name)),
                 bindings.binding(dataset2)!!.storage,
             ).schema()
         }

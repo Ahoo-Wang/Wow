@@ -20,6 +20,7 @@ import me.ahoo.wow.api.query.CursorQuery
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.QueryBackendStorages
 import me.ahoo.wow.query.dataset.QueryDataset
@@ -27,8 +28,8 @@ import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.schema.BeanQuerySchemaSource
 import me.ahoo.wow.query.schema.DefaultQueryModelSchemaProvider
 import me.ahoo.wow.query.schema.QueryCapability
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QuerySchemaContext
@@ -50,7 +51,7 @@ internal class InMemoryCursorFamiliesTest {
     private val type = AggregateType("reference", "cursor")
 
     private val schema: QueryModelSchema by lazy {
-        val context = QuerySchemaContext(type, QueryModel.SNAPSHOT)
+        val context = QuerySchemaContext(QueryModelRef.Snapshot(type))
         val declaration = querySchema {
             field("state.text") { types(QueryValueType.STRING) }
             field("state.number") { types(QueryValueType.INTEGER, QueryValueType.DECIMAL) }
@@ -93,7 +94,7 @@ internal class InMemoryCursorFamiliesTest {
         val storage = InMemoryDatasetStorage()
         val rows = listOf(WowJson.mapper.createObjectNode().put("id", "a").put("tenant_id", "t1").put("value", 1))
         val dataset = runBlocking {
-            QueryDataset.of(AggregateType("memory", "cursor-kinds")) {
+            QueryDataset.of(DatasetName.of("memory", "cursor-kinds")) {
                 tenant("tenant_id")
                 identity("id")
                 storage(storage.put("cursor-kinds", rows))
@@ -108,7 +109,7 @@ internal class InMemoryCursorFamiliesTest {
             compiler = QueryModelCompiler.of(datasets = datasets),
             datasets = datasets,
         )
-        val datasetSchema = runBlocking { catalog.schema(dataset.name, QueryModel.DATASET) }
+        val datasetSchema = runBlocking { catalog.schema(QueryModelRef.Dataset(dataset.name)) }
         capabilities(datasetSchema, "value").assert()
             .contains(QueryCapability.SORT).doesNotContain(QueryCapability.CURSOR_SORT)
         capabilities(datasetSchema, "id").assert().contains(QueryCapability.CURSOR_SORT)

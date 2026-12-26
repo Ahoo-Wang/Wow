@@ -31,8 +31,8 @@ import me.ahoo.wow.query.json.QueryJson
 import me.ahoo.wow.query.mask.SchemaMasker
 import me.ahoo.wow.query.memory.InMemoryEventQueryStorage
 import me.ahoo.wow.query.schema.EventsQuerySchemas
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
@@ -79,7 +79,7 @@ class EventsWriteOnlyFieldsTest {
     private fun compiled(): QueryModelSchema = runBlocking {
         val binding = InMemoryEventQueryStorage({ emptyList() }).binding(type)
         QueryModelCompiler.of(events = EventsQuerySchemas(manifest))
-            .compile(QuerySchemaContext(type, QueryModel.EVENTS), binding.storage)
+            .compile(QuerySchemaContext(QueryModelRef.Events(type)), binding.storage)
             .schema()
     }
 

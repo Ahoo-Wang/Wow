@@ -16,7 +16,6 @@ package me.ahoo.wow.query.policy
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AggregationExpressionOperator
@@ -33,6 +32,7 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.TenantIdFilter
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
@@ -52,7 +52,7 @@ import org.junit.jupiter.api.assertThrows
 
 /** A column the policy denies a caller is named by nothing that caller is told of the dataset. */
 class DeniedColumnsTest {
-    private val name = AggregateType("sales", "references")
+    private val name = DatasetName.of("sales", "references")
 
     private val dataset = QueryDataset.of(name) {
         tenant("tenant_id")

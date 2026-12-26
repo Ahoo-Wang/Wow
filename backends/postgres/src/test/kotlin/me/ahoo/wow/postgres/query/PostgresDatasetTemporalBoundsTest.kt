@@ -17,7 +17,6 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.AfterNowFilter
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
@@ -36,6 +35,7 @@ import me.ahoo.wow.api.query.NotEqualFilter
 import me.ahoo.wow.api.query.NotInFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.RecentDaysFilter
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.postgres.query.PostgresDatasetNullability.NOT_NULL
 import me.ahoo.wow.postgres.query.PostgresDatasetNullability.NULLABLE
 import me.ahoo.wow.query.admission.AdmittedQuery
@@ -43,8 +43,8 @@ import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.GroupWindow
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
@@ -75,7 +75,7 @@ class PostgresDatasetTemporalBoundsTest {
         ),
     )
 
-    private val dataset = QueryDataset.of(AggregateType("shop", "events")) {
+    private val dataset = QueryDataset.of(DatasetName.of("shop", "events")) {
         tenant("tenant_id")
         identity("id")
         storage(WowJson.mapper.createObjectNode().put("table", "analytics.events"))
@@ -100,7 +100,7 @@ class PostgresDatasetTemporalBoundsTest {
             PostgresDatasetTableMetadata(Duration.ofMinutes(1)) { table },
         )
         val compiler = QueryModelCompiler.of(datasets = QueryDatasets(listOf(dataset)))
-        compiler.compile(QuerySchemaContext(dataset.name, QueryModel.DATASET), adapter).schema()
+        compiler.compile(QuerySchemaContext(QueryModelRef.Dataset(dataset.name)), adapter).schema()
     }
 
     private fun compileFilter(filter: FilterExpression): List<SqlParameter> {

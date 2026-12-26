@@ -178,7 +178,7 @@ class CatalogFeedPublicationsTest {
             datasets.listen(
                 object : me.ahoo.wow.query.dataset.QueryDatasetListener {
                     override fun validate(change: me.ahoo.wow.query.dataset.QueryDatasetChange) =
-                        refuse(change.dataset.datasetName)
+                        refuse(change.dataset.name)
 
                     override fun apply(change: me.ahoo.wow.query.dataset.QueryDatasetChange) = Unit
                 },

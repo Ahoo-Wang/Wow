@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.query.dataset
 
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.schema.QuerySchemaUnavailableException
@@ -29,7 +28,8 @@ import kotlin.io.path.nameWithoutExtension
  * `<configDirectory>/wow/dataset/`, which takes precedence, else from the classpath's `META-INF/wow/dataset/`.
  *
  * Every failure to find, read or parse a file is a [QuerySchemaUnavailableException] whose cause says what is wrong.
- * An invalid file key (such as one containing path separators) or a duplicate classpath declaration throws
+ * An invalid file stem in the config directory (not `<context>.<name>`, or invalid [DatasetName] segments) fails with
+ * [IllegalArgumentException] naming the file and how to rename it; a duplicate classpath declaration also throws
  * [IllegalArgumentException].
  */
 class QueryDatasetFiles @JvmOverloads constructor(
@@ -44,23 +44,16 @@ class QueryDatasetFiles @JvmOverloads constructor(
     fun load(name: DatasetName): QueryDataset {
         val key = name.toString()
         val file = directory.resolve("$key$EXTENSION")
-        if (file.isRegularFile()) return read(file.toString(), name.toAggregateType()) { Files.readString(file) }
+        if (file.isRegularFile()) return read(file.toString(), name) { Files.readString(file) }
         val resources = classLoader.getResources("$CLASSPATH_DIRECTORY/$key$EXTENSION").toList()
         require(resources.size <= 1) { "Dataset [$key] is declared more than once: $resources." }
         val resource = resources.singleOrNull()
             ?: throw QuerySchemaUnavailableException("Dataset [$key] has no declaration file.")
-        return read(resource.toExternalForm(), name.toAggregateType()) { resource.readText() }
+        return read(resource.toExternalForm(), name) { resource.readText() }
     }
 
-    /** The dataset [name] declares in its file. */
-    fun load(name: AggregateType): QueryDataset = load(DatasetName.of(name.context, name.name))
-
     /** The datasets of [names], each [load]ed. */
-    @JvmName("loadAllByDatasetName")
     fun loadAll(names: Collection<DatasetName>): QueryDatasets = QueryDatasets(names.map(::load))
-
-    /** The datasets of [names], each [load]ed. */
-    fun loadAll(names: Collection<AggregateType>): QueryDatasets = QueryDatasets(names.map(::load))
 
     /** Every dataset whose file is in the working [directory]; none when it does not exist. */
     fun loadDirectory(): QueryDatasets {
@@ -76,7 +69,7 @@ class QueryDatasetFiles @JvmOverloads constructor(
 
     // A file that fails to read or validate keeps its error as the cause.
     @Suppress("TooGenericExceptionCaught")
-    private inline fun read(location: String, name: AggregateType, text: () -> String): QueryDataset = try {
+    private inline fun read(location: String, name: DatasetName, text: () -> String): QueryDataset = try {
         parseDatasetDocument(name, text())
     } catch (error: Exception) {
         throw QuerySchemaUnavailableException("Unable to read dataset [$location].", error)

@@ -35,7 +35,7 @@ import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.observe.QueryAudit
 import me.ahoo.wow.query.observe.QueryObserver
 import me.ahoo.wow.query.schema.ManifestFixtures
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.state.InvalidStateReadException
 import me.ahoo.wow.query.state.StateNotFoundException
 import me.ahoo.wow.query.state.StateRead
@@ -51,9 +51,10 @@ class ReadFacadeTest {
     /** What an observer saw, in order. */
     private class Recording(override val audits: Boolean = true) : QueryObserver {
         val seen = mutableListOf<String>()
+        val cancelledRefs = mutableListOf<QueryModelRef>()
         val audited = mutableListOf<QueryAudit>()
 
-        override fun start(aggregateType: AggregateType, queryType: QueryType, model: QueryModel): Observation {
+        override fun start(ref: QueryModelRef, queryType: QueryType): Observation {
             seen += "start:$queryType"
             return object : Observation {
                 override fun failed(error: Throwable) {
@@ -66,16 +67,17 @@ class ReadFacadeTest {
             }
         }
 
-        override fun onComplete(aggregateType: AggregateType, queryType: QueryType) {
+        override fun onComplete(ref: QueryModelRef, queryType: QueryType) {
             seen += "complete:$queryType"
         }
 
-        override fun onError(aggregateType: AggregateType, queryType: QueryType, error: Throwable) {
+        override fun onError(ref: QueryModelRef, queryType: QueryType, error: Throwable) {
             seen += "error:$queryType"
         }
 
-        override fun onCancel(aggregateType: AggregateType, queryType: QueryType) {
+        override fun onCancel(ref: QueryModelRef, queryType: QueryType) {
             seen += "cancel:$queryType"
+            cancelledRefs += ref
         }
 
         override fun onAudit(audit: QueryAudit) {
@@ -91,13 +93,13 @@ class ReadFacadeTest {
             .assert().hasSize(3)
         observer.seen.assert().containsExactly("start:TRACE", "complete:TRACE", "end")
         val audit = observer.audited.single()
-        audit.aggregateType.assert().isEqualTo(cart)
+        audit.ref.assert().isEqualTo(QueryModelRef.Events(cart))
         audit.queryType.assert().isEqualTo(QueryType.TRACE)
         audit.entry.assert().isEqualTo(QueryEntry.HTTP)
         audit.rows.assert().isEqualTo(3L)
         audit.outcome.assert().isEqualTo(QueryAudit.Outcome.COMPLETE)
         audit.errorCode.assert().isNull()
-        audit.model.assert().isNull()
+        audit.modelVersion.assert().isNull()
         audit.maskedFields.assert().isEmpty()
         audit.toString().assert().contains("queryType=TRACE")
     }
@@ -141,13 +143,23 @@ class ReadFacadeTest {
     @Test
     fun `a cancelled read is a cancellation`(): Unit = runBlocking {
         val observer = Recording()
+        val facade = ReadFacade({ null }, observer = observer)
         runCatching {
-            ReadFacade({ null }, observer = observer).observed<Unit>(cart, StateRead.LATEST, caller) {
+            facade.observed<Unit>(cart, StateRead.LATEST, caller) {
                 throw CancellationException("gone")
             }
         }.exceptionOrNull().assert().isInstanceOf(CancellationException::class.java)
-        observer.seen.assert().contains("cancel:STATE")
-        observer.audited.single().outcome.assert().isEqualTo(QueryAudit.Outcome.CANCEL)
+        runCatching {
+            facade.observed<Unit>(cart, StateRead.TRACE, caller) {
+                throw CancellationException("gone")
+            }
+        }.exceptionOrNull().assert().isInstanceOf(CancellationException::class.java)
+        observer.seen.assert().contains("cancel:STATE", "cancel:TRACE")
+        observer.cancelledRefs.assert().containsExactly(QueryModelRef.Snapshot(cart), QueryModelRef.Events(cart))
+        observer.audited.map { it.ref to it.outcome }.assert().containsExactly(
+            QueryModelRef.Snapshot(cart) to QueryAudit.Outcome.CANCEL,
+            QueryModelRef.Events(cart) to QueryAudit.Outcome.CANCEL,
+        )
     }
 
     @Test
@@ -212,7 +224,8 @@ class ReadFacadeTest {
             val (latest, masked, version) = observer.audited
             latest.revealedFields.assert().containsExactlyInAnyOrder("state.phone", "state.email")
             latest.maskedFields.assert().contains("state.password").doesNotContain("state.phone")
-            latest.model.assert().isNull()
+            latest.ref.assert().isEqualTo(QueryModelRef.Snapshot(order))
+            latest.modelVersion.assert().isNull()
             masked.revealedFields.assert().isEmpty()
             masked.maskedFields.assert().contains("state.phone", "state.password")
             // A state of the history reveals what the latest state does to the same caller.

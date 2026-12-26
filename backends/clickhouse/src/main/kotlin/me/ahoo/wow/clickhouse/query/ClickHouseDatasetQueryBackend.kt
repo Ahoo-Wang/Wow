@@ -20,7 +20,6 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.FilterExpression
@@ -37,6 +36,7 @@ import me.ahoo.wow.query.backend.RebuildingAware
 import me.ahoo.wow.query.backend.RebuildingTracker
 import me.ahoo.wow.query.dataset.DatasetFloatPlan
 import me.ahoo.wow.query.dataset.QueryDataset
+import me.ahoo.wow.query.schema.QueryModelRef
 import tools.jackson.databind.node.ObjectNode
 
 /**
@@ -64,7 +64,7 @@ internal class ClickHouseDatasetQueryBackend internal constructor(
     /** Cold-start status shared with [ClickHouseQuerySchemaAdapter] for known Sink tables; null for other tables. */
     private val coldStart: ColdStartStatus? = null,
 ) : QueryBackend, RebuildingAware {
-    override val aggregateType: AggregateType = dataset.name
+    override val ref: QueryModelRef = QueryModelRef.Dataset(dataset.name)
     override val cursorPositions: CursorPositionCodec = CursorPositionCodec.JSON
     private val fields: List<String> = dataset.declaration.fields.keys.map(QueryField<*>::path)
 

@@ -16,9 +16,9 @@ package me.ahoo.wow.http
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.access.AccessPolicy
 import me.ahoo.wow.api.access.accessPolicy
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.TargetScope
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.matrix.MatrixCallers
@@ -44,14 +44,14 @@ import org.junit.jupiter.api.Test
  * target's owner, as a query of that dataset is refused, instead of refusing the whole listing.
  */
 class DatasetListingReservedTargetTest {
-    private val sales = AggregateType(CONTEXT, "sales")
-    private val carts = AggregateType(CONTEXT, "cart_rows")
+    private val sales = DatasetName.of(CONTEXT, "sales")
+    private val carts = DatasetName.of(CONTEXT, "cart_rows")
     private val team = TargetScope.of(TENANT, Scope("(team)"))
 
     /** A policy of the cart on claims alone: the owner the target names restricts none of its rows. */
     private val claimsOnly: AccessPolicy<Cart> = accessPolicy { readWrite { allowAll() } }
 
-    private fun dataset(name: AggregateType, bound: Boolean) = QueryDataset.of(name) {
+    private fun dataset(name: DatasetName, bound: Boolean) = QueryDataset.of(name) {
         tenant("tenant_id")
         owner("owner_id")
         identity("id")

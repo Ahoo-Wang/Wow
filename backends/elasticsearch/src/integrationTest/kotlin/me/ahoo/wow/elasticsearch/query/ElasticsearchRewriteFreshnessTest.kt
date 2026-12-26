@@ -47,8 +47,8 @@ import me.ahoo.wow.query.events.EventQueryGateways
 import me.ahoo.wow.query.schema.BeanQuerySchemaSource
 import me.ahoo.wow.query.schema.DefaultQueryModelSchemaProvider
 import me.ahoo.wow.query.schema.EventsQuerySchemas
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QuerySchemaRegistration
 import me.ahoo.wow.query.schema.QueryValueType
@@ -198,7 +198,7 @@ class ElasticsearchRewriteFreshnessTest {
             rewritePause = {},
         )
         val declaration = querySchema { field("state.title") { types(QueryValueType.STRING) } }
-        val context = QuerySchemaContext(type, QueryModel.SNAPSHOT)
+        val context = QuerySchemaContext(QueryModelRef.Snapshot(type))
         val binding = queries.binding(type)
         val provider = DefaultQueryModelSchemaProvider(
             context,
@@ -206,7 +206,7 @@ class ElasticsearchRewriteFreshnessTest {
             binding.storage,
         )
         return DefaultQueryGateway(
-            aggregateType = type,
+            ref = QueryModelRef.Snapshot(type),
             backend = binding.backend,
             schemaProvider = provider,
             freshness = { FreshnessSignal.CURRENT },
@@ -224,7 +224,7 @@ class ElasticsearchRewriteFreshnessTest {
         )
         val binding = queries.binding(type)
         val provider = QueryModelCompiler.of(events = EventsQuerySchemas(eventsManifest()))
-            .compile(QuerySchemaContext(type, QueryModel.EVENTS), binding.storage)
+            .compile(QuerySchemaContext(QueryModelRef.Events(type)), binding.storage)
         return EventQueryGateways.create(
             aggregateType = type,
             backend = binding.backend,

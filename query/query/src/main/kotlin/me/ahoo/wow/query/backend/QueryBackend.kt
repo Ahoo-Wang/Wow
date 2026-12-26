@@ -14,7 +14,6 @@
 package me.ahoo.wow.query.backend
 
 import kotlinx.coroutines.flow.Flow
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.annotation.WowSpi
@@ -24,6 +23,7 @@ import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.Queryable
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.error.checkExecution
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryStorageAdapter
 import tools.jackson.databind.node.ObjectNode
 
@@ -60,8 +60,8 @@ class QueryBackendBinding<out B : QueryBackend> @InternalWowApi constructor(
  * passes to its storage (`SET LOCAL statement_timeout`, `maxTimeMS`); the core enforces the same timeout around every
  * call. The gateway admits through a [QueryAdmission] instance, whose step 3 appends model defaults such as Snapshot
  * ACTIVE. Direct callers admit through [QueryAdmission.Trusted], which skips steps 0 to 3, so they supply any required
- * deletion or access predicates themselves. A snapshot backend always restricts its records to its [aggregateType]
- * itself: the aggregate type is not a filter of the query.
+ * deletion or access predicates themselves. A snapshot backend always restricts its records to its [ref]'s aggregate
+ * type itself: the aggregate type is not a filter of the query.
  *
  * Every collection of a returned flow, and every call, must own fresh mutable [ObjectNode] instances. Implementations
  * must not cache or share nodes across calls, emit cached nodes, or mutate nodes after emitting them.
@@ -72,8 +72,8 @@ class QueryBackendBinding<out B : QueryBackend> @InternalWowApi constructor(
  */
 @WowSpi
 interface QueryBackend {
-    /** The aggregate type whose records this backend reads. */
-    val aggregateType: AggregateType
+    /** The read model whose records this backend reads (snapshot, events, or dataset). */
+    val ref: QueryModelRef
 
     /** Encodes and decodes the native [CursorPosition]s [page] returns for a [PageWindow.Keyset]. */
     val cursorPositions: CursorPositionCodec

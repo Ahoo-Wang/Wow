@@ -16,7 +16,6 @@ package me.ahoo.wow.query.policy
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AggregationFunction
@@ -37,6 +36,7 @@ import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.SearchFilter
 import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
@@ -47,7 +47,6 @@ import me.ahoo.wow.query.dataset.QueryDatasetLineage
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.engine.QueryEngine
 import me.ahoo.wow.query.memory.InMemoryDatasetStorage
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QueryModelSchemaProvider
 import me.ahoo.wow.query.schema.QuerySchemaContext
@@ -69,7 +68,7 @@ import tools.jackson.databind.node.ObjectNode
  * never load the schema for callers refused by authorization or policy.
  */
 class DatasetPolicyMergedSchemaTest {
-    private val name = AggregateType("hr", "payroll")
+    private val name = DatasetName.of("hr", "payroll")
     private val ann = QueryCaller.of(Caller.of(subject = "ann", tenantId = "t1", tenantLevel = true))
 
     private val dataset = QueryDataset.of(name) {
@@ -101,7 +100,7 @@ class DatasetPolicyMergedSchemaTest {
     private fun beanSource(declaration: QuerySchemaDeclaration): QuerySchemaSource = object : QuerySchemaSource {
         override val priority: Int = QuerySchemaSourcePriority.BEAN
         override suspend fun load(context: QuerySchemaContext): List<QuerySchemaDeclaration> =
-            if (context.aggregateType == name && context.model == QueryModel.DATASET) {
+            if (context.ref.dataset == name) {
                 listOf(declaration)
             } else {
                 emptyList()

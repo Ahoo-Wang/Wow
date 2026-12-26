@@ -16,7 +16,6 @@ package me.ahoo.wow.query.aggregation
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.AggregationDateUnit
 import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AggregationFunction
@@ -26,6 +25,7 @@ import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.QueryBackendStorages
 import me.ahoo.wow.query.backend.aggregate
@@ -34,8 +34,8 @@ import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.memory.InMemoryDatasetStorage
 import me.ahoo.wow.query.memory.InMemoryQueryBackend
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
@@ -74,7 +74,7 @@ internal class MixedKindMetricOrderTest {
             compiler = QueryModelCompiler.of(datasets = datasets),
             datasets = datasets,
         )
-        return catalog.schema(dataset.name, QueryModel.DATASET) to
+        return catalog.schema(QueryModelRef.Dataset(dataset.name)) to
             checkNotNull(storage.binding(dataset)).backend as InMemoryQueryBackend
     }
 
@@ -96,7 +96,7 @@ internal class MixedKindMetricOrderTest {
     }
 
     private fun dataset(binding: ObjectNode): QueryDataset =
-        QueryDataset.of(AggregateType("memory", "mixed-kinds")) {
+        QueryDataset.of(DatasetName.of("memory", "mixed-kinds")) {
             tenant("tenant_id")
             identity("id")
             storage(binding)
@@ -185,7 +185,7 @@ internal class MixedKindMetricOrderTest {
                 .put("ts", t0 + index * day)
                 .apply { set("val", WowJson.mapper.readTree(json)) }
         }
-        val dataset = QueryDataset.of(AggregateType("memory", "bson-drift")) {
+        val dataset = QueryDataset.of(DatasetName.of("memory", "bson-drift")) {
             tenant("tenant_id")
             identity("id")
             storage(driftStorage.put("bson-drift", rows))
@@ -204,7 +204,7 @@ internal class MixedKindMetricOrderTest {
             compiler = QueryModelCompiler.of(datasets = datasets),
             datasets = datasets,
         )
-        return runBlocking { catalog.schema(dataset.name, QueryModel.DATASET) } to
+        return runBlocking { catalog.schema(QueryModelRef.Dataset(dataset.name)) } to
             checkNotNull(driftStorage.binding(dataset)).backend as InMemoryQueryBackend
     }
 

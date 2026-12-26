@@ -30,7 +30,6 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.toList
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.ListQuery
@@ -50,6 +49,7 @@ import me.ahoo.wow.query.backend.PageWindow
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.error.checkExecution
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaUnavailableException
 import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.spi.json.WowJson
@@ -82,7 +82,7 @@ internal interface ElasticsearchQueryDocuments {
  * answers nothing (no rows, a count of `0`, no groups), as the snapshot store's own load does, rather than failing.
  */
 internal class ElasticsearchQueryBackend(
-    override val aggregateType: AggregateType,
+    override val ref: QueryModelRef,
     private val client: ElasticsearchAsyncClient,
     private val indexName: String,
     private val documents: ElasticsearchQueryDocuments,

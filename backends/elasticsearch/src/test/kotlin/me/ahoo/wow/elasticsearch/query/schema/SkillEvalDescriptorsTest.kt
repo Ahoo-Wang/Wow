@@ -18,6 +18,7 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Ownership
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.elasticsearch.events.ElasticsearchEventIndex
 import me.ahoo.wow.elasticsearch.query.ElasticsearchIndexMapping
 import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotIndex
@@ -47,6 +48,7 @@ import me.ahoo.wow.query.schema.LogicalQuerySchema
 import me.ahoo.wow.query.schema.ManifestQuerySchemaSource
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QuerySchemaDeclaration
@@ -355,7 +357,7 @@ class SkillEvalDescriptorsTest {
             val index = ElasticsearchEventIndex.MAPPINGS.replace(UNMAPPED_BODY, body)
             check(index != ElasticsearchEventIndex.MAPPINGS) { "The event index no longer maps a body as expected" }
             val provider = DefaultQueryModelSchemaProvider(
-                QuerySchemaContext(TYPE, QueryModel.EVENTS),
+                QuerySchemaContext(QueryModelRef.Events(TYPE)),
                 listOf(schemas),
                 schemas.adapter(TYPE, ElasticsearchIndex(index, QueryModel.EVENTS)),
                 profile = schemas.profile(TYPE),
@@ -451,19 +453,19 @@ class SkillEvalDescriptorsTest {
                 index != ElasticsearchSnapshotIndex.MAPPINGS
             ) { "The snapshot index no longer maps state as expected" }
             val provider = DefaultQueryModelSchemaProvider(
-                QuerySchemaContext(type, QueryModel.SNAPSHOT),
+                QuerySchemaContext(QueryModelRef.Snapshot(type)),
                 listOfNotNull(ManifestQuerySchemaSource(manifest(type, state, ownership)), declared?.let(::Declared)),
                 ElasticsearchIndex(index, QueryModel.SNAPSHOT),
             )
             // The descriptor reads the schema alone; the backend only satisfies the gateway.
             val backend = checkNotNull(InMemoryQueryStorage().binding(type)).backend
-            val gateway = DefaultQueryGateway(type, backend, provider)
+            val gateway = DefaultQueryGateway(QueryModelRef.Snapshot(type), backend, provider)
             return gateway.describe(QueryEntry.HTTP, QueryCaller.IN_PROCESS, DEFAULT_LIST_SIZE)
         }
 
         /** `analytics.order_wide`: a tenant's orders by customer level and amount, keyed by the order. */
         suspend fun orderWide(): QueryModelDescriptor {
-            val dataset = QueryDataset.of(AggregateType("analytics", "order_wide")) {
+            val dataset = QueryDataset.of(DatasetName.of("analytics", "order_wide")) {
                 tenant("tenant_id")
                 identity("order_id")
                 storage(InMemoryDatasetStorage.binding("order_wide"))

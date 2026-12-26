@@ -19,13 +19,13 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.Projection
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.postgres.query.PostgresDatasetNullability.NOT_NULL
 import me.ahoo.wow.postgres.query.PostgresDatasetNullability.NULLABLE
 import me.ahoo.wow.query.admission.QueryAdmission
@@ -36,8 +36,8 @@ import me.ahoo.wow.query.dataset.QueryDatasetBuilder
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.error.QueryRequestException
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QuerySchemaUnavailableException
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
@@ -64,7 +64,7 @@ import java.sql.Date as SqlDate
 
 class PostgresDatasetSchemaAndBackendTest {
     private fun dataset(block: QueryDatasetBuilder.() -> Unit): QueryDataset =
-        QueryDataset.of(AggregateType("shop", "sample")) {
+        QueryDataset.of(DatasetName.of("shop", "sample")) {
             tenant("tenant_id")
             identity("id")
             storage(WowJson.mapper.createObjectNode().put("table", "public.sample"))
@@ -81,7 +81,7 @@ class PostgresDatasetSchemaAndBackendTest {
 
     private suspend fun compile(ds: QueryDataset, table: PostgresDatasetTable) =
         QueryModelCompiler.of(datasets = QueryDatasets(listOf(ds))).compile(
-            QuerySchemaContext(ds.name, QueryModel.DATASET),
+            QuerySchemaContext(QueryModelRef.Dataset(ds.name)),
             PostgresDatasetSchemaAdapter(ds, PostgresDatasetTableMetadata(Duration.ofMinutes(1)) { table }),
         ).schema()
 
@@ -199,7 +199,7 @@ class PostgresDatasetSchemaAndBackendTest {
             // Nullable key column
             assertThrows<QuerySchemaValidationException> {
                 compile(
-                    QueryDataset.of(AggregateType("shop", "nullable_key")) {
+                    QueryDataset.of(DatasetName.of("shop", "nullable_key")) {
                         tenant("tenant_id")
                         identity("id")
                         storage(WowJson.mapper.createObjectNode().put("table", "public.sample"))
@@ -237,7 +237,7 @@ class PostgresDatasetSchemaAndBackendTest {
             )
             assertThrows<CancellationException> {
                 QueryModelCompiler.of(datasets = QueryDatasets(listOf(ds)))
-                    .compile(QuerySchemaContext(ds.name, QueryModel.DATASET), cancellingAdapter).schema()
+                    .compile(QuerySchemaContext(QueryModelRef.Dataset(ds.name)), cancellingAdapter).schema()
             }
             val failingAdapter = PostgresDatasetSchemaAdapter(
                 ds,
@@ -245,7 +245,7 @@ class PostgresDatasetSchemaAndBackendTest {
             )
             assertThrows<QuerySchemaUnavailableException> {
                 QueryModelCompiler.of(datasets = QueryDatasets(listOf(ds)))
-                    .compile(QuerySchemaContext(ds.name, QueryModel.DATASET), failingAdapter).schema()
+                    .compile(QuerySchemaContext(QueryModelRef.Dataset(ds.name)), failingAdapter).schema()
             }
             Unit
         }
@@ -267,7 +267,7 @@ class PostgresDatasetSchemaAndBackendTest {
                     PostgresDatasetColumn("tags", "_text", NULLABLE),
                 ),
             )
-            val ds = QueryDataset.of(AggregateType("shop", "all_types")) {
+            val ds = QueryDataset.of(DatasetName.of("shop", "all_types")) {
                 tenant("tenant_id")
                 identity("id")
                 storage(WowJson.mapper.createObjectNode().put("table", "public.all_types"))
@@ -398,7 +398,7 @@ class PostgresDatasetSchemaAndBackendTest {
                     PostgresDatasetColumn("utc_ts", "timestamptz", NOT_NULL),
                 ),
             )
-            val temporalDs = QueryDataset.of(AggregateType("shop", "temporal_key")) {
+            val temporalDs = QueryDataset.of(DatasetName.of("shop", "temporal_key")) {
                 tenant("tenant_id")
                 identity("id")
                 storage(WowJson.mapper.createObjectNode().put("table", "public.temporal_key"))
@@ -587,7 +587,7 @@ class PostgresDatasetSchemaAndBackendTest {
             listOf("id" to "text", "tenant_id" to "text", "utc_ts" to "timestamptz")
                 .map { (name, type) -> PostgresDatasetColumn(name, type, NOT_NULL) },
         )
-        val ds = QueryDataset.of(AggregateType("shop", "temporal_inf")) {
+        val ds = QueryDataset.of(DatasetName.of("shop", "temporal_inf")) {
             tenant("tenant_id")
             identity("id")
             storage(WowJson.mapper.createObjectNode().put("table", "public.temporal_inf"))

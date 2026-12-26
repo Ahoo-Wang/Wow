@@ -34,7 +34,7 @@ import me.ahoo.wow.query.observe.started
 import me.ahoo.wow.query.policy.ReadAction
 import me.ahoo.wow.query.policy.ReadAuthorizer
 import me.ahoo.wow.query.policy.authorizeOrThrow
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.state.IncompleteHistoryException
 import me.ahoo.wow.query.state.InvalidStateReadException
 import me.ahoo.wow.query.state.StateNotFoundException
@@ -338,25 +338,23 @@ class ReadFacade(
         read: suspend Observed.() -> T,
     ): T {
         val queryType = what.queryType
-        return observer.started(
-            type,
-            queryType,
-            if (queryType == QueryType.TRACE) QueryModel.EVENTS else QueryModel.SNAPSHOT
-        )
+        val snapshotRef = QueryModelRef.Snapshot(type)
+        val observedRef = if (queryType == QueryType.TRACE) QueryModelRef.Events(type) else snapshotRef
+        return observer.started(observedRef, queryType)
             .observe {
-                val trail = if (observer.audits(caller)) QueryAuditTrail(type, queryType, what, caller) else null
+                val trail = if (observer.audits(caller)) QueryAuditTrail(observedRef, queryType, what, caller) else null
                 try {
-                    targets.recheck(type, caller)
+                    targets.recheck(snapshotRef, caller)
                     authorizer.authorizeOrThrow(caller) {
-                        ReadAction(type, QueryModel.SNAPSHOT, queryType, caller.entry, caller.vouched)
+                        ReadAction(snapshotRef, queryType, caller.entry, caller.vouched)
                     }
                     trail?.read(maskedFields(type, queryType))
                     Observed(caller, trail).read().also { result ->
                         trail?.rows(rows(result))
-                        observer.finished(type, queryType, trail, null)
+                        observer.finished(observedRef, queryType, trail, null)
                     }
                 } catch (error: Throwable) {
-                    observer.finished(type, queryType, trail, error)
+                    observer.finished(observedRef, queryType, trail, error)
                     throw error
                 }
             }

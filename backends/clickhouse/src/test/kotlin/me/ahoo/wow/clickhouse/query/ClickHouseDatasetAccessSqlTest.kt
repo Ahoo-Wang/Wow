@@ -328,7 +328,7 @@ class ClickHouseDatasetAccessSqlTest {
             return ClickHouseQuerySchemaAdapter(
                 dataset = unboundDataset,
                 storage = storage,
-                relations = ClickHouseDatasetRelations(unboundDataset.datasetName, Duration.ZERO, load = reader::read),
+                relations = ClickHouseDatasetRelations(unboundDataset.name, Duration.ZERO, load = reader::read),
             )
         }
 

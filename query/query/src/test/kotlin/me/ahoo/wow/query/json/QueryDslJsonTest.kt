@@ -39,7 +39,7 @@ import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
 import me.ahoo.wow.query.schema.BeanQuerySchemaSource
 import me.ahoo.wow.query.schema.DefaultQueryModelSchemaProvider
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QuerySchemaRegistration
 import me.ahoo.wow.query.tck.QueryBackendSpec
@@ -232,13 +232,13 @@ class QueryDslJsonTest {
             val storage = InMemoryQueryStorage()
             orders().forEach(storage::save)
             val binding = storage.binding(TYPE)
-            val context = QuerySchemaContext(TYPE, QueryModel.SNAPSHOT)
+            val context = QuerySchemaContext(QueryModelRef.Snapshot(TYPE))
             val provider = DefaultQueryModelSchemaProvider(
                 context,
                 listOf(BeanQuerySchemaSource(listOf(QuerySchemaRegistration(context, QueryBackendSpec.DECLARATION)))),
                 binding.storage,
             )
-            DefaultQueryGateway(TYPE, binding.backend, provider)
+            DefaultQueryGateway(QueryModelRef.Snapshot(TYPE), binding.backend, provider)
         }
 
         fun orders(): List<SnapshotRecord> = listOf(

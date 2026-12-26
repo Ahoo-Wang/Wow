@@ -15,9 +15,9 @@ package me.ahoo.wow.query.engine
 
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.EventManifest
@@ -126,7 +126,7 @@ class ReadSideStartChecksTest {
             override val priority: Int = 300
 
             override suspend fun load(context: QuerySchemaContext): List<QuerySchemaDeclaration> {
-                check(context.aggregateType.name != "b") { "the source is down" }
+                check(context.ref.aggregate?.name != "b") { "the source is down" }
                 return emptyList()
             }
         }
@@ -159,7 +159,7 @@ class ReadSideStartChecksTest {
             )
         }
         fun dataset(name: String, block: QueryDatasetBuilder.() -> Unit = {}) =
-            QueryDataset.of(AggregateType("bi", name)) {
+            QueryDataset.of(DatasetName.of("bi", name)) {
                 tenant("tenant_id")
                 identity("id")
                 lineage(QueryDatasetLineage.NONE)
@@ -188,13 +188,13 @@ class ReadSideStartChecksTest {
             override val priority: Int = 300
 
             override suspend fun load(context: QuerySchemaContext): List<QuerySchemaDeclaration> =
-                if (context.model == QueryModel.DATASET && context.aggregateType.name == "broken") {
+                if (context.model == QueryModel.DATASET && context.ref.dataset?.name == "broken") {
                     listOf(
                         QuerySchemaDeclarationBuilder().apply {
                             field("amount") { aliases("id") }
                         }.build(),
                     )
-                } else if (context.model == QueryModel.DATASET && context.aggregateType.name == "protected_id") {
+                } else if (context.model == QueryModel.DATASET && context.ref.dataset?.name == "protected_id") {
                     listOf(
                         QuerySchemaDeclaration(
                             mapOf(

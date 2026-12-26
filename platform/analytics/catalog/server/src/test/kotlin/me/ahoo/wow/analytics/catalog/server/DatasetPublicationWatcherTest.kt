@@ -336,10 +336,10 @@ class DatasetPublicationWatcherTest {
             datasets.listen(
                 object : QueryDatasetListener {
                     override fun validate(change: QueryDatasetChange) {
-                        if (rejectPut && change !is QueryDatasetChange.Removed && change.dataset.datasetName == flaky) {
+                        if (rejectPut && change !is QueryDatasetChange.Removed && change.dataset.name == flaky) {
                             error("listener refused put")
                         }
-                        if (rejectRemove && change is QueryDatasetChange.Removed && change.dataset.datasetName == sticky) {
+                        if (rejectRemove && change is QueryDatasetChange.Removed && change.dataset.name == sticky) {
                             error("listener refused remove")
                         }
                     }
@@ -505,7 +505,7 @@ class DatasetPublicationWatcherTest {
                         if (change !is QueryDatasetChange.Removed && change.dataset.unavailable != null) {
                             error("unavailable refused")
                         }
-                        if (rejectRemove && change is QueryDatasetChange.Removed && change.dataset.datasetName == orders) {
+                        if (rejectRemove && change is QueryDatasetChange.Removed && change.dataset.name == orders) {
                             error("remove refused")
                         }
                     }

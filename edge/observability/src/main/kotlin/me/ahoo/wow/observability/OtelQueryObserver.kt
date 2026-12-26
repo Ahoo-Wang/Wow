@@ -16,12 +16,11 @@ package me.ahoo.wow.observability
 import io.micrometer.core.instrument.MeterRegistry
 import io.opentelemetry.api.OpenTelemetry
 import io.opentelemetry.context.Context
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.observability.WowMetrics.tagValue
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.observe.QueryObserver
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.spi.observation.Observation
 import java.util.concurrent.TimeUnit
 
@@ -37,20 +36,21 @@ class OtelQueryObserver(openTelemetry: OpenTelemetry, meters: MeterRegistry) : Q
     private val propagator = openTelemetry.propagators.textMapPropagator
     private val cached = MeterCache(meters)
 
-    override fun start(aggregateType: AggregateType, queryType: QueryType, model: QueryModel): Observation {
-        val dataset = model == QueryModel.DATASET
+    override fun start(ref: QueryModelRef, queryType: QueryType): Observation {
+        val dataset = ref is QueryModelRef.Dataset
+        val target = ref.dataset?.name ?: checkNotNull(ref.aggregate).name
         val parent = Context.current()
-        val span = tracer.spanBuilder("query $aggregateType")
+        val span = tracer.spanBuilder("query $ref")
             .setParent(parent)
-            .setAttribute(WowAttributes.CONTEXT, aggregateType.context)
-            .setAttribute(if (dataset) WowAttributes.DATASET else WowAttributes.AGGREGATE, aggregateType.name)
+            .setAttribute(WowAttributes.CONTEXT, ref.context)
+            .setAttribute(if (dataset) WowAttributes.DATASET else WowAttributes.AGGREGATE, target)
             .setAttribute(WowAttributes.QUERY_TYPE, queryType.tagValue)
             .startSpan()
         return OtelObservation(span, OtelTraceContext(parent.with(span), propagator)) { outcome, nanos ->
             cached.timer(
                 if (dataset) WowMetrics.DATASET_QUERY_DURATION else WowMetrics.QUERY_DURATION,
-                aggregateType.context,
-                aggregateType.name,
+                ref.context,
+                target,
                 queryType.tagValue,
                 outcome.value,
             ).record(nanos, TimeUnit.NANOSECONDS)

@@ -29,6 +29,7 @@ import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.MatchNoneFilter
 import me.ahoo.wow.api.query.QueryErrorCodes
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.read.Snapshot
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.manifest.AggregateManifest
@@ -49,7 +50,7 @@ import me.ahoo.wow.query.events.UnpinnedEventsPolicy
 import me.ahoo.wow.query.memory.InMemoryEventQueryStorage
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
 import me.ahoo.wow.query.policy.QueryPolicy
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.state.SnapshotPolicyGateway
 import me.ahoo.wow.spi.json.WowJson
@@ -106,7 +107,7 @@ class QueryEngineTest {
     fun `without an application policy, the scope alone decides and no policy gateway is built`(): Unit =
         runBlocking {
             val engine = builder().build()
-            engine.snapshots.map { it.aggregateType }.assert().containsExactly(order)
+            engine.snapshots.map { it.ref.aggregate }.assert().containsExactly(order)
             engine.events.assert().isEmpty()
             engine.policies.assert().isEmpty()
             engine.visibility(cart).assert().isNull()
@@ -120,7 +121,7 @@ class QueryEngineTest {
             val denying =
                 QueryPolicy { caller, _ -> if (caller.subject == "admin") MatchAllFilter else MatchNoneFilter }
             val engine = builder().policies(listOf(denying)).build()
-            engine.policies.map { it.aggregateType }.assert().containsExactly(cart)
+            engine.policies.map { it.ref.aggregate }.assert().containsExactly(cart)
             engine.visibility(cart).assert().isInstanceOf(SnapshotPolicyGateway::class.java)
             engine.visibility(order).assert().isSameAs(engine.snapshots.single())
             engine.reads.admitted(alice, state(order, "east")).assert().isNull()
@@ -145,7 +146,7 @@ class QueryEngineTest {
                 .policies(listOf(QueryPolicy { _, _ -> MatchNoneFilter }))
                 .datasets(QueryDatasets.NONE, null)
                 .build()
-            engine.events.map { it.aggregateType }.assert().containsExactly(cart)
+            engine.events.map { it.ref.aggregate }.assert().containsExactly(cart)
             engine.catalog.assert().isNotNull()
         }
 
@@ -184,11 +185,11 @@ class QueryEngineTest {
             val engine = QueryEngine.Builder(manifest)
                 .snapshots(InMemoryQueryStorage())
                 .events { type -> events.binding(type) }
-                .bulkheads { _, model -> bulkhead.takeIf { model == QueryModel.SNAPSHOT || model == QueryModel.EVENTS } }
+                .bulkheads { ref -> bulkhead.takeIf { ref is QueryModelRef.Snapshot || ref is QueryModelRef.Events } }
                 .build()
             val caller = QueryCaller(Caller(tenantId = "acme"))
-            val snapshots = engine.snapshots.first { it.aggregateType == order }
-            val orderEvents = engine.events.first { it.aggregateType == order }
+            val snapshots = engine.snapshots.first { it.ref.aggregate == order }
+            val orderEvents = engine.events.first { it.ref.aggregate == order }
             val gate = CompletableDeferred<Unit>()
             val entered = CompletableDeferred<Unit>()
             val held = async(Dispatchers.Default) {
@@ -218,8 +219,8 @@ class QueryEngineTest {
             .unpinnedEvents { type -> if (type == cart) UnpinnedEvents.REFUSE else UnpinnedEvents.ALLOW }
             .build()
         val caller = QueryCaller(Caller(tenantId = "acme"))
-        val carts = engine.events.first { it.aggregateType == cart }
-        val orders = engine.events.first { it.aggregateType == order }
+        val carts = engine.events.first { it.ref.aggregate == cart }
+        val orders = engine.events.first { it.ref.aggregate == order }
         val refused = runCatching { carts.list(ListQuery(MatchAllFilter, limit = 10), caller).toList() }
             .exceptionOrNull() as QueryError
         refused.errorCode.assert().isEqualTo(FrameworkCodes.QUERY_INVALID)
@@ -244,7 +245,7 @@ class QueryEngineTest {
                 listOf(QueryPolicy { caller, _ -> if (caller.subject == "admin") MatchAllFilter else MatchNoneFilter })
             )
             .build()
-            .events.first { it.aggregateType == order }
+            .events.first { it.ref.aggregate == order }
         val alice = QueryCaller(Caller(subject = "alice", tenantId = "acme"))
         orders.list(ListQuery(MatchAllFilter, limit = 10), alice).toList().assert().isEmpty()
         orders.describe(QueryEntry.HTTP, QueryCaller.IN_PROCESS).constraints
@@ -264,11 +265,15 @@ class QueryEngineTest {
         ManifestStateSchemas(manifest).declares(AggregateType("shop", "none")).assert().isFalse()
         // An aggregate without its state schema, and a dataset (DX gap G31), declare nothing; only the first is warned.
         val schemas = ManifestStateSchemas(manifest)
-        runBlocking { schemas.load(QuerySchemaContext(order, QueryModel.SNAPSHOT)) }.assert().isEmpty()
-        runBlocking { schemas.load(QuerySchemaContext(order, QueryModel.SNAPSHOT)) }.assert().isEmpty()
-        runBlocking { schemas.load(QuerySchemaContext(AggregateType("shop", "sales"), QueryModel.DATASET)) }.assert()
+        runBlocking { schemas.load(QuerySchemaContext(QueryModelRef.Snapshot(order))) }.assert().isEmpty()
+        runBlocking { schemas.load(QuerySchemaContext(QueryModelRef.Snapshot(order))) }.assert().isEmpty()
+        runBlocking {
+            schemas.load(
+                QuerySchemaContext(QueryModelRef.Dataset(DatasetName.of("shop", "sales")))
+            )
+        }.assert()
             .isEmpty()
-        runBlocking { schemas.load(QuerySchemaContext(AggregateType("crm", "leads"), QueryModel.DATASET)) }.assert()
+        runBlocking { schemas.load(QuerySchemaContext(QueryModelRef.Dataset(DatasetName.of("crm", "leads")))) }.assert()
             .isEmpty()
     }
 }

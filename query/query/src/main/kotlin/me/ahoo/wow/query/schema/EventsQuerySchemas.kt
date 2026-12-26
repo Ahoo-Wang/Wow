@@ -61,8 +61,8 @@ class EventsQuerySchemas(
     private val profiles = ConcurrentHashMap<AggregateType, EventsQueryModelProfile>()
 
     override suspend fun load(context: QuerySchemaContext): List<QuerySchemaDeclaration> {
-        if (context.model != QueryModel.EVENTS) return emptyList()
-        return declarations.computeIfAbsent(context.aggregateType, ::declare)
+        val events = context.ref as? QueryModelRef.Events ?: return emptyList()
+        return declarations.computeIfAbsent(events.type, ::declare)
     }
 
     /** The profile of [type]'s events: its events' stored names, its retired names and its events' revisions. */

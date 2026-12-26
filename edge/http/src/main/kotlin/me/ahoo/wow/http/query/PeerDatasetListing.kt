@@ -13,8 +13,8 @@
 
 package me.ahoo.wow.http.query
 
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.wire.ScopeHeader
 import me.ahoo.wow.http.HttpJson
 import me.ahoo.wow.http.caller.Authenticator
@@ -31,6 +31,7 @@ import me.ahoo.wow.query.admission.QueryTargets
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.error.QueryError
 import me.ahoo.wow.query.error.QueryErrors
+import me.ahoo.wow.query.schema.QueryModelRef
 import org.springframework.http.MediaType
 import org.springframework.web.reactive.function.server.ServerRequest
 import org.springframework.web.reactive.function.server.ServerResponse
@@ -98,8 +99,8 @@ internal class PeerDatasetListing(
         statuses.problemOf(error.errorCode, error.message).copyWith(violations = error.violations).respond()
     }
 
-    private fun queryCaller(type: AggregateType, caller: Caller, named: ScopeHeader.QueryTarget?): QueryCaller? = try {
-        targets.of(type, caller, named?.targetScope, named?.crossTenant)
+    private fun queryCaller(name: DatasetName, caller: Caller, named: ScopeHeader.QueryTarget?): QueryCaller? = try {
+        targets.of(QueryModelRef.Dataset(name), caller, named?.targetScope, named?.crossTenant)
     } catch (refused: QueryTargetException) {
         if (refused.errorCode != QueryErrors.MALFORMED && refused.errorCode != QueryErrors.FORBIDDEN) throw refused
         null

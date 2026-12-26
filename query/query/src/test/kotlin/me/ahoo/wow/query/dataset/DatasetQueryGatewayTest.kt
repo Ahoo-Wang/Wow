@@ -65,6 +65,7 @@ import me.ahoo.wow.query.policy.ScopeQueryPolicy
 import me.ahoo.wow.query.schema.LogicalQuerySchema
 import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryStorageAdapter
 import me.ahoo.wow.query.schema.QueryStorageFacts
@@ -79,13 +80,13 @@ import org.junit.jupiter.api.assertThrows
 internal class DatasetQueryGatewayTest : DatasetQueryGatewayFixtures() {
     @Test
     fun `the catalog compiles a dataset's fields at the record root with its own profile`() = runTest {
-        val schema = catalog(orders).schema(orders.name, QueryModel.DATASET)
+        val schema = catalog(orders).schema(QueryModelRef.Dataset(orders.name))
         schema.model.assert().isEqualTo(QueryModel.DATASET)
         schema.profile.assert().isInstanceOf(DatasetQueryModelProfile::class.java)
         schema.field(QueryField("city")).assert().isNotNull()
         val descriptor = gateway().describe(QueryEntry.HTTP, QueryCaller.IN_PROCESS)
         descriptor.record.identity.assert().isEqualTo("order_id")
-        gateway().aggregateType.assert().isEqualTo(orders.name)
+        gateway().ref.assert().isEqualTo(QueryModelRef.Dataset(orders.name))
     }
 
     @Test
@@ -342,7 +343,7 @@ internal class DatasetQueryGatewayTest : DatasetQueryGatewayFixtures() {
         DefaultDatasetQueryGateway(
             orders,
             nonNullableBackend,
-            catalog(orders, nonNullableBackend, nonNullableOwner).provider(orders.name, QueryModel.DATASET),
+            catalog(orders, nonNullableBackend, nonNullableOwner).provider(QueryModelRef.Dataset(orders.name)),
             policies = listOf(scopePolicy()),
         ).count(CountQuery(MatchAllFilter), guest)
         ((nonNullableBackend.admitted.single().query as CountQuery).filter as AndFilter).operands.assert()
@@ -412,15 +413,15 @@ internal class DatasetQueryGatewayTest : DatasetQueryGatewayFixtures() {
 
     @Test
     fun `policies see the dataset by its name and model`() = runTest {
-        val seen = mutableListOf<Pair<AggregateType, QueryModel>>()
+        val seen = mutableListOf<Pair<QueryModelRef, QueryModel>>()
         val policy = QueryPolicy { _, context ->
-            seen += context.aggregateType to context.schema.model
+            seen += context.ref to context.schema.model
             MatchAllFilter
         }
         gateway(policies = listOf(policy))
             .aggregate(AggregationQuery(metrics = listOf(AggregationMetric.Count("orders"))), QueryCaller.IN_PROCESS)
             .toList().assert().hasSize(1)
-        seen.single().assert().isEqualTo(orders.name to QueryModel.DATASET)
+        seen.single().assert().isEqualTo(QueryModelRef.Dataset(orders.name) to QueryModel.DATASET)
     }
 
     @Test
@@ -468,15 +469,15 @@ internal class DatasetQueryGatewayTest : DatasetQueryGatewayFixtures() {
         val gateway = DefaultDatasetQueryGateway(
             orders,
             RecordingBackend(),
-            catalog(orders).provider(orders.name, QueryModel.DATASET),
+            catalog(orders).provider(QueryModelRef.Dataset(orders.name)),
         )
         gateway.dataset.assert().isSameAs(orders)
         gateway.list(ListQuery(MatchAllFilter, limit = 10), QueryCaller.IN_PROCESS).toList().assert().hasSize(1)
         assertThrows<IllegalArgumentException> {
             DefaultDatasetQueryGateway(
                 orders,
-                RecordingBackend(OTHER),
-                catalog(orders).provider(orders.name, QueryModel.DATASET)
+                RecordingBackend(QueryModelRef.Dataset(OTHER)),
+                catalog(orders).provider(QueryModelRef.Dataset(orders.name))
             )
         }
     }

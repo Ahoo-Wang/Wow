@@ -34,14 +34,18 @@ class QuerySchemaSourcesTest {
                 listOf(
                     QuerySchemaRegistration(ORDER_CONTEXT, orderDeclaration),
                     QuerySchemaRegistration(CART_CONTEXT, cartDeclaration),
-                    QuerySchemaRegistration(ORDER_CONTEXT.copy(model = QueryModel("custom")), otherModelDeclaration),
+                    QuerySchemaRegistration(
+                        QuerySchemaContext(QueryModelRef.Events(ORDER_CONTEXT.ref.aggregate!!)),
+                        otherModelDeclaration,
+                    ),
                 ),
             )
 
             source.priority.assert().isEqualTo(QuerySchemaSourcePriority.BEAN)
             source.load(ORDER_CONTEXT).assert().containsExactly(orderDeclaration)
             source.load(CART_CONTEXT).assert().containsExactly(cartDeclaration)
-            source.load(ORDER_CONTEXT.copy(aggregateType = AggregateType("test-context", "other"))).assert().isEmpty()
+            source.load(QuerySchemaContext(QueryModelRef.Snapshot(AggregateType("test-context", "other"))))
+                .assert().isEmpty()
         }
     }
 
@@ -284,14 +288,8 @@ class QuerySchemaSourcesTest {
         )
 
     companion object {
-        private val ORDER_CONTEXT = QuerySchemaContext(
-            AggregateType("test-context", "order"),
-            QueryModel.SNAPSHOT,
-        )
-        private val CART_CONTEXT = QuerySchemaContext(
-            AggregateType("test-context", "cart"),
-            QueryModel.SNAPSHOT,
-        )
+        private val ORDER_CONTEXT = QuerySchemaContext(QueryModelRef.Snapshot(AggregateType("test-context", "order")))
+        private val CART_CONTEXT = QuerySchemaContext(QueryModelRef.Snapshot(AggregateType("test-context", "cart")))
 
         /** Grants every path of the logical schema the fixture's capabilities. */
         private val FIXTURE_ADAPTER = object : QueryStorageAdapter {

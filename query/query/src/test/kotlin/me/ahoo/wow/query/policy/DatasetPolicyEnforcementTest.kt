@@ -38,6 +38,7 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
@@ -53,7 +54,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
 class DatasetPolicyEnforcementTest {
-    private val datasetType = AggregateType("sales", "orders_wide")
+    private val datasetType = DatasetName.of("sales", "orders_wide")
     private val regionAttr: AccessAttribute.Single<Any, String> =
         AccessAttribute.single("region", String::class.java)
     private val channelAttr: AccessAttribute.Single<Any, String> =
@@ -388,16 +389,17 @@ class DatasetPolicyEnforcementTest {
 
             // GovernedAggregates.deferred delegates both governs and policyOf.
             var called = 0
+            val orderType = AggregateType("sales", "order")
             val deferred = GovernedAggregates.deferred {
                 called++
                 object : GovernedAggregates {
-                    override fun governs(type: AggregateType): Boolean = type == datasetType
+                    override fun governs(type: AggregateType): Boolean = type == orderType
                     override fun policyOf(type: AggregateType): GovernedAccessPolicy =
                         GovernedAccessPolicy(mode = "declarative", digest = "abc", ruleJson = "{}")
                 }
             }
-            deferred.governs(datasetType).assert().isTrue()
-            deferred.policyOf(datasetType)!!.mode.assert().isEqualTo("declarative")
+            deferred.governs(orderType).assert().isTrue()
+            deferred.policyOf(orderType)!!.mode.assert().isEqualTo("declarative")
             called.assert().isEqualTo(2)
         }
 }

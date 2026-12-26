@@ -44,8 +44,8 @@ import me.ahoo.wow.query.backend.aggregate
 import me.ahoo.wow.query.backend.countBounded
 import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.schema.EventsQuerySchemas
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
@@ -110,7 +110,7 @@ abstract class EventQueryFixtures internal constructor() {
     protected val type: AggregateType =
         AggregateType("tck_" + UUID.randomUUID().toString().replace("-", "").take(CONTEXT_SUFFIX), "order")
 
-    private val context = QuerySchemaContext(type, QueryModel.EVENTS)
+    private val context = QuerySchemaContext(QueryModelRef.Events(type))
 
     /** The test Manifest: the order's events with their schemas, `OrderPaid` at revision 2, `LegacyNoted` retired. */
     protected val manifest: Manifest = Manifest(

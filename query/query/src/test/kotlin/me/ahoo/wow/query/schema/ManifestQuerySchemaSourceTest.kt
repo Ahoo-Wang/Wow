@@ -27,6 +27,7 @@ import me.ahoo.wow.api.query.annotation.QueryDuration
 import me.ahoo.wow.api.query.annotation.QueryTemporal
 import me.ahoo.wow.api.query.annotation.SensitiveValue
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.manifest.AccessAttributeManifest
 import me.ahoo.wow.query.admission.QueryAdmission
@@ -304,18 +305,20 @@ class ManifestQuerySchemaSourceTest {
         runTest {
             val source = ManifestQuerySchemaSource(manifest(), STRATEGIES)
             source.priority.assert().isEqualTo(QuerySchemaSourcePriority.MANIFEST)
-            source.load(QuerySchemaContext(ORDER, QueryModel.SNAPSHOT)).single().fields.keys
+            source.load(QuerySchemaContext(QueryModelRef.Snapshot(ORDER))).single().fields.keys
                 .assert().containsExactly(QueryField("state"))
-            source.load(QuerySchemaContext(ORDER, QueryModel.DATASET)).assert().isEmpty()
-            source.load(QuerySchemaContext(AggregateType("shop", "cart"), QueryModel.SNAPSHOT)).assert().isEmpty()
-            source.load(QuerySchemaContext(AggregateType("other", "order"), QueryModel.SNAPSHOT)).assert().isEmpty()
+            source.load(
+                QuerySchemaContext(QueryModelRef.Dataset(DatasetName.of(ORDER.context, ORDER.name)))
+            ).assert().isEmpty()
+            source.load(QuerySchemaContext(QueryModelRef.Snapshot(AggregateType("shop", "cart")))).assert().isEmpty()
+            source.load(QuerySchemaContext(QueryModelRef.Snapshot(AggregateType("other", "order")))).assert().isEmpty()
             // An aggregate whose snapshots are off is declared too: its state reads are masked and admitted by it (#7536).
             ManifestQuerySchemaSource(manifest(snapshots = false), STRATEGIES)
-                .load(QuerySchemaContext(ORDER, QueryModel.SNAPSHOT)).single().fields.keys
+                .load(QuerySchemaContext(QueryModelRef.Snapshot(ORDER))).single().fields.keys
                 .assert().containsExactly(QueryField("state"))
             // Loaded once per aggregate.
-            source.load(QuerySchemaContext(ORDER, QueryModel.SNAPSHOT)).assert()
-                .isSameAs(source.load(QuerySchemaContext(ORDER, QueryModel.SNAPSHOT)))
+            source.load(QuerySchemaContext(QueryModelRef.Snapshot(ORDER))).assert()
+                .isSameAs(source.load(QuerySchemaContext(QueryModelRef.Snapshot(ORDER))))
         }
     }
 

@@ -66,7 +66,7 @@ class ReadersOnly {
         if ("reader" in caller.attributes["roles"].orEmpty()) {
             Authorization.Allowed
         } else {
-            Authorization.Denied.of("${caller.subject} may not read ${read.type}: it needs the reader role.")
+            Authorization.Denied.of("${caller.subject} may not read ${read.ref}: it needs the reader role.")
         }
     }
 }

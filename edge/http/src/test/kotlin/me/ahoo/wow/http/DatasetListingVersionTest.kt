@@ -14,10 +14,10 @@
 package me.ahoo.wow.http
 
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.Causation
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.caller.CallPermits
 import me.ahoo.wow.http.caller.DeclaredServices
@@ -49,7 +49,7 @@ import org.springframework.test.web.reactive.server.WebTestClient
  */
 class DatasetListingVersionTest {
     private val storage = InMemoryDatasetStorage()
-    private val dataset = QueryDataset.of(AggregateType(CONTEXT, "orders")) {
+    private val dataset = QueryDataset.of(DatasetName.of(CONTEXT, "orders")) {
         tenant("tenant_id")
         owner("owner_id")
         identity("id")

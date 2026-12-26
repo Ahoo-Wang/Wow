@@ -75,7 +75,7 @@ class PublicationWireTest {
         publication.accessSources.single().alias.assert().isEqualTo("o")
         publication.metrics.single().name.assert().isEqualTo("gmv")
         val dataset = toQueryDataset(publication)
-        dataset.datasetName.assert().isEqualTo(DatasetName.of("shop", "metrics"))
+        dataset.name.assert().isEqualTo(DatasetName.of("shop", "metrics"))
         dataset.scope.tenantless.assert().isTrue()
         dataset.scope.owner?.path.assert().isEqualTo("owner_id")
         dataset.scope.space?.path.assert().isEqualTo("space_id")

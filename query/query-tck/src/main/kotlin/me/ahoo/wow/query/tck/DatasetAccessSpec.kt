@@ -35,6 +35,7 @@ import me.ahoo.wow.api.query.PagedQuery
 import me.ahoo.wow.api.query.Pagination
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.manifest.AccessAttributeManifest
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
@@ -214,7 +215,7 @@ abstract class DatasetAccessSpec {
                 AccessRecord(T1, "d2", 1, mapOf("department" to "sales")),
             ),
         )
-        val dataset = QueryDataset.of(AggregateType(CONTEXT, "access_tenantless_documents")) {
+        val dataset = QueryDataset.of(DatasetName.of(CONTEXT, "access_tenantless_documents")) {
             tenantless()
             identity(ID)
             access("${aggregate.context}.${aggregate.name}", DOCUMENT_ID)
@@ -229,7 +230,7 @@ abstract class DatasetAccessSpec {
     private suspend fun documents(): Gateway {
         val storage = createTable(TABLE)
         storeAccess(aggregate, ATTRIBUTES, accessRecords())
-        val dataset = QueryDataset.of(AggregateType(CONTEXT, TABLE.name)) {
+        val dataset = QueryDataset.of(DatasetName.of(CONTEXT, TABLE.name)) {
             tenant(TENANT)
             identity(ID)
             access("${aggregate.context}.${aggregate.name}", DOCUMENT_ID)

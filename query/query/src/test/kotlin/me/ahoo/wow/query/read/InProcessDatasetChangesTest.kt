@@ -16,7 +16,6 @@ package me.ahoo.wow.query.read
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
@@ -51,7 +50,6 @@ import java.util.concurrent.atomic.AtomicBoolean
  * single query reads one version throughout.
  */
 class InProcessDatasetChangesTest {
-    private val datasetType = AggregateType("shop", "sales")
     private val datasetName = DatasetName.of("shop", "sales")
     private val caller = Caller.of(tenantId = "acme", scope = Scope("bob"), subject = "bob")
     private val admin = Caller.of(tenantId = "other", scope = Scope("admin"), subject = "admin", crossScope = true)
@@ -63,7 +61,7 @@ class InProcessDatasetChangesTest {
         val visible: AtomicBoolean,
         val api: InProcessQueryApi,
     ) {
-        fun dataset(table: String): QueryDataset = QueryDataset.of(AggregateType("shop", "sales")) {
+        fun dataset(table: String): QueryDataset = QueryDataset.of(DatasetName.of("shop", "sales")) {
             tenant("tenant_id")
             owner("owner_id")
             identity("row_id")
@@ -88,7 +86,7 @@ class InProcessDatasetChangesTest {
                 row("r-3", "t2", 99),
             ),
         )
-        val initial = QueryDataset.of(datasetType) {
+        val initial = QueryDataset.of(datasetName) {
             tenant("tenant_id")
             owner("owner_id")
             identity("row_id")
@@ -198,7 +196,7 @@ class InProcessDatasetChangesTest {
         val fixture = fixture()
         val kept = handlesOf(fixture.api)
 
-        fixture.datasets.remove(datasetType).assert().isTrue()
+        fixture.datasets.remove(datasetName).assert().isTrue()
 
         kept.forEach { (_, queries) ->
             listOf<suspend () -> Unit>(

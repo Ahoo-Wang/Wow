@@ -86,7 +86,7 @@ class QueryModelSchemaTest {
             ),
         )
         return QueryModelCompiler.of(listOf(ManifestQuerySchemaSource(manifest)))
-            .compile(QuerySchemaContext(type, QueryModel.SNAPSHOT), InMemoryQueryStorageAdapter)
+            .compile(QuerySchemaContext(QueryModelRef.Snapshot(type)), InMemoryQueryStorageAdapter)
             .schema()
     }
 
@@ -451,12 +451,12 @@ class QueryModelSchemaTest {
     @Test
     fun `registration DSL should materialize aggregate context`() {
         val aggregateType = AggregateType("example", "order")
-        val registration = querySchemaRegistration(aggregateType, QueryModel.SNAPSHOT) {
+        val registration = querySchemaRegistration(QueryModelRef.Snapshot(aggregateType)) {
             field("state.name") { description("Name") }
         }
 
         registration.context.model.assert().isEqualTo(QueryModel.SNAPSHOT)
-        registration.context.aggregateType.assert().isEqualTo(aggregateType)
+        registration.context.ref.aggregate.assert().isEqualTo(aggregateType)
         registration.declaration.fields.getValue(QueryField("state.name")).description
             .assert().isEqualTo(DeclarationValue.Set("Name"))
     }

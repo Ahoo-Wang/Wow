@@ -115,9 +115,9 @@ class QueryDatasetScope @InternalWowApi constructor(
  * `_state_flat` view, declared at runtime or in a file rather than in the Manifest.
  * Its fields are its [declaration], at the record root; its record layout is its [profile].
  *
- * [name] is `{context}.{dataset}`: a dataset takes a name slot of its context, beside that context's aggregates, and
- * the query engine keys it as it keys an aggregate type. [storage] is the backend's binding of the dataset (a
- * ClickHouse table, say), opaque to the core: its dataset's [QueryBindings][me.ahoo.wow.query.backend.QueryBindings] read it.
+ * [name] is `{context}.{dataset}` ([DatasetName]): a dataset takes a name slot of its context, beside that context's
+ * aggregates. [storage] is the backend's binding of the dataset (a ClickHouse table, say), opaque to the core: its
+ * dataset's [QueryBindings][me.ahoo.wow.query.backend.QueryBindings] read it.
  *
  * A dataset whose [unavailable] names a reason is served but cannot be queried: each of its queries and its
  * descriptor are answered `wow.query.dataset-unavailable` (HTTP 409) with that reason, fixed words such as
@@ -127,7 +127,7 @@ class QueryDatasetScope @InternalWowApi constructor(
  * table's source protects whether the declaration marks it `sensitive` or not ([QueryDatasetLineage]).
  */
 class QueryDataset @InternalWowApi constructor(
-    val name: AggregateType,
+    val name: DatasetName,
     val scope: QueryDatasetScope,
     val declaration: QuerySchemaDeclaration,
     /**
@@ -322,17 +322,9 @@ class QueryDataset @InternalWowApi constructor(
     @InternalWowApi
     val profile: DatasetQueryModelProfile by lazy { DatasetQueryModelProfile(this) }
 
-    /** This dataset's [DatasetName] (`context.dataset`). */
-    val datasetName: DatasetName get() = DatasetName.of(name.context, name.name)
-
     companion object {
         /** Optional reserved key in [storage] selecting a [QueryDatasetProvider] by its `type`. */
         const val STORAGE_BACKEND: String = "backend"
-
-        /** The dataset [block] declares under [name]. */
-        @JvmStatic
-        fun of(name: AggregateType, block: QueryDatasetBuilder.() -> Unit): QueryDataset =
-            QueryDatasetBuilder(name).apply(block).build()
 
         /** The dataset [block] declares under [name]. */
         @JvmStatic
@@ -344,19 +336,7 @@ class QueryDataset @InternalWowApi constructor(
          * an [IllegalArgumentException] says what is wrong with it.
          */
         @JvmStatic
-        fun parse(name: AggregateType, document: String): QueryDataset = parseDatasetDocument(name, document)
-
-        /**
-         * The dataset [document] declares under [name], in the format of a dataset file ([QueryDatasetProperties]);
-         * an [IllegalArgumentException] says what is wrong with it.
-         */
-        @JvmStatic
-        fun parse(name: DatasetName, document: String): QueryDataset =
-            parseDatasetDocument(name.toAggregateType(), document)
-
-        /** The dataset name `{context}.{dataset}`, parsed by [DatasetName.parse]. */
-        @JvmStatic
-        fun nameOf(name: String): AggregateType = DatasetName.parse(name).toAggregateType()
+        fun parse(name: DatasetName, document: String): QueryDataset = parseDatasetDocument(name, document)
     }
 
     override fun equals(other: Any?): Boolean =
@@ -388,8 +368,7 @@ class QueryDataset @InternalWowApi constructor(
 }
 
 /** Declares a [QueryDataset] in code: its profile columns, its fields and their sensitivity. */
-class QueryDatasetBuilder(private val name: AggregateType) {
-    constructor(name: DatasetName) : this(name.toAggregateType())
+class QueryDatasetBuilder(private val name: DatasetName) {
     private var tenant: QueryField<*>? = null
     private var tenantless: Boolean = false
     private var owner: QueryField<*>? = null
@@ -562,11 +541,3 @@ internal fun parseAggregateType(value: String): AggregateType {
 /** Whether this field is [other], above it or inside it: one protects the other. */
 private fun QueryField<*>.overlaps(other: QueryField<*>): Boolean =
     this == other || path.startsWith("${other.path}.") || other.path.startsWith("$path.")
-
-/** Bridges a [DatasetName] to the internal [AggregateType] key used by `QueryEngine` and `QueryGateway`. */
-@InternalWowApi
-fun DatasetName.toAggregateType(): AggregateType = AggregateType(context, name)
-
-/** The gateway of dataset [name], or `null` when this node serves no such dataset. */
-@InternalWowApi
-operator fun DatasetQueryGateways.get(name: DatasetName): DatasetQueryGateway? = get(name.toAggregateType())

@@ -46,7 +46,7 @@ import me.ahoo.wow.query.events.EventQueryGateways
 import me.ahoo.wow.query.schema.DefaultQueryModelSchemaProvider
 import me.ahoo.wow.query.schema.EventsQuerySchemas
 import me.ahoo.wow.query.schema.ManifestQuerySchemaSource
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
@@ -124,11 +124,15 @@ class ElasticsearchNestedFlattenedMapsIntegrationTest {
         val queries = ElasticsearchSnapshotQueries(ElasticsearchFixture.client, ElasticsearchFixture.names)
         val binding = queries.binding(type)
         val provider = DefaultQueryModelSchemaProvider(
-            QuerySchemaContext(type, QueryModel.SNAPSHOT),
+            QuerySchemaContext(QueryModelRef.Snapshot(type)),
             listOf(ManifestQuerySchemaSource(manifest)),
             binding.storage,
         )
-        return Queried(DefaultQueryGateway(type, binding.backend, provider), binding.backend, provider.schema())
+        return Queried(
+            DefaultQueryGateway(QueryModelRef.Snapshot(type), binding.backend, provider),
+            binding.backend,
+            provider.schema()
+        )
     }
 
     private suspend fun events(): Queried {
@@ -136,7 +140,7 @@ class ElasticsearchNestedFlattenedMapsIntegrationTest {
         val binding = queries.binding(type)
         val schemas = EventsQuerySchemas(manifest)
         val provider = DefaultQueryModelSchemaProvider(
-            QuerySchemaContext(type, QueryModel.EVENTS),
+            QuerySchemaContext(QueryModelRef.Events(type)),
             listOf(schemas),
             schemas.adapter(type, binding.storage),
             profile = schemas.profile(type),

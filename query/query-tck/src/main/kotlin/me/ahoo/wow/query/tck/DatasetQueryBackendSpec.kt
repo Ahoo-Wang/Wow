@@ -19,7 +19,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.single
 import kotlinx.coroutines.flow.toList
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.AggregationExpression
@@ -38,6 +37,7 @@ import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
@@ -62,8 +62,8 @@ import me.ahoo.wow.query.policy.OwnerRestrictions
 import me.ahoo.wow.query.policy.QueryOwnership
 import me.ahoo.wow.query.policy.ScopeQueryPolicy
 import me.ahoo.wow.query.schema.QueryMask
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QuerySchemaException
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
@@ -153,7 +153,7 @@ abstract class DatasetQueryBackendSpec : DatasetKeyCases() {
     fun `masking protects display and confidential fields and refuses confidential comparisons and aggregations`() =
         blocking {
             val storage = createTable(CONTACTS)
-            val dataset = QueryDataset.of(AggregateType(CONTEXT, "contacts_masked")) {
+            val dataset = QueryDataset.of(DatasetName.of(CONTEXT, "contacts_masked")) {
                 tenant(TENANT_COLUMN.path)
                 identity(ID)
                 storage(storage)
@@ -220,7 +220,7 @@ abstract class DatasetQueryBackendSpec : DatasetKeyCases() {
                 lineage: QueryDatasetLineage = QueryDatasetLineage.SOURCE,
                 fields: List<String> = listOf(ID, TENANT_COLUMN.path, "phone", "secret"),
                 block: me.ahoo.wow.query.dataset.QueryDatasetBuilder.() -> Unit = {},
-            ) = QueryDataset.of(AggregateType(CONTEXT, name)) {
+            ) = QueryDataset.of(DatasetName.of(CONTEXT, name)) {
                 tenant(TENANT_COLUMN.path)
                 identity(ID)
                 storage(storage)
@@ -332,7 +332,7 @@ abstract class DatasetQueryBackendSpec : DatasetKeyCases() {
             rows = listOf(mapOf(ID to "e1", TENANT_COLUMN.path to "t1")),
         )
         val storage = createTable(initial)
-        val declared = QueryDataset.of(AggregateType(CONTEXT, tableName)) {
+        val declared = QueryDataset.of(DatasetName.of(CONTEXT, tableName)) {
             tenant(TENANT_COLUMN.path)
             identity(ID)
             storage(storage)
@@ -347,7 +347,7 @@ abstract class DatasetQueryBackendSpec : DatasetKeyCases() {
             compiler = QueryModelCompiler.of(datasets = datasets),
             datasets = datasets,
         )
-        runCatching { schemaCatalog.schema(declared.name, QueryModel.DATASET) }
+        runCatching { schemaCatalog.schema(QueryModelRef.Dataset(declared.name)) }
             .exceptionOrNull().assert().isInstanceOf(QuerySchemaException::class.java)
 
         val evolved = DatasetTable(
@@ -356,7 +356,7 @@ abstract class DatasetQueryBackendSpec : DatasetKeyCases() {
             rows = listOf(mapOf(ID to "e1", TENANT_COLUMN.path to "t1", "extra" to "added")),
         )
         createTable(evolved)
-        val schema = schemaCatalog.schema(declared.name, QueryModel.DATASET)
+        val schema = schemaCatalog.schema(QueryModelRef.Dataset(declared.name))
         schema.field(QueryField("extra")).assert().isNotNull()
         val backend = checkNotNull(bindingsWithZeroTtl.binding(declared)).backend
         val rows = backend.list(QueryAdmission.Trusted.list(ListQuery(MatchAllFilter), schema)).toList()

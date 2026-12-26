@@ -422,7 +422,7 @@ class MemoryQueries @InternalWowApi constructor(
 
         private fun tableOf(dataset: QueryDataset): String =
             dataset.storage.get(InMemoryDatasetStorage.TABLE)?.takeIf { it.isString }?.stringValue()
-                ?: dataset.datasetName.toString()
+                ?: dataset.name.toString()
 
         private fun bindDataset(dataset: QueryDataset): QueryDataset {
             val existing = dataset.storage.get(InMemoryDatasetStorage.TABLE)?.takeIf { it.isString }?.stringValue()

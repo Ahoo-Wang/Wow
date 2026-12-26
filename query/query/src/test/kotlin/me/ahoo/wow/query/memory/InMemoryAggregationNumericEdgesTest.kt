@@ -16,7 +16,6 @@ package me.ahoo.wow.query.memory
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AggregationExpressionOperator
 import me.ahoo.wow.api.query.AggregationFunction
@@ -26,6 +25,7 @@ import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.DerivedExpression
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.DefaultQueryGateway
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.backend.QueryBackendStorages
@@ -33,8 +33,8 @@ import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.schema.FixedQueryModelSchemaProvider
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.spi.json.WowJson
@@ -47,7 +47,7 @@ import kotlin.math.sqrt
 class InMemoryAggregationNumericEdgesTest {
     private suspend fun gateway(rows: List<ObjectNode>): DefaultQueryGateway {
         val storage = InMemoryDatasetStorage()
-        val dataset = QueryDataset.of(AggregateType("query", "numeric_edges")) {
+        val dataset = QueryDataset.of(DatasetName.of("query", "numeric_edges")) {
             tenant("tenant")
             identity("id")
             storage(storage.put("numeric_edges", rows))
@@ -63,13 +63,12 @@ class InMemoryAggregationNumericEdgesTest {
             compiler = QueryModelCompiler.of(datasets = datasets),
             datasets = datasets,
         )
-        val schema = catalog.schema(dataset.name, QueryModel.DATASET)
+        val schema = catalog.schema(QueryModelRef.Dataset(dataset.name))
         val backend = checkNotNull(storage.binding(dataset)).backend
         return DefaultQueryGateway(
-            dataset.name,
+            QueryModelRef.Dataset(dataset.name),
             backend,
             FixedQueryModelSchemaProvider(schema),
-            model = QueryModel.DATASET,
         )
     }
 

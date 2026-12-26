@@ -55,7 +55,7 @@ import me.ahoo.wow.query.error.QueryRequestException
 import me.ahoo.wow.query.schema.FixedQueryModelSchemaProvider
 import me.ahoo.wow.query.schema.NumericArithmetic
 import me.ahoo.wow.query.schema.QueryCapability
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.query.tck.DatasetQueryBackendSpec.Companion.HISTORY
@@ -881,10 +881,9 @@ abstract class DatasetAggregationCases internal constructor() : DatasetRecordCas
         val compiledField = checkNotNull(loaded.schema.field(field))
         ReferenceRoundingTable.assertMatchesReference(matrixColumn, kind, compiledField.rounding)
         val described = DefaultQueryGateway(
-            loaded.dataset.name,
+            QueryModelRef.Dataset(loaded.dataset.name),
             loaded.backend,
             FixedQueryModelSchemaProvider(loaded.schema),
-            model = QueryModel.DATASET,
         ).describe(QueryEntry.IN_PROCESS, QueryCaller.IN_PROCESS).fields.single { it.path == column }
         if (type == DatasetColumn.Type.FLOAT && matrixColumn != "memory") {
             compiledField.floating.assert().describedAs("$column floating on $matrixColumn").isTrue()

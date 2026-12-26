@@ -39,6 +39,7 @@ import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QueryFieldDeclaration
 import me.ahoo.wow.query.schema.QueryMask
 import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaDeclaration
 import me.ahoo.wow.query.schema.QueryStorageAdapter
@@ -133,7 +134,7 @@ class QueryPlainValuesTest {
             QueryDatasetChange.Replaced.of(ORDERS, ORDERS),
             QueryContext.of(
                 ListQuery(MatchAllFilter),
-                AggregateType("a", "b"),
+                QueryModelRef.Snapshot(AggregateType("a", "b")),
                 mockk<QueryModelSchema>(),
                 QueryType.entries.first(),
                 QueryEntry.IN_PROCESS,

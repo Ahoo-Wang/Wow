@@ -42,7 +42,7 @@ import me.ahoo.wow.query.index.QueryIndexPlan
 import me.ahoo.wow.query.schema.BeanQuerySchemaSource
 import me.ahoo.wow.query.schema.DefaultQueryModelSchemaProvider
 import me.ahoo.wow.query.schema.QueryCapability
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QuerySchemaDeclaration
@@ -64,7 +64,7 @@ class ElasticsearchStateMappingsTest {
     private val store get() = ElasticsearchFixture.store().snapshots(type.context) as ElasticsearchSnapshotStore
 
     private suspend fun schema(queries: ElasticsearchSnapshotQueries, declaration: QuerySchemaDeclaration): QueryModelSchema {
-        val context = QuerySchemaContext(type, QueryModel.SNAPSHOT)
+        val context = QuerySchemaContext(QueryModelRef.Snapshot(type))
         return DefaultQueryModelSchemaProvider(
             context,
             listOf(BeanQuerySchemaSource(listOf(QuerySchemaRegistration(context, declaration)))),
@@ -380,8 +380,13 @@ class ElasticsearchStateMappingsTest {
             store.save(snapshot("t$n", """{"name":"N$n"}"""))
         }
         val schema = schema(queries, declaration)
-        val backend =
-            ElasticsearchQueryBackend(type, ElasticsearchFixture.client, index, SnapshotDocumentsForTest, batchSize = 2)
+        val backend = ElasticsearchQueryBackend(
+            QueryModelRef.Snapshot(type),
+            ElasticsearchFixture.client,
+            index,
+            SnapshotDocumentsForTest,
+            batchSize = 2,
+        )
         val sort = listOf(Sort(QueryField("aggregateId"), Sort.Direction.ASC))
         backend.list(QueryAdmission.Trusted.list(ListQuery(MatchAllFilter, sort = sort), schema)).toList()
             .map { it.path("aggregateId").stringValue() }.assert().containsExactly("t1", "t2", "t3", "t4", "t5")

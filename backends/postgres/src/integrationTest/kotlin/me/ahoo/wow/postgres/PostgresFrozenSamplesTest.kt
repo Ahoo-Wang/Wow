@@ -80,8 +80,8 @@ import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.schema.BeanQuerySchemaSource
 import me.ahoo.wow.query.schema.DefaultQueryModelSchemaProvider
 import me.ahoo.wow.query.schema.EventsQuerySchemas
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QuerySchemaRegistration
 import me.ahoo.wow.spi.Ddl
@@ -398,7 +398,7 @@ class PostgresFrozenSamplesTest {
         expected: ExpectedPostgresSample,
     ) {
         val snapBinding = checkNotNull(PostgresSnapshotQueryStorage(dataSource, CONTEXT).binding(ORDER_TYPE))
-        val snapContext = QuerySchemaContext(ORDER_TYPE, QueryModel.SNAPSHOT)
+        val snapContext = QuerySchemaContext(QueryModelRef.Snapshot(ORDER_TYPE))
         val snapSchema = DefaultQueryModelSchemaProvider(
             snapContext,
             listOf(BeanQuerySchemaSource(listOf(QuerySchemaRegistration(snapContext, SNAPSHOT_SCHEMA_DECLARATION)))),
@@ -421,7 +421,7 @@ class PostgresFrozenSamplesTest {
 
         val eventBinding = checkNotNull(PostgresEventQueryStorage(dataSource, CONTEXT).binding(ORDER_TYPE))
         val eventSchema = QueryModelCompiler.of(events = EventsQuerySchemas(ORDER_MANIFEST))
-            .compile(QuerySchemaContext(ORDER_TYPE, QueryModel.EVENTS), eventBinding.storage)
+            .compile(QuerySchemaContext(QueryModelRef.Events(ORDER_TYPE)), eventBinding.storage)
             .schema()
         val eventFilter = AndFilter(
             listOf(

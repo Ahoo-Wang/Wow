@@ -21,8 +21,8 @@ import me.ahoo.wow.query.backend.QueryBackendStorages
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.error.QueryErrors
 import me.ahoo.wow.query.error.QueryStorageUnavailableException
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
@@ -56,7 +56,7 @@ class ClickHouseUnreachableQueriesTest {
             datasets = datasets,
         )
         val failure = assertThrows<QueryStorageUnavailableException> {
-            catalog.schema(DATASET.name, QueryModel.DATASET)
+            catalog.schema(QueryModelRef.Dataset(DATASET.name))
         }
         failure.errorCode.assert().isEqualTo(QueryErrors.STORAGE_UNAVAILABLE)
     }

@@ -15,6 +15,7 @@ package me.ahoo.wow.query.schema
 
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.dataset.QueryDatasetChange
 import me.ahoo.wow.query.dataset.QueryDatasetListener
 import me.ahoo.wow.query.dataset.QueryDatasets
@@ -22,24 +23,24 @@ import me.ahoo.wow.query.memory.InMemoryQueryStorageAdapter
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Where the [QuerySchemaCatalog] finds the storage of an aggregate model: the [QueryStorageAdapter] of the query
+ * Where the [QuerySchemaCatalog] finds the storage of a read model: the [QueryStorageAdapter] of the query
  * backend that serves it, or `null` when no backend does. The Catalog needs a storage's facts only, never its backend.
  */
 @InternalWowApi
 fun interface QueryStorageLocator {
-    fun storage(aggregateType: AggregateType, model: QueryModel): QueryStorageAdapter?
+    fun storage(ref: QueryModelRef): QueryStorageAdapter?
 
     @InternalWowApi
     companion object {
         /** Locates no storage: every model of the Catalog is unavailable. */
         @JvmField
-        val NONE: QueryStorageLocator = QueryStorageLocator { _, _ -> null }
+        val NONE: QueryStorageLocator = QueryStorageLocator { null }
     }
 }
 
 /**
- * The Catalog: compiles the query schema of every aggregate model this instance serves, one
- * provider per aggregate type and model, with its [compiler] (by default the model sources merged, see
+ * The Catalog: compiles the query schema of every read model this instance serves, one
+ * provider per [QueryModelRef], with its [compiler] (by default the model sources merged, see
  * [QueryModelCompiler.of]). Each storage only reports its native facts, through the storage adapter [storages]
  * locates. Gateways and point reads read their schema here.
  *
@@ -67,8 +68,8 @@ class QuerySchemaCatalog(
      */
     private val datasets: QueryDatasets = QueryDatasets.NONE,
 ) {
-    private val aggregateNames = aggregates.toSet()
-    private val providers = ConcurrentHashMap<Pair<AggregateType, QueryModel>, QueryModelSchemaProvider>()
+    private val aggregateNames = aggregates.mapTo(HashSet()) { it.context to it.name }
+    private val providers = ConcurrentHashMap<QueryModelRef, QueryModelSchemaProvider>()
     private val policyProviders = ConcurrentHashMap<AggregateType, QueryModelSchemaProvider>()
 
     init {
@@ -82,20 +83,22 @@ class QuerySchemaCatalog(
 
                     // Also on an addition: a reader may have asked for the name before it was served.
                     override fun apply(change: QueryDatasetChange) {
-                        providers.remove(change.dataset.name to QueryModel.DATASET)
+                        providers.remove(QueryModelRef.Dataset(change.dataset.name))
                     }
                 },
             )
         }
     }
 
-    private fun requireDatasetName(name: AggregateType) {
-        require(name !in aggregateNames) { "Dataset [$name] must not take the name of an aggregate of its context." }
+    private fun requireDatasetName(name: DatasetName) {
+        require((name.context to name.name) !in aggregateNames) {
+            "Dataset [$name] must not take the name of an aggregate of its context."
+        }
     }
 
-    /** The schema provider of [aggregateType]'s [model], compiled once and shared by every reader. */
-    fun provider(aggregateType: AggregateType, model: QueryModel): QueryModelSchemaProvider =
-        providers.computeIfAbsent(aggregateType to model) { create(aggregateType, model) }
+    /** The schema provider of [ref], compiled once and shared by every reader. */
+    fun provider(ref: QueryModelRef): QueryModelSchemaProvider =
+        providers.computeIfAbsent(ref, ::create)
 
     /**
      * The snapshot schema [aggregateType]'s query policies are evaluated against when no backend serves its snapshot
@@ -106,35 +109,35 @@ class QuerySchemaCatalog(
     @InternalWowApi
     fun policyProvider(aggregateType: AggregateType): QueryModelSchemaProvider =
         policyProviders.computeIfAbsent(aggregateType) {
-            compiler.compile(QuerySchemaContext(it, QueryModel.SNAPSHOT), InMemoryQueryStorageAdapter)
+            compiler.compile(QuerySchemaContext(QueryModelRef.Snapshot(it)), InMemoryQueryStorageAdapter)
         }
 
     /**
-     * [aggregateType]'s [model] compiled from its declarations over the in-memory storage's facts, as [policyProvider]
+     * [ref] compiled from its declarations over the in-memory storage's facts, as [policyProvider]
      * compiles the snapshot model: what the model refuses of its declarations alone (an alias, a deprecation, an
      * `x-wow-index`, a root of several kinds), reading no storage. A host's start with reads on asks it of the models
      * its query gateways compile (#7725); a real storage's own facts are met where the model is compiled over them, at
      * the first query or where the backend manages its indexes.
      */
-    suspend fun declaredSchema(aggregateType: AggregateType, model: QueryModel): QueryModelSchema =
-        if (model == QueryModel.SNAPSHOT) {
-            policyProvider(aggregateType).schema()
+    suspend fun declaredSchema(ref: QueryModelRef): QueryModelSchema =
+        if (ref is QueryModelRef.Snapshot) {
+            policyProvider(ref.type).schema()
         } else {
-            compiler.compile(QuerySchemaContext(aggregateType, model), InMemoryQueryStorageAdapter).schema()
+            compiler.compile(QuerySchemaContext(ref), InMemoryQueryStorageAdapter).schema()
         }
 
-    /** The current schema of [aggregateType]'s [model]. */
-    suspend fun schema(aggregateType: AggregateType, model: QueryModel): QueryModelSchema =
-        provider(aggregateType, model).schema()
+    /** The current schema of [ref]. */
+    suspend fun schema(ref: QueryModelRef): QueryModelSchema =
+        provider(ref).schema()
 
-    private fun create(aggregateType: AggregateType, model: QueryModel): QueryModelSchemaProvider =
-        when (val storage = storages.storage(aggregateType, model)) {
-            null -> UnavailableQueryModelSchemaProvider("No query backend is configured for aggregate[$aggregateType].")
-            else -> compiler.compile(QuerySchemaContext(aggregateType, model), storage)
+    private fun create(ref: QueryModelRef): QueryModelSchemaProvider =
+        when (val storage = storages.storage(ref)) {
+            null -> UnavailableQueryModelSchemaProvider("No query backend is configured for [$ref].")
+            else -> compiler.compile(QuerySchemaContext(ref), storage)
         }
 }
 
-/** How the Catalog compiles one aggregate model: from its context and its storage's facts to a schema provider. */
+/** How the Catalog compiles one read model: from its context and its storage's facts to a schema provider. */
 @InternalWowApi
 fun interface QueryModelCompiler {
     fun compile(context: QuerySchemaContext, storage: QueryStorageAdapter): QueryModelSchemaProvider
@@ -159,12 +162,21 @@ fun interface QueryModelCompiler {
                 events,
             ).let { sources + it }
             return QueryModelCompiler { context, storage ->
-                val eventsModel = events?.takeIf { context.model == QueryModel.EVENTS }
+                val eventsRef = context.ref as? QueryModelRef.Events
+                val eventsModel = events?.takeIf { eventsRef != null }
                 DefaultQueryModelSchemaProvider(
                     context = context,
                     sources = declared,
-                    adapter = eventsModel?.adapter(context.aggregateType, storage) ?: storage,
-                    profile = eventsModel?.profile(context.aggregateType) ?: datasets.profile(context),
+                    adapter = if (eventsModel != null && eventsRef != null) {
+                        eventsModel.adapter(eventsRef.type, storage)
+                    } else {
+                        storage
+                    },
+                    profile = if (eventsModel != null && eventsRef != null) {
+                        eventsModel.profile(eventsRef.type)
+                    } else {
+                        datasets.profile(context)
+                    },
                     sensitivity = sensitivity,
                 )
             }

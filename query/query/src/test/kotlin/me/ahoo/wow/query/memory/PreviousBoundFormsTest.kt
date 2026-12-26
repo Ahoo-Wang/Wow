@@ -108,7 +108,7 @@ internal class PreviousBoundFormsTest : InMemoryReferenceFixtures() {
             val rows = records.mapIndexed { index, at ->
                 WowJson.mapper.readTree("""{"id":"r$index","tenant_id":"t1","day":"$at"}""") as ObjectNode
             }
-            val target = InMemoryQueryBackend(backend.aggregateType, { rows.map(ObjectNode::deepCopy) }, Duration.ZERO)
+            val target = InMemoryQueryBackend(backend.ref, { rows.map(ObjectNode::deepCopy) }, Duration.ZERO)
             val day = histogram(AggregationDateUnit.DAY)
             val query = AggregationQuery(
                 filter = AndFilter(

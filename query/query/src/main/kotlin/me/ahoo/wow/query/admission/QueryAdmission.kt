@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.query.admission
 
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.CountQuery
@@ -56,8 +55,8 @@ import me.ahoo.wow.query.policy.allows
 import me.ahoo.wow.query.policy.authorizeOrThrow
 import me.ahoo.wow.query.resolve.AggregationResolution
 import me.ahoo.wow.query.resolve.QueryResolver
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelProfile
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryViolation
@@ -96,17 +95,15 @@ import kotlin.time.toJavaDuration
  */
 @InternalWowApi
 class QueryAdmission @InternalWowApi constructor(
-    private val aggregateType: AggregateType,
+    private val ref: QueryModelRef,
     filters: List<QueryFilter> = emptyList(),
     policies: List<QueryPolicy> = emptyList(),
     private val entryPolicy: QueryEntryPolicy = QueryEntryPolicy.DEFAULT,
     /** Who may read the model at all ([ReadAuthorizer]): asked once per query, before anything is read. */
     private val authorizer: ReadAuthorizer = ReadAuthorizer.ALLOW_ALL,
-    /** The model the queries read, which [authorizer] is told. */
-    private val model: QueryModel = QueryModel.SNAPSHOT,
 ) {
-    /** Where a read of [model] tells what its masks leave out, naming the model and [aggregateType]. */
-    private val drops: Drops = Drops("the $model model of $aggregateType", writer = false)
+    /** Where a read of [ref] tells what its masks leave out, naming its model and target. */
+    private val drops: Drops = Drops("the ${ref.model} model of $ref", writer = false)
 
     private val filters = filters.sortedBy(QueryFilter::order)
     private val policies = policies.sortedBy(QueryPolicy::order)
@@ -126,7 +123,7 @@ class QueryAdmission @InternalWowApi constructor(
     internal suspend fun allowsDescribe(caller: QueryCaller): Boolean {
         QueryTargets.checkSubject(caller)
         return authorizer.allows(caller) {
-            ReadAction(aggregateType, model, QueryType.DESCRIBE, caller.entry, caller.vouched)
+            ReadAction(ref, QueryType.DESCRIBE, caller.entry, caller.vouched)
         }
     }
 
@@ -141,7 +138,7 @@ class QueryAdmission @InternalWowApi constructor(
     private suspend fun authorize(operation: QueryType, caller: QueryCaller) {
         QueryTargets.checkSubject(caller)
         authorizer.authorizeOrThrow(caller) {
-            ReadAction(aggregateType, model, operation, caller.entry, caller.vouched)
+            ReadAction(ref, operation, caller.entry, caller.vouched)
         }
     }
 
@@ -161,13 +158,13 @@ class QueryAdmission @InternalWowApi constructor(
         QueryTargets.checkSubject(caller)
         val entry = caller.entry
         authorizer.authorizeOrThrow(caller) {
-            ReadAction(aggregateType, model, operation.queryType, entry, caller.vouched)
+            ReadAction(ref, operation.queryType, entry, caller.vouched)
         }
         val budget = entryPolicy.budget(entry)
         budget?.let { operation.budget(it, query, caller.scope) }
         val model = schema()
         trail?.schema(model)
-        fun context(current: Q) = QueryContext(current, aggregateType, model, operation.queryType, entry)
+        fun context(current: Q) = QueryContext(current, ref, model, operation.queryType, entry)
         val appended = mutableListOf<FilterExpression>()
         val rewritten = rewrite(query, ::context)
         val restricted = restrict(rewritten, caller, ::context, trail, appended)
@@ -241,7 +238,7 @@ class QueryAdmission @InternalWowApi constructor(
         val entry = caller.entry
         val profile = schema.profile ?: SnapshotQueryModelProfile
         fun context(current: SingleQuery): QueryContext<SingleQuery> =
-            QueryContext(current, aggregateType, schema, QueryType.SINGLE, entry)
+            QueryContext(current, ref, schema, QueryType.SINGLE, entry)
         val appended = mutableListOf<FilterExpression>()
         val restricted = restrict(SingleQuery(selection), caller, ::context, null, appended)
         appended += profile.defaultScope(restricted.filter)

@@ -19,6 +19,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.dataset.DatasetColumnSpec
 import me.ahoo.wow.query.dataset.DatasetSchemaBinding
 import me.ahoo.wow.query.dataset.QueryDataset
@@ -28,7 +29,7 @@ import me.ahoo.wow.query.schema.DefaultQueryModelSchemaProvider
 import me.ahoo.wow.query.schema.LogicalQuerySchema
 import me.ahoo.wow.query.schema.NumericArithmetic
 import me.ahoo.wow.query.schema.QueryCapability
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryPathSegment
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QuerySchemaRegistration
@@ -199,7 +200,7 @@ class BackendNumbersReferenceTest {
         table: Map<RoundingFieldKind, Map<AggregationFunction, NumericArithmetic>>,
     ) {
         val type = AggregateType("tck", "order")
-        val context = QuerySchemaContext(type, QueryModel.SNAPSHOT)
+        val context = QuerySchemaContext(QueryModelRef.Snapshot(type))
         val schema = runBlocking {
             DefaultQueryModelSchemaProvider(
                 context,
@@ -218,7 +219,7 @@ class BackendNumbersReferenceTest {
     private fun assertPostgresDatasetBinding(
         table: Map<RoundingFieldKind, Map<AggregationFunction, NumericArithmetic>>,
     ) {
-        val dataset = QueryDataset.of(AggregateType("tck", "pg_numbers")) {
+        val dataset = QueryDataset.of(DatasetName.of("tck", "pg_numbers")) {
             tenant("tenant_id")
             identity("id")
             field("id") { types(QueryValueType.STRING) }

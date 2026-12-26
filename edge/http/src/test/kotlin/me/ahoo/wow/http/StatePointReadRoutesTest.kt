@@ -35,6 +35,7 @@ import me.ahoo.wow.query.engine.ReadFacade
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.observe.QueryAudit
 import me.ahoo.wow.query.observe.QueryObserver
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.runtime.state.KernelStateReads
 import me.ahoo.wow.runtime.state.ReplayGate
 import me.ahoo.wow.spi.tenant.TenantPolicy
@@ -298,17 +299,18 @@ class StatePointReadRoutesTest {
     }
 
     @Test
+    @Suppress("LongMethod")
     fun `every state read is observed and audited, a refusal's reason only in the audit`() {
         val audits = CopyOnWriteArrayList<QueryAudit>()
         val ended = CopyOnWriteArrayList<String>()
         val observer = object : QueryObserver {
             override val audits: Boolean = true
 
-            override fun onComplete(aggregateType: AggregateType, queryType: QueryType) {
+            override fun onComplete(ref: QueryModelRef, queryType: QueryType) {
                 ended += "complete:$queryType"
             }
 
-            override fun onError(aggregateType: AggregateType, queryType: QueryType, error: Throwable) {
+            override fun onError(ref: QueryModelRef, queryType: QueryType, error: Throwable) {
                 ended += "error:$queryType"
             }
 
@@ -365,7 +367,19 @@ class StatePointReadRoutesTest {
             "wow.query.invalid:invalid-value",
         )
         audits[5].caller.caller!!.subject.assert().isEqualTo("bob")
-        audits.map { it.model }.toSet().assert().containsExactly(null)
+        val snapshotRef = QueryModelRef.Snapshot(cartType)
+        val eventsRef = QueryModelRef.Events(cartType)
+        audits.map { it.ref }.assert().containsExactly(
+            snapshotRef,
+            snapshotRef,
+            snapshotRef,
+            eventsRef,
+            eventsRef,
+            snapshotRef,
+            snapshotRef,
+            snapshotRef,
+        )
+        audits.map { it.modelVersion }.toSet().assert().containsExactly(null)
         // The shape of a read, never its id, version or time.
         audits[0].fingerprint.assert().isNotEqualTo(audits[1].fingerprint)
         audits[1].fingerprint.assert().isEqualTo(audits[5].fingerprint)

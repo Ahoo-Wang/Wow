@@ -27,7 +27,7 @@ import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.schema.BeanQuerySchemaSource
 import me.ahoo.wow.query.schema.DefaultQueryModelSchemaProvider
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QuerySchemaRegistration
 import me.ahoo.wow.query.schema.QueryValueType
@@ -57,7 +57,7 @@ class PostgresNullSegmentTest {
             STATES.forEach { (id, state) -> store.save(QueryFixtures.snapshot(type, id, state)) }
             val storage = PostgresSnapshotQueryStorage(PostgresFixture.dataSource, type.context)
             val binding = checkNotNull(storage.binding(type))
-            val context = QuerySchemaContext(type, QueryModel.SNAPSHOT)
+            val context = QuerySchemaContext(QueryModelRef.Snapshot(type))
             val schema = DefaultQueryModelSchemaProvider(
                 context,
                 listOf(BeanQuerySchemaSource(listOf(QuerySchemaRegistration(context, declaration)))),

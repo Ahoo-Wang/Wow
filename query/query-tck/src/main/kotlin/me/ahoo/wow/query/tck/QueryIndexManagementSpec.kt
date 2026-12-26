@@ -40,8 +40,8 @@ import me.ahoo.wow.query.index.QueryIndexPlan
 import me.ahoo.wow.query.schema.BeanQuerySchemaSource
 import me.ahoo.wow.query.schema.DefaultQueryModelSchemaProvider
 import me.ahoo.wow.query.schema.EventsQuerySchemas
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QuerySchemaRegistration
@@ -503,7 +503,7 @@ abstract class SnapshotQueryIndexManagementSpec : QueryIndexManagementSpec() {
         QueryIndexPlan.of(schemaOf(binding(type)), indexes.map { (name, keys) -> QueryIndexDeclaration(name, keys) })
 
     private suspend fun schemaOf(binding: QueryBackendBinding<QueryBackend>): QueryModelSchema {
-        val context = QuerySchemaContext(type, QueryModel.SNAPSHOT)
+        val context = QuerySchemaContext(QueryModelRef.Snapshot(type))
         return DefaultQueryModelSchemaProvider(
             context,
             listOf(BeanQuerySchemaSource(listOf(QuerySchemaRegistration(context, QueryBackendSpec.DECLARATION)))),
@@ -587,7 +587,7 @@ abstract class EventQueryIndexManagementSpec : QueryIndexManagementSpec() {
 
     private suspend fun schemaOf(binding: QueryBackendBinding<QueryBackend>): QueryModelSchema =
         QueryModelCompiler.of(events = EventsQuerySchemas(manifest))
-            .compile(QuerySchemaContext(type, QueryModel.EVENTS), binding.storage)
+            .compile(QuerySchemaContext(QueryModelRef.Events(type)), binding.storage)
             .schema()
 
     private companion object {

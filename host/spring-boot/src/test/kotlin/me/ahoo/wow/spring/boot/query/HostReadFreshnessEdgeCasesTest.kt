@@ -19,6 +19,7 @@ import me.ahoo.wow.api.access.AccessRule
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.subscribe.SystemSubscriptions
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
@@ -363,7 +364,7 @@ class HostReadFreshnessEdgeCasesTest {
         }
 
         companion object {
-            val OUTSIDE_ACCESS: QueryDataset = QueryDataset.of(AggregateType(BANK, "outside_access")) {
+            val OUTSIDE_ACCESS: QueryDataset = QueryDataset.of(DatasetName.of(BANK, "outside_access")) {
                 tenant("tenant_id")
                 identity("id")
                 access("bank.account", "account_id")
@@ -377,7 +378,7 @@ class HostReadFreshnessEdgeCasesTest {
                 }
             }
 
-            val OUTSIDE_WIDE: QueryDataset = QueryDataset.of(AggregateType(BANK, "outside_wide")) {
+            val OUTSIDE_WIDE: QueryDataset = QueryDataset.of(DatasetName.of(BANK, "outside_wide")) {
                 tenant("tenant_id")
                 identity("id")
                 accessSource(
@@ -400,7 +401,7 @@ class HostReadFreshnessEdgeCasesTest {
                 }
             }
 
-            val HEALTHY_MAIN_ACCESS: QueryDataset = QueryDataset.of(AggregateType(BANK, "healthy_main_access")) {
+            val HEALTHY_MAIN_ACCESS: QueryDataset = QueryDataset.of(DatasetName.of(BANK, "healthy_main_access")) {
                 tenant("tenant_id")
                 identity("id")
                 access("bank.account", "account_id")
@@ -414,7 +415,7 @@ class HostReadFreshnessEdgeCasesTest {
                 }
             }
 
-            val SOLE_POSTGRES: QueryDataset = QueryDataset.of(AggregateType(BANK, "sole_postgres")) {
+            val SOLE_POSTGRES: QueryDataset = QueryDataset.of(DatasetName.of(BANK, "sole_postgres")) {
                 tenant("tenant_id")
                 identity("id")
                 lineage(QueryDatasetLineage.DECLARED)
@@ -462,7 +463,7 @@ class HostReadFreshnessEdgeCasesTest {
         }
 
         companion object {
-            val OMITTED_BACKEND: QueryDataset = QueryDataset.of(AggregateType(BANK, "omitted_backend")) {
+            val OMITTED_BACKEND: QueryDataset = QueryDataset.of(DatasetName.of(BANK, "omitted_backend")) {
                 tenant("tenant_id")
                 identity("id")
                 lineage(QueryDatasetLineage.DECLARED)
@@ -507,7 +508,7 @@ class HostReadFreshnessEdgeCasesTest {
         }
 
         companion object {
-            val CUSTOM_DATASET: QueryDataset = QueryDataset.of(AggregateType(BANK, "custom_app_dataset")) {
+            val CUSTOM_DATASET: QueryDataset = QueryDataset.of(DatasetName.of(BANK, "custom_app_dataset")) {
                 tenant("tenant_id")
                 identity("id")
                 lineage(QueryDatasetLineage.DECLARED)
@@ -562,7 +563,7 @@ class HostReadFreshnessEdgeCasesTest {
         }
 
         companion object {
-            val LAG_DATASET: QueryDataset = QueryDataset.of(AggregateType(BANK, "account_lag")) {
+            val LAG_DATASET: QueryDataset = QueryDataset.of(DatasetName.of(BANK, "account_lag")) {
                 tenant("tenant_id")
                 identity("id")
                 lineage(QueryDatasetLineage.DECLARED)

@@ -32,6 +32,7 @@ import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.elasticsearch.query.RewriteFixture.Companion.INDEX
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.list
+import me.ahoo.wow.query.schema.QueryModelRef
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
@@ -66,7 +67,7 @@ class ElasticsearchRewritesTest {
 
     /** A query backend of the index whose queries have its rewrite looked at, as the bindings make it. */
     private val backend = ElasticsearchQueryBackend(
-        AggregateType("ctx", "thing"),
+        QueryModelRef.Snapshot(AggregateType("ctx", "thing")),
         cluster.client,
         INDEX,
         object : ElasticsearchQueryDocuments {

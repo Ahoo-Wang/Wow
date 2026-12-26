@@ -21,6 +21,7 @@ import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.CrossTenant
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
@@ -44,14 +45,14 @@ class DatasetVisibilityTest {
     private val notesType = AggregateType("docs", "notes")
     private val customerType = AggregateType("crm", "customer")
 
-    private val accessGoverned = QueryDataset.of(AggregateType("docs", "document_rows")) {
+    private val accessGoverned = QueryDataset.of(DatasetName.of("docs", "document_rows")) {
         tenant("tenant_id")
         identity("row_id")
         access("docs.document", "document_id")
         listOf("row_id", "tenant_id", "document_id").forEach { field(it) { types(QueryValueType.STRING) } }
     }
 
-    private val boundWithOwnerOnly = QueryDataset.of(AggregateType("docs", "document_owner_rows")) {
+    private val boundWithOwnerOnly = QueryDataset.of(DatasetName.of("docs", "document_owner_rows")) {
         tenant("tenant_id")
         owner("owner_id")
         identity("row_id")
@@ -61,27 +62,27 @@ class DatasetVisibilityTest {
         }
     }
 
-    private val tenantlessAccessGoverned = QueryDataset.of(AggregateType("docs", "public_docs")) {
+    private val tenantlessAccessGoverned = QueryDataset.of(DatasetName.of("docs", "public_docs")) {
         tenantless()
         identity("row_id")
         access("docs.document", "document_id")
         listOf("row_id", "document_id").forEach { field(it) { types(QueryValueType.STRING) } }
     }
 
-    private val tenantOwnedBound = QueryDataset.of(AggregateType("docs", "catalog_rows")) {
+    private val tenantOwnedBound = QueryDataset.of(DatasetName.of("docs", "catalog_rows")) {
         tenant("tenant_id")
         identity("row_id")
         access("docs.catalog", "catalog_id")
         listOf("row_id", "tenant_id", "catalog_id").forEach { field(it) { types(QueryValueType.STRING) } }
     }
 
-    private val tenantOnly = QueryDataset.of(AggregateType("shop", "sales_summary")) {
+    private val tenantOnly = QueryDataset.of(DatasetName.of("shop", "sales_summary")) {
         tenant("tenant_id")
         identity("id")
         listOf("id", "tenant_id").forEach { field(it) { types(QueryValueType.STRING) } }
     }
 
-    private val ownerOnly = QueryDataset.of(AggregateType("shop", "owner_sales")) {
+    private val ownerOnly = QueryDataset.of(DatasetName.of("shop", "owner_sales")) {
         tenant("tenant_id")
         owner("owner_id")
         identity("id")
@@ -97,7 +98,7 @@ class DatasetVisibilityTest {
         rawAccessColumn = "__access_p__raw",
     )
 
-    private val boundWithOtherPrimary = QueryDataset.of(AggregateType("docs", "bound_other_primary")) {
+    private val boundWithOtherPrimary = QueryDataset.of(DatasetName.of("docs", "bound_other_primary")) {
         tenant("tenant_id")
         identity("row_id")
         access("docs.document", "document_id")
@@ -105,14 +106,14 @@ class DatasetVisibilityTest {
         listOf("row_id", "tenant_id", "document_id").forEach { field(it) { types(QueryValueType.STRING) } }
     }
 
-    private val unboundPrimary = QueryDataset.of(AggregateType("crm", "customer_wide")) {
+    private val unboundPrimary = QueryDataset.of(DatasetName.of("crm", "customer_wide")) {
         tenant("tenant_id")
         identity("row_id")
         accessSource(primarySource(customerType))
         listOf("row_id", "tenant_id").forEach { field(it) { types(QueryValueType.STRING) } }
     }
 
-    private val unboundLeftOnly = QueryDataset.of(AggregateType("crm", "left_only")) {
+    private val unboundLeftOnly = QueryDataset.of(DatasetName.of("crm", "left_only")) {
         tenant("tenant_id")
         identity("row_id")
         accessSource(
@@ -128,7 +129,7 @@ class DatasetVisibilityTest {
         listOf("row_id", "tenant_id").forEach { field(it) { types(QueryValueType.STRING) } }
     }
 
-    private val hostedUngovernedSamePrimary = QueryDataset.of(AggregateType("docs", "notes_wide")) {
+    private val hostedUngovernedSamePrimary = QueryDataset.of(DatasetName.of("docs", "notes_wide")) {
         tenant("tenant_id")
         identity("row_id")
         access("docs.notes", "note_id")
@@ -136,7 +137,7 @@ class DatasetVisibilityTest {
         listOf("row_id", "tenant_id", "note_id").forEach { field(it) { types(QueryValueType.STRING) } }
     }
 
-    private val remoteSamePrimary = QueryDataset.of(AggregateType("crm", "remote_customer")) {
+    private val remoteSamePrimary = QueryDataset.of(DatasetName.of("crm", "remote_customer")) {
         tenant("tenant_id")
         identity("row_id")
         access("crm.customer", "customer_id")

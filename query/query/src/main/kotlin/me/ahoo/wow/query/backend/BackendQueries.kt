@@ -207,14 +207,14 @@ internal suspend fun QueryBackend.paged(
 suspend fun QueryBackend.cursor(query: AdmittedQuery<CursorQuery>): CursorPage<ObjectNode> {
     val cursor = query.query
     val sort = cursor.sort.map { Sort(query.field(it.field).logicalField, it.direction) }
-    val after = cursor.cursor?.let { CursorTokens.decode(it, aggregateType, query.schema, sort, cursorPositions) }
+    val after = cursor.cursor?.let { CursorTokens.decode(it, ref, query.schema, sort, cursorPositions) }
     val size = cursor.admittedSize()
     val page = executing(query.timeout) { page(query, PageWindow.Keyset(after, size + 1)) }
     val rows = page.rows.take(size).map(ObjectNode::requireStandardRecord)
     val next = if (page.rows.size > size) {
         val positions = page.positions
             ?: throw QueryExecutionException("Backend keyset page must carry each row's position.")
-        CursorTokens.encode(positions[size - 1], aggregateType, query.schema, sort, cursorPositions)
+        CursorTokens.encode(positions[size - 1], ref, query.schema, sort, cursorPositions)
     } else {
         null
     }

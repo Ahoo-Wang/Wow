@@ -18,7 +18,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryStorageAdapter
 import me.ahoo.wow.query.schema.QueryStorageLocator
 import java.util.concurrent.ConcurrentHashMap
@@ -47,8 +47,8 @@ fun interface QueryBindings<in K : Any> {
  * one, and all but one are dropped. A binding that opens resources would need a cache that creates it once.
  */
 @WowSpi
-abstract class CachedQueryBindings<K : Any>(private val nameOf: (K) -> AggregateType) : QueryBindings<K> {
-    private val cache = ConcurrentHashMap<AggregateType, Pair<K, QueryBackendBinding<QueryBackend>>>()
+abstract class CachedQueryBindings<K : Any>(private val nameOf: (K) -> Any) : QueryBindings<K> {
+    private val cache = ConcurrentHashMap<Any, Pair<K, QueryBackendBinding<QueryBackend>>>()
 
     override fun binding(key: K): QueryBackendBinding<QueryBackend>? {
         cache[nameOf(key)]?.takeIf { it.first == key }?.let { return it.second }
@@ -79,10 +79,9 @@ class QueryBackendStorages @JvmOverloads constructor(
     private val datasets: QueryDatasets = QueryDatasets.NONE,
     private val events: QueryBindings<AggregateType>? = null,
 ) : QueryStorageLocator {
-    override fun storage(aggregateType: AggregateType, model: QueryModel): QueryStorageAdapter? = when (model) {
-        QueryModel.SNAPSHOT -> snapshots?.binding(aggregateType)?.storage
-        QueryModel.EVENTS -> events?.binding(aggregateType)?.storage
-        QueryModel.DATASET -> datasets[aggregateType]?.let { datasetBindings?.binding(it)?.storage }
-        else -> null
+    override fun storage(ref: QueryModelRef): QueryStorageAdapter? = when (ref) {
+        is QueryModelRef.Snapshot -> snapshots?.binding(ref.type)?.storage
+        is QueryModelRef.Events -> events?.binding(ref.type)?.storage
+        is QueryModelRef.Dataset -> datasets[ref.name]?.let { datasetBindings?.binding(it)?.storage }
     }
 }

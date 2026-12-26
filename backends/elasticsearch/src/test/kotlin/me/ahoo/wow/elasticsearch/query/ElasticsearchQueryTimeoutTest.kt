@@ -67,6 +67,7 @@ import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.error.QueryStorageUnavailableException
 import me.ahoo.wow.query.error.QueryTimeoutException
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.StorageTimeoutException
@@ -160,7 +161,13 @@ internal class ElasticsearchQueryTimeoutTest {
         runBlocking {
             val captured = mutableListOf<SearchRequest>()
             val client = mockClient(captured)
-            val backend = ElasticsearchQueryBackend(AggregateType("shop", "cart"), client, "index", documents)
+            val backend =
+                ElasticsearchQueryBackend(
+                    QueryModelRef.Snapshot(AggregateType("shop", "cart")),
+                    client,
+                    "index",
+                    documents
+                )
             val timeout = Duration.ofMillis(1500)
 
             // 1. Bounded stream (direct search)
@@ -205,6 +212,7 @@ internal class ElasticsearchQueryTimeoutTest {
         }
 
     @Test
+    @Suppress("LongMethod")
     fun `response timedOut maps to StorageTimeoutException with query timeout or took when untimed`(): Unit =
         runBlocking {
             val captured = mutableListOf<SearchRequest>()
@@ -217,7 +225,13 @@ internal class ElasticsearchQueryTimeoutTest {
                 },
                 aggResponse = { CompletableFuture.completedFuture(summaryAggResponse(timedOut = true)) },
             )
-            val backend = ElasticsearchQueryBackend(AggregateType("shop", "cart"), client, "index", documents)
+            val backend =
+                ElasticsearchQueryBackend(
+                    QueryModelRef.Snapshot(AggregateType("shop", "cart")),
+                    client,
+                    "index",
+                    documents
+                )
             val timeout = Duration.ofSeconds(2)
 
             val timedQuery = QueryAdmission.Trusted.list(ListQuery(limit = 5), nativeSchema()).withTimeout(timeout)
@@ -238,7 +252,12 @@ internal class ElasticsearchQueryTimeoutTest {
                 searchResponse = { CompletableFuture.completedFuture(emptySearchResponse(timedOut = true, took = 0)) },
             )
             val zeroTookBackend =
-                ElasticsearchQueryBackend(AggregateType("shop", "cart"), zeroTookClient, "index", documents)
+                ElasticsearchQueryBackend(
+                    QueryModelRef.Snapshot(AggregateType("shop", "cart")),
+                    zeroTookClient,
+                    "index",
+                    documents
+                )
             assertThrows<StorageTimeoutException> { zeroTookBackend.stream(untimedQuery).toList() }
                 .timeout.assert().isEqualTo(Duration.ofMillis(1))
 
@@ -412,7 +431,12 @@ internal class ElasticsearchQueryTimeoutTest {
                         )
                     },
                 )
-                return ElasticsearchQueryBackend(AggregateType("shop", "cart"), client, "index", documents)
+                return ElasticsearchQueryBackend(
+                    QueryModelRef.Snapshot(AggregateType("shop", "cart")),
+                    client,
+                    "index",
+                    documents
+                )
             }
 
             fun searchBackend(vararg failures: ShardFailure, took: Long = 350): ElasticsearchQueryBackend {
@@ -428,7 +452,12 @@ internal class ElasticsearchQueryTimeoutTest {
                         )
                     },
                 )
-                return ElasticsearchQueryBackend(AggregateType("shop", "cart"), client, "index", documents)
+                return ElasticsearchQueryBackend(
+                    QueryModelRef.Snapshot(AggregateType("shop", "cart")),
+                    client,
+                    "index",
+                    documents
+                )
             }
 
             val untimedCount = QueryAdmission.Trusted.count(CountQuery(), nativeSchema())
@@ -567,7 +596,7 @@ internal class ElasticsearchQueryTimeoutTest {
                 JacksonJsonpMapper(),
             ) {}
             return ElasticsearchQueryBackend(
-                AggregateType("shop", "cart"),
+                QueryModelRef.Snapshot(AggregateType("shop", "cart")),
                 ElasticsearchAsyncClient(transport),
                 "index",
                 documents,

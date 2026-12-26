@@ -14,9 +14,9 @@
 package me.ahoo.wow.query.schema
 
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.admission.QueryBudget
 import me.ahoo.wow.query.dataset.DatasetColumnSpec
 import me.ahoo.wow.query.dataset.DatasetQueryModelProfile
@@ -207,7 +207,7 @@ class DescriptorRoundingAndOverflowTest {
         allHidden.analysis.rounding.assert().isNull()
     }
 
-    private fun floatDataset() = QueryDataset.of(AggregateType("demo", "metrics")) {
+    private fun floatDataset() = QueryDataset.of(DatasetName.of("demo", "metrics")) {
         tenant("tenant_id")
         identity("id")
         field("tenant_id") {

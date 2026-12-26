@@ -50,7 +50,7 @@ import me.ahoo.wow.query.policy.GovernedAggregates
 import me.ahoo.wow.query.policy.QueryEntryPolicy
 import me.ahoo.wow.query.policy.ReadAuthorizer
 import me.ahoo.wow.query.schema.MaskStrategyResolver
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QuerySchemaSource
 import me.ahoo.wow.query.store.QueryStores
@@ -354,12 +354,11 @@ class QueryAutoConfiguration {
             .filters(beans.filters.orderedStream().toList())
             .observers(beans.observers.orderedStream().toList())
             .entryPolicy(entryPolicy)
-            .bulkheads { type, model ->
-                when (model) {
-                    QueryModel.SNAPSHOT -> backend.storeOf(type)?.let(stores.bulkheads::get)
-                    QueryModel.EVENTS -> events.storeOf(type)?.let(stores.bulkheads::get)
-                    QueryModel.DATASET -> stores.datasets
-                    else -> null
+            .bulkheads { ref ->
+                when (ref) {
+                    is QueryModelRef.Snapshot -> backend.storeOf(ref.type)?.let(stores.bulkheads::get)
+                    is QueryModelRef.Events -> events.storeOf(ref.type)?.let(stores.bulkheads::get)
+                    is QueryModelRef.Dataset -> stores.datasets
                 }
             }
             .unpinnedEvents(stores::unpinned)

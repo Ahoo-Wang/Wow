@@ -16,7 +16,6 @@ package me.ahoo.wow.query
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.CountQuery
@@ -48,7 +47,7 @@ import me.ahoo.wow.query.policy.QueryPolicy
 import me.ahoo.wow.query.policy.ScopeQueryPolicy
 import me.ahoo.wow.query.schema.FixedQueryModelSchemaProvider
 import me.ahoo.wow.query.schema.ManifestFixtures
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.spi.observation.Observation
 import me.ahoo.wow.spi.observation.ObservedOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -72,11 +71,7 @@ class QueryCountCacheTest {
     private var nanos = 0L
 
     private val observer = object : QueryObserver {
-        override fun start(
-            aggregateType: AggregateType,
-            queryType: QueryType,
-            model: QueryModel
-        ): Observation = object : Observation {
+        override fun start(ref: QueryModelRef, queryType: QueryType): Observation = object : Observation {
             override fun outcome(outcome: ObservedOutcome) {
                 outcomes += outcome.value
             }
@@ -105,7 +100,7 @@ class QueryCountCacheTest {
     ): Pair<DefaultQueryGateway, Recording> {
         val backend = Recording(storage.binding(ManifestFixtures.ORDER).backend)
         val gateway = DefaultQueryGateway(
-            ManifestFixtures.ORDER,
+            QueryModelRef.Snapshot(ManifestFixtures.ORDER),
             backend,
             FixedQueryModelSchemaProvider(ManifestFixtures.orderSchema()),
             policies = policies,

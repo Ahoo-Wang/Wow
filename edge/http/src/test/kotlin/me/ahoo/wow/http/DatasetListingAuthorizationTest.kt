@@ -16,8 +16,8 @@ package me.ahoo.wow.http
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.access.AccessPolicy
 import me.ahoo.wow.api.access.accessPolicy
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.query.HttpQueries
 import me.ahoo.wow.query.QueryEntry
@@ -33,8 +33,8 @@ import me.ahoo.wow.query.policy.QueryOwnership
 import me.ahoo.wow.query.policy.ReadAction
 import me.ahoo.wow.query.policy.ReadAuthorizer
 import me.ahoo.wow.query.policy.ScopeQueryPolicy
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.spi.auth.Authorization
@@ -50,13 +50,13 @@ import java.util.concurrent.CopyOnWriteArrayList
  * - access-governed datasets without `owner`/`space` columns remain visible to owner/space-scoped callers.
  */
 class DatasetListingAuthorizationTest {
-    private val sales = AggregateType(CONTEXT, "sales")
-    private val ledger = AggregateType(CONTEXT, "ledger")
-    private val hidden = AggregateType(CONTEXT, "tenant_only")
-    private val stale = AggregateType(CONTEXT, "stale_report")
-    private val governed = AggregateType(CONTEXT, "cart_rows")
+    private val sales = DatasetName.of(CONTEXT, "sales")
+    private val ledger = DatasetName.of(CONTEXT, "ledger")
+    private val hidden = DatasetName.of(CONTEXT, "tenant_only")
+    private val stale = DatasetName.of(CONTEXT, "stale_report")
+    private val governed = DatasetName.of(CONTEXT, "cart_rows")
 
-    private fun ownerDataset(name: AggregateType, unavailable: String? = null): QueryDataset {
+    private fun ownerDataset(name: DatasetName, unavailable: String? = null): QueryDataset {
         val base = QueryDataset.of(name) {
             tenant("tenant_id")
             owner("owner_id")
@@ -68,14 +68,14 @@ class DatasetListingAuthorizationTest {
         return if (unavailable == null) base else base.withUnavailable(unavailable)
     }
 
-    private fun tenantOnlyDataset(name: AggregateType): QueryDataset = QueryDataset.of(name) {
+    private fun tenantOnlyDataset(name: DatasetName): QueryDataset = QueryDataset.of(name) {
         tenant("tenant_id")
         identity("id")
         storage(InMemoryDatasetStorage.binding(name.name))
         listOf("id", "tenant_id").forEach { field(it) { types(QueryValueType.STRING) } }
     }
 
-    private fun accessGovernedDataset(name: AggregateType): QueryDataset = QueryDataset.of(name) {
+    private fun accessGovernedDataset(name: DatasetName): QueryDataset = QueryDataset.of(name) {
         tenant("tenant_id")
         identity("id")
         access(cartType.toString(), "cart_id")
@@ -127,9 +127,9 @@ class DatasetListingAuthorizationTest {
         val authorizer = ReadAuthorizer { caller, read ->
             asked += caller to read
             when {
-                caller.subject == "alice" && read.type == sales -> Authorization.Allowed
-                caller.subject == "alice" && read.type == stale -> Authorization.Allowed
-                else -> Authorization.Denied.of("${caller.subject} cannot describe ${read.type}")
+                caller.subject == "alice" && read.ref.dataset == sales -> Authorization.Allowed
+                caller.subject == "alice" && read.ref.dataset == stale -> Authorization.Allowed
+                else -> Authorization.Denied.of("${caller.subject} cannot describe ${read.ref}")
             }
         }
         val node = buildNode(
@@ -149,9 +149,9 @@ class DatasetListingAuthorizationTest {
 
         // Invisible dataset (`hidden` lacks `owner_id`) was not even asked of ReadAuthorizer.
         asked.map { it.second }.assert().containsExactly(
-            ReadAction.of(ledger, QueryModel.DATASET, QueryType.DESCRIBE, QueryEntry.HTTP),
-            ReadAction.of(sales, QueryModel.DATASET, QueryType.DESCRIBE, QueryEntry.HTTP),
-            ReadAction.of(stale, QueryModel.DATASET, QueryType.DESCRIBE, QueryEntry.HTTP),
+            ReadAction.of(QueryModelRef.Dataset(ledger), QueryType.DESCRIBE, QueryEntry.HTTP),
+            ReadAction.of(QueryModelRef.Dataset(sales), QueryType.DESCRIBE, QueryEntry.HTTP),
+            ReadAction.of(QueryModelRef.Dataset(stale), QueryType.DESCRIBE, QueryEntry.HTTP),
         )
 
         // Compare caller & ReadAction with single-dataset DESCRIBE under Wow-Scope.
@@ -159,7 +159,7 @@ class DatasetListingAuthorizationTest {
         val scopedHeaders = mapOf(WowHeaders.SCOPE to """tenant="acme", owner="bob"""", "X-Admin" to "yes")
         val scopedList = node.get("/wow/dataset", "alice", scopedHeaders)
         scopedList.status.assert().isEqualTo(200)
-        val listSalesCall = asked.first { it.second.type == sales }
+        val listSalesCall = asked.first { it.second.ref.dataset == sales }
 
         asked.clear()
         node.get("/wow/dataset/$CONTEXT/sales/query", "alice", scopedHeaders).status.assert().isEqualTo(200)

@@ -26,7 +26,7 @@ import me.ahoo.wow.api.query.TenantIdFilter
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.RowQueries
 import me.ahoo.wow.query.read.QueryNotServedException
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.viewstore.api.ViewStoreContext
 import me.ahoo.wow.viewstore.api.ViewStoreContract
@@ -111,7 +111,7 @@ class QueriedBoardReferencesTest {
     @Test
     fun `a node without snapshot queries should know of no reference`(): Unit = runBlocking {
         val unserved = mockk<NodeQueryApi> {
-            every { trusted().snapshots(view) } throws QueryNotServedException(view, QueryModel.SNAPSHOT)
+            every { trusted().snapshots(view) } throws QueryNotServedException(QueryModelRef.Snapshot(view))
         }
         QueriedBoardReferences { unserved }.referencingBoards("t", "app", "v-1").assert().isEmpty()
     }

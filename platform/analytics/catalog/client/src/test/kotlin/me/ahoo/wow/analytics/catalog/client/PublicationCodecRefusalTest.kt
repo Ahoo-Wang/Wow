@@ -137,7 +137,7 @@ class PublicationCodecRefusalTest {
     fun `the unavailable dataset of a publication should hold its name and its storage alone`() {
         val publication = descriptor().copy(title = "Orders")
         val dataset = PublicationCodec.unavailable(publication.datasetName, publication.storage, "why")
-        dataset.datasetName.toString().assert().isEqualTo("analytics.orders")
+        dataset.name.toString().assert().isEqualTo("analytics.orders")
         // Every caller sees it, whoever its publication's scope would show it to.
         dataset.title.assert().isNull()
         dataset.unavailable.assert().isEqualTo("why")

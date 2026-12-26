@@ -53,6 +53,7 @@ import me.ahoo.wow.query.backend.GroupWindow
 import me.ahoo.wow.query.backend.PageWindow
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.aggregate
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.schema.QueryViolation
@@ -193,7 +194,7 @@ class PreviousInElementsTest {
     }
 
     private class RecordingBackend : QueryBackend {
-        override val aggregateType: AggregateType = AggregateType("context", "aggregate")
+        override val ref: QueryModelRef = QueryModelRef.Snapshot(AggregateType("context", "aggregate"))
         override val cursorPositions: CursorPositionCodec = CursorPositionCodec.JSON
         val filters = mutableListOf<FilterExpression>()
         val metricFilters = mutableListOf<FilterExpression>()

@@ -19,21 +19,21 @@ import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.access.AccessAttribute
 import me.ahoo.wow.api.access.AccessOperator
 import me.ahoo.wow.api.access.AccessPredicate
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.schema.QueryMask
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryValueType
 import org.junit.jupiter.api.Test
 
 /** Layer 3 [DatasetPolicyResolver] contract and monotonic tightening composition tests. */
 class DatasetPolicyResolverTest {
-    private val dataset = QueryDataset.of(AggregateType("sales", "orders_wide")) {
+    private val dataset = QueryDataset.of(DatasetName.of("sales", "orders_wide")) {
         tenant("tenant_id")
         identity("order_id")
         field("tenant_id") { types(QueryValueType.STRING) }
@@ -45,8 +45,7 @@ class DatasetPolicyResolverTest {
     }
 
     private val action = ReadAction.of(
-        dataset.name,
-        QueryModel.DATASET,
+        QueryModelRef.Dataset(dataset.name),
         QueryType.AGGREGATION,
         QueryEntry.HTTP,
     )

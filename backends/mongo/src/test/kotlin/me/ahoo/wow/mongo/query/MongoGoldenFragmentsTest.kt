@@ -30,7 +30,7 @@ import me.ahoo.wow.query.index.QueryIndexPlan
 import me.ahoo.wow.query.schema.DefaultQueryModelSchemaProvider
 import me.ahoo.wow.query.schema.ManifestQuerySchemaSource
 import me.ahoo.wow.query.schema.MaskStrategyResolver
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QueryPathSegment
 import me.ahoo.wow.query.schema.QueryPathTemplate
@@ -150,7 +150,7 @@ class MongoGoldenFragmentsTest {
     private fun readMongo(defs: Map<String, Any?>): MongoRead {
         val (type, manifest) = manifestOf(defs)
         val source = ManifestQuerySchemaSource(manifest, STRATEGIES)
-        val context = QuerySchemaContext(type, QueryModel.SNAPSHOT)
+        val context = QuerySchemaContext(QueryModelRef.Snapshot(type))
         val mongoSchema = runBlocking {
             DefaultQueryModelSchemaProvider(context, listOf(source), MongoQueryTestSchemas.adapter()).schema()
         }

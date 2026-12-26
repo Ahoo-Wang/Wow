@@ -241,7 +241,7 @@ class ReaderRole : ReadAuthorizer {
             Authorization.Allowed
         } else {
             Authorization.Denied.of(
-                "${caller.subject ?: "An anonymous caller"} may not read ${read.type}: it needs ${OpsRoles.VIEWER} " +
+                "${caller.subject ?: "An anonymous caller"} may not read ${read.ref}: it needs ${OpsRoles.VIEWER} " +
                     "or ${OpsRoles.OPERATOR}.",
             )
         }

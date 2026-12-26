@@ -16,7 +16,6 @@ package me.ahoo.wow.query.dataset
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.ListQuery
@@ -26,6 +25,7 @@ import me.ahoo.wow.api.query.annotation.MaskStrategy
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.api.query.annotation.SensitivityLevel.CONFIDENTIAL
 import me.ahoo.wow.api.query.annotation.SensitivityLevel.DISPLAY
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.backend.QueryBindings
@@ -55,7 +55,7 @@ class DatasetLineageTest {
     }
 
     private fun dataset(
-        name: AggregateType = ORDERS,
+        name: DatasetName = ORDERS,
         lineage: QueryDatasetLineage = QueryDatasetLineage.SOURCE,
         block: QueryDatasetBuilder.() -> Unit = {},
     ): QueryDataset = QueryDataset.of(name) {
@@ -73,11 +73,11 @@ class DatasetLineageTest {
     private fun engine(datasets: QueryDatasets, bindings: QueryBindings<QueryDataset> = storage): QueryEngine =
         QueryEngine.Builder(Manifest()).datasets(datasets, bindings).build()
 
-    private suspend fun QueryEngine.phone(name: AggregateType = ORDERS): String =
+    private suspend fun QueryEngine.phone(name: DatasetName = ORDERS): String =
         checkNotNull(datasets[name]).list(ListQuery(MatchAllFilter, limit = 10), QueryCaller.IN_PROCESS).toList()
             .single()["phone"].stringValue()
 
-    private fun QueryDatasets.ruleOf(name: AggregateType = ORDERS) =
+    private fun QueryDatasets.ruleOf(name: DatasetName = ORDERS) =
         checkNotNull(this[name]).declaration.fields.getValue(QueryField("phone")).maskRule
 
     @Test
@@ -169,8 +169,8 @@ class DatasetLineageTest {
     fun `a dataset whose table's source is unknown should be unavailable, until it declares none`() = runTest {
         // Bindings that know no source, as an application's own bindings may.
         val unknowing = QueryBindings<QueryDataset> { storage.binding(it) }
-        val none = dataset(AggregateType("shop", "view"), QueryDatasetLineage.NONE)
-        val declared = dataset(AggregateType("shop", "catalog"), QueryDatasetLineage.DECLARED)
+        val none = dataset(DatasetName.of("shop", "view"), QueryDatasetLineage.NONE)
+        val declared = dataset(DatasetName.of("shop", "catalog"), QueryDatasetLineage.DECLARED)
         val datasets = QueryDatasets(listOf(dataset(), none, declared))
         val engine = engine(datasets, unknowing)
         assertThrows<QueryDatasetUnavailableException> {
@@ -253,7 +253,7 @@ class DatasetLineageTest {
     }
 
     companion object {
-        private val ORDERS = AggregateType("shop", "orders")
+        private val ORDERS = DatasetName.of("shop", "orders")
         private const val TABLE = "orders"
         private const val PHONE = "13800001234"
         private val INHERITED = DeclarationValue.Set(MaskRule(CONFIDENTIAL, QueryMask.Keep.of(suffix = 4)))

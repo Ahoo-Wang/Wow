@@ -15,7 +15,6 @@ package me.ahoo.wow.query.memory
 
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.ListQuery
@@ -23,13 +22,14 @@ import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.GroupWindow
 import me.ahoo.wow.query.backend.QueryBackendStorages
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QueryValueType
@@ -57,14 +57,14 @@ internal abstract class InMemoryReferenceFixtures {
             compiler = QueryModelCompiler.of(datasets = datasets),
             datasets = datasets,
         )
-        return catalog.schema(dataset.name, QueryModel.DATASET) to
+        return catalog.schema(QueryModelRef.Dataset(dataset.name)) to
             checkNotNull(storage.binding(dataset)).backend as InMemoryQueryBackend
     }
 
     /** The table's dataset: a flat record of every shape the backend reads. */
     @Suppress("LongMethod") // Its fields written out in full: data, not steps.
     private fun dataset(binding: ObjectNode): QueryDataset =
-        QueryDataset.of(AggregateType("memory", TABLE)) {
+        QueryDataset.of(DatasetName.of("memory", TABLE)) {
             tenant("tenant_id")
             identity("id")
             storage(binding)

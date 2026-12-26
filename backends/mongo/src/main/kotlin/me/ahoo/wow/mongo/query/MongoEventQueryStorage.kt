@@ -30,6 +30,7 @@ import me.ahoo.wow.mongo.log.committed
 import me.ahoo.wow.query.backend.CachedQueryBindings
 import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.schema.LogicalQuerySchema
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryPathTemplate
 import me.ahoo.wow.query.schema.QueryStorageAdapter
 import me.ahoo.wow.query.schema.QueryStorageFacts
@@ -85,7 +86,13 @@ class MongoEventQueryStorage @JvmOverloads constructor(
     override fun createBinding(key: AggregateType): QueryBackendBinding<MongoSnapshotQueryBackend> {
         require(key.context == context) { "$key is not in context $context." }
         return QueryBackendBinding(
-            MongoSnapshotQueryBackend(key, collectionOf(key), options, dispatcher, MongoEventStreams(key, partitions)),
+            MongoSnapshotQueryBackend(
+                QueryModelRef.Events(key),
+                collectionOf(key),
+                options,
+                dispatcher,
+                MongoEventStreams(key, partitions),
+            ),
             MongoEventStorageAdapter,
         )
     }

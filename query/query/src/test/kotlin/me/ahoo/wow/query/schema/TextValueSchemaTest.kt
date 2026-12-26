@@ -34,7 +34,7 @@ class TextValueSchemaTest {
         schemaOf(ManifestQuerySchemaSource(stateManifest(properties)))
 
     private suspend fun codeSchema(block: QuerySchemaDeclarationBuilder.() -> Unit): QueryModelSchema = schemaOf(
-        BeanQuerySchemaSource(listOf(querySchemaRegistration(ORDER, QueryModel.SNAPSHOT, block))),
+        BeanQuerySchemaSource(listOf(querySchemaRegistration(QueryModelRef.Snapshot(ORDER), block))),
     )
 
     @Test

@@ -15,8 +15,8 @@ package me.ahoo.wow.spring.boot.query
 
 import com.clickhouse.client.api.Client
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.clickhouse.query.ClickHouseDatasetBindings
 import me.ahoo.wow.query.backend.QueryBindings
 import me.ahoo.wow.query.dataset.QueryDataset
@@ -94,7 +94,7 @@ class HostClickHouseDatasetsTest {
         ) as RoutingDatasetBindings
         routed.providers.keys.assert().containsExactlyInAnyOrder("clickhouse", "other")
 
-        val otherDataset = QueryDataset.of(AggregateType("shop", "custom")) {
+        val otherDataset = QueryDataset.of(DatasetName.of("shop", "custom")) {
             tenant("tenant_id")
             field("tenant_id") {}
             storage(WowJson.mapper.createObjectNode().put("backend", "other").put("table", "custom"))
@@ -102,7 +102,7 @@ class HostClickHouseDatasetsTest {
         routed.binding(otherDataset).assert().isNull()
         otherSeen.single().storage.has("backend").assert().isFalse()
 
-        val ambiguous = QueryDataset.of(AggregateType("shop", "ambiguous")) {
+        val ambiguous = QueryDataset.of(DatasetName.of("shop", "ambiguous")) {
             tenant("tenant_id")
             field("tenant_id") {}
             storage(WowJson.mapper.createObjectNode().put("table", "t"))

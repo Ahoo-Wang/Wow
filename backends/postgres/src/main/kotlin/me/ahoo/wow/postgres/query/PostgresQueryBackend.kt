@@ -16,7 +16,6 @@ package me.ahoo.wow.postgres.query
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.CountQuery
@@ -38,6 +37,7 @@ import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.RecordProjection
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.error.QueryOutOfRangeException
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.spi.StorageTimeoutException
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.json.query.SnapshotFields
@@ -70,7 +70,7 @@ import javax.sql.DataSource
  */
 @InternalWowApi
 class PostgresQueryBackend internal constructor(
-    override val aggregateType: AggregateType,
+    override val ref: QueryModelRef,
     private val dataSource: DataSource,
     table: String,
     private val options: PostgresQueryOptions,

@@ -78,7 +78,7 @@ class UndeclaredStatePropertiesTest {
             )
         }
         return DefaultQueryGateway(
-            type,
+            QueryModelRef.Snapshot(type),
             storage.binding(type).backend,
             FixedQueryModelSchemaProvider(
                 runBlocking { ManifestFixtures.schemaOf(ManifestQuerySchemaSource(manifest)) }

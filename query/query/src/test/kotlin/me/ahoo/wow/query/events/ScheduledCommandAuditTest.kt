@@ -36,8 +36,8 @@ import me.ahoo.wow.query.memory.InMemoryEventQueryStorage
 import me.ahoo.wow.query.observe.QueryAudit
 import me.ahoo.wow.query.observe.QueryObserver
 import me.ahoo.wow.query.policy.QueryEntryPolicy
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.state.StateRead
 import me.ahoo.wow.spi.json.WowJson
@@ -89,7 +89,10 @@ class ScheduledCommandAuditTest {
     )
     private val storage = InMemoryEventQueryStorage({ streams })
     private val binding = storage.binding(type)
-    private val schema = QueryModelCompiler.of().compile(QuerySchemaContext(type, QueryModel.EVENTS), binding.storage)
+    private val schema = QueryModelCompiler.of().compile(
+        QuerySchemaContext(QueryModelRef.Events(type)),
+        binding.storage
+    )
 
     private val revealing = QueryCaller(entry = QueryEntry.IN_PROCESS, revealsDisplay = true)
     private val plain = QueryCaller.IN_PROCESS

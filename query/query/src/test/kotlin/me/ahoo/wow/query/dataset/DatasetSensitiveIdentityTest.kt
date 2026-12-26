@@ -28,6 +28,7 @@ import me.ahoo.wow.api.query.TenantIdFilter
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.api.query.annotation.SensitivityLevel.CONFIDENTIAL
 import me.ahoo.wow.api.query.annotation.SensitivityLevel.DISPLAY
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.admission.AdmittedQuery
@@ -40,6 +41,7 @@ import me.ahoo.wow.query.schema.DeclarationValue
 import me.ahoo.wow.query.schema.MaskRule
 import me.ahoo.wow.query.schema.QueryFieldDeclaration
 import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaConflictException
 import me.ahoo.wow.query.schema.QuerySchemaContext
@@ -171,7 +173,7 @@ class DatasetSensitiveIdentityTest {
         storage.put(TABLE, emptyList())
         fun engine(vararg protectedFields: String): QueryEngine {
             val registration = QuerySchemaRegistration(
-                QuerySchemaContext(ORDERS, QueryModel.DATASET),
+                QuerySchemaContext(QueryModelRef.Dataset(ORDERS)),
                 QuerySchemaDeclaration(
                     protectedFields.associate {
                         QueryField(it) to QueryFieldDeclaration(maskRule = DeclarationValue.Set(MaskRule(CONFIDENTIAL)))
@@ -214,7 +216,7 @@ class DatasetSensitiveIdentityTest {
         query: CountQuery,
         caller: QueryCaller = QueryCaller.IN_PROCESS,
     ): AdmittedQuery<CountQuery> =
-        QueryAdmission(ORDERS, model = QueryModel.DATASET)
+        QueryAdmission(QueryModelRef.Dataset(ORDERS))
             .admit(QueryOperation.COUNT, query, caller, { protectedSchema })
 
     private suspend fun violationOf(query: CountQuery): QueryViolation? = try {
@@ -335,7 +337,7 @@ class DatasetSensitiveIdentityTest {
         )
 
     companion object {
-        private val ORDERS = AggregateType("shop", "orders")
+        private val ORDERS = DatasetName.of("shop", "orders")
         private const val TABLE = "orders"
         private val ROLES = listOf("id" to "identity", "at" to "eventTime")
     }

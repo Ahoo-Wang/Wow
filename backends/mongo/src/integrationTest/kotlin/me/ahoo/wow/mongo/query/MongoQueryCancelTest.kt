@@ -57,8 +57,8 @@ import me.ahoo.wow.query.backend.paged
 import me.ahoo.wow.query.error.QueryStorageUnavailableException
 import me.ahoo.wow.query.error.QueryTimeoutException
 import me.ahoo.wow.query.schema.EventsQuerySchemas
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QueryStorageAdapter
@@ -203,7 +203,7 @@ class MongoQueryCancelTest {
             defs = mapOf("it.S" to mapOf("type" to "object")),
         )
         return QueryModelCompiler.of(events = EventsQuerySchemas(manifest))
-            .compile(QuerySchemaContext(type, QueryModel.EVENTS), adapter)
+            .compile(QuerySchemaContext(QueryModelRef.Events(type)), adapter)
             .schema()
     }
 

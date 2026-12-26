@@ -38,6 +38,7 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.TenantIdFilter
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.PageWindow
@@ -45,8 +46,8 @@ import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.error.QueryRequestException
 import me.ahoo.wow.query.schema.LogicalQuerySchema
 import me.ahoo.wow.query.schema.QueryCapability
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryStorageAdapter
@@ -65,7 +66,7 @@ class DatasetPlanningTest {
     private val refType = AggregateType("ref", "country")
 
     private fun sampleDataset(vararg sources: QueryDatasetAccessSource): QueryDataset =
-        QueryDataset.of(AggregateType("bi", "orders")) {
+        QueryDataset.of(DatasetName.of("bi", "orders")) {
             tenant("tenant_id")
             identity("id")
             sources.forEach(::accessSource)
@@ -91,7 +92,7 @@ class DatasetPlanningTest {
             )
         }
         QueryModelCompiler.of(datasets = QueryDatasets(listOf(dataset)))
-            .compile(QuerySchemaContext(dataset.name, QueryModel.DATASET), adapter)
+            .compile(QuerySchemaContext(QueryModelRef.Dataset(dataset.name)), adapter)
             .schema()
     }
 

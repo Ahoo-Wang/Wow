@@ -44,8 +44,8 @@ import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.error.QueryRequestException
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryValueType
@@ -232,7 +232,7 @@ class ClickHouseDatasetQueryBackendTest : DatasetQueryBackendSpec() {
                 storages = QueryBackendStorages(datasetBindings = chBindings, datasets = datasets),
                 compiler = QueryModelCompiler.of(datasets = datasets),
                 datasets = datasets,
-            ).schema(dataset.name, QueryModel.DATASET)
+            ).schema(QueryModelRef.Dataset(dataset.name))
             val backend = checkNotNull(chBindings.binding(dataset)).backend
             val pre1969 = Instant.parse("1969-12-31T00:00:00Z").toEpochMilli()
             val post2025 = Instant.parse("2025-01-01T00:00:00Z").toEpochMilli()

@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.postgres.query
 
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.postgres.CommitCheck
 import me.ahoo.wow.postgres.PostgresFailures
 import me.ahoo.wow.postgres.PostgresFormat
@@ -22,6 +21,7 @@ import me.ahoo.wow.postgres.PostgresStoreProvider
 import me.ahoo.wow.postgres.PostgresTimeouts
 import me.ahoo.wow.postgres.autoCommitted
 import me.ahoo.wow.query.error.QueryDatasetUnavailableException
+import me.ahoo.wow.query.schema.QueryModelRef
 import org.slf4j.LoggerFactory
 import java.sql.SQLException
 import java.util.concurrent.ConcurrentHashMap
@@ -39,12 +39,12 @@ internal class PostgresUnseenTables(private val store: PostgresStore) {
     private val queries = timed(store.queryDataSource)
 
     /**
-     * Refuses a query of [type] that found its [table] (quoted) missing, naming `query-data-source`, when the store's
+     * Refuses a query of [ref] that found its [table] (quoted) missing, naming `query-data-source`, when the store's
      * own DataSource finds it. The query DataSource is asked again after it: one that sees the table by now did not
      * when the query ran, and the query stays empty. Either the table was made since, or a replica applied its creation
      * since; that answer is as old as the replica was, as every answer of a replica behind is.
      */
-    fun refuse(type: AggregateType, table: String) {
+    fun refuse(ref: QueryModelRef, table: String) {
         if (store.queryDataSource === store.dataSource) return
         if (!own.finds(table) || queries.finds(table)) return
         val option = PostgresStoreProvider.QUERY_DATA_SOURCE.key
@@ -60,7 +60,7 @@ internal class PostgresUnseenTables(private val store: PostgresStore) {
             )
         }
         throw QueryDatasetUnavailableException(
-            type,
+            ref,
             "its table is in the store, and the DataSource the store's $option names does not see it",
         )
     }

@@ -90,7 +90,7 @@ class QueryAliasContractTest {
 
     private suspend fun snapshotModel(manifest: Manifest, type: AggregateType): QueryModelSchema =
         DefaultQueryModelSchemaProvider(
-            QuerySchemaContext(type, QueryModel.SNAPSHOT),
+            QuerySchemaContext(QueryModelRef.Snapshot(type)),
             listOf(ManifestQuerySchemaSource(manifest)),
             InMemoryQueryStorageAdapter,
         ).schema()
@@ -98,7 +98,7 @@ class QueryAliasContractTest {
     private suspend fun eventsModel(manifest: Manifest, type: AggregateType): QueryModelSchema {
         val storage = InMemoryEventQueryStorage({ emptyList() }).binding(type).storage
         return QueryModelCompiler.of(events = EventsQuerySchemas(manifest))
-            .compile(QuerySchemaContext(type, QueryModel.EVENTS), storage).schema()
+            .compile(QuerySchemaContext(QueryModelRef.Events(type)), storage).schema()
     }
 
     /** Why a model that holds [shape] fails to compile, or null when each compiles. */

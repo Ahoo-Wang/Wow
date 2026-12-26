@@ -62,8 +62,8 @@ import me.ahoo.wow.query.policy.QueryEntryPolicy
 import me.ahoo.wow.query.schema.EventsQuerySchemas
 import me.ahoo.wow.query.schema.LogicalQuerySchema
 import me.ahoo.wow.query.schema.QueryCapability
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QueryStorageAdapter
@@ -155,7 +155,7 @@ class UnknownBodyPathsTest {
             of,
             backend,
             QueryModelCompiler.of(events = EventsQuerySchemas(manifest))
-                .compile(QuerySchemaContext(of, QueryModel.EVENTS), binding.storage),
+                .compile(QuerySchemaContext(QueryModelRef.Events(of)), binding.storage),
             entryPolicy = entryPolicy,
             masks = PayloadMasks(manifest),
         )
@@ -297,7 +297,7 @@ class UnknownBodyPathsTest {
             }
         }
         return QueryModelCompiler.of(events = EventsQuerySchemas(manifest))
-            .compile(QuerySchemaContext(type, QueryModel.EVENTS), searching).let { runBlocking { it.schema() } }
+            .compile(QuerySchemaContext(QueryModelRef.Events(type)), searching).let { runBlocking { it.schema() } }
     }
 
     @Test

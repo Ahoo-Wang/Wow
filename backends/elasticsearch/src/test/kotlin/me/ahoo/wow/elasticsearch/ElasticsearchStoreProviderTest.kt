@@ -27,6 +27,7 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.store.StoreQueries
 import me.ahoo.wow.query.store.StoreQueryOptions
 import me.ahoo.wow.spi.StorageBusyException
@@ -86,7 +87,7 @@ class ElasticsearchStoreProviderTest {
         checkNotNull(checkNotNull(store.facet<StoreQueries>()).snapshots(StoreQueryOptions.DEFAULT))
             .binding(
                 AggregateType("ctx", "order")
-            )?.backend?.aggregateType.assert().isEqualTo(AggregateType("ctx", "order"))
+            )?.backend?.ref.assert().isEqualTo(QueryModelRef.Snapshot(AggregateType("ctx", "order")))
     }
 
     @Test

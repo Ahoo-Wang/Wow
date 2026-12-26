@@ -13,13 +13,12 @@
 
 package me.ahoo.wow.query.read
 
-import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 
 /**
- * This node serves no [model] query of [type]: no backend of its store queries it, as on a store whose type has no query
+ * This node serves no query of [ref]: no backend of its store queries it, as on a store whose type has no query
  * provider or with `wow.query.memory.enabled` false. An [IllegalArgumentException], as [me.ahoo.wow.api.read.Queries]
  * documents, so code that reads a model only where it is served can tell this case from a query it got wrong.
  */
-class QueryNotServedException(val type: AggregateType, val model: QueryModel) :
-    IllegalArgumentException("No ${model.value.lowercase()} query of $type is served on this node.")
+class QueryNotServedException(val ref: QueryModelRef) :
+    IllegalArgumentException("No ${ref.model.value.lowercase()} query of $ref is served on this node.")

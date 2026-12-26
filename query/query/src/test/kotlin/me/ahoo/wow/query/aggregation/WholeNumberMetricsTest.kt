@@ -60,7 +60,7 @@ import me.ahoo.wow.query.read.InProcessQueryApi
 import me.ahoo.wow.query.read.ReadModels
 import me.ahoo.wow.query.schema.BeanQuerySchemaSource
 import me.ahoo.wow.query.schema.DefaultQueryModelSchemaProvider
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QuerySchemaRegistration
@@ -83,7 +83,7 @@ import java.util.concurrent.TimeUnit
 
 class WholeNumberMetricsTest {
     private val type = AggregateType("test", "order")
-    private val context = QuerySchemaContext(type, QueryModel.SNAPSHOT)
+    private val context = QuerySchemaContext(QueryModelRef.Snapshot(type))
 
     private val manifest = Manifest(
         contexts = listOf(
@@ -136,7 +136,7 @@ class WholeNumberMetricsTest {
     }
 
     private fun fakeBackend(rows: List<ObjectNode>): QueryBackend = object : QueryBackend {
-        override val aggregateType: AggregateType = type
+        override val ref: QueryModelRef = QueryModelRef.Snapshot(type)
         override val cursorPositions: CursorPositionCodec = CursorPositionCodec.EXACT
         override fun stream(query: AdmittedQuery<ListQuery>) = error("unused")
         override suspend fun page(query: AdmittedQuery<Queryable<*>>, window: PageWindow) =

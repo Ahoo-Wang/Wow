@@ -37,6 +37,7 @@ import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Queryable
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.client.AccessResolveClient
 import me.ahoo.wow.client.ForwardedHeaders
@@ -73,6 +74,7 @@ import me.ahoo.wow.query.engine.QueryEngine
 import me.ahoo.wow.query.error.QueryError
 import me.ahoo.wow.query.memory.InMemoryDatasetStorage
 import me.ahoo.wow.query.policy.AccessPolicies
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.peer.PeerDiscovery
@@ -101,7 +103,7 @@ class AccessResolvePeerDiscoveryTest {
     private data class CustomerState(val id: String)
 
     private val customerType = AggregateType("crm", "customer")
-    private val datasetType = AggregateType("analytics", "customer_summary")
+    private val datasetType = DatasetName.of("analytics", "customer_summary")
     private val regionAttr: AccessAttribute.Single<CustomerState, String> =
         AccessAttribute.single("region", String::class.java)
 
@@ -171,7 +173,7 @@ class AccessResolvePeerDiscoveryTest {
             }
             val inMemory = delegate.binding(key)!!
             val backend = object : QueryBackend {
-                override val aggregateType: AggregateType = key.name
+                override val ref: QueryModelRef = QueryModelRef.Dataset(key.name)
                 override val cursorPositions: CursorPositionCodec = inMemory.backend.cursorPositions
                 override fun stream(query: AdmittedQuery<ListQuery>): Flow<ObjectNode> {
                     lastFilter = query.query.filter

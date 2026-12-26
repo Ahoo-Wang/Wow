@@ -23,7 +23,7 @@ import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.RowQueries
 import me.ahoo.wow.query.read.QueryNotServedException
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.node.ObjectNode
@@ -52,7 +52,7 @@ class QueriedKnownAggregatesTest {
     @Test
     fun `a node that serves no snapshot query should know of no aggregate`(): Unit = runBlocking {
         val api = mockk<NodeQueryApi> {
-            every { trusted().snapshots(source) } throws QueryNotServedException(source, QueryModel.SNAPSHOT)
+            every { trusted().snapshots(source) } throws QueryNotServedException(QueryModelRef.Snapshot(source))
         }
         QueriedKnownAggregates { api }.knows("shop", "order").assert().isFalse()
     }
@@ -61,7 +61,7 @@ class QueriedKnownAggregatesTest {
     fun `a local aggregate of the host should be taken without querying snapshots, while knows checks Wow sources only`(): Unit =
         runBlocking {
             val api = mockk<NodeQueryApi> {
-                every { trusted().snapshots(source) } throws QueryNotServedException(source, QueryModel.SNAPSHOT)
+                every { trusted().snapshots(source) } throws QueryNotServedException(QueryModelRef.Snapshot(source))
             }
             val known = QueriedKnownAggregates(
                 local = { setOf(AnalyticsCatalogContract.Source.TYPE, AnalyticsCatalogContract.Dataset.TYPE) },

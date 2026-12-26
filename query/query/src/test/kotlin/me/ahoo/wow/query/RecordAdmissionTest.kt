@@ -37,6 +37,7 @@ import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.filter.QueryContext
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.policy.QueryPolicy
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QueryValueSchema
 import me.ahoo.wow.query.schema.QueryValueType
@@ -53,7 +54,7 @@ import java.math.BigInteger
 import java.util.UUID
 
 class RecordAdmissionTest {
-    private val aggregateType = AggregateType("record", "admission")
+    private val aggregateType = QueryModelRef.Snapshot(AggregateType("record", "admission"))
     private val uuid = UUID.fromString("f0191fbe-b181-4531-84be-4e8609e32966")
 
     private fun record(tags: String = "{}", deleted: Boolean = false): ObjectNode =

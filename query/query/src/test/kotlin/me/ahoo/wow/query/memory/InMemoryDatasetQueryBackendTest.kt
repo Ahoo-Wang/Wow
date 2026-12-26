@@ -15,9 +15,9 @@ package me.ahoo.wow.query.memory
 
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.countBounded
 import me.ahoo.wow.query.dataset.QueryDataset
@@ -52,7 +52,7 @@ class InMemoryDatasetQueryBackendTest : DatasetQueryBackendSpec() {
 
     @Test
     fun `a dataset without an in-memory table binding is refused`() {
-        val unbound = QueryDataset.of(AggregateType("tck", "unbound")) {
+        val unbound = QueryDataset.of(DatasetName.of("tck", "unbound")) {
             tenant("tenant_id")
             field("tenant_id") { types(QueryValueType.STRING) }
         }

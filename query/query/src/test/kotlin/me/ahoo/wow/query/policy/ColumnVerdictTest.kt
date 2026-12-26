@@ -16,7 +16,6 @@
 package me.ahoo.wow.query.policy
 
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.query.AfterNowFilter
 import me.ahoo.wow.api.query.AggregateIdFilter
@@ -90,6 +89,7 @@ import me.ahoo.wow.api.query.TodayFilter
 import me.ahoo.wow.api.query.TomorrowFilter
 import me.ahoo.wow.api.query.YesterdayFilter
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
@@ -239,7 +239,7 @@ class ColumnVerdictTest {
     }
 
     private fun shapesDataset(): QueryDataset {
-        val base = QueryDataset.of(AggregateType("analytics", "shapes")) {
+        val base = QueryDataset.of(DatasetName.of("analytics", "shapes")) {
             tenant("tenant_id")
             lineage(QueryDatasetLineage.NONE)
             storage(InMemoryDatasetStorage.binding("shapes"))
@@ -533,7 +533,7 @@ class ColumnVerdictTest {
         }
     }
 
-    private fun typedDataset(): QueryDataset = QueryDataset.of(AggregateType("analytics", "typed")) {
+    private fun typedDataset(): QueryDataset = QueryDataset.of(DatasetName.of("analytics", "typed")) {
         tenant("tenant_id")
         owner("owner_id")
         space("space_id")

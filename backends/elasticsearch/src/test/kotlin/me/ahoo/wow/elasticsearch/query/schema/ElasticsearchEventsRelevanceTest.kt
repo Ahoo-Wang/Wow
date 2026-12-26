@@ -33,6 +33,7 @@ import me.ahoo.wow.query.schema.DefaultQueryModelSchemaProvider
 import me.ahoo.wow.query.schema.EventsQuerySchemas
 import me.ahoo.wow.query.schema.LogicalQuerySchema
 import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QueryPathSegment
 import me.ahoo.wow.query.schema.QuerySchemaContext
@@ -84,7 +85,7 @@ class ElasticsearchEventsRelevanceTest {
                 ElasticsearchQuerySchemaAdapter.facts(logicalSchema, mapping, QueryModel.EVENTS)
         }
         DefaultQueryModelSchemaProvider(
-            QuerySchemaContext(TYPE, QueryModel.EVENTS),
+            QuerySchemaContext(QueryModelRef.Events(TYPE)),
             listOf(schemas),
             schemas.adapter(TYPE, storage),
             profile = schemas.profile(TYPE),

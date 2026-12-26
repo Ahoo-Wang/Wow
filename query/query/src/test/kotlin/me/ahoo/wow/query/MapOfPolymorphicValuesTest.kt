@@ -25,6 +25,7 @@ import me.ahoo.wow.query.memory.InMemoryQueryStorage
 import me.ahoo.wow.query.schema.FixedQueryModelSchemaProvider
 import me.ahoo.wow.query.schema.ManifestFixtures
 import me.ahoo.wow.query.schema.ManifestQuerySchemaSource
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import org.junit.jupiter.api.Test
 
@@ -78,7 +79,7 @@ class MapOfPolymorphicValuesTest {
         val manifest = ManifestFixtures.stateManifest(mapOf("items" to items), mapOf("Item" to item))
         val schema = ManifestFixtures.schemaOf(ManifestQuerySchemaSource(manifest))
         return DefaultQueryGateway(
-            ManifestFixtures.ORDER,
+            QueryModelRef.Snapshot(ManifestFixtures.ORDER),
             storage.binding(ManifestFixtures.ORDER).backend,
             FixedQueryModelSchemaProvider(schema),
         )

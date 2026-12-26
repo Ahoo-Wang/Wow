@@ -23,7 +23,6 @@ import me.ahoo.wow.clickhouse.ObjectLookup
 import me.ahoo.wow.clickhouse.sink.ClickHouseSinkSchema
 import me.ahoo.wow.query.dataset.ExpiringSingleFlight
 import me.ahoo.wow.query.dataset.QueryDataset
-import me.ahoo.wow.query.dataset.toAggregateType
 import me.ahoo.wow.query.error.QueryDatasetUnavailableException
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import java.time.Duration
@@ -108,7 +107,7 @@ internal class ClickHouseDatasetRelations(
             ?: used.hidden?.let { it.database to it.name }
             ?: (used.table.database to used.table.name)
         return QueryDatasetUnavailableException.sinkTableUnreadable(
-            dataset.toAggregateType(),
+            dataset,
             database,
             table,
             cause = if (parsed == null) error else null,
@@ -130,13 +129,13 @@ internal class ClickHouseDatasetRelations(
         refreshed.hidden?.takeIf { !it.confirmedPresent }?.let { hidden ->
             return if (isSinkRemoved()) {
                 QueryDatasetUnavailableException.sinkTableRemoved(
-                    dataset.toAggregateType(),
+                    dataset,
                     hidden.database,
                     listOf(hidden.name),
                 )
             } else {
                 QueryDatasetUnavailableException.sinkTableUnreadable(
-                    dataset.toAggregateType(),
+                    dataset,
                     hidden.database,
                     hidden.name,
                 )
@@ -145,7 +144,7 @@ internal class ClickHouseDatasetRelations(
         val table = refreshed.table
         if (table.engine in INDIRECT_ENGINES) {
             return QueryDatasetUnavailableException.sourceTableMissing(
-                dataset.toAggregateType(),
+                dataset,
                 table.database,
                 table.name,
             )
@@ -265,7 +264,7 @@ internal class ClickHouseRelationReader(
             ?: throw unreadableFailure(storage.database, storage.table)
         if (lineage != null) {
             guard.checkBackingTables(
-                dataset.datasetName,
+                dataset.name,
                 storage.database,
                 lineage.type,
                 lineage.alwaysBacking,
@@ -310,7 +309,7 @@ internal class ClickHouseRelationReader(
             storage.database == db &&
             lineage.historyBacking.containsAll(historyBacking)
         if (!alreadyCheckedHistory) {
-            guard.checkBackingTables(dataset.datasetName, db, binding.aggregate, emptyList(), historyBacking)
+            guard.checkBackingTables(dataset.name, db, binding.aggregate, emptyList(), historyBacking)
         }
     }
 

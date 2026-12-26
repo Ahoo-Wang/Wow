@@ -21,11 +21,11 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.Queryable
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.read.FreshnessSignal
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.query.HttpQueries
@@ -47,6 +47,7 @@ import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.memory.InMemoryDatasetStorage
 import me.ahoo.wow.query.schema.LogicalQuerySchema
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QueryStorageAdapter
 import me.ahoo.wow.query.schema.QueryStorageFacts
@@ -64,7 +65,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * commits exist in the log, returning to `current` once the table exists (#10344, #10343).
  */
 class DatasetColdStartRebuildingRoutesTest {
-    private val sales = AggregateType(CONTEXT, "sales")
+    private val sales = DatasetName.of(CONTEXT, "sales")
     private val dataset = QueryDataset.of(sales) {
         tenant("tenant_id")
         identity("id")
@@ -85,7 +86,7 @@ class DatasetColdStartRebuildingRoutesTest {
     ): HttpNode {
         val innerBinding = checkNotNull(backing.binding(dataset))
         val coldStartBackend = ColdStartDatasetBackend(
-            sales,
+            QueryModelRef.Dataset(sales),
             innerBinding.backend,
             tableExists,
             logHasCommits,
@@ -126,7 +127,7 @@ class DatasetColdStartRebuildingRoutesTest {
     }
 
     private class ColdStartDatasetBackend(
-        override val aggregateType: AggregateType,
+        override val ref: QueryModelRef,
         private val inner: QueryBackend,
         private val tableExists: AtomicBoolean,
         private val logHasCommits: AtomicBoolean,

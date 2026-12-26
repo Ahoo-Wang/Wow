@@ -35,6 +35,7 @@ import me.ahoo.wow.api.query.MatchNoneFilter
 import me.ahoo.wow.api.query.OwnerIdFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.TenantIdFilter
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.manifest.AccessAttributeManifest
 import me.ahoo.wow.manifest.AggregateManifest
@@ -58,8 +59,8 @@ import me.ahoo.wow.query.filter.QueryContext
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.memory.InMemoryDatasetStorage
 import me.ahoo.wow.query.resolve.QueryResolver
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QueryValueType
@@ -79,7 +80,7 @@ class DatasetAccessSourcesPolicyTest {
     private val orderType = AggregateType("shop", "order")
     private val customerType = AggregateType("crm", "customer")
     private val countryType = AggregateType("ref", "country")
-    private val datasetType = AggregateType("shop", "order_customer")
+    private val datasetType = DatasetName.of("shop", "order_customer")
     private val regionAttr: AccessAttribute.Single<OrderState, String> =
         AccessAttribute.single("region", String::class.java)
 
@@ -182,7 +183,7 @@ class DatasetAccessSourcesPolicyTest {
             compiler = QueryModelCompiler.of(datasets = datasets),
             datasets = datasets,
         )
-        val compiled = catalog.schema(dataset.name, QueryModel.DATASET)
+        val compiled = catalog.schema(QueryModelRef.Dataset(dataset.name))
         // null: the schema as the in-memory storage compiles it.
         if (datasetAccessSupport == null || datasetSourcesSupport == null) return compiled
         return QueryModelSchema(
@@ -412,9 +413,13 @@ class DatasetAccessSourcesPolicyTest {
         val caller = callerOf().caller!!
         // A caller that may act across scopes opens it whatever the source's policy requires, as before.
         val operator = Caller.of("t-1", subject = "root", crossScope = true)
-        targets.of(datasetType, operator, team).tenantId.assert().describedAs(shape.name).isEqualTo("t-2")
+        targets.of(
+            QueryModelRef.Dataset(datasetType),
+            operator,
+            team
+        ).tenantId.assert().describedAs(shape.name).isEqualTo("t-2")
         if (shape.refusal == null) {
-            val acting = targets.of(datasetType, caller, team)
+            val acting = targets.of(QueryModelRef.Dataset(datasetType), caller, team)
             acting.tenantId.assert().describedAs(shape.name).isEqualTo("t-2")
             // What the query then reads is held to the target's owner, by the default rule or by the source's policy.
             val read = listOf(
@@ -425,7 +430,10 @@ class DatasetAccessSourcesPolicyTest {
                 .contains("(team)")
             return
         }
-        val refused = assertThrows<QueryTargetException>(shape.name) { targets.of(datasetType, caller, team) }
+        val refused =
+            assertThrows<QueryTargetException>(
+                shape.name
+            ) { targets.of(QueryModelRef.Dataset(datasetType), caller, team) }
         refused.errorCode.assert().describedAs(shape.name).isEqualTo(QueryErrors.FORBIDDEN)
         refused.message.assert().describedAs(shape.name).contains(shape.refusal)
         // A caller built otherwise is refused as the query runs.
@@ -450,7 +458,13 @@ class DatasetAccessSourcesPolicyTest {
     )
 
     private fun contextOf(schema: QueryModelSchema): QueryContext<ListQuery> =
-        QueryContext(ListQuery(MatchAllFilter), datasetType, schema, QueryType.LIST, QueryEntry.HTTP)
+        QueryContext(
+            ListQuery(MatchAllFilter),
+            QueryModelRef.Dataset(datasetType),
+            schema,
+            QueryType.LIST,
+            QueryEntry.HTTP
+        )
 
     private fun callerOf(subject: String = "u-1", dept: String = "east"): QueryCaller = QueryCaller.of(
         Caller.of(subject = subject, tenantId = "t-1", attributes = mapOf("dept" to listOf(dept))),

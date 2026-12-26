@@ -15,7 +15,7 @@ package me.ahoo.wow.postgres.query
 
 import io.mockk.mockk
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetConfig
 import me.ahoo.wow.query.dataset.QueryDatasetProvider
@@ -107,7 +107,7 @@ class PostgresDatasetProviderTest {
 
     @Test
     fun `PostgresDatasetStorage parses schema and table and rejects malformed bindings`() {
-        fun dataset(json: String) = QueryDataset.of(AggregateType("shop", "orders")) {
+        fun dataset(json: String) = QueryDataset.of(DatasetName.of("shop", "orders")) {
             tenant("tenant_id")
             identity("id")
             storage(WowJson.mapper.readTree(json) as tools.jackson.databind.node.ObjectNode)

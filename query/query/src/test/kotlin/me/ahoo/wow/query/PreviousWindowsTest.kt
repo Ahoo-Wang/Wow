@@ -77,6 +77,7 @@ import me.ahoo.wow.query.policy.QueryPolicy
 import me.ahoo.wow.query.resolve.integralLong
 import me.ahoo.wow.query.schema.FixedQueryModelSchemaProvider
 import me.ahoo.wow.query.schema.ManifestFixtures
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.schema.QueryViolation
@@ -412,7 +413,7 @@ class PreviousWindowsTest {
         val backend = RecordingBackend { query -> matching(query.filter).asFlow() }
         val cutoff = GreaterThanOrEqualFilter(createdAt, FEB_2025)
         val gateway = DefaultQueryGateway(
-            aggregateType = backend.aggregateType,
+            ref = backend.ref,
             backend = backend,
             schemaProvider = FixedQueryModelSchemaProvider(schema),
         )
@@ -460,7 +461,7 @@ class PreviousWindowsTest {
 
         val orderSchema = ManifestFixtures.orderSchema()
         val gateway = DefaultQueryGateway(
-            aggregateType = ManifestFixtures.ORDER,
+            ref = QueryModelRef.Snapshot(ManifestFixtures.ORDER),
             backend = storage.binding(ManifestFixtures.ORDER).backend,
             schemaProvider = FixedQueryModelSchemaProvider(orderSchema),
         )
@@ -510,7 +511,7 @@ class PreviousWindowsTest {
             val (caller, policies) = setup
             val backend = RecordingBackend { flowOf(row("zj", FEB_2025, 200), row("zj", FEB_2026, 300)) }
             val gateway = DefaultQueryGateway(
-                aggregateType = backend.aggregateType,
+                ref = backend.ref,
                 backend = backend,
                 schemaProvider = FixedQueryModelSchemaProvider(schema),
                 policies = policies,
@@ -528,7 +529,7 @@ class PreviousWindowsTest {
             listOf(GreaterThanOrEqualFilter(createdAt, FEB_2025), EqualFilter(QueryField("province"), "public")),
         )
         val gateway = DefaultQueryGateway(
-            aggregateType = backend.aggregateType,
+            ref = backend.ref,
             backend = backend,
             schemaProvider = FixedQueryModelSchemaProvider(schema),
         )
@@ -547,7 +548,7 @@ class PreviousWindowsTest {
     fun `trusted match-none policy skips the earlier query even when client range shifts`() = runTest {
         val backend = RecordingBackend { emptyFlow() }
         val gateway = DefaultQueryGateway(
-            aggregateType = backend.aggregateType,
+            ref = backend.ref,
             backend = backend,
             schemaProvider = FixedQueryModelSchemaProvider(schema),
             policies = listOf(QueryPolicy { _, _ -> MatchNoneFilter }),
@@ -565,7 +566,7 @@ class PreviousWindowsTest {
     fun `unshiftable client range is still rejected when a trusted scope is present`() = runTest {
         val backend = RecordingBackend { emptyFlow() }
         val gateway = DefaultQueryGateway(
-            aggregateType = backend.aggregateType,
+            ref = backend.ref,
             backend = backend,
             schemaProvider = FixedQueryModelSchemaProvider(schema),
         )
@@ -582,7 +583,7 @@ class PreviousWindowsTest {
         WowJson.mapper.readTree("""{"province":"$province","month":$month,"gmv":$gmv}""") as ObjectNode
 
     private class RecordingBackend(private val groups: (AggregationQuery) -> Flow<ObjectNode>) : QueryBackend {
-        override val aggregateType: AggregateType = AggregateType("context", "aggregate")
+        override val ref: QueryModelRef = QueryModelRef.Snapshot(AggregateType("context", "aggregate"))
         override val cursorPositions: CursorPositionCodec = CursorPositionCodec.JSON
         val windows = mutableListOf<GroupWindow>()
         val aggregations = mutableListOf<AggregationQuery>()

@@ -27,8 +27,8 @@ import me.ahoo.wow.query.schema.DefaultQueryModelSchemaProvider
 import me.ahoo.wow.query.schema.EventsQuerySchemas
 import me.ahoo.wow.query.schema.LogicalQuerySchema
 import me.ahoo.wow.query.schema.ManifestQuerySchemaSource
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QueryStorageAdapter
@@ -80,7 +80,7 @@ class MongoSortIndexedTest {
     private val snapshot: QueryModelSchema by lazy {
         runBlocking {
             DefaultQueryModelSchemaProvider(
-                QuerySchemaContext(type, QueryModel.SNAPSHOT),
+                QuerySchemaContext(QueryModelRef.Snapshot(type)),
                 listOf(ManifestQuerySchemaSource(manifest)),
                 Collection,
             ).schema()
@@ -90,7 +90,7 @@ class MongoSortIndexedTest {
     private val events: QueryModelSchema by lazy {
         runBlocking {
             QueryModelCompiler.of(events = EventsQuerySchemas(manifest))
-                .compile(QuerySchemaContext(type, QueryModel.EVENTS), MongoEventStorageAdapter)
+                .compile(QuerySchemaContext(QueryModelRef.Events(type)), MongoEventStorageAdapter)
                 .schema()
         }
     }

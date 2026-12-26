@@ -19,7 +19,6 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.CountQuery
@@ -70,7 +69,7 @@ import me.ahoo.wow.query.observe.started
 import me.ahoo.wow.query.policy.QueryEntryPolicy
 import me.ahoo.wow.query.policy.QueryPolicy
 import me.ahoo.wow.query.policy.ReadAuthorizer
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QueryModelSchemaProvider
 import me.ahoo.wow.query.schema.QuerySchemaException
@@ -100,7 +99,8 @@ data class ListResult(val list: List<ObjectNode>, val limited: Boolean)
  */
 @InternalWowApi
 interface QueryGateway {
-    val aggregateType: AggregateType
+    /** The read model this gateway serves (snapshot, events, or dataset). */
+    val ref: QueryModelRef
 
     /** The entry policy this gateway admits every query under: the one source of each entry's budget. */
     val entryPolicy: QueryEntryPolicy
@@ -230,7 +230,7 @@ interface QueryGateway {
  */
 @InternalWowApi
 class DefaultQueryGateway(
-    override val aggregateType: AggregateType,
+    override val ref: QueryModelRef,
     private val backend: QueryBackend,
     private val schemaProvider: QueryModelSchemaProvider,
     filters: List<QueryFilter> = emptyList(),
@@ -240,7 +240,6 @@ class DefaultQueryGateway(
     private val counts: QueryCountCache? = null,
     private val records: QueryRecordReader? = null,
     private val constraints: List<ConstraintDescriptor> = emptyList(),
-    private val model: QueryModel = QueryModel.SNAPSHOT,
     /** Who may read the model at all ([ReadAuthorizer]): asked once per query, before anything is read. */
     authorizer: ReadAuthorizer = ReadAuthorizer.ALLOW_ALL,
     /**
@@ -256,10 +255,10 @@ class DefaultQueryGateway(
     /** Sampled freshness signal for this model; defaults to [FreshnessSignal.UNKNOWN], never silently current. */
     private val freshness: () -> FreshnessSignal = { FreshnessSignal.UNKNOWN },
 ) : QueryGateway {
-    private val admission = QueryAdmission(aggregateType, filters, policies, entryPolicy, authorizer, model)
+    private val admission = QueryAdmission(ref, filters, policies, entryPolicy, authorizer)
 
-    /** Where a read of the model tells what its masks leave out, naming the model and [aggregateType]. */
-    private val drops = Drops("the $model model of $aggregateType", writer = false)
+    /** Where a read of the model tells what its masks leave out, naming its model and target. */
+    private val drops = Drops("the ${ref.model} model of $ref", writer = false)
 
     override suspend fun single(query: SingleQuery, caller: QueryCaller): ObjectNode? =
         run(QueryOperation.SINGLE, query, caller, rows = { if (it == null) 0 else 1 }) { admitted, _, trail ->
@@ -433,8 +432,9 @@ class DefaultQueryGateway(
     ): CountResult {
         val cache = counts ?: return count()
         if (backend.unwrapFreshness()?.freshnessSignal() != null) return count()
+        val aggregate = ref.aggregate ?: return count()
         val cached = { observation.outcome(ObservedOutcome.CACHED) }
-        return cache.count(aggregateType, filter, bound, caller, cached, count)
+        return cache.count(aggregate, filter, bound, caller, cached, count)
     }
 
     /**
@@ -455,7 +455,7 @@ class DefaultQueryGateway(
         rows: (T) -> Long,
         execute: suspend (AdmittedQuery<Q>, Observation, QueryAuditTrail?) -> T,
     ): T {
-        val observation = observer.started(aggregateType, operation.queryType, model)
+        val observation = observer.started(ref, operation.queryType)
         return observation.observe {
             val trail = trail(operation.queryType, query, caller)
             try {
@@ -494,7 +494,7 @@ class DefaultQueryGateway(
         execute: (AdmittedQuery<Q>, QueryAuditTrail?) -> Flow<T>,
     ): Flow<T> = flow {
         // Its rows are emitted to the collector, so the observation times the stream without running it in its context.
-        val observed = observer.started(aggregateType, operation.queryType, model)
+        val observed = observer.started(ref, operation.queryType)
         val trail = trail(operation.queryType, audited, caller)
         try {
             val admitted = admission.admit(operation, query, caller, schemaProvider::schema, trail, ::queryFreshness)
@@ -528,10 +528,10 @@ class DefaultQueryGateway(
     }
 
     private fun trail(queryType: QueryType, query: Any, caller: QueryCaller): QueryAuditTrail? =
-        if (observer.audits(caller)) QueryAuditTrail(aggregateType, queryType, query, caller) else null
+        if (observer.audits(caller)) QueryAuditTrail(ref, queryType, query, caller) else null
 
     private fun finished(queryType: QueryType, trail: QueryAuditTrail?, error: Throwable?) =
-        observer.finished(aggregateType, queryType, trail, error)
+        observer.finished(ref, queryType, trail, error)
 }
 
 /**

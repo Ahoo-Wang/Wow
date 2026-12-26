@@ -34,7 +34,7 @@ import me.ahoo.wow.api.query.RewritableFilter
 import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.TenantIdFilter
-import me.ahoo.wow.query.QueryGatewayFixtures.AGGREGATE
+import me.ahoo.wow.query.QueryGatewayFixtures.AGGREGATE_REF
 import me.ahoo.wow.query.QueryGatewayFixtures.GatewayBackend
 import me.ahoo.wow.query.QueryGatewayFixtures.errorObserver
 import me.ahoo.wow.query.QueryGatewayFixtures.gateway
@@ -104,7 +104,7 @@ class QueryGatewayTest {
                 QueryType.COUNT to QueryEntry.HTTP,
                 QueryType.SINGLE to QueryEntry.IN_PROCESS,
             )
-            contexts.map { it.aggregateType }.distinct().assert().containsExactly(AGGREGATE)
+            contexts.map { it.ref }.distinct().assert().containsExactly(AGGREGATE_REF)
         }
     }
 

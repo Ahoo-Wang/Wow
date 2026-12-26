@@ -15,10 +15,10 @@ package me.ahoo.wow.query.dataset
 
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.DefaultQueryGateway
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
@@ -31,8 +31,8 @@ import me.ahoo.wow.query.schema.FixedQueryModelSchemaProvider
 import me.ahoo.wow.query.schema.MaskStrategyResolver
 import me.ahoo.wow.query.schema.NumericFormat
 import me.ahoo.wow.query.schema.QueryDeprecation
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.schema.TimeSpan
@@ -47,7 +47,7 @@ import java.util.concurrent.TimeUnit
  * - JSON dataset documents: field `title`, `aliases`, `deprecated`, and root `indexes`.
  */
 class DatasetFlatSchemaAlignmentTest {
-    private val ordersName = AggregateType("shop", "orders")
+    private val ordersName = DatasetName.of("shop", "orders")
 
     private suspend fun compile(
         dataset: QueryDataset,
@@ -59,12 +59,11 @@ class DatasetFlatSchemaAlignmentTest {
             compiler = QueryModelCompiler.of(datasets = datasets),
             datasets = datasets,
         )
-        val schema = catalog.provider(dataset.name, QueryModel.DATASET).schema()
+        val schema = catalog.provider(QueryModelRef.Dataset(dataset.name)).schema()
         val gateway = DefaultQueryGateway(
-            dataset.name,
+            QueryModelRef.Dataset(dataset.name),
             storage.binding(dataset)!!.backend,
             FixedQueryModelSchemaProvider(schema),
-            model = QueryModel.DATASET,
         )
         return gateway.describe(QueryEntry.HTTP, QueryCaller.IN_PROCESS) to gateway
     }
@@ -261,7 +260,7 @@ class DatasetFlatSchemaAlignmentTest {
             """{$scope,$baseFields,"indexes":[{"name":"idx_1","keys":["t"]},{"name":"idx_1","keys":["status"]}]}""",
         ).forEach { doc ->
             assertThrows<IllegalArgumentException> {
-                QueryDataset.parse(AggregateType("shop", "invalid"), doc)
+                QueryDataset.parse(DatasetName.of("shop", "invalid"), doc)
             }
         }
     }

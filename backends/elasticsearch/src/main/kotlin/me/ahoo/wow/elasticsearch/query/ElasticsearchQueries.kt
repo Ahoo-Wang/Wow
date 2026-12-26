@@ -32,6 +32,7 @@ import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.error.QueryDatasetUnavailableException
 import me.ahoo.wow.query.index.QueryIndexPlan
 import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.store.QueryIndexReport
 import me.ahoo.wow.query.store.StoreQueries
 import me.ahoo.wow.query.store.StoreQueryBindings
@@ -169,7 +170,7 @@ internal class ElasticsearchSnapshotQueries(
         val index = names.snapshots(type.context, type.name)
         return QueryBackendBinding(
             ElasticsearchQueryBackend(
-                type,
+                QueryModelRef.Snapshot(type),
                 client,
                 index,
                 SnapshotDocuments,

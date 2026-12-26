@@ -42,6 +42,7 @@ import me.ahoo.wow.query.backend.PageWindow
 import me.ahoo.wow.query.error.QueryErrors
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.schema.QueryCapability
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.json.WowJson
 import org.apache.hc.core5.http.ContentTooLongException
@@ -95,7 +96,13 @@ class ElasticsearchPagersTest {
             }
         }
         val type = AggregateType("shop", "cart")
-        val backend = ElasticsearchQueryBackend(type, client, "index", documents, batchSize = 100)
+        val backend = ElasticsearchQueryBackend(
+            QueryModelRef.Snapshot(type),
+            client,
+            "index",
+            documents,
+            batchSize = 100
+        )
 
         fun list(limit: Int?): List<Int> = runBlocking {
             backend.stream(QueryAdmission.Trusted.list(ListQuery(limit = limit), nativeSchema())).toList().numbers()

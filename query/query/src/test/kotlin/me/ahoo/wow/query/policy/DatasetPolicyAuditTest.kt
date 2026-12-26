@@ -16,7 +16,6 @@ package me.ahoo.wow.query.policy
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
@@ -30,6 +29,7 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.dataset.DatasetQueryGateway
@@ -49,7 +49,7 @@ import tools.jackson.databind.node.ObjectNode
 
 /** A dataset read's audit names the columns its caller was kept from, whether the schema or the policy masks them. */
 class DatasetPolicyAuditTest {
-    private val name = AggregateType("sales", "orders_audited")
+    private val name = DatasetName.of("sales", "orders_audited")
     private val audits = mutableListOf<QueryAudit>()
 
     private val dataset = QueryDataset.of(name) {

@@ -16,7 +16,6 @@ package me.ahoo.wow.postgres.query
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.CursorQuery
 import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.GreaterThanFilter
@@ -30,6 +29,7 @@ import me.ahoo.wow.api.query.Projection
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.RecentDaysFilter
 import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.postgres.PostgresFixture
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.CursorPosition
@@ -42,8 +42,8 @@ import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.error.QueryRequestException
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
@@ -111,7 +111,7 @@ class PostgresDatasetInfiniteTimeIntegrationTest {
         }
     }
 
-    private fun dataset(case: ColumnCase): QueryDataset = QueryDataset.of(AggregateType(CONTEXT, case.relation)) {
+    private fun dataset(case: ColumnCase): QueryDataset = QueryDataset.of(DatasetName.of(CONTEXT, case.relation)) {
         tenant("tenant_id")
         identity("id")
         storage(WowJson.mapper.createObjectNode().put("table", "$schema.${case.relation}"))
@@ -129,7 +129,7 @@ class PostgresDatasetInfiniteTimeIntegrationTest {
             storages = QueryBackendStorages(datasetBindings = bindings, datasets = datasets),
             compiler = QueryModelCompiler.of(datasets = datasets),
             datasets = datasets,
-        ).schema(dataset.name, QueryModel.DATASET)
+        ).schema(QueryModelRef.Dataset(dataset.name))
     }
 
     private suspend fun walk(

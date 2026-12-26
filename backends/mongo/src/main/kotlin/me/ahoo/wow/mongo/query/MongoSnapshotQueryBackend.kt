@@ -28,7 +28,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.query.AggregateIdFilter
 import me.ahoo.wow.api.query.AggregateIdsFilter
@@ -54,6 +53,7 @@ import me.ahoo.wow.query.backend.GroupWindow
 import me.ahoo.wow.query.backend.PageWindow
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.tieBreakerDirection
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.spi.StorageTimeoutException
 import org.bson.Document
 import org.bson.conversions.Bson
@@ -86,7 +86,7 @@ import kotlin.time.Duration.Companion.milliseconds
  */
 @InternalWowApi
 class MongoSnapshotQueryBackend internal constructor(
-    override val aggregateType: AggregateType,
+    override val ref: QueryModelRef,
     private val collection: MongoCollection<Document>,
     private val options: MongoQueryOptions,
     private val dispatcher: CoroutineDispatcher,

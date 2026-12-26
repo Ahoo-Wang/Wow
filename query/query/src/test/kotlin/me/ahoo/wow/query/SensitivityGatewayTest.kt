@@ -49,6 +49,7 @@ import me.ahoo.wow.query.observe.QueryObserver
 import me.ahoo.wow.query.observe.audits
 import me.ahoo.wow.query.schema.FixedQueryModelSchemaProvider
 import me.ahoo.wow.query.schema.ManifestFixtures
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QuerySensitivityPolicy
@@ -72,7 +73,7 @@ class SensitivityGatewayTest {
         val schema = ManifestFixtures.orderSchema(sensitivity)
         val binding = storage.binding(ManifestFixtures.ORDER)
         val gateway = DefaultQueryGateway(
-            ManifestFixtures.ORDER,
+            QueryModelRef.Snapshot(ManifestFixtures.ORDER),
             binding.backend,
             FixedQueryModelSchemaProvider(schema),
             observer = observer,
@@ -197,7 +198,7 @@ class SensitivityGatewayTest {
         runTest {
             val (_, schema) = gateway()
             val record = order("o1", "13812345678").toQueryRecord()
-            val admitted = QueryAdmission(ManifestFixtures.ORDER).admitRecord(
+            val admitted = QueryAdmission(QueryModelRef.Snapshot(ManifestFixtures.ORDER)).admitRecord(
                 AggregateIdFilter("o1"),
                 record,
                 schema,
@@ -282,7 +283,7 @@ class SensitivityGatewayTest {
         runTest {
             val (_, schema) = gateway()
             val revealing = QueryCaller(entry = QueryEntry.IN_PROCESS, revealsDisplay = true)
-            val admitted = QueryAdmission(ManifestFixtures.ORDER).admitRecord(
+            val admitted = QueryAdmission(QueryModelRef.Snapshot(ManifestFixtures.ORDER)).admitRecord(
                 AggregateIdFilter("o1"),
                 order("o1", "13812345678").toQueryRecord(),
                 schema,

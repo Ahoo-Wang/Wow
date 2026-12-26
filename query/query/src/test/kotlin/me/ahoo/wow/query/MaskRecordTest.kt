@@ -25,6 +25,7 @@ import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.admission.maskRecord
 import me.ahoo.wow.query.schema.MaskRule
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QueryValueSchema
 import me.ahoo.wow.query.schema.QueryValueType
@@ -82,7 +83,7 @@ class MaskRecordTest {
     private fun admitted(schema: QueryModelSchema, scope: FilterExpression): ObjectNode? {
         var admitted: ObjectNode? = null
         runTest {
-            admitted = QueryAdmission(AggregateType("record", "mask"))
+            admitted = QueryAdmission(QueryModelRef.Snapshot(AggregateType("record", "mask")))
                 .admitRecord(IdFilter("a1"), record(), schema, QueryCaller(entry = QueryEntry.HTTP, scope = scope))
         }
         return admitted

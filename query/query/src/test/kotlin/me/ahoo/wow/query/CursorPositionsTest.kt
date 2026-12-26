@@ -22,6 +22,7 @@ import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.backend.CursorKey
 import me.ahoo.wow.query.backend.CursorPosition
 import me.ahoo.wow.query.backend.CursorPositionCodec
@@ -40,6 +41,7 @@ import me.ahoo.wow.query.resolve.MAX_OPERAND_INTEGER_DIGITS
 import me.ahoo.wow.query.resolve.MAX_OPERAND_SCALE
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.spi.json.WowJson
@@ -52,6 +54,7 @@ import java.util.Base64
 /** The cursor token shell the core owns and the JSON position codec (9.x covered them in `BackendQueriesTest`). */
 class CursorPositionsTest {
     private val aggregate = AggregateType("context", "aggregate")
+    private val ref = QueryModelRef.Snapshot(aggregate)
     private val schema = gatewaySchema()
     private val sort = listOf(Sort(QueryField("aggregateId"), Sort.Direction.ASC))
     private val codec = CursorPositionCodec.JSON
@@ -252,15 +255,15 @@ class CursorPositionsTest {
 
         // Unknown sort field resolves to unconstrained CursorKey (allowing scalar decode).
         val unknownSort = listOf(Sort(QueryField("state.undeclared"), Sort.Direction.ASC))
-        val unknownToken = CursorTokens.encode(CursorPosition(listOf("v")), aggregate, schema, unknownSort, codec)
-        CursorTokens.decode(unknownToken, aggregate, schema, unknownSort, codec).values.assert().containsExactly("v")
+        val unknownToken = CursorTokens.encode(CursorPosition(listOf("v")), ref, schema, unknownSort, codec)
+        CursorTokens.decode(unknownToken, ref, schema, unknownSort, codec).values.assert().containsExactly("v")
 
         // Never-null built-in system metadata fields (`version`, `deleted`, `firstEventTime`) reject null positions.
         listOf("version", "deleted", "firstEventTime").forEach { meta ->
             val metaSort = listOf(Sort(QueryField(meta), Sort.Direction.ASC))
-            val nullToken = CursorTokens.encode(CursorPosition(listOf(null)), aggregate, schema, metaSort, codec)
+            val nullToken = CursorTokens.encode(CursorPosition(listOf(null)), ref, schema, metaSort, codec)
             assertThrows<QueryRequestException> {
-                CursorTokens.decode(nullToken, aggregate, schema, metaSort, codec)
+                CursorTokens.decode(nullToken, ref, schema, metaSort, codec)
             }.code.assert().isEqualTo(QueryErrorCodes.INVALID_CURSOR)
         }
     }
@@ -302,11 +305,11 @@ class CursorPositionsTest {
         ).forEach { raw ->
             assertThrownBy<IllegalArgumentException> { codec.decode(raw.toByteArray(), decKey) }
             val prefix = Base64.getUrlDecoder().decode(
-                CursorTokens.encode(CursorPosition(listOf(1)), aggregate, schema, amountSort, codec),
+                CursorTokens.encode(CursorPosition(listOf(1)), ref, schema, amountSort, codec),
             ).copyOf(17)
             val forged = Base64.getUrlEncoder().withoutPadding().encodeToString(prefix + raw.toByteArray())
             assertThrows<QueryRequestException> {
-                CursorTokens.decode(forged, aggregate, schema, amountSort, codec)
+                CursorTokens.decode(forged, ref, schema, amountSort, codec)
             }.code.assert().isEqualTo(QueryErrorCodes.INVALID_CURSOR)
         }
     }
@@ -314,41 +317,65 @@ class CursorPositionsTest {
     @Test
     fun `a token decodes for the same model and effective sort`() {
         val position = CursorPosition(listOf("aggregate-1"))
-        val token = CursorTokens.encode(position, aggregate, schema, sort, codec)
+        val token = CursorTokens.encode(position, ref, schema, sort, codec)
         token.assert().doesNotContain("=", "+", "/")
-        CursorTokens.decode(token, aggregate, schema, sort, codec).assert().isEqualTo(position)
+        CursorTokens.decode(token, ref, schema, sort, codec).assert().isEqualTo(position)
     }
 
     @Test
     fun `a token of each model matches its frozen wire encoding byte for byte`() {
         val position = CursorPosition(listOf("aggregate-1"))
-        val golden = mapOf(
-            QueryModel.SNAPSHOT to "AsZTEHfQNsYT7UoXdT0FEelbImFnZ3JlZ2F0ZS0xIl0",
-            QueryModel.EVENTS to "Am4qiO0CpHY-lpfdhW6hHipbImFnZ3JlZ2F0ZS0xIl0",
-            QueryModel.DATASET to "AoLENg9PcnLtr2YJVsGi1WNbImFnZ3JlZ2F0ZS0xIl0",
+        val golden = listOf(
+            Triple(
+                QueryModelRef.Snapshot(aggregate),
+                QueryModel.SNAPSHOT,
+                "AsZTEHfQNsYT7UoXdT0FEelbImFnZ3JlZ2F0ZS0xIl0"
+            ),
+            Triple(QueryModelRef.Events(aggregate), QueryModel.EVENTS, "Am4qiO0CpHY-lpfdhW6hHipbImFnZ3JlZ2F0ZS0xIl0"),
+            Triple(
+                QueryModelRef.Dataset(DatasetName.of("context", "aggregate")),
+                QueryModel.DATASET,
+                "AoLENg9PcnLtr2YJVsGi1WNbImFnZ3JlZ2F0ZS0xIl0",
+            ),
         )
-        golden.forEach { (model, expected) ->
+        golden.forEach { (modelRef, model, expected) ->
             val modelSchema = gatewaySchema(model)
-            CursorTokens.encode(position, aggregate, modelSchema, sort, codec).assert().isEqualTo(expected)
-            CursorTokens.decode(expected, aggregate, modelSchema, sort, codec).assert().isEqualTo(position)
+            CursorTokens.encode(position, modelRef, modelSchema, sort, codec).assert().isEqualTo(expected)
+            CursorTokens.decode(expected, modelRef, modelSchema, sort, codec).assert().isEqualTo(position)
         }
     }
 
     @Test
     fun `a token for another aggregate, model, sort or in another version is the invalid cursor`() {
-        val token = CursorTokens.encode(CursorPosition(listOf("aggregate-1")), aggregate, schema, sort, codec)
+        val token = CursorTokens.encode(CursorPosition(listOf("aggregate-1")), ref, schema, sort, codec)
         val bytes = Base64.getUrlDecoder().decode(token)
         val otherVersion = Base64.getUrlEncoder().withoutPadding()
             .encodeToString(bytes.copyOf().also { it[0] = 1 })
         val tooShort = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes.copyOf(17))
         listOf(
-            { CursorTokens.decode(token, AggregateType("context", "other"), schema, sort, codec) },
-            { CursorTokens.decode(token, AggregateType("other", "aggregate"), schema, sort, codec) },
-            { CursorTokens.decode(token, aggregate, gatewaySchema(QueryModel("custom")), sort, codec) },
             {
                 CursorTokens.decode(
                     token,
-                    aggregate,
+                    QueryModelRef.Snapshot(AggregateType("context", "other")),
+                    schema,
+                    sort,
+                    codec,
+                )
+            },
+            {
+                CursorTokens.decode(
+                    token,
+                    QueryModelRef.Snapshot(AggregateType("other", "aggregate")),
+                    schema,
+                    sort,
+                    codec,
+                )
+            },
+            { CursorTokens.decode(token, ref, gatewaySchema(QueryModel("custom")), sort, codec) },
+            {
+                CursorTokens.decode(
+                    token,
+                    ref,
                     schema,
                     listOf(Sort(QueryField("aggregateId"), Sort.Direction.DESC)),
                     codec,
@@ -357,16 +384,16 @@ class CursorPositionsTest {
             {
                 CursorTokens.decode(
                     token,
-                    aggregate,
+                    ref,
                     schema,
                     listOf(Sort(QueryField("tenantId"), Sort.Direction.ASC)) + sort,
                     codec,
                 )
             },
-            { CursorTokens.decode(token, aggregate, schema, emptyList(), codec) },
-            { CursorTokens.decode(otherVersion, aggregate, schema, sort, codec) },
-            { CursorTokens.decode(tooShort, aggregate, schema, sort, codec) },
-            { CursorTokens.decode("not base64 !", aggregate, schema, sort, codec) },
+            { CursorTokens.decode(token, ref, schema, emptyList(), codec) },
+            { CursorTokens.decode(otherVersion, ref, schema, sort, codec) },
+            { CursorTokens.decode(tooShort, ref, schema, sort, codec) },
+            { CursorTokens.decode("not base64 !", ref, schema, sort, codec) },
         ).forEach { decode ->
             assertThrows<QueryRequestException> { decode() }.apply {
                 code.assert().isEqualTo(QueryErrorCodes.INVALID_CURSOR)
@@ -382,8 +409,8 @@ class CursorPositionsTest {
             override fun decode(payload: ByteArray, keys: List<CursorKey>): CursorPosition =
                 CursorPosition(listOf(1, 2))
         }
-        val token = CursorTokens.encode(CursorPosition(listOf("a")), aggregate, schema, sort, lyingSize)
-        assertThrows<QueryRequestException> { CursorTokens.decode(token, aggregate, schema, sort, lyingSize) }
+        val token = CursorTokens.encode(CursorPosition(listOf("a")), ref, schema, sort, lyingSize)
+        assertThrows<QueryRequestException> { CursorTokens.decode(token, ref, schema, sort, lyingSize) }
             .code.assert().isEqualTo(QueryErrorCodes.INVALID_CURSOR)
 
         val lyingNull = object : CursorPositionCodec {
@@ -391,8 +418,8 @@ class CursorPositionsTest {
             override fun decode(payload: ByteArray, keys: List<CursorKey>): CursorPosition =
                 CursorPosition(listOf(null))
         }
-        val nullToken = CursorTokens.encode(CursorPosition(listOf("a")), aggregate, schema, sort, lyingNull)
-        assertThrows<QueryRequestException> { CursorTokens.decode(nullToken, aggregate, schema, sort, lyingNull) }
+        val nullToken = CursorTokens.encode(CursorPosition(listOf("a")), ref, schema, sort, lyingNull)
+        assertThrows<QueryRequestException> { CursorTokens.decode(nullToken, ref, schema, sort, lyingNull) }
             .code.assert().isEqualTo(QueryErrorCodes.INVALID_CURSOR)
     }
 
@@ -408,7 +435,7 @@ class CursorPositionsTest {
                 WowJson.mapper.createObjectNode().put("id", "huge").put("tenant_id", "t1")
                     .put("value", BigDecimal("2" + "0".repeat(1000))),
             )
-            val dataset = QueryDataset.of(AggregateType("memory", "cursor-wide")) {
+            val dataset = QueryDataset.of(DatasetName.of("memory", "cursor-wide")) {
                 tenant("tenant_id")
                 identity("id")
                 storage(storage.put("wide", rows))
@@ -425,7 +452,7 @@ class CursorPositionsTest {
             val gateway = DefaultDatasetQueryGateway(
                 dataset = dataset,
                 backend = storage.binding(dataset)!!.backend,
-                schemaProvider = catalog.provider(dataset.name, QueryModel.DATASET),
+                schemaProvider = catalog.provider(QueryModelRef.Dataset(dataset.name)),
             )
             val sort = listOf(Sort(QueryField("value"), Sort.Direction.ASC))
             val ids = mutableListOf<String>()
@@ -444,7 +471,7 @@ class CursorPositionsTest {
     @Test
     fun `a position the codec cannot encode is a server fault`() {
         assertThrows<QueryExecutionException> {
-            CursorTokens.encode(CursorPosition(listOf(Any())), aggregate, schema, sort, codec)
+            CursorTokens.encode(CursorPosition(listOf(Any())), ref, schema, sort, codec)
         }.apply {
             message.assert().isEqualTo("Cursor position could not be encoded.")
             errorCode.assert().isEqualTo(QueryErrors.FAILED)

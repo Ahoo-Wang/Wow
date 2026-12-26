@@ -17,6 +17,7 @@ import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.read.DatasetName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.atomic.AtomicInteger
@@ -31,21 +32,22 @@ class QuerySchemaCatalogTest {
     fun `a model without a backend is unavailable, whatever its aggregate`() {
         runTest {
             val catalog = QuerySchemaCatalog(
-                storages = QueryStorageLocator { aggregateType, model ->
-                    if (model == QueryModel.SNAPSHOT && aggregateType in setOf(order, cart)) {
+                storages = QueryStorageLocator { ref ->
+                    if (ref is QueryModelRef.Snapshot && ref.type in setOf(order, cart)) {
                         SequenceStorage(exact)
                     } else {
                         null
                     }
                 },
             )
-            catalog.schema(cart, QueryModel.SNAPSHOT).model.assert().isEqualTo(QueryModel.SNAPSHOT)
+            catalog.schema(QueryModelRef.Snapshot(cart)).model.assert().isEqualTo(QueryModel.SNAPSHOT)
 
             val unavailable = AggregateType("example", "audit")
-            assertThrows<QuerySchemaUnavailableException> { catalog.schema(unavailable, QueryModel.SNAPSHOT) }
-                .message.assert().isEqualTo("No query backend is configured for aggregate[$unavailable].")
-            assertThrows<QuerySchemaUnavailableException> { catalog.schema(order, QueryModel.DATASET) }
-                .message.assert().isEqualTo("No query backend is configured for aggregate[$order].")
+            assertThrows<QuerySchemaUnavailableException> { catalog.schema(QueryModelRef.Snapshot(unavailable)) }
+                .message.assert().isEqualTo("No query backend is configured for [$unavailable].")
+            val datasetOrder = DatasetName.of("example", "order")
+            assertThrows<QuerySchemaUnavailableException> { catalog.schema(QueryModelRef.Dataset(datasetOrder)) }
+                .message.assert().isEqualTo("No query backend is configured for [$datasetOrder].")
         }
     }
 
@@ -54,9 +56,9 @@ class QuerySchemaCatalogTest {
         runTest {
             val catalog = QuerySchemaCatalog(aggregates = listOf(order))
 
-            assertThrows<QuerySchemaUnavailableException> { catalog.schema(order, QueryModel.SNAPSHOT) }
-                .message.assert().isEqualTo("No query backend is configured for aggregate[example.order].")
-            QueryStorageLocator.NONE.storage(order, QueryModel.SNAPSHOT).assert().isNull()
+            assertThrows<QuerySchemaUnavailableException> { catalog.schema(QueryModelRef.Snapshot(order)) }
+                .message.assert().isEqualTo("No query backend is configured for [example.order].")
+            QueryStorageLocator.NONE.storage(QueryModelRef.Snapshot(order)).assert().isNull()
         }
     }
 
@@ -66,22 +68,22 @@ class QuerySchemaCatalogTest {
             val storage = SequenceStorage(exact)
             val source = BeanQuerySchemaSource(
                 listOf(
-                    querySchemaRegistration(order, QueryModel.SNAPSHOT) {
+                    querySchemaRegistration(QueryModelRef.Snapshot(order)) {
                         field("state.name") { types(QueryValueType.STRING) }
                     },
                 ),
             )
             val catalog = QuerySchemaCatalog(snapshots { storage }, QueryModelCompiler.of(listOf(source)))
-            val provider = catalog.provider(order, QueryModel.SNAPSHOT)
-            catalog.provider(order, QueryModel.SNAPSHOT).assert().isSameAs(provider)
-            val schema = catalog.schema(order, QueryModel.SNAPSHOT)
+            val provider = catalog.provider(QueryModelRef.Snapshot(order))
+            catalog.provider(QueryModelRef.Snapshot(order)).assert().isSameAs(provider)
+            val schema = catalog.schema(QueryModelRef.Snapshot(order))
             schema.model.assert().isEqualTo(QueryModel.SNAPSHOT)
             schema.field(QueryField("aggregateId"))!!.capabilities.assert().isEqualTo(exact)
             schema.field(QueryField("state.name"))!!.capabilities.assert().isEqualTo(exact)
-            catalog.schema(order, QueryModel.SNAPSHOT).assert().isSameAs(schema)
+            catalog.schema(QueryModelRef.Snapshot(order)).assert().isSameAs(schema)
             storage.loads.get().assert().isOne()
             // The default compiler merges no declarations beyond the system fields.
-            QuerySchemaCatalog(snapshots { SequenceStorage(exact) }).schema(cart, QueryModel.SNAPSHOT)
+            QuerySchemaCatalog(snapshots { SequenceStorage(exact) }).schema(QueryModelRef.Snapshot(cart))
                 .field(QueryField("state.name")).assert().isNull()
         }
     }
@@ -92,18 +94,18 @@ class QuerySchemaCatalogTest {
             // The storage would sort as well from its second read on: an index added after the node started.
             val storage = SequenceStorage(exact, sortable)
             val catalog = QuerySchemaCatalog(snapshots { storage })
-            val schema = catalog.schema(order, QueryModel.SNAPSHOT)
+            val schema = catalog.schema(QueryModelRef.Snapshot(order))
             repeat(3) {
-                catalog.schema(order, QueryModel.SNAPSHOT).assert().isSameAs(schema)
-                catalog.provider(order, QueryModel.SNAPSHOT).schema().assert().isSameAs(schema)
+                catalog.schema(QueryModelRef.Snapshot(order)).assert().isSameAs(schema)
+                catalog.provider(QueryModelRef.Snapshot(order)).schema().assert().isSameAs(schema)
             }
             schema.field(QueryField("aggregateId"))!!.capabilities.assert().isEqualTo(exact)
             storage.loads.get().assert().isOne()
         }
     }
 
-    private fun snapshots(storage: () -> QueryStorageAdapter) = QueryStorageLocator { _, model ->
-        if (model == QueryModel.SNAPSHOT) storage() else null
+    private fun snapshots(storage: () -> QueryStorageAdapter) = QueryStorageLocator { ref ->
+        if (ref.model == QueryModel.SNAPSHOT) storage() else null
     }
 
     /** Reports the capabilities of [sequence] in turn, one set per read, every path granted them. */

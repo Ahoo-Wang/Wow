@@ -15,6 +15,7 @@ package me.ahoo.wow.http
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.read.FreshnessSignal
 import me.ahoo.wow.api.read.ReadFreshness
 import me.ahoo.wow.api.wire.WowHeaders
@@ -54,7 +55,7 @@ import java.util.concurrent.atomic.AtomicReference
  * - Absent on `GET /wow/dataset`, `wow.query.dataset-not-found`, and malformed query error responses.
  */
 class ReadFreshnessRoutesTest {
-    private val sales = AggregateType(CONTEXT, "sales")
+    private val sales = DatasetName.of(CONTEXT, "sales")
     private val salesDataset = QueryDataset.of(sales) {
         tenant("tenant_id")
         owner("owner_id")

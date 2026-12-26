@@ -15,7 +15,6 @@ package me.ahoo.wow.query.tck
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.AggregationExpression
@@ -31,6 +30,7 @@ import me.ahoo.wow.api.query.NotEqualFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendStorages
@@ -43,8 +43,8 @@ import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.schema.AggregationSupport
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QueryValueType
@@ -160,7 +160,7 @@ abstract class DatasetQueryFixtures internal constructor() {
         val datasets = QueryDatasets(listOf(dataset))
         val catalog = catalog(datasets)
         val binding = checkNotNull(bindings.binding(dataset)) { "The bindings serve no dataset [${dataset.name}]." }
-        return Target(dataset, binding.backend, catalog.schema(dataset.name, QueryModel.DATASET))
+        return Target(dataset, binding.backend, catalog.schema(QueryModelRef.Dataset(dataset.name)))
     }
 
     internal fun catalog(datasets: QueryDatasets) = QuerySchemaCatalog(
@@ -204,7 +204,7 @@ abstract class DatasetQueryFixtures internal constructor() {
 
     private suspend fun dataset(table: DatasetTable, owner: String? = null, space: String? = null): QueryDataset {
         val storage = createTable(table)
-        return QueryDataset.of(AggregateType(CONTEXT, table.name)) {
+        return QueryDataset.of(DatasetName.of(CONTEXT, table.name)) {
             tenant(TENANT_COLUMN.path)
             owner?.let { owner(it) }
             space?.let { space(it) }

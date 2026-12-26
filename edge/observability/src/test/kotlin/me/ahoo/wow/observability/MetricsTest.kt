@@ -18,10 +18,10 @@ import io.opentelemetry.api.trace.StatusCode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.query.filter.QueryType
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.runtime.subscription.ParkedNotice
 import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.spi.ledger.ParkedAggregate
@@ -44,19 +44,17 @@ class MetricsTest {
     @Test
     fun `a query should be a span and a timer by its outcome`(): Unit = runBlocking {
         val queries = OtelQueryObserver(telemetry.sdk, telemetry.meters)
-        queries.start(ORDER, QueryType.LIST, QueryModel.SNAPSHOT).observe { }
+        queries.start(QueryModelRef.Snapshot(ORDER), QueryType.LIST).observe { }
         assertThrows<IllegalArgumentException> {
             queries.start(
-                ORDER,
+                QueryModelRef.Events(ORDER),
                 QueryType.PAGED,
-                QueryModel.EVENTS
             ).observe { throw IllegalArgumentException("A bad filter.") }
         }
         assertThrows<CancellationException> {
             queries.start(
-                ORDER,
+                QueryModelRef.Snapshot(ORDER),
                 QueryType.LIST,
-                QueryModel.SNAPSHOT
             ).observe { throw CancellationException("The collector left.") }
         }
         val (list, paged) = telemetry.named("query $ORDER")
@@ -74,8 +72,8 @@ class MetricsTest {
     @Test
     fun `a dataset's query should be tagged with the dataset, not an aggregate type`(): Unit = runBlocking {
         val queries = OtelQueryObserver(telemetry.sdk, telemetry.meters)
-        val dataset = AggregateType(SALES, "revenue")
-        queries.start(dataset, QueryType.COUNT, QueryModel.DATASET).observe { }
+        val dataset = DatasetName.of(SALES, "revenue")
+        queries.start(QueryModelRef.Dataset(dataset), QueryType.COUNT).observe { }
         val span = telemetry.named("query $dataset").single()
         span.attr("wow.context").assert().isEqualTo(SALES)
         span.attr("wow.dataset").assert().isEqualTo("revenue")

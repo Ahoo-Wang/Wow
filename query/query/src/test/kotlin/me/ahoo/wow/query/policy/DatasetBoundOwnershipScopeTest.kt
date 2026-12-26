@@ -32,6 +32,7 @@ import me.ahoo.wow.api.query.OwnerIdFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.SpaceIdFilter
 import me.ahoo.wow.api.query.TenantIdFilter
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
@@ -47,8 +48,8 @@ import me.ahoo.wow.query.error.QueryErrors
 import me.ahoo.wow.query.filter.QueryContext
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.memory.InMemoryDatasetStorage
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.spi.json.WowJson
@@ -65,8 +66,9 @@ import org.junit.jupiter.api.assertThrows
 class DatasetBoundOwnershipScopeTest {
     private val catalogProduct = AggregateType("shop", "product")
     private val personalOrder = AggregateType("shop", "order")
-    private val productRows = AggregateType("shop", "product_rows")
-    private val orderRows = AggregateType("shop", "order_rows")
+    private val productRows = DatasetName.of("shop", "product_rows")
+    private val orderRows = DatasetName.of("shop", "order_rows")
+    private val unboundSales = DatasetName.of("shop", "sales_summary")
 
     private val manifest = Manifest(
         contexts = listOf(
@@ -93,7 +95,7 @@ class DatasetBoundOwnershipScopeTest {
     )
 
     private fun boundDataset(
-        name: AggregateType,
+        name: DatasetName,
         bound: AggregateType,
         withOwner: Boolean = false,
         withSpace: Boolean = false,
@@ -108,6 +110,24 @@ class DatasetBoundOwnershipScopeTest {
             "row_id",
             "tenant_id",
             "agg_id",
+            "owner_id".takeIf { withOwner },
+            "space_id".takeIf { withSpace },
+        ).forEach { field(it) { types(QueryValueType.STRING) } }
+    }
+
+    private fun unboundDataset(
+        name: DatasetName,
+        withOwner: Boolean = false,
+        withSpace: Boolean = false,
+    ): QueryDataset = QueryDataset.of(name) {
+        tenant("tenant_id")
+        if (withOwner) owner("owner_id")
+        if (withSpace) space("space_id")
+        identity("row_id")
+        storage(InMemoryDatasetStorage.binding(name.name))
+        listOfNotNull(
+            "row_id",
+            "tenant_id",
             "owner_id".takeIf { withOwner },
             "space_id".takeIf { withSpace },
         ).forEach { field(it) { types(QueryValueType.STRING) } }
@@ -135,8 +155,8 @@ class DatasetBoundOwnershipScopeTest {
             caller,
             QueryContext(
                 ListQuery(MatchAllFilter),
-                productRows,
-                catalog.schema(productRows, QueryModel.DATASET),
+                QueryModelRef.Dataset(productRows),
+                catalog.schema(QueryModelRef.Dataset(productRows)),
                 QueryType.LIST,
                 QueryEntry.HTTP,
             ),
@@ -148,8 +168,8 @@ class DatasetBoundOwnershipScopeTest {
             caller,
             QueryContext(
                 ListQuery(MatchAllFilter),
-                orderRows,
-                catalog.schema(orderRows, QueryModel.DATASET),
+                QueryModelRef.Dataset(orderRows),
+                catalog.schema(QueryModelRef.Dataset(orderRows)),
                 QueryType.LIST,
                 QueryEntry.HTTP,
             ),
@@ -160,12 +180,12 @@ class DatasetBoundOwnershipScopeTest {
         )
 
         // The bound aggregate decides too for a caller with no owner, which reaches the rows that record none.
-        suspend fun restriction(caller: Caller, rows: AggregateType) = policy.evaluate(
+        suspend fun restriction(caller: Caller, rows: DatasetName) = policy.evaluate(
             QueryCaller(caller, QueryEntry.HTTP),
             QueryContext(
                 ListQuery(MatchAllFilter),
-                rows,
-                catalog.schema(rows, QueryModel.DATASET),
+                QueryModelRef.Dataset(rows),
+                catalog.schema(QueryModelRef.Dataset(rows)),
                 QueryType.LIST,
                 QueryEntry.HTTP,
             ),
@@ -205,8 +225,9 @@ class DatasetBoundOwnershipScopeTest {
                 .build()
 
             // Owner-scoped caller in the same tenant reads all tenant rows without failing UNKNOWN_FIELD(ownerId).
+            val productRef = QueryModelRef.Dataset(productRows)
             val alice = Caller.of("acme", Scope(ownerId = "alice"), "alice")
-            val aliceCaller = engine.targets.of(productRows, alice)
+            val aliceCaller = engine.targets.of(productRef, alice)
             engine.datasets[productRows]!!
                 .list(ListQuery(MatchAllFilter, limit = 10), aliceCaller)
                 .toList()
@@ -215,12 +236,12 @@ class DatasetBoundOwnershipScopeTest {
                 .containsExactlyInAnyOrder("r-1", "r-2")
             // So does a caller with no owner, which needs no tenant level for rows of the tenant's.
             engine.datasets[productRows]!!
-                .count(CountQuery(MatchAllFilter), engine.targets.of(productRows, Caller.of("acme", subject = "guest")))
+                .count(CountQuery(MatchAllFilter), engine.targets.of(productRef, Caller.of("acme", subject = "guest")))
                 .count.assert().isEqualTo(2)
 
             // A reserved target of another tenant must NOT open a TENANT-owned bound dataset to another tenant's caller.
             val gina = Caller.of("globex", Scope(ownerId = "gina"), "gina")
-            assertThrows<QueryTargetException> { engine.targets.of(productRows, gina, team) }
+            assertThrows<QueryTargetException> { engine.targets.of(productRef, gina, team) }
                 .errorCode.assert().isEqualTo(QueryErrors.FORBIDDEN)
 
             // Trusted in-process code with no caller is allowed to describe even when a ReadAuthorizer denies callers.
@@ -232,4 +253,60 @@ class DatasetBoundOwnershipScopeTest {
             guardedEngine.datasets[productRows]!!.allowsDescribe(QueryCaller.IN_PROCESS).assert().isTrue()
             guardedEngine.datasets[productRows]!!.allowsDescribe(aliceCaller).assert().isFalse()
         }
+
+    @Test
+    fun `unbound dataset defaults to OWNER ownership across ScopeQueryPolicy and reserved targets`() = runTest {
+        val dataset = unboundDataset(unboundSales, withOwner = true, withSpace = true)
+        val storage = InMemoryDatasetStorage()
+        fun row(id: String, owner: String?) = WowJson.mapper.createObjectNode()
+            .put("row_id", id).put("tenant_id", "acme").put("space_id", "sp-1")
+            .apply { if (owner == null) putNull("owner_id") else put("owner_id", owner) }
+        storage.put("sales_summary", listOf(row("s-1", "alice"), row("s-2", "bob"), row("s-3", null)))
+        val datasets = QueryDatasets(listOf(dataset))
+        val catalog = QuerySchemaCatalog(
+            storages = QueryBackendStorages(datasetBindings = storage, datasets = datasets),
+            compiler = QueryModelCompiler.of(datasets = datasets),
+            datasets = datasets,
+        )
+        val policy = ScopeQueryPolicy(
+            ownerships = QueryOwnership.of(manifest),
+            restrictions = OwnerRestrictions.BY_OWNERSHIP,
+            access = AccessPolicies.NONE,
+        )
+        val ref = QueryModelRef.Dataset(unboundSales)
+        val alice = Caller.of("acme", Scope("alice", "sp-1"), "alice")
+        val guest = Caller.of("acme", subject = "guest")
+        val clerk = Caller.of("acme", subject = "clerk", tenantLevel = true)
+
+        suspend fun evaluate(caller: Caller) = policy.evaluate(
+            QueryCaller(caller, QueryEntry.HTTP),
+            QueryContext(ListQuery(MatchAllFilter), ref, catalog.schema(ref), QueryType.LIST, QueryEntry.HTTP),
+        )
+
+        // Unbound dataset applies default OWNER rule: owner + space for owner-scoped, unowned-only for guest, tenant-wide for clerk.
+        evaluate(alice).assert()
+            .isEqualTo(AndFilter(listOf(TenantIdFilter("acme"), OwnerIdFilter("alice"), SpaceIdFilter("sp-1"))))
+        val ownerField = QueryField("owner_id")
+        evaluate(guest).assert().isEqualTo(
+            AndFilter(
+                listOf(TenantIdFilter("acme"), OrFilter(listOf(IsNullFilter(ownerField), EqualFilter(ownerField, ""))))
+            ),
+        )
+        evaluate(clerk).assert().isEqualTo(TenantIdFilter("acme"))
+
+        // End-to-end through QueryEngine: owner-scoped caller reads only own row; cross-tenant reserved target opens owner-scoped unbound dataset.
+        val team = TargetScope.of("acme", Scope("(team)"))
+        val engine = QueryEngine.Builder(manifest)
+            .tenants(TenantPolicy.CALLERS.withReserved(listOf(team)))
+            .datasets(datasets, storage)
+            .build()
+        engine.datasets[unboundSales]!!
+            .list(ListQuery(MatchAllFilter, limit = 10), engine.targets.of(ref, alice))
+            .toList()
+            .map { it["row_id"].asString() }
+            .assert()
+            .containsExactly("s-1")
+        val gina = Caller.of("globex", Scope(ownerId = "gina"), "gina")
+        engine.targets.of(ref, gina, team).tenantId.assert().isEqualTo("acme")
+    }
 }

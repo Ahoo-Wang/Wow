@@ -29,7 +29,6 @@ import me.ahoo.wow.api.read.dynamic
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
-import me.ahoo.wow.query.dataset.get
 import me.ahoo.wow.query.engine.QueryEngine
 import me.ahoo.wow.query.memory.InMemoryDatasetStorage
 import me.ahoo.wow.query.schema.QueryValueType
@@ -77,7 +76,7 @@ class InProcessDatasetQueriesTest {
     fun `QueryDataset, profile, and gateways expose and index by DatasetName`() {
         val (engine, _) = fixture()
         val gateway = checkNotNull(engine.datasets[salesName])
-        gateway.dataset.datasetName.assert().isEqualTo(salesName)
+        gateway.dataset.name.assert().isEqualTo(salesName)
         engine.datasets[DatasetName.of("shop", "missing")].assert().isNull()
 
         val parsed = QueryDataset.parse(
@@ -93,7 +92,7 @@ class InProcessDatasetQueriesTest {
             }
             """.trimIndent(),
         )
-        parsed.datasetName.assert().isEqualTo(DatasetName.of("shop", "parsed_sales"))
+        parsed.name.assert().isEqualTo(DatasetName.of("shop", "parsed_sales"))
     }
 
     @Test

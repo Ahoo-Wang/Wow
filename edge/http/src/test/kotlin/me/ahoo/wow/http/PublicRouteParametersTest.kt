@@ -14,7 +14,7 @@
 package me.ahoo.wow.http
 
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.matrix.MatrixCallers
@@ -74,7 +74,7 @@ import java.util.function.Function
  * later is held too.
  */
 class PublicRouteParametersTest {
-    private val dataset = AggregateType(CONTEXT, "sales")
+    private val dataset = DatasetName.of(CONTEXT, "sales")
 
     /** A node serving the dataset [dataset], beside the cart's routes. */
     private val datasetNode: HttpNode = run {

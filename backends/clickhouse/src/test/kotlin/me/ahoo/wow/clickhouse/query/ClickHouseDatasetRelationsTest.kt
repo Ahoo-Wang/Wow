@@ -35,7 +35,6 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.ListQuery
@@ -219,7 +218,7 @@ class ClickHouseDatasetRelationsTest {
             guard = ClickHouseSinkTableGuard(executor, null),
             access = access,
         )
-        val relations = ClickHouseDatasetRelations(ds.datasetName, ttl, { now }, load = reader::read)
+        val relations = ClickHouseDatasetRelations(ds.name, ttl, { now }, load = reader::read)
 
         repeat(5) {
             val rel = relations.get()
@@ -410,7 +409,7 @@ class ClickHouseDatasetRelationsTest {
                 ttl
             ) {
                 throw QueryDatasetUnavailableException.sourceTableMissing(
-                    AggregateType("analytics", "missing_source"),
+                    DatasetName.of("analytics", "missing_source"),
                     "bi",
                     "shop__order__state_flat",
                     missingSource = "bi.shop__order__state",
@@ -476,7 +475,7 @@ class ClickHouseDatasetRelationsTest {
                     CompletableFuture.completedFuture(response)
                 }
             }
-            val relations = ClickHouseDatasetRelations(ds.datasetName, ttl) { ClickHouseDatasetRelation(plainTable) }
+            val relations = ClickHouseDatasetRelations(ds.name, ttl) { ClickHouseDatasetRelation(plainTable) }
             val backend = ClickHouseDatasetQueryBackend(ds, storage, ClickHouseExecutor(client), relations)
             val schema = ClickHouseQueryFixtures.schema(
                 ClickHouseQuerySchemaAdapter(ds, storage, relations),

@@ -39,6 +39,7 @@ import me.ahoo.wow.query.mask.Drops
 import me.ahoo.wow.query.policy.QueryEntryPolicy
 import me.ahoo.wow.query.policy.QueryPolicy
 import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QueryModelSchemaProvider
 import tools.jackson.databind.node.ObjectNode
@@ -54,12 +55,13 @@ import tools.jackson.databind.node.ObjectNode
  */
 @InternalWowApi
 class SnapshotPolicyGateway(
-    override val aggregateType: AggregateType,
+    val aggregateType: AggregateType,
     private val schemaProvider: QueryModelSchemaProvider,
     policies: List<QueryPolicy>,
     override val entryPolicy: QueryEntryPolicy = QueryEntryPolicy.DEFAULT,
 ) : QueryGateway {
-    private val admission = QueryAdmission(aggregateType, policies = policies, entryPolicy = entryPolicy)
+    override val ref: QueryModelRef = QueryModelRef.Snapshot(aggregateType)
+    private val admission = QueryAdmission(ref, policies = policies, entryPolicy = entryPolicy)
 
     /** Where a read of the snapshots tells what its masks leave out, naming [aggregateType]. */
     private val drops = Drops("the ${QueryModel.SNAPSHOT} model of $aggregateType", writer = false)

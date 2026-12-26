@@ -36,7 +36,7 @@ import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotStore
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.schema.DefaultQueryModelSchemaProvider
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -96,7 +96,7 @@ class ElasticsearchStoredFieldNamesTest {
         val binding = ElasticsearchSnapshotQueries(ElasticsearchFixture.client, ElasticsearchFixture.names)
             .binding(type)
         val schema = DefaultQueryModelSchemaProvider(
-            QuerySchemaContext(type, QueryModel.SNAPSHOT),
+            QuerySchemaContext(QueryModelRef.Snapshot(type)),
             emptyList(),
             binding.storage,
         ).schema()
@@ -162,7 +162,7 @@ class ElasticsearchStoredFieldNamesTest {
         val binding = ElasticsearchEventQueries(ElasticsearchFixture.client, ElasticsearchFixture.names)
             .binding(type)
         val schema = DefaultQueryModelSchemaProvider(
-            QuerySchemaContext(type, QueryModel.EVENTS),
+            QuerySchemaContext(QueryModelRef.Events(type)),
             emptyList(),
             binding.storage,
         ).schema()

@@ -23,6 +23,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.dsl.listQuery
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.backend.QueryBackend
@@ -40,7 +41,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 class QueryDatasetsUpgradeTest {
     private fun dataset(name: String, backend: String? = null, table: String = "db.$name"): QueryDataset =
-        QueryDataset.of(AggregateType("shop", name)) {
+        QueryDataset.of(DatasetName.of("shop", name)) {
             tenant("tenant_id")
             field("tenant_id") {}
             storage(
@@ -112,13 +113,13 @@ class QueryDatasetsUpgradeTest {
             datasets.add(dataset("orders"))
         }.message.assert().contains("listener2 rejected in prepare")
         // Nothing mutated, neither listener committed.
-        datasets[AggregateType("shop", "orders")].assert().isNull()
+        datasets[DatasetName.of("shop", "orders")].assert().isNull()
         applied.assert().isEmpty()
 
         // Allow prepare to succeed: both listeners commit.
         failSecond = false
         datasets.add(dataset("orders"))
-        datasets[AggregateType("shop", "orders")].assert().isNotNull()
+        datasets[DatasetName.of("shop", "orders")].assert().isNotNull()
         applied.assert().containsExactly("l1:shop.orders", "l2:shop.orders")
 
         // Closing handle1 unregisters listener 1 idempotently.
@@ -206,14 +207,14 @@ class QueryDatasetsUpgradeTest {
     @Test
     fun `QueryDataset should reject non-string or blank storage backend`() {
         assertThrows<IllegalArgumentException> {
-            QueryDataset.of(AggregateType("shop", "bad")) {
+            QueryDataset.of(DatasetName.of("shop", "bad")) {
                 tenant("tenant_id")
                 field("tenant_id") {}
                 storage(WowJson.mapper.createObjectNode().put(QueryDataset.STORAGE_BACKEND, "   "))
             }
         }.message.assert().contains("backend")
         assertThrows<IllegalArgumentException> {
-            QueryDataset.of(AggregateType("shop", "bad2")) {
+            QueryDataset.of(DatasetName.of("shop", "bad2")) {
                 tenant("tenant_id")
                 field("tenant_id") {}
                 storage(WowJson.mapper.createObjectNode().put(QueryDataset.STORAGE_BACKEND, 42))
@@ -244,7 +245,7 @@ class QueryDatasetsUpgradeTest {
             },
         )
         datasets.add(dataset("items"))
-        datasets[AggregateType("shop", "items")].assert().isNotNull()
+        datasets[DatasetName.of("shop", "items")].assert().isNotNull()
         secondCommitted.get().assert().isTrue()
     }
 
@@ -259,7 +260,7 @@ class QueryDatasetsUpgradeTest {
                 .datasets(datasets, RoutingDatasetBindings.of(mapOf("memory" to storage)))
                 .build()
 
-            val v1 = QueryDataset.of(AggregateType("shop", "orders")) {
+            val v1 = QueryDataset.of(DatasetName.of("shop", "orders")) {
                 tenant("tenant_id")
                 field("tenant_id") {}
                 field("total") {}
@@ -271,7 +272,7 @@ class QueryDatasetsUpgradeTest {
                 .list(listQuery {}, QueryCaller.IN_PROCESS).toList()
             v1Rows.map { it["total"].asInt() }.assert().containsExactly(10)
 
-            val v2 = QueryDataset.of(AggregateType("shop", "orders")) {
+            val v2 = QueryDataset.of(DatasetName.of("shop", "orders")) {
                 tenant("tenant_id")
                 field("tenant_id") {}
                 field("amount") {}

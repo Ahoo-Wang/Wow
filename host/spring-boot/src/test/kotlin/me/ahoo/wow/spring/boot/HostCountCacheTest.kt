@@ -14,13 +14,12 @@
 package me.ahoo.wow.spring.boot
 
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.query.cache.QueryCountCache
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.observe.QueryObserver
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.spi.observation.Observation
 import me.ahoo.wow.spi.observation.ObservedOutcome
 import org.junit.jupiter.api.Test
@@ -34,7 +33,7 @@ import kotlin.time.toKotlinDuration
 class OutcomeObserver : QueryObserver {
     val outcomes = CopyOnWriteArrayList<String>()
 
-    override fun start(aggregateType: AggregateType, queryType: QueryType, model: QueryModel): Observation = object : Observation {
+    override fun start(ref: QueryModelRef, queryType: QueryType): Observation = object : Observation {
         override fun outcome(outcome: ObservedOutcome) {
             outcomes += "$queryType:$outcome"
         }

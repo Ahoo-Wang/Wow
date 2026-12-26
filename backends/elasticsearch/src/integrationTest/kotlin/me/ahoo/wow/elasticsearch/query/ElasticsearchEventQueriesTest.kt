@@ -43,8 +43,8 @@ import me.ahoo.wow.query.backend.countBounded
 import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.policy.AccessFilters
 import me.ahoo.wow.query.schema.EventsQuerySchemas
-import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.store.StoreQueries
@@ -121,7 +121,7 @@ class ElasticsearchEventQueriesTest {
         manifest: Manifest = this.manifest,
     ): QueryModelSchema = runBlocking {
         QueryModelCompiler.of(events = EventsQuerySchemas(manifest))
-            .compile(QuerySchemaContext(type, QueryModel.EVENTS), queries.binding(type).storage)
+            .compile(QuerySchemaContext(QueryModelRef.Events(type)), queries.binding(type).storage)
             .schema()
     }
 

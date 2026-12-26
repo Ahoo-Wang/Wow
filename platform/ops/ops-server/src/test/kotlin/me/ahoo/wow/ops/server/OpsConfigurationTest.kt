@@ -53,7 +53,7 @@ import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.policy.ReadAction
 import me.ahoo.wow.query.policy.ReadAuthorizer
-import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryModelRef
 import me.ahoo.wow.runtime.admission.CommandAction
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.spi.auth.Authorization
@@ -290,5 +290,5 @@ class OpsConfigurationTest {
 
     /** A list of the parked entries over HTTP. */
     private val entriesRead =
-        ReadAction.of(AggregateType("ops", "parked"), QueryModel.SNAPSHOT, QueryType.LIST, QueryEntry.HTTP)
+        ReadAction.of(QueryModelRef.Snapshot(AggregateType("ops", "parked")), QueryType.LIST, QueryEntry.HTTP)
 }
