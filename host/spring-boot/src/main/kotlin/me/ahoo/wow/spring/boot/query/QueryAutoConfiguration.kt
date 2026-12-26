@@ -141,11 +141,13 @@ class QueryAutoConfiguration {
             backends: HostBackends,
             applicationBindings: ObjectProvider<QueryBindings<AggregateType>>,
             wow: ObjectProvider<WowProperties>,
+            properties: QueryProperties,
         ): SnapshotQueryBackend {
             applicationBindings.ifAvailable?.let { return SnapshotQueryBackend(it) }
             // One route per store the snapshots are on, each type's routed to its store's, from the
             // query provider of the store's type, with the store's own query settings.
-            val byStore = routesOf(backends.layout?.snapshotStores.orEmpty(), backends, wow, StoreQueries::snapshots)
+            val byStore =
+                routesOf(backends.layout?.snapshotStores.orEmpty(), backends, wow, properties, StoreQueries::snapshots)
             val types = ManifestTypes.snapshots(manifest, node.contexts.keys)
             // A type's snapshot queries read its copy where it has one, else its own store; its commands and its state
             // reads read its own store whatever the queries read.
@@ -183,10 +185,17 @@ class QueryAutoConfiguration {
             models: WowModels,
             backends: HostBackends,
             wow: ObjectProvider<WowProperties>,
+            properties: QueryProperties,
         ): EventQueryBackend {
             val layout = backends.layout
             val configured = HostEventStores.configured(wow.ifAvailable, backends.stores.keys)
-            val byStore = routesOf(layout?.logStores.orEmpty() + configured.values, backends, wow, StoreQueries::events)
+            val byStore = routesOf(
+                layout?.logStores.orEmpty() + configured.values,
+                backends,
+                wow,
+                properties,
+                StoreQueries::events,
+            )
             configured.forEach { (type, name) ->
                 configNotNull(
                     byStore[name],
@@ -217,9 +226,10 @@ class QueryAutoConfiguration {
             names: Collection<String>,
             backends: HostBackends,
             wow: ObjectProvider<WowProperties>,
+            properties: QueryProperties,
             queries: StoreQueries.(StoreQueryOptions) -> StoreQueryBindings?,
         ): Map<String, StoreQueryRoute> = names.mapNotNull { name ->
-            val options = wow.ifAvailable.storeQueryOptions(name)
+            val options = wow.ifAvailable.storeQueryOptions(name, properties)
             backends.stores.getValue(name).facet<StoreQueries>()?.queries(options)?.let {
                 name to StoreQueryRoute(name, it, options.indexDdl)
             }

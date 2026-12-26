@@ -115,15 +115,27 @@ open class AcmeStore(config: StoreConfig) : Store(config) {
     override fun openTimers(context: String, partitions: Int): Opened<TimerStore> = Opened.of(InMemoryTimerStore())
 }
 
-/** The queries of an `acme` store, counting the bindings they give. */
+/** The queries of an `acme` store, counting the bindings they give and recording the options passed. */
 class AcmeQueries(private val store: AcmeStore) : StoreQueries {
-    override fun snapshots(options: StoreQueryOptions): StoreQueryBindings = StoreQueryBindings { key ->
-        store.queries.binding(key).also { bindings.incrementAndGet() }
+    @Volatile
+    var snapshotOptions: StoreQueryOptions? = null
+
+    @Volatile
+    var eventOptions: StoreQueryOptions? = null
+
+    override fun snapshots(options: StoreQueryOptions): StoreQueryBindings {
+        snapshotOptions = options
+        return StoreQueryBindings { key ->
+            store.queries.binding(key).also { bindings.incrementAndGet() }
+        }
     }
 
-    override fun events(options: StoreQueryOptions): StoreQueryBindings = StoreQueryBindings { key ->
-        store.openedLog(key.context)?.let { InMemoryEventQueryStorage.of(it).binding(key) }
-            ?.also { bindings.incrementAndGet() }
+    override fun events(options: StoreQueryOptions): StoreQueryBindings {
+        eventOptions = options
+        return StoreQueryBindings { key ->
+            store.openedLog(key.context)?.let { InMemoryEventQueryStorage.of(it).binding(key) }
+                ?.also { bindings.incrementAndGet() }
+        }
     }
 
     companion object {
@@ -254,6 +266,8 @@ class ThirdPartyStoreTest {
             "wow.log.store" to "main",
             "wow.aggregates.[bank.account].log.store" to "acme",
             "wow.aggregates.[bank.account].snapshot.store" to "acme",
+            "wow.query.budgets.http.timeout" to "2m",
+            "wow.query.unbounded-timeout" to "0",
         )
         host.use {
             val backends = host.context.getBean(HostBackends::class.java)
@@ -262,6 +276,14 @@ class ThirdPartyStoreTest {
             acme.config.ddl.name.assert().isEqualTo("NONE")
             acme.config.service.assert().isEqualTo("bank-service")
             backends.snapshotStoreOf(account).assert().isSameAs(acme)
+            val acmeQueries = checkNotNull(acme.facet(StoreQueries::class.java)) as AcmeQueries
+            val expectedTimeouts = mapOf(
+                "wow.query.budgets.http.timeout" to java.time.Duration.ofMinutes(2),
+                "wow.query.budgets.in-process.timeout" to java.time.Duration.ofSeconds(30),
+                "wow.query.unbounded-timeout" to java.time.Duration.ZERO,
+            )
+            acmeQueries.snapshotOptions!!.timeouts.assert().isEqualTo(expectedTimeouts)
+            acmeQueries.eventOptions!!.timeouts.assert().isEqualTo(expectedTimeouts)
 
             val id = host.post("/bank/account/open-account", """{"owner":"acme"}""").body!!["ref"]["id"].asString()
             val ref = account.ref(Caller.DEFAULT_TENANT, id)

@@ -49,11 +49,18 @@ internal class BoundedTransport(restClient: Rest5Client, mapper: JsonpMapper, ti
     ElasticsearchTransportBase(BoundedHttpClient(Rest5ClientHttpClient(restClient), timeout), null, mapper)
 
 /**
+ * [BoundedHttpClient]'s timeout exception: carries the store's `operation-timeout` ([timeout]) so query error
+ * reporting names the bound that fired rather than a larger query budget (#10440).
+ */
+internal class NoAnswerException(val timeout: Duration, message: String) : SocketTimeoutException(message)
+
+/**
  * [delegate], each request's caller answered within [timeout]: a request that has no answer by then fails for its
- * caller as a [SocketTimeoutException], an I/O failure the store reads as transient (`ElasticsearchFailures`). A caller
- * that gives up first ends its own wait, and its request runs on the same way. The bound is the caller's wait, not the
- * connection's: the request runs on, and its connection is freed when the server answers or resets it, or at the
- * client's own timeout; an answer that comes after its caller is gone is released at once.
+ * caller as a [NoAnswerException] (a [SocketTimeoutException]), an I/O failure the store reads as transient
+ * (`ElasticsearchFailures`). A caller that gives up first ends its own wait, and its request runs on the same way. The
+ * bound is the caller's wait, not the connection's: the request runs on, and its connection is freed when the server
+ * answers or resets it, or at the client's own timeout; an answer that comes after its caller is gone is released at
+ * once.
  *
  * Nothing is cancelled. HttpClient 5 keeps a reused connection whose exchange is cancelled, so a cancel frees nothing
  * in the usual case, and it re-runs a request cancelled before its bytes are written, on a new connection that nothing
@@ -85,7 +92,7 @@ internal class BoundedHttpClient(private val delegate: TransportHttpClient, priv
         val deadline = deadlines.schedule(
             {
                 answered.completeExceptionally(
-                    SocketTimeoutException("Elasticsearch gave no answer to $endpointId within $timeout."),
+                    NoAnswerException(timeout, "Elasticsearch gave no answer to $endpointId within $timeout."),
                 )
             },
             timeout.inWholeMilliseconds,

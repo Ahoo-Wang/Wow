@@ -240,7 +240,7 @@ internal class ElasticsearchStore(
     /** How many documents a second a mapping's rewrite indexes again (`reindex-requests-per-second`). */
     val rewriteRate: Int = ElasticsearchStateMappings.DEFAULT_REWRITE_RATE,
     /** How long each request may wait for an answer (`operation-timeout`, [ElasticsearchTimeouts]). */
-    private val operationTimeout: Duration = ElasticsearchTimeouts.OPERATION,
+    val operationTimeout: Duration = ElasticsearchTimeouts.OPERATION,
     /** The subscription processor name of this store's event search sink generation. */
     val sinkProcessor: String = ElasticsearchEventSinks.processorOf(1),
     /** Host checkpoint lookup, used to refuse recreating or answering empty for a removed events index. */

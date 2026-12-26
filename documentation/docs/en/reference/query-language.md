@@ -484,6 +484,6 @@ The descriptor's `analysis` says which of these the backend runs.
 | `wow.query.too-many-groups` | 400 | An `aggregate` that does not name both a `sort` and a `limit` found more groups than its limit, 100 when it names none |
 | `wow.query.busy` | 429 | The store already runs as many queries as its bound allows; the query did not run (`Retry-After`) |
 | `wow.storage.unavailable` | 503 | The store could not be reached or did not answer in time |
-| `wow.query.timeout` | 504 | The query ran longer than `wow.query.budgets.http.timeout`; not retried |
+| `wow.query.timeout` | 504 | The query ran longer than `wow.query.budgets.http.timeout` (or, on Elasticsearch, a request ended at the store's `operation-timeout`; raise that key and the client's response timeout for longer queries); not retried |
 
 Each violation of the problem's `violations` has a `path` (the JSON path in the body, such as `filter.operands`), a `code` and a `message`.

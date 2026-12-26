@@ -13,6 +13,10 @@
 
 package me.ahoo.wow.spring.boot
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.GlobalScope
@@ -37,7 +41,9 @@ import me.ahoo.wow.spring.boot.query.QueryStateProperties
 import me.ahoo.wow.spring.boot.query.storeQueryOptions
 import me.ahoo.wow.spring.boot.store.StoreProperties
 import org.junit.jupiter.api.Test
+import org.slf4j.LoggerFactory
 import org.springframework.http.HttpHeaders
+import java.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -253,6 +259,36 @@ class HostQueryIsolationTest {
         }
         properties.storeQueryOptions("main").indexDdl.assert().isEqualTo(Ddl.VALIDATE)
         properties.storeQueryOptions("other").indexDdl.assert().isEqualTo(Ddl.NONE)
+
+        val queryProperties = QueryProperties().apply {
+            budgets.http.timeout = Duration.ofMinutes(2)
+            budgets.inProcess.timeout = Duration.ofSeconds(45)
+            unboundedTimeout = Duration.ZERO
+        }
+        properties.storeQueryOptions("main", queryProperties).timeouts.assert().isEqualTo(
+            mapOf(
+                "wow.query.budgets.http.timeout" to Duration.ofMinutes(2),
+                "wow.query.budgets.in-process.timeout" to Duration.ofSeconds(45),
+                "wow.query.unbounded-timeout" to Duration.ZERO,
+            ),
+        )
+    }
+
+    @Test
+    fun `a host without an Elasticsearch store does not warn on query timeouts above 30s or 0 (#10440)`() {
+        val logger = LoggerFactory.getLogger("me.ahoo.wow.elasticsearch.query.ElasticsearchQueries") as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        try {
+            startHost(
+                "wow.query.budgets.http.timeout" to "2m",
+                "wow.query.budgets.in-process.timeout" to "2m",
+                "wow.query.unbounded-timeout" to "0",
+            ).use { }
+        } finally {
+            logger.detachAppender(appender)
+        }
+        appender.list.filter { it.level == Level.WARN }.assert().isEmpty()
     }
 
     /** Runs [block] while [count] queries hold the permits of [bulkhead]. */

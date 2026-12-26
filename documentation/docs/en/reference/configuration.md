@@ -483,7 +483,7 @@ The query plane's configuration, `wow.query.*`, read by QueryAutoConfiguration: 
 | `wow.query.max-concurrent` | `Integer` |  | How many snapshot and `events` queries each store runs at once, whichever entry asks; beyond it a query waits, then is `wow.query.busy` (429, with `Retry-After`). Not set, each store derives one from the pool it reports: a quarter of a pool its queries share with the appends, at least 2 (MongoDB's, and PostgreSQL's or Elasticsearch's own pool), or the whole of a pool of their own (PostgreSQL's `query-data-source`, Elasticsearch's `query-client`); 16 for a store that reports none. That bound then adapts to the store's write pressure (`adaptive`). `0` for no bound; `wow.stores.<name>.query.max-concurrent` overrides it for one store. |
 | `wow.query.max-queued` | `Integer` |  | How many queries may wait for a permit before the next one is refused at once; 4 per permit when not set. `wow.stores.<name>.query.max-queued` overrides it for one store. |
 | `wow.query.max-wait` | `Duration` | `PT0.2S` | How long a query beyond `max-concurrent` waits in a FIFO queue for a permit before it is refused; `wow.stores.<name>.query.max-wait` overrides it for one store. |
-| `wow.query.unbounded-timeout` | `Duration` | `PT30S` | The timeout of a trusted in-process query that dropped its budget (`NodeQueryApi.trusted().unbounded()`); `0` for none. |
+| `wow.query.unbounded-timeout` | `Duration` | `PT30S` | The timeout of a trusted in-process query that dropped its budget (`NodeQueryApi.trusted().unbounded()`); `0` for none. On Elasticsearch, each request of a query also ends at the store's `operation-timeout`; raise that key (and the client's response timeout) for longer queries. |
 
 ## `wow.query.adaptive`
 
@@ -510,7 +510,7 @@ The budget every query route runs under; a limit of `0` is off.
 | `wow.query.budgets.http.max-page-size` | `Integer` | `100` | The largest page of a paged or cursor query. |
 | `wow.query.budgets.http.max-page-window` | `Long` | `10000` | How deep a paged query may go: the most of its page index times its page size. |
 | `wow.query.budgets.http.max-residual-groups` | `Integer` | `10000` | The most groups an aggregation may read when the storage cannot run its HAVING or metric sort itself and the groups are computed in the node. |
-| `wow.query.budgets.http.timeout` | `Duration` | `PT30S` | The execution timeout of every query of the entry; `0` runs without one. |
+| `wow.query.budgets.http.timeout` | `Duration` | `PT30S` | The execution timeout of every query of the entry; `0` runs without one. On Elasticsearch, each request of a query also ends at the store's `operation-timeout`; raise that key (and the client's response timeout) for longer queries. |
 | `wow.query.budgets.http.unindexed-sort-expensive` | `Boolean` | `false` | Whether a sort the storage runs without an index counts as an expensive operator, so that `allow-expensive-operators: false` refuses it too. A sort is judged by the leading field the caller wrote, which an index the model declares (`@QueryIndex`, an access attribute's) or one the store creates of its own must lead after the tenant. It acts on PostgreSQL and MongoDB; Elasticsearch refuses no sort, since its doc values sort every field. |
 
 ## `wow.query.budgets.in-process`
@@ -529,7 +529,7 @@ The budget of the in-process queries, the typed me.ahoo.wow.api.read.QueryApi's,
 | `wow.query.budgets.in-process.max-page-size` | `Integer` | `100` | The largest page of a paged or cursor query. |
 | `wow.query.budgets.in-process.max-page-window` | `Long` | `10000` | How deep a paged query may go: the most of its page index times its page size. |
 | `wow.query.budgets.in-process.max-residual-groups` | `Integer` | `10000` | The most groups an aggregation may read when the storage cannot run its HAVING or metric sort itself and the groups are computed in the node. |
-| `wow.query.budgets.in-process.timeout` | `Duration` | `PT30S` | The execution timeout of every query of the entry; `0` runs without one. |
+| `wow.query.budgets.in-process.timeout` | `Duration` | `PT30S` | The execution timeout of every query of the entry; `0` runs without one. On Elasticsearch, each request of a query also ends at the store's `operation-timeout`; raise that key (and the client's response timeout) for longer queries. |
 | `wow.query.budgets.in-process.unindexed-sort-expensive` | `Boolean` | `false` | Whether a sort the storage runs without an index counts as an expensive operator, so that `allow-expensive-operators: false` refuses it too. A sort is judged by the leading field the caller wrote, which an index the model declares (`@QueryIndex`, an access attribute's) or one the store creates of its own must lead after the tenant. It acts on PostgreSQL and MongoDB; Elasticsearch refuses no sort, since its doc values sort every field. |
 
 ## `wow.query.count-cache`

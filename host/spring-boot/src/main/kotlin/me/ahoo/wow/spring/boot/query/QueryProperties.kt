@@ -53,7 +53,8 @@ class QueryProperties {
 
     /**
      * The timeout of a trusted in-process query that dropped its budget (`NodeQueryApi.trusted().unbounded()`); `0` for
-     * none.
+     * none. On Elasticsearch, each request of a query also ends at the store's `operation-timeout`; raise that key
+     * (and the client's response timeout) for longer queries.
      */
     var unboundedTimeout: Duration = QueryBudget.DEFAULT_TIMEOUT.toJavaDuration()
 
@@ -121,6 +122,13 @@ class QueryProperties {
         inProcessTimeout = unboundedTimeout.takeUnless { it.isZero }?.toKotlinDuration(),
     )
 
+    /** The host's query execution timeout keys and values (`Duration.ZERO` = none), for store startup checks (#10440). */
+    internal fun queryTimeouts(): Map<String, Duration> = linkedMapOf(
+        "$PREFIX.budgets.http.timeout" to budgets.http.timeout,
+        "$PREFIX.budgets.in-process.timeout" to budgets.inProcess.timeout,
+        "$PREFIX.unbounded-timeout" to unboundedTimeout,
+    )
+
     /** The budget of each query entry. */
     @InternalWowApi
     class Budgets {
@@ -170,7 +178,11 @@ class QueryProperties {
         /** Whether a paged query may ask for an exact total, beyond `count-limit`. */
         var allowExactCount: Boolean = defaults.allowExactCount
 
-        /** The execution timeout of every query of the entry; `0` runs without one. */
+        /**
+         * The execution timeout of every query of the entry; `0` runs without one. On Elasticsearch, each request of a
+         * query also ends at the store's `operation-timeout`; raise that key (and the client's response timeout) for
+         * longer queries.
+         */
         var timeout: Duration = defaults.timeout.toJavaDuration()
 
         /**
@@ -420,8 +432,8 @@ internal fun QueryProperties.storeSettings(stores: Map<String, StoreProperties>)
 
 /**
  * The settings the queries of the store [name] are opened with ([me.ahoo.wow.query.store.StoreQueries]): the
- * index `ddl` of the store (`wow.stores.<name>.ddl`, else `wow.ddl`). A backend's own query settings, such as
- * MongoDB's read preference, are options of its store.
+ * index `ddl` of the store (`wow.stores.<name>.ddl`, else `wow.ddl`), and the host's query timeout keys when [query]
+ * is given (#10440). A backend's own query settings, such as MongoDB's read preference, are options of its store.
  */
-internal fun WowProperties?.storeQueryOptions(name: String): StoreQueryOptions =
-    StoreQueryOptions(this?.stores?.get(name)?.ddl ?: this?.ddl ?: Ddl.AUTO)
+internal fun WowProperties?.storeQueryOptions(name: String, query: QueryProperties? = null): StoreQueryOptions =
+    StoreQueryOptions(this?.stores?.get(name)?.ddl ?: this?.ddl ?: Ddl.AUTO, query?.queryTimeouts().orEmpty())

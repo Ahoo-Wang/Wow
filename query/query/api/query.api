@@ -2213,15 +2213,18 @@ public final class me/ahoo/wow/query/store/StoreQueryOptions {
 	public static final field DEFAULT Lme/ahoo/wow/query/store/StoreQueryOptions;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getIndexDdl ()Lme/ahoo/wow/spi/Ddl;
+	public final fun getTimeouts ()Ljava/util/Map;
 	public fun hashCode ()I
 	public static final fun of ()Lme/ahoo/wow/query/store/StoreQueryOptions;
 	public static final fun of (Lme/ahoo/wow/spi/Ddl;)Lme/ahoo/wow/query/store/StoreQueryOptions;
+	public static final fun of (Lme/ahoo/wow/spi/Ddl;Ljava/util/Map;)Lme/ahoo/wow/query/store/StoreQueryOptions;
 	public fun toString ()Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/query/store/StoreQueryOptions$Companion {
 	public final fun of ()Lme/ahoo/wow/query/store/StoreQueryOptions;
 	public final fun of (Lme/ahoo/wow/spi/Ddl;)Lme/ahoo/wow/query/store/StoreQueryOptions;
-	public static synthetic fun of$default (Lme/ahoo/wow/query/store/StoreQueryOptions$Companion;Lme/ahoo/wow/spi/Ddl;ILjava/lang/Object;)Lme/ahoo/wow/query/store/StoreQueryOptions;
+	public final fun of (Lme/ahoo/wow/spi/Ddl;Ljava/util/Map;)Lme/ahoo/wow/query/store/StoreQueryOptions;
+	public static synthetic fun of$default (Lme/ahoo/wow/query/store/StoreQueryOptions$Companion;Lme/ahoo/wow/spi/Ddl;Ljava/util/Map;ILjava/lang/Object;)Lme/ahoo/wow/query/store/StoreQueryOptions;
 }
 
