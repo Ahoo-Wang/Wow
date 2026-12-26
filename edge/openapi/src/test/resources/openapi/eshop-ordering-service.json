@@ -1153,204 +1153,6 @@
         }
       }
     },
-    "/eshop-ordering/order/{id}" : {
-      "delete" : {
-        "tags" : [ "eshop-ordering.order" ],
-        "summary" : "DeleteAggregate",
-        "description" : "Sends the lifecycle command `wow.lifecycle.DeleteAggregate`.",
-        "operationId" : "eshop-ordering.order.wow.lifecycle.DeleteAggregate",
-        "parameters" : [ {
-          "$ref" : "#/components/parameters/id"
-        }, {
-          "$ref" : "#/components/parameters/Wow-Request-Id"
-        }, {
-          "$ref" : "#/components/parameters/Wow-Wait"
-        }, {
-          "$ref" : "#/components/parameters/Wow-Wait-Timeout"
-        }, {
-          "$ref" : "#/components/parameters/Wow-Scope"
-        }, {
-          "$ref" : "#/components/parameters/Wow-Space"
-        }, {
-          "$ref" : "#/components/parameters/traceparent"
-        }, {
-          "$ref" : "#/components/parameters/tracestate"
-        }, {
-          "$ref" : "#/components/parameters/baggage"
-        }, {
-          "$ref" : "#/components/parameters/If-Match"
-        } ],
-        "requestBody" : {
-          "description" : "The command's body; `{}` for a command whose properties all have defaults.",
-          "required" : false,
-          "content" : {
-            "application/json" : {
-              "schema" : {
-                "$ref" : "#/components/schemas/wow.lifecycle.DeleteAggregate"
-              }
-            }
-          }
-        },
-        "responses" : {
-          "200" : {
-            "$ref" : "#/components/responses/wow.command.200"
-          },
-          "202" : {
-            "$ref" : "#/components/responses/wow.command.202"
-          },
-          "400" : {
-            "$ref" : "#/components/responses/wow.command.400"
-          },
-          "401" : {
-            "$ref" : "#/components/responses/wow.command.401"
-          },
-          "403" : {
-            "$ref" : "#/components/responses/wow.command.403"
-          },
-          "404" : {
-            "$ref" : "#/components/responses/wow.command.404"
-          },
-          "406" : {
-            "$ref" : "#/components/responses/wow.command.406"
-          },
-          "408" : {
-            "$ref" : "#/components/responses/wow.command.408"
-          },
-          "409" : {
-            "$ref" : "#/components/responses/wow.command.409"
-          },
-          "410" : {
-            "$ref" : "#/components/responses/wow.command.410"
-          },
-          "412" : {
-            "$ref" : "#/components/responses/wow.command.412"
-          },
-          "413" : {
-            "$ref" : "#/components/responses/wow.command.413"
-          },
-          "414" : {
-            "$ref" : "#/components/responses/wow.command.414"
-          },
-          "415" : {
-            "$ref" : "#/components/responses/wow.command.415"
-          },
-          "429" : {
-            "$ref" : "#/components/responses/wow.command.429"
-          },
-          "431" : {
-            "$ref" : "#/components/responses/wow.command.431"
-          },
-          "500" : {
-            "$ref" : "#/components/responses/wow.command.500"
-          },
-          "503" : {
-            "$ref" : "#/components/responses/wow.command.503"
-          },
-          "504" : {
-            "$ref" : "#/components/responses/wow.command.504"
-          }
-        }
-      }
-    },
-    "/eshop-ordering/order/{id}/wow.lifecycle.restore-aggregate" : {
-      "post" : {
-        "tags" : [ "eshop-ordering.order" ],
-        "summary" : "RestoreAggregate",
-        "description" : "Sends the lifecycle command `wow.lifecycle.RestoreAggregate`.",
-        "operationId" : "eshop-ordering.order.wow.lifecycle.RestoreAggregate",
-        "parameters" : [ {
-          "$ref" : "#/components/parameters/id"
-        }, {
-          "$ref" : "#/components/parameters/Wow-Request-Id"
-        }, {
-          "$ref" : "#/components/parameters/Wow-Wait"
-        }, {
-          "$ref" : "#/components/parameters/Wow-Wait-Timeout"
-        }, {
-          "$ref" : "#/components/parameters/Wow-Scope"
-        }, {
-          "$ref" : "#/components/parameters/Wow-Space"
-        }, {
-          "$ref" : "#/components/parameters/traceparent"
-        }, {
-          "$ref" : "#/components/parameters/tracestate"
-        }, {
-          "$ref" : "#/components/parameters/baggage"
-        }, {
-          "$ref" : "#/components/parameters/If-Match"
-        } ],
-        "requestBody" : {
-          "description" : "The command's body; `{}` for a command whose properties all have defaults.",
-          "required" : true,
-          "content" : {
-            "application/json" : {
-              "schema" : {
-                "$ref" : "#/components/schemas/wow.lifecycle.RestoreAggregate"
-              }
-            }
-          }
-        },
-        "responses" : {
-          "200" : {
-            "$ref" : "#/components/responses/wow.command.200"
-          },
-          "202" : {
-            "$ref" : "#/components/responses/wow.command.202"
-          },
-          "400" : {
-            "$ref" : "#/components/responses/wow.command.400"
-          },
-          "401" : {
-            "$ref" : "#/components/responses/wow.command.401"
-          },
-          "403" : {
-            "$ref" : "#/components/responses/wow.command.403"
-          },
-          "404" : {
-            "$ref" : "#/components/responses/wow.command.404"
-          },
-          "406" : {
-            "$ref" : "#/components/responses/wow.command.406"
-          },
-          "408" : {
-            "$ref" : "#/components/responses/wow.command.408"
-          },
-          "409" : {
-            "$ref" : "#/components/responses/wow.command.409"
-          },
-          "410" : {
-            "$ref" : "#/components/responses/wow.command.410"
-          },
-          "412" : {
-            "$ref" : "#/components/responses/wow.command.412"
-          },
-          "413" : {
-            "$ref" : "#/components/responses/wow.command.413"
-          },
-          "414" : {
-            "$ref" : "#/components/responses/wow.command.414"
-          },
-          "415" : {
-            "$ref" : "#/components/responses/wow.command.415"
-          },
-          "429" : {
-            "$ref" : "#/components/responses/wow.command.429"
-          },
-          "431" : {
-            "$ref" : "#/components/responses/wow.command.431"
-          },
-          "500" : {
-            "$ref" : "#/components/responses/wow.command.500"
-          },
-          "503" : {
-            "$ref" : "#/components/responses/wow.command.503"
-          },
-          "504" : {
-            "$ref" : "#/components/responses/wow.command.504"
-          }
-        }
-      }
-    },
     "/eshop-ordering/order/{id}/wow.lifecycle.transfer-owner" : {
       "post" : {
         "tags" : [ "eshop-ordering.order" ],
@@ -6827,6 +6629,16 @@
           }
         }
       },
+      "wow.lifecycle.DeleteAggregate" : {
+        "type" : "object",
+        "description" : "Marks the aggregate deleted.",
+        "properties" : { }
+      },
+      "wow.lifecycle.RestoreAggregate" : {
+        "type" : "object",
+        "description" : "Restores a deleted aggregate.",
+        "properties" : { }
+      },
       "wow.schedule.EnableJob" : {
         "type" : "object",
         "description" : "Creates, or enables again, the job of the path's id in the caller's tenant (for a sharded job, every partition's instance).",
@@ -7094,14 +6906,6 @@
         },
         "required" : [ "items" ],
         "title" : "Submit an order"
-      },
-      "wow.lifecycle.DeleteAggregate" : {
-        "type" : "object",
-        "description" : "Marks the aggregate deleted; its events stay in the log."
-      },
-      "wow.lifecycle.RestoreAggregate" : {
-        "type" : "object",
-        "description" : "Takes back the deletion of a deleted aggregate."
       },
       "wow.lifecycle.TransferOwner" : {
         "type" : "object",

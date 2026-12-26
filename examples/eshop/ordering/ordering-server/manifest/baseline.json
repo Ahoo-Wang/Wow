@@ -88,26 +88,6 @@
         } ],
         "description" : "Submit an order"
       }, {
-        "name" : "wow.lifecycle.DeleteAggregate",
-        "aliases" : [ ],
-        "schema" : "#/$defs/wow.lifecycle.DeleteAggregate",
-        "creation" : "none",
-        "routes" : [ {
-          "method" : "DELETE",
-          "path" : "/eshop-ordering/order/{id}"
-        } ],
-        "system" : true
-      }, {
-        "name" : "wow.lifecycle.RestoreAggregate",
-        "aliases" : [ ],
-        "schema" : "#/$defs/wow.lifecycle.RestoreAggregate",
-        "creation" : "none",
-        "routes" : [ {
-          "method" : "POST",
-          "path" : "/eshop-ordering/order/{id}/wow.lifecycle.restore-aggregate"
-        } ],
-        "system" : true
-      }, {
         "name" : "wow.lifecycle.TransferOwner",
         "aliases" : [ ],
         "schema" : "#/$defs/wow.lifecycle.TransferOwner",
@@ -754,16 +734,6 @@
       "required" : [ "items" ],
       "title" : "Submit an order",
       "x-wow-class" : "me.ahoo.wow.example.eshop.ordering.api.order.SubmitOrder"
-    },
-    "wow.lifecycle.DeleteAggregate" : {
-      "type" : "object",
-      "description" : "Marks the aggregate deleted; its events stay in the log.",
-      "x-wow-class" : "me.ahoo.wow.api.lifecycle.DeleteAggregate"
-    },
-    "wow.lifecycle.RestoreAggregate" : {
-      "type" : "object",
-      "description" : "Takes back the deletion of a deleted aggregate.",
-      "x-wow-class" : "me.ahoo.wow.api.lifecycle.RestoreAggregate"
     },
     "wow.lifecycle.TransferOwner" : {
       "type" : "object",

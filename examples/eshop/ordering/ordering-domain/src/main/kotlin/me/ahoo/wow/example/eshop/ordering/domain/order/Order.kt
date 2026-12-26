@@ -20,6 +20,8 @@ import me.ahoo.wow.api.annotation.OnCommand
 import me.ahoo.wow.api.decide.DecideScope
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.decide.reject
+import me.ahoo.wow.api.lifecycle.TransferOwner
+import me.ahoo.wow.api.lifecycle.TransferSpace
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.example.eshop.ordering.api.order.AwaitStockValidation
 import me.ahoo.wow.example.eshop.ordering.api.order.CancelOrder
@@ -54,8 +56,11 @@ import me.ahoo.wow.example.eshop.ordering.api.order.SubmitOrder
  * - [CancelOrder] cancels an order not paid yet: the saga's compensation when the inventory rejects a reservation,
  *   or the scheduled command when the grace period has passed. Once the order is paid, the scheduled cancellation is
  *   rejected when it is due, which is a normal guard.
+ * - Its lifecycle keeps [TransferOwner] and [TransferSpace] alone: the built-in `DeleteAggregate` would mark the
+ *   order deleted without releasing the stock it reserved in the inventory, so an order is cancelled with [CancelOrder]
+ *   instead.
  */
-@AggregateRoot
+@AggregateRoot(lifecycle = [TransferOwner::class, TransferSpace::class])
 @Description("A buyer's order, from its submission to its shipment")
 class Order(private val state: OrderState) {
     // region submit

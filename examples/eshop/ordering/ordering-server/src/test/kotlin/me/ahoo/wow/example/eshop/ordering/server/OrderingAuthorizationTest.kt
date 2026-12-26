@@ -21,8 +21,8 @@ import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.ledger.Ledger
 import me.ahoo.wow.api.ledger.RetryParked
 import me.ahoo.wow.api.ledger.SkipParked
-import me.ahoo.wow.api.lifecycle.DeleteAggregate
 import me.ahoo.wow.api.lifecycle.Lifecycle
+import me.ahoo.wow.api.lifecycle.TransferOwner
 import me.ahoo.wow.api.schedule.EnableJob
 import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.api.schedule.Schedules
@@ -70,7 +70,7 @@ class OrderingAuthorizationTest {
             CommandType.of("eshop-ordering.order.ConfirmOrderStock", ConfirmOrderStock::class.java),
         "pay" to CommandType.of("eshop-ordering.order.PayOrder", PayOrder::class.java),
         "ship" to CommandType.of("eshop-ordering.order.ShipOrder", ShipOrder::class.java),
-        "delete" to CommandType.of(Lifecycle.DELETE_AGGREGATE, DeleteAggregate::class.java),
+        "transfer-owner" to CommandType.of(Lifecycle.TRANSFER_OWNER, TransferOwner::class.java),
         "set-schedule" to CommandType.of(Schedules.SET_SCHEDULE, SetSchedule::class.java),
         "enable-job" to CommandType.of(ScheduleJobs.ENABLE_JOB, EnableJob::class.java),
         "rebuild" to CommandType.of(SnapshotRebuilds.REBUILD_SNAPSHOT, RebuildSnapshot::class.java),
@@ -99,7 +99,7 @@ class OrderingAuthorizationTest {
                 "confirm-order-stock" to setOf("employee", "service", "anonymous"),
                 "pay" to setOf("employee", "service", "anonymous"),
                 "ship" to setOf("employee", "service", "anonymous"),
-                "delete" to setOf("buyer", "employee", "guest", "service", "anonymous"),
+                "transfer-owner" to setOf("buyer", "employee", "guest", "service", "anonymous"),
                 "set-schedule" to setOf("buyer", "employee", "guest", "service", "anonymous"),
                 "enable-job" to setOf("employee", "service"),
                 "rebuild" to setOf("employee", "service"),

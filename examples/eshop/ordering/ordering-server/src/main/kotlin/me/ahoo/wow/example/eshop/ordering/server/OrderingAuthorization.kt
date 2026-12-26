@@ -48,8 +48,9 @@ class OrderingAuthorization {
     /**
      * A buyer may not pay its order by saying so ([PayOrder]: the payment context sends it once the gateway took the
      * money), ship it or advance stock validation ([AwaitStockValidation], [ConfirmOrderStock]), and outside
-     * [development] an anonymous caller sends nothing. Every other command, a buyer's cancel or delete of its own order
-     * among them, is the kernel's to keep in the caller's scope; Wow's operational commands are [orderingOperators]'.
+     * [development] an anonymous caller sends nothing. Every other command, a buyer's cancel or transfer of its own
+     * order among them, is the kernel's to keep in the caller's scope; Wow's operational commands are
+     * [orderingOperators]'.
      */
     @Bean
     fun orderingAuthorizer(development: DevelopmentMode): CommandAuthorizer = CommandAuthorizer { caller, action ->

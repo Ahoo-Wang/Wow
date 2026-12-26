@@ -17,8 +17,7 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.client.wait
-import me.ahoo.wow.api.lifecycle.DeleteAggregate
-import me.ahoo.wow.api.lifecycle.RestoreAggregate
+import me.ahoo.wow.api.lifecycle.Lifecycle
 import me.ahoo.wow.api.lifecycle.TransferOwner
 import me.ahoo.wow.api.lifecycle.TransferSpace
 import me.ahoo.wow.api.read.Snapshot
@@ -31,6 +30,7 @@ import me.ahoo.wow.example.eshop.ordering.api.order.EshopOrderingContract
 import me.ahoo.wow.example.eshop.ordering.api.order.OrderItem
 import me.ahoo.wow.example.eshop.ordering.api.order.OrderStateView
 import me.ahoo.wow.example.eshop.ordering.api.order.SubmitOrder
+import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.test.server.assertRejected
 import me.ahoo.wow.test.server.wowServer
 import org.junit.jupiter.api.AfterAll
@@ -40,10 +40,10 @@ import java.math.BigDecimal
 import java.util.UUID
 
 /**
- * The lifecycle routes the Manifest lists for every aggregate (decision D113), on the ordering's orders, which belong
- * to the buyers who submitted them (decision D189): an order deleted and restored, an order moved to another buyer's
- * account, and an order tagged and moved into a fulfilment space. The typed clients send the lifecycle commands by
- * their classes, to the routes the order's contract lists for them.
+ * The lifecycle routes on the ordering's orders, which belong to the buyers who submitted them (decision D189): an
+ * order moved to another buyer's account, and an order moved into a fulfilment space. `Order` narrows its lifecycle to
+ * [TransferOwner] and [TransferSpace] alone — it does not accept `DeleteAggregate` or `RestoreAggregate` because
+ * deleting an order would not release the stock it reserved in the inventory.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class OrderLifecycleTest {
@@ -55,17 +55,16 @@ class OrderLifecycleTest {
     }
 
     @Test
-    fun `a deleted order should refuse its next command until it is restored`() {
+    fun `an order should expose TransferOwner and TransferSpace alone and refuse DeleteAggregate and RestoreAggregate`() {
+        val commands = server.bean<Manifest>().contexts.single().aggregates.single().commands.map { it.name }
+        commands.assert().contains(Lifecycle.TRANSFER_OWNER, Lifecycle.TRANSFER_SPACE)
+        commands.assert().doesNotContain(Lifecycle.DELETE_AGGREGATE, Lifecycle.RESTORE_AGGREGATE)
+
         val alice = buyer()
         val id = submitted(alice)
-        lifecycle(id, DeleteAggregate(), alice).version.assert().isEqualTo(VERSION_AFTER_VALIDATION + 1)
-        read(id, alice)!!.deleted.assert().isTrue()
-
-        assertRejected { cancel(id, alice) }.code.assert().isEqualTo(FrameworkCodes.AGGREGATE_DELETED)
-
-        lifecycle(id, RestoreAggregate(), alice)
-        read(id, alice)!!.deleted.assert().isFalse()
-        cancel(id, alice)
+        server.http.request("DELETE", "/eshop-ordering/order/$id", caller = alice).status.assert().isEqualTo(NOT_FOUND)
+        server.http.post("/eshop-ordering/order/$id/wow.lifecycle.restore-aggregate", "{}", caller = alice)
+            .status.assert().isEqualTo(NOT_FOUND)
     }
 
     @Test
@@ -119,8 +118,7 @@ class OrderLifecycleTest {
         runBlocking { server.queries(caller).snapshots<OrderStateView>().state(id) }
 
     private companion object {
-        /** The order's version once the order process had it await its validation: submitted, then awaiting. */
-        const val VERSION_AFTER_VALIDATION = 2
+        const val NOT_FOUND = 404
         val EMPLOYEE = Caller.of(
             subject = "erin",
             attributes = mapOf(Caller.ROLES to listOf("employee")),

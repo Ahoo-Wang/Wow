@@ -106,22 +106,6 @@ export class OrderCommandClient {
   }
 
   /**
-   * Marks the aggregate deleted; its events stay in the log.
-   * The lifecycle command `wow.lifecycle.DeleteAggregate`.
-   */
-  deleteAggregate(id: string, options?: CommandOptions): Promise<CommandResult> {
-    return this.commands.wait({ ...options, command: LifecycleCommands.DELETE_AGGREGATE, type: { context: 'eshop-ordering', name: 'order' }, aggregateId: id });
-  }
-
-  /**
-   * Takes back the deletion of a deleted aggregate.
-   * The lifecycle command `wow.lifecycle.RestoreAggregate`.
-   */
-  restoreAggregate(id: string, options?: CommandOptions): Promise<CommandResult> {
-    return this.commands.wait({ ...options, command: LifecycleCommands.RESTORE_AGGREGATE, type: { context: 'eshop-ordering', name: 'order' }, aggregateId: id });
-  }
-
-  /**
    * Gives the aggregate to the owner ownerId.
    * The lifecycle command `wow.lifecycle.TransferOwner`.
    */
