@@ -15,6 +15,7 @@ package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JsonIgnoreType
 import com.fasterxml.jackson.annotation.JsonProperty
+import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonUnwrapped
 import jakarta.validation.constraints.Size
@@ -40,6 +41,7 @@ import me.ahoo.wow.manifest.tools.model.WrittenModel
 import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
 import me.ahoo.wow.spi.json.StateJson
 import org.junit.jupiter.api.Test
+import java.io.Serializable
 import java.util.Optional
 
 data class NtHome(val street: String, val zip: String)
@@ -247,6 +249,29 @@ data class NtTagsHolder(val tags: NtTags)
 open class NtSelf<T : NtSelf<T>>
 
 data class NtSelfHolder(val self: NtSelf<*>)
+
+/** Definitely non-null `T & Any` properties (direct and inherited) and generic `Serializable` subtype of `Any`. */
+open class NtDefiniteValueBase<T>(val value: T & Any)
+
+class NtDefiniteValueSub(value: String) : NtDefiniteValueBase<String?>(value)
+
+data class NtDefiniteValueBox<T>(val value: T & Any)
+
+data class NtDefiniteValueBoxHolder(val box: NtDefiniteValueBox<String?>)
+
+data class NtSerializableWrapper<T>(val tag: String, val items: List<T>) : Serializable {
+    companion object {
+        private const val serialVersionUID = 1L
+    }
+}
+
+data class NtAnySerializableHolder(
+    @field:JsonSubTypes(
+        JsonSubTypes.Type(NtSerializableWrapper::class),
+        JsonSubTypes.Type(NtHome::class),
+    )
+    val payload: Any,
+)
 
 /**
  * An unwrapped member of a type parameter may be null where the type argument it is given may be (#10549): refused in a
@@ -605,6 +630,22 @@ class NullableTypeArgumentsTest {
         SchemaType.nullableOf(nullableHome).assert().isEqualTo(nullableHome)
         KotlinMembers.boundTypeOf(JavaNtPassingSub::class.java, NtPassing::class.java.getDeclaredField("held"))
             .assert().isNotNull()
+
+        val definiteSubValue = ValueClassPayloads.propertiesOf(NtDefiniteValueSub::class.java)["value"] as Map<*, *>
+        definiteSubValue["type"].assert().isEqualTo("string")
+
+        val definiteBoxManifest = SchemaIntrospector(javaClass.classLoader)
+            .complete(SchemaIntrospectorFixtures.stateFragment(NtDefiniteValueBoxHolder::class.java))
+        val definiteBoxValue = propertySchema(definiteBoxManifest, NtDefiniteValueBoxHolder::class.java, "box")
+            .let { (it["properties"] as Map<*, *>)["value"] as Map<*, *> }
+        definiteBoxValue["type"].assert().isEqualTo("string")
+
+        val serializableManifest = SchemaIntrospector(javaClass.classLoader)
+            .complete(SchemaIntrospectorFixtures.stateFragment(NtAnySerializableHolder::class.java))
+        val payloadAlternatives = (
+            propertySchema(serializableManifest, NtAnySerializableHolder::class.java, "payload")["anyOf"] as List<*>
+            ).filterIsInstance<Map<*, *>>()
+        payloadAlternatives.any { "tag" in declaredOf(it, serializableManifest) }.assert().isTrue()
     }
 
     @Suppress("UNCHECKED_CAST")

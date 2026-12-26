@@ -180,7 +180,8 @@ internal object SchemaTypes {
         if (!supertype.isAssignableFrom(type.raw)) return null
         val bindings = bindingsOf(type)
         val resolved = (type.raw.genericInterfaces.asSequence() + listOfNotNull(type.raw.genericSuperclass))
-            .firstNotNullOf { supertypeOf(resolve(it, bindings), supertype) }
+            .firstNotNullOfOrNull { supertypeOf(resolve(it, bindings), supertype) }
+            ?: return null
         return marked(resolved, KotlinArguments.supertypeOf(type.raw, supertype)) ?: resolved
     }
 

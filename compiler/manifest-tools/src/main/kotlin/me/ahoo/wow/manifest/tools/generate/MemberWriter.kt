@@ -22,6 +22,7 @@ import tools.jackson.databind.node.ObjectNode
 import java.lang.reflect.AnnotatedElement
 import java.util.Optional
 import kotlin.reflect.KType
+import kotlin.reflect.KTypeParameter
 
 /**
  * What a schema is written of when it is a property's: the [member], the [type] of its value, its declared one or one
@@ -57,8 +58,9 @@ internal class MemberWriter(private val writer: SchemaWriter) {
         SchemaGuards.checkMember(member, bare, writer.declared)
         val annotations = MemberAnnotations(member)
         val declared = writer.declared.declares(member)
-        val options = optionsOf(held, bare, annotations, declared)
-        val nullable = !declared && (References.isReference(bare) || held.type.nullableValue != null) ||
+        val kotlinType = KotlinMembers.boundTypeOf(member.described, member.member) ?: member.kotlinType
+        val options = optionsOf(held, bare, kotlinType, annotations, declared)
+        val nullable = !declared && (References.isReference(bare) || takesNullFromArgument(held.type, kotlinType)) ||
             presence.takesNull(member, bare.raw) ||
             ValidationBounds.isAlwaysNull(annotations)
         val values = options.map { option ->
@@ -73,15 +75,26 @@ internal class MemberWriter(private val writer: SchemaWriter) {
         return schema
     }
 
+    /**
+     * Whether a nullable type argument on [type] lets the property take null: false when [kotlinType] is explicitly
+     * non-null (a concrete non-null class or a definitely non-null `T & Any`).
+     */
+    private fun takesNullFromArgument(type: SchemaType, kotlinType: KType?): Boolean =
+        type.nullableValue != null && (
+            kotlinType == null ||
+                KotlinMembers.takesNull(kotlinType) ||
+                kotlinType.classifier is KTypeParameter && !kotlinType.toString().endsWith("& Any")
+            )
+
     /** The types a value of the property is described as: a reference's referent, else its own, else its subtypes. */
     private fun optionsOf(
         held: ObjectMember,
         type: SchemaType,
+        kotlinType: KType?,
         annotations: MemberAnnotations,
         declared: Boolean,
     ): List<SchemaType> {
         if (declared) return listOf(type)
-        val kotlinType = KotlinMembers.boundTypeOf(held.member.described, held.member.member) ?: held.member.kotlinType
         val marked = SchemaTypes.marked(type, kotlinType)
         val resolved = marked ?: type
         writer.containers.referentOf(resolved, whereOf(held))?.let { return listOf(it) }
