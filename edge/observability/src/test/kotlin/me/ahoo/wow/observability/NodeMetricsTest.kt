@@ -43,7 +43,10 @@ import me.ahoo.wow.spi.access.ClaimedLog
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.store.CoveringCheckpoints
+import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
+import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerChange
@@ -451,6 +454,105 @@ class NodeMetricsTest {
         ) { gauge(WowMetrics.PARKED_AGGREGATES.name, WowMetrics.SUBSCRIPTION, BOARD) == listOf(0.0) }
         sampler.close()
     }
+
+    @Test
+    fun `a sample should gauge failing partitions even while all partitions are restarting without positions`(): Unit =
+        runBlocking {
+            val single = InMemoryBackends(1)
+            val currentLife = java.util.concurrent.atomic.AtomicReference("life-1")
+            val failCheckpointLoads = java.util.concurrent.atomic.AtomicBoolean(false)
+            val restartNode = ServiceNode(
+                SALES_SERVICE,
+                "sales-restart",
+                "sales-restart.internal:9090",
+                listOf(orderModel()),
+                salesManifest(),
+                BackendFactory { context ->
+                    val opened = single.backends(context)
+                    val base = opened.checkpoints
+                    opened.copyWith(
+                        checkpoints = object : CheckpointStore by base {
+                            override suspend fun loadCheckpoint(
+                                group: CheckpointGroup,
+                                subscription: String,
+                                partition: Int,
+                            ): Checkpoint? {
+                                if (failCheckpointLoads.get()) {
+                                    throw StorageUnavailableException("checkpoint store unavailable")
+                                }
+                                return base.loadCheckpoint(group, subscription, partition)
+                            }
+                        },
+                        covering = object : CoveringCheckpoints {
+                            override suspend fun life(): String = currentLife.get()
+
+                            override suspend fun saveAll(
+                                life: String,
+                                group: CheckpointGroup,
+                                checkpoints: List<Checkpoint>,
+                            ): Boolean {
+                                if (life != currentLife.get()) {
+                                    return false
+                                }
+                                base.saveAll(group, checkpoints)
+                                return true
+                            }
+                        },
+                    )
+                },
+                LoopbackClusterChannel(),
+                options = fastNodeOptions(),
+                subscriptions = SubscriptionFactory {
+                    listOf(Subscription(BOARD, SubscriptionFilter(SALES)) {})
+                },
+            )
+            try {
+                restartNode.start()
+                val metrics = NodeMetrics(restartNode, telemetry.meters, NodeSampler(restartNode))
+                val group = restartNode.context(SALES).logGroups.first().subscriptions.shown()
+                val board = arrayOf(*groupOf(group), WowMetrics.SUBSCRIPTION, BOARD)
+                metrics.sample()
+                gauge(WowMetrics.FAILING_PARTITIONS.name, *board).assert().containsExactly(0.0)
+
+                // Advance once so checkpoint saves, then end crash-life and block restart checkpoint loads.
+                suspend fun commit(id: String) {
+                    val result = restartNode.gateway.execute(
+                        ServerCommandRequest(
+                            SALES,
+                            "order",
+                            "PlaceOrder",
+                            CommandBody.of("""{"quantity":1}"""),
+                            aggregateId = id,
+                        ),
+                    )
+                    result.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+                }
+                commit("first-1")
+                eventually {
+                    restartNode.context(SALES).logGroups.first().subscriptions.positions()
+                        .any { it.subscription == BOARD && it.watermark >= 1L }
+                }
+                currentLife.set("life-2")
+                failCheckpointLoads.set(true)
+                commit("first-2")
+
+                // While partition 0 is restarting, the runtime has NO positions, yet failing.partitions is 1.
+                eventually {
+                    metrics.sample()
+                    restartNode.context(SALES).logGroups.first().subscriptions.positions().isEmpty() &&
+                        gauge(WowMetrics.FAILING_PARTITIONS.name, *board) == listOf(1.0)
+                }
+
+                failCheckpointLoads.set(false)
+                eventually {
+                    metrics.sample()
+                    gauge(WowMetrics.FAILING_PARTITIONS.name, *board) == listOf(0.0)
+                }
+            } finally {
+                failCheckpointLoads.set(false)
+                restartNode.stop()
+            }
+        }
 
     @Test
     fun `progress should be the share of the log handled, all of an empty log`() {

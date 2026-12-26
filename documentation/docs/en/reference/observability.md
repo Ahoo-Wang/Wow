@@ -53,6 +53,7 @@ Tags are written as `name=value`; a tag without a value takes the value its name
 | `wow.subscription.parked.notices` | Counter | `wow.group`, `wow.incarnation`, `wow.subscription`, `wow.kind` | Entries parked (`wow.kind=parked`), and entries whose automatic retries are spent (`wow.kind=exhausted`) |
 | `wow.subscription.paused.partitions` | Gauge | `wow.group`, `wow.incarnation`, `wow.subscription` | The subscription's partitions on this node paused on a systemic failure, 0 while all run |
 | `wow.subscription.paused.notices` | Counter | `wow.group`, `wow.incarnation`, `wow.subscription`, `wow.kind` | Pauses (`wow.kind=paused`) and resumes (`wow.kind=resumed`) |
+| `wow.subscription.failing.partitions` | Gauge | `wow.group`, `wow.incarnation`, `wow.subscription` | The subscription's partitions on this node that it cannot read, 0 while it reads them all (including partitions restarting after a crash-life refusal) |
 | `wow.subscription.throttled.partitions` | Gauge | `wow.group`, `wow.incarnation`, `wow.subscription` | The subscription's partitions on this node throttled on backpressure, 0 while all run at full speed |
 | `wow.subscription.throttled.notices` | Counter | `wow.group`, `wow.incarnation`, `wow.subscription`, `wow.kind` | Throttling (`wow.kind=throttled`) and back to full speed (`wow.kind=unthrottled`) |
 | `wow.subscription.backpressure.refusals` | Counter | `wow.group`, `wow.incarnation`, `wow.subscription`, `error.type` | Handling attempts refused on backpressure, by problem code |

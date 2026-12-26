@@ -30,6 +30,8 @@ internal class Running(
     val scope: CoroutineScope,
     /** The aggregates held back in the partitions the run starts, the moved ones looked for once. */
     val parked: ParkedAtStart,
+    /** Groups failing partition reads of this run into once-per-outage logs (#11255). */
+    val outages: ReadOutages = ReadOutages("unknown"),
 ) {
     val partitions = ConcurrentHashMap<Int, PartitionRun>()
     val workers = ConcurrentHashMap<Pair<String, Int>, SubscriptionWorker>()
@@ -90,10 +92,15 @@ internal class PartitionRun(
         source,
         CoroutineScope(run.scope.coroutineContext + readersJob),
         options,
+        run.outages,
         reads,
         catchUps,
     )
     val workers = ArrayList<SubscriptionWorker>()
+
+    init {
+        readersJob.invokeOnCompletion { runner.close() }
+    }
 
     /** Whether the partition reads: not held back, nor waiting for a catch-up permit. */
     val reading: Boolean get() = runner.reading

@@ -66,6 +66,16 @@ internal class ReadFailures {
         }
     }
 
+    /** Clears and returns true when the failing read has gone on without error for [READS_ON] by [now]. */
+    fun clearIfOver(now: Long = System.nanoTime()): Boolean {
+        val current = failing ?: return false
+        if (!current.over(now)) {
+            return false
+        }
+        failing = null
+        return true
+    }
+
     /** What [subscription] cannot read of [partition] at [now]; null while its reads do not fail. */
     fun of(subscription: String, partition: Int, now: Long): FailingPartition? =
         failing?.takeUnless { it.over(now) }

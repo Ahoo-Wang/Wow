@@ -36,9 +36,11 @@ internal class StartSearch(
     private val place: suspend (List<SubscriptionWorker>, Long) -> Unit,
     /** Re-checks stored checkpoints for first-read workers before opening after a catch-up permit wait. */
     val syncFirstReads: (suspend () -> Unit)? = null,
+    /** Outage-grouped log and failure tracker for the search and its catch-up opening. */
+    val reader: ReadOutages.Reader = ReadOutages("search").reader(0),
 ) {
     /** The failing reads of the search, and of what follows it until its workers catch up. */
-    val failures = ReadFailures()
+    val failures: ReadFailures get() = reader.failures
 
     /** Whether its workers read from where they start: no longer searching, nor waiting for a catch-up permit. */
     @Volatile
@@ -49,7 +51,7 @@ internal class StartSearch(
 
     /** Finds the start and places the workers there whose sinks are prepared. */
     suspend fun run() {
-        val checkpoint = found ?: find(failures::began).also { found = it }
+        val checkpoint = found ?: find(reader::began).also { found = it }
         place(workers.filterNot { it.subscription.needsPreparation }, checkpoint)
     }
 
@@ -113,5 +115,6 @@ internal class StartSearches(
                 place(run, partition, target, starts, starts.keys)
             },
             syncFirstReads = suspend { sync(run, partition, workers) },
+            reader = run.outages.reader(partition),
         )
 }

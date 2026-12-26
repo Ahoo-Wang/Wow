@@ -13,11 +13,10 @@
 
 package me.ahoo.wow.runtime.subscription
 
-import io.github.oshai.kotlinlogging.KotlinLogging
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.runtime.health.launchLoop
+import me.ahoo.wow.runtime.health.reportRound
 import me.ahoo.wow.spi.store.CoveringCheckpoints
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointGroup
@@ -45,7 +44,8 @@ internal class CheckpointFlush(
 ) {
     /**
      * Saves the checkpoints of [run]'s workers every tick and when a held lane asks, until the run stops; the workers
-     * whose life ended are told to [ended], each once.
+     * whose life ended are told to [ended], each once. Each tick also settles quiet-partition read outages
+     * ([ReadOutages.settle]).
      */
     fun launchIn(run: Running, ended: (List<SubscriptionWorker>) -> Unit) {
         var failed = false
@@ -55,31 +55,10 @@ internal class CheckpointFlush(
             } else {
                 withTimeoutOrNull(interval) { run.saveRequests.receive() }
             }
-            failed = !flushQuietly(run.workers.values, ended)
-        }
-    }
-
-    /**
-     * Saves the checkpoints of [workers] that moved since their last save, in one call of the store (one
-     * round trip a tick, not one per subscription and partition), and whether it did; a failed save is retried on the
-     * next tick.
-     */
-    @Suppress("TooGenericExceptionCaught") // A failed save is retried on the next tick.
-    private suspend fun flushQuietly(
-        workers: Collection<SubscriptionWorker>,
-        ended: (List<SubscriptionWorker>) -> Unit,
-    ): Boolean {
-        try {
-            save(workers, ended)
-            return true
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            // The watermarks stay ahead of the stored checkpoints until a save succeeds.
-            logger.warn(failure) {
-                "Failed to save the checkpoints of the subscription partitions of group ${shown().display}; retrying on the next tick."
-            }
-            return false
+            run.outages.settle()
+            failed = reportRound("save the checkpoints of group ${shown().display}") {
+                save(run.workers.values, ended)
+            } == null
         }
     }
 
@@ -112,6 +91,3 @@ internal class CheckpointFlush(
     private suspend fun saved(due: List<Pair<SubscriptionWorker, Checkpoint>>) =
         due.forEach { (worker, checkpoint) -> worker.saves.saved(checkpoint) }
 }
-
-/** Named after the runtime whose lines these were, so that an operator's filters see no change. */
-private val logger = KotlinLogging.logger(SubscriptionRuntime::class.java.name)

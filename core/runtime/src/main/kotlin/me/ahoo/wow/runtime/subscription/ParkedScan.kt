@@ -13,53 +13,47 @@
 
 package me.ahoo.wow.runtime.subscription
 
-import io.github.oshai.kotlinlogging.KotlinLogging
-import kotlinx.coroutines.CancellationException
-import me.ahoo.wow.spi.subscription.CheckpointGroup
+import me.ahoo.wow.runtime.health.RoundFailures
 
 /**
  * One scan of a group's parked entries in the partitions a run reads, which [SubscriptionRuntime] runs every
  * [ParkedRetryOptions.scanInterval]: the entries parked under a shared subscription's former member names are taken
  * over ([FormerMemberEntries]), the entries due are retried ([ParkedRetries]), and a parking whose entry was resolved
- * behind its worker is replayed.
+ * behind its worker is replayed. Each part is isolated through [RoundFailures] so one failing adoption or replay does
+ * not hold back the rest of the scan, and any failure is thrown at the end for the loop's report.
  */
 internal class ParkedScan(
-    /** The group its messages name ([SubscriptionRuntime.shown]). */
-    private val shown: () -> CheckpointGroup,
     private val source: EntrySource,
     private val retries: ParkedRetries,
     private val formerMembers: FormerMemberEntries,
     /** The registered subscriptions by name. */
     private val directory: Map<String, Subscription>,
 ) {
-    /** Runs the parked entries due in the partitions [run] reads ([ParkedRetries]); a failed scan waits for the next. */
-    @Suppress("TooGenericExceptionCaught") // A failed read of the ledger is retried on the next scan.
-    suspend fun scanQuietly(run: Running) {
-        try {
-            // A partition held back reads none yet ([SubscriptionRuntime.startPartition]).
-            val reading = run.partitions.filterValues { it.reading }.keys
-            // A node of the release before may still park under a member's name ([FormerMemberEntries]).
-            directory.values.forEach { subscription ->
-                formerMembers.adoptQuietly(subscription, reading) { run.workers[subscription.name to it] }
+    /** Runs the parked entries due in the partitions [run] reads ([ParkedRetries]), isolating per-part failures. */
+    suspend fun scan(run: Running) {
+        // A partition held back reads none yet ([SubscriptionRuntime.startPartition]).
+        val reading = run.partitions.filterValues { it.reading }.keys
+        val failures = RoundFailures()
+        // A node of the release before may still park under a member's name ([FormerMemberEntries]).
+        directory.values.forEach { subscription ->
+            failures.attempt("take over former members of ${subscription.name}") {
+                formerMembers.adopt(subscription, reading) { run.workers[subscription.name to it] }
             }
-            // A paused partition's worker as well: it is told what is parked, and retries nothing ([ParkedRetries]).
+        }
+        // A paused partition's worker as well: it is told what is parked, and retries nothing ([ParkedRetries]).
+        failures.attempt("scan parked retries") {
             retries.scan(run.scope, directory.values.map { it.id }.sorted(), reading) { entries ->
                 entries.zip(source.partitionsOf(entries)) { entry, partition ->
                     run.workers[entry.subscription.name to partition]
                 }
             }
-            // A parking whose ledger entry was resolved behind its worker is replayed ([SubscriptionWorker]).
-            run.workers.values.filter { it.paused == null && it.partition in reading }
-                .forEach { it.replayResolvedElsewhere() }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            logger.warn(failure) {
-                "Failed to scan the parked entries of group ${shown().display}; retrying on the next scan."
+        }
+        // A parking whose ledger entry was resolved behind its worker is replayed ([SubscriptionWorker]).
+        run.workers.values.filter { it.paused == null && it.partition in reading }.forEach { worker ->
+            failures.attempt("replay resolved parkings of ${worker.subscription.name} partition ${worker.partition}") {
+                worker.replayResolvedElsewhere()
             }
         }
+        failures.throwAll()
     }
 }
-
-/** Under the runtime's name, as before the scan moved here. */
-private val logger = KotlinLogging.logger(SubscriptionRuntime::class.java.name)

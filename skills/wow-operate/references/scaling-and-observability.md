@@ -31,7 +31,7 @@ Endpoints (with Spring Boot Actuator): `/actuator/health/readiness`, `/actuator/
 | `secondaryStores` | Never fails readiness (read-only/search store outage degrades reads only) | Failed within `wow.health.stores.window` (1 m) |
 | `ownership` | Lease store down, or node owns none of its share past `wow.health.ownership.handover-grace` (1 m) | Unbalanced share, recent lease failure, or `steppedOut` |
 | `topics` | Peer topic still joining (when `wow.health.topics.required: true`) | Joining with `wow.health.topics.required: false` |
-| `subscriptions` | Never fails readiness | Lag >= `10,000`, parked >= `100` or rising, paused partition, or stalled attempt (`stalled-after` 1 m) |
+| `subscriptions` | Never fails readiness | Lag >= `10,000`, parked >= `100` or rising, paused partition, failing partition read (`failing`), or stalled attempt (`stalled-after` 1 m) |
 | `schedules` | Never fails readiness | Undeclared `SYSTEM`/`TENANT` job ticks retrying on this node (`unknownJobs`: `<context>.<job>`); clears on hand-off or `disable-job` |
 | `loops` | Never fails readiness | A background loop whose rounds have kept failing for `wow.health.stores.down-after` (15 s), even while the store's probe answers: timers, lease and membership upkeep, snapshot maintenance, access walks, ledger publishing, job starts, sampler. Listed as `<component>/<name>/<loop>` with `failingMillis`, `failures`, `lastError`; its WARN line has the trace |
 | `sinks` | Never fails readiness | Present when the node runs sinks: failed startup preparation, unwritten `wow_catalog` rows (names tables + missing columns or exception class; absent `wow_catalog` stays `UP`), or superseded `_state_flat` view lacking expected columns (not part of readiness) |
@@ -53,6 +53,7 @@ Requires `wow-observability` (`wow.observability.enabled: true` by default).
 | `wow.node.fatal.errors` | `> 0` | Check ERROR log for OOM/fatal error; verify heap sizing and `-XX:+ExitOnOutOfMemoryError` |
 | `wow.subscription.parked.aggregates` | `> 0` (especially `exhausted` / `unrecoverable`) | Open Ops Console or `POST /wow/ops/parked/list`; fix root cause before retry |
 | `wow.subscription.paused.partitions` | `> 0` sustained | Read subscription logs for systemic store/downstream error; check store health |
+| `wow.subscription.failing.partitions` | `> 0` for 5 m | Check `failing` under `subscriptions` in `/actuator/health/wow` (names partition and failure class); inspect log store or broker |
 | `wow.subscription.stalled` | `> 0` | Read WARN log naming subscription, partition and aggregate; capture thread dump / trace |
 | `wow.subscription.backlog` & `wow.subscription.lag` | Growing | Check handler latency, `throttled.partitions`, store indexes, or add nodes |
 | `wow.subscription.offset.gaps` | `> 0` | Increase Kafka topic retention; verify `wow.kafka.offset-gap` |
