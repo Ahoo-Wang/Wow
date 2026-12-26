@@ -16,6 +16,7 @@ package me.ahoo.wow.query.dataset
 import me.ahoo.wow.api.access.AccessAttribute
 import me.ahoo.wow.api.access.AccessPredicate
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.policy.AccessPolicies
@@ -28,6 +29,7 @@ import me.ahoo.wow.query.policy.QueryOwnership
  */
 fun interface DatasetVisibility {
     /** Whether [caller] sees [dataset]. */
+    @WowSpi
     fun visible(dataset: QueryDataset, caller: QueryCaller): Boolean
 
     companion object {

@@ -186,6 +186,11 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.spi.transport.TransportUnavailableException` | class | `wow-spi` |
 | `me.ahoo.wow.spi.wait.Origin` | class | `wow-spi` |
 | `me.ahoo.wow.spi.wait.WaitContext` | class | `wow-spi` |
+| `me.ahoo.wow.kernel.HandlerRetry.classify` | fun | `wow-kernel` |
+| `me.ahoo.wow.kernel.memory.InMemoryTopics.offsetGap` | var | `wow-kernel` |
+| `me.ahoo.wow.kernel.memory.InMemoryTopics.messages` | fun | `wow-kernel` |
+| `me.ahoo.wow.runtime.admission.CallContext.wait` | val | `wow-runtime` |
+| `me.ahoo.wow.runtime.admission.CallContext.of` | fun | `wow-runtime` |
 | `me.ahoo.wow.runtime.node.ContextBackends` | class | `wow-runtime` |
 | `me.ahoo.wow.runtime.node.PlacedStores` | class | `wow-runtime` |
 | `me.ahoo.wow.runtime.node.SnapshotTailReaders` | class | `wow-runtime` |
@@ -222,6 +227,7 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.query.backend.chunks` | fun | `wow-query` |
 | `me.ahoo.wow.query.dataset.datasetMaskOf` | fun | `wow-query` |
 | `me.ahoo.wow.query.dataset.withRunnableMetrics` | fun | `wow-query` |
+| `me.ahoo.wow.query.dataset.DatasetVisibility.visible` | fun | `wow-query` |
 | `me.ahoo.wow.query.dataset.DECLARABLE_TYPES` | val | `wow-query` |
 | `me.ahoo.wow.query.dataset.QueryDatasetLineage.DECLARED` | enum entry | `wow-query` |
 | `me.ahoo.wow.query.dataset.QueryDatasetSources` | interface | `wow-query` |
@@ -256,6 +262,10 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.query.schema.LogicalQuerySchema` | class | `wow-query` |
 | `me.ahoo.wow.query.schema.QueryPathSegment` | interface | `wow-query` |
 | `me.ahoo.wow.query.schema.QueryPathTemplate` | class | `wow-query` |
+| `me.ahoo.wow.query.schema.QuerySchemaDeclaration.indexes` | val | `wow-query` |
+| `me.ahoo.wow.query.schema.QueryFieldDeclaration.maskRule` | val | `wow-query` |
+| `me.ahoo.wow.query.schema.QueryFieldDeclaration.deprecated` | val | `wow-query` |
+| `me.ahoo.wow.query.schema.QueryFieldDeclaration.of` | fun | `wow-query` |
 | `me.ahoo.wow.query.schema.QueryCapability` | class | `wow-query` |
 | `me.ahoo.wow.query.schema.QueryCardinality` | class | `wow-query` |
 | `me.ahoo.wow.query.schema.QueryDeprecation` | class | `wow-query` |
@@ -283,10 +293,19 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.query.store.QueryIndexReport` | class | `wow-query` |
 | `me.ahoo.wow.query.store.QueryIndexBuild` | class | `wow-query` |
 | `me.ahoo.wow.query.store.StoreQueryOptions` | class | `wow-query` |
+| `me.ahoo.wow.postgres.query.PostgresDatasetBindings` | class | `wow-postgres` |
+| `me.ahoo.wow.kafka.KafkaTransportProvider` | class | `wow-kafka` |
 | `me.ahoo.wow.client.AccessResolveRequest` | class | `wow-client` |
 | `me.ahoo.wow.client.AccessResolveResult` | class | `wow-client` |
 | `me.ahoo.wow.client.AccessResolveException` | class | `wow-client` |
 | `me.ahoo.wow.client.AccessResolveClient` | class | `wow-client` |
+| `me.ahoo.wow.spring.boot.store.HostBackends.factory` | val | `wow-spring-boot` |
+| `me.ahoo.wow.spring.boot.store.HostBackends.contexts` | val | `wow-spring-boot` |
+| `me.ahoo.wow.spring.boot.store.HostBackends.memory` | fun | `wow-spring-boot` |
+| `me.ahoo.wow.spring.boot.store.HostBackends.of` | fun | `wow-spring-boot` |
+| `me.ahoo.wow.cosid.CosIdAggregateIdGenerator` | class | `wow-cosid` |
+| `me.ahoo.wow.test.query.MemoryQueries.of` | fun | `wow-test-query` |
+| `me.ahoo.wow.test.query.memoryQueries` | fun | `wow-test-query` |
 | `me.ahoo.wow.test.server.publishStateEvent` | fun | `wow-test-spring-boot` |
 | `me.ahoo.wow.tck.ExactJson` | object | `wow-tck` |
 | `me.ahoo.wow.tck.MutableClock` | class | `wow-tck` |

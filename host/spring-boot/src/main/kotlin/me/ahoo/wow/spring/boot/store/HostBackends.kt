@@ -15,6 +15,7 @@ package me.ahoo.wow.spring.boot.store
 
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
 import me.ahoo.wow.runtime.node.BackendFactory
 import me.ahoo.wow.runtime.node.ContextBackends
@@ -60,11 +61,13 @@ class HostBackends @InternalWowApi constructor(
     private val schemas = CopyOnWriteArrayList(shared)
 
     /** Opens each context's stores once. */
+    @property:WowSpi
     val factory: BackendFactory = BackendFactory { context ->
         opened.computeIfAbsent(context) { open(it, schemas) }
     }
 
     /** The stores of each context opened so far. */
+    @property:WowSpi
     val contexts: Map<String, ContextBackends> get() = opened.toMap()
 
     /** Creates the schemas of the stores opened so far, where they are missing. */
@@ -91,6 +94,7 @@ class HostBackends @InternalWowApi constructor(
          * [snapshots] opens each context's snapshot store, an [InMemorySnapshotStore] unless a test wraps it (to
          * query the snapshots on the memory backend, say).
          */
+        @WowSpi
         fun memory(
             partitions: Int,
             snapshots: (context: String) -> SnapshotStore = { InMemorySnapshotStore() },
@@ -118,6 +122,7 @@ class HostBackends @InternalWowApi constructor(
         }
 
         /** The application's own [factory]: the host neither selects nor prepares its stores. */
+        @WowSpi
         fun of(factory: BackendFactory): HostBackends =
             HostBackends(null, local = false) { context, _ -> factory.backends(context) }
     }

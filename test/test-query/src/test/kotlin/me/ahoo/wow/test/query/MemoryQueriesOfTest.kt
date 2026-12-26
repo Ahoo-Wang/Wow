@@ -17,10 +17,12 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.problem.WowProblemException
+import me.ahoo.wow.api.query.RewritableFilter
 import me.ahoo.wow.api.query.dsl.listQuery
 import me.ahoo.wow.api.read.QueryApi
 import me.ahoo.wow.api.read.snapshots
@@ -31,6 +33,8 @@ import me.ahoo.wow.kernel.ModelProvider
 import me.ahoo.wow.kernel.ProcessorBinding
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.query.filter.QueryContext
+import me.ahoo.wow.query.filter.QueryFilter
 import me.ahoo.wow.test.query.InventoryModels.Companion.STOCK
 import me.ahoo.wow.test.query.InventoryModels.Stock
 import me.ahoo.wow.test.sagaSpec
@@ -221,4 +225,23 @@ class MemoryQueriesOfTest {
                 queries.of(user, TargetScope.of("other")).snapshots<Stock>().list(listQuery { }).toList()
             }.code.assert().isEqualTo(me.ahoo.wow.api.result.FrameworkCodes.AUTH_FORBIDDEN)
         }
+
+    @OptIn(WowSpi::class)
+    @Test
+    fun `SPI filter overloads install extra query filters on MemoryQueries`(): Unit = runBlocking {
+        var calls = 0
+        val probe = object : QueryFilter {
+            override suspend fun <Q : RewritableFilter<Q>> prepare(context: QueryContext<Q>): Q {
+                calls++
+                return context.query
+            }
+        }
+        val viaOf = MemoryQueries.of(filters = listOf(probe)).snapshots(STOCK, "mug" to Stock(1))
+        viaOf.of(Caller.of()).snapshots<Stock>().list(listQuery { }).toList().assert().hasSize(1)
+        val viaDsl = memoryQueries(filters = listOf(probe)) {
+            snapshot(STOCK, "pen", Stock(2))
+        }
+        viaDsl.of(Caller.of()).snapshots<Stock>().list(listQuery { }).toList().assert().hasSize(1)
+        calls.assert().isEqualTo(2)
+    }
 }

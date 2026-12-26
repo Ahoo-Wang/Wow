@@ -142,7 +142,7 @@ dependencies {
 
 开发 profile 之外，且请求不由 CoSec 决定时，只有应用说明了命令、读取和 `@ServiceRoute` 路由各由谁授权，宿主才会启动：每一类给一个授权器 Bean，对所有人开放的给该类型的 `ALLOW_ALL`（[说明由谁授权](../operate/security#say-who-authorizes)）。
 
-上述扩展点中有六个属于 Wow SPI（标注 `@WowSpi`）：上表中的 `GlobalIdGenerator`、`AggregateIdGenerator`、`FailureClassifier`、`Observer`，以及 `CommandCaller` 与 `QueryObserver`。10.x 次版本可能会扩展这些 SPI（例如为观察者新增回调阶段，参见[API 级别](../reference/api-levels)），因此实现类需标注 `@OptIn(WowSpi::class)` 以免编译器告警，并在升级前查阅对应扩展点的发布说明。其余 Bean 均属于稳定公开 API。
+上述扩展点中有八个涉及 Wow SPI（标注 `@WowSpi`）：上表中的 `GlobalIdGenerator`、`AggregateIdGenerator`、`FailureClassifier`、`Observer`，以及 `CommandCaller`、`QueryFilter`、`QueryObserver` 和实现 `DatasetVisibility`（其 `visible` 方法标有 `@WowSpi`）。10.x 次版本可能会扩展这些 SPI（例如为观察者新增回调阶段，参见[API 级别](../reference/api-levels)），因此实现类需标注 `@OptIn(WowSpi::class)` 以免编译器告警，并在升级前查阅对应扩展点的发布说明。其余 Bean 均属于稳定公开 API。
 
 大多数扩展点支持注册多个 Bean，宿主会按标准顺序（`@Order`、`Ordered` 或 `@Priority`）依次收集并执行，包括授权器、变换器、校验器、观察者、失败分类器，以及读取授权器、查询过滤器和查询观察者：
 

@@ -17,6 +17,7 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.Poko
+import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.caller.TargetScope
@@ -256,6 +257,7 @@ class CallContext @InternalWowApi constructor(
     val scope: Scope,
     val causation: Causation?,
     val operator: Operator? = null,
+    @property:WowSpi
     val wait: WaitContext? = null,
     facts: Map<String, String> = emptyMap(),
     /**
@@ -341,8 +343,7 @@ class CallContext @InternalWowApi constructor(
     companion object {
         /**
          * The call [commandId] acting for a root command in [tenantId] and [scope], derived by [causation], with the
-         * root command's [operator], the [wait] context a wait that follows the calling saga goes on with, and the
-         * root request's [facts] that propagate.
+         * root command's [operator] and the root request's [facts] that propagate.
          */
         @JvmStatic
         @JvmOverloads
@@ -352,7 +353,23 @@ class CallContext @InternalWowApi constructor(
             scope: Scope,
             causation: Causation,
             operator: Operator? = null,
-            wait: WaitContext? = null,
+            facts: Map<String, String> = emptyMap(),
+        ): CallContext = CallContext(commandId, tenantId, scope, causation, operator, null, facts)
+
+        /**
+         * The call [commandId] acting for a root command in [tenantId] and [scope], derived by [causation], with the
+         * root command's [operator], the [wait] context a wait that follows the calling saga goes on with, and the
+         * root request's [facts] that propagate.
+         */
+        @WowSpi
+        @JvmStatic
+        fun of(
+            commandId: String,
+            tenantId: String,
+            scope: Scope,
+            causation: Causation,
+            operator: Operator? = null,
+            wait: WaitContext?,
             facts: Map<String, String> = emptyMap(),
         ): CallContext = CallContext(commandId, tenantId, scope, causation, operator, wait, facts)
     }

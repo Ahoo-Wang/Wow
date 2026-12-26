@@ -15,6 +15,7 @@ package me.ahoo.wow.kernel
 
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.Poko
+import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.spi.subscription.FailureClass
 import kotlin.time.Duration
 
@@ -80,6 +81,7 @@ class HandlerRetry @InternalWowApi constructor(
      * nearest to it in its class hierarchy, [recoverable] then [systemic] then [unrecoverable] on a tie; null when no
      * list holds a class it is an instance of.
      */
+    @WowSpi
     fun classify(failure: Throwable): FailureClass? = listOf(
         FailureClass.RECOVERABLE to recoverable,
         FailureClass.SYSTEMIC to systemic,

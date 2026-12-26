@@ -29,3 +29,81 @@ class Exposed {
 
     fun hiddenButUnlisted(): Map<String, Hidden> = emptyMap()
 }
+
+@Retention(AnnotationRetention.BINARY)
+annotation class FixtureSpi
+
+@Retention(AnnotationRetention.BINARY)
+annotation class FixtureExperimental
+
+@FixtureSpi
+interface SpiPort {
+    class Nested {
+        fun back(): SpiPort = throw UnsupportedOperationException()
+    }
+}
+
+class StableExposingSpi(val ctorArg: SpiPort) : SpiPort {
+    suspend fun suspendSpi(): SpiPort = ctorArg
+
+    fun genericSpi(): List<SpiPort.Nested> = emptyList()
+
+    fun <T : SpiPort> bounded(value: T): T = value
+
+    @FixtureSpi
+    fun markedMethod(): SpiPort = ctorArg
+
+    @FixtureExperimental
+    fun experimentalMethod(): SpiPort = ctorArg
+
+    @property:FixtureSpi
+    val markedProp: SpiPort
+        get() = ctorArg
+
+    @get:FixtureSpi
+    val getterMarkedProp: SpiPort
+        get() = ctorArg
+
+    @field:FixtureSpi
+    val leakedFieldProp: SpiPort = ctorArg
+
+    @set:FixtureSpi
+    var leakedSetterProp: SpiPort = ctorArg
+
+    val unmarkedProp: SpiPort
+        get() = ctorArg
+}
+
+class CompanionOwner(val id: Int = 0) {
+    companion object {
+        @JvmField
+        val UNMARKED_FIELD: List<SpiPort> = emptyList()
+
+        @FixtureSpi
+        @JvmField
+        val MARKED_FIELD: List<SpiPort> = emptyList()
+
+        @JvmField
+        val HIDDEN_FIELD: List<Hidden> = emptyList()
+
+        fun companionSpi(): SpiPort = throw UnsupportedOperationException()
+    }
+}
+
+fun topLevelSpi(): SpiPort = throw UnsupportedOperationException()
+
+fun SpiPort.extReceiver(): Int = hashCode()
+
+fun topLevelOverload(): Int = System.identityHashCode(Unit)
+
+@FixtureSpi
+fun topLevelOverload(port: SpiPort): Int = port.hashCode()
+
+fun topLevelMixed(): Int = System.identityHashCode(Unit)
+
+fun topLevelMixed(port: SpiPort): Int = port.hashCode()
+
+@FixtureExperimental
+class ExperimentalHolder {
+    fun usesSpi(): SpiPort = throw UnsupportedOperationException()
+}
