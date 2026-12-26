@@ -119,15 +119,26 @@ export function App({
 
 ```ts
 import type { Fetcher } from '@ahoo-wang/fetcher';
+import type { Manifest } from '@ahoo-wang/wow-client';
 import type { ViewToolRegistry } from '@ahoo-wang/wow-ai-tools/registry';
 
-export async function loadTools(registry: ViewToolRegistry, fetcher: Fetcher) {
+export async function loadTools(
+  registry: ViewToolRegistry,
+  fetcher: Fetcher,
+  trimmedManifest: Manifest,
+) {
   const { composeWowTools } = await import('@ahoo-wang/wow-ai-tools/view');
   return composeWowTools({
     locale: 'zh-CN',
     viewEngine: { registry, profile: 'operator' },
     wowClient: {
-      services: { ordering: { fetcher, allowManifestFetch: false } },
+      services: {
+        ordering: {
+          fetcher,
+          manifest: trimmedManifest,
+          allowManifestFetch: false,
+        },
+      },
       defaultService: 'ordering',
       profile: 'operator',
     },

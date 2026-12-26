@@ -285,8 +285,12 @@ test('package READMEs also run the site, which compiles their samples', () => {
   for (const path of [
     'typescript/wow-client/README.md',
     'typescript/wow-client/README.zh-CN.md',
+    'typescript/wow-react/README.md',
+    'typescript/wow-react/README.zh-CN.md',
     'typescript/wow-generator/README.md',
     'typescript/wow-generator/README.zh-CN.md',
+    'typescript/wow-ai-tools/README.md',
+    'typescript/wow-ai-tools/README.zh-CN.md',
   ])
     assert.deepEqual(on([path]), ['docs', 'packageDocs'], path);
 });
@@ -374,7 +378,6 @@ test('other Markdown under typescript/ alone runs only its format check', () => 
     'typescript/AGENTS.md',
     'typescript/wow-client/docs/superpowers/plans/a.md',
     'typescript/wow-react/AGENTS.md',
-    'typescript/wow-react/README.md',
     'typescript/integration-test/README.md',
     'typescript/storybook/README.md',
   ])
