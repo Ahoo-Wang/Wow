@@ -354,6 +354,7 @@ fun onSourcing(event: OrderSubmitted) {
 
 - **Mutable or immutable:** return `Unit` to mutate in place, or return the exact state type for immutable evolution (nullable, supertype, or subtype returns are refused at build time).
 - **Serializable fields:** initialize every property before the first event, keep mutable collections in a public `val` or `var` with `private set` (not behind a getter-only `val` over a private field), and avoid generic type parameters on states, roots, or events or `me.ahoo.wow.api.query` types inside states/events. See [Schema Introspection and Serialization Rules](../reference/schema-and-serialization#states-and-snapshot-round-trip-probing).
+- **Keep each mutable object in one member:** a snapshot stores the state as JSON without object identity, so one mutable object held in two members reads back as two separate objects after a snapshot load and later mutations through one member diverge from the other. Store the object in one member and its identifier in the other — `aggregateSpec` catches this when a later command mutates an object added by an earlier command or `given(...)` (though not sharing built inside `givenState` or mutations already completed inside `given(...)` history).
 - **Never mutate state in `onCommand`:** `aggregateSpec` compares state before and after every decision and fails if mutated directly.
 - **Access attributes:** mark state members `@Access` to feed your `AccessPolicy` ([Ownership and Access](./ownership#declare-access-attributes)).
 
