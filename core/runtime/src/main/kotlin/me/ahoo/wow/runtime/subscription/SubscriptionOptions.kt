@@ -395,21 +395,22 @@ class ParkedRetryOptions @InternalWowApi constructor(
 }
 
 /**
- * Calls [block] until it succeeds, waiting [policy]'s backoff between failures and logging each one as a failure
- * to [action]; cancellation stops it.
+ * Calls [block] until it succeeds, waiting [policy]'s backoff between failures and logging each one through [log]
+ * (by default [EachFailure], which logs every attempt) as a failure to [action]; cancellation stops it.
  *
  * [failed] hears each failure, before the backoff.
  *
  * [RetryPolicy.maxAttempts] is the budget of attempts before the failure is taken as lasting
- * (`wow.subscription.read-retry.error-after-attempts`): until it is spent, each failure is a warning and the backoff grows; once
- * it is, each further failure is an error, for an operator to see, and the call is retried at the maximum backoff. It
- * is never given up: nothing would read the partition again, and the node keeps its lease.
+ * (`wow.subscription.read-retry.error-after-attempts`): until it is spent, the backoff grows; once it is, the call is
+ * retried at the maximum backoff and logged as an error (every failure under [EachFailure], once per outage under
+ * [ReadOutages]). It is never given up: nothing would read the partition again, and the node keeps its lease.
  */
 @Suppress("TooGenericExceptionCaught") // Whatever failed is retried; only cancellation stops.
 internal suspend fun <T> retryForever(
     policy: RetryPolicy,
     action: () -> String,
     failed: (Exception) -> Unit = {},
+    log: RetryLog = EachFailure,
     block: suspend () -> T,
 ): T {
     var failures = 0
@@ -423,15 +424,28 @@ internal suspend fun <T> retryForever(
             failures++
             failed(failure)
             val backoff = readBackoff(policy, failures)
-            if (failures < policy.maxAttempts) {
-                logger.warn(failure) { "Failed to ${action()} (attempt $failures); retrying in $backoff." }
-            } else {
-                logger.error(failure) {
-                    "Failed to ${action()} $failures times, spending its ${policy.maxAttempts} attempts; still " +
-                        "retrying, every $backoff."
-                }
-            }
+            log.failed(action, failure, failures, policy.maxAttempts, backoff)
             delay(backoff)
+        }
+    }
+}
+
+/** Logs every failed attempt of [retryForever]: `WARN` until `maxAttempts` is spent, `ERROR` thereafter. */
+private object EachFailure : RetryLog {
+    override fun failed(
+        action: () -> String,
+        failure: Exception,
+        attempt: Int,
+        maxAttempts: Int,
+        backoff: Duration,
+    ) {
+        if (attempt < maxAttempts) {
+            logger.warn(failure) { "Failed to ${action()} (attempt $attempt); retrying in $backoff." }
+        } else {
+            logger.error(failure) {
+                "Failed to ${action()} $attempt times, spending its $maxAttempts attempts; still " +
+                    "retrying, every $backoff."
+            }
         }
     }
 }

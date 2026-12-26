@@ -149,7 +149,7 @@ kafka-topics --bootstrap-server kafka:9092 --create --topic wow.eshop-ordering.o
 
 所以新服务读取开头已被删除的主题时不需要 `earliest`，即使各分区排队等读时保留策略还在继续删除；在短保留期的长追赶中途重启、移交分区或打开后读取持续失败，且尚未读到第一条记录时，仍可能停在缺口。若服务跨重启追赶耗时超过保留期，调大该主题的保留（`retention.ms`，设了 `retention.bytes` 的也要调大）。曾为此留在 `earliest` 的，把它改回 `fail`：`earliest` 连真正的丢失也会越过。检查点早于最早保留偏移量的订阅，仍要靠它才能继续。
 
-订阅在一个分区首次启动时，如果 broker 没有及时说出它从哪里开始（例如分区没有 leader），就一个检查点都不保存，与它一起在这个分区首次启动的其他订阅的也不保存，分区里什么都不读。从头开始的，等 10 秒；从末尾开始的，等到 Kafka 客户端的 `default.api.timeout.ms`，默认一分钟。之后节点照样持有这个分区，所以摄入取的命令所属的日志不必等到有答案；节点按 `wow.subscription.read-retry` 的退避继续询问。得到答案之前，每次尝试都在日志里写明是哪个分区，从第二次尝试失败起，`subscriptions` 健康项把它列在 `failing` 下，节点保持就绪。得到答案后，各订阅把起点存为检查点，自行开始读取：不需要重启，也不需要 `earliest`。只有命令主题在此期间被删除重建的摄入才需要重启：失败信息会写明。从某个时刻开始的，则在分区开始读取之后单独查找，不影响其他订阅；broker 使查找失败时，按 `wow.subscription.read-retry` 的退避重试，并在成功前将分区列在 `failing` 下。
+订阅在一个分区首次启动时，如果 broker 没有及时说出它从哪里开始（例如分区没有 leader），就一个检查点都不保存，与它一起在这个分区首次启动的其他订阅的也不保存，分区里什么都不读。从头开始的，等 10 秒；从末尾开始的，等到 Kafka 客户端的 `default.api.timeout.ms`，默认一分钟。之后节点照样持有这个分区，所以摄入取的命令所属的日志不必等到有答案；节点按 `wow.subscription.read-retry` 的退避继续询问。得到答案之前，节点按整次故障只记一次日志（首次失败一条 `WARN`，耗尽 `wow.subscription.read-retry.error-after-attempts` 后一条写明失败分区的 `ERROR`，其间记 `DEBUG`，恢复时一条 `INFO`），从第二次尝试失败起，`subscriptions` 健康项把它列在 `failing` 下（并计入 `wow.subscription.failing.partitions`），节点保持就绪。得到答案后，各订阅把起点存为检查点，自行开始读取：不需要重启，也不需要 `earliest`。只有命令主题在此期间被删除重建的摄入才需要重启：失败信息会写明。从某个时刻开始的，则在分区开始读取之后单独查找，不影响其他订阅；broker 使查找失败时，按 `wow.subscription.read-retry` 的退避重试，并在成功前将分区列在 `failing` 下。
 
 **重新创建的主题与代（incarnation）。** 删除后以同一个名字重新创建的主题不是缺口，而是另一个主题：它的偏移量指向的是别的记录。订阅按主题 id（broker 为主题的每一次创建给出的 id）分别保存检查点，所以无论新主题里有多少条记录，都不会从旧主题的偏移量开始读新主题。读取该主题的节点在下一次查看新增分区时（`wow.kafka.topics.partition-refresh-interval`，默认 30 秒，不能关闭）跟上新主题：每个订阅按它的起点读取，读其他服务事件流的订阅从头读起，对旧主题里各聚合的记忆不再保留。在此之前，节点不在它上面放置任何读取：每次读取在放置时检查一次，不按记录逐条检查。
 
@@ -165,7 +165,7 @@ kafka-topics --bootstrap-server kafka:9092 --create --topic wow.eshop-ordering.o
 Subscription <subscription> of group <group> partition <partition> received sequence <sequence> at leader epoch <epoch>, below expected epoch <expected>: the topic was recreated or truncated across a leader change.
 ```
 
-该记录不会被接纳，订阅停在它之前，节点保留租约并按退避无限重试该分区的读取：在耗尽 `wow.subscription.read-retry.error-after-attempts` 之前每次尝试记为 `WARN`，耗尽之后按最大退避持续记为 `ERROR`，直到运维人员介入。恢复时，先核查该主题的历史以确认 leader epoch 回退的原因。然后停掉服务的全部节点，先导出这些行（[怎么做，怎样看出已经生效](#move-or-drop-a-checkpoint-by-hand)），再删除错误所写的订阅在所写分区上的检查点，主题 id 是它的分组末尾的那一个：
+该记录不会被接纳，订阅停在它之前，节点保留租约并按退避无限重试该分区的读取：首次失败以 `WARN` 记下上述信息，耗尽 `wow.subscription.read-retry.error-after-attempts` 后记一条 `ERROR`（之后按最大退避以 `DEBUG` 持续重试），且该分区一直列在 `subscriptions` 健康项的 `failing` 下并计入 `wow.subscription.failing.partitions`，直到运维人员介入。恢复时，先核查该主题的历史以确认 leader epoch 回退的原因。然后停掉服务的全部节点，先导出这些行（[怎么做，怎样看出已经生效](#move-or-drop-a-checkpoint-by-hand)），再删除错误所写的订阅在所写分区上的检查点，主题 id 是它的分组末尾的那一个：
 
 - **PostgreSQL：** `DELETE FROM wow_checkpoint WHERE service = '<service>' AND lease_group = 'topic:<topic>' AND incarnation = '<topic id>' AND subscription = '<subscription>' AND partition = <partition>`（摄入则将 `lease_group` 换为 `'intake:<context>'`）。
 - **MongoDB：** `db.wow_checkpoint.deleteMany({ service: "<service>", lease_group: "topic:<topic>", incarnation: "<topic id>", subscription: "<subscription>", partition: <partition> })`（摄入则将 `lease_group` 换为 `"intake:<context>"`）。
@@ -181,7 +181,7 @@ Subscription <subscription> of group <group> partition <partition> received sequ
 主题里也可能有 Wow 读不了的记录：
 
 - **这个版本读不了的信封**，例如更新的格式。它让自己的聚合停放，等运维处理；如果它的键没有指明聚合，就被跳过；两种情况都计入 `wow.subscription.undecodable.messages`。
-- **根本不是信封的记录**，没有值的记录（tombstone）也在其内。说明有别的生产者在写这个主题，最可能是同一个 broker 上的 9.x 服务：它的状态主题名为 `wow.<context>.<aggregate>.state`，与发布的事件流默认的名字相同。这是主题用错了，所以不停放任何东西：读取这个分区会失败，分区上的订阅停在这条记录之前，按退避重试，每次失败都记录主题、分区和偏移量。主题的其他分区照常读取。用 `wow.kafka.topics.prefix` 给 Wow 服务各自的主题（发布方和读取方的服务用同一个前缀），或者给它们单独的 broker，然后重启。
+- **根本不是信封的记录**，没有值的记录（tombstone）也在其内。说明有别的生产者在写这个主题，最可能是同一个 broker 上的 9.x 服务：它的状态主题名为 `wow.<context>.<aggregate>.state`，与发布的事件流默认的名字相同。这是主题用错了，所以不停放任何东西：读取这个分区会失败，分区上的订阅停在这条记录之前，按退避重试；该故障会写明主题、分区和偏移量记入日志（首次失败 `WARN`，耗尽 `wow.subscription.read-retry.error-after-attempts` 后一条 `ERROR`，其间 `DEBUG`），并列在 `subscriptions` 健康项的 `failing` 与 `wow.subscription.failing.partitions` 中。主题的其他分区照常读取。用 `wow.kafka.topics.prefix` 给 Wow 服务各自的主题（发布方和读取方的服务用同一个前缀），或者给它们单独的 broker，然后重启。
 
 ### 不带代的检查点 {#checkpoints-of-no-incarnation}
 

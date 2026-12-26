@@ -62,8 +62,8 @@ import java.util.concurrent.ConcurrentHashMap
  * - A message that is no envelope at all ([EnvelopeCodec.isEnvelope]) was written by another producer, a 9.x service
  *   on a topic of the same name most likely: the topic is the wrong one, which no parking fixes. The read fails with a
  *   [ForeignTopicRecordException], as a read of a partition that lost its offset does, so the subscriptions of the
- *   partition stay before it and retry their read with its backoff, logging each failure, until the configuration
- *   gives the services their own topics.
+ *   partition stay before it and retry their read with its backoff, logging the outage once (WARN, then ERROR after
+ *   `error-after-attempts`, DEBUG between), until the configuration gives the services their own topics.
  * - A start from the beginning is the first offset retained ([TopicBeginnings]); from the end, the partition's end
  *   offset; from an instant, the offset of the first record retained, in offset order, committed at or after it, found
  *   by reading the partition forward ([SubscriptionStart.At.firstAt]), then opened as a [ReadPosition.First] read

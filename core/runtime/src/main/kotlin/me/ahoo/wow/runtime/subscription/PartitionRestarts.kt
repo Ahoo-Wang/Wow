@@ -21,6 +21,8 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import me.ahoo.wow.runtime.health.launchWorker
+import me.ahoo.wow.spi.Fatals
+import me.ahoo.wow.spi.redacted
 import me.ahoo.wow.spi.subscription.CheckpointGroup
 import java.util.TreeSet
 
@@ -75,32 +77,38 @@ internal class PartitionRestarts(
 
     /** Ends [halting], then starts its partition again, both off the lifecycle mutex the caller holds. */
     private fun restart(halting: PartitionHalts.Halting): PartitionRestart {
-        val failures = ReadFailures()
+        val reader = halting.run.outages.reader(halting.part.partition, "restart")
         val job = halting.run.scope.launchWorker("restart of partition ${halting.part.partition}") {
-            endQuietly(halting)
-            startAgain(halting.part, failures)
+            try {
+                haltBeforeRestart(halting)
+                startAgain(halting.part, reader)
+            } finally {
+                reader.close()
+            }
             false
         }
-        return PartitionRestart(job, failures)
+        return PartitionRestart(job, reader.failures)
     }
 
-    private suspend fun startAgain(part: PartitionRun, failures: ReadFailures) {
+    private suspend fun startAgain(part: PartitionRun, reader: ReadOutages.Reader) {
         val partition = part.partition
         val job = currentCoroutineContext().job
         val action = { "start partition $partition of group ${shown().display} again from its stored checkpoints" }
-        retryForever(options.readRetry, action, failures::failed) {
+        retryForever(options.readRetry, action, log = reader) {
             start(partition, part.reads) { it.restarting[partition]?.job === job }
         }
+        reader.succeeded()
     }
 
     @Suppress("TooGenericExceptionCaught") // The partition starts from what is stored, whatever its stop saved.
-    private suspend fun endQuietly(halting: PartitionHalts.Halting) {
+    private suspend fun haltBeforeRestart(halting: PartitionHalts.Halting) {
         try {
             halts.end(halting)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            logger.warn(failure) {
+            Fatals.fatalIn(failure)?.let { throw it }
+            logger.warn(failure.redacted()) {
                 "Failed to save the checkpoints of partition ${halting.part.partition} of group ${shown().display} as it " +
                     "stopped to start again: it starts from the stored ones."
             }

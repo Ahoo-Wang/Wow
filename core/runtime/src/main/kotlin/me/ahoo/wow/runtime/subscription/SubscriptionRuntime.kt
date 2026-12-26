@@ -31,6 +31,7 @@ import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.kernel.FailureClassification
 import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.health.launchLoop
+import me.ahoo.wow.runtime.health.reportRound
 import me.ahoo.wow.runtime.wait.SignalSender
 import me.ahoo.wow.runtime.wait.SubscriptionDirectory
 import me.ahoo.wow.spi.ledger.FailureLedger
@@ -183,7 +184,7 @@ class SubscriptionRuntime internal constructor(
         WorkerStarts(group, shown, source, checkpoints, options, formerMembers, cutover, earlierReaders, startSearches)
 
     /** The scan of the parked entries, every [ParkedRetryOptions.scanInterval]. */
-    private val parkedScan = ParkedScan(shown, source, retries, formerMembers, directory)
+    private val parkedScan = ParkedScan(source, retries, formerMembers, directory)
 
     /** How the workers' checkpoints are saved: every tick, at once when a held lane asks, and on a stop. */
     private val flush = CheckpointFlush(group, shown, checkpoints, options.checkpointInterval, covering)
@@ -246,7 +247,7 @@ class SubscriptionRuntime internal constructor(
         partitions.forEach(source::requirePartition)
         val root = SupervisorJob()
         val scope = CoroutineScope(context + root + fatals.contextOf(Component.SUBSCRIPTION, shown().display))
-        val run = Running(root, scope, ParkedAtStart(source, ledger, scope, clock))
+        val run = Running(root, scope, ParkedAtStart(source, ledger, scope, clock), ReadOutages({ shown().display }))
         var started = false
         try {
             // Before the checkpoints: a crash between the two reads then costs one restart, and hides no loss.
@@ -271,7 +272,7 @@ class SubscriptionRuntime internal constructor(
         flush.launchIn(run) { restarts.restart(run, it) }
         run.scope.launchLoop("parked scan") {
             delay(options.parked.scanInterval)
-            parkedScan.scanQuietly(run)
+            reportRound("scan the parked entries of group ${shown().display}") { parkedScan.scan(run) }
             stalls.report(run.workers.values)
         }
         running = run

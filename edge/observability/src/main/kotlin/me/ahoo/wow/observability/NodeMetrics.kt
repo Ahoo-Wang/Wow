@@ -22,6 +22,7 @@ import me.ahoo.wow.runtime.node.ContextNode
 import me.ahoo.wow.runtime.node.NodeSample
 import me.ahoo.wow.runtime.node.NodeSampler
 import me.ahoo.wow.runtime.node.ServiceNode
+import me.ahoo.wow.runtime.node.failing
 import me.ahoo.wow.runtime.node.overdueTimers
 import me.ahoo.wow.runtime.node.pauses
 import me.ahoo.wow.runtime.node.runtimes
@@ -49,10 +50,11 @@ import kotlin.time.DurationUnit
  * - [WowMetrics.STALLED]: for each subscription in each partition that has a position here, how long its oldest attempt
  *   has run, once that is its stalled-after or longer ([me.ahoo.wow.runtime.subscription.StalledPartition],
  *   `ServiceNode.stalled`), else 0.
- * - [WowMetrics.PAUSED_PARTITIONS] and [WowMetrics.THROTTLED_PARTITIONS]: for each subscription that has a position
- *   here, how many of its partitions on this node it has paused on a systemic failure (`ServiceNode.pauses`), or
- *   throttles on backpressure (`ServiceNode.throttled`): 0 while it runs them all, so one series per subscription, not
- *   one per partition.
+ * - [WowMetrics.PAUSED_PARTITIONS], [WowMetrics.THROTTLED_PARTITIONS] and [WowMetrics.FAILING_PARTITIONS]: for each
+ *   subscription that has a position here (and any with failing partitions, such as restarting ones without a
+ *   position), how many of its partitions on this node it has paused on a systemic failure (`ServiceNode.pauses`),
+ *   throttles on backpressure (`ServiceNode.throttled`), or cannot read (`ServiceNode.failing`): 0 while it runs or
+ *   reads them all, so one series per subscription, not one per partition.
  *
  * - [WowMetrics.EXECUTOR_IN_FLIGHT], [WowMetrics.EXECUTOR_LANES] and [WowMetrics.APPEND_QUEUE_DEPTH], per context: the
  *   commands in its executor, the aggregates with commands in flight, and the appends queued on its partitions,
@@ -123,13 +125,20 @@ class NodeMetrics(
         node.contexts.values.mapNotNull(ContextNode::accessWalking).forEach { walks(it, taken) }
         val paused = node.pauses.paused().groupingBy { subscriptionTags(it.group, it.subscription) }.eachCount()
         val throttled = node.throttled.groupingBy { subscriptionTags(it.group, it.subscription) }.eachCount()
+        val failing = node.failing.entries.associate { (key, partitions) ->
+            subscriptionTags(key.first, key.second) to partitions.size
+        }
         val stalled = node.stalled.associate {
             WowMetrics.STALLED.tagsOf(*groupTags(it.group), it.subscription, it.partition.toString()) to
                 it.stalledFor.toDouble(DurationUnit.SECONDS)
         }
-        positions(sample, stalled, taken).forEach { tags ->
+        val subscriptions = positions(sample, stalled, taken)
+        subscriptions.forEach { tags ->
             taken += gauge(WowMetrics.PAUSED_PARTITIONS, tags, (paused[tags] ?: 0).toDouble())
             taken += gauge(WowMetrics.THROTTLED_PARTITIONS, tags, (throttled[tags] ?: 0).toDouble())
+        }
+        (subscriptions + failing.keys).forEach { tags ->
+            taken += gauge(WowMetrics.FAILING_PARTITIONS, tags, (failing[tags] ?: 0).toDouble())
         }
         (gauges.keys - taken).forEach { key -> gauges.remove(key)?.let { (_, gauge) -> meters.remove(gauge) } }
     }

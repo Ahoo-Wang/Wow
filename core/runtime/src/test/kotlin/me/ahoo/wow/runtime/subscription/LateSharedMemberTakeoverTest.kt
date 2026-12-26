@@ -345,7 +345,8 @@ class LateSharedMemberTakeoverTest {
             park(member)
             val former = FormerMemberEntries({ group }, LogSource(log), watched, clock)
             beforeMemberResolve.set { error("The ledger is unavailable.") }
-            former.adoptQuietly(shared(), listOf(0)) { null }
+            runCatching { former.adopt(shared(), listOf(0)) { null } }.exceptionOrNull()
+                .assert().isInstanceOf(IllegalStateException::class.java)
 
             // Adopted, the member's entry left where it is.
             val first = ledger.parked(sharedId, ref)!!
@@ -524,7 +525,7 @@ class LateSharedMemberTakeoverTest {
         }
 
         val thrown = runCatching {
-            FormerMemberEntries({ group }, LogSource(log), stopping, clock).adoptQuietly(shared(), listOf(0)) { null }
+            FormerMemberEntries({ group }, LogSource(log), stopping, clock).adopt(shared(), listOf(0)) { null }
         }
 
         thrown.exceptionOrNull().assert().isInstanceOf(CancellationException::class.java)

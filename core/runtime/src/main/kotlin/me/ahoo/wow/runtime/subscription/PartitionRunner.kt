@@ -83,6 +83,7 @@ internal class PartitionRunner(
     private val source: EntrySource,
     private val readers: CoroutineScope,
     private val options: SubscriptionOptions,
+    private val outages: ReadOutages = ReadOutages("partition-$partition"),
     private val reads: Job? = null,
     private val catchUps: Semaphore? = null,
 ) {
@@ -112,10 +113,15 @@ internal class PartitionRunner(
         reading && searches.none { !it.ended && worker in it.workers }
 
     /** The failing reads of the shared tail, and before it of where the partition starts and the head it opens at. */
-    private val tailFailures = ReadFailures()
+    private val tailReader = outages.reader(partition)
 
     /** The failing reads of each worker that catches up. */
     private val catchUpFailures = ConcurrentHashMap<SubscriptionWorker, ReadFailures>()
+
+    /** Closes the shared tail's outage tracker when the partition's readers stop or hand off. */
+    fun close() {
+        tailReader.close()
+    }
 
     /** Each worker whose reads or sink history check of the partition fail at [now]: the shared tail's are joined workers'. */
     fun failing(now: Long): List<FailingPartition> = workers.mapNotNull { worker ->
@@ -123,7 +129,7 @@ internal class PartitionRunner(
         val catchUp = catchUpFailures[worker]
         uncheckedHistoryOf(worker)?.failing(partition, now)
             ?: catchUp?.of(name, partition, now)
-            ?: tailFailures.takeIf { catchUp == null || !opened.isCompleted }?.of(name, partition, now)
+            ?: tailReader.failures.takeIf { catchUp == null || !opened.isCompleted }?.of(name, partition, now)
     }
 
     /** The sequence, leader epoch, and first-read state of the shared tail. Guarded by `lock`. */
@@ -145,10 +151,10 @@ internal class PartitionRunner(
             return
         }
         readers.launchWorker("start of partition $partition") {
-            retryForever(options.readRetry, { "find where partition $partition starts" }, tailFailures::failed) {
+            retryForever(options.readRetry, { "find where partition $partition starts" }, log = tailReader) {
                 place()
             }
-            tailFailures.succeeded()
+            tailReader.succeeded()
             read(known, opening)
             // Placed once: the partition is read from here on.
             false
@@ -168,13 +174,13 @@ internal class PartitionRunner(
         readers.launchWorker("shared tail of partition $partition") {
             opened.await()
             headed.await()
-            retryForever(options.readRetry, { "read the shared tail of partition $partition" }, tailFailures::failed) {
-                tailFailures.began()
+            retryForever(options.readRetry, { "read the shared tail of partition $partition" }, log = tailReader) {
+                tailReader.beganTail()
                 val from = lock.withLock { head.readPosition() }
                 source.tail(partition, from).collect {
                     fanOut(it)
                     // Once taken: an entry the workers refuse fails the read each time it is read again.
-                    tailFailures.succeeded()
+                    tailReader.succeeded()
                 }
             }
             // The tail ended: the partition's reads end with it.
@@ -224,15 +230,19 @@ internal class PartitionRunner(
         search.workers.forEach { catchUpFailures[it] = search.failures }
         val names = search.workers.joinToString { it.subscription.name }
         readers.launchWorker("search of partition $partition for ${search.start}") {
-            opened.await()
-            retryForever(
-                options.readRetry,
-                { "find the first entry of partition $partition at or after ${search.start}, where $names start" },
-                search.failures::failed,
-                search::run,
-            )
-            search.failures.succeeded()
-            catchUp(search)
+            try {
+                opened.await()
+                retryForever(
+                    options.readRetry,
+                    { "find the first entry of partition $partition at or after ${search.start}, where $names start" },
+                    log = search.reader,
+                    block = search::run,
+                )
+                search.reader.succeeded()
+                catchUp(search)
+            } finally {
+                search.reader.close()
+            }
             // Found once: its workers are read for from here on.
             false
         }
@@ -248,13 +258,13 @@ internal class PartitionRunner(
             val target = retryForever(
                 options.readRetry,
                 { "read the head of partition $partition" },
-                search.failures::failed,
+                log = search.reader,
             ) { source.headOf(partition) }
-            search.failures.succeeded()
+            search.reader.succeeded()
             if (tracked.any { target - search.checkpointOf(it) > SMALL_BACKLOG }) {
                 openWithPermit(
                     permits = permits,
-                    failures = search.failures,
+                    reader = search.reader,
                     sync = search.syncFirstReads,
                     begin = { beginReading(search) },
                     tracked = { tracked },
@@ -288,11 +298,11 @@ internal class PartitionRunner(
         val target = retryForever(
             options.readRetry,
             { "read the head of partition $partition" },
-            tailFailures::failed,
+            log = tailReader,
         ) {
             source.headOf(partition)
         }
-        tailFailures.succeeded()
+        tailReader.succeeded()
         if (trackedWorkers().none { target - it.cursor > SMALL_BACKLOG }) {
             if (reads != null) {
                 syncFirstReads(opening)
@@ -302,7 +312,7 @@ internal class PartitionRunner(
         }
         openWithPermit(
             permits = permits,
-            failures = tailFailures,
+            reader = tailReader,
             sync = opening.syncFirstReads,
             begin = { beginReading(startWorkers, opening) },
             tracked = ::trackedWorkers,
@@ -311,25 +321,25 @@ internal class PartitionRunner(
 
     private suspend fun syncFirstReads(opening: PartitionOpening) {
         val sync = opening.syncFirstReads ?: return
-        retryForever(options.readRetry, { "sync first checkpoints of partition $partition" }, tailFailures::failed) {
+        retryForever(options.readRetry, { "sync first checkpoints of partition $partition" }, log = tailReader) {
             sync()
         }
-        tailFailures.succeeded()
+        tailReader.succeeded()
     }
 
     private suspend fun openWithPermit(
         permits: Semaphore,
-        failures: ReadFailures,
+        reader: ReadOutages.Reader,
         sync: (suspend () -> Unit)?,
         begin: suspend () -> Unit,
         tracked: () -> List<SubscriptionWorker>,
     ) {
-        retryForever(options.readRetry, { "read the head of partition $partition" }, failures::failed) {
-            failures.began()
+        retryForever(options.readRetry, { "read the head of partition $partition" }, log = reader) {
+            reader.began()
             permits.withPermit {
                 sync?.invoke()
                 val target = source.headOf(partition)
-                failures.succeeded()
+                reader.succeeded()
                 begin()
                 // Only cancellation may escape awaitCaughtUp; otherwise retryForever would call begin again.
                 awaitCaughtUp(target, tracked)
@@ -398,39 +408,45 @@ internal class PartitionRunner(
         workers.filter { it.subscription.externalSink == null }.ifEmpty { workers }
 
     private fun catchUp(worker: SubscriptionWorker, place: (suspend () -> Unit)? = null) {
-        val failures = ReadFailures()
-        catchUpFailures[worker] = failures
+        val reader = outages.reader(partition, worker.subscription.name)
+        catchUpFailures[worker] = reader.failures
         var placed = place == null
         readers.launchWorker("catch-up of ${worker.subscription.name} in partition $partition") {
-            opened.await()
-            prepare(worker)
-            // Joins without reading when the worker's read position matches `head`.
-            retryForever(
-                options.readRetry,
-                { "read partition $partition for ${worker.subscription.name} to catch up" },
-                failures::failed,
-            ) {
-                if (!placed) {
-                    place?.invoke()
-                    placed = true
+            try {
+                opened.await()
+                prepare(worker)
+                // Joins without reading when the worker's read position matches `head`.
+                retryForever(
+                    options.readRetry,
+                    { "read partition $partition for ${worker.subscription.name} to catch up" },
+                    log = reader,
+                ) {
+                    if (!placed) {
+                        place?.invoke()
+                        placed = true
+                        reader.succeeded()
+                    }
+                    uncheckedHistoryOf(worker)?.let {
+                        it.awaitChecked(partition, options.readRetry, onLogRead = reader::succeeded)
+                        reader.succeeded()
+                    }
+                    if (!tryJoin(worker)) {
+                        reader.beganTail()
+                        source.tail(partition, worker.readPosition())
+                            .takeWhile { entry ->
+                                worker.accept(entry)
+                                reader.succeeded()
+                                !tryJoin(worker)
+                            }
+                            .collect()
+                    }
                 }
-                uncheckedHistoryOf(worker)?.let {
-                    it.awaitChecked(partition, options.readRetry)
-                    failures.succeeded()
-                }
-                if (!tryJoin(worker)) {
-                    failures.began()
-                    source.tail(partition, worker.readPosition())
-                        .takeWhile { entry ->
-                            worker.accept(entry)
-                            failures.succeeded()
-                            !tryJoin(worker)
-                        }
-                        .collect()
-                }
+                reader.succeeded()
+                // Joined, and perhaps detached again since, catching up anew.
+                catchUpFailures.remove(worker, reader.failures)
+            } finally {
+                reader.close()
             }
-            // Joined, and perhaps detached again since, catching up anew.
-            catchUpFailures.remove(worker, failures)
             false
         }
     }

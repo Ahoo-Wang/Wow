@@ -21,6 +21,10 @@ groups:
         # the load. A store only slower, its writes still succeeding, throttles instead (Operate › Observability).
         expr: max by (service_name, k8s_pod_name) ({__name__=~"wow_subscription_paused_partitions(_ratio)?"}) > 0
         for: 5m
+      - alert: WowFailingPartitions
+        # A subscription cannot read some of its partitions, and stands still there.
+        expr: max by (service_name, k8s_pod_name) ({__name__=~"wow_subscription_failing_partitions(_ratio)?"}) > 0
+        for: 5m
       - alert: WowBacklogGrowing
         # A subscription falls behind.
         expr: sum by (service_name) (deriv({__name__=~"wow_subscription_backlog(_ratio)?"}[5m])) > 0

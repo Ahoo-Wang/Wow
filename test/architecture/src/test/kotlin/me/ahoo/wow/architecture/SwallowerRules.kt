@@ -43,10 +43,6 @@ object SwallowerRules {
     val QUIETLY: Map<Pair<String, String>, String> = mapOf(
         ("$RUNTIME/health/NodeFatals.kt" to "quietly") to
             "tells of a fatal error already recorded, where another one may not hide the first",
-        ("$RUNTIME/subscription/CheckpointFlush.kt" to "flushQuietly") to LATER,
-        ("$RUNTIME/subscription/FormerMembers.kt" to "adoptQuietly") to LATER,
-        ("$RUNTIME/subscription/ParkedScan.kt" to "scanQuietly") to LATER,
-        ("$RUNTIME/subscription/PartitionRestarts.kt" to "endQuietly") to LATER,
     )
 
     /** The loops that do not call `reportRound` themselves, by path and the name they are launched with. */
@@ -67,11 +63,12 @@ object SwallowerRules {
             "sweeps the attempts in memory; what fails there ends the loop, the node's liveness",
         ("$RUNTIME/subscription/AggregateLanes.kt" to "loop") to
             "handles entries, each retried, parked or paused on as the subscription's health shows",
-        ("$RUNTIME/subscription/CheckpointFlush.kt" to "checkpoints") to LATER,
         ("$RUNTIME/subscription/HeldEntries.kt" to "loop") to
             "tells the ledger of one aggregate's held entries, retried until it answers",
-        ("$RUNTIME/subscription/PartitionRestarts.kt" to "restart of partition \${halting.part.partition}") to LATER,
-        ("$RUNTIME/subscription/PartitionRestarts.kt" to "restart of partitions \$partitions") to LATER,
+        ("$RUNTIME/subscription/PartitionRestarts.kt" to "restart of partition \${halting.part.partition}") to
+            "restarts a partition until it opens, its failures the subscriptions' health and failing partitions gauge",
+        ("$RUNTIME/subscription/PartitionRestarts.kt" to "restart of partitions \$partitions") to
+            "one-shot dispatch moving refused partitions into per-partition restarts; any unexpected error ends the worker",
         ("$RUNTIME/subscription/PartitionRunner.kt" to "catch-up of \${worker.subscription.name} in partition \$partition") to
             "a read retried until it succeeds, its failures the subscriptions' health",
         ("$RUNTIME/subscription/PartitionRunner.kt" to "open of partition \$partition") to
@@ -82,7 +79,6 @@ object SwallowerRules {
             "a read retried until it succeeds, its failures the subscriptions' health",
         ("$RUNTIME/subscription/PartitionRunner.kt" to "start of partition \$partition") to
             "a read retried until it succeeds, its failures the subscriptions' health",
-        ("$RUNTIME/subscription/SubscriptionRuntime.kt" to "parked scan") to LATER,
         ("$RUNTIME/timer/TimerLoop.kt" to "TIMERS") to
             "each runner reports its reads, writes and parks apart: one context's store fails, not the others'",
     )
@@ -119,12 +115,10 @@ object SwallowerRules {
         ("$RUNTIME/snapshot/SnapshotRefreshes.kt" to "refreshed") to "reported, for the node's `loops` health to name",
         ("$RUNTIME/source/TopicIncarnations.kt" to "unadoptedAtStart") to
             "judged again before the topic is first read, and refused then",
-        ("$RUNTIME/subscription/CheckpointFlush.kt" to "flushQuietly") to LATER,
         ("$RUNTIME/subscription/EntryHandling.kt" to "attemptRun") to
             "classified and retried, parked, or paused according to the subscription's retry policy",
         ("$RUNTIME/subscription/EntryHandling.kt" to "retried") to
             "classified and retried, parked, or paused according to the subscription's retry policy",
-        ("$RUNTIME/subscription/FormerMembers.kt" to "adoptQuietly") to LATER,
         ("$RUNTIME/subscription/ParkedNotifier.kt" to "notifyIsolated") to
             "best-effort webhook notifier: fatal errors and caller cancellations are rethrown, failures are logged",
         ("$RUNTIME/subscription/SubscriptionOptions.kt" to "retryForever") to

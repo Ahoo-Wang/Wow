@@ -458,6 +458,12 @@ object WowMetrics {
         values = mapOf(KIND to listOf(PAUSED_KIND, RESUMED_KIND)),
     )
 
+    val FAILING_PARTITIONS: MetricSpec = MetricSpec.gauge(
+        "wow.subscription.failing.partitions",
+        "The partitions a subscription cannot read on this node, 0 while it reads them all.",
+        tags = listOf(GROUP, INCARNATION, SUBSCRIPTION),
+    )
+
     val THROTTLED_PARTITIONS: MetricSpec = MetricSpec.gauge(
         "wow.subscription.throttled.partitions",
         "The partitions a subscription throttles on backpressure on this node, running fewer handlings at once than " +
@@ -574,7 +580,7 @@ object WowMetrics {
         PEER_BYPASS_NOTICES, RESERVATION_LOSSES, ACCESS_STAMPED, ACCESS_STAMP_DURATION,
         ACCESS_WALKED, MAINTENANCE_SKIPPED, ACCESS_WALK_PENDING, ACCESS_WALK_WALKED,
         SUBSCRIPTION_LAG, POSITION, BACKLOG, PROGRESS, STALLED, PARKED_AGGREGATES,
-        PARKED_NOTICES, PAUSED_PARTITIONS, PAUSED_NOTICES, THROTTLED_PARTITIONS, THROTTLED_NOTICES,
+        PARKED_NOTICES, PAUSED_PARTITIONS, PAUSED_NOTICES, FAILING_PARTITIONS, THROTTLED_PARTITIONS, THROTTLED_NOTICES,
         BACKPRESSURE_REFUSALS, UNDECODABLE_MESSAGES, OFFSET_GAPS, TRIMMED_STARTS, FATAL_ERRORS, TIMER_DELAY,
         TIMER_OVERDUE, QUERY_DURATION, DATASET_QUERY_DURATION,
         QUERY_LIMIT_CURRENT, QUERY_PRESSURE, QUERY_LIMIT_DECREASES,

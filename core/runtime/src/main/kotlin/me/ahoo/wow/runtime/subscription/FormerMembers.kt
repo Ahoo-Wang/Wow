@@ -14,7 +14,6 @@
 package me.ahoo.wow.runtime.subscription
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.spi.id.GlobalIdGenerator
@@ -149,28 +148,6 @@ internal class FormerMemberEntries(
             }
         }
         return true
-    }
-
-    /**
-     * [adopt] for a scan of the parked entries: a failure is logged and left to the next scan, so the scan's retries
-     * of every subscription still run.
-     */
-    @Suppress("TooGenericExceptionCaught") // A failed adoption is tried again on the next scan.
-    suspend fun adoptQuietly(
-        subscription: Subscription,
-        partitions: Collection<Int>,
-        workerOf: (partition: Int) -> SubscriptionWorker?,
-    ) {
-        try {
-            adopt(subscription, partitions, workerOf)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            logger.warn(failure) {
-                "Failed to take over the entries parked under the former member names of ${subscription.name} " +
-                    "of group ${shown().display}; retrying on the next scan."
-            }
-        }
     }
 }
 

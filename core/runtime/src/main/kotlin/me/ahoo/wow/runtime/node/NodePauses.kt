@@ -19,6 +19,7 @@ import me.ahoo.wow.runtime.subscription.SubscriptionPauses
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.runtime.subscription.ThrottledPartition
 import me.ahoo.wow.runtime.timer.overdue
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import kotlin.time.Duration
 
 /**
@@ -61,6 +62,18 @@ val ServiceNode.stalled: List<StalledPartition>
     get() = contexts.values.flatMap { context ->
         (context.logGroups.map { it.subscriptions } + listOfNotNull(context.intake)).flatMap { it.stalled() }
     } + topicSubscriptions.values.mapNotNull { it.runtime }.flatMap { it.stalled() }
+
+/**
+ * The partitions the node's subscriptions cannot read now, grouped by checkpoint group and subscription name, each
+ * value the distinct partition numbers failing (including partitions currently restarting): the built-in ones, the
+ * intakes' and those of other contexts' topics included.
+ */
+@InternalWowApi
+val ServiceNode.failing: Map<Pair<CheckpointGroup, String>, Set<Int>>
+    get() = runtimes.flatMap { runtime ->
+        val group = runtime.shown()
+        runtime.progressOf.failing().map { (group to it.subscription) to it.partition }
+    }.groupBy({ it.first }, { it.second }).mapValues { (_, partitions) -> partitions.toSet() }
 
 /**
  * How long the oldest timer due on this node has waited to be sent, by context: zero when none is overdue and reads

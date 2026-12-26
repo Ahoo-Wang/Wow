@@ -71,6 +71,10 @@ class TopicReaderMetricsTest {
     /** Whether the broker refuses to say how far the topics reach. */
     @Volatile
     private var undescribed = false
+
+    /** Whether the broker refuses reads of the topics' partitions. */
+    @Volatile
+    private var refusing = false
     private val source = object : PartitionedSource by topics {
         override suspend fun offsets(topic: String, partitions: Collection<Int>): Map<Int, PartitionOffsets> {
             if (undescribed) throw TransportUnavailableException("The broker refuses $topic.")
@@ -79,6 +83,7 @@ class TopicReaderMetricsTest {
 
         override fun read(topic: String, partition: Int, from: ReadPosition, until: Long?): Flow<SourceSignal> = flow {
             reads.await()
+            if (refusing) throw TransportUnavailableException("The broker refuses to read $topic partition $partition.")
             emitAll(topics.read(topic, partition, from, until))
         }
     }
@@ -177,9 +182,38 @@ class TopicReaderMetricsTest {
             gauge(WowMetrics.POSITION).sum().assert().isEqualTo(dropped + 4.0)
             // It runs all its partitions, and says so: one series a subscription, one a partition for the stalls.
             gauge(WowMetrics.PAUSED_PARTITIONS).assert().containsExactly(0.0)
+            gauge(WowMetrics.FAILING_PARTITIONS).assert().containsExactly(0.0)
             gauge(WowMetrics.THROTTLED_PARTITIONS).assert().containsExactly(0.0)
             gauge(WowMetrics.STALLED).assert().containsExactly(0.0, 0.0)
         }
+
+    @ParameterizedTest
+    @EnumSource(Reader::class)
+    fun `a reader whose partition reads fail is gauged in failing partitions until reads succeed again`(
+        reader: Reader,
+    ): Unit = runBlocking {
+        refusing = true
+        reads.complete(Unit)
+        node.start()
+        node.topicSubscriptions.getValue(STREAM_TOPIC).awaitStarted()
+        val metrics = NodeMetrics(node, telemetry.meters, NodeSampler(node))
+        fun gauge(metric: MetricSpec): List<Double> = telemetry.meters.find(metric.name)
+            .tags(WowMetrics.GROUP, reader.group, WowMetrics.SUBSCRIPTION, reader.subscription)
+            .gauges().map { it.value() }
+
+        eventually {
+            metrics.sample()
+            gauge(WowMetrics.FAILING_PARTITIONS) == listOf(PARTITIONS.toDouble())
+        }
+
+        refusing = false
+        // Send records across both partitions so every tail receives an entry and clears its failure immediately.
+        (1..8).forEach { send(reader, "recover-$it") }
+        eventually {
+            metrics.sample()
+            gauge(WowMetrics.FAILING_PARTITIONS) == listOf(0.0)
+        }
+    }
 
     private companion object {
         const val PARTITIONS = 2
