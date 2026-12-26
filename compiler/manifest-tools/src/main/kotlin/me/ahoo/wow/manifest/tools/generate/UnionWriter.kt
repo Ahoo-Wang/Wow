@@ -79,29 +79,20 @@ internal class UnionWriter(private val writer: SchemaWriter) {
 
     /**
      * The value of a property of [type] whose own [annotations] give it a type id, its [described] words inside; null
-     * for any other property. One that turns the type's id off holds the type's object. Unless [memberDeclared] stands
-     * for the whole property, type-level guards still run on [type] before skipping earlier stages.
+     * for any other property. One that turns the type's id off holds the type's object. Type-level guards still run on
+     * [type] before skipping earlier stages.
      */
-    fun identifiedOf(
-        type: SchemaType,
-        annotations: MemberAnnotations,
-        memberDeclared: Boolean = false,
-        described: () -> ObjectNode,
-    ): Written? {
+    fun identifiedOf(type: SchemaType, annotations: MemberAnnotations, described: () -> ObjectNode): Written? {
         if (subtypesOn(type.raw) != null) return null
         val typeId = annotations.jackson(JsonTypeInfo::class.java) ?: return null
         if (typeId.use == JsonTypeInfo.Id.NONE) {
-            if (!memberDeclared) {
-                References.requireNotStandalone(type, writer.declared::declares)
-                SchemaGuards.checkType(type.raw, writer.declared, writer.inputs.mixIns)
-            }
+            References.requireNotStandalone(type, writer.declared::declares)
+            SchemaGuards.checkType(type.raw, writer.declared, writer.inputs.mixIns)
             return Written(alternatives(listOf(writer.reference(type, after = Stage.TYPE_ID))))
         }
         if (nameOf(type.raw, typeId, null) == null) return null
-        if (!memberDeclared) {
-            References.requireNotStandalone(type, writer.declared::declares)
-            SchemaGuards.checkType(type.raw, writer.declared, writer.inputs.mixIns)
-        }
+        References.requireNotStandalone(type, writer.declared::declares)
+        SchemaGuards.checkType(type.raw, writer.declared, writer.inputs.mixIns)
         return identified(type, typeId, annotations.jackson(JsonSubTypes::class.java), described())
     }
 

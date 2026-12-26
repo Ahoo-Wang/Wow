@@ -72,8 +72,9 @@ internal class MemberWriter(private val writer: SchemaWriter) {
     /** The types a value of the property is described as: a reference's referent, else its own, else its subtypes. */
     private fun optionsOf(held: ObjectMember, annotations: MemberAnnotations, declared: Boolean): List<SchemaType> {
         val type = held.type
+        if (declared) return listOf(type)
         val marked = SchemaTypes.marked(type, held.member.kotlinType)
-        if (!declared) writer.containers.referentOf(marked ?: type, whereOf(held))?.let { return listOf(it) }
+        writer.containers.referentOf(marked ?: type, whereOf(held))?.let { return listOf(it) }
         if (writer.unions.isUnion(type.raw)) return listOf(type)
         marked?.let { return listOf(it) }
         val listed = annotations.jackson(JsonSubTypes::class.java)
@@ -117,9 +118,8 @@ internal class MemberWriter(private val writer: SchemaWriter) {
     private fun writtenOf(value: MemberValue): Written? {
         val type = value.type
         val member = value.member
-        writer.unions.identifiedOf(type, value.annotations, writer.declared.declares(member)) { metadata.of(value) }
-            ?.let { return it }
         writer.declared.of(member, type.raw)?.let { return Written(it) }
+        writer.unions.identifiedOf(type, value.annotations) { metadata.of(value) }?.let { return it }
         if (!value.isItem) {
             val authored = MapKeys.hasKeySerializer(annotationsOf(member))
             writer.containers.containerOf(type, valueTypeOf(member), authored, whereOf(value))

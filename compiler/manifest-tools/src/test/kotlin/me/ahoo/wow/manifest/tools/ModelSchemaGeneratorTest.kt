@@ -15,6 +15,7 @@ package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonPropertyDescription
+import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonUnwrapped
 import com.tschuchort.compiletesting.KotlinCompilation
@@ -249,6 +250,19 @@ class SgPropTypeInfoNoneConverted(
     val card: SgConvertedFinal,
 )
 
+data class SgSubA(override val holder: String) : SgUntypedInterface
+data class SgSubB(override val holder: String) : SgUntypedInterface
+
+class SgPropTypeInfoWithSubTypes(
+    val id: String,
+    @field:JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+    @field:JsonSubTypes(
+        JsonSubTypes.Type(SgSubA::class, name = "a"),
+        JsonSubTypes.Type(SgSubB::class, name = "b"),
+    )
+    val card: SgUntypedInterface,
+)
+
 /** Verifies `ModelSchemaGenerator` validation bounds, inheritance, and `-jvm-default` handling through `SchemaIntrospector.complete()` (#8862). */
 @OptIn(ExperimentalCompilerApi::class)
 class ModelSchemaGeneratorTest {
@@ -313,20 +327,50 @@ class ModelSchemaGeneratorTest {
         assertThrows<IllegalStateException> {
             SchemaIntrospector(javaClass.classLoader, models = WrittenModels())
                 .complete(stateFragment(SgPropTypeInfoNoneInterface::class.java))
-        }.message.orEmpty().assert().contains(SgUntypedInterface::class.java.name, "schemaOverrides")
+        }.message.orEmpty().assert()
+            .contains(SgUntypedInterface::class.java.name, "with no type id, as the class of the value")
 
-        listOf(SgPropTypeInfoNoneAbstract::class.java, SgPropTypeInfoNameAbstract::class.java).forEach { type ->
-            assertThrows<IllegalStateException> {
-                SchemaIntrospector(javaClass.classLoader, models = WrittenModels()).complete(stateFragment(type))
-            }.message.orEmpty().assert().describedAs(type.simpleName)
-                .contains(SgUntypedAbstract::class.java.name, "schemaOverrides")
-        }
+        assertThrows<IllegalStateException> {
+            SchemaIntrospector(javaClass.classLoader, models = WrittenModels())
+                .complete(stateFragment(SgPropTypeInfoNoneAbstract::class.java))
+        }.message.orEmpty().assert()
+            .contains(SgUntypedAbstract::class.java.name, "with no type id, as the class of the value")
+
+        assertThrows<IllegalStateException> {
+            SchemaIntrospector(javaClass.classLoader, models = WrittenModels())
+                .complete(stateFragment(SgPropTypeInfoNameAbstract::class.java))
+        }.message.orEmpty().assert().contains(SgUntypedAbstract::class.java.name, "schemaOverrides")
 
         listOf(SgPropTypeInfoNameConverted::class.java, SgPropTypeInfoNoneConverted::class.java).forEach { type ->
             assertThrows<IllegalStateException> {
                 SchemaIntrospector(javaClass.classLoader, models = WrittenModels()).complete(stateFragment(type))
             }.message.orEmpty().assert().describedAs(type.simpleName)
-                .contains(SgConvertedFinal::class.java.name, "schemaOverrides")
+                .contains("Jackson does not write ${SgConvertedFinal::class.java.name} as an object")
+        }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    @Test
+    fun `declared property schemaOverride wins over property-level JsonTypeInfo and preserves x-wow-sensitive`() {
+        val sensitiveSchema =
+            """{"type":"object","properties":{"secret":{"type":"string","x-wow-sensitive":{"level":"confidential"}}}}"""
+        listOf(
+            SgPropTypeInfoNoneInterface::class.java,
+            SgPropTypeInfoNameConverted::class.java,
+            SgPropTypeInfoWithSubTypes::class.java,
+        ).forEach { owner ->
+            val completed = SchemaIntrospector(
+                javaClass.classLoader,
+                schemaOverrides = mapOf("${owner.name}#card" to sensitiveSchema),
+                models = WrittenModels(),
+            ).complete(stateFragment(owner))
+            val props = (completed.defs.values.single() as Map<*, *>)["properties"] as Map<*, *>
+            val card = props["card"] as Map<*, *>
+            card["allOf"].assert().describedAs(owner.simpleName).isNull()
+            card["anyOf"].assert().describedAs(owner.simpleName).isNull()
+            val secret = (card["properties"] as Map<*, *>)["secret"] as Map<*, *>
+            (secret["x-wow-sensitive"] as Map<*, *>)["level"].assert()
+                .describedAs(owner.simpleName).isEqualTo("confidential")
         }
     }
 

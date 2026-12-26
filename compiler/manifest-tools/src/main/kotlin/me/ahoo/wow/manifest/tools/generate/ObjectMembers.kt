@@ -97,20 +97,9 @@ internal class ObjectMembers(private val models: WrittenModels) {
 
     /** The unwrapped members of [type]: the fields as they are declared, then the getters by their property's name. */
     fun unwrappedOf(type: SchemaType): List<UnwrappedMember> {
-        val writtenUnwrapped = objectOf(type.raw)?.properties
-            ?.mapNotNull { prop -> prop.unwrapped?.let { prop.internalName to it } }
-            ?.toMap()
-            .orEmpty()
+        val writtenProps = objectOf(type.raw)?.properties?.associateBy { it.internalName }
         val fields = fieldsOf(type.raw).mapNotNull { field ->
-            val mark = unwrappingOf(field) ?: return@mapNotNull null
-            val effective = writtenUnwrapped[field.name]
-            UnwrappedMember(
-                field.name,
-                SchemaTypes.memberType(type, field),
-                field,
-                effective?.prefix ?: mark.prefix,
-                effective?.suffix ?: mark.suffix,
-            )
+            unwrappedMemberOf(type, field.name, field, writtenProps, unwrappingOf(field))
         }
         val fieldNames = fields.mapTo(HashSet()) { it.property }
         val methods = (listOf(type.raw) + OverriddenMembers.supertypes(type.raw))
@@ -121,19 +110,34 @@ internal class ObjectMembers(private val models: WrittenModels) {
             val getter = overriding.first()
             val property = propertyOf(getter)
             if (property in fieldNames) return@mapNotNull null
-            val effective = writtenUnwrapped[property]
             val mark = unwrappingOf(getter, overriding.drop(1))
-                ?: overriding.takeIf { effective != null }?.firstNotNullOfOrNull { unwrappingOf(it) }
-                ?: return@mapNotNull null
-            UnwrappedMember(
-                property,
-                SchemaTypes.memberType(type, getter),
-                getter,
-                effective?.prefix ?: mark.prefix,
-                effective?.suffix ?: mark.suffix,
-            )
+                ?: overriding.takeIf { writtenProps?.get(property)?.unwrapped != null }
+                    ?.firstNotNullOfOrNull { unwrappingOf(it) }
+            unwrappedMemberOf(type, property, getter, writtenProps, mark)
         }
         return fields + getters.sortedBy { it.property }
+    }
+
+    private fun unwrappedMemberOf(
+        type: SchemaType,
+        property: String,
+        member: java.lang.reflect.Member,
+        writtenProps: Map<String, WrittenNode.Property>?,
+        mark: JsonUnwrapped?,
+    ): UnwrappedMember? {
+        mark ?: return null
+        val effective = if (writtenProps != null && property in writtenProps) {
+            writtenProps.getValue(property).unwrapped ?: return null
+        } else {
+            null
+        }
+        return UnwrappedMember(
+            property,
+            SchemaTypes.memberType(type, member),
+            member,
+            effective?.prefix ?: mark.prefix,
+            effective?.suffix ?: mark.suffix,
+        )
     }
 
     /** The properties of [written] but the ones it writes in no place of theirs, or passes over. */

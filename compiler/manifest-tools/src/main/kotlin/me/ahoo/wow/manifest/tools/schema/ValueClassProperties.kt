@@ -24,7 +24,7 @@ import kotlin.reflect.full.starProjectedType
 /**
  * What the JVM holds a property of a Kotlin value class as, against what Wow's JSON writes of it (#7819). A value class
  * held as a property, nullable or computed, is held as its member's type, unboxed, which the generator describes; that
- * is what Jackson writes, but in two shapes, on which [SchemaGuards] stops, a declared schema of the property or the
+ * is what Jackson writes, but in two shapes, on which `SchemaGuards` stops, a declared schema of the property or the
  * class standing:
  *
  * - [erasedOf]: a generic value class whose value is of its own type parameter (`value class Box<T>(val value: T)`),

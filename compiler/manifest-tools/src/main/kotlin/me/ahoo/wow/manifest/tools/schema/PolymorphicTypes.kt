@@ -28,9 +28,9 @@ import java.lang.reflect.Modifier
  * - a sealed type that lists none, a Kotlin sealed class or interface or a Java sealed class or interface, its type id
  *   its own or inherited: its concrete subclasses at any depth, an `object` among them, as Wow's mapper finds them (the
  *   Kotlin module reads a Kotlin type's sealed subclasses, Jackson a Java type's permitted ones) and names each
- *   (`@JsonTypeName`, else its class's name without its package, `Outer$Inner`), which the generator's Jackson module
- *   writes as its discriminator;
- * - a final class: itself, its type id beside its properties, as [UnionWriter] writes it;
+ *   (`@JsonTypeName`, else its class's name without its package, `Outer$Inner`), which `UnionWriter` writes as its
+ *   discriminator;
+ * - a final class: itself, its type id beside its properties, as `UnionWriter` writes it;
  * - any other, an open or abstract class or an interface that lists no subtypes of its own: none the build can know,
  *   since Jackson writes the class of each value. A schema of the base alone would make a masked read prune every
  *   property of a subtype, and an open one could not mask a `@Sensitive` field of a subtype it does not name, so the
@@ -41,7 +41,7 @@ import java.lang.reflect.Modifier
  *   or listing one class under two names, #11116), since a schema describes only the single id Jackson writes.
  *
  * A type with no type id, whose class Jackson writes no id of, is not one: an interface, an abstract class or a sealed
- * type held so stops the generation where the generator meets it ([SchemaGuards]).
+ * type held so stops the generation where the generator meets it (`SchemaGuards`).
  */
 internal object PolymorphicTypes {
     private val NAMED_IDS = setOf(JsonTypeInfo.Id.NAME, JsonTypeInfo.Id.CLASS)

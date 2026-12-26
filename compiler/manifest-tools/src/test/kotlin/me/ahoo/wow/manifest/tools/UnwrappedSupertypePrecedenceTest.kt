@@ -65,6 +65,13 @@ class UspSubFieldAndInterfaceDifferentPrefix(
     override val addr: UspAddr,
 ) : UspHasPrefixedAddr
 
+class UspSubFieldUnwrappedGetterDisabled(
+    val id: String,
+    @field:JsonUnwrapped
+    @get:JsonUnwrapped(enabled = false)
+    val addr: UspAddr,
+)
+
 /**
  * Verifies superclass-vs-interface and field-vs-interface-getter precedence for `@JsonUnwrapped` against what
  * `StateJson` writes (#8862).
@@ -108,7 +115,18 @@ class UnwrappedSupertypePrecedenceTest {
                 .complete(stateFragment(UspSubFieldAndInterfaceDifferentPrefix::class.java))
         }.message.orEmpty().assert().contains("home_*_v1", "field_*")
 
-        val sample = UspSubFieldAndInterfaceDifferentPrefix("s-5", UspAddr("B"))
+        val diff = assertResponseMatchesStateJson(UspSubFieldAndInterfaceDifferentPrefix("s-5", UspAddr("B")))
+        (diff["allOf"] as List<*>).assert().hasSize(1)
+    }
+
+    @Test
+    fun `field JsonUnwrapped overridden by disabled getter stays nested as StateJson writes`() {
+        val def = assertResponseMatchesStateJson(UspSubFieldUnwrappedGetterDisabled("s-6", UspAddr("C")))
+        def["allOf"].assert().isNull()
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun assertResponseMatchesStateJson(sample: Any): Map<String, Any?> {
         val tree = StateJson.mapper.valueToTree<ObjectNode>(sample)
         val responseFragment = Manifest(
             contexts = listOf(
@@ -116,22 +134,22 @@ class UnwrappedSupertypePrecedenceTest {
                     "shop",
                     routes = listOf(
                         ServiceRouteManifest(
-                            name = "diff",
-                            route = RouteManifest("GET", "/diff"),
+                            name = "resp",
+                            route = RouteManifest("GET", "/resp"),
                             response = Manifest.refSchema(sample.javaClass.name),
                         ),
                     ),
                 ),
             ),
         )
-        val diff = defOf(
+        val def = defOf(
             SchemaIntrospector(javaClass.classLoader, models = WrittenModels()).complete(responseFragment),
             sample.javaClass,
         )
-        (diff["allOf"] as List<*>).assert().hasSize(1)
-        val props = (diff["properties"] as Map<String, Any?>).keys +
-            (diff["allOf"] as List<Map<String, Any?>>)
+        val props = (def["properties"] as Map<String, Any?>).keys +
+            (def["allOf"] as? List<Map<String, Any?>>).orEmpty()
                 .flatMap { (it["properties"] as? Map<String, Any?>).orEmpty().keys }
-        props.assert().isEqualTo(tree.propertyNames().toSet())
+        props.assert().describedAs(sample.javaClass.simpleName).isEqualTo(tree.propertyNames().toSet())
+        return def
     }
 }
