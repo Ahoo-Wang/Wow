@@ -40,7 +40,7 @@ object PeerSources {
             contract.contexts.flatMap { context ->
                 context.aggregates.flatMap { aggregate ->
                     aggregate.events.mapNotNull { event ->
-                        schemaClassName(event.schema, contract.defs)?.let { binary ->
+                        contract.schemas.classNameAt(event.schema)?.let { binary ->
                             binary to "${context.name}.${aggregate.name}"
                         }
                     }
@@ -50,7 +50,7 @@ object PeerSources {
         val problems = mutableListOf<String>()
         val contexts = manifest.contexts.map { context ->
             val subscriptions = context.subscriptions.map { subscription ->
-                resolved(context.name, subscription, manifest.defs, owners, problems, locate)
+                resolved(context.name, subscription, manifest.schemas, owners, problems, locate)
             }
             context.copyWith(subscriptions = subscriptions)
         }
@@ -75,7 +75,7 @@ object PeerSources {
     private fun resolved(
         context: String,
         subscription: SubscriptionManifest,
-        defs: Map<String, Any?>,
+        schemas: Schemas,
         owners: Map<String, List<String>>,
         problems: MutableList<String>,
         locate: (String) -> String?,
@@ -84,7 +84,7 @@ object PeerSources {
         if (source.eventSchemas.isEmpty()) return subscription
         val where = "subscription $context/${subscription.name}"
         val aggregates = source.eventSchemas.map { schema ->
-            val binary = schemaClassName(schema, defs)
+            val binary = schemas.classNameAt(schema)
             if (binary == null) {
                 problems += "$where takes ${Manifest.schemaKey(schema)}, whose schema carries no $CLASS_KEYWORD"
                 return@map null

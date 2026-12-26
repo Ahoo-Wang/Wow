@@ -45,7 +45,7 @@ class CommandReferences(manifests: List<Manifest>, systemCommands: Map<String, S
             manifest.contexts.flatMap { context ->
                 context.aggregates.flatMap { aggregate ->
                     aggregate.commands.filterNot { it.mounted || it.system }.mapNotNull { command ->
-                        schemaClassName(command.schema, manifest.defs)?.let { binary ->
+                        manifest.schemas.classNameAt(command.schema)?.let { binary ->
                             binary to "${context.name}.${aggregate.name}.${command.name}"
                         }
                     }
@@ -56,24 +56,32 @@ class CommandReferences(manifests: List<Manifest>, systemCommands: Map<String, S
         namesByClass = systemCommands + decided.filterValues { it.size == 1 }.mapValues { it.value.single() }
         classesByRef = HashMap<String, String>().also { map ->
             manifests.forEach { manifest ->
-                manifest.defs.forEach { (key, _) ->
-                    classNameOf(key, manifest.defs)?.let { map.putIfAbsent(Manifest.schemaRef(key), it) }
+                val schemas = manifest.schemas
+                schemas.keys.forEach { key ->
+                    schemas.classNameOf(key)?.let { map.putIfAbsent(Manifest.schemaRef(key), it) }
                 }
             }
         }
     }
 
     /**
-     * The wire name of the command [reference] names, reading `x-wow-class` from [defs] when given (else from the
-     * Manifests this instance was built from); null for a schema reference that names no one command.
+     * The wire name of the command [reference] names, reading `x-wow-class` from [schemas] (else from the Manifests
+     * this instance was built from); null for a schema reference that names no one command.
      */
-    fun wireNameOf(reference: String, defs: Map<String, Any?> = emptyMap()): String? {
+    fun wireNameOf(reference: String, schemas: Schemas): String? {
         if (!Manifest.isSchemaRef(reference)) return reference
         val key = Manifest.schemaKey(reference)
         if (key in systemNames) return key
-        val binary = classNameOf(key, defs) ?: classesByRef[reference] ?: return null
+        val binary = schemas.classNameOf(key) ?: classesByRef[reference] ?: return null
         return namesByClass[binary]
     }
+
+    /**
+     * The wire name of the command [reference] names, reading `x-wow-class` from [defs] when given (else from the
+     * Manifests this instance was built from); null for a schema reference that names no one command.
+     */
+    fun wireNameOf(reference: String, defs: Map<String, Any?> = emptyMap()): String? =
+        wireNameOf(reference, if (defs.isEmpty()) EmptySchemas else Schemas(defs))
 
     /**
      * [manifest] with every command its subscriptions, schedules and commands' [CommandManifest.transformsTo] refer to
@@ -94,7 +102,7 @@ class CommandReferences(manifests: List<Manifest>, systemCommands: Map<String, S
                 }
         }
         val rewritten = references.filter(Manifest::isSchemaRef).distinct()
-            .mapNotNull { ref -> wireNameOf(ref, manifest.defs)?.let { ref to it } }.toMap()
+            .mapNotNull { ref -> wireNameOf(ref, manifest.schemas)?.let { ref to it } }.toMap()
         if (rewritten.isEmpty()) {
             return manifest
         }

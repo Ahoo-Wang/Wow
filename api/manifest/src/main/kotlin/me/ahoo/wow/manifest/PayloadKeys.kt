@@ -37,16 +37,16 @@ internal object PayloadKeys {
 
     /** The definition of a state, a command or an event: its [key] in [manifest], and its class [type]. */
     private class Entry(val key: String, val type: String, val manifest: Manifest) {
-        /** Whether the definition [other] of [defs] describes the class as this one does. */
-        fun saysTheSame(other: String, defs: Map<String, Any?>): Boolean =
-            SchemaEquivalence.equivalent(manifest.defs[key], manifest.defs, defs[other], defs)
+        /** Whether the definition [other] of [schemas] describes the class as this one does. */
+        fun saysTheSame(other: String, schemas: Schemas): Boolean =
+            SchemaEquivalence.equivalent(manifest.defs[key], manifest.defs, schemas.defs[other], schemas.defs)
     }
 
     private fun entriesOf(context: ContextManifest, manifest: Manifest): List<Entry> =
         context.aggregates.flatMap { aggregate ->
             listOf(aggregate.state.schema) + aggregate.domainCommands.map { it.schema } + aggregate.events.map { it.schema }
         }.distinct().mapNotNull { ref ->
-            schemaClassName(ref, manifest.defs)?.let { Entry(Manifest.schemaKey(ref), it, manifest) }
+            manifest.schemas.classNameAt(ref)?.let { Entry(Manifest.schemaKey(ref), it, manifest) }
         }
 
     /** The one entry of each class of [entries] that has one, by the class. */
@@ -55,15 +55,16 @@ internal object PayloadKeys {
 
     private fun aligned(fragment: ManifestFragment, entries: Map<String, Map<String, Entry>>): ManifestFragment {
         val manifest = fragment.manifest
+        val schemas = manifest.schemas
         val contexts = manifest.contexts.mapTo(HashSet()) { it.name }
-        val held = manifest.defs.keys.mapNotNull { key ->
-            val type = classNameOf(key, manifest.defs) ?: return@mapNotNull null
+        val held = schemas.keys.mapNotNull { key ->
+            val type = schemas.classNameOf(key) ?: return@mapNotNull null
             val entry = key.substringBefore('.').takeIf(contexts::contains)?.let(entries::get)?.get(type)
-            entry?.takeIf { it.key !in manifest.defs && it.saysTheSame(key, manifest.defs) }?.let { key to it.key }
+            entry?.takeIf { it.key !in schemas && it.saysTheSame(key, schemas) }?.let { key to it.key }
         }.toMap()
         if (held.isEmpty()) return fragment
         // A parameterized class's key names its arguments by theirs: `shop.Page(shop.CartState)`.
-        val keys = held + manifest.defs.keys.filter { '(' in it }.associateWith { key ->
+        val keys = held + schemas.keys.filter { '(' in it }.associateWith { key ->
             NAME.replace(key) { name -> held[name.value] ?: name.value }
         }
         return ManifestFragment(
