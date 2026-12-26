@@ -23,11 +23,11 @@ Wow 的 JSON 悄悄略去类里没有的名字；旧节点读有些类时，也�
 
 ### Jackson 会略过的名字，事件与命令的类带着就不能构建
 
-Manifest 说读得到、Jackson 或它的某个版本却略过的名字有三种：`@JsonIncludeProperties` 没列上的旧名，这种列表下的映射与 any-setter 收的名字，record 里另有一个忽略掉的同名属性的旧名。日志与定时在这些名下存的值会悄悄丢掉，从类的改动里也看不出来，所以构建时就停下。命令不论定时与否都查：构建时看不见它从前是否被定时。
+Manifest 说读得到、Jackson 或它的某个版本却略过或重放覆写的名字都在构建时停下：`@JsonIncludeProperties`（含映射类及展开成员外）漏列的旧名或展开成员名、这种列表下的映射与 any-setter，record 里忽略的同名旧名，any-setter 旁未列入 `@JsonIgnoreProperties` 的忽略属性，以及类写出却不读的旧名。日志与定时在这些名下存的值会悄悄丢掉或改写，从改动看不出来，所以构建时停下；命令不论定时与否都查。
 
-- 没取：用一个关键字把它们写进 Manifest，改动时才拒绝。多一个关键字，只换 Jackson 不动类照样悄悄丢值；构建时拒绝拦不到人，真实服务里一处都没有（对照：`@AggregateRoot` 在 286 个文件里）
-- 守住：`EventReadsTest` `ScheduledCommandReadsTest`
-- 来历：#10338
+- 没取：用关键字写进 Manifest，改动时才拒绝。换 Jackson 不动类照样丢值；构建时拒绝拦不到人，真实服务零处（对照：`@AggregateRoot` 在 286 个文件里）
+- 守住：`EventReadsTest` `PassedOverNamesTest` `ScheduledCommandReadsTest`
+- 来历：#10338、#11000
 
 ### 升级函数可以写在事件类上，随 api 到消费方
 

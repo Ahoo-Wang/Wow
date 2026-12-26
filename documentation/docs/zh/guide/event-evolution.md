@@ -37,7 +37,7 @@ CI 校验的兼容、破坏与不可读变更完整清单，见[兼容性规则�
 直接删除或原地重命名已存储字段会在重放时静默丢数据，`checkWowManifest` 在任何版本都会拒绝。若希望保持在同一修订版，必须显式声明：
 
 - **放弃字段：** 在类上标注 `@JsonIgnoreProperties("note")`（若改为计算属性，加 `allowGetters = true`）。`ignoreUnknown = true` 未点名字段，不能替代。
-- **重命名字段（同类型、普通类）：** 在新属性上标注 `@JsonAlias("note")`（若保留旧 getter 给内部调用，标 `@get:JsonIgnore`）。
+- **重命名字段（同类型、普通类）：** 在新属性上标注 `@JsonAlias("note")`（若保留旧名的 getter 给内部调用，须标 `@get:JsonIgnore`；但 Java record 与含 `@JsonAnySetter` 的类上被忽略的属性会遮蔽该名称，须直接删去该 getter）。
 
 一旦声明，被放弃的名称不得复用，别名在该修订版内不得撤回或挪动；后续如需再改请升 `@Revision` + `@Upgrade`。完整的 Jackson 扫描与墓碑规则见[Schema 与序列化参考](../reference/schema-and-serialization)和[兼容性规则参考](../reference/compatibility-rules)。
 

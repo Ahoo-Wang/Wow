@@ -66,9 +66,9 @@ outline: deep
 在相同 `@Revision` 下，Wow 的 JSON 会静默忽略类里不存在的字段，因此直接删除或重命名已存字段属于**不可读**。仅允许通过以下两种显式标注在同修订号下处理（事件本身或其嵌套值类均适用）：
 
 - **放弃字段**：在类上标注 `@JsonIgnoreProperties("note")`（若保留为计算属性，则写 `allowGetters = true`）。`ignoreUnknown = true` 未指名字段，不满足要求。放弃后该字段名在本修订号内不可再复用。（放弃名称只对存储的事件和持有它的定时器有效：若命令共用该值类，调用方继续传该字段仍会以 `unknown-property` 被拒绝。）
-- **重命名字段**：在普通 Jackson 类的新属性（类型必须完全一致）上标注 `@JsonAlias("note")`（保留旧 getter 供内部调用时标 `@get:JsonIgnore`）。设定后在本修订号内不可移除、移动、回退或二次重命名。
+- **重命名字段**：在普通 Jackson 类的新属性（类型必须完全一致）上标注 `@JsonAlias("note")`（保留旧名的 getter 供内部调用时须标 `@get:JsonIgnore`，但 Java record 与含 `@JsonAnySetter` 的类上须直接删去）。设定后在本修订号内不可移除、移动、回退或二次重命名。
 
-事件或命令（无论是否定时）里 Manifest 说会读取的名称，若 Jackson 或它的某个版本会略过（如 `@JsonIncludeProperties` 漏列旧名、在 Map 或 `@JsonAnySetter` 类上使用 `@JsonIncludeProperties`，或 `@JsonIgnore` getter 遮蔽旧名），构建将直接报错。将 Map/开放对象改为封闭类，或将 `@JsonAnySetter` 属性改为未放弃的计算属性，必须提升 `@Revision`。
+事件或命令（无论是否定时）里 Manifest 说会读取的名称，若 Jackson 或它的某个版本会略过或重放时覆写（如 `@JsonIncludeProperties` 漏列旧名或 `@JsonUnwrapped` 成员的名称、在 Map 属性/类或 `@JsonAnySetter` 类上使用 `@JsonIncludeProperties`、record 上 `@JsonIgnore` getter 遮蔽旧名、`@JsonAnySetter` 旁未列入 `@JsonIgnoreProperties` 的被忽略属性，或类自己写出却不读的旧名），构建将直接报错。将 Map/开放对象改为封闭类，或将 `@JsonAnySetter` 属性改为未放弃的计算属性，必须提升 `@Revision`。
 
 ### 滚动升级期间新增事件字段 {#adding-fields-during-rolling-upgrades}
 

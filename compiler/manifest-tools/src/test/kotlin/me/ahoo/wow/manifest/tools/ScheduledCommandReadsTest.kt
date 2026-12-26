@@ -32,10 +32,12 @@ import me.ahoo.wow.manifest.tools.EventReadsTest.CountedGiven
 import me.ahoo.wow.manifest.tools.EventReadsTest.Given
 import me.ahoo.wow.manifest.tools.EventReadsTest.GivenAlias
 import me.ahoo.wow.manifest.tools.EventReadsTest.GivenRemark
+import me.ahoo.wow.manifest.tools.EventReadsTest.HeldListedMap
 import me.ahoo.wow.manifest.tools.EventReadsTest.HeldNote
 import me.ahoo.wow.manifest.tools.EventReadsTest.HeldOpenListed
 import me.ahoo.wow.manifest.tools.EventReadsTest.HeldRemark
 import me.ahoo.wow.manifest.tools.EventReadsTest.HeldSame
+import me.ahoo.wow.manifest.tools.EventReadsTest.HeldUnwrappedMissingAlias
 import me.ahoo.wow.manifest.tools.EventReadsTest.Holding
 import me.ahoo.wow.manifest.tools.EventReadsTest.HoldingGiven
 import me.ahoo.wow.manifest.tools.EventReadsTest.HoldingLess
@@ -52,6 +54,7 @@ import me.ahoo.wow.manifest.tools.EventReadsTest.NoteOfRemark
 import me.ahoo.wow.manifest.tools.EventReadsTest.Open
 import me.ahoo.wow.manifest.tools.EventReadsTest.OpenCounted
 import me.ahoo.wow.manifest.tools.EventReadsTest.OpenCountedGiven
+import me.ahoo.wow.manifest.tools.EventReadsTest.OpenHidden
 import me.ahoo.wow.manifest.tools.EventReadsTest.OpenListed
 import me.ahoo.wow.manifest.tools.EventReadsTest.Paid
 import me.ahoo.wow.manifest.tools.EventReadsTest.PaidGiven
@@ -167,9 +170,8 @@ class ScheduledCommandReadsTest {
         // On a name stored beside it, or two names on one property.
         row<Pair, RemarkOfNote>(".note"),
         row<Pair, PairOfOne>(".note", ".remark"),
-        // On a name given up or computed.
+        // On a name given up.
         row<Note, GivenAlias>(".note"),
-        row<Note, CountedAlias>(".note"),
         // Of another type.
         row<Note, RemarkOfNumber>(".note"),
         row<HeldNote, HeldRemark>(".pair", ".two.note"),
@@ -309,6 +311,7 @@ class ScheduledCommandReadsTest {
     fun `a name that the Manifest says is read and Jackson passes over should stop the build`(): List<DynamicTest> {
         val leftOut = "which an @JsonIncludeProperties list leaves out: name it there"
         val alone = "which gets no name but those of an @JsonIncludeProperties list: drop the list"
+        val outer = EventReadsTest::class.java.name
         return listOf(
             Triple(IncludedAlias::class.java, "'note' of ", "IncludedAlias.remark, $leftOut"),
             Triple(IncludedLater::class.java, "'note' of ", "IncludedLater.remark, $leftOut"),
@@ -321,8 +324,21 @@ class ScheduledCommandReadsTest {
             Triple(OpenListed::class.java, "the any-setter of ", "OpenListed, $alone"),
             Triple(HeldOpenListed::class.java, "the any-setter of ", "Open, $alone"),
             Triple(TagsListed::class.java, "the map ", "TagsListed.tags, $alone"),
+            Triple(HeldListedMap::class.java, "the map ", "ListedMap, $alone"),
+            Triple(HeldUnwrappedMissingAlias::class.java, "'state' of ", "StatusAlias.status, $leftOut"),
+            Triple(
+                OpenHidden::class.java,
+                "'note' of ",
+                "OpenHidden, which the class ignores beside its any-setter without naming in @JsonIgnoreProperties: " +
+                    "drop it or name it in @JsonIgnoreProperties",
+            ),
+            Triple(
+                CountedAlias::class.java,
+                "'note' of ",
+                "CountedAlias.remark, which $outer\$CountedAlias also writes and does not read: " +
+                    "mark its getter @get:JsonIgnore or drop it",
+            ),
         ).flatMap { (type, name, told) ->
-            val outer = EventReadsTest::class.java.name
             listOf(Held.SCHEDULED, Held.NEVER).map { held ->
                 dynamicTest("${type.simpleName}, $held") {
                     assertThrows<IllegalStateException> { held.built(type) }.message.assert()

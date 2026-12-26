@@ -82,6 +82,9 @@ class EventReadsTest {
     }
 
     @JvmRecord
+    data class RecordOfNote(val sku: String, @JsonAlias("note") val remark: String = "")
+
+    @JvmRecord
     data class RecordOfNoteHidden(val sku: String, @JsonAlias("note") val remark: String = "") {
         @JsonIgnore
         fun getNote() = remark
@@ -202,7 +205,6 @@ class EventReadsTest {
     @JsonIgnoreProperties("extra")
     data class NoteGiven(val sku: String, val note: String = "")
     data class HeldGiven(@JsonAlias("pair") val two: NoteGiven? = null)
-    data class HeldCounted(val sku: String = "", @JsonAlias("pair") val two: CountedAlias? = null)
     data class HeldGrown(@JsonAlias("pair") val two: Pair? = null)
     data class HeldListed(@JsonAlias("pair") val two: ListedNote? = null)
     data class HeldWide(@JsonAlias("pair") val two: WideOfNote? = null)
@@ -460,6 +462,90 @@ class EventReadsTest {
     data class HeldOpenListed(@field:JsonIncludeProperties("sku", "more") val held: Open)
     data class TagsListed(@field:JsonIncludeProperties("a") val tags: List<Map<String, String>>)
 
+    @JsonIncludeProperties("a")
+    class ListedMap : LinkedHashMap<String, String>()
+
+    class PlainMap : LinkedHashMap<String, String>()
+
+    data class HeldListedMap(val tags: ListedMap = ListedMap())
+    data class HeldListedMaps(val tags: List<ListedMap> = emptyList())
+    data class HeldPlainMap(val tags: PlainMap = PlainMap())
+
+    data class StatusAlias(@JsonAlias("state") val status: String = "")
+    data class UnwrappedStatus(val sku: String, @get:JsonUnwrapped val pay: StatusAlias)
+    data class HeldUnwrappedMissingAlias(
+        @field:JsonIncludeProperties("sku", "pay", "status") val h: UnwrappedStatus,
+    )
+
+    data class HeldUnwrappedMissingName(
+        @field:JsonIncludeProperties("sku", "pay") val h: UnwrappedStatus,
+    )
+
+    @JsonIncludeProperties("sku", "pay", "status")
+    data class UnwrappedListedMissingAlias(val sku: String, @get:JsonUnwrapped val pay: StatusAlias)
+
+    @JsonIncludeProperties("sku", "pay")
+    data class UnwrappedListedMissingName(val sku: String, @get:JsonUnwrapped val pay: StatusAlias)
+
+    @JsonIncludeProperties("sku", "pay", "status", "state")
+    data class UnwrappedListedAll(val sku: String, @get:JsonUnwrapped val pay: StatusAlias)
+
+    data class OpenHidden(
+        val sku: String,
+        @get:JsonAnyGetter @param:JsonAnySetter val more: Map<String, Any?> = emptyMap(),
+    ) {
+        @get:JsonIgnore
+        val note: Int get() = 5
+    }
+
+    data class OpenHiddenField(
+        val sku: String,
+        @get:JsonAnyGetter @param:JsonAnySetter val more: Map<String, Any?> = emptyMap(),
+    ) {
+        @field:JsonIgnore
+        val note: Int = 5
+    }
+
+    data class OpenAliasHidden(
+        val sku: String,
+        @JsonAlias("note") val remark: String = "",
+        @get:JsonAnyGetter @param:JsonAnySetter val more: Map<String, Any?> = emptyMap(),
+    ) {
+        @get:JsonIgnore
+        val note: String get() = remark
+    }
+
+    @JsonIgnoreProperties("note")
+    data class OpenHiddenGiven(
+        val sku: String,
+        @get:JsonAnyGetter @param:JsonAnySetter val more: Map<String, Any?> = emptyMap(),
+    ) {
+        @get:JsonIgnore
+        val note: Int get() = 5
+    }
+
+    data class OpenRemarkOfNote(
+        val sku: String,
+        @JsonAlias("note") val remark: String = "",
+        @get:JsonAnyGetter @param:JsonAnySetter val more: Map<String, Any?> = emptyMap(),
+    )
+
+    data class OpenCountedAlias(
+        val sku: String,
+        @JsonAlias("note") val remark: String = "",
+        @get:JsonAnyGetter @param:JsonAnySetter val more: Map<String, Any?> = emptyMap(),
+    ) {
+        val note: String get() = remark
+    }
+
+    data class OpenDottedAlias(
+        val sku: String,
+        @JsonAlias("a.b") val remark: String = "",
+        @get:JsonAnyGetter @param:JsonAnySetter val more: Map<String, Any?> = emptyMap(),
+    )
+
+    data class ClosedDottedAlias(val sku: String, @JsonAlias("a.b") val remark: String = "")
+
     data class OpenAlias(
         @JsonAlias("label") val sku: String,
         @get:JsonAnyGetter @param:JsonAnySetter val more: Map<String, Any?> = emptyMap(),
@@ -611,11 +697,7 @@ class EventReadsTest {
         row<Order, OrderAlias>(".status"),
         // On a name given up, computed or passed over.
         row<Note, GivenAlias>(".note"),
-        row<Note, CountedAlias>(".note"),
-        row<Note, InheritedAlias>(".note"),
         row<Note, IncludedNote>(".note", ".remark"),
-        row<Remark, CountedAlias>(".note"),
-        row<Assigned, AssignedAlias>(".note"),
         row<Counted, RemarkOfNote>(".note"),
         // Of another type.
         row<Note, RemarkOfNumber>(".note"),
@@ -703,7 +785,12 @@ class EventReadsTest {
     fun `a name that the Manifest says is read and Jackson passes over should stop the build`(): List<DynamicTest> {
         val leftOut = "which an @JsonIncludeProperties list leaves out: name it there"
         val alone = "which gets no name but those of an @JsonIncludeProperties list: drop the list"
-        return listOf(
+        val hidden = "which the class ignores beside its any-setter without naming in @JsonIgnoreProperties: " +
+            "drop it or name it in @JsonIgnoreProperties"
+        val outer = EventReadsTest::class.java.name
+        fun written(owner: String, prop: String, fix: String = "mark its getter @get:JsonIgnore or drop it") =
+            "$owner.$prop, which $outer$$owner also writes and does not read: $fix"
+        val rows = listOf(
             Triple(IncludedAlias::class.java, "'note' of ", "IncludedAlias.remark, $leftOut"),
             Triple(IncludedLater::class.java, "'note' of ", "IncludedLater.remark, $leftOut"),
             Triple(RemarkListed::class.java, "'note' of ", "RemarkOfNote.remark, $leftOut"),
@@ -716,13 +803,49 @@ class EventReadsTest {
             Triple(OpenListed::class.java, "the any-setter of ", "OpenListed, $alone"),
             Triple(HeldOpenListed::class.java, "the any-setter of ", "Open, $alone"),
             Triple(TagsListed::class.java, "the map ", "TagsListed.tags, $alone"),
-        ).map { (type, name, told) ->
+            Triple(HeldListedMap::class.java, "the map ", "ListedMap, $alone"),
+            Triple(HeldListedMaps::class.java, "the map ", "ListedMap, $alone"),
+            Triple(HeldUnwrappedMissingAlias::class.java, "'state' of ", "StatusAlias.status, $leftOut"),
+            Triple(UnwrappedListedMissingAlias::class.java, "'state' of ", "StatusAlias.status, $leftOut"),
+            Triple(OpenHidden::class.java, "'note' of ", "OpenHidden, $hidden"),
+            Triple(OpenHiddenField::class.java, "'note' of ", "OpenHiddenField, $hidden"),
+            Triple(OpenAliasHidden::class.java, "'note' of ", "OpenAliasHidden, $hidden"),
+            Triple(CountedAlias::class.java, "'note' of ", written("CountedAlias", "remark")),
+            Triple(InheritedAlias::class.java, "'note' of ", written("InheritedAlias", "remark")),
+            Triple(AssignedAlias::class.java, "'note' of ", written("AssignedAlias", "text")),
+            Triple(
+                RecordOfNoteCounted::class.java,
+                "'note' of ",
+                written("RecordOfNoteCounted", "remark", "drop that getter"),
+            ),
+            Triple(
+                OpenCountedAlias::class.java,
+                "'note' of ",
+                written("OpenCountedAlias", "remark", "drop that getter"),
+            ),
+        )
+        return rows.map { (type, name, told) ->
             dynamicTest(type.simpleName) {
-                val outer = EventReadsTest::class.java.name
                 assertThrows<IllegalStateException> { completed(type) }.message.assert()
                     .contains("shop.plan event Noted (${type.name}): $name$outer$$told.")
             }
+        } + listOf(HeldUnwrappedMissingName::class.java, UnwrappedListedMissingName::class.java).map { type ->
+            dynamicTest(type.simpleName) {
+                assertThrows<IllegalStateException> { completed(type) }.message.assert()
+                    .contains("shop.plan event Noted (${type.name}): 'status' of $outer\$StatusAlias.status, $leftOut")
+                    .contains("shop.plan event Noted (${type.name}): 'state' of $outer\$StatusAlias.status, $leftOut")
+            }
         }
+    }
+
+    @Test
+    fun `an unwrapped member whose names are all listed builds and reads both names`() {
+        completed(UnwrappedListedAll::class.java)
+        completed(HeldPlainMap::class.java)
+        StateJson.mapper.readValue("""{"sku":"s","status":"ok"}""", UnwrappedListedAll::class.java).assert()
+            .isEqualTo(UnwrappedListedAll("s", StatusAlias("ok")))
+        StateJson.mapper.readValue("""{"sku":"s","state":"ok"}""", UnwrappedListedAll::class.java).assert()
+            .isEqualTo(UnwrappedListedAll("s", StatusAlias("ok")))
     }
 
     @TestFactory
@@ -809,7 +932,7 @@ class EventReadsTest {
         UnnamedAt::class.java to emptyMap(),
         Listed::class.java to mapOf(READER to "partial"),
         IncludedNote::class.java to mapOf(ALIAS to mapOf("remark" to listOf("note")), READER to "partial"),
-        RecordOfNoteCounted::class.java to mapOf(ALIAS to mapOf("remark" to listOf("note"))),
+        RecordOfNote::class.java to mapOf(ALIAS to mapOf("remark" to listOf("note"))),
         GivenAliasDerived::class.java to
             mapOf(GIVEN_UP to listOf("note"), ALIAS to mapOf("remark" to listOf("note"))),
         ComputedOfNote::class.java to emptyMap(),
@@ -851,9 +974,6 @@ class EventReadsTest {
     @TestFactory
     fun `a field the baseline recorded before should be given up too`(): List<DynamicTest> {
         val text = mapOf("type" to "string")
-        val counted = lost("sku", "remark").let { was ->
-            was + ("properties" to was["properties"] as Map<*, *> + ("note" to text + ("readOnly" to true)))
-        }
         return listOf(
             Triple(row<Bare, Bare>(".note"), "note", text),
             Triple(row<Bare, Given>(), "note", text),
@@ -903,19 +1023,21 @@ class EventReadsTest {
             Triple(row<HeldGrown, HeldGrown>(), "pair", lost("sku", "note")),
             Triple(row<HeldListed, HeldListed>(), "pair", lost("sku")),
             Triple(row<HeldWide, HeldWide>(), "pair", lost("sku", "note", of = INT32)),
-            // An earlier baseline does not say its aliases: the property that has it already is compared itself.
-            Triple(row<HeldCounted, HeldCounted>(), "pair", counted),
-            Triple(row<Bare, HeldCounted>(".two.note"), "pair", counted),
             // Of a type within itself, a name is asked for where the type is first.
             Triple(row<Noded, NodedGiven>(), "node.child.note", text),
             Triple(row<NodedGiven, NodedGiven>(), "node.child.child.child.note", text),
             Triple(row<NodedLess, NodedLess>(".node.note"), "node.child.child.child.note", text),
             Triple(row<Noded, Noded>(".node.child.note"), "node.child.child.note", mapOf("type" to "integer")),
-            // An any-setter reads each name still.
+            // An any-setter reads each name still, unless its class computes it or reads it as a former name.
             Triple(row<Open, Open>(), "note", text),
             Triple(row<Bare, Open>(), "note", text),
             Triple(row<OpenCounted, OpenCounted>(".note"), "note", text),
             Triple(row<OpenCountedGiven, OpenCountedGiven>(), "note", text),
+            Triple(row<Remark, OpenRemarkOfNote>(".note"), "note", text),
+            Triple(row<Remark, OpenDottedAlias>(".a.b"), "a.b", text),
+            Triple(row<Remark, ClosedDottedAlias>(".a.b"), "a.b", text),
+            Triple(row<OpenRemarkOfNote, OpenRemarkOfNote>(), "note", text),
+            Triple(row<OpenHiddenGiven, OpenHiddenGiven>(), "note", text),
             Triple(row<Appended, Appended>(".note"), "note", text),
             // A name with a dot is no field of the string before it.
             Triple(row<Note, Note>(".note.by"), "note.by", text),
@@ -1018,11 +1140,10 @@ class EventReadsTest {
     fun `an unchanged class should pass over a baseline that does not say how it is read`(
         @TempDir directory: File,
     ): List<DynamicTest> = listOf(
-        CountedAlias::class.java to null,
-        InheritedAlias::class.java to null,
-        AssignedAlias::class.java to null,
         IncludedNote::class.java to null,
+        UnwrappedListedAll::class.java to null,
         OpenAlias::class.java to null,
+        OpenRemarkOfNote::class.java to "note",
         Appended::class.java to null,
         OrderAlias::class.java to null,
         PrefixedAlias::class.java to null,
@@ -1030,7 +1151,6 @@ class EventReadsTest {
         GivenAlias::class.java to null,
         CountedGiven::class.java to null,
         RemarkOfNote::class.java to "note",
-        CountedAlias::class.java to "note",
         Given::class.java to "note",
         HeldGiven::class.java to "pair.extra",
         Own::class.java to null,
@@ -1055,7 +1175,6 @@ class EventReadsTest {
         row<Note, Bare>("note"),
         row<Pair, RemarkOfNote>("note"),
         row<Counted, RemarkOfNote>("note"),
-        row<Remark, CountedAlias>("note"),
         row<Holding, HoldingLess>("line.qty", "lines[].qty", "by{}.qty"),
     ).map { row ->
         dynamicTest("${row.before.simpleName} to ${row.after.simpleName}") {

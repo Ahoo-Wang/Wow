@@ -34,10 +34,11 @@ internal class LiveBody(schema: String, private val defs: Map<String, Any?>) {
     class Property(val schema: Any?, val at: String)
 
     /**
-     * An object of properties of the [names], reported [at]; of an [open] class, which reads any other name too, those it
-     * computes. No [names] for a place that nothing is asked of below: a computed property, which nothing reads; a value
-     * of any names, which reads them all; and a union whose type id cannot be told. [lone] is what names the one subtype
-     * of a type on its path, by the place of the type. [computed] are those of the names that its class computes.
+     * An object of properties of the [names], reported [at]; of an [open] class, which reads any other name too, those
+     * it computes and its former names. No [names] for a place that nothing is asked of below: a computed property,
+     * which nothing reads; a value of any names, which reads them all; and a union whose type id cannot be told. [lone]
+     * is what names the one subtype of a type on its path, by the place of the type. [computed] are those of the names
+     * that its class computes.
      */
     class Place(
         key: String,
@@ -132,11 +133,12 @@ internal class LiveBody(schema: String, private val defs: Map<String, Any?>) {
         val held = objectProperties(resolved, defs)
         val reads = JsonReading.reads(resolved, defs)
         val computes = held.keys - reads.map { it.second }.toSet()
+        val aliased = reads.filter { (name, property) -> name != property }.mapTo(LinkedHashSet()) { it.first }
         when {
             !told && holdsAnyObject(resolved, defs) -> place(key, at, null)
             isObject(resolved, defs) -> {
                 val open = JsonReading.readsAnyName(resolved, defs)
-                place(key, at, if (open) computes else held.keys, open, computes)
+                place(key, at, if (open) computes + aliased else held.keys + aliased, open, computes)
             }
         }
         computes.forEach { name ->
