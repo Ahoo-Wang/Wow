@@ -10,12 +10,12 @@
 - **事件正文的条件，比的是存下的样子**：事件读出来才逐级升级，存储拿来比较的还是旧的。所以抬过修订号的事件，它声明的正文字段都不能筛选（判空也算）、检索、排序与统计，问了就拒绝；修订号还是 1 的事件，同名的字段也一样。守 `EventsUpgradedBodyPathsTest`。
 - **存储只做四件事**：`stream`、`page`、`count`、`aggregate`，并如实说自己会什么。核心把其余形状化成这四种；有的存储不会按指标排序、`having` 或补空档，核心就取回全部分组自己算，分组数有上限；做不对的拒绝，例如 Elasticsearch 的索引装不下每个大整数，就不给它按值的算子。各存储要答得一样，由合同测试 `QueryBackendSpec` 守；做不到的，不论拒绝还是答得不同，逐条登记在该后端测试的 `semanticDivergences`，登记了却已经答对的也算失败。
 - **读哪里**：快照查询读聚合自己的快照存储，或在另一个存储里的副本；`events` 读日志，或 Elasticsearch 的 Sink 写的索引。日志上没点名聚合的条件多半要扫整个类型，可以设为拒绝（`wow.query.events.unpinned`）；ClickHouse 只供数据集。
-- **上限**：各入口有预算（`QueryBudget`），管条数、页深、过滤大小与耗时，进程内也有。计数与分页总数默认数到上限并标不精确。关闭昂贵算子时，`constraints` 标 `nor-refused`；无索引排序也算昂贵且存储标有 `sort.indexed: false` 时标 `sort-starts-indexed`（#10439）。固定维度统计用投影或数据集，不反复数快照表。
-- **服务端新加或放宽一条对查询的拒绝**，同一个 PR 里改 `typescript/wow-client/test/dsl/conformance/`；漏了新加的，没有测试会红。
-- **计数有缓存**：快照订阅的检查点没动就照用，所以别的节点刚写的，最多晚 30 秒才数到；分页的总数默认不走它，免得与同页的行对不上。
-- **一套 Kotlin 接口**：进程内与读别的服务都用 `QueryApi`，先说替哪个调用方读，看见的与公开端口一样。订阅与 Saga 的处理函数没有调用方，拿到的是 `SubscriptionQueries`：受信，只钉在那次提交的租户上。查询的写法与准入都是同一套；受信的读见[数据权限与敏感值](10-data-access.md)。
-- **系统键与游标位置校验**：数据集的 `tenant`/`owner`/`space`/`access.id` 作用域键仅接受非时间字符串或整数，整数系统过滤按规范 ASCII 整数文本（`0|-?[1-9][0-9]*`）匹配，非规范文本不命中任何行；游标解码按各排序键的 `CursorKey` 校验标量种类、数值位数与已证非空约束，失配位置一律拒绝为 `400 invalid-cursor`。
-- [准则](principles.md)第八条要求近似、截断与落后都判得出。描述符的 `analysis.rounding` 按字段与函数声明有限精度聚合（Elasticsearch 的 `double` 含小数与非 32 位整数、ClickHouse 的 `avg` 与浮点列、PostgreSQL 的浮点列、MongoDB 的 `decimal128` 34 位 `sum`/`avg`），`constraints` 声明 `overlong-keyword-skipped` 与 `computed-overflow-omitted`，浮点数据集列 `exactNumber` 为 `false`，共享契约双向守住声明与实测（#10333、#10354）。查询、描述符、304、SSE 与 `single` 404 均带 `Wow-Freshness`（`current`/`rebuilding`/`behind`/`unknown`），按 1 分钟滞后、停放、副本与 Elasticsearch 欠重写判定（#10343、#10373）。
+- **上限**：各入口有预算（`QueryBudget`），管条数、页深、过滤大小与耗时，进程内也有。计数与分页总数默认数到上限并标不精确。关昂贵算子时 `constraints` 标 `nor-refused`，无索引排序也算昂贵且存储标 `sort.indexed: false` 时标 `sort-starts-indexed`（#10439）。固定维度统计用投影或数据集，不反复数快照表。
+- **服务端新加或放宽查询拒绝**，同 PR 改 `typescript/wow-client/test/dsl/conformance/`；漏改无测试会红。
+- **计数有缓存**：快照检查点未动则复用（他节点新写最多晚 30 秒），ES 欠重写期间跳过缓存；分页总数默认不走。
+- **一套 Kotlin 接口**：进程内与跨服务都用 `QueryApi`，先明调用方，可见范围同公开端口。订阅与 Saga 用 `SubscriptionQueries`（受信、钉在本次租户）。查询写法与准入同一套，受信读见[数据权限与敏感值](10-data-access.md)。
+- **系统键与游标校验**：数据集 `tenant`/`owner`/`space`/`access.id` 仅接受非时间字符串或整数，整数过滤按规范 ASCII 整数匹配；游标按 `CursorKey` 校标量种类、位数与非空约束，失配拒为 `400 invalid-cursor`。
+- [准则](principles.md)第八条要求近似、截断与落后都判得出。`analysis.rounding` 按字段与函数声明有限精度聚合（ES `double`、ClickHouse `avg`/浮点列、PG 浮点列、Mongo `decimal128` 34 位 `sum`/`avg`），`constraints` 声明 `overlong-keyword-skipped` 与 `computed-overflow-omitted`，浮点数据集列 `exactNumber` 为 `false`，契约双向守住声明与实测（#10333、#10354）。查询、描述符、304、SSE 与 `single` 404 均带 `Wow-Freshness`（`current`/`rebuilding`/`behind`/`unknown`），按 1 分钟滞后、停放、副本与 ES 欠重写判定（#10343、#10373）。
 
 ### `events` 查询的一条记录是一次提交，不是一个事件
 
@@ -59,19 +59,11 @@
 
 ### 一个索引的重写只跑一个任务，节点靠 `_meta` 里的认领分工
 
-滚动发布时每个节点都加载新 schema，各跑一遍重写，限速就按节点数翻倍。所以欠的字段、这次管哪些（`covers`）与任务都记在索引的 `_meta`，谁都能跟踪和了结。启动前先写认领，等 2 秒还在才启动；三分钟没变的认领由别的节点接手，分页续跑的每分钟更新一次。`_meta` 只能整个替换，写入耽搁过久仍可能多跑一个任务：只费时，不丢数据。
+滚动发布时各节点加载新 schema 若各自重写，限速会按节点数翻倍。欠重写的字段、`covers` 与任务记在索引 `_meta`，谁都能跟踪和销账：启动前写认领等 2 秒，三分钟未续由别节点接手，分页每分钟续一次；`_meta` 整块替换可能偶发双任务（只费时）。欠账期间查询答 `rebuilding`（`validate`/`none` 至多每 10 秒读 `_meta`）；分页跳过不合映射文档后不销账并释放认领，本节点与跟单节点不再重跑、答 `behind`，待文档重写或重建后由后续节点销账。
 
-- 没取：各节点只记在内存里，重启就忘，也各跑各的；另建锁索引做比较写入，多一样要授权、要清理的东西
-- 守住：`ElasticsearchRewriteCoordinationTest` `ElasticsearchRewriteCoordinationIntegrationTest`
-- 来历：#8958、#10755
-
-### 分页跳过被拒文档时保留重写欠账，查询标为 `behind`
-
-欠重写的索引在任务完成前答 `rebuilding`（`ddl: auto` 加载 schema 后读内存，`validate`/`none` 观察 `_meta` 至多每 10 秒重读一次）。分页遇到不合映射的文档并跳过后，不销账、释放认领，本节点不再重跑而答 `behind`；待被拒文档重写或索引重建后，后续加载 schema 的节点重跑并销账。
-
-- 没取：跳过被拒文档后直接销账（仅留一条 ERROR 日志，程序与调用方无法识别索引长期缺文档）
-- 守住：`ElasticsearchMappingRewriteTest` `ElasticsearchRewritePagingTest`
-- 来历：#10373
+- 没取：仅放内存重启即忘；另建锁索引；跳过被拒文档后直接销账
+- 守住：`ElasticsearchRewriteCoordinationTest` `ElasticsearchMappingRewriteTest` `ElasticsearchRewritePagingTest`
+- 来历：#8958、#10755、#10373
 
 ### 查询给写入让路：超出上限先短排，再拒绝
 

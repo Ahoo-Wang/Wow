@@ -20,13 +20,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import me.ahoo.wow.api.read.FreshnessSignal
 import me.ahoo.wow.elasticsearch.ElasticsearchFailures
 import me.ahoo.wow.elasticsearch.awaitElasticsearch
-import me.ahoo.wow.spi.redacted
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -82,7 +79,7 @@ internal class ElasticsearchRewrites(
 ) {
     private val outcomes = ElasticsearchRewriteOutcomes(client)
     private val owed = ConcurrentHashMap<String, RewriteDebt>()
-    private val observed = ConcurrentHashMap<String, ObservedRewrite>()
+    private val observed = ObservedRewrites(records, scope, timeSource)
 
     /** Whether this node follows a rewrite [index] owes. */
     fun owes(index: String): Boolean = owed.containsKey(index)
@@ -96,7 +93,7 @@ internal class ElasticsearchRewrites(
     fun freshness(index: String): FreshnessSignal? {
         val debt = owed[index]
         if (debt != null) return if (debt.held) FreshnessSignal.HELD else FreshnessSignal.REBUILDING
-        return if (observed.containsKey(index)) FreshnessSignal.REBUILDING else null
+        return if (observed.contains(index)) FreshnessSignal.REBUILDING else null
     }
 
     /**
@@ -105,12 +102,7 @@ internal class ElasticsearchRewrites(
      * re-reads the mapping apart from queries at most once each [RewriteDebt.FOLLOW_INTERVAL].
      */
     fun observe(index: String, fields: List<String>) {
-        if (fields.isEmpty()) {
-            observed.remove(index)
-            return
-        }
-        if (owed.containsKey(index)) return
-        observed.putIfAbsent(index, ObservedRewrite(timeSource))
+        if (fields.isEmpty() || !owed.containsKey(index)) observed.observe(index, fields)
     }
 
     /**
@@ -188,63 +180,12 @@ internal class ElasticsearchRewrites(
     fun follow(index: String): Job? {
         val debt = owed[index]
         if (debt != null) return if (debt.hold()) launchLook(index, debt) else null
-        val observer = observed[index] ?: return null
-        return if (observer.hold()) launchObserve(index, observer) else null
+        return observed.follow(index)
     }
-
-    /** Launches a read-only mapping check for [observer], which the caller holds, and releases it once it ends. */
-    private fun launchObserve(index: String, observer: ObservedRewrite): Job =
-        launchHeld(observer::release) { checkObserved(index, observer) }
 
     /** Launches a look at [debt], which the caller holds, and releases it once the look ends. */
     private fun launchLook(index: String, debt: RewriteDebt): Job =
-        launchHeld(debt::release) { look(index, debt) }
-
-    /** Runs [block] on [scope] while releasing the caller's hold once on completion or cancellation. */
-    private fun launchHeld(release: () -> Unit, block: suspend () -> Unit): Job {
-        // Release inside finally so release happens-before Job.join() resumes; invokeOnCompletion covers
-        // an already-cancelled scope that never enters the body, guarded by compareAndSet so it can never
-        // release a later hold.
-        val released = AtomicBoolean(false)
-        val releaseOnce = {
-            if (released.compareAndSet(false, true)) release()
-        }
-        var launched = false
-        return try {
-            scope.launch {
-                try {
-                    block()
-                } finally {
-                    releaseOnce()
-                }
-            }.apply {
-                launched = true
-                invokeOnCompletion { releaseOnce() }
-            }
-        } finally {
-            if (!launched) releaseOnce()
-        }
-    }
-
-    @Suppress("TooGenericExceptionCaught")
-    private suspend fun checkObserved(index: String, observer: ObservedRewrite) {
-        try {
-            if (records.read(index) == null) {
-                observed.remove(index, observer)
-            } else {
-                observer.standBy()
-            }
-        } catch (failure: CancellationException) {
-            throw failure
-        } catch (failure: Exception) {
-            val wait = observer.backOff()
-            log.warn(failure.redacted()) {
-                "Elasticsearch index [$index]: reading the rewrite record of its mapping failed " +
-                    "(${failure.javaClass.simpleName}); queries keep reporting rebuilding, and the mapping is " +
-                    "read again in $wait."
-            }
-        }
-    }
+        launchHeld(scope, debt::release) { look(index, debt) }
 
     @Suppress("TooGenericExceptionCaught") // Whatever fails a look leaves the rewrite owed, for a later look.
     private suspend fun look(index: String, debt: RewriteDebt) {
@@ -303,11 +244,7 @@ internal class ElasticsearchRewrites(
         when {
             outcome is RewriteOutcome.Unclean -> retry(index, debt, task, outcome.why)
             outcome is RewriteOutcome.Running -> if (!named) publish(index, debt, task, debt.covers)
-            !named -> {
-                // It ended, and another node dealt with it: the record alone says what is next.
-                debt.forget()
-                proceed(index, debt, record)
-            }
+            !named -> afterPeerHandled(outcome, index, debt, record)
             outcome is RewriteOutcome.Refused -> {
                 log.warn {
                     "Elasticsearch index [$index]: the rewrite of its earlier documents for ${record.covers} " +
@@ -318,10 +255,33 @@ internal class ElasticsearchRewrites(
                 page(index, debt, record)
             }
             else -> {
+                refreshIndex(index)
                 log.info { "Elasticsearch index [$index] indexed its earlier documents again for ${record.covers}." }
                 settle(index, debt, record.covers)
             }
         }
+    }
+
+    /** Follows up after a task no longer named in [record] ended: avoids re-running a peer's refused paged pass (#10373). */
+    private suspend fun afterPeerHandled(
+        outcome: RewriteOutcome,
+        index: String,
+        debt: RewriteDebt,
+        record: RewriteMeta,
+    ) {
+        if (outcome is RewriteOutcome.Refused) {
+            if (record.claim == null && debt.covers.containsAll(record.fields)) {
+                debt.markHeld()
+                return
+            }
+            if (record.claim != null) {
+                debt.watchPeerPages(record.covers)
+                proceed(index, debt, record)
+                return
+            }
+        }
+        debt.forget()
+        proceed(index, debt, record)
     }
 
     @Suppress("TooGenericExceptionCaught") // Task-read 403 is distinguished from index-write 403 for operator guidance.
@@ -367,13 +327,17 @@ internal class ElasticsearchRewrites(
         }
     }
 
-    /** No task is known to run: takes the next run, unless another node has, or claims, it. */
+    /** No task is known to run: takes the next run, unless another node has, claims, or held it behind refusals. */
     private suspend fun proceed(index: String, debt: RewriteDebt, record: RewriteMeta) {
         if (record.task != null) return adopt(index, debt, record)
         val claim = record.claim
+        if (claim == null && debt.peerRefusedCovers.isNotEmpty() && debt.peerRefusedCovers.containsAll(record.fields)) {
+            debt.markHeld()
+            return
+        }
         // A claim of this node is one it could not act on: no node acts under it, so it is not waited for.
         if (claim != null && !debt.owns(claim)) {
-            val unchanged = debt.observe(claim)
+            val unchanged = debt.observe(claim, record.covers)
             if (unchanged < staleClaimTimeout) return
             log.warn {
                 "Elasticsearch index [$index]: the node that claimed the rewrite of its earlier documents for " +
@@ -403,7 +367,11 @@ internal class ElasticsearchRewrites(
         when {
             standing == null -> drop(index, debt)
             standing.task != null -> adopt(index, debt, standing)
-            theirs != null -> debt.observe(theirs)
+            theirs != null -> {
+                if (debt.refused) debt.watchPeerPages(standing.covers)
+                debt.observe(theirs, standing.covers)
+            }
+            debt.refused && judged.covers.containsAll(standing.fields) -> debt.markHeld()
             else -> debt.standBy()
         }
         return null
@@ -418,9 +386,7 @@ internal class ElasticsearchRewrites(
     private suspend fun start(index: String, debt: RewriteDebt, judged: RewriteMeta) {
         val covers = (claim(index, debt, judged) ?: return).covers
         val task = try {
-            val refresh = client.indices().refresh { it.index(index) }.awaitElasticsearch()
-            val failed = refresh.shards()?.failed()?.toInt() ?: 0
-            check(failed == 0) { "its refresh failed on $failed shard copies" }
+            refreshIndex(index)
             rewrite(index, covers)
         } catch (failure: CancellationException) {
             throw failure
@@ -434,6 +400,13 @@ internal class ElasticsearchRewrites(
         }
         debt.start(task, covers)
         publish(index, debt, task, covers)
+    }
+
+    /** Refreshes [index] and fails if any shard copy failed to refresh. */
+    private suspend fun refreshIndex(index: String) {
+        val refresh = client.indices().refresh { it.index(index) }.awaitElasticsearch()
+        val failed = refresh.shards()?.failed()?.toInt() ?: 0
+        check(failed == 0) { "its refresh failed on $failed shard copies" }
     }
 
     /**
@@ -506,6 +479,7 @@ internal class ElasticsearchRewrites(
             holdRefused(index, debt, covers)
             return
         }
+        refreshIndex(index)
         log.info {
             "Elasticsearch index [$index] indexed its earlier documents again for $covers in pages " +
                 "(${result.updated} updated)."

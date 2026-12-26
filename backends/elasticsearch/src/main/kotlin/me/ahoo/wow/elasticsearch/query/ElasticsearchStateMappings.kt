@@ -160,7 +160,9 @@ internal class ElasticsearchStateMappings(
         // An index that does not exist yet lacks nothing: it is created, then mapped by a later load.
         if (first.stored.provisional) return Settled(emptyList(), first)
         val last = when {
-            !create -> first.also { rewrites.observe(index, it.owed) }
+            !create -> first.also {
+                if (payloads.any { payload -> payload.rewrites }) rewrites.observe(index, it.stored.owedRewrites)
+            }
             first.missing.isEmpty() -> first.also { rewrites.resume(index, it.owed) }
             else -> map(index, first)
         }

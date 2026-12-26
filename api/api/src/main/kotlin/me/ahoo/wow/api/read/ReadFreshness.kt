@@ -21,9 +21,11 @@ import me.ahoo.wow.api.wire.WireNames
  *
  * - [CURRENT]: the projections or sinks feeding the read are caught up (within the node's lag window) and have no
  *   parked entries for the queried type.
- * - [REBUILDING]: the read model is being rebuilt, backfilled, or cold-starting before its warehouse table exists.
+ * - [REBUILDING]: the read model is being rebuilt, backfilled, cold-starting before its warehouse table exists, or
+ *   rewriting earlier Elasticsearch documents for a newly mapped field.
  * - [BEHIND]: the read is known to be missing committed data — a feeding subscription lags past the node's lag window,
- *   or an aggregate of the queried type is parked in a feeding subscription, backfill, or rewrite ledger.
+ *   an aggregate of the queried type is parked in a feeding subscription, backfill, or rewrite ledger, or an
+ *   Elasticsearch mapping rewrite skipped refused documents and stays owed.
  * - [UNKNOWN]: the node cannot tell whether the read is current — reads go to a replica, the read comes from an
  *   outside table or a sink this node does not run, or the freshness sampler has no fresh sample yet.
  *

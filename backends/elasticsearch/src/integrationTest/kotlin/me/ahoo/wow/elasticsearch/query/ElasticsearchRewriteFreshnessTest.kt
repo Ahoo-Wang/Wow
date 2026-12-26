@@ -84,7 +84,6 @@ class ElasticsearchRewriteFreshnessTest {
         val index = ElasticsearchFixture.names.snapshots(type.context, type.name)
         seedSnapshot(index)
         verifyRewriteFreshnessLifecycle(
-            index = index,
             byNewField = EqualFilter(QueryField("state.title"), "Earlier"),
             openGateway = { client, ddl, time -> snapshotGateway(client, ddl, time) },
         )
@@ -96,7 +95,6 @@ class ElasticsearchRewriteFreshnessTest {
         val index = ElasticsearchFixture.names.events(type.context, type.name)
         seedEventStream(index)
         verifyRewriteFreshnessLifecycle(
-            index = index,
             byNewField = ElementMatchFilter(
                 QueryField(EventStreamFields.EVENTS),
                 EqualFilter(QueryField("body.note"), "Earlier"),
@@ -106,7 +104,6 @@ class ElasticsearchRewriteFreshnessTest {
     }
 
     private suspend fun verifyRewriteFreshnessLifecycle(
-        index: String,
         byNewField: FilterExpression,
         openGateway: (ElasticsearchAsyncClient, Ddl, TestTimeSource) -> QueryGateway,
     ) {
@@ -132,8 +129,8 @@ class ElasticsearchRewriteFreshnessTest {
         verify(exactly = 0) { validateClient.updateByQuery(any<UpdateByQueryRequest>()) }
         verify(exactly = 0) { noneClient.updateByQuery(any<UpdateByQueryRequest>()) }
 
-        // Let the auto store run and finish the rewrite: document is found and rebuilding clears.
-        waitUntilCleared(autoGateway, byNewField, autoTime, index).assert()
+        // Let the auto store run and finish the rewrite: document is found immediately once rebuilding clears (#10373).
+        waitUntilCleared(autoGateway, byNewField, autoTime).assert()
             .isEqualTo(listOf("early") to ReadFreshness.CURRENT)
 
         // validate and none still report rebuilding before 10s elapses, then clear after background re-read.
@@ -142,9 +139,9 @@ class ElasticsearchRewriteFreshnessTest {
         queryWithFreshness(noneGateway, byNewField).assert()
             .isEqualTo(listOf("early") to ReadFreshness.REBUILDING)
 
-        waitUntilCleared(validateGateway, byNewField, validateTime, index).assert()
+        waitUntilCleared(validateGateway, byNewField, validateTime).assert()
             .isEqualTo(listOf("early") to ReadFreshness.CURRENT)
-        waitUntilCleared(noneGateway, byNewField, noneTime, index).assert()
+        waitUntilCleared(noneGateway, byNewField, noneTime).assert()
             .isEqualTo(listOf("early") to ReadFreshness.CURRENT)
         verify(exactly = 0) { validateClient.updateByQuery(any<UpdateByQueryRequest>()) }
         verify(exactly = 0) { noneClient.updateByQuery(any<UpdateByQueryRequest>()) }
@@ -282,15 +279,13 @@ class ElasticsearchRewriteFreshnessTest {
         gateway: QueryGateway,
         filter: FilterExpression,
         time: TestTimeSource,
-        index: String,
     ): Pair<List<String>, ReadFreshness> {
         var last = queryWithFreshness(gateway, filter)
         repeat(MAX_LOOKS) {
-            if (last.second == ReadFreshness.CURRENT && last.first.isNotEmpty()) return last
+            if (last.second == ReadFreshness.CURRENT) return last
             time += 10.seconds
-            ElasticsearchFixture.client.indices().refresh { it.index(index) }.get()
             last = queryWithFreshness(gateway, filter)
-            if (last.second == ReadFreshness.CURRENT && last.first.isNotEmpty()) return last
+            if (last.second == ReadFreshness.CURRENT) return last
             delay(LOOK_PAUSE)
         }
         return last

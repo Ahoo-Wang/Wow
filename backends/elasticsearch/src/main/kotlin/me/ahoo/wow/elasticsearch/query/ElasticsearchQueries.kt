@@ -174,7 +174,7 @@ internal class ElasticsearchSnapshotQueries(
                 index,
                 SnapshotDocuments,
                 before = { mappings.follow(index) },
-                freshness = { mappings.freshness(index) },
+                freshness = { mappings.freshness(index).also { if (it != null) mappings.follow(index) } },
             ) {
                 // An index missing under its table's record was removed: refused under every ddl, never answered as
                 // empty, the record only read. One with no record does not exist yet.

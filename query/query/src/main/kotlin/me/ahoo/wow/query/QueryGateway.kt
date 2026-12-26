@@ -419,7 +419,11 @@ class DefaultQueryGateway(
         return counted ?: backend.paged(admitted, totalLimit, known = total)
     }
 
-    /** The count of [filter] bounded by [bound]: from [counts] while it holds a valid one, else [count]'s. */
+    /**
+     * The count of [filter] bounded by [bound]: from [counts] while it holds a valid one and the backend reports no
+     * in-memory rewrite freshness signal (so counts taken during a rewrite are never cached past its completion,
+     * #10373), else [count]'s.
+     */
     private suspend fun counted(
         filter: FilterExpression,
         bound: Int?,
@@ -428,6 +432,7 @@ class DefaultQueryGateway(
         count: suspend () -> CountResult,
     ): CountResult {
         val cache = counts ?: return count()
+        if (backend.unwrapFreshness()?.freshnessSignal() != null) return count()
         val cached = { observation.outcome(ObservedOutcome.CACHED) }
         return cache.count(aggregateType, filter, bound, caller, cached, count)
     }

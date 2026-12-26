@@ -90,7 +90,7 @@ internal class ElasticsearchEventQueries(
                 index,
                 StreamDocuments,
                 before = { mappings.follow(index) },
-                freshness = { mappings.freshness(index) },
+                freshness = { mappings.freshness(index).also { if (it != null) mappings.follow(index) } },
             ) {
                 // An events index missing under an advanced sink checkpoint (or on a node without the sink) was
                 // removed: refused with 409 under every DDL mode (none included), never answered as empty.

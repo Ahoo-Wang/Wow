@@ -40,6 +40,8 @@ import me.ahoo.wow.query.backend.BackendFreshnessAware
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.RebuildingAware
 import me.ahoo.wow.query.backend.RebuildingTracker
+import me.ahoo.wow.query.cache.QueryCountCache
+import me.ahoo.wow.query.cache.SnapshotWriteCheckpoint
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetLineage
 import me.ahoo.wow.query.dataset.QueryDatasets
@@ -239,5 +241,44 @@ class QueryFreshnessContractTest {
             hostSignal.set(FreshnessSignal.CURRENT)
             gateway.freshness().assert().isEqualTo(FreshnessSignal.CURRENT)
             gateway.checkFreshness().assert().isEqualTo(FreshnessSignal.CURRENT)
+        }
+
+    @Test
+    fun `QueryCountCache is bypassed while BackendFreshnessAware reports a signal so counts refresh on clear (#10373)`() =
+        runTest {
+            val backendSignal = AtomicReference<FreshnessSignal?>(FreshnessSignal.REBUILDING)
+            val storage = InMemoryQueryStorage()
+            val aware = object : QueryBackend by storage.binding(order).backend, BackendFreshnessAware {
+                override fun freshnessSignal(): FreshnessSignal? = backendSignal.get()
+            }
+            val cache = QueryCountCache(SnapshotWriteCheckpoint { 1L })
+            val gateway = DefaultQueryGateway(
+                aggregateType = order,
+                backend = aware,
+                schemaProvider = FixedQueryModelSchemaProvider(gatewaySchema()),
+                counts = cache,
+                freshness = { FreshnessSignal.CURRENT },
+            )
+
+            // Count taken during REBUILDING returns 0 and is NOT cached under checkpoint 1.
+            gateway.count(CountQuery(MatchAllFilter), QueryCaller.IN_PROCESS).count.assert().isEqualTo(0L)
+            cache.size.assert().isEqualTo(0)
+
+            // Document becomes searchable and rewrite clears without moving SnapshotWriteCheckpoint.
+            storage.save(
+                me.ahoo.wow.spi.snapshot.SnapshotRecord.of(
+                    ref = order.ref("t-1", "o-1"),
+                    version = 1,
+                    schemaFingerprint = "v1",
+                    state = "{}",
+                    firstEventTime = 1,
+                    lastEventTime = 1,
+                ),
+            )
+            backendSignal.set(null)
+
+            // Next count hits the backend directly (not stale 0) and caches 1 once current.
+            gateway.count(CountQuery(MatchAllFilter), QueryCaller.IN_PROCESS).count.assert().isEqualTo(1L)
+            cache.size.assert().isEqualTo(1)
         }
 }
