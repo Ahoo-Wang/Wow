@@ -82,7 +82,7 @@ inline fun <reified App : Any> wowServer(
  * `wow.transport=memory`, which only a development node may, and leaves them open when it closes.
  *
  * ```kotlin
- * val topics = InMemoryTopics().apply { publishStateEvent(orderRef, OrderStockConfirmed, state = orderState) }
+ * val topics = InMemoryTopics().apply { publishStateEvent(orderRef, listOf(OrderStockConfirmed), state = orderState) }
  * wowServer<PaymentServer>("dev", topics = topics)
  * ```
  *

@@ -15,7 +15,6 @@ package me.ahoo.wow.test
 
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.Poko
-import me.ahoo.wow.kernel.AggregateModel
 import tools.jackson.databind.JsonNode
 
 /**
@@ -77,54 +76,6 @@ fun queryIndexesOf(
 ): List<DeclaredQueryIndex> = queryIndexesOf(ClassPathSchemas.of(classLoader), type)
 
 /**
- * The `@QueryIndex` declarations written into the compiled Manifest state schema (`x-wow-index`) of [aggregate] in
- * [context] on [classLoader]'s class path.
- */
-fun queryIndexesOf(
-    context: String,
-    aggregate: String,
-    classLoader: ClassLoader = defaultClassLoader(),
-): List<DeclaredQueryIndex> = queryIndexesOf(AggregateType(context, aggregate), classLoader)
-
-/**
- * The `@QueryIndex` declarations written into the compiled Manifest state schema (`x-wow-index`) of [model]'s
- * aggregate on [classLoader]'s class path.
- */
-fun queryIndexesOf(
-    model: AggregateModel<*>,
-    classLoader: ClassLoader = defaultClassLoader(),
-): List<DeclaredQueryIndex> = queryIndexesOf(model.type, classLoader)
-
-/**
- * The ordered logical key lists of every `@QueryIndex` declared on [type]'s compiled Manifest state schema
- * (`x-wow-index`), for concise contract assertions such as
- * `queryIndexKeysOf(type).assert().containsExactlyInAnyOrder(...)`.
- */
-fun queryIndexKeysOf(
-    type: AggregateType,
-    classLoader: ClassLoader = defaultClassLoader(),
-): List<List<String>> = queryIndexesOf(type, classLoader).map { it.keys }
-
-/**
- * The ordered logical key lists of every `@QueryIndex` declared on [aggregate] in [context]'s compiled Manifest
- * state schema (`x-wow-index`).
- */
-fun queryIndexKeysOf(
-    context: String,
-    aggregate: String,
-    classLoader: ClassLoader = defaultClassLoader(),
-): List<List<String>> = queryIndexKeysOf(AggregateType(context, aggregate), classLoader)
-
-/**
- * The ordered logical key lists of every `@QueryIndex` declared on [model]'s compiled Manifest state schema
- * (`x-wow-index`).
- */
-fun queryIndexKeysOf(
-    model: AggregateModel<*>,
-    classLoader: ClassLoader = defaultClassLoader(),
-): List<List<String>> = queryIndexKeysOf(model.type, classLoader)
-
-/**
  * Asserts that [type]'s compiled Manifest state schema declares exactly the [expected] `@QueryIndex` key lists
  * (in any order, preserving multiplicity) and returns the full [DeclaredQueryIndex] entries.
  */
@@ -152,31 +103,6 @@ fun expectQueryIndexKeys(
 }
 
 /**
- * Asserts that [aggregate] in [context]'s compiled Manifest state schema declares exactly the [expected]
- * `@QueryIndex` key lists (in any order, preserving multiplicity) and returns the full [DeclaredQueryIndex] entries.
- */
-fun expectQueryIndexKeys(
-    context: String,
-    aggregate: String,
-    vararg expected: List<String>,
-    classLoader: ClassLoader = defaultClassLoader(),
-): List<DeclaredQueryIndex> = expectQueryIndexKeys(
-    AggregateType(context, aggregate),
-    *expected,
-    classLoader = classLoader,
-)
-
-/**
- * Asserts that [model]'s compiled Manifest state schema declares exactly the [expected] `@QueryIndex` key lists
- * (in any order, preserving multiplicity) and returns the full [DeclaredQueryIndex] entries.
- */
-fun expectQueryIndexKeys(
-    model: AggregateModel<*>,
-    vararg expected: List<String>,
-    classLoader: ClassLoader = defaultClassLoader(),
-): List<DeclaredQueryIndex> = expectQueryIndexKeys(model.type, *expected, classLoader = classLoader)
-
-/**
  * The compiled state JSON Schema of [type] read from completed Manifest fragments on [classLoader]'s class path.
  *
  * Fails with [IllegalStateException] when no completed Manifest fragment on [classLoader] defines a state schema
@@ -188,23 +114,6 @@ fun stateSchemaOf(
 ): JsonNode = stateSchemaOf(ClassPathSchemas.of(classLoader), type)
 
 /**
- * The compiled state JSON Schema of [aggregate] in [context] read from completed Manifest fragments on [classLoader].
- */
-fun stateSchemaOf(
-    context: String,
-    aggregate: String,
-    classLoader: ClassLoader = defaultClassLoader(),
-): JsonNode = stateSchemaOf(AggregateType(context, aggregate), classLoader)
-
-/**
- * The compiled state JSON Schema of [model]'s aggregate read from completed Manifest fragments on [classLoader].
- */
-fun stateSchemaOf(
-    model: AggregateModel<*>,
-    classLoader: ClassLoader = defaultClassLoader(),
-): JsonNode = stateSchemaOf(model.type, classLoader)
-
-/**
  * The top-level property names declared on [type]'s compiled Manifest state JSON Schema on [classLoader]'s class path,
  * in schema declaration order; empty when the state schema declares no `properties` object.
  */
@@ -212,23 +121,6 @@ fun statePropertiesOf(
     type: AggregateType,
     classLoader: ClassLoader = defaultClassLoader(),
 ): Set<String> = statePropertiesOf(stateSchemaOf(type, classLoader))
-
-/**
- * The top-level property names declared on [aggregate] in [context]'s compiled Manifest state JSON Schema.
- */
-fun statePropertiesOf(
-    context: String,
-    aggregate: String,
-    classLoader: ClassLoader = defaultClassLoader(),
-): Set<String> = statePropertiesOf(AggregateType(context, aggregate), classLoader)
-
-/**
- * The top-level property names declared on [model]'s compiled Manifest state JSON Schema.
- */
-fun statePropertiesOf(
-    model: AggregateModel<*>,
-    classLoader: ClassLoader = defaultClassLoader(),
-): Set<String> = statePropertiesOf(model.type, classLoader)
 
 private const val INDEX_KEYWORD = ManifestKeywords.INDEX
 

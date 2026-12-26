@@ -21,7 +21,6 @@ import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.Dependencies
 import me.ahoo.wow.kernel.ModelProvider
-import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
@@ -34,7 +33,6 @@ import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.test.query.InventoryModels.Companion.CUSTOMER
 import me.ahoo.wow.test.query.InventoryModels.Companion.SHELF
 import me.ahoo.wow.test.query.InventoryModels.Companion.STOCK
-import me.ahoo.wow.test.query.InventoryModels.Stock
 import org.junit.jupiter.api.Test
 import java.io.ByteArrayInputStream
 import java.net.URI
@@ -53,18 +51,17 @@ class ManifestAndSnapshotFieldFixturesTest {
         manifest.service?.name.assert().isEqualTo("inventory-service")
         manifest.service?.version.assert().isEqualTo("1.2.3")
 
+        val unknown = AggregateType("inventory", "unknown")
         val stock = manifest.aggregateOf(STOCK)
         stock.assert().isNotNull()
-        manifest.aggregateOf("inventory", "stock").assert().isEqualTo(stock)
-        manifest.aggregateOf("inventory", "unknown").assert().isNull()
+        manifest.aggregateOf(unknown).assert().isNull()
 
         manifest.stateSchemaOf(STOCK).assert().isNotNull()
-        manifest.stateSchemaOf("inventory", "stock").assert().isEqualTo(manifest.stateSchemaOf(STOCK))
-        manifest.stateSchemaOf("inventory", "unknown").assert().isNull()
+        manifest.stateSchemaOf(unknown).assert().isNull()
 
         manifest.statePropertiesOf(STOCK).assert().containsExactly("available")
-        manifest.statePropertiesOf("inventory", "customer").assert().containsExactly("phone")
-        manifest.statePropertiesOf("inventory", "unknown").assert().isEmpty()
+        manifest.statePropertiesOf(CUSTOMER).assert().containsExactly("phone")
+        manifest.statePropertiesOf(unknown).assert().isEmpty()
 
         assertThrownBy<IllegalStateException> {
             serviceManifest(classLoader = emptyClassLoader())
@@ -77,9 +74,10 @@ class ManifestAndSnapshotFieldFixturesTest {
         val contracts = peerContracts(loader)
         contracts.size.assert().isEqualTo(1)
 
+        val sku = AggregateType("catalog", "sku")
         val catalog = peerContractOf("catalog", loader)
-        catalog.aggregateOf("catalog", "sku")!!.snapshot.enabled.assert().isTrue()
-        catalog.statePropertiesOf("catalog", "sku").assert().containsExactly("name", "price")
+        catalog.aggregateOf(sku)!!.snapshot.enabled.assert().isTrue()
+        catalog.statePropertiesOf(sku).assert().containsExactly("name", "price")
 
         assertThrownBy<IllegalStateException> {
             peerContractOf("billing", loader)
@@ -94,13 +92,8 @@ class ManifestAndSnapshotFieldFixturesTest {
 
     @Test
     fun `snapshotFieldsOf and snapshotFieldOf compile snapshot query descriptors without internal opt-in`() {
-        val stockModel = aggregate<Stock>("inventory", "stock") { initial { Stock(0) } }
-
         val byType = snapshotFieldsOf(STOCK)
-        val byNames = snapshotFieldsOf("inventory", "stock")
-        val byModel = snapshotFieldsOf(stockModel)
-        byNames.assert().isEqualTo(byType)
-        byModel.assert().isEqualTo(byType)
+        byType.assert().isNotEmpty()
 
         val available = snapshotFieldOf(STOCK, "state.available")
         available.assert().isNotNull()
@@ -184,7 +177,7 @@ class ManifestAndSnapshotFieldFixturesTest {
         try {
             thread.contextClassLoader = classLoaderWithContract(PEER_CONTRACT_JSON)
             peerContracts().size.assert().isEqualTo(1)
-            peerContractOf("catalog").aggregateOf("catalog", "sku").assert().isNotNull()
+            peerContractOf("catalog").aggregateOf(AggregateType("catalog", "sku")).assert().isNotNull()
 
             thread.contextClassLoader = null
             defaultTestClassLoader().assert().isNotNull()
@@ -213,10 +206,10 @@ class ManifestAndSnapshotFieldFixturesTest {
             ),
             defs = mapOf("NoProps" to mapOf("type" to "object")),
         )
-        custom.aggregateOf("missing-ctx", "plain").assert().isNull()
-        custom.stateSchemaOf("edge", "plain").assert().isNull()
-        custom.stateSchemaOf("edge", "dangling").assert().isNull()
-        custom.statePropertiesOf("edge", "noprops").assert().isEmpty()
+        custom.aggregateOf(AggregateType("missing-ctx", "plain")).assert().isNull()
+        custom.stateSchemaOf(AggregateType("edge", "plain")).assert().isNull()
+        custom.stateSchemaOf(AggregateType("edge", "dangling")).assert().isNull()
+        custom.statePropertiesOf(AggregateType("edge", "noprops")).assert().isEmpty()
 
         val minimal = SnapshotFieldDescriptor(
             path = "state.code",

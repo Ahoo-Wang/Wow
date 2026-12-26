@@ -38,7 +38,6 @@ import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.ManifestFragment
 import me.ahoo.wow.manifest.ManifestMerger
-import me.ahoo.wow.manifest.ManifestTree
 import me.ahoo.wow.manifest.PeerContracts
 import me.ahoo.wow.manifest.SchemaWalk
 import me.ahoo.wow.manifest.copyWith
@@ -347,7 +346,7 @@ class MemoryQueries @InternalWowApi constructor(
             filters: List<QueryFilter>,
         ): MemoryQueries {
             val providers = ModelProvider.load(classLoader)
-            val fragments = providers.map { it.fragment }.distinct().map { fragment(classLoader, it) }
+            val fragments = providers.map { it.fragment }.distinct().map { readFragment(classLoader, it) }
             val localContexts = fragments.flatMap { it.manifest.contexts }.mapTo(HashSet()) { it.name }
             val localDefs = fragments.flatMap { it.manifest.defs.keys }.toSet()
             val peers = peerFragments(classLoader, localContexts, localDefs)
@@ -447,14 +446,6 @@ class MemoryQueries @InternalWowApi constructor(
                 "A dataset row must serialize to a JSON object, but got ${tree.nodeType} for [$row]."
             }
             return tree
-        }
-
-        private fun fragment(classLoader: ClassLoader, source: String): ManifestFragment {
-            val bytes = checkNotNull(classLoader.getResourceAsStream(source)?.use { it.readBytes() }) {
-                "The Manifest fragment $source is not on the class path."
-            }
-            val tree = WowJson.mapper.readValue(bytes, Map::class.java)
-            return ManifestFragment(source, ManifestTree.read(tree, ManifestTree.REFUSE))
         }
     }
 }

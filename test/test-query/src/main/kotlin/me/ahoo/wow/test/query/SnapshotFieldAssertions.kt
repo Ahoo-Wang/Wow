@@ -19,7 +19,6 @@ import me.ahoo.wow.api.annotation.Poko
 import me.ahoo.wow.api.query.FilterOperator
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
-import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
@@ -71,25 +70,6 @@ fun snapshotFieldsOf(
     type: AggregateType,
     classLoader: ClassLoader = defaultTestClassLoader(),
 ): List<SnapshotFieldDescriptor> = snapshotFieldsOf(serviceManifest(classLoader = classLoader), type)
-
-/**
- * Compiles the snapshot query model of [aggregate] in [context] from [classLoader]'s class path and returns all
- * compiled [SnapshotFieldDescriptor]s.
- */
-fun snapshotFieldsOf(
-    context: String,
-    aggregate: String,
-    classLoader: ClassLoader = defaultTestClassLoader(),
-): List<SnapshotFieldDescriptor> = snapshotFieldsOf(AggregateType(context, aggregate), classLoader)
-
-/**
- * Compiles the snapshot query model of [model]'s aggregate from [classLoader]'s class path and returns all compiled
- * [SnapshotFieldDescriptor]s.
- */
-fun snapshotFieldsOf(
-    model: AggregateModel<*>,
-    classLoader: ClassLoader = defaultTestClassLoader(),
-): List<SnapshotFieldDescriptor> = snapshotFieldsOf(model.type, classLoader)
 
 /**
  * Compiles the snapshot query model of [type] from [manifest] (against the in-memory reference query storage) and
