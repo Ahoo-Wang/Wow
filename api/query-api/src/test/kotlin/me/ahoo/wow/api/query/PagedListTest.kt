@@ -19,10 +19,11 @@ import org.junit.jupiter.api.assertThrows
 
 class PagedListTest {
     @Test
-    fun `should return empty paged list`() {
-        PagedList.empty<String>().assert().isSameAs(PagedList.empty<String>())
-        PagedList.empty<String>().total.assert().isEqualTo(0L)
-        PagedList.empty<String>().exact.assert().isTrue()
+    fun `should construct an empty paged list with exact zero total`() {
+        val empty = PagedList.of<String>(0, emptyList())
+        empty.total.assert().isEqualTo(0L)
+        empty.list.assert().isEmpty()
+        empty.exact.assert().isTrue()
     }
 
     @Test

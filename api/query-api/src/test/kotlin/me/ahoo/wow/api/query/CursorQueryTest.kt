@@ -41,10 +41,13 @@ class CursorQueryTest {
     }
 
     @Test
-    fun `should preserve cursor while rewriting filter and projection`() {
-        val query = CursorQuery(MatchAllFilter, size = 20, cursor = "next")
-            .withFilter(IdFilter("id"))
-            .withProjection(Projection(include = listOf(QueryField("state.name"))))
+    fun `should preserve cursor and projection while rewriting filter`() {
+        val query = CursorQuery(
+            MatchAllFilter,
+            projection = Projection(include = listOf(QueryField("state.name"))),
+            size = 20,
+            cursor = "next",
+        ).withFilter(IdFilter("id"))
 
         query.filter.assert().isEqualTo(IdFilter("id"))
         query.projection.include.assert().containsExactly(QueryField("state.name"))

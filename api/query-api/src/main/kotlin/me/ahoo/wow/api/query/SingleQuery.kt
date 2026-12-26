@@ -57,14 +57,6 @@ class SingleQuery @InternalWowApi constructor(
      */
     override fun withFilter(newFilter: FilterExpression): SingleQuery = SingleQuery(newFilter, projection, sort)
 
-    /**
-     * Creates a new SingleQuery with the specified projection.
-     *
-     * @param newProjection The new projection to apply.
-     * @return A new SingleQuery with the updated projection.
-     */
-    override fun withProjection(newProjection: Projection): SingleQuery = SingleQuery(filter, newProjection, sort)
-
     override fun equals(other: Any?): Boolean =
         this === other || other is SingleQuery && valueFields() == other.valueFields()
 

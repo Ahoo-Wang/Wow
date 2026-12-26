@@ -238,13 +238,13 @@ class InProcessQueryApi @InternalWowApi constructor(
         protected val context: String,
         protected val gatewayOf: (QueryCaller) -> QueryGateway,
         val callerOf: () -> QueryCaller,
-        private val check: (Any) -> Unit = {},
+        private val check: (ProjectionCapable) -> Unit = {},
         private val row: (ObjectNode) -> R,
     ) : RowQueries<R> {
         constructor(
             gateway: QueryGateway,
             callerOf: () -> QueryCaller,
-            check: (Any) -> Unit = {},
+            check: (ProjectionCapable) -> Unit,
             row: (ObjectNode) -> R,
         ) : this(gateway.aggregateType.context, { gateway }, callerOf, check, row)
 
@@ -528,8 +528,8 @@ class InProcessQueryApi @InternalWowApi constructor(
         }
 
         /** A typed row reads the whole record: a projection leaves out fields it needs. */
-        private fun wholeRecords(query: Any) {
-            val projection = (query as? ProjectionCapable<*>)?.projection ?: return
+        private fun wholeRecords(query: ProjectionCapable) {
+            val projection = query.projection
             requireUse(projection.include.isEmpty() && projection.exclude.isEmpty()) {
                 "A typed query reads whole records: run a projection through dynamic()."
             }

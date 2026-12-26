@@ -190,7 +190,7 @@ internal class HttpQueryApi(
         val context: String,
         val path: String,
         val scoped: Scoped,
-        private val check: (Any) -> Unit = {},
+        private val check: (ProjectionCapable) -> Unit = {},
         private val row: (ObjectNode) -> R,
     ) : RowQueries<R> {
         private val envelopes = QueryEnvelopes(what())
@@ -555,8 +555,8 @@ internal class HttpQueryApi(
         private fun JsonNode.elements(): List<JsonNode> = iterator().asSequence().toList()
 
         /** A typed row reads the whole record: a projection leaves out fields it needs. */
-        private fun wholeRecords(query: Any) {
-            val projection = (query as? ProjectionCapable<*>)?.projection ?: return
+        private fun wholeRecords(query: ProjectionCapable) {
+            val projection = query.projection
             requireUse(projection.include.isEmpty() && projection.exclude.isEmpty()) {
                 "A typed query reads whole records: run a projection through dynamic()."
             }

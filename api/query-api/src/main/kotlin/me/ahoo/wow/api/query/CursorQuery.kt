@@ -55,14 +55,6 @@ class CursorQuery @InternalWowApi constructor(
         cursor
     )
 
-    override fun withProjection(newProjection: Projection): CursorQuery = CursorQuery(
-        filter,
-        newProjection,
-        sort,
-        size,
-        cursor
-    )
-
     companion object {
         /** A [CursorQuery] of the given values. */
         @JvmStatic
