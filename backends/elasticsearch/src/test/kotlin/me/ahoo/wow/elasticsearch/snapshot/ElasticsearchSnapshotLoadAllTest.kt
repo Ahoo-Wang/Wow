@@ -42,6 +42,7 @@ import me.ahoo.wow.elasticsearch.ElasticsearchNames
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.StorageRefusedException
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import org.apache.hc.core5.http.ContentTooLongException
 import org.junit.jupiter.api.Test
@@ -360,4 +361,69 @@ class ElasticsearchSnapshotLoadAllTest {
                 }
             }.hasMessageContaining("returned 1 items for 2 requested ids")
         }
+
+    @Test
+    fun `loadAll throws when any aggregate type fails with 503 or 429 instead of returning a partial map`(): Unit =
+        runBlocking {
+            val o1 = snapshot(order, "o1", 1)
+            val o2 = snapshot(order, "o2", 2)
+            val p1 = snapshot(payment, "p1", 1)
+            val p2 = snapshot(payment, "p2", 2)
+            val orderIndex = names.snapshots("shop", "order")
+            val paymentIndex = names.snapshots("shop", "payment")
+            val orderDocs = mapOf(
+                ElasticsearchNames.documentId(o1.ref) to ElasticsearchSnapshotDocuments.document(o1),
+                ElasticsearchNames.documentId(o2.ref) to ElasticsearchSnapshotDocuments.document(o2),
+            )
+            val failures = listOf(
+                esException(503, "search_phase_execution_exception") to StorageUnavailableException::class.java,
+                esException(429, "es_rejected_execution_exception") to StorageBusyException::class.java,
+            )
+            failures.forEach { (failure, expectedType) ->
+                val client = mockk<ElasticsearchAsyncClient> {
+                    every { indices() } returns emptyIndices()
+                    every { mget(any<MgetRequest>(), ObjectNode::class.java) } answers {
+                        val req = firstArg<MgetRequest>()
+                        if (req.index() == orderIndex) {
+                            CompletableFuture.completedFuture(
+                                mgetResponse(orderIndex, req.ids().map { it to orderDocs[it] }),
+                            )
+                        } else {
+                            req.index().assert().isEqualTo(paymentIndex)
+                            CompletableFuture.failedFuture(failure)
+                        }
+                    }
+                }
+                val store = ElasticsearchSnapshotStore(client, names, "shop", ddl = Ddl.NONE)
+                assertThrownBy<Throwable> {
+                    runBlocking { store.loadAll(listOf(o1.ref, o2.ref, p1.ref, p2.ref)) }
+                }.isInstanceOf(expectedType)
+            }
+        }
+
+    @Test
+    fun `loadAll with 1001 refs chunks at default maxIds of 1000 and 1`(): Unit = runBlocking {
+        val total = ElasticsearchGuardedDocuments.DEFAULT_MAX_MGET_IDS + 1
+        val snapshots = (1..total).map { snapshot(order, "o$it", it) }
+        val docsById = snapshots.associate {
+            ElasticsearchNames.documentId(it.ref) to ElasticsearchSnapshotDocuments.document(it)
+        }
+        val chunkSizes = mutableListOf<Int>()
+        val client = mockk<ElasticsearchAsyncClient> {
+            every { indices() } returns emptyIndices()
+            every { mget(any<MgetRequest>(), ObjectNode::class.java) } answers {
+                val req = firstArg<MgetRequest>()
+                chunkSizes += req.ids().size
+                CompletableFuture.completedFuture(
+                    mgetResponse(checkNotNull(req.index()), req.ids().map { it to docsById[it] }),
+                )
+            }
+        }
+        val store = ElasticsearchSnapshotStore(client, names, "shop", ddl = Ddl.NONE)
+        val loaded = store.loadAll(snapshots.map { it.ref })
+        chunkSizes.assert().containsExactly(ElasticsearchGuardedDocuments.DEFAULT_MAX_MGET_IDS, 1)
+        loaded.size.assert().isEqualTo(total)
+        loaded[snapshots.first().ref]?.version.assert().isEqualTo(1)
+        loaded[snapshots.last().ref]?.version.assert().isEqualTo(total)
+    }
 }

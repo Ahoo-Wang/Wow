@@ -279,8 +279,8 @@ class ElasticsearchSnapshotStoreTest : SnapshotStoreSpec() {
         val type = AggregateType(context, "aggregate")
         val index = ElasticsearchFixture.names.snapshots(context, "aggregate")
         store.save(snapshot("a", 1, aggregate = type)).written.assert().isTrue()
-        // The index is gone under the store, which made sure of it: each document reads as missing, alone, since the
-        // multi-get could not read them, and the write is refused rather than creating an index of a guessed mapping.
+        // The index is gone under the store, which made sure of it: the multi-get reports it missing so each document
+        // reads as absent, and the write is refused rather than creating an index of a guessed mapping.
         ElasticsearchFixture.client.indices().delete { it.index(ElasticsearchIndices.concreteOf(index)) }.get()
         val batch = listOf(snapshot("a", 2, aggregate = type), snapshot("b", 1, aggregate = type))
         store.saveAll(batch).forEach { outcome ->

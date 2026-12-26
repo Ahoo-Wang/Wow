@@ -109,7 +109,7 @@ interface SnapshotStore {
      * The snapshots of [refs], by ref: each exactly as [load] would read it, a ref with no snapshot absent from the
      * result, a ref given more than once read once. The snapshot subscription reads the snapshots of the entries it holds
      * no view of with one call, so a backend may read them together to share the round trips (MongoDB's one `find` a
-     * type, PostgreSQL's one statement a type; Elasticsearch could with `_mget`). A failure of the call is thrown, and a
+     * type, PostgreSQL's one statement a type, Elasticsearch's `_mget` a type). A failure of the call is thrown, and a
      * cancelled call ends as [load] does. By default they are loaded one by one.
      */
     suspend fun loadAll(refs: Collection<AggregateRef>): Map<AggregateRef, SnapshotRecord> {

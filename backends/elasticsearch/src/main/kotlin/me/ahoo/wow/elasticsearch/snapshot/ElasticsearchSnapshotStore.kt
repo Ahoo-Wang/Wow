@@ -24,9 +24,6 @@ import co.elastic.clients.elasticsearch.core.SearchRequest
 import co.elastic.clients.elasticsearch.core.bulk.BulkOperation
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
@@ -200,7 +197,8 @@ class ElasticsearchSnapshotStore internal constructor(
 
     /**
      * Saves [snapshots]: in the rounds [SnapshotSaveOutcome.rounds] gives, each round's snapshots of
-     * one aggregate type are read with one real-time `_mget`, decided each as [save] decides, and written in
+     * one aggregate type are read with real-time `_mget` (normally one, split when too large), decided each as [save]
+     * decides, and written in
      * byte-bounded `_bulk` requests (normally one, split at [maxBulkBytes]; earlier chunks may already be written if a
      * later chunk fails, and a retry is idempotent by version guard), each write guarded as [save] guards one
      * (`if_seq_no`, `if_primary_term`, or `create`). The writes another one beat (`409`) are read, decided and written
@@ -384,31 +382,27 @@ class ElasticsearchSnapshotStore internal constructor(
         return ElasticsearchSnapshotDocuments.snapshot(ref.type, stored.source)
     }
 
-    /** Loads [refs] in real time: one `_mget` per aggregate type for multiple refs (concurrent across types). */
+    /**
+     * Loads [refs] in real time: per aggregate type, one `GET` for a single ref or real-time `_mget` (normally one,
+     * chunked/bisected when too large) for multiple refs, sequentially across types to bound connection usage.
+     */
     override suspend fun loadAll(refs: Collection<AggregateRef>): Map<AggregateRef, SnapshotRecord> {
         if (refs.isEmpty()) return emptyMap()
         refs.forEach { checkContext(it) }
-        val byType = LinkedHashSet(refs).groupBy { it.type }
-        val batches = if (byType.size == 1) {
-            listOf(byType.entries.single().let { (type, theirs) -> loadType(type, theirs) })
-        } else {
-            coroutineScope { byType.entries.map { (type, theirs) -> async { loadType(type, theirs) } }.awaitAll() }
+        val distinct = LinkedHashSet(refs)
+        val found = LinkedHashMap<AggregateRef, SnapshotRecord>(distinct.size)
+        distinct.groupBy { it.type }.forEach { (type, theirs) ->
+            val index = indexes.of(type.name) ?: return@forEach
+            val docs = if (theirs.size == 1) {
+                listOf(documents.read(index, ElasticsearchNames.documentId(theirs.single())))
+            } else {
+                documents.readAll(index, theirs.map(ElasticsearchNames::documentId))
+            }
+            theirs.forEachIndexed { at, ref ->
+                docs[at]?.let { ElasticsearchSnapshotDocuments.snapshot(type, it.source) }?.let { found[ref] = it }
+            }
         }
-        return LinkedHashMap<AggregateRef, SnapshotRecord>(batches.sumOf { it.size }).apply {
-            batches.forEach { entries -> entries.forEach { (ref, snapshot) -> put(ref, snapshot) } }
-        }
-    }
-
-    private suspend fun loadType(type: AggregateType, refs: List<AggregateRef>): List<Pair<AggregateRef, SnapshotRecord>> {
-        val index = indexes.of(type.name) ?: return emptyList()
-        val docs = if (refs.size == 1) {
-            listOf(documents.read(index, ElasticsearchNames.documentId(refs.single())))
-        } else {
-            documents.readAll(index, refs.map(ElasticsearchNames::documentId))
-        }
-        return refs.mapIndexedNotNull { at, ref ->
-            docs[at]?.let { ElasticsearchSnapshotDocuments.snapshot(type, it.source) }?.let { ref to it }
-        }
+        return found
     }
 
     /**
