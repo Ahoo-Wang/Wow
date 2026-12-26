@@ -18,6 +18,8 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.client.wait
+import me.ahoo.wow.api.lifecycle.DeleteAggregate
+import me.ahoo.wow.api.lifecycle.RestoreAggregate
 import me.ahoo.wow.api.read.Snapshot
 import me.ahoo.wow.api.read.snapshots
 import me.ahoo.wow.api.result.FrameworkCodes
@@ -25,6 +27,7 @@ import me.ahoo.wow.example.eshop.basket.api.basket.AddBasketItem
 import me.ahoo.wow.example.eshop.basket.api.basket.BasketStateView
 import me.ahoo.wow.example.eshop.basket.api.basket.ChangeBasketItemQuantity
 import me.ahoo.wow.example.eshop.basket.api.basket.CheckoutBasket
+import me.ahoo.wow.example.eshop.basket.api.basket.ClearBasket
 import me.ahoo.wow.example.eshop.basket.api.basket.EshopBasketContract
 import me.ahoo.wow.example.eshop.basket.api.basket.RemoveBasketItem
 import me.ahoo.wow.example.eshop.ordering.api.order.SubmitOrder
@@ -132,6 +135,27 @@ class BasketServerTest {
         val noOwner = server.http.get("/eshop-basket/basket/state", caller = EMPLOYEE)
         noOwner.problem!!.status.assert().describedAs(noOwner.text).isEqualTo(BAD_REQUEST)
         noOwner.problem!!.code.assert().isEqualTo(FrameworkCodes.QUERY_MALFORMED)
+    }
+
+    @Test
+    fun `a deleted basket should refuse its next command until it is restored`() {
+        val hannah = buyer("hannah")
+        val commands = server.commands(hannah)
+        runBlocking {
+            commands.wait(AddBasketItem("mug", BigDecimal("8.50"), 1)).version.assert().isEqualTo(1)
+            commands.wait(DeleteAggregate(), "hannah") { type(EshopBasketContract.Basket.TYPE) }
+                .version.assert().isEqualTo(2)
+        }
+        basket("hannah", hannah)!!.deleted.assert().isTrue()
+
+        assertRejected { commands.wait(ClearBasket) }.code.assert().isEqualTo(FrameworkCodes.AGGREGATE_DELETED)
+
+        runBlocking {
+            commands.wait(RestoreAggregate(), "hannah") { type(EshopBasketContract.Basket.TYPE) }
+        }
+        basket("hannah", hannah)!!.deleted.assert().isFalse()
+        runBlocking { commands.wait(ClearBasket) }
+        basket("hannah", hannah)!!.state.items.assert().isEmpty()
     }
 
     /** The basket [id] as [caller] reads it; null when the caller sees none. */
