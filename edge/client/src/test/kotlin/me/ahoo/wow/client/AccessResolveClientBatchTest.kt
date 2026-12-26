@@ -32,7 +32,6 @@ class AccessResolveClientBatchTest {
                 "aggregate":"docs.document",
                 "authorized":true,
                 "predicate":{"type":"allowed"},
-                "policyVersion":"v1",
                 "ttlSeconds":20
             }]}"""
             FakePeer().use { peer ->

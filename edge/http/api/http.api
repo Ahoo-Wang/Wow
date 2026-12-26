@@ -123,7 +123,6 @@ public final class me/ahoo/wow/http/problem/Problem$Companion {
 	public final fun of-D5qb1SI (ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Lme/ahoo/wow/api/result/CommandResult;Ljava/util/Map;Lkotlin/time/Duration;Ljava/lang/Integer;)Lme/ahoo/wow/http/problem/Problem;
 	public static synthetic fun of-D5qb1SI$default (Lme/ahoo/wow/http/problem/Problem$Companion;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Lme/ahoo/wow/api/result/CommandResult;Ljava/util/Map;Lkotlin/time/Duration;Ljava/lang/Integer;ILjava/lang/Object;)Lme/ahoo/wow/http/problem/Problem;
 	public final fun of-bAucREo (ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Lme/ahoo/wow/api/result/CommandResult;Ljava/util/Map;Lkotlin/time/Duration;)Lme/ahoo/wow/http/problem/Problem;
-	public final fun ofFailure (Ljava/lang/Throwable;)Lme/ahoo/wow/http/problem/Problem;
 	public final fun ofStatus (Lorg/springframework/http/HttpStatus;Ljava/lang/String;)Lme/ahoo/wow/http/problem/Problem;
 	public static synthetic fun ofStatus$default (Lme/ahoo/wow/http/problem/Problem$Companion;Lorg/springframework/http/HttpStatus;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/http/problem/Problem;
 }

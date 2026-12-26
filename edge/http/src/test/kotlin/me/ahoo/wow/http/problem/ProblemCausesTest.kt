@@ -15,6 +15,7 @@ package me.ahoo.wow.http.problem
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.spi.StorageUnavailableException
 import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Test
@@ -29,6 +30,7 @@ import java.time.Duration
  */
 class ProblemCausesTest {
     private val bound: Duration = Duration.ofSeconds(10)
+    private val problems = FailureProblems(ErrorStatuses(Manifest()))
 
     private fun <T> within(build: () -> T): T = assertTimeoutPreemptively(bound, ThrowingSupplier { build() })
 
@@ -41,7 +43,7 @@ class ProblemCausesTest {
     @Test
     fun `a failure whose causes loop with no known one among them should be answered a 500`() {
         val failure = loop(IllegalStateException("a"), IllegalArgumentException("b"))
-        val problem = within { Problem.ofFailure(failure) }
+        val problem = within { problems.problemOf(failure) }
         problem.status.assert().isEqualTo(500)
         within { tooLargeProblem(failure) }.assert().isNull()
     }
@@ -54,14 +56,14 @@ class ProblemCausesTest {
             second,
         )
         second.initCause(unavailable)
-        val problem = within { Problem.ofFailure(IllegalStateException("a", second)) }
+        val problem = within { problems.problemOf(IllegalStateException("a", second)) }
         problem.status.assert().isEqualTo(503)
         problem.code.assert().isEqualTo(FrameworkCodes.STORAGE_UNAVAILABLE)
         problem.detail.assert().isEqualTo("The storage is unavailable.")
         problem.detail.assert().doesNotContain("wow_orders_v1")
 
         val tooLarge = loop(DataBufferLimitException("Exceeded limit on max bytes to buffer"), IllegalStateException())
-        within { Problem.ofFailure(RuntimeException(tooLarge)) }.status.assert()
+        within { problems.problemOf(RuntimeException(tooLarge)) }.status.assert()
             .isEqualTo(413)
     }
 }

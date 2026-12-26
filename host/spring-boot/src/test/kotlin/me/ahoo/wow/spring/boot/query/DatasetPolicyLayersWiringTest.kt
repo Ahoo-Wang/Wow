@@ -428,7 +428,7 @@ class DatasetPolicyLayersWiringTest {
     @Test
     fun `a service that said no masks a LEFT source and one that could not be asked refuses the query (#10683)`() =
         runTest {
-            val denial = AccessResolveResult.of(customerType, false, "crm.closed", null, "v1", 0)
+            val denial = AccessResolveResult.of(customerType, false, "crm.closed", null, 0)
             val saidNo = mapOf<String, suspend () -> Map<AggregateType, AccessResolveResult>>(
                 "crm.closed" to { mapOf(customerType to denial) },
                 // The caller has no identity to send, or the service refused it.

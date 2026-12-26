@@ -41,7 +41,7 @@ class AccessResolveClientNodesTest {
     private val allowed = Reply(
         200,
         mapOf("Content-Type" to "application/json"),
-        """{"results":[{"aggregate":"docs.document","authorized":true,"predicate":{"type":"allowed"},"policyVersion":"v1","ttlSeconds":0}]}"""
+        """{"results":[{"aggregate":"docs.document","authorized":true,"predicate":{"type":"allowed"},"ttlSeconds":0}]}"""
             .toByteArray(),
     )
 
@@ -217,13 +217,13 @@ class AccessResolveClientNodesTest {
             val cachedAllowed = Reply(
                 200,
                 mapOf("Content-Type" to "application/json"),
-                """{"results":[{"aggregate":"docs.document","authorized":true,"predicate":{"type":"allowed"},"policyVersion":"v1","ttlSeconds":20}]}"""
+                """{"results":[{"aggregate":"docs.document","authorized":true,"predicate":{"type":"allowed"},"ttlSeconds":20}]}"""
                     .toByteArray(),
             )
             val authUnavailable = Reply(
                 200,
                 mapOf("Content-Type" to "application/json"),
-                """{"results":[{"aggregate":"docs.document","authorized":false,"denyCode":"${FrameworkCodes.AUTH_UNAVAILABLE}","policyVersion":"v1","ttlSeconds":20}]}"""
+                """{"results":[{"aggregate":"docs.document","authorized":false,"denyCode":"${FrameworkCodes.AUTH_UNAVAILABLE}","ttlSeconds":20}]}"""
                     .toByteArray(),
             )
             FakePeer().reply(authUnavailable, cachedAllowed).use { node ->

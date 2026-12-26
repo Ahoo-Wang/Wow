@@ -13,8 +13,6 @@
 
 package me.ahoo.wow.http
 
-import io.github.oshai.kotlinlogging.KotlinLogging
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -34,6 +32,7 @@ import me.ahoo.wow.http.problem.ErrorStatuses
 import me.ahoo.wow.http.problem.FailureProblems
 import me.ahoo.wow.http.problem.Problem
 import me.ahoo.wow.http.problem.ProblemException
+import me.ahoo.wow.http.problem.answering
 import me.ahoo.wow.http.query.HttpQueries
 import me.ahoo.wow.http.query.PeerDatasetListing
 import me.ahoo.wow.http.query.QueryHandler
@@ -115,7 +114,9 @@ fun peerReadRoutes(
     datasetTags: (QueryDataset) -> List<String> = QueryDataset::tags,
 ): RouterFunction<ServerResponse> {
     val statuses = ErrorStatuses(manifest, options.errorStatuses)
-    val roots = PeerRoots(callerResolver, permits, statuses, queries.displayShared)
+    // A peer's reads: the failures the framework knows, never the application's mappers.
+    val problems = FailureProblems(statuses)
+    val roots = PeerRoots(callerResolver, permits, statuses, queries.displayShared, problems)
     val authenticator = rootAuthenticator(statuses, options.platformRoles)
     // A peer's read names its target in its root, where a request on the public port names it in Wow-Scope.
     val headers = RequestHeaders(statuses, targetOf = PeerRoots::targetOf)
@@ -124,8 +125,6 @@ fun peerReadRoutes(
     // opens of each type, by its access policy (a dataset's by the one that decides its rows' owner), as the query engine's do (#8499).
     val restrictions = queries.access.ownerRestrictions { queries.datasets[it]?.dataset }
     val targets = QueryTargets(gateway.tenants, QueryOwnership.of(manifest), restrictions, queries.crossTenant)
-    // A peer's reads: the failures the framework knows, never the application's mappers.
-    val problems = FailureProblems(statuses)
     val queryHandler = QueryHandler(queries, authenticator, headers, statuses, targets, scope, problems)
     val datasetListing = PeerDatasetListing(queries, authenticator, headers, statuses, targets, permits, datasetTags)
     val states = StateHandler(reads, authenticator, headers, statuses, targets, queries, masks)
@@ -285,14 +284,14 @@ internal class PeerRoots(
     private val statuses: ErrorStatuses,
     /** Whether this service reveals `DISPLAY` values to a peer that asks ([HttpQueries.displayShared]); no default. */
     private val displayShared: Boolean,
+    private val problems: FailureProblems,
 ) {
     /**
      * [read]'s response once [request] is admitted to read [model] (any service's read when null), or the problem it
      * is refused with.
      */
-    @Suppress("TooGenericExceptionCaught") // Whatever fails admitting a read is answered as a problem.
     suspend fun reading(request: ServerRequest, model: String?, read: suspend () -> ServerResponse): ServerResponse =
-        try {
+        problems.answering {
             val root = rootOf(request, model)
             request.attributes()[ROOT_CALLER] = root.caller
             root.service?.let { request.attributes()[ROOT_SERVICE] = it }
@@ -300,13 +299,6 @@ internal class PeerRoots(
             if (root.vouched) request.attributes()[VOUCHED_READER] = true
             if (reveals(request, root.caller)) request.attributes()[REVEALS_DISPLAY] = true
             read()
-        } catch (problem: ProblemException) {
-            problem.problem.respond()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            logger.error(failure) { "A peer read failed with an unexpected error." }
-            Problem.ofFailure(failure).respond()
         }
 
     /**
@@ -386,8 +378,6 @@ internal class PeerRoots(
         ProblemException(statuses.problemOf(FrameworkCodes.AUTH_FORBIDDEN, detail))
 
     internal companion object {
-        private val logger = KotlinLogging.logger {}
-
         /** The target the root of [request], a peer's read [PeerRoots] admitted, names; null for none. */
         fun targetOf(request: ServerRequest): TargetScope? =
             request.attribute(ROOT_TARGET).orElse(null) as TargetScope?

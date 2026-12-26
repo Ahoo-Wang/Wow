@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.Operator
@@ -48,6 +49,7 @@ import me.ahoo.wow.http.caller.CallPermits
 import me.ahoo.wow.http.caller.DeclaredServices
 import me.ahoo.wow.http.internal.InternalServer
 import me.ahoo.wow.http.problem.ErrorStatuses
+import me.ahoo.wow.http.problem.FailureProblems
 import me.ahoo.wow.http.query.QueryStreams
 import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.Manifest
@@ -58,12 +60,16 @@ import me.ahoo.wow.runtime.admission.CallContext
 import me.ahoo.wow.runtime.admission.CallHeaders
 import me.ahoo.wow.runtime.admission.CallRequest
 import me.ahoo.wow.runtime.contract.ContractDirectory
+import me.ahoo.wow.runtime.state.StateReads
+import me.ahoo.wow.spi.StorageBusyException
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import org.springframework.http.HttpHeaders
 import org.springframework.mock.web.reactive.function.server.MockServerRequest
 import tools.jackson.databind.node.ObjectNode
 import java.net.URI
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * The peer reads (decision D259): the internal port's read routes, and `wow-client`'s query API reading them in
@@ -319,7 +325,14 @@ class PeerReadsTest {
 
     @Test
     fun `the calling service's own root should read as that service, and an end user's as that user (D298, #7509)`() {
-        val roots = PeerRoots(services, CallPermits(emptyMap()), ErrorStatuses(manifest), displayShared = true)
+        val statuses = ErrorStatuses(manifest)
+        val roots = PeerRoots(
+            services,
+            CallPermits(emptyMap()),
+            statuses,
+            displayShared = true,
+            FailureProblems(statuses),
+        )
         fun rootOf(operator: Operator?): Caller {
             val call = CallHeaders.format(
                 CallContext.of("c", TENANT, Scope("alice"), me.ahoo.wow.api.decide.Causation("c", "c"), operator),
@@ -435,6 +448,42 @@ class PeerReadsTest {
             .get().uri("/shop/cart/c-1/state").answer()
         answer.status.assert().isEqualTo(500)
         answer.body.toString().assert().doesNotContain("jdbc")
+    }
+
+    @Test
+    fun `a peer state read over a failing store should answer storage-unavailable and honor wow http errors`() {
+        val failingReads = object : StateReads by StateReads.NONE {
+            override suspend fun latest(ref: AggregateRef) =
+                throw StorageBusyException("secret jdbc:postgresql://db-internal:5432", retryAfter = 3.seconds)
+        }
+        val call = CallHeaders.format(
+            CallContext.of("c", TENANT, Scope("alice"), me.ahoo.wow.api.decide.Causation("c", "c")),
+        )
+        fun readWith(options: WowHttpOptions) = org.springframework.test.web.reactive.server.WebTestClient
+            .bindToRouterFunction(
+                peerReadRoutes(manifest, node.http.gateway, services, node.http.httpQueries, failingReads, options),
+            )
+            .build()
+            .get().uri("/shop/cart/c-1/state")
+            .headers {
+                it.set(WowHeaders.SERVICE, SERVICE)
+                it.set(WowHeaders.CALL, call)
+            }
+            .answer()
+
+        val defaultAnswer = readWith(WowHttpOptions())
+        defaultAnswer.status.assert().isEqualTo(503)
+        defaultAnswer.problemCode().assert().isEqualTo(FrameworkCodes.STORAGE_UNAVAILABLE)
+        defaultAnswer.headers.getFirst(HttpHeaders.RETRY_AFTER).assert().isEqualTo("3")
+        defaultAnswer.body.toString().assert().doesNotContain("jdbc")
+
+        val overridden = readWith(
+            WowHttpOptions(errorStatuses = mapOf(FrameworkCodes.STORAGE_UNAVAILABLE to 502)),
+        )
+        overridden.status.assert().isEqualTo(502)
+        overridden.problemCode().assert().isEqualTo(FrameworkCodes.STORAGE_UNAVAILABLE)
+        overridden.headers.getFirst(HttpHeaders.RETRY_AFTER).assert().isEqualTo("3")
+        overridden.body.toString().assert().doesNotContain("jdbc")
     }
 
     @Test
