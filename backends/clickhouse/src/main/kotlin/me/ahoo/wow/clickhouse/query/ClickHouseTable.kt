@@ -190,6 +190,8 @@ internal class ClickHouseTable(
     val engineFull: String = "",
     val localEngine: String? = null,
     val localSortingKey: String? = null,
+    /** Concrete `(database, table)` local target of a `Distributed` table when confirmed [me.ahoo.wow.clickhouse.ObjectLookup.Absent]. */
+    val absentLocalTarget: Pair<String, String>? = null,
 ) {
     val columns: Map<String, TypedColumn> = columns.associate { it.name to TypedColumn(it) }
 

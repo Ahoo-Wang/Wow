@@ -22,6 +22,7 @@ import me.ahoo.wow.clickhouse.ClickHouseMetadata
 import me.ahoo.wow.clickhouse.ClickHouseServerVersion
 import me.ahoo.wow.clickhouse.ClickHouseSql
 import me.ahoo.wow.clickhouse.DistributedFinal
+import me.ahoo.wow.clickhouse.ObjectLookup
 import me.ahoo.wow.clickhouse.query.ClickHouseExecutor
 import me.ahoo.wow.tck.containers.WowContainers
 import org.junit.jupiter.api.AfterAll
@@ -112,8 +113,9 @@ class ClickHouseMetadataProfileIntegrationTest {
                     checkNotNull(snapshot.engine("remote_dist")).engine.assert()
                         .describedAs("ClientStatements.snapshot cross-db Distributed under $setting=$value")
                         .isEqualTo("ReplacingMergeTree")
-                    ClickHouseExecutor(limited).table(DATABASE, "three_cols").columns.keys.assert()
-                        .describedAs("ClickHouseExecutor.table under $setting=$value")
+                    (ClickHouseExecutor(limited).lookupTable(DATABASE, "three_cols") as ObjectLookup.Present)
+                        .value.columns.keys.assert()
+                        .describedAs("ClickHouseExecutor.lookupTable under $setting=$value")
                         .containsExactly("a", "b", "c")
                 }
             }
@@ -145,7 +147,7 @@ class ClickHouseMetadataProfileIntegrationTest {
                 ClickHouseFailures.codeOf(snapshotErr).assert().isEqualTo(TOO_MANY_ROWS_CODE)
 
                 val executorErr = assertThrows<Exception> {
-                    runBlocking { ClickHouseExecutor(truncating).table(DATABASE, "three_cols") }
+                    runBlocking { ClickHouseExecutor(truncating).lookupTable(DATABASE, "three_cols") }
                 }
                 ClickHouseFailures.codeOf(executorErr).assert().isEqualTo(TOO_MANY_ROWS_CODE)
             }
@@ -160,7 +162,7 @@ class ClickHouseMetadataProfileIntegrationTest {
             snapEngine.table.assert().isNull()
 
             // Must be Unsupported rather than Direct (which inspecting DATABASE.EMPTY_DB_LOCAL MergeTree would yield).
-            val table = ClickHouseExecutor(admin).table(DATABASE, EMPTY_DB_DIST)
+            val table = (ClickHouseExecutor(admin).lookupTable(DATABASE, EMPTY_DB_DIST) as ObjectLookup.Present).value
             table.supportsFinal.assert().isFalse()
             table.finalVerdict.assert().isInstanceOf(DistributedFinal.Verdict.Unsupported::class.java)
         }
@@ -197,7 +199,8 @@ class ClickHouseMetadataProfileIntegrationTest {
                         statements.snapshot("lock_db", listOf("shop__order__state"))
                             .columns("shop__order__state").assert().isNotEmpty()
                         statements.stateRows("lock_db", "shop__order__state", listOf(ref)).assert().isEmpty()
-                        ClickHouseExecutor(c0).table("lock_db", "shop__order__state").columns.assert().isNotEmpty()
+                        (ClickHouseExecutor(c0).lookupTable("lock_db", "shop__order__state") as ObjectLookup.Present)
+                            .value.columns.assert().isNotEmpty()
                     }
                     connect("u_lock1", "pw1").use { c1 ->
                         val statements = ClientStatements(c1)
@@ -209,7 +212,7 @@ class ClickHouseMetadataProfileIntegrationTest {
                         }
                         ClickHouseFailures.codeOf(stateErr).assert().isEqualTo(SETTING_CONSTRAINT_VIOLATION_CODE)
                         val execErr = assertThrows<Exception> {
-                            runBlocking { ClickHouseExecutor(c1).table("lock_db", "shop__order__state") }
+                            runBlocking { ClickHouseExecutor(c1).lookupTable("lock_db", "shop__order__state") }
                         }
                         ClickHouseFailures.codeOf(execErr).assert().isEqualTo(SETTING_CONSTRAINT_VIOLATION_CODE)
                     }

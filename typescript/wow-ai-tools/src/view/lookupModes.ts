@@ -65,7 +65,7 @@ export function safeResolveOptionSource(
   }
 }
 
-/** Returns `true` when `fieldName` is masked by definition-level `access.maskedColumns` or `access.joinMasks`. */
+/** Returns `true` when `fieldName` is masked by definition-level `access.maskedColumns`. */
 export function isMaskedFieldInDefinition(
   definition: DataViewDefinition,
   fieldName: string,

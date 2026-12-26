@@ -37,6 +37,7 @@ import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.ScopeHeader
 import me.ahoo.wow.api.wire.WowHeaders
+import me.ahoo.wow.api.wire.WowStreamEvents
 import me.ahoo.wow.http.EntityTags
 import me.ahoo.wow.http.HttpJson
 import me.ahoo.wow.http.WowPaths
@@ -75,6 +76,7 @@ import me.ahoo.wow.query.error.QueryStorageUnavailableException
 import me.ahoo.wow.query.json.QueryJson
 import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.redacted
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.http.codec.ServerSentEvent
@@ -273,7 +275,7 @@ internal class QueryHandler(
 
     /** The position a resumed stream continues after: the request's `Last-Event-ID`. */
     private fun lastEventId(request: ServerRequest): String? =
-        request.headers().firstHeader(LAST_EVENT_ID)?.trim()?.takeIf { it.isNotEmpty() }
+        request.headers().firstHeader(WowHeaders.LAST_EVENT_ID)?.trim()?.takeIf { it.isNotEmpty() }
 
     /**
      * [body]'s query on [gateway], the one path of every model: snapshots, events and datasets alike. A streamed list
@@ -461,16 +463,23 @@ internal class QueryHandler(
     }
 
     private fun row(record: ObjectNode, position: String?): ServerSentEvent<String> {
-        val event = ServerSentEvent.builder(QueryJson.mapper.writeValueAsString(record)).event(ROW)
+        val event = ServerSentEvent.builder(QueryJson.mapper.writeValueAsString(record)).event(WowStreamEvents.ROW)
         return (if (position == null) event else event.id(position)).build()
     }
 
     private fun end(reason: String, resumable: Boolean): ServerSentEvent<String> = ServerSentEvent.builder(
-        HttpJson.writeString(mapOf(REASON to reason, RESUMABLE to (resumable && reason != QueryStreams.COMPLETE)))
+        HttpJson.writeString(
+            mapOf(
+                WowStreamEvents.REASON to reason,
+                WowStreamEvents.RESUMABLE to (resumable && reason != QueryStreams.COMPLETE),
+            ),
+        ),
     ).event(QueryStreams.END).build()
 
     private fun error(failure: Throwable, context: String): ServerSentEvent<String> =
-        ServerSentEvent.builder(HttpJson.writeString(problemOf(failure, context).members())).event(ERROR).build()
+        ServerSentEvent.builder(HttpJson.writeString(problemOf(failure, context).members()))
+            .event(WowStreamEvents.ERROR)
+            .build()
 
     /** [block]'s response, or the problem of what it failed with. */
     @Suppress("TooGenericExceptionCaught") // Every failure of a query is answered as a problem.
@@ -495,16 +504,16 @@ internal class QueryHandler(
         }
         if (failure !is QueryError) {
             return problems.problemOf(failure, context) {
-                logger.error(failure) { "A query failed." }
+                logger.error(failure.redacted()) { "A query failed." }
                 statuses.problemOf(FrameworkCodes.QUERY_FAILED, "The query failed.", context)
             }
         }
         if (failure.errorCode == FrameworkCodes.QUERY_FAILED) {
             val cause = failure.cause
             if (cause == null) {
-                logger.error { "A query failed: ${failure.message}" }
+                logger.error { "A query failed (${failure.errorCode})." }
             } else {
-                logger.error(cause.redacted()) { "A query failed: ${failure.message}" }
+                logger.error(cause.redacted()) { "A query failed (${failure.errorCode})." }
             }
         }
         return statuses.problemOf(failure.errorCode, failure.message, context).copyWith(
@@ -532,37 +541,10 @@ internal class QueryHandler(
         ProblemException(statuses.problemOf(code, detail, type.context))
 
     companion object {
-        /** The event of each record of a streamed list. */
-        const val ROW: String = "row"
-
-        /** The event that ends a streamed list that failed: the problem. */
-        const val ERROR: String = "error"
-
-        /** The request header naming the position a stream resumes after. */
-        const val LAST_EVENT_ID: String = "Last-Event-ID"
-
-        /** The members of an `end` event's data: why the stream ended, and whether it can be resumed. */
-        const val REASON: String = "reason"
-        const val RESUMABLE: String = "resumable"
-
         private const val NOT_MODIFIED = 304
-        private const val MAX_REDACTED_CAUSES = 16
         private const val QUERY_STORAGE_UNAVAILABLE = "Query storage is unavailable; retry later."
         private const val NODE_STOPPING = "The node is stopping; stream from another node."
         private val logger = KotlinLogging.logger {}
-
-        /**
-         * A message-free copy of a backend failure's cause chain: keeps class names and stack traces while stripping
-         * driver text that may echo query filter operands (#8131).
-         */
-        private fun Throwable.redacted(depth: Int = 0): Throwable {
-            val next = cause?.takeIf { it !== this && depth < MAX_REDACTED_CAUSES }
-            return RedactedCause(javaClass.name, next?.redacted(depth + 1)).also { copy ->
-                copy.stackTrace = stackTrace
-            }
-        }
-
-        private class RedactedCause(type: String, cause: Throwable?) : RuntimeException(type, cause, false, true)
 
         /** The path of the query route of the dataset [name]: `/wow/dataset/{context}/{dataset}/query`. */
         fun datasetPath(name: AggregateType): String =

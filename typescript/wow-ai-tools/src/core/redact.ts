@@ -327,6 +327,10 @@ export function redactSensitiveValues(
   return redactValueTree(value, [], compiled, placeholder, []);
 }
 
+/** Matcher identifying confidential dotted paths during {@link redactToolValue}. */
+export type ConfidentialPathMatcher =
+  ReadonlySet<string> | ((path: string) => boolean);
+
 /**
  * Recursively redacts sensitive keys and explicitly confidential dotted paths
  * from a JSON tool value (object members, named-credential entries, list pairs,
@@ -335,9 +339,15 @@ export function redactSensitiveValues(
  */
 export function redactToolValue(
   value: ToolJsonValue,
-  confidentialPaths?: ReadonlySet<string>,
+  confidentialPaths?: ConfidentialPathMatcher,
   currentPath = '',
 ): ToolJsonValue {
+  const isConfidential =
+    typeof confidentialPaths === 'function'
+      ? confidentialPaths
+      : confidentialPaths
+        ? (path: string) => confidentialPaths.has(path)
+        : undefined;
   return walkRedacted(value, currentPath === '' ? [] : [currentPath], {
     trackCycles: true,
     placeholder: REDACTED_VALUE,
@@ -346,6 +356,6 @@ export function redactToolValue(
       entry !== null &&
       (isSensitiveKey(key) ||
         holdsNamedCredential(obj, key) ||
-        confidentialPaths?.has(full.join('.')) === true),
+        isConfidential?.(full.join('.')) === true),
   });
 }

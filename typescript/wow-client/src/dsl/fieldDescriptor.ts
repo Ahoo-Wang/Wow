@@ -176,6 +176,12 @@ export interface SensitivityDescriptor {
    */
   comparable: boolean;
   /**
+   * Whether aggregation filters (root, element, or metric) may compare its raw
+   * value; absent counts as `false`. Implies `comparable: true` and
+   * {@link SensitivityLevel.DISPLAY}.
+   */
+  aggregationFilterable?: boolean;
+  /**
    * Whether aggregations (grouping, metrics, or metric filters) may inspect
    * its raw value; `false` when protected against aggregation side channels.
    */
@@ -319,6 +325,8 @@ export interface DynamicFieldDescriptor {
    * says; absent when nothing more.
    */
   semantic?: QuerySemanticType;
+  /** How a concrete key's value is protected; absent when it is not sensitive. */
+  sensitivity?: SensitivityDescriptor;
   /** The filter operators they admit. */
   filter: FieldFilterDescriptor;
   /** Where a concrete key may be sorted by. */

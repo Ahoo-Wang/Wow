@@ -104,7 +104,7 @@ Every name `@ahoo-wang/wow-view-engine/spi` exports, with its kind and the first
 | `isFilterGroup` | function | Asks what the node actually is rather than whether a property happens to be present: a leaf carrying a stray `children` of the wrong shape would otherwise be walked as a group. | — |
 | `isFilterLeaf` | function | — | — |
 | `isFilterNode` | function | Whether a value is a node at all. | — |
-| `isMaskedColumn` | function | Whether the dataset's `access` masks the column `name`, a joined one included. | — |
+| `isMaskedColumn` | function | Whether the dataset's `access` masks the column `name`. | — |
 | `isNamedError` | function | Whether `error` is an error of this `name` — the rule every guard of the engine's errors keeps, rather than `instanceof`, which a second install of the package (or a bundle that inlined one) fails. | — |
 | `isPresenceOperator` | function | — | — |
 | `isReferenceFilterValue` | function | — | — |

@@ -106,12 +106,18 @@ class ClickHouseMaskedStateFlatSqlTest {
         }
     }
 
-    private fun planFor(access: ClickHouseDatasetAccess, maskPredicate: FilterExpression): ClickHouseAccessPlan {
+    private fun planFor(
+        access: ClickHouseDatasetAccess,
+        accessState: StateRead,
+        maskPredicate: FilterExpression,
+    ): ClickHouseAccessPlan {
         val storage = ClickHouseDatasetStorage.of(dataset, "wow")
         val adapter = ClickHouseQuerySchemaAdapter(
             dataset,
             storage,
-            ClickHouseTableMetadata(Duration.ofMinutes(1)) { stateFlatTable },
+            ClickHouseQueryFixtures.relations(dataset, Duration.ofMinutes(1)) {
+                ClickHouseDatasetRelation(stateFlatTable, access = accessState)
+            },
         )
         val schema = ClickHouseQueryFixtures.schema(adapter, dataset)
         val policyFilter = AndFilter(
@@ -129,6 +135,7 @@ class ClickHouseMaskedStateFlatSqlTest {
             stateFlatTable.qualifiedName,
             SqlParameters(),
             access,
+            accessState,
         )
     }
 
@@ -172,12 +179,11 @@ class ClickHouseMaskedStateFlatSqlTest {
         val access = ClickHouseDatasetAccess(
             dataset = dataset,
             database = "wow",
-            state = ClickHouseTableMetadata(Duration.ofMinutes(1)) { backingStateTable },
             storage = ClickHouseDatasetStorage.of(dataset, "wow"),
         )
-        runBlocking { access.load() }
+        val accessState = StateRead.Readable(backingStateTable)
 
-        val maskedPlan = planFor(access, MatchNoneFilter)
+        val maskedPlan = planFor(access, accessState, MatchNoneFilter)
         maskedPlan.hasMaskedColumns.assert().isTrue()
         maskedPlan.effectiveTable.columns.keys.assert().doesNotContain("access", "access_department")
         maskedPlan.fromSource.assert().contains("if(`_wow_g_0`, `amount`, NULL) AS `amount`")
@@ -185,7 +191,7 @@ class ClickHouseMaskedStateFlatSqlTest {
             .contains("IN (SELECT tenant_id, aggregate_id FROM `wow`.`shop__order__state` FINAL")
             .doesNotContain("`access` != ''")
 
-        val unmaskedPlan = planFor(access, MatchAllFilter)
+        val unmaskedPlan = planFor(access, accessState, MatchAllFilter)
         unmaskedPlan.hasMaskedColumns.assert().isFalse()
         unmaskedPlan.where.assert()
             .contains("`access` != ''")

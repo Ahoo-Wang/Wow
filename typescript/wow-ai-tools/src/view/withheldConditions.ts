@@ -112,7 +112,7 @@ export function questionsOf<C>({
   return [result?.config ?? applied, applied];
 }
 
-/** Returns the path-level withholding predicate for `definition` (covering sensitivity, access `maskedColumns`/`joinMasks`, nested element paths, and search fields). */
+/** Returns the path-level withholding predicate for `definition` (covering sensitivity, access `maskedColumns`, nested element paths, and search fields). */
 export function withheldPaths(
   definition: DataViewDefinition,
   reachable?: ReadonlyMap<string, FieldDefinition>,

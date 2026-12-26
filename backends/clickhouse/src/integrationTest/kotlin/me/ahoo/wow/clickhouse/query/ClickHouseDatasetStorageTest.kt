@@ -38,6 +38,7 @@ import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.backend.paged
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetBuilder
+import me.ahoo.wow.query.error.QueryDatasetUnavailableException
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.error.QueryRequestException
 import me.ahoo.wow.query.json.QueryJson
@@ -130,64 +131,68 @@ class ClickHouseDatasetStorageTest {
     @Test
     fun `FINAL on Distributed tables should require a sorting-key-aligned sharding key and a merging local engine`(): Unit =
         runBlocking {
-            listOf(
-                "dist_det",
-                "dist_wrong_key",
-                "dist_rand",
-                "dist_nokey",
-                "dist_plain",
-                "dist_remote",
-                "dist_local",
-                "dist_plain_local",
-            ).forEach { ClickHouseContainers.execute("DROP TABLE IF EXISTS $database.$it") }
-            ClickHouseContainers.execute(
-                "CREATE TABLE $database.dist_local (id String, tenant_id String, version UInt64) " +
-                    "ENGINE = ReplacingMergeTree(version) ORDER BY (tenant_id, id)",
-            )
-            ClickHouseContainers.execute("SYSTEM STOP MERGES $database.dist_local")
-            ClickHouseContainers.execute("INSERT INTO $database.dist_local VALUES ('a', 't1', 1), ('b', 't1', 1)")
-            ClickHouseContainers.execute("INSERT INTO $database.dist_local VALUES ('a', 't1', 2)")
-            ClickHouseContainers.execute(
-                "CREATE TABLE $database.dist_det AS $database.dist_local " +
-                    "ENGINE = Distributed('default', $database, dist_local, sipHash64(tenant_id, id))",
-            )
-            ClickHouseContainers.execute(
-                "CREATE TABLE $database.dist_wrong_key AS $database.dist_local " +
-                    "ENGINE = Distributed('default', $database, dist_local, sipHash64(version))",
-            )
-            ClickHouseContainers.execute(
-                "CREATE TABLE $database.dist_rand AS $database.dist_local " +
-                    "ENGINE = Distributed('default', $database, dist_local, rand())",
-            )
-            ClickHouseContainers.execute(
-                "CREATE TABLE $database.dist_nokey AS $database.dist_local " +
-                    "ENGINE = Distributed('default', $database, dist_local)",
-            )
-            ClickHouseContainers.execute(
-                "CREATE TABLE $database.dist_plain_local (id String, tenant_id String, version UInt64) " +
-                    "ENGINE = MergeTree ORDER BY (tenant_id, id)",
-            )
-            ClickHouseContainers.execute(
-                "CREATE TABLE $database.dist_plain AS $database.dist_plain_local " +
-                    "ENGINE = Distributed('default', $database, dist_plain_local, sipHash64(tenant_id, id))",
-            )
-            // Missing local table cannot be verified for merging engine and sorting-key alignment; FINAL fails closed.
-            ClickHouseContainers.execute(
-                "CREATE TABLE $database.dist_remote AS $database.dist_local " +
-                    "ENGINE = Distributed('default', $database, remote_only_local, sipHash64(tenant_id, id))",
-            )
-
+            createDistributedFinalFixture()
             count(dataset("dist_det", "NONE") { field("version") { types(QueryValueType.INTEGER) } })
                 .assert().isEqualTo(3L)
             count(dataset("dist_det", "FINAL") { field("version") { types(QueryValueType.INTEGER) } })
                 .assert().isEqualTo(2L)
 
-            listOf("dist_wrong_key", "dist_rand", "dist_nokey", "dist_plain", "dist_remote").forEach { rejected ->
+            val rejectedTables = listOf(
+                "dist_wrong_key",
+                "dist_rand",
+                "dist_nokey",
+                "dist_plain",
+                "dist_uninspectable",
+            )
+            rejectedTables.forEach { rejected ->
                 assertThrows<QuerySchemaException>(rejected) {
                     schema(dataset(rejected, "FINAL") { field("version") { types(QueryValueType.INTEGER) } })
                 }.message.assert().contains("FINAL")
             }
+            assertThrows<QueryDatasetUnavailableException>("dist_remote") {
+                schema(
+                    dataset("dist_remote", "FINAL", name = "remote_absent") {
+                        field("version") { types(QueryValueType.INTEGER) }
+                    },
+                )
+            }.message.assert()
+                .contains("source table or database")
+                .doesNotContain("remote_only_local", "dist_remote")
         }
+
+    private fun createDistributedFinalFixture() {
+        listOf(
+            "dist_det",
+            "dist_wrong_key",
+            "dist_rand",
+            "dist_nokey",
+            "dist_plain",
+            "dist_remote",
+            "dist_uninspectable",
+            "dist_local",
+            "dist_plain_local",
+        ).forEach { ClickHouseContainers.execute("DROP TABLE IF EXISTS $database.$it") }
+        ClickHouseContainers.execute(
+            "CREATE TABLE $database.dist_local (id String, tenant_id String, version UInt64) " +
+                "ENGINE = ReplacingMergeTree(version) ORDER BY (tenant_id, id)",
+        )
+        ClickHouseContainers.execute("SYSTEM STOP MERGES $database.dist_local")
+        ClickHouseContainers.execute("INSERT INTO $database.dist_local VALUES ('a', 't1', 1), ('b', 't1', 1)")
+        ClickHouseContainers.execute("INSERT INTO $database.dist_local VALUES ('a', 't1', 2)")
+        ClickHouseContainers.execute(
+            "CREATE TABLE $database.dist_plain_local (id String, tenant_id String, version UInt64) " +
+                "ENGINE = MergeTree ORDER BY (tenant_id, id)",
+        )
+        listOf(
+            "dist_det" to "AS $database.dist_local ENGINE = Distributed('default', $database, dist_local, sipHash64(tenant_id, id))",
+            "dist_wrong_key" to "AS $database.dist_local ENGINE = Distributed('default', $database, dist_local, sipHash64(version))",
+            "dist_rand" to "AS $database.dist_local ENGINE = Distributed('default', $database, dist_local, rand())",
+            "dist_nokey" to "AS $database.dist_local ENGINE = Distributed('default', $database, dist_local)",
+            "dist_plain" to "AS $database.dist_plain_local ENGINE = Distributed('default', $database, dist_plain_local, sipHash64(tenant_id, id))",
+            "dist_remote" to "AS $database.dist_local ENGINE = Distributed('default', $database, remote_only_local, sipHash64(tenant_id, id))",
+            "dist_uninspectable" to "AS $database.dist_local ENGINE = Distributed('default', '', dist_local, sipHash64(tenant_id, id))",
+        ).forEach { (name, def) -> ClickHouseContainers.execute("CREATE TABLE $database.$name $def") }
+    }
 
     @Test
     fun `a table that does not exist should leave the dataset unavailable`(): Unit = runBlocking {
@@ -485,18 +490,25 @@ class ClickHouseDatasetStorageTest {
         .put("deduplicate", deduplicate)
 
     private fun dataset(table: String, deduplicate: String, block: QueryDatasetBuilder.() -> Unit): QueryDataset =
-        QueryDataset.of(AggregateType("tck", table)) {
-            tenant("tenant_id")
-            identity("id")
-            field("id") {
-                types(QueryValueType.STRING)
-                nullable(false)
-            }
-            field("tenant_id") {
-                types(QueryValueType.STRING)
-                nullable(false)
-            }
-            storage(storage(table, deduplicate))
-            block()
+        dataset(table, deduplicate, table, block)
+
+    private fun dataset(
+        table: String,
+        deduplicate: String,
+        name: String,
+        block: QueryDatasetBuilder.() -> Unit,
+    ): QueryDataset = QueryDataset.of(AggregateType("tck", name)) {
+        tenant("tenant_id")
+        identity("id")
+        field("id") {
+            types(QueryValueType.STRING)
+            nullable(false)
         }
+        field("tenant_id") {
+            types(QueryValueType.STRING)
+            nullable(false)
+        }
+        storage(storage(table, deduplicate))
+        block()
+    }
 }

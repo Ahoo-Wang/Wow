@@ -67,7 +67,7 @@ class HostDatasetCatalogWithdrawalTest {
                     endpoint = "http://127.0.0.1:$port",
                     precedence = DatasetPrecedence.CATALOG_FIRST,
                 )
-                val subscriber = HostDatasetCatalogSubscriber(datasets, options)
+                val subscriber = HostDatasetCatalogSubscriber(datasets, options, launch = testCatalogLaunch)
                 subscriber.sync().assert().isEqualTo(2)
                 datasets[AggregateType("shop", "orders")]!!.title.assert().isEqualTo("Orders v1")
                 datasets[AggregateType("shop", "catalog_only")].assert().isNotNull()

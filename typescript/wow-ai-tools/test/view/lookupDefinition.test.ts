@@ -48,7 +48,6 @@ function makeCrmPerformanceDef(): DataViewDefinition {
     access: {
       scoped: true,
       maskedColumns: ['taxCode'],
-      joinMasks: [{ source: 'crm.account', columns: ['creditLimit'] }],
     },
     fields: [
       ...ordersDefinition().fields,
@@ -308,8 +307,8 @@ describe('field_lookup_values definitionId support and dashboard not_found hints
     expect(staticOpts.mode).toBe('static_options');
     expect(staticOpts.items).toEqual([{ value: 'VIP', label: 'VIP Partner' }]);
 
-    // 6. Sensitive field, maskedColumns field, and joinMasks field are all forbidden
-    for (const blockedField of ['ssn', 'taxCode', 'creditLimit']) {
+    // 6. Sensitive field and maskedColumns field are forbidden
+    for (const blockedField of ['ssn', 'taxCode']) {
       const blocked = (await lookup.execute(
         {
           definitionId: 'crm.customer_order_performance',

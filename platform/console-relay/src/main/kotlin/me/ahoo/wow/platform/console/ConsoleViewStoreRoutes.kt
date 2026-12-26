@@ -17,9 +17,12 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.http.RelayHeaders
+import me.ahoo.wow.http.RelayedRequests
 import me.ahoo.wow.http.problem.Problem
 import me.ahoo.wow.manifest.FrameworkErrors
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spring.boot.security.IdentityRelaying
 import org.springframework.core.env.Environment
 import org.springframework.core.io.buffer.DataBuffer
 import org.springframework.core.io.buffer.DataBufferUtils
@@ -71,6 +74,7 @@ object ConsoleViewStoreRoutes {
      * (`cosec.pipeline.mode=gateway`) or as a host whose callers come from it (`cosec.pipeline.caller=forwarded-identity`):
      * anywhere else it is the client's own.
      */
+    @OptIn(InternalWowApi::class)
     fun router(
         properties: ConsoleProperties,
         webClient: WebClient,
@@ -97,19 +101,17 @@ object ConsoleViewStoreRoutes {
         if (!viewStore.enabled || upstreamUrl == null) {
             return configRoute
         }
-        val relay = ViewStoreRelay(upstreamUrl, webClient, viewStore.timeout, believesIdentity(environment))
+        val relay = ViewStoreRelay(
+            upstreamUrl,
+            webClient,
+            viewStore.timeout,
+            IdentityRelaying.believesIdentity(environment),
+        )
         val relayRoute = RouterFunctions.route(
             RequestPredicates.path(VIEW_STORE_PATH).or(RequestPredicates.path("$VIEW_STORE_PATH/**")),
             relay::forward,
-        )
+        ).filter(RelayedRequests())
         return configRoute.and(relayRoute)
-    }
-
-    private fun believesIdentity(environment: Environment): Boolean {
-        fun letters(value: String?) = value.orEmpty().filter(Char::isLetterOrDigit).lowercase()
-        fun holds(key: String, value: String) = letters(environment.getProperty(key)) == letters(value)
-        return environment.getProperty("cosec.enabled", "true").equals("true", ignoreCase = true) &&
-            (holds("cosec.pipeline.mode", "gateway") || holds("cosec.pipeline.caller", "forwarded-identity"))
     }
 }
 
@@ -136,13 +138,8 @@ internal class ViewStoreRelay(
             ?: return problemResponse(HttpStatus.BAD_REQUEST, "Invalid view store path.")
         val source = request.headers().asHttpHeaders()
         refusedHeader(source)?.let { name ->
-            // As the public port of a service answers it: the internal port's are forbidden, any other is a mistake.
-            return if (name.lowercase() in RelayHeaders.INTERNAL_WOW_HEADERS_LOWER) {
-                refusal(FrameworkCodes.AUTH_FORBIDDEN, "$name is taken on the internal port alone.")
-            } else {
-                val detail = "$name is not a header of Wow's that a client sends."
-                refusal(FrameworkCodes.REQUEST_MALFORMED, detail)
-            }
+            // Internal Wow-* headers are refused upstream by RelayedRequests; unknown Wow-* headers are malformed.
+            return refusal(FrameworkCodes.REQUEST_MALFORMED, "$name is not a header of Wow's that a client sends.")
         }
         val method = request.method()
         val spec = webClient
@@ -193,13 +190,18 @@ internal class ViewStoreRelay(
             .timeout(Mono.defer(remaining))
             .flatMap { upstream -> toServerResponse(method, rawPath, upstream, remaining) }
             .onErrorResume { failure ->
-                logger.warn(failure) { "View store relay failed for $method $rawPath" }
-                val detail = if (failure is TimeoutException) {
-                    "The view store service timed out."
+                val fatal = Fatals.fatalIn(failure)
+                if (fatal != null) {
+                    Mono.error(fatal)
                 } else {
-                    "The view store service is unreachable."
+                    logger.warn(failure) { "View store relay failed for $method $rawPath" }
+                    val detail = if (failure is TimeoutException) {
+                        "The view store service timed out."
+                    } else {
+                        "The view store service is unreachable."
+                    }
+                    problemResponse(HttpStatus.BAD_GATEWAY, detail)
                 }
-                problemResponse(HttpStatus.BAD_GATEWAY, detail)
             }
     }
 

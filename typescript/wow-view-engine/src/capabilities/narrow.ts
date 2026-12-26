@@ -139,14 +139,6 @@ function renamedDefinition(
       ...(definition.access.maskedColumns
         ? { maskedColumns: definition.access.maskedColumns.map(name) }
         : {}),
-      ...(definition.access.joinMasks
-        ? {
-            joinMasks: definition.access.joinMasks.map(mask => ({
-              ...mask,
-              columns: mask.columns.map(name),
-            })),
-          }
-        : {}),
     };
   return next;
 }
@@ -170,21 +162,14 @@ function maskedOnEitherSide(
   declared: DataViewDefinition['access'],
   live: DataViewDefinition['access'],
 ): DataViewDefinition['access'] {
-  if (!live?.maskedColumns?.length && !live?.joinMasks?.length) return declared;
+  if (!live?.maskedColumns?.length) return declared;
   const columns = new Set([
     ...(declared?.maskedColumns ?? []),
     ...(live.maskedColumns ?? []),
   ]);
-  const joins = new Map(
-    [...(declared?.joinMasks ?? []), ...(live.joinMasks ?? [])].map(mask => [
-      JSON.stringify(mask),
-      mask,
-    ]),
-  );
   return {
     ...(declared ?? live),
     ...(columns.size > 0 ? { maskedColumns: [...columns] } : {}),
-    ...(joins.size > 0 ? { joinMasks: [...joins.values()] } : {}),
   };
 }
 

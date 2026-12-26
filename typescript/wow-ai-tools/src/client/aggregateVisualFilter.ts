@@ -13,9 +13,9 @@
 
 import {
   DeletionState,
-  type FieldDescriptor,
   type FilterExpression,
   FilterOperator,
+  type ModelField,
   QueryFieldRoles,
   type QueryModelDescriptor,
   QuerySemanticTypes,
@@ -25,6 +25,7 @@ import {
 import { ownValue } from '../core/ownKeys.js';
 import { isZeroDuration } from '../core/zeroDuration.js';
 import type { FieldLookup } from './descriptorValidation.js';
+import { resolveScopedField } from './fieldLookup.js';
 
 const CALENDAR_OP_TO_PRESET: Readonly<Record<string, string>> = {
   [FilterOperator.TODAY]: 'today',
@@ -53,7 +54,7 @@ const PRESENCE_FILTER_OPS: ReadonlySet<string> = new Set([
   FilterOperator.AFTER_NOW,
 ]);
 
-function temporalInfoOf(fieldDesc: FieldDescriptor | undefined): {
+function temporalInfoOf(fieldDesc: ModelField | undefined): {
   readonly temporal: boolean;
   readonly isSeconds: boolean;
   /** Whether the field holds instants (an epoch, an event time). */
@@ -262,7 +263,7 @@ function convertFilterNode(
   ) {
     return null;
   }
-  const fieldDesc = lookup.resolve(rawField, scope);
+  const fieldDesc = resolveScopedField(lookup, rawField, scope);
   const { temporal, isSeconds, instant, days } = temporalInfoOf(fieldDesc);
   const isEnum = Array.isArray(fieldDesc?.enum) && fieldDesc.enum.length > 0;
 

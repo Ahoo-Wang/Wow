@@ -15,15 +15,10 @@ package me.ahoo.wow.spring.boot.query
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
@@ -32,6 +27,8 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.query.dataset.CatalogDatasetPublications
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
+import me.ahoo.wow.spi.Fatals
+import me.ahoo.wow.spi.VirtualThreads
 import org.springframework.context.SmartLifecycle
 import java.time.Clock
 
@@ -50,6 +47,7 @@ import java.time.Clock
 class HostDatasetCatalogSubscriber internal constructor(
     private val datasets: QueryDatasets,
     private val options: HostDatasetCatalogOptions,
+    private val launch: (loop: String, round: suspend () -> Boolean) -> Job,
     private val client: CatalogFeedClient = HttpCatalogFeedClient(options),
     private val clock: Clock = Clock.systemUTC(),
 ) : SmartLifecycle, AutoCloseable {
@@ -73,7 +71,6 @@ class HostDatasetCatalogSubscriber internal constructor(
     private val syncMutex = Mutex()
     private var cursor: Long = 0L
     private var lastFullSync: Long = 0L
-    private var scope: CoroutineScope? = null
     private var job: Job? = null
 
     @Volatile
@@ -113,14 +110,15 @@ class HostDatasetCatalogSubscriber internal constructor(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
+            Fatals.fatalIn(failure)?.let { throw it }
             handleColdStartOutage(failure)
         }
     }
 
-    private fun handleColdStartOutage(failure: Exception) {
+    private suspend fun handleColdStartOutage(failure: Exception) {
         degraded = DEGRADED_CATALOG_UNREACHABLE
         val store = lkg
-        val snapshot = store?.load()
+        val snapshot = store?.let { runInterruptible(VirtualThreads.dispatcher) { it.load() } }
         if (snapshot != null && snapshot.channel != options.channel) {
             logger.warn(failure) {
                 "Analytics catalog unreachable at startup; ignoring LKG snapshot [${store.path}] saved for channel " +
@@ -375,20 +373,22 @@ class HostDatasetCatalogSubscriber internal constructor(
     }
 
     @Suppress("TooGenericExceptionCaught") // LKG write failure must not break live serving.
-    private fun persistLkg(now: Long) {
+    private suspend fun persistLkg(now: Long) {
         val store = lkg ?: return
         unsaved = true
+        val snapshot = CatalogDatasetPublications.LkgSnapshot(
+            channel = options.channel,
+            cursor = cursor,
+            savedAt = now,
+            datasets = applied.values.toList(),
+        )
         try {
-            store.save(
-                CatalogDatasetPublications.LkgSnapshot(
-                    channel = options.channel,
-                    cursor = cursor,
-                    savedAt = now,
-                    datasets = applied.values.toList(),
-                ),
-            )
+            runInterruptible(VirtualThreads.dispatcher) { store.save(snapshot) }
             unsaved = false
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (failure: Exception) {
+            Fatals.fatalIn(failure)?.let { throw it }
             logger.warn(failure) { "Failed to write dataset catalog LKG snapshot to [${store.path}]." }
         }
     }
@@ -404,6 +404,7 @@ class HostDatasetCatalogSubscriber internal constructor(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
+            Fatals.fatalIn(failure)?.let { throw it }
             degraded = DEGRADED_CATALOG_UNREACHABLE
             logger.warn(failure) {
                 "Analytics catalog publication sync failed; retrying in ${options.pollInterval}."
@@ -412,21 +413,23 @@ class HostDatasetCatalogSubscriber internal constructor(
     }
 
     override fun start() {
+        if (isRunning) return
         runBlocking { initialSync() }
-        val started = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        scope = started
-        job = started.launch {
-            while (isActive) {
-                delay(options.pollInterval.toMillis())
-                pollOnce()
-            }
+        job = launch(WORKER) {
+            delay(options.pollInterval.toMillis())
+            pollOnce()
+            true
         }
     }
 
     override fun stop() {
         val activeJob = job
-        scope?.cancel()
-        runCatching { (client as? AutoCloseable)?.close() }
+        activeJob?.cancel()
+        try {
+            (client as? AutoCloseable)?.close()
+        } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
+            Fatals.fatalIn(failure)?.let { throw it }
+        }
         if (activeJob != null) {
             runBlocking {
                 withTimeoutOrNull(STOP_JOIN_TIMEOUT_MS) {
@@ -434,7 +437,6 @@ class HostDatasetCatalogSubscriber internal constructor(
                 }
             }
         }
-        scope = null
         job = null
     }
 
@@ -455,6 +457,7 @@ class HostDatasetCatalogSubscriber internal constructor(
         /** Why a dataset whose publication this node could not read is unavailable (#10158). */
         const val UNREADABLE_PUBLICATION: String = "this node cannot read its publication"
 
+        internal const val WORKER: String = "dataset catalog"
         private const val STOP_JOIN_TIMEOUT_MS: Long = 1_000L
 
         private val logger = KotlinLogging.logger {}

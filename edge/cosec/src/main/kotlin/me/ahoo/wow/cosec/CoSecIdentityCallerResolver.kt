@@ -62,8 +62,8 @@ class CoSecIdentityCallerResolver(
 
     private fun parseNode(node: JsonNode): Caller? {
         if (!node.isObject || !isSupportedVersion(node.get("v")) || !checkCrit(node.get("crit"), node)) return null
-        val rawTenant = readNonBlankText(node.get("tenant")) ?: return null
-        val subject = readNonBlankText(node.get("sub")) ?: return null
+        val rawTenant = readNonBlankText(node.get("tenant"))?.takeIf(::isDocumentOwner) ?: return null
+        val subject = readNonBlankText(node.get("sub"))?.takeIf { !it.startsWith(RESERVED_PREFIX) } ?: return null
         val scope = readScope(node.get("scope")) ?: return null
         val roles = readRoles(node.get("roles")) ?: return null
         val exp = readAuthExpiry(node.get("auth")) ?: return null
@@ -132,10 +132,19 @@ class CoSecIdentityCallerResolver(
 
     private fun readScope(scopeNode: JsonNode?): Pair<String, String>? {
         if (scopeNode == null || !scopeNode.isObject) return null
-        val app = readText(scopeNode.get("app")) ?: return null
-        val space = readText(scopeNode.get("space")) ?: return null
+        val app = readText(scopeNode.get("app"))?.takeIf { it.isEmpty() || isDocumentOwner(it) } ?: return null
+        val space = readText(scopeNode.get("space"))
+            ?.takeIf { it != WILDCARD && !it.startsWith(RESERVED_PREFIX) } ?: return null
         return app to space
     }
+
+    /** Matches CoSec `Identifiers.isDocumentOwner` (used by `IdentityCodec.decode` for `tenant` and non-empty `scope.app`). */
+    private fun isDocumentOwner(id: String): Boolean =
+        id.isNotEmpty() &&
+            id.length <= MAX_DOCUMENT_OWNER_LENGTH &&
+            id != WILDCARD &&
+            id.isNotBlank() &&
+            id.none { it == '/' || it == ':' || it.isISOControl() }
 
     private fun readRoles(node: JsonNode?): List<String>? {
         if (node == null || !node.isArray) return null
@@ -194,7 +203,10 @@ class CoSecIdentityCallerResolver(
         const val SUPPORTED_VERSION = 1
         const val MAX_HEADER_BYTES = 8192
         const val MAX_CLAIM_LENGTH = 1024
+        const val MAX_DOCUMENT_OWNER_LENGTH = 128
         const val MAX_SECONDS = 253_402_300_799L
+        const val RESERVED_PREFIX = '('
+        const val WILDCARD = "*"
         val SUPPORTED_CRIT_MEMBERS = setOf(
             "v",
             "tenant",

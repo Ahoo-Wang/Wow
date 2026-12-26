@@ -350,16 +350,8 @@ export type CursorQueryOptions<FIELDS extends string = string> = Omit<CursorQuer
 
 // @public
 export interface DatasetAccessDescriptor {
-    readonly joinMasks?: readonly DatasetJoinMaskDescriptor[];
     readonly maskedColumns?: readonly string[];
     readonly scoped: boolean;
-}
-
-// @public
-export interface DatasetJoinMaskDescriptor {
-    readonly columns: readonly string[];
-    readonly mode?: string;
-    readonly source: string;
 }
 
 // @public
@@ -570,6 +562,7 @@ export interface DynamicFieldDescriptor {
     nullable: boolean;
     pattern: string;
     semantic?: QuerySemanticType;
+    sensitivity?: SensitivityDescriptor;
     sort: FieldSortDescriptor;
     types: QueryValueType[];
 }
@@ -718,6 +711,16 @@ const fieldFilters: {
     exists<FIELDS extends string>(field: FIELDS): FieldPresenceFilter<FIELDS>;
     notExists<FIELDS extends string>(field: FIELDS): FieldPresenceFilter<FIELDS>;
 };
+
+// @public
+export interface FieldLookup {
+    fieldAt(path: string): ModelField | undefined;
+    isMasked(path: string): boolean;
+    resolve(path: string, scope?: string): ModelField | undefined;
+}
+
+// @public
+export function fieldLookupOf(descriptor: QueryModelDescriptor): FieldLookup;
 
 // @public
 export type FieldPresenceFilter<FIELDS extends string = string> = {
@@ -1007,6 +1010,13 @@ const metricBuilders: {
     distinctCount<FIELDS extends string>(expression: AggregationExpression<FIELDS>, alias: string, input?: AggregationMetricOptions<FIELDS>): DistinctCountAggregationMetric<FIELDS>;
     percentile<FIELDS extends string>(expression: AggregationExpression<FIELDS>, alias: string, input: PercentileAggregationOptions<FIELDS>): PercentileAggregationMetric<FIELDS>;
 };
+
+// @public
+export interface ModelField extends Omit<FieldDescriptor, 'project'> {
+    readonly dynamic: boolean;
+    readonly masked: boolean;
+    readonly project?: boolean;
+}
 
 // @public
 type NarrowedQuery<Q, P extends ProjectionInput> = P extends {
@@ -1397,6 +1407,9 @@ export interface RelativeTimeFilterOptions {
 }
 
 // @public
+export function resolveModelField(descriptor: QueryModelDescriptor, path: string, scope?: string): ModelField | undefined;
+
+// @public
 export const RunningFunction: {
     readonly SUM: "sum";
     readonly AVG: "avg";
@@ -1462,6 +1475,7 @@ export interface SemanticMetricDescriptor {
 // @public
 export interface SensitivityDescriptor {
     aggregatable?: boolean;
+    aggregationFilterable?: boolean;
     comparable: boolean;
     level: SensitivityLevel | (string & {});
     mask?: string;

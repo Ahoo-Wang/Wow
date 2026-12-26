@@ -40,7 +40,13 @@ internal object CatalogFeedReading {
     )
 
     fun read(body: ByteArray): Read {
-        val root = WowJson.mapper.readTree(body)
+        val root = try {
+            WowJson.mapper.readTree(body)
+        } catch (unreadable: JacksonException) {
+            throw IllegalStateException(
+                "The analytics catalog's publication feed could not be read (${parseFailureReason(unreadable)}).",
+            )
+        }
         check(root is ObjectNode) { "The analytics catalog's publication feed is no JSON object." }
         val publications = root.get(DATASETS)
         // A feed whose list is no list says nothing of its datasets: the sync fails, as before, and nothing is removed.
@@ -48,7 +54,13 @@ internal object CatalogFeedReading {
             publications == null || publications.isArray
         ) { "The analytics catalog's feed holds no list of datasets." }
         val envelope = root.deepCopy().apply { remove(DATASETS) }
-        val feed = WowJson.mapper.treeToValue(envelope, CatalogDatasetPublications.Feed::class.java)
+        val feed = try {
+            WowJson.mapper.treeToValue(envelope, CatalogDatasetPublications.Feed::class.java)
+        } catch (unreadable: JacksonException) {
+            throw IllegalStateException(
+                "The analytics catalog's feed envelope could not be read (${parseFailureReason(unreadable)}).",
+            )
+        }
         val readable = ArrayList<CatalogDatasetPublications.Descriptor>()
         val unread = ArrayList<UnreadPublication>()
         publications?.forEach { publication ->
@@ -91,7 +103,7 @@ internal object CatalogFeedReading {
             else -> WowJson.mapper.treeToValue(publication, CatalogDatasetPublications.Descriptor::class.java)
         }
     } catch (unreadable: JacksonException) {
-        unreadable.toString()
+        parseFailureReason(unreadable)
     }
 
     /** Whether a list at any depth of [node] holds `null`, which the catalog never writes and no descriptor reads. */
@@ -99,4 +111,22 @@ internal object CatalogFeedReading {
         node.isArray && node.any { it.isNull } || node.isContainer && node.any(::holdsNullItem)
 
     private const val DATASETS = "datasets"
+}
+
+/**
+ * Value-free parse failure diagnostic: names only the exception class and, when a [JacksonException] carries a known
+ * token stream location, the line/column or offset — never raw parser messages or payload snippets.
+ */
+internal fun parseFailureReason(failure: Throwable): String {
+    val name = failure.javaClass.name
+    val location = (failure as? JacksonException)?.location ?: return name
+    val position = when {
+        location.lineNr > 0 && location.columnNr > 0 -> "line ${location.lineNr}, column ${location.columnNr}"
+        location.lineNr > 0 -> "line ${location.lineNr}"
+        location.columnNr > 0 -> "column ${location.columnNr}"
+        location.byteOffset >= 0L -> "byte offset ${location.byteOffset}"
+        location.charOffset >= 0L -> "char offset ${location.charOffset}"
+        else -> return name
+    }
+    return "$name at $position"
 }

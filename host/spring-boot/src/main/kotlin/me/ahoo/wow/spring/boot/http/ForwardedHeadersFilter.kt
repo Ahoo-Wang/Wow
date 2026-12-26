@@ -20,6 +20,7 @@ import org.springframework.web.server.ServerWebExchange
 import org.springframework.web.server.WebFilter
 import org.springframework.web.server.WebFilterChain
 import reactor.core.publisher.Mono
+import java.util.TreeMap
 import kotlin.coroutines.CoroutineContext
 
 /**
@@ -37,7 +38,10 @@ internal class ForwardedHeadersFilter(private val names: List<String>) : WebFilt
         var headers: MutableMap<String, String>? = null
         for (name in names) {
             val value = requestHeaders.getFirst(name) ?: continue
-            headers = (headers ?: LinkedHashMap()).apply { put(name, value) }
+            headers = (headers ?: TreeMap(String.CASE_INSENSITIVE_ORDER)).apply {
+                remove(name)
+                put(name, value)
+            }
         }
         if (headers != null) {
             val attributes = exchange.attributes
@@ -47,7 +51,16 @@ internal class ForwardedHeadersFilter(private val names: List<String>) : WebFilt
             val merged = if (existing.isNullOrEmpty()) {
                 headers
             } else {
-                LinkedHashMap<String, String>(existing).apply { putAll(headers) }
+                TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER).apply {
+                    existing.forEach { (k, v) ->
+                        remove(k)
+                        put(k, v)
+                    }
+                    headers.forEach { (k, v) ->
+                        remove(k)
+                        put(k, v)
+                    }
+                }
             }
             attributes[CoWebFilter.COROUTINE_CONTEXT_ATTRIBUTE] = context + ForwardedHeaders(merged)
         }

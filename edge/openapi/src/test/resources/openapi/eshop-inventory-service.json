@@ -5781,6 +5781,9 @@
           "comparable" : {
             "type" : "boolean"
           },
+          "aggregationFilterable" : {
+            "type" : "boolean"
+          },
           "aggregatable" : {
             "type" : "boolean"
           },
@@ -5788,7 +5791,7 @@
             "type" : "string"
           }
         },
-        "required" : [ "level", "comparable" ]
+        "required" : [ "level", "comparable", "aggregationFilterable" ]
       },
       "wow.FieldFilterDescriptor" : {
         "type" : "object",
@@ -5907,6 +5910,9 @@
           "semantic" : {
             "$ref" : "#/components/schemas/wow.QuerySemanticType"
           },
+          "sensitivity" : {
+            "$ref" : "#/components/schemas/wow.SensitivityDescriptor"
+          },
           "filter" : {
             "$ref" : "#/components/schemas/wow.FieldFilterDescriptor"
           },
@@ -5975,25 +5981,6 @@
         },
         "required" : [ "name", "metric" ]
       },
-      "wow.DatasetJoinMaskDescriptor" : {
-        "type" : "object",
-        "description" : "Per-join conditional column masking summary.",
-        "properties" : {
-          "source" : {
-            "type" : "string"
-          },
-          "columns" : {
-            "type" : "array",
-            "items" : {
-              "type" : "string"
-            }
-          },
-          "mode" : {
-            "type" : "string"
-          }
-        },
-        "required" : [ "source", "columns" ]
-      },
       "wow.DatasetAccessDescriptor" : {
         "type" : "object",
         "description" : "Caller-scoped row and column access summary for a dataset.",
@@ -6005,12 +5992,6 @@
             "type" : "array",
             "items" : {
               "type" : "string"
-            }
-          },
-          "joinMasks" : {
-            "type" : "array",
-            "items" : {
-              "$ref" : "#/components/schemas/wow.DatasetJoinMaskDescriptor"
             }
           }
         },

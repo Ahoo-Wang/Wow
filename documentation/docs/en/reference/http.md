@@ -268,6 +268,6 @@ fun catalogProblems(): ProblemMapper = ProblemMapper { failure ->
 - **Order.** The mappers are asked in their bean order (`@Order`), for the failure and then each of its causes; the first that gives a problem answers. A mapper that throws is passed over, and its failure logged.
 - **Checks.** A mapped problem whose code the framework reserves (`wow.*`), whose status is not 4xx or 5xx or is 401 (authentication's alone), or which carries a command's result is not taken: the failure is answered as a 500 that says nothing, and the mapper and code are logged once. `wow.http.errors.[<code>].status` still decides a mapped code's status.
 - **Catalog.** Declare a mapped code in a context with `@ErrorCode`, or in a service route's `errors`, so that clients and the Manifest know it. A code that none lists is answered all the same, and warned of once.
-- **Logs.** A mapped 5xx is logged as a warning with its failure, a mapped 4xx at debug.
+- **Logs.** A mapped 5xx is logged as a warning with its redacted failure (exception class and stack frames, without raw exception message text), a mapped 4xx at debug. Unexpected and storage failures are logged the same value-free way.
 
 The problem's message is its `detail`, which the caller reads: say nothing in it that the caller should not see. A mapper may list the fields the request broke as the problem's `violations` (`WowProblemException(…, violations = listOf(Violation.of(path, code, message)))`), in the shape of a command's.

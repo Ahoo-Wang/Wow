@@ -74,7 +74,5 @@ export const datasetsZhCN = {
   'label.dataset.access.scoped-and-masked-one':
     '当前仅展示您权限范围内的数据，1 项敏感字段已脱敏。',
   'label.dataset.access.masked-column': '已脱敏字段：{column}',
-  'label.dataset.access.join-mask':
-    '关联的 {source} 字段在越权时自动脱敏：{columns}',
   'dataset.read.failed': '读不到可用的数据集：{reason}',
 } satisfies Record<keyof typeof datasetMessages, string>;

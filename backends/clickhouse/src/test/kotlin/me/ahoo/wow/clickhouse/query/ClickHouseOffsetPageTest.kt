@@ -21,6 +21,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.query.CursorQuery
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.PagedQuery
@@ -36,9 +37,11 @@ import me.ahoo.wow.clickhouse.query.ClickHouseQueryFixtures.DATASET
 import me.ahoo.wow.clickhouse.query.ClickHouseQueryFixtures.SCHEMA
 import me.ahoo.wow.clickhouse.query.ClickHouseQueryFixtures.TABLE
 import me.ahoo.wow.query.admission.QueryAdmission
+import me.ahoo.wow.query.backend.CursorPosition
 import me.ahoo.wow.query.backend.PageWindow
 import me.ahoo.wow.query.backend.paged
 import me.ahoo.wow.query.dataset.QueryDataset
+import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.error.QueryRequestException
 import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.schema.QueryViolation
@@ -46,6 +49,7 @@ import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.io.ByteArrayInputStream
+import java.math.BigInteger
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
 
@@ -82,7 +86,9 @@ internal class ClickHouseOffsetPageTest {
         dataset = dataset,
         storage = ClickHouseDatasetStorage(table.database, table.name),
         executor = mockExecutor(responses.toMutableList(), executedSql),
-        metadata = ClickHouseTableMetadata(Duration.ofMinutes(1)) { table },
+        relations = ClickHouseQueryFixtures.relations(dataset, Duration.ofMinutes(1)) {
+            ClickHouseDatasetRelation(table)
+        },
         maxOffsetWindow = maxOffsetWindow,
     )
 
@@ -94,7 +100,7 @@ internal class ClickHouseOffsetPageTest {
             ClickHouseQuerySchemaAdapter(
                 DATASET,
                 ClickHouseDatasetStorage("bi", "orders"),
-                ClickHouseTableMetadata(Duration.ZERO) { TABLE },
+                ClickHouseQueryFixtures.relations(DATASET) { ClickHouseDatasetRelation(TABLE) },
                 maxOffsetWindow = 20,
             ),
         )
@@ -117,7 +123,7 @@ internal class ClickHouseOffsetPageTest {
             ClickHouseQuerySchemaAdapter(
                 DATASET,
                 ClickHouseDatasetStorage("bi", "orders"),
-                ClickHouseTableMetadata(Duration.ZERO) { TABLE },
+                ClickHouseQueryFixtures.relations(DATASET) { ClickHouseDatasetRelation(TABLE) },
                 maxOffsetWindow = null,
             ),
         )
@@ -337,5 +343,66 @@ internal class ClickHouseOffsetPageTest {
         val row = page.list.single()
         row["__total"].longValue().assert().isEqualTo(42L)
         row.has("___total").assert().isFalse()
+    }
+
+    @Test
+    fun `ClickHouseRecordCompiler handles Date, UInt64, non-finite, null, and invalid cursor positions`() {
+        val admitted = QueryAdmission.Trusted.cursor(
+            CursorQuery(
+                MatchAllFilter,
+                sort = listOf(
+                    Sort(QueryField("day"), Sort.Direction.ASC),
+                    Sort(QueryField("rate"), Sort.Direction.DESC),
+                    Sort(QueryField("tenant_id"), Sort.Direction.ASC),
+                    Sort(QueryField("id"), Sort.Direction.ASC),
+                ),
+                size = 5,
+            ),
+            SCHEMA,
+        )
+        val compiler = ClickHouseRecordCompiler(
+            DATASET,
+            admitted,
+            TABLE,
+            TABLE.qualifiedName,
+            access = null,
+            accessState = StateRead.NotNeeded,
+            fields = DATASET.declaration.fields.keys.map(QueryField<*>::path),
+        )
+        val afterDate = compiler.keyset(PageWindow.Keyset(CursorPosition(listOf("2025-01-01", 1.5, "t1", "o1")), 5))
+        afterDate.sql.assert().contains("toString(`day`) AS `__position0`", "toDate32({p0:String})")
+
+        assertThrows<QueryRequestException> {
+            compiler.keyset(PageWindow.Keyset(CursorPosition(listOf(12345L, 1.5, "t1", "o1")), 5))
+        }
+        assertThrows<QueryExecutionException> {
+            compiler.keyset(PageWindow.Keyset(CursorPosition(listOf(null, 1.5, "t1", "o1")), 5))
+        }
+
+        val bigRow = WowJson.mapper.createObjectNode().apply {
+            put("__position0", "2025-01-01")
+            put("__position1", BigInteger("18446744073709551615"))
+            put("__position2", "t1")
+            put("__position3", "o1")
+        }
+        compiler.position(bigRow).values[1].assert().isEqualTo("18446744073709551615")
+
+        val nonFiniteRow = WowJson.mapper.createObjectNode().apply {
+            put("__position0", "2025-01-01")
+            put("__position1", Double.NaN)
+            put("__position2", "t1")
+            put("__position3", "o1")
+        }
+        assertThrows<QueryExecutionException> { compiler.position(nonFiniteRow) }
+            .message.assert().contains("must be finite")
+
+        val objectRow = WowJson.mapper.createObjectNode().apply {
+            put("__position0", "2025-01-01")
+            set("__position1", WowJson.mapper.createObjectNode())
+            put("__position2", "t1")
+            put("__position3", "o1")
+        }
+        assertThrows<QueryExecutionException> { compiler.position(objectRow) }
+            .message.assert().contains("must be a scalar")
     }
 }

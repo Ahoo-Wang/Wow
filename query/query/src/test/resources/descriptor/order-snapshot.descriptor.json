@@ -1,6 +1,6 @@
 {
   "model" : "snapshot",
-  "version" : "sha256:5ccbd62e61788ea5e2f67f1c8bc7310b08df9afd40076cf11524ce3442b3328c",
+  "version" : "sha256:cad038d33c8d9085be67f01c7bbfd0915e40aea67607a55c0aaa11a6fa5edb72",
   "timeZone" : "UTC",
   "record" : {
     "identity" : "aggregateId",
@@ -479,6 +479,7 @@
     "sensitivity" : {
       "level" : "confidential",
       "comparable" : false,
+      "aggregationFilterable" : false,
       "aggregatable" : false,
       "mask" : "full"
     },
@@ -499,6 +500,7 @@
     "sensitivity" : {
       "level" : "confidential",
       "comparable" : false,
+      "aggregationFilterable" : false,
       "aggregatable" : false,
       "mask" : "full"
     },
@@ -628,6 +630,7 @@
     "sensitivity" : {
       "level" : "display",
       "comparable" : false,
+      "aggregationFilterable" : false,
       "aggregatable" : false,
       "mask" : "custom"
     },
@@ -775,6 +778,7 @@
     "sensitivity" : {
       "level" : "confidential",
       "comparable" : false,
+      "aggregationFilterable" : false,
       "aggregatable" : false,
       "mask" : "full"
     },
@@ -795,6 +799,7 @@
     "sensitivity" : {
       "level" : "display",
       "comparable" : false,
+      "aggregationFilterable" : false,
       "aggregatable" : false,
       "mask" : "keep"
     },
@@ -971,6 +976,7 @@
     "sensitivity" : {
       "level" : "confidential",
       "comparable" : false,
+      "aggregationFilterable" : false,
       "aggregatable" : false,
       "mask" : "full"
     },
@@ -1051,6 +1057,7 @@
     "sensitivity" : {
       "level" : "confidential",
       "comparable" : false,
+      "aggregationFilterable" : false,
       "aggregatable" : false,
       "mask" : "full"
     },

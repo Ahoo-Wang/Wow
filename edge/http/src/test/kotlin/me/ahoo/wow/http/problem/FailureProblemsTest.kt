@@ -638,6 +638,63 @@ class FailureProblemsTest {
         own.detail.assert().isEqualTo("IllegalStateException")
     }
 
+    @Test
+    fun `all FailureProblems log lines are value-free across storage, relayed, mapped, mapper, closed, and unexpected failures`() {
+        val marker = "SECRET-MARKER-99421"
+        val handler = problems(
+            ProblemMapper { throw IllegalStateException("mapper-$marker") },
+            ProblemMapper { (it as? UpstreamException)?.let { simpleProblem(UPSTREAM, 502, "mapped-5xx") } },
+            ProblemMapper { (it as? IllegalArgumentException)?.let { simpleProblem(CLAIMED, 422, "mapped-4xx") } },
+            ProblemMapper {
+                (it as? UnsupportedOperationException)?.let { simpleProblem(FrameworkCodes.COMMAND_BUSY, 429, "busy") }
+            },
+        )
+        val events = captureFailureLogs {
+            handler.problemOf(StorageUnavailableException("store-$marker"))
+            handler.problemOf(IllegalStateException("unexpected-$marker"))
+            handler.problemOf(relayedProblem(FrameworkCodes.AUTH_FORBIDDEN, 403, "peer-$marker"))
+            handler.problemOf(UpstreamException(IllegalStateException("mapped5xx-$marker")))
+            handler.problemOf(IllegalArgumentException("mapped4xx-$marker"))
+            handler.problemOf(UnsupportedOperationException("refused-$marker"))
+            handler.problemOf(AbortedException("closed-$marker"))
+        }
+        events.isNotEmpty().assert().isTrue()
+        events.forEach { event ->
+            event.formattedMessage.assert().doesNotContain(marker)
+            var proxy = event.throwableProxy
+            while (proxy != null) {
+                proxy.message.orEmpty().assert().doesNotContain(marker)
+                proxy = proxy.cause
+            }
+        }
+        // Class names and stack frames remain preserved on redacted throwables.
+        events.any { event ->
+            event.throwableProxy?.message == StorageUnavailableException::class.java.name &&
+                event.throwableProxy.stackTraceElementProxyArray.isNotEmpty()
+        }.assert().isTrue()
+    }
+
+    private fun simpleProblem(code: String, status: Int, detail: String) =
+        WowProblemException(code, status, RetryAdvice.NONE, null, detail)
+
+    private fun relayedProblem(code: String, status: Int, detail: String) =
+        WowProblemException(code, status, RetryAdvice.NONE, null, detail, null, null, emptyList(), true, emptyList())
+
+    private fun captureFailureLogs(block: () -> Unit): List<ILoggingEvent> {
+        val logger = LoggerFactory.getLogger(FailureProblems::class.java) as Logger
+        val previousLevel = logger.level
+        logger.level = Level.DEBUG
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        try {
+            block()
+            return appender.list.toList()
+        } finally {
+            logger.detachAppender(appender)
+            logger.level = previousLevel
+        }
+    }
+
     private companion object {
         const val UPSTREAM = "$CONTEXT.catalog.unreachable"
         const val CLAIMED = "$CONTEXT.claimed"

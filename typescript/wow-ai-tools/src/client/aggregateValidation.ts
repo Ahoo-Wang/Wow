@@ -29,7 +29,13 @@ import {
   supportsMissingKey,
   validateFilterExpression,
 } from './descriptorValidation.js';
-import { isNonBlankString } from './fieldLookup.js';
+import {
+  isConfidentialSensitivity,
+  isNonBlankString,
+  isScopedMasked,
+  resolveFieldForProtection,
+  resolveScopedField,
+} from './fieldLookup.js';
 
 /** Result of minimal client-side shape validation for `wow_aggregate` inputs. */
 export type AggregateInputValidationResult =
@@ -188,12 +194,15 @@ function isProtectedSourcePath(
   lookup: FieldLookup,
   scope?: string,
 ): boolean {
-  if (lookup.isMasked(path, scope)) return true;
+  if (isScopedMasked(lookup, path, scope)) return true;
   if (confidential.has(path)) return true;
   if (scope !== undefined && confidential.has(`${scope}.${path}`)) return true;
   if (path.split('.').some(segment => isSensitiveKey(segment))) return true;
-  const desc = lookup.resolve(path, scope);
-  return desc !== undefined && confidential.has(desc.path);
+  const desc = resolveFieldForProtection(lookup, path, scope);
+  return (
+    desc !== undefined &&
+    (confidential.has(desc.path) || isConfidentialSensitivity(desc.sensitivity))
+  );
 }
 
 /**
@@ -282,6 +291,7 @@ export function validateAggregationAgainstDescriptor(
           descriptor,
           lookup,
           elementScopes[i],
+          { aggregation: true },
         ),
       );
     }
@@ -338,6 +348,7 @@ export function validateAggregationAgainstDescriptor(
           descriptor,
           lookup,
           innerScope,
+          { aggregation: true },
         ),
       );
     }
@@ -372,7 +383,7 @@ export function normalizeGroupByMissingKeys(
       return rawGroup;
     }
     const scope = rawGroup.scope === 'root' ? undefined : innerScope;
-    const desc = lookup.resolve(rawGroup.field, scope);
+    const desc = resolveScopedField(lookup, rawGroup.field, scope);
     if (desc === undefined || supportsMissingKey(desc, elementPaths)) {
       return rawGroup;
     }

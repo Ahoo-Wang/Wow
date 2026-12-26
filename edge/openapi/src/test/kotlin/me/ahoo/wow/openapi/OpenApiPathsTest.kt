@@ -289,11 +289,16 @@ class OpenApiPathsTest {
         @Suppress("UNCHECKED_CAST")
         val schemas = document.components("schemas") as Map<String, Map<String, Any?>>
         val stable = listOf(
-            WowSchemas.QUERY_REQUEST, WowSchemas.LIST_RESULT, WowSchemas.COUNT_RESULT,
-            WowSchemas.AGGREGATION_RESULT, QueryRequestSchemas.AGGREGATION_QUERY_REQUEST,
-            "wow.QuerySemanticType", "wow.SemanticMetricDescriptor",
-            "wow.DatasetJoinMaskDescriptor", "wow.DatasetAccessDescriptor",
+            WowSchemas.QUERY_REQUEST,
+            WowSchemas.LIST_RESULT,
+            WowSchemas.COUNT_RESULT,
+            WowSchemas.AGGREGATION_RESULT,
+            QueryRequestSchemas.AGGREGATION_QUERY_REQUEST,
+            "wow.QuerySemanticType",
+            "wow.SemanticMetricDescriptor",
+            "wow.DatasetAccessDescriptor",
         )
+        schemas.assert().doesNotContainKey("wow.DatasetJoinMaskDescriptor")
         stable.forEach { schemas.getValue(it).assert().describedAs(it).doesNotContainKey("x-wow-experimental") }
         val req = schemas.getValue(WowSchemas.QUERY_REQUEST)
         req["description"].toString().assert().doesNotContain("`aggregate` is experimental")

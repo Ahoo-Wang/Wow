@@ -68,7 +68,7 @@ export function datasetDisplayTitle(
   return dataset.entry.dataset;
 }
 
-/** Total count of masked columns (direct + join masks) declared on a dataset. */
+/** Total count of masked columns declared on a dataset. */
 export function datasetMaskedCount(
   definition: DataViewDefinition | undefined,
 ): number {

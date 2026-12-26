@@ -571,25 +571,25 @@ describe('DatasetWorkbench searchable DatasetSwitcher and back-to-plaza flow (#9
     ).toBeTruthy();
   });
 
-  it('supports controlled favorites, stored favorites hydration, controlled back-to-plaza, and joinMasks count', async () => {
+  it('supports controlled favorites, stored favorites hydration, controlled back-to-plaza, and maskedColumns count', async () => {
     const user = userEvent.setup();
     const onToggleFavorite = vi.fn();
     const onBackToPlaza = vi.fn();
     const engine = buildEngine();
-    const joinMasked: DataViewDefinition = {
+    const maskedDataset: DataViewDefinition = {
       ...ordersDefinition(),
-      id: 'ops.join_masked',
-      title: '关联脱敏表',
+      id: 'ops.masked_table',
+      title: '脱敏表',
       fields: [{ name: 'phone', label: '手机号', kind: 'string' }],
       access: {
         scoped: false,
-        joinMasks: [{ source: 'crm.customer', columns: ['phone'] }],
+        maskedColumns: ['phone'],
       },
     };
-    engine.register({ definition: joinMasked, source: testSource() });
-    const joinResource: DatasetResource = {
-      id: 'ops.join_masked',
-      entry: { context: 'ops', dataset: 'join_masked' },
+    engine.register({ definition: maskedDataset, source: testSource() });
+    const maskedResource: DatasetResource = {
+      id: 'ops.masked_table',
+      entry: { context: 'ops', dataset: 'masked_table' },
       catalog: 0,
     };
 
@@ -601,7 +601,7 @@ describe('DatasetWorkbench searchable DatasetSwitcher and back-to-plaza flow (#9
     const { unmount } = render(
       <ViewHost engine={engine} locale="zh-CN">
         <DatasetPlaza
-          datasets={makeDatasetsState([SALES, joinResource])}
+          datasets={makeDatasetsState([SALES, maskedResource])}
           onSelect={() => {}}
           favoritesStorageKey="test.hydrated.favs"
         />
@@ -622,15 +622,15 @@ describe('DatasetWorkbench searchable DatasetSwitcher and back-to-plaza flow (#9
     await user.type(searchInput, '销售');
     await user.click(screen.getByRole('button', { name: '清空' }));
     expect((searchInput as HTMLInputElement).value).toBe('');
-    const joinCard = document.querySelector(
-      '[data-dataset-id="ops.join_masked"]',
+    const maskedCard = document.querySelector(
+      '[data-dataset-id="ops.masked_table"]',
     ) as HTMLElement;
-    expect(joinCard.textContent).toContain('部分字段已脱敏');
+    expect(maskedCard.textContent).toContain('部分字段已脱敏');
     await user.click(
-      within(joinCard).getByRole('button', { name: /查看口径说明/ }),
+      within(maskedCard).getByRole('button', { name: /查看口径说明/ }),
     );
     expect((await screen.findByRole('dialog')).textContent).toContain(
-      '口径说明 · 关联脱敏表',
+      '口径说明 · 脱敏表',
     );
     await user.keyboard('{Escape}');
     unmount();

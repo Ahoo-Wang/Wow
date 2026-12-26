@@ -24,9 +24,6 @@ import kotlinx.coroutines.yield
 import me.ahoo.test.asserts.assert
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
-import java.net.http.HttpClient
-import java.net.http.HttpRequest
-import java.net.http.HttpResponse
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -38,24 +35,36 @@ import kotlin.time.Duration.Companion.seconds
  * failed connection future cached on non-`IOException` failures (#8347).
  */
 class HttpClusterChannelLifecycleTest {
+    private fun channelOf(
+        transport: ClusterTransport,
+        clock: () -> Long = System::currentTimeMillis,
+        idleTimeout: Duration = HttpClusterChannel.DEFAULT_IDLE_TIMEOUT,
+    ): HttpClusterChannel = HttpClusterChannel(
+        transport = transport,
+        clock = clock,
+        connectTimeout = HttpClusterChannel.DEFAULT_CONNECT_TIMEOUT,
+        service = null,
+        streams = HttpClusterChannel.DEFAULT_POOLED_STREAMS,
+        answerGrace = InternalHttp.ANSWER_GRACE,
+        idleTimeout = idleTimeout,
+        notifyTimeout = HttpClusterChannel.DEFAULT_NOTIFY_TIMEOUT,
+    )
+
     @Test
     fun `connect evicts failed opening future on non-IOException async and sync failures and recovers`(): Unit =
         runBlocking {
             val attempts = AtomicInteger()
-            val ok = mockk<HttpResponse<Void>>(relaxed = true)
-            val client = mockk<HttpClient> {
-                every {
-                    sendAsync(any<HttpRequest>(), any<HttpResponse.BodyHandler<Void>>())
-                } answers {
+            val transport = mockk<ClusterTransport>(relaxed = true) {
+                every { open(any(), any()) } answers {
                     when (attempts.incrementAndGet()) {
-                        1 -> CompletableFuture.failedFuture(IllegalStateException("async failure"))
-                        2 -> CompletableFuture.failedFuture(CancellationException("cancelled"))
-                        3 -> throw IllegalStateException("sync sendAsync failure")
-                        else -> CompletableFuture.completedFuture(ok)
+                        1 -> CompletableFuture.failedFuture<Unit>(IllegalStateException("async failure"))
+                        2 -> CompletableFuture.failedFuture<Unit>(CancellationException("cancelled"))
+                        3 -> throw IllegalStateException("sync open failure")
+                        else -> CompletableFuture.completedFuture(Unit)
                     }
                 }
             }
-            val channel = HttpClusterChannel(client)
+            val channel = channelOf(transport)
 
             assertThrows<IllegalStateException> { channel.connect("peer-a:8080") }
             channel.cachedConnections.assert().isEqualTo(0)
@@ -76,14 +85,11 @@ class HttpClusterChannelLifecycleTest {
     fun `idle peers are evicted from connections and freeStreams while active peers are retained`(): Unit =
         runBlocking {
             val now = AtomicLong(1_000L)
-            val ok = mockk<HttpResponse<Void>>(relaxed = true)
-            val client = mockk<HttpClient> {
-                every {
-                    sendAsync(any<HttpRequest>(), any<HttpResponse.BodyHandler<Void>>())
-                } returns CompletableFuture.completedFuture(ok)
+            val transport = mockk<ClusterTransport>(relaxed = true) {
+                every { open(any(), any()) } returns CompletableFuture.completedFuture(Unit)
             }
-            val channel = HttpClusterChannel(
-                client = client,
+            val channel = channelOf(
+                transport = transport,
                 clock = now::get,
                 idleTimeout = 10.seconds,
             )
@@ -131,12 +137,12 @@ class HttpClusterChannelLifecycleTest {
     @Test
     fun `caller cancellation during in-flight connect leaves opening connection cached for other callers`(): Unit =
         runBlocking {
-            val pending = CompletableFuture<HttpResponse<Void>>()
-            val client = mockk<HttpClient> {
-                every { sendAsync(any<HttpRequest>(), any<HttpResponse.BodyHandler<Void>>()) } returns pending
+            val pending = CompletableFuture<Unit>()
+            val transport = mockk<ClusterTransport>(relaxed = true) {
+                every { open(any(), any()) } returns pending
             }
             val now = AtomicLong(1_000L)
-            val channel = HttpClusterChannel(client = client, clock = now::get, idleTimeout = 5.seconds)
+            val channel = channelOf(transport = transport, clock = now::get, idleTimeout = 5.seconds)
 
             val job = async { channel.connect("peer-slow:8080") }
             yield()
@@ -148,7 +154,7 @@ class HttpClusterChannelLifecycleTest {
             channel.evictIdle()
             channel.cachedConnections.assert().isEqualTo(1)
 
-            pending.complete(mockk(relaxed = true))
+            pending.complete(Unit)
             channel.connect("peer-slow:8080")
             channel.cachedConnections.assert().isEqualTo(1)
         }
@@ -159,16 +165,7 @@ class HttpClusterChannelLifecycleTest {
         val transport = mockk<ClusterTransport>(relaxed = true) {
             every { open(any(), any()) } returns pending
         }
-        val channel = HttpClusterChannel(
-            transport = transport,
-            clock = System::currentTimeMillis,
-            connectTimeout = HttpClusterChannel.DEFAULT_CONNECT_TIMEOUT,
-            service = null,
-            streams = HttpClusterChannel.DEFAULT_STREAMS,
-            answerGrace = InternalHttp.ANSWER_GRACE,
-            idleTimeout = HttpClusterChannel.DEFAULT_IDLE_TIMEOUT,
-            notifyTimeout = HttpClusterChannel.DEFAULT_NOTIFY_TIMEOUT,
-        )
+        val channel = channelOf(transport)
 
         // Dispatchers.Unconfined resumes connect() inline on the thread calling pending.complete(...), which
         // deterministically exposes CompletableFuture's LIFO completion order when connect() awaits the raw
@@ -187,7 +184,7 @@ class HttpClusterChannelLifecycleTest {
     @Test
     fun `idleTimeout must be positive`() {
         assertThrows<IllegalArgumentException> {
-            HttpClusterChannel(mockk(), idleTimeout = Duration.ZERO)
+            HttpClusterChannel.pooled(idleTimeout = Duration.ZERO)
         }
     }
 }

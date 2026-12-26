@@ -102,22 +102,12 @@ class SemanticMetricDescriptor @InternalWowApi constructor(
     }
 }
 
-/** Per-join conditional column masking summary reported inside [DatasetAccessDescriptor.joinMasks]. */
-@JsonInclude(JsonInclude.Include.NON_NULL)
-@InternalWowApi
-data class DatasetJoinMaskDescriptor(
-    val source: String,
-    val columns: List<String>,
-    val mode: String? = null,
-)
-
 /** Caller-scoped row and column access summary attached to [QueryModelDescriptor.access]. */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 @InternalWowApi
 data class DatasetAccessDescriptor(
     val scoped: Boolean,
     val maskedColumns: List<String>? = null,
-    val joinMasks: List<DatasetJoinMaskDescriptor>? = null,
 )
 
 @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -304,17 +294,25 @@ data class EnumValueDescriptor(val value: JsonNode, val description: String? = n
 
 /**
  * A sensitive field's protection: its [level], whether filters and paged sorts may still compare its raw value
- * ([comparable]), whether aggregations may inspect its raw value ([aggregatable]), and how query results mask it
- * ([mask]).
+ * ([comparable]), whether aggregation filters (root, element, or metric) may compare its raw value
+ * ([aggregationFilterable], which implies [comparable]), whether aggregations may inspect its raw value
+ * ([aggregatable]), and how query results mask it ([mask]).
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 @InternalWowApi
 data class SensitivityDescriptor(
     val level: SensitivityLevel,
     val comparable: Boolean,
+    val aggregationFilterable: Boolean,
     val aggregatable: Boolean? = null,
     val mask: String? = null,
-)
+) {
+    init {
+        require(!aggregationFilterable || comparable) {
+            "aggregationFilterable requires comparable."
+        }
+    }
+}
 
 @InternalWowApi
 data class FieldFilterDescriptor(val operators: List<FilterOperator>)
@@ -365,6 +363,8 @@ data class DynamicFieldDescriptor(
     val nullable: Boolean,
     /** What a concrete key's value means beyond its type, as [FieldDescriptor.semantic] says of a field. */
     val semantic: QuerySemanticType?,
+    /** How a concrete key's value is protected, as [FieldDescriptor.sensitivity] says of a field. */
+    val sensitivity: SensitivityDescriptor? = null,
     val filter: FieldFilterDescriptor,
     /** How a concrete key sorts pages, as admission grants it. */
     val sort: FieldSortDescriptor,

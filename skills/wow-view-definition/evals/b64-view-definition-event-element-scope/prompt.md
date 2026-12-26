@@ -15,7 +15,7 @@ Files from the user's project, shown inline:
 ```json
 {
   "model" : "events",
-  "version" : "sha256:e13486ef4199a5e586ae5a7b578a824f0fb6fe70dd19de135b799075dacc7d78",
+  "version" : "sha256:3ccd02431cf6c267635238244d3b68d559ed874931c88fe008fbc586fb785f94",
   "timeZone" : "Z",
   "record" : {
     "identity" : "aggregateId",
@@ -218,6 +218,7 @@ Files from the user's project, shown inline:
     "sensitivity" : {
       "level" : "confidential",
       "comparable" : false,
+      "aggregationFilterable" : false,
       "aggregatable" : false
     },
     "project" : true,
@@ -237,6 +238,7 @@ Files from the user's project, shown inline:
     "sensitivity" : {
       "level" : "confidential",
       "comparable" : false,
+      "aggregationFilterable" : false,
       "aggregatable" : false
     },
     "project" : true,
@@ -309,6 +311,7 @@ Files from the user's project, shown inline:
     "sensitivity" : {
       "level" : "confidential",
       "comparable" : false,
+      "aggregationFilterable" : false,
       "aggregatable" : false,
       "mask" : "full"
     },

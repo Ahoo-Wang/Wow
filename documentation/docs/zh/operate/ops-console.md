@@ -112,7 +112,7 @@ wow:
   - **L1 上下文协作地图：** 呈现全部上下文、读取状态徽标及跨上下文连线（事件流、异步命令 `derives`、同步调用 `calls`、回执、定时调度，以及按类引用的命令对应的未指明上下文占位），右侧面板查看契约详情与上次读取时间；最近一次读取失败且当前无已加载上下文时，页面提示状态未知而非空引导。
   - **L2 上下文内部拓扑：** 点击「展开内部」查看按对端分组的流入/流出边界（含命令回执，支持一键跳转对端）、聚合卡片（命令 → `produces` → 事件）、`SAGA`/`Projection`/`Reactor` 处理器、搜索（展示前 12 项并标明其余未显示数量）、图层筛选（按钮标明关闭项数，且区分“被图层隐藏”与“确实为空”），选中任意节点即高亮处理器级因果链。
   - `ops.operator` 可移除已下线上下文——请先从 ops 的 `wow.peers` 列表中删去该上下文，否则下一次读取会重新恢复；支持在浏览器导入本地 `manifest.json` 离线预览。
-- **跨浏览器共享视图（`view-store-service`）：** 默认（`wow.console.view-store.enabled: false`）保存的视图仅留在本地浏览器。在 ops 服务端开启 `wow.console.view-store.enabled: true`（前端通过 `GET /console-config.json` 读取），再经网关转发 `/view-store/**`（可选前缀 `wow.console.view-store.base-path`）或设置 `wow.console.view-store.upstream-url` 启用服务端中继（超时 `wow.console.view-store.timeout`，默认 15 秒）。控制台前方的网关须允许匿名访问 `GET /console-config.json`：除 `404` 外的任何读取失败都会阻止控制台启动。
+- **跨浏览器共享视图（`view-store-service`）：** 默认（`wow.console.view-store.enabled: false`）保存的视图仅留在本地浏览器。在 ops 服务端开启 `wow.console.view-store.enabled: true`（前端通过 `GET /console-config.json` 读取），再经网关转发 `/view-store/**`（可选前缀 `wow.console.view-store.base-path`）或设置 `wow.console.view-store.upstream-url` 启用服务端中继（超时 `wow.console.view-store.timeout`，默认 15 秒）。服务端中继会拒绝内部 `Wow-` 请求头、为正常与拒绝应答均附带 `X-Content-Type-Options: nosniff` 与 `Referrer-Policy: no-referrer`，并将致命 JVM 错误直接传播而非转为 `502`。控制台前方的网关须允许匿名访问 `GET /console-config.json`：除 `404` 外的任何读取失败都会阻止控制台启动。
 
 ## 不用 ops 服务 {#without-the-ops-service}
 
@@ -157,4 +157,4 @@ wow:
 
 - **配置项：** 设置 `wow.ops.webhook.url`、`wow.ops.webhook.format`（`generic` 为 Wow JSON，或 `wecom` 为企业微信机器人）以及 `wow.ops.webhook.events`（`parked` 与/或 `exhausted`）。
 - **JSON 结构（`generic`）：** `{"event", "service", "group", "incarnation", "at", "entry", "text"}`——`service`/`group`/`incarnation` 与 `GET /wow/ops/subscriptions` 一致（日志组省略 `incarnation`），`at` 及 `entry` 内时间均为纪元毫秒，`text` 为面向人的 Markdown 摘要。
-- **Markdown 安全转义：** 拒绝消息可能包含客户端输入（切勿在拒绝消息中放入敏感值）。Markdown 摘要（`text` 与企业微信正文）会将内容压缩为单行、反斜杠转义 CommonMark 行内标记符（`` \ ` * _ ~ [ ] < ``），并在每个 `<` 后插入零宽空格以阻断企业微信 `<@all>` 或 `<font>` 注入（原始未转义 ID 见 `entry`；裸 URL 仍可能被聊天客户端自动识别为链接）。
+- **Markdown 安全转义与投递诊断：** 拒绝消息可能包含客户端输入（切勿在拒绝消息中放入敏感值）。Markdown 摘要（`text` 与企业微信正文）会将内容压缩为单行、反斜杠转义 CommonMark 行内标记符（`` \ ` * _ ~ [ ] < ``），并在每个 `<` 后插入零宽空格以阻断企业微信 `<@all>` 或 `<font>` 注入（原始未转义 ID 见 `entry`；裸 URL 仍可能被聊天客户端自动识别为链接）。Webhook 投递失败仅记录 HTTP 状态码与响应体长度（或企业微信 `errcode`），绝不回显接收方响应正文。

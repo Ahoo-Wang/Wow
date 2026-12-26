@@ -62,6 +62,8 @@ value LifecycleCommands
 value MANIFEST_FEATURES
 value MANIFEST_FORMAT
 type  Manifest
+type  ManifestSchemaDefs
+type  ManifestSchemaObject
 type  NoAccess
 type  Operator
 value OwnStateClient
@@ -134,6 +136,7 @@ value WowHeaders
 value WowProblemError
 value WowRequestError
 value buildAggregateEventLogQuery
+value computedNames
 value createAggregateEventLogQuery
 value developmentCaller
 value developmentCallerHeaders
@@ -149,7 +152,9 @@ value getWowClientOptions
 value httpStatusOf
 value isCommandFailedError
 value isCommandRejectedError
+value isComputed
 value isNotFoundProblem
+value isNullAlternative
 value isProblem
 value isWowProblemError
 value isWowRequestError
@@ -165,7 +170,9 @@ value problemOf
 value readAllPages
 value readProblem
 value requestIdOf
+value requiredInputNames
 value retryOf
+value schemaPartsOf
 value setDefaultWowClientOptions
 value setWowClientOptions
 value settlesCommand

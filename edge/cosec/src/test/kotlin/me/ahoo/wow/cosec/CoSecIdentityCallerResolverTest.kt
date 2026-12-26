@@ -489,6 +489,51 @@ class CoSecIdentityCallerResolverTest {
     }
 
     @Test
+    fun `tenant, sub, scope app and scope space verdicts match CoSec IdentityCodec decode across edge cases`() =
+        runTest {
+            val now = Instant.parse("2026-12-25T12:00:00Z")
+            val exp = now.plusSeconds(600).epochSecond
+            val iat = now.epochSecond
+            val resolver = CoSecIdentityCallerResolver(clock = Clock.fixed(now, ZoneOffset.UTC))
+            val candidates = listOf(
+                "(0)",
+                "(platform)",
+                "(x)",
+                "(anonymous)",
+                "(default)",
+                "*",
+                "a/b",
+                "a:b",
+                " alice",
+                "a b",
+                "a.b",
+                "east",
+                "",
+                "   ",
+                "a\u0000b",
+                "a".repeat(128),
+                "a".repeat(129),
+            )
+            // Unpaired UTF-16 surrogates must be encoded as JSON \uXXXX escapes so UTF-8 encoding does not map them to '?'.
+            val quotedCandidates = candidates.map { it to WowJson.mapper.writeValueAsString(it) } + listOf(
+                "unpaired-high-surrogate" to """"\uD800"""",
+                "unpaired-low-surrogate" to """"a\uDC00b"""",
+            )
+            fun checkParity(label: String, json: String) {
+                val encoded = encodeJson(json)
+                val cosecAccepted = runCatching { IdentityCodec.decode(encoded) }.isSuccess
+                val resolverAccepted = resolver.parseHeader(encoded) != null
+                resolverAccepted.assert().describedAs("$label ($json)").isEqualTo(cosecAccepted)
+            }
+            for ((label, q) in quotedCandidates) {
+                checkParity("tenant=$label", fullPayload(exp, iat, tenant = q))
+                checkParity("sub=$label", fullPayload(exp, iat, sub = q))
+                checkParity("scope.app=$label", fullPayload(exp, iat, scope = """{"app":$q,"space":""}"""))
+                checkParity("scope.space=$label", fullPayload(exp, iat, scope = """{"app":"","space":$q}"""))
+            }
+        }
+
+    @Test
     fun `accessResolveRoutes with CoSecIdentityCallerResolver preserves roles and claims end-to-end`() {
         val order = AggregateType("sales", "order")
         val manifest = Manifest(

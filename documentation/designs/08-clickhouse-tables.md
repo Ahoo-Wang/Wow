@@ -89,3 +89,10 @@ ClickHouse 的 Sink 把发布的状态事件写成哪几张表，为什么这样
 
 - 没取：把 `system.tables` 无行一律当作表不存在，导致缺授权的 `wow_catalog` 被静默跳过或 `DEFINER` 视图误拒
 - 守住：`ObjectLookupTest` `ClickHouseCatalogVisibilityTest` `ClickHouseCatalogVisibilityIntegrationTest`
+
+### 数据集查询共用按 TTL 缓存的不可变 `ClickHouseDatasetRelation`
+
+查询后端与 schema 适配器共用一份不可变关系快照（含主表、访问 `_state` 与视图底层 `_state` 的 `StateRead`；`Hidden` 一并缓存，新授权在 `metadataTtl` 内生效）：主表无列或 `Hidden`（含非 Sink 表）与不内联访问的不可读 `_state` 均在编译期答 409；查询期 497 直接答 409（日志记服务端指出的内层表名，公开消息不露库表名），60/81 刷新后若 `View`/`MaterializedView`/`Distributed` 本身仍在或底层 `_state`/`_state_local` 缺失则答 409，普通表仍抛原错。
+
+- 没取：后端与适配器各自缓存表元数据并靠可变标记传递隐藏状态，既重复探测又易把内层来源缺失当成 500
+- 守住：`ClickHouseDatasetRelationsTest` `ClickHouseDatasetVisibilityIntegrationTest`

@@ -25,7 +25,7 @@ import java.time.Duration
  * Failed loads are never cached, so subsequent calls recover immediately. A leader cancelled while loading completes
  * the shared deferred with `null` rather than failing it, handing off the load cleanly to any waiting caller.
  * Calling [invalidate] marks any cached entry expired and detaches any in-flight load so the next [get] starts a fresh
- * load immediately without clearing [current].
+ * load immediately.
  */
 @InternalWowApi
 class ExpiringSingleFlight<T : Any>(
@@ -66,12 +66,8 @@ class ExpiringSingleFlight<T : Any>(
         }
     }
 
-    /** The value as last loaded; callers must call [get] before reading [current]. */
-    fun current(): T = checkNotNull(cached) { "The value is loaded before it is used." }.value
-
     /**
-     * Marks the cached entry expired and detaches any in-flight load so the next [get] starts a fresh load immediately
-     * without clearing [current].
+     * Marks the cached entry expired and detaches any in-flight load so the next [get] starts a fresh load immediately.
      */
     fun invalidate() {
         synchronized(this) {

@@ -253,6 +253,15 @@ class QuerySchemasTest {
             WowSchemas.QUERY_DESCRIPTOR,
             SAMPLE_DESCRIPTOR.replace(""""aggregateName":"customer"""", """"aggregateNameField":"agg""""),
         ).assert().isNotEmpty()
+        // sensitivity requires aggregationFilterable.
+        OpenApiChecks.validate(
+            document,
+            WowSchemas.QUERY_DESCRIPTOR,
+            SAMPLE_DESCRIPTOR.replace(
+                """"sensitivity":{"level":"confidential","comparable":false,"aggregationFilterable":false}""",
+                """"sensitivity":{"level":"confidential","comparable":false}""",
+            ),
+        ).assert().isNotEmpty()
     }
 
     @Test
@@ -399,11 +408,11 @@ class QuerySchemasTest {
                 {"path":"state.rate","types":["decimal"],"kind":"scalar","nullable":false,"semantic":{"type":"decimal","scale":4},"project":true,"filter":{"operators":["eq"]},"sort":{"paged":true,"cursor":false},"aliases":[]},
                 {"path":"state.ttl","types":["integer"],"kind":"scalar","nullable":false,"semantic":{"type":"duration","timeUnit":"seconds"},"project":true,"filter":{"operators":["gt"]},"sort":{"paged":true,"cursor":false},"aliases":[]},
                 {"path":"state.customerId","types":["string"],"kind":"scalar","nullable":false,"semantic":{"type":"reference","contextName":"crm","aggregateName":"customer"},"project":true,"filter":{"operators":["eq"]},"sort":{"paged":true,"cursor":false},"aliases":[]},
-                {"path":"state.secret","types":["string"],"kind":"scalar","nullable":true,"sensitivity":{"level":"confidential","comparable":false},"enum":[{"value":"A","description":"Alpha"}],"project":true,"filter":{"operators":[]},"sort":{"paged":false,"cursor":false},"aliases":[]},
+                {"path":"state.secret","types":["string"],"kind":"scalar","nullable":true,"sensitivity":{"level":"confidential","comparable":false,"aggregationFilterable":false},"enum":[{"value":"A","description":"Alpha"}],"project":true,"filter":{"operators":[]},"sort":{"paged":false,"cursor":false},"aliases":[]},
                 {"path":"state.future","types":["geo"],"kind":"scalar","nullable":true,"semantic":{"type":"geo-point","srid":4326},"project":true,"filter":{"operators":["future-op"]},"sort":{"paged":false,"cursor":false},"aliases":[]}
             ],
             "elements":[{"path":"state.items","filter":true,"aggregate":true,"search":{"modes":["terms"],"fields":["state.items.name"]}}],
-            "dynamic":[{"pattern":"state.attributes.{key}","types":["string"],"kind":"scalar","nullable":true,"filter":{"operators":["eq"]},"sort":{"paged":true,"cursor":false},"excludedKeys":[["color"]]}],
+            "dynamic":[{"pattern":"state.attributes.{key}","types":["string"],"kind":"scalar","nullable":true,"sensitivity":{"level":"display","comparable":true,"aggregationFilterable":false,"aggregatable":false,"mask":"full"},"filter":{"operators":["eq"]},"sort":{"paged":true,"cursor":false},"excludedKeys":[["color"]]}],
             "constraints":[{"type":"cursor-unique-sort","appended":"aggregateId","fields":["tenantId","aggregateId"]},{"type":"future-constraint"}]
         }"""
     }

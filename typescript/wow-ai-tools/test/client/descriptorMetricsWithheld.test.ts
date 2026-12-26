@@ -60,13 +60,12 @@ describe("a descriptor's declared metrics", () => {
     expect(text).toContain('PAID');
   });
 
-  it('mask the value of a condition on a column the access masks, a joined one included', () => {
+  it('mask the value of a condition on a column the access masks', () => {
     const metrics = summarized({
       metrics: [metric('state.region', 'North'), metric('crm.tier', 'gold')],
       access: {
         scoped: true,
-        maskedColumns: ['state.region'],
-        joinMasks: [{ source: 'crm', columns: ['crm.tier'] }],
+        maskedColumns: ['state.region', 'crm.tier'],
       },
     } as Partial<QueryModelDescriptor>);
     const text = JSON.stringify(metrics);
@@ -173,12 +172,12 @@ describe("a descriptor's declared metrics", () => {
       { access: { scoped: true, maskedColumns: ['name'] } },
     ],
     [
-      'a path under a masked joined column',
+      'a path under a masked column',
       { op: 'eq', field: 'crm.tier.code', value: 'A-333' },
       {
         access: {
           scoped: true,
-          joinMasks: [{ source: 'crm', columns: ['crm.tier'] }],
+          maskedColumns: ['crm.tier'],
         },
       },
     ],

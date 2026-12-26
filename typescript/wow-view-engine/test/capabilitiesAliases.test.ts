@@ -88,7 +88,6 @@ describe('a field the definition names by an alias', () => {
       access: {
         scoped: true,
         maskedColumns: ['amount'],
-        joinMasks: [{ source: 'wms.w', columns: ['amount'] }],
       },
     };
     const { definition, findings } = narrowDefinition(
@@ -108,7 +107,6 @@ describe('a field the definition names by an alias', () => {
     expect(definition.access).toEqual({
       scoped: true,
       maskedColumns: ['total'],
-      joinMasks: [{ source: 'wms.w', columns: ['total'] }],
     });
     expect(definition.analysis?.fields.map(entry => entry.field)).toEqual([
       'warehouse',

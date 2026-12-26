@@ -37,13 +37,20 @@ class BackgroundLoopRulesTest {
     }
 
     @Test
-    fun `each scope of the runtime should carry the node's handler, or be listed`() {
+    fun `each scope of the runtime, host, and edge should carry the node's handler, or be listed`() {
         BackgroundLoopRules.unhandledScopes(repositoryRoot).assert().isEmpty()
+        val listed = BackgroundLoopRules.GIVEN.keys
+        val found = BackgroundLoopRules.unhandledScopes(repositoryRoot, listedToo = true)
+            .map { it.substringBefore(":") }.toSet()
+        (listed - found).assert().describedAs("Listed GIVEN scopes no longer unhandled").isEmpty()
     }
 
     @Test
-    fun `a background loop written as a while should be caught, a bounded one and a comment not`(@TempDir root: File) {
-        File(root, "${ArchitectureRules.RUNTIME.dir}/src/main/kotlin/me/ahoo/wow/runtime/New.kt").apply {
+    fun `a background loop written as a while should be caught in runtime, a bounded one and a comment not`(
+        @TempDir root: File,
+    ) {
+        val runtimeFile = "core/runtime/src/main/kotlin/me/ahoo/wow/runtime/New.kt"
+        File(root, runtimeFile).apply {
             parentFile.mkdirs()
             writeText(
                 """
@@ -63,8 +70,59 @@ class BackgroundLoopRulesTest {
                 """.trimIndent(),
             )
         }
-        BackgroundLoopRules.unboundedLoops(root).assert().containsExactly("New.kt:4: start")
-        BackgroundLoopRules.unhandledScopes(root).assert().containsExactly("New.kt:11")
+        BackgroundLoopRules.unboundedLoops(root).assert().containsExactly("$runtimeFile:4: start")
+        BackgroundLoopRules.unhandledScopes(root).assert().containsExactly("$runtimeFile:11")
+    }
+
+    @Test
+    fun `unhandled scopes and unbounded loops in host and edge should be caught, multi-line contextOf allowed`(
+        @TempDir root: File,
+    ) {
+        val hostFile = "host/spring-boot/src/main/kotlin/me/ahoo/wow/spring/boot/NewHostLoop.kt"
+        val edgeFile = "edge/http/src/main/kotlin/me/ahoo/wow/http/NewEdgeLoop.kt"
+        File(root, hostFile).apply {
+            parentFile.mkdirs()
+            writeText(
+                """
+                class NewHostLoop {
+                    val ok = CoroutineScope(
+                        SupervisorJob() + fatals.contextOf(Component.NODE, "ok"),
+                    )
+                    val bad = CoroutineScope(Dispatchers.IO)
+                    fun poll() {
+                        while (true) {}
+                    }
+                }
+                """.trimIndent(),
+            )
+        }
+        File(root, edgeFile).apply {
+            parentFile.mkdirs()
+            writeText("class NewEdgeLoop { val bad = CoroutineScope(Dispatchers.Default) }\n")
+        }
+        BackgroundLoopRules.unboundedLoops(root).assert().containsExactly("$hostFile:7: poll")
+        BackgroundLoopRules.unhandledScopes(root).assert().containsExactly("$edgeFile:1", "$hostFile:5")
+    }
+
+    @Test
+    fun `string literals with parentheses or contextOf text should not fool scope or loop scanning`(
+        @TempDir root: File,
+    ) {
+        val file = "host/spring-boot/src/main/kotlin/me/ahoo/wow/spring/boot/Strings.kt"
+        File(root, file).apply {
+            parentFile.mkdirs()
+            writeText(
+                """
+                class Strings {
+                    val literal = "CoroutineScope(Dispatchers.IO); while (true) {}"
+                    val spoofed = CoroutineScope(Dispatchers.IO + CoroutineName("a) contextOf("))
+                    val valid = CoroutineScope(Dispatchers.IO + CoroutineName("a)b") + fatals.contextOf(NODE, "ok"))
+                }
+                """.trimIndent(),
+            )
+        }
+        BackgroundLoopRules.unboundedLoops(root).assert().isEmpty()
+        BackgroundLoopRules.unhandledScopes(root).assert().containsExactly("$file:3")
     }
 
     private companion object {

@@ -221,6 +221,7 @@ const DYNAMIC_FIELD_MEMBERS = [
   'kind',
   'nullable',
   'semantic',
+  'sensitivity',
   'filter',
   'sort',
   'aggregate',

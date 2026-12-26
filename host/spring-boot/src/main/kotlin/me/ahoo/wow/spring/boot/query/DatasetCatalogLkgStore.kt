@@ -55,7 +55,10 @@ internal class DatasetCatalogLkgStore(val path: Path) {
         return try {
             WowJson.mapper.readValue(Files.readAllBytes(absolute), CatalogDatasetPublications.LkgSnapshot::class.java)
         } catch (failure: Exception) {
-            logger.warn(failure) { "Failed to read dataset catalog LKG snapshot from [$absolute]; ignoring." }
+            logger.warn {
+                "Failed to read dataset catalog LKG snapshot from [$absolute] (${parseFailureReason(failure)}); " +
+                    "ignoring."
+            }
             null
         }
     }

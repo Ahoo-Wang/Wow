@@ -154,13 +154,13 @@ class DatasetWireDescriptorTest {
             byPath["order_id"]!!.group.assert().isEqualTo("order")
 
             byPath["phone"]!!.sensitivity.assert()
-                .isEqualTo(SensitivityDescriptor(SensitivityLevel.DISPLAY, false, false, "full"))
+                .isEqualTo(SensitivityDescriptor(SensitivityLevel.DISPLAY, false, false, false, "full"))
             byPath["email"]!!.sensitivity.assert()
-                .isEqualTo(SensitivityDescriptor(SensitivityLevel.DISPLAY, false, false, "keep"))
+                .isEqualTo(SensitivityDescriptor(SensitivityLevel.DISPLAY, false, false, false, "keep"))
             byPath["badge"]!!.sensitivity.assert()
-                .isEqualTo(SensitivityDescriptor(SensitivityLevel.CONFIDENTIAL, false, false, "custom"))
+                .isEqualTo(SensitivityDescriptor(SensitivityLevel.CONFIDENTIAL, false, false, false, "custom"))
             byPath["redacted_note"]!!.sensitivity.assert()
-                .isEqualTo(SensitivityDescriptor(SensitivityLevel.CONFIDENTIAL, false, false, "redact"))
+                .isEqualTo(SensitivityDescriptor(SensitivityLevel.CONFIDENTIAL, false, false, false, "redact"))
 
             val json = QueryJson.mapper.writeValueAsString(descriptor)
             val tree = QueryJson.mapper.readTree(json)
@@ -268,18 +268,19 @@ class DatasetWireDescriptorTest {
         m1.equals("other").assert().isFalse()
         m1.equals(SemanticMetricDescriptor.of("other", AggregationMetric.Count("gmv"))).assert().isFalse()
 
-        val joinMask = DatasetJoinMaskDescriptor(
-            source = "customer",
-            columns = listOf("customer_email"),
-            mode = "mask-columns",
-        )
         val access = DatasetAccessDescriptor(
             scoped = true,
             maskedColumns = listOf("phone"),
-            joinMasks = listOf(joinMask),
         )
         val accessJson = QueryJson.mapper.writeValueAsString(access)
         QueryJson.mapper.readValue(accessJson, DatasetAccessDescriptor::class.java).assert().isEqualTo(access)
+        assertThrows<IllegalArgumentException> {
+            SensitivityDescriptor(
+                SensitivityLevel.DISPLAY,
+                comparable = false,
+                aggregationFilterable = true,
+            )
+        }
     }
 
     @Test

@@ -32,6 +32,8 @@ import { isPlainObject } from './fieldLookup.js';
 import { buildStateReadOptions, clampSize } from './querySchema.js';
 import { readOptions } from './readOptions.js';
 import {
+  type ConfidentialPathMatcher,
+  confidentialPathMatcherOf,
   confidentialPathsOf,
   REDACTED_VALUE,
   redactToolValue,
@@ -211,6 +213,7 @@ export async function executeDirectStateMode(params: {
     ctx.signal,
   );
   const confidential = descriptor && confidentialPathsOf(descriptor);
+  const stateRedactor = descriptor && confidentialPathMatcherOf(descriptor);
   const type = {
     context: model.context,
     name: model.name,
@@ -236,7 +239,7 @@ export async function executeDirectStateMode(params: {
     const redacted =
       snapshot === undefined
         ? null
-        : redactToolValue(toToolJsonValue(snapshot), confidential);
+        : redactToolValue(toToolJsonValue(snapshot), stateRedactor);
     return withUncheckedWarning(
       fitSinglePayload(
         { service: serviceName, target, mode: queryMode },
@@ -284,7 +287,7 @@ export async function executeDirectStateMode(params: {
     const redacted =
       snapshot === undefined
         ? null
-        : redactToolValue(toToolJsonValue(snapshot), confidential);
+        : redactToolValue(toToolJsonValue(snapshot), stateRedactor);
     return withUncheckedWarning(
       fitSinglePayload(
         { service: serviceName, target, mode: queryMode },
@@ -306,6 +309,32 @@ export async function executeDirectStateMode(params: {
     confidential,
     events && confidentialPathsOf(events),
   );
+  const eventsRedactor = events && confidentialPathMatcherOf(events);
+  const traceRedactor: ConfidentialPathMatcher | undefined =
+    traceConfidential || stateRedactor || eventsRedactor
+      ? (path: string) => {
+          if (traceConfidential?.has(path) === true) return true;
+          if (stateRedactor?.(path) === true) return true;
+          if (eventsRedactor?.(path) === true) return true;
+          if (path.startsWith('events.body.')) {
+            const rel = path.slice('events.body.'.length);
+            return (
+              stateRedactor?.(`state.${rel}`) === true ||
+              stateRedactor?.(rel) === true ||
+              eventsRedactor?.(`body.body.${rel}`) === true
+            );
+          }
+          if (path.startsWith('body.body.')) {
+            const rel = path.slice('body.body.'.length);
+            return (
+              stateRedactor?.(`state.${rel}`) === true ||
+              stateRedactor?.(rel) === true ||
+              eventsRedactor?.(`events.body.${rel}`) === true
+            );
+          }
+          return false;
+        }
+      : undefined;
   const body = numbersUnder(events, 'events', '*', 'body');
   const includeState = args.includeState === true;
   const traceLimit = clampSize(
@@ -334,7 +363,7 @@ export async function executeDirectStateMode(params: {
   const commits = trace.commits.map(c => {
     const raw = toToolJsonValue(c);
     const shaped = includeState ? raw : stripCommitState(raw);
-    return redactToolValue(shaped, traceConfidential);
+    return redactToolValue(shaped, traceRedactor);
   });
   const { payload } = truncateListToBudget(
     commits,

@@ -247,6 +247,10 @@ class ParkedRoutesTest {
                 it.assertMalformed()
                 it.body!!["detail"].asString().assert().isEqualTo("after is not a cursor of this listing.")
             }
+            // A 6-part cursor whose fields fail SubscriptionId/AggregateType validation is also malformed.
+            val invalidParts = java.util.Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(" \u0000\u0000\u0000\u0000\u0000".toByteArray())
+            client.list(""""after":"$invalidParts"""").assertMalformed()
             client.list(""""limit":0""").status.assert().isEqualTo(400)
             client.list(""""limit":"x"""").status.assert().isEqualTo(400)
             client.list(""""after":1""").status.assert().isEqualTo(400)

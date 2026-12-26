@@ -363,19 +363,6 @@ export interface SemanticMetricDescriptor {
 }
 
 /**
- * Per-join conditional column masking summary reported inside
- * {@link DatasetAccessDescriptor.joinMasks}.
- */
-export interface DatasetJoinMaskDescriptor {
-  /** Join alias or source identifier whose columns are conditionally masked. */
-  readonly source: string;
-  /** Logical field paths masked when the caller lacks access to the joined row. */
-  readonly columns: readonly string[];
-  /** Optional masking mode identifier (such as `mask-columns`). */
-  readonly mode?: string;
-}
-
-/**
  * Caller-scoped row and column access summary attached to a dataset's
  * {@link QueryModelDescriptor.access} so clients can gently communicate
  * active data scoping and column masking.
@@ -385,8 +372,6 @@ export interface DatasetAccessDescriptor {
   readonly scoped: boolean;
   /** Logical field paths masked or redacted for the current caller. */
   readonly maskedColumns?: readonly string[];
-  /** Per-join conditional column masking summaries. */
-  readonly joinMasks?: readonly DatasetJoinMaskDescriptor[];
 }
 
 /**

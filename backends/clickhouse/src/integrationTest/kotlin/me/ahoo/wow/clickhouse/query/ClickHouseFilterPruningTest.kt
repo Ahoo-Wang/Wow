@@ -23,6 +23,7 @@ import me.ahoo.wow.api.query.IdFilter
 import me.ahoo.wow.api.query.InFilter
 import me.ahoo.wow.api.query.LessThanFilter
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.clickhouse.ObjectLookup
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.schema.QueryValueType
@@ -83,7 +84,7 @@ class ClickHouseFilterPruningTest {
     private suspend fun Pair<String, DatasetTarget>.granules(filter: FilterExpression): Int {
         val (table, target) = this
         val admitted = QueryAdmission.Trusted.count(CountQuery(filter), target.schema())
-        val typed = executor.table(ClickHouseContainers.DATABASE, table)
+        val typed = (executor.lookupTable(ClickHouseContainers.DATABASE, table) as ObjectLookup.Present).value
         val parameters = SqlParameters()
         val where = ClickHouseFilterCompiler(admitted, typed, parameters).compile(admitted.query.filter)
         val plan = executor.all(

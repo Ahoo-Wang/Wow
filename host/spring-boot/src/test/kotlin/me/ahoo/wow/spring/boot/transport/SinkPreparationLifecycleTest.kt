@@ -13,8 +13,16 @@
 
 package me.ahoo.wow.spring.boot.transport
 
+import io.mockk.every
+import io.mockk.mockk
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
@@ -25,6 +33,8 @@ import me.ahoo.wow.manifest.PublishedManifest
 import me.ahoo.wow.manifest.ServiceInfo
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.runtime.health.HealthStatus
+import me.ahoo.wow.runtime.health.NodeHealth
+import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.spi.sink.PreparableSink
 import me.ahoo.wow.spi.sink.Sink
 import me.ahoo.wow.spi.sink.SinkConfig
@@ -33,6 +43,7 @@ import me.ahoo.wow.spi.sink.StreamSinks
 import me.ahoo.wow.spi.state.StateEventRecord
 import me.ahoo.wow.spring.boot.node.WowLifecycles
 import me.ahoo.wow.spring.boot.observability.NodeReadinessPart
+import me.ahoo.wow.spring.boot.startHost
 import org.junit.jupiter.api.Test
 import org.springframework.boot.autoconfigure.AutoConfigurations
 import org.springframework.boot.test.context.runner.ApplicationContextRunner
@@ -42,6 +53,15 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.milliseconds
 
 class SinkPreparationLifecycleTest {
+    private val testScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val testLaunch: (String, suspend () -> Boolean) -> Job = { _, round ->
+        testScope.launch {
+            while (isActive && round()) {
+                // Keep retrying until round returns false or the job is cancelled.
+            }
+        }
+    }
+
     @Test
     fun `start should prepare every PreparableSink for idle aggregates and skip plain sinks (#9608)`(): Unit = runTest {
         val prepared = CopyOnWriteArrayList<String>()
@@ -57,6 +77,7 @@ class SinkPreparationLifecycleTest {
                     recordingPreparableSink("customer", prepared)
                 },
             ),
+            launch = testLaunch,
         )
 
         (lifecycle.phase > WowLifecycles.NODE_PHASE).assert().isTrue()
@@ -103,6 +124,7 @@ class SinkPreparationLifecycleTest {
                         }
                     },
                 ),
+                launch = testLaunch,
                 initialBackoff = 10.milliseconds,
                 maxBackoff = 30.milliseconds,
             )
@@ -147,6 +169,7 @@ class SinkPreparationLifecycleTest {
                         }
                     },
                 ),
+                launch = testLaunch,
                 initialBackoff = 10.milliseconds,
                 maxBackoff = 20.milliseconds,
             )
@@ -190,6 +213,7 @@ class SinkPreparationLifecycleTest {
         }
         val lifecycle = SinkPreparationLifecycle(
             listOf(SinkPreparationTarget("wow.clickhouse-sink@2.order") { sink }),
+            launch = testLaunch,
             initialBackoff = 10.milliseconds,
             maxBackoff = 20.milliseconds,
         )
@@ -233,6 +257,7 @@ class SinkPreparationLifecycleTest {
                     }
                 },
             ),
+            launch = testLaunch,
         )
 
         lifecycle.start()
@@ -279,6 +304,12 @@ class SinkPreparationLifecycleTest {
             ),
         )
 
+        val node = mockk<ServiceNode> {
+            every { launchWorker(any(), any()) } answers {
+                testLaunch(firstArg(), secondArg())
+            }
+        }
+
         ApplicationContextRunner()
             .withConfiguration(
                 AutoConfigurations.of(
@@ -286,6 +317,7 @@ class SinkPreparationLifecycleTest {
                     SinkAutoConfiguration::class.java,
                 ),
             )
+            .withBean(ServiceNode::class.java, { node })
             .withBean(Manifest::class.java, { manifest })
             .withBean(SinkProvider::class.java, { provider })
             .run { context ->
@@ -329,6 +361,7 @@ class SinkPreparationLifecycleTest {
                         }
                     },
                 ),
+                launch = testLaunch,
             )
 
             lifecycle.start()
@@ -345,6 +378,83 @@ class SinkPreparationLifecycleTest {
             health.components.single().details["flatView"].assert().isNotNull()
             lifecycle.stop()
         }
+
+    @Test
+    fun `a non-Exception failure in sink preparation marks node liveness DOWN naming the loop`(): Unit = runBlocking {
+        startHost().use { host ->
+            val health = host.context.getBean(NodeHealth::class.java)
+            val lifecycle = SinkPreparationLifecycle(
+                listOf(
+                    SinkPreparationTarget("wow.clickhouse-sink@2.broken") {
+                        object : Sink, PreparableSink {
+                            override suspend fun write(records: List<StateEventRecord>) = Unit
+                            override suspend fun prepare() {
+                                throw AssertionError("sink preparation bug")
+                            }
+                        }
+                    },
+                ),
+                launch = host.node::launchWorker,
+            )
+            lifecycle.start()
+            try {
+                val deadline = System.currentTimeMillis() + 5_000L
+                while (health.liveness().status == HealthStatus.UP && System.currentTimeMillis() < deadline) {
+                    kotlinx.coroutines.delay(10)
+                }
+                val liveness = health.liveness()
+                liveness.status.assert().isEqualTo(HealthStatus.DOWN)
+                @Suppress("UNCHECKED_CAST")
+                val ended = liveness.details["ended"] as Map<String, Any?>
+                ended["loop"].assert().isEqualTo(SinkPreparationLifecycle.WORKER)
+                ended["error"].assert().isEqualTo(AssertionError::class.java.name)
+            } finally {
+                lifecycle.stop()
+            }
+        }
+    }
+
+    @Test
+    fun `a wrapped fatal JVM error in sink resolution or preparation marks node liveness DOWN`(): Unit = runBlocking {
+        // Wrapped fatal during resolution propagates unwrapped out of prepareAll().
+        val resolving = SinkPreparationLifecycle(
+            listOf(
+                SinkPreparationTarget("wow.clickhouse-sink@2.resolve-oom") {
+                    throw IllegalStateException("wrapped", OutOfMemoryError("sink-resolve-oom"))
+                },
+            ),
+            launch = testLaunch,
+        )
+        org.junit.jupiter.api.assertThrows<OutOfMemoryError> { resolving.prepareAll() }
+            .message.assert().isEqualTo("sink-resolve-oom")
+
+        startHost().use { host ->
+            val health = host.context.getBean(NodeHealth::class.java)
+            val lifecycle = SinkPreparationLifecycle(
+                listOf(
+                    SinkPreparationTarget("wow.clickhouse-sink@2.oom") {
+                        object : Sink, PreparableSink {
+                            override suspend fun write(records: List<StateEventRecord>) = Unit
+                            override suspend fun prepare() {
+                                throw IllegalStateException("wrapped", OutOfMemoryError("sink-prep-oom"))
+                            }
+                        }
+                    },
+                ),
+                launch = host.node::launchWorker,
+            )
+            lifecycle.start()
+            try {
+                val deadline = System.currentTimeMillis() + 5_000L
+                while (health.liveness().status == HealthStatus.UP && System.currentTimeMillis() < deadline) {
+                    kotlinx.coroutines.delay(10)
+                }
+                health.liveness().status.assert().isEqualTo(HealthStatus.DOWN)
+            } finally {
+                lifecycle.stop()
+            }
+        }
+    }
 
     private fun recordingPreparableSink(name: String, prepared: MutableList<String>): Sink =
         object : Sink, PreparableSink {

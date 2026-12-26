@@ -25,6 +25,7 @@ import me.ahoo.wow.runtime.cluster.ClusterChannelException
 import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.ForwardReply
 import me.ahoo.wow.runtime.cluster.ParkedNotification
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 import reactor.core.Exceptions
@@ -34,22 +35,16 @@ import reactor.netty.http.HttpProtocol
 import reactor.netty.http.server.HttpServer
 import java.net.InetAddress
 import java.net.ServerSocket
-import java.net.http.HttpClient
-import java.net.http.HttpHeaders
-import java.net.http.HttpRequest
-import java.net.http.HttpResponse
-import java.nio.ByteBuffer
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
-import java.util.concurrent.Flow
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicReference
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /**
  * Verifies the fixed 16 MiB reply cap, malformed Content-Length handling, connection reuse, and fatal JVM error
- * propagation on both [ReactorNettyClusterTransport] and [JdkClusterTransport].
+ * propagation on [ReactorNettyClusterTransport] and [HttpClusterChannel].
  */
 class ClusterTransportReplyCapTest {
     @Test
@@ -58,9 +53,6 @@ class ClusterTransportReplyCapTest {
         ClusterTransport.MAX_REPLY_BYTES.assert().isEqualTo(16 * 1024 * 1024)
         assertThrownBy<IllegalArgumentException> {
             ReactorNettyClusterTransport(2.seconds, 30.seconds, maxReplyBytes = 0)
-        }
-        assertThrownBy<IllegalArgumentException> {
-            JdkClusterTransport(InternalHttp.client(), maxReplyBytes = 0)
         }
     }
 
@@ -162,52 +154,7 @@ class ClusterTransportReplyCapTest {
     }
 
     @Test
-    fun `JDK HttpClient transport aborts oversized Content-Length and streamed 16 MiB replies on h2c and HTTP11`():
-        Unit = runBlocking {
-        val mode = AtomicInteger(0) // 0 = Content-Length > 16 MiB, 1 = streamed > 16 MiB, 2 = normal reply
-        val chunk = ByteArray(64 * 1024) { 'b'.code.toByte() }
-        val totalChunks = (HttpClusterChannel.MAX_REPLY_BYTES / chunk.size) + 64
-        val okReply = ClusterCodec.encode(ForwardReply(result = committed("c-after-jdk")))
-        val server = startJdkCapServer(mode, chunk, totalChunks, okReply)
-        try {
-            val address = "127.0.0.1:${server.port()}"
-            val clients = listOf(
-                "h2c" to InternalHttp.client(),
-                "http11" to HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build(),
-            )
-            for ((label, client) in clients) {
-                val channel = HttpClusterChannel(client, streams = 1)
-                channel.connect(address)
-
-                mode.set(0)
-                failsWith<ClusterChannelException> {
-                    channel.forward(address, forwardCommand("c-cl-$label"))
-                }.let { failure ->
-                    failure.unsent.assert().describedAs("$label cl").isFalse()
-                    failure.message.assert().describedAs("$label cl")
-                        .contains("${HttpClusterChannel.MAX_REPLY_BYTES}-byte limit")
-                }
-
-                mode.set(1)
-                failsWith<ClusterChannelException> {
-                    channel.forward(address, forwardCommand("c-stream-$label"))
-                }.let { failure ->
-                    failure.unsent.assert().describedAs("$label stream").isFalse()
-                    failure.message.assert().describedAs("$label stream")
-                        .contains("${HttpClusterChannel.MAX_REPLY_BYTES}-byte limit")
-                }
-
-                mode.set(2)
-                channel.forward(address, forwardCommand("c-after-$label"))
-                    .result!!.commandId.assert().describedAs("$label recover").isEqualTo("c-after-jdk")
-            }
-        } finally {
-            server.disposeNow()
-        }
-    }
-
-    @Test
-    fun `exact cap boundary succeeds and cap plus one byte fails as unknown on both transports`(): Unit = runBlocking {
+    fun `exact cap boundary succeeds and cap plus one byte fails as unknown on pooled transport`(): Unit = runBlocking {
         val replyBytes = ClusterCodec.encode(ForwardReply(result = committed("c-exact")))
         val exactCap = replyBytes.size
         val overByOne = replyBytes + ' '.code.toByte()
@@ -220,28 +167,24 @@ class ClusterTransportReplyCapTest {
                 ref = ref("o-1"),
                 partition = 0,
             )
-            val transports = listOf(
-                "netty" to ReactorNettyClusterTransport(2.seconds, 30.seconds, maxConnections = 2, maxReplyBytes = exactCap),
-                "jdk" to JdkClusterTransport(InternalHttp.client(), maxReplyBytes = exactCap),
-            )
-            for ((name, transport) in transports) {
-                channelOf(transport).use { channel ->
-                    sendOver.set(false)
-                    channel.forward(address, forwardCommand("c-exact"))
-                        .result!!.commandId.assert().describedAs("$name exact").isEqualTo("c-exact")
+            val transport =
+                ReactorNettyClusterTransport(2.seconds, 30.seconds, maxConnections = 2, maxReplyBytes = exactCap)
+            channelOf(transport).use { channel ->
+                sendOver.set(false)
+                channel.forward(address, forwardCommand("c-exact"))
+                    .result!!.commandId.assert().isEqualTo("c-exact")
 
-                    sendOver.set(true)
-                    failsWith<ClusterChannelException> {
-                        channel.forward(address, forwardCommand("c-over"))
-                    }.let { failure ->
-                        failure.unsent.assert().describedAs("$name over").isFalse()
-                        failure.message.assert().describedAs("$name over").contains("$exactCap-byte limit")
-                    }
-
-                    failsWith<ClusterChannelException> {
-                        channel.notifyParked(address, notification)
-                    }.unsent.assert().describedAs("$name parked over").isFalse()
+                sendOver.set(true)
+                failsWith<ClusterChannelException> {
+                    channel.forward(address, forwardCommand("c-over"))
+                }.let { failure ->
+                    failure.unsent.assert().isFalse()
+                    failure.message.assert().contains("$exactCap-byte limit")
                 }
+
+                failsWith<ClusterChannelException> {
+                    channel.notifyParked(address, notification)
+                }.unsent.assert().isFalse()
             }
         } finally {
             server.disposeNow()
@@ -255,7 +198,7 @@ class ClusterTransportReplyCapTest {
             val index = AtomicInteger()
             ServerSocket(0, 8, InetAddress.getByName("127.0.0.1")).use { rawServer ->
                 val serverJob = async(Dispatchers.IO) {
-                    repeat(badLengths.size * 2) {
+                    repeat(badLengths.size) {
                         rawServer.accept().use { socket ->
                             socket.soTimeout = 5_000
                             socket.getInputStream().read(ByteArray(2048))
@@ -274,13 +217,6 @@ class ClusterTransportReplyCapTest {
                         }.unsent.assert().isFalse()
                     }
                 }
-                val jdkHttp1 = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build()
-                val jdk = HttpClusterChannel(jdkHttp1, streams = 1)
-                repeat(badLengths.size) {
-                    failsWith<ClusterChannelException> {
-                        jdk.forward(address, forwardCommand("c-bad-cl-jdk-$it"))
-                    }.unsent.assert().isFalse()
-                }
                 serverJob.await()
             }
         }
@@ -289,19 +225,16 @@ class ClusterTransportReplyCapTest {
     fun `fatal VirtualMachineErrors escape unwrapped while StackOverflowError is not treated as fatal`(): Unit =
         runBlocking {
             val direct = OutOfMemoryError("direct-oom")
-            assertThrownBy<OutOfMemoryError> { rethrowIfFatal(direct) }.isSameAs(direct)
+            Fatals.fatalIn(direct).assert().isSameAs(direct)
             val wrappedCompletion = CompletionException(OutOfMemoryError("completion-oom"))
-            assertThrownBy<OutOfMemoryError> { rethrowIfFatal(wrappedCompletion) }
-                .message().isEqualTo("completion-oom")
+            Fatals.fatalIn(wrappedCompletion)!!.message.assert().isEqualTo("completion-oom")
             val wrappedReactive = Exceptions.propagate(java.io.IOException(OutOfMemoryError("reactive-oom")))
-            assertThrownBy<OutOfMemoryError> { rethrowIfFatal(wrappedReactive) }
-                .message().isEqualTo("reactive-oom")
+            Fatals.fatalIn(wrappedReactive)!!.message.assert().isEqualTo("reactive-oom")
             val suppressed = java.io.IOException("outer").apply {
                 addSuppressed(OutOfMemoryError("suppressed-oom"))
             }
-            assertThrownBy<OutOfMemoryError> { rethrowIfFatal(suppressed) }
-                .message().isEqualTo("suppressed-oom")
-            rethrowIfFatal(StackOverflowError("non-fatal-soe"))
+            Fatals.fatalIn(suppressed)!!.message.assert().isEqualTo("suppressed-oom")
+            Fatals.fatalIn(StackOverflowError("non-fatal-soe")).assert().isNull()
 
             // ReactorNettyClusterTransport.post rethrows VirtualMachineError from clock/upstream unwrapped.
             val endpoints = PeerEndpoints("127.0.0.1:19090")
@@ -324,65 +257,18 @@ class ClusterTransportReplyCapTest {
                     }
                 }.message().isEqualTo("netty-post-oom")
             }
-
-            // JdkClusterTransport.open and post rethrow VirtualMachineError unwrapped.
-            val failingJdk = throwingJdkClient(OutOfMemoryError("jdk-oom"))
-            val jdk = JdkClusterTransport(failingJdk)
-            assertThrownBy<OutOfMemoryError> { jdk.open(endpoints, 2.seconds) }
-                .message().isEqualTo("jdk-oom")
-            assertThrownBy<OutOfMemoryError> {
-                runBlocking {
-                    jdk.post(
-                        action = "Forwarding",
-                        address = "127.0.0.1:19090",
-                        endpoints = endpoints,
-                        path = InternalHttp.FORWARD_PATH,
-                        body = ByteArray(0),
-                        deadline = Long.MAX_VALUE,
-                        grace = 2.seconds,
-                        service = null,
-                        clock = System::currentTimeMillis,
-                        onDisconnect = {},
-                        release = {},
-                    )
-                }
-            }.message().isEqualTo("jdk-oom")
         }
 
     @Test
-    fun `subscribers handle empty chunks and post-overflow callbacks cleanly`() {
+    fun `readBoundedBytes handles empty chunks cleanly`() {
         val read = reactor.netty.ByteBufFlux.fromInbound(
             Flux.just(Unpooled.EMPTY_BUFFER, Unpooled.wrappedBuffer("ok".toByteArray())),
         ).readBoundedBytes(8, ::ReplyTooLargeException).block()!!
         String(read).assert().isEqualTo("ok")
-
-        val sub = object : Flow.Subscription {
-            var cancelled = 0
-            override fun request(n: Long) = Unit
-            override fun cancel() {
-                cancelled++
-            }
-        }
-        val rejectOverflow = AtomicReference<ReplyTooLargeException?>()
-        val rejecting = boundedReplyHandler(4, rejectOverflow).apply(responseInfo("10"))
-        rejecting.onNext(listOf(ByteBuffer.wrap(byteArrayOf(1))))
-        rejecting.onComplete()
-        rejecting.onError(RuntimeException("ignored"))
-        rejectOverflow.get().assert().isNotNull()
-
-        val boundedOverflow = AtomicReference<ReplyTooLargeException?>()
-        val bounded = boundedReplyHandler(2, boundedOverflow).apply(responseInfo(null))
-        bounded.onSubscribe(sub)
-        bounded.onNext(listOf(ByteBuffer.allocate(0), ByteBuffer.wrap(byteArrayOf(1, 2, 3))))
-        bounded.onNext(listOf(ByteBuffer.wrap(byteArrayOf(4))))
-        bounded.onComplete()
-        bounded.onError(RuntimeException("ignored"))
-        sub.cancelled.assert().isEqualTo(2)
-        boundedOverflow.get().assert().isNotNull()
     }
 
     @Test
-    fun `non-fatal CompletionException and RuntimeException map to unknown ClusterChannelException`(): Unit =
+    fun `non-fatal CompletionException maps to unknown ClusterChannelException`(): Unit =
         runBlocking {
             val endpoints = PeerEndpoints("127.0.0.1:19090")
             ReactorNettyClusterTransport(2.seconds, 30.seconds, maxConnections = 1).use { netty ->
@@ -402,126 +288,39 @@ class ClusterTransportReplyCapTest {
                     )
                 }.unsent.assert().isFalse()
             }
-            val jdk = JdkClusterTransport(throwingJdkClient(NumberFormatException("bad-cl")))
-            failsWith<ClusterChannelException> {
-                jdk.post(
-                    action = "Forwarding",
-                    address = "127.0.0.1:19090",
-                    endpoints = endpoints,
-                    path = InternalHttp.FORWARD_PATH,
-                    body = ByteArray(0),
-                    deadline = Long.MAX_VALUE,
-                    grace = 2.seconds,
-                    service = null,
-                    clock = System::currentTimeMillis,
-                    onDisconnect = {},
-                    release = {},
-                )
-            }.unsent.assert().isFalse()
         }
 
     @Test
     fun `async connect propagates wrapped and direct VirtualMachineErrors unwrapped`(): Unit = runBlocking {
-        val ioWrapped = failingAsyncJdkClient(java.io.IOException(OutOfMemoryError("async-io-oom")))
+        fun failingTransport(failure: Throwable): ClusterTransport = object : ClusterTransport {
+            override fun open(endpoints: PeerEndpoints, connectTimeout: Duration): CompletableFuture<*> =
+                CompletableFuture.failedFuture<Unit>(failure)
+
+            override suspend fun post(
+                action: String,
+                address: String,
+                endpoints: PeerEndpoints,
+                path: String,
+                body: ByteArray,
+                deadline: Long,
+                grace: Duration,
+                service: String?,
+                clock: () -> Long,
+                onDisconnect: (String) -> Unit,
+                release: () -> Unit,
+            ): RawHttpResponse = throw UnsupportedOperationException()
+        }
+
+        val ioWrapped = failingTransport(java.io.IOException(OutOfMemoryError("async-io-oom")))
         assertThrownBy<OutOfMemoryError> {
-            runBlocking { HttpClusterChannel(ioWrapped).connect("127.0.0.1:19090") }
+            runBlocking { channelOf(ioWrapped).connect("127.0.0.1:19090") }
         }.message().isEqualTo("async-io-oom")
 
-        val directOom = failingAsyncJdkClient(OutOfMemoryError("async-direct-oom"))
+        val directOom = failingTransport(OutOfMemoryError("async-direct-oom"))
         assertThrownBy<OutOfMemoryError> {
-            runBlocking { HttpClusterChannel(directOom).connect("127.0.0.1:19090") }
+            runBlocking { channelOf(directOom).connect("127.0.0.1:19090") }
         }.message().isEqualTo("async-direct-oom")
     }
-
-    private fun failingAsyncJdkClient(failure: Throwable): HttpClient = object : HttpClient() {
-        override fun cookieHandler() = java.util.Optional.empty<java.net.CookieHandler>()
-        override fun connectTimeout() = java.util.Optional.empty<java.time.Duration>()
-        override fun followRedirects() = Redirect.NEVER
-        override fun proxy() = java.util.Optional.empty<java.net.ProxySelector>()
-        override fun sslContext() = javax.net.ssl.SSLContext.getDefault()
-        override fun sslParameters() = javax.net.ssl.SSLParameters()
-        override fun authenticator() = java.util.Optional.empty<java.net.Authenticator>()
-        override fun version() = Version.HTTP_2
-        override fun executor() = java.util.Optional.empty<java.util.concurrent.Executor>()
-        override fun <T> send(request: HttpRequest, handler: HttpResponse.BodyHandler<T>): HttpResponse<T> =
-            throw failure
-
-        override fun <T> sendAsync(
-            request: HttpRequest,
-            handler: HttpResponse.BodyHandler<T>,
-        ): CompletableFuture<HttpResponse<T>> = CompletableFuture.failedFuture(failure)
-
-        override fun <T> sendAsync(
-            request: HttpRequest,
-            handler: HttpResponse.BodyHandler<T>,
-            pushHandler: HttpResponse.PushPromiseHandler<T>?,
-        ): CompletableFuture<HttpResponse<T>> = CompletableFuture.failedFuture(failure)
-    }
-
-    private fun responseInfo(contentLength: String?): HttpResponse.ResponseInfo = object : HttpResponse.ResponseInfo {
-        override fun statusCode(): Int = 200
-        override fun headers(): HttpHeaders = HttpHeaders.of(
-            contentLength?.let { mapOf("content-length" to listOf(it)) }.orEmpty(),
-            { _, _ -> true },
-        )
-
-        override fun version(): HttpClient.Version = HttpClient.Version.HTTP_2
-    }
-
-    private fun throwingJdkClient(error: Throwable): HttpClient = object : HttpClient() {
-        override fun cookieHandler() = java.util.Optional.empty<java.net.CookieHandler>()
-        override fun connectTimeout() = java.util.Optional.empty<java.time.Duration>()
-        override fun followRedirects() = Redirect.NEVER
-        override fun proxy() = java.util.Optional.empty<java.net.ProxySelector>()
-        override fun sslContext() = javax.net.ssl.SSLContext.getDefault()
-        override fun sslParameters() = javax.net.ssl.SSLParameters()
-        override fun authenticator() = java.util.Optional.empty<java.net.Authenticator>()
-        override fun version() = Version.HTTP_2
-        override fun executor() = java.util.Optional.empty<java.util.concurrent.Executor>()
-        override fun <T> send(request: HttpRequest, handler: HttpResponse.BodyHandler<T>): HttpResponse<T> = throw error
-        override fun <T> sendAsync(
-            request: HttpRequest,
-            handler: HttpResponse.BodyHandler<T>,
-        ): CompletableFuture<HttpResponse<T>> = throw error
-
-        override fun <T> sendAsync(
-            request: HttpRequest,
-            handler: HttpResponse.BodyHandler<T>,
-            pushHandler: HttpResponse.PushPromiseHandler<T>?,
-        ): CompletableFuture<HttpResponse<T>> = throw error
-    }
-
-    private fun startJdkCapServer(mode: AtomicInteger, chunk: ByteArray, totalChunks: Int, okReply: ByteArray) =
-        HttpServer.create()
-            .host("127.0.0.1")
-            .port(0)
-            .protocol(HttpProtocol.HTTP11, HttpProtocol.H2C)
-            .httpRequestDecoder { it.h2cMaxContentLength(InternalHttp.MAX_UPGRADE_BODY) }
-            .handle { req, res ->
-                if (req.method().name() == "HEAD") {
-                    res.status(HttpResponseStatus.OK).send().then()
-                } else {
-                    when (mode.get()) {
-                        0 -> res.status(HttpResponseStatus.OK)
-                            .header(HttpHeaderNames.CONTENT_TYPE, InternalHttp.JSON)
-                            .header(HttpHeaderNames.CONTENT_LENGTH, (HttpClusterChannel.MAX_REPLY_BYTES + 1).toString())
-                            .sendHeaders()
-                            .then(Mono.never())
-
-                        1 -> res.status(HttpResponseStatus.OK)
-                            .header(HttpHeaderNames.CONTENT_TYPE, InternalHttp.JSON)
-                            .send(Flux.range(0, totalChunks).map { Unpooled.wrappedBuffer(chunk) })
-                            .then()
-
-                        else -> res.status(HttpResponseStatus.OK)
-                            .header(HttpHeaderNames.CONTENT_TYPE, InternalHttp.JSON)
-                            .header(HttpHeaderNames.CONTENT_LENGTH, okReply.size.toString())
-                            .send(Mono.fromSupplier { Unpooled.wrappedBuffer(okReply) })
-                            .then()
-                    }
-                }
-            }
-            .bindNow()
 
     private fun startBoundaryServer(
         replyBytes: ByteArray,

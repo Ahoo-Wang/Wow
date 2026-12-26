@@ -311,11 +311,4 @@ export const TIER_ENUMS = enums([
 export const SCOPED_SALES_ACCESS: DatasetAccessDescriptor = {
   scoped: true,
   maskedColumns: ['customer_phone'],
-  joinMasks: [
-    {
-      source: 'customer_profile',
-      columns: ['customer_phone'],
-      mode: 'mask-columns',
-    },
-  ],
 };

@@ -11,10 +11,11 @@
  * limitations under the License.
  */
 
-import type {
-  DeletionState,
-  FilterExpression,
-  QueryModelDescriptor,
+import {
+  type DeletionState,
+  fieldLookupOf,
+  type FilterExpression,
+  type QueryModelDescriptor,
 } from '@ahoo-wang/wow-client/dsl';
 import { DEFAULT_MAX_OUTPUT_BYTES, toToolJsonValue } from '../core/budget.js';
 import type {
@@ -23,7 +24,6 @@ import type {
   WowTool,
 } from '../core/contract.js';
 import {
-  buildFieldLookup,
   buildFilterValidationFeedback,
   foldDeletionFilter,
   isPlainObject,
@@ -48,7 +48,7 @@ import {
 } from './querySchema.js';
 import { executeDirectStateMode } from './queryStateModes.js';
 import { unreadQueryArguments } from './readArguments.js';
-import { confidentialPathsOf } from './redact.js';
+import { confidentialPathMatcherOf } from './redact.js';
 import { withUncheckedWarning } from './registryErrors.js';
 import { type ToolArgRule, validateToolArgs } from './schemaIssues.js';
 import {
@@ -322,8 +322,8 @@ export function createWowQueryTool(
           ctx.signal,
         );
         activeDescriptor = descriptor;
-        const lookup = buildFieldLookup(descriptor);
-        const confidential = confidentialPathsOf(descriptor);
+        const lookup = fieldLookupOf(descriptor);
+        const confidential = confidentialPathMatcherOf(descriptor, lookup);
 
         if (args.filter !== undefined) {
           const filterIssues = validateFilterExpression(

@@ -91,8 +91,8 @@ function makeCrmOrdersDef(
         remote: 'users',
       },
       {
-        name: 'join_masked_owner_id',
-        label: 'Join Masked Owner',
+        name: 'secondary_masked_owner_id',
+        label: 'Secondary Masked Owner',
         kind: 'reference',
         remote: 'users',
       },
@@ -114,8 +114,7 @@ function makeCrmOrdersDef(
     ],
     access: {
       scoped: false,
-      maskedColumns: ['masked_owner_id'],
-      joinMasks: [{ source: 'crm.team', columns: ['join_masked_owner_id'] }],
+      maskedColumns: ['masked_owner_id', 'secondary_masked_owner_id'],
     },
     analysis: {
       count: true,
@@ -214,7 +213,7 @@ const CRM_ROWS = [
     channel_id: 'CH1',
     secret_owner_id: 'SEC1',
     masked_owner_id: 'MSK1',
-    join_masked_owner_id: 'JMSK1',
+    secondary_masked_owner_id: 'JMSK1',
     amount: 500,
     createdAt: Date.UTC(2026, 8, 17, 12, 0, 0),
     items: [{ category: 'HW' }],
@@ -226,7 +225,7 @@ const CRM_ROWS = [
     channel_id: 'CH2',
     secret_owner_id: 'SEC2',
     masked_owner_id: 'MSK2',
-    join_masked_owner_id: 'JMSK2',
+    secondary_masked_owner_id: 'JMSK2',
     amount: 300,
     createdAt: Date.UTC(2026, 8, 18, 12, 0, 0),
     items: [{ category: 'HW' }],
@@ -329,7 +328,7 @@ describe('resolveGroupLabelsForDefinition helper', () => {
           },
           {
             type: AggregationGroupType.TERMS,
-            field: 'join_masked_owner_id',
+            field: 'secondary_masked_owner_id',
             alias: 'jmsk',
           },
           {
