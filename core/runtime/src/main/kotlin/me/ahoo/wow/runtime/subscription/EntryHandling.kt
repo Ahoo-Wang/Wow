@@ -39,6 +39,7 @@ import me.ahoo.wow.spi.subscription.FailureClass
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.random.Random
 import kotlin.time.Duration
+import kotlin.time.TimeSource
 
 /**
  * How a [SubscriptionWorker] handles one entry: its [subscription]'s handler attempted within its budget ([retry]), each
@@ -66,6 +67,8 @@ internal class EntryHandling(
     private val running: RunningHandlings = RunningHandlings(),
     /** Epoch millisecond when this worker opened its partition: earlier commits are historical replays. */
     private val startedAt: Long = Long.MIN_VALUE,
+    /** Monotonic clock used to measure attempt durations and solo-pause shares for [InPlaceBudget]. */
+    private val timeSource: TimeSource = TimeSource.Monotonic,
 ) {
     /**
      * What times out an attempt that outlasts the budget's timeout, null when it has none: the lanes' watch, which the
@@ -98,12 +101,13 @@ internal class EntryHandling(
         observed: Observation = observation(sourced),
         parkedRetry: Boolean = false,
         beforeFirstAttempt: (suspend () -> Boolean)? = null,
+        initialSpent: Duration = Duration.ZERO,
     ): Result<HandledEntry> {
         if (observed === Observation.NONE) {
-            return retried(sourced, slot, parkedRetry, beforeFirstAttempt)
+            return retried(sourced, slot, parkedRetry, beforeFirstAttempt, initialSpent = initialSpent)
         }
         return observed.observe {
-            retried(sourced, slot, parkedRetry, beforeFirstAttempt).also { handled ->
+            retried(sourced, slot, parkedRetry, beforeFirstAttempt, initialSpent = initialSpent).also { handled ->
                 when (val failure = handled.exceptionOrNull()) {
                     null -> Unit
                     // No handler ran here: the entry is another owner's to handle, or a later scan's.
@@ -148,6 +152,7 @@ internal class EntryHandling(
     suspend fun attemptRun(first: SourcedEntry, slot: AttemptSlot, block: suspend () -> RunHandled): RunHandled {
         val throttle = throttles.live
         val entered = tryEnter(throttle) ?: enter(first.stream.ref, throttle)
+        val started = timeSource.markNow()
         val handled = try {
             timed(slot, entered.grant) { block() } ?: RunHandled(0, timeoutOf(first))
         } catch (failure: Throwable) {
@@ -157,10 +162,11 @@ internal class EntryHandling(
         } finally {
             leave(entered, throttle)
         }
+        val took = started.elapsedNow()
         if (handled.done > 0) {
             succeeded(first.stream.ref, throttle)
         }
-        return handled
+        return RunHandled(handled.done, handled.failure, handled.more, took)
     }
 
     /**
@@ -191,10 +197,14 @@ internal class EntryHandling(
         beforeFirstAttempt: (suspend () -> Boolean)? = null,
         /** What each attempt does for the aggregate in place of handling [sourced]; null: it handles it. */
         work: (suspend (AggregateRef) -> Unit)? = null,
+        /** Time already spent on this entry in a failed shared run ([LaneRuns]). */
+        initialSpent: Duration = Duration.ZERO,
     ): Result<HandledEntry> {
         val ref = sourced.stream.ref
         val throttle = throttles.of(parkedRetry)
         val needsRoom = work == null
+        val budget = InPlaceBudget(retry.maxInPlace, options.systemic.maxBackoff, timeSource)
+        budget.attempted(initialSpent)
         var failures = 0
         var pushedBack = 0
         var unasked = beforeFirstAttempt
@@ -206,6 +216,7 @@ internal class EntryHandling(
                 }
                 unasked = null
             }
+            val started = timeSource.markNow()
             val failure = try {
                 val handled = attempt(sourced, slot, entered.grant, parkedRetry, work)
                 succeeded(ref, throttle)
@@ -224,13 +235,19 @@ internal class EntryHandling(
             } finally {
                 leave(entered, throttle)
             }
+            val took = started.elapsedNow()
             if (running.stop.isCompleted) {
                 giveUp(ref)
             }
             val kind = classification.classify(failure, subscription.retry)
+            if (kind == FailureClass.SYSTEMIC && budget.heldByPause(pause.soloResumes) && budget.spent()) {
+                pause.leaveOutage(ref)
+                return Result.failure(failure)
+            }
             if (pause.failed(ref, kind, failure, entered.probing)) {
                 continue
             }
+            budget.attempted(took)
             if (kind == FailureClass.BACKPRESSURE) {
                 // Never the partition's pause: this entry backs off, the partition slows down.
                 pushedBack++
@@ -240,8 +257,13 @@ internal class EntryHandling(
                     return Result.failure(failure)
                 }
                 val retryAfter = FailureClassification.retryAfterOf(failure)
+                val wait = options.backpressure.backoff(pushedBack, retryAfter, random.nextDouble())
+                if (budget.spent(wait)) {
+                    return Result.failure(failure)
+                }
                 logger.debug { "Subscription ${subscription.name} met backpressure at $ref: ${failure.message}" }
-                backOff(ref, options.backpressure.backoff(pushedBack, retryAfter, random.nextDouble()))
+                backOff(ref, wait)
+                budget.waited(wait)
                 continue
             }
             failures++
@@ -251,7 +273,12 @@ internal class EntryHandling(
             ) {
                 return Result.failure(failure)
             }
-            backOff(ref, retry.backoff(failures))
+            val wait = retry.backoff(failures)
+            if (budget.spent(wait)) {
+                return Result.failure(failure)
+            }
+            backOff(ref, wait)
+            budget.waited(wait)
         }
     }
 

@@ -92,7 +92,7 @@ class ManualRunHeldTickTest {
     @Test
     fun `a handler retrying the tick before holds a run on either node`(): Unit = runBlocking {
         val clock = TestClock(SLOT_DUE + 5_000)
-        val probe = Probe(failFirst = 1, retry = HandlerRetry(maxAttempts = 3, initialBackoff = 10.minutes))
+        val probe = Probe(failFirst = 1, retry = HandlerRetry(maxAttempts = 3, initialBackoff = 2.minutes))
         val (owner, other) = fixture.cluster(listOf(probe.handler), clock)
         owner.slotOne(dueAt = SLOT_DUE)
         eventually { probe.runs.get() == 1 && owner.tick().slot == 2L }

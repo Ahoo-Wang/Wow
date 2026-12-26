@@ -325,6 +325,9 @@ class RetrySpecProperties {
     /** How long one attempt may run before it is cancelled and counts as failed; `0`, as long as it takes. */
     var timeout: Duration? = null
 
+    /** How long an entry may spend retrying in place before its aggregate parks; `0`, no time bound. */
+    var maxInPlaceDuration: Duration? = null
+
     /** The budget these settings give, null when none is given. */
     fun handlerRetry(): HandlerRetry? = HandlerRetry(
         maxAttempts = maxAttempts,
@@ -332,5 +335,6 @@ class RetrySpecProperties {
         maxBackoff = maxBackoff?.toKotlinDuration(),
         multiplier = multiplier,
         timeout = timeout?.let { if (it.isZero) kotlin.time.Duration.INFINITE else it.toKotlinDuration() },
+        maxInPlace = maxInPlaceDuration?.let { if (it.isZero) kotlin.time.Duration.INFINITE else it.toKotlinDuration() },
     ).takeUnless { it.isEmpty }
 }

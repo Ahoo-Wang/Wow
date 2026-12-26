@@ -100,19 +100,7 @@ internal class ParkWrites(
             recoverable = if (unrecoverable) Recoverable.UNRECOVERABLE else Recoverable.UNKNOWN,
             fromIncarnation = source.incarnation,
         )
-        val after = when {
-            failure is VersionGapException -> "the topic did not deliver it (${VersionGapException.CODE})"
-            failure is HandlingRejectedException -> if (unrecoverable) {
-                "an unrecoverable rejection, which it does not retry automatically"
-            } else {
-                "a rejection"
-            }
-            failure is UndecodableEntryException -> "an undecodable message"
-            unrecoverable -> "an unrecoverable failure, which it does not retry automatically"
-            kind == FailureClass.BACKPRESSURE ->
-                "${backpressure.maxAttempts} attempts its downstream pushed back"
-            else -> "${retry.maxAttempts} attempts"
-        }
+        val after = parkAfter(failure, kind, unrecoverable)
         if (failure is UnreadableScheduleRuleException) {
             // The throwable's message/cause quotes the schedule rule; detailed failure was logged at DEBUG (#8200).
             workerLogger.warn {
@@ -322,6 +310,29 @@ internal class ParkWrites(
             entries.markRecoverable(standing.token, Recoverable.UNRECOVERABLE).afterOrNull
         }
         return (marked ?: standing) to true
+    }
+
+    /** Human-readable description of what led to parking [failure], used in the park's warning log. */
+    private fun parkAfter(failure: Throwable, kind: FailureClass?, unrecoverable: Boolean): String = when {
+        failure is VersionGapException -> "the topic did not deliver it (${VersionGapException.CODE})"
+        failure is HandlingRejectedException -> if (unrecoverable) {
+            "an unrecoverable rejection, which it does not retry automatically"
+        } else {
+            "a rejection"
+        }
+        failure is UndecodableEntryException -> "an undecodable message"
+        unrecoverable -> "an unrecoverable failure, which it does not retry automatically"
+        kind == FailureClass.BACKPRESSURE -> if (retry.maxInPlace.isFinite()) {
+            "its backpressure attempts in place (at most ${backpressure.maxAttempts}, within ${retry.maxInPlace})"
+        } else {
+            "${backpressure.maxAttempts} attempts its downstream pushed back"
+        }
+        kind == FailureClass.SYSTEMIC -> "its systemic retries in place (within ${retry.maxInPlace})"
+        else -> if (retry.maxInPlace.isFinite()) {
+            "its attempts in place (at most ${retry.maxAttempts}, within ${retry.maxInPlace})"
+        } else {
+            "${retry.maxAttempts} attempts"
+        }
     }
 
     /**

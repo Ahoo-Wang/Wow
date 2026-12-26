@@ -615,6 +615,47 @@ class ScheduleJobsNodeTest {
         }
     }
 
+    @Test
+    fun `a hanging scheduled job parks after one timeout when maxInPlace matches its attempt timeout (#10337)`(): Unit =
+        runBlocking {
+            val backends = TimedBackends(partitions = PARTITIONS)
+            val attempts = AtomicInteger()
+            val hanging = ProcessorBinding.schedule(
+                "Jobs",
+                "on${EVERY_SECOND_SYSTEM.name}",
+                EVERY_SECOND_SYSTEM,
+            ) { _, _ ->
+                attempts.incrementAndGet()
+                delay(5.seconds)
+                emptyList()
+            }
+            val schedules = mapOf(
+                EVERY_SECOND_SYSTEM.name to JobOptions(
+                    retry = HandlerRetry(
+                        maxAttempts = 5,
+                        initialBackoff = 1.milliseconds,
+                        maxBackoff = 5.milliseconds,
+                        timeout = 80.milliseconds,
+                        maxInPlace = 80.milliseconds,
+                    ),
+                ),
+            )
+            val running = node(
+                "n1",
+                backends,
+                listOf(EVERY_SECOND_SYSTEM),
+                schedules = schedules,
+                handlers = listOf(hanging),
+            )
+            running.start()
+            val subscriptionId = SubscriptionId(SHOP, "Jobs.on${EVERY_SECOND_SYSTEM.name}")
+            val ref = ScheduleJobModel.refOf(SHOP, EVERY_SECOND_SYSTEM.name)
+            eventually(timeout = 5.seconds) {
+                backends.backends(SHOP).ledger.parked(subscriptionId, ref) != null
+            }
+            attempts.get().assert().isEqualTo(1)
+        }
+
     /**
      * A timer store that writes the outcome of a sent slot (FIRING to its next slot, PENDING) [OUTCOME_DELAY] late,
      * as a loaded node's firing loop may: the slot's command, and the tick its handler gets, come first.

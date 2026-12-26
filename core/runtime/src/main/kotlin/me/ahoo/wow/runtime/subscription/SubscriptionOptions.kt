@@ -34,8 +34,10 @@ import kotlin.time.Duration.Companion.seconds
  * How a failing call is retried: at most [maxAttempts] calls in all, waiting [initialBackoff] after the first
  * failure and [multiplier] times longer after each next one, never longer than [maxBackoff]. A handler's attempt
  * that runs longer than [timeout] is cancelled and counts as failed; infinite by default, for a policy that applies
- * no timeout (a read's, a timer's). A subscription's handlers have [SubscriptionOptions.retry]'s, 5 minutes by
- * default ([DEFAULT_HANDLER_TIMEOUT]).
+ * no timeout (a read's, a timer's). [maxInPlace] bounds the total time an entry spends retrying in place (its own
+ * attempts, backoffs including `Retry-After`, and its share of solo-systemic pauses, never a real outage or wait for a
+ * pause, probe, or throttle); infinite by default on a bare [RetryPolicy], and 5 minutes ([DEFAULT_MAX_IN_PLACE]) on
+ * [SubscriptionOptions.retry] alongside [DEFAULT_HANDLER_TIMEOUT].
  */
 @Poko
 class RetryPolicy @InternalWowApi constructor(
@@ -44,6 +46,7 @@ class RetryPolicy @InternalWowApi constructor(
     val maxBackoff: Duration = 5.seconds,
     val multiplier: Double = 2.0,
     val timeout: Duration = Duration.INFINITE,
+    val maxInPlace: Duration = Duration.INFINITE,
 ) {
     init {
         require(maxAttempts >= 1) { "A call is attempted at least once." }
@@ -52,6 +55,7 @@ class RetryPolicy @InternalWowApi constructor(
         }
         require(multiplier >= 1.0) { "A backoff never shrinks." }
         require(timeout.isPositive()) { "The timeout of an attempt is positive." }
+        require(maxInPlace.isPositive()) { "The in-place retry budget is positive." }
     }
 
     /**
@@ -69,6 +73,7 @@ class RetryPolicy @InternalWowApi constructor(
             maxBackoff = retry.maxBackoff ?: maxBackoff.coerceAtLeast(initial),
             multiplier = retry.multiplier ?: multiplier,
             timeout = retry.timeout ?: timeout,
+            maxInPlace = retry.maxInPlace ?: maxInPlace,
         )
     }
 
@@ -83,7 +88,8 @@ class RetryPolicy @InternalWowApi constructor(
         maxBackoff: Duration = this.maxBackoff,
         multiplier: Double = this.multiplier,
         timeout: Duration = this.timeout,
-    ): RetryPolicy = RetryPolicy(maxAttempts, initialBackoff, maxBackoff, multiplier, timeout)
+        maxInPlace: Duration = this.maxInPlace,
+    ): RetryPolicy = RetryPolicy(maxAttempts, initialBackoff, maxBackoff, multiplier, timeout, maxInPlace)
 
     companion object {
         /** A RetryPolicy of the given fields; parameters added later come last, with a default. */
@@ -94,8 +100,9 @@ class RetryPolicy @InternalWowApi constructor(
             initialBackoff: Duration = 100.milliseconds,
             maxBackoff: Duration = 5.seconds,
             multiplier: Double = 2.0,
-            timeout: Duration = Duration.INFINITE
-        ): RetryPolicy = RetryPolicy(maxAttempts, initialBackoff, maxBackoff, multiplier, timeout)
+            timeout: Duration = Duration.INFINITE,
+            maxInPlace: Duration = Duration.INFINITE,
+        ): RetryPolicy = RetryPolicy(maxAttempts, initialBackoff, maxBackoff, multiplier, timeout, maxInPlace)
     }
 }
 
@@ -149,7 +156,7 @@ class RetryPolicy @InternalWowApi constructor(
 @Poko
 class SubscriptionOptions @InternalWowApi constructor(
     val maxInFlight: Int = 1_024,
-    val retry: RetryPolicy = RetryPolicy(timeout = DEFAULT_HANDLER_TIMEOUT),
+    val retry: RetryPolicy = RetryPolicy(timeout = DEFAULT_HANDLER_TIMEOUT, maxInPlace = DEFAULT_MAX_IN_PLACE),
     val checkpointInterval: Duration = 1.seconds,
     val stopTimeout: Duration = 10.seconds,
     val readRetry: RetryPolicy = RetryPolicy(
@@ -236,7 +243,7 @@ private const val DEFAULT_MAX_CATCH_UPS = 2
 /**
  * How long an attempt runs before its partition is reported stalled by default ([SubscriptionOptions.stalledAfter]):
  * well past what a handler that keeps up takes, and well before the handler's timeout (5 minutes) ends it, so an
- * operator sees an attempt that hangs minutes before it is retried, and about 24 minutes before its aggregate parks.
+ * operator sees an attempt that hangs minutes before it times out and its aggregate parks.
  */
 private val DEFAULT_STALLED_AFTER: Duration = 1.minutes
 
@@ -255,28 +262,36 @@ private val DEFAULT_STALLED_AFTER: Duration = 1.minutes
  * lower: a store call at 30 seconds (`operation-timeout`), a saga's call to a peer at 35 seconds (`wow.peer.timeout`),
  * a wait at 60 seconds (`wow.wait.max-timeout`).
  *
- * What it costs: a handler that hangs parks its aggregate after its attempts, 5 × 5 minutes and the backoffs, about
- * 25 minutes, during which its entry holds the watermark (the partition stops taking entries once `maxInFlight` wait
- * behind it). A parked aggregate's retry, automatic or an operator's, costs up to the same again for each entry it
- * replays, every entry of the aggregate from its parked version on (the backlog its parking held back), and stops at
- * the first that fails; the aggregate's new entries that arrive while it runs from a ledger entry hold a window slot
- * only until the ledger was told of them ([HeldEntries]): they are held as a parked one's are and read on to by the
- * retry ([ParkStates], #9782), so the partition goes on while the ledger answers.
- * Entries queued before it runs, and those arriving after its last read until it resolves, wait behind it in their
- * slots. A subscription whose handlers are known to be quick sets a shorter one (`@Retry(timeout)`).
+ * What it costs: with the default in-place budget ([DEFAULT_MAX_IN_PLACE], 5 minutes), a handler that hangs parks its
+ * aggregate after one timed-out attempt (about 5.5 minutes including the watch sweep), during which its entry holds
+ * the watermark (the partition stops taking entries once `maxInFlight` wait behind it). A parked aggregate's retry,
+ * automatic or an operator's, costs up to the same again for each entry it replays, every entry of the aggregate from
+ * its parked version on (the backlog its parking held back), and stops at the first that fails; the aggregate's new
+ * entries that arrive while it runs from a ledger entry hold a window slot only until the ledger was told of them
+ * ([HeldEntries]): they are held as a parked one's are and read on to by the retry ([ParkStates], #9782), so the
+ * partition goes on while the ledger answers. Entries queued before it runs, and those arriving after its last read
+ * until it resolves, wait behind it in their slots. A subscription whose handlers are known to be quick sets a shorter
+ * one (`@Retry(timeout)`).
  */
 internal val DEFAULT_HANDLER_TIMEOUT: Duration = 5.minutes
 
 /**
+ * How long an entry may spend retrying in place by default ([SubscriptionOptions.retry]'s [RetryPolicy.maxInPlace]):
+ * 5 minutes, matching [DEFAULT_HANDLER_TIMEOUT] so a hanging attempt parks after one timeout rather than five (#10337).
+ */
+internal val DEFAULT_MAX_IN_PLACE: Duration = 5.minutes
+
+/**
  * How a subscription answers backpressure: a failure classified
  * [me.ahoo.wow.spi.subscription.FailureClass.BACKPRESSURE], a downstream that is up but asked to be called later. The
- * entry is retried at most [maxAttempts] times, then its aggregate parks as after any spent budget; it never pauses the
- * partition. The wait before the next attempt starts at [initialBackoff], doubles to at most [maxBackoff], is shortened
- * by up to [jitter] (a share, 0 to 1) at random so the lanes do not retry in step, and is at least the downstream's
- * `Retry-After`. Meanwhile live handlings and parked retries throttle apart: each backpressure halves the handlings its
- * side runs at once, down to [minConcurrency] (up to `2 * maxInFlight` combined), and each success raises it by half
- * again, back to the in-flight bound (at once when no handling waits under the limit). Health and metrics report the
- * live throttle; parked-retry throttling logs separately.
+ * entry is retried at most [maxAttempts] times (within the subscription's [RetryPolicy.maxInPlace]), then its aggregate
+ * parks as after any spent budget; it never pauses the partition. The wait before the next attempt starts at
+ * [initialBackoff], doubles to at most [maxBackoff], is shortened by up to [jitter] (a share, 0 to 1) at random so the
+ * lanes do not retry in step, and is at least the downstream's `Retry-After`. Meanwhile live handlings and parked
+ * retries throttle apart: each backpressure halves the handlings its side runs at once, down to [minConcurrency], and
+ * each success raises it by half again, back to the in-flight bound (up to `2 * maxInFlight` combined; at once when no
+ * handling waits under the limit). Health and metrics report the live throttle; parked-retry throttling logs
+ * separately.
  *
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.

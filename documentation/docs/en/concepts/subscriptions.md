@@ -58,7 +58,7 @@ flowchart TD
     PARK --> AUTO[Auto-Retry with Backoff →<br/>Ops Console Retry or Skip]
 ```
 
-1. **Retry within budget**: Recoverable errors retry with backoff (5 attempts by default). Unrecoverable errors park immediately.
+1. **Retry within budget**: Recoverable errors retry with backoff (5 attempts within 5 minutes in place by default). Unrecoverable errors park immediately.
 2. **Park only the failed aggregate**: When retries are exhausted, Wow records `(subscription, aggregate, failed version, reason)` in the service's local **failure ledger**—next to the checkpoint—and lets the partition move on for every other aggregate.
 3. **Zero data copying**: Later events for the parked aggregate stay safely in the log; the ledger stores only one row per parked aggregate.
 4. **Recover cleanly**: Parked aggregates retry automatically on an exponential schedule, and operators can inspect, retry (replaying cleanly from the failed version), or skip them centrally from the [Ops Console](../operate/ops-console).

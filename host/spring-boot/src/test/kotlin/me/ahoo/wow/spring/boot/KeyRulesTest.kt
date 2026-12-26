@@ -51,7 +51,9 @@ class KeyRulesTest {
             "wow.timers.expires-after" to "0s",
             "wow.timers.max-fire-rate" to "0",
             "wow.subscription.retry.timeout" to "0s",
+            "wow.subscription.retry.max-in-place-duration" to "0s",
             "wow.subscriptions.[bank.wow.snapshot].retry.timeout" to "0s",
+            "wow.subscriptions.[bank.wow.snapshot].retry.max-in-place-duration" to "0s",
         )
         zero.timers.options().expiresAfter.assert().isEqualTo(unset.timers.options().expiresAfter).isNull()
         zero.timers.options().maxFireRate.assert().isNull()
@@ -60,8 +62,11 @@ class KeyRulesTest {
             bounded.maxFireRate.assert().isEqualTo(2.5)
         }
         zero.subscription.retry.policy().timeout.assert().isEqualTo(Duration.INFINITE)
-        // A subscription's own 0 runs its attempts as long as they take, over a global timeout.
+        zero.subscription.retry.policy().maxInPlace.assert().isEqualTo(Duration.INFINITE)
+        // A subscription's own 0 runs its attempts as long as they take, over a global timeout or in-place budget.
         zero.subscriptions.getValue("bank.wow.snapshot").retry.handlerRetry()!!.timeout.assert()
+            .isEqualTo(Duration.INFINITE)
+        zero.subscriptions.getValue("bank.wow.snapshot").retry.handlerRetry()!!.maxInPlace.assert()
             .isEqualTo(Duration.INFINITE)
     }
 

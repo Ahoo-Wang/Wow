@@ -66,4 +66,46 @@ class HandlerTimeoutPropertiesTest {
             mapOf(SubscriptionId("shop", "Report.onEvent") to HandlerRetry(timeout = Duration.INFINITE)),
         )
     }
+
+    @Test
+    fun `max-in-place-duration should default to 5 minutes, bind per subscription and job, and disable on 0`() {
+        val default = SubscriptionOptions().retry.maxInPlace
+        default.assert().isEqualTo(5.minutes)
+        WowProperties().subscription.retry.maxInPlaceDuration.assert().isEqualTo(java.time.Duration.ofMinutes(5))
+        options().retry.maxInPlace.assert().isEqualTo(default)
+        options("wow.subscription.retry.max-in-place-duration" to "").retry.maxInPlace.assert().isEqualTo(default)
+        RetryProperties().apply { maxInPlaceDuration = null }.policy().maxInPlace.assert().isEqualTo(5.minutes)
+        val none = RetryProperties.of(RetryPolicy(maxInPlace = Duration.INFINITE))
+        none.maxInPlaceDuration.assert().isEqualTo(java.time.Duration.ZERO)
+        none.policy().maxInPlace.assert().isEqualTo(Duration.INFINITE)
+
+        options("wow.subscription.retry.max-in-place-duration" to "0").retry.maxInPlace.assert()
+            .isEqualTo(Duration.INFINITE)
+        options("wow.subscription.retry.max-in-place-duration" to "2m").retry.maxInPlace.assert()
+            .isEqualTo(2.minutes)
+
+        val bound = Binder(
+            MapConfigurationPropertySource(
+                mapOf(
+                    "wow.subscriptions.[shop.Report.onEvent].retry.max-in-place-duration" to "0",
+                    "wow.subscriptions.[shop.Mail.send].retry.max-in-place-duration" to "3m",
+                    "wow.schedules.nightly.retry.max-in-place-duration" to "10m",
+                    "wow.schedules.unlimited.retry.max-in-place-duration" to "0s",
+                ),
+            ),
+        ).bind("wow", WowProperties::class.java).orElse(null)!!
+        val sub = bound.subscription.options(bound.subscriptions)
+        sub.retry.maxInPlace.assert().isEqualTo(5.minutes)
+        sub.retries.assert().isEqualTo(
+            mapOf(
+                SubscriptionId("shop", "Report.onEvent") to HandlerRetry(maxInPlace = Duration.INFINITE),
+                SubscriptionId("shop", "Mail.send") to HandlerRetry(maxInPlace = 3.minutes),
+            ),
+        )
+        val parkedBase = bound.subscription.parked.spec()
+        bound.schedules.getValue("nightly").options(parkedBase).retry.assert()
+            .isEqualTo(HandlerRetry(maxInPlace = 10.minutes))
+        bound.schedules.getValue("unlimited").options(parkedBase).retry.assert()
+            .isEqualTo(HandlerRetry(maxInPlace = Duration.INFINITE))
+    }
 }

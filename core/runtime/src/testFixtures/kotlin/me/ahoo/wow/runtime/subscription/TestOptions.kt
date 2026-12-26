@@ -34,6 +34,7 @@ fun testOptions(
         initialBackoff = 1.milliseconds,
         maxBackoff = 5.milliseconds,
         timeout = SubscriptionOptions().retry.timeout,
+        maxInPlace = SubscriptionOptions().retry.maxInPlace,
     ),
     checkpointInterval = checkpointInterval,
     stopTimeout = stopTimeout,

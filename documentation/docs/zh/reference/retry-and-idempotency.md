@@ -87,8 +87,9 @@ Saga 派生的每条命令在重试或重放时必须生成完全一致的请求
 
 ### 处理器重试预算（`@Retry` / `wow.subscription.retry.*`） {#handler-retry-budget-retry-wow-subscription-retry}
 
-默认值：`maxAttempts = 5`、`initialBackoff = 100ms`、`multiplier = 2`、`maxBackoff = 5s`、`timeout = 5m`（`0` 为不限时；实际取消窗口为 `timeout + max(100ms, 10%)`）。
+默认值：`maxAttempts = 5`、`initialBackoff = 100ms`、`multiplier = 2`、`maxBackoff = 5s`、`timeout = 5m`（`0` 为不限时；实际取消窗口为 `timeout + max(100ms, 10%)`）、`max-in-place-duration = 5m`（`0` 为不限时；宿主配置键为 `wow.subscription.retry.max-in-place-duration`、`wow.subscriptions.[<context>.<name>].retry.max-in-place-duration` 与 `wow.schedules.<job>.retry.max-in-place-duration`）。
 
+- **原地重试总时长预算**：单条记录自身失败的尝试耗时（含失败的共享批次运行）、重试与背压退避（含 `Retry-After`），以及在少于 `failing-aggregates` 个聚合报系统性失败且由其他聚合不断恢复分区时分摊到的停顿时长，均计入 `max-in-place-duration`；真正公共故障、探活或背压限速的等待绝不计入。耗尽或下一次退避将触及上限时立即停放该聚合。
 - **卡滞检测**：单次尝试超过 `wow.subscription.stalled-after`（默认 1 分钟，可按订阅或作业覆盖）会将分区标记为卡滞并使节点健康度降级。
 - **超时须高于底层传输时限**：Kafka 发送最长可等约 3 分钟（`delivery.timeout.ms`/`max.block.ms`），存储调用约 30 秒，对端调用约 35 秒。若处理器 `timeout` 低于此值，会把基础设施故障误判为单聚合超时停放，而非系统性暂停。
 - **结构化并发**：在 `coroutineScope { }` 内并发并等待完成；脱离处理器作用域启动的后台协程会丢失拒绝回执或定时调度。捕获超时取消并正常返回的处理器仍计为超时并重试。
@@ -100,8 +101,8 @@ Saga 派生的每条命令在重试或重放时必须生成完全一致的请求
 | --- | --- | --- |
 | **不可恢复（Unrecoverable）** | 代码缺陷、API 误用、存储/代理永久拒收、`@Retry(unrecoverable = …)`、`UnrecoverableHandlingException` | 立即停放该聚合，跳过自动长周期重试（仅运维手动重试或跳过）。 |
 | **可恢复（Recoverable）** | 一般异常、处理器超时、版本空洞、无法解码记录的默认类别 | 在 `@Retry` 预算内重试，耗尽后停放该聚合。 |
-| **系统性（Systemic）** | 下游/存储/代理宕机、代理认证失败、`@Retry(systemic = …)`，或 10 秒内 3 个不同聚合连续失败且中间无成功（`wow.subscription.systemic.*`） | 暂停整个分区，以 1 s → 30 s 退避单次探活且不消耗聚合预算，直到成功或无显式系统性失败超过 `wow.subscription.systemic.max-inferred-pause`（1 分钟）。 |
-| **背压（Backpressure）** | `wow.command.busy`、查询舱壁满、等待超时、带 `Retry-After` 的 HTTP 429 | 以 100 ms → 10 s 抖动重试（不少于 `Retry-After`）且不消耗处理器预算；每次拒绝使分区并发减半、成功则回升；单条记录连续拒绝 20 次（`wow.subscription.backpressure.max-attempts`）后停放。 |
+| **系统性（Systemic）** | 下游/存储/代理宕机、代理认证失败、`@Retry(systemic = …)`，或 10 秒内 3 个不同聚合连续失败且中间无成功（`wow.subscription.systemic.*`） | 暂停整个分区，以 1 s → 30 s 退避单次探活且真正公共故障期间不消耗聚合预算，直到成功或无显式系统性失败超过 `wow.subscription.systemic.max-inferred-pause`（1 分钟）；若仅个别聚合报系统性失败而其他聚合不断恢复分区，其封顶分摊达到 `max-in-place-duration` 后停放。 |
+| **背压（Backpressure）** | `wow.command.busy`、查询舱壁满、等待超时、带 `Retry-After` 的 HTTP 429 | 以 100 ms → 10 s 抖动重试（不少于 `Retry-After`）且不消耗处理器预算；每次拒绝将实时处理或停放重试各自的并发减半、成功则回升；单条记录连续拒绝 20 次（`wow.subscription.backpressure.max-attempts`）或累计耗时/退避达到 `max-in-place-duration` 后停放。 |
 
 **分类判定顺序**：
 1. 框架自身失败（误用/未声明 `@Sends` → 不可恢复；执行器繁忙 → 背压；处理器超时、版本空洞、不可解码记录、对端事件修订不匹配、命令入口决策超时 → 可恢复且不暂停分区）。

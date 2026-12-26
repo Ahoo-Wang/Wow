@@ -156,10 +156,10 @@ class EntryHandlingStopTest {
     }
 
     @Test
-    fun `cancelling a probing lane suspended on throttle acquire releases the pause probe mutex (#8324)`(): Unit =
+    fun `cancelling a lane suspended on throttle acquire while paused leaves the pause probe free (#8324)`(): Unit =
         runBlocking {
-            // Pause with a 1ms backoff so the first lane acquires the probe mutex and then suspends on the full
-            // throttle. Cancelling that lane must release PartitionPause.probe so a later lane can still probe.
+            // Throttle is acquired before pause admission (#10337), so a lane suspended on a full throttle never
+            // holds PartitionPause's probe; cancelling it must still leave both throttle and probe free for later lanes.
             val paused = PartitionPause(
                 testGroup("group"),
                 "projection",
