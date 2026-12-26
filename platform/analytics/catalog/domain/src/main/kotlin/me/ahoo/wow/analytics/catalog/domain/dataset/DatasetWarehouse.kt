@@ -19,8 +19,12 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
 
 /**
- * Where a dataset's versions are created: the warehouse's DDL, which only a publication, a rollback
- * and the end of a retirement run, each recorded by its event. The service binds the ClickHouse one.
+ * Where a dataset's versions are created: the warehouse's DDL, which only a publication, a rollback, a pin to a
+ * version whose view is gone and the end of a retirement run. The service binds the ClickHouse one.
+ *
+ * A [DatasetWarehouseException] is the warehouse's refusal of a view. A failure of any other type says nothing of the
+ * view: the command that met it fails with it, and the dataset stays as it was, except that a version that protects
+ * less than its sources ask today is served no more.
  */
 interface DatasetWarehouse {
     /**

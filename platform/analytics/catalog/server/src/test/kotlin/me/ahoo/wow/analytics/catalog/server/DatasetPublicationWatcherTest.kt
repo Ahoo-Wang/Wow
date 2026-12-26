@@ -15,6 +15,10 @@
 
 package me.ahoo.wow.analytics.catalog.server
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.asFlow
@@ -63,6 +67,7 @@ import me.ahoo.wow.query.dataset.QueryDatasetListener
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
 import org.junit.jupiter.api.Test
+import org.slf4j.LoggerFactory
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -148,6 +153,47 @@ class DatasetPublicationWatcherTest {
             now += Duration.ofMinutes(5).toMillis()
             watcher.sync().assert().isEqualTo(1)
             datasets[AggregateType("shop", "orders")].assert().isNull()
+        }
+
+    /** What the watcher warns of while [block] runs. */
+    private suspend fun warnings(block: suspend () -> Unit): List<String> {
+        val logger = LoggerFactory.getLogger(DatasetPublicationWatcher::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        try {
+            block()
+        } finally {
+            logger.detachAppender(appender)
+        }
+        return appender.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
+    }
+
+    @Test
+    fun `a dataset file that takes precedence over a publication should be said once, not at every read`(): Unit =
+        runBlocking {
+            rows = listOf(row("filed", 1, at = now))
+            val said = warnings {
+                watcher.sync().assert().isEqualTo(0)
+                // The newest change: each poll reads it again, and so does the next full read.
+                now += 5_000
+                watcher.sync().assert().isEqualTo(0)
+                now += Duration.ofMinutes(5).toMillis()
+                watcher.sync().assert().isEqualTo(0)
+            }
+            said.assert().hasSize(1)
+            said.single().assert().contains("filed").contains("dataset file")
+            datasets[AggregateType("shop", "filed")].assert().isSameAs(file)
+
+            // Retired, it gives way to no file; published again, it does, and that is said again.
+            warnings {
+                rows = listOf(row("filed", 1, at = now, retired = true))
+                watcher.sync().assert().isEqualTo(0)
+            }.assert().isEmpty()
+            warnings {
+                rows = listOf(row("filed", 2, at = now))
+                watcher.sync().assert().isEqualTo(0)
+                watcher.sync().assert().isEqualTo(0)
+            }.assert().hasSize(1)
         }
 
     @Test

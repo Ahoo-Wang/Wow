@@ -16,6 +16,7 @@
 package me.ahoo.wow.analytics.catalog.server
 
 import com.clickhouse.client.api.Client
+import com.clickhouse.client.api.ServerException
 import com.clickhouse.client.api.query.QuerySettings
 import com.clickhouse.data.ClickHouseFormat
 import kotlinx.coroutines.CancellationException
@@ -53,6 +54,10 @@ import kotlin.time.Duration.Companion.seconds
  * dataset cannot serve, such as a map, is dropped again and refused); the end of a retirement drops the views. The account
  * needs `CREATE DATABASE`, `CREATE VIEW` and `DROP VIEW` on the datasets' database, and `SELECT` on the sources the
  * views read.
+ *
+ * Only what the server itself said of a statement is a refusal, a [DatasetWarehouseException] ([describe] gives null
+ * for one). An outage, or an answer cut short, is a [StorageUnavailableException], and any other failure goes on as it
+ * came: neither says anything of the view.
  */
 @OptIn(InternalWowApi::class)
 class ClickHouseDatasetWarehouse(
@@ -81,18 +86,18 @@ class ClickHouseDatasetWarehouse(
 
     /**
      * Runs [select] for no row, so the server plans it against its tables as they are now (a `DESCRIBE` of a view may
-     * answer from the view's own metadata), and reads its columns' names and types from the result's header.
+     * answer from the view's own metadata), and reads its columns' names and types from the result's header. The server
+     * writes both lines of it even for no row: an answer without them was cut short, and refuses nothing.
      */
     override suspend fun describe(select: String): List<SourceColumn>? = try {
         warehouseOperation {
             val header = header("SELECT * FROM ($select) LIMIT 0")
             if (header.size != 2 || header[0].size() != header[1].size()) {
-                null
-            } else {
-                val names = header[0].values().map { it.asString() }
-                val types = header[1].values().map { it.asString() }
-                names.zip(types) { name, type -> SourceColumn(name, type) }
+                throw StorageUnavailableException("ClickHouse answered without the query's columns; retry later.")
             }
+            val names = header[0].values().map { it.asString() }
+            val types = header[1].values().map { it.asString() }
+            names.zip(types) { name, type -> SourceColumn(name, type) }
         }
     } catch (_: DatasetWarehouseException) {
         null
@@ -172,7 +177,7 @@ class ClickHouseDatasetWarehouse(
             outerContext.ensureActive()
             throw classifyCancellation(cancelled, timedOut.get())
         } catch (
-            @Suppress("TooGenericExceptionCaught") // The client raises the server's refusal as any exception.
+            @Suppress("TooGenericExceptionCaught") // The client raises a failure of any type, told apart below.
             failed: Exception,
         ) {
             outerContext.ensureActive()
@@ -198,17 +203,21 @@ class ClickHouseDatasetWarehouse(
             .take(MAX_CAUSES)
             .any { it is InterruptedException || it is InterruptedIOException }
 
+    /**
+     * [failed] as the refusal it is when the server gave it a code, else as it came: the client's own failure, or an
+     * HTTP error without ClickHouse's code ([ServerException.CODE_UNKNOWN]), such as a proxy's, refuses no statement.
+     */
     private fun translateFailure(failed: Exception): Exception {
         val translated = ClickHouseFailures.translate(failed)
         if (translated is StorageUnavailableException) return translated
-        val code = ClickHouseFailures.codeOf(failed)
-        if (code != null && code in NO_VERDICT_CODES) {
-            return StorageUnavailableException(
+        return when (val code = ClickHouseFailures.codeOf(failed)) {
+            null, ServerException.CODE_UNKNOWN -> failed
+            in NO_VERDICT_CODES -> StorageUnavailableException(
                 "ClickHouse gave no verdict for the dataset view (code $code); retry later.",
                 failed,
             )
+            else -> DatasetWarehouseException(failed.message ?: failed.javaClass.name, failed)
         }
-        return DatasetWarehouseException(failed.message ?: failed.javaClass.name, failed)
     }
 
     internal companion object {
@@ -218,11 +227,24 @@ class ClickHouseDatasetWarehouse(
         private const val MAX_CAUSES = 8
 
         /**
-         * Server error codes for which ClickHouse did not decide whether a view or query is valid (`159` timeout,
-         * `160` too slow, `164` read-only mode, `241` memory limit, `394` cancelled, `452` setting constraint
-         * violation, `516` authentication failed): treated as [StorageUnavailableException] here rather than a
-         * verdict, while codes such as `60` and `497` remain verdicts.
+         * Server error codes for which ClickHouse did not decide whether a view or query is valid: treated as
+         * [StorageUnavailableException] here rather than a verdict, besides those that are one for every statement
+         * ([ClickHouseFailures.UNAVAILABLE_CODES]), while codes such as `60` and `497` remain verdicts.
          */
-        val NO_VERDICT_CODES: Set<Int> = setOf(159, 160, 164, 241, 394, 452, 516)
+        val NO_VERDICT_CODES: Set<Int> = setOf(
+            159, // TIMEOUT_EXCEEDED
+            160, // TOO_SLOW
+            164, // READONLY
+            201, // QUOTA_EXCEEDED
+            236, // ABORTED
+            241, // MEMORY_LIMIT_EXCEEDED
+            394, // QUERY_WAS_CANCELLED
+            425, // SYSTEM_ERROR
+            439, // CANNOT_SCHEDULE_TASK
+            452, // SETTING_CONSTRAINT_VIOLATION
+            473, // DEADLOCK_AVOIDED
+            516, // AUTHENTICATION_FAILED
+            745, // SERVER_OVERLOADED
+        )
     }
 }

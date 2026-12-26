@@ -48,7 +48,10 @@ data class DatasetRolledBack(val version: Int, val from: Int)
 @Summary("A dataset was retired")
 data class DatasetRetired(val version: Int)
 
-/** The retired dataset's [views] were dropped from the warehouse. */
+/**
+ * The retired dataset's [views] were dropped from the warehouse. For a dataset published or switched back since, they
+ * are those that such a drop had taken by then and the warehouse refused to make again.
+ */
 @Summary("A retired dataset's views were dropped")
 data class DatasetViewsDropped(val views: List<String>)
 
@@ -82,7 +85,9 @@ data class DatasetPublicationRefused(val reason: String)
 /**
  * The dataset's distribution policy was updated to [distribution] without recompiling its warehouse view: an editor
  * configured it, or the catalog moved the pins to a version less protected than its sources ask now, or that reads a
- * source column of another type now.
+ * source column of another type now, or whose view is gone. Decided with the end of a retirement, it also says that the
+ * views of the versions [distribution] pins were created again where they had been dropped, and [distribution] may be
+ * what it was.
  */
 @Summary("A dataset's distribution policy was configured")
 data class DatasetDistributionConfigured(val distribution: DatasetDistribution)

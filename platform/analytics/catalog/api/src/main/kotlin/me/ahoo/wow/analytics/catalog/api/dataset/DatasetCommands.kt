@@ -58,8 +58,10 @@ data class RollbackDataset(val version: Int)
 data object RetireDataset
 
 /**
- * Drops the views of a dataset retired for the retention; the catalog schedules it when it retires one, and only that
- * schedule sends it: internal.
+ * Drops the views of a dataset retired for the retention. Where a publication or a rollback ended the retirement before
+ * the drop is stored, it makes the views it may have taken again instead. What the warehouse gives no verdict on is
+ * tried again 5 minutes later. The catalog schedules it when it retires a dataset and for those retries, and only these
+ * schedules send it: internal.
  */
 @InternalCommand
 @Summary("Drop a retired dataset's views")
@@ -67,13 +69,14 @@ data object DropDatasetViews
 
 /**
  * Compiles the dataset's published definition again against the catalog as it is now, because a source it reads
- * changed (-2): what compiles the same changes nothing; what compiles otherwise (a source's values
- * now more protected, say) is published as the next version; what no longer compiles, or reads a source column that has
- * another type now, marks the dataset `NEEDS_REVISION`. When the warehouse gives no verdict now, recompilation
+ * changed (-2): what compiles the same changes nothing while its view is there; what compiles otherwise (a source's
+ * values now more protected, say) is published as the next version; what no longer compiles, or reads a source column
+ * that has another type now, marks the dataset `NEEDS_REVISION`. When the warehouse gives no verdict now, recompilation
  * schedules a 5-minute retry (stopping serving first if exposed). A channel or an application pinned to a version whose
- * sources protect it more now, or hold in other types, is moved to the version the dataset serves. The catalog sends it
- * when a source changes, once after a dataset is published so a concurrent source change is not missed, and on its own
- * retry schedule; nothing else does: internal.
+ * sources protect it more now, or hold in other types, or whose view is known to be gone, is moved to the version the
+ * dataset serves. The catalog sends it when a source changes, once after a dataset is published so a concurrent source
+ * change is not missed, on its own retry schedule, and once the warehouse refused to make a view again
+ * ([DropDatasetViews]); nothing else does: internal.
  */
 @InternalCommand
 @Summary("Compile a published dataset again after a source changed")

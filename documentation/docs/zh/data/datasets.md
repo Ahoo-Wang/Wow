@@ -116,7 +116,7 @@ flowchart LR
 | `PublishDataset` | 将当前定义编译并发布为下一版本 |
 | `ApproveDatasetPublication`、`RefuseDatasetPublication` | 审批或拒绝待审发布（须带 `If-Match`；审批时按当时来源重新编译所申请的定义与标题发布；若定义不再可编、视图创建失败或新增了原请求未列明的审批理由，审批会被拒绝，重新发布或重新回滚即可再次申请） |
 | `RollbackDataset` | 若历史版本的定义今天仍能编译出相同结果，直接切回该版本（视图已删则自动重建）；否则作为新版本发布或发起审批 |
-| `ConfigureDatasetDistribution`、`PromoteDatasetChannel` | 将指定已发布版本固定到通道（`stable`、`canary`）或单个应用，不改动数仓视图；要求该版本视图未在下线后被删、仍能编译、源列类型未变且保护不弱于今天 |
+| `ConfigureDatasetDistribution`、`PromoteDatasetChannel` | 将指定已发布版本固定到通道（`stable`、`canary`）或单个应用，不重新编译（视图已在下线后被删则自动重建）；要求该版本仍能编译、源列类型未变且保护不弱于今天 |
 | `RetireDataset` | 下线数据集、停止查询并清空待审批的发布请求（下线后可重新发起并审批）；视图在保留期（默认 7 天）后自动删除，此前重新发布可恢复 |
 
 以下情形必须经审批人批准：基于敏感值做计算/过滤/关联/汇总分组、关联汇总时遗漏部分 `groupBy` 分组键（未声明 `identity` 或 `identity` 覆盖全部遗漏键时）、展开元素数受保护的数组、降低保护级别、使用 `REFERENCE_ONLY`，或开启了 `wow.analytics.catalog.require-publication-approval: true`（`require-source-approval: true` 则要求每个来源先经 `ApproveSource` 批准）。两个全局开关默认关闭。审批会按通过时刻的来源重新编译所申请的定义与标题并发布——申请不记录编译摘要，编译结果变动本身不构成拒绝理由；当定义不再可编、视图创建失败或新增了原请求未列明的审批理由时，审批会被拒绝。五项审批决策命令（`MarkSourceReviewed`、`ApproveSource`、`ApproveSensitivityChange`、`ApproveDatasetPublication`、`RefuseDatasetPublication`）均须携带 `If-Match` 指明所审记录的版本（缺失或 `*` 答复 `428 analytics.catalog.version-required`，版本过期答复 `412`），且 `ApproveSensitivityChange` 须提供非空 `keys` 列表。当采纳的 `wow_catalog` 行改变了来源的治理属性（访问策略规则、作用域列、角色、聚合、服务、所有权，或从分析师来源转为 Wow 来源）时，已有的 `ApproveSource` 审批会重置；仅指纹、列清单或事件修订更新则保留审批。
@@ -127,7 +127,7 @@ flowchart LR
 
 - **兼容变更（输出列名与类型不变，且未新增审批要求）：** 自动发布下一版本（例如脱敏规则收紧）。
 - **破坏性或需审批变更：** 将数据集标记为 `NEEDS_REVISION`。只要当前在服版本的视图列完整、读取的每一源列类型未变（含 `Nullable`）、定义未因来源缺失或待审以外的原因被拒（有来源缺失或待审时，其余来源仍照常比对）、未新增原版本未获批的审批理由（例如历史发布的遗漏 `groupBy` 键汇总关联），且保护不弱于当前定义，旧版本继续照常服务；一旦上述条件不再满足，查询立即返回 `409 wow.query.dataset-unavailable`，直至重新发布、审批或来源恢复。
-- **数仓短暂不可用（无裁决）：** 若重编译时 ClickHouse 不可达、过载、超时或内存不足，已暴露的数据集立即停服（`NEEDS_REVISION`，`409`），未暴露的保持现状继续服务，并调度 5 分钟后的 `RecompileDataset` 重试（不影响同一来源下的其他数据集）。发布、审批与回滚遇到此类短暂故障时答复 `503 wow.storage.unavailable`。
+- **数仓短暂不可用（无裁决）：** 若重编译时 ClickHouse 不可达、过载、超时或内存不足，已暴露的数据集立即停服（`NEEDS_REVISION`，`409`），未暴露的保持现状继续服务，并调度 5 分钟后的 `RecompileDataset` 重试（不影响同一来源下的其他数据集）。发布、审批、回滚与固定版本遇到此类短暂故障时答复 `503 wow.storage.unavailable`。只有 ClickHouse 自身对语句给出的错误才算拒绝该视图：其他故障（例如代理返回的错误页）只使命令失败，数据集保持原状，但已暴露的数据集仍会停服。
 
 严格校验源列与 JSON 子路径类型的原因：ClickHouse 会把视图输出静默强转为建视图时的旧类型（例如聚合字段从 `Int` 改为 `Double` 时把 `2.75` 截断成 `2` 而不报错）。分析目录为每个版本记录 `sourceColumns` 与带类型 JSON 子路径（`wow_catalog.path_types`），一旦源列或 JSON 子路径换了类型（包括在无类型文本与强类型数字/布尔之间切换），即以 `409` 停服并指明列名或路径及新旧类型，避免静默产出错误数字；按原定义重新发布即可生成匹配新类型的视图。
 
@@ -136,7 +136,7 @@ flowchart LR
 
 - **分析师自建 ClickHouse 视图：** 分析目录只检测定义直接引用的来源列与带类型 JSON 子路径，无法感知分析师自建 SQL 视图底层又读取了什么。若因超出声明式定义边界（如 `UNION ALL`）而将自建 SQL 视图登记为 `ANALYST` 源，请把视图建在独立的视图数据库中而非 Sink 库内，以免重建 Sink 库时将其一并删掉；上游表列换类型时需先重建该视图再重新发布数据集（[重建数仓](../operate/clickhouse#rebuild-the-warehouse)）。
 - **关闭监听器：** 设置 `wow.analytics.catalog.watch.enabled: false` 后，目录不再定期巡检数仓元数据，也无法察觉列类型变化。
-- **通道固定自动推进：** 每次来源变化、发布或回滚时都会复核所有通道与应用固定。若某个固定的旧版本视图已在下线后被删，或会削弱当前保护、改变行作用域、引用了类型已变的源列，或因“来源缺失/审核中”以外的原因无法编译（有来源缺失或审核中时，其余来源仍照常比对），固定会自动推进至数据集当前在服版本（历史记录为 `DatasetDistributionConfigured`）。对视图已删的版本执行固定或通道提升会被拒绝，须先执行 `RollbackDataset` 重建其视图。如需重新固定旧定义，请先执行 `RollbackDataset` 按当前保护重新发布，再固定新生成的版本号。10.0.0 之前设置的固定在同样时机及下一次 `PublishDataset` 时校验。
+- **通道固定自动推进：** 每次来源变化、发布或回滚时都会复核所有通道与应用固定。若某个固定的旧版本会削弱当前保护、改变行作用域、引用了类型已变的源列，或因“来源缺失/审核中”以外的原因无法编译（有来源缺失或审核中时，其余来源仍照常比对），固定会自动推进至数据集当前在服版本（历史记录为 `DatasetDistributionConfigured`）。结束下线的发布或回滚会重建每个仍被固定的版本的视图（此时可能已被删除）：固定保持不变，仅当 ClickHouse 拒绝该视图时才推进。对视图已被删的版本执行固定或通道提升同样会重建其视图，ClickHouse 拒绝时命令被拒（`analytics.catalog.view-failed`）。如需重新固定旧定义，请先执行 `RollbackDataset` 按当前保护重新发布，再固定新生成的版本号。10.0.0 之前设置的固定在同样时机及下一次 `PublishDataset` 时校验。
 - **发布流增量撤回：** 在 `GET /analytics-catalog/publications`（目录的一条服务路由，列在 Manifest 与 OpenAPI 文档里）的 `since` 增量轮询中，已下线、不再匹配目标筛选或所请求通道已无版本的数据集均会返回 `RETIRED` 撤回墓碑（仅携带数据集名称，不含表名、模式或访问策略），订阅节点据此立即撤回而无需等待下一次全量对账。
 
 </details>

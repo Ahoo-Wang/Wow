@@ -76,6 +76,12 @@ class MemoryDatasetWarehouse : DatasetWarehouse {
     val dropped = mutableListOf<String>()
     var failing: String? = null
 
+    /** What every call throws while the warehouse does not answer. */
+    var outage: Exception? = null
+
+    /** What [create] throws for one view, by its name. */
+    val raising = mutableMapOf<String, Exception>()
+
     /** The columns [create] returns for newly created views. */
     var createdColumns: List<SourceColumn> = COLUMNS
 
@@ -83,19 +89,23 @@ class MemoryDatasetWarehouse : DatasetWarehouse {
     var described: List<SourceColumn>? = COLUMNS
 
     override suspend fun create(artifact: DatasetArtifact): List<SourceColumn> {
+        outage?.let { throw it }
         failing?.let { throw DatasetWarehouseException(it) }
-        created["${artifact.database}.${artifact.view}"] = artifact
+        val view = "${artifact.database}.${artifact.view}"
+        raising[view]?.let { throw it }
+        created[view] = artifact
         return createdColumns
     }
 
-    override suspend fun describe(select: String): List<SourceColumn>? = if (select.startsWith("SELECT * FROM ")) {
+    override suspend fun describe(select: String): List<SourceColumn>? {
+        outage?.let { throw it }
+        if (!select.startsWith("SELECT * FROM ")) return described
         // A published view gives its columns while it is there.
-        COLUMNS.takeIf { select.removePrefix("SELECT * FROM ").replace("`", "") in created }
-    } else {
-        described
+        return COLUMNS.takeIf { select.removePrefix("SELECT * FROM ").replace("`", "") in created }
     }
 
     override suspend fun drop(database: String, views: List<String>) {
+        outage?.let { throw it }
         views.forEach {
             created.remove("$database.$it")
             dropped += "$database.$it"

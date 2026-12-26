@@ -81,6 +81,9 @@ class DatasetPublicationWatcher(
     private val applied = HashMap<AggregateType, AppliedPublication>()
     private val refusedVersions = HashMap<AggregateType, Pair<Int, String>>()
     private val files: Set<AggregateType> = datasets.all.map { it.name }.toSet()
+
+    /** The [files] whose publication gives way to them, each said once while it does, not at every read. */
+    private val shadowing = HashSet<AggregateType>()
     private var watermark = 0L
     private var lastFull = 0L
     private var scope: CoroutineScope? = null
@@ -144,7 +147,11 @@ class DatasetPublicationWatcher(
         val state = row.state
         val name = nameOf(state)
         if (name in files) {
-            logger.warn { "$name comes from a dataset file, which takes precedence over its publication." }
+            if (resolveTarget(state) == null) {
+                shadowing -= name
+            } else if (shadowing.add(name)) {
+                logger.warn { "$name comes from a dataset file, which takes precedence over its publication." }
+            }
             return false
         }
         if (!state.distribution.targets.catalogHosted) {
