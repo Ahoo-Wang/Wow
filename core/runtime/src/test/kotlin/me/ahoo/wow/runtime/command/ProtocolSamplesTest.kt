@@ -120,7 +120,7 @@ class ProtocolSamplesTest {
             headers = mapOf(RequestFacts.APP_ID to "teller-app") + EventStreamRecord.rejectionHeaders(rejection),
             operator = operator,
         )
-        check("rejection-state-event", EnvelopeCodec.message(record).value)
+        check("rejection-state-event", EnvelopeCodec.placed(record, 1).value)
     }
 
     @Test
