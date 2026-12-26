@@ -41,6 +41,7 @@ import kotlin.time.Duration.Companion.seconds
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.
  */
+@InternalWowApi
 @Poko
 class WaitOptions @InternalWowApi constructor(
     val maxTimeout: Duration = DEFAULT_MAX_TIMEOUT,
@@ -75,6 +76,7 @@ class WaitOptions @InternalWowApi constructor(
         maxRegistered: Int = this.maxRegistered,
     ): WaitOptions = WaitOptions(maxTimeout, maxHops, defaultTimeout, unknownContexts, maxRegistered)
 
+    @InternalWowApi
     companion object {
         val DEFAULT_MAX_TIMEOUT: Duration = 60.seconds
         const val DEFAULT_MAX_HOPS = 16
@@ -96,6 +98,7 @@ class WaitOptions @InternalWowApi constructor(
  *
  * Cases may be added in a minor release, so a `when` over it keeps an `else` branch.
  */
+@InternalWowApi
 enum class UnknownContexts {
     /**
      * The default: a context with a legal name is let through, and the hop is checked where the chain

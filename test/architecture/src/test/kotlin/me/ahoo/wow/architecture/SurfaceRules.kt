@@ -22,6 +22,7 @@ import me.ahoo.wow.architecture.ArchitectureRules.MANIFEST
 import me.ahoo.wow.architecture.ArchitectureRules.MIGRATE_DATA
 import me.ahoo.wow.architecture.ArchitectureRules.MODULES
 import me.ahoo.wow.architecture.ArchitectureRules.QUERY_API
+import me.ahoo.wow.architecture.ArchitectureRules.RUNTIME
 import me.ahoo.wow.architecture.ArchitectureRules.SPI
 import me.ahoo.wow.architecture.ArchitectureRules.SPRING_BOOT
 import me.ahoo.wow.architecture.ArchitectureRules.TEST_DSL
@@ -411,9 +412,34 @@ object SurfaceRules {
         "me.ahoo.wow.spring.boot.store.HostBackends" to "bean holding the host's configured storage backends",
         "me.ahoo.wow.spring.boot.transport.SinkAutoConfiguration" to "auto-configuration for event sinks",
         "me.ahoo.wow.spring.boot.transport.TransportAutoConfiguration" to "auto-configuration for topic transports",
+        // :runtime
+        "me.ahoo.wow.runtime.admission.CallContext" to "context passed to CommandAuthorizer and CommandValidator",
+        "me.ahoo.wow.runtime.admission.CallHeaders" to "headers read from a CallContext during command admission",
+        "me.ahoo.wow.runtime.admission.CommandAction" to "what a CommandAuthorizer is asked to authorize",
+        "me.ahoo.wow.runtime.admission.CommandAuthorizer" to "bean an application gives to authorize commands",
+        "me.ahoo.wow.runtime.admission.CommandBody" to "command body representation held on ServerCommandRequest",
+        "me.ahoo.wow.runtime.admission.CommandCandidate" to "command candidate inspected by a CommandValidator",
+        "me.ahoo.wow.runtime.admission.CommandGateway" to "in-process command admission gateway bean",
+        "me.ahoo.wow.runtime.admission.CommandInput" to "incoming command presented to a CommandTransformer",
+        "me.ahoo.wow.runtime.admission.CommandTarget" to "aggregate target carried by a CommandInput",
+        "me.ahoo.wow.runtime.admission.CommandTransformer" to
+            "bean an application gives to transform or enrich incoming commands",
+        "me.ahoo.wow.runtime.admission.CommandValidator" to "bean an application gives to validate commands",
+        "me.ahoo.wow.runtime.admission.RouteAction" to "what a ServiceRouteAuthorizer is asked to authorize",
+        "me.ahoo.wow.runtime.admission.ServerCommandRequest" to "admitted command request handled by CommandGateway",
+        "me.ahoo.wow.runtime.admission.ServiceRouteAuthorizer" to
+            "bean an application gives to authorize service routes",
+        "me.ahoo.wow.runtime.admission.commandIs" to "reified Kotlin helper matching CommandAction command type",
+        "me.ahoo.wow.runtime.contract.ContractDirectory" to
+            "loaded local and peer Manifest contracts exposed on ServiceNode",
+        "me.ahoo.wow.runtime.node.ServiceNode" to "running Wow service node bean",
+        "me.ahoo.wow.runtime.sink.PublishedSinks" to "registry of published event sinks exposed by the host",
+        "me.ahoo.wow.runtime.subscription.ParkedNotice" to "parked aggregate notice delivered to a ParkedNotifier",
+        "me.ahoo.wow.runtime.subscription.ParkedNotifier" to
+            "bean an application gives to observe parked subscription entries",
     )
 
-    private val LEVELED = listOf(SPI, ArchitectureRules.QUERY, KERNEL, HTTP, CLIENT, SPRING_BOOT, COSEC)
+    private val LEVELED = listOf(SPI, ArchitectureRules.QUERY, KERNEL, RUNTIME, HTTP, CLIENT, SPRING_BOOT, COSEC)
 
     private val TOP_LEVEL = Regex(
         """^(?:@\w+(?:\([^)]*\))?\s+)*(?:public )?(?:(?:data|sealed|abstract|open|final|enum|value|inline|fun|""" +

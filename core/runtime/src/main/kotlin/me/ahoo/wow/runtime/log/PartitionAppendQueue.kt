@@ -60,6 +60,7 @@ import kotlin.coroutines.CoroutineContext
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.
  */
+@InternalWowApi
 @Poko
 class AppendQueueOptions @InternalWowApi constructor(
     val maxBatch: Int = DEFAULT_MAX_BATCH,
@@ -85,6 +86,7 @@ class AppendQueueOptions @InternalWowApi constructor(
         }
     }
 
+    @InternalWowApi
     companion object {
         const val DEFAULT_MAX_BATCH: Int = 64
 

@@ -99,6 +99,7 @@ fun shownLogGroup(context: LeaseGroup, store: String, default: Boolean): Checkpo
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.
  */
+@InternalWowApi
 @Poko
 class ClusterOptions @InternalWowApi constructor(
     val leaseTtl: Duration = 10.seconds,

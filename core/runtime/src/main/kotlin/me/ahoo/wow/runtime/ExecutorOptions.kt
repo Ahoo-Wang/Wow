@@ -36,6 +36,7 @@ import kotlin.time.Duration
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.
  */
+@InternalWowApi
 @Poko
 class ExecutorOptions @InternalWowApi constructor(
     val laneCapacity: Int = Executor.DEFAULT_LANE_CAPACITY,

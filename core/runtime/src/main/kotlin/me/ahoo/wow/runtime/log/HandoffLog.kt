@@ -74,10 +74,8 @@ import kotlin.time.TimeSource
  *   nodes may still append there without the lease, their routes not naming the new owner yet; this node keeps
  *   committing, so without it the first probe could wait for a pause, or for the end of its block. Zero, the default,
  *   for none: a node without a cluster ([me.ahoo.wow.runtime.node.handoffOf] sets it for one).
- *
- * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
- * to Wow.
  */
+@InternalWowApi
 @Poko
 class HandoffOptions @InternalWowApi constructor(
     val capacity: Int = DEFAULT_CAPACITY,
@@ -95,10 +93,10 @@ class HandoffOptions @InternalWowApi constructor(
     }
 
     /** These options with [scheduledProbes] in place of their own. */
-    @InternalWowApi
     fun copyWith(scheduledProbes: Duration): HandoffOptions =
         HandoffOptions(capacity, gapWait, probeInterval, scheduledProbes, backstopInterval)
 
+    @InternalWowApi
     companion object {
         private const val DEFAULT_CAPACITY = 4_096
 

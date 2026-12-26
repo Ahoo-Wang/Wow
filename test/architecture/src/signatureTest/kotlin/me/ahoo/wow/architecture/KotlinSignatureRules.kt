@@ -72,24 +72,6 @@ object KotlinSignatureRules {
             "test and dev-host helper implementing SPI topic ports; SPI members are marked @WowSpi",
         "me/ahoo/wow/test/query/MemoryQueries.<class>: me/ahoo/wow/spi/read/TenantQueryApi" to
             "test-query helper implementing TenantQueryApi so specs pass it to givenQueries without opt-in",
-        // Temporary entries removed when #10498 Part A marks the 20 internal node option types @InternalWowApi.
-        "me/ahoo/wow/runtime/schedule/JobOptions.parked: me/ahoo/wow/spi/ledger/ParkedRetrySpec" to
-            "removed by #10498 Part A (@InternalWowApi option types)",
-        "me/ahoo/wow/runtime/subscription/ParkedRetryOptions.specOf: me/ahoo/wow/spi/ledger/ParkedAggregate" to
-            "removed by #10498 Part A (@InternalWowApi option types)",
-        "me/ahoo/wow/runtime/subscription/ParkedRetryOptions.specOf: me/ahoo/wow/spi/ledger/ParkedRetrySpec" to
-            "removed by #10498 Part A (@InternalWowApi option types)",
-        "me/ahoo/wow/runtime/subscription/ParkedRetryOptions.spec: me/ahoo/wow/spi/ledger/ParkedRetrySpec" to
-            "removed by #10498 Part A (@InternalWowApi option types)",
-        "me/ahoo/wow/runtime/subscription/ParkedRetryOptions.specs: me/ahoo/wow/spi/subscription/SubscriptionId" to
-            "removed by #10498 Part A (@InternalWowApi option types)",
-        "me/ahoo/wow/runtime/subscription/ParkedRetryOptions.specs: me/ahoo/wow/spi/ledger/ParkedRetrySpec" to
-            "removed by #10498 Part A (@InternalWowApi option types)",
-        "me/ahoo/wow/runtime/subscription/SubscriptionOptions.retries: me/ahoo/wow/spi/subscription/SubscriptionId" to
-            "removed by #10498 Part A (@InternalWowApi option types)",
-        "me/ahoo/wow/runtime/subscription/SubscriptionOptions.stalledAfters: " +
-            "me/ahoo/wow/spi/subscription/SubscriptionId" to
-            "removed by #10498 Part A (@InternalWowApi option types)",
         // Temporary entries for backends/clickhouse/** until the ClickHouse lane marks these declarations @WowSpi.
         "me/ahoo/wow/clickhouse/ClickHouseClients.ENDPOINT: me/ahoo/wow/spi/config/ProviderOption" to
             "temporary until ClickHouse lane marks @WowSpi (#10498)",

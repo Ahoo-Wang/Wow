@@ -135,6 +135,7 @@ class ServiceNode @InternalWowApi constructor(
     channel: ClusterChannel,
     /** Sends signals to the other nodes of the service; a single node needs none. */
     remoteSignals: SignalSender = SignalSender.NONE,
+    @property:InternalWowApi
     val options: ServiceNodeOptions = ServiceNodeOptions(),
     admission: AdmissionPlugins = AdmissionPlugins(),
     subscriptions: SubscriptionFactory = SubscriptionFactory.NONE,
