@@ -23,6 +23,7 @@ import com.mongodb.client.model.BulkWriteOptions
 import com.mongodb.client.model.Filters
 import com.mongodb.client.model.IndexOptions
 import com.mongodb.client.model.Indexes
+import com.mongodb.client.model.Projections
 import com.mongodb.client.model.Sorts
 import com.mongodb.client.model.UpdateOneModel
 import com.mongodb.client.model.UpdateOptions
@@ -69,6 +70,7 @@ import org.bson.BsonString
 import org.bson.Document
 import org.bson.conversions.Bson
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import kotlin.time.Duration
 
 /**
@@ -423,6 +425,37 @@ class MongoSnapshotStore(
         return SnapshotNewest.Unsupported
     }
 
+    override suspend fun outdated(type: AggregateType, fingerprint: String): Boolean = dispatcher.mongoRead {
+        require(type.context == context) { "$type is not in context $context." }
+        require(fingerprint.isNotBlank() && SnapshotRecord.WITHOUT !in fingerprint) {
+            "A schema fingerprint is non-blank and carries no '${SnapshotRecord.WITHOUT}' suffix."
+        }
+        if (type.name in removed) {
+            return@mongoRead false
+        }
+        val name = collectionName(context, type.name)
+        if (tables.isRemovedPersisted(name)) {
+            removed += type.name
+            return@mongoRead false
+        }
+        val rawFingerprint = Document("\$ifNull", listOf("\$$SCHEMA_FINGERPRINT", ""))
+        val base = Document(
+            "\$arrayElemAt",
+            listOf(
+                Document("\$split", listOf(rawFingerprint, SnapshotRecord.WITHOUT)),
+                0,
+            ),
+        )
+        val filter = Document("\$expr", Document("\$ne", listOf(base, fingerprint)))
+        database.getCollection(name)
+            .withTimeout(OUTDATED_CLIENT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .find(filter)
+            .maxTime(OUTDATED_SERVER_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .projection(Projections.include(ID))
+            .limit(1)
+            .first() != null
+    }
+
     // Interruptible: the kernel gives up on a load past its timeout, and the read ends with it.
     override suspend fun load(ref: AggregateRef): SnapshotRecord? = dispatcher.mongoRead {
         require(ref.type.context == context) { "$ref is not in context $context." }
@@ -552,5 +585,7 @@ class MongoSnapshotStore(
         const val ID = "_id"
         internal const val KEY_TENANT = "t"
         internal const val KEY_AGGREGATE = "a"
+        private const val OUTDATED_CLIENT_TIMEOUT_MS = 120_000L
+        private const val OUTDATED_SERVER_TIMEOUT_MS = 115_000L
     }
 }

@@ -156,7 +156,7 @@ internal fun withConfigKind(node: ObjectNode): ObjectNode {
 
 当已保存的快照不再匹配新的状态类或演化逻辑（重命名/改类型、修改推导规则、或新增需要被查询过滤的非空/计算字段）时，提升 `@AggregateRoot(stateRevision = n)`，服务会在后台自动从事件日志重建快照。
 
-新增默认值为 `null` 的可空字段无需升状态修订版（未重写快照按 `null` 读，缓存未命中时在[重放上限](./reading-state#replaying-is-bounded)内从日志重放）。对于非空默认值、计算属性、重命名的状态字段以及从 `null` 收窄的类型，`checkWowManifest`（以及 `updateWowManifestBaseline` 的告警）都会直接提示应提升的 `stateRevision`，避免查询漏掉旧快照。
+新增默认值为 `null` 的可空字段时，未重写快照仍可读作 `null`（缓存未命中时在[重放上限](./reading-state#replaying-is-bounded)内从日志重放），**但只要快照表里仍存在旧状态形态的快照，快照查询就会持续报告 `Wow-Freshness: behind`**（节点启动时及每小时检查一次），直至提高 `stateRevision` 完成重建或旧快照全部重写后才恢复 `current`。对于非空默认值、计算属性、重命名的状态字段以及从 `null` 收窄的类型，`checkWowManifest`（以及 `updateWowManifestBaseline` 的告警）都会直接提示应提升的 `stateRevision`，避免查询漏掉旧快照。
 
 ## 测试 {#test-it}
 

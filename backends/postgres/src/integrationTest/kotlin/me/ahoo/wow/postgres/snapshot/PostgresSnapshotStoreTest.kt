@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.postgres.snapshot
 
+import com.zaxxer.hikari.HikariConfig
+import com.zaxxer.hikari.HikariDataSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -35,6 +37,7 @@ import me.ahoo.wow.spi.snapshot.SnapshotTable
 import me.ahoo.wow.spi.store.CoveredSnapshots
 import me.ahoo.wow.spi.store.StoreCallMarks
 import me.ahoo.wow.spi.store.StoreConfig
+import me.ahoo.wow.tck.containers.WowContainers
 import me.ahoo.wow.tck.snapshot.SnapshotStoreSpec
 import org.junit.jupiter.api.Test
 import java.lang.reflect.InvocationTargetException
@@ -483,6 +486,84 @@ class PostgresSnapshotStoreTest : SnapshotStoreSpec() {
                 }
             }
         }
+
+    @Test
+    fun `outdated creates no table when missing and cancels server scan on caller cancellation`(): Unit = runBlocking {
+        val context = PostgresFixture.newContext()
+        val store = createStore(context) as PostgresSnapshotStore
+        val unmade = AggregateType(context, "unmade_outdated")
+        store.rebuilds.outdated(unmade, "0123456789abcdef").assert().isFalse()
+        assertOutdatedWithStrictRollback(context, unmade)
+        PostgresFixture.dataSource.connection.use { conn ->
+            me.ahoo.wow.postgres.PostgresFormat.finds(conn, PostgresSnapshotTables(context, unmade.name).snapshot)
+                .assert().isFalse()
+        }
+
+        // F2: cancelling an in-flight outdated scan sends CancelRequest and clears pg_stat_activity.
+        val slowType = AggregateType(context, "slow_outdated")
+        val slowTable = PostgresSnapshotTables(context, slowType.name).snapshot
+        PostgresFixture.dataSource.connection.use { conn ->
+            conn.createStatement().use { stmt ->
+                stmt.execute("CREATE SCHEMA IF NOT EXISTS wow")
+                stmt.execute("CREATE VIEW $slowTable AS SELECT 'fp'::text AS schema_fingerprint FROM pg_sleep(60)")
+            }
+        }
+        try {
+            val job = async(Dispatchers.Default) {
+                store.rebuilds.outdated(slowType, "0123456789abcdef")
+            }
+            val deadline = System.nanoTime() + 10_000_000_000L
+            while (activeOutdatedQueries(slowType.name) == 0 && System.nanoTime() < deadline) {
+                kotlinx.coroutines.delay(25)
+            }
+            activeOutdatedQueries(slowType.name).assert().isGreaterThanOrEqualTo(1)
+
+            val started = System.nanoTime()
+            job.cancel()
+            val error = runCatching { job.await() }.exceptionOrNull()
+            (error is kotlinx.coroutines.CancellationException).assert().isTrue()
+            (System.nanoTime() - started).assert().isLessThan(5_000_000_000L)
+
+            val clearDeadline = System.nanoTime() + 10_000_000_000L
+            while (activeOutdatedQueries(slowType.name) > 0 && System.nanoTime() < clearDeadline) {
+                kotlinx.coroutines.delay(25)
+            }
+            activeOutdatedQueries(slowType.name).assert().isEqualTo(0)
+        } finally {
+            PostgresFixture.dataSource.connection.use { conn ->
+                conn.createStatement().use { it.execute("DROP VIEW IF EXISTS $slowTable") }
+            }
+        }
+    }
+
+    private suspend fun assertOutdatedWithStrictRollback(context: String, unmade: AggregateType) {
+        val pg = WowContainers.postgres
+        HikariDataSource(
+            HikariConfig().apply {
+                jdbcUrl = pg.jdbcUrl
+                username = pg.username
+                password = pg.password
+                maximumPoolSize = 1
+                addDataSourceProperty("raiseExceptionOnSilentRollback", "true")
+            },
+        ).use { strictPool ->
+            PostgresSnapshotStore(strictPool, context, ddl = Ddl.AUTO)
+                .rebuilds.outdated(unmade, "0123456789abcdef").assert().isFalse()
+        }
+    }
+
+    private fun activeOutdatedQueries(aggregate: String): Int = PostgresFixture.dataSource.connection.use { conn ->
+        conn.prepareStatement(
+            "SELECT count(*) FROM pg_stat_activity WHERE state = 'active' " +
+                "AND query LIKE ? AND pid <> pg_backend_pid()",
+        ).use { query ->
+            query.setString(1, "%$aggregate%")
+            query.executeQuery().use { rows ->
+                rows.next()
+                rows.getInt(1)
+            }
+        }
+    }
 
     private companion object {
         const val BATCH = 20

@@ -252,6 +252,19 @@ class AcmeSnapshotStore(private val queries: InMemoryQueryStorage) : SnapshotSto
         return SnapshotNewest.Found.of(found.record())
     }
 
+    override suspend fun outdated(type: AggregateType, fingerprint: String): Boolean {
+        require(fingerprint.isNotBlank() && " without " !in fingerprint) {
+            "A schema fingerprint is non-blank and carries no ' without ' suffix."
+        }
+        if (tables[type]?.removed == true) {
+            return false
+        }
+        return snapshots.values.any { stored ->
+            stored.snapshot.ref.type == type &&
+                stored.snapshot.schemaFingerprint.substringBefore(" without ") != fingerprint
+        }
+    }
+
     private companion object {
         val KEY_ORDER: Comparator<AggregateRef> = Comparator { left, right ->
             compareCodePoints(left.tenantId, right.tenantId).takeIf { it != 0 }

@@ -19,13 +19,14 @@ import me.ahoo.wow.api.wire.WireNames
  * How fresh the data behind a query answer is, carried by every query response and descriptor in
  * [WowHeaders.FRESHNESS][me.ahoo.wow.api.wire.WowHeaders.FRESHNESS]:
  *
- * - [CURRENT]: the projections or sinks feeding the read are caught up (within the node's lag window) and have no
- *   parked entries for the queried type.
+ * - [CURRENT]: the projections or sinks feeding the read are caught up (within the node's lag window), have no
+ *   parked entries for the queried type, and (for snapshots) hold no snapshots in an older state schema shape.
  * - [REBUILDING]: the read model is being rebuilt, backfilled, cold-starting before its warehouse table exists, or
  *   rewriting earlier Elasticsearch documents for a newly mapped field.
- * - [BEHIND]: the read is known to be missing committed data — a feeding subscription lags past the node's lag window,
- *   an aggregate of the queried type is parked in a feeding subscription, backfill, or rewrite ledger, or an
- *   Elasticsearch mapping rewrite skipped refused documents and stays owed.
+ * - [BEHIND]: the read is known to be missing committed data or newer state fields — a feeding subscription lags past
+ *   the node's lag window, an aggregate of the queried type is parked in a feeding subscription, backfill, or rewrite
+ *   ledger, an Elasticsearch mapping rewrite skipped refused documents and stays owed, or a snapshot table still holds
+ *   snapshots written in an older state schema shape.
  * - [UNKNOWN]: the node cannot tell whether the read is current — reads go to a replica, the read comes from an
  *   outside table or a sink this node does not run, or the freshness sampler has no fresh sample yet.
  *

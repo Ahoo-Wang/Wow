@@ -42,7 +42,7 @@ outline: deep
 3. **干净全表扫描后原子封口。** 当从首个键起的一轮完整扫描仅剩已停放快照（且无缺字段快照），且不再存在其他状态修订号或访问模式的存活节点时，节点通过整条表记录 CAS（含 `marks` 标记计数）原子封口：
    - 扫描期间任何并发标记都会递增 `marks`，导致封口 CAS 被拒并从首个键重新扫描。
    - 封口成功后，重建正式完成，节点记录日志 `The snapshots of <type> in <store> are rebuilt at epoch <e> (state revision <n>).`
-   - *混跑期可见性：* 在混跑期以及仅访问模式变化的快照重建期间，快照查询持续返回 `Wow-Freshness: rebuilding` 直至表封口完成。
+   - *混跑期可见性：* 在混跑期以及仅访问模式变化的快照重建期间，快照查询持续返回 `Wow-Freshness: rebuilding` 直至表封口完成。若状态结构已变化而未提高 `stateRevision`，只要快照表中仍有旧形态快照，查询就会报告 `Wow-Freshness: behind`（启动时及每小时检查），提高 `stateRevision` 重建封口后立即恢复 `current`。
 4. **处理无法重写的异常快照（单聚合停放）。** 个别损坏聚合不会拖垮整张表：
    - 历史无法重放（事件不可读、溯源函数抛异常）、因自身数据被存储拒绝重写或日志中无流的快照，会被停放在失败台账 `wow.snapshot.rewrite`（非默认快照存储为 `wow.snapshot.rewrite:<store>`）下，记一次日志（`The snapshot-rewrite of <type> skipped <aggregate> (<reason>)`），并计入 `wow.maintenance.skipped`（`kind = snapshot-rewrite`）。
    - 存储宕机、过载或响应慢**不会**停放聚合：当前轮次暂停，下一轮从断点继续。

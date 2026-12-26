@@ -31,7 +31,7 @@ Wow 开箱即省去 80% 的投影开发：**每个聚合的最新状态天然就
 - **定向修复**：通过系统命令针对指定聚合 ID 触发快照重建。
 - **切换新快照库**：从日志开头填充新存储，填充期间快照查询如实返回 `Wow-Freshness: rebuilding`（见[重建与重放](../operate/replay)）。
 
-每次快照、事件与数据集查询应答（含描述符、`304`、SSE 流与 `single` `404`）都会携带 `Wow-Freshness` 响应头（`current`、`rebuilding`、`behind` 或 `unknown`），明确反映超过 1 分钟的滞后、停放条目、重建状态以及副本读取（见[HTTP 参考](../reference/http#responses)）。
+每次快照、事件与数据集查询应答（含描述符、`304`、SSE 流与 `single` `404`）都会携带 `Wow-Freshness` 响应头（`current`、`rebuilding`、`behind` 或 `unknown`），明确反映超过 1 分钟的滞后、停放条目、旧状态形状快照（启动时及每小时后台巡检，提高状态修订号完成重建后恢复）、重建状态以及副本读取（见[HTTP 参考](../reference/http#responses)）。
 
 ## 三个查询模型 {#three-query-models}
 

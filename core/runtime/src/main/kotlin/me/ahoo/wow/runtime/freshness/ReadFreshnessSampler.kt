@@ -44,6 +44,8 @@ import me.ahoo.wow.spi.subscription.SubscriptionId
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -75,12 +77,16 @@ class ReadFreshnessSampler(
     val interval: Duration = DEFAULT_INTERVAL,
     val lagWindow: Duration = DEFAULT_LAG_WINDOW,
     readTimeout: Duration = DEFAULT_READ_TIMEOUT,
+    val shapeCheckInterval: Duration = DEFAULT_SHAPE_CHECK_INTERVAL,
+    shapeReadTimeout: Duration = DEFAULT_SHAPE_READ_TIMEOUT,
     private val context: CoroutineContext = Dispatchers.Default + node.fatals.contextOf(Component.NODE, "freshness"),
     private val nanos: () -> Long = System::nanoTime,
 ) : AutoCloseable {
     init {
         require(interval.isPositive()) { "The freshness sample interval must be positive." }
         require(lagWindow.isPositive()) { "The freshness lag window must be positive." }
+        require(shapeCheckInterval.isPositive()) { "The freshness shape check interval must be positive." }
+        require(shapeReadTimeout.isPositive()) { "The freshness shape read timeout must be positive." }
     }
 
     private val readTimeout: Duration = minOf(readTimeout, interval)
@@ -91,6 +97,16 @@ class ReadFreshnessSampler(
     private val replicaSamples = ConcurrentHashMap<String, SampleStatus>()
     private val lastReplicaTrue = ConcurrentHashMap<String, Long>()
     private val failing = ConcurrentHashMap<String, Long>()
+    private val shapeFreshness = SnapshotShapeFreshness(
+        checkInterval = shapeCheckInterval,
+        retryInterval = interval,
+        readTimeout = shapeReadTimeout,
+        nanos = nanos,
+        isStopped = ::isStopped,
+        read = { action, timeout, block ->
+            read(action, timeout, retry = "backs off up to $shapeCheckInterval", block = block)
+        },
+    )
 
     @Volatile
     private var running: Job? = null
@@ -114,12 +130,17 @@ class ReadFreshnessSampler(
                     delay(interval)
                 }
             }
-            ctx.snapshotMaintenance?.stores()?.forEach { store ->
-                scope.launchLoop("freshness:tables:${ctx.context}:$store") {
-                    reportRound("sample standby snapshot tables of ${ctx.context}/$store") {
-                        sampleStandbyTables(ctx, store)
+            ctx.snapshotMaintenance?.let { maintenance ->
+                maintenance.stores().forEach { store ->
+                    val hasQueryTypes = maintenance.queryTypesOf(store).isNotEmpty()
+                    scope.launchLoop("freshness:tables:${ctx.context}:$store") {
+                        reportRound("sample standby snapshot tables of ${ctx.context}/$store") {
+                            sampleStandbyTables(ctx, store)
+                            if (hasQueryTypes) shapeFreshness.notifyIfEnded(ctx.context, maintenance, store)
+                        }
+                        delay(interval)
                     }
-                    delay(interval)
+                    if (hasQueryTypes) shapeFreshness.launchIn(scope, ctx.context, maintenance, store)
                 }
             }
         }
@@ -140,7 +161,7 @@ class ReadFreshnessSampler(
         running = null
     }
 
-    /** Takes one complete sample across all log groups, standby tables, and store replica probes. */
+    /** Takes one complete sample across all log groups, standby tables, due shape checks, and store replica probes. */
     suspend fun sample() {
         if (isStopped()) return
         coroutineScope {
@@ -148,8 +169,15 @@ class ReadFreshnessSampler(
                 ctx.logGroups.forEach { group ->
                     launch { sampleGroup(ctx, group) }
                 }
-                ctx.snapshotMaintenance?.stores()?.forEach { store ->
-                    launch { sampleStandbyTables(ctx, store) }
+                ctx.snapshotMaintenance?.let { maintenance ->
+                    maintenance.stores().forEach { store ->
+                        launch {
+                            sampleStandbyTables(ctx, store)
+                            if (maintenance.queryTypesOf(store).isNotEmpty()) {
+                                shapeFreshness.sampleDue(maintenance, store)
+                            }
+                        }
+                    }
                 }
             }
             replicaProbes.forEach { (store, probe) ->
@@ -181,7 +209,8 @@ class ReadFreshnessSampler(
         }
         val querySubscription = targets.querySubscriptionOf(type)
         signal = signal.merge(subscriptionSignal(type, querySubscription, checkLag = true))
-        val tableGeneration = maintenance.tables()[storeName to type]?.generation
+        val table = maintenance.tables()[storeName to type]
+        val tableGeneration = table?.generation
         val configuredGeneration = targets.generationOf(storeName, type)
         listOfNotNull(tableGeneration, configuredGeneration).distinct().forEach { generation ->
             val backfill = targets.backfillNameOf(storeName, type, generation)
@@ -189,6 +218,7 @@ class ReadFreshnessSampler(
         }
         val rewriteLedger = MaintenanceSkips.snapshotRewriteOf(storeName, targets.default)
         signal = signal.merge(subscriptionSignal(type, rewriteLedger, checkLag = false))
+        signal = signal.merge(shapeFreshness.signal(type.context, type, storeName, table))
         return signal
     }
 
@@ -454,17 +484,22 @@ class ReadFreshnessSampler(
     }
 
     @Suppress("TooGenericExceptionCaught") // Sampled read failures degrade that group to UNKNOWN and retry next round.
-    private suspend fun <T : Any> read(action: String, block: suspend () -> T): T? {
+    private suspend fun <T : Any> read(
+        action: String,
+        timeout: Duration = readTimeout,
+        retry: String? = null,
+        block: suspend () -> T,
+    ): T? {
         val answer = try {
-            withTimeoutOrNull(readTimeout) { block() }
+            withTimeoutOrNull(timeout) { block() }
         } catch (failure: Exception) {
             currentCoroutineContext().ensureActive()
             Fatals.fatalIn(failure)?.let { throw it }
-            failed(action, failure)
+            failed(action, timeout, retry, failure)
             return null
         }
         if (answer == null) {
-            failed(action, null)
+            failed(action, timeout, retry, null)
             return null
         }
         failing.remove(action)?.let { since ->
@@ -473,14 +508,16 @@ class ReadFreshnessSampler(
         return answer
     }
 
-    private fun failed(action: String, failure: Exception?) {
-        val what = if (failure == null) "takes longer than $readTimeout to $action" else "fails to $action"
+    private fun failed(action: String, timeout: Duration, retry: String?, failure: Exception?) {
+        val what = if (failure == null) "takes longer than $timeout to $action" else "fails to $action"
+        val again = retry ?: "tries again every $interval"
         if (failing.putIfAbsent(action, nanos()) != null) {
-            logger.debug(failure?.redacted()) { "Node ${node.node} $what again; sampling again in $interval." }
+            val detail = retry ?: "sampling again in $interval"
+            logger.debug(failure?.redacted()) { "Node ${node.node} $what again; $detail." }
             return
         }
         logger.warn(failure?.redacted()) {
-            "Node ${node.node} $what, and tries again every $interval; affected query models answer " +
+            "Node ${node.node} $what, and $again; affected query models answer " +
                 "Wow-Freshness: unknown until the read succeeds."
         }
     }
@@ -528,6 +565,8 @@ class ReadFreshnessSampler(
         val DEFAULT_INTERVAL: Duration = 10.seconds
         val DEFAULT_LAG_WINDOW: Duration = 60.seconds
         val DEFAULT_READ_TIMEOUT: Duration = 5.seconds
+        val DEFAULT_SHAPE_CHECK_INTERVAL: Duration = 1.hours
+        val DEFAULT_SHAPE_READ_TIMEOUT: Duration = 2.minutes
 
         /** Valid UTF-8 non-blank Unicode code point near the top of the code-point space for per-type index seeks. */
         private val HIGH_KEY: String = String(Character.toChars(0x10FFFD)).repeat(4)

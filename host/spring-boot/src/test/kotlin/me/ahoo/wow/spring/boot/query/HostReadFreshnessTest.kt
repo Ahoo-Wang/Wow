@@ -224,6 +224,64 @@ class HostReadFreshnessTest {
         }
     }
 
+    @Test
+    fun `older-shape snapshot at same revision answers Wow-Freshness behind over HTTP and returns current after rebuild`() {
+        SharedShapeStoreBeans.reset()
+        val list = """{"kind":"list","filter":{"op":"match-all"}}"""
+        val ref = startHost(
+            "wow.stores.main.type" to "shape-test",
+            "wow.log.store" to "main",
+            sources = listOf(HostTestApp::class.java, SharedShapeStoreBeans::class.java),
+        ).use { host1 ->
+            val opened = host1.post("/bank/account/open-account", """{"owner":"shape"}""").body!!
+            val id = opened["ref"]["id"].asString()
+            val tenantId = opened["ref"]["tenantId"].asString()
+            awaitUntil { !host1.node.snapshotStatus.rebuilding(account) }
+            val aggregateRef = account.ref(tenantId, id)
+            val store = checkNotNull(host1.node.contexts.getValue(BANK).backends.snapshots).primary
+            awaitUntil { runBlocking { store.load(aggregateRef) != null } }
+            runBlocking {
+                val current = checkNotNull(store.load(aggregateRef))
+                val older = current.copyWith(schemaFingerprint = "0000000000000000")
+                store.rebuilds.rewrite(older, current.tag).assert().isTrue()
+            }
+            aggregateRef
+        }
+
+        // Restart over the same store: startup shape check detects the older-shape snapshot -> behind over HTTP.
+        startHost(
+            "wow.stores.main.type" to "shape-test",
+            "wow.log.store" to "main",
+            "wow.snapshot.maintenance-interval" to "1s",
+            sources = listOf(HostTestApp::class.java, SharedShapeStoreBeans::class.java),
+        ).use { host2 ->
+            awaitUntil { !host2.node.snapshotStatus.rebuilding(account) }
+            awaitUntil {
+                host2.post("/bank/account/snapshot/query", list).headers.getFirst(WowHeaders.FRESHNESS) == "behind"
+            }
+            val store = checkNotNull(host2.node.contexts.getValue(BANK).backends.snapshots).primary
+            runBlocking {
+                val table = checkNotNull(store.rebuilds.table(account))
+                store.rebuilds.replace(
+                    account,
+                    table,
+                    table.copyWith(epoch = table.epoch + 1, rebuilding = true),
+                ).assert().isTrue()
+            }
+            awaitUntil {
+                runBlocking {
+                    val table = store.rebuilds.table(account)
+                    val loaded = store.load(ref)
+                    table != null && !table.rebuilding && loaded != null &&
+                        loaded.schemaFingerprint != "0000000000000000"
+                }
+            }
+            awaitUntil {
+                host2.post("/bank/account/snapshot/query", list).headers.getFirst(WowHeaders.FRESHNESS) == "current"
+            }
+        }
+    }
+
     private fun awaitUntil(timeoutMs: Long = 5_000L, condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
@@ -297,6 +355,41 @@ class HostReadFreshnessTest {
                         nullable(false)
                     }
                 }
+            }
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    class SharedShapeStoreBeans {
+        @Bean
+        fun shapeStoreProvider(): StoreProvider = object : AcmeStoreProvider("shape-test") {
+            override fun open(config: StoreConfig): Store = object : AcmeStore(config) {
+                override fun openLog(context: String, partitions: Int) =
+                    me.ahoo.wow.spi.store.Opened.of<me.ahoo.wow.spi.log.EventLog>(sharedLog)
+
+                override fun openSnapshots(context: String) = me.ahoo.wow.spi.store.Opened.of(
+                    me.ahoo.wow.spring.boot.store.QueriedSnapshotStore(sharedSnapshots, queries),
+                )
+
+                override fun openCheckpoints() =
+                    me.ahoo.wow.spi.store.Opened.of<me.ahoo.wow.spi.subscription.CheckpointStore>(sharedCheckpoints)
+
+                override fun openLedger() =
+                    me.ahoo.wow.spi.store.Opened.of<me.ahoo.wow.spi.ledger.FailureLedger>(sharedLedger)
+            }
+        }
+
+        companion object {
+            private var sharedLog = me.ahoo.wow.kernel.memory.InMemoryEventLog(1)
+            private var sharedSnapshots = me.ahoo.wow.kernel.memory.InMemorySnapshotStore()
+            private var sharedCheckpoints = me.ahoo.wow.kernel.memory.InMemoryCheckpointStore()
+            private var sharedLedger = me.ahoo.wow.kernel.memory.InMemoryFailureLedger()
+
+            fun reset() {
+                sharedLog = me.ahoo.wow.kernel.memory.InMemoryEventLog(1)
+                sharedSnapshots = me.ahoo.wow.kernel.memory.InMemorySnapshotStore()
+                sharedCheckpoints = me.ahoo.wow.kernel.memory.InMemoryCheckpointStore()
+                sharedLedger = me.ahoo.wow.kernel.memory.InMemoryFailureLedger()
             }
         }
     }

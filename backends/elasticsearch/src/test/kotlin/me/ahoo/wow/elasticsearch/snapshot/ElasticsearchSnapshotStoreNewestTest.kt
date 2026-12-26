@@ -37,19 +37,26 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.elasticsearch.BoundedTransport
 import me.ahoo.wow.elasticsearch.ElasticsearchNames
+import me.ahoo.wow.elasticsearch.ElasticsearchStore
+import me.ahoo.wow.elasticsearch.ElasticsearchStoreProvider
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotNewest
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotTable
+import me.ahoo.wow.spi.store.StoreConfig
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.node.JsonNodeFactory
 import tools.jackson.databind.node.ObjectNode
 import java.util.concurrent.CompletableFuture
 import java.util.function.Function
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 /** Unit tests for [ElasticsearchSnapshotStore.newest] edge cases (404, 403 fallback, removed table, future schedules). */
 class ElasticsearchSnapshotStoreNewestTest {
@@ -224,5 +231,35 @@ class ElasticsearchSnapshotStoreNewestTest {
         assertThrows<ElasticsearchException> { store.newest(type) }
 
         assertThrows<IllegalArgumentException> { store.newest(AggregateType("other", "order")) }
+    }
+
+    @Test
+    fun `outdated runs on outdatedClient with 115s server timeout and 2-minute client bound`(): Unit = runBlocking {
+        val (client, indices) = mockClient()
+        val outdatedClient = mockk<ElasticsearchAsyncClient>()
+        val captured = slot<SearchRequest>()
+        every { indices.refresh(any<Function<RefreshRequest.Builder, ObjectBuilder<RefreshRequest>>>()) } returns
+            refreshResponse()
+        every { outdatedClient.search(capture(captured), ObjectNode::class.java) } returns searchResponse(null)
+
+        val store = ElasticsearchSnapshotStore(
+            client = client,
+            names = names,
+            context = context,
+            operationTimeout = 30.seconds,
+            outdatedClient = outdatedClient,
+        )
+        store.outdated(type, "0123456789abcdef").assert().isFalse()
+        captured.captured.timeout().assert().isEqualTo("115000ms")
+        verify(exactly = 0) { client.search(any<SearchRequest>(), ObjectNode::class.java) }
+
+        val esStore = ElasticsearchStore(
+            config = StoreConfig.of("es", ElasticsearchStoreProvider.TYPE),
+            restClient = mockk(relaxed = true),
+            names = names,
+            operationTimeout = 50.milliseconds,
+        )
+        // outdatedClient uses at least 2 minutes even when store operationTimeout is much shorter.
+        (esStore.outdatedClient._transport() as BoundedTransport).timeout.assert().isEqualTo(2.minutes)
     }
 }

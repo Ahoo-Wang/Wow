@@ -165,12 +165,14 @@ abstract class SnapshotTableCases internal constructor() : SnapshotStoreFixtures
             restarted.rebuild.markStale(ref).assert().isFalse()
             restarted.load(ref).assert().isNull()
             restarted.rebuild.pending(type, 2, limit = 10).assert().isEmpty()
+            restarted.rebuild.outdated(type, "0123456789abcdef").assert().isFalse()
             // Recorded, it stays removed for every store after, which does not create it again implicitly.
             val later = createStore()
             later.rebuild.table(type)!!.removed.assert().isTrue()
             later.save(snapshot("a", 4)).written.assert().isFalse()
             later.load(ref).assert().isNull()
             (later.rebuild.newest(type) is SnapshotNewest.Found).assert().isFalse()
+            later.rebuild.outdated(type, "0123456789abcdef").assert().isFalse()
             later.rebuild.table(claimedOnly)!!.removed.assert().isFalse()
         }
 

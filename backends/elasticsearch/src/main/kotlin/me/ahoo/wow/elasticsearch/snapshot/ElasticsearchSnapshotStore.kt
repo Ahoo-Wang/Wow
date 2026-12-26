@@ -31,6 +31,7 @@ import me.ahoo.wow.elasticsearch.ElasticsearchFailures
 import me.ahoo.wow.elasticsearch.ElasticsearchIndices
 import me.ahoo.wow.elasticsearch.ElasticsearchNames
 import me.ahoo.wow.elasticsearch.ElasticsearchStoreProvider
+import me.ahoo.wow.elasticsearch.ElasticsearchTimeouts
 import me.ahoo.wow.elasticsearch.awaitElasticsearch
 import me.ahoo.wow.elasticsearch.query.requireComplete
 import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotDocuments.AGGREGATE_ID
@@ -51,6 +52,8 @@ import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.snapshot.SnapshotTable
 import me.ahoo.wow.spi.snapshot.SnapshotTag
 import tools.jackson.databind.node.ObjectNode
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 
 /**
  * The [SnapshotStore] of one bounded context on Elasticsearch (documentation/designs/03-log-and-snapshot.md §3).
@@ -88,6 +91,10 @@ class ElasticsearchSnapshotStore internal constructor(
     private val store: String = ElasticsearchStoreProvider.TYPE,
     /** The target UTF-8 byte ceiling of one `_bulk` request; a single larger snapshot runs alone (#10754). */
     private val maxBulkBytes: Int = ElasticsearchBulk.DEFAULT_MAX_BYTES,
+    /** Store operation timeout; [outdated] uses at least [OUTDATED_CLIENT_TIMEOUT] via [outdatedClient]. */
+    private val operationTimeout: Duration = ElasticsearchTimeouts.OPERATION,
+    /** Client used for [outdated] background scans, bounded at [OUTDATED_CLIENT_TIMEOUT] or [operationTimeout]. */
+    private val outdatedClient: ElasticsearchAsyncClient = client,
 ) : SnapshotStore, SnapshotRebuildStore {
     init {
         require(maxBulkBytes >= 1) { "maxBulkBytes must be at least 1, was $maxBulkBytes." }
@@ -481,6 +488,39 @@ class ElasticsearchSnapshotStore internal constructor(
         return SnapshotNewest.Found(ElasticsearchSnapshotDocuments.newestSnapshot(type, source))
     }
 
+    override suspend fun outdated(type: AggregateType, fingerprint: String): Boolean {
+        require(type.context == context) { "$type is not in context $context." }
+        require(fingerprint.isNotBlank() && SnapshotRecord.WITHOUT !in fingerprint) {
+            "A schema fingerprint is non-blank and carries no '${SnapshotRecord.WITHOUT}' suffix."
+        }
+        val index = names.snapshots(context, type.name)
+        if (isRemovedPersisted(type.name, index)) {
+            return false
+        }
+        val serverTimeoutMs = maxOf(
+            OUTDATED_SERVER_TIMEOUT_MS,
+            operationTimeout.inWholeMilliseconds - OUTDATED_TIMEOUT_MARGIN_MS,
+        )
+        val request = ElasticsearchSnapshotDecisions.outdatedSearch(index, fingerprint, serverTimeoutMs)
+        val response = try {
+            refreshForNewest(index)
+            whenShardReady { outdatedClient.search(request, ObjectNode::class.java).awaitElasticsearch() }
+        } catch (failure: ElasticsearchException) {
+            if (ElasticsearchFailures.isIndexNotFound(failure)) {
+                return false
+            }
+            throw failure
+        }
+        val failedShards = response.shards().failed().toInt()
+        if (response.timedOut() || failedShards > 0) {
+            throw StorageUnavailableException(
+                "Outdated snapshot shape search of [$index] was incomplete " +
+                    "(timedOut=${response.timedOut()}, failedShards=$failedShards).",
+            )
+        }
+        return response.hits().hits().isNotEmpty()
+    }
+
     /**
      * Whether [aggregate]'s table is recorded removed — in memory or in the persisted `wow_snapshot_table` registry —
      * read-only, without creating the registry index when missing.
@@ -521,6 +561,12 @@ class ElasticsearchSnapshotStore internal constructor(
 
         /** How many times a write is decided again before the store gives up: each retry means another write landed. */
         const val MAX_ATTEMPTS = 128
+
+        /** Client timeout bound for background [outdated] shape scans (matching PG and MongoDB's 2 minutes). */
+        val OUTDATED_CLIENT_TIMEOUT: Duration = 2.minutes
+
+        private const val OUTDATED_SERVER_TIMEOUT_MS = 115_000L
+        private const val OUTDATED_TIMEOUT_MARGIN_MS = 2_000L
     }
 }
 

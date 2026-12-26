@@ -272,6 +272,12 @@ internal class ElasticsearchStore(
         queryRestClient?.let { client(it, operationTimeout) } ?: client
     }
 
+    /** The client of background snapshot-shape scans (`outdated`): bounded at least at 2 minutes (matching PG/Mongo). */
+    val outdatedClient: ElasticsearchAsyncClient by lazy {
+        val timeout = maxOf(operationTimeout, ElasticsearchSnapshotStore.OUTDATED_CLIENT_TIMEOUT)
+        client(queryRestClient ?: restClient, timeout)
+    }
+
     /** Whether the queries draw on the connection pool the snapshot writes use. */
     val queriesShareWrites: Boolean get() = queryRestClient == null
 
@@ -292,7 +298,16 @@ internal class ElasticsearchStore(
     override val holdsLogs: Boolean get() = false
 
     override fun openSnapshots(context: String): Opened<SnapshotStore> =
-        ElasticsearchSnapshotStore(client, names, context, ddl = config.ddl, refresh = refresh, store = name)
+        ElasticsearchSnapshotStore(
+            client,
+            names,
+            context,
+            ddl = config.ddl,
+            refresh = refresh,
+            store = name,
+            operationTimeout = operationTimeout,
+            outdatedClient = outdatedClient,
+        )
             .let {
                 Opened.of(it) {
                     runBlocking { checkServerVersionOnce() }

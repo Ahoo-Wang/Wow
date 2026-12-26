@@ -84,6 +84,9 @@ class SnapshotStoreRouter(
         override suspend fun markStale(ref: AggregateRef): Boolean = of(ref.type).markStale(ref)
 
         override suspend fun newest(type: AggregateType): SnapshotNewest = of(type).newest(type)
+
+        override suspend fun outdated(type: AggregateType, fingerprint: String): Boolean =
+            of(type).outdated(type, fingerprint)
     }
 
     @InternalWowApi

@@ -91,6 +91,12 @@ internal class MongoSnapshotTables(
     /** [claimed], its format checked again while it does not exist ([MongoVerifiedFormats]). */
     private val tables: MongoCollection<Document> get() = claimed.also { formats.check(TABLES) }
 
+    /** Read-only check whether [structure]'s persisted record in [TABLES] says removed; creates nothing. */
+    fun isRemovedPersisted(structure: String): Boolean {
+        val doc = database.getCollection(TABLES).find(Filters.eq(ID, structure)).first() ?: return false
+        return tableOf(doc, store).removed
+    }
+
     /**
      * The record of [structure]'s collection; one whose collection or owner index is missing, while this store manages
      * its structures, is recorded removed first, on the record that was read: while it is still at that generation and
