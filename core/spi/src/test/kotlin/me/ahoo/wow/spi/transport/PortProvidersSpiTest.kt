@@ -107,8 +107,6 @@ class PortProvidersSpiTest {
         val source = object : PartitionedSource {
             override suspend fun partitions(topic: String): List<Int> = listOf(0)
 
-            override suspend fun partitionOf(topic: String, key: String): Int = 0
-
             override suspend fun offsets(topic: String, partition: Int): PartitionOffsets = PartitionOffsets.of(0, 0)
 
             override fun read(topic: String, partition: Int, from: ReadPosition, until: Long?): Flow<SourceSignal> =

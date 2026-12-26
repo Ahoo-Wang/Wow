@@ -34,8 +34,8 @@ class ParkedReasonsTest : TopicSubscriptionsFixtures() {
     /** The reason [id] parks with when its message is a real envelope of its record that [mutate] changes. */
     private suspend fun parkedFor(id: String, mutate: (String) -> String): String {
         start("node-1")
-        val body = mutate(String(EnvelopeCodec.message(orderRecord(id, 1)).value))
-        topics.send(ORDER_TOPIC, TopicMessage.of(order(id).toString(), body.toByteArray()))
+        val body = mutate(String(EnvelopeCodec.placed(orderRecord(id, 1), 1).value))
+        topics.send(ORDER_TOPIC, TopicMessage.of(order(id).toString(), body.toByteArray(), partition = 0))
         eventually { ledger.parked(BOARD_ID, order(id)) != null }
         return ledger.parked(BOARD_ID, order(id))!!.reason
     }

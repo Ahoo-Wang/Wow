@@ -27,9 +27,9 @@ import me.ahoo.wow.spi.wait.WaitContext
 /**
  * The topic router of one context: the commands of its [types] are
  * admitted by writing them to the context's command [topic], whose partitions are the context's log partitions
- * ([partitions]), each in the one the log's [Partitioner] gives its aggregate, so the owner of the aggregate's log
- * partition reads and executes it ([me.ahoo.wow.runtime.command.CommandIntake]) with no forwarding, and one
- * aggregate's commands keep their order.
+ * ([partitions]), each in the one the log's [Partitioner] gives the ref it is keyed by ([CommandMessages.laneOf]), its
+ * aggregate's, so the owner of the aggregate's log partition reads and executes it
+ * ([me.ahoo.wow.runtime.command.CommandIntake]) with no forwarding, and one aggregate's commands keep their order.
  *
  * [send] returns once the broker acknowledged the command: it is then durable, ACCEPTED means it will not be lost,
  * and the node that admitted it may stop at once. It throws when the broker did not acknowledge it; the command may
@@ -57,8 +57,7 @@ class TopicRouter(
      */
     suspend fun send(model: AggregateModel<*>, command: Command<*>, wait: WaitContext?) {
         require(routes(command.ref.type)) { "${command.ref.type} is not routed through $topic." }
-        val partition = Partitioner.partitionOf(command.ref, partitions)
         val trace = currentCoroutineContext().trace
-        producer.send(topic, CommandMessages.command(ClusterCodec.wire(model, command), partition, wait, trace))
+        producer.send(topic, CommandMessages.command(ClusterCodec.wire(model, command), partitions, wait, trace))
     }
 }

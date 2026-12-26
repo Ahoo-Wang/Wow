@@ -69,27 +69,39 @@ internal class HungDecisionException(val problem: WowProblemException) :
 
 /**
  * The intake could not write the receipt of the command [commandId] to [topic], the receipts topic of the context its
- * record names (`replyTo`), while the broker answers the node ([CommandIntake], #7804): the topic is [missing], as the
- * node's admin describes it, or it does not take the node's writes, refusing them or with a partition that takes none
- * (no leader, too few replicas in sync), which the admin does not tell apart. Only the commands that reply there meet
+ * record names (`replyTo`), while the broker answers the node ([CommandIntake], #7804): the topic is [missing], or has
+ * [too few partitions][tooFew] for the one the record names, as the node's admin describes it, or it does not take the
+ * node's writes, refusing them or with a partition that takes none (no leader, too few replicas in sync), which the
+ * admin does not tell apart. Only the commands that reply there meet
  * it, so it is that command's own failure, never an outage of the node's transport, and it counts toward no pause of
  * the partition however many aggregates meet it ([AggregateOwnFailure]): retried, then parked with a reason naming the
- * topic and what to do, create it, or grant the node `Write` on it or wait until its partitions take writes again, then
- * retry the parked command, as its automatic retries do. [cause] is the send's failure, as the transport gave it.
+ * topic and what to do, create it, add partitions to it, or grant the node `Write` on it or wait until its partitions
+ * take writes again, then retry the parked command, as its automatic retries do. [cause] is the send's failure, as the
+ * transport gave it.
  */
 internal class UndeliverableReceiptException(
     val topic: String,
     commandId: String,
     val missing: Boolean,
     cause: TransportUnavailableException,
+    val tooFew: TooFewPartitions? = null,
 ) : RuntimeException(
     "The receipt of the command $commandId could not be written to $topic while the broker answers this node: " +
-        if (missing) {
-            "the topic is missing. Create it, then retry the parked command."
-        } else {
-            "the topic does not take this node's writes. Grant the node Write on it, or wait until its partitions " +
-                "take writes again, then retry the parked command."
+        when {
+            missing -> "the topic is missing. Create it, then retry the parked command."
+
+            tooFew != null ->
+                "the topic has too few partitions, ${tooFew.partitions}, while the receipt goes to partition " +
+                    "${tooFew.partition}. Give it at least as many as the log of the context that reads it, then " +
+                    "retry the parked command."
+
+            else ->
+                "the topic does not take this node's writes. Grant the node Write on it, or wait until its " +
+                    "partitions take writes again, then retry the parked command."
         },
     cause,
 ),
     AggregateOwnFailure
+
+/** A receipts topic of [partitions] partitions, so without the [partition] a receipt goes to. */
+internal class TooFewPartitions(val partitions: Int, val partition: Int)

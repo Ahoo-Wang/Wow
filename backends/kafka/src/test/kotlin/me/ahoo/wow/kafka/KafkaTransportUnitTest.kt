@@ -112,11 +112,12 @@ class KafkaTransportUnitTest {
         producer.send(
             topic,
             listOf(
-                TopicMessage.of("shop.order/t/o-1", "v1".toByteArray(), mapOf("wow-kind" to "state-event")),
-                TopicMessage.of("shop.order/t/o-2", "v2".toByteArray()),
+                TopicMessage.of("shop.order/t/o-1", "v1".toByteArray(), 0, mapOf("wow-kind" to "state-event")),
+                TopicMessage.of("shop.order/t/o-2", "v2".toByteArray(), 1),
             ),
         )
         val sent = mock.history()
+        sent.map { it.partition() }.assert().containsExactly(0, 1)
         sent.map { it.key() }.assert().containsExactly("shop.order/t/o-1", "shop.order/t/o-2")
         sent.map { String(it.value()) }.assert().containsExactly("v1", "v2")
         KafkaHeaders.of(sent[0].headers()).assert().isEqualTo(mapOf("wow-kind" to "state-event"))
@@ -130,7 +131,7 @@ class KafkaTransportUnitTest {
         val mock = MockProducer(false, null, StringSerializer(), ByteArraySerializer())
         val producer = KafkaTopicProducer(mock)
         val sending = async(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) {
-            runCatching { producer.send(topic, TopicMessage.of("k", byteArrayOf(1))) }
+            runCatching { producer.send(topic, TopicMessage.of("k", byteArrayOf(1), 0)) }
         }
         withTimeout(10.seconds) {
             while (mock.history().isEmpty()) {
@@ -587,29 +588,19 @@ class KafkaTransportUnitTest {
     }
 
     @Test
-    fun `a bounded read should complete once its consumer passed the bound, and a key map to its partition`(): Unit =
-        runBlocking {
-            val mock = MockConsumer<String, ByteArray>("earliest")
-            val zero = TopicPartition(topic, 0)
-            mock.updateEndOffsets(mapOf(zero to 3L))
-            mock.updateBeginningOffsets(mapOf(zero to 0L))
-            mock.schedulePollTask { (0L..2L).forEach { mock.addRecord(record(it, "v$it")) } }
-            val metadata = MockConsumer<String, ByteArray>("earliest")
-            metadata.updatePartitions(topic, listOf(0, 1, 2).map { PartitionInfo(topic, it, null, null, null) })
-            val made = ArrayDeque(listOf(mock, metadata))
-            val source = KafkaPartitionedSource({ made.removeFirst() }, pollTimeout = 1.milliseconds)
-            withTimeout(10.seconds) {
-                source.read(topic, 0, ReadPosition.Resume.of(1), 3).filterIsInstance<SourceMessage>().toList()
-            }.map { it.offset }.assert().containsExactly(1L, 2L)
-            source.read(topic, 0, ReadPosition.Resume.of(3), 3).toList().assert().isEmpty()
-            mock.closed().assert().isTrue()
-            val key = "shop.order/t/o-1"
-            source.partitionOf(topic, key).assert().isEqualTo(
-                org.apache.kafka.common.utils.Utils.toPositive(
-                    org.apache.kafka.common.utils.Utils.murmur2(key.toByteArray()),
-                ) % 3,
-            )
-            assertThrows<IllegalStateException> { runBlocking { source.partitionOf("unknown", key) } }
-            source.close()
-        }
+    fun `a bounded read should complete once its consumer passed the bound`(): Unit = runBlocking {
+        val mock = MockConsumer<String, ByteArray>("earliest")
+        val zero = TopicPartition(topic, 0)
+        mock.updateEndOffsets(mapOf(zero to 3L))
+        mock.updateBeginningOffsets(mapOf(zero to 0L))
+        mock.schedulePollTask { (0L..2L).forEach { mock.addRecord(record(it, "v$it")) } }
+        val made = ArrayDeque(listOf(mock))
+        val source = KafkaPartitionedSource({ made.removeFirst() }, pollTimeout = 1.milliseconds)
+        withTimeout(10.seconds) {
+            source.read(topic, 0, ReadPosition.Resume.of(1), 3).filterIsInstance<SourceMessage>().toList()
+        }.map { it.offset }.assert().containsExactly(1L, 2L)
+        source.read(topic, 0, ReadPosition.Resume.of(3), 3).toList().assert().isEmpty()
+        mock.closed().assert().isTrue()
+        source.close()
+    }
 }

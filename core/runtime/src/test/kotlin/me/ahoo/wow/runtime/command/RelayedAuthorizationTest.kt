@@ -83,7 +83,7 @@ import kotlin.time.Duration.Companion.seconds
  * are not asked about at the intake.
  */
 class RelayedAuthorizationTest {
-    private val topics = InMemoryTopics(2).also { it.create(COMMANDS, PARTITIONS) }
+    private val topics = InMemoryTopics(PARTITIONS).also { it.create(COMMANDS, PARTITIONS) }
     private val channel = LoopbackClusterChannel()
     private val nodes = CopyOnWriteArrayList<ServiceNode>()
     private val stock = StockItems().apply { broken = false }

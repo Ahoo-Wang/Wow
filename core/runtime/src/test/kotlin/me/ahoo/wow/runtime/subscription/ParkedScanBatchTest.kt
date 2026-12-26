@@ -303,7 +303,7 @@ class ParkedScanBatchTest {
             val log = InMemoryEventLog(partitions = 4)
             val backing = InMemoryFailureLedger()
             val ledger = CountingBatchLedger(backing)
-            val formerMembers = FormerMemberEntries({ testGroup("shared") }, LogSource(log), ledger, TestClock())
+            val formerMembers = FormerMemberEntries({ testGroup("shared") }, ledger, TestClock())
             val shared = Subscription.saga(
                 name = "shared-saga",
                 filter = SubscriptionFilter("shop"),

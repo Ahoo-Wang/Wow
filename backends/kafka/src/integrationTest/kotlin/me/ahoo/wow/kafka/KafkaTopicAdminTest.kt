@@ -164,7 +164,7 @@ class KafkaTopicAdminTest {
         )
         KafkaTransportProvider().open(config).use { transport ->
             val failure = assertThrows<TransportUnavailableException> {
-                transport.producer.send(missing, TopicMessage.of("k", byteArrayOf(1)))
+                transport.producer.send(missing, TopicMessage.of("k", byteArrayOf(1), 0))
             }
             failure.message.assert().contains(missing).contains("does not exist")
             // Confirm on the real broker that the topic was NOT auto-created.

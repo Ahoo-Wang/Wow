@@ -43,8 +43,9 @@ import me.ahoo.wow.spi.wait.WaitContext
  *   `type` its type, `payload` the rejection as the saga's `@OnRejected` handler takes it, `{commandId, commandType,
  *   ref, error, causation, executionId, operator, scope, headers, version}` (`headers` the command's request facts
  *   that propagate, `version` the version of `ref` the rejection answered, null when none did), without the
- *   command's body. Keyed by the ref of the commit
- *   the saga handled, so the receipts of one saga aggregate keep their order. A success receipt, the
+ *   command's body. Keyed by the ref of the commit the saga handled, in the partition the command's `replyTo` names,
+ *   the one the saga's own log gives that ref, so the receipts of one saga aggregate keep their order, also once the
+ *   receipts topic gains partitions. A success receipt, the
  *   same kind and id, carries the commit instead: `{commandId, commandType, ref, version, result, causation,
  *   executionId, operator, scope, headers}`, its `result` the command's [CommandResult] at its `committed` hop, no state.
  *
@@ -55,10 +56,14 @@ import me.ahoo.wow.spi.wait.WaitContext
 object CommandMessages {
     private val mapper = ClusterCodec.mapper
 
-    /** The message of [wire] in [partition], carrying [wait] and the propagation fields of its [trace]. */
+    /**
+     * The message of [wire] for a command topic of [partitions] partitions, the count of the log of the context that
+     * reads it: keyed by the ref it is run by ([laneOf]), in the partition the log's partitioner gives that same ref,
+     * carrying [wait] and the propagation fields of its [trace].
+     */
     fun command(
         wire: CommandWire,
-        partition: Int,
+        partitions: Int,
         wait: WaitContext? = null,
         trace: Map<String, String> = emptyMap(),
     ): TopicMessage {
@@ -69,9 +74,7 @@ object CommandMessages {
             payload = mapper.valueToTree(wire),
             transport = transportOf(wait, trace),
         )
-        return EnvelopeCodec.message(laneOf(wire).toString(), envelope).let {
-            TopicMessage.of(it.key, it.value, it.headers, partition)
-        }
+        return EnvelopeCodec.placed(laneOf(wire), envelope, partitions)
     }
 
     /**
@@ -92,11 +95,12 @@ object CommandMessages {
     }
 
     /**
-     * The receipt of [rejected], carrying the propagation fields of its [trace] and the [wait] of the
-     * command it answers past its commit, if any.
+     * The receipt of [rejected] in [partition], the one its command's `replyTo` names, carrying the propagation fields
+     * of its [trace] and the [wait] of the command it answers past its commit, if any.
      */
     fun receipt(
         rejected: CommandReceipt.Rejected<*>,
+        partition: Int,
         trace: Map<String, String> = emptyMap(),
         wait: WaitContext? = null,
     ): TopicMessage {
@@ -120,17 +124,18 @@ object CommandMessages {
             ),
             transport = transportOf(wait, trace),
         )
-        return EnvelopeCodec.message(rejected.executionId.ref.toString(), envelope)
+        return receiptMessage(rejected.executionId, partition, envelope)
     }
 
     /**
-     * The success receipt of [committed]: `id` is the command's id, as a rejection's, and `payload`
+     * The success receipt of [committed] in [partition]: `id` is the command's id, as a rejection's, and `payload`
      * `{commandId, commandType, ref, version, result, causation, executionId, operator, scope, headers}`, without the state,
      * carrying the propagation fields of its [trace] and, in its transport, the [wait] of the command
      * it answers past its commit: the rest of the chain, whose next hop is the saga's `@OnCommitted` handler.
      */
     fun receipt(
         committed: CommandReceipt.Committed<*>,
+        partition: Int,
         trace: Map<String, String> = emptyMap(),
         wait: WaitContext? = null,
     ): TopicMessage {
@@ -154,8 +159,20 @@ object CommandMessages {
             ),
             transport = transportOf(wait, trace),
         )
-        return EnvelopeCodec.message(committed.executionId.ref.toString(), envelope)
+        return receiptMessage(committed.executionId, partition, envelope)
     }
+
+    /**
+     * The message of the receipt [envelope] to [execution], keyed by the commit's aggregate, in [partition] as it is:
+     * only the sender knows the count of the log it is placed by.
+     */
+    private fun receiptMessage(execution: ExecutionId, partition: Int, envelope: Envelope): TopicMessage =
+        TopicMessage.of(
+            execution.ref.toString(),
+            EnvelopeCodec.encode(envelope),
+            partition,
+            EnvelopeCodec.headers(envelope),
+        )
 
     /**
      * What the receipt [envelope] holds: when its payload carries an explicit `outcome` (`committed` or `rejected`),

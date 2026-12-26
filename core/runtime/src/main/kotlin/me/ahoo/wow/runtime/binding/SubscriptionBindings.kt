@@ -38,7 +38,6 @@ import me.ahoo.wow.kernel.schedule.ScheduleJob
 import me.ahoo.wow.kernel.schedule.ScheduleJobModel
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.runtime.call.SagaCalls
-import me.ahoo.wow.runtime.cluster.ReplyTo
 import me.ahoo.wow.runtime.command.ReceiptHandler
 import me.ahoo.wow.runtime.node.ContextNode
 import me.ahoo.wow.runtime.node.SourcedSubscription
@@ -261,6 +260,7 @@ class SubscriptionBindings(private val processors: Map<String, List<ProcessorBin
     private fun receiptsOf(context: ContextNode, bound: List<ProcessorBinding<*>>): SagaReceipts = SagaReceipts(
         bound,
         derivedOf(context),
+        context.backends.log.partitions,
         context.ids,
         context.context,
         context.coordinator::signal,
@@ -414,7 +414,7 @@ class SubscriptionBindings(private val processors: Map<String, List<ProcessorBin
                 val commands = derivedCommands.map { it.command }
                 val executionByCommandId = derivedCommands.associate { it.command.id to it.executionId }
                 receipts.checkReads(name, commands)
-                val replyTo = replyTo(handler, context.context) { executionByCommandId.getValue(it.id) }
+                val replyTo = receipts.replyTo(handler) { executionByCommandId.getValue(it.id) }
                 val executed = derived.execute(commands, acting, wait, replyTo)
                 val withCalls = executed.copy(executed = calls.called + executed.executed)
                 return sagaHandled(withCalls, { executionByCommandId.getValue(it.id) }, receipts, wait)
@@ -427,7 +427,7 @@ class SubscriptionBindings(private val processors: Map<String, List<ProcessorBin
                 return callRejected(rejected, calls, execution.executionId, receipts)
             }
             receipts.checkReads(name, commands)
-            val replyTo = replyTo(handler, context.context, execution.executionId)
+            val replyTo = receipts.replyTo(handler) { execution.executionId }
             val executed = derived.execute(commands, acting, wait, replyTo)
             val withCalls = executed.copy(executed = calls.called + executed.executed)
             return sagaHandled(withCalls, execution.executionId, receipts, wait)
@@ -493,30 +493,6 @@ class SubscriptionBindings(private val processors: Map<String, List<ProcessorBin
             }
             unhandled.parking()?.let { throw it }
             return HandledEntry(executed.executed + compensations, executed.rejected.first().error)
-        }
-
-        /**
-         * Where the receipts of a command the saga [handler] of [context] derived in its [execution] go, when another
-         * context rejects or commits it: back to the saga, always for its rejection, which goes to the saga's
-         * `@OnRejected` handler of the command's class or parks the saga's aggregate when it has none, as a rejection
-         * within the context does; for its commit only when the saga has an `@OnCommitted` handler for that class.
-         */
-        internal fun replyTo(
-            handler: ProcessorBinding<*>,
-            context: String,
-            execution: ExecutionId,
-        ): (Command<*>) -> ReplyTo? = replyTo(handler, context) { execution }
-
-        private fun replyTo(
-            handler: ProcessorBinding<*>,
-            context: String,
-            executionOf: (Command<*>) -> ExecutionId,
-        ): (Command<*>) -> ReplyTo? = { command ->
-            ReplyTo.of(
-                context,
-                executionOf(command),
-                committed = handler.committedHandlerOf(command.body.javaClass) != null
-            )
         }
 
         /**

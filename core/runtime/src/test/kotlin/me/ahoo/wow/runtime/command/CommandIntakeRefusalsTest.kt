@@ -100,8 +100,7 @@ class CommandIntakeRefusalsTest : CommandIntakeFixtures() {
         val waiting = node.waits.register("w-held", hops, held.id)!!
         val origin = node.context(STOCK).coordinator.origin
         val wait = WaitContext("w-held", origin, hops, System.currentTimeMillis() + 30_000)
-        val partition = Partitioner.partitionOf(held.ref, PARTITIONS)
-        topics.send(COMMANDS, CommandMessages.command(ClusterCodec.wire(stock.model, held), partition, wait))
+        topics.send(COMMANDS, CommandMessages.command(ClusterCodec.wire(stock.model, held), PARTITIONS, wait))
 
         val told = withTimeout(10.seconds) { waiting.results.receive() }
         told.status.assert().isEqualTo(CommandResult.Status.FAILED)
@@ -120,10 +119,9 @@ class CommandIntakeRefusalsTest : CommandIntakeFixtures() {
             // Review X-5: a sender's mistake is its rejection; the aggregate it names takes its later commands.
             val node = stockNode().also { it.start() }
             val unknown = Command("c-u", "r-c-u", ITEM.ref(TENANT, "i-u"), Reserve(1))
-            val partition = Partitioner.partitionOf(unknown.ref, PARTITIONS)
-            val replyTo = ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-u"), 1)
+            val replyTo = ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-u"), 1, partition = 0)
             val wire = ClusterCodec.wire("stock.item.Unknown", unknown, replyTo)
-            topics.send(COMMANDS, CommandMessages.command(wire, partition))
+            topics.send(COMMANDS, CommandMessages.command(wire, PARTITIONS))
             val later = reserve("c-u-later", 1, item = "i-u")
             eventually { later.id in stock.decided }
             val ledger = stockBackends.backends(STOCK).ledger
@@ -151,7 +149,7 @@ class CommandIntakeRefusalsTest : CommandIntakeFixtures() {
         val waiting = node.waits.register("w-n", hops, nameless.id)!!
         val wait = WaitContext("w-n", node.context(STOCK).coordinator.origin, hops, System.currentTimeMillis() + 30_000)
         val wire = ClusterCodec.wire(Lifecycle.DELETE_AGGREGATE, nameless)
-        topics.send(COMMANDS, CommandMessages.command(wire, Partitioner.partitionOf(lane, PARTITIONS), wait))
+        topics.send(COMMANDS, CommandMessages.command(wire, PARTITIONS, wait))
         val told = withTimeout(10.seconds) { waiting.results.receive() }
         told.status.assert().isEqualTo(CommandResult.Status.REJECTED)
         told.hop.assert().isEqualTo(Hop.accepted(STOCK))
@@ -164,7 +162,7 @@ class CommandIntakeRefusalsTest : CommandIntakeFixtures() {
         val sagaLane = ITEM.ref(TENANT, "(none):r-c-n-saga")
         val replyTo = ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-n"), 1)
         val sagaWire = ClusterCodec.wire(Lifecycle.DELETE_AGGREGATE, sagaNameless, replyTo)
-        topics.send(COMMANDS, CommandMessages.command(sagaWire, Partitioner.partitionOf(sagaLane, PARTITIONS)))
+        topics.send(COMMANDS, CommandMessages.command(sagaWire, PARTITIONS))
         eventually { stockBackends.backends(STOCK).ledger.parked(INTAKE, sagaLane) != null }
         topics.messages(RECEIPTS).assert().isEmpty()
     }
@@ -211,7 +209,7 @@ class CommandIntakeRefusalsTest : CommandIntakeFixtures() {
                 System.currentTimeMillis() + 30_000,
             )
             val wire = ClusterCodec.wire("stock.item.ClearItem", unaddressed)
-            topics.send(COMMANDS, CommandMessages.command(wire, Partitioner.partitionOf(lane, PARTITIONS), wait))
+            topics.send(COMMANDS, CommandMessages.command(wire, PARTITIONS, wait))
             val rejected = withTimeout(10.seconds) { waiting.results.receive() }
             rejected.commandId.assert().isEqualTo("c-unaddr")
             rejected.status.assert().isEqualTo(CommandResult.Status.REJECTED)
@@ -230,11 +228,10 @@ class CommandIntakeRefusalsTest : CommandIntakeFixtures() {
             // #7303: a sender on a newer contract gives a property this release's Reserve does not have yet.
             val node = stockNode().also { it.start() }
             val newer = Command("c-gift", "r-c-gift", ITEM.ref(TENANT, "i-g"), Reserve(1))
-            val partition = Partitioner.partitionOf(newer.ref, PARTITIONS)
-            val replyTo = ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-g"), 1)
+            val replyTo = ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-g"), 1, partition = 0)
             val wire = ClusterCodec.wire("stock.item.Reserve", newer, replyTo)
                 .let { it.copyWith(body = ClusterCodec.mapper.readTree("""{"quantity":1,"giftNote":"for you"}""")) }
-            topics.send(COMMANDS, CommandMessages.command(wire, partition))
+            topics.send(COMMANDS, CommandMessages.command(wire, PARTITIONS))
             val later = reserve("c-g-later", 1, item = "i-g")
             eventually { later.id in stock.decided }
             stock.decided.assert().doesNotContain(newer.id)
@@ -252,12 +249,11 @@ class CommandIntakeRefusalsTest : CommandIntakeFixtures() {
         runBlocking {
             val node = stockNode().also { it.start() }
             val ref = AggregateRef(AggregateType(STOCK, "shelf"), TENANT, "s-1")
-            val partition = Partitioner.partitionOf(ref, PARTITIONS)
             val wire = ClusterCodec.wire(
                 "stock.shelf.Reserve",
                 Command("c-s", "r-c-s", ref, Reserve(1)),
             )
-            topics.send(COMMANDS, CommandMessages.command(wire, partition))
+            topics.send(COMMANDS, CommandMessages.command(wire, PARTITIONS))
             eventually { checkpoint(node, ref) == 1L }
             (stockBackends.backends(STOCK).ledger.parked(INTAKE, ref) != null).assert().isFalse()
             topics.messages(RECEIPTS).assert().isEmpty()
@@ -343,11 +339,11 @@ class CommandIntakeRefusalsTest : CommandIntakeFixtures() {
         val ref = ITEM.ref(TENANT, item)
         val partition = Partitioner.partitionOf(ref, PARTITIONS)
         val written = Command("c-$item", "r-c-$item", ref, Reserve(1), caller = clerk)
-        val message = CommandMessages.command(ClusterCodec.wire(stock.model, written), partition)
+        val message = CommandMessages.command(ClusterCodec.wire(stock.model, written), PARTITIONS)
         val tree = ClusterCodec.mapper.readTree(message.value) as ObjectNode
         shape(tree["payload"] as ObjectNode)
         val value = ClusterCodec.mapper.writeValueAsBytes(tree)
-        topics.send(COMMANDS, TopicMessage.of(message.key, value, message.headers, partition))
+        topics.send(COMMANDS, TopicMessage.of(message.key, value, partition, message.headers))
         val after = reserve("c-after-$item", 1, item = item)
         eventually { ledger.parked(INTAKE, ref) != null }
         ledger.parked(INTAKE, ref)!!.reason.assert().isEqualTo(
@@ -402,7 +398,6 @@ class CommandIntakeRefusalsTest : CommandIntakeFixtures() {
             ),
         ).also { it.start() }
         val ref = ITEM.ref(TENANT, "i-refuse-log")
-        val partition = Partitioner.partitionOf(ref, PARTITIONS)
         val wire = ClusterCodec.wire(
             "stock.item.Reserve",
             Command("c-refuse-log", "r-c-refuse-log", ref, Reserve(1)),
@@ -413,7 +408,7 @@ class CommandIntakeRefusalsTest : CommandIntakeFixtures() {
         logger.level = Level.DEBUG
         logger.addAppender(appender)
         try {
-            topics.send(COMMANDS, CommandMessages.command(wire, partition))
+            topics.send(COMMANDS, CommandMessages.command(wire, PARTITIONS))
             eventually { checkpoint(node, ref) == 1L }
         } finally {
             logger.detachAppender(appender)

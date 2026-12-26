@@ -34,7 +34,7 @@ class KafkaCompressionTest {
         val topic = KafkaFixture.newTopic(1)
         val body = "compressed ".repeat(200).toByteArray()
         val compressing = KafkaOptions(KafkaFixture.options.bootstrapServers, mapOf("compression.type" to codec))
-        KafkaTopicProducer.create(compressing).use { producer -> producer.send(topic, TopicMessage.of("k", body)) }
+        KafkaTopicProducer.create(compressing).use { producer -> producer.send(topic, TopicMessage.of("k", body, 0)) }
         KafkaPartitionedSource.create(KafkaFixture.options).use { source ->
             val read = source.read(
                 topic,

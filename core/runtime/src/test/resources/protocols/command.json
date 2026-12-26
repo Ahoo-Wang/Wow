@@ -45,6 +45,7 @@
         "id": "tr-9"
       },
       "version": 1,
+      "partition": 3,
       "committed": false
     },
     "caller": null,

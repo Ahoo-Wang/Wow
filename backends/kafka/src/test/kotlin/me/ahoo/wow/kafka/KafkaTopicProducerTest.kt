@@ -52,7 +52,8 @@ class KafkaTopicProducerTest {
     private val mock = MockProducer(false, null, StringSerializer(), ByteArraySerializer())
     private val producer = KafkaTopicProducer(mock)
 
-    private fun message(key: String, version: Int) = TopicMessage.of(key, "$key$version".toByteArray())
+    private fun message(key: String, version: Int, partition: Int = 0) =
+        TopicMessage.of(key, "$key$version".toByteArray(), partition)
 
     private fun handed(): List<String> = mock.history().map { it.value().decodeToString() }
 
@@ -132,7 +133,7 @@ class KafkaTopicProducerTest {
         val autoMock = MockProducer(true, null, StringSerializer(), ByteArraySerializer())
         val guarded = KafkaTopicProducer(autoMock) {
             checks.incrementAndGet()
-            exists.get()
+            if (exists.get()) 1 else null
         }
 
         val first = assertThrows<TransportUnavailableException> {
@@ -159,6 +160,52 @@ class KafkaTopicProducerTest {
     }
 
     @Test
+    fun `a partition past the cached count describes the topic once more and is sent when the topic grew`(): Unit =
+        runBlocking {
+            val partitions = AtomicInteger(2)
+            val checks = AtomicInteger(0)
+            val autoMock = MockProducer(true, null, StringSerializer(), ByteArraySerializer())
+            val guarded = KafkaTopicProducer(autoMock) {
+                checks.incrementAndGet()
+                partitions.get()
+            }
+            guarded.send(topic, message("a", 1, partition = 1))
+            checks.get().assert().isEqualTo(1)
+
+            partitions.set(4)
+            // Within the cached count nothing is asked, though the topic grew.
+            guarded.send(topic, message("a", 2, partition = 1))
+            checks.get().assert().isEqualTo(1)
+
+            guarded.send(topic, listOf(message("b", 1, partition = 3), message("c", 1, partition = 2)))
+            checks.get().assert().isEqualTo(2)
+            // The new count is kept.
+            guarded.send(topic, message("b", 2, partition = 3))
+            checks.get().assert().isEqualTo(2)
+            autoMock.history().map { it.partition() }.assert().containsExactly(1, 1, 3, 2, 3)
+        }
+
+    @Test
+    fun `a partition the topic still lacks fails at once naming it, with nothing of its batch handed over`(): Unit =
+        runBlocking {
+            val checks = AtomicInteger(0)
+            val autoMock = MockProducer(true, null, StringSerializer(), ByteArraySerializer())
+            val guarded = KafkaTopicProducer(autoMock) {
+                checks.incrementAndGet()
+                2
+            }
+            guarded.send(topic, message("a", 1))
+            checks.get().assert().isEqualTo(1)
+
+            val refused = assertThrows<TransportUnavailableException> {
+                guarded.send(topic, listOf(message("b", 1), message("c", 1, partition = 2)))
+            }
+            refused.message.assert().contains(topic, "has 2 partitions", "no partition 2")
+            checks.get().assert().isEqualTo(2)
+            autoMock.history().map { it.key() }.assert().containsExactly("a")
+        }
+
+    @Test
     fun `UnknownTopicOrPartitionException evicts the verified topic so the next send re-verifies`(): Unit =
         runBlocking {
             val exists = AtomicBoolean(true)
@@ -166,7 +213,7 @@ class KafkaTopicProducerTest {
             val manualMock = MockProducer(false, null, StringSerializer(), ByteArraySerializer())
             val guarded = KafkaTopicProducer(manualMock) {
                 checks.incrementAndGet()
-                exists.get()
+                if (exists.get()) 1 else null
             }
 
             // First send verifies and caches the topic.
@@ -207,7 +254,7 @@ class KafkaTopicProducerTest {
         val manualMock = MockProducer(false, null, StringSerializer(), ByteArraySerializer())
         val guarded = KafkaTopicProducer(manualMock) {
             checks.incrementAndGet()
-            exists.get()
+            if (exists.get()) 1 else null
         }
 
         // First send verifies and caches the topic.
@@ -255,7 +302,7 @@ class KafkaTopicProducerTest {
             }
             val guarded = KafkaTopicProducer(rawProducer, Dispatchers.Unconfined) {
                 checks.incrementAndGet()
-                exists.get()
+                if (exists.get()) 1 else null
             }
 
             // First send verifies and caches the topic.

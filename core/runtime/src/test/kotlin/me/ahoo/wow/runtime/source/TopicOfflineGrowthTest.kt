@@ -168,7 +168,7 @@ class TopicOfflineGrowthTest : TopicSubscriptionsFixtures() {
         context = Dispatchers.Default,
         signals = SignalSender.NONE,
         entries = { source, partitions, incarnation ->
-            MessageEntries.receipts(RECEIPTS, source, partitions, Observer.NONE, incarnation)
+            MessageEntries.receipts(RECEIPTS, source, partitions, 2, Observer.NONE, incarnation)
         },
         requireValidPartitions = false,
     ).also {
@@ -229,14 +229,13 @@ class TopicOfflineGrowthTest : TopicSubscriptionsFixtures() {
 
     @Test
     fun `a receipt in a partition added while no node ran is read, whatever the start`(): Unit = runBlocking {
-        // A receipts topic is placed by its key, over any number of partitions.
+        // A receipt is read in the partition it names, whatever number of partitions the topic has.
         val readers = listOf(receiver("Receipts", StartFrom.BEGINNING), receiver("LateReceipts", StartFrom.END))
         topics.create(RECEIPTS, 2)
         receiving(readers).also { settled(readers, 0..1, RECEIPTS) }.stop()
 
         topics.grow(RECEIPTS, 3)
-        val id = generateSequence(0) { it + 1 }.map { "r-$it" }
-            .first { topics.partitionOf(RECEIPTS, order(it).toString()) == 2 }
+        val id = "r-0"
         topics.send(
             RECEIPTS,
             CommandMessages.receipt(
@@ -248,6 +247,7 @@ class TopicOfflineGrowthTest : TopicSubscriptionsFixtures() {
                     Causation("a", "b"),
                     ExecutionId(ORDER.context, "OrderSaga.onOrderPlaced", order(id), 1),
                 ),
+                2,
             ),
         )
         receiving(readers)

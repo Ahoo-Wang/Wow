@@ -61,7 +61,7 @@ import kotlin.time.Duration.Companion.seconds
  * what nothing else bounds (an admission's plugins, a detached command's run), logging and cancelling what is left.
  */
 class GatewayStopTest {
-    private val topics = InMemoryTopics(2).also { it.create(COMMANDS, PARTITIONS) }
+    private val topics = InMemoryTopics(PARTITIONS).also { it.create(COMMANDS, PARTITIONS) }
     private val channel = LoopbackClusterChannel()
     private val nodes = CopyOnWriteArrayList<ServiceNode>()
     private val stock = StockItems().apply { broken = false }

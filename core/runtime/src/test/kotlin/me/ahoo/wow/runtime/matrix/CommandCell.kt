@@ -67,7 +67,6 @@ import me.ahoo.wow.runtime.timer.TimerRunner
 import me.ahoo.wow.runtime.wait.SignalSender
 import me.ahoo.wow.spi.json.CommandBodyJson
 import me.ahoo.wow.spi.json.WowJson
-import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerOutcomes
 import me.ahoo.wow.spi.timer.TimerStatus
@@ -402,7 +401,7 @@ class CommandCell(private val row: CommandRow, private val column: CommandColumn
         private val SETTLED = setOf(TimerStatus.FIRED, TimerStatus.PARKED)
         private const val RECEIPTS = "wow.teller.receipts"
         private const val BANK_COMMANDS = "wow.bank.commands"
-        private val REPLY = ReplyTo("teller", "Teller.onDeposit", AggregateType("teller", "desk").ref("t", "d-1"), 1)
+        private val REPLY = ReplyTo("teller", "Teller.onDeposit", AggregateType("teller", "desk").ref("t", "d-1"), 1, 0)
         private val CLERK = Caller("t", Scope("clerk"), subject = "clerk")
     }
 }

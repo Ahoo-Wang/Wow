@@ -17,42 +17,42 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 
 /**
- * A message to write to a topic: its [key], which picks its partition (the same key always lands in the same
- * partition, so the messages of one key keep their order), its [headers] and its [value] bytes.
+ * A message to write to a topic: its [key], its [value] bytes, the [partition] it goes to and its [headers].
  *
- * [partition], when set, is the partition the message goes to instead of the one its key picks: a command topic's
- * partitions are the context's log partitions, chosen by the log's own partitioner.
+ * Its sender names the partition of every message: no transport picks one from the key. Wow's come from the log's own
+ * partitioner ([me.ahoo.wow.spi.log.Partitioner]) over the partitions of a context's log, not over the topic's, so an
+ * aggregate's messages stay in one partition, in order, whatever partitions the topic gains.
  */
 @WowSpi
 class TopicMessage @InternalWowApi constructor(
     val key: String,
     val value: ByteArray,
+    val partition: Int,
     val headers: Map<String, String> = emptyMap(),
-    val partition: Int? = null,
 ) {
     init {
-        require(partition == null || partition >= 0) { "A partition is never negative." }
+        require(partition >= 0) { "A partition is never negative: $partition." }
     }
 
     override fun equals(other: Any?): Boolean =
         this === other || other is TopicMessage && key == other.key && value.contentEquals(other.value) &&
-            headers == other.headers && partition == other.partition
+            partition == other.partition && headers == other.headers
 
-    override fun hashCode(): Int = listOf(key, value.contentHashCode(), headers, partition).hashCode()
+    override fun hashCode(): Int = listOf(key, value.contentHashCode(), partition, headers).hashCode()
 
     override fun toString(): String =
-        "TopicMessage(key=$key, ${partition?.let { "partition=$it, " }.orEmpty()}headers=$headers, ${value.size} bytes)"
+        "TopicMessage(key=$key, partition=$partition, headers=$headers, ${value.size} bytes)"
 
     companion object {
-        /** The message of [value] keyed [key], with [headers], to [partition] when it names one. */
+        /** The message of [value] keyed [key], to [partition], with [headers]. */
         @JvmStatic
         @JvmOverloads
         fun of(
             key: String,
             value: ByteArray,
+            partition: Int,
             headers: Map<String, String> = emptyMap(),
-            partition: Int? = null,
-        ): TopicMessage = TopicMessage(key, value, headers, partition)
+        ): TopicMessage = TopicMessage(key, value, partition, headers)
     }
 }
 
@@ -69,8 +69,9 @@ class TopicMessage @InternalWowApi constructor(
  *   one of the call was acknowledged: a call with several messages of one key, which only a saga's commands derived
  *   to one aggregate of another context make, takes one acknowledged step for each of them after the first; messages
  *   of distinct keys go at once. A retried call may write some messages again: delivery is at least once.
- * - **Partitions**: the producer chooses the partition of a message by its key, unless the message names its own
- *   ([TopicMessage.partition]); the topic must exist (or the broker creates it).
+ * - **Partitions**: every message goes to the partition it names ([TopicMessage.partition]), whatever its key. One the
+ *   topic lacks fails the send with a [TransportUnavailableException], that message never written: a topic may still
+ *   gain the partition. The topic must exist (or the broker creates it).
  */
 @WowSpi
 interface TopicProducer {

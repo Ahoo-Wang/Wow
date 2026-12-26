@@ -59,7 +59,7 @@ class KafkaTopicProducerCancelAndStopTest {
     private val mock = MockProducer(false, null, StringSerializer(), ByteArraySerializer())
     private val producer = KafkaTopicProducer(mock)
 
-    private fun message(key: String, version: Int) = TopicMessage.of(key, "$key$version".toByteArray())
+    private fun message(key: String, version: Int) = TopicMessage.of(key, "$key$version".toByteArray(), 0)
 
     private fun handed(): List<String> = mock.history().map { it.value().decodeToString() }
 
@@ -197,7 +197,7 @@ class KafkaTopicProducerCancelAndStopTest {
         }
         val guarded = KafkaTopicProducer(rawProducer, Dispatchers.Unconfined) {
             checks.incrementAndGet()
-            exists.get()
+            if (exists.get()) 1 else null
         }
         guarded.send(topic, message("k0", 1))
         checks.get().assert().isEqualTo(1)

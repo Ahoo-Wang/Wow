@@ -139,7 +139,7 @@ class FrozenWireShapesGuardTest {
                 assigned = true,
                 decidedAt = 1_760_950_800_123L,
             ),
-            replyTo = ReplyTo.of("bank", EXECUTION, committed = true),
+            replyTo = ReplyTo.of("bank", EXECUTION, partition = 3, committed = true),
             actingTenant = "t1",
             target = TargetScope.of("t2", Scope("u-target", "sp-target")),
             relayed = true,
@@ -147,7 +147,7 @@ class FrozenWireShapesGuardTest {
 
         fun sampleCommandMessage(): TopicMessage = CommandMessages.command(
             wire = sampleCommandWire(),
-            partition = 5,
+            partitions = 8,
             wait = WAIT,
             trace = linkedMapOf("traceparent" to "00-cmd-01"),
         )
@@ -183,6 +183,7 @@ class FrozenWireShapesGuardTest {
 
         fun sampleCommittedReceiptMessage(): TopicMessage = CommandMessages.receipt(
             committed = sampleCommittedReceipt(),
+            partition = 3,
             trace = linkedMapOf("traceparent" to "00-rcpt-01"),
             wait = WAIT,
         )
@@ -205,7 +206,7 @@ class FrozenWireShapesGuardTest {
             version = 4,
         )
 
-        fun sampleRejectedReceiptMessage(): TopicMessage = CommandMessages.receipt(sampleRejectedReceipt())
+        fun sampleRejectedReceiptMessage(): TopicMessage = CommandMessages.receipt(sampleRejectedReceipt(), partition = 3)
 
         fun sampleStateEventRecord(): StateEventRecord = StateEventRecord(
             ref = REF,

@@ -79,7 +79,7 @@ class KafkaAutoCreateGuardTest {
     }
 
     @Test
-    fun `exists returns true for existing topics and false for missing topics`(): Unit = runBlocking {
+    fun `partitionCount returns the count of an existing topic and null for a missing one`(): Unit = runBlocking {
         val node = Node(0, "localhost", 9092)
         val present = TopicDescription(
             "wow.shop.commands",
@@ -98,8 +98,8 @@ class KafkaAutoCreateGuardTest {
             }
         }
         val topicAdmin = KafkaTopicAdmin(admin, dispatcher = Dispatchers.Unconfined)
-        topicAdmin.exists("wow.shop.commands").assert().isTrue()
-        topicAdmin.exists("wow.missing.commands").assert().isFalse()
+        topicAdmin.partitionCount("wow.shop.commands").assert().isEqualTo(1)
+        topicAdmin.partitionCount("wow.missing.commands").assert().isNull()
     }
 
     @Test
@@ -207,27 +207,27 @@ class KafkaAutoCreateGuardTest {
     }
 
     @Test
-    fun `transport warnings combine durability and broker auto-create checks and open wires admin exists to producer`():
+    fun `transport warnings combine durability and broker auto-create checks and open wires admin counts to producer`():
         Unit = runBlocking {
         val admin = mockk<KafkaTopicAdmin>(relaxed = true) {
-            coEvery { exists("wow.shop.commands") } returns true
-            coEvery { exists("wow.missing.commands") } returns false
+            coEvery { partitionCount("wow.shop.commands") } returns 1
+            coEvery { partitionCount("wow.missing.commands") } returns null
             coEvery { durability(setOf("wow.shop.commands")) } returns mapOf("wow.shop.commands" to TopicDurability(1, 1))
             coEvery { autoCreateTopicsEnabled() } returns true
         }
-        var existsCheck: (suspend (String) -> Boolean)? = null
+        var countOf: (suspend (String) -> Int?)? = null
         val transport = provider.open(
             config = config("bootstrap-servers" to "localhost:9092", "topics.allow-single-replica" to "true"),
-            producerOf = { _, check ->
-                existsCheck = check
+            producerOf = { _, partitionCount ->
+                countOf = partitionCount
                 mockk(relaxed = true)
             },
             adminOf = { _, _, _ -> admin },
             sourceOf = { _, _, _, _ -> mockk(relaxed = true) },
         )
-        val check = checkNotNull(existsCheck)
-        check("wow.shop.commands").assert().isTrue()
-        check("wow.missing.commands").assert().isFalse()
+        val count = checkNotNull(countOf)
+        count("wow.shop.commands").assert().isEqualTo(1)
+        count("wow.missing.commands").assert().isNull()
 
         val warnings = transport.warnings(setOf("wow.shop.commands"), emptySet(), emptySet())
         warnings.size.assert().isEqualTo(2)

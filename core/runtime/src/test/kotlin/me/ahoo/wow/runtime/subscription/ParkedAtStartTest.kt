@@ -21,7 +21,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
@@ -32,12 +31,11 @@ import me.ahoo.wow.runtime.command.MessageEntries
 import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.source.ORDER
 import me.ahoo.wow.runtime.source.order
-import me.ahoo.wow.runtime.timer.TestClock
 import me.ahoo.wow.spi.ledger.DueCursor
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
-import me.ahoo.wow.spi.ledger.token
+import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.AfterEach
@@ -47,38 +45,13 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
-/** The park states a run of a topic's subscription runtime starts its partitions with, moved entries re-homed. */
+/** The park states a run of a topic's subscription runtime starts its partitions with. */
 class ParkedAtStartTest {
     private val topics = InMemoryTopics(PARTITIONS).also { it.create(TOPIC, PARTITIONS) }
-
-    /** A topic whose partitions grow: a receipts topic, whose receipts its broker places by their keys. */
-    private val source = MessageEntries.receipts(TOPIC, topics, PARTITIONS)
+    private val source = MessageEntries.receipts(TOPIC, topics, PARTITIONS, logPartitions = PARTITIONS)
     private val ledger = InMemoryFailureLedger()
-    private val clock = TestClock()
-    private val listings = AtomicInteger()
-    private val failing = AtomicBoolean()
 
-    /** While set, the next listing waits here after it began, until it is completed. */
-    private val hold = AtomicReference<CompletableDeferred<Unit>?>()
-    private val listing = CompletableDeferred<Unit>()
-    private val counted = object : FailureLedger by ledger {
-        override suspend fun list(
-            subscription: SubscriptionId,
-            after: AggregateRef?,
-            limit: Int,
-            tenantId: String?,
-        ): List<ParkedAggregate> {
-            listings.incrementAndGet()
-            hold.getAndSet(null)?.let {
-                listing.complete(Unit)
-                it.await()
-            }
-            check(!failing.getAndSet(false)) { "the ledger is unavailable" }
-            return ledger.list(subscription, after, limit, tenantId)
-        }
-    }
-
-    /** The run's scope, which owns the listings. */
+    /** The run's scope, which owns the probes. */
     private val run = CoroutineScope(SupervisorJob())
 
     @AfterEach
@@ -87,116 +60,26 @@ class ParkedAtStartTest {
     }
     private val subscription = Subscription(NAME, SubscriptionFilter(ORDER.context, setOf(ORDER.name))) { }
 
-    /** An order whose key maps to [partition] now. */
-    private suspend fun orderIn(partition: Int): AggregateRef = generateSequence(0) { it + 1 }
-        .map { order("o-$it") }.first { source.partitionOf(it) == partition }
+    /** An order whose log partition is [partition]. */
+    private fun orderIn(partition: Int): AggregateRef = generateSequence(0) { it + 1 }
+        .map { order("o-$it") }.first { Partitioner.partitionOf(it, PARTITIONS) == partition }
 
     @Test
-    fun `an entry parked in another partition than its key's is re-homed where the key maps, listed once a run`(): Unit =
+    fun `an entry holds its aggregate back in the partition it parked in, and is never moved to another`(): Unit =
         runBlocking {
-            val moved = orderIn(1)
-            val stays = orderIn(0)
-            ParkedAggregates(
-                ledger
-            ).park(ParkedAggregate.of(SubscriptionId(ORDER.context, NAME), moved, 0, 3, "failed", 0, 7))
-            ParkedAggregates(
-                ledger
-            ).park(ParkedAggregate.of(SubscriptionId(ORDER.context, NAME), stays, 0, 2, "failed", 0, 5))
-            val start = ParkedAtStart(source, counted, run, clock)
-            // The partition it parked in holds it as it finds it there; re-homing is the other partition's start.
+            // The receipt of `misplaced` lies in partition 0 though its log partition is 1: another producer wrote it.
+            val misplaced = orderIn(1)
+            val placed = orderIn(0)
+            val id = SubscriptionId(ORDER.context, NAME)
+            ParkedAggregates(ledger).park(ParkedAggregate.of(id, misplaced, 0, 3, "failed", 0, 7))
+            ParkedAggregates(ledger).park(ParkedAggregate.of(id, placed, 0, 2, "failed", 0, 5))
+            val parked = ledger.parked(id, misplaced)
+            val start = ParkedAtStart(source, ledger, run)
             start.parkedIn(subscription, listOf(0))
-                .ordinals().assert().isEqualTo(mapOf(0 to mapOf(stays to 2L, moved to 3L)))
-            ledger.parked(SubscriptionId(ORDER.context, NAME), moved)!!.partition.assert().isEqualTo(0)
-            start.parkedIn(subscription, listOf(1)).ordinals().assert().isEqualTo(mapOf(1 to mapOf(moved to 3L)))
-            val rehomed = ledger.parked(SubscriptionId(ORDER.context, NAME), moved)!!
-            rehomed.partition.assert().isEqualTo(1)
-            rehomed.skipOnly.assert().isTrue()
-            rehomed.reason.assert().contains("partition 0 from offset 7", "partition 1")
-            rehomed.fromPosition.assert().isNull()
-            // Started again in this run: the entry is in its partition's due listing now; the ledger is not listed again.
-            start.parkedIn(subscription, listOf(1)).ordinals().assert().isEqualTo(mapOf(1 to mapOf(moved to 3L)))
-            listings.get().assert().isEqualTo(1)
+                .ordinals().assert().isEqualTo(mapOf(0 to mapOf(placed to 2L, misplaced to 3L)))
+            start.parkedIn(subscription, listOf(1)).assert().isEmpty()
+            ledger.parked(id, misplaced).assert().isEqualTo(parked)
         }
-
-    @Test
-    fun `an entry resolved after the listing is neither re-homed nor held`(): Unit = runBlocking {
-        val moved = orderIn(1)
-        val entry = ParkedAggregate.of(SubscriptionId(ORDER.context, NAME), moved, 0, 3, "failed", 0, 7)
-        ParkedAggregates(ledger).park(entry)
-        val start = ParkedAtStart(source, counted, run, clock)
-        start.parkedIn(subscription, listOf(0))
-        ParkedAggregates(ledger).resolve(entry.token)
-        start.parkedIn(subscription, listOf(1)).assert().isEmpty()
-        ledger.parked(SubscriptionId(ORDER.context, NAME), moved).assert().isNull()
-    }
-
-    @Test
-    fun `a listing that fails fails the start, and the next start lists again`(): Unit = runBlocking {
-        val moved = orderIn(1)
-        ParkedAggregates(
-            ledger
-        ).park(ParkedAggregate.of(SubscriptionId(ORDER.context, NAME), moved, 0, 3, "failed", 0, 7))
-        val start = ParkedAtStart(source, counted, run, clock)
-        failing.set(true)
-        assertThrows<IllegalStateException> { runBlocking { start.parkedIn(subscription, listOf(1)) } }
-        start.parkedIn(subscription, listOf(1)).ordinals().assert().isEqualTo(mapOf(1 to mapOf(moved to 3L)))
-        listings.get().assert().isEqualTo(2)
-    }
-
-    @Test
-    fun `a start that fails for its own reason while the listing runs leaves the listing to the others`(): Unit =
-        runBlocking {
-            othersAfterAFailedStart(listingFails = false)
-        }
-
-    @Test
-    fun `a start waiting on a listing that fails fails with the listing's own failure, and the next lists again`(): Unit =
-        runBlocking {
-            othersAfterAFailedStart(listingFails = true)
-        }
-
-    /**
-     * Two starts of one run: the first asks for the listing and fails for a reason of its own, as a start whose
-     * `coroutineScope` lost another child does, while the listing is held; then the listing ends, or fails.
-     */
-    private suspend fun othersAfterAFailedStart(listingFails: Boolean) = coroutineScope {
-        val moved = orderIn(1)
-        ParkedAggregates(
-            ledger
-        ).park(ParkedAggregate.of(SubscriptionId(ORDER.context, NAME), moved, 0, 3, "failed", 0, 7))
-        val start = ParkedAtStart(source, counted, run, clock)
-        val release = CompletableDeferred<Unit>()
-        hold.set(release)
-        val first = async { start.parkedIn(subscription, listOf(1)) }
-        listing.await()
-        first.cancel(CancellationException("the first start failed for a reason of its own"))
-        // Runs until it waits on the listing the first one started.
-        val second =
-            async(start = CoroutineStart.UNDISPATCHED) { runCatching { start.parkedIn(subscription, listOf(1)) } }
-        failing.set(listingFails)
-        release.complete(Unit)
-        val outcome = second.await()
-        if (listingFails) {
-            outcome.exceptionOrNull().assert().isInstanceOf(IllegalStateException::class.java)
-            outcome.exceptionOrNull().assert().isNotInstanceOf(CancellationException::class.java)
-            // Taken out: the next start lists again.
-            start.parkedIn(subscription, listOf(1)).ordinals().assert().isEqualTo(mapOf(1 to mapOf(moved to 3L)))
-            listings.get().assert().isEqualTo(2)
-        } else {
-            outcome.getOrThrow().ordinals().assert().isEqualTo(mapOf(1 to mapOf(moved to 3L)))
-            listings.get().assert().isEqualTo(1)
-        }
-    }
-
-    @Test
-    fun `a source whose partitions do not grow lists nothing`(): Unit = runBlocking {
-        val log = InMemoryEventLog(partitions = PARTITIONS)
-        val ref = cart("x")
-        ParkedAggregates(ledger).park(ParkedAggregate.of(SubscriptionId(ORDER.context, NAME), ref, 1, 2, "failed", 0))
-        ParkedAtStart(LogSource(log), counted, run, clock).parkedIn(subscription, listOf(1))
-            .ordinals().assert().isEqualTo(mapOf(1 to mapOf(ref to 2L)))
-        listings.get().assert().isEqualTo(0)
-    }
 
     @Test
     fun `concurrent partition starts coalesce batch probes and isolate single-waiter cancellation`(): Unit =
@@ -233,7 +116,7 @@ class ParkedAtStartTest {
                     return ledger.due(subscription, partitions, now, after, limit)
                 }
             }
-            val start = ParkedAtStart(LogSource(log), gatedLedger, run, clock)
+            val start = ParkedAtStart(LogSource(log), gatedLedger, run)
 
             val first = async { start.parkedIn(subs, listOf(0)) }
             firstStarted.await()
@@ -287,7 +170,7 @@ class ParkedAtStartTest {
                     return ledger.due(subscription, partitions, now, after, limit)
                 }
             }
-            val start = ParkedAtStart(LogSource(log), batchLedger, run, clock)
+            val start = ParkedAtStart(LogSource(log), batchLedger, run)
 
             // Empty collections short-circuit with zero ledger calls.
             start.parkedIn(emptyList(), listOf(0)).assert().isEmpty()
@@ -337,7 +220,7 @@ class ParkedAtStartTest {
                     return emptySet()
                 }
             }
-            val start = ParkedAtStart(LogSource(log), flaky, run, clock)
+            val start = ParkedAtStart(LogSource(log), flaky, run)
             assertThrows<IllegalStateException> {
                 runBlocking { start.parkedIn(subs, listOf(0)) }
             }
@@ -346,7 +229,7 @@ class ParkedAtStartTest {
 
             // Cancelling the run scope completes in-flight and queued probe waiters with CancellationException.
             val localScope = CoroutineScope(SupervisorJob())
-            val cancellableStart = ParkedAtStart(LogSource(log), flaky, localScope, clock)
+            val cancellableStart = ParkedAtStart(LogSource(log), flaky, localScope)
             val gate = CompletableDeferred<Unit>()
             holdProbe.set(gate)
             val inflight = async { runCatching { cancellableStart.parkedIn(subs, listOf(0)) } }
@@ -386,7 +269,7 @@ class ParkedAtStartTest {
                 }
             }
             try {
-                val start = ParkedAtStart(LogSource(log), fatalLedger, fatalScope, clock)
+                val start = ParkedAtStart(LogSource(log), fatalLedger, fatalScope)
                 val first = async(start = CoroutineStart.UNDISPATCHED) {
                     runCatching { start.parkedIn(subs, listOf(0)) }
                 }

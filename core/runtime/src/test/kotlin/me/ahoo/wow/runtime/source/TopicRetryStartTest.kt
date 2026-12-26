@@ -295,7 +295,6 @@ class TopicRetryStartTest : TopicSubscriptionsFixtures() {
         runBlocking {
             var held = PartitionOffsets.of(0, 0)
             val source = object : PartitionedSource by topics {
-                override suspend fun partitionOf(topic: String, key: String): Int = 0
                 override suspend fun offsets(topic: String, partition: Int): PartitionOffsets = held
                 override suspend fun offsets(topic: String, partitions: Collection<Int>) =
                     partitions.associateWith { held }
@@ -303,7 +302,7 @@ class TopicRetryStartTest : TopicSubscriptionsFixtures() {
             val entries = when (read) {
                 Read.STREAM -> TopicEntries(ORDER_TOPIC, source, PARTITIONS)
                 Read.COMMANDS -> MessageEntries.commands(ORDER_TOPIC, source, PARTITIONS)
-                Read.RECEIPTS -> MessageEntries.receipts(ORDER_TOPIC, source, PARTITIONS)
+                Read.RECEIPTS -> MessageEntries.receipts(ORDER_TOPIC, source, PARTITIONS, PARTITIONS)
             }
             val ref = order("o-1")
             val partition = entries.partitionOf(ref) ?: 0

@@ -77,9 +77,9 @@ class EshopStack(
                 listOf(
                     NewTopic("wow.eshop-ordering.commands", partitions, 1),
                     NewTopic("wow.eshop-inventory.commands", partitions, 1),
-                    NewTopic("wow.eshop-basket.receipts", 1, 1),
-                    NewTopic("wow.eshop-ordering.receipts", 1, 1),
-                    NewTopic("wow.eshop-payment.receipts", 1, 1),
+                    NewTopic("wow.eshop-basket.receipts", partitions, 1),
+                    NewTopic("wow.eshop-ordering.receipts", partitions, 1),
+                    NewTopic("wow.eshop-payment.receipts", partitions, 1),
                     NewTopic("wow.eshop-basket.basket.state", partitions, 1),
                     NewTopic("wow.eshop-ordering.order.state", partitions, 1),
                     NewTopic("wow.eshop-inventory.stock.state", partitions, 1),

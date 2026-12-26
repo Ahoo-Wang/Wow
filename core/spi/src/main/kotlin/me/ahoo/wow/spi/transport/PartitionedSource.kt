@@ -226,10 +226,8 @@ class PartitionOffsets @InternalWowApi constructor(val start: Long, val end: Lon
  * store, so a source has no consumer group, commits nothing and keeps no position: each [read] starts where it is
  * told.
  *
- * - [partitions] are the topic's partitions, in order.
- * - [partitionOf] is the partition a message keyed `key` lands in, as the [TopicProducer] of the same broker picks it
- *   for a message sent without a partition: a command receipt. A state event names its partition instead
- *   (`wow-partitions`, [EnvelopeHeaders.PARTITIONS]).
+ * - [partitions] are the topic's partitions, in order. Which one a message is in is its sender's choice
+ *   ([TopicMessage.partition]): a source never works it out from a key.
  * - [offsets] are what a partition holds now: where a subscription that starts from the beginning or from the end
  *   starts, and whether an offset is still retained.
  * - [read] emits [SourceSignal]s of one partition from [ReadPosition] in offset order: [SourceMessage] for records,
@@ -255,8 +253,6 @@ interface PartitionedSource {
     suspend fun incarnation(topic: String): String? = null
 
     suspend fun partitions(topic: String): List<Int>
-
-    suspend fun partitionOf(topic: String, key: String): Int
 
     suspend fun offsets(topic: String, partition: Int): PartitionOffsets
 

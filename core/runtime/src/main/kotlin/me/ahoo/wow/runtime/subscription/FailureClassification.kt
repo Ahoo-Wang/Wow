@@ -72,6 +72,9 @@ internal enum class RuntimePhrase {
     RECEIPTS_TOPIC,
     IS_MISSING_WHILE_THE_BROKER_ANSWERS,
     CREATE_IT_THEN_RETRY,
+    HAS_TOO_FEW_PARTITIONS,
+    WHILE_THE_RECEIPT_GOES_TO_PARTITION,
+    GIVE_IT_AT_LEAST_AS_MANY_AS_THE_LOG_OF_THE_CONTEXT_THAT_READS_IT_THEN_RETRY,
     DOES_NOT_TAKE_WRITES_OF_THIS_NODE_WHILE_THE_BROKER_ANSWERS,
     GRANT_THIS_NODE_WRITE_ON_IT_OR_WAIT_UNTIL_ITS_PARTITIONS_TAKE_WRITES_AGAIN_THEN_RETRY,
     LOST_A_KEY_IT_RESERVED_IN_THE_NAMESPACE,
@@ -93,9 +96,10 @@ internal enum class RuntimePhrase {
  * does: retry once the consumer holds the newer contract, or, for an earlier revision, take a contract whose class
  * carries an upgrade from it, skip the entry or read it with a handler of the whole stream; and a receipt the command intake could not write while the
  * broker answers the node ([UndeliverableReceiptException], #7804), by its receipts topic, whether the node's admin
- * describes it as missing, and what an operator does: create it, or grant the node `Write` on it or wait until its
- * partitions take writes again, then retry. A topic's name the description does not take (longer than a name) is left
- * out. A committed fact's lost key describes itself ([ReservationLostException.describe], #10328).
+ * describes it as missing or of too few partitions for the receipt's, and what an operator does: create it, add
+ * partitions to it, or grant the node `Write` on it or wait until its partitions take writes again, then retry. A
+ * topic's name the description does not take (longer than a name) is left out. A committed fact's lost key describes
+ * itself ([ReservationLostException.describe], #10328).
  */
 internal object RuntimeDescriptions : FailureDescriber {
     override fun describe(failure: Throwable): FailureDescription? = when (failure) {
@@ -129,21 +133,42 @@ internal object RuntimeDescriptions : FailureDescriber {
         is ReservationLostException -> failure.describe()
 
         is UndeliverableReceiptException -> {
-            val (what, then) = if (failure.missing) {
-                RuntimePhrase.IS_MISSING_WHILE_THE_BROKER_ANSWERS to RuntimePhrase.CREATE_IT_THEN_RETRY
-            } else {
-                RuntimePhrase.DOES_NOT_TAKE_WRITES_OF_THIS_NODE_WHILE_THE_BROKER_ANSWERS to
-                    RuntimePhrase.GRANT_THIS_NODE_WRITE_ON_IT_OR_WAIT_UNTIL_ITS_PARTITIONS_TAKE_WRITES_AGAIN_THEN_RETRY
-            }
-            listOfNotNull(
+            val parts = listOfNotNull(
                 FailureDescription.phrase(RuntimePhrase.RECEIPTS_TOPIC),
                 runCatching { FailureDescription.name(failure.topic) }.getOrNull(),
-                FailureDescription.phrase(what),
-                FailureDescription.phrase(then),
-            ).let { FailureDescription.of(*it.toTypedArray()) }
+            ) + undelivered(failure)
+            FailureDescription.of(*parts.toTypedArray())
         }
 
         else -> null
+    }
+
+    /** Why the receipts topic of [failure] did not take the receipt, and what an operator does. */
+    private fun undelivered(failure: UndeliverableReceiptException): List<FailureDescription.Part> {
+        val tooFew = failure.tooFew
+        return when {
+            failure.missing -> listOf(
+                FailureDescription.phrase(RuntimePhrase.IS_MISSING_WHILE_THE_BROKER_ANSWERS),
+                FailureDescription.phrase(RuntimePhrase.CREATE_IT_THEN_RETRY),
+            )
+
+            tooFew != null -> listOf(
+                FailureDescription.phrase(RuntimePhrase.HAS_TOO_FEW_PARTITIONS),
+                FailureDescription.code(tooFew.partitions.toLong()),
+                FailureDescription.phrase(RuntimePhrase.WHILE_THE_RECEIPT_GOES_TO_PARTITION),
+                FailureDescription.code(tooFew.partition.toLong()),
+                FailureDescription.phrase(
+                    RuntimePhrase.GIVE_IT_AT_LEAST_AS_MANY_AS_THE_LOG_OF_THE_CONTEXT_THAT_READS_IT_THEN_RETRY
+                ),
+            )
+
+            else -> listOf(
+                FailureDescription.phrase(RuntimePhrase.DOES_NOT_TAKE_WRITES_OF_THIS_NODE_WHILE_THE_BROKER_ANSWERS),
+                FailureDescription.phrase(
+                    RuntimePhrase.GRANT_THIS_NODE_WRITE_ON_IT_OR_WAIT_UNTIL_ITS_PARTITIONS_TAKE_WRITES_AGAIN_THEN_RETRY
+                ),
+            )
+        }
     }
 
     private fun describe(failure: PeerRevisionException): FailureDescription {

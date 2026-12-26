@@ -14,6 +14,7 @@
 package me.ahoo.wow.runtime.subscription
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.runtime.command.TooFewPartitions
 import me.ahoo.wow.runtime.command.UndeliverableReceiptException
 import me.ahoo.wow.spi.subscription.FailureClass
 import me.ahoo.wow.spi.subscription.FailureDescription
@@ -47,6 +48,20 @@ class UndeliverableReceiptFailureTest {
                 "writes of this node while the broker answers grant this node write on it or wait until its " +
                 "partitions take writes again then retry; caused by ${TransportUnavailableException::class.java.name}",
         )
+        val short = UndeliverableReceiptException(
+            "wow.sales.receipts",
+            "c-1",
+            missing = false,
+            unavailable,
+            TooFewPartitions(partitions = 2, partition = 5),
+        )
+        RuntimeFailures.DEFAULT.classify(short, null).assert().isEqualTo(FailureClass.RECOVERABLE)
+        RuntimeFailures.DEFAULT.reasonOf(short).assert().isEqualTo(
+            "${UndeliverableReceiptException::class.java.name}: receipts topic 'wow.sales.receipts' has too few " +
+                "partitions 2 while the receipt goes to partition 5 give it at least as many as the log of the " +
+                "context that reads it then retry; caused by ${TransportUnavailableException::class.java.name}",
+        )
+        short.message.assert().contains("too few partitions, 2,", "partition 5")
     }
 
     @Test

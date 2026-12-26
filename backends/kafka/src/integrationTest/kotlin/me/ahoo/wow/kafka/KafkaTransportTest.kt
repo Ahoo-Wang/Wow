@@ -74,7 +74,7 @@ class KafkaTransportTest : TopicTransportSpec() {
             mapOf("max.block.ms" to "500", "request.timeout.ms" to "500", "delivery.timeout.ms" to "1000"),
         )
         KafkaTopicProducer.create(options).use { unreachable ->
-            runCatching { unreachable.send("wow.it.unreachable", TopicMessage.of("k", byteArrayOf(1))) }
+            runCatching { unreachable.send("wow.it.unreachable", TopicMessage.of("k", byteArrayOf(1), 0)) }
                 .isFailure.assert().isTrue()
         }
     }
@@ -83,7 +83,7 @@ class KafkaTransportTest : TopicTransportSpec() {
     fun `a bounded read should close its consumer without waiting for the fetch still in flight`(): Unit =
         runBlocking {
             val topic = KafkaFixture.newTopic(1)
-            producer.send(topic, TopicMessage.of("k", byteArrayOf(1)))
+            producer.send(topic, TopicMessage.of("k", byteArrayOf(1), 0))
             // The broker holds a fetch that finds nothing for 2 s: after the record, a read's consumer has sent its
             // next fetch, so a read whose close waited for it would take 2 s at least, and ten of them 20 s.
             val waiting = KafkaOptions(KafkaFixture.options.bootstrapServers, mapOf("fetch.max.wait.ms" to "2000"))
@@ -100,7 +100,7 @@ class KafkaTransportTest : TopicTransportSpec() {
 
     companion object {
         private val admin by lazy { KafkaTopicAdmin.create(KafkaFixture.options) }
-        private val producer by lazy { KafkaTopicProducer.create(KafkaFixture.options) }
+        private val producer by lazy { KafkaTopicProducer.create(KafkaFixture.options, admin::partitionCount) }
         private val source by lazy {
             KafkaPartitionedSource.create(KafkaFixture.options, OffsetGapPolicy.FAIL, admin = admin)
         }

@@ -46,6 +46,7 @@ import me.ahoo.wow.runtime.subscription.ParkedRetryOptions
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CopyOnWriteArrayList
@@ -356,6 +357,7 @@ class CrossContextParkedRetryTest : CommandIntakeFixtures() {
                         causation = Causation("root", "o-gone@1"),
                         executionId = ExecutionId(SALES, "RemovedSaga.onOrderPlaced", goneOrder, 1),
                     ),
+                    Partitioner.partitionOf(goneOrder, PARTITIONS),
                 ),
             )
             eventually { ledger.parked(RECEIPTS_SUBSCRIPTION, goneOrder) != null }

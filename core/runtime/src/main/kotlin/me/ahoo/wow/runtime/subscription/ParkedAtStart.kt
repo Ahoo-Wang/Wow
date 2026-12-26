@@ -17,9 +17,6 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Deferred
-import kotlinx.coroutines.async
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import me.ahoo.wow.api.aggregate.AggregateRef
@@ -30,39 +27,23 @@ import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.tokenInPartition
 import me.ahoo.wow.spi.subscription.SubscriptionId
-import java.time.Clock
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The aggregates a [SubscriptionRuntime]'s subscriptions hold back in the partitions it starts, with the ordinal each is
- * parked from: the ledger's entries of those partitions ([FailureLedger.due] at [ParkedAggregate.NEVER]).
+ * parked from: the ledger's entries of those partitions ([FailureLedger.due] at [ParkedAggregate.NEVER]). An aggregate's
+ * later entries are in the partition it parked in: every record is placed by its log's partitioner, never by the count
+ * of a topic's partitions, so none moves when a topic gains partitions.
  *
- * Of a source whose partitions grow ([EntrySource.partitionsGrow]), also the entries parked in another partition than
- * the one their aggregate's later entries are in now ([EntrySource.partitionOf] of the entry): the topic gained
- * partitions while they were parked, and their records were placed by their key's hash. A record its publisher placed
- * by its log's partition never moves. The owner of the partition the key maps to now holds back their later entries
- * there, and re-homes the entry to it ([rehomed], [ParkedAggregates.repark] from the partition it left), so its due scan,
- * an operator's request and a skip reach the owner that holds them; the entry cannot be retried, only skipped. Those
- * entries are looked for once per subscription in one run of the runtime, a start or a join again after the partitions
- * grew: one paged listing of the subscription's ledger, the first time a partition of it starts, and one
- * [EntrySource.partitionsOf] per page, which reads the records it needs of each partition together, never one entry at
- * a time. A run starts and stops partitions, but the number of partitions its source maps keys to does not change
- * during it, so no entry parked during the run is in another partition than its key's.
- *
- * The run owns each listing: it runs in the run's [scope], whichever start asks first, so a start that fails for a
- * reason of its own cancels only its own wait, and the other starts get the listing or its own failure. A listing that
- * fails is taken out, and the next start lists again.
+ * The run owns each probe of which subscriptions hold any parked entry: it runs in the run's [scope], whichever start
+ * asks first, so a start that fails for a reason of its own cancels only its own wait, and the other starts get the
+ * probe's answer or its own failure.
  */
 internal class ParkedAtStart(
     private val source: EntrySource,
     private val ledger: FailureLedger,
     private val scope: CoroutineScope,
-    private val clock: Clock,
 ) {
     private val entries = ParkedAggregates(ledger)
-
-    /** Per subscription, its entries parked in another partition than its key's now, with that partition. */
-    private val moved = ConcurrentHashMap<SubscriptionId, Deferred<List<Moved>>>()
 
     /**
      * Serializes leader-follower coalescing of concurrent [FailureLedger.parkedSubscriptions] probes across a
@@ -72,8 +53,6 @@ internal class ParkedAtStart(
     private val probeLock = Any()
     private var probeRunning = false
     private var pendingProbe: PendingProbe? = null
-
-    private class Moved(val entry: ParkedAggregate, val now: Int, val member: SubscriptionId? = null)
 
     private class PendingProbe {
         val subscriptions = LinkedHashSet<SubscriptionId>()
@@ -132,9 +111,6 @@ internal class ParkedAtStart(
                         logger.warn { "${subscription.name} can only skip ${entry.ref}: $reason" }
                     }
                 }
-            }
-            if (source.partitionsGrow) {
-                rehomeMoved(subscription, partitionSet, parked)
             }
             if (parked.isNotEmpty()) {
                 result[subscription.id] = parked
@@ -228,75 +204,6 @@ internal class ParkedAtStart(
             pendingProbe.also { pendingProbe = null }
         }
         orphaned?.result?.completeExceptionally(cause)
-    }
-
-    private suspend fun rehomeMoved(
-        subscription: Subscription,
-        partitions: Set<Int>,
-        parked: HashMap<Int, HashMap<AggregateRef, ParkedAggregate>>,
-    ) {
-        movedOf(subscription).filter { it.now in partitions }.forEach { moved ->
-            if (moved.member == null) {
-                val entry = rehomed(checkNotNull(source.topic), moved.entry, moved.now)
-                // A refused repark: resolved, or re-homed by another start, since the listing.
-                if (entries.repark(moved.entry.tokenInPartition, entry).changed) {
-                    logger.warn {
-                        "${subscription.name} re-homes ${entry.ref} to partition ${moved.now}: ${entry.reason}"
-                    }
-                    parked.getOrPut(moved.now) { HashMap() }[entry.ref] = entry
-                }
-            } else {
-                val current = ledger.parked(moved.member, moved.entry.ref)
-                    ?.takeIf { it.partition == moved.entry.partition && it.parkingId == moved.entry.parkingId }
-                if (current != null) {
-                    val entry = rehomed(checkNotNull(source.topic), current, moved.now)
-                        .takenOverBy(subscription.id, clock)
-                    entries.adopt(entry)
-                    entries.resolve(current.tokenInPartition)
-                    logger.warn {
-                        "${subscription.name} re-homes adopted ${entry.ref} to partition ${moved.now}: " +
-                            entry.reason
-                    }
-                    ledger.parked(subscription.id, entry.ref)?.let { standing ->
-                        logDroppedAdoptedState(subscription.name, moved.member.name, current, standing)
-                        parked.getOrPut(moved.now) { HashMap() }[entry.ref] = standing
-                    }
-                }
-            }
-        }
-    }
-
-    /** [subscription]'s moved entries, listed once for this run; a listing that fails is listed again by the next start. */
-    private suspend fun movedOf(subscription: Subscription): List<Moved> {
-        val listing = moved.computeIfAbsent(subscription.id) {
-            scope.async(start = CoroutineStart.LAZY) { listMoved(subscription) }
-        }
-        // Registered before the wait starts the listing: a failed one is always taken out.
-        listing.invokeOnCompletion { failure -> if (failure != null) moved.remove(subscription.id, listing) }
-        return listing.await()
-    }
-
-    private suspend fun listMoved(subscription: Subscription): List<Moved> = buildList {
-        collectMoved(subscription.id, member = null)
-        subscription.memberNames.forEach { member ->
-            val memberId = SubscriptionId(subscription.context, member)
-            collectMoved(memberId, member = memberId)
-        }
-    }
-
-    private suspend fun MutableList<Moved>.collectMoved(id: SubscriptionId, member: SubscriptionId?) {
-        var after: AggregateRef? = null
-        do {
-            val page = ledger.list(id, after)
-            // An entry of another incarnation is not read again: its position names other records.
-            val own = page.filterNot { source.ofAnotherIncarnation(it) }
-            own.zip(source.partitionsOf(own)).forEach { (entry, now) ->
-                if (now != entry.partition) {
-                    add(Moved(entry, now, member))
-                }
-            }
-            after = page.lastOrNull()?.ref
-        } while (page.size == FailureLedger.DEFAULT_PAGE)
     }
 
     private companion object {

@@ -1,8 +1,8 @@
 # The topics the eShop and ops own, created by the operator as Operate › Kafka says for WOW_KAFKA_DDL=validate: every
 # topic with a replication factor of 3 and min.insync.replicas 2, so what it acknowledges survives a broker's loss.
-# A command topic has exactly its context's log partitions (WOW_LOG_PARTITIONS, 64 in deploy/), and a state topic at
-# least as many, or its publishing nodes do not start (#6783); a receipts topic takes any count. The list is the GA
-# end-to-end run's (.github/ga-e2e/backends/kafka-topics.yaml), which starts every service with validate on it.
+# A command topic has exactly its context's log partitions (WOW_LOG_PARTITIONS, 64 in deploy/), and a state topic and a
+# receipts topic at least as many, or the nodes that own it do not start (#6783). The list is the GA end-to-end run's
+# (.github/ga-e2e/backends/kafka-topics.yaml), which starts every service with validate on it.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -32,6 +32,6 @@ spec:
               done
               for topic in wow.eshop-basket.receipts wow.eshop-ordering.receipts wow.eshop-payment.receipts \
                 wow.ops.receipts; do
-                create "$topic" 8
+                create "$topic" 64
               done
               /opt/kafka/bin/kafka-topics.sh --bootstrap-server "$bootstrap" --describe

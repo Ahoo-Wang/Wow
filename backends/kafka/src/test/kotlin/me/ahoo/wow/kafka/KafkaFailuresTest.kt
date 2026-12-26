@@ -88,7 +88,7 @@ class KafkaFailuresTest {
         val producer = MockProducer(false, null, StringSerializer(), ByteArraySerializer())
         val topics = KafkaTopicProducer(producer, Dispatchers.Unconfined)
         return runBlocking {
-            val sent = async { runCatching { topics.send("t", listOf(TopicMessage.of("k", byteArrayOf(1)))) } }
+            val sent = async { runCatching { topics.send("t", listOf(TopicMessage.of("k", byteArrayOf(1), 0))) } }
             while (producer.history().isEmpty()) yield()
             producer.errorNext(failure)
             checkNotNull(sent.await().exceptionOrNull())

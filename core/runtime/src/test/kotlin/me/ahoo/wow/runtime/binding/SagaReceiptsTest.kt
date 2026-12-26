@@ -456,6 +456,7 @@ class SagaReceiptsTest {
                 node.context(SHOP).coordinator,
                 admission = admissionOf(),
             ),
+            partitions = 1,
         )
         val rejected = CommandReceipt.Rejected<Any>(
             "c-1",

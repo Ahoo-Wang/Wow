@@ -252,17 +252,10 @@ class LedgerKeyAcrossContextsTest {
     }
 
     /**
-     * An order whose key the in-memory topic's own hash maps to another partition than its log's (with an even count
-     * the two hashes never agree): the topic sink still sends its records to its partition in the log, as it does every
-     * order's (#6783), so both contexts' subscriptions read the order in one partition, and a source that looked for
-     * its records by the key's hash would look in another.
+     * An order: the topic sink sends its records to its partition in the log, as it does every order's (#6783), so both
+     * contexts' subscriptions read it in one partition.
      */
-    private suspend fun order(): AggregateRef {
-        val ref = (0 until 1_000).asSequence()
-            .map { ORDER.ref(TENANT, UUID.nameUUIDFromBytes("o-$it".toByteArray()).toString()) }
-            .first { Partitioner.partitionOf(it, LOG_PARTITIONS) != topics.partitionOf(ORDERS, it.toString()) }
-        return ref
-    }
+    private fun order(): AggregateRef = ORDER.ref(TENANT, UUID.nameUUIDFromBytes("o-0".toByteArray()).toString())
 
     /** Waits until [subscription]'s parked entries are scanned [times] more times. */
     private suspend fun scannedAgain(subscription: SubscriptionId, times: Int = 3) {

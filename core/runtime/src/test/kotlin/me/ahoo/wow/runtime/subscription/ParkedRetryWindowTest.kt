@@ -183,7 +183,7 @@ class ParkedRetryWindowTest {
 
         val messages = (0 until 200).map { index ->
             val wire = ClusterCodec.wire("shop.cart.Act", Command("c-$index", "r-$index", ref, mapOf("n" to index)))
-            CommandMessages.command(wire, partition)
+            CommandMessages.command(wire, 1)
         }
         topics.send(COMMANDS, messages)
         runtime.start(setOf(0))

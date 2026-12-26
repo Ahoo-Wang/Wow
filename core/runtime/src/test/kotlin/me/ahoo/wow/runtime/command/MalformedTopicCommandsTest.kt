@@ -84,7 +84,7 @@ class MalformedTopicCommandsTest {
     private val newer: CommandWire = ClusterCodec.wire(
         "shop.cart.AddItems",
         command,
-        ReplyTo("sales", "OrderSaga.onOrderPlaced", CART.ref(TENANT, "order-1"), 1),
+        ReplyTo("sales", "OrderSaga.onOrderPlaced", CART.ref(TENANT, "order-1"), 1, partition = 0),
     ).let { it.copyWith(body = ClusterCodec.mapper.readTree("""{"items":["apple"],"giftNote":"for you"}""")) }
 
     private val violation = Violation.of("giftNote", "unknown-property", "Not a property of its type.")

@@ -28,6 +28,7 @@ import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.transport.EnvelopeCodec
+import me.ahoo.wow.spi.transport.EnvelopeHeaders
 import me.ahoo.wow.spi.transport.TopicMessage
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -141,8 +142,9 @@ class TopicPlacementTest : TopicSubscriptionsFixtures() {
             val (unplaced, other) = generateSequence(0) { it + 1 }.map { "h-$it" }
                 .filter { Partitioner.partitionOf(order(it), LOG) == 0 }.take(2).toList()
             // A state event as Wow writes it, but with no `wow-partitions`: no placement this version reads.
-            val record = EnvelopeCodec.message(orderRecord(unplaced, 1))
-            topics.send(topic, TopicMessage.of(record.key, record.value, record.headers, 0))
+            val record = EnvelopeCodec.placed(orderRecord(unplaced, 1), LOG)
+            val headers = record.headers - EnvelopeHeaders.PARTITIONS
+            topics.send(topic, TopicMessage.of(record.key, record.value, 0, headers))
             topics.publish(orderRecord(other, 1), topic = topic)
 
             eventually { handled.versionsOf(other) == listOf(1) }
@@ -164,7 +166,7 @@ class TopicPlacementTest : TopicSubscriptionsFixtures() {
             val wrong = (Partitioner.partitionOf(order(misplaced), LOG) + 1) % LOG
             repeat(2) { version ->
                 val record = EnvelopeCodec.placed(orderRecord(misplaced, version + 1), LOG)
-                topics.send(topic, TopicMessage.of(record.key, record.value, record.headers, wrong))
+                topics.send(topic, TopicMessage.of(record.key, record.value, wrong, record.headers))
             }
             eventually { handled.versionsOf(misplaced) == listOf(1, 2) }
             placementWarnings(topic).assert().hasSize(1)
@@ -173,26 +175,13 @@ class TopicPlacementTest : TopicSubscriptionsFixtures() {
         }
 
     @Test
-    fun `a parked entry's later records should be where it was read, its offset held there or not`(): Unit =
+    fun `an operator's action on an aggregate not parked should answer not parked, on whichever node`(): Unit =
         runBlocking {
-            // A topic created again: the partition the entry was read from holds nothing at its offset, nor after it.
-            val topic = "wow.sales.recreated.state"
-            topics.create(topic, LOG)
-            // Parked where its key does not map: the broker's hash of its key places nothing on a state topic.
-            val ref = order("r-1")
-            val read = 1 - topics.partitionOf(topic, ref.toString())
-            val parked = ParkedAggregate.of(BOARD_ID, ref, read, 1, "failed", 0, fromPosition = 7)
-            TopicEntries(topic, topics, LOG).partitionOf(parked).assert().isEqualTo(read)
-        }
-
-    @Test
-    fun `an operator's action on an aggregate not parked should answer not parked, whatever its key's hash`(): Unit =
-        runBlocking {
-            // On a state topic the broker's hash of the key places nothing: asked of a node not owning that partition.
+            // Only its records say where a state topic holds an aggregate: asked of a node not owning that partition.
             val topic = "wow.sales.unparked.state"
             topics.create(topic, LOG)
             val ref = order("n-1")
-            val hashed = topics.partitionOf(topic, ref.toString())
+            val hashed = Partitioner.partitionOf(ref, LOG)
             val other = "node-2"
             val here = generateSequence(1) { it + 1 }.map { "node-a$it" }.first {
                 Hrw.owner(hashed, listOf(it, other), LOG) == other && Hrw.owner(1 - hashed, listOf(it, other), LOG) == it

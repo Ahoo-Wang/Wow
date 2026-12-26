@@ -359,25 +359,28 @@ class SubscriptionParkingTest {
         }
 
     @Test
-    fun `a skip of an entry re-homed to another partition resolves nothing, and keeps the aggregate held`(): Unit =
+    fun `a skip of an entry moved to another partition resolves nothing in the old partition, and keeps the aggregate held`(): Unit =
         runBlocking {
-            // #5481: the worker skips in its own partition; the re-homed entry is the other partition's owner's.
+            // #5481: the worker skips in its own partition; an entry moved to another partition is not resolved by it.
             val runtime = runtime()
             parkX(runtime)
             val parked = ledger.parked(SubscriptionId("shop", "parking"), cart("x"))!!
-            val rehomed = parked.copyWith(
-                partition = (parked.partition + 1) % all.size,
-                reason = "the topic gained partitions",
+            val other = (parked.partition + 1) % all.size
+            // Stop the destination partition so this runtime owns only the old partition, not the moved one.
+            runtime.stopPartition(other)
+            val moved = parked.copyWith(
+                partition = other,
+                reason = "moved to another partition",
                 fromPosition = null,
                 skipOnly = true,
             )
             ParkedAggregates(ledger).repark(
                 checkNotNull(ledger.parked(parked.subscription, parked.ref)).token,
-                rehomed,
+                moved,
             ).changed.assert().isTrue()
             runtime.skip("parking", cart("x")).assert().isFalse()
             ledger.parked(SubscriptionId("shop", "parking"), cart("x"))!!.copyWith(revision = 0).assert()
-                .isEqualTo(rehomed.copyWith(revision = 0))
+                .isEqualTo(moved.copyWith(revision = 0))
             appender.append("x")
             eventually { checkpointsReachEnd() }
             handled.versionsOf("x").assert().isEqualTo(listOf(1))

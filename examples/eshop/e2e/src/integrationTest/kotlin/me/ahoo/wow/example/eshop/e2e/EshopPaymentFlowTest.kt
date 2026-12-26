@@ -85,8 +85,8 @@ class EshopPaymentFlowTest {
                 listOf(
                     NewTopic("wow.eshop-ordering.commands", PARTITIONS, 1),
                     NewTopic("wow.eshop-inventory.commands", PARTITIONS, 1),
-                    NewTopic("wow.eshop-ordering.receipts", 1, 1),
-                    NewTopic("wow.eshop-payment.receipts", 1, 1),
+                    NewTopic("wow.eshop-ordering.receipts", PARTITIONS, 1),
+                    NewTopic("wow.eshop-payment.receipts", PARTITIONS, 1),
                     NewTopic("wow.eshop-ordering.order.state", PARTITIONS, 1),
                     NewTopic("wow.eshop-inventory.stock.state", PARTITIONS, 1),
                     NewTopic("wow.eshop-payment.payment.state", PARTITIONS, 1),

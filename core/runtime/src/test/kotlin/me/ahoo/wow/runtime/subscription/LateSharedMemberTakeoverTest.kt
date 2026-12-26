@@ -343,7 +343,7 @@ class LateSharedMemberTakeoverTest {
             // The member's node parked it by a clock ahead of this one's.
             val member = parking(onCId, ref, failedAt = clock.millis() + 50)
             park(member)
-            val former = FormerMemberEntries({ group }, LogSource(log), watched, clock)
+            val former = FormerMemberEntries({ group }, watched, clock)
             beforeMemberResolve.set { error("The ledger is unavailable.") }
             runCatching { former.adopt(shared(), listOf(0)) { null } }.exceptionOrNull()
                 .assert().isInstanceOf(IllegalStateException::class.java)
@@ -493,7 +493,7 @@ class LateSharedMemberTakeoverTest {
         val refs = (1..FailureLedger.DEFAULT_PAGE + 1).map { orderType.ref("t-1", "p-$it") }
         refs.forEach { park(parking(onCId, it)) }
 
-        val adopted = FormerMemberEntries({ group }, LogSource(log), ledger, clock).adopt(shared(), listOf(0))
+        val adopted = FormerMemberEntries({ group }, ledger, clock).adopt(shared(), listOf(0))
 
         adopted.assert().isEqualTo(mapOf(ON_C to refs.size))
         refs.filter { ledger.parked(sharedId, it) == null }.assert().isEmpty()
@@ -505,7 +505,7 @@ class LateSharedMemberTakeoverTest {
         park(parking(onCId, orderType.ref("t-1", "o-1")))
         refusingMemberReads.set(true)
 
-        FormerMemberEntries({ group }, LogSource(log), watched, clock).adopt(shared(), emptyList()).assert().isEmpty()
+        FormerMemberEntries({ group }, watched, clock).adopt(shared(), emptyList()).assert().isEmpty()
         ledger.list(sharedId).assert().isEmpty()
     }
 
@@ -525,7 +525,7 @@ class LateSharedMemberTakeoverTest {
         }
 
         val thrown = runCatching {
-            FormerMemberEntries({ group }, LogSource(log), stopping, clock).adopt(shared(), listOf(0)) { null }
+            FormerMemberEntries({ group }, stopping, clock).adopt(shared(), listOf(0)) { null }
         }
 
         thrown.exceptionOrNull().assert().isInstanceOf(CancellationException::class.java)
@@ -562,7 +562,7 @@ class LateSharedMemberTakeoverTest {
         val merged = CompletableDeferred<Unit>()
         beforeSharedResolve.set {
             park(parking(onCId, refs[1], fromVersion = 1, failedAt = sameTime))
-            FormerMemberEntries({ group }, LogSource(log), ledger, clock).adopt(shared(), listOf(0))
+            FormerMemberEntries({ group }, ledger, clock).adopt(shared(), listOf(0))
             merged.complete(Unit)
         }
 
@@ -653,7 +653,7 @@ class LateSharedMemberTakeoverTest {
             ),
         )
 
-        val adopted = FormerMemberEntries({ group }, LogSource(log), ledger, clock).adopt(shared(), listOf(0))
+        val adopted = FormerMemberEntries({ group }, ledger, clock).adopt(shared(), listOf(0))
 
         adopted.assert().isEqualTo(mapOf(ON_C to 1))
         ledger.parked(onCId, refs[1]).assert().isNull()
@@ -683,7 +683,7 @@ class LateSharedMemberTakeoverTest {
                     retrySpec = customSpec,
                 ),
             )
-            FormerMemberEntries({ group }, LogSource(log), ledger, clock).adopt(shared(), listOf(0))
+            FormerMemberEntries({ group }, ledger, clock).adopt(shared(), listOf(0))
             val standing = ledger.parked(sharedId, refs[1])!!
             standing.fromVersion.assert().isEqualTo(1)
             standing.request.assert().isEqualTo(LedgerRequest.RETRY)
@@ -699,7 +699,7 @@ class LateSharedMemberTakeoverTest {
                     nextAttemptAt = until,
                 ),
             )
-            FormerMemberEntries({ group }, LogSource(log), ledger, clock).adopt(shared(), listOf(0))
+            FormerMemberEntries({ group }, ledger, clock).adopt(shared(), listOf(0))
             val withUnknown = ledger.parked(sharedId, refs[2])!!
             withUnknown.request.assert().isNull()
             withUnknown.unknownRequest.assert().isEqualTo("later-op")
@@ -726,7 +726,7 @@ class LateSharedMemberTakeoverTest {
             )
             park(conflicting)
 
-            FormerMemberEntries({ group }, LogSource(log), ledger, clock).adopt(shared(), listOf(0))
+            FormerMemberEntries({ group }, ledger, clock).adopt(shared(), listOf(0))
             val standing = ledger.parked(sharedId, refs[1])!!
             standing.request.assert().isEqualTo(LedgerRequest.RETRY)
             standing.recoverable.assert().isEqualTo(Recoverable.RECOVERABLE)

@@ -23,7 +23,7 @@ import me.ahoo.wow.spi.transport.TopicProducer
 
 /**
  * A [Sink] that publishes state events to [topic] through a [TopicProducer]: each record in its envelope
- * ([EnvelopeCodec.message]), keyed by its aggregate ref, with the `wow-format`, `wow-kind` and `wow-type` headers.
+ * ([EnvelopeCodec.placed]), keyed by its aggregate ref, with the `wow-format`, `wow-kind` and `wow-type` headers.
  * [write] returns once the broker acknowledged every record ([TopicProducer.send]).
  *
  * Each record goes to the partition the context's log gives its aggregate ([Partitioner.partitionOf] over the log's

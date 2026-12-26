@@ -31,7 +31,7 @@
 
 - **Topics & partition invariants:**
   - Command topic: `wow.<context>.commands` — **must have exact partition count equal to `wow.log.partitions`**, fixed for the cluster's lifetime.
-  - Receipts topic: `wow.<context>.receipts`.
+  - Receipts topic: `wow.<context>.receipts` — at least the log's partition count; a node whose sagas send commands to another context refuses to start with fewer, whatever `wow.kafka.ddl` says.
   - Published state stream: `wow.<context>.<aggregate>.state` — partition count must be a power of two dividing `4096` (and at least the log's partition count).
   - Ops topics (when Ops service runs): `wow.ops.commands`, `wow.ops.receipts` (`ops.parked` and `ops.topology` do not publish state topics).
 - **DDL & isolation:** Under `wow.kafka.ddl: validate`, create command, receipts, and published state topics beforehand with exact partition counts and at least replication factor 3 and `min.insync.replicas=2` (and grant `DESCRIBE_CONFIGS` on all three so startup verifies durability). Never share topic names with a 9.x deployment on the same broker — isolate with `wow.kafka.topics.prefix` (non-Wow envelopes stop topic subscriptions).
@@ -39,7 +39,7 @@
   - `wow.subscription.offset.gaps > 0`: broker retention evicted unread offsets; increase topic retention and verify `wow.kafka.offset-gap` policy. `wow.subscription.trimmed.starts > 0` is no gap: a new reader started at the first record retained, and re-checks after waiting to catch up so it needs no `offset-gap: earliest` (only a restart or hand-over while waiting under short retention still sees the saved checkpoint and stops at a gap, which needs `earliest` and a restart). On a `*.commands` or `*.receipts` topic, look for what the senders still wait for: the deleted commands never ran, the deleted receipts never arrived.
   - `wow.subscription.undecodable.messages > 0`: consumer lacks the writer's event/api version or format; upgrade consumer api module.
   - Node stuck not ready on `topics` health: topic consumer is still joining its lease group; check broker health/ACLs (or set `wow.health.topics.required: false` only if topic readiness should degrade instead of blocking readiness).
-  - Commands parked in `wow.commands`: check log reason — missing receipts topic or missing Kafka `Write` ACL on receipts topic; fix topic/ACL before retrying.
+  - Commands parked in `wow.commands`: check log reason — missing receipts topic, too few partitions in it, or missing Kafka `Write` ACL on it; fix topic/ACL before retrying.
 
 ## ClickHouse (`wow-clickhouse`)
 

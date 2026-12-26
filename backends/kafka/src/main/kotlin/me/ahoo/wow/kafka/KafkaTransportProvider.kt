@@ -88,7 +88,7 @@ class KafkaTransportProvider : TransportProvider {
 
     internal fun open(
         config: TransportConfig,
-        producerOf: (KafkaOptions, suspend (String) -> Boolean) -> KafkaTopicProducer,
+        producerOf: (KafkaOptions, suspend (String) -> Int?) -> KafkaTopicProducer,
         adminOf: (KafkaOptions, Short?, Map<String, String>) -> KafkaTopicAdmin,
         sourceOf: (KafkaOptions, OffsetGapPolicy, Observer, KafkaTopicAdmin) -> KafkaPartitionedSource,
     ): TopicTransport {
@@ -98,7 +98,7 @@ class KafkaTransportProvider : TransportProvider {
         val durability = durability(config)
         val admin = built(config, options) { adminOf(options, replicationFactor, creationConfigs) }
         val producer = Closing.onFailure(listOf(admin)) {
-            built(config, options) { producerOf(options, admin::exists) }
+            built(config, options) { producerOf(options, admin::partitionCount) }
         }
         val source = Closing.onFailure(listOf(admin, producer)) {
             sourceOf(options, config.settings.option(OFFSET_GAP), config.observer, admin)

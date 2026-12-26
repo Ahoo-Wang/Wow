@@ -62,8 +62,9 @@ enum class EnvelopeKind {
  *   reads it as it is.
  * - [transport] is the delivery metadata: the wait context and the trace, never a fact.
  *
- * The Kafka key is not in the envelope: it is the aggregate ref (`context.aggregate/tenant/id`), so the messages of an
- * aggregate keep their order in one partition. The headers repeat [format], [kind] and [type] ([EnvelopeHeaders]),
+ * The Kafka key is not in the envelope: it is the aggregate ref (`context.aggregate/tenant/id`). Nor is the partition,
+ * which the sender names ([TopicMessage.partition]) and no broker picks from the key, so the messages of an aggregate
+ * keep their order in one partition. The headers repeat [format], [kind] and [type] ([EnvelopeHeaders]),
  * so a reader filters without parsing the value.
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.

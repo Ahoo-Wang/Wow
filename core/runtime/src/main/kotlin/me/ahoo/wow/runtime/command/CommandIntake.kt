@@ -124,9 +124,9 @@ import kotlin.time.Duration.Companion.seconds
  *    The wait of the command it parked, and of each command held behind it, ends FAILED parked ([parked], [held]).
  *    A receipt the broker does not acknowledge is told apart by whether the broker answers the node ([IntakeReceipts]):
  *    when it does not, the node's transport is out, and the partition pauses until it is back, parking nothing; when
- *    it does, the receipts topic the record names is missing, refuses the node's writes or has a partition that takes
- *    none, which only the commands that reply there meet: that command is retried, then parked as above, with a reason
- *    naming the topic ([UndeliverableReceiptException], #7804), counted toward no pause, so the partition's other
+ *    it does, the receipts topic the record names is missing, has too few partitions for the one it names, refuses the
+ *    node's writes or has a partition that takes none, which only the commands that reply there meet: that command is
+ *    retried, then parked as above, with a reason naming the topic ([UndeliverableReceiptException], #7804), counted toward no pause, so the partition's other
  *    aggregates go on however many fail so. Its retry, by an operator or the ledger's automatic ones, once the topic
  *    takes the receipt, handles the command again: a rejection is decided again, on the state its aggregate's later
  *    commands of the topic were held from unless a commit reached it another way (then it may commit, and sends a

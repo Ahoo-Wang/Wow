@@ -422,7 +422,6 @@ public final class me/ahoo/wow/kernel/memory/InMemoryTopics : me/ahoo/wow/spi/tr
 	public final fun grow (Ljava/lang/String;I)V
 	public final fun messages (Ljava/lang/String;)Ljava/util/List;
 	public fun offsets (Ljava/lang/String;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public fun partitionOf (Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun partitions (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun partitions (Ljava/util/Set;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun read (Ljava/lang/String;ILme/ahoo/wow/spi/transport/ReadPosition;Ljava/lang/Long;)Lkotlinx/coroutines/flow/Flow;

@@ -179,6 +179,7 @@ class UnknownStatusCompatibilityTest : ClusterTestCase() {
                     "OrderSaga.onPlaced",
                     AggregateType("sales", "order").ref("t1", "o"),
                     1,
+                    partition = 0,
                     committed = true,
                 ),
             )

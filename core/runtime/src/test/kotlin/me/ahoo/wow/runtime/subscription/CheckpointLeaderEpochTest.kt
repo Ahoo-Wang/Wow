@@ -337,7 +337,7 @@ class CheckpointLeaderEpochTest {
             "shop.order.Place",
             Command("cmd-9", "req-cmd", ref, mapOf("note" to "hi")),
         )
-        val cmdProduced = CommandMessages.command(wire, 0)
+        val cmdProduced = CommandMessages.command(wire, 1)
         val cmdMsg = SourceMessage.of(
             offset = 0L,
             key = ref.toString(),
@@ -374,7 +374,6 @@ class CheckpointLeaderEpochTest {
 
     private fun singleBatchSource(messages: List<SourceMessage>): PartitionedSource = object : PartitionedSource {
         override suspend fun partitions(topic: String): List<Int> = listOf(0)
-        override suspend fun partitionOf(topic: String, key: String): Int = 0
         override suspend fun offsets(topic: String, partition: Int): PartitionOffsets =
             PartitionOffsets.of(0L, messages.size.toLong())
 

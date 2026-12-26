@@ -182,7 +182,7 @@ class ViewStoreKafkaTest {
             causation = Causation(correlationId = commit.id, causationId = UUID.randomUUID().toString()),
             operator = Operator.of(ALICE_ID, Caller.DEFAULT_TENANT),
         )
-        return Derived(command, ReplyTo(OTHER_CONTEXT, SAGA, commit, 1))
+        return Derived(command, ReplyTo(OTHER_CONTEXT, SAGA, commit, 1, partition = 0))
     }
 
     /**
@@ -211,7 +211,7 @@ class ViewStoreKafkaTest {
         val wire = ClusterCodec.wire(
             "${view.type}.ShareView",
             command,
-            ReplyTo(OTHER_CONTEXT, "relay", view, 1),
+            ReplyTo(OTHER_CONTEXT, "relay", view, 1, partition = 0),
             actingTenant = Caller.DEFAULT_TENANT,
             relayed = true,
         )

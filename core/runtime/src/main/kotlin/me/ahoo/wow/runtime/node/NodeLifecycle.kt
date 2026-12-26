@@ -169,7 +169,7 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
             assembly.unmodelled.refresh()
             topics?.let {
                 NodeTopics.prepare(node, it, topicRequirements)
-                NodeTopics.checkPublished(topicRequirements, it)
+                NodeTopics.checkPlaced(topicRequirements, it)
             }
             watchDecisions()
             val running = runningIntakes()

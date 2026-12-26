@@ -99,9 +99,9 @@ internal class ParkedRetries(
 
     /**
      * Reads [subscriptions]' entries due in [partitions] and, in [scope], runs those due here: each one whose worker
-     * [workersOf] finds where the source's later entries of it are ([EntrySource.partitionsOf]), which a topic that
-     * gained partitions since may not move, asked once for the entries of a page that run and once for those to tell
-     * their workers of, paused ones included; schedules the others. An entry's retry spec is its subscription's
+     * [workersOf] finds in the partition it is parked in, where its aggregate's later entries are, asked once for the
+     * entries of a page that run and once for those to tell their workers of, paused ones included; schedules the
+     * others. An entry's retry spec is its subscription's
      * ([ParkedRetryOptions.specOf]), and its notices are of its subscription's context.
      */
     suspend fun scan(

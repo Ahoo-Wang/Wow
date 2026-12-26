@@ -70,9 +70,9 @@ class KafkaStateEventTest {
     @Test
     fun `an aggregate's state events should be read back in order from one partition, numbers exact`(): Unit =
         runBlocking {
-            val topic = KafkaFixture.newTopic(3)
+            val topic = KafkaFixture.newTopic(4)
             val records = (1..3).map { record("o-1", it) } + record("o-2", 1)
-            producer.send(topic, records.map(EnvelopeCodec::message))
+            producer.send(topic, records.map { EnvelopeCodec.placed(it, 4) })
             val read = readAll(topic)
             read.size.assert().isEqualTo(4)
             val ofO1 = read.filter { it.second.key == "shop.order/t/o-1" }
@@ -85,7 +85,8 @@ class KafkaStateEventTest {
                 mapOf(
                     EnvelopeHeaders.FORMAT to "1",
                     EnvelopeHeaders.KIND to "state-event",
-                    EnvelopeHeaders.TYPE to "shop.order"
+                    EnvelopeHeaders.TYPE to "shop.order",
+                    EnvelopeHeaders.PARTITIONS to "4",
                 ),
             )
         }
@@ -95,8 +96,8 @@ class KafkaStateEventTest {
         val topic = KafkaFixture.newTopic(1)
         val record = record("o-3", 1)
         // At least once (decision D45): a retry after a lost acknowledgement writes the record again.
-        producer.send(topic, EnvelopeCodec.message(record))
-        producer.send(topic, EnvelopeCodec.message(record))
+        producer.send(topic, EnvelopeCodec.placed(record, 1))
+        producer.send(topic, EnvelopeCodec.placed(record, 1))
         val ids = readAll(topic).map { EnvelopeCodec.stateEventOf(it.second.value).id }
         ids.assert().containsExactly("shop.order/t/o-3@1", "shop.order/t/o-3@1")
         ids.distinct().assert().containsExactly(record.id)

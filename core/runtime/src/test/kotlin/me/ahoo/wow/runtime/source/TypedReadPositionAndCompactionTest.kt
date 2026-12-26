@@ -263,11 +263,11 @@ class TypedReadPositionAndCompactionTest {
         val ref = ITEM.ref("t", "i-1")
         val cmd1 = CommandMessages.command(
             ClusterCodec.wire("stock.item.Reserve", Command("c-1", "r-1", ref, Reserve(1))),
-            0
+            1
         )
         val cmd2 = CommandMessages.command(
             ClusterCodec.wire("stock.item.Reserve", Command("c-2", "r-2", ref, Reserve(2))),
-            0
+            1
         )
         topics.send(CMD_TOPIC, listOf(cmd1, cmd2))
 
@@ -308,7 +308,7 @@ class TypedReadPositionAndCompactionTest {
             val subId = SubscriptionId("stock", "intake")
             val parked = ParkedAggregate(subId, ref, 0, 1, "boom", 1L, fromPosition = 0L)
             val otherCmd = ClusterCodec.wire("stock.item.Reserve", Command("c-other", "r-o", otherRef, Reserve(1)))
-            topics.send(CMD_TOPIC, CommandMessages.command(otherCmd, 0))
+            topics.send(CMD_TOPIC, CommandMessages.command(otherCmd, 1))
 
             val gapSource = object : PartitionedSource by topics {
                 override fun read(topic: String, partition: Int, from: ReadPosition, until: Long?): Flow<SourceSignal> =
@@ -341,7 +341,7 @@ class TypedReadPositionAndCompactionTest {
                             0L,
                             ref.toString(),
                             emptyMap(),
-                            CommandMessages.command(ownCmd, 0).value,
+                            CommandMessages.command(ownCmd, 1).value,
                             leaderEpoch = 0,
                         )
                         emit(msg)
@@ -455,8 +455,8 @@ class TypedReadPositionAndCompactionTest {
             val ref = ITEM.ref("t", "x-1")
             val c1Wire = ClusterCodec.wire("stock.item.Reserve", Command("c-1", "r-1", ref, Reserve(1)))
             val c2Wire = ClusterCodec.wire("stock.item.Reserve", Command("c-2", "r-2", ref, Reserve(2)))
-            val c1 = CommandMessages.command(c1Wire, 0)
-            val c2 = CommandMessages.command(c2Wire, 0)
+            val c1 = CommandMessages.command(c1Wire, 1)
+            val c2 = CommandMessages.command(c2Wire, 1)
             val source = object : PartitionedSource by topics {
                 override suspend fun incarnation(topic: String): String = "inc-1"
 

@@ -140,8 +140,8 @@ class UnbuildableTopicRecordsTest : CommandIntakeFixtures() {
             val node = stockNode().also { it.start() }
             val ref = ITEM.ref(TENANT, "i-receipt")
             val partition = Partitioner.partitionOf(ref, PARTITIONS)
-            val receipt = CommandMessages.receipt(rejectionOf(ORDER.ref(TENANT, "o-receipt"), "c-receipt"))
-            topics.send(COMMANDS, TopicMessage.of(ref.toString(), receipt.value, receipt.headers, partition))
+            val receipt = CommandMessages.receipt(rejectionOf(ORDER.ref(TENANT, "o-receipt"), "c-receipt"), 0)
+            topics.send(COMMANDS, TopicMessage.of(ref.toString(), receipt.value, partition, receipt.headers))
             val other = reserve("c-other-receipt", 1, item = itemIn(partition, except = ref))
             val ledger = stockBackends.backends(STOCK).ledger
             eventually { ledger.parked(INTAKE, ref) != null }
@@ -159,14 +159,14 @@ class UnbuildableTopicRecordsTest : CommandIntakeFixtures() {
         runBlocking {
             salesNode().also { it.start() }
             val order = ORDER.ref(TENANT, "o-blank")
-            val blank = CommandMessages.receipt(rejectionOf(order, "c-blank")).let { message ->
+            val blank = CommandMessages.receipt(rejectionOf(order, "c-blank"), 0).let { message ->
                 val tree = ClusterCodec.mapper.readTree(message.value) as ObjectNode
                 (tree["payload"] as ObjectNode).put("commandType", "")
-                TopicMessage.of(message.key, ClusterCodec.mapper.writeValueAsBytes(tree), message.headers, 0)
+                TopicMessage.of(message.key, ClusterCodec.mapper.writeValueAsBytes(tree), 0, message.headers)
             }
             topics.send(RECEIPTS, blank)
-            val next = CommandMessages.receipt(rejectionOf(ORDER.ref(TENANT, "o-next"), "c-next"))
-            topics.send(RECEIPTS, TopicMessage.of(next.key, next.value, next.headers, 0))
+            val next = CommandMessages.receipt(rejectionOf(ORDER.ref(TENANT, "o-next"), "c-next"), 0)
+            topics.send(RECEIPTS, TopicMessage.of(next.key, next.value, 0, next.headers))
             val ledger = salesBackends.backends(SALES).ledger
             val receipts = SubscriptionId(SALES, Receipts.nameOf(SALES))
             eventually { ledger.parked(receipts, order) != null }
@@ -184,7 +184,7 @@ class UnbuildableTopicRecordsTest : CommandIntakeFixtures() {
         ref = ITEM.ref(TENANT, order.id),
         error = ErrorInfo("stock.insufficient", "None left."),
         causation = Causation(commandId, commandId),
-        executionId = ReplyTo(SALES, "OrderSaga.onOrderPlaced", order, 1).executionId(),
+        executionId = ReplyTo(SALES, "OrderSaga.onOrderPlaced", order, 1, partition = 0).executionId(),
     )
 
     /** A `stock.item.Reserve` record of [ref], keyed by it, whose command's `type` a producer wrote blank. */
@@ -195,12 +195,12 @@ class UnbuildableTopicRecordsTest : CommandIntakeFixtures() {
         wait: WaitContext? = null,
     ): TopicMessage {
         val command = Command("c-${ref.id}", "r-c-${ref.id}", ref, Reserve(1))
-        val replyTo = ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-${ref.id}"), 1)
+        val replyTo = ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-${ref.id}"), 1, partition = 0)
         val wire = ClusterCodec.wire("stock.item.Reserve", command, replyTo)
-        val message = CommandMessages.command(wire, partition, wait)
+        val message = CommandMessages.command(wire, PARTITIONS, wait)
         val tree = ClusterCodec.mapper.readTree(message.value) as ObjectNode
         (tree["payload"] as ObjectNode).put("type", "")
-        return TopicMessage.of(key, ClusterCodec.mapper.writeValueAsBytes(tree), message.headers, partition)
+        return TopicMessage.of(key, ClusterCodec.mapper.writeValueAsBytes(tree), partition, message.headers)
     }
 
     /** An item of another id than [except] whose commands are in [partition]. */

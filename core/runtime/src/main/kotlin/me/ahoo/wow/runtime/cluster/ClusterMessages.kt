@@ -360,6 +360,11 @@ class CommandWire private constructor(
  * commit [ref]@[version] derived it, the [executionId] the saga's `@OnRejected` handler gets. The design's
  * `{context, subscription}` carries the commit too, so the receipt names the execution exactly.
  *
+ * [partition] is the one of the receipts topic the receipt goes to, which the target writes it to as it is: the partition
+ * the sender's own log gives [ref], so a saga aggregate's receipts keep their order, and their place when the receipts
+ * topic gains partitions. Only the sender knows its log's partition count, so the reply names it; one that does not, or
+ * names a negative one, is refused where the reply is read, as below, never taken for partition 0.
+ *
  * [committed] asks for the success receipt too: the saga has an `@OnCommitted` handler of the command, so the target
  * sends the receipt of its commit there as well; defaults to `false` when omitted.
  *
@@ -375,11 +380,13 @@ class ReplyTo(
     val subscription: String,
     val ref: AggregateRef,
     val version: Int,
+    val partition: Int,
     val committed: Boolean = false,
 ) {
     init {
         require(context.isNotBlank()) { "A reply names its context." }
         require(subscription.isNotBlank()) { "A reply names its subscription." }
+        require(partition >= 0) { "A reply's partition is never negative: $partition." }
     }
 
     // Its execution's own rules, not restated: a field written nowhere, and read by neither equals nor the JSON.
@@ -395,8 +402,9 @@ class ReplyTo(
         subscription: String = this.subscription,
         ref: AggregateRef = this.ref,
         version: Int = this.version,
+        partition: Int = this.partition,
         committed: Boolean = this.committed,
-    ): ReplyTo = ReplyTo(context, subscription, ref, version, committed)
+    ): ReplyTo = ReplyTo(context, subscription, ref, version, partition, committed)
 
     @InternalWowApi
     companion object {
@@ -408,12 +416,16 @@ class ReplyTo(
             subscription: String,
             ref: AggregateRef,
             version: Int,
+            partition: Int,
             committed: Boolean = false
-        ): ReplyTo = ReplyTo(context, subscription, ref, version, committed)
+        ): ReplyTo = ReplyTo(context, subscription, ref, version, partition, committed)
 
-        /** The reply to [execution], a saga's of [context], asking for the success receipt too when [committed]. */
-        fun of(context: String, execution: ExecutionId, committed: Boolean = false): ReplyTo =
-            ReplyTo(context, execution.subscription, execution.ref, execution.version, committed)
+        /**
+         * The reply to [execution], a saga's of [context], in [partition] of its receipts topic, asking for the success
+         * receipt too when [committed].
+         */
+        fun of(context: String, execution: ExecutionId, partition: Int, committed: Boolean = false): ReplyTo =
+            ReplyTo(context, execution.subscription, execution.ref, execution.version, partition, committed)
     }
 }
 

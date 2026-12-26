@@ -60,9 +60,9 @@ import kotlin.time.toJavaDuration
  * sinks (`TopicSink`, which batches up to 512 records per call with 4 batches in flight steadily and 8 during
  * catch-up) and a saga's derived commands (`CommandSender.sendAll`); a receipt, a timer's command or a routed command
  * sends one message.
- * A message's partition is the one it names ([TopicMessage.partition]), else its key's (the producer's
- * default partitioner), so the messages of an aggregate keep their order in one partition; the idempotent producer
- * keeps that order through its own retries.
+ * A message goes to the partition it names ([TopicMessage.partition]), never to one the client's partitioner picks, so
+ * the messages of an aggregate keep their order in one partition; the idempotent producer keeps that order through its
+ * own retries. A send naming a partition the topic lacks fails at once, writing nothing ([requirePartitions]).
  *
  * [close] flushes what is in flight and closes the producer, waiting at most [closeTimeout]
  * ([KafkaOptions.CLOSE_TIMEOUT]); past it, the producer fails the records it has not delivered, and a warning says so.
@@ -74,20 +74,21 @@ class KafkaTopicProducer(
     private val dispatcher: CoroutineDispatcher = VirtualThreads.dispatcher,
     private val closeTimeout: Duration = KafkaOptions.CLOSE_TIMEOUT,
     /**
-     * Checks whether a topic exists on the broker without triggering auto-creation (`AdminClient.describeTopics`),
-     * verified once per topic before the first [send] and re-verified if a send fails with
-     * [UnknownTopicOrPartitionException], [TimeoutException], or [InterruptException]; null skips the check (direct
-     * test construction).
+     * How many partitions a topic has on the broker, null when it does not exist, read without triggering
+     * auto-creation (`AdminClient.describeTopics`): once per topic before the first [send], again when a message names
+     * a partition past the count, and after a send that failed with [UnknownTopicOrPartitionException],
+     * [TimeoutException], or [InterruptException]; null skips the check (direct test construction).
      */
-    private val topicExists: (suspend (String) -> Boolean)? = null,
+    private val partitionCount: (suspend (String) -> Int?)? = null,
 ) : TopicProducer, AutoCloseable {
-    private val verifiedTopics = ConcurrentHashMap.newKeySet<String>()
+    /** The partitions each topic had when it was last described. */
+    private val partitionCounts = ConcurrentHashMap<String, Int>()
 
     override suspend fun send(topic: String, messages: List<TopicMessage>) {
         if (messages.isEmpty()) {
             return
         }
-        ensureTopicExists(topic)
+        requirePartitions(topic, messages)
         if (messages.size == 1) {
             dispatcher.interruptibly { write(topic, messages[0], 0, null) }.await()?.let { throw it }
             return
@@ -186,7 +187,7 @@ class KafkaTopicProducer(
                 }
             }
         } catch (interrupted: InterruptException) {
-            verifiedTopics.remove(topic)
+            partitionCounts.remove(topic)
             // Guard token (+1) is still held by sendDistinct's finally, so remaining cannot reach 0 here.
             remaining.decrementAndGet()
             throw interrupted
@@ -237,21 +238,36 @@ class KafkaTopicProducer(
     private class IndexedFailure(val index: Int, val failure: Throwable)
 
     /**
-     * Verifies [topic] exists before the producer ever requests its metadata (which would trigger broker
-     * auto-creation when `auto.create.topics.enable=true`). Cached per topic after the first confirmed send.
+     * Fails unless [topic] exists and has every partition [messages] name, before the producer ever requests its
+     * metadata: that would trigger broker auto-creation (`auto.create.topics.enable=true`), and wait `max.block.ms`
+     * for a partition the topic lacks. The count is cached per topic; a partition past it has the topic described once
+     * more, since it may have gained partitions.
      */
-    private suspend fun ensureTopicExists(topic: String) {
-        val check = topicExists ?: return
-        if (topic in verifiedTopics) {
+    private suspend fun requirePartitions(topic: String, messages: List<TopicMessage>) {
+        val describe = partitionCount ?: return
+        var highest = 0
+        for (message in messages) {
+            highest = maxOf(highest, message.partition)
+        }
+        val cached = partitionCounts[topic]
+        if (cached != null && highest < cached) {
             return
         }
-        if (!check(topic)) {
+        val count = describe(topic)
+        if (count == null) {
+            partitionCounts.remove(topic)
             throw TransportUnavailableException(
                 "Kafka topic $topic does not exist: a Wow producer never creates topics; " +
                     "create it through its owning service or an operator first.",
             )
         }
-        verifiedTopics.add(topic)
+        partitionCounts[topic] = count
+        if (highest >= count) {
+            throw TransportUnavailableException(
+                "Kafka topic $topic has $count partitions, so no partition $highest, which a message names: give it " +
+                    "at least as many partitions as the log its messages are placed by.",
+            )
+        }
     }
 
     /**
@@ -301,7 +317,7 @@ class KafkaTopicProducer(
                 }
             }
         } catch (interrupted: InterruptException) {
-            verifiedTopics.remove(topic)
+            partitionCounts.remove(topic)
             throw interrupted
         } catch (failure: Exception) {
             val translated = translateFailure(topic, failure)
@@ -322,10 +338,10 @@ class KafkaTopicProducer(
         return KafkaFailures.translate(failure)
     }
 
-    /** Evicts [topic] from [verifiedTopics] when [failure] may mean the topic was deleted or is absent from metadata. */
+    /** Evicts [topic] from [partitionCounts] when [failure] may mean the topic was deleted or is absent from metadata. */
     private fun evictIfUncertain(topic: String, failure: Throwable) {
         if (causesOf(failure).any { it is UnknownTopicOrPartitionException || it is TimeoutException }) {
-            verifiedTopics.remove(topic)
+            partitionCounts.remove(topic)
         }
     }
 
@@ -348,10 +364,10 @@ class KafkaTopicProducer(
         /** A producer of [options]' configuration ([KafkaOptions.producerConfig]). */
         fun create(
             options: KafkaOptions,
-            topicExists: (suspend (String) -> Boolean)? = null,
+            partitionCount: (suspend (String) -> Int?)? = null,
         ): KafkaTopicProducer = KafkaTopicProducer(
             KafkaProducer<String, ByteArray>(options.producerConfig()),
-            topicExists = topicExists,
+            partitionCount = partitionCount,
         )
     }
 }

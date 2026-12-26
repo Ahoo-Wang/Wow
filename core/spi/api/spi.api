@@ -2149,7 +2149,6 @@ public final class me/ahoo/wow/spi/transport/PartitionOffsets$Companion {
 public abstract interface class me/ahoo/wow/spi/transport/PartitionedSource {
 	public fun incarnation (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun offsets (Ljava/lang/String;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public abstract fun partitionOf (Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun partitions (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun read (Ljava/lang/String;ILme/ahoo/wow/spi/transport/ReadPosition;Ljava/lang/Long;)Lkotlinx/coroutines/flow/Flow;
 	public static synthetic fun read$default (Lme/ahoo/wow/spi/transport/PartitionedSource;Ljava/lang/String;ILme/ahoo/wow/spi/transport/ReadPosition;Ljava/lang/Long;ILjava/lang/Object;)Lkotlinx/coroutines/flow/Flow;
@@ -2261,20 +2260,18 @@ public final class me/ahoo/wow/spi/transport/TopicMessage {
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getHeaders ()Ljava/util/Map;
 	public final fun getKey ()Ljava/lang/String;
-	public final fun getPartition ()Ljava/lang/Integer;
+	public final fun getPartition ()I
 	public final fun getValue ()[B
 	public fun hashCode ()I
-	public static final fun of (Ljava/lang/String;[B)Lme/ahoo/wow/spi/transport/TopicMessage;
-	public static final fun of (Ljava/lang/String;[BLjava/util/Map;)Lme/ahoo/wow/spi/transport/TopicMessage;
-	public static final fun of (Ljava/lang/String;[BLjava/util/Map;Ljava/lang/Integer;)Lme/ahoo/wow/spi/transport/TopicMessage;
+	public static final fun of (Ljava/lang/String;[BI)Lme/ahoo/wow/spi/transport/TopicMessage;
+	public static final fun of (Ljava/lang/String;[BILjava/util/Map;)Lme/ahoo/wow/spi/transport/TopicMessage;
 	public fun toString ()Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/spi/transport/TopicMessage$Companion {
-	public final fun of (Ljava/lang/String;[B)Lme/ahoo/wow/spi/transport/TopicMessage;
-	public final fun of (Ljava/lang/String;[BLjava/util/Map;)Lme/ahoo/wow/spi/transport/TopicMessage;
-	public final fun of (Ljava/lang/String;[BLjava/util/Map;Ljava/lang/Integer;)Lme/ahoo/wow/spi/transport/TopicMessage;
-	public static synthetic fun of$default (Lme/ahoo/wow/spi/transport/TopicMessage$Companion;Ljava/lang/String;[BLjava/util/Map;Ljava/lang/Integer;ILjava/lang/Object;)Lme/ahoo/wow/spi/transport/TopicMessage;
+	public final fun of (Ljava/lang/String;[BI)Lme/ahoo/wow/spi/transport/TopicMessage;
+	public final fun of (Ljava/lang/String;[BILjava/util/Map;)Lme/ahoo/wow/spi/transport/TopicMessage;
+	public static synthetic fun of$default (Lme/ahoo/wow/spi/transport/TopicMessage$Companion;Ljava/lang/String;[BILjava/util/Map;ILjava/lang/Object;)Lme/ahoo/wow/spi/transport/TopicMessage;
 }
 
 public abstract interface class me/ahoo/wow/spi/transport/TopicProducer {

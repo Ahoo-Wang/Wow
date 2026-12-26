@@ -144,22 +144,11 @@ internal interface EntrySource {
     suspend fun verifiedHeads(partitions: Collection<Int>): Map<Int, Long>? = null
 
     /**
-     * The partition [ref]'s entries are in; null where the source cannot place an aggregate without its record: a state
-     * topic, whose records name their partition (`wow-partitions`).
+     * The partition [ref]'s entries are in, which no growth of the source moves; null where the source cannot place an
+     * aggregate without its record: a state topic, whose records name their partition (`wow-partitions`). A parked
+     * aggregate's are where it was read ([ParkedAggregate.partition]).
      */
     suspend fun partitionOf(ref: AggregateRef): Int?
-
-    /**
-     * The partition the entries of [parked]'s aggregate after it are in: its ref's ([partitionOf]), or the one it was
-     * read from where the source places by records, which no growth moves.
-     */
-    suspend fun partitionOf(parked: ParkedAggregate): Int = partitionOf(parked.ref) ?: parked.partition
-
-    /**
-     * [partitionOf] of each of [entries], in their order: what a pass over a ledger's page asks at once, so a source
-     * that reads to answer reads each partition's entries together.
-     */
-    suspend fun partitionsOf(entries: List<ParkedAggregate>): List<Int> = entries.map { partitionOf(it) }
 
     /** Where [entry] lies in the source when it cannot be read by aggregate: what a park records to retry from. */
     fun sourcePosition(entry: SourcedEntry): Long?
@@ -180,8 +169,8 @@ internal interface EntrySource {
      * The entries of [parked]'s aggregate from where it is parked on, as they stand now, for a retry: streamed by
      * version page from the log, or by re-scanning the topic's partition from its position. It completes, and its
      * collector handles entries as they arrive and stops early on failure rather than materializing the flow
-     * ([RetryWalk]). Throws an [UnrecoverableException] when the source no longer holds them, or holds them in another
-     * partition than the one the entry is parked in ([partitionsGrow]).
+     * ([RetryWalk]). Throws an [UnrecoverableException] when the source no longer holds them, or when the entry is parked
+     * in another partition than its aggregate's ([requirePlaced]).
      */
     suspend fun retryEntries(parked: ParkedAggregate): Flow<SourcedEntry>
 
@@ -196,12 +185,6 @@ internal interface EntrySource {
      * every commit, so an entry above the version after the last one seen is a record not delivered ([VersionGaps]).
      */
     val contiguous: Boolean get() = false
-
-    /**
-     * Whether the source's partitions may grow while it is read, a broker's topic whose keys map to its partitions:
-     * an aggregate's later entries may then be in another partition than the one it parked in ([partitionOf]).
-     */
-    val partitionsGrow: Boolean get() = false
 
     /**
      * Where [entry] stands among the entries of its aggregate, the order a subscription runs them in: its version,
@@ -256,34 +239,21 @@ internal fun requireHeld(topic: String, partition: Int, offset: Long, held: Part
 }
 
 /**
- * Fails with an [UnrecoverableException] when [parked]'s aggregate maps to [partition] of [topic] now, not to the
- * partition its entry is parked in ([ParkedAggregate.partition]): the topic gained partitions since it was parked. The
- * records it parked at are in the partition it left, its later ones in this one, so no re-scan of either partition
- * holds them all: the entry is skipped once its earlier records are dealt with.
+ * Fails with an [UnrecoverableException] when [parked]'s entry is parked in another partition of [topic] than
+ * [partition], the one the log's partitioner gives its aggregate. Wow writes every record of a command or receipts topic
+ * to that partition, which no growth of the topic changes, so another producer misplaced this one: the aggregate's own
+ * records are in [partition], its misplaced ones not, so no re-scan of either partition holds them all, and the entry
+ * can only be skipped.
  */
-internal fun requireUnmoved(topic: String, parked: ParkedAggregate, partition: Int) {
+internal fun requirePlaced(topic: String, parked: ParkedAggregate, partition: Int) {
     if (parked.partition != partition) {
-        throw UnrecoverableException(movedReason(topic, parked, partition))
+        throw UnrecoverableException(
+            "The record of ${parked.ref} at offset ${parked.fromPosition} of partition ${parked.partition} of $topic " +
+                "is misplaced: its log's partitioner gives the aggregate partition $partition, so another producer " +
+                "wrote it. It cannot be retried: skip it once what the record asks for is dealt with.",
+        )
     }
 }
-
-/**
- * [parked], whose aggregate's key maps to partition [now] of [topic] since the topic gained partitions, as the owner
- * of [now] re-homes it ([me.ahoo.wow.spi.ledger.ParkedAggregates.repark]): parked there, with no position to re-scan
- * from, and skip-only ([ParkedAggregate.skipOnly]). Its from version stays: its aggregate's later entries in [now] are
- * held back from it on.
- */
-internal fun rehomed(topic: String, parked: ParkedAggregate, now: Int): ParkedAggregate = parked.copyWith(
-    partition = now,
-    fromPosition = null,
-    reason = movedReason(topic, parked, now),
-    skipOnly = true,
-)
-
-private fun movedReason(topic: String, parked: ParkedAggregate, now: Int): String =
-    "$topic gained partitions while ${parked.ref} was parked: its earlier records are in partition " +
-        "${parked.partition} from offset ${parked.fromPosition}, its later ones in partition $now, where they wait. " +
-        "It cannot be retried: skip it once its earlier records are dealt with, or rebuild the projection."
 
 /**
  * Re-scans [partition] of [topic] from [fromPosition] to before [end] for [parked]'s aggregate, requiring the exact

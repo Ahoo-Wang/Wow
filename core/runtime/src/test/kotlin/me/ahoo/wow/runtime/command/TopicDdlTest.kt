@@ -134,11 +134,13 @@ class TopicDdlTest {
     @Test
     fun `auto should create the missing topics with the log's partitions, leaving the others as they are`(): Unit =
         runBlocking {
-            topics.create(RECEIPTS, 1)
+            // More than the log's, as after its growth: left as it is.
+            topics.create(RECEIPTS, PARTITIONS * 2)
             val sales = salesNode(Ddl.AUTO)
             sales.topicRequirements.map { it.topic }.assert().containsExactly(RECEIPTS, ORDERS)
             sales.start()
-            topics.partitions(setOf(RECEIPTS, ORDERS)).assert().isEqualTo(mapOf(RECEIPTS to 1, ORDERS to PARTITIONS))
+            topics.partitions(setOf(RECEIPTS, ORDERS)).assert()
+                .isEqualTo(mapOf(RECEIPTS to PARTITIONS * 2, ORDERS to PARTITIONS))
             stockNode(Ddl.AUTO).start()
             topics.partitions(setOf(COMMANDS)).assert().isEqualTo(mapOf(COMMANDS to PARTITIONS))
         }
@@ -156,6 +158,7 @@ class TopicDdlTest {
     fun `none should create nothing, and a node without an intake should need no command topic`(): Unit =
         runBlocking {
             // A published stream's topic is checked whatever the DDL, as a command topic is (#6783): it is missing.
+            topics.create(RECEIPTS, PARTITIONS)
             assertThrows<IllegalStateException> { runBlocking { salesNode(Ddl.NONE).start() } }
                 .message.assert().startsWith("The topic $ORDERS does not exist")
             topics.partitions(setOf(ORDERS)).assert().isEmpty()
@@ -171,12 +174,13 @@ class TopicDdlTest {
         // #6783: the topic sink sends each record to its aggregate's partition in the log; with fewer there is none.
         topics.create(ORDERS, PARTITIONS / 2)
         topics.create(COMMANDS, PARTITIONS)
+        topics.create(RECEIPTS, PARTITIONS)
         for (ddl in listOf(Ddl.NONE, Ddl.VALIDATE, Ddl.AUTO)) {
             assertThrows<Exception> { runBlocking { salesNode(ddl).start() } }.message.assert()
                 .contains("$ORDERS has ${PARTITIONS / 2} partitions")
                 .doesNotContain("num.partitions")
         }
-        // A non-Wow partition count (3) appends the broker auto-creation hint in both DDL and checkPublished.
+        // A non-Wow partition count (3) appends the broker auto-creation hint in both DDL and checkPlaced.
         topics.grow(ORDERS, 3)
         for (ddl in listOf(Ddl.NONE, Ddl.VALIDATE, Ddl.AUTO)) {
             assertThrows<Exception> { runBlocking { salesNode(ddl).start() } }.message.assert()
@@ -189,9 +193,37 @@ class TopicDdlTest {
     }
 
     @Test
+    fun `a receipts topic with fewer partitions than the log should stop the node, whatever the DDL`(): Unit =
+        runBlocking {
+            // A receipt goes to the log partition of its saga's aggregate: with fewer there is none for some of them.
+            topics.create(ORDERS, PARTITIONS)
+            topics.create(COMMANDS, PARTITIONS)
+            topics.create(RECEIPTS, PARTITIONS / 2)
+            for (ddl in listOf(Ddl.NONE, Ddl.VALIDATE, Ddl.AUTO)) {
+                assertThrows<Exception> { runBlocking { salesNode(ddl).start() } }.message.assert()
+                    .contains("$RECEIPTS has ${PARTITIONS / 2} partitions")
+                    .contains("the receipts topic of context $SALES")
+            }
+            topics.partitions(setOf(RECEIPTS)).assert().isEqualTo(mapOf(RECEIPTS to PARTITIONS / 2))
+            nodes.clear()
+            // With as many as the log it starts, whatever the DDL.
+            topics.grow(RECEIPTS, PARTITIONS)
+            salesNode(Ddl.NONE).also { it.start() }.isReady.assert().isTrue()
+        }
+
+    @Test
+    fun `a missing receipts topic should stop a node that may not create it, though it checks no DDL`(): Unit =
+        runBlocking {
+            topics.create(ORDERS, PARTITIONS)
+            assertThrows<IllegalStateException> { runBlocking { salesNode(Ddl.NONE).start() } }
+                .message.assert().startsWith("The topic $RECEIPTS does not exist")
+            topics.partitions(setOf(RECEIPTS)).assert().isEmpty()
+        }
+
+    @Test
     fun `validate should check the command topic of each peer context, which the node never creates (M-1)`(): Unit =
         runBlocking {
-            topics.create(RECEIPTS, 1)
+            topics.create(RECEIPTS, PARTITIONS)
             topics.create(ORDERS, PARTITIONS)
             val sales = salesNode(Ddl.VALIDATE)
             sales.topicRequirements.last().assert().isEqualTo(
@@ -222,7 +254,7 @@ class TopicDdlTest {
             val refused = assertThrows<WowConfigurationException> { runBlocking { sales.start() } }
             refused.message.assert().contains(
                 "The topics of node sales-1 are not as it needs them (topic DDL validate): $RECEIPTS does not exist " +
-                    "(the receipts topic of context sales)",
+                    "(the receipts topic of context sales, with at least as many partitions as its log)",
             )
         }
 

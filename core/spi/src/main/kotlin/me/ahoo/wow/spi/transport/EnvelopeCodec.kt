@@ -49,6 +49,9 @@ import tools.jackson.databind.JsonNode
  *   claim epoch it is of, 0 when unclaimed) with each event
  *   `{name, revision, body}`, and `index`, its stored position in the commit, only when an earlier event of the commit
  *   was retired, and the state `{version, schemaFingerprint, state}` or null.
+ * - **Placement**: [placed] is where a message's partition comes from: the log's [Partitioner] over the partitions of a
+ *   log, the publishing context's for a state event, the target's for a command. A receipt alone goes to the partition
+ *   its command's `replyTo` names, which the sender's log gave the saga's aggregate the same way.
  * - **Adjacent-minor topic writer rules**:
  *   - Every Kafka record produced by Wow must carry the `wow-format` and `wow-kind` headers ([EnvelopeHeaders]) and a
  *     valid, parseable [AggregateRef] message key so older minors can recognize an undecodable or newer-format record
@@ -146,14 +149,21 @@ object EnvelopeCodec {
         EnvelopeHeaders.TYPE to envelope.type,
     )
 
-    /** The message of [envelope] under [key]: its value encoded, its headers. */
-    fun message(key: String, envelope: Envelope): TopicMessage = TopicMessage(key, encode(envelope), headers(envelope))
+    /**
+     * The message of [envelope], of the aggregate [lane]: keyed by it, in the partition a log of [partitions] gives it
+     * ([Partitioner.partitionOf]). It carries no `wow-partitions` header, unlike a state event's: its reader knows the
+     * count.
+     */
+    fun placed(lane: AggregateRef, envelope: Envelope, partitions: Int): TopicMessage =
+        TopicMessage(lane.toString(), encode(envelope), Partitioner.partitionOf(lane, partitions), headers(envelope))
 
     /**
-     * The message of [record]: keyed by its aggregate ref, its value the bytes of [stateEvent]'s
-     * envelope, written from the record at once rather than through the envelope's JSON tree.
+     * The message of [record] as Wow publishes it to a state topic: keyed by its aggregate ref, in the partition its
+     * context's log of [partitions] gives its aggregate ([Partitioner.partitionOf]), naming that count
+     * (`wow-partitions`, [EnvelopeHeaders.PARTITIONS]), the placement a reader takes it at. Its value is the bytes of
+     * [stateEvent]'s envelope, written from the record at once rather than through the envelope's JSON tree.
      */
-    fun message(record: StateEventRecord): TopicMessage {
+    fun placed(record: StateEventRecord, partitions: Int): TopicMessage {
         val type = record.ref.type.toString()
         val value = mapper.writeValueAsBytes(
             StateEventEnvelopeWire(
@@ -169,23 +179,9 @@ object EnvelopeCodec {
             EnvelopeHeaders.FORMAT to Envelope.FORMAT.toString(),
             EnvelopeHeaders.KIND to EnvelopeKind.STATE_EVENT.wire,
             EnvelopeHeaders.TYPE to type,
+            EnvelopeHeaders.PARTITIONS to partitions.toString(),
         )
-        return TopicMessage(record.ref.toString(), value, headers)
-    }
-
-    /**
-     * [record]'s [message] as Wow publishes it to a state topic: in the partition its context's log of [partitions] gives
-     * its aggregate ([Partitioner.partitionOf]), naming that count (`wow-partitions`, [EnvelopeHeaders.PARTITIONS]), the
-     * placement a reader takes it at.
-     */
-    fun placed(record: StateEventRecord, partitions: Int): TopicMessage {
-        val message = message(record)
-        return TopicMessage.of(
-            message.key,
-            message.value,
-            message.headers + (EnvelopeHeaders.PARTITIONS to partitions.toString()),
-            Partitioner.partitionOf(record.ref, partitions),
-        )
+        return TopicMessage(record.ref.toString(), value, Partitioner.partitionOf(record.ref, partitions), headers)
     }
 
     /** The envelope of [record]. */

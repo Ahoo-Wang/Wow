@@ -74,7 +74,7 @@ import kotlin.time.Duration.Companion.milliseconds
  * joining any context, logs an error naming the subscriptions and positions, and saves no checkpoint.
  */
 class CheckpointPastTheLogTest {
-    private val topics = InMemoryTopics(2).also { it.create(COMMANDS, PARTITIONS) }
+    private val topics = InMemoryTopics(PARTITIONS).also { it.create(COMMANDS, PARTITIONS) }
     private val channel = LoopbackClusterChannel()
     private val checkpoints = RecordingCheckpoints(InMemoryCheckpointStore())
     private val snapshots = InMemorySnapshotStore()

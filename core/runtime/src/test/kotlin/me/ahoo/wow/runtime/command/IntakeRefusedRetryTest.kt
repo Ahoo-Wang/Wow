@@ -112,7 +112,7 @@ class IntakeRefusedRetryTest : CommandIntakeFixtures() {
         ClusterCodec.wire(
             "stock.item.Reserve",
             Command("c-$requestId", requestId, ref, Reserve(1), causation = Causation("root", "root")),
-            ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-1"), 1, committed = true),
+            ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-1"), 1, 0, committed = true),
             actingTenant = TENANT,
         )
 

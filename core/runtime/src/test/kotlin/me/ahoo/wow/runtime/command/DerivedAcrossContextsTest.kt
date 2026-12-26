@@ -49,7 +49,7 @@ class DerivedAcrossContextsTest {
         Origin(SALES_SERVICE, "node-1"),
         WaitOptions(),
     )
-    private val topics = InMemoryTopics(2).also { it.create(COMMANDS, PARTITIONS) }
+    private val topics = InMemoryTopics(PARTITIONS).also { it.create(COMMANDS, PARTITIONS) }
     private val sender = CommandSender(ContractDirectory(stockManifest()), SourceTopics(topics, PREFIX, topics))
     private val derived = DerivedCommands(
         listOf(orderModel(confirmable = { false })),

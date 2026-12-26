@@ -28,7 +28,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 class TracingTopicProducerTest {
     private val telemetry = Telemetry()
-    private val message = TopicMessage.of("o-1", "{}".toByteArray())
+    private val message = TopicMessage.of("o-1", "{}".toByteArray(), 0)
 
     @Test
     fun `send records a producer span with ok outcome when delegate succeeds`(): Unit = runBlocking {

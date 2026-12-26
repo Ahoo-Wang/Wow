@@ -207,10 +207,10 @@ class TopicInvalidPartitionsTest : TopicSubscriptionsFixtures() {
         }
 
     @Test
-    fun `receipts topic may still have any partition count and grow to any count`(): Unit = runBlocking {
+    fun `receipts topic may still have any count from its log's on, and grow to any count`(): Unit = runBlocking {
         val receiptsTopic = "wow.sales.receipts"
         val store = InMemoryTopics(3).also {
-            it.create(receiptsTopic, 3)
+            it.create(receiptsTopic, 5)
             it.create("wow.sales.order.state", 4)
             it.create("wow.stock.commands", 4)
         }
@@ -241,18 +241,18 @@ class TopicInvalidPartitionsTest : TopicSubscriptionsFixtures() {
             ),
         ).also { nodes += it }
 
-        // Even though the receipts topic has 3 partitions, TopicAssembly disables the Wow-count check for receipts.
+        // Even though the receipts topic has 5 partitions, TopicAssembly disables the Wow-count check for receipts.
         node.start()
         val receipts = node.topicSubscriptions.getValue(receiptsTopic)
         eventually {
             receipts.joinState == TopicSubscriptions.JoinState.READING &&
-                receipts.ownership?.owned == setOf(0, 1, 2)
+                receipts.ownership?.owned == (0 until 5).toSet()
         }
-        // And growing a receipts topic to 5 partitions is accepted too.
-        store.grow(receiptsTopic, 5)
+        // And growing a receipts topic to 7 partitions is accepted too.
+        store.grow(receiptsTopic, 7)
         eventually {
             receipts.joinState == TopicSubscriptions.JoinState.READING &&
-                receipts.ownership?.owned == setOf(0, 1, 2, 3, 4)
+                receipts.ownership?.owned == (0 until 7).toSet()
         }
     }
 
@@ -330,8 +330,6 @@ class TopicInvalidPartitionsTest : TopicSubscriptionsFixtures() {
         override suspend fun partitions(topic: String): List<Int> = current.partitions(topic)
 
         override suspend fun offsets(topic: String, partition: Int) = current.offsets(topic, partition)
-
-        override suspend fun partitionOf(topic: String, key: String): Int = current.partitionOf(topic, key)
 
         override fun read(
             topic: String,
