@@ -224,6 +224,11 @@ class ClickHouseSink internal constructor(
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (unavailable: StorageUnavailableException) {
+        if (ClickHouseMissingObjects.isAllRemoteMissingTable(unavailable)) {
+            checkedAt = null
+            recheckOnWrite = true
+            validator.checkNotRemoved(processor, sinkCheckpoints, cause = unavailable)
+        }
         throw unavailable
     } catch (
         // Non-transient table errors trigger immediate recheck and removal check.

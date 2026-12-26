@@ -19,6 +19,7 @@ import me.ahoo.wow.clickhouse.ObjectLookup
 import me.ahoo.wow.spi.sink.SinkCheckpoints
 import me.ahoo.wow.spi.sink.SinkDestinationRemovedException
 import me.ahoo.wow.spi.sink.SinkRefusedException
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Validates a [ClickHouseSink]'s tables, views, formats, engines, TTLs and flat-view lineage against [schema] using a
@@ -41,16 +42,29 @@ internal class ClickHouseSinkValidator(
     @Volatile
     private var flatViewIssue: Map<String, Any?>? = null
 
+    /**
+     * Clusters where this Sink previously observed local `_local` or MV evidence in `system.tables`, consulted only when
+     * the current snapshot has no local evidence and [ClickHouseStatements.hasLocalShard] returns `null` (unavailable).
+     */
+    private val observedLocalClusters = ConcurrentHashMap.newKeySet<String>()
+
     fun healthIssues(): Map<String, Any?> = flatViewIssue?.let { mapOf(ClickHouseSink.FLAT_VIEW_ISSUE to it) } ?: emptyMap()
 
     /**
      * Refuses preparation or writes when any table or materialized view holding log rows (everything in
-     * [ClickHouseSinkSchema.expected] except `_state_flat`, which holds no rows of its own) is missing while a
-     * checkpoint of this sink generation ([processor]) has already advanced past `0`: the destination was removed under
-     * the sink and must not be recreated empty. Reuses [snapshot] when provided so steady-state preparation issues no
-     * extra metadata queries; any object absent from [snapshot] (or checked without one) is verified via
-     * [ClickHouseStatements.tableExists] (`EXISTS TABLE`), where `ACCESS_DENIED` (497) counts as present so a
-     * least-privilege account does not treat grant-hidden tables as removed.
+     * [ClickHouseSinkSchema.expected] except `_state_flat`, which holds no rows of its own), or the concrete local
+     * target of a `Distributed` table among them, is missing while a checkpoint of this sink generation ([processor])
+     * has already advanced past `0`: the destination was removed under the sink and must not be recreated empty. Reuses
+     * [snapshot] when provided so steady-state preparation issues no extra metadata queries; any object absent from
+     * [snapshot] (or a `Distributed` table's unresolved local target on an initiator that is itself a local shard of
+     * the cluster) is verified via [ClickHouseStatements.tableExists] (`EXISTS TABLE`), where `ACCESS_DENIED` (497)
+     * counts as present so a least-privilege account does not treat grant-hidden tables as removed. Shard membership is
+     * inferred first from local `system.tables` evidence in [snapshot] (any resolved `_local` target or local
+     * `_state_mv`/`_events_mv` view), falling back to [ClickHouseStatements.hasLocalShard] (`system.clusters` /
+     * `system.macros`) only when no local evidence exists. On coordinator-only nodes (`is_local = 0`), local absence is
+     * not treated as removed; when [cause] carries a ClickHouse `60`, `81`, or all-missing-table `279` error from a
+     * remote shard, the missing table/database named in [cause] is matched against expected and `Distributed` local
+     * targets.
      */
     suspend fun checkNotRemoved(
         processor: String,
@@ -59,17 +73,28 @@ internal class ClickHouseSinkValidator(
         snapshot: TableMetadataSnapshot? = null,
     ) {
         if (sinkCheckpoints == null) return
-        val missing = schema.expected
+        val expectedNames = schema.expected
             .filter { it.name != schema.stateFlat }
             .map { it.name }
-            .filter { name ->
-                val comment = if (snapshot != null && name in snapshot.queried) {
-                    snapshot.comment(name)
+        val resolved = snapshot ?: statements.snapshot(schema.database, expectedNames)
+        recordLocalClusters(expectedNames, resolved)
+        val missing = LinkedHashSet<String>()
+        if (cause != null) {
+            missing += ClickHouseMissingObjects.matchCause(cause, schema, expectedNames, resolved)
+        }
+        val localShardCache = HashMap<String, Boolean>()
+        suspend fun isLocalShard(cluster: String): Boolean =
+            localShardCache.getOrPut(cluster) {
+                if (hasLocalEvidence(cluster, expectedNames, resolved)) {
+                    true
                 } else {
-                    null
+                    statements.hasLocalShard(cluster) ?: (cluster in observedLocalClusters)
                 }
-                comment == null && statements.tableExists(schema.database, name) == ObjectLookup.Absent
             }
+
+        for (name in expectedNames) {
+            missingDestination(name, resolved, ::isLocalShard)?.let { missing += it }
+        }
         if (missing.isEmpty()) return
         if (sinkCheckpoints.hasAdvanced(schema.type, processor)) {
             throw SinkDestinationRemovedException(
@@ -80,6 +105,72 @@ internal class ClickHouseSinkValidator(
                 cause,
             )
         }
+    }
+
+    private suspend fun missingDestination(
+        name: String,
+        snapshot: TableMetadataSnapshot,
+        isLocalShard: suspend (String) -> Boolean,
+    ): String? {
+        val presentInSnapshot = name in snapshot.queried && snapshot.comment(name) != null
+        if (!presentInSnapshot) {
+            if (isShardOnlyView(name, snapshot, isLocalShard)) return null
+            return if (statements.tableExists(schema.database, name) == ObjectLookup.Absent) name else null
+        }
+        val target = snapshot.distributedTarget(name) ?: return null
+        if (isLocalPresentInSnapshot(name, target, snapshot) || !isLocalShard(target.cluster)) return null
+        return if (statements.tableExists(target.database, target.table) == ObjectLookup.Absent) {
+            "$name -> ${target.database}.${target.table}"
+        } else {
+            null
+        }
+    }
+
+    private fun isLocalPresentInSnapshot(
+        name: String,
+        target: DistributedTarget,
+        snapshot: TableMetadataSnapshot,
+    ): Boolean = snapshot.engine(name)?.table != null ||
+        (
+            target.database == schema.database &&
+                target.table in snapshot.queried &&
+                snapshot.comment(target.table) != null
+            )
+
+    private fun recordLocalClusters(expectedNames: List<String>, snapshot: TableMetadataSnapshot) {
+        val clusters = expectedNames.mapNotNullTo(LinkedHashSet()) { snapshot.distributedTarget(it)?.cluster }
+        for (cluster in clusters) {
+            if (hasLocalEvidence(cluster, expectedNames, snapshot)) {
+                observedLocalClusters += cluster
+            }
+        }
+    }
+
+    private fun hasLocalEvidence(
+        cluster: String,
+        expectedNames: List<String>,
+        snapshot: TableMetadataSnapshot,
+    ): Boolean {
+        val anyResolvedLocal = expectedNames.any { name ->
+            val target = snapshot.distributedTarget(name)
+            target?.cluster == cluster && isLocalPresentInSnapshot(name, target, snapshot)
+        }
+        if (anyResolvedLocal) return true
+        val baseCluster = snapshot.distributedTarget(schema.stateEvents)?.cluster
+        if (baseCluster != cluster) return false
+        return listOf(schema.stateView, schema.eventsView).any { view ->
+            view in snapshot.queried && snapshot.comment(view) != null
+        }
+    }
+
+    private suspend fun isShardOnlyView(
+        name: String,
+        snapshot: TableMetadataSnapshot,
+        isLocalShard: suspend (String) -> Boolean,
+    ): Boolean {
+        if (name != schema.stateView && name != schema.eventsView) return false
+        val baseTarget = snapshot.distributedTarget(schema.stateEvents) ?: return false
+        return !isLocalShard(baseTarget.cluster)
     }
 
     /** The lineage of the flat view as its comment keeps it; empty when there is no view. */

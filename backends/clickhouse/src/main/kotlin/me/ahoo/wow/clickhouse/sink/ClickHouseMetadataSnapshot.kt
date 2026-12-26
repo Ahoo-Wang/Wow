@@ -18,9 +18,17 @@ import me.ahoo.wow.spi.sink.SinkRefusedException
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
+/** The cluster (unquoted, may contain macros) and concrete `(database, table)` local target of a `Distributed` table. */
+internal data class DistributedTarget(
+    val cluster: String,
+    val database: String,
+    val table: String,
+)
+
 /**
  * The metadata `system.tables` and `system.columns` hold for one table or view [name] in a database: its [uuid],
- * [comment], [columns], resolved [engine] (through any `Distributed` front table), and materialized [view] definition.
+ * [comment], [columns], resolved [engine] (through any `Distributed` front table), materialized [view] definition, and
+ * concrete [distributedTarget] when [name] is a `Distributed` table.
  */
 internal data class TableObjectMetadata(
     val name: String,
@@ -29,10 +37,11 @@ internal data class TableObjectMetadata(
     val columns: List<ClickHouseColumn>,
     val engine: ClickHouseEngine?,
     val view: ClickHouseMaterializedView?,
+    val distributedTarget: DistributedTarget? = null,
 ) {
     /** Whether any server metadata was observed for this object. */
     fun isPresent(): Boolean =
-        columns.isNotEmpty() || listOf(uuid, comment, engine, view).any { it != null }
+        columns.isNotEmpty() || listOf(uuid, comment, engine, view, distributedTarget).any { it != null }
 }
 
 /**
@@ -53,6 +62,8 @@ internal class TableMetadataSnapshot(
     fun engine(name: String): ClickHouseEngine? = objects[name]?.engine
 
     fun view(name: String): ClickHouseMaterializedView? = objects[name]?.view
+
+    fun distributedTarget(name: String): DistributedTarget? = objects[name]?.distributedTarget
 
     companion object {
         fun empty(database: String, queried: Set<String>): TableMetadataSnapshot =

@@ -149,6 +149,8 @@ internal class RecordingStatements : ClickHouseStatements {
         else -> ObjectLookup.Absent
     }
 
+    override suspend fun hasLocalShard(cluster: String): Boolean? = true
+
     /** Seeds a current `_state` row for [stateRows]. */
     fun seedState(database: String, name: String, row: ObjectNode) {
         val key = row.get("tenant_id").stringValue() to row.get("aggregate_id").stringValue()
