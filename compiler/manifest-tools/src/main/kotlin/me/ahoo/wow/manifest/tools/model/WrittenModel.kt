@@ -194,6 +194,7 @@ internal sealed interface WrittenNode {
         val convertedFrom: JavaType? = null,
         val anyGetterValue: Later? = null,
         val anySetterValue: Later? = null,
+        val anySetterReadWhole: Boolean = false,
         val appendedTypes: kotlin.collections.Map<String, JavaType> = emptyMap(),
         val kotlinType: KType? = null,
     ) : WrittenNode {

@@ -240,7 +240,7 @@ class ValueClassTypeIdParityTest {
     // isConvertedHeld or isValueClassWriter to true immediately trips parity.
     class CustomCardSerializer : StdSerializer<CustomSerializedHolder>(CustomSerializedHolder::class.java) {
         override fun serialize(value: CustomSerializedHolder, gen: JsonGenerator, ctxt: SerializationContext) {
-            gen.writeString("custom")
+            gen.writeString((value.bad.pay as? BadCard)?.last4.orEmpty())
         }
     }
 
@@ -248,10 +248,7 @@ class ValueClassTypeIdParityTest {
         override fun deserialize(
             p: tools.jackson.core.JsonParser,
             ctxt: tools.jackson.databind.DeserializationContext,
-        ): CustomSerializedHolder {
-            p.valueAsString
-            return CustomSerializedHolder(BadBean(BadCard("a")))
-        }
+        ): CustomSerializedHolder = CustomSerializedHolder(BadBean(BadCard(p.valueAsString)))
     }
 
     @JsonSerialize(using = CustomCardSerializer::class)
@@ -262,7 +259,7 @@ class ValueClassTypeIdParityTest {
     @JvmInline
     value class JsonValueObjectHolder(val bad: BadBean) {
         @JsonValue
-        fun json(): Map<String, String> = mapOf("kind" to "custom")
+        fun json(): Map<String, String> = mapOf("kind" to (bad.pay as? BadCard)?.last4.orEmpty())
 
         companion object {
             @JvmStatic

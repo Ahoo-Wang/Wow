@@ -34,7 +34,7 @@ public class JavaProtectedNull {
     protected JavaProtectedNull() {
     }
 
-    public JavaProtectedNull(String code) {
+    private JavaProtectedNull(String code) {
         this.code = code;
     }
 

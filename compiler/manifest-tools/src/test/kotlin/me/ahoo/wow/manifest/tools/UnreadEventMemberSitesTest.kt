@@ -294,9 +294,15 @@ class UnreadEventMemberSitesTest {
         problemsOf(UsCustomHolderIgnored::class.java).assert().containsExactly("seen" to "IGNORED")
 
         // Private-constructor custom-read value whose reader maps unknown synthetic strings to a fallback constant
-        // is not falsely refused (#10389), while an @JsonIgnore member on it is still refused.
-        problemsOf(UsCustomFallbackHolder::class.java).assert().isEmpty()
+        // warns (#10389) instead of falsely refusing, while an @JsonIgnore member or a second dropped member when
+        // another member survives is still refused.
+        val fallbackWarnings = mutableListOf<String>()
+        UnheldEventMembers.problems("e", UsCustomFallbackHolder::class.java, WrittenModels(), fallbackWarnings::add)
+            .assert().isEmpty()
+        fallbackWarnings.assert().hasSize(1)
+        fallbackWarnings.single().assert().contains("${UsCustomFallback::class.java.name}#code")
         problemsOf(UsCustomFallbackIgnoredHolder::class.java).assert().containsExactly("secret" to "IGNORED")
+        problemsOf(UsCustomPartialFallbackHolder::class.java).assert().containsExactly("note" to "UNREAD")
     }
 
     @JsonDeserialize(using = UsCustomLostVarReader::class)
@@ -398,6 +404,22 @@ class UnreadEventMemberSitesTest {
     }
 
     class UsCustomFallbackIgnoredHolder(val status: UsCustomFallbackIgnored = UsCustomFallbackIgnored.UNKNOWN)
+
+    @JsonDeserialize(using = UsCustomPartialFallbackReader::class)
+    class UsCustomPartialFallback private constructor(val label: String, val note: String) {
+        companion object {
+            fun of(label: String): UsCustomPartialFallback = UsCustomPartialFallback(label, "DROPPED")
+        }
+    }
+
+    class UsCustomPartialFallbackReader : ValueDeserializer<UsCustomPartialFallback>() {
+        override fun deserialize(p: JsonParser, ctxt: DeserializationContext): UsCustomPartialFallback =
+            UsCustomPartialFallback.of(ctxt.readTree(p).path("label").asString(""))
+    }
+
+    class UsCustomPartialFallbackHolder(
+        val tag: UsCustomPartialFallback = UsCustomPartialFallback.of("init"),
+    )
 
     @Test
     fun `a state's member its class's ignorals do not read back is refused where the build cannot probe it`() {

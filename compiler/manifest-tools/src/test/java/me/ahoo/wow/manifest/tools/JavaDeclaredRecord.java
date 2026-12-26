@@ -1,0 +1,54 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.manifest.tools;
+
+import tools.jackson.core.JsonGenerator;
+import tools.jackson.core.JsonParser;
+import tools.jackson.databind.DeserializationContext;
+import tools.jackson.databind.SerializationContext;
+import tools.jackson.databind.ValueDeserializer;
+import tools.jackson.databind.ValueSerializer;
+import tools.jackson.databind.annotation.JsonDeserialize;
+import tools.jackson.databind.annotation.JsonSerialize;
+
+/** Public Java records with custom serializers for {@link DeclaredTypeProbeFidelityTest} (#10389). */
+@JsonSerialize(using = JavaDeclaredRecord.Writer.class)
+public record JavaDeclaredRecord(String code, int count) {
+    public static final class Writer extends ValueSerializer<JavaDeclaredRecord> {
+        @Override
+        public void serialize(JavaDeclaredRecord value, JsonGenerator gen, SerializationContext ctxt) {
+            gen.writeString(value.code + ":" + value.count);
+        }
+    }
+
+    @JsonSerialize(using = ReadableWriter.class)
+    @JsonDeserialize(using = ReadableReader.class)
+    public record Readable(String code, int count) {
+    }
+
+    public static final class ReadableWriter extends ValueSerializer<Readable> {
+        @Override
+        public void serialize(Readable value, JsonGenerator gen, SerializationContext ctxt) {
+            gen.writeString(value.code + ":" + value.count);
+        }
+    }
+
+    public static final class ReadableReader extends ValueDeserializer<Readable> {
+        @Override
+        public Readable deserialize(JsonParser p, DeserializationContext ctxt) {
+            String[] parts = p.getString().split(":");
+            return new Readable(parts[0], Integer.parseInt(parts[1]));
+        }
+    }
+}

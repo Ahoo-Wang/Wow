@@ -27,6 +27,8 @@ import tools.jackson.databind.ser.jdk.EnumSerializer
 import tools.jackson.databind.ser.std.ReferenceTypeSerializer
 import tools.jackson.databind.ser.std.StdContainerSerializer
 import tools.jackson.databind.ser.std.StdConvertingSerializer
+import java.util.EnumMap
+import java.util.EnumSet
 import kotlin.reflect.KType
 import me.ahoo.wow.manifest.tools.model.WrittenNode as Node
 
@@ -102,7 +104,7 @@ internal class WrittenModelWalk(writer: JsonMapper, reader: JsonMapper) : Walked
                 type,
                 found.javaClass.name,
                 "an abstract type no subtype of which is named",
-                unreadable = isUnreadable(type),
+                unreadable = isUnreadableAt(type, holder, readProperty),
             )
         }
         return classed(type, found, property, holder, readProperty, readMembers, checkMapKey, kotlin)
@@ -162,7 +164,7 @@ internal class WrittenModelWalk(writer: JsonMapper, reader: JsonMapper) : Walked
         is JsonValueSerializer, is EnumSerializer ->
             WrittenModelWalkHelpers.enumValuesOf(scope.writer, writing, type, serializer)?.let { Node.Enum(type, it) }
                 ?: jsonValueOf(type, property, kotlin)
-        else -> rowedOf(type, serializer, property, readProperty, readMembers, checkMapKey, kotlin)
+        else -> rowedOf(type, serializer, property, holder, readProperty, readMembers, checkMapKey, kotlin)
     }
 
     /**
@@ -225,10 +227,12 @@ internal class WrittenModelWalk(writer: JsonMapper, reader: JsonMapper) : Walked
     }
 
     /** A value its serializer's class alone classes, by the serializer's row. */
+    @Suppress("LongParameterList")
     private fun rowedOf(
         type: JavaType,
         serializer: ValueSerializer<*>,
         property: BeanProperty?,
+        holder: JavaType?,
         readProperty: BeanProperty?,
         readMembers: List<AnnotatedMember>,
         checkMapKey: Boolean,
@@ -236,17 +240,31 @@ internal class WrittenModelWalk(writer: JsonMapper, reader: JsonMapper) : Walked
     ): Node {
         val name = serializer.javaClass.name
         return when (val shapeOf = WrittenShapes.SERIALIZERS[name]) {
-            Shape.SCALAR -> Node.Scalar(type, name, unreadable = isUnreadable(type))
+            Shape.SCALAR -> Node.Scalar(type, name, unreadable = isUnreadableAt(type, holder, readProperty))
             Shape.CONTAINER -> containerOf(type, serializer, property, readProperty, readMembers, checkMapKey, kotlin)
             Shape.REFERENCE -> referenceOf(type, serializer, property, readProperty, checkMapKey, kotlin)
-            Shape.VALUE -> Node.Declared(type, "its serializer $name", unreadable = isUnreadable(type))
+            Shape.VALUE -> Node.Declared(
+                type,
+                "its serializer $name",
+                unreadable = isUnreadableAt(type, holder, readProperty),
+            )
             null -> if (name.startsWith(JACKSON) && !WrittenModelWalkHelpers.writesMember(serializer)) {
-                Node.Unknown(type, name, "no row classes its serializer", unreadable = isUnreadable(type))
+                Node.Unknown(
+                    type,
+                    name,
+                    "no row classes its serializer",
+                    unreadable = isUnreadableAt(type, holder, readProperty),
+                )
             } else {
-                declaredValueOf(type, serializer, property, readProperty, checkMapKey, kotlin)
+                declaredValueOf(type, serializer, property, holder, readProperty, checkMapKey, kotlin)
             }
             // The unknown row (a class the writer finds no property of), and a row of no value's place.
-            else -> Node.Unknown(type, name, "its serializer's row is $shapeOf", unreadable = isUnreadable(type))
+            else -> Node.Unknown(
+                type,
+                name,
+                "its serializer's row is $shapeOf",
+                unreadable = isUnreadableAt(type, holder, readProperty),
+            )
         }
     }
 
@@ -254,6 +272,7 @@ internal class WrittenModelWalk(writer: JsonMapper, reader: JsonMapper) : Walked
         type: JavaType,
         serializer: ValueSerializer<*>,
         property: BeanProperty?,
+        holder: JavaType?,
         readProperty: BeanProperty?,
         checkMapKey: Boolean,
         kotlin: KType?,
@@ -278,7 +297,7 @@ internal class WrittenModelWalk(writer: JsonMapper, reader: JsonMapper) : Walked
             },
             canReadObject = base.by == Node.DeclaredBy.OWN ||
                 canReadObject(reader, scope.reading, scope.lookups),
-            unreadable = isUnreadable(reader),
+            unreadable = !isReadableByHolder(holder, readProperty) && isUnreadable(reader),
         )
         val heldType = heldValues.boxedContainerHeld(type, serializer, declared) ?: return declared
         val nullable = KotlinArguments.nullableIn(KotlinArguments.seenAs(heldType, seen))
@@ -386,20 +405,50 @@ internal class WrittenModelWalk(writer: JsonMapper, reader: JsonMapper) : Walked
         )
     }
 
-    private fun isUnreadableContainer(type: JavaType, readProperty: BeanProperty?): Boolean =
-        !type.isArrayType && type.rawClass !in STANDARD_CONTAINERS && isUnreadable(type, readProperty)
+    private fun isReadableByHolder(holder: JavaType?, readProperty: BeanProperty?): Boolean = if (holder != null) {
+        hasContentReader(readProperty?.member)
+    } else {
+        hasValueReader(readProperty?.member)
+    }
+
+    private fun isUnreadableAt(type: JavaType, holder: JavaType?, readProperty: BeanProperty?): Boolean =
+        !isReadableByHolder(holder, readProperty) && isUnreadable(type)
+
+    @Suppress("UNCHECKED_CAST")
+    private fun isUnreadableContainer(type: JavaType, readProperty: BeanProperty?): Boolean {
+        if (type.isArrayType || hasValueReader(readProperty?.member)) return false
+        val raw = type.rawClass
+        val probe = when {
+            EnumSet::class.java.isAssignableFrom(raw) -> type
+            type.isMapLikeType && Map::class.java.isAssignableFrom(raw) -> {
+                val keyType = if (EnumMap::class.java.isAssignableFrom(raw)) {
+                    type.keyType
+                } else {
+                    writing.constructType(String::class.java)
+                }
+                attempt {
+                    writing.typeFactory.constructMapType(
+                        raw as Class<out Map<*, *>>,
+                        keyType,
+                        writing.constructType(Any::class.java),
+                    )
+                }
+            }
+            type.isCollectionLikeType && Collection::class.java.isAssignableFrom(raw) -> attempt {
+                writing.typeFactory.constructCollectionType(
+                    raw as Class<out Collection<*>>,
+                    Any::class.java,
+                )
+            }
+            else -> null
+        } ?: type
+        return isUnreadable(probe)
+    }
 
     private fun isUnreadable(type: JavaType, readProperty: BeanProperty? = null): Boolean =
         isUnreadable(scope.lookups.readerOf(type, readProperty))
 
     private companion object {
         const val JACKSON = "tools.jackson."
-        val STANDARD_CONTAINERS: Set<Class<*>> = setOf(
-            Map::class.java,
-            List::class.java,
-            Set::class.java,
-            Collection::class.java,
-            Iterable::class.java,
-        )
     }
 }

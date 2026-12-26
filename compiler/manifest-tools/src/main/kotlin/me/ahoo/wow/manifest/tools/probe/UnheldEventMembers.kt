@@ -96,7 +96,15 @@ internal object UnheldEventMembers {
         val probed = LinkedHashSet<JavaType>()
         val own = ReachedObjects.readBackIn(model)
             .filter { (it.readsProperties || it.readerKind == Node.ReaderKind.CUSTOM) && !isPlatform(it.type.rawClass) }
-            .flatMap { owner -> Judged(writing, reading, owner) { probed += owner.type }.unheld() }
+            .flatMap { owner ->
+                Judged(
+                    writing,
+                    reading,
+                    owner,
+                    onProbed = { probed += owner.type },
+                    onFallback = { memberName -> warnOnce(fallbackWarning(owner.type, memberName)) },
+                ).unheld()
+            }
             .map { (type, name, why) -> Found(label, type, name, why) }
         probed.forEach { type -> UnprobedClasses.reasonOf(type)?.let { warnOnce(UnprobedClasses.warning(type, it)) } }
         return own
@@ -115,12 +123,28 @@ internal object UnheldEventMembers {
             "marks it read-only), or derive it from what is written: a computed getter, a by lazy val, or a val with no " +
             "such mark its class computes from its constructor's arguments."
 
+    private fun fallbackWarning(type: JavaType, memberName: String): String =
+        "The build could not verify ${type.rawClass.name}#$memberName by a snapshot round trip: its custom reader " +
+            "mapped synthetic probe values to a fallback constant. Verify that the event log preserves $memberName."
+
+    private sealed interface CustomOutcome {
+        data object Survived : CustomOutcome
+        data object Undecided : CustomOutcome
+        data class Lost(val member: Carried, val why: Why) : CustomOutcome
+        data class Fallback(
+            val member: Carried,
+            val ownDefinitions: List<BeanPropertyDefinition>,
+            val names: Set<String>,
+        ) : CustomOutcome
+    }
+
     /** The members of [owner]'s class, as the model holds it at its position, that its JSON does not hold. */
     private class Judged(
         writing: SerializationContext,
         private val reading: DeserializationContext,
         val owner: Node.Object,
         private val onProbed: () -> Unit,
+        private val onFallback: (String) -> Unit,
     ) {
         private val type = owner.type
         private val writes = writing.introspectBeanDescription(type)
@@ -156,26 +180,47 @@ internal object UnheldEventMembers {
             }
         }
 
-        private fun unheldCustom(): List<Triple<Class<*>, String, Why>> = members.mapNotNull { member ->
-            val read = member.read ?: return@mapNotNull null
-            if (member.snapshotSlot != null) return@mapNotNull null
+        private fun unheldCustom(): List<Triple<Class<*>, String, Why>> {
+            val outcomes = members.mapNotNull(::probeCustomMember)
+            val anySurvived = outcomes.any { it is CustomOutcome.Survived }
+            return outcomes.mapNotNull { outcome ->
+                when (outcome) {
+                    is CustomOutcome.Lost -> Triple(outcome.member.declaring, outcome.member.name, outcome.why)
+                    is CustomOutcome.Fallback -> if (anySurvived) {
+                        Triple(
+                            outcome.member.declaring,
+                            outcome.member.name,
+                            customLostWhy(outcome.member, outcome.ownDefinitions, outcome.names),
+                        )
+                    } else {
+                        onFallback(outcome.member.name)
+                        null
+                    }
+                    CustomOutcome.Survived, CustomOutcome.Undecided -> null
+                }
+            }
+        }
+
+        private fun probeCustomMember(member: Carried): CustomOutcome? {
+            val read = member.read ?: return null
+            if (member.snapshotSlot != null) return null
             val ownDefinitions = definitions.filter { definition ->
                 membersOf(definition).any { it.member in member.accessors }
             }
             val names = internalNamesOf(member, members, ownDefinitions)
             val isWritten = names.any { it in written }
-            val holder = holderWhy(ownDefinitions, names, isWritten)
-            if (holder != null) return@mapNotNull Triple(member.declaring, member.name, holder)
+            holderWhy(ownDefinitions, names, isWritten)?.let { return CustomOutcome.Lost(member, it) }
             onProbed()
-            val roundTrip = StateSnapshotProbe.roundTripsGiven(
-                type,
-                member.name,
-                read,
-                matchByEffect = member.declaring != type.rawClass,
-                allowFallbackConstant = true,
-            )
-            if (roundTrip != false) return@mapNotNull null
-            Triple(member.declaring, member.name, customLostWhy(member, ownDefinitions, names))
+            val matchByEffect = member.declaring != type.rawClass
+            val strict = StateSnapshotProbe.roundTripsGiven(type, member.name, read, matchByEffect, false)
+            if (strict == true) return CustomOutcome.Survived
+            if (strict == null) return CustomOutcome.Undecided
+            val lenient = StateSnapshotProbe.roundTripsGiven(type, member.name, read, matchByEffect, true)
+            return if (lenient == null) {
+                CustomOutcome.Fallback(member, ownDefinitions, names)
+            } else {
+                CustomOutcome.Lost(member, customLostWhy(member, ownDefinitions, names))
+            }
         }
 
         private fun customLostWhy(
@@ -391,7 +436,7 @@ internal object UnheldEventMembers {
     /**
      * A member carrying a value given at construction or assigned after it; [read] reads an immutable or Java field.
      */
-    private class Carried(
+    internal class Carried(
         val declaring: Class<*>,
         val name: String,
         val valueType: Class<*>,
@@ -402,7 +447,7 @@ internal object UnheldEventMembers {
         val roundTripSlot: () -> StateRoundTripProbe.Slot? = { null },
     )
 
-    private fun carriedOf(ownerType: JavaType): List<Carried> {
+    internal fun carriedOf(ownerType: JavaType): List<Carried> {
         val overridden = HashSet<String>()
         return generateSequence(ownerType.rawClass) { it.superclass }.takeWhile { !isPlatform(it) }.flatMap { level ->
             if (level.isAnnotationPresent(Metadata::class.java)) {

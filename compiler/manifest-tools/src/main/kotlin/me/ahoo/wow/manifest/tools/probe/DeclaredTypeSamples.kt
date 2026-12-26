@@ -20,6 +20,7 @@ import me.ahoo.wow.manifest.tools.model.attempt
 import me.ahoo.wow.manifest.tools.model.isValueClass
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.JavaType
+import tools.jackson.databind.annotation.JsonDeserialize
 import tools.jackson.databind.introspect.AnnotatedMember
 import java.lang.reflect.Modifier
 import java.math.BigDecimal
@@ -99,37 +100,112 @@ internal object DeclaredTypeSamples {
 
     /**
      * Builds an instance of [ownerType] whose property [internalName] holds a non-null (and for containers/references,
-     * non-empty) sample of [propType], returning [PropertySample.Unbuilt] when no such sample can be installed.
+     * non-empty) sample of [propType] — mutating an assignable body `var` away from its default when possible —
+     * returning [PropertySample.Unbuilt] when no such sample can be installed.
      */
     fun populateProperty(
         ownerType: JavaType,
         internalName: String,
         propType: JavaType,
         propMember: AnnotatedMember?,
+        extraSubTypes: List<Class<*>> = emptyList(),
     ): PropertySample {
         val reader = propertyReader(ownerType, internalName)
-            ?: return PropertySample.Unbuilt("the build could not read property $internalName on ${ownerType.rawClass.name}")
+            ?: return PropertySample.Unbuilt(
+                "the build could not read property $internalName on ${ownerType.rawClass.name}",
+            )
         val base = sample(ownerType)
-            ?: return PropertySample.Unbuilt(UnprobedClasses.unbuiltReason(ownerType))
+            ?: return populateViaRebuild(ownerType, internalName, propType, propMember, extraSubTypes, reader, true)
+                ?: PropertySample.Unbuilt(UnprobedClasses.unbuiltReason(ownerType))
         val current = attempt { reader(base.value) }
+        val assignable = AssignableMembers.of(ownerType).firstOrNull { it.name == internalName }
+        if (assignable != null) {
+            return populateAssignable(
+                base,
+                current,
+                assignable,
+                internalName,
+                propType,
+                propMember,
+                extraSubTypes,
+                reader,
+            )
+        }
         if (!isUnpopulated(current)) {
             return PropertySample.Ready(base.value, current, reader, base.trusted)
         }
-        val propSample = sample(propType, depth = 1, propertyMember = propMember, requireNonEmpty = true)
-            ?: return PropertySample.Unbuilt(
+        return populateViaRebuild(ownerType, internalName, propType, propMember, extraSubTypes, reader, base.trusted)
+            ?: PropertySample.Unbuilt(
                 "property $internalName (${propType.rawClass.name}) has no non-null, non-empty sample the build can make",
             )
-        val populated = assignProperty(ownerType, base.value, internalName, propSample.value)
-            ?: rebuildKotlinWith(ownerType, internalName, propSample.value)
-        if (populated != null) {
-            val installed = attempt { reader(populated) }
+    }
+
+    @Suppress("LongParameterList")
+    private fun populateAssignable(
+        base: Sample,
+        current: Any?,
+        assignable: Assignable,
+        internalName: String,
+        propType: JavaType,
+        propMember: AnnotatedMember?,
+        extraSubTypes: List<Class<*>>,
+        reader: (Any) -> Any?,
+    ): PropertySample {
+        val sampled = sampleDistinctFor(propType, current, propMember, extraSubTypes)
+        val assigned = sampled?.let { assignProperty(assignable, base.value, it.value) }
+        if (assigned != null) {
+            val installed = attempt { reader(assigned) }
             if (!isUnpopulated(installed)) {
-                return PropertySample.Ready(populated, installed, reader, base.trusted && propSample.trusted)
+                return PropertySample.Ready(assigned, installed, reader, base.trusted && sampled.trusted)
             }
         }
+        if (!isUnpopulated(current)) return PropertySample.Ready(base.value, current, reader, base.trusted)
         return PropertySample.Unbuilt(
-            "the build could not populate property $internalName (${propType.rawClass.name}) to a non-null value",
+            "property $internalName (${propType.rawClass.name}) has no non-null, non-empty sample the build can make",
         )
+    }
+
+    @Suppress("LongParameterList")
+    private fun populateViaRebuild(
+        ownerType: JavaType,
+        internalName: String,
+        propType: JavaType,
+        propMember: AnnotatedMember?,
+        extraSubTypes: List<Class<*>>,
+        reader: (Any) -> Any?,
+        baseTrusted: Boolean,
+    ): PropertySample.Ready? {
+        val propSample = sample(
+            propType,
+            depth = 1,
+            propertyMember = propMember,
+            requireNonEmpty = true,
+            extraSubTypes = extraSubTypes,
+        ) ?: return null
+        val populated = rebuildKotlinWith(ownerType, internalName, propSample.value) ?: return null
+        val installed = attempt { reader(populated) }
+        if (isUnpopulated(installed)) return null
+        return PropertySample.Ready(populated, installed, reader, baseTrusted && propSample.trusted)
+    }
+
+    private fun sampleDistinctFor(
+        propType: JavaType,
+        current: Any?,
+        propMember: AnnotatedMember?,
+        extraSubTypes: List<Class<*>>,
+    ): Sample? {
+        val candidate = sample(
+            propType,
+            depth = 1,
+            propertyMember = propMember,
+            requireNonEmpty = true,
+            extraSubTypes = extraSubTypes,
+        ) ?: return null
+        if (!StateSnapshotProbe.valuesEqual(candidate.value, current)) return candidate
+        if (isContainerOrReference(propType.rawClass)) return candidate
+        val distinct = attempt { StateSnapshotProbe.distinctForJavaType(propType, current, 0) }
+        if (distinct != null && !isUnpopulated(distinct)) return Sample(distinct, trusted = true)
+        return candidate
     }
 
     fun isUnpopulated(value: Any?): Boolean = when (value) {
@@ -281,6 +357,7 @@ internal object DeclaredTypeSamples {
     private fun sampleObject(type: JavaType, raw: Class<*>, depth: Int): Sample? {
         sampleKotlin(type, raw, depth, publicOnly = true)?.let { return finishObject(it, type, depth) }
         sampleJavaNoArg(raw, publicOnly = true)?.let { return finishObject(it, type, depth) }
+        sampleJavaParameterized(type, raw, depth)?.let { return finishObject(it, type, depth) }
         sampleCreatorFactory(type, raw, depth)?.let { return finishObject(it, type, depth) }
         sampleStaticConstant(raw)?.let { return it }
         sampleKotlin(type, raw, depth, publicOnly = false)?.let { return finishObject(it, type, depth) }
@@ -362,14 +439,21 @@ internal object DeclaredTypeSamples {
     }
 
     private fun subTypesOn(owner: Class<*>, param: KParameter): List<Class<*>> {
-        val fromParam = param.annotations.filterIsInstance<JsonSubTypes>().flatMap { it.value.map { t -> t.value.java } }
+        val fromParam = subTypesFrom(param.annotations)
         val name = param.name ?: return fromParam
         val field = attempt { owner.getDeclaredField(name) }
-        val fromField = field?.getAnnotation(JsonSubTypes::class.java)?.value?.map { it.value.java }.orEmpty()
+        val fromField = field?.annotations?.toList()?.let(::subTypesFrom).orEmpty()
         val getter = attempt { owner.kotlin.memberProperties.firstOrNull { it.name == name }?.getter }
-        val fromGetter = getter?.annotations?.filterIsInstance<JsonSubTypes>()
-            ?.flatMap { it.value.map { t -> t.value.java } }.orEmpty()
+        val fromGetter = getter?.annotations?.let(::subTypesFrom).orEmpty()
         return (fromParam + fromField + fromGetter).distinct()
+    }
+
+    private fun subTypesFrom(annotations: List<Annotation>): List<Class<*>> {
+        val subTypes = annotations.filterIsInstance<JsonSubTypes>().flatMap { it.value.map { t -> t.value.java } }
+        val deserializeAs = annotations.filterIsInstance<JsonDeserialize>().flatMap { ann ->
+            listOf(ann.`as`.java, ann.contentAs.java).filter { it != Void::class.java }
+        }
+        return subTypes + deserializeAs
     }
 
     private fun sampleJavaNoArg(raw: Class<*>, publicOnly: Boolean): Sample? {
@@ -381,6 +465,24 @@ internal object DeclaredTypeSamples {
             ctor.newInstance()
         } ?: return null
         return Sample(instance, trusted = isPublic && hasNoNullReferenceFields(instance))
+    }
+
+    private fun sampleJavaParameterized(type: JavaType, raw: Class<*>, depth: Int): Sample? {
+        if (raw.isAnnotationPresent(Metadata::class.java)) return null
+        val tf = StateJson.mapper.typeFactory
+        val ctors = raw.declaredConstructors
+            .filter { !it.isSynthetic && Modifier.isPublic(it.modifiers) && it.parameterCount > 0 }
+            .sortedBy { it.parameterCount }
+        for (ctor in ctors) {
+            val samples = ctor.genericParameterTypes.map { pt ->
+                sample(tf.resolveMemberType(pt, type.bindings), depth + 1) ?: return@map null
+            }
+            if (samples.any { it == null }) continue
+            val nonNull = samples.filterNotNull()
+            val instance = attempt { ctor.newInstance(*nonNull.map { it.value }.toTypedArray()) } ?: continue
+            return Sample(instance, trusted = nonNull.all { it.trusted })
+        }
+        return null
     }
 
     private fun hasNoNullReferenceFields(instance: Any): Boolean =
@@ -441,12 +543,8 @@ internal object DeclaredTypeSamples {
         }
     }
 
-    private fun assignProperty(ownerType: JavaType, owner: Any, internalName: String, value: Any): Any? {
-        val assignable = AssignableMembers.of(ownerType).firstOrNull { it.name == internalName }
-        return assignable?.snapshotSlot?.let { slot ->
-            attempt { slot.write(owner, value) }?.let { owner }
-        }
-    }
+    private fun assignProperty(assignable: Assignable, owner: Any, value: Any): Any? =
+        assignable.snapshotSlot?.let { slot -> attempt { slot.write(owner, value) }?.let { owner } }
 
     private fun rebuildKotlinWith(ownerType: JavaType, internalName: String, value: Any): Any? {
         val raw = ownerType.rawClass
@@ -454,6 +552,7 @@ internal object DeclaredTypeSamples {
         val ctor = attempt { raw.kotlin.primaryConstructor } ?: return null
         if (ctor.parameters.none { it.name == internalName }) return null
         val isPublic = ctor.visibility == KVisibility.PUBLIC
-        return buildKotlinSample(ownerType, ctor, 0, isPublic, mapOf(internalName to value))?.value
+        return buildKotlinSample(ownerType, ctor, 0, isPublic, mapOf(internalName to value))
+            ?.let { finishObject(it, ownerType, 0).value }
     }
 }

@@ -420,8 +420,10 @@ internal object WrittenModelRefusals {
             if (!seenObjects.add(owner)) return
             if (owner.readerKind != Node.ReaderKind.PROPERTIES) return
             owner.properties.forEach { property -> walkProperty(model, raw, property, path) }
-            WrappedValues.readBackEntryOf(model, owner)?.let { entry ->
-                walkNode(model, entry, "$path{}", inReadable = true, property = null)
+            if (!owner.anySetterReadWhole) {
+                WrappedValues.readBackEntryOf(model, owner)?.let { entry ->
+                    walkNode(model, entry, "$path{}", inReadable = true, property = null)
+                }
             }
         }
 
@@ -437,7 +439,7 @@ internal object WrittenModelRefusals {
                 return
             }
             // A bean's own reader is the property's, asked above; what a container or a wrapper holds has one of its own.
-            val holdsReadable = property.read != null && property.node !is Node.Bean
+            val holdsReadable = property.read != null && !property.readWhole && property.node !is Node.Bean
             walkNode(model, property.node, childPath, inReadable = holdsReadable, property)
         }
 

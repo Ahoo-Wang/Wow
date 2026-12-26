@@ -425,7 +425,7 @@ class NumericJsonValueEnumSchemaTest {
 
         assertThrownBy<IllegalStateException> {
             SchemaIntrospector(javaClass.classLoader).complete(stateFragment(IdentityEnumHolder::class.java))
-        }.message().contains(IdentityJsonValueEnum::class.java.name, "schemaOverrides")
+        }.message().contains(IdentityJsonValueEnum::class.java.name, "schemaOverrides", "and give it a reader.")
 
         assertThrownBy<IllegalStateException> {
             SchemaIntrospector(javaClass.classLoader).complete(stateFragment(OuterCustomSerializedHolder::class.java))

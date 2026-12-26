@@ -73,7 +73,7 @@ internal object SchemaGuards {
             check(!hasObjectIdentity(rawClass)) {
                 "Jackson writes ${rawClass.name} with object identity (@JsonIdentityInfo), so a reference can be " +
                     "written as an id alone and cannot be read back from a standalone document: " +
-                    "${declaration(rawClass.name)}."
+                    "${declaration(rawClass.name)} and give it a reader."
             }
             ValueMember.of(rawClass)?.takeUnless { isScalar(it.rawType) }?.let { error(valueTypeStop(rawClass, it)) }
             return
