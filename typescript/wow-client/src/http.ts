@@ -14,6 +14,7 @@
 import { Answer } from './answer.js';
 import { Fetcher, fetcher as defaultFetcher } from '@ahoo-wang/fetcher';
 import { marksNothing, stringifyJson, type TextNumbers } from './exactJson.js';
+import { attachErrorFreshness } from './freshness.js';
 import {
   rememberRequestId,
   responseToWowProblemError,
@@ -659,22 +660,23 @@ export async function executeCall(prepared: PreparedCall): Promise<Answer> {
   } catch (error) {
     const errorResponse = (error as { exchange?: { response?: Response } })
       ?.exchange?.response;
-    if (prepared.notModified && errorResponse?.status === 304) {
+    if (prepared.notModified && errorResponse?.status === 304)
       return new Answer(errorResponse, undefined);
-    }
-    throw (await toWowProblemError(error)) ?? sanitizeCause(error);
+    const mapped = (await toWowProblemError(error)) ?? sanitizeCause(error);
+    attachErrorFreshness(mapped, errorResponse);
+    throw mapped;
   }
-  if (response.ok) {
+  if (response.ok)
     return new Answer(
       response,
       prepared.answerNumbers,
       prepared.wideNumbersAsText,
     );
-  }
-  if (prepared.notModified && response.status === 304) {
+  if (prepared.notModified && response.status === 304)
     return new Answer(response, undefined);
-  }
-  throw await responseToWowProblemError(response);
+  const problem = await responseToWowProblemError(response);
+  attachErrorFreshness(problem, response);
+  throw problem;
 }
 
 /**

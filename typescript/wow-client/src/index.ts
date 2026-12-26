@@ -51,6 +51,11 @@ export {
   DevelopmentCallerHeaders,
 } from './developmentCaller.js';
 export {
+  parseReadFreshness,
+  type QueryOptions,
+  type ReadFreshness,
+} from './freshness.js';
+export {
   formatScope,
   getWowClientOptions,
   newRequestId,

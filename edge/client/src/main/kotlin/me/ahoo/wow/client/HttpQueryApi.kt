@@ -43,13 +43,14 @@ import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.read.DatasetQueries
 import me.ahoo.wow.api.read.EventQueries
 import me.ahoo.wow.api.read.EventStream
+import me.ahoo.wow.api.read.FreshnessListener
 import me.ahoo.wow.api.read.MinVersionNotReachedException
 import me.ahoo.wow.api.read.Positioned
 import me.ahoo.wow.api.read.Queries
 import me.ahoo.wow.api.read.QueryApi
+import me.ahoo.wow.api.read.ReadFreshness
 import me.ahoo.wow.api.read.RowQueries
 import me.ahoo.wow.api.read.Snapshot
-import me.ahoo.wow.api.read.StateView
 import me.ahoo.wow.api.read.TenantSnapshotQueries
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.CallWire
@@ -57,7 +58,6 @@ import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.api.wire.WowStreamEvents
 import me.ahoo.wow.manifest.CommandRoutes
 import me.ahoo.wow.manifest.FrameworkErrors
-import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.PublicRoutes
 import me.ahoo.wow.manifest.QueryRoutes
 import me.ahoo.wow.spi.id.GlobalIdGenerator
@@ -70,8 +70,6 @@ import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ArrayNode
 import tools.jackson.databind.node.ObjectNode
 import java.io.IOException
-import java.util.Optional
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration
 
 /**
@@ -155,7 +153,15 @@ internal class HttpQueryApi(
         val caller: Caller,
         val revealing: Boolean = false,
         val target: TargetScope? = null,
+        val listener: FreshnessListener? = null,
     ) : Queries {
+        override fun observing(listener: FreshnessListener): Queries =
+            Scoped(caller, revealing, target, this.listener.andThen(listener))
+
+        fun report(freshness: ReadFreshness) {
+            listener?.read(freshness)
+        }
+
         override fun <S : Any> snapshots(stateType: Class<S>): TenantSnapshotQueries<S> =
             Snapshots(models.typeOf(stateType), stateType, this)
 
@@ -197,10 +203,13 @@ internal class HttpQueryApi(
         override suspend fun single(query: SingleQuery): R? {
             check(query)
             return when (val answer = post(KIND_SINGLE, query)) {
-                is Answer.Ok -> row(envelopes.envelopeObject(envelopes.tree(answer.value), KIND_SINGLE))
+                is Answer.Ok -> row(envelopes.envelopeObject(envelopes.tree(answer.value), KIND_SINGLE)).also {
+                    scoped.report(answer.freshness)
+                }
                 // Only a query that matched nothing is no row; a 404 of another code (a dataset or a route that
                 // does not exist, a context this peer does not serve) is a mistake the caller must hear of.
                 is Answer.Problem -> if (answer.problem.isNotFound(FrameworkCodes.QUERY_NOT_FOUND)) {
+                    scoped.report(answer.problem.freshness)
                     null
                 } else {
                     throw answer.problem.exception(what())
@@ -210,26 +219,31 @@ internal class HttpQueryApi(
 
         override fun list(query: ListQuery): Flow<R> = flow {
             check(query)
-            val answer = envelopes.envelopeObject(ok(post(KIND_LIST, query)), KIND_LIST, LIST)
+            val response = post(KIND_LIST, query)
+            val answer = envelopes.envelopeObject(okBody(response), KIND_LIST, LIST)
             val items = envelopes.arrayField(answer, LIST, KIND_LIST)
             if (query.limit == null) {
                 val limited = envelopes.requiredField(answer, LIMITED, "boolean", KIND_LIST)
                 if (envelopes.requireBoolean(limited, LIMITED, KIND_LIST)) throw defaultSizeExceeded(items.size())
             }
-            emitAll(rowsOf(items, KIND_LIST).asFlow())
+            val rows = rowsOf(items, KIND_LIST)
+            scoped.report((response as Answer.Ok).freshness)
+            emitAll(rows.asFlow())
         }
 
         override fun stream(query: ListQuery, after: String?): Flow<Positioned<R>> = flow {
             check(query)
             val stream = Streamed(query, after)
+            val freshness = StreamFreshnessReporter(scoped::report)
+            val emitting = freshness.collector(this)
             while (true) {
                 val asked = stream.asked()
                 val answer = transport.stream(request(KIND_LIST, asked, stream.headers()), Exchange.QUERY)
                 val events = when (answer) {
-                    is Answer.Ok -> answer.value
+                    is Answer.Ok -> answer.value.also { freshness.recordOpening(answer.freshness) }
                     is Answer.Problem -> throw answer.problem.exception(what())
                 }
-                val stop = stream.read(events, this) ?: return@flow
+                val stop = stream.read(events, emitting) ?: return@flow freshness.completed()
                 delay(stream.delayAfter(stop))
             }
         }
@@ -346,27 +360,30 @@ internal class HttpQueryApi(
 
         override suspend fun paged(query: PagedQuery): PagedList<R> {
             check(query)
-            val page = envelopes.envelopeObject(ok(post(KIND_PAGED, query)), KIND_PAGED, LIST)
+            val response = post(KIND_PAGED, query)
+            val page = envelopes.envelopeObject(okBody(response), KIND_PAGED, LIST)
             val list = rowsOf(envelopes.arrayField(page, LIST, KIND_PAGED), KIND_PAGED)
             return PagedList(
                 envelopes.optionalLong(page, TOTAL, KIND_PAGED),
                 list,
                 envelopes.optionalBoolean(page, EXACT, KIND_PAGED) ?: false,
-            )
+            ).also { scoped.report((response as Answer.Ok).freshness) }
         }
 
         override suspend fun cursor(query: CursorQuery): CursorPage<R> {
             check(query)
-            val page = envelopes.envelopeObject(ok(post(KIND_CURSOR, query)), KIND_CURSOR, LIST)
+            val response = post(KIND_CURSOR, query)
+            val page = envelopes.envelopeObject(okBody(response), KIND_CURSOR, LIST)
             val list = rowsOf(envelopes.arrayField(page, LIST, KIND_CURSOR), KIND_CURSOR)
             return CursorPage(
                 list,
                 envelopes.optionalString(page, NEXT_CURSOR, KIND_CURSOR),
-            )
+            ).also { scoped.report((response as Answer.Ok).freshness) }
         }
 
         override suspend fun count(query: CountQuery): CountResult {
-            val body = envelopes.envelopeObject(ok(post(KIND_COUNT, query)), KIND_COUNT)
+            val response = post(KIND_COUNT, query)
+            val body = envelopes.envelopeObject(okBody(response), KIND_COUNT)
             return CountResult(
                 envelopes.requireLong(envelopes.requiredField(body, COUNT, "integer", KIND_COUNT), COUNT, KIND_COUNT),
                 envelopes.requireBoolean(
@@ -374,12 +391,15 @@ internal class HttpQueryApi(
                     EXACT,
                     KIND_COUNT,
                 ),
-            )
+            ).also { scoped.report((response as Answer.Ok).freshness) }
         }
 
         override fun <G : Any> aggregate(query: AggregationQuery, groupType: Class<G>): Flow<G> = flow {
-            val rows = envelopes.envelopeArray(ok(post(KIND_AGGREGATE, query)), ROWS, KIND_AGGREGATE)
-            emitAll(rows.elements().map { decode(it, groupType) }.asFlow())
+            val response = post(KIND_AGGREGATE, query)
+            val rows = envelopes.envelopeArray(okBody(response), ROWS, KIND_AGGREGATE)
+            val decoded = rows.elements().map { decode(it, groupType) }
+            scoped.report((response as Answer.Ok).freshness)
+            emitAll(decoded.asFlow())
         }
 
         private suspend fun post(kind: String, query: Any): Answer<ByteArray> =
@@ -417,7 +437,7 @@ internal class HttpQueryApi(
         private fun rowsOf(list: ArrayNode, kind: String): List<R> =
             list.elements().map { row(envelopes.rowObject(it, kind)) }
 
-        fun ok(answer: Answer<ByteArray>): JsonNode = when (answer) {
+        fun okBody(answer: Answer<ByteArray>): JsonNode = when (answer) {
             is Answer.Ok -> envelopes.tree(answer.value)
             is Answer.Problem -> throw answer.problem.exception(what())
         }
@@ -560,83 +580,5 @@ internal class HttpQueryApi(
                 "A typed query reads whole records: run a projection through dynamic()."
             }
         }
-    }
-}
-
-/**
- * The aggregate types of the peers by their state classes, and the classes of their events: a [StateView] names its
- * aggregate, the view a peer's api generates; the contracts on the class path name each aggregate's state schema
- * (`#/$defs/<key>`), whose class (`x-wow-class`) a caller queries the snapshots of, and each event's schema, whose
- * class (`x-wow-class`) an event body is decoded as when [classLoader] has it. An aggregate's events are known
- * by the names a node answers them under ([EventManifest.namesIn][me.ahoo.wow.manifest.EventManifest.namesIn]):
- * `context.aggregate.<name>`, for its name and each former one, as a published stream's consumer knows them.
- */
-internal class PeerModels(
-    private val types: Map<String, List<AggregateType>>,
-    private val events: Map<AggregateType, Map<String, Declared>> = emptyMap(),
-    private val classLoader: () -> ClassLoader? = { Thread.currentThread().contextClassLoader },
-) {
-    private val eventClasses = ConcurrentHashMap<String, Optional<Class<*>>>()
-
-    /**
-     * The aggregate type whose state is of [stateType], or that the [StateView] [stateType] names.
-     *
-     * @throws IllegalArgumentException when no contract, or several, have an aggregate of that state.
-     */
-    fun typeOf(stateType: Class<*>): AggregateType {
-        StateView.typeOf(stateType)?.let { return it }
-        val found = types[stateType.name].orEmpty()
-        requireUse(found.isNotEmpty()) { "No contract has an aggregate whose state is ${stateType.name}." }
-        requireUse(found.size == 1) { "The aggregates $found share the state ${stateType.name}: query them by type." }
-        return found.single()
-    }
-
-    /** An event as a contract declares it: the [className] its body is read into, at its [revision]. */
-    class Declared(val className: String, val revision: Int)
-
-    /**
-     * The class of [type]'s event [name] at [revision], as a node answers it (`context.aggregate.<name>`, or a former
-     * name), that the contract names at that revision, or null when it names none, declares another revision (a body
-     * of another shape, which stays a tree, as a published stream's consumer keeps it), or the class path lacks it.
-     */
-    fun eventClassOf(type: AggregateType, name: String, revision: Int): Class<*>? {
-        val className = events[type]?.get(name)?.takeIf { it.revision == revision }?.className ?: return null
-        return eventClasses.computeIfAbsent(className) {
-            Optional.ofNullable(
-                try {
-                    Class.forName(className, false, classLoader() ?: PeerModels::class.java.classLoader)
-                } catch (_: ClassNotFoundException) {
-                    null
-                },
-            )
-        }.orElse(null)
-    }
-
-    companion object {
-        /** The aggregates of every context in [manifests], by their state `x-wow-class`, and the classes of their events. */
-        fun of(manifests: List<Manifest>): PeerModels = PeerModels(
-            manifests.flatMap { manifest ->
-                manifest.contexts.flatMap { context ->
-                    context.aggregates.mapNotNull { aggregate ->
-                        manifest.schemas.classNameAt(aggregate.state.schema)?.let { binary ->
-                            binary to AggregateType(context.name, aggregate.name)
-                        }
-                    }
-                }
-            }.groupBy({ it.first }, { it.second }).mapValues { (_, types) -> types.distinct() },
-            manifests.flatMap { manifest ->
-                manifest.contexts.flatMap { context ->
-                    context.aggregates.map { aggregate ->
-                        AggregateType(context.name, aggregate.name) to aggregate.events
-                            .flatMap { event ->
-                                val className = manifest.schemas.classNameAt(event.schema)
-                                    ?: return@flatMap emptyList()
-                                val declared = Declared(className, event.revision)
-                                event.namesIn(context.name, aggregate.name).map { it to declared }
-                            }.toMap()
-                    }
-                }
-            }.toMap(),
-        )
     }
 }

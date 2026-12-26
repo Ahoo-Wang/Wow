@@ -37,7 +37,7 @@ export interface QueryHookOptions<Q, R, O extends RequestOptions = RequestOption
     onError?: (error: Error) => void | Promise<void>;
     onSuccess?: (result: R) => void | Promise<void>;
     query?: Q;
-    requestOptions?: Omit<O, 'signal'>;
+    requestOptions?: Omit<O, 'signal' | 'onFreshness'>;
 }
 
 // @public

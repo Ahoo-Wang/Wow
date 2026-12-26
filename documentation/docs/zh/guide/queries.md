@@ -187,3 +187,7 @@ sms.send(customer.state.phone, text)
 ## 支持哪些存储 {#on-which-stores}
 
 快照查询直接在 PostgreSQL 和 MongoDB 上执行，配置了索引副本时在 Elasticsearch 上执行，本地开发与测试时在内存后端执行（`wow.query.memory.enabled: false` 可关闭内存查询，返回 `404`）。
+
+## 观测读取新鲜度 {#observing-read-freshness}
+
+每个查询句柄（`Queries`、`SubscriptionQueries`、`TrustedQueries`）都提供 `observing(FreshnessListener)`，用于观测每次成功查询应答的 `ReadFreshness`（`CURRENT`、`REBUILDING`、`BEHIND`、`UNKNOWN`）——进程内查询与 HTTP 远端查询（`Wow-Freshness`）语义一致。查询失败以及直接读取已提交状态的 `state()` 不会触发监听；多次链式调用 `observing(...)` 按注册顺序依次通知。关于响应头语义及跨域 CORS 暴露（`Access-Control-Expose-Headers: Wow-Freshness`），见 [HTTP 参考](../reference/http)。

@@ -19,6 +19,7 @@ import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.read.DatasetQueries
 import me.ahoo.wow.api.read.EventQueries
+import me.ahoo.wow.api.read.FreshnessListener
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.QueryApi
 import me.ahoo.wow.api.read.SubscriptionQueries
@@ -62,9 +63,29 @@ fun interface ContextQueries {
 }
 
 /** [api]'s queries in [tenantId], as a tenant-level caller of that tenant; see [ContextQueries.of]. */
-private class TenantQueries(private val api: NodeQueryApi, override val tenantId: String) : SubscriptionQueries {
+private class TenantQueries(
+    private val api: NodeQueryApi,
+    override val tenantId: String,
+    private val listener: FreshnessListener? = null,
+) : SubscriptionQueries {
     // Stated, since a handler reads its commit's whole tenant: a caller with no owner does not reach it by itself.
-    private val queries by lazy { api.of(Caller.of(tenantId = tenantId, tenantLevel = true)) }
+    private val queries by lazy {
+        val base = api.of(Caller.of(tenantId = tenantId, tenantLevel = true))
+        listener?.let(base::observing) ?: base
+    }
+
+    override fun observing(listener: FreshnessListener): SubscriptionQueries {
+        val prev = this.listener
+        val combined = if (prev == null) {
+            listener
+        } else {
+            FreshnessListener { freshness ->
+                prev.read(freshness)
+                listener.read(freshness)
+            }
+        }
+        return TenantQueries(api, tenantId, combined)
+    }
 
     override fun <S : Any> snapshots(stateType: Class<S>): TenantSnapshotQueries<S> = queries.snapshots(stateType)
 
@@ -75,7 +96,10 @@ private class TenantQueries(private val api: NodeQueryApi, override val tenantId
     override fun <R : Any> datasets(name: DatasetName, rowType: Class<R>): DatasetQueries<R> =
         queries.datasets(name, rowType)
 
-    override fun trusted(): TrustedQueries = api.trusted()
+    override fun trusted(): TrustedQueries {
+        val base = api.trusted()
+        return listener?.let(base::observing) ?: base
+    }
 
     /**
      * Refused: these queries read as a caller of the tenant, whose reads are never revealed, and [api] pins no tenant

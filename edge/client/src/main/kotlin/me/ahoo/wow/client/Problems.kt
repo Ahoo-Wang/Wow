@@ -17,6 +17,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.client.CommandRejectedException
 import me.ahoo.wow.api.problem.RetryAdvice
 import me.ahoo.wow.api.problem.WowProblemException
+import me.ahoo.wow.api.read.ReadFreshness
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Stage
@@ -80,6 +81,8 @@ class PeerProblem(
      */
     val resultUnreadable: Boolean = false,
     private val suppressedFailures: List<Throwable> = emptyList(),
+    /** Parsed `Wow-Freshness` header carried by this response (e.g. a `single` 404), else [ReadFreshness.UNKNOWN]. */
+    val freshness: ReadFreshness = ReadFreshness.UNKNOWN,
 ) {
     /**
      * Whether the client sends a command answered so again itself, with its request id: never a 504, nor a gateway's
@@ -327,6 +330,7 @@ object Problems {
             challenges = headers.allValues("WWW-Authenticate"),
             serviceCode = written?.takeUnless(RELAYED_STATUS::matches),
             resultUnreadable = resultUnreadable,
+            freshness = freshnessOf(headers),
         )
     }
 

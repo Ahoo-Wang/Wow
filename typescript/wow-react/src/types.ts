@@ -111,7 +111,7 @@ export interface QueryHookOptions<
    * value changes on every render, such as a timestamp, therefore restarts
    * the run on every render; keep such values stable.
    */
-  requestOptions?: Omit<O, 'signal'>;
+  requestOptions?: Omit<O, 'signal' | 'onFreshness'>;
   /** Runs one query. */
   execute: QueryExecutor<Q, R, O>;
   /** Called with the result of each run that succeeds. */

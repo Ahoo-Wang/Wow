@@ -25,6 +25,7 @@ import me.ahoo.wow.api.decide.requireUse
 import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.read.DatasetQueries
 import me.ahoo.wow.api.read.EventQueries
+import me.ahoo.wow.api.read.FreshnessListener
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.Queries
 import me.ahoo.wow.api.read.SubscriptionQueries
@@ -265,11 +266,20 @@ class RoutedQueryApi(
         private val pinned: SubscriptionQueries,
         private val service: Caller,
         private val revealing: Boolean = false,
-    ) : SubscriptionQueries, Queries by Routed(pinned, service, revealing) {
+        private val listener: FreshnessListener? = null,
+    ) : SubscriptionQueries, Queries by Routed(pinned, service, revealing, listener = listener) {
+        override fun observing(listener: FreshnessListener): SubscriptionQueries = TenantRouted(
+            tenantId,
+            pinned.observing(listener),
+            service,
+            revealing,
+            this.listener.andThen(listener),
+        )
+
         override fun trusted(): TrustedQueries = pinned.trusted()
 
         override fun revealed(): SubscriptionQueries =
-            if (revealing) this else TenantRouted(tenantId, pinned.revealed(), service, revealing = true)
+            if (revealing) this else TenantRouted(tenantId, pinned.revealed(), service, revealing = true, listener)
     }
 
     private inner class Routed(
@@ -277,7 +287,16 @@ class RoutedQueryApi(
         private val caller: Caller,
         private val revealing: Boolean = false,
         private val target: TargetScope? = null,
+        private val listener: FreshnessListener? = null,
     ) : Queries {
+        override fun observing(listener: FreshnessListener): Queries = Routed(
+            local.observing(listener),
+            caller,
+            revealing,
+            target,
+            this.listener.andThen(listener),
+        )
+
         override fun <S : Any> snapshots(stateType: Class<S>): TenantSnapshotQueries<S> {
             if (stateType in localStates || peers.contexts.isEmpty()) return local.snapshots(stateType)
             val type = peers.client.queries.of(caller).snapshots(stateType).type
@@ -295,12 +314,17 @@ class RoutedQueryApi(
         private fun peerOf(context: String): Queries? {
             if (!peers.reaches(context)) return null
             val queries = peers.clientOf(context).queries
-            if (target != null) return queries.of(caller, target)
-            if (!revealing) return queries.of(caller)
-            check(queries is HttpQueryApi) {
-                "The queries of the peer $context, $queries, cannot ask it to reveal."
+            val base = when {
+                target != null -> queries.of(caller, target)
+                !revealing -> queries.of(caller)
+                else -> {
+                    check(queries is HttpQueryApi) {
+                        "The queries of the peer $context, $queries, cannot ask it to reveal."
+                    }
+                    queries.revealing(caller)
+                }
             }
-            return queries.revealing(caller)
+            return listener?.let(base::observing) ?: base
         }
     }
 }

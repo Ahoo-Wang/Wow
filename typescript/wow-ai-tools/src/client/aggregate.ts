@@ -11,6 +11,7 @@
  * limitations under the License.
  */
 
+import type { ReadFreshness } from '@ahoo-wang/wow-client';
 import {
   aggregation,
   type AggregationGroup,
@@ -54,6 +55,7 @@ import {
   containsRedactedMarker,
   enrichClientError,
   formatBoundedList,
+  freshnessWarning,
 } from './errorHints.js';
 import { elementScopesOf, innerElementScope } from '../core/elementScope.js';
 import { GROUPS_HIDDEN } from '../core/groupsHidden.js';
@@ -462,10 +464,13 @@ export function createWowAggregateTool(
         const client = registry
           .queryClientOf(serviceName, model)
           .withDescriptor(descriptor);
-        const result = await client.aggregate(
-          admitted,
-          readOptions(ctx.signal),
-        );
+        let freshness: ReadFreshness = 'unknown';
+        const result = await client.aggregate(admitted, {
+          ...readOptions(ctx.signal),
+          onFreshness: value => {
+            freshness = value;
+          },
+        });
         const effectiveConfidential = buildEffectiveConfidentialPaths(
           admitted,
           confidential,
@@ -500,6 +505,10 @@ export function createWowAggregateTool(
           rows,
           (sliced, outputTruncated) => {
             const warnings: string[] = [...allNormalizationWarnings];
+            const freshnessNote = freshnessWarning(freshness);
+            if (freshnessNote !== undefined) {
+              warnings.push(freshnessNote);
+            }
             if (outputTruncated) {
               warnings.push(
                 'Output was truncated to fit the response byte budget. Narrow filter, reduce groupBy cardinality, or lower limit.',
@@ -524,6 +533,7 @@ export function createWowAggregateTool(
               ok: true,
               service: serviceName,
               target,
+              freshness,
               rowCount: rows.length,
               truncated: outputTruncated || limitReached,
               rows: sliced,

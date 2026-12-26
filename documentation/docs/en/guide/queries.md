@@ -187,3 +187,7 @@ Properties automatically inherit `@Sensitive` and all `@Query*` annotations from
 ## On which stores
 
 Snapshot queries run directly on PostgreSQL and MongoDB, on Elasticsearch when a type's snapshots are indexed there, and in memory on the memory backend for local dev and tests (`wow.query.memory.enabled: false` turns memory queries off, answering `404`).
+
+## Observing read freshness
+
+Every query handle (`Queries`, `SubscriptionQueries`, `TrustedQueries`) exposes `observing(FreshnessListener)` to observe the `ReadFreshness` (`CURRENT`, `REBUILDING`, `BEHIND`, `UNKNOWN`) of each successful answer—both in-process and over HTTP (`Wow-Freshness`). Failed queries and committed `state()` reads never invoke the listener; chained `observing(...)` calls run in registration order. For header semantics and cross-origin CORS exposure (`Access-Control-Expose-Headers: Wow-Freshness`), see [HTTP Reference](../reference/http).

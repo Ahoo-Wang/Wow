@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import type { QueryModelClient } from '@ahoo-wang/wow-client';
+import type { QueryModelClient, ReadFreshness } from '@ahoo-wang/wow-client';
 import {
   cursorQuery,
   type FieldSort,
@@ -83,7 +83,13 @@ export async function executeModelQueryMode(params: {
     maxBytes,
     signal,
   } = params;
-  const requestOptions = readOptions(signal);
+  let freshness: ReadFreshness = 'unknown';
+  const queryOptions = {
+    ...readOptions(signal),
+    onFreshness: (value: ReadFreshness) => {
+      freshness = value;
+    },
+  };
   const targetJson: ToolJsonObject = {
     kind: target.kind,
     context: target.context,
@@ -101,15 +107,21 @@ export async function executeModelQueryMode(params: {
           ? { limit: Math.max(1, Math.trunc(paginationRaw.size)) }
           : {}),
       },
-      requestOptions,
+      queryOptions,
     );
+    const warnings = buildQueryWarnings({
+      outputTruncated: false,
+      freshness,
+    });
     return withUncheckedWarning(
       {
         ok: true,
         service: serviceName,
         target: targetJson,
         mode: queryMode,
+        freshness,
         data: toToolJsonValue(countRes),
+        ...(warnings.length > 0 ? { warnings } : {}),
         outputTruncated: false,
       },
       model,
@@ -123,7 +135,7 @@ export async function executeModelQueryMode(params: {
         sort: sortParsed.sort ? [...sortParsed.sort] : undefined,
         projection: projParsed.projection,
       }),
-      requestOptions,
+      queryOptions,
     );
     const redacted =
       record === undefined
@@ -135,6 +147,7 @@ export async function executeModelQueryMode(params: {
         redacted,
         maxBytes,
         containsRedactedMarker(redacted, REDACTED_VALUE),
+        freshness,
       ),
       model,
     );
@@ -183,7 +196,7 @@ export async function executeModelQueryMode(params: {
         pagination: { index, size },
         total,
       }),
-      requestOptions,
+      queryOptions,
     );
     const rows = page.list.map(row =>
       redactToolValue(toToolJsonValue(row), confidential),
@@ -195,12 +208,14 @@ export async function executeModelQueryMode(params: {
           outputTruncated,
           exact: page.exact,
           redacted: containsRedactedMarker(sliced, REDACTED_VALUE),
+          freshness,
         });
         return {
           ok: true,
           service: serviceName,
           target: targetJson,
           mode: queryMode,
+          freshness,
           data: {
             index,
             size,
@@ -256,7 +271,7 @@ export async function executeModelQueryMode(params: {
         size,
         cursor,
       }),
-      requestOptions,
+      queryOptions,
     );
     const rows = page.list.map(row =>
       redactToolValue(toToolJsonValue(row), confidential),
@@ -269,12 +284,14 @@ export async function executeModelQueryMode(params: {
           outputTruncated,
           cursorTruncated: rowsCut,
           redacted: containsRedactedMarker(sliced, REDACTED_VALUE),
+          freshness,
         });
         return {
           ok: true,
           service: serviceName,
           target: targetJson,
           mode: queryMode,
+          freshness,
           data: {
             size,
             ...(rowsCut ? {} : { nextCursor: page.nextCursor }),
@@ -304,7 +321,7 @@ export async function executeModelQueryMode(params: {
       projection: projParsed.projection,
       limit,
     }),
-    requestOptions,
+    queryOptions,
   );
   const rows = listRes.list.map(row =>
     redactToolValue(toToolJsonValue(row), confidential),
@@ -317,12 +334,14 @@ export async function executeModelQueryMode(params: {
         limited: listRes.limited,
         limit,
         redacted: containsRedactedMarker(sliced, REDACTED_VALUE),
+        freshness,
       });
       return {
         ok: true,
         service: serviceName,
         target: { ...targetJson, kind: effectiveKind },
         mode: queryMode,
+        freshness,
         data: {
           limit,
           limited: listRes.limited,

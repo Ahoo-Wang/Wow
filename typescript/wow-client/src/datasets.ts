@@ -21,6 +21,11 @@ import { servicePath } from './datasetPath.js';
 import { marksNumberAt } from './numberPaths.js';
 import { WowProblemError } from './problem.js';
 import {
+  type QueryOptions,
+  type ReadFreshness,
+  withoutFreshness,
+} from './freshness.js';
+import {
   entityTag,
   pathSegment,
   type RequestOptions,
@@ -28,11 +33,8 @@ import {
   type WowClientOptions,
   WowHeaders,
 } from './http.js';
-import {
-  invalidQueryAnswer,
-  QueryModelClient,
-  readQueryJson,
-} from './queries.js';
+import { QueryModelClient } from './queries.js';
+import { invalidQueryAnswer, readQueryJson } from './queryAnswers.js';
 import type { ShapeField } from './streams.js';
 import type { DatasetEntry, DatasetList } from './wire.js';
 
@@ -276,11 +278,21 @@ class DescribedQueryClient<R, FIELDS extends string> extends QueryModelClient<
 
   override async describe(
     version?: string,
-    options?: RequestOptions,
+    options?: QueryOptions,
   ): Promise<DescriptorResult> {
+    let freshness: ReadFreshness | undefined;
+    const inner =
+      options?.onFreshness === undefined
+        ? options
+        : {
+            ...withoutFreshness(options),
+            onFreshness: (value: ReadFreshness) => {
+              freshness = value;
+            },
+          };
     let result: DescriptorResult;
     try {
-      result = await super.describe(version, options);
+      result = await super.describe(version, inner);
     } catch (error) {
       // Not served before any descriptor was read: read without marks, and
       // do not ask again. Once one was read, a failed re-read keeps its marks.
@@ -299,6 +311,9 @@ class DescribedQueryClient<R, FIELDS extends string> extends QueryModelClient<
       }
       this.described = textNumbersFromDescriptor(result.descriptor);
     }
+    if (freshness !== undefined) {
+      options?.onFreshness?.(freshness);
+    }
     return result;
   }
 
@@ -307,13 +322,13 @@ class DescribedQueryClient<R, FIELDS extends string> extends QueryModelClient<
   }
 
   protected override async recordMarks(
-    options?: RequestOptions,
+    options?: QueryOptions,
   ): Promise<TextNumbers | undefined> {
     // Each read before the first descriptor reads it, in the read's own
-    // scope and cancelled by its own signal.
+    // scope and cancelled by its own signal, without firing the query's onFreshness.
     if (this.described === null) {
       try {
-        await this.describe(undefined, options);
+        await this.describe(undefined, withoutFreshness(options));
       } catch (error) {
         if (!unserved(error)) throw error;
       }

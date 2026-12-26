@@ -1607,11 +1607,11 @@ export class OwnStateClient<S = unknown, E extends CommittedEvent = CommittedEve
 
 // @public
 export interface PagedClient<R, FIELDS extends string = string> {
-    paged(query: PagedQuery<FIELDS>, options?: RequestOptions): Promise<Pick<PagedList<R>, 'list'>>;
+    paged(query: PagedQuery<FIELDS>, options?: QueryOptions): Promise<Pick<PagedList<R>, 'list'>>;
 }
 
 // @public
-export type PagedExecutor<R, FIELDS extends string = string> = (query: PagedQuery<FIELDS>, options?: RequestOptions) => Promise<Pick<PagedList<R>, 'list'>>;
+export type PagedExecutor<R, FIELDS extends string = string> = (query: PagedQuery<FIELDS>, options?: QueryOptions) => Promise<Pick<PagedList<R>, 'list'>>;
 
 // @public
 interface PagedList<T> {
@@ -1655,6 +1655,9 @@ export function parseHop(value: string): Hop;
 
 // @public
 export function parseJson(text: string, marks?: TextNumbers): unknown;
+
+// @public
+export function parseReadFreshness(value: string | null | undefined): ReadFreshness;
 
 // @public
 export function parseWaitPlan(value: string): WaitPlan;
@@ -1806,25 +1809,25 @@ type QueryModel = (typeof QueryModels)[keyof typeof QueryModels] | (string & {})
 // @public
 export class QueryModelClient<R, FIELDS extends string = string> {
     constructor(path: string, options?: WowClientOptions, textNumbers?: TextNumbers | undefined);
-    aggregate<ROW = Record<string, unknown>>(query: AggregationQuery<FIELDS, string>, options?: RequestOptions): Promise<AggregationResult<ROW>>;
-    count(query: CountQuery<FIELDS>, options?: RequestOptions): Promise<CountResult>;
-    cursor<const INCLUDE extends FIELDS>(query: Including<CursorQuery<FIELDS>, INCLUDE>, options?: RequestOptions): Promise<CursorPage<Projected<R, INCLUDE>>>;
+    aggregate<ROW = Record<string, unknown>>(query: AggregationQuery<FIELDS, string>, options?: QueryOptions): Promise<AggregationResult<ROW>>;
+    count(query: CountQuery<FIELDS>, options?: QueryOptions): Promise<CountResult>;
+    cursor<const INCLUDE extends FIELDS>(query: Including<CursorQuery<FIELDS>, INCLUDE>, options?: QueryOptions): Promise<CursorPage<Projected<R, INCLUDE>>>;
     // (undocumented)
-    cursor(query: CursorQuery<FIELDS>, options?: RequestOptions): Promise<CursorPage<R>>;
-    describe(version?: string, options?: RequestOptions): Promise<DescriptorResult>;
-    list<const INCLUDE extends FIELDS>(query: Including<ListQuery<FIELDS>, INCLUDE>, options?: RequestOptions): Promise<ListResult<Projected<R, INCLUDE>>>;
+    cursor(query: CursorQuery<FIELDS>, options?: QueryOptions): Promise<CursorPage<R>>;
+    describe(version?: string, options?: QueryOptions): Promise<DescriptorResult>;
+    list<const INCLUDE extends FIELDS>(query: Including<ListQuery<FIELDS>, INCLUDE>, options?: QueryOptions): Promise<ListResult<Projected<R, INCLUDE>>>;
     // (undocumented)
-    list(query: ListQuery<FIELDS>, options?: RequestOptions): Promise<ListResult<R>>;
-    paged<const INCLUDE extends FIELDS>(query: Including<PagedQuery<FIELDS>, INCLUDE>, options?: RequestOptions): Promise<PagedList<Projected<R, INCLUDE>>>;
+    list(query: ListQuery<FIELDS>, options?: QueryOptions): Promise<ListResult<R>>;
+    paged<const INCLUDE extends FIELDS>(query: Including<PagedQuery<FIELDS>, INCLUDE>, options?: QueryOptions): Promise<PagedList<Projected<R, INCLUDE>>>;
     // (undocumented)
-    paged(query: PagedQuery<FIELDS>, options?: RequestOptions): Promise<PagedList<R>>;
+    paged(query: PagedQuery<FIELDS>, options?: QueryOptions): Promise<PagedList<R>>;
     // (undocumented)
     readonly path: string;
     readsNumberExactly(path: string): boolean;
-    protected recordMarks(options?: RequestOptions): Promise<TextNumbers | undefined>;
-    single<const INCLUDE extends FIELDS>(query: Including<SingleQuery<FIELDS>, INCLUDE>, options?: RequestOptions): Promise<Projected<R, INCLUDE> | undefined>;
+    protected recordMarks(options?: QueryOptions): Promise<TextNumbers | undefined>;
+    single<const INCLUDE extends FIELDS>(query: Including<SingleQuery<FIELDS>, INCLUDE>, options?: QueryOptions): Promise<Projected<R, INCLUDE> | undefined>;
     // (undocumented)
-    single(query: SingleQuery<FIELDS>, options?: RequestOptions): Promise<R | undefined>;
+    single(query: SingleQuery<FIELDS>, options?: QueryOptions): Promise<R | undefined>;
     stream<const INCLUDE extends FIELDS>(query: Including<ListQuery<FIELDS>, INCLUDE>, options?: StreamOptions): Promise<ReadableStream<Projected<R, INCLUDE>>>;
     // (undocumented)
     stream(query: ListQuery<FIELDS>, options?: StreamOptions): Promise<ReadableStream<R>>;
@@ -1858,6 +1861,11 @@ const QueryModels: Readonly<{
     readonly EVENT_STREAM: "events";
     readonly DATASET: "dataset";
 }>;
+
+// @public
+export interface QueryOptions extends RequestOptions {
+    readonly onFreshness?: (freshness: ReadFreshness) => void;
+}
 
 // @public
 type QuerySemanticType = TemporalDate | TemporalEpoch | TemporalFormatted | NumericDecimal | NumericMoney | DurationSemantic | ReferenceSemantic;
@@ -1905,12 +1913,16 @@ export function readAllPages<R, FIELDS extends string = string, const INCLUDE ex
 export function readAllPages<R, FIELDS extends string = string>(source: PagedSource<R, FIELDS>, query?: AllPagesQuery<FIELDS>, options?: ReadAllPagesOptions): Promise<R[]>;
 
 // @public
-export interface ReadAllPagesOptions extends RequestOptions {
+export interface ReadAllPagesOptions extends QueryOptions {
     readonly maxItems?: number;
     readonly maxPages?: number;
+    readonly onFreshness?: (freshness: ReadFreshness) => void;
     readonly pageSize?: number;
     readonly tieBreaker?: string | false;
 }
+
+// @public
+export type ReadFreshness = 'current' | 'rebuilding' | 'behind' | 'unknown';
 
 // @public
 export function readProblem(response: Response): Promise<Problem>;
@@ -2330,7 +2342,7 @@ interface StreamDescriptor {
 }
 
 // @public
-export interface StreamOptions extends RequestOptions {
+export interface StreamOptions extends QueryOptions {
     readonly resume?: StreamResumeOptions | false;
 }
 

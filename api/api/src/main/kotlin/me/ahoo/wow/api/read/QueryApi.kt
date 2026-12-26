@@ -82,6 +82,17 @@ interface NodeQueryApi : QueryApi {
 }
 
 /**
+ * Receives the [ReadFreshness] of each query answer run through [QueryModels.observing]: called once per successful
+ * query answer (`single`, `list`, `stream`, `paged`, `cursor`, `count`, `aggregate`), before the value or first
+ * element is returned (including a `single` no-match `null` / `404`), and never on a failed query. Aggregate
+ * [SnapshotQueries.state] reads are log-backed committed reads and invoke no freshness listener.
+ */
+fun interface FreshnessListener {
+    /** Called with the [freshness] of one query answer. */
+    fun read(freshness: ReadFreshness)
+}
+
+/**
  * The query models one caller ([Queries]) or trusted code ([TrustedQueries]) reads. A row of a type the reader names no
  * class of, a state read by its type or an event no class of the model has, is an [ObjectNode], in process and over
  * HTTP alike.
@@ -91,6 +102,13 @@ interface NodeQueryApi : QueryApi {
  */
 @SubclassOptInRequired(InternalWowApi::class)
 interface QueryModels {
+    /**
+     * These queries reporting each answer's [ReadFreshness] to [listener] before the value or first element is
+     * returned. Calling [observing] on already-observing queries composes listeners in registration order, and
+     * derived views (`unbounded`, `revealed`, `trusted`, `dynamic`) preserve the listener.
+     */
+    fun observing(listener: FreshnessListener): QueryModels
+
     /**
      * The snapshots of the aggregate whose state is of [stateType] (its root's class when the root is its own state),
      * their rows decoded as [Snapshot]s of it. The node finds the aggregate type from its models.
@@ -134,6 +152,8 @@ interface QueryModels {
  */
 @SubclassOptInRequired(InternalWowApi::class)
 interface Queries : QueryModels {
+    override fun observing(listener: FreshnessListener): Queries
+
     override fun <S : Any> snapshots(stateType: Class<S>): TenantSnapshotQueries<S>
 
     override fun snapshots(type: AggregateType): TenantSnapshotQueries<ObjectNode>
@@ -152,6 +172,8 @@ interface Queries : QueryModels {
 interface SubscriptionQueries : Queries {
     /** The tenant these queries read: the commit's. */
     val tenantId: String
+
+    override fun observing(listener: FreshnessListener): SubscriptionQueries
 
     /** The queries of trusted code across every tenant; see [NodeQueryApi.trusted]. Revealing when these are. */
     fun trusted(): TrustedQueries
@@ -177,6 +199,8 @@ interface SubscriptionQueries : Queries {
  */
 @SubclassOptInRequired(InternalWowApi::class)
 interface TrustedQueries : QueryModels {
+    override fun observing(listener: FreshnessListener): TrustedQueries
+
     /**
      * These queries without a budget: no list, page or count bound, exact counts; only the in-process timeout
      * (`wow.query.unbounded-timeout`) applies. For jobs that read a whole model, not for anything a request drives.
