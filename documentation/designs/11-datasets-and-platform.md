@@ -34,8 +34,8 @@ flowchart LR
 - **发布**：编下一版视图 `ds_<上下文>_<名字>_<摘要>_v<N>`，旧视图留存；作用域/`identity` 为 `Nullable` 或数组拒发。敏感计算/过滤/关联、降级、免策略或汇总漏 `groupBy` 键须先批（按覆盖比对）；五项审批均须带 `If-Match`（缺或 `*` 答 428），降级审批须列名非空 `keys`；下线清待批，后可再请。
 - **来源变了**：重编读它的集。视图列与源列类型不变且不增批则自动发新版；数仓无裁决时已暴露停服、未暴露照旧，均 5 分钟重试；余标 `NEEDS_REVISION`，旧版列在、[源列未换类型](#来源列换了类型旧版停止服务)、可编（缺/待审外照比）、不缺新批且保护不弱续服，否则 409。
 - **分发**：写目标（应用/上下文/标签，合其一即可）及通道/应用固定版，不动数仓；筛选非权限（须平台角色）。无固定用当前版；有固定时未固定跟 `stable`。发版/回滚挪走已删视图或守不住今日保护的固定，固定/提升已删版须先回滚。
-- **到节点**：目录节点读快照；他服务订 HTTP 发布流（增量+全量轮询），增量对下线、脱靶或无通道版者发 `RETIRED` 墓碑（仅带名，无表/模式/策略），同名默认用本地文件。
-- **两份契约**：目录给节点的 `PublishedDatasetDescriptor` 无关存储，含字段、作用域、策略与后端表名；节点给浏览器仅清单与能力，无表名与访问列。
+- **到节点**：目录节点读快照；他服务加 `wow-analytics-catalog-client` 订 HTTP 发布流（增量+全量），增量对下线、脱靶或无通道版者发 `RETIRED` 墓碑（仅带名），同名默认用本地文件。
+- **两份契约**：目录给节点的 `Publication` 无关存储，含字段、作用域、策略与后端表名；节点给浏览器仅清单与能力，无表名与访问列。
 - **多服务清单**：BFF（`wow.bff.datasets.*`，上游名限 RFC 3986 非保留字符且非 `.`/`..`）合清单改路径，重名取靠前者；未答上的列进 `missing` 且去 `ETag`，全无且无人拒绝答 503，拒调用方者不进 `missing`。
 
 ## 平台的服务
@@ -63,18 +63,18 @@ flowchart LR
 
 ### 查询不经过分析目录，目录停了照常查
 
-管定义的服务停了，看板不该跟着停。节点自己存着已发布的定义，拉不到更新就接着用手里的。配了 `wow.query.dataset.catalog.lkg-path`，每份筛选各写一份 `<lkg-path>.<摘要>`，重启时连不上目录就先用它；没配或换了筛选，要等目录回来。拉不到时 `datasetCatalog` 报 `catalog-unreachable`：已同步或靠本地盘是 `DEGRADED`，其余是 `DOWN`，都不影响就绪。来源的策略写成代码的，查询时仍要拥有它的服务在。
+管定义的服务停了，看板不该跟着停。节点自己存着已发布的定义，拉不到更新就接着用手里的。配了 `wow.query.dataset.catalog.lkg-path`，每份筛选各写一份 `<lkg-path>.<摘要>`，重启时连不上目录就先用它；没配或换了筛选，要等目录回来。拉不到时 `wowDatasetCatalog` 报 `catalog-unreachable`：已同步或靠本地盘是 `DEGRADED`，其余 `DOWN`，不影响就绪。来源的策略写成代码的，查询时仍要拥有它的服务在。
 
 - 没取：查询时向目录要定义，目录一停，数据集全都查不了；由 Wow 跨数仓引擎做关联：一个数据集只属于一个引擎，要跨引擎，把联邦引擎（如 Trino）当作一个引擎接进来
-- 守住：`HostDatasetCatalogSubscriberTest` `DatasetCatalogHostIntegrationTest` `DatasetBinderTest`
+- 守住：`DatasetCatalogSubscriberTest` `DatasetCatalogIntegrationTest` `DatasetBinderTest`
 - 来历：D251
 
 ### 节点照信目录发布的保护，不验签名
 
-目录算好保护并附声明式策略，节点照用不查源表；代码策略仅标归属，无策略时问属主服务（见[10](10-data-access.md)）。发布仅限平台角色；目录与宿主共用 `DatasetPublicationCodec`：字段/敏感/作用域/来源非空未知键、无级或数组敏感、`redact` 配保留位按保护扣留，读不懂的保护不减着用；带类型发布先编模式，越界分位或未知时间单位扣留，余下不可解指标告警略过；读不懂的发布不回退旧版。
+目录算好保护并附声明式策略，节点照用不查源表；代码策略仅标归属，无策略时问属主服务（[10](10-data-access.md)）。发布限平台角色；目录与订阅端共用 `PublicationCodec`：字段/敏感/作用域/来源的非空未知键、无级或数组敏感、`redact` 带保留位按保护扣留（新保护放这些键或用新 `policyMode`）；带类型发布先编模式，编不过、分位越界、单位未知扣留，不可解指标略过；读不懂（含未知状态）的发布整表不可用，不回退旧版。
 
-- 没取：非对称签名（配宿主者本受信，多一套待轮换密钥）
-- 守住：`DatasetPublicationCodecTest` `CatalogDatasetPublicationsRefusalTest` `HostDatasetCatalogProtectionTest` `DatasetPublicationWatcherTest` `DatasetPublicationsServerTest`
+- 没取：非对称签名（配订阅端者本受信，多一套待轮换密钥）
+- 守住：`PublicationCodecTest` `PublicationCodecRefusalTest` `PublicationUnknownValuesTest` `DatasetCatalogProtectionTest` `DatasetPublicationWatcherTest` `DatasetPublicationsServerTest`
 - 来历：D623 #10158
 
 ### 数据集默认照来源遮罩，来源说不清就不可用

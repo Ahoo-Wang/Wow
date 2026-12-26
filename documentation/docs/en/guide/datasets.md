@@ -110,4 +110,4 @@ Send any query in the [Query Language](../reference/query-language) (for example
 
 ## Datasets across services
 
-Datasets joining tables across multiple services—or authored and approved by analysts without shipping code—belong in the **Analytics Catalog**, which publishes each version as a ClickHouse view served by its own nodes and any service subscribing via `wow.query.dataset.catalog.enabled: true` ([Datasets and the Analytics Catalog](../data/datasets)).
+Datasets joining tables across multiple services—or authored and approved by analysts without shipping code—belong in the **Analytics Catalog**, which publishes each version as a ClickHouse view served by its own nodes and by any service that subscribes: it adds `me.ahoo.wow:wow-analytics-catalog-client` and sets `wow.query.dataset.catalog.enabled: true` ([Datasets and the Analytics Catalog](../data/datasets)).

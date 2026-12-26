@@ -51,6 +51,7 @@ Gradle 插件会加上 `platform("me.ahoo.wow:wow-bom:<其版本>")`，所以 `i
 | `me.ahoo.wow:wow-view-store-api` | [`platform/view-store/view-store-api`](https://github.com/Ahoo-Wang/Wow/tree/main/platform/view-store/view-store-api) | The commands, events and value types of the view store context |
 | `me.ahoo.wow:wow-compiler` | [`compiler/compiler`](https://github.com/Ahoo-Wang/Wow/tree/main/compiler/compiler) | Aggregate models and Manifest fragments from the annotations |
 | `me.ahoo.wow:wow-gradle-plugin` | [`compiler/gradle-plugin`](https://github.com/Ahoo-Wang/Wow/tree/main/compiler/gradle-plugin) | Applies KSP and wow-compiler, and assembles the Manifest with Jackson-introspected schemas |
+| `me.ahoo.wow:wow-analytics-catalog-client` | [`platform/analytics/catalog/client`](https://github.com/Ahoo-Wang/Wow/tree/main/platform/analytics/catalog/client) | A node subscribes to the datasets an analytics catalog publishes |
 | `me.ahoo.wow:wow-migrate-data` | [`migration/migrate-data`](https://github.com/Ahoo-Wang/Wow/tree/main/migration/migrate-data) | Imports 9.x event streams into the V10 log and verifies them |
 | `me.ahoo.wow:wow-manifest-tools` | [`compiler/manifest-tools`](https://github.com/Ahoo-Wang/Wow/tree/main/compiler/manifest-tools) | Completes Manifest fragments with Jackson-introspected schemas and merges them; run by wow-gradle-plugin in isolated workers, never at runtime |
 

@@ -71,3 +71,5 @@ V10 的配置依然位于 `wow.*` 命名空间下，但随着底层架构重构�
 | 代码中的聚合固定租户 | 改用 `wow.aggregates.[<context>.<aggregate>].tenant`。 |
 
 **V10 新增（无 9.x 对应项）：** `wow.log.partitions`（日志建好后不可变更）、`wow.internal.*`（集群内部端口，默认 `9090`）、`wow.node.*`、`wow.wait.*`、`wow.tenant.default`、`wow.health.*`、`wow.timers.*` 与 `wow.node.standby`。
+
+**数据集订阅：** `wow.query.dataset.catalog.*` 与 `wow.query.dataset.precedence` 属于 `wow-analytics-catalog-client`，不属于宿主。订阅[分析目录](../data/datasets)的服务要加上 `implementation("me.ahoo.wow:wow-analytics-catalog-client")`；不加时这些键是未知键，节点拒绝启动。订阅的健康状态是 Actuator 组件 `wowDatasetCatalog`（10.0 的候选版本把它报为 `wow` 下的 `datasetCatalog`：读它的看板与告警要跟着改）。

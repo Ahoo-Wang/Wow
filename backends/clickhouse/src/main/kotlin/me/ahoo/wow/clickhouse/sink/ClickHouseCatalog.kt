@@ -120,7 +120,7 @@ data class CatalogEntry(
  * table's columns.
  *
  * `writer` is `MATERIALIZED currentUser()`: the account that inserted the row, and which the catalog trusts or not
- * (`wow.analytics.catalog.trusted-writers`). [WRITER_CONSTRAINT] refuses an insert that states
+ * (the catalog service's list of trusted writers). [WRITER_CONSTRAINT] refuses an insert that states
  * another. The table does not guarantee the writer: the
  * INSERT privilege on it is the boundary, the Sinks' accounts' alone, and an account that holds it is as trusted as
  * every writer the catalog trusts. The writer is in the key, so no account's row takes the

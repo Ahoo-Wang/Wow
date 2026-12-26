@@ -29,7 +29,7 @@
 
 ### AI 工具单独成一个 npm 包 `@ahoo-wang/wow-ai-tools`
 
-它原先分在 `wow-client` 与 `wow-view-engine` 里，占到前者四成代码；脱敏、预算与确认快照两边各写一份，视图引擎还多带一个 Markdown 解析器。拆开后，不用助手的应用不为它付出；只在 Node 里用协议工具的，也不必装 React 与视图引擎（两者是可选的 peer）。视图引擎为它留两样：不提 AI 的端口 `ViewSurfaceHost`，与实验性的入口 `@ahoo-wang/wow-view-engine/spi`，里面是不带 React 的零件。
+它原先分在 `wow-client` 与 `wow-view-engine` 里，占到前者四成代码；脱敏、预算与确认快照两边各写一份，视图引擎还多带一个 Markdown 解析器。拆开后，不用助手的应用不为它付出；只在 Node 里用协议工具的，也不必装 React 与视图引擎。视图引擎为它留两样：不提 AI 的端口 `ViewSurfaceHost`，与实验性的入口 `@ahoo-wang/wow-view-engine/spi`，里面是不带 React 的零件。
 
 - 没取：继续作那两个包的子入口；拆走后在原处留转发
 - 守住：`typescript/wow-ai-tools/test/architecture.test.ts`（每个入口不得引入什么）
@@ -112,7 +112,7 @@ flowchart BT
 - 契约模块不带框架与驱动；`query-api` 与 `manifest` 的源码连 JSON 库也不用，不过 `manifest` 经 `api` 仍带着 Jackson 与协程。`kernel`、`runtime` 与 `query` 除了 Wow 自己的，只有协程、Jackson 与日志门面；`kernel` 也不认识 Manifest，节点由运行时按它搭起来。
 - 后端互不依赖。宿主不碰后端自己的查询包，索引经存储的查询端口管，宿主里才没有每种后端一条的分支。
 - 各入口读状态只经 `query` 的 `ReadFacade`；宿主能用 `query` 的哪些类型，有一张名单。少了这两条，早晚有一个入口绕过可见性或遮罩。
-- 只有 `spring-boot` 与 `test-spring-boot` 依赖 Spring Boot。扩展自己接上，宿主不导入它：配置只用 Spring 的类型，列在自己的 `AutoConfiguration.imports` 里；先后与类条件的注解属于 Spring Boot，所以改写在 `spring-autoconfigure-metadata.properties`。
+- 只有 `spring-boot`、`test-spring-boot` 与分析目录的订阅端依赖 Spring Boot。扩展自己接上，宿主不导入它：配置只用 Spring 的类型，列在自己的 `AutoConfiguration.imports` 里；先后与类条件的注解属于 Spring Boot，所以改写在 `spring-autoconfigure-metadata.properties`。
 - OpenTelemetry 与 Micrometer 只在 `observability` 与 `spring-boot`。核心只留接缝（`Observer`）：观测的人只看，不改变处理的结果。
 - 迁移工具之外不出现 9.x 的类型名，见 [07](07-migration.md)。
 
@@ -121,8 +121,8 @@ Reactor 只在 `reactor`、`http`、`cosec`、`spring-boot` 与 Spring Cloud 的
 ## 4. 命名与目录
 
 - 项目名就是目录名，不带 `wow-`；发布的构件由根构建加上前缀，用户看到 `wow-kernel`。例外写在 `settings.gradle.kts` 与根构建的 `artifactIds`：测试 DSL 叫 `:test-dsl`，因为 `:test` 会与任务重名，构件是 `wow-test`。
-- `platform/` 按上下文分 `api`、`domain`、`server`，只发布 `ops-api` 与 `view-store-api`，见 [11](11-datasets-and-platform.md)。
-- `typescript/` 是 npm 包，规矩在它的 `AGENTS.md`；`deploy/` 是各服务的部署值与 chart。
+- `platform/` 按上下文分 `api`、`domain`、`server`，只发布 `ops-api`、`view-store-api` 与订阅端 `catalog/client`，见 [11](11-datasets-and-platform.md)。
+- `typescript/` 是 npm 包；`deploy/` 是各服务的部署值与 chart。
 
 ## 5. 平台基线
 

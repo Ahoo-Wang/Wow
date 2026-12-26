@@ -236,7 +236,7 @@ class DatasetPublicationsServerTest {
         desc["catalogVersion"].asInt().assert().isEqualTo(1)
         desc["channel"].asString().assert().isEqualTo("stable")
         desc["status"].asString().assert().isEqualTo("PUBLISHED")
-        desc["etag"].asString().assert().startsWith("1-")
+        desc.has("etag").assert().isFalse()
         desc["storage"]["backend"].asString().assert().isEqualTo("clickhouse")
         desc["storage"]["table"].asString().assert().contains("ds_shop_dist_orders_").endsWith("_v1")
         desc["storage"]["deduplicate"].asString().assert().isEqualTo("NONE")

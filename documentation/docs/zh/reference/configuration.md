@@ -7,7 +7,7 @@ description: "宿主 wow.* 配置的每个键：类型、默认值与含义。"
 
 # 配置项
 
-Spring Boot 宿主读取的 `wow.*` 配置的全部键，由宿主的配置元数据（[`spring-configuration-metadata.json`](https://github.com/Ahoo-Wang/Wow/blob/main/host/spring-boot/src/main/resources/META-INF/spring-configuration-metadata.json)）生成；说明取自源码，为英文。Spring Boot 按宽松规则绑定：`max-concurrent`、`maxConcurrent` 与 `MAX_CONCURRENT` 是同一个键。没有任何属性（宿主的或类路径上某个模块的）对应的 `wow.*` 键会使节点拒绝启动，并指向迁移指南中旧版本键的页面。Wow 分组下的环境变量（`WOW_KAFKA_…`：键的第一个词）按 Spring 的映射读取，同样如此；你自己的变量请起在这些分组之外的名字。映射之下的键，若映射的键含点，要放进方括号：`wow.aggregates.[shop.cart].tenant`；每个映射自己的键列在它下面，条目写作 `<name>` 或 `[<context>.<aggregate>]`。[模块配置项](./module-configuration)列出平台服务、wow-cosid 与 wow-cocache 的键。契约是这些键，而不是宿主的属性类，后者属于 Wow 内部：应用通过 Spring 的 `Environment`、`@Value` 或 `Binder` 读取键。
+Spring Boot 宿主读取的 `wow.*` 配置的全部键，由宿主的配置元数据（[`spring-configuration-metadata.json`](https://github.com/Ahoo-Wang/Wow/blob/main/host/spring-boot/src/main/resources/META-INF/spring-configuration-metadata.json)）生成；说明取自源码，为英文。Spring Boot 按宽松规则绑定：`max-concurrent`、`maxConcurrent` 与 `MAX_CONCURRENT` 是同一个键。没有任何属性（宿主的或类路径上某个模块的）对应的 `wow.*` 键会使节点拒绝启动，并指向迁移指南中旧版本键的页面。Wow 分组下的环境变量（`WOW_KAFKA_…`：键的第一个词）按 Spring 的映射读取，同样如此；你自己的变量请起在这些分组之外的名字。映射之下的键，若映射的键含点，要放进方括号：`wow.aggregates.[shop.cart].tenant`；每个映射自己的键列在它下面，条目写作 `<name>` 或 `[<context>.<aggregate>]`。[模块配置项](./module-configuration)列出平台服务、wow-analytics-catalog-client、wow-cosid 与 wow-cocache 的键。契约是这些键，而不是宿主的属性类，后者属于 Wow 内部：应用通过 Spring 的 `Environment`、`@Value` 或 `Binder` 读取键。
 
 ## `wow`
 
@@ -572,25 +572,6 @@ The datasets, and the bound of their queries.
 | `wow.query.dataset.max-concurrent` | `Integer` | `8` | How many dataset queries the node runs at once, so analytics queries do not overload a warehouse the Sink writes to; `0` for no bound. The bound is fixed: the warehouse's writes give the node no pressure to adapt to. |
 | `wow.query.dataset.max-queued` | `Integer` |  | How many dataset queries may wait for a permit before the next one is refused; `wow.query.max-queued` when not set. |
 | `wow.query.dataset.max-wait` | `Duration` |  | How long a dataset query beyond `max-concurrent` waits for a permit; `wow.query.max-wait` when not set. |
-| `wow.query.dataset.precedence` | `DatasetPrecedence` | `file-first` | How conflicts between file-declared dataset definitions and catalog-published datasets of the same name are resolved: `file-first` (default), `catalog-first`, or `reject-conflict`. |
-
-## `wow.query.dataset.catalog`
-
-Subscription to an analytics catalog's incremental publication feed (`wow.query.dataset.catalog.*`).
-
-| 键 | 类型 | 默认值 | 说明 |
-| --- | --- | --- | --- |
-| `wow.query.dataset.catalog.app` | `String` |  | Optional application identifier sent as the `app` selector of the publication feed. |
-| `wow.query.dataset.catalog.channel` | `String` | `stable` | Distribution channel requested from the publication feed (`stable` by default). |
-| `wow.query.dataset.catalog.contexts` | `List<String>` |  | Bounded contexts sent as the `contexts` selector of the publication feed (OR matched). |
-| `wow.query.dataset.catalog.enabled` | `Boolean` | `false` | Whether this host subscribes to an analytics catalog's publication feed. |
-| `wow.query.dataset.catalog.endpoint` | `String` |  | Base URL of the analytics catalog service (for example `http://analytics-catalog:8087`). |
-| `wow.query.dataset.catalog.headers` | `Map<String,String>` |  | Additional HTTP headers sent on requests to the analytics catalog publication feed. |
-| `wow.query.dataset.catalog.lkg-path` | `String` |  | Optional disk path prefix for storing the last-known-good publication snapshot atomically for cold-start fallback. Each selection (`endpoint`, `app`, `contexts`, `tags`, and `channel`, with `contexts` and `tags` in their configured order, excluding `headers` and endpoint user info) has its own copy at `<lkg-path>.<digest>`, where `<digest>` is the first 16 hex digits of the selection URL's SHA-256. |
-| `wow.query.dataset.catalog.poll-interval` | `Duration` | `PT30S` | How often the subscriber polls the publication feed for incremental updates. |
-| `wow.query.dataset.catalog.reconcile-interval` | `Duration` | `PT5M` | How often the subscriber runs a full reconciliation without `since` to reconcile missed changes or deleted datasets (incremental polls already emit `RETIRED` withdrawal tombstones for retired, retargeted, or unmapped-channel datasets). |
-| `wow.query.dataset.catalog.request-timeout` | `Duration` | `PT10S` | HTTP request timeout for each call to the analytics catalog publication feed. |
-| `wow.query.dataset.catalog.tags` | `List<String>` |  | Domain tags sent as the `tags` selector of the publication feed (OR matched). |
 
 ## `wow.query.events`
 

@@ -49,6 +49,6 @@ outline: deep
 
 - 自动感知数仓表作为数据源（ClickHouse Sink 维护的表会将其元数据写入 `wow_catalog`）。
 - 在数据源之上将数据集定义为宽表，并将每个发布版本生成为 ClickHouse 视图。
-- 分析目录节点与开启订阅的服务（`wow.query.dataset.catalog.enabled: true`）均在 `/wow/dataset/<context>/<name>/query` 下提供查询，行级自动套用调用方作用域，列级自动继承源表字段脱敏规则。
+- 分析目录节点与开启订阅的服务（依赖 `wow-analytics-catalog-client` 并设 `wow.query.dataset.catalog.enabled: true`）均在 `/wow/dataset/<context>/<name>/query` 下提供查询，行级自动套用调用方作用域，列级自动继承源表字段脱敏规则。
 
-分析目录目前处于孵化阶段：每次发布均提供服务端镜像，暂不发布 Maven 制品。由于 V10 ClickHouse 数仓表结构已不同于 9.x，旧数据集定义不迁移，需要在新数仓表上重新定义。如果不使用分析目录，服务也可在 `META-INF/wow/dataset/` 中直接声明基于自身表的数据集（[ClickHouse](../operate/clickhouse#datasets)）。
+分析目录目前处于孵化阶段：每次发布均提供服务端镜像与服务订阅用的客户端（`wow-analytics-catalog-client`），其余模块暂不发布 Maven 制品。由于 V10 ClickHouse 数仓表结构已不同于 9.x，旧数据集定义不迁移，需要在新数仓表上重新定义。如果不使用分析目录，服务也可在 `META-INF/wow/dataset/` 中直接声明基于自身表的数据集（[ClickHouse](../operate/clickhouse#datasets)）。

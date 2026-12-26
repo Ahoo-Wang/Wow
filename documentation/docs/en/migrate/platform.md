@@ -49,6 +49,6 @@ In 9.x, the dataset registry described datasets for the analytics service. In V1
 
 - It discovers warehouse tables as sources (tables maintained by the ClickHouse sink register themselves in `wow_catalog`).
 - It defines datasets as wide tables over those sources and publishes each version as a ClickHouse view.
-- Both catalog nodes and subscribed services (`wow.query.dataset.catalog.enabled: true`) serve published datasets under `/wow/dataset/<context>/<name>/query`, enforcing caller scope on rows and source field masking on columns.
+- Both catalog nodes and subscribed services (with `wow-analytics-catalog-client` and `wow.query.dataset.catalog.enabled: true`) serve published datasets under `/wow/dataset/<context>/<name>/query`, enforcing caller scope on rows and source field masking on columns.
 
-The analytics catalog is incubating: each release publishes its server image, while its modules are not published as Maven artifacts. Because V10 ClickHouse warehouse tables differ from 9.x's, 9.x dataset definitions are redefined rather than migrated. Services that do not need the catalog can also declare datasets over their own tables in `META-INF/wow/dataset/` ([ClickHouse](../operate/clickhouse#datasets)).
+The analytics catalog is incubating: each release publishes its server image and the client a service subscribes with (`wow-analytics-catalog-client`), while its other modules are not published as Maven artifacts. Because V10 ClickHouse warehouse tables differ from 9.x's, 9.x dataset definitions are redefined rather than migrated. Services that do not need the catalog can also declare datasets over their own tables in `META-INF/wow/dataset/` ([ClickHouse](../operate/clickhouse#datasets)).

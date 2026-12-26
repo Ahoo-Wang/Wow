@@ -40,6 +40,9 @@ dependencies {
     implementation(project(":analytics-catalog-domain"))
     implementation(project(":console-relay"))
     implementation("me.ahoo.wow:wow-spring-boot")
+    // The publication feed's wire types, and the one conversion of a publication into a dataset, which the nodes that
+    // subscribe read it by too.
+    implementation("me.ahoo.wow:wow-analytics-catalog-client")
     // A Bean Validation provider: the host checks each command's constraints with it (decision D106).
     implementation("org.springframework.boot:spring-boot-starter-validation")
     // Swagger UI over the service's routes (/swagger-ui.html): the host merges Wow's document into springdoc's.

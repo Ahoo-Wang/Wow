@@ -124,6 +124,13 @@ object ArchitectureRules {
     val ANALYTICS_CATALOG_DOMAIN =
         WowProject("analytics-catalog-domain", "platform/analytics/catalog/domain")
 
+    /**
+     * What a service adds to query the datasets an analytics catalog publishes (#10485): a published module on the
+     * Spring Boot host, which knows nothing of it ([CatalogDecouplingRules]).
+     */
+    val ANALYTICS_CATALOG_CLIENT =
+        WowProject("analytics-catalog-client", "platform/analytics/catalog/client")
+
     /** The platform modules: domains of their own, built on the kernel as an application's domain is. */
     val PLATFORM_MODULES =
         listOf(OPS_API, OPS_DOMAIN, VIEW_STORE_API, VIEW_STORE_DOMAIN, ANALYTICS_CATALOG_API, ANALYTICS_CATALOG_DOMAIN)
@@ -162,6 +169,7 @@ object ArchitectureRules {
         ANNOTATIONS, API, MANIFEST, QUERY_API, SPI, KERNEL, RUNTIME, REACTOR, QUERY, POSTGRES, MONGO, KAFKA, CLICKHOUSE, ELASTICSEARCH,
         OPENAPI, HTTP, CLIENT, COSEC, OBSERVABILITY, SPRING_BOOT, COSID, COCACHE_API, COCACHE,
         SPRING_CLOUD, GATEWAY_AFFINITY, MODELS, MIGRATE_DATA, COMPILER, GRADLE_PLUGIN, MANIFEST_TOOLS,
+        ANALYTICS_CATALOG_CLIENT,
     ) + TEST_MODULES + PLATFORM_MODULES
 
     /** The eShop's five contexts (decision D158), each an `-api`, a `-domain` and a `-server` project. */
@@ -362,6 +370,9 @@ object ArchitectureRules {
         // The sources' sensitivity is the query engine's `SensitivityLevel`, which a dataset's masks are compiled from.
         ANALYTICS_CATALOG_API to setOf("api", "query-api"),
         ANALYTICS_CATALOG_DOMAIN to setOf("analytics-catalog-api", "kernel", "compiler", "query-api"),
+        // The datasets a catalog publishes are the query engine's, on the host's node; clickhouse for the tests only,
+        // which read a published dataset from a warehouse ([ALLOWED_MAIN_PROJECT_DEPENDENCIES]).
+        ANALYTICS_CATALOG_CLIENT to setOf("query", "spring-boot", "clickhouse"),
     )
 
     /**
@@ -386,8 +397,8 @@ object ArchitectureRules {
         ),
         // ClickHouse: the warehouse its catalog reads (decision D241), whose client the host builds.
         ANALYTICS_CATALOG_SERVER to setOf(
-            "analytics-catalog-domain", "console-relay", "spring-boot", "mongo", "postgres", "clickhouse", "query",
-            "cosec", "observability",
+            "analytics-catalog-domain", "analytics-catalog-client", "console-relay", "spring-boot", "mongo",
+            "postgres", "clickhouse", "query", "cosec", "observability",
         ),
         // Thin consumption portal: zero standalone domain database; composes BFF, console-relay, CoSec, observability.
         ANALYTICS_INSIGHTS_SERVER to setOf(
@@ -485,6 +496,8 @@ object ArchitectureRules {
         COCACHE to setOf("cocache-api", "manifest", "runtime"),
         // The compiler is for kspTest alone, which compiles a sample tree aggregate.
         MODELS to setOf("api"),
+        // The warehouse backend is for tests alone: a service brings the backend its published datasets name.
+        ANALYTICS_CATALOG_CLIENT to setOf("query", "spring-boot"),
         // The kernel and reactor are for tests alone, which compile generated models.
         COMPILER to setOf("api", "manifest"),
         // The TestKit fixture's class paths alone: no Wow module reaches the plugin's own class path.

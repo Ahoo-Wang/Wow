@@ -14,7 +14,7 @@
 package me.ahoo.wow.spi
 
 import kotlinx.coroutines.CancellationException
-import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.annotation.WowSpi
 import java.util.Collections
 import java.util.IdentityHashMap
 
@@ -22,7 +22,7 @@ import java.util.IdentityHashMap
  * Which failures are fatal to the JVM, one definition for every layer (#7537): what an attempt, a guard around an
  * extension, or a node's loop must let pass instead of counting it a failure of its own.
  */
-@InternalWowApi
+@WowSpi
 object Fatals {
     private const val MAX_FATAL_WALK = 256
 
@@ -43,7 +43,6 @@ object Fatals {
      * [CancellationException]'s non-cancellation cause, which normally names what cancelled a parent job rather than a
      * failure this work met (a self-cancel with a fatal cause is intentionally left unwalked).
      */
-    @InternalWowApi
     @JvmStatic
     fun fatalIn(vararg failures: Throwable): Throwable? {
         failures.firstOrNull(::isFatal)?.let { return it }

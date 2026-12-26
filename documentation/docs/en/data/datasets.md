@@ -12,7 +12,7 @@ The **Analytics Catalog** (`platform/analytics/catalog`, incubating in 10.0 on C
 - **Automatic protection & access lineage:** Columns inherit `@Sensitive` masking and aggregate `AccessPolicy` enforcement from `wow_catalog`; unauthorized `LEFT` joins mask only the joined columns instead of distorting primary totals.
 - **Tenant-safe joins by construction:** Every join must pair tenant columns (except approver-reviewed shared dimensions), and definitions use a constrained expression language—never raw SQL.
 - **Versioned views & zero-DDL distribution:** Each publish compiles a ClickHouse view (`ds_<context>_<name>_<digest>_v<N>`). Pinning `stable`/`canary` channels or rolling back simply switches a version number.
-- **Queries survive catalog downtime:** Subscribed services (`wow.query.dataset.catalog.enabled: true`, off by default) cache published descriptors ahead of time (and optionally on disk via `lkg-path`) and answer queries directly without calling the catalog.
+- **Queries survive catalog downtime:** Subscribed services (those that add `implementation("me.ahoo.wow:wow-analytics-catalog-client")` and set `wow.query.dataset.catalog.enabled: true`, off by default) cache publications ahead of time (and optionally on disk via `lkg-path`) and answer queries directly without calling the catalog.
 
 For a dataset over a single service's own tables, declare it in a JSON file inside that service instead ([Publish Datasets from a Service](../guide/datasets)). To expose published datasets to business tenants in a self-service BI portal, deploy [Wow Insights](./insights).
 

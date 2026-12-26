@@ -209,6 +209,9 @@ include(":analytics-catalog-domain")
 project(":analytics-catalog-domain").projectDir = file("platform/analytics/catalog/domain")
 include(":analytics-catalog-server")
 project(":analytics-catalog-server").projectDir = file("platform/analytics/catalog/server")
+// What a service adds to query the datasets a catalog publishes (#10485): published, as the catalog is not.
+include(":analytics-catalog-client")
+project(":analytics-catalog-client").projectDir = file("platform/analytics/catalog/client")
 // Wow Insights: thin data consumption portal (SPA + Federated Dataset BFF + view-store relay, zero standalone DB).
 include(":analytics-insights-server")
 project(":analytics-insights-server").projectDir = file("platform/analytics/insights/server")

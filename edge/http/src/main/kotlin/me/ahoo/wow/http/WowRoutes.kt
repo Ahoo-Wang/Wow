@@ -212,7 +212,8 @@ private fun routeCommandNamesOf(routes: ServiceRoutes, commandNames: RouteComman
  * unmatched paths still receive 404 `application/problem+json`. As on every route, the caller is authenticated first,
  * with [callerResolver]: a request without credentials is 401 whether the context has such a route or not, so which
  * commands and queries a service has is told to an authenticated caller alone, as its documents are. A resolver that
- * fails is answered as on those routes, by the application's [mappers] for a failure of its own.
+ * fails is answered as on those routes, by the application's [mappers] for a failure of its own. A node with no
+ * contexts has no fallback route.
  */
 @InternalWowApi
 fun wowFallbackRoutes(
@@ -221,6 +222,7 @@ fun wowFallbackRoutes(
     options: WowHttpOptions = WowHttpOptions(),
     mappers: List<ProblemMapper> = emptyList(),
 ): RouterFunction<ServerResponse> {
+    if (manifest.contexts.isEmpty()) return RouterFunction { Mono.empty() }
     val statuses = ErrorStatuses(manifest, options.errorStatuses)
     val parameters = RouteParameters()
     val problems = FailureProblems.of(manifest, statuses, mappers)

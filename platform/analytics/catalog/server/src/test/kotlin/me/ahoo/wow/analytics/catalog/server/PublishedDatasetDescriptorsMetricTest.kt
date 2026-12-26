@@ -19,103 +19,99 @@ import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumnSemantic
-import me.ahoo.wow.analytics.catalog.api.dataset.DatasetMetricFilter
-import me.ahoo.wow.analytics.catalog.api.dataset.DatasetScope
-import me.ahoo.wow.analytics.catalog.api.dataset.DatasetStatus
-import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetDescriptor
-import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetField
-import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetMetric
-import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetSchema
-import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetSemantic
-import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetStorage
-import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.analytics.catalog.client.DecodedPublication
+import me.ahoo.wow.analytics.catalog.client.Publication
+import me.ahoo.wow.analytics.catalog.client.PublicationCodec
+import me.ahoo.wow.analytics.catalog.client.PublicationField
+import me.ahoo.wow.analytics.catalog.client.PublicationMetric
+import me.ahoo.wow.analytics.catalog.client.PublicationMetricFilter
+import me.ahoo.wow.analytics.catalog.client.PublicationSchema
+import me.ahoo.wow.analytics.catalog.client.PublicationScope
+import me.ahoo.wow.analytics.catalog.client.PublicationSemantic
+import me.ahoo.wow.analytics.catalog.client.PublicationStorage
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.MatchAllFilter
-import me.ahoo.wow.query.dataset.DatasetPublicationCodec
 import me.ahoo.wow.query.dataset.QueryDataset
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
 
 class PublishedDatasetDescriptorsMetricTest {
-    private fun baseDescriptor(metrics: List<PublishedDatasetMetric>): PublishedDatasetDescriptor =
-        PublishedDatasetDescriptor(
+    private fun basePublication(metrics: List<PublicationMetric>): Publication =
+        Publication(
             name = "shop.metrics",
             context = "shop",
             dataset = "metrics",
-            channel = "stable",
             catalogVersion = 1,
-            etag = "e1",
-            status = DatasetStatus.PUBLISHED,
-            scope = DatasetScope(tenant = "tenant_id"),
-            storage = PublishedDatasetStorage("clickhouse", "wow_datasets.ds_shop_metrics_v1"),
+            scope = PublicationScope(tenant = "tenant_id"),
+            storage = PublicationStorage("clickhouse", "wow_datasets.ds_shop_metrics_v1"),
             metrics = metrics,
-            schema = PublishedDatasetSchema(
+            schema = PublicationSchema(
                 fields = mapOf(
-                    "tenant_id" to PublishedDatasetField(types = listOf("string"), nullable = false),
-                    "amount" to PublishedDatasetField(
+                    "tenant_id" to PublicationField(types = listOf("string"), nullable = false),
+                    "amount" to PublicationField(
                         types = listOf("decimal"),
-                        semantic = PublishedDatasetSemantic(type = "MONEY", currencyField = "currency", scale = 2),
+                        semantic = PublicationSemantic(type = "MONEY", currencyField = "currency", scale = 2),
                     ),
-                    "amount_cny" to PublishedDatasetField(
+                    "amount_cny" to PublicationField(
                         types = listOf("decimal"),
-                        semantic = PublishedDatasetSemantic(type = "MONEY", currency = "CNY"),
+                        semantic = PublicationSemantic(type = "MONEY", currency = "CNY"),
                     ),
-                    "currency" to PublishedDatasetField(types = listOf("string")),
-                    "buyer_id" to PublishedDatasetField(types = listOf("string")),
+                    "currency" to PublicationField(types = listOf("string")),
+                    "buyer_id" to PublicationField(types = listOf("string")),
                 ),
             ),
         )
 
-    private fun sem(semantic: DatasetColumnSemantic): PublishedDatasetSemantic =
-        PublishedDatasetSemantic.from(semantic)
+    private fun sem(semantic: DatasetColumnSemantic): PublicationSemantic =
+        PublishedDatasetDescriptors.toPublication(semantic)
 
     @Test
     fun `toQueryDataset translates all KPI metric kinds, filters and metric semantics`() {
-        val inFilter = DatasetMetricFilter(field = "currency", values = listOf("CNY", "USD"))
-        val emptyFilter = DatasetMetricFilter(field = "currency")
+        val inFilter = PublicationMetricFilter(field = "currency", values = listOf("CNY", "USD"))
+        val emptyFilter = PublicationMetricFilter(field = "currency")
         val metrics = listOf(
-            PublishedDatasetMetric(
+            PublicationMetric(
                 name = "sum_amt",
                 metric = "sum",
                 field = "amount",
                 filter = inFilter,
                 semantic = sem(DatasetColumnSemantic.decimal(2)),
             ),
-            PublishedDatasetMetric(
+            PublicationMetric(
                 name = "avg_amt",
                 metric = "avg",
                 field = "amount",
                 semantic = sem(DatasetColumnSemantic.temporalDate()),
             ),
-            PublishedDatasetMetric(name = "empty_filter_amt", metric = "avg", field = "amount", filter = emptyFilter),
-            PublishedDatasetMetric(
+            PublicationMetric(name = "empty_filter_amt", metric = "avg", field = "amount", filter = emptyFilter),
+            PublicationMetric(
                 name = "min_amt",
                 metric = "min",
                 field = "amount",
                 semantic = sem(DatasetColumnSemantic.temporalEpoch("MILLISECONDS")),
             ),
-            PublishedDatasetMetric(
+            PublicationMetric(
                 name = "max_amt",
                 metric = "max",
                 field = "amount",
                 semantic = sem(DatasetColumnSemantic.temporalFormatted("yyyy-MM-dd")),
             ),
-            PublishedDatasetMetric(
+            PublicationMetric(
                 name = "sd_amt",
                 metric = "stddev",
                 field = "amount",
                 semantic = sem(DatasetColumnSemantic.duration("SECONDS")),
             ),
-            PublishedDatasetMetric(
+            PublicationMetric(
                 name = "var_amt",
                 metric = "variance",
                 field = "amount",
-                semantic = PublishedDatasetSemantic(type = "UNKNOWN"),
+                semantic = PublicationSemantic(type = "UNKNOWN"),
             ),
-            PublishedDatasetMetric(name = "buyers", metric = "distinct_count", field = "buyer_id"),
-            PublishedDatasetMetric(name = "p95", metric = "percentile", field = "amount", quantile = 0.95),
+            PublicationMetric(name = "buyers", metric = "distinct_count", field = "buyer_id"),
+            PublicationMetric(name = "p95", metric = "percentile", field = "amount", quantile = 0.95),
         )
-        val queryDataset = PublishedDatasetDescriptors.toQueryDataset(baseDescriptor(metrics))
+        val queryDataset = PublishedDatasetDescriptors.toQueryDataset(basePublication(metrics))
         val expected = listOf("sum_amt", "avg_amt", "min_amt", "max_amt", "sd_amt", "var_amt", "buyers", "p95")
         queryDataset.metrics.map { it.name }.assert().containsExactlyElementsOf(expected)
         val avgAmt = queryDataset.metrics.first { it.name == "avg_amt" }.metric as AggregationMetric.Numeric
@@ -124,10 +120,9 @@ class PublishedDatasetDescriptorsMetricTest {
             .percentile.assert().isEqualTo(95.0)
     }
 
-    /** The WARN and higher events of [DatasetPublicationCodec]'s log while [block] runs. */
-    @OptIn(InternalWowApi::class)
+    /** The WARN and higher events of [PublicationCodec]'s log while [block] runs. */
     private fun logged(block: () -> Unit): List<ILoggingEvent> {
-        val logger = LoggerFactory.getLogger(DatasetPublicationCodec::class.java) as Logger
+        val logger = LoggerFactory.getLogger(PublicationCodec::class.java) as Logger
         val appender = ListAppender<ILoggingEvent>().apply { start() }
         logger.addAppender(appender)
         return try {
@@ -142,18 +137,18 @@ class PublishedDatasetDescriptorsMetricTest {
     @Test
     fun `toQueryDataset leaves out KPIs with valueless filter or unknown kind, logs WARN, and keeps filterless KPIs`() {
         val metrics = listOf(
-            PublishedDatasetMetric(name = "total_orders", metric = "count"),
-            PublishedDatasetMetric(
+            PublicationMetric(name = "total_orders", metric = "count"),
+            PublicationMetric(
                 name = "paid_amount",
                 metric = "sum",
                 field = "amount",
-                filter = DatasetMetricFilter(field = "currency"),
+                filter = PublicationMetricFilter(field = "currency"),
             ),
-            PublishedDatasetMetric(name = "median_amount", metric = "median", field = "amount"),
+            PublicationMetric(name = "median_amount", metric = "median", field = "amount"),
         )
         lateinit var queryDataset: QueryDataset
         val warned = logged {
-            queryDataset = PublishedDatasetDescriptors.toQueryDataset(baseDescriptor(metrics))
+            queryDataset = PublishedDatasetDescriptors.toQueryDataset(basePublication(metrics))
         }
         queryDataset.metrics.map { it.name }.assert().containsExactly("total_orders")
         (queryDataset.metrics.single().metric as AggregationMetric.Count).filter.assert().isEqualTo(MatchAllFilter)
@@ -165,23 +160,23 @@ class PublishedDatasetDescriptorsMetricTest {
     @Test
     fun `toQueryDataset skips malformed KPI metric declarations cleanly and withholds out-of-range percentile`() {
         val malformed = listOf(
-            PublishedDatasetMetric(name = "", metric = "count"),
-            PublishedDatasetMetric(name = "bad_f", metric = "count", filter = DatasetMetricFilter(field = "")),
-            PublishedDatasetMetric(name = "bad_sum", metric = "sum"),
-            PublishedDatasetMetric(name = "bad_dc", metric = "distinct_count"),
-            PublishedDatasetMetric(name = "bad_p1", metric = "percentile"),
-            PublishedDatasetMetric(name = "bad_kind", metric = "unknown", field = "amount"),
+            PublicationMetric(name = "", metric = "count"),
+            PublicationMetric(name = "bad_f", metric = "count", filter = PublicationMetricFilter(field = "")),
+            PublicationMetric(name = "bad_sum", metric = "sum"),
+            PublicationMetric(name = "bad_dc", metric = "distinct_count"),
+            PublicationMetric(name = "bad_p1", metric = "percentile"),
+            PublicationMetric(name = "bad_kind", metric = "unknown", field = "amount"),
         )
-        val queryDataset = PublishedDatasetDescriptors.toQueryDataset(baseDescriptor(malformed))
+        val queryDataset = PublishedDatasetDescriptors.toQueryDataset(basePublication(malformed))
         queryDataset.metrics.assert().isEmpty()
 
         val outOfRange = listOf(
-            PublishedDatasetMetric(name = "bad_p2", metric = "percentile", field = "amount", quantile = 1.5),
+            PublicationMetric(name = "bad_p2", metric = "percentile", field = "amount", quantile = 1.5),
         )
-        val decoded = PublishedDatasetDescriptors.decode(baseDescriptor(outOfRange))
+        val decoded = PublicationCodec.decode(basePublication(outOfRange))
         (decoded is DecodedPublication.Withheld).assert().isTrue()
         org.junit.jupiter.api.assertThrows<IllegalArgumentException> {
-            PublishedDatasetDescriptors.toQueryDataset(baseDescriptor(outOfRange))
+            PublishedDatasetDescriptors.toQueryDataset(basePublication(outOfRange))
         }
     }
 }

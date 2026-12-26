@@ -104,6 +104,7 @@ class KeyNamingTest {
         val METADATA: List<Path> = listOf(
             ConfigurationMetadata.FILE,
             Path.of("../../platform/ops/ops-server").resolve(ConfigurationMetadata.FILE),
+            Path.of("../../platform/analytics/catalog/client").resolve(ConfigurationMetadata.FILE),
             Path.of("../../platform/analytics/catalog/server").resolve(ConfigurationMetadata.FILE),
             Path.of("../../platform/view-store/view-store-server").resolve(ConfigurationMetadata.FILE),
             Path.of("../../platform/console-relay").resolve(ConfigurationMetadata.FILE),

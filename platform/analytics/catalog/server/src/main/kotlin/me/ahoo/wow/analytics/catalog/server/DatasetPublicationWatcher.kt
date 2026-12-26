@@ -27,7 +27,10 @@ import kotlinx.coroutines.launch
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistribution
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetStatus
-import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetDescriptor
+import me.ahoo.wow.analytics.catalog.client.DecodedPublication
+import me.ahoo.wow.analytics.catalog.client.Publication
+import me.ahoo.wow.analytics.catalog.client.PublicationCodec
+import me.ahoo.wow.analytics.catalog.client.PublicationStorage
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetState
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.dsl.listQuery
@@ -205,15 +208,15 @@ class DatasetPublicationWatcher(
         now: Long,
         measured: Boolean,
     ): Boolean {
-        var descriptor: PublishedDatasetDescriptor? = null
+        var publication: Publication? = null
         val dataset = try {
             val built = PublishedDatasetDescriptors.fromArtifact(
                 artifact = serving,
                 unavailable = NEEDS_REVISION.takeIf { revision },
                 tags = target.tags,
             )
-            descriptor = built
-            when (val decoded = PublishedDatasetDescriptors.decode(built)) {
+            publication = built
+            when (val decoded = PublicationCodec.decode(built)) {
                 is DecodedPublication.Servable -> decoded.dataset
                 is DecodedPublication.Withheld -> {
                     recordRefused(name, target.version, decoded.reason, decoded.cause)
@@ -227,7 +230,7 @@ class DatasetPublicationWatcher(
             failure: Exception,
         ) {
             recordRefused(name, target.version, failure)
-            return withhold(name, descriptor, target, revision, protection = false)
+            return withhold(name, publication, target, revision, protection = false)
         }
         return try {
             datasets.put(dataset)
@@ -258,7 +261,7 @@ class DatasetPublicationWatcher(
      */
     private fun withhold(
         name: AggregateType,
-        descriptor: PublishedDatasetDescriptor?,
+        publication: Publication?,
         target: AppliedPublication,
         revision: Boolean,
         protection: Boolean,
@@ -269,7 +272,7 @@ class DatasetPublicationWatcher(
             else -> UNREADABLE_PUBLICATION
         }
         val placeholder = datasets[name]?.withUnavailable(unavailableReason)
-            ?: PublishedDatasetDescriptors.unavailableDataset(name, unavailableReason, descriptor)
+            ?: PublicationCodec.unavailable(name, publication?.storage ?: PublicationStorage(), unavailableReason)
         return try {
             datasets.put(placeholder)
             applied[name] = target.copy(withheld = true)
@@ -393,7 +396,7 @@ class DatasetPublicationWatcher(
 
         /**
          * The dataset a query node serves for [artifact]: its version's view, its scope, its fields' protection, which
-         * the catalog compiled from its sources' (`QueryDatasetLineage.DECLARED`), via the storage-neutral descriptor.
+         * the catalog compiled from its sources' (`QueryDatasetLineage.DECLARED`), read from its publication.
          */
         fun datasetOf(artifact: DatasetArtifact, tags: Set<String> = emptySet()): QueryDataset =
             PublishedDatasetDescriptors.toQueryDataset(

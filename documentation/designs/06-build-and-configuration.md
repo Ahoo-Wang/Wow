@@ -56,3 +56,13 @@
 - **能逐级覆盖的，每级末尾同名，越具体越优先**：全局、`wow.stores.<名字>`、`wow.aggregates.[<上下文>.<聚合>]`，如 `query.events.unpinned` 三级都有。
 - **默认用单数，按名字逐个设的用复数**：`wow.subscription.*` 与 `wow.subscriptions.[…]`，`wow.peer.*` 与 `wow.peers.<上下文>.*`。我调谁写在 `wow.peers`，谁调我写在 `wow.callers`。
 - **只有一种后端认得的，由它的提供者声明成 `ProviderOption`**：对所有实例写 `wow.<类型>.*`，对一个存储直接写在 `wow.stores.<名字>` 之下，不放进 `wow.query` 这类公共的组。
+
+## 3. 平台给服务加装的模块
+
+### 分析目录的订阅端单独发布，经 `wow-spring-boot` 装配
+
+服务加 `wow-analytics-catalog-client` 才订阅分析目录：发布流的消息与换成数据集的转换（目录节点也用它）、订阅、存盘、配置键与健康状态都在里面。框架模块不提分析目录的路由、配置键、制品、包与类型；不加它时这些键按未知键拒启。
+
+- 没取：留在宿主里，每个服务都带着一个平台服务的线上契约；像 `cosid` 只用 Spring 类型，订阅要排在节点、查询与健康之后装配，这类条件与顺序注解属于 Spring Boot；再分纯库与 starter，没有不用 Spring Boot 的使用者
+- 守住：`CatalogDecouplingRulesTest` `DatasetCatalogAutoConfigurationTest` `DatasetCatalogMetadataTest`
+- 来历：#10485

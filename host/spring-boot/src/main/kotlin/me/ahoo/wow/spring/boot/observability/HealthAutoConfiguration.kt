@@ -23,7 +23,6 @@ import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.spi.config.configCheck
 import me.ahoo.wow.spring.boot.WowAutoConfiguration
 import me.ahoo.wow.spring.boot.WowProperties
-import me.ahoo.wow.spring.boot.query.HostDatasetCatalogSubscriber
 import me.ahoo.wow.spring.boot.transport.PortProviders.Companion.configured
 import me.ahoo.wow.spring.boot.transport.SinkAutoConfiguration
 import me.ahoo.wow.spring.boot.transport.SinkPreparationLifecycle
@@ -118,7 +117,6 @@ class HealthAutoConfiguration {
     fun wowHealthContributor(
         health: NodeHealth,
         queries: ObjectProvider<QueryStores>,
-        datasetCatalog: ObjectProvider<HostDatasetCatalogSubscriber>,
         sinks: ObjectProvider<SinkPreparationLifecycle>,
     ): HealthContributor {
         val components: MutableMap<String, HealthContributor> = COMPONENTS.associateWithTo(LinkedHashMap()) { name ->
@@ -126,9 +124,6 @@ class HealthAutoConfiguration {
         }
         queries.ifAvailable?.takeIf { it.all.isNotEmpty() }?.let { stores ->
             components[QUERIES] = HealthIndicator { queriesHealth(stores) }
-        }
-        datasetCatalog.ifAvailable?.let { subscriber ->
-            components[DATASET_CATALOG] = HealthIndicator { datasetCatalogHealth(subscriber) }
         }
         sinks.ifAvailable?.takeIf { it.hasTargets }?.let { lifecycle ->
             components[SINKS] = HealthIndicator { toHealth(lifecycle.health()) }
@@ -172,34 +167,8 @@ class HealthAutoConfiguration {
         /** The `queries` component of `wow`; informative, so it never takes a group down. */
         const val QUERIES: String = "queries"
 
-        /** The `datasetCatalog` component of `wow` when `wow.query.dataset.catalog.enabled=true`. */
-        const val DATASET_CATALOG: String = "datasetCatalog"
-
         /** The `sinks` component of `wow` when the node configures sinks. */
         internal const val SINKS: String = SinkPreparationLifecycle.SINKS
-
-        /** Health of the host dataset catalog subscriber, surfacing `degraded=catalog-unreachable` when polls fail. */
-        fun datasetCatalogHealth(subscriber: HostDatasetCatalogSubscriber): Health {
-            val degraded = subscriber.degraded
-            if (degraded != null) {
-                val status = if (subscriber.servingLkg || subscriber.synced) DEGRADED else Status.DOWN
-                val builder = Health.status(status)
-                    .withDetail("degraded", degraded)
-                    .withDetail("servingLkg", subscriber.servingLkg)
-                    .withDetail("datasets", subscriber.appliedCount)
-                subscriber.lkgSavedAt?.let { builder.withDetail("savedAt", it) }
-                return builder.build()
-            }
-            if (!subscriber.synced) {
-                return Health.outOfService().withDetail("reason", "initial catalog sync pending").build()
-            }
-            val builder = Health.up().withDetail("datasets", subscriber.appliedCount)
-            val refused = subscriber.refused
-            if (refused.isNotEmpty()) {
-                builder.withDetail("refused", refused.keys.map { it.toString() })
-            }
-            return builder.build()
-        }
 
         /** Each store's query bulkhead: its limit, what runs and waits, and, when it adapts, its write pressure. */
         fun queriesHealth(stores: QueryStores): Health {

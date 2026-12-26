@@ -7,7 +7,7 @@ description: "Every key of the host's wow.* configuration, its type, default and
 
 # Configuration Keys
 
-Every key of the `wow.*` configuration a Spring Boot host reads, generated from the host's configuration metadata ([`spring-configuration-metadata.json`](https://github.com/Ahoo-Wang/Wow/blob/main/host/spring-boot/src/main/resources/META-INF/spring-configuration-metadata.json)). Spring Boot binds them relaxed: `max-concurrent`, `maxConcurrent` and `MAX_CONCURRENT` are one key. A `wow.*` key that no property of the host or of a module on the class path names refuses the node's start, pointing at the migration guide's page of the keys of earlier versions. So does an environment variable under a Wow group (`WOW_KAFKA_…`: the first word of a key), read as Spring maps it; give a variable of your own a name outside these groups. A key below a map takes the map's key in brackets when it holds a dot: `wow.aggregates.[shop.cart].tenant`; each map's own keys are listed below it, its entry written `<name>` or `[<context>.<aggregate>]`. [Module Configuration Keys](./module-configuration) lists the keys of the platform services, of wow-cosid and of wow-cocache. The keys are the contract, not the host's property classes, which are Wow's own: an application reads a key through Spring's `Environment`, `@Value` or a `Binder`.
+Every key of the `wow.*` configuration a Spring Boot host reads, generated from the host's configuration metadata ([`spring-configuration-metadata.json`](https://github.com/Ahoo-Wang/Wow/blob/main/host/spring-boot/src/main/resources/META-INF/spring-configuration-metadata.json)). Spring Boot binds them relaxed: `max-concurrent`, `maxConcurrent` and `MAX_CONCURRENT` are one key. A `wow.*` key that no property of the host or of a module on the class path names refuses the node's start, pointing at the migration guide's page of the keys of earlier versions. So does an environment variable under a Wow group (`WOW_KAFKA_…`: the first word of a key), read as Spring maps it; give a variable of your own a name outside these groups. A key below a map takes the map's key in brackets when it holds a dot: `wow.aggregates.[shop.cart].tenant`; each map's own keys are listed below it, its entry written `<name>` or `[<context>.<aggregate>]`. [Module Configuration Keys](./module-configuration) lists the keys of the platform services, of wow-analytics-catalog-client, of wow-cosid and of wow-cocache. The keys are the contract, not the host's property classes, which are Wow's own: an application reads a key through Spring's `Environment`, `@Value` or a `Binder`.
 
 ## `wow`
 
@@ -572,25 +572,6 @@ The datasets, and the bound of their queries.
 | `wow.query.dataset.max-concurrent` | `Integer` | `8` | How many dataset queries the node runs at once, so analytics queries do not overload a warehouse the Sink writes to; `0` for no bound. The bound is fixed: the warehouse's writes give the node no pressure to adapt to. |
 | `wow.query.dataset.max-queued` | `Integer` |  | How many dataset queries may wait for a permit before the next one is refused; `wow.query.max-queued` when not set. |
 | `wow.query.dataset.max-wait` | `Duration` |  | How long a dataset query beyond `max-concurrent` waits for a permit; `wow.query.max-wait` when not set. |
-| `wow.query.dataset.precedence` | `DatasetPrecedence` | `file-first` | How conflicts between file-declared dataset definitions and catalog-published datasets of the same name are resolved: `file-first` (default), `catalog-first`, or `reject-conflict`. |
-
-## `wow.query.dataset.catalog`
-
-Subscription to an analytics catalog's incremental publication feed (`wow.query.dataset.catalog.*`).
-
-| Key | Type | Default | Description |
-| --- | --- | --- | --- |
-| `wow.query.dataset.catalog.app` | `String` |  | Optional application identifier sent as the `app` selector of the publication feed. |
-| `wow.query.dataset.catalog.channel` | `String` | `stable` | Distribution channel requested from the publication feed (`stable` by default). |
-| `wow.query.dataset.catalog.contexts` | `List<String>` |  | Bounded contexts sent as the `contexts` selector of the publication feed (OR matched). |
-| `wow.query.dataset.catalog.enabled` | `Boolean` | `false` | Whether this host subscribes to an analytics catalog's publication feed. |
-| `wow.query.dataset.catalog.endpoint` | `String` |  | Base URL of the analytics catalog service (for example `http://analytics-catalog:8087`). |
-| `wow.query.dataset.catalog.headers` | `Map<String,String>` |  | Additional HTTP headers sent on requests to the analytics catalog publication feed. |
-| `wow.query.dataset.catalog.lkg-path` | `String` |  | Optional disk path prefix for storing the last-known-good publication snapshot atomically for cold-start fallback. Each selection (`endpoint`, `app`, `contexts`, `tags`, and `channel`, with `contexts` and `tags` in their configured order, excluding `headers` and endpoint user info) has its own copy at `<lkg-path>.<digest>`, where `<digest>` is the first 16 hex digits of the selection URL's SHA-256. |
-| `wow.query.dataset.catalog.poll-interval` | `Duration` | `PT30S` | How often the subscriber polls the publication feed for incremental updates. |
-| `wow.query.dataset.catalog.reconcile-interval` | `Duration` | `PT5M` | How often the subscriber runs a full reconciliation without `since` to reconcile missed changes or deleted datasets (incremental polls already emit `RETIRED` withdrawal tombstones for retired, retargeted, or unmapped-channel datasets). |
-| `wow.query.dataset.catalog.request-timeout` | `Duration` | `PT10S` | HTTP request timeout for each call to the analytics catalog publication feed. |
-| `wow.query.dataset.catalog.tags` | `List<String>` |  | Domain tags sent as the `tags` selector of the publication feed (OR matched). |
 
 ## `wow.query.events`
 

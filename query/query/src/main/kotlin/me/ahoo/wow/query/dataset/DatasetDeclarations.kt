@@ -17,6 +17,7 @@ import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.QueryValueKind
+import me.ahoo.wow.query.descriptor.SemanticMetricDescriptor
 import me.ahoo.wow.query.error.QueryRequestException
 import me.ahoo.wow.query.resolve.AggregationResolution
 import me.ahoo.wow.query.resolve.QueryResolver
@@ -42,8 +43,12 @@ import me.ahoo.wow.query.schema.operationValues
 import me.ahoo.wow.query.schema.storageFamilies
 import java.time.Instant
 
-/** Shared dataset mask rule for both dataset files and catalog publications. */
-internal fun datasetMaskOf(field: String, keepPrefix: Int, keepSuffix: Int, redact: Boolean): QueryMask {
+/**
+ * The mask a dataset's [field] declares, whatever declares the dataset: it keeps [keepPrefix] and [keepSuffix]
+ * characters, or with [redact] keeps nothing of a value of any type, and then takes neither.
+ */
+@WowSpi
+fun datasetMaskOf(field: String, keepPrefix: Int, keepSuffix: Int, redact: Boolean): QueryMask {
     val keep = QueryMask.Keep.of(keepPrefix, keepSuffix)
     if (!redact) return keep
     require(keepPrefix == 0 && keepSuffix == 0) {
@@ -62,6 +67,24 @@ internal fun QuerySchemaDeclaration.compiled(
     sensitivity,
     extensionRoots = null,
 )
+
+/**
+ * This dataset once its declaration has compiled into a query schema, without the predefined metrics that do not run
+ * against that schema, each given to [onRefused] with why. A declaration that does not compile throws: a dataset built
+ * from another system's declaration is refused before it is served, not at its first query.
+ */
+@WowSpi
+fun QueryDataset.withRunnableMetrics(onRefused: (SemanticMetricDescriptor, String) -> Unit): QueryDataset {
+    declaration.compiled()
+    if (metrics.isEmpty()) return this
+    val check = DatasetMetricCheck(this)
+    val runnable = metrics.filter { descriptor ->
+        val refusal = check.refusal(descriptor.metric)
+        if (refusal != null) onRefused(descriptor, refusal)
+        refusal == null
+    }
+    return if (runnable.size == metrics.size) this else withMetrics(runnable)
+}
 
 /**
  * Validates candidate dataset KPIs against [dataset]'s declared schema using the same [AggregationResolution] and

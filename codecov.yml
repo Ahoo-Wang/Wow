@@ -327,6 +327,10 @@ component_management:
       name: analytics-catalog-server
       paths:
         - platform/analytics/catalog/server/src/main/**
+    - component_id: analytics-catalog-client
+      name: analytics-catalog-client
+      paths:
+        - platform/analytics/catalog/client/src/main/**
     - component_id: analytics-insights-server
       name: analytics-insights-server
       paths:

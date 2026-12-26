@@ -17,6 +17,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetAccessRole
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetArtifact
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumn
+import me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumnSemantic
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDefinition
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistribution
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetDistributionConfigured
@@ -32,21 +33,26 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSource
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetStatus
 import me.ahoo.wow.analytics.catalog.api.dataset.JoinAccessMode
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetAccessSource
-import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetMetric
-import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetSemantic
-import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetStorage
 import me.ahoo.wow.analytics.catalog.api.source.SourceAccessAttribute
 import me.ahoo.wow.analytics.catalog.api.source.SourceColumn
+import me.ahoo.wow.analytics.catalog.client.Publication
+import me.ahoo.wow.analytics.catalog.client.PublicationEnumValue
+import me.ahoo.wow.analytics.catalog.client.PublicationField
+import me.ahoo.wow.analytics.catalog.client.PublicationMetric
+import me.ahoo.wow.analytics.catalog.client.PublicationMetricFilter
+import me.ahoo.wow.analytics.catalog.client.PublicationSchema
+import me.ahoo.wow.analytics.catalog.client.PublicationScope
+import me.ahoo.wow.analytics.catalog.client.PublicationSemantic
+import me.ahoo.wow.analytics.catalog.client.PublicationStorage
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetState
 import me.ahoo.wow.api.access.AccessAttribute
 import me.ahoo.wow.api.access.accessPolicy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Ownership
-import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
-import me.ahoo.wow.query.dataset.CatalogDatasetPublications
+import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.query.dataset.DatasetAccessSourceRole
 import me.ahoo.wow.query.dataset.DatasetJoinAccessMode
 import me.ahoo.wow.query.policy.AccessRuleJson
@@ -96,38 +102,31 @@ class PublishedDatasetDescriptorsTest {
 
     @Test
     fun `should translate ClickHouse column types into storage-neutral schema fields and round-trip into QueryDataset`() {
-        val descriptor = PublishedDatasetDescriptors.fromArtifact(
+        val publication = PublishedDatasetDescriptors.fromArtifact(
             artifact = sampleArtifact(),
             channel = DatasetDistribution.CANARY_CHANNEL,
             status = DatasetStatus.PUBLISHED,
             tags = setOf("sales", "retail"),
             updatedAt = 1234L,
         )
-        descriptor.name.assert().isEqualTo("shop.sales")
-        descriptor.catalogVersion.assert().isEqualTo(2)
-        descriptor.channel.assert().isEqualTo("canary")
-        descriptor.etag.assert().startsWith("2-")
-        descriptor.storage.assert().isEqualTo(
-            PublishedDatasetStorage(
-                backend = PublishedDatasetStorage.CLICKHOUSE_BACKEND,
-                table = "wow_datasets.ds_shop_sales_abc_v2",
-                deduplicate = PublishedDatasetStorage.DEDUPLICATE_NONE,
-            ),
-        )
-        descriptor.schema.fields.getValue("order_id").semantic.assert()
-            .isEqualTo(PublishedDatasetSemantic.reference("shop", "order"))
-        descriptor.schema.fields.getValue("paid_at").semantic.assert().isEqualTo(PublishedDatasetSemantic.DATE)
-        descriptor.schema.fields.getValue("qty").types.assert().containsExactly("integer")
-        descriptor.schema.fields.getValue("qty").nullable.assert().isEqualTo(true)
-        descriptor.schema.fields.getValue("amount").types.assert().containsExactly("decimal")
-        descriptor.schema.fields.getValue("active").types.assert().containsExactly("boolean")
-        descriptor.schema.fields.getValue("labels").kind.assert().isEqualTo(QueryValueKind.ARRAY)
-        descriptor.schema.fields.getValue("raw_map").kind.assert().isNull()
-        descriptor.schema.fields.getValue("no_type").kind.assert().isNull()
+        publication.name.assert().isEqualTo("shop.sales")
+        publication.catalogVersion.assert().isEqualTo(2)
+        publication.channel.assert().isEqualTo("canary")
+        publication.storage.assert()
+            .isEqualTo(PublicationStorage(backend = "clickhouse", table = "wow_datasets.ds_shop_sales_abc_v2"))
+        publication.schema.fields.getValue("order_id").semantic.assert()
+            .isEqualTo(PublicationSemantic(type = "REFERENCE", contextName = "shop", aggregateName = "order"))
+        publication.schema.fields.getValue("paid_at").semantic.assert()
+            .isEqualTo(PublicationSemantic(type = "TEMPORAL_DATE"))
+        publication.schema.fields.getValue("qty").types.assert().containsExactly("integer")
+        publication.schema.fields.getValue("qty").nullable.assert().isEqualTo(true)
+        publication.schema.fields.getValue("amount").types.assert().containsExactly("decimal")
+        publication.schema.fields.getValue("active").types.assert().containsExactly("boolean")
+        publication.schema.fields.getValue("labels").kind.assert().isEqualTo(WireNames.of(QueryValueKind.ARRAY))
+        publication.schema.fields.getValue("raw_map").kind.assert().isNull()
+        publication.schema.fields.getValue("no_type").kind.assert().isNull()
 
-        val withFinal = descriptor.copy(
-            storage = descriptor.storage.copy(deduplicate = PublishedDatasetStorage.DEDUPLICATE_FINAL),
-        )
+        val withFinal = publication.copy(storage = publication.storage.copy(deduplicate = "FINAL"))
         val queryDataset = PublishedDatasetDescriptors.toQueryDataset(withFinal)
         queryDataset.storage["table"].asString().assert().isEqualTo("wow_datasets.ds_shop_sales_abc_v2")
         queryDataset.storage["deduplicate"].asString().assert().isEqualTo("FINAL")
@@ -136,18 +135,17 @@ class PublishedDatasetDescriptorsTest {
     }
 
     @Test
-    @OptIn(InternalWowApi::class) // The conversion a subscribing host reads the feed by.
     fun `a scope's protected column should be one field, sensitive, in the feed and for a host that reads it`() {
         val space = DatasetField("space_id", sensitivity = DatasetSensitivity(SensitivityLevel.DISPLAY, keepPrefix = 1))
         val sample = sampleArtifact()
-        val descriptor = PublishedDatasetDescriptors.fromArtifact(sample.copy(fields = listOf(space) + sample.fields))
-        descriptor.schema.fields.filterValues { it.sensitive != null }.keys.assert()
+        val publication = PublishedDatasetDescriptors.fromArtifact(sample.copy(fields = listOf(space) + sample.fields))
+        publication.schema.fields.filterValues { it.sensitive != null }.keys.assert()
             .containsExactlyInAnyOrder("space_id", "phone")
-        val feed = WowJson.mapper.writeValueAsBytes(descriptor)
-        val host = CatalogDatasetPublications.toQueryDataset(
-            WowJson.mapper.readValue(feed, CatalogDatasetPublications.Descriptor::class.java),
+        val feed = WowJson.mapper.writeValueAsBytes(publication)
+        val host = PublishedDatasetDescriptors.toQueryDataset(
+            WowJson.mapper.readValue(feed, Publication::class.java),
         )
-        listOf(PublishedDatasetDescriptors.toQueryDataset(descriptor), host).forEach { dataset ->
+        listOf(PublishedDatasetDescriptors.toQueryDataset(publication), host).forEach { dataset ->
             dataset.scope.space.assert().isEqualTo(QueryField("space_id"))
             val fields = dataset.declaration.fields
             fields.getValue(QueryField("space_id")).maskRule.toString().assert().contains("DISPLAY")
@@ -185,7 +183,7 @@ class PublishedDatasetDescriptorsTest {
             onSourcing(DatasetNeedsRevision(listOf("source broken"), serving = false))
         }
         val revDesc = PublishedDatasetDescriptors.fromState(needsRevision)!!
-        revDesc.status.assert().isEqualTo(DatasetStatus.NEEDS_REVISION)
+        revDesc.status.assert().isEqualTo(DatasetStatus.NEEDS_REVISION.name)
         revDesc.unavailable.assert().isEqualTo(DatasetPublicationWatcher.NEEDS_REVISION)
 
         // Canary-only channel returns null when queried for stable.
@@ -203,9 +201,6 @@ class PublishedDatasetDescriptorsTest {
         }
         PublishedDatasetDescriptors.fromState(canaryOnly, channel = "stable").assert().isNull()
         PublishedDatasetDescriptors.fromState(canaryOnly, channel = "canary")!!.catalogVersion.assert().isEqualTo(1)
-
-        PublishedDatasetAccessSource("o", "shop", "order").alias.assert().isEqualTo("o")
-        PublishedDatasetMetric(name = "gmv", metric = "SUM", field = "amount").name.assert().isEqualTo("gmv")
     }
 
     @Test
@@ -235,7 +230,7 @@ class PublishedDatasetDescriptorsTest {
         PublishedDatasetDescriptors.fromState(retired).assert().isNull()
         val withdrawal = PublishedDatasetDescriptors.withdrawal(retired, channel = "canary", updatedAt = 99L)
         withdrawal.name.assert().isEqualTo("shop.orders")
-        withdrawal.status.assert().isEqualTo(DatasetStatus.RETIRED)
+        withdrawal.status.assert().isEqualTo(DatasetStatus.RETIRED.name)
         withdrawal.channel.assert().isEqualTo("canary")
         withdrawal.updatedAt.assert().isEqualTo(99L)
         withdrawal.storage.table.assert().isEmpty()
@@ -357,85 +352,66 @@ class PublishedDatasetDescriptorsTest {
 
     private fun semanticField(
         type: String,
-        semantic: me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumnSemantic,
-        enumValues: List<me.ahoo.wow.analytics.catalog.api.dataset.DatasetEnumValue> = emptyList(),
-    ) = me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetField(
+        semantic: DatasetColumnSemantic,
+        enumValues: List<PublicationEnumValue> = emptyList(),
+    ) = PublicationField(
         types = listOf(type),
         enumValues = enumValues,
-        semantic = PublishedDatasetSemantic.from(semantic),
+        semantic = PublishedDatasetDescriptors.toPublication(semantic),
     )
 
-    private fun richDescriptorFields() = mapOf(
-        "tenant_id" to me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetField(
-            types = listOf("string"),
-            nullable = false,
-        ),
-        "d_date" to semanticField("string", me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumnSemantic.temporalDate()),
-        "d_epoch" to semanticField(
-            "integer",
-            me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumnSemantic.temporalEpoch("SECONDS"),
-        ),
-        "d_fmt" to semanticField(
-            "string",
-            me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumnSemantic.temporalFormatted("yyyy-MM-dd"),
-        ),
-        "d_dec" to semanticField("decimal", me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumnSemantic.decimal(4)),
-        "d_money" to semanticField(
-            "decimal",
-            me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumnSemantic.money(currency = "CNY", scale = 2),
-        ).copy(group = "finance", exactNumber = true),
-        "d_dur" to semanticField(
-            "integer",
-            me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumnSemantic.duration("MILLISECONDS"),
-        ),
+    private fun richFields() = mapOf(
+        "tenant_id" to PublicationField(types = listOf("string"), nullable = false),
+        "d_date" to semanticField("string", DatasetColumnSemantic.temporalDate()),
+        "d_epoch" to semanticField("integer", DatasetColumnSemantic.temporalEpoch("SECONDS")),
+        "d_fmt" to semanticField("string", DatasetColumnSemantic.temporalFormatted("yyyy-MM-dd")),
+        "d_dec" to semanticField("decimal", DatasetColumnSemantic.decimal(4)),
+        "d_money" to semanticField("decimal", DatasetColumnSemantic.money(currency = "CNY", scale = 2))
+            .copy(group = "finance", exactNumber = true),
+        "d_dur" to semanticField("integer", DatasetColumnSemantic.duration("MILLISECONDS")),
         "d_ref" to semanticField(
             "string",
-            me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumnSemantic.reference("shop", "order", "tenant_id"),
-            listOf(me.ahoo.wow.analytics.catalog.api.dataset.DatasetEnumValue("A", "Alpha")),
+            DatasetColumnSemantic.reference("shop", "order", "tenant_id"),
+            listOf(PublicationEnumValue("A", "Alpha")),
         ),
+    )
+
+    private fun richPublication(metrics: List<PublicationMetric>) = Publication(
+        name = "shop.rich",
+        context = "shop",
+        dataset = "rich",
+        catalogVersion = 1,
+        title = "Rich",
+        description = "Rich semantic dataset",
+        tags = setOf("sales"),
+        scope = PublicationScope(tenant = "tenant_id"),
+        storage = PublicationStorage("clickhouse", "wow_datasets.ds_shop_rich_v1"),
+        metrics = metrics,
+        schema = PublicationSchema(richFields()),
     )
 
     @Test
-    fun `toQueryDataset decodes all PublishedDatasetSemantic variants and enumValues`() {
-        val descriptor = me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetDescriptor(
-            name = "shop.rich",
-            context = "shop",
-            dataset = "rich",
-            channel = "stable",
-            catalogVersion = 1,
-            etag = "e1",
-            status = DatasetStatus.PUBLISHED,
-            title = "Rich",
-            description = "Rich semantic dataset",
-            tags = setOf("sales"),
-            scope = DatasetScope(tenant = "tenant_id"),
-            storage = PublishedDatasetStorage("clickhouse", "wow_datasets.ds_shop_rich_v1"),
-            metrics = listOf(
-                PublishedDatasetMetric(
+    fun `toQueryDataset decodes all semantic variants and enumValues`() {
+        val publication = richPublication(
+            listOf(
+                PublicationMetric(
                     name = "gmv",
                     title = "GMV",
                     metric = "sum",
                     field = "d_money",
-                    semantic = PublishedDatasetSemantic.from(
-                        me.ahoo.wow.analytics.catalog.api.dataset.DatasetColumnSemantic.money(
-                            currency = "CNY",
-                            scale = 2,
-                        ),
+                    semantic = PublishedDatasetDescriptors.toPublication(
+                        DatasetColumnSemantic.money(currency = "CNY", scale = 2),
                     ),
                     group = "revenue",
                 ),
-                PublishedDatasetMetric(
+                PublicationMetric(
                     name = "order_cnt",
                     metric = "count",
-                    filter = me.ahoo.wow.analytics.catalog.api.dataset.DatasetMetricFilter(
-                        field = "d_ref",
-                        value = "A",
-                    ),
+                    filter = PublicationMetricFilter(field = "d_ref", value = "A"),
                 ),
             ),
-            schema = me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetSchema(richDescriptorFields()),
         )
-        val queryDataset = PublishedDatasetDescriptors.toQueryDataset(descriptor)
+        val queryDataset = PublishedDatasetDescriptors.toQueryDataset(publication)
         queryDataset.description.assert().isEqualTo("Rich semantic dataset")
         queryDataset.tags.assert().containsExactly("sales")
         queryDataset.fieldGroups.assert().isEqualTo(mapOf(QueryField("d_money") to "finance"))
@@ -452,37 +428,13 @@ class PublishedDatasetDescriptorsTest {
     }
 
     @Test
-    @OptIn(InternalWowApi::class)
-    fun `golden publication produces equal QueryDataset on catalog node and remote host`() {
-        val descriptor = me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetDescriptor(
-            name = "shop.rich",
-            context = "shop",
-            dataset = "rich",
-            channel = "stable",
-            catalogVersion = 1,
-            etag = "e1",
-            status = DatasetStatus.PUBLISHED,
-            title = "Rich",
-            description = "Rich semantic dataset",
-            tags = setOf("sales"),
-            scope = DatasetScope(tenant = "tenant_id"),
-            storage = PublishedDatasetStorage("clickhouse", "wow_datasets.ds_shop_rich_v1"),
-            metrics = listOf(
-                PublishedDatasetMetric(
-                    name = "p95",
-                    metric = "percentile",
-                    field = "d_money",
-                    quantile = 0.95,
-                ),
-            ),
-            schema = me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetSchema(richDescriptorFields()),
+    fun `a publication reads alike before and after the wire`() {
+        val publication = richPublication(
+            listOf(PublicationMetric(name = "p95", metric = "percentile", field = "d_money", quantile = 0.95)),
         )
-        val catalogDataset = PublishedDatasetDescriptors.toQueryDataset(descriptor)
-        val hostDataset = CatalogDatasetPublications.toQueryDataset(
-            WowJson.mapper.readValue(
-                WowJson.mapper.writeValueAsBytes(descriptor),
-                CatalogDatasetPublications.Descriptor::class.java,
-            ),
+        val catalogDataset = PublishedDatasetDescriptors.toQueryDataset(publication)
+        val hostDataset = PublishedDatasetDescriptors.toQueryDataset(
+            WowJson.mapper.readValue(WowJson.mapper.writeValueAsBytes(publication), Publication::class.java),
         )
         catalogDataset.name.assert().isEqualTo(hostDataset.name)
         catalogDataset.scope.assert().isEqualTo(hostDataset.scope)

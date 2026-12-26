@@ -176,8 +176,10 @@ class DatasetPublicationWatcherTest {
             rows = listOf(row("orders", 1, at = 100_000L, retired = true)) + rows
             val late = poll(since = 103_000L)
             late.cursor.assert().isEqualTo(103_000L)
-            late.datasets.map { it.name to it.status }.assert()
-                .containsExactly("shop.items" to DatasetStatus.PUBLISHED, "shop.orders" to DatasetStatus.RETIRED)
+            late.datasets.map { it.name to it.status }.assert().containsExactly(
+                "shop.items" to DatasetStatus.PUBLISHED.name,
+                "shop.orders" to DatasetStatus.RETIRED.name,
+            )
             // Older than the margin: the next full read's.
             val beyond = poll(since = 130_001L)
             beyond.datasets.map { it.name }.assert().containsExactly("shop.items")

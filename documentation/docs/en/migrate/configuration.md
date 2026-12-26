@@ -71,3 +71,5 @@ Three rules to keep in mind before editing `application.yml`:
 | Fixed tenant per aggregate in code | `wow.aggregates.[<context>.<aggregate>].tenant`. |
 
 **New in V10 (no 9.x counterpart):** `wow.log.partitions` (fixed once the log is created), `wow.internal.*` (internal cluster port, `9090` by default), `wow.node.*`, `wow.wait.*`, `wow.tenant.default`, `wow.health.*`, `wow.timers.*`, and `wow.node.standby`.
+
+**Dataset subscription:** `wow.query.dataset.catalog.*` and `wow.query.dataset.precedence` belong to `wow-analytics-catalog-client`, not to the host. A service that follows the [Analytics Catalog](../data/datasets) adds `implementation("me.ahoo.wow:wow-analytics-catalog-client")`; without it these keys are unknown and refuse the start. The subscription's health is the Actuator component `wowDatasetCatalog` (10.0 release candidates reported it as `datasetCatalog` inside `wow`: move dashboards and alerts that read it).
