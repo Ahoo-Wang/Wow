@@ -334,7 +334,7 @@ export const DashboardWithAPanelOut: Story = {
 };
 
 /**
- * The home page's freshness (batch 6): 「更新于」 the moment the panels were
+ * The home page's freshness (batch 6): 「读取于」 the moment the panels were
  * read, on the runtime's clock in the page's zone, and the workbench's
  * refresh button beside it — no interval menu; a press asks every panel
  * again, and the time stays true.

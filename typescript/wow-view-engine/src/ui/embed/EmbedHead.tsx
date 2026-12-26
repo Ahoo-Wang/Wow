@@ -166,7 +166,7 @@ export function useEmbedExpand(enabled: boolean): {
 
 /**
  * How fresh an embedded board's numbers are, where the host asked
- * (`withRefresh`): 「更新于 10:32」 — when the panels on screen were read,
+ * (`withRefresh`): 「读取于 10:32」 — when the panels on screen were read,
  * the earliest of them — and, in the interactive tier, the workbench's
  * refresh button beside it, the same control and the same spinner, without
  * the interval menu: how often the board renews itself is its author's and

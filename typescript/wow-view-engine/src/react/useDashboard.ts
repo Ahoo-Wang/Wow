@@ -130,7 +130,7 @@ export interface DashboardController {
   /**
    * When the panels on the tab shown were read, on the runtime's clock
    * (`ViewResult.receivedAt`): the **earliest** of their last answers, so
-   * 「更新于 10:32」 is true of every number on screen — a panel whose
+   * 「读取于 10:32」 is true of every number on screen — a panel whose
    * refresh failed keeps its older rows, and the time says so. `null` until
    * one of them has answered. Panels on another tab are not on screen and
    * do not count.

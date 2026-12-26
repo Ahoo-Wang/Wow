@@ -152,7 +152,7 @@ export interface EmbeddedDashboardProps extends EmbedBaseProps {
    */
   onTabChange?(tabId: string | null): void;
   /**
-   * 「更新于 10:32」 in the first row — when the panels on screen were read,
+   * 「读取于 10:32」 in the first row — when the panels on screen were read,
    * the earliest of them — and, in the interactive tier, the refresh button
    * beside it (off by default: a row of chrome nobody asked for is what an
    * embed exists not to add, D10). The button runs the board's refresh, as

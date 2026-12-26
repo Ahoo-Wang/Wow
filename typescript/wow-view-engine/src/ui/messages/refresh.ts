@@ -36,5 +36,5 @@ export const refreshMessages = {
   // When the numbers on an embedded board were read (`withRefresh`): the
   // earliest answer on screen, as a time of day — with the date when that
   // was another day.
-  'label.refresh.read-at': 'Updated {time}',
+  'label.refresh.read-at': 'Read at {time}',
 } satisfies Record<string, string>;

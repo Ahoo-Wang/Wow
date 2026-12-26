@@ -116,7 +116,7 @@ describe('EmbeddedDashboard freshness label across midnight (#8206)', () => {
     await waitFor(() =>
       expect(
         document.querySelector('[data-slot="embed-read-at"]')?.textContent,
-      ).toMatch(/^Updated .*10:30/),
+      ).toMatch(/^Read at .*10:30/),
     );
     expect(clock.timers).toBe(1);
 
@@ -149,7 +149,7 @@ describe('EmbeddedDashboard freshness label across midnight (#8206)', () => {
     await waitFor(() =>
       expect(
         document.querySelector('[data-slot="embed-read-at"]')?.textContent,
-      ).toMatch(/^Updated .*10:30/),
+      ).toMatch(/^Read at .*10:30/),
     );
 
     now = new Date('2026-09-17T10:30:00Z');
