@@ -136,8 +136,12 @@ const exactFixture = parseJson(rawText, {
 }) as FixtureFile;
 
 function withExactQueryNumbers(plain: unknown, exact: unknown): unknown {
-  if (typeof plain === 'number' && typeof exact === 'string')
-    return doubleHolds(exact) ? plain : exact;
+  if (typeof plain === 'number' && typeof exact === 'string') {
+    const holds =
+      doubleHolds(exact) &&
+      (exact.includes('.') || Number.isSafeInteger(plain));
+    return holds ? plain : exact;
+  }
   if (Array.isArray(plain) && Array.isArray(exact))
     return plain.map((item, i) => withExactQueryNumbers(item, exact[i]));
   if (

@@ -160,7 +160,9 @@ export function exactHeldNumber(value: unknown): number | `${number}` | null {
  * exact number texts past double or safe-integer precision, with at least one
  * such text and no plain non-exact string). A text column holding `'1001'`
  * beside an 18-digit code `'202601010000000001'` contains a plain string and
- * returns `false`, keeping every value in Unicode code-point order.
+ * returns `false`, keeping every value in Unicode code-point order. Without a
+ * schema, a column whose visible values are all long integer strings is
+ * indistinguishable from an int64 column and orders numerically.
  */
 export function isExactNumberColumn(values: Iterable<unknown>): boolean {
   let hasExactText = false;

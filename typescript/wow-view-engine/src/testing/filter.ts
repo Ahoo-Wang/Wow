@@ -268,48 +268,38 @@ export function criteria(filter: Filter): AnyObject {
   }
 }
 
+/**
+ * Compares one candidate value against one range operand (`GT`/`GTE`/`LT`/`LTE`
+ * or a bound of `BETWEEN`): numerically via {@link compareHeldNumbers} when
+ * both sides are finite numbers or exact-held number texts, by Unicode code
+ * point when both sides are strings, or `null` when incomparable.
+ */
+function compareRangeOperand(
+  candidate: unknown,
+  operand: unknown,
+): number | null {
+  const opNum = exactHeldNumber(operand);
+  if (opNum !== null) {
+    const candNum = exactHeldNumber(candidate);
+    if (candNum !== null) return compareHeldNumbers(candNum, opNum);
+  }
+  if (typeof candidate === 'string' && typeof operand === 'string')
+    return compareCodePoints(candidate, operand);
+  return null;
+}
+
 function comparisonCriteria(
   field: string,
   operator: ComparisonOperator,
   value: unknown,
 ): AnyObject {
-  const numeric = exactHeldNumber(value);
-  if (typeof value === 'number' && numeric !== null) {
+  if (exactHeldNumber(value) !== null || typeof value === 'string') {
     return {
       $where: function (this: unknown) {
         return flattened(valuesAt(this, field)).some(candidate => {
-          const held = exactHeldNumber(candidate);
-          return (
-            held !== null &&
-            compares(operator, compareHeldNumbers(held, numeric), 0)
-          );
+          const order = compareRangeOperand(candidate, value);
+          return order !== null && compares(operator, order, 0);
         });
-      },
-    };
-  }
-  if (typeof value === 'string' && numeric !== null) {
-    return {
-      $where: function (this: unknown) {
-        return flattened(valuesAt(this, field)).some(candidate => {
-          const held = exactHeldNumber(candidate);
-          if (held !== null)
-            return compares(operator, compareHeldNumbers(held, numeric), 0);
-          return (
-            typeof candidate === 'string' &&
-            compares(operator, compareCodePoints(candidate, value), 0)
-          );
-        });
-      },
-    };
-  }
-  if (typeof value === 'string') {
-    return {
-      $where: function (this: unknown) {
-        return flattened(valuesAt(this, field)).some(
-          candidate =>
-            typeof candidate === 'string' &&
-            compares(operator, compareCodePoints(candidate, value), 0),
-        );
       },
     };
   }
@@ -321,38 +311,19 @@ function betweenCriteria(
   lowerBound: unknown,
   upperBound: unknown,
 ): AnyObject {
-  const lowerNum = exactHeldNumber(lowerBound);
-  const upperNum = exactHeldNumber(upperBound);
-  const numericBounds =
-    lowerNum !== null &&
-    upperNum !== null &&
-    (typeof lowerBound === 'number' ||
-      typeof upperBound === 'number' ||
-      (typeof lowerBound === 'string' && lowerBound.includes('.')) ||
-      (typeof upperBound === 'string' && upperBound.includes('.')));
-  if (numericBounds) {
+  const lowerComparable =
+    exactHeldNumber(lowerBound) !== null || typeof lowerBound === 'string';
+  const upperComparable =
+    exactHeldNumber(upperBound) !== null || typeof upperBound === 'string';
+  if (lowerComparable && upperComparable) {
     return {
       $where: function (this: unknown) {
         return flattened(valuesAt(this, field)).some(candidate => {
-          const held = exactHeldNumber(candidate);
-          return (
-            held !== null &&
-            compareHeldNumbers(held, lowerNum) >= 0 &&
-            compareHeldNumbers(held, upperNum) <= 0
-          );
+          const aboveLower = compareRangeOperand(candidate, lowerBound);
+          if (aboveLower === null || aboveLower < 0) return false;
+          const belowUpper = compareRangeOperand(candidate, upperBound);
+          return belowUpper !== null && belowUpper <= 0;
         });
-      },
-    };
-  }
-  if (typeof lowerBound === 'string' && typeof upperBound === 'string') {
-    return {
-      $where: function (this: unknown) {
-        return flattened(valuesAt(this, field)).some(
-          candidate =>
-            typeof candidate === 'string' &&
-            compareCodePoints(candidate, lowerBound) >= 0 &&
-            compareCodePoints(candidate, upperBound) <= 0,
-        );
       },
     };
   }

@@ -446,6 +446,10 @@ internal object TypeScriptMemorySourceTextCatalog {
                 limit = 3,
             ),
         )
+        addExactHeldNumberRangeCases(cases, exactRecs)
+    }
+
+    private fun addExactHeldNumberRangeCases(cases: MutableList<CaseSpec>, exactRecs: String) {
         cases += ListCase(
             "contract/exact-number-range-gt",
             CONTRACT_SRC,
@@ -461,6 +465,28 @@ internal object TypeScriptMemorySourceTextCatalog {
             ListQuery(
                 allOf(BetweenFilter(AMOUNT, java.math.BigDecimal("29.9999999999999999"), 30)),
                 sort = listOf(Sort(AMOUNT, Sort.Direction.ASC)),
+                limit = 100,
+            ),
+        )
+        cases += ListCase(
+            "contract/exact-number-range-between-wide-ints",
+            CONTRACT_SRC,
+            null,
+            exactRecs,
+            ListQuery(
+                allOf(BetweenFilter(QUANTITY, -9_007_199_254_740_993L, 10_000_000_000_000_001L)),
+                sort = listOf(Sort(QUANTITY, Sort.Direction.ASC)),
+                limit = 100,
+            ),
+        )
+        cases += ListCase(
+            "contract/exact-number-range-between-negative-wide-ints",
+            CONTRACT_SRC,
+            null,
+            exactRecs,
+            ListQuery(
+                allOf(BetweenFilter(QUANTITY, -9_007_199_254_740_995L, -9_007_199_254_740_992L)),
+                sort = listOf(Sort(QUANTITY, Sort.Direction.ASC)),
                 limit = 100,
             ),
         )

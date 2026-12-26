@@ -14980,6 +14980,58 @@
     },
     "ids" : [ "small", "big1" ]
   }, {
+    "id" : "contract/exact-number-range-between-wide-ints",
+    "source" : "MemorySourceContract",
+    "records" : "exact-held-numbers",
+    "kind" : "list",
+    "query" : {
+      "filter" : {
+        "operands" : [ {
+          "state" : "all",
+          "op" : "deletion"
+        }, {
+          "field" : "state.quantity",
+          "lowerBound" : -9007199254740993,
+          "upperBound" : 10000000000000001,
+          "op" : "between"
+        } ],
+        "op" : "and"
+      },
+      "projection" : { },
+      "sort" : [ {
+        "field" : "state.quantity",
+        "direction" : "asc"
+      } ],
+      "limit" : 100
+    },
+    "ids" : [ "neg", "small", "big0", "big1", "big2" ]
+  }, {
+    "id" : "contract/exact-number-range-between-negative-wide-ints",
+    "source" : "MemorySourceContract",
+    "records" : "exact-held-numbers",
+    "kind" : "list",
+    "query" : {
+      "filter" : {
+        "operands" : [ {
+          "state" : "all",
+          "op" : "deletion"
+        }, {
+          "field" : "state.quantity",
+          "lowerBound" : -9007199254740995,
+          "upperBound" : -9007199254740992,
+          "op" : "between"
+        } ],
+        "op" : "and"
+      },
+      "projection" : { },
+      "sort" : [ {
+        "field" : "state.quantity",
+        "direction" : "asc"
+      } ],
+      "limit" : 100
+    },
+    "ids" : [ "neg" ]
+  }, {
     "id" : "contract/date-histogram-without-dense-missing-time",
     "source" : "MemorySourceContract",
     "records" : "date-groups-missing-time",
