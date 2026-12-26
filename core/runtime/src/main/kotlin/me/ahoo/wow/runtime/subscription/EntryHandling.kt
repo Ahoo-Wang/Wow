@@ -113,13 +113,13 @@ internal class EntryHandling(
         return observed.observe {
             retried(sourced, slot, parkedRetry, beforeFirstAttempt, awaitCommands, initialSpent = initialSpent)
                 .also { handled ->
-                when (val failure = handled.exceptionOrNull()) {
-                    null -> Unit
-                    // No handler ran here: the entry is another owner's to handle, or a later scan's.
-                    is LeaseLostException -> observed.outcome(ObservedOutcome.SKIPPED)
-                    else -> observed.failed(failure)
+                    when (val failure = handled.exceptionOrNull()) {
+                        null -> Unit
+                        // No handler ran here: the entry is another owner's to handle, or a later scan's.
+                        is LeaseLostException -> observed.outcome(ObservedOutcome.SKIPPED)
+                        else -> observed.failed(failure)
+                    }
                 }
-            }
         }
     }
 
