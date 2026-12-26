@@ -41,6 +41,7 @@ import me.ahoo.wow.observability.WowAttributes.TIMER_ID
 import me.ahoo.wow.observability.WowAttributes.VERSION
 import me.ahoo.wow.observability.WowMetrics.tagValue
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.observation.CommandHookFailed
 import me.ahoo.wow.spi.observation.Observation
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.ObservedOutcome
@@ -145,6 +146,13 @@ class OtelObserver(
             is ObservedEvent.StateCache -> stateCache(event.context, event.outcome)
             is ObservedEvent.StateRebuilt -> stateRebuilt(event)
             is ObservedEvent.ReservationLost -> reservationLost(event.context)
+            is CommandHookFailed ->
+                cached.counter(
+                    WowMetrics.COMMAND_HOOK_FAILURES,
+                    event.type.context,
+                    event.type.name,
+                    event.kind.value,
+                ).increment()
             is ObservedEvent.OwnershipFenced ->
                 cached.counter(WowMetrics.FENCE_NOTICES, event.group.name, WowMetrics.FENCED_KIND).increment()
             is ObservedEvent.OwnershipRecovered ->

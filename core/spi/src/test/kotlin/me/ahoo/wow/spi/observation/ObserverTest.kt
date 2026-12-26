@@ -104,6 +104,7 @@ class ObserverTest {
             ObservedEvent.StateCache("shop", ObservedEvent.StateCache.Outcome.HIT),
             ObservedEvent.StateRebuilt(cart, true, ObservedEvent.StateRebuilt.Outcome.REFUSED, 200),
             ObservedEvent.ReservationLost("shop"),
+            CommandHookFailed(cart, CommandHookFailed.Kind.COMPENSATION),
             ObservedEvent.StoreFellBack(
                 "shop",
                 ObservedEvent.StoreFellBack.Capability.SNAPSHOT_TAIL_READ,

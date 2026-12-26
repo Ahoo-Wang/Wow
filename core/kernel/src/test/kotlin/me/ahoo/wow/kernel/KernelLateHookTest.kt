@@ -372,7 +372,7 @@ class KernelLateHookTest {
         emptyAfter.afterAppend()
         assertAllLateClosed(emptyAfter, "direct empty afterAppend")
         val emptyComp = openScope(scopes, model2, "null-comp", encode)
-        emptyComp.compensate()
+        emptyComp.compensate(CompensationReason.REJECTED)
         assertAllLateClosed(emptyComp, "direct empty compensate")
     }
 
@@ -522,7 +522,7 @@ class KernelLateHookTest {
 
     private fun hookOps(kind: String): Pair<AttemptScope.(suspend () -> Unit) -> Unit, suspend AttemptScope.() -> Unit> =
         if (kind == "compensate") {
-            Pair({ onAppendFailure(it) }, { compensate() })
+            Pair({ onAppendFailure(it) }, { compensate(CompensationReason.REJECTED) })
         } else {
             Pair({ afterAppend(it) }, { afterAppend() })
         }

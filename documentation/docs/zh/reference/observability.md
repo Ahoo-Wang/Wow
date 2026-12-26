@@ -18,6 +18,7 @@ Wow 节点向监控报告的每个名字。类路径上有 `wow-observability` �
 | `wow.command.duration` | Timer | `wow.context`, `wow.aggregate.name`, `wow.outcome` | 命令的执行，从接手它到得出结果：`committed`、`rejected`、`duplicate`（此前已提交）、`unchanged`、`contended`、`unknown`、`ok`（未指明结果）、`error`、`cancelled` |
 | `wow.command.refusals` | Counter | `wow.context`, `wow.aggregate.name`, `error.type` | 在内核接手之前就结束的命令，按 problem 错误码 |
 | `wow.command.rejections` | Counter | `wow.context`, `wow.aggregate.name`, `error.type` | 被聚合的决策拒绝的命令（带或不带事件），按拒绝的错误码 |
+| `wow.command.hook.failures` | Counter | `wow.context`, `wow.aggregate.name`, `wow.kind` | 决定函数注册的 `onAppendFailure` 补偿（`wow.kind=compensation`）与 `afterAppend` 动作（`wow.kind=after-append`）的失败次数；每个动作只尝试一次，失败时记录包含命令 ID、命令类型与聚合的日志并在此计数（框架自身的预留键钩子不计入） |
 | `wow.command.forward.failures` | Counter | `wow.context`, `wow.outcome` | 转发给分区所有者却没有得到结论的命令：`local`（在本地运行，从未到达所有者）、`busy`（所有者在途的转发已达上限；以繁忙拒绝，在哪里都不执行，所以也计入 `wow.command.refusals`）、`unknown`（可能已到达） |
 | `wow.command.route.lookups` | Counter | `wow.context`, `wow.outcome` | 路由中没有所有者的命令，按重新读取一次租约组路由的结果：`owner`（片刻前取得分区的所有者；命令发给它）、`none`（还没有所有者；在本地不持租约运行）、`failed`（读取失败或超时，或之前有一次失败且路由此后尚未重新读取成功；在本地不持租约运行）。无论结果如何，读取结束时等待已经超时的命令改为被撤回，以等待超时作答，没有执行 |
 | `wow.command.route.reads` | Counter | `wow.context` | 为这类命令读取租约组路由的次数：同一时刻最多一次、每 100 毫秒最多一次，每次限时 200 毫秒 |

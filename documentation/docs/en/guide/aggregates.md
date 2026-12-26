@@ -298,7 +298,7 @@ Unexpected read errors fail the command (`500 wow.command.failed`). In `aggregat
 | `reject(code, message)` | Rejects the command with code and optional `extensions` ([Rejections](./rejections#reject-with-a-code)) |
 | `reserve(namespace, key)` / `release(namespace, key)` | Atomically reserves or releases a unique key across aggregates ([Unique Keys](./unique-keys#reserve-a-key)) |
 | `onAppendFailure { … }` / `attemptKey()` | Registers compensation for an external side effect if events fail to append ([below](#undo-an-outside-act)) |
-| `afterAppend { … }` | Best-effort hook run after append (for cache warming; durable work belongs in a saga/reactor) |
+| `afterAppend { … }` | Best-effort hook tried once after append; failures are logged and counted (`wow.command.hook.failures`), not raised (use a saga/reactor for durable work) |
 | `schedule(key, rule, command, target)` / `cancelSchedule(key)` | Schedules or cancels a command atomically with the events (declare command classes in `@OnCommand(schedules = [...])`) |
 
 Parallel child coroutines launched inside a suspending decision may call `DecideScope` concurrently (all reservations share one hold); calling `reserve`, `release`, `schedule`, or `cancelSchedule` after the decision has ended, or `onAppendFailure`, `afterAppend`, or `putResult` after the attempt has settled, fails with `Misuse.State`.
@@ -331,8 +331,8 @@ suspend fun onCommand(command: PayOrder, scope: DecideScope): Decision {
 - **Two patterns:**
   1. **Undone external acts** take `scope.attemptKey()` (fresh on every attempt/retry) so retries after a conflict or rejection do not receive the voided call's cached response.
   2. **Standing Wow client calls** (not undone) automatically derive deterministic request IDs from the deciding command and call order ([Retry and Idempotency](../reference/retry-and-idempotency#derived-request-ids-in-decide-functions-and-service-routes)).
-- **When `onAppendFailure` runs:** on rejection, `Decision.NoOp`, thrown exception, version conflict (before re-deciding), definitive store refusal, or duplicate request detection — latest-first, awaited unconditionally.
-- **When it cannot run:** unknown append outcome (`wow.command.unknown`) or process crash — pair irreversible outside acts with external expiry or reconciliation.
+- **When `onAppendFailure` runs:** on rejection, `Decision.NoOp`, thrown exception, version conflict (before re-deciding), definitive store refusal, voided request, batch member not appended, or duplicate request detection — latest-first, awaited unconditionally. Each compensation or `afterAppend` action is tried once; a failure is logged (naming the command id, command type and aggregate) and counted in `wow.command.hook.failures` (`wow.kind=compensation` or `after-append`).
+- **When it cannot run:** unknown append outcome (`wow.command.unknown`) or process crash — pair irreversible outside acts with external expiry or reconciliation (which also covers a compensation that failed).
 - **Reserved keys (`reserve`):** automatically register their own compensation (given up when events are surely not appended). Reserved and released keys travel with the appended events, and the built-in `wow.reservation` subscription confirms and releases them from the log so unknown outcomes or crashes lose none; the kernel also releases them right after append so released keys are free immediately. Only a hold named by no appended entry expires after 30 s for the next reservation to take.
 - **Testing:** use `whenConflicted`, `expectCompensated`, and `expectContended` in `aggregateSpec` ([Test Domain Code](./testing)).
 

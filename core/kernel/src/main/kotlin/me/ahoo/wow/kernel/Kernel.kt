@@ -170,7 +170,7 @@ class Kernel(
     private val slots = SlotWaits(clock, options.maxEarlyWait)
 
     /** How each attempt's scope is opened. */
-    private val scopes = AttemptScopes(ids, clock, reservations, boundedLog, options, commandTypes, codec)
+    private val scopes = AttemptScopes(ids, clock, reservations, boundedLog, options, commandTypes, codec, observer)
 
     /** Each command's reach and request check, set up alike alone and in a batch. */
     internal val checks = RequestChecks(boundedLog, states, options, policies, codec, history, commandTypes)
@@ -413,7 +413,8 @@ class Kernel(
             }
             // Null once it waited for its slot: decided again on a reloaded state, its request checked again.
             val attempt = try {
-                attemptOn(command, loaded, waitBeyondCommitted, encode, declaredTimeOf(model, command, loaded))
+                val occurredAt = declaredTimeOf(model, command, loaded)
+                attemptOn(command, loaded, waitBeyondCommitted, encode, occurredAt, commandType.name)
             } catch (notDue: ScheduleNotDueException) {
                 // Its late wait would hold the queue too long: answered as a failure, unless the request is committed.
                 return requests.failed(notDue)
@@ -428,7 +429,7 @@ class Kernel(
                 return requests.failed(failure)
             }
             if (prepared is Prepared.Done) {
-                attempt.compensate()
+                attempt.compensate(prepared.compensationReason())
                 return unappended(prepared, requests, loaded, cached) ?: continue
             }
             val append = prepared as Prepared.Append
@@ -472,7 +473,8 @@ class Kernel(
         wait: WaitContext?,
         noinline encode: (AggregateRef, Any) -> Pair<String, ObjectNode>,
         occurredAt: Long?,
-    ): AttemptScope? = scopes.openDue(command, loaded, wait, encode, occurredAt)
+        commandType: String,
+    ): AttemptScope? = scopes.openDue(command, loaded, wait, encode, occurredAt, commandType)
         ?: slots.awaitLate(command)
 
     /**

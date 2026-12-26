@@ -15,11 +15,8 @@ package me.ahoo.wow.kernel
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.aggregate.AggregateRef
-import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.DecideScope
 import me.ahoo.wow.api.decide.Misuse
@@ -30,18 +27,33 @@ import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.api.schedule.ScheduleSet
 import me.ahoo.wow.kernel.schedule.ScheduleSlots
 import me.ahoo.wow.spi.Fatals
-import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.KeyChanges
 import me.ahoo.wow.spi.log.Transport
+import me.ahoo.wow.spi.observation.CommandHookFailed
+import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.reservation.KeyReservations
 import me.ahoo.wow.spi.reservation.ReservationHold
 import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.spi.reservation.ReservationScope
-import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.wait.WaitContext
 import tools.jackson.databind.node.ObjectNode
-import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
+
+/** Why an attempt's compensations ran without an exception to join, named in the warning when one fails. */
+internal enum class CompensationReason(val label: String) {
+    REJECTED("rejected"),
+    NOTHING_CHANGED("nothing changed"),
+    CONFLICT("conflict"),
+    DUPLICATE("duplicate"),
+    REFUSED("refused"),
+    VOIDED("voided"),
+    NOT_APPENDED("not appended"),
+}
+
+internal fun Prepared.Done.compensationReason(): CompensationReason = when (outcome) {
+    is CommandOutcome.Rejected -> CompensationReason.REJECTED
+    is CommandOutcome.Unchanged -> CompensationReason.NOTHING_CHANGED
+    else -> CompensationReason.REFUSED
+}
 
 /** One attempt's registrations. Allocates its lists only when a decide function registers something. */
 internal class AttemptScope(
@@ -61,6 +73,10 @@ internal class AttemptScope(
     val writtenAt: Long = now,
     /** Whether [now] is the time the command declares, not the clock's ([writtenAt]). */
     val declaresTime: Boolean = false,
+    /** The resolved command type name (`context.aggregate.Name`), logged if a hook fails. */
+    private val commandType: String = command.body.javaClass.simpleName,
+    /** Reports user-registered hook failures ([CommandHookFailed]). */
+    private val observer: Observer = Observer.NONE,
 ) : DecideScope, KernelLifecycle.MetadataScope {
     private enum class Phase {
         /** The decision (and its after hooks) is running: all registrations are open. */
@@ -84,9 +100,11 @@ internal class AttemptScope(
         UNANSWERED,
     }
 
+    private class Hook(val action: suspend () -> Unit, val counted: Boolean)
+
     private val lock = Any()
-    private var compensations: ArrayDeque<suspend () -> Unit>? = null
-    private var afterAppendActions: ArrayDeque<suspend () -> Unit>? = null
+    private var compensations: ArrayDeque<Hook>? = null
+    private var afterAppendActions: ArrayDeque<Hook>? = null
     private var phase = Phase.DECIDING
 
     @Volatile
@@ -270,8 +288,8 @@ internal class AttemptScope(
             if (first) {
                 // The hold is given up when surely nothing is appended, or when the decision did not claim the key. A
                 // commit that claims the key names it, and the reservation subscription confirms it from there.
-                onAppendFailureLocked(abandon)
-                onCommittedLocked { if (map[reservation] != KeyUse.CLAIMED) abandon() }
+                onAppendFailureLocked(abandon, counted = false)
+                onCommittedLocked({ if (map[reservation] != KeyUse.CLAIMED) abandon() }, counted = false)
             }
             true
         }
@@ -314,11 +332,14 @@ internal class AttemptScope(
             if (released?.contains(reservation) == true) return
             (released ?: ArrayList<ReservationKey>().also { released = it }) += reservation
             // Not when the decision reserved the key after this call.
-            onCommittedLocked {
-                if (reservation in releasedKeys) {
-                    keys.release(scope, reservation.digest, command.ref, loaded.version + 1)
-                }
-            }
+            onCommittedLocked(
+                {
+                    if (reservation in releasedKeys) {
+                        keys.release(scope, reservation.digest, command.ref, loaded.version + 1)
+                    }
+                },
+                counted = false,
+            )
         }
     }
 
@@ -329,12 +350,12 @@ internal class AttemptScope(
     override fun onAppendFailure(compensation: suspend () -> Unit) {
         synchronized(lock) {
             requireOpen("register an append-failure compensation")
-            onAppendFailureLocked(compensation)
+            onAppendFailureLocked(compensation, counted = true)
         }
     }
 
-    private fun onAppendFailureLocked(compensation: suspend () -> Unit) {
-        (compensations ?: ArrayDeque<suspend () -> Unit>().also { compensations = it }).addLast(compensation)
+    private fun onAppendFailureLocked(compensation: suspend () -> Unit, counted: Boolean) {
+        (compensations ?: ArrayDeque<Hook>().also { compensations = it }).addLast(Hook(compensation, counted))
     }
 
     /** A new id of the node's generators: UUIDv7 on a node, a new sequential id in the test DSL. */
@@ -347,25 +368,28 @@ internal class AttemptScope(
                 throw Misuse.State("Cannot register an after-append action after the attempt has settled.")
             }
             if (phase == Phase.DECIDING) readsAfterAppend = true
-            onCommittedLocked(action)
+            onCommittedLocked(action, counted = true)
         }
     }
 
     /** Registers [action] to run once this attempt's stream commits, with the decide function's [afterAppend]s. */
-    private fun onCommittedLocked(action: suspend () -> Unit) {
-        (afterAppendActions ?: ArrayDeque<suspend () -> Unit>().also { afterAppendActions = it }).addLast(action)
+    private fun onCommittedLocked(action: suspend () -> Unit, counted: Boolean) {
+        (afterAppendActions ?: ArrayDeque<Hook>().also { afterAppendActions = it }).addLast(Hook(action, counted))
     }
 
     /**
      * Runs the compensations, latest first (including any registered by a running compensation, #11164), each in its
      * own coroutine scope so a failing child launched on `currentCoroutineContext()` cannot cancel remaining
-     * compensations (#11061); their failures join [cause] when there is one, else they are logged. They run whether or
-     * not the attempt is cancelled: an attempt cancelled while deciding, say a saga's lane stopped by a handover, must
-     * still undo what its decide functions did outside the log. A fatal error of the JVM one of them meets ([isFatal])
-     * is thrown once they all ran (including hooks registered meanwhile), [cause] joining it: it is the node's, never a
-     * failure to log and go on from.
+     * compensations (#11061). Failures of decide-registered compensations are counted ([CommandHookFailed]);
+     * failures join [cause], or log command id, type, aggregate and [reason] when there is none. Fatal errors of the
+     * JVM ([isFatal]) are thrown once all compensations ran, [cause] joining them.
      */
-    suspend fun compensate(cause: Throwable? = null) {
+    suspend fun compensate(cause: Throwable) = runCompensations(cause = cause, reason = null)
+
+    /** Runs the compensations without an exception to join, logging [reason] if any fail. */
+    suspend fun compensate(reason: CompensationReason) = runCompensations(cause = null, reason = reason)
+
+    private suspend fun runCompensations(cause: Throwable?, reason: CompensationReason?) {
         val registered = synchronized(lock) {
             phase = Phase.COMPENSATED
             compensations.orCloseLocked()
@@ -375,11 +399,22 @@ internal class AttemptScope(
             while (true) {
                 // Taken off before it runs: one it registers is then the latest, and runs next (#11164).
                 val next = synchronized(lock) { registered.removeLastOrNull().orCloseLocked() } ?: break
-                val failure = isolatedFailure(next) ?: continue
+                val failure = isolatedFailure(next.action) ?: continue
                 if (isFatal(failure)) {
                     fatal = fatal ?: failure
                 } else {
-                    cause?.addSuppressed(failure) ?: logger.warn(failure) { "A compensation failed." }
+                    if (next.counted) {
+                        observer.observed(
+                            CommandHookFailed(
+                                command.ref.type,
+                                CommandHookFailed.Kind.COMPENSATION,
+                            ),
+                        )
+                    }
+                    cause?.addSuppressed(failure) ?: logger.warn(failure) {
+                        val why = reason?.let { " (${it.label})" }.orEmpty()
+                        "A compensation of ${command.ref}'s command ${command.id} ($commandType) failed$why."
+                    }
                 }
             }
         }
@@ -392,8 +427,9 @@ internal class AttemptScope(
     /**
      * Runs the after-append actions uncancelled, in the order registered (including any registered by a running action,
      * #11164), each in its own coroutine scope so a failing child launched on `currentCoroutineContext()` cannot cancel
-     * sibling hooks or fail the committed command (#11061): a failure of one is logged, the events being committed; a
-     * fatal error of the JVM one meets ([isFatal]) is thrown once they all ran (including hooks registered meanwhile).
+     * sibling hooks or fail the committed command (#11061): a failure of a decide-registered action is logged with the
+     * command and aggregate and counted ([CommandHookFailed]), the events being committed; a fatal error
+     * of the JVM ([isFatal]) is thrown once they all ran (including hooks registered meanwhile).
      */
     suspend fun afterAppend() {
         val registered = synchronized(lock) {
@@ -404,11 +440,22 @@ internal class AttemptScope(
         withContext(NonCancellable) {
             while (true) {
                 val next = synchronized(lock) { registered.removeFirstOrNull().orCloseLocked() } ?: break
-                val failure = isolatedFailure(next) ?: continue
+                val failure = isolatedFailure(next.action) ?: continue
                 if (isFatal(failure)) {
                     fatal = fatal ?: failure
                 } else {
-                    logger.warn(failure) { "An after-append action failed; the events are committed." }
+                    if (next.counted) {
+                        observer.observed(
+                            CommandHookFailed(
+                                command.ref.type,
+                                CommandHookFailed.Kind.AFTER_APPEND,
+                            ),
+                        )
+                    }
+                    logger.warn(failure) {
+                        "An after-append action of ${command.ref}'s command ${command.id} ($commandType) failed; " +
+                            "the events are committed."
+                    }
                 }
             }
         }
@@ -421,144 +468,3 @@ internal fun isFatal(failure: Throwable): Boolean = Fatals.isFatal(failure)
 
 /** The kernel's logger: an attempt's warnings are the kernel's. */
 private val logger = KotlinLogging.logger(Kernel::class.java.name)
-
-/**
- * How the [Kernel] opens an attempt's scope ([open]): its ids, from [ids] ([DecideScope.ids]: the node's generators,
- * fixed ids in the test DSL), its time on [clock], its reservations, and how it stores the commands its decide
- * functions schedule ([encoder]).
- */
-internal class AttemptScopes(
-    ids: Ids,
-    private val clock: () -> Long,
-    reservations: ReservationStore?,
-    log: EventLog,
-    options: KernelOptions,
-    private val commandTypes: CommandTypes,
-    private val codec: EventCodec,
-) {
-    /** How the attempts take keys: one for every attempt. */
-    private val keys = reservations?.let { KeyReservations(it, log, clock, options.reservationTtl) }
-
-    /**
-     * The node's id generators as a decision takes them ([DecideScope.ids], [AttemptScope.attemptKey]): a generator's
-     * failure is the command's, never the caller's refusal ([guarded]). One for every attempt.
-     */
-    private val guardedIds: Ids = GuardedIds(ids)
-
-    private val encoders = ConcurrentHashMap<AggregateModel<*>, (AggregateRef, Any) -> Pair<String, ObjectNode>>()
-
-    /** How the attempts of a command of [model] store the commands they schedule: cached once per model. */
-    fun encoder(model: AggregateModel<*>): (AggregateRef, Any) -> Pair<String, ObjectNode> =
-        encoders[model] ?: encoders.computeIfAbsent(model, ::createEncoder)
-
-    private fun createEncoder(model: AggregateModel<*>): (AggregateRef, Any) -> Pair<String, ObjectNode> =
-        { target: AggregateRef, body: Any -> scheduledCommand(model, target, body) }
-
-    /**
-     * An attempt of [command] on [loaded], at [now] (this kernel's time unless given), with [wait] and [encode]; at
-     * [occurredAt] instead when the command declares it, written at [now] all the same ([AttemptScope.writtenAt]).
-     */
-    fun open(
-        command: Command<*>,
-        loaded: CachedState,
-        wait: WaitContext?,
-        encode: (AggregateRef, Any) -> Pair<String, ObjectNode>,
-        now: Long = command.decidedAt ?: clock(),
-        occurredAt: Long? = null,
-    ): AttemptScope = AttemptScope(
-        command,
-        guardedIds,
-        occurredAt ?: now,
-        loaded,
-        keys,
-        wait,
-        encode,
-        writtenAt = now,
-        declaresTime = occurredAt != null,
-    )
-
-    /**
-     * An attempt as [open] opens it, at this kernel's time read once; none when [command] was sent for a slot that
-     * time finds not yet due (the clock stepped back since the kernel waited for it), to be waited for again: an
-     * attempt never decides, nor commits, before its slot's due time.
-     */
-    fun openDue(
-        command: Command<*>,
-        loaded: CachedState,
-        wait: WaitContext?,
-        encode: (AggregateRef, Any) -> Pair<String, ObjectNode>,
-        occurredAt: Long?,
-    ): AttemptScope? {
-        val now = command.decidedAt ?: clock()
-        val schedule = command.schedule
-        return if (schedule != null && now < schedule.due) {
-            null
-        } else {
-            open(
-                command,
-                loaded,
-                wait,
-                encode,
-                now,
-                occurredAt
-            )
-        }
-    }
-
-    /**
-     * The type name and JSON object of [body], a command [model]'s aggregate schedules for [target]: the
-     * model names its own commands, [commandTypes] those of other aggregate types. A body that holds its aggregate's
-     * id (`@AggregateId`) names [target]'s.
-     */
-    private fun scheduledCommand(model: AggregateModel<*>, target: AggregateRef, body: Any): Pair<String, ObjectNode> {
-        val own = target.type == model.type
-        val type = typeOf(model, target, body, own)
-        val inBody = if (own) model.aggregateIdOf(body) else commandTypes.aggregateIdOf(target.type, body)
-        if (inBody != null && inBody != target.id) {
-            throw Misuse.Argument(
-                "${model.type} schedules ${body.javaClass.name} for $target, but its body names the aggregate $inBody.",
-            )
-        }
-        val classOf: (AggregateType, String) -> Class<*>? = if (own) {
-            { _, name -> model.findCommandType(name)?.type }
-        } else {
-            commandTypes::classOf
-        }
-        return type to codec.commandBody(target.type, type, body, classOf)
-    }
-
-    /**
-     * The type name of [body], a command [model]'s aggregate schedules for [target], of [model]'s own aggregate type
-     * when [own]: the code's mistake ([Misuse.Argument]) when no model of the service or its peers decides it.
-     */
-    private fun typeOf(model: AggregateModel<*>, target: AggregateRef, body: Any, own: Boolean): String {
-        val name = if (own) {
-            model.findCommandType(body.javaClass)?.name
-        } else {
-            commandTypes.nameOf(target.type, body.javaClass)
-        }
-        return name ?: throw Misuse.Argument(
-            "${model.type} schedules ${body.javaClass.name} for $target, " +
-                if (own) "a command it does not decide." else "a command no Manifest of the service or its peers names.",
-        )
-    }
-}
-
-/** This wait context when its caller waits beyond COMMITTED: then it goes with the append. */
-internal fun WaitContext?.beyondCommitted(): WaitContext? = this?.afterCommitted()?.takeIf { it.remaining.isNotEmpty() }
-
-/** [ids] whose failures a refusal would be taken for are a failure of the id generators ([guarded]). */
-@OptIn(InternalWowApi::class)
-private class GuardedIds(private val ids: Ids) : Ids {
-    override fun next(): String = guarded(ID_GENERATORS) { ids.next() }
-
-    override fun next(type: AggregateType): String = guarded(ID_GENERATORS) { ids.next(type) }
-}
-
-/** A new hold of [command]'s keys, for an attempt whose stream commits at [version], if at all. */
-private fun holdOf(command: Command<*>, version: Int): ReservationHold =
-    ReservationHold(UUID.randomUUID().toString(), command.ref, command.requestId, version)
-
-/** The ports a decide function reaches through its scope, as their failures name them. */
-private const val RESERVATIONS = "reservation store"
-private const val ID_GENERATORS = "id generator"

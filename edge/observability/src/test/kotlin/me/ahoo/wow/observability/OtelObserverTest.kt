@@ -29,6 +29,7 @@ import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.observation.CommandHookFailed
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.ObservedOutcome
 import me.ahoo.wow.spi.observation.TraceContext
@@ -262,6 +263,31 @@ class OtelObserverTest {
             .assert().isEqualTo(1.0)
     }
 
+    private fun dashboardObservedEvents(): List<ObservedEvent> = listOf(
+        ObservedEvent.Refused(ORDER, "wow.command.busy"),
+        ObservedEvent.Rejected(ORDER, "PlaceOrder", "sales.order.out_of_stock", withEvents = true),
+        ObservedEvent.WaitTimedOut(ORDER, Stage.COMMITTED),
+        ObservedEvent.SignalDropped("node-2", ObservedEvent.SignalDropped.Reason.QUEUE_FULL),
+        ObservedEvent.ForwardFailed(ORDER, ObservedEvent.ForwardFailed.Outcome.UNKNOWN),
+        ObservedEvent.StateCache(SALES, ObservedEvent.StateCache.Outcome.MISS),
+        ObservedEvent.StateCache(SALES, ObservedEvent.StateCache.Outcome.EVICTED),
+        ObservedEvent.ReservationLost(SALES),
+        CommandHookFailed(ORDER, CommandHookFailed.Kind.COMPENSATION),
+        ObservedEvent.StoreFellBack(
+            SALES,
+            ObservedEvent.StoreFellBack.Capability.SNAPSHOT_TAIL_READ,
+            ObservedEvent.StoreFellBack.Reason.FAILED,
+        ),
+        ObservedEvent.PartitionPaused(testGroup("sales"), "Board.onEvent", 3, "down"),
+        ObservedEvent.PartitionResumed(testGroup("sales"), "Board.onEvent", 3, 1_500),
+        ObservedEvent.PartitionThrottled(testGroup("sales"), "Board.onEvent", 3, true),
+        ObservedEvent.Backpressured(testGroup("sales"), "Board.onEvent", 3, "wow.command.busy"),
+        ObservedEvent.TailRead(SALES, 3, ObservedEvent.TailRead.Reason.GAP),
+        ObservedEvent.Undecodable("orders", 0, 7, parked = true),
+        ObservedEvent.OffsetGap("orders", 0),
+        TrimmedStart("orders", 1, 7),
+    )
+
     @Test
     fun `a route looked up again should count by what it found, and the reads made apart`() {
         observer.observed(ObservedEvent.RouteLookedUp(ORDER, ObservedEvent.RouteLookedUp.Outcome.OWNER, read = true))
@@ -297,6 +323,17 @@ class OtelObserverTest {
     }
 
     @Test
+    fun `command hook failures should be counted by aggregate and kind`() {
+        observer.observed(CommandHookFailed(ORDER, CommandHookFailed.Kind.COMPENSATION))
+        observer.observed(CommandHookFailed(ORDER, CommandHookFailed.Kind.AFTER_APPEND))
+        listOf("compensation", "after-append").forEach { kind ->
+            telemetry.meters.get(WowMetrics.COMMAND_HOOK_FAILURES.name)
+                .tags(WowMetrics.CONTEXT, SALES, WowMetrics.AGGREGATE, "order", WowMetrics.KIND, kind)
+                .counter().count().assert().isEqualTo(1.0)
+        }
+    }
+
+    @Test
     fun `every stage and every observed event should record under the metric names a dashboard reads`(): Unit =
         runBlocking {
             observer.admitting(SALES, "order", "PlaceOrder", emptyMap()).observe { }
@@ -307,29 +344,7 @@ class OtelObserverTest {
             observer.firing(
                 Timer("t", ref, "expire", 2, 0, ScheduleRule.At(9_000), 9_000, ref, "$ORDER.CancelOrder", "{}"),
             ).observe { }
-            listOf(
-                ObservedEvent.Refused(ORDER, "wow.command.busy"),
-                ObservedEvent.Rejected(ORDER, "PlaceOrder", "sales.order.out_of_stock", withEvents = true),
-                ObservedEvent.WaitTimedOut(ORDER, Stage.COMMITTED),
-                ObservedEvent.SignalDropped("node-2", ObservedEvent.SignalDropped.Reason.QUEUE_FULL),
-                ObservedEvent.ForwardFailed(ORDER, ObservedEvent.ForwardFailed.Outcome.UNKNOWN),
-                ObservedEvent.StateCache(SALES, ObservedEvent.StateCache.Outcome.MISS),
-                ObservedEvent.StateCache(SALES, ObservedEvent.StateCache.Outcome.EVICTED),
-                ObservedEvent.ReservationLost(SALES),
-                ObservedEvent.StoreFellBack(
-                    SALES,
-                    ObservedEvent.StoreFellBack.Capability.SNAPSHOT_TAIL_READ,
-                    ObservedEvent.StoreFellBack.Reason.FAILED
-                ),
-                ObservedEvent.PartitionPaused(testGroup("sales"), "Board.onEvent", 3, "down"),
-                ObservedEvent.PartitionResumed(testGroup("sales"), "Board.onEvent", 3, 1_500),
-                ObservedEvent.PartitionThrottled(testGroup("sales"), "Board.onEvent", 3, true),
-                ObservedEvent.Backpressured(testGroup("sales"), "Board.onEvent", 3, "wow.command.busy"),
-                ObservedEvent.TailRead(SALES, 3, ObservedEvent.TailRead.Reason.GAP),
-                ObservedEvent.Undecodable("orders", 0, 7, parked = true),
-                ObservedEvent.OffsetGap("orders", 0),
-                TrimmedStart("orders", 1, 7),
-            ).forEach(observer::observed)
+            dashboardObservedEvents().forEach(observer::observed)
             telemetry.meters.find(WowMetrics.OFFSET_GAPS.name).tags(WowMetrics.OFFSET_GAPS.tagsOf("orders")).counter()!!
                 .count().assert().isEqualTo(1.0)
             // A first read past records deleted is no gap, and counted apart.
@@ -339,6 +354,7 @@ class OtelObserverTest {
             telemetry.meters.meters.map { it.id.name }.toSortedSet().assert().containsExactly(
                 "wow.command.duration",
                 "wow.command.forward.failures",
+                "wow.command.hook.failures",
                 "wow.command.refusals",
                 "wow.command.rejections",
                 "wow.log.tail.reads",
