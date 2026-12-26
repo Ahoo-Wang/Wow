@@ -4,7 +4,6 @@ export * from './brand/index.js';
 export * from './category/index.js';
 export * from './client.js';
 export * from './contract.js';
-export * from './enums.js';
 export * from './manifest.js';
 export * from './product/index.js';
 export * from './routes.js';
