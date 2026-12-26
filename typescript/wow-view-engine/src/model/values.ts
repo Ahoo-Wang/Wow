@@ -208,19 +208,20 @@ export function exactDecimalAverage(
 /**
  * Exact decimal histogram bucket of `value` at positive `interval`
  * (`floor(value / interval) * interval` in decimal arithmetic, matching Kotlin
- * `InMemoryAggregation.decimalBucket`), answered as the nearest finite double
- * with canonical `0`, or `null` when out of range.
+ * `InMemoryAggregation.decimalBucket`), kept as canonical decimal text so
+ * buckets past `2^53` stay distinct through grouping and sorting, or `null`
+ * when out of finite double range.
  */
 export function exactDecimalBucket(
   value: number | `${number}`,
   interval: number,
-): number | null {
+): `${number}` | null {
   if (!Number.isFinite(interval) || interval <= 0) return null;
   const valParts = decimalParts(String(value));
   const stepParts = decimalParts(String(interval));
   if (valParts === null || stepParts === null || stepParts.digits === '')
     return null;
-  if (valParts.digits === '') return 0;
+  if (valParts.digits === '') return '0';
   const minExponent = Math.min(valParts.exponent, stepParts.exponent);
   const scaledValue =
     (valParts.negative ? -1n : 1n) *
@@ -234,8 +235,7 @@ export function exactDecimalBucket(
     quotient * BigInt(stepParts.digits),
     stepParts.exponent,
   );
-  const answer = Number(bucketText);
-  return Number.isFinite(answer) ? (answer === 0 ? 0 : answer) : null;
+  return Number.isFinite(Number(bucketText)) ? bucketText : null;
 }
 
 function formatScaledDecimal(scaled: bigint, exponent: number): `${number}` {

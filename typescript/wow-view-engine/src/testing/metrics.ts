@@ -14,14 +14,16 @@
 import {
   AggregationExpressionType,
   AggregationFunction,
+  AggregationGroupType,
   AggregationMetricType,
+  type AggregationGroup,
   type AggregationMetric,
 } from '@ahoo-wang/wow-client/dsl';
 import type { RecordData } from '../model/record.js';
 import { evaluated } from './expression.js';
 import {
   avgField,
-  compareNumericValues,
+  compareValues,
   extremeField,
   orderValueOf,
   sumField,
@@ -121,7 +123,7 @@ export function metricOf(
           best = { unit, at, value };
           continue;
         }
-        const byOrder = compareNumericValues(at, best.at);
+        const byOrder = compareValues(at, best.at);
         const cmp = byOrder !== 0 ? byOrder : tieOrder(unit, best.unit, rootOf);
         if (first ? cmp < 0 : cmp > 0) best = { unit, at, value };
       }
@@ -156,26 +158,55 @@ export function exactMetricAliases(
 }
 
 /**
- * Converts plain-field `AVG` metrics from their exact 34-digit decimal text
- * (used for HAVING and sorting) to the nearest finite double as the client
- * reads them (`rowNumbers`, #10459).
+ * Row aliases (metrics and plain-field `HISTOGRAM` groups) held in exact
+ * decimal/integer form during sorting (#9136, #10459).
  */
-export function settleAverages(
+export function exactSortAliases(
+  groupBy: readonly AggregationGroup[],
+  exactMetrics: ReadonlySet<string>,
+): ReadonlySet<string> {
+  const exact = new Set(exactMetrics);
+  for (const group of groupBy) {
+    if (
+      group.type === AggregationGroupType.HISTOGRAM &&
+      group.field !== undefined
+    )
+      exact.add(group.alias);
+  }
+  return exact;
+}
+
+/**
+ * Converts plain-field `AVG` metrics and plain-field `HISTOGRAM` group keys
+ * from their exact decimal text (used for grouping, HAVING and sorting) to
+ * the nearest finite double as the client reads them (`rowNumbers`, #10459).
+ */
+export function settleComputed(
   rows: RecordData[],
+  groupBy: readonly AggregationGroup[],
   metrics: readonly AggregationMetric[],
 ): RecordData[] {
-  const averages = metrics
-    .filter(
-      metric =>
-        metric.type === AggregationMetricType.NUMERIC &&
-        metric.expression.type === AggregationExpressionType.FIELD &&
-        metric.function === AggregationFunction.AVG,
-    )
-    .map(metric => metric.alias);
-  if (averages.length === 0) return rows;
+  const aliases = [
+    ...groupBy
+      .filter(
+        group =>
+          group.type === AggregationGroupType.HISTOGRAM &&
+          group.field !== undefined,
+      )
+      .map(group => group.alias),
+    ...metrics
+      .filter(
+        metric =>
+          metric.type === AggregationMetricType.NUMERIC &&
+          metric.expression.type === AggregationExpressionType.FIELD &&
+          metric.function === AggregationFunction.AVG,
+      )
+      .map(metric => metric.alias),
+  ];
+  if (aliases.length === 0) return rows;
   return rows.map(row => {
     const settled: RecordData = { ...row };
-    for (const alias of averages) {
+    for (const alias of aliases) {
       const value = settled[alias];
       if (typeof value === 'string') {
         const number = Number(value);

@@ -1026,12 +1026,27 @@ describe('memorySource', () => {
           last: 'first-in-array',
         },
       ]);
+      const mixedKeys = [
+        { aggregateId: 'b', commitTime: 10, label: 'has-id' },
+        { commitTime: 10, label: 'missing-id' },
+      ];
+      const { rows: byMixed } = await memoryRecords(mixedKeys).aggregate(
+        query([
+          { type: AggregationMetricType.ANY, field: 'label', alias: 'any' },
+          { type: AggregationMetricType.FIRST, field: 'label', alias: 'first' },
+          { type: AggregationMetricType.LAST, field: 'label', alias: 'last' },
+        ]),
+      );
+      expect(byMixed).toEqual([
+        { any: 'missing-id', first: 'missing-id', last: 'has-id' },
+      ]);
     });
 
-    it('compares text ranges by code point inside ELEMENT_MATCH predicates', async () => {
+    it('compares text ranges by code point inside ELEMENT_MATCH predicates and requires an array', async () => {
       const docs = [
         { aggregateId: 'fullwidth', lines: [{ tag: '\uFF21' }] },
         { aggregateId: 'emoji', lines: [{ tag: '\uD83D\uDE00' }] },
+        { aggregateId: 'non-array', lines: { tag: '\uD83D\uDE00' } },
       ];
       const { list } = await memoryRecords(docs).paged({
         filter: {

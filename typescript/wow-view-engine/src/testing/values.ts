@@ -15,6 +15,7 @@ import dayjs from 'dayjs';
 import type { RecordData } from '../model/record.js';
 import {
   compareNumbers,
+  doubleHolds,
   exactDecimalAverage,
   exactDecimalBucket,
   exactDecimalSum,
@@ -109,8 +110,9 @@ export function instantOf(at: unknown): number | null {
 
 /**
  * The ordering value for `FIRST` / `LAST`: the named `orderBy` field (numbers,
- * exact number texts, ISO date instants, or strings), or a snapshot's
- * `lastEventTime` / event stream's `commitTime` when omitted.
+ * exact number texts past double precision, ISO date instants, or strings in
+ * code-point order), or a snapshot's `lastEventTime` / event stream's
+ * `commitTime` when omitted.
  */
 export function orderValueOf(
   unit: unknown,
@@ -123,12 +125,39 @@ export function orderValueOf(
   }
   const raw = valueAt(unit, orderBy);
   if (raw === null || raw === undefined) return null;
-  const exact = exactNumberOf(raw);
+  const exact = exactHeldNumber(raw);
   if (exact !== null) return exact;
   if (typeof raw === 'string')
     return ISO_DATE.test(raw) ? (instantOf(raw) ?? raw) : raw;
   if (typeof raw === 'boolean') return raw;
   return null;
+}
+
+/**
+ * A finite JS `number`, or an exact number text that a double or JS safe
+ * integer cannot hold without loss (`!doubleHolds`, or an integer past
+ * `Number.MAX_SAFE_INTEGER`) — the exact string encodings `wow-client`
+ * produces for numeric fields (`pastDoubles` / `pastSafeIntegers`). Plain
+ * digit strings like `'10'` or `'9'` return `null` so untyped sorts, ranges
+ * and `orderBy` keep them as text.
+ */
+export function exactHeldNumber(value: unknown): number | `${number}` | null {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (!isExactNumberText(value)) return null;
+  if (!doubleHolds(value)) return value;
+  return !value.includes('.') && !Number.isSafeInteger(Number(value))
+    ? value
+    : null;
+}
+
+/** Order of two finite numbers or exact-held number texts, fast-pathing doubles. */
+export function compareHeldNumbers(
+  left: number | `${number}`,
+  right: number | `${number}`,
+): number {
+  if (typeof left === 'number' && typeof right === 'number')
+    return left < right ? -1 : left > right ? 1 : 0;
+  return compareNumbers(left, right);
 }
 
 /**
@@ -164,22 +193,25 @@ export function exactNumberOf(value: unknown): number | `${number}` | null {
 /** MongoDB's order of the BSON types a JSON document holds: null first. */
 function typeRank(value: unknown): number {
   if (value === null || value === undefined) return 0;
-  if (typeof value === 'number') return 1;
+  if (exactHeldNumber(value) !== null) return 1;
   if (typeof value === 'string') return 2;
   if (Array.isArray(value)) return 4;
   if (typeof value === 'object') return 3;
   return 5;
 }
 
-/** Two values in Wow's total order: BSON type rank, numbers by value, strings by code point. */
+/**
+ * Two values in Wow's total order: BSON type rank (null first, numbers —
+ * including exact number texts past double precision — before strings),
+ * numbers by exact decimal value, and strings by Unicode code point.
+ */
 export function compareValues(left: unknown, right: unknown): number {
   const ranks = typeRank(left) - typeRank(right);
   if (ranks !== 0) return ranks;
   if (left === null || left === undefined) return 0;
-  if (typeof left === 'number') {
-    const b = right as number;
-    return left < b ? -1 : left > b ? 1 : 0;
-  }
+  const leftNum = exactHeldNumber(left);
+  if (leftNum !== null)
+    return compareHeldNumbers(leftNum, exactHeldNumber(right)!);
   if (typeof left === 'string') return compareCodePoints(left, right as string);
   if (typeof left === 'boolean') return Number(left) - Number(right);
   if (Array.isArray(left)) {
@@ -263,9 +295,11 @@ export function sortKeyOf(
 const TIE_KEY_FIELDS = ['aggregateId', 'tenantId', 'version'] as const;
 
 /**
- * Record-key tie order for `ANY`, `FIRST`, and `LAST` (#10459): `aggregateId`,
- * then `tenantId`, then `version` (for event streams), read from each unit's
- * root record. Returns `0` when the keys tie or are absent, keeping array order.
+ * Record-key tie order for `ANY`, `FIRST`, and `LAST` (#10459): compares
+ * `aggregateId`, then `tenantId`, then `version` (whenever present on a
+ * snapshot or event stream), read from each unit's root record. Missing key
+ * fields sort null-first by {@link compareValues}; returns `0` when all three
+ * tie (or are absent on both records), leaving input array order to decide.
  */
 export function tieOrder(
   left: RecordData,
@@ -317,11 +351,11 @@ export function avgField(
   return exactDecimalAverage(values);
 }
 
-/** Plain-field histogram bucket in exact decimal arithmetic (#10459). */
+/** Plain-field histogram bucket as exact decimal text (#10459). */
 export function histogramBucket(
   value: unknown,
   interval: number,
-): number | null {
+): `${number}` | null {
   const exact = exactNumberOf(value);
   return exact === null ? null : exactDecimalBucket(exact, interval);
 }

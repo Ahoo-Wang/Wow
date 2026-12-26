@@ -27,12 +27,14 @@ import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.query.memory.TypeScriptMemorySourceCaseCatalog.ALL
+import me.ahoo.wow.query.memory.TypeScriptMemorySourceCaseCatalog.AMOUNT
 import me.ahoo.wow.query.memory.TypeScriptMemorySourceCaseCatalog.AggregateCase
 import me.ahoo.wow.query.memory.TypeScriptMemorySourceCaseCatalog.CREATED_AT
 import me.ahoo.wow.query.memory.TypeScriptMemorySourceCaseCatalog.CaseSpec
 import me.ahoo.wow.query.memory.TypeScriptMemorySourceCaseCatalog.ListCase
 import me.ahoo.wow.query.memory.TypeScriptMemorySourceCaseCatalog.NAME
 import me.ahoo.wow.query.memory.TypeScriptMemorySourceCaseCatalog.PROBE_TEXT
+import me.ahoo.wow.query.memory.TypeScriptMemorySourceCaseCatalog.QUANTITY
 import me.ahoo.wow.query.memory.TypeScriptMemorySourceCaseCatalog.STATUS
 import me.ahoo.wow.query.memory.TypeScriptMemorySourceCaseCatalog.allOf
 import me.ahoo.wow.query.memory.TypeScriptMemorySourceCaseCatalog.snapshot
@@ -59,6 +61,8 @@ internal object TypeScriptMemorySourceTextCatalog {
         addProbeTextCases(cases, records)
         addOtherKindAnyEdgeCase(cases, records)
         addFirstLastWithoutOrderByCase(cases, records)
+        addDigitTextOrderByCase(cases, records)
+        addExactHeldNumberCases(cases, records)
         addNonDenseDateMissingTimeCases(cases, records)
     }
 
@@ -289,6 +293,123 @@ internal object TypeScriptMemorySourceTextCatalog {
                     AggregationMetric.First(NAME, "first"),
                     AggregationMetric.Last(NAME, "last"),
                 ),
+            ),
+        )
+    }
+
+    private fun addDigitTextOrderByCase(
+        cases: MutableList<CaseSpec>,
+        records: (String, List<SnapshotRecord>) -> String,
+    ) {
+        val digitRecs = records(
+            "first-last-digit-text-order-by",
+            listOf(
+                snapshot("a", """{"status":"10","name":"A"}"""),
+                snapshot("b", """{"status":"9","name":"B"}"""),
+            ),
+        )
+        cases += AggregateCase(
+            "contract/first-last-digit-text-order-by",
+            CONTRACT_SRC,
+            null,
+            digitRecs,
+            AggregationQuery(
+                filter = ALL,
+                metrics = listOf(
+                    AggregationMetric.First(NAME, "first", orderBy = STATUS),
+                    AggregationMetric.Last(NAME, "last", orderBy = STATUS),
+                ),
+            ),
+        )
+    }
+
+    private fun addExactHeldNumberCases(
+        cases: MutableList<CaseSpec>,
+        records: (String, List<SnapshotRecord>) -> String,
+    ) {
+        val exactRecs = records(
+            "exact-held-numbers",
+            listOf(
+                snapshot("neg", """{"name":"neg","status":"S1","quantity":-9007199254740993,"amount":5}"""),
+                snapshot("small", """{"name":"small","status":"S2","quantity":5,"amount":29.9999999999999999}"""),
+                snapshot("big0", """{"name":"big0","status":"S0","quantity":9007199254740992,"amount":29}"""),
+                snapshot("big1", """{"name":"big1","status":"S3","quantity":9007199254740993,"amount":30}"""),
+                snapshot("big2", """{"name":"big2","status":"S4","quantity":10000000000000001,"amount":30.5}"""),
+            ),
+        )
+        Sort.Direction.entries.forEach { dir ->
+            cases += ListCase(
+                "contract/exact-number-quantity-sort-${dir.name.lowercase()}",
+                CONTRACT_SRC,
+                null,
+                exactRecs,
+                ListQuery(ALL, sort = listOf(Sort(QUANTITY, dir)), limit = 100),
+            )
+            cases += ListCase(
+                "contract/exact-number-amount-sort-${dir.name.lowercase()}",
+                CONTRACT_SRC,
+                null,
+                exactRecs,
+                ListQuery(ALL, sort = listOf(Sort(AMOUNT, dir)), limit = 100),
+            )
+        }
+        addExactHeldNumberAggregationAndRangeCases(cases, exactRecs)
+    }
+
+    private fun addExactHeldNumberAggregationAndRangeCases(cases: MutableList<CaseSpec>, exactRecs: String) {
+        cases += AggregateCase(
+            "contract/exact-number-terms-sort",
+            CONTRACT_SRC,
+            null,
+            exactRecs,
+            AggregationQuery(
+                filter = ALL,
+                groupBy = listOf(AggregationGroup.Terms(QUANTITY, "q")),
+                metrics = listOf(AggregationMetric.Count("n")),
+                sort = listOf(Sort(QueryField("q"), Sort.Direction.ASC)),
+            ),
+        )
+        cases += AggregateCase(
+            "contract/exact-number-histogram-past-double",
+            CONTRACT_SRC,
+            null,
+            exactRecs,
+            AggregationQuery(
+                filter = allOf(GreaterThanFilter(QUANTITY, 9_007_199_254_740_991L)),
+                groupBy = listOf(AggregationGroup.Histogram(QUANTITY, "bucket", 1.0)),
+                metrics = listOf(AggregationMetric.Count("n")),
+                sort = listOf(Sort(QueryField("bucket"), Sort.Direction.ASC)),
+            ),
+        )
+        cases += AggregateCase(
+            "contract/exact-number-first-top-n",
+            CONTRACT_SRC,
+            null,
+            exactRecs,
+            AggregationQuery(
+                filter = ALL,
+                groupBy = listOf(AggregationGroup.Terms(STATUS, "status")),
+                metrics = listOf(AggregationMetric.First(AMOUNT, "a", orderBy = CREATED_AT)),
+                sort = listOf(Sort(QueryField("a"), Sort.Direction.ASC)),
+                limit = 3,
+            ),
+        )
+        cases += ListCase(
+            "contract/exact-number-range-gt",
+            CONTRACT_SRC,
+            null,
+            exactRecs,
+            ListQuery(allOf(GreaterThanFilter(QUANTITY, 5)), sort = listOf(Sort(QUANTITY, Sort.Direction.ASC)), limit = 100),
+        )
+        cases += ListCase(
+            "contract/exact-number-range-between",
+            CONTRACT_SRC,
+            null,
+            exactRecs,
+            ListQuery(
+                allOf(BetweenFilter(AMOUNT, java.math.BigDecimal("29.9999999999999999"), 30)),
+                sort = listOf(Sort(AMOUNT, Sort.Direction.ASC)),
+                limit = 100,
             ),
         )
     }

@@ -381,6 +381,7 @@ internal object TypeScriptMemorySourceAggregationCatalog {
             },
         )
         val filter = allOf(GreaterThanOrEqualFilter(AMOUNT, least))
+        val wholeFilter = allOf(GreaterThanOrEqualFilter(AMOUNT, least + 1))
         val byName = listOf(AggregationGroup.Terms(NAME, "name"))
         val metrics = listOf(AggregationMetric.Count("count"), numeric(AggregationFunction.SUM, "total"))
         listOf("name", "count", "total").forEach { by ->
@@ -391,6 +392,13 @@ internal object TypeScriptMemorySourceAggregationCatalog {
                 tck,
                 many,
                 AggregationQuery(filter, groupBy = byName, metrics = metrics, sort = sort),
+            )
+            cases += AggregateCase(
+                "aggregation/too-many-groups-sorted-whole-$by",
+                SRC,
+                tck,
+                many,
+                AggregationQuery(wholeFilter, groupBy = byName, metrics = metrics, sort = sort),
             )
             cases += AggregateCase(
                 "aggregation/too-many-groups-sorted-top-n-$by",

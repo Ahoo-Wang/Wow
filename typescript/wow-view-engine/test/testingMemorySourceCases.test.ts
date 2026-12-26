@@ -37,6 +37,7 @@ import type {
   QueryModelDescriptor,
 } from '@ahoo-wang/wow-client/dsl';
 import type { RecordData } from '../src/index.js';
+import { doubleHolds } from '../src/model/values.js';
 import { memorySource } from '../src/testing/index.js';
 
 const FIXTURE_PATH = resolve(
@@ -113,13 +114,48 @@ const DIVERGENCES: Readonly<Record<string, string>> = {
     'memorySource does not evaluate window derived expressions (PREVIOUS).',
   'matrix/having-exactness-windows':
     'memorySource does not evaluate window derived expressions (TOTAL, RUNNING).',
+  'matrix/having-spread-percentile-unfiltered':
+    'memorySource computes exact linearly interpolated PERCENTILE (2 on [1, 3] p50, D65), while the Kotlin in-memory reference uses nearest-rank (1).',
 };
 
 const rawText = readFileSync(FIXTURE_PATH, 'utf8');
 const fixture = JSON.parse(rawText) as FixtureFile;
 const exactFixture = parseJson(rawText, {
-  cases: { '*': { rows: { '*': { '*': true } } } },
+  cases: {
+    '*': {
+      query: {
+        filter: {
+          operands: {
+            '*': { lowerBound: true, upperBound: true, value: true },
+          },
+        },
+      },
+      rows: { '*': { '*': true } },
+    },
+  },
 }) as FixtureFile;
+
+function withExactQueryNumbers(plain: unknown, exact: unknown): unknown {
+  if (typeof plain === 'number' && typeof exact === 'string')
+    return doubleHolds(exact) ? plain : exact;
+  if (Array.isArray(plain) && Array.isArray(exact))
+    return plain.map((item, i) => withExactQueryNumbers(item, exact[i]));
+  if (
+    plain !== null &&
+    typeof plain === 'object' &&
+    exact !== null &&
+    typeof exact === 'object'
+  ) {
+    const out: RecordData = {};
+    for (const key of Object.keys(plain))
+      out[key] = withExactQueryNumbers(
+        (plain as RecordData)[key],
+        (exact as RecordData)[key],
+      );
+    return out;
+  }
+  return plain;
+}
 
 /**
  * Rebuilds the verbatim JSON payload `{"rows":[...]}` for one case from the
@@ -187,12 +223,16 @@ describe('memorySource conformance against Kotlin reference (memory-source-cases
 
       const run = async () => {
         if (entry.kind === 'list') {
+          const listQuery = withExactQueryNumbers(
+            entry.query,
+            (exactEntry as ListFixtureCase).query,
+          ) as ListFixtureCase['query'];
           if (entry.refusal) {
             await expect(
               source.paged({
-                filter: entry.query.filter,
-                sort: entry.query.sort,
-                pagination: { index: 1, size: entry.query.limit ?? 100 },
+                filter: listQuery.filter,
+                sort: listQuery.sort,
+                pagination: { index: 1, size: listQuery.limit ?? 100 },
               }),
             ).rejects.toMatchObject({
               code: entry.refusal.code,
@@ -201,9 +241,9 @@ describe('memorySource conformance against Kotlin reference (memory-source-cases
             return;
           }
           const page = await source.paged({
-            filter: entry.query.filter,
-            sort: entry.query.sort,
-            pagination: { index: 1, size: entry.query.limit ?? 100 },
+            filter: listQuery.filter,
+            sort: listQuery.sort,
+            pagination: { index: 1, size: listQuery.limit ?? 100 },
           });
           expect(
             page.list.map(row => String((row as RecordData).aggregateId)),
@@ -211,8 +251,13 @@ describe('memorySource conformance against Kotlin reference (memory-source-cases
           return;
         }
 
+        const aggQuery = withExactQueryNumbers(
+          entry.query,
+          (exactEntry as AggregateFixtureCase).query,
+        ) as AggregationQuery;
+
         if (entry.refusal) {
-          await expect(source.aggregate(entry.query)).rejects.toMatchObject({
+          await expect(source.aggregate(aggQuery)).rejects.toMatchObject({
             code: entry.refusal.code,
             violations: [expect.objectContaining(entry.refusal.violation)],
           });
@@ -220,11 +265,11 @@ describe('memorySource conformance against Kotlin reference (memory-source-cases
         }
 
         const expectedRows = await readRowsAsClient(
-          entry.query,
+          aggQuery,
           entry.rows ?? [],
           (exactEntry as AggregateFixtureCase).rows ?? [],
         );
-        const { rows } = await source.aggregate(entry.query);
+        const { rows } = await source.aggregate(aggQuery);
         expect(rows).toEqual(expectedRows);
       };
 

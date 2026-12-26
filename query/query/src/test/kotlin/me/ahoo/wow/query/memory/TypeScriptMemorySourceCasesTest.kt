@@ -33,6 +33,8 @@ import me.ahoo.wow.query.schema.QuerySchemaRegistration
 import me.ahoo.wow.query.tck.QueryBackendSpec
 import me.ahoo.wow.query.tck.SnapshotAggregationCases
 import me.ahoo.wow.query.tck.SnapshotDateBucketCases
+import me.ahoo.wow.query.tck.SnapshotMatrixCases
+import me.ahoo.wow.query.tck.SnapshotValueComparisonCases
 import me.ahoo.wow.spi.json.query.QueryProtocolJson
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import org.junit.jupiter.api.Test
@@ -40,6 +42,7 @@ import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ArrayNode
 import tools.jackson.databind.node.ObjectNode
 import java.math.BigDecimal
+import java.math.BigInteger
 import java.nio.file.Path
 import java.time.Duration
 import kotlin.io.path.exists
@@ -60,22 +63,41 @@ import kotlin.time.toKotlinDuration
  */
 class TypeScriptMemorySourceCasesTest {
     @Test
-    fun `every SnapshotAggregationCases and SnapshotDateBucketCases test is covered in the shared fixture catalog`() {
+    fun `every TCK case is either covered in the shared fixture catalog or explicitly excluded`() {
         val catalog = TypeScriptMemorySourceCaseCatalog.build()
-        val covered = catalog.cases.mapNotNull { it.tckTest }.toSet()
-        val required = listOf(SnapshotAggregationCases::class.java, SnapshotDateBucketCases::class.java)
-            .flatMap { clazz ->
-                clazz.declaredMethods
-                    .filter { it.isAnnotationPresent(Test::class.java) }
-                    .map { it.name }
-            }
-            .toSet()
-        required.assert().isNotEmpty()
-        val missing = required - covered
-        missing.assert()
-            .describedAs("TCK tests missing from TypeScriptMemorySourceCaseCatalog")
-            .isEmpty()
+        val coveredBySource = catalog.cases
+            .filter { it.tckTest != null }
+            .groupBy({ it.source }, { it.tckTest!! })
+        val requiredBySource = mapOf(
+            "SnapshotAggregationCases" to tckTestNames(SnapshotAggregationCases::class.java),
+            "SnapshotDateBucketCases" to tckTestNames(SnapshotDateBucketCases::class.java),
+            "SnapshotMatrixCases" to tckTestNames(SnapshotMatrixCases::class.java),
+            "SnapshotValueComparisonCases" to tckTestNames(SnapshotValueComparisonCases::class.java),
+        )
+        requiredBySource.forEach { (source, required) ->
+            required.assert().describedAs(source).isNotEmpty()
+            val covered = coveredBySource[source].orEmpty().toSet()
+            val excluded = EXCLUDED_TCK_TESTS[source].orEmpty().keys
+            (covered - required).assert()
+                .describedAs("Unknown tckTest names referenced for $source")
+                .isEmpty()
+            (excluded - required).assert()
+                .describedAs("Stale EXCLUDED_TCK_TESTS entries for $source")
+                .isEmpty()
+            (covered intersect excluded).assert()
+                .describedAs("Tests both covered and excluded for $source")
+                .isEmpty()
+            (required - covered - excluded).assert()
+                .describedAs("TCK tests missing from TypeScriptMemorySourceCaseCatalog for $source")
+                .isEmpty()
+        }
     }
+
+    private fun tckTestNames(clazz: Class<*>): Set<String> =
+        clazz.declaredMethods
+            .filter { it.isAnnotationPresent(Test::class.java) }
+            .map { it.name }
+            .toSet()
 
     @Test
     fun `the fixture should hold the in-memory reference answers for every memorySource conformance case`() {
@@ -225,11 +247,20 @@ class TypeScriptMemorySourceCasesTest {
             copy
         }
         node.isNumber -> {
-            val decimal = if (node.isIntegralNumber) BigDecimal(node.bigIntegerValue()) else node.decimalValue()
-            if (doubleHolds(decimal)) {
-                node
+            if (node.isIntegralNumber) {
+                val integer = node.bigIntegerValue()
+                if (integer >= MIN_SAFE_INTEGER && integer <= MAX_SAFE_INTEGER) {
+                    node
+                } else {
+                    QueryProtocolJson.mapper.nodeFactory.stringNode(integer.toString())
+                }
             } else {
-                QueryProtocolJson.mapper.nodeFactory.stringNode(decimal.toPlainString())
+                val decimal = node.decimalValue()
+                if (doubleHolds(decimal)) {
+                    node
+                } else {
+                    QueryProtocolJson.mapper.nodeFactory.stringNode(decimal.toPlainString())
+                }
             }
         }
         else -> node
@@ -245,5 +276,61 @@ class TypeScriptMemorySourceCasesTest {
         val FIXTURE: Path =
             Path.of("..", "..", "typescript", "wow-view-engine", "test", "fixtures", "memory-source-cases.json")
         val HTTP = QueryCaller(entry = QueryEntry.HTTP)
+        val MIN_SAFE_INTEGER: BigInteger = BigInteger.valueOf(-9_007_199_254_740_991L)
+        val MAX_SAFE_INTEGER: BigInteger = BigInteger.valueOf(9_007_199_254_740_991L)
+        val EXCLUDED_TCK_TESTS: Map<String, Map<String, String>> = mapOf(
+            "SnapshotMatrixCases" to mapOf(
+                "matrix - ANY, FIRST and LAST over a string past Elasticsearch's keyword limit" to
+                    "Elasticsearch keyword ignore_above limit",
+                "matrix - a TERMS search with a leading minus and quoted text" to
+                    "backend search query parser syntax (outside memorySource literal search)",
+                "matrix - a search under OR beside an equality" to
+                    "backend search query syntax",
+                "matrix - an in, an ids and a contains-all of more values than a store's request holds" to
+                    "backend store request batch size limit",
+                "matrix - a NUL in a group's missing key" to
+                    "backend NUL-byte storage encoding",
+                "matrix - a NUL in the operand of an equality, a membership and a range" to
+                    "backend NUL-byte filter encoding",
+                "matrix - a NUL and an unpaired surrogate in a literal match" to
+                    "backend NUL/surrogate literal encoding",
+                "matrix - a keyset walk on a nullable key descending" to
+                    "cursor/keyset pagination (outside aggregation/list parity)",
+                "matrix - an unindexed sort with unindexed-sort-expensive and no expensive operators" to
+                    "query admission index-cost policy",
+                "matrix - an eq null with no expensive operators" to
+                    "query admission expensive-operator policy",
+                "matrix - an after-now offset past the clock's range" to
+                    "query admission clock-range policy",
+                "matrix - exists and not-exists of a snapshot's owner, space, access and operators" to
+                    "FilterSemantics (covered by testingFilterSemantics.test.ts)",
+            ),
+            "SnapshotValueComparisonCases" to mapOf(
+                "a date's equality and membership match every text of its instant" to
+                    "ISO/offset date-text variants (outside #10459)",
+                "a date's range holds every text of its instant, and a millisecond later apart" to
+                    "ISO/offset date-text variants (outside #10459)",
+                "a date compares at its millisecond, two instants within one equal and one in the next apart" to
+                    "ISO/offset date-text variants (outside #10459)",
+                "a list sorted by a date orders by instant" to
+                    "ISO/offset date-text variants (outside #10459)",
+                "a date's TERMS groups and DISTINCT_COUNT count every text of its instant once" to
+                    "ISO/offset date-text variants (outside #10459)",
+                "a RUNNING total over date groups accumulates by instant" to
+                    "ISO/offset date-text variants and window derived expressions",
+                "a top-N by a FIRST or LAST date picks the earlier instant" to
+                    "ISO/offset date-text variants (outside #10459)",
+                "a number's equality and membership match it in every width" to
+                    "storage numeric width variants (int32/int64/double/BigDecimal)",
+                "a number's TERMS groups and DISTINCT_COUNT count it once in every width" to
+                    "storage numeric width variants (int32/int64/double/BigDecimal)",
+                "TOTAL, RUNNING and RANK within a number partition its widths together" to
+                    "storage numeric width variants and window derived expressions",
+                "PREVIOUS pairs a group with the earlier one whose number is the same in another width" to
+                    "storage numeric width variants and window derived expressions",
+                "a top-N by a FIRST or LAST number orders it by value across widths" to
+                    "storage numeric width variants (int32/int64/double/BigDecimal)",
+            ),
+        )
     }
 }

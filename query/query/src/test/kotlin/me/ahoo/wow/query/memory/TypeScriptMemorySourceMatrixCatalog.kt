@@ -218,10 +218,17 @@ internal object TypeScriptMemorySourceMatrixCatalog {
                 ),
             ),
         )
-        val elemTiesRecs = records(
-            "matrix-element-ties",
+        addElementTieCases(cases, records)
+    }
+
+    private fun addElementTieCases(
+        cases: MutableList<CaseSpec>,
+        records: (String, List<SnapshotRecord>) -> String,
+    ) {
+        val anyElemRecs = records(
+            "matrix-any-in-elements",
             listOf(
-                snapshot("c", """{"name":"C","lines":[{"sku":"P","price":1}]}"""),
+                snapshot("c", """{"name":"C","lines":[{"sku":"P","price":1},{"sku":"P","price":1}]}"""),
                 snapshot("a", """{"name":"A","lines":[{"sku":"Q","price":1}]}"""),
             ),
         )
@@ -229,8 +236,15 @@ internal object TypeScriptMemorySourceMatrixCatalog {
             "matrix/any-in-elements",
             SRC,
             "matrix - ANY inside elements is the first element by the record's key",
-            elemTiesRecs,
+            anyElemRecs,
             AggregationQuery(ALL, elements = LINES, metrics = listOf(AggregationMetric.Any(QueryField("sku"), "any"))),
+        )
+        val elemTiesRecs = records(
+            "matrix-element-ties",
+            listOf(
+                snapshot("c", """{"name":"C","lines":[{"sku":"P","price":1}]}"""),
+                snapshot("a", """{"name":"A","lines":[{"sku":"Q","price":1}]}"""),
+            ),
         )
         cases += AggregateCase(
             "matrix/edge-ties-in-elements",
@@ -403,6 +417,7 @@ internal object TypeScriptMemorySourceMatrixCatalog {
         listOf(
             "percentile-gt" to AggregationQuery(ALL, groupBy = STATUS_GROUP, metrics = listOf(AggregationMetric.Percentile(qtyExpr, 50.0, "p")), having = HavingExpression.Condition.of("p", ComparisonOperator.GT, TWO_POW_53)),
             "percentile-eq" to AggregationQuery(ALL, groupBy = STATUS_GROUP, metrics = listOf(AggregationMetric.Percentile(qtyExpr, 50.0, "p")), having = HavingExpression.Condition.of("p", ComparisonOperator.EQ, TWO_POW_53)),
+            "percentile-unfiltered" to AggregationQuery(ALL, groupBy = STATUS_GROUP, metrics = listOf(AggregationMetric.Percentile(qtyExpr, 50.0, "p"))),
             "variance-gt" to AggregationQuery(ALL, groupBy = STATUS_GROUP, metrics = listOf(AggregationMetric.Numeric(AggregationFunction.VARIANCE, qtyExpr, "v")), having = HavingExpression.Condition.of("v", ComparisonOperator.GT, 0.0)),
             "stddev-gt" to AggregationQuery(ALL, groupBy = STATUS_GROUP, metrics = listOf(AggregationMetric.Numeric(AggregationFunction.STDDEV, qtyExpr, "sd")), having = HavingExpression.Condition.of("sd", ComparisonOperator.GT, 0.0)),
         ).forEach { (label, query) ->

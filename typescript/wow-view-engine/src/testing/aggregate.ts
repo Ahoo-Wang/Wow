@@ -38,7 +38,12 @@ import {
 } from './calendar.js';
 import { arithmetic, evaluated } from './expression.js';
 import { compares, criteria } from './filter.js';
-import { exactMetricAliases, metricOf, settleAverages } from './metrics.js';
+import {
+  exactMetricAliases,
+  exactSortAliases,
+  metricOf,
+  settleComputed,
+} from './metrics.js';
 import { withinLimit } from './refusal.js';
 import {
   compareNumericValues,
@@ -121,10 +126,10 @@ export function summarise(
   const exact = exactMetricAliases(query.metrics);
   if (query.having) rows = rows.filter(row => keeps(query.having!, row, exact));
   const answer = withinLimit(
-    sorted(rows, query.sort ?? [], groupBy, exact),
+    sorted(rows, query.sort ?? [], groupBy, exactSortAliases(groupBy, exact)),
     query,
   );
-  return settleAverages(answer, query.metrics);
+  return settleComputed(answer, groupBy, query.metrics);
 }
 
 /**
@@ -389,11 +394,11 @@ function exactOperand(operand: number | string): number | `${number}` {
  * Whether one grouped row survives the having. A metric with no number
  * passes no comparison, range or set — there is nothing to compare — and
  * only `IS_NULL` asks about that. A metric is compared as the service
- * compares it (#9037, #9136): an exact metric (`COUNT`, `DISTINCT_COUNT`, or
- * a plain field's `SUM`, `MIN`, `MAX`), or any metric held as exact number
- * text, meets the operand exactly; a computed double metric (`AVG`, `STDDEV`,
- * `VARIANCE`, `PERCENTILE`, `DERIVED`, or an expression metric) meets the
- * operand's double.
+ * compares it (#9037, #9136, #10459): an exact metric (`COUNT`,
+ * `DISTINCT_COUNT`, or a plain field's `SUM`, `AVG`, `MIN`, `MAX`), or any
+ * metric held as exact number text, meets the operand exactly; a computed
+ * double metric (`STDDEV`, `VARIANCE`, `PERCENTILE`, `DERIVED`, or an
+ * expression metric) meets the operand's double.
  */
 function keeps(
   having: HavingExpression,
@@ -458,8 +463,8 @@ function keeps(
 /**
  * The rows in the query's order, then by each group alias the sort does not
  * name, ascending — Wow appends them so ties come out the same every time.
- * Values compare in MongoDB's order: null before any number, so a null sorts
- * first ascending and last descending; exact metrics compare numerically.
+ * Values compare in Wow's total order: null before any number, exact numbers
+ * and metrics numerically, and strings by Unicode code point.
  */
 function sorted(
   rows: readonly RecordData[],

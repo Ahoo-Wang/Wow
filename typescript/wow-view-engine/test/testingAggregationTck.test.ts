@@ -211,14 +211,16 @@ async function listIds(
 }
 
 /**
- * Cases of `SnapshotAggregationCases` not copied yet, by factual reason.
+ * Cases of `SnapshotAggregationCases` not duplicated into this hand-copied
+ * suite (covered directly by `test/testingMemorySourceCases.test.ts` over
+ * `test/fixtures/memory-source-cases.json` until #10519 retires this file).
  */
 const NOT_COPIED: Record<string, string[]> = {
-  'mingo DESC sort compares an array holding null by null instead of its greatest element.':
+  'Covered by memory-source-cases.json (aggregation/array-with-null-sort-asc and -desc, #10459).':
     [
       'an array holding a null sorts first ascending, or the sort is refused where storage cannot',
     ],
-  'memorySource computes plain decimal field averages in doubles (0.15000000000000002 instead of 0.15, #10459).':
+  'Covered by memory-source-cases.json (aggregation/plain-decimal-sum-avg-min-max, #10459).':
     [
       "a plain decimal field's sum, average, least and greatest are in its decimals, or doubles where listed",
     ],

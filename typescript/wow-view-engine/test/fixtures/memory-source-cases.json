@@ -3292,6 +3292,50 @@
         "quantity" : 5
       }
     } ],
+    "matrix-any-in-elements" : [ {
+      "tenantId" : "tenant",
+      "aggregateId" : "c",
+      "version" : 1,
+      "ownerId" : "owner-1",
+      "spaceId" : null,
+      "deleted" : false,
+      "access" : { },
+      "firstEventTime" : 1767484800000,
+      "lastEventTime" : 1767571200000,
+      "operator" : null,
+      "firstOperator" : null,
+      "schedules" : { },
+      "state" : {
+        "name" : "C",
+        "lines" : [ {
+          "sku" : "P",
+          "price" : 1
+        }, {
+          "sku" : "P",
+          "price" : 1
+        } ]
+      }
+    }, {
+      "tenantId" : "tenant",
+      "aggregateId" : "a",
+      "version" : 1,
+      "ownerId" : "owner-1",
+      "spaceId" : null,
+      "deleted" : false,
+      "access" : { },
+      "firstEventTime" : 1767484800000,
+      "lastEventTime" : 1767571200000,
+      "operator" : null,
+      "firstOperator" : null,
+      "schedules" : { },
+      "state" : {
+        "name" : "A",
+        "lines" : [ {
+          "sku" : "Q",
+          "price" : 1
+        } ]
+      }
+    } ],
     "matrix-element-ties" : [ {
       "tenantId" : "tenant",
       "aggregateId" : "c",
@@ -3625,7 +3669,7 @@
       "state" : {
         "name" : "B",
         "status" : "PAIR",
-        "quantity" : 9007199254740992
+        "quantity" : "9007199254740992"
       }
     }, {
       "tenantId" : "tenant",
@@ -4270,6 +4314,137 @@
       "state" : {
         "status" : "PAID",
         "name" : null
+      }
+    } ],
+    "first-last-digit-text-order-by" : [ {
+      "tenantId" : "tenant",
+      "aggregateId" : "a",
+      "version" : 1,
+      "ownerId" : "owner-1",
+      "spaceId" : null,
+      "deleted" : false,
+      "access" : { },
+      "firstEventTime" : 1767484800000,
+      "lastEventTime" : 1767571200000,
+      "operator" : null,
+      "firstOperator" : null,
+      "schedules" : { },
+      "state" : {
+        "status" : "10",
+        "name" : "A"
+      }
+    }, {
+      "tenantId" : "tenant",
+      "aggregateId" : "b",
+      "version" : 1,
+      "ownerId" : "owner-1",
+      "spaceId" : null,
+      "deleted" : false,
+      "access" : { },
+      "firstEventTime" : 1767484800000,
+      "lastEventTime" : 1767571200000,
+      "operator" : null,
+      "firstOperator" : null,
+      "schedules" : { },
+      "state" : {
+        "status" : "9",
+        "name" : "B"
+      }
+    } ],
+    "exact-held-numbers" : [ {
+      "tenantId" : "tenant",
+      "aggregateId" : "neg",
+      "version" : 1,
+      "ownerId" : "owner-1",
+      "spaceId" : null,
+      "deleted" : false,
+      "access" : { },
+      "firstEventTime" : 1767484800000,
+      "lastEventTime" : 1767571200000,
+      "operator" : null,
+      "firstOperator" : null,
+      "schedules" : { },
+      "state" : {
+        "name" : "neg",
+        "status" : "S1",
+        "quantity" : "-9007199254740993",
+        "amount" : 5
+      }
+    }, {
+      "tenantId" : "tenant",
+      "aggregateId" : "small",
+      "version" : 1,
+      "ownerId" : "owner-1",
+      "spaceId" : null,
+      "deleted" : false,
+      "access" : { },
+      "firstEventTime" : 1767484800000,
+      "lastEventTime" : 1767571200000,
+      "operator" : null,
+      "firstOperator" : null,
+      "schedules" : { },
+      "state" : {
+        "name" : "small",
+        "status" : "S2",
+        "quantity" : 5,
+        "amount" : "29.9999999999999999"
+      }
+    }, {
+      "tenantId" : "tenant",
+      "aggregateId" : "big0",
+      "version" : 1,
+      "ownerId" : "owner-1",
+      "spaceId" : null,
+      "deleted" : false,
+      "access" : { },
+      "firstEventTime" : 1767484800000,
+      "lastEventTime" : 1767571200000,
+      "operator" : null,
+      "firstOperator" : null,
+      "schedules" : { },
+      "state" : {
+        "name" : "big0",
+        "status" : "S0",
+        "quantity" : "9007199254740992",
+        "amount" : 29
+      }
+    }, {
+      "tenantId" : "tenant",
+      "aggregateId" : "big1",
+      "version" : 1,
+      "ownerId" : "owner-1",
+      "spaceId" : null,
+      "deleted" : false,
+      "access" : { },
+      "firstEventTime" : 1767484800000,
+      "lastEventTime" : 1767571200000,
+      "operator" : null,
+      "firstOperator" : null,
+      "schedules" : { },
+      "state" : {
+        "name" : "big1",
+        "status" : "S3",
+        "quantity" : "9007199254740993",
+        "amount" : 30
+      }
+    }, {
+      "tenantId" : "tenant",
+      "aggregateId" : "big2",
+      "version" : 1,
+      "ownerId" : "owner-1",
+      "spaceId" : null,
+      "deleted" : false,
+      "access" : { },
+      "firstEventTime" : 1767484800000,
+      "lastEventTime" : 1767571200000,
+      "operator" : null,
+      "firstOperator" : null,
+      "schedules" : { },
+      "state" : {
+        "name" : "big2",
+        "status" : "S4",
+        "quantity" : "10000000000000001",
+        "amount" : 30.5
       }
     } ],
     "date-groups-missing-time" : [ {
@@ -6184,6 +6359,446 @@
       }
     }
   }, {
+    "id" : "aggregation/too-many-groups-sorted-whole-name",
+    "source" : "SnapshotAggregationCases",
+    "records" : "many-groups-101",
+    "kind" : "aggregate",
+    "query" : {
+      "filter" : {
+        "operands" : [ {
+          "state" : "all",
+          "op" : "deletion"
+        }, {
+          "field" : "state.amount",
+          "value" : 1001,
+          "op" : "gte"
+        } ],
+        "op" : "and"
+      },
+      "groupBy" : [ {
+        "type" : "terms",
+        "field" : "state.name",
+        "alias" : "name"
+      } ],
+      "metrics" : [ {
+        "type" : "count",
+        "alias" : "count"
+      }, {
+        "type" : "numeric",
+        "function" : "sum",
+        "expression" : {
+          "type" : "field",
+          "field" : "state.amount"
+        },
+        "alias" : "total"
+      } ],
+      "sort" : [ {
+        "field" : "name",
+        "direction" : "desc"
+      } ]
+    },
+    "rows" : [ {
+      "name" : "n1100",
+      "count" : 1,
+      "total" : 1100
+    }, {
+      "name" : "n1099",
+      "count" : 1,
+      "total" : 1099
+    }, {
+      "name" : "n1098",
+      "count" : 1,
+      "total" : 1098
+    }, {
+      "name" : "n1097",
+      "count" : 1,
+      "total" : 1097
+    }, {
+      "name" : "n1096",
+      "count" : 1,
+      "total" : 1096
+    }, {
+      "name" : "n1095",
+      "count" : 1,
+      "total" : 1095
+    }, {
+      "name" : "n1094",
+      "count" : 1,
+      "total" : 1094
+    }, {
+      "name" : "n1093",
+      "count" : 1,
+      "total" : 1093
+    }, {
+      "name" : "n1092",
+      "count" : 1,
+      "total" : 1092
+    }, {
+      "name" : "n1091",
+      "count" : 1,
+      "total" : 1091
+    }, {
+      "name" : "n1090",
+      "count" : 1,
+      "total" : 1090
+    }, {
+      "name" : "n1089",
+      "count" : 1,
+      "total" : 1089
+    }, {
+      "name" : "n1088",
+      "count" : 1,
+      "total" : 1088
+    }, {
+      "name" : "n1087",
+      "count" : 1,
+      "total" : 1087
+    }, {
+      "name" : "n1086",
+      "count" : 1,
+      "total" : 1086
+    }, {
+      "name" : "n1085",
+      "count" : 1,
+      "total" : 1085
+    }, {
+      "name" : "n1084",
+      "count" : 1,
+      "total" : 1084
+    }, {
+      "name" : "n1083",
+      "count" : 1,
+      "total" : 1083
+    }, {
+      "name" : "n1082",
+      "count" : 1,
+      "total" : 1082
+    }, {
+      "name" : "n1081",
+      "count" : 1,
+      "total" : 1081
+    }, {
+      "name" : "n1080",
+      "count" : 1,
+      "total" : 1080
+    }, {
+      "name" : "n1079",
+      "count" : 1,
+      "total" : 1079
+    }, {
+      "name" : "n1078",
+      "count" : 1,
+      "total" : 1078
+    }, {
+      "name" : "n1077",
+      "count" : 1,
+      "total" : 1077
+    }, {
+      "name" : "n1076",
+      "count" : 1,
+      "total" : 1076
+    }, {
+      "name" : "n1075",
+      "count" : 1,
+      "total" : 1075
+    }, {
+      "name" : "n1074",
+      "count" : 1,
+      "total" : 1074
+    }, {
+      "name" : "n1073",
+      "count" : 1,
+      "total" : 1073
+    }, {
+      "name" : "n1072",
+      "count" : 1,
+      "total" : 1072
+    }, {
+      "name" : "n1071",
+      "count" : 1,
+      "total" : 1071
+    }, {
+      "name" : "n1070",
+      "count" : 1,
+      "total" : 1070
+    }, {
+      "name" : "n1069",
+      "count" : 1,
+      "total" : 1069
+    }, {
+      "name" : "n1068",
+      "count" : 1,
+      "total" : 1068
+    }, {
+      "name" : "n1067",
+      "count" : 1,
+      "total" : 1067
+    }, {
+      "name" : "n1066",
+      "count" : 1,
+      "total" : 1066
+    }, {
+      "name" : "n1065",
+      "count" : 1,
+      "total" : 1065
+    }, {
+      "name" : "n1064",
+      "count" : 1,
+      "total" : 1064
+    }, {
+      "name" : "n1063",
+      "count" : 1,
+      "total" : 1063
+    }, {
+      "name" : "n1062",
+      "count" : 1,
+      "total" : 1062
+    }, {
+      "name" : "n1061",
+      "count" : 1,
+      "total" : 1061
+    }, {
+      "name" : "n1060",
+      "count" : 1,
+      "total" : 1060
+    }, {
+      "name" : "n1059",
+      "count" : 1,
+      "total" : 1059
+    }, {
+      "name" : "n1058",
+      "count" : 1,
+      "total" : 1058
+    }, {
+      "name" : "n1057",
+      "count" : 1,
+      "total" : 1057
+    }, {
+      "name" : "n1056",
+      "count" : 1,
+      "total" : 1056
+    }, {
+      "name" : "n1055",
+      "count" : 1,
+      "total" : 1055
+    }, {
+      "name" : "n1054",
+      "count" : 1,
+      "total" : 1054
+    }, {
+      "name" : "n1053",
+      "count" : 1,
+      "total" : 1053
+    }, {
+      "name" : "n1052",
+      "count" : 1,
+      "total" : 1052
+    }, {
+      "name" : "n1051",
+      "count" : 1,
+      "total" : 1051
+    }, {
+      "name" : "n1050",
+      "count" : 1,
+      "total" : 1050
+    }, {
+      "name" : "n1049",
+      "count" : 1,
+      "total" : 1049
+    }, {
+      "name" : "n1048",
+      "count" : 1,
+      "total" : 1048
+    }, {
+      "name" : "n1047",
+      "count" : 1,
+      "total" : 1047
+    }, {
+      "name" : "n1046",
+      "count" : 1,
+      "total" : 1046
+    }, {
+      "name" : "n1045",
+      "count" : 1,
+      "total" : 1045
+    }, {
+      "name" : "n1044",
+      "count" : 1,
+      "total" : 1044
+    }, {
+      "name" : "n1043",
+      "count" : 1,
+      "total" : 1043
+    }, {
+      "name" : "n1042",
+      "count" : 1,
+      "total" : 1042
+    }, {
+      "name" : "n1041",
+      "count" : 1,
+      "total" : 1041
+    }, {
+      "name" : "n1040",
+      "count" : 1,
+      "total" : 1040
+    }, {
+      "name" : "n1039",
+      "count" : 1,
+      "total" : 1039
+    }, {
+      "name" : "n1038",
+      "count" : 1,
+      "total" : 1038
+    }, {
+      "name" : "n1037",
+      "count" : 1,
+      "total" : 1037
+    }, {
+      "name" : "n1036",
+      "count" : 1,
+      "total" : 1036
+    }, {
+      "name" : "n1035",
+      "count" : 1,
+      "total" : 1035
+    }, {
+      "name" : "n1034",
+      "count" : 1,
+      "total" : 1034
+    }, {
+      "name" : "n1033",
+      "count" : 1,
+      "total" : 1033
+    }, {
+      "name" : "n1032",
+      "count" : 1,
+      "total" : 1032
+    }, {
+      "name" : "n1031",
+      "count" : 1,
+      "total" : 1031
+    }, {
+      "name" : "n1030",
+      "count" : 1,
+      "total" : 1030
+    }, {
+      "name" : "n1029",
+      "count" : 1,
+      "total" : 1029
+    }, {
+      "name" : "n1028",
+      "count" : 1,
+      "total" : 1028
+    }, {
+      "name" : "n1027",
+      "count" : 1,
+      "total" : 1027
+    }, {
+      "name" : "n1026",
+      "count" : 1,
+      "total" : 1026
+    }, {
+      "name" : "n1025",
+      "count" : 1,
+      "total" : 1025
+    }, {
+      "name" : "n1024",
+      "count" : 1,
+      "total" : 1024
+    }, {
+      "name" : "n1023",
+      "count" : 1,
+      "total" : 1023
+    }, {
+      "name" : "n1022",
+      "count" : 1,
+      "total" : 1022
+    }, {
+      "name" : "n1021",
+      "count" : 1,
+      "total" : 1021
+    }, {
+      "name" : "n1020",
+      "count" : 1,
+      "total" : 1020
+    }, {
+      "name" : "n1019",
+      "count" : 1,
+      "total" : 1019
+    }, {
+      "name" : "n1018",
+      "count" : 1,
+      "total" : 1018
+    }, {
+      "name" : "n1017",
+      "count" : 1,
+      "total" : 1017
+    }, {
+      "name" : "n1016",
+      "count" : 1,
+      "total" : 1016
+    }, {
+      "name" : "n1015",
+      "count" : 1,
+      "total" : 1015
+    }, {
+      "name" : "n1014",
+      "count" : 1,
+      "total" : 1014
+    }, {
+      "name" : "n1013",
+      "count" : 1,
+      "total" : 1013
+    }, {
+      "name" : "n1012",
+      "count" : 1,
+      "total" : 1012
+    }, {
+      "name" : "n1011",
+      "count" : 1,
+      "total" : 1011
+    }, {
+      "name" : "n1010",
+      "count" : 1,
+      "total" : 1010
+    }, {
+      "name" : "n1009",
+      "count" : 1,
+      "total" : 1009
+    }, {
+      "name" : "n1008",
+      "count" : 1,
+      "total" : 1008
+    }, {
+      "name" : "n1007",
+      "count" : 1,
+      "total" : 1007
+    }, {
+      "name" : "n1006",
+      "count" : 1,
+      "total" : 1006
+    }, {
+      "name" : "n1005",
+      "count" : 1,
+      "total" : 1005
+    }, {
+      "name" : "n1004",
+      "count" : 1,
+      "total" : 1004
+    }, {
+      "name" : "n1003",
+      "count" : 1,
+      "total" : 1003
+    }, {
+      "name" : "n1002",
+      "count" : 1,
+      "total" : 1002
+    }, {
+      "name" : "n1001",
+      "count" : 1,
+      "total" : 1001
+    } ]
+  }, {
     "id" : "aggregation/too-many-groups-sorted-top-n-name",
     "source" : "SnapshotAggregationCases",
     "records" : "many-groups-101",
@@ -6671,6 +7286,446 @@
       }
     }
   }, {
+    "id" : "aggregation/too-many-groups-sorted-whole-count",
+    "source" : "SnapshotAggregationCases",
+    "records" : "many-groups-101",
+    "kind" : "aggregate",
+    "query" : {
+      "filter" : {
+        "operands" : [ {
+          "state" : "all",
+          "op" : "deletion"
+        }, {
+          "field" : "state.amount",
+          "value" : 1001,
+          "op" : "gte"
+        } ],
+        "op" : "and"
+      },
+      "groupBy" : [ {
+        "type" : "terms",
+        "field" : "state.name",
+        "alias" : "name"
+      } ],
+      "metrics" : [ {
+        "type" : "count",
+        "alias" : "count"
+      }, {
+        "type" : "numeric",
+        "function" : "sum",
+        "expression" : {
+          "type" : "field",
+          "field" : "state.amount"
+        },
+        "alias" : "total"
+      } ],
+      "sort" : [ {
+        "field" : "count",
+        "direction" : "desc"
+      } ]
+    },
+    "rows" : [ {
+      "name" : "n1001",
+      "count" : 1,
+      "total" : 1001
+    }, {
+      "name" : "n1002",
+      "count" : 1,
+      "total" : 1002
+    }, {
+      "name" : "n1003",
+      "count" : 1,
+      "total" : 1003
+    }, {
+      "name" : "n1004",
+      "count" : 1,
+      "total" : 1004
+    }, {
+      "name" : "n1005",
+      "count" : 1,
+      "total" : 1005
+    }, {
+      "name" : "n1006",
+      "count" : 1,
+      "total" : 1006
+    }, {
+      "name" : "n1007",
+      "count" : 1,
+      "total" : 1007
+    }, {
+      "name" : "n1008",
+      "count" : 1,
+      "total" : 1008
+    }, {
+      "name" : "n1009",
+      "count" : 1,
+      "total" : 1009
+    }, {
+      "name" : "n1010",
+      "count" : 1,
+      "total" : 1010
+    }, {
+      "name" : "n1011",
+      "count" : 1,
+      "total" : 1011
+    }, {
+      "name" : "n1012",
+      "count" : 1,
+      "total" : 1012
+    }, {
+      "name" : "n1013",
+      "count" : 1,
+      "total" : 1013
+    }, {
+      "name" : "n1014",
+      "count" : 1,
+      "total" : 1014
+    }, {
+      "name" : "n1015",
+      "count" : 1,
+      "total" : 1015
+    }, {
+      "name" : "n1016",
+      "count" : 1,
+      "total" : 1016
+    }, {
+      "name" : "n1017",
+      "count" : 1,
+      "total" : 1017
+    }, {
+      "name" : "n1018",
+      "count" : 1,
+      "total" : 1018
+    }, {
+      "name" : "n1019",
+      "count" : 1,
+      "total" : 1019
+    }, {
+      "name" : "n1020",
+      "count" : 1,
+      "total" : 1020
+    }, {
+      "name" : "n1021",
+      "count" : 1,
+      "total" : 1021
+    }, {
+      "name" : "n1022",
+      "count" : 1,
+      "total" : 1022
+    }, {
+      "name" : "n1023",
+      "count" : 1,
+      "total" : 1023
+    }, {
+      "name" : "n1024",
+      "count" : 1,
+      "total" : 1024
+    }, {
+      "name" : "n1025",
+      "count" : 1,
+      "total" : 1025
+    }, {
+      "name" : "n1026",
+      "count" : 1,
+      "total" : 1026
+    }, {
+      "name" : "n1027",
+      "count" : 1,
+      "total" : 1027
+    }, {
+      "name" : "n1028",
+      "count" : 1,
+      "total" : 1028
+    }, {
+      "name" : "n1029",
+      "count" : 1,
+      "total" : 1029
+    }, {
+      "name" : "n1030",
+      "count" : 1,
+      "total" : 1030
+    }, {
+      "name" : "n1031",
+      "count" : 1,
+      "total" : 1031
+    }, {
+      "name" : "n1032",
+      "count" : 1,
+      "total" : 1032
+    }, {
+      "name" : "n1033",
+      "count" : 1,
+      "total" : 1033
+    }, {
+      "name" : "n1034",
+      "count" : 1,
+      "total" : 1034
+    }, {
+      "name" : "n1035",
+      "count" : 1,
+      "total" : 1035
+    }, {
+      "name" : "n1036",
+      "count" : 1,
+      "total" : 1036
+    }, {
+      "name" : "n1037",
+      "count" : 1,
+      "total" : 1037
+    }, {
+      "name" : "n1038",
+      "count" : 1,
+      "total" : 1038
+    }, {
+      "name" : "n1039",
+      "count" : 1,
+      "total" : 1039
+    }, {
+      "name" : "n1040",
+      "count" : 1,
+      "total" : 1040
+    }, {
+      "name" : "n1041",
+      "count" : 1,
+      "total" : 1041
+    }, {
+      "name" : "n1042",
+      "count" : 1,
+      "total" : 1042
+    }, {
+      "name" : "n1043",
+      "count" : 1,
+      "total" : 1043
+    }, {
+      "name" : "n1044",
+      "count" : 1,
+      "total" : 1044
+    }, {
+      "name" : "n1045",
+      "count" : 1,
+      "total" : 1045
+    }, {
+      "name" : "n1046",
+      "count" : 1,
+      "total" : 1046
+    }, {
+      "name" : "n1047",
+      "count" : 1,
+      "total" : 1047
+    }, {
+      "name" : "n1048",
+      "count" : 1,
+      "total" : 1048
+    }, {
+      "name" : "n1049",
+      "count" : 1,
+      "total" : 1049
+    }, {
+      "name" : "n1050",
+      "count" : 1,
+      "total" : 1050
+    }, {
+      "name" : "n1051",
+      "count" : 1,
+      "total" : 1051
+    }, {
+      "name" : "n1052",
+      "count" : 1,
+      "total" : 1052
+    }, {
+      "name" : "n1053",
+      "count" : 1,
+      "total" : 1053
+    }, {
+      "name" : "n1054",
+      "count" : 1,
+      "total" : 1054
+    }, {
+      "name" : "n1055",
+      "count" : 1,
+      "total" : 1055
+    }, {
+      "name" : "n1056",
+      "count" : 1,
+      "total" : 1056
+    }, {
+      "name" : "n1057",
+      "count" : 1,
+      "total" : 1057
+    }, {
+      "name" : "n1058",
+      "count" : 1,
+      "total" : 1058
+    }, {
+      "name" : "n1059",
+      "count" : 1,
+      "total" : 1059
+    }, {
+      "name" : "n1060",
+      "count" : 1,
+      "total" : 1060
+    }, {
+      "name" : "n1061",
+      "count" : 1,
+      "total" : 1061
+    }, {
+      "name" : "n1062",
+      "count" : 1,
+      "total" : 1062
+    }, {
+      "name" : "n1063",
+      "count" : 1,
+      "total" : 1063
+    }, {
+      "name" : "n1064",
+      "count" : 1,
+      "total" : 1064
+    }, {
+      "name" : "n1065",
+      "count" : 1,
+      "total" : 1065
+    }, {
+      "name" : "n1066",
+      "count" : 1,
+      "total" : 1066
+    }, {
+      "name" : "n1067",
+      "count" : 1,
+      "total" : 1067
+    }, {
+      "name" : "n1068",
+      "count" : 1,
+      "total" : 1068
+    }, {
+      "name" : "n1069",
+      "count" : 1,
+      "total" : 1069
+    }, {
+      "name" : "n1070",
+      "count" : 1,
+      "total" : 1070
+    }, {
+      "name" : "n1071",
+      "count" : 1,
+      "total" : 1071
+    }, {
+      "name" : "n1072",
+      "count" : 1,
+      "total" : 1072
+    }, {
+      "name" : "n1073",
+      "count" : 1,
+      "total" : 1073
+    }, {
+      "name" : "n1074",
+      "count" : 1,
+      "total" : 1074
+    }, {
+      "name" : "n1075",
+      "count" : 1,
+      "total" : 1075
+    }, {
+      "name" : "n1076",
+      "count" : 1,
+      "total" : 1076
+    }, {
+      "name" : "n1077",
+      "count" : 1,
+      "total" : 1077
+    }, {
+      "name" : "n1078",
+      "count" : 1,
+      "total" : 1078
+    }, {
+      "name" : "n1079",
+      "count" : 1,
+      "total" : 1079
+    }, {
+      "name" : "n1080",
+      "count" : 1,
+      "total" : 1080
+    }, {
+      "name" : "n1081",
+      "count" : 1,
+      "total" : 1081
+    }, {
+      "name" : "n1082",
+      "count" : 1,
+      "total" : 1082
+    }, {
+      "name" : "n1083",
+      "count" : 1,
+      "total" : 1083
+    }, {
+      "name" : "n1084",
+      "count" : 1,
+      "total" : 1084
+    }, {
+      "name" : "n1085",
+      "count" : 1,
+      "total" : 1085
+    }, {
+      "name" : "n1086",
+      "count" : 1,
+      "total" : 1086
+    }, {
+      "name" : "n1087",
+      "count" : 1,
+      "total" : 1087
+    }, {
+      "name" : "n1088",
+      "count" : 1,
+      "total" : 1088
+    }, {
+      "name" : "n1089",
+      "count" : 1,
+      "total" : 1089
+    }, {
+      "name" : "n1090",
+      "count" : 1,
+      "total" : 1090
+    }, {
+      "name" : "n1091",
+      "count" : 1,
+      "total" : 1091
+    }, {
+      "name" : "n1092",
+      "count" : 1,
+      "total" : 1092
+    }, {
+      "name" : "n1093",
+      "count" : 1,
+      "total" : 1093
+    }, {
+      "name" : "n1094",
+      "count" : 1,
+      "total" : 1094
+    }, {
+      "name" : "n1095",
+      "count" : 1,
+      "total" : 1095
+    }, {
+      "name" : "n1096",
+      "count" : 1,
+      "total" : 1096
+    }, {
+      "name" : "n1097",
+      "count" : 1,
+      "total" : 1097
+    }, {
+      "name" : "n1098",
+      "count" : 1,
+      "total" : 1098
+    }, {
+      "name" : "n1099",
+      "count" : 1,
+      "total" : 1099
+    }, {
+      "name" : "n1100",
+      "count" : 1,
+      "total" : 1100
+    } ]
+  }, {
     "id" : "aggregation/too-many-groups-sorted-top-n-count",
     "source" : "SnapshotAggregationCases",
     "records" : "many-groups-101",
@@ -7157,6 +8212,446 @@
         "code" : "too-many-groups"
       }
     }
+  }, {
+    "id" : "aggregation/too-many-groups-sorted-whole-total",
+    "source" : "SnapshotAggregationCases",
+    "records" : "many-groups-101",
+    "kind" : "aggregate",
+    "query" : {
+      "filter" : {
+        "operands" : [ {
+          "state" : "all",
+          "op" : "deletion"
+        }, {
+          "field" : "state.amount",
+          "value" : 1001,
+          "op" : "gte"
+        } ],
+        "op" : "and"
+      },
+      "groupBy" : [ {
+        "type" : "terms",
+        "field" : "state.name",
+        "alias" : "name"
+      } ],
+      "metrics" : [ {
+        "type" : "count",
+        "alias" : "count"
+      }, {
+        "type" : "numeric",
+        "function" : "sum",
+        "expression" : {
+          "type" : "field",
+          "field" : "state.amount"
+        },
+        "alias" : "total"
+      } ],
+      "sort" : [ {
+        "field" : "total",
+        "direction" : "desc"
+      } ]
+    },
+    "rows" : [ {
+      "name" : "n1100",
+      "count" : 1,
+      "total" : 1100
+    }, {
+      "name" : "n1099",
+      "count" : 1,
+      "total" : 1099
+    }, {
+      "name" : "n1098",
+      "count" : 1,
+      "total" : 1098
+    }, {
+      "name" : "n1097",
+      "count" : 1,
+      "total" : 1097
+    }, {
+      "name" : "n1096",
+      "count" : 1,
+      "total" : 1096
+    }, {
+      "name" : "n1095",
+      "count" : 1,
+      "total" : 1095
+    }, {
+      "name" : "n1094",
+      "count" : 1,
+      "total" : 1094
+    }, {
+      "name" : "n1093",
+      "count" : 1,
+      "total" : 1093
+    }, {
+      "name" : "n1092",
+      "count" : 1,
+      "total" : 1092
+    }, {
+      "name" : "n1091",
+      "count" : 1,
+      "total" : 1091
+    }, {
+      "name" : "n1090",
+      "count" : 1,
+      "total" : 1090
+    }, {
+      "name" : "n1089",
+      "count" : 1,
+      "total" : 1089
+    }, {
+      "name" : "n1088",
+      "count" : 1,
+      "total" : 1088
+    }, {
+      "name" : "n1087",
+      "count" : 1,
+      "total" : 1087
+    }, {
+      "name" : "n1086",
+      "count" : 1,
+      "total" : 1086
+    }, {
+      "name" : "n1085",
+      "count" : 1,
+      "total" : 1085
+    }, {
+      "name" : "n1084",
+      "count" : 1,
+      "total" : 1084
+    }, {
+      "name" : "n1083",
+      "count" : 1,
+      "total" : 1083
+    }, {
+      "name" : "n1082",
+      "count" : 1,
+      "total" : 1082
+    }, {
+      "name" : "n1081",
+      "count" : 1,
+      "total" : 1081
+    }, {
+      "name" : "n1080",
+      "count" : 1,
+      "total" : 1080
+    }, {
+      "name" : "n1079",
+      "count" : 1,
+      "total" : 1079
+    }, {
+      "name" : "n1078",
+      "count" : 1,
+      "total" : 1078
+    }, {
+      "name" : "n1077",
+      "count" : 1,
+      "total" : 1077
+    }, {
+      "name" : "n1076",
+      "count" : 1,
+      "total" : 1076
+    }, {
+      "name" : "n1075",
+      "count" : 1,
+      "total" : 1075
+    }, {
+      "name" : "n1074",
+      "count" : 1,
+      "total" : 1074
+    }, {
+      "name" : "n1073",
+      "count" : 1,
+      "total" : 1073
+    }, {
+      "name" : "n1072",
+      "count" : 1,
+      "total" : 1072
+    }, {
+      "name" : "n1071",
+      "count" : 1,
+      "total" : 1071
+    }, {
+      "name" : "n1070",
+      "count" : 1,
+      "total" : 1070
+    }, {
+      "name" : "n1069",
+      "count" : 1,
+      "total" : 1069
+    }, {
+      "name" : "n1068",
+      "count" : 1,
+      "total" : 1068
+    }, {
+      "name" : "n1067",
+      "count" : 1,
+      "total" : 1067
+    }, {
+      "name" : "n1066",
+      "count" : 1,
+      "total" : 1066
+    }, {
+      "name" : "n1065",
+      "count" : 1,
+      "total" : 1065
+    }, {
+      "name" : "n1064",
+      "count" : 1,
+      "total" : 1064
+    }, {
+      "name" : "n1063",
+      "count" : 1,
+      "total" : 1063
+    }, {
+      "name" : "n1062",
+      "count" : 1,
+      "total" : 1062
+    }, {
+      "name" : "n1061",
+      "count" : 1,
+      "total" : 1061
+    }, {
+      "name" : "n1060",
+      "count" : 1,
+      "total" : 1060
+    }, {
+      "name" : "n1059",
+      "count" : 1,
+      "total" : 1059
+    }, {
+      "name" : "n1058",
+      "count" : 1,
+      "total" : 1058
+    }, {
+      "name" : "n1057",
+      "count" : 1,
+      "total" : 1057
+    }, {
+      "name" : "n1056",
+      "count" : 1,
+      "total" : 1056
+    }, {
+      "name" : "n1055",
+      "count" : 1,
+      "total" : 1055
+    }, {
+      "name" : "n1054",
+      "count" : 1,
+      "total" : 1054
+    }, {
+      "name" : "n1053",
+      "count" : 1,
+      "total" : 1053
+    }, {
+      "name" : "n1052",
+      "count" : 1,
+      "total" : 1052
+    }, {
+      "name" : "n1051",
+      "count" : 1,
+      "total" : 1051
+    }, {
+      "name" : "n1050",
+      "count" : 1,
+      "total" : 1050
+    }, {
+      "name" : "n1049",
+      "count" : 1,
+      "total" : 1049
+    }, {
+      "name" : "n1048",
+      "count" : 1,
+      "total" : 1048
+    }, {
+      "name" : "n1047",
+      "count" : 1,
+      "total" : 1047
+    }, {
+      "name" : "n1046",
+      "count" : 1,
+      "total" : 1046
+    }, {
+      "name" : "n1045",
+      "count" : 1,
+      "total" : 1045
+    }, {
+      "name" : "n1044",
+      "count" : 1,
+      "total" : 1044
+    }, {
+      "name" : "n1043",
+      "count" : 1,
+      "total" : 1043
+    }, {
+      "name" : "n1042",
+      "count" : 1,
+      "total" : 1042
+    }, {
+      "name" : "n1041",
+      "count" : 1,
+      "total" : 1041
+    }, {
+      "name" : "n1040",
+      "count" : 1,
+      "total" : 1040
+    }, {
+      "name" : "n1039",
+      "count" : 1,
+      "total" : 1039
+    }, {
+      "name" : "n1038",
+      "count" : 1,
+      "total" : 1038
+    }, {
+      "name" : "n1037",
+      "count" : 1,
+      "total" : 1037
+    }, {
+      "name" : "n1036",
+      "count" : 1,
+      "total" : 1036
+    }, {
+      "name" : "n1035",
+      "count" : 1,
+      "total" : 1035
+    }, {
+      "name" : "n1034",
+      "count" : 1,
+      "total" : 1034
+    }, {
+      "name" : "n1033",
+      "count" : 1,
+      "total" : 1033
+    }, {
+      "name" : "n1032",
+      "count" : 1,
+      "total" : 1032
+    }, {
+      "name" : "n1031",
+      "count" : 1,
+      "total" : 1031
+    }, {
+      "name" : "n1030",
+      "count" : 1,
+      "total" : 1030
+    }, {
+      "name" : "n1029",
+      "count" : 1,
+      "total" : 1029
+    }, {
+      "name" : "n1028",
+      "count" : 1,
+      "total" : 1028
+    }, {
+      "name" : "n1027",
+      "count" : 1,
+      "total" : 1027
+    }, {
+      "name" : "n1026",
+      "count" : 1,
+      "total" : 1026
+    }, {
+      "name" : "n1025",
+      "count" : 1,
+      "total" : 1025
+    }, {
+      "name" : "n1024",
+      "count" : 1,
+      "total" : 1024
+    }, {
+      "name" : "n1023",
+      "count" : 1,
+      "total" : 1023
+    }, {
+      "name" : "n1022",
+      "count" : 1,
+      "total" : 1022
+    }, {
+      "name" : "n1021",
+      "count" : 1,
+      "total" : 1021
+    }, {
+      "name" : "n1020",
+      "count" : 1,
+      "total" : 1020
+    }, {
+      "name" : "n1019",
+      "count" : 1,
+      "total" : 1019
+    }, {
+      "name" : "n1018",
+      "count" : 1,
+      "total" : 1018
+    }, {
+      "name" : "n1017",
+      "count" : 1,
+      "total" : 1017
+    }, {
+      "name" : "n1016",
+      "count" : 1,
+      "total" : 1016
+    }, {
+      "name" : "n1015",
+      "count" : 1,
+      "total" : 1015
+    }, {
+      "name" : "n1014",
+      "count" : 1,
+      "total" : 1014
+    }, {
+      "name" : "n1013",
+      "count" : 1,
+      "total" : 1013
+    }, {
+      "name" : "n1012",
+      "count" : 1,
+      "total" : 1012
+    }, {
+      "name" : "n1011",
+      "count" : 1,
+      "total" : 1011
+    }, {
+      "name" : "n1010",
+      "count" : 1,
+      "total" : 1010
+    }, {
+      "name" : "n1009",
+      "count" : 1,
+      "total" : 1009
+    }, {
+      "name" : "n1008",
+      "count" : 1,
+      "total" : 1008
+    }, {
+      "name" : "n1007",
+      "count" : 1,
+      "total" : 1007
+    }, {
+      "name" : "n1006",
+      "count" : 1,
+      "total" : 1006
+    }, {
+      "name" : "n1005",
+      "count" : 1,
+      "total" : 1005
+    }, {
+      "name" : "n1004",
+      "count" : 1,
+      "total" : 1004
+    }, {
+      "name" : "n1003",
+      "count" : 1,
+      "total" : 1003
+    }, {
+      "name" : "n1002",
+      "count" : 1,
+      "total" : 1002
+    }, {
+      "name" : "n1001",
+      "count" : 1,
+      "total" : 1001
+    } ]
   }, {
     "id" : "aggregation/too-many-groups-sorted-top-n-total",
     "source" : "SnapshotAggregationCases",
@@ -9254,7 +10749,7 @@
   }, {
     "id" : "matrix/any-in-elements",
     "source" : "SnapshotMatrixCases",
-    "records" : "matrix-element-ties",
+    "records" : "matrix-any-in-elements",
     "kind" : "aggregate",
     "query" : {
       "filter" : {
@@ -9818,6 +11313,41 @@
     }, {
       "status" : "PAIR",
       "p" : 9.007199254740992E15
+    } ]
+  }, {
+    "id" : "matrix/having-spread-percentile-unfiltered",
+    "source" : "SnapshotMatrixCases",
+    "records" : "matrix-having-spread",
+    "kind" : "aggregate",
+    "query" : {
+      "filter" : {
+        "state" : "all",
+        "op" : "deletion"
+      },
+      "groupBy" : [ {
+        "type" : "terms",
+        "field" : "state.status",
+        "alias" : "status"
+      } ],
+      "metrics" : [ {
+        "type" : "percentile",
+        "expression" : {
+          "type" : "field",
+          "field" : "state.quantity"
+        },
+        "percentile" : 50.0,
+        "alias" : "p"
+      } ]
+    },
+    "rows" : [ {
+      "status" : "BIG",
+      "p" : 9.007199254740992E15
+    }, {
+      "status" : "PAIR",
+      "p" : 9.007199254740992E15
+    }, {
+      "status" : "SPREAD",
+      "p" : 1.0
     } ]
   }, {
     "id" : "matrix/having-spread-variance-gt",
@@ -13017,6 +14547,274 @@
       "first" : "A-early",
       "last" : "E-late"
     } ]
+  }, {
+    "id" : "contract/first-last-digit-text-order-by",
+    "source" : "MemorySourceContract",
+    "records" : "first-last-digit-text-order-by",
+    "kind" : "aggregate",
+    "query" : {
+      "filter" : {
+        "state" : "all",
+        "op" : "deletion"
+      },
+      "metrics" : [ {
+        "type" : "first",
+        "field" : "state.name",
+        "alias" : "first",
+        "orderBy" : "state.status"
+      }, {
+        "type" : "last",
+        "field" : "state.name",
+        "alias" : "last",
+        "orderBy" : "state.status"
+      } ]
+    },
+    "rows" : [ {
+      "first" : "A",
+      "last" : "B"
+    } ]
+  }, {
+    "id" : "contract/exact-number-quantity-sort-asc",
+    "source" : "MemorySourceContract",
+    "records" : "exact-held-numbers",
+    "kind" : "list",
+    "query" : {
+      "filter" : {
+        "state" : "all",
+        "op" : "deletion"
+      },
+      "projection" : { },
+      "sort" : [ {
+        "field" : "state.quantity",
+        "direction" : "asc"
+      } ],
+      "limit" : 100
+    },
+    "ids" : [ "neg", "small", "big0", "big1", "big2" ]
+  }, {
+    "id" : "contract/exact-number-amount-sort-asc",
+    "source" : "MemorySourceContract",
+    "records" : "exact-held-numbers",
+    "kind" : "list",
+    "query" : {
+      "filter" : {
+        "state" : "all",
+        "op" : "deletion"
+      },
+      "projection" : { },
+      "sort" : [ {
+        "field" : "state.amount",
+        "direction" : "asc"
+      } ],
+      "limit" : 100
+    },
+    "ids" : [ "neg", "big0", "small", "big1", "big2" ]
+  }, {
+    "id" : "contract/exact-number-quantity-sort-desc",
+    "source" : "MemorySourceContract",
+    "records" : "exact-held-numbers",
+    "kind" : "list",
+    "query" : {
+      "filter" : {
+        "state" : "all",
+        "op" : "deletion"
+      },
+      "projection" : { },
+      "sort" : [ {
+        "field" : "state.quantity",
+        "direction" : "desc"
+      } ],
+      "limit" : 100
+    },
+    "ids" : [ "big2", "big1", "big0", "small", "neg" ]
+  }, {
+    "id" : "contract/exact-number-amount-sort-desc",
+    "source" : "MemorySourceContract",
+    "records" : "exact-held-numbers",
+    "kind" : "list",
+    "query" : {
+      "filter" : {
+        "state" : "all",
+        "op" : "deletion"
+      },
+      "projection" : { },
+      "sort" : [ {
+        "field" : "state.amount",
+        "direction" : "desc"
+      } ],
+      "limit" : 100
+    },
+    "ids" : [ "big2", "big1", "small", "big0", "neg" ]
+  }, {
+    "id" : "contract/exact-number-terms-sort",
+    "source" : "MemorySourceContract",
+    "records" : "exact-held-numbers",
+    "kind" : "aggregate",
+    "query" : {
+      "filter" : {
+        "state" : "all",
+        "op" : "deletion"
+      },
+      "groupBy" : [ {
+        "type" : "terms",
+        "field" : "state.quantity",
+        "alias" : "q"
+      } ],
+      "metrics" : [ {
+        "type" : "count",
+        "alias" : "n"
+      } ],
+      "sort" : [ {
+        "field" : "q",
+        "direction" : "asc"
+      } ]
+    },
+    "rows" : [ {
+      "q" : -9007199254740993,
+      "n" : 1
+    }, {
+      "q" : 5,
+      "n" : 1
+    }, {
+      "q" : 9007199254740992,
+      "n" : 1
+    }, {
+      "q" : 9007199254740993,
+      "n" : 1
+    }, {
+      "q" : 10000000000000001,
+      "n" : 1
+    } ]
+  }, {
+    "id" : "contract/exact-number-histogram-past-double",
+    "source" : "MemorySourceContract",
+    "records" : "exact-held-numbers",
+    "kind" : "aggregate",
+    "query" : {
+      "filter" : {
+        "operands" : [ {
+          "state" : "all",
+          "op" : "deletion"
+        }, {
+          "field" : "state.quantity",
+          "value" : 9007199254740991,
+          "op" : "gt"
+        } ],
+        "op" : "and"
+      },
+      "groupBy" : [ {
+        "type" : "histogram",
+        "field" : "state.quantity",
+        "alias" : "bucket",
+        "interval" : 1.0
+      } ],
+      "metrics" : [ {
+        "type" : "count",
+        "alias" : "n"
+      } ],
+      "sort" : [ {
+        "field" : "bucket",
+        "direction" : "asc"
+      } ]
+    },
+    "rows" : [ {
+      "bucket" : 9007199254740992.0,
+      "n" : 1
+    }, {
+      "bucket" : 9007199254740993.0,
+      "n" : 1
+    }, {
+      "bucket" : 10000000000000001.0,
+      "n" : 1
+    } ]
+  }, {
+    "id" : "contract/exact-number-first-top-n",
+    "source" : "MemorySourceContract",
+    "records" : "exact-held-numbers",
+    "kind" : "aggregate",
+    "query" : {
+      "filter" : {
+        "state" : "all",
+        "op" : "deletion"
+      },
+      "groupBy" : [ {
+        "type" : "terms",
+        "field" : "state.status",
+        "alias" : "status"
+      } ],
+      "metrics" : [ {
+        "type" : "first",
+        "field" : "state.amount",
+        "alias" : "a",
+        "orderBy" : "state.createdAt"
+      } ],
+      "sort" : [ {
+        "field" : "a",
+        "direction" : "asc"
+      } ],
+      "limit" : 3
+    },
+    "rows" : [ {
+      "status" : "S0",
+      "a" : null
+    }, {
+      "status" : "S1",
+      "a" : null
+    }, {
+      "status" : "S2",
+      "a" : null
+    } ]
+  }, {
+    "id" : "contract/exact-number-range-gt",
+    "source" : "MemorySourceContract",
+    "records" : "exact-held-numbers",
+    "kind" : "list",
+    "query" : {
+      "filter" : {
+        "operands" : [ {
+          "state" : "all",
+          "op" : "deletion"
+        }, {
+          "field" : "state.quantity",
+          "value" : 5,
+          "op" : "gt"
+        } ],
+        "op" : "and"
+      },
+      "projection" : { },
+      "sort" : [ {
+        "field" : "state.quantity",
+        "direction" : "asc"
+      } ],
+      "limit" : 100
+    },
+    "ids" : [ "big0", "big1", "big2" ]
+  }, {
+    "id" : "contract/exact-number-range-between",
+    "source" : "MemorySourceContract",
+    "records" : "exact-held-numbers",
+    "kind" : "list",
+    "query" : {
+      "filter" : {
+        "operands" : [ {
+          "state" : "all",
+          "op" : "deletion"
+        }, {
+          "field" : "state.amount",
+          "lowerBound" : 29.9999999999999999,
+          "upperBound" : 30,
+          "op" : "between"
+        } ],
+        "op" : "and"
+      },
+      "projection" : { },
+      "sort" : [ {
+        "field" : "state.amount",
+        "direction" : "asc"
+      } ],
+      "limit" : 100
+    },
+    "ids" : [ "small", "big1" ]
   }, {
     "id" : "contract/date-histogram-without-dense-missing-time",
     "source" : "MemorySourceContract",

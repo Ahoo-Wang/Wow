@@ -27,7 +27,13 @@ import {
 import { hasDeletionScope } from '../model/deletionScope.js';
 import type { RecordData } from '../model/record.js';
 import { evaluated } from './expression.js';
-import { compareCodePoints, flattened, valuesAt } from './values.js';
+import {
+  compareCodePoints,
+  compareHeldNumbers,
+  exactHeldNumber,
+  flattened,
+  valuesAt,
+} from './values.js';
 
 type Filter = FilterExpression | ElementFilterExpression;
 
@@ -135,51 +141,16 @@ export function criteria(filter: Filter): AnyObject {
     case FilterOperator.GT:
     case FilterOperator.GTE:
     case FilterOperator.LT:
-    case FilterOperator.LTE: {
-      if (typeof filter.value === 'string') {
-        const { field, value } = filter;
-        const operator = filter.op as unknown as ComparisonOperator;
-        return {
-          $where: function (this: unknown) {
-            return flattened(valuesAt(this, field)).some(
-              candidate =>
-                typeof candidate === 'string' &&
-                compares(operator, compareCodePoints(candidate, value), 0),
-            );
-          },
-        };
-      }
-      return {
-        [filter.field]: { [`$${filter.op.toLowerCase()}`]: filter.value },
-      };
-    }
+    case FilterOperator.LTE:
+      return comparisonCriteria(filter.field, filter.op, filter.value);
     // One value within both bounds: of an array one element meets both, where
     // MongoDB takes an element for each comparison.
-    case FilterOperator.BETWEEN: {
-      if (
-        typeof filter.lowerBound === 'string' &&
-        typeof filter.upperBound === 'string'
-      ) {
-        const { field, lowerBound, upperBound } = filter;
-        return {
-          $where: function (this: unknown) {
-            return flattened(valuesAt(this, field)).some(
-              candidate =>
-                typeof candidate === 'string' &&
-                compareCodePoints(candidate, lowerBound) >= 0 &&
-                compareCodePoints(candidate, upperBound) <= 0,
-            );
-          },
-        };
-      }
-      const within = { $gte: filter.lowerBound, $lte: filter.upperBound };
-      return {
-        $or: [
-          { [filter.field]: { $elemMatch: within } },
-          { [filter.field]: { $not: { $type: 'array' }, ...within } },
-        ],
-      };
-    }
+    case FilterOperator.BETWEEN:
+      return betweenCriteria(
+        filter.field,
+        filter.lowerBound,
+        filter.upperBound,
+      );
     case FilterOperator.IN:
       return { [filter.field]: { $in: filter.values } };
     case FilterOperator.NOT_IN:
@@ -276,12 +247,16 @@ export function criteria(filter: Filter): AnyObject {
       const predicate = new Query(criteria(filter.predicate));
       return {
         $where: function (this: unknown) {
-          return flattened(valuesAt(this, field)).some(
-            element =>
-              element !== null &&
-              typeof element === 'object' &&
-              !Array.isArray(element) &&
-              predicate.test(element as AnyObject),
+          return valuesAt(this, field).some(
+            value =>
+              Array.isArray(value) &&
+              value.some(
+                element =>
+                  element !== null &&
+                  typeof element === 'object' &&
+                  !Array.isArray(element) &&
+                  predicate.test(element as AnyObject),
+              ),
           );
         },
       };
@@ -291,6 +266,88 @@ export function criteria(filter: Filter): AnyObject {
         `The memory source does not evaluate ${(filter as { op: string }).op}.`,
       );
   }
+}
+
+function comparisonCriteria(
+  field: string,
+  operator: ComparisonOperator,
+  value: unknown,
+): AnyObject {
+  const numeric = exactHeldNumber(value);
+  if (numeric !== null) {
+    return {
+      $where: function (this: unknown) {
+        return flattened(valuesAt(this, field)).some(candidate => {
+          const held = exactHeldNumber(candidate);
+          return (
+            held !== null &&
+            compares(operator, compareHeldNumbers(held, numeric), 0)
+          );
+        });
+      },
+    };
+  }
+  if (typeof value === 'string') {
+    return {
+      $where: function (this: unknown) {
+        return flattened(valuesAt(this, field)).some(
+          candidate =>
+            typeof candidate === 'string' &&
+            exactHeldNumber(candidate) === null &&
+            compares(operator, compareCodePoints(candidate, value), 0),
+        );
+      },
+    };
+  }
+  return { [field]: { [`$${String(operator).toLowerCase()}`]: value } };
+}
+
+function betweenCriteria(
+  field: string,
+  lowerBound: unknown,
+  upperBound: unknown,
+): AnyObject {
+  const lowerNum = exactHeldNumber(lowerBound);
+  const upperNum = exactHeldNumber(upperBound);
+  if (lowerNum !== null && upperNum !== null) {
+    return {
+      $where: function (this: unknown) {
+        return flattened(valuesAt(this, field)).some(candidate => {
+          const held = exactHeldNumber(candidate);
+          return (
+            held !== null &&
+            compareHeldNumbers(held, lowerNum) >= 0 &&
+            compareHeldNumbers(held, upperNum) <= 0
+          );
+        });
+      },
+    };
+  }
+  if (
+    typeof lowerBound === 'string' &&
+    typeof upperBound === 'string' &&
+    lowerNum === null &&
+    upperNum === null
+  ) {
+    return {
+      $where: function (this: unknown) {
+        return flattened(valuesAt(this, field)).some(
+          candidate =>
+            typeof candidate === 'string' &&
+            exactHeldNumber(candidate) === null &&
+            compareCodePoints(candidate, lowerBound) >= 0 &&
+            compareCodePoints(candidate, upperBound) <= 0,
+        );
+      },
+    };
+  }
+  const within = { $gte: lowerBound, $lte: upperBound };
+  return {
+    $or: [
+      { [field]: { $elemMatch: within } },
+      { [field]: { $not: { $type: 'array' }, ...within } },
+    ],
+  };
 }
 
 /**
