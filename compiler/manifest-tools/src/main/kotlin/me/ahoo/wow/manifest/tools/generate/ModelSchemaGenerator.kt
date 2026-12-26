@@ -19,6 +19,7 @@ import me.ahoo.wow.manifest.tools.model.DescribedClass
 import me.ahoo.wow.manifest.tools.model.WrittenModels
 import me.ahoo.wow.manifest.tools.schema.JsonReading
 import me.ahoo.wow.manifest.tools.schema.OpenClasses
+import me.ahoo.wow.manifest.tools.schema.PropertyIndex
 import me.ahoo.wow.manifest.tools.schema.SchemaWords
 import me.ahoo.wow.manifest.tools.schema.WireTypes
 import tools.jackson.databind.node.ObjectNode
@@ -49,11 +50,17 @@ internal class GenerationInputs(
  * It refuses nothing: what no schema can describe the introspection refuses before, naming each.
  */
 internal class ModelSchemaGenerator(private val inputs: GenerationInputs, private val load: (String) -> Class<*>?) {
+    /** The [schemas] generated for a run, together with the per-state `@QueryIndex` declarations collected on properties. */
+    class Generated(
+        val schemas: Map<String, Map<String, Any?>>,
+        val propertyIndexes: (Class<*>) -> List<PropertyIndex> = { emptyList() },
+    )
+
     /**
      * The schemas of [types], each under its key, of the classes the declared schemas used refer to, and of each type
-     * they refer to more than once, but those of the [existing] definitions.
+     * they refer to more than once, but those of the [existing] definitions, together with collected property indexes.
      */
-    fun generate(types: Map<String, Class<*>>, existing: Set<String> = emptySet()): Map<String, Map<String, Any?>> {
+    fun generate(types: Map<String, Class<*>>, existing: Set<String> = emptySet()): Generated {
         val writer = SchemaWriter(inputs)
         val roots = LinkedHashMap<String, ObjectNode>()
         types.forEach { (key, type) -> roots[key] = writer.reference(SchemaTypes.of(type)) }
@@ -65,7 +72,8 @@ internal class ModelSchemaGenerator(private val inputs: GenerationInputs, privat
         }
         val definitions = writer.definitions.resolve()
         SchemaMerging.fold(roots.values, definitions)
-        return (roots + definitions.schemas).mapValues { (_, schema) -> SchemaWords.inPlace(Json.mapOf(schema)) }
+        val schemas = (roots + definitions.schemas).mapValues { (_, schema) -> SchemaWords.inPlace(Json.mapOf(schema)) }
+        return Generated(schemas, writer::propertyIndexes)
     }
 }
 
@@ -116,6 +124,9 @@ internal class SchemaWriter(val inputs: GenerationInputs) {
     private val objects = ObjectWriter(this, members)
     private val values = ValueWriter(this)
     private val properties = DeclaredProperties(inputs.models)
+
+    /** The `@QueryIndex` declarations collected on [state]'s properties during this run. */
+    fun propertyIndexes(state: Class<*>): List<PropertyIndex> = members.propertyIndexes(state)
 
     /** A place that holds a value of [type], as the stages after [after] write it: a reference, or what is inline. */
     fun reference(type: SchemaType, after: Stage? = null): ObjectNode =

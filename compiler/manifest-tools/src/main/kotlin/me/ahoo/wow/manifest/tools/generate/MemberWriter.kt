@@ -16,6 +16,7 @@ package me.ahoo.wow.manifest.tools.generate
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import me.ahoo.wow.manifest.tools.model.DescribedMember
 import me.ahoo.wow.manifest.tools.schema.MapKeys
+import me.ahoo.wow.manifest.tools.schema.PropertyIndex
 import tools.jackson.databind.node.ObjectNode
 import java.lang.reflect.AnnotatedElement
 import java.util.Optional
@@ -42,6 +43,9 @@ internal class MemberWriter(private val writer: SchemaWriter) {
     val presence = Presence(writer.inputs.models)
     private val metadata = MemberMetadata(writer.inputs.states, presence, ::referencesOf)
     private val values = ValueWriter(writer)
+
+    /** The `@QueryIndex` declarations collected on [state]'s properties during this run. */
+    fun propertyIndexes(state: Class<*>): List<PropertyIndex> = metadata.propertyIndexes(state)
 
     /** The schema of the property [held] is. */
     fun write(held: ObjectMember): ObjectNode {

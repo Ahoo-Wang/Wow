@@ -57,9 +57,31 @@ internal class ObjectMembers(private val models: WrittenModels) {
         val computed = kept.filter { property ->
             property.written && property.accessor is AnnotatedMethod &&
                 (property.internalName !in named || isHeldByAnother(property, kept))
-        }.map { memberOf(type, checkNotNull(it.accessor).member as Method, it.name) }
+        }.map { property ->
+            val accessor = checkNotNull(property.accessor).member as Method
+            val resolved = resolvedGetterOf(type.raw, accessor)
+            ObjectMember(
+                DescribedMember.of(type.raw, resolved, property.name),
+                SchemaTypes.memberType(type, if (resolved.isBridge) accessor else resolved),
+            )
+        }
         return held + computed
     }
+
+    /**
+     * The concrete method on [owner] or its nearest superclass implementing [accessor] (including a `-jvm-default`
+     * bridge declared on [owner]), falling back to [accessor] itself when no class in the hierarchy redeclares it.
+     */
+    private fun resolvedGetterOf(owner: Class<*>, accessor: Method): Method =
+        generateSequence(owner) { it.superclass }.firstNotNullOfOrNull { current ->
+            val candidates = current.declaredMethods.filter {
+                it.name == accessor.name && it.parameterCount == 0 && !Modifier.isStatic(it.modifiers)
+            }
+            candidates.firstOrNull { !it.isBridge && !it.isSynthetic }
+                ?: candidates.firstOrNull { it.returnType == accessor.returnType }
+                ?: candidates.firstOrNull { it.returnType != Any::class.java }
+                ?: candidates.firstOrNull()
+        } ?: accessor
 
     /** The unwrapped members of [type]: the fields as they are declared, then the getters by their property's name. */
     fun unwrappedOf(type: SchemaType): List<UnwrappedMember> {

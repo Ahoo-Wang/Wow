@@ -13,18 +13,136 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.tschuchort.compiletesting.KotlinCompilation
+import com.tschuchort.compiletesting.SourceFile
+import jakarta.validation.Constraint
+import jakarta.validation.Payload
+import jakarta.validation.constraints.AssertFalse
+import jakarta.validation.constraints.AssertTrue
+import jakarta.validation.constraints.DecimalMax
+import jakarta.validation.constraints.DecimalMin
+import jakarta.validation.constraints.Email
+import jakarta.validation.constraints.Max
+import jakarta.validation.constraints.Min
+import jakarta.validation.constraints.Negative
+import jakarta.validation.constraints.NegativeOrZero
+import jakarta.validation.constraints.NotBlank
+import jakarta.validation.constraints.NotEmpty
+import jakarta.validation.constraints.Null
+import jakarta.validation.constraints.Pattern
+import jakarta.validation.constraints.Positive
+import jakarta.validation.constraints.PositiveOrZero
+import jakarta.validation.constraints.Size
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.query.annotation.QueryIndex
+import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
+import me.ahoo.wow.manifest.tools.generate.ModelSchemaGenerator
 import me.ahoo.wow.manifest.tools.generate.ShadowComparison
+import me.ahoo.wow.manifest.tools.model.WrittenModels
+import me.ahoo.wow.manifest.tools.schema.SchemaIntrospector
+import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+import java.net.URLClassLoader
+import java.util.Optional
+import kotlin.reflect.KClass
 
-/** Verifies [ShadowComparison]'s diff detection, formatting, known-difference filtering, and truncation (#8862). */
+/** Composed Jakarta constraint with no `@Inherited` meta-annotation, for interface & superclass getter tests. */
+@Constraint(validatedBy = [])
+@Pattern(regexp = "^1\\d{10}$")
+@Target(AnnotationTarget.PROPERTY_GETTER, AnnotationTarget.FIELD, AnnotationTarget.VALUE_PARAMETER)
+@Retention(AnnotationRetention.RUNTIME)
+annotation class SgPhone(
+    val message: String = "invalid phone",
+    val groups: Array<KClass<*>> = [],
+    val payload: Array<KClass<out Payload>> = [],
+)
+
+interface SgHasPhone {
+    @get:SgPhone
+    val phone: String
+
+    @get:NotBlank
+    val name: String
+
+    @get:AssertTrue
+    val accepted: Boolean
+
+    @get:AssertFalse
+    val revoked: Boolean
+}
+
+data class SgUserFromInterface(
+    val id: String,
+    override val phone: String,
+    override val name: String,
+    override val accepted: Boolean,
+    override val revoked: Boolean,
+) : SgHasPhone
+
+open class SgBasePhone(
+    @get:SgPhone open val phone: String,
+    @get:NotBlank open val name: String,
+    @get:AssertTrue open val accepted: Boolean,
+)
+
+class SgUserFromSuperclass(
+    val id: String,
+    override val phone: String,
+    override val name: String,
+    override val accepted: Boolean,
+) : SgBasePhone(phone, name, accepted)
+
+/** Exercises every Jakarta validation constraint handled by `ValidationBounds` through `SchemaIntrospector.complete`. */
+class SgAllValidationBounds(
+    val id: String,
+    @field:AssertTrue val agreed: Boolean,
+    @field:AssertFalse val disabled: Boolean,
+    @field:NotBlank val title: String,
+    @field:NotEmpty val summary: String,
+    @field:Size(min = 2, max = 32) val code: String,
+    @field:Pattern(regexp = "^[A-Z]+$") val upper: String,
+    @field:Email val email: String,
+    @field:Email(regexp = "^[^@]+@example\\.com$") val corpEmail: String,
+    @field:Min(1) @field:Max(99) val count: Int,
+    @field:DecimalMin("0.5") @field:DecimalMax("9.5") val ratio: Double,
+    @field:DecimalMin(value = "0.0", inclusive = false)
+    @field:DecimalMax(value = "100.0", inclusive = false)
+    val strictRatio: Double,
+    @field:Positive val positive: Int,
+    @field:PositiveOrZero val nonNegative: Int,
+    @field:Negative val negative: Int,
+    @field:NegativeOrZero val nonPositive: Int,
+    @field:NotEmpty
+    @field:Size(min = 1, max = 5)
+    val tags: List<
+        @Size(max = 8)
+        String,
+        >,
+    @field:NotEmpty
+    @field:Size(min = 1, max = 4)
+    val labels: Map<String, String>,
+    @field:Size(max = 8)
+    val note: Optional<String>,
+    @field:Null val mustBeNull: String,
+)
+
+class SgIndexedState(
+    val id: String,
+    @QueryIndex(name = "by_code")
+    val code: String,
+)
+
+/** Verifies [ShadowComparison] and `ModelSchemaGenerator` parity through `SchemaIntrospector.complete()` (#8862). */
+@OptIn(ExperimentalCompilerApi::class)
 class ShadowSchemaGeneratorTest {
     @Test
     fun `require passes when maps hold equal schemas regardless of keyword order`() {
         val victools = mapOf(
             "a.Item" to mapOf(
                 "type" to "object",
-                "properties" to mapOf("b" to mapOf("type" to "integer"), "a" to mapOf("type" to "string")),
+                "properties" to mapOf("a" to mapOf("type" to "string"), "b" to mapOf("type" to "integer")),
                 "required" to listOf("a", "b"),
             ),
         )
@@ -37,6 +155,16 @@ class ShadowSchemaGeneratorTest {
         )
         ShadowComparison.differences(victools, model).assert().isEmpty()
         ShadowComparison.require(victools, model)
+
+        val reorderedProps = mapOf(
+            "a.Item" to mapOf(
+                "type" to "object",
+                "properties" to mapOf("b" to mapOf("type" to "integer"), "a" to mapOf("type" to "string")),
+                "required" to listOf("a", "b"),
+            ),
+        )
+        ShadowComparison.differences(victools, reorderedProps).map { it.place to it.what }.assert()
+            .containsExactly("a.Item/properties#order" to "property order differs")
     }
 
     @Test
@@ -82,5 +210,142 @@ class ShadowSchemaGeneratorTest {
         val error = runCatching { ShadowComparison.require(victools, model) }.exceptionOrNull()
         error.assert().isInstanceOf(IllegalStateException::class.java)
         error!!.message.assert().contains("in 25 of 25 definitions", "and 5 more")
+    }
+
+    @Test
+    fun `SchemaIntrospector complete invokes shadow comparison and wraps shadow generator failures`() {
+        val divergent = SchemaIntrospector(
+            javaClass.classLoader,
+            models = WrittenModels(),
+            shadowGenerator = { _, _, _, _ -> ModelSchemaGenerator.Generated(emptyMap()) },
+        )
+        val mismatch = runCatching { divergent.complete(stateFragment(SgAllValidationBounds::class.java)) }
+            .exceptionOrNull()
+        mismatch.assert().isInstanceOf(IllegalStateException::class.java)
+        mismatch!!.message.assert().contains("The schemas written from the walked model differ", "issues/8862")
+
+        val crashing = SchemaIntrospector(
+            javaClass.classLoader,
+            models = WrittenModels(),
+            shadowGenerator = { _, _, _, _ -> error("boom") },
+        )
+        val wrapped = runCatching { crashing.complete(stateFragment(SgAllValidationBounds::class.java)) }
+            .exceptionOrNull()
+        wrapped.assert().isInstanceOf(IllegalStateException::class.java)
+        wrapped!!.message.assert().contains("walked-model schema generator failed", "issues/8862", "boom")
+        wrapped.cause.assert().isInstanceOf(IllegalStateException::class.java)
+
+        val missingIndexes = SchemaIntrospector(
+            javaClass.classLoader,
+            models = WrittenModels(),
+            shadowGenerator = { inputs, types, existing, load ->
+                val actual = ModelSchemaGenerator(inputs, load).generate(types, existing)
+                ModelSchemaGenerator.Generated(actual.schemas)
+            },
+        )
+        val indexDiff = runCatching { missingIndexes.complete(stateFragment(SgIndexedState::class.java)) }
+            .exceptionOrNull()
+        indexDiff.assert().isInstanceOf(IllegalStateException::class.java)
+        indexDiff!!.message.assert().contains("x-wow-index")
+    }
+
+    @Test
+    fun `Jakarta validation bounds and inherited constraints match victools through SchemaIntrospector complete`() {
+        val allCompleted = SchemaIntrospector(javaClass.classLoader, models = WrittenModels())
+            .complete(stateFragment(SgAllValidationBounds::class.java))
+        val allProps = (allCompleted.defs.values.single() as Map<*, *>)["properties"] as Map<*, *>
+        (allProps["agreed"] as Map<*, *>)["const"].assert().isEqualTo(true)
+        (allProps["disabled"] as Map<*, *>)["const"].assert().isEqualTo(false)
+        (allProps["title"] as Map<*, *>)["minLength"].assert().isEqualTo(1)
+        (allProps["summary"] as Map<*, *>)["minLength"].assert().isEqualTo(1)
+        (allProps["corpEmail"] as Map<*, *>)["format"].assert().isEqualTo("email")
+        (allProps["strictRatio"] as Map<*, *>)["exclusiveMinimum"].assert().isNotNull()
+        (allProps["nonNegative"] as Map<*, *>)["minimum"].toString().assert().isEqualTo("0")
+        (allProps["nonPositive"] as Map<*, *>)["maximum"].toString().assert().isEqualTo("0")
+        (allProps["labels"] as Map<*, *>)["minProperties"].assert().isEqualTo(1)
+        (allProps["tags"] as Map<*, *>)["minItems"].assert().isEqualTo(1)
+        (allProps["tags"] as Map<*, *>)["maxItems"].assert().isEqualTo(5)
+        (allProps["note"] as Map<*, *>)["maxLength"].assert().isEqualTo(8)
+        (allProps["mustBeNull"] as Map<*, *>)["type"].assert().isEqualTo(listOf("string", "null"))
+
+        listOf(SgUserFromInterface::class.java, SgUserFromSuperclass::class.java).forEach { type ->
+            val completed = SchemaIntrospector(javaClass.classLoader, models = WrittenModels())
+                .complete(stateFragment(type))
+            val props = (completed.defs.values.single() as Map<*, *>)["properties"] as Map<*, *>
+            (props["name"] as Map<*, *>)["minLength"].assert().describedAs(type.simpleName).isEqualTo(1)
+            (props["accepted"] as Map<*, *>)["const"].assert().describedAs(type.simpleName).isEqualTo(true)
+        }
+    }
+
+    @ParameterizedTest(name = "-jvm-default={0}")
+    @ValueSource(strings = ["no-compatibility", "enable"])
+    fun `inherited default getters with generic nullability and JsonPropertyDescription match in both modes`(
+        mode: String,
+    ) {
+        val compiled = KotlinCompilation().apply {
+            inheritClassPath = true
+            sources = listOf(SourceFile.kotlin("InheritedDefaults.kt", INHERITED_DEFAULTS))
+            kotlincArguments = listOf("-jvm-default=$mode", "-Xemit-jvm-type-annotations")
+            jvmTarget = "21"
+        }.compile()
+        compiled.exitCode.assert().withFailMessage { compiled.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
+        val loader = URLClassLoader(arrayOf(compiled.outputDirectory.toURI().toURL()), javaClass.classLoader)
+        val stateType = loader.loadClass("sg.InheritedDefaultState")
+        val completed = SchemaIntrospector(loader, models = WrittenModels()).complete(stateFragment(stateType))
+        val stateDef = completed.defs.values.single() as Map<*, *>
+        val props = stateDef["properties"] as Map<*, *>
+        (props["title"] as Map<*, *>)["description"].assert().describedAs("mode=$mode").isEqualTo("Computed title")
+        (props["optionalNote"] as Map<*, *>)["maxLength"].assert().describedAs("mode=$mode").isEqualTo(8)
+
+        // Under -jvm-default=enable, an interface default getter with @QueryIndex compiles to a bridge on the state
+        // class itself, so both victools and the walked-model generator accept it and emit identical x-wow-index.
+        if (mode == "enable") {
+            val indexedType = loader.loadClass("sg.IndexedDefaultState")
+            val indexed = SchemaIntrospector(loader, models = WrittenModels()).complete(stateFragment(indexedType))
+            val indexedDef = indexed.defs.values.single() as Map<*, *>
+            indexedDef["x-wow-index"].assert().isNotNull()
+        }
+    }
+
+    private companion object {
+        val INHERITED_DEFAULTS = """
+            package sg
+
+            import com.fasterxml.jackson.annotation.JsonPropertyDescription
+            import jakarta.validation.constraints.Size
+            import me.ahoo.wow.api.query.annotation.QueryIndex
+            import java.util.Optional
+
+            interface Described {
+                val name: String
+
+                @get:JsonPropertyDescription("Computed title")
+                val title: String get() = name
+            }
+
+            interface Keyed<K> {
+                val first: K
+                val key: K get() = first
+            }
+
+            class InheritedDefaultState(
+                val id: String,
+                override val name: String = "",
+                override val first: String? = null,
+                val optionalNote: Optional<@Size(max = 8) String> = Optional.empty(),
+            ) : Described, Keyed<String?>
+
+            interface IndexedTitled {
+                val name: String
+
+                @get:QueryIndex(name = "by_title")
+                val title: String get() = name
+            }
+
+            class IndexedDefaultState(
+                val id: String,
+                override val name: String = "",
+            ) : IndexedTitled
+        """.trimIndent() + "\n"
     }
 }

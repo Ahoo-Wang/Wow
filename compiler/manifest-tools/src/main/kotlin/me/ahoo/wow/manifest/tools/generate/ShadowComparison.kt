@@ -62,11 +62,19 @@ internal object ShadowComparison {
                     keyword !in victools -> Difference(path, "only the model writes it", null, model[keyword])
                     else -> differenceOf(path, victools[keyword], model[keyword])
                 }
-            }
+            } ?: propertyOrderDiff(place, victools, model)
         victools is List<*> && model is List<*> && victools.size == model.size ->
             victools.indices.firstNotNullOfOrNull { differenceOf("$place/$it", victools[it], model[it]) }
         victools == model -> null
         else -> Difference(place, "they differ", victools, model)
+    }
+
+    /** Reports a `properties` insertion-order mismatch so Manifest JSON property ordering stays identical on cutover. */
+    private fun propertyOrderDiff(place: String, victools: Map<*, *>, model: Map<*, *>): Difference? {
+        if (!place.endsWith("/properties")) return null
+        val vKeys = victools.keys.map { it.toString() }
+        val mKeys = model.keys.map { it.toString() }
+        return if (vKeys == mKeys) null else Difference("$place#order", "property order differs", vKeys, mKeys)
     }
 
     /** One difference: its [place], `<definition>/<path>`, [what] it is, and the two values there. */

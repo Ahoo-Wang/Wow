@@ -17,6 +17,7 @@ import com.fasterxml.jackson.annotation.JsonPropertyDescription
 import me.ahoo.wow.manifest.tools.codegen.StateViewDefaults
 import me.ahoo.wow.manifest.tools.schema.HeldType
 import me.ahoo.wow.manifest.tools.schema.JsonReading
+import me.ahoo.wow.manifest.tools.schema.PropertyIndex
 import me.ahoo.wow.manifest.tools.schema.PropertyKeywords
 import me.ahoo.wow.manifest.tools.schema.QueryFieldKeywords
 import me.ahoo.wow.manifest.tools.schema.SchemaWords
@@ -35,6 +36,9 @@ internal class MemberMetadata(
     private val references: (MemberValue) -> ObjectNode?,
 ) {
     private val keywords = PropertyKeywords(states)
+
+    /** The `@QueryIndex` declarations collected on [state]'s properties during this generation run. */
+    fun propertyIndexes(state: Class<*>): List<PropertyIndex> = keywords.propertyIndexes(state)
 
     /** What the property [value] is of says of it; only what holds of each item where it is an item. */
     fun of(value: MemberValue): ObjectNode {

@@ -119,6 +119,14 @@ internal class SchemaIntrospector(
     private val models: WrittenModels,
     /** Told what the build could not check and so did not refuse: a state's class no snapshot probe round-trips. */
     private val warn: (String) -> Unit = {},
+    private val shadowGenerator: (
+        GenerationInputs,
+        Map<String, Class<*>>,
+        Set<String>,
+        (String) -> Class<*>?,
+    ) -> ModelSchemaGenerator.Generated = { inputs, types, existing, load ->
+        ModelSchemaGenerator(inputs, load).generate(types, existing)
+    },
 ) {
     private val mapper: JsonMapper = JsonMapper.builder().addModule(KotlinModule.Builder().build()).build()
 
@@ -174,14 +182,35 @@ internal class SchemaIntrospector(
             models = models,
         )
         WrittenTypeIdParity.require(normalized, defs, declaredOverrides.keys, models, ::loadOrNull)
-        // What is to replace victools writes the same schemas, once every shape neither describes is refused (#8862).
+        // What is to replace victools writes the same schemas and indexes, once every shape neither describes is refused (#8862).
+        val indexedDefs = (defs + queryIndexes(normalized, queryKeywords::propertyIndexes, defs)).toSortedMap()
         val shadow = GenerationInputs(models, declaredOverrides, states.toSet(), leftOut)
-        ShadowComparison.require(
-            victools = generated,
-            model = ModelSchemaGenerator(shadow, ::loadOrNull).generate(types, fragment.defs.keys),
+        val modelResult = runShadow(shadow, types, fragment.defs.keys)
+        ShadowComparison.require(victools = generated, model = modelResult.schemas)
+        val modelIndexedDefs = (defs + queryIndexes(normalized, modelResult.propertyIndexes, defs)).toSortedMap()
+        ShadowComparison.require(victools = indexedDefs, model = modelIndexedDefs)
+        return withFingerprints(normalized, defs).copyWith(defs = indexedDefs)
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private fun runShadow(
+        inputs: GenerationInputs,
+        types: Map<String, Class<*>>,
+        existing: Set<String>,
+    ): ModelSchemaGenerator.Generated = try {
+        shadowGenerator(inputs, types, existing, ::loadOrNull)
+    } catch (failure: Exception) {
+        throw IllegalStateException(
+            "The walked-model schema generator failed while comparing against the active generator, " +
+                "a defect of Wow's to report (https://github.com/Ahoo-Wang/Wow/issues/8862): ${failure.message}",
+            failure,
         )
-        return withFingerprints(normalized, defs)
-            .copyWith(defs = (defs + queryIndexes(normalized, queryKeywords, defs)).toSortedMap())
+    } catch (overflow: StackOverflowError) {
+        throw IllegalStateException(
+            "The walked-model schema generator overflowed the stack while comparing against the active generator, " +
+                "a defect of Wow's to report (https://github.com/Ahoo-Wang/Wow/issues/8862)",
+            overflow,
+        )
     }
 
     /** [manifest] with the fingerprint of each aggregate's state, whose schema [defs] holds. */
@@ -234,7 +263,7 @@ internal class SchemaIntrospector(
      */
     private fun queryIndexes(
         fragment: Manifest,
-        queryKeywords: QueryFieldKeywords,
+        propertyIndexes: (Class<*>) -> List<PropertyIndex>,
         defs: Map<String, Any?>,
     ): Map<String, Any?> {
         val indexed = mutableMapOf<String, String>()
@@ -246,7 +275,7 @@ internal class SchemaIntrospector(
                 val indexes = QueryIndexes.of(
                     aggregate.name,
                     state,
-                    queryKeywords.propertyIndexes(state),
+                    propertyIndexes(state),
                     defs,
                     aggregate.access.map { it.name },
                     stateKey = key,

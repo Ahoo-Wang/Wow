@@ -17,6 +17,7 @@ import com.fasterxml.jackson.annotation.JacksonAnnotationsInside
 import jakarta.validation.Constraint
 import me.ahoo.wow.manifest.tools.model.DescribedMember
 import me.ahoo.wow.manifest.tools.model.OverriddenMembers
+import java.lang.annotation.Inherited
 import java.lang.reflect.AnnotatedElement
 import java.lang.reflect.AnnotatedParameterizedType
 import java.lang.reflect.Member
@@ -58,13 +59,30 @@ internal object Annotations {
 internal class MemberAnnotations(private val member: DescribedMember) {
     private val sites: List<Member> = listOfNotNull(member.member, member.beanGetter)
 
-    /** Jackson's [annotation] of the property; null for none. */
-    fun <A : Annotation> jackson(annotation: Class<A>): A? =
-        sites.firstNotNullOfOrNull { Annotations.of(it as AnnotatedElement, annotation, Annotations.JACKSON) }
+    /** Jackson's [annotation] of the property (checking overridden getters when the member is a bridge); null for none. */
+    fun <A : Annotation> jackson(annotation: Class<A>): A? = sites.firstNotNullOfOrNull { site ->
+        Annotations.of(site as AnnotatedElement, annotation, Annotations.JACKSON)
+            ?: overridden(site).firstNotNullOfOrNull { parent ->
+                Annotations.of(parent, annotation, Annotations.JACKSON)
+            }
+    }
 
-    /** Jakarta's [annotation] of the property, a getter's of the ones it overrides among them; null for none. */
-    fun <A : Annotation> jakarta(annotation: Class<A>): A? =
-        sites.firstNotNullOfOrNull { Annotations.among(inherited(it), annotation, Annotations.JAKARTA) }
+    /**
+     * Jakarta's [annotation] of the property: composed `@Constraint` bundles on the member itself, else direct
+     * (or `@Inherited`-composed) annotations on overridden getters; null for none.
+     */
+    fun <A : Annotation> jakarta(annotation: Class<A>): A? = sites.firstNotNullOfOrNull { site ->
+        val own = (site as AnnotatedElement).annotations.asList()
+        Annotations.among(own, annotation, Annotations.JAKARTA) ?: overridden(site).firstNotNullOfOrNull { parent ->
+            val parentOwn = parent.annotations.asList()
+            parentOwn.firstOrNull(annotation::isInstance)?.let(annotation::cast)
+                ?: Annotations.among(
+                    parentOwn.filter { it.annotationClass.java.isAnnotationPresent(Inherited::class.java) },
+                    annotation,
+                    Annotations.JAKARTA,
+                )
+        }
+    }
 
     /** Jakarta's [annotation] of the argument [index] of the property's type (`List<@Size(max = 8) String>`). */
     fun <A : Annotation> jakartaArgument(annotation: Class<A>, index: Int): A? = sites.firstNotNullOfOrNull { site ->
@@ -73,11 +91,9 @@ internal class MemberAnnotations(private val member: DescribedMember) {
         argument?.let { Annotations.of(it, annotation, Annotations.JAKARTA) }
     }
 
-    private fun inherited(site: Member): List<Annotation> {
-        val own = (site as AnnotatedElement).annotations.asList()
-        if (site !is Method) return own
-        val overridden = OverriddenMembers.supertypes(member.described).filter { it != site.declaringClass }
+    private fun overridden(site: Member): List<Method> {
+        if (site !is Method) return emptyList()
+        return OverriddenMembers.supertypes(member.described).filter { it != site.declaringClass }
             .mapNotNull { OverriddenMembers.getterAmong(it.declaredMethods.asList(), site.name) }
-        return (own + overridden.flatMap { it.annotations.asList() }).distinctBy { it.annotationClass }
     }
 }
