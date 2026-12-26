@@ -15,13 +15,19 @@ package me.ahoo.wow.manifest.tools.model
 
 import com.fasterxml.jackson.annotation.JsonInclude
 import me.ahoo.wow.spi.json.CommandBodyJson
+import tools.jackson.core.TreeNode
+import tools.jackson.databind.BeanDescription
 import tools.jackson.databind.BeanProperty
+import tools.jackson.databind.DeserializationContext
 import tools.jackson.databind.JavaType
 import tools.jackson.databind.ValueDeserializer
 import tools.jackson.databind.deser.SettableBeanProperty
 import tools.jackson.databind.deser.bean.BeanDeserializerBase
 import tools.jackson.databind.deser.bean.BuilderBasedDeserializer
+import tools.jackson.databind.introspect.AnnotatedMember
 import tools.jackson.databind.introspect.AnnotatedMethod
+import tools.jackson.databind.introspect.AnnotatedParameter
+import tools.jackson.databind.introspect.PotentialCreator
 import tools.jackson.databind.ser.AnyGetterWriter
 import tools.jackson.databind.ser.BeanPropertyWriter
 import tools.jackson.databind.ser.VirtualBeanPropertyWriter
@@ -122,7 +128,7 @@ internal class WrittenObjectWalk(private val scope: WalkScope, private val walk:
             holderIncluded,
             convertedFrom(rawDeserializer),
             anyGetterValue = anyGetter?.let { anyGetterValueOf(owner) },
-            anySetterValue = anySetter?.let { anySetterValueOf(it, readType) },
+            anySetterValue = anySetter?.let { anySetterValueOf(readType, deserializer) },
             appendedTypes = appended.associate { it.name to it.type },
             kotlinType = kotlin,
         )
@@ -169,19 +175,65 @@ internal class WrittenObjectWalk(private val scope: WalkScope, private val walk:
 
     /**
      * A value the any-setter of [reader] takes, the class read as [readType] or that class's builder: a method's last
-     * parameter, or a value of the map a field or a creator's parameter is; null where its type says none.
+     * parameter, a `TreeNode` field/parameter, or a value of the map a field or a creator's parameter is; null where
+     * its type says none.
      */
-    private fun anySetterValueOf(reader: Class<*>, readType: JavaType): Node.Later? = attempt {
-        val type = if (reader == readType.rawClass) readType else reading.constructType(reader)
-        when (val setter = reading.introspectBeanDescription(type).findAnySetterAccessor()) {
-            null -> null
-            is AnnotatedMethod -> setter.getParameterType(setter.parameterCount - 1)
-            else -> setter.type.contentType
+    private fun anySetterValueOf(
+        readType: JavaType,
+        deserializer: BeanDeserializerBase,
+    ): Node.Later? = attempt {
+        val setter = anySetterMemberOf(reading, readType, deserializer) ?: return@attempt null
+        val base = if (setter is AnnotatedMethod) setter.getParameterType(setter.parameterCount - 1) else setter.type
+        val resolved = scope.introspector.refineDeserializationType(reading.config, setter, base)
+        when {
+            setter is AnnotatedMethod -> resolved
+            TreeNode::class.java.isAssignableFrom(resolved.rawClass) -> resolved
+            else -> resolved.contentType
         }
     }?.let { walk.laterOf(it) }
 
-    private companion object {
+    internal companion object {
         /** The name Jackson gives a creator's parameter it unwraps (`@JsonUnwrapped`), its index after it. */
         const val UNWRAPPED_CREATOR = "@JsonUnwrapped"
+
+        /**
+         * The `@JsonAnySetter` member of [ownerType] (constructor/factory creator parameter, method, or field),
+         * including its builder when [deserializer] is a [BuilderBasedDeserializer].
+         */
+        fun anySetterMemberOf(
+            reading: DeserializationContext,
+            ownerType: JavaType,
+            deserializer: BeanDeserializerBase? = null,
+        ): AnnotatedMember? = attempt {
+            val resolvedDeserializer = deserializer
+                ?: (reading.findContextualValueDeserializer(ownerType, null) as? BeanDeserializerBase)
+            val description = if (resolvedDeserializer is BuilderBasedDeserializer) {
+                val built = reading.introspectBeanDescription(ownerType)
+                reading.introspectBeanDescriptionForBuilder(resolvedDeserializer.valueType, built)
+            } else {
+                reading.introspectBeanDescription(resolvedDeserializer?.valueType ?: ownerType)
+            }
+            anySetterParameterOf(reading, description) ?: description.findAnySetterAccessor()
+        }
+
+        fun delegatingCreatorsOf(description: BeanDescription): List<PotentialCreator> {
+            val creators = description.potentialCreators
+            return creators.explicitDelegating +
+                creators.implicitDelegatingConstructors +
+                creators.implicitDelegatingFactories
+        }
+
+        fun allCreatorsOf(description: BeanDescription): List<PotentialCreator> =
+            listOfNotNull(description.potentialCreators.propertiesBased) + delegatingCreatorsOf(description)
+
+        private fun anySetterParameterOf(
+            reading: DeserializationContext,
+            description: BeanDescription,
+        ): AnnotatedParameter? {
+            val introspector = reading.annotationIntrospector
+            return allCreatorsOf(description).asSequence()
+                .flatMap { creator -> (0 until creator.paramCount()).asSequence().map(creator::param) }
+                .firstOrNull { param -> introspector.hasAnySetter(reading.config, param) == true }
+        }
     }
 }

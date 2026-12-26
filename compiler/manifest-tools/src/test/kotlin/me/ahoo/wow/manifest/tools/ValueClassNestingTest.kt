@@ -651,6 +651,39 @@ class ValueClassNestingTest {
         fun more(): Map<String, UnreadCode> = mapOf("a" to UnreadCode(id))
     }
 
+    /** Events and commands whose `@JsonAnySetter` is held to lossless JSON shapes (#11115). */
+    private val anySetterRefused = listOf(ValueClassPayload.EVENT, ValueClassPayload.COMMAND)
+
+    /** Kept for value-class nesting, while events/commands refuse non-lossless `@JsonAnySetter` values (#11115). */
+    private fun keptExceptStoredAnySetter(value: Any, vararg declared: Class<*>): List<DynamicTest> {
+        val type = value.javaClass
+        val schemas = declared.associate { it.name to ANY_OBJECT }
+        return ValueClassPayload.entries.map { payload ->
+            DynamicTest.dynamicTest("${type.simpleName}, ${payload.name.lowercase()}") {
+                val outcome = outcomeOf(type, payload, schemas)
+                if (payload in anySetterRefused) {
+                    outcome.orEmpty().assert().contains("@JsonAnySetter", "Any? or JsonNode")
+                } else {
+                    outcome.assert().describedAs("refused").isNull()
+                }
+            }
+        } + DynamicTest.dynamicTest("${type.simpleName}, read back") {
+            ValueClassPayloads.readsBack(value).assert().isTrue()
+        }
+    }
+
+    private fun keptAnyCodes(): List<DynamicTest> =
+        keptExceptStoredAnySetter(AnyCodes("1").also { it.more = mapOf("a" to Code("t")) }, Code::class.java)
+
+    private fun keptAnyBoxes(): List<DynamicTest> =
+        keptExceptStoredAnySetter(AnyBoxes("1").also { it.more = mapOf("a" to Box(Card("4111"))) }, Box::class.java)
+
+    private fun keptAnyByMedium(medium: ItemsMedium): List<DynamicTest> =
+        keptExceptStoredAnySetter(AnyByMedium("1").also { it.put("a", medium) }, ItemsMedium::class.java)
+
+    private fun keptAnyByItems(medium: ItemsMedium): List<DynamicTest> =
+        keptExceptStoredAnySetter(AnyByItems("1").also { it.put("a", Items(medium.all)) }, Items::class.java)
+
     @TestFactory
     fun `a value beside a class's properties is held to the same`(): List<DynamicTest> {
         fun more(type: Class<*>) = "${type.name}#more"
@@ -697,10 +730,8 @@ class ValueClassNestingTest {
                 place = more(AnyTyped::class.java),
                 isRead = true,
             ),
-            kept(AnyCodes("1").also { it.more = mapOf("a" to Code("t")) }, Code::class.java),
-            kept(AnyBoxes("1").also { it.more = mapOf("a" to Box(Card("4111"))) }, Box::class.java),
             kept(AnyByText("1").also { it.put("a", "c-t") }, Code::class.java),
-        ).flatMap { it.tests() }
+        ).flatMap { it.tests() } + keptAnyCodes() + keptAnyBoxes()
     }
 
     @TestFactory
@@ -716,9 +747,7 @@ class ValueClassNestingTest {
         return listOf(
             refusedOf(AnyBySubtype("1").also { it.put("a", medium) }),
             refusedOf(AnyBySubtypes("1").also { it.put("a", medium) }),
-            kept(AnyByMedium("1").also { it.put("a", medium) }, ItemsMedium::class.java),
-            kept(AnyByItems("1").also { it.put("a", Items(medium.all)) }, Items::class.java),
-        ).flatMap { it.tests() }
+        ).flatMap { it.tests() } + keptAnyByMedium(medium) + keptAnyByItems(medium)
     }
 
     /** A class that only writes them is no state's, event's or command's, which the build refuses for that. */

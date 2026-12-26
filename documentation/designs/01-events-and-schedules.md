@@ -29,6 +29,14 @@ Manifest 说读得到、Jackson 或它的某个版本却略过或重放覆写的
 - 守住：`EventReadsTest` `PassedOverNamesTest` `ScheduledCommandReadsTest`
 - 来历：#10338、#11000
 
+### 事件与命令的 any-setter 只收无损 JSON 形状
+
+开放类在 Manifest 里写成 `additionalProperties: true`，不记也不比对 `@JsonAnySetter` 的值类型。若它收业务对象、`Set`、`Double`、`Date`、枚举或自定义编解码，删字段、改计算属性、去重或舍入都会悄悄丢数据。所以事件与命令（不含挂载/系统命令与状态）的 `@JsonAnySetter` 在构建时只放行无损 JSON 形状（`String`/`Any?` 键配 `Any?`、`JsonNode`、`String`、`Boolean`、整数、`BigDecimal` 及其列表/数组/Map/纯值类）；否则改按 `Any?`/`JsonNode` 读，或改用普通 `Map<String, V>` 属性。
+
+- 没取：把值类型写进 `additionalProperties` 的 schema（破坏 `allOf` 子类型与类型标识校验、读写类型不对称、`@JsonAppend`、OpenAPI 索引签名与生成器修订号）
+- 守住：`AnySetterValuesTest`
+- 来历：#11115
+
 ### 升级函数可以写在事件类上，随 api 到消费方
 
 别的服务换上新契约后，仍要读得懂主题里旧修订号的记录。写在事件类自己身上（伴生对象，或 `object` 事件本身）的 `@Upgrade` 跟着 api 的 jar 走，生产方与消费方用同一个函数，主题、Manifest 与 REST 都不用变。只有依赖那个 api 的 JVM 消费者受益；由 Manifest 生成的消费者只读当前修订号。

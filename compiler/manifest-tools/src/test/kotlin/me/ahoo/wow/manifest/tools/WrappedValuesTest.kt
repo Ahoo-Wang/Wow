@@ -137,8 +137,13 @@ class WrappedValuesTest {
     fun `a value that reads back builds at each of the four places`() {
         parts.forEach { place ->
             stored.forEach { payload ->
-                outcomeOf(place.payload, payload, place.declared).assert()
-                    .describedAs("${place.payload.simpleName} as $payload").isNull()
+                val outcome = outcomeOf(place.payload, payload, place.declared)
+                if (place.payload == WvPartEntries::class.java && payload != ValueClassPayload.STATE) {
+                    outcome.orEmpty().assert().describedAs("${place.payload.simpleName} as $payload")
+                        .contains("@JsonAnySetter", "Any? or JsonNode")
+                } else {
+                    outcome.assert().describedAs("${place.payload.simpleName} as $payload").isNull()
+                }
             }
         }
     }

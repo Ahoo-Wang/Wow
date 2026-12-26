@@ -52,6 +52,7 @@ outline: deep
 - 非只写的 Kotlin `private val`；
 - 有 setter 但无 getter 的属性，或构造器（builder）中构建结果类没有 getter 的属性；
 - 缺少配对 `@JsonAnyGetter` 的 `@JsonAnySetter`（类本身或其嵌套值均检查）；
+- 事件或聚合/上下文作业命令（不含挂载命令、系统命令、状态与服务路由载荷）上值类型非无损 JSON 形状的 `@JsonAnySetter`（即使声明 `schemaOverrides` 也会拒绝）：因为 Manifest 对开放类只写 `additionalProperties: true`，兼容检查看不到条目类上删字段或改为计算属性，也看不到 `Set`、`Double`、`Date`、`Instant`、`Duration`、枚举或自定义编解码带来的静默丢值。此类 `@JsonAnySetter` 仅允许 `String`/`Any?` 键配 `Any?`、`JsonNode`/`TreeNode`、`String`、`Boolean`、整数、`BigDecimal`，或其普通列表/集合、数组（不含 `ByteArray`）、`String` 键 Map 与纯 `@JvmInline value class` 包装（不得带自定义序列化/反序列化器、`@JsonTypeInfo`、`@JsonValue` 或 `@JsonCreator`）。注意：在两个允许类型之间改型（如 `BigDecimal` 改为 `Int`）因 `additionalProperties: true` 不变，构建期无法察觉，但历史记录在重放时会显式报错而非静默丢字段。可改为按 `Any?` 或 `JsonNode` 读取（JSON 与 schema 不变，无需新修订号），或改用普通 `Map<String, V>` 属性让兼容检查比对 `V`（JSON 结构改变：事件需升 `@Revision` + `@Upgrade`，定时命令需另立新命令）；
 - Wow 无法反序列化的类型（如 Kotlin 函数类型，Jackson 会写出 `{}` 但无法构造）；
 - 任意深度的内部类（Kotlin `inner class`、Java 非 `static` 嵌套类）——请改为静态/普通嵌套类。
 
