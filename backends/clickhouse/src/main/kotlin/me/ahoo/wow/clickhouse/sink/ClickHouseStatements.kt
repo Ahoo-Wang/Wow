@@ -31,6 +31,7 @@ import me.ahoo.wow.clickhouse.FinalReads
 import me.ahoo.wow.clickhouse.ObjectLookup
 import me.ahoo.wow.clickhouse.awaitResponse
 import me.ahoo.wow.clickhouse.clickhouse
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.VirtualThreads
 import tools.jackson.databind.node.ObjectNode
 import java.io.OutputStream
@@ -105,6 +106,20 @@ internal interface ClickHouseStatements {
      * `497` on `system.clusters`/`system.macros`, or an unresolvable `{macro}`).
      */
     suspend fun hasLocalShard(cluster: String): Boolean?
+
+    /**
+     * Reads the newest row of [database].[name] (`_state_events` or `_state`) using a two-step read-only probe
+     * (`count()` + `max(commit_time)` so ClickHouse uses `_minmax_count_projection` instead of scanning, then
+     * `WHERE commit_time >= fromUnixTimestamp64Milli(...) ORDER BY commit_time DESC, version DESC LIMIT 1`),
+     * optionally bounded by [maxExecutionTimeSeconds]. Returns `null` when step one reports zero rows; throws
+     * [me.ahoo.wow.spi.StorageUnavailableException] when step one reports rows but step two finds none (for example
+     * across a lagging replica); all ClickHouse errors propagate.
+     */
+    suspend fun newestStateRow(
+        database: String,
+        name: String,
+        maxExecutionTimeSeconds: Int? = null,
+    ): SampledStateRow?
 }
 
 /** Inserts the materialized `JSONEachRow` [body] into [table] deduplicated by [token]. */
@@ -241,6 +256,34 @@ internal class ClientStatements(
     ): Boolean = refs.chunked(STATE_READ_BATCH).all { chunk ->
         val (sql, params) = stateRowsQuery(database, name, chunk)
         ClickHouseJsonRows.each(client, sql, params, STATE_QUERY_SETTINGS, dispatcher, take)
+    }
+
+    override suspend fun newestStateRow(
+        database: String,
+        name: String,
+        maxExecutionTimeSeconds: Int?,
+    ): SampledStateRow? {
+        val settings = ClickHouseSinkRestoreCheck.settingsOf(maxExecutionTimeSeconds)
+        val table = "$database.$name"
+        val maxRows = ClickHouseJsonRows.list(
+            client = client,
+            sql = ClickHouseSinkRestoreCheck.maxCommitTimeSql(database, name),
+            settings = settings,
+            dispatcher = dispatcher,
+        )
+        val maxMs = maxRows.firstOrNull()?.let { ClickHouseSinkRestoreCheck.parseMaxCommitTime(it, table) }
+            ?: return null
+        val rows = ClickHouseJsonRows.list(
+            client = client,
+            sql = ClickHouseSinkRestoreCheck.newestRowAtSql(database, name),
+            parameters = mapOf("maxMs" to maxMs),
+            settings = settings,
+            dispatcher = dispatcher,
+        )
+        val row = rows.firstOrNull() ?: throw StorageUnavailableException(
+            "Restore probe read inconsistent state for $table: max commit_time found without a matching row.",
+        )
+        return ClickHouseSinkRestoreCheck.parseNewestStateRow(row, table)
     }
 
     override suspend fun snapshot(database: String, names: Collection<String>): TableMetadataSnapshot {

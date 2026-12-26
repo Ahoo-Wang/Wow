@@ -31,6 +31,9 @@ import me.ahoo.wow.spi.state.StateEventRecord
 import tools.jackson.databind.node.ObjectNode
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
+import java.time.LocalDateTime
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 
 /** An order aggregate, its state schema and its state events, for the Sink's tests. */
 object SinkFixtures {
@@ -151,6 +154,34 @@ internal class RecordingStatements : ClickHouseStatements {
 
     override suspend fun hasLocalShard(cluster: String): Boolean? = true
 
+    override suspend fun newestStateRow(
+        database: String,
+        name: String,
+        maxExecutionTimeSeconds: Int?,
+    ): SampledStateRow? {
+        val rows = stateTable["$database.$name"]
+        if (rows.isNullOrEmpty()) {
+            return null
+        }
+        return rows.values
+            .map { row ->
+                val commitNode = row.get("commit_time")
+                val commitTime = if (commitNode.isIntegralNumber) {
+                    commitNode.longValue()
+                } else {
+                    LocalDateTime.parse(commitNode.stringValue(), COMMIT_TIME).toInstant(ZoneOffset.UTC).toEpochMilli()
+                }
+                SampledStateRow(
+                    tenantId = row.get("tenant_id").stringValue(),
+                    aggregateId = row.get("aggregate_id").stringValue(),
+                    version = row.get("version").intValue(),
+                    commandId = row.get("command_id").stringValue(),
+                    commitTime = commitTime,
+                )
+            }
+            .maxWith(compareBy<SampledStateRow>({ it.commitTime }, { it.version }))
+    }
+
     /** Seeds a current `_state` row for [stateRows]. */
     fun seedState(database: String, name: String, row: ObjectNode) {
         val key = row.get("tenant_id").stringValue() to row.get("aggregate_id").stringValue()
@@ -261,5 +292,6 @@ internal class RecordingStatements : ClickHouseStatements {
 
     private companion object {
         val VIEW = Regex("^CREATE OR REPLACE VIEW `([^`]+)`\\.`([^`]+)`[\\s\\S]*\\nCOMMENT '([^']*)'$")
+        val COMMIT_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS")
     }
 }

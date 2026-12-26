@@ -107,6 +107,7 @@ class ClickHouseSink internal constructor(
 ) : Sink, StateSink, AccessStamps, PreparableSink {
     private val preparation = Mutex()
     private val validator = ClickHouseSinkValidator(schema, statements, ClickHouseCatalog.ADDITIVE_COLUMNS)
+    private val restoreCheck = ClickHouseSinkRestoreCheck(schema, statements, ddl, sinkCheckpoints, clock)
     private val refusalBackoff = RefusalBackoff()
     private val stampSeq = AtomicLong(0L)
     private val instanceId: String = UUID.randomUUID().toString().replace("-", "").take(INSTANCE_ID_LENGTH)
@@ -164,7 +165,7 @@ class ClickHouseSink internal constructor(
 
     override fun preparationIssues(): Map<String, Any?> = catalogWriter.issues()
 
-    override fun healthIssues(): Map<String, Any?> = validator.healthIssues()
+    override fun healthIssues(): Map<String, Any?> = validator.healthIssues() + restoreCheck.healthIssues()
 
     override suspend fun write(records: List<StateEventRecord>) {
         if (records.isEmpty()) {
@@ -283,6 +284,9 @@ class ClickHouseSink internal constructor(
         throw other
     }
 
+    /** A `_state` table ahead of or diverged from a restored event log (#10329). */
+    override suspend fun startupRefusal(): String? = restoreCheck.refusal()
+
     /**
      * Creates or validates the tables as [ddl] says, before the first write and again once [recheckEvery] has passed
      * since the last time.
@@ -312,18 +316,23 @@ class ClickHouseSink internal constructor(
         }
     }
 
-    private fun uncheckedPrepareDue(): Boolean = !formatChecked || !catalogTried || recheckOnWrite
+    private fun uncheckedPrepareDue(): Boolean =
+        !formatChecked || !catalogTried || recheckOnWrite || restoreCheck.isDue(recheckEvery)
 
     private suspend fun prepareUnchecked() {
         if (uncheckedPrepareDue() || catalogWriter.refreshDue()) {
             preparation.withLock {
                 val force = recheckOnWrite
-                if (!formatChecked || force) {
-                    validator.checkFormats()
-                    formatChecked = true
+                val formatSnapshot = if (!formatChecked || force) {
+                    validator.checkFormats().also { formatChecked = true }
+                } else {
+                    null
+                }
+                if (restoreCheck.isDue(recheckEvery, force = force)) {
+                    requireRestoreAligned(snapshot = formatSnapshot)
                 }
                 if (!catalogTried || force || catalogWriter.refreshDue()) {
-                    val described = catalogWriter.describe()
+                    val described = catalogWriter.describe(snapshot = formatSnapshot)
                     if (described || catalogWriter.issue?.reason == ClickHouseCatalogWriter.UUID_UNREADABLE) {
                         catalogTried = true
                     }
@@ -365,16 +374,58 @@ class ClickHouseSink internal constructor(
         }
     }
 
-    private suspend fun prepareTables(): TableMetadataSnapshot = try {
+    private suspend fun prepareTables(): TableMetadataSnapshot {
         val names = inspectedNames()
-        val initial = statements.snapshot(schema.database, names)
-        validator.checkNotRemoved(processor, sinkCheckpoints, snapshot = initial)
-        if (ddl.creates) {
-            prepareAuto(initial, names)
+        val initial = withRefusalBackoff {
+            statements.snapshot(schema.database, names).also {
+                validator.checkNotRemoved(processor, sinkCheckpoints, snapshot = it)
+            }
+        }
+        return if (ddl.creates) {
+            val eligible = restoreCheck.probeTables.filterTo(LinkedHashSet()) { name ->
+                initial.comment(name) != null &&
+                    validator.foreignProblemOf(schema.expected.first { it.name == name }, initial) == null
+            }
+            if (eligible.isNotEmpty()) {
+                requireRestoreAligned(snapshot = initial, onlyTables = eligible)
+            }
+            val after = withRefusalBackoff { prepareAuto(initial, names) }
+            if (!restoreCheck.isSettled) {
+                requireRestoreAligned(snapshot = after)
+            }
+            after
         } else {
-            validator.validate(validator.lineage(initial), initial)
+            withRefusalBackoff { validator.validate(validator.lineage(initial), initial) }
+            requireRestoreAligned(snapshot = initial)
             initial
         }
+    }
+
+    private suspend fun requireRestoreAligned(
+        snapshot: TableMetadataSnapshot? = null,
+        onlyTables: Set<String>? = null,
+    ) {
+        try {
+            restoreCheck.requireAligned(snapshot = snapshot, onlyTables = onlyTables)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // Missing-object errors check destination removal before rethrowing.
+            failure: Exception,
+        ) {
+            val missingRemoteOrLocal = ClickHouseMissingObjects.isAllRemoteMissingTable(failure) ||
+                (!ClickHouseFailures.isUnavailable(failure) && ClickHouseFailures.isMissingObject(failure))
+            if (missingRemoteOrLocal) {
+                checkedAt = null
+                recheckOnWrite = true
+                validator.checkNotRemoved(processor, sinkCheckpoints, cause = failure, snapshot = snapshot)
+            }
+            throw failure
+        }
+    }
+
+    private suspend inline fun <T> withRefusalBackoff(block: () -> T): T = try {
+        block()
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (unavailable: StorageUnavailableException) {

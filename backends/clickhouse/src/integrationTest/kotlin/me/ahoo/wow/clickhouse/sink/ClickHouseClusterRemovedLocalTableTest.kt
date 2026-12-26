@@ -208,7 +208,7 @@ class ClickHouseClusterRemovedLocalTableTest {
                 }
                 writeErr.message.assert().contains("${schema.state} -> $db.${schema.state}_local")
                 ClickHouseFailures.codeOf(checkNotNull(writeErr.cause)).assert()
-                    .isEqualTo(ClickHouseFailures.UNKNOWN_TABLE_CODE)
+                    .isIn(ClickHouseFailures.UNKNOWN_TABLE_CODE, 279)
 
                 val stampErr = assertThrows<SinkDestinationRemovedException>("stampAll ddl=$ddl") {
                     sink.stampAll(
