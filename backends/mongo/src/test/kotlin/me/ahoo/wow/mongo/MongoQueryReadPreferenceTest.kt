@@ -14,6 +14,7 @@
 package me.ahoo.wow.mongo
 
 import com.mongodb.ReadPreference
+import com.mongodb.TaggableReadPreference
 import com.mongodb.client.MongoClient
 import io.mockk.mockk
 import me.ahoo.test.asserts.assert
@@ -26,6 +27,7 @@ import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import java.util.ServiceLoader
+import java.util.concurrent.TimeUnit
 
 /**
  * A MongoDB store parses `query-read-preference` when it opens (#9797), naming the option key and accepted values on
@@ -49,12 +51,24 @@ class MongoQueryReadPreferenceTest {
         failure.fix.assert().contains("primary", "primaryPreferred", "secondary", "secondaryPreferred", "nearest")
     }
 
+    @Test
+    fun `primary query-read-preference should parse without maxStaleness`() {
+        val store = provider.open(configOf("primary")) as MongoStore
+        try {
+            store.queryReadPreference.assert().isEqualTo(ReadPreference.primary())
+        } finally {
+            store.close()
+        }
+    }
+
     @ParameterizedTest
-    @ValueSource(strings = ["primary", "primaryPreferred", "secondary", "secondaryPreferred", "nearest"])
-    fun `a valid query-read-preference should parse eagerly at open`(value: String) {
+    @ValueSource(strings = ["primaryPreferred", "secondary", "secondaryPreferred", "nearest"])
+    fun `non-primary query-read-preference should bound secondary staleness to 90 seconds`(value: String) {
         val store = provider.open(configOf(value)) as MongoStore
         try {
-            store.queryReadPreference.assert().isEqualTo(ReadPreference.valueOf(value))
+            val preference = store.queryReadPreference as TaggableReadPreference
+            preference.name.assert().isEqualTo(value)
+            preference.getMaxStaleness(TimeUnit.SECONDS).assert().isEqualTo(90L)
         } finally {
             store.close()
         }
