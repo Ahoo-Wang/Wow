@@ -35,6 +35,7 @@ import me.ahoo.wow.tck.log.EventLogSpec
 import me.ahoo.wow.tck.log.HooklessLogSpec
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.opentest4j.TestAbortedException
 
 /**
  * Verifies the [EventLogSpec] access-walk paging case (#9111): compliant logs using their own ascending key orders
@@ -211,5 +212,27 @@ class EventLogAccessPagingTest {
                 spec(mode).`a type's aggregates are paged once each, in the log's order, whatever their tenants`()
             }
         }
+    }
+
+    @Test
+    fun `access-walk TCK cases skip cleanly when an EventLog exposes null accessWalks`() {
+        val noWalks = object : HooklessLogSpec() {
+            override fun createLog(context: String, partitions: Int): EventLog =
+                object : EventLog by FakeWalkLog(partitions, Mode.ID_TENANT) {
+                    override val accessWalks: AccessWalks? get() = null
+                }
+        }
+        val cases = listOf<() -> Unit>(
+            noWalks::`a stamp writes the attributes over its range but the streams stamped later, however often it runs`,
+            noWalks::`of two stamps of one version, the later claim's stays`,
+            noWalks::`a page's stamps are written together, each under its own guard, the later of two that overlap kept`,
+            noWalks::`a type's aggregates are paged once each, in the log's order, whatever their tenants`,
+            noWalks::`an aggregate whose first append conflicted is none of its type's aggregates`,
+            noWalks::`a type the log holds no history of has no walk and claims none, and its first append creates its store`,
+            noWalks::`a log told its node's schema records the walk completed as it creates a type's store, an existing one kept`,
+            noWalks::`a walk is replaced atomically across all fields, once among concurrent first claims`,
+            noWalks::`replace refuses any stale field of the expected walk`,
+        )
+        cases.forEach { run -> assertThrows<TestAbortedException>(run) }
     }
 }

@@ -36,6 +36,7 @@ import me.ahoo.wow.runtime.log.LogGroupRouter
 import me.ahoo.wow.runtime.log.PartitionAppendQueue
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.access.AccessStamp
+import me.ahoo.wow.spi.access.AccessStamps
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.access.AggregatePage
@@ -48,7 +49,10 @@ import me.ahoo.wow.spi.observation.ObservedEvent.MaintenanceSkipped.Work
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Verifies the explicit [EventLog.accessWalks] and [ClaimedLog] contracts in the runtime:
@@ -226,4 +230,148 @@ class AccessClaimedLogTest : AccessWalkingFixtures() {
             activity.failingSince.assert().isNotEqualTo(StoreActivity.NONE)
         }
     }
+
+    @Test
+    fun `AccessWalking handles a missing log without failing on covers or stampCurrent`(): Unit = runBlocking {
+        val backing = InMemoryEventLog()
+        val ref = type.ref("tenant", "d-1")
+        val missing = AccessWalking(
+            "office",
+            LeaseGroup.of("service", "office"),
+            "n-1",
+            listOf(model),
+            Kernel(backing),
+            { null },
+            InMemoryLeaseStore(),
+            options,
+            time = walkTime,
+        )
+        missing.covers(type, LogPosition(0, 1)).assert().isFalse()
+        missing.stampCurrent(model, ref, Cause.CATCH_UP).assert().isNull()
+        missing.stampRetried(ref)
+    }
+
+    @Test
+    fun `stampCurrent and stampRetried resolve epoch across unclaimed, matching, and foreign walks`(): Unit =
+        runBlocking {
+            val backing = InMemoryEventLog()
+            unstamped(backing, listOf("d-1"), "sales")
+            val ref = type.ref("tenant", "d-1")
+            val walkRef = AtomicReference<AccessWalk?>(null)
+            val log = object : WalkLog(backing) {
+                override suspend fun walk(type: AggregateType): AccessWalk? = walkRef.get()
+            }
+            val walking = walkingOf(log)
+            walking.enter(noHeartbeats)
+            val ownSchema = checkNotNull(walking.schemaOf(type))
+            val separateCopy = object : AccessStamps {
+                val stamped = ArrayList<AccessStamp>()
+                override suspend fun stamp(stamp: AccessStamp): Int {
+                    stamped += stamp
+                    return 1
+                }
+            }
+
+            // Unclaimed walk (null): epoch resolves to 0 for both stampCurrent and stampRetried.
+            checkNotNull(walking.stampCurrent(model, ref, Cause.CATCH_UP, epoch = 0)).epoch.assert().isEqualTo(0)
+            walking.stampRetried(ref)
+            walking.stampRetried(ref, copy = separateCopy)
+            separateCopy.stamped.last().epoch.assert().isEqualTo(0)
+
+            // Matching-schema walk: epoch resolves to the claimed walk's epoch.
+            val matching = AccessWalk(ownSchema, epoch = 2, heads = mapOf(0 to 1L), completed = false)
+            walkRef.set(matching)
+            checkNotNull(walking.stampCurrent(model, ref, Cause.CATCH_UP, epoch = 0)).epoch.assert().isEqualTo(2)
+            walking.stampRetried(ref, copy = separateCopy)
+            separateCopy.stamped.last().epoch.assert().isEqualTo(2)
+
+            // Foreign-schema walk: epoch falls back to 0 rather than adopting the foreign epoch.
+            walkRef.set(AccessWalk("foreign", epoch = 7, heads = mapOf(0 to 1L), completed = false))
+            checkNotNull(walking.stampCurrent(model, ref, Cause.CATCH_UP, epoch = 0)).epoch.assert().isEqualTo(0)
+            walking.stampRetried(ref, copy = separateCopy)
+            separateCopy.stamped.last().epoch.assert().isEqualTo(0)
+
+            // Explicit positive epoch takes precedence over walk lookup (stale epoch 1 fails against walk epoch 2).
+            walkRef.set(matching)
+            assertThrows<StorageUnavailableException> {
+                walking.stampCurrent(model, ref, Cause.CATCH_UP, epoch = 1)
+            }
+            checkNotNull(walking.stampCurrent(model, ref, Cause.CATCH_UP, epoch = 2)).epoch.assert().isEqualTo(2)
+        }
+
+    @Test
+    fun `walk aborts without completing when walk disappears or epoch moves inside afterClaim`(): Unit = runBlocking {
+        for (mode in listOf("null", "moved")) {
+            val backing = InMemoryEventLog()
+            unstamped(backing, listOf("d-1"), "sales")
+            val overrideWalk = AtomicReference<AccessWalk?>(null)
+            val intercept = AtomicBoolean(false)
+            val log = object : WalkLog(backing) {
+                override suspend fun <T> afterClaim(type: AggregateType, block: suspend (ClaimedLog) -> T): T =
+                    delegateWalks.afterClaim(type) { inner ->
+                        val active = if (intercept.get()) overrideWalk.get() else inner.walk
+                        block(
+                            object : ClaimedLog by inner {
+                                override val walk: AccessWalk? get() = active
+                            },
+                        )
+                    }
+            }
+            val walking = walkingOf(log)
+            walking.enter(noHeartbeats)
+            val ownSchema = checkNotNull(walking.schemaOf(type))
+            val initial = AccessWalk(ownSchema, epoch = 1, heads = mapOf(0 to 1L), completed = false)
+            backing.accessWalks.replace(type, null, initial).assert().isTrue()
+            overrideWalk.set(if (mode == "null") null else initial.copy(epoch = 2))
+            intercept.set(true)
+
+            walking.maintain().assert().isFalse()
+            backing.accessWalks.walk(type)!!.completed.assert().isFalse()
+        }
+    }
+
+    @Test
+    fun `walk aborts without completing when claim epoch moves during restampMoved`(): Unit = runBlocking {
+        val backing = InMemoryEventLog()
+        unstamped(backing, listOf("d-1"), "sales")
+        val ref = type.ref("tenant", "d-1")
+        val bumped = AtomicBoolean(false)
+        val log = object : WalkLog(backing) {
+            override suspend fun stamp(stamp: AccessStamp): Int {
+                val written = super.stamp(stamp)
+                if (bumped.compareAndSet(false, true)) {
+                    Kernel(backing).execute(model, Command("c-2", "r-2", ref, Move("legal"), scope = Scope("alice")))
+                    val cur = checkNotNull(backing.accessWalks.walk(type))
+                    backing.accessWalks.replace(type, cur, cur.copy(epoch = cur.epoch + 1)).assert().isTrue()
+                }
+                return written
+            }
+        }
+        val walking = walkingOf(log)
+        walking.enter(noHeartbeats)
+
+        walking.maintain().assert().isFalse()
+        backing.accessWalks.walk(type)!!.completed.assert().isFalse()
+        history(backing, "d-1").first().assert().isEqualTo(access("sales"))
+    }
+
+    @Test
+    fun `stampCurrent aborts with StorageUnavailableException when model membership lapses during replay`(): Unit =
+        runBlocking {
+            val backing = InMemoryEventLog()
+            unstamped(backing, listOf("d-1"), "sales")
+            val ref = type.ref("tenant", "d-1")
+            val log = object : WalkLog(backing) {
+                override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> = flow {
+                    backing.read(ref, fromVersion, toVersion).collect { emit(it) }
+                    walkTime += options.leaseTtl + 1.seconds
+                }
+            }
+            val walking = walkingOf(log)
+            walking.enter(noHeartbeats)
+
+            assertThrows<StorageUnavailableException> {
+                walking.stampCurrent(model, ref, Cause.CATCH_UP, epoch = 0)
+            }
+        }
 }

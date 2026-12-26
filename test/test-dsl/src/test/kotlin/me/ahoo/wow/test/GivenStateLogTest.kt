@@ -53,4 +53,9 @@ class GivenStateLogTest {
         log.findByRequestId(ref, "r-5").assert().isEqualTo(RequestLookup.Voided)
         log.append(stream(4, "r-5"), null).assert().isEqualTo(AppendOutcome.Voided)
     }
+
+    @Test
+    fun `accessWalks stays null so shifted-version logs never expose delegate access walks`() {
+        log.accessWalks.assert().isNull()
+    }
 }
