@@ -13,6 +13,11 @@
 
 package me.ahoo.wow.runtime.node
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.result.ErrorInfo
@@ -26,6 +31,8 @@ import me.ahoo.wow.spi.StorageUnavailableException
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.time.Instant
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * A manual run's answer: due-slot tick dispatch, mixed sharded runs (#9026, #8995), and runs where some instances were
@@ -193,16 +200,19 @@ class ManualJobOutcomesTest {
     }
 
     @Test
-    fun `a store that is out is thrown after instances held or disabled alone, and told once one has run`() {
+    fun `a store that is out is thrown after instances held or disabled alone, and told once one has run`() = runBlocking {
         val job = ScheduleJob("pair", ScheduleRule.Cron("0 0 6 * * *"), JobScope.SHARDED)
         val targets = List(3) { ScheduleJobModel.refOf("shop", "pair~$it") to it }
 
         // The job's three instances, the store out at the one after [before].
-        fun run(before: List<InstanceOutcome>) = runInstances(job, targets, RuntimeFailures.DEFAULT) { _, partition ->
-            before.getOrNull(partition!!) ?: throw StorageUnavailableException("The log is unavailable.")
-        }
+        suspend fun run(before: List<InstanceOutcome>) =
+            runInstances(job, targets, RuntimeFailures.DEFAULT) { _, partition ->
+                before.getOrNull(partition!!) ?: throw StorageUnavailableException("The log is unavailable.")
+            }
         listOf(emptyList(), listOf(held), listOf(disabled), listOf(held, disabled)).forEach { before ->
-            assertThrows<StorageUnavailableException>("${before.map { it.status }}") { run(before) }
+            assertThrows<StorageUnavailableException>("${before.map { it.status }}") {
+                runBlocking { run(before) }
+            }
         }
         listOf(TriggerStatus.NO_WORK, TriggerStatus.EXECUTED, TriggerStatus.DISPATCHED, TriggerStatus.FAILED).forEach {
             val runs = run(listOf(held, InstanceOutcome(it)))
@@ -210,6 +220,48 @@ class ManualJobOutcomesTest {
             runs.unavailable.assert().describedAs("$it").isNotNull()
         }
     }
+
+    @Test
+    fun `ownOutcome captures local timeouts and non-fatal Errors while rethrowing fatals and caller cancellation (#10514)`() =
+        runBlocking {
+            val job = ScheduleJob("pair", ScheduleRule.Cron("0 0 6 * * *"), JobScope.SHARDED)
+            val targets = List(3) { ScheduleJobModel.refOf("shop", "pair~$it") to it }
+            val ran = TriggeredCommand("c0", "shop.stock.ReceiveStock", REF, CommandOutcomeStatus.COMMITTED)
+
+            val runs = runInstances(job, targets, RuntimeFailures.DEFAULT) { _, partition ->
+                when (partition) {
+                    0 -> InstanceOutcome(TriggerStatus.EXECUTED, listOf(ran))
+                    1 -> withTimeout(10.milliseconds) {
+                        delay(5.seconds)
+                        InstanceOutcome(TriggerStatus.NO_WORK)
+                    }
+
+                    else -> throw NotImplementedError("unimplemented shard")
+                }
+            }
+            runs.outcomes.map { it.status }.assert().containsExactly(
+                TriggerStatus.EXECUTED,
+                TriggerStatus.FAILED,
+                TriggerStatus.FAILED,
+            )
+            runs.outcomes[1].reason.assert().contains(TimeoutCancellationException::class.java.name)
+            runs.outcomes[2].reason.assert().contains(NotImplementedError::class.java.name)
+
+            assertThrows<OutOfMemoryError> {
+                runBlocking {
+                    ownOutcome(job, JOB_REF, RuntimeFailures.DEFAULT) { throw OutOfMemoryError("fatal") }
+                }
+            }
+            assertThrows<CancellationException> {
+                runBlocking {
+                    ownOutcome(job, JOB_REF, RuntimeFailures.DEFAULT) {
+                        coroutineContext[kotlinx.coroutines.Job]!!.cancel()
+                        throw CancellationException("caller cancelled")
+                    }
+                }
+            }
+            Unit
+        }
 
     private companion object {
         const val HELD = "were not run, held by another run or an earlier tick, which may be doing their work and " +

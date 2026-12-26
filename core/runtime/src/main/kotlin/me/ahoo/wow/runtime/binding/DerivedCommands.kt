@@ -51,6 +51,7 @@ import me.ahoo.wow.runtime.wait.Settlement
 import me.ahoo.wow.runtime.wait.WaitCoordinator
 import me.ahoo.wow.runtime.wait.busyOf
 import me.ahoo.wow.runtime.wait.toError
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.wait.WaitContext
 
@@ -172,7 +173,11 @@ internal class DerivedCommands(
 
     /**
      * Executes [commands] for a manual ops trigger, recording every command's full outcome (including technical
-     * failures instead of throwing) so the caller receives a complete report of every derived command.
+     * failures, non-fatal [Error]s, and local cancellations instead of throwing) so the caller receives a complete
+     * report of every derived command. Fatal JVM errors ([Fatals.isFatal]) and the caller's own cancellation still
+     * propagate. Remote commands that fail before any broker send (missing transport, unknown command contract, or an
+     * aggregate type of this context not hosted here) report [FrameworkCodes.COMMAND_FAILED]; unacknowledged broker
+     * sends report [FrameworkCodes.COMMAND_UNKNOWN] since the message may have been written (#10562).
      */
     suspend fun executeDetailed(
         commands: List<Command<*>>,
@@ -184,33 +189,7 @@ internal class DerivedCommands(
         val results = arrayOfNulls<DetailedOutcome>(derived.size)
         coroutineScope {
             if (remote.isNotEmpty()) {
-                launch {
-                    val remoteCommands = remote.map { derived[it] }
-                    val failure = runCatching { send(remoteCommands, acting, null, replyTo) }.exceptionOrNull()
-                    remote.forEach { index ->
-                        val command = derived[index]
-                        val type = sender?.let { runCatching { it.typeOf(command) }.getOrNull() }
-                            ?: "${command.ref.type}.${command.body.javaClass.simpleName}"
-                        results[index] = if (failure == null) {
-                            DetailedOutcome(
-                                TriggeredCommand(command.id, type, command.ref, CommandOutcomeStatus.SENT),
-                            )
-                        } else {
-                            DetailedOutcome(
-                                TriggeredCommand(
-                                    command.id,
-                                    type,
-                                    command.ref,
-                                    CommandOutcomeStatus.FAILED,
-                                    error = ErrorInfo(
-                                        FrameworkCodes.COMMAND_FAILED,
-                                        failure.message ?: "Failed to send cross-context command.",
-                                    ),
-                                ),
-                            )
-                        }
-                    }
-                }
+                launch { sendRemoteDetailed(derived, remote, acting, replyTo, results) }
             }
             inTurn(derived, local, acting) { results[it] = executeHereDetailed(derived[it], acting) }
         }
@@ -221,6 +200,99 @@ internal class DerivedCommands(
             committed = settled.mapNotNull { it.committed },
         )
     }
+
+    private suspend fun sendRemoteDetailed(
+        derived: List<Command<*>>,
+        remote: List<Int>,
+        acting: String,
+        replyTo: (Command<*>) -> ReplyTo?,
+        results: Array<DetailedOutcome?>,
+    ) {
+        val toSend = ArrayList<Triple<Int, Command<*>, String>>(remote.size)
+        for (index in remote) {
+            val command = derived[index]
+            val prepared = prepareRemote(command)
+            if (prepared.failure != null) {
+                results[index] = prepared.failure
+            } else {
+                toSend += Triple(index, command, checkNotNull(prepared.type))
+            }
+        }
+        if (toSend.isEmpty()) return
+        val transport = checkNotNull(sender)
+        toSend.groupBy { (_, command, _) -> command.ref.type.context }.values.forEach { batch ->
+            sendRemoteBatch(transport, batch, acting, replyTo, results)
+        }
+    }
+
+    private fun prepareRemote(command: Command<*>): PreparedRemote {
+        val fallbackType = "${command.ref.type}.${command.body.javaClass.simpleName}"
+        if (command.ref.type.context in contexts) {
+            val message =
+                "A saga derived ${command.id} for ${command.ref}, an aggregate type its context does not have."
+            return PreparedRemote(
+                failure = failed(command, fallbackType, command.ref, ErrorInfo(FrameworkCodes.COMMAND_FAILED, message)),
+            )
+        }
+        val transport = sender
+        if (transport == null) {
+            val message = "A saga derived ${command.id} for ${command.ref}, of the context " +
+                "${command.ref.type.context}: a command across contexts goes through the command topic, " +
+                "and this node has no command transport."
+            return PreparedRemote(
+                failure = failed(command, fallbackType, command.ref, ErrorInfo(FrameworkCodes.COMMAND_FAILED, message)),
+            )
+        }
+        val type = try {
+            transport.typeOf(command)
+        } catch (failure: IllegalStateException) {
+            return PreparedRemote(
+                failure = failed(
+                    command,
+                    fallbackType,
+                    command.ref,
+                    ErrorInfo(FrameworkCodes.COMMAND_FAILED, checkNotNull(failure.message)),
+                ),
+            )
+        }
+        return PreparedRemote(type = type)
+    }
+
+    // Broker send errors report COMMAND_UNKNOWN because writes may have landed.
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun sendRemoteBatch(
+        transport: CommandSender,
+        batch: List<Triple<Int, Command<*>, String>>,
+        acting: String,
+        replyTo: (Command<*>) -> ReplyTo?,
+        results: Array<DetailedOutcome?>,
+    ) {
+        val acknowledged = try {
+            transport.sendAll(batch.map { (_, command, _) -> command to replyTo(command) }, null, acting)
+            true
+        } catch (thrown: Throwable) {
+            if (Fatals.isFatal(thrown)) throw thrown
+            currentCoroutineContext().ensureActive()
+            false
+        }
+        batch.forEach { (index, command, type) ->
+            results[index] = if (acknowledged) {
+                DetailedOutcome(TriggeredCommand(command.id, type, command.ref, CommandOutcomeStatus.SENT))
+            } else {
+                failed(
+                    command,
+                    type,
+                    command.ref,
+                    ErrorInfo(
+                        FrameworkCodes.COMMAND_UNKNOWN,
+                        "The command topic did not acknowledge the command; whether it was written is unknown.",
+                    ),
+                )
+            }
+        }
+    }
+
+    private class PreparedRemote(val type: String? = null, val failure: DetailedOutcome? = null)
 
     /**
      * Launches [execute] for each of [local], the indices of the commands of [derived] to the context's own aggregates:
@@ -241,10 +313,17 @@ internal class DerivedCommands(
     @Suppress("TooGenericExceptionCaught") // Whatever its admission failed with, the report lists the command.
     private suspend fun executeHereDetailed(derived: Command<*>, acting: String): DetailedOutcome {
         val model = models.getValue(derived.ref.type)
-        val commandType = model.commandType(derived.body.javaClass).name
+        val commandType = try {
+            model.commandType(derived.body.javaClass).name
+        } catch (failure: IllegalArgumentException) {
+            val fallbackType = "${derived.ref.type}.${derived.body.javaClass.simpleName}"
+            val error = ErrorInfo(FrameworkCodes.COMMAND_FAILED, checkNotNull(failure.message))
+            return failed(derived, fallbackType, derived.ref, error)
+        }
         val (command, settlement) = try {
             admitAndForward(model, derived, acting, wait = null)
-        } catch (failure: Exception) {
+        } catch (failure: Throwable) {
+            if (Fatals.isFatal(failure)) throw failure
             currentCoroutineContext().ensureActive()
             logger.warn(failure) { "Derived command ${derived.id} on ${derived.ref} was neither admitted nor refused." }
             return failed(derived, commandType, derived.ref, notAdmitted(derived, failure))
@@ -296,7 +375,7 @@ internal class DerivedCommands(
      * request's lookup), or something that threw, named by its class alone, since its message may carry values (#6796).
      * An earlier execution may have committed it, so it is unknown, not one that committed nothing.
      */
-    private fun notAdmitted(derived: Command<*>, failure: Exception): ErrorInfo =
+    private fun notAdmitted(derived: Command<*>, failure: Throwable): ErrorInfo =
         if (failure is StorageUnavailableException) {
             ErrorInfo(FrameworkCodes.STORAGE_UNAVAILABLE, failure.message ?: "A store is unavailable.")
         } else {

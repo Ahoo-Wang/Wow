@@ -14,8 +14,9 @@
 package me.ahoo.wow.runtime.node
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Scope
@@ -234,13 +235,14 @@ class ScheduleOps internal constructor(
         } catch (lost: ManualClaimLostException) {
             logger.warn { "Manual due-slot tick of job '${job.name}' on $instanceRef lost the claim of ${lost.timerId}." }
             InstanceOutcome(TriggerStatus.FAILED, reason = ManualRunReasons.lostTick(job, instanceRef))
-        } catch (cancelled: CancellationException) {
-            putBackReason = classification.reasonOf(cancelled)
-            throw cancelled
-        } catch (failure: Exception) {
-            logger.warn(failure) { "Manual due-slot tick of job '${job.name}' on $instanceRef failed." }
+        } catch (failure: Throwable) {
+            if (Fatals.isFatal(failure)) {
+                throw failure
+            }
             val reason = classification.reasonOf(failure)
             putBackReason = reason
+            currentCoroutineContext().ensureActive()
+            logger.warn(failure) { "Manual due-slot tick of job '${job.name}' on $instanceRef failed." }
             InstanceOutcome(TriggerStatus.FAILED, reason = reason)
         } finally {
             val failed = putBackReason
@@ -327,7 +329,7 @@ class ScheduleOps internal constructor(
         val runs = HandlerRuns(bindings.size)
         var held = true
         var ran = false
-        fun failedBy(failure: Exception): InstanceOutcome {
+        fun failedBy(failure: Throwable): InstanceOutcome {
             logger.warn(failure) { "Manual run of job '${job.name}' on $instanceRef failed." }
             val reason = classification.reasonOf(failure)
             return InstanceOutcome(TriggerStatus.FAILED, runs.commands(), runs.filteredOut(), reason)
@@ -347,11 +349,13 @@ class ScheduleOps internal constructor(
             logger.warn { "Manual run of job '${job.name}' on $instanceRef lost the claim of ${lost.timerId}." }
             val reason = ManualRunReasons.lost(job, instanceRef)
             InstanceOutcome(TriggerStatus.FAILED, runs.commands(), runs.filteredOut(), reason)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
         } catch (unavailable: StorageUnavailableException) {
             if (ran) failedBy(unavailable) else throw unavailable // Before the handlers: the instance has not run.
-        } catch (failure: Exception) {
+        } catch (failure: Throwable) {
+            if (Fatals.isFatal(failure)) {
+                throw failure
+            }
+            currentCoroutineContext().ensureActive()
             failedBy(failure)
         } finally {
             held = runner.release(claim, advance = false)
@@ -371,8 +375,9 @@ class ScheduleOps internal constructor(
     }
 
     /**
-     * One handler's run of [tick]: a failure of its own is its outcome, and does not stop the job's other handlers. A
-     * claim found lost cancels it ([me.ahoo.wow.runtime.timer.ManualJobClaims.withClaim]), and the whole run with it.
+     * One handler's run of [tick]: a failure of its own — including a non-fatal [Error] or its own timeout — is its
+     * outcome, and does not stop the job's other handlers (#10514). A fatal JVM error ([Fatals.isFatal]), the caller's
+     * own cancellation, and a claim found lost ([me.ahoo.wow.runtime.timer.ManualJobClaims.withClaim]) still pass.
      */
     @Suppress("TooGenericExceptionCaught")
     private suspend fun runHandler(
@@ -382,9 +387,11 @@ class ScheduleOps internal constructor(
         scope: RunScope,
     ): InstanceOutcome = try {
         executeSyntheticTick(context, binding, tick, scope)
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (failure: Exception) {
+    } catch (failure: Throwable) {
+        if (Fatals.isFatal(failure)) {
+            throw failure
+        }
+        currentCoroutineContext().ensureActive()
         logger.warn(failure) { "Manual run of handler '${binding.name}' on ${tick.ref} failed." }
         InstanceOutcome(TriggerStatus.FAILED, reason = classification.reasonOf(failure))
     }
@@ -514,7 +521,7 @@ class ScheduleOps internal constructor(
         )
     }
 
-    @Suppress("LongParameterList")
+    @Suppress("LongParameterList", "TooGenericExceptionCaught")
     private suspend fun dispatchDerivedCommands(
         context: ContextNode,
         binding: ProcessorBinding<*>,
@@ -530,17 +537,30 @@ class ScheduleOps internal constructor(
             effectiveTenant,
             SubscriptionBindings.replyTo(binding, context.context, executionId),
         )
-        executed.committed.forEach { committed ->
-            receipts.committed(
-                committed.toReceipt(executionId),
-                committed.command.body.javaClass,
-                wait = null,
-            )
-        }
-        executed.rejected.forEach { rejected ->
-            receipts.rejected(
-                rejected.toReceipt(executionId),
-                rejected.command.body.javaClass,
+        try {
+            executed.committed.forEach { committed ->
+                receipts.committed(
+                    committed.toReceipt(executionId),
+                    committed.command.body.javaClass,
+                    wait = null,
+                )
+            }
+            executed.rejected.forEach { rejected ->
+                receipts.rejected(
+                    rejected.toReceipt(executionId),
+                    rejected.command.body.javaClass,
+                )
+            }
+        } catch (failure: Throwable) {
+            if (Fatals.isFatal(failure)) {
+                throw failure
+            }
+            currentCoroutineContext().ensureActive()
+            return InstanceOutcome(
+                status = TriggerStatus.FAILED,
+                commands = executed.commands,
+                filteredOut = filtered,
+                reason = classification.reasonOf(failure),
             )
         }
         val firstFailure = executed.commands.firstOrNull { it.status == CommandOutcomeStatus.FAILED }
