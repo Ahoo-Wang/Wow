@@ -15,26 +15,19 @@ package me.ahoo.wow.elasticsearch.query
 
 import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
 import co.elastic.clients.elasticsearch._types.Conflicts
+import co.elastic.clients.elasticsearch._types.ElasticsearchException
 import co.elastic.clients.elasticsearch._types.SlicesCalculation
 import co.elastic.clients.elasticsearch._types.mapping.Property
 import co.elastic.clients.elasticsearch.indices.PutMappingRequest
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.Job
-import me.ahoo.wow.api.query.QueryValueKind
+import me.ahoo.wow.elasticsearch.ElasticsearchFailures
 import me.ahoo.wow.elasticsearch.ElasticsearchIndices
 import me.ahoo.wow.elasticsearch.awaitElasticsearch
 import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotIndex
 import me.ahoo.wow.query.schema.LogicalQuerySchema
-import me.ahoo.wow.query.schema.QueryPathSegment
-import me.ahoo.wow.query.schema.QueryPathTemplate
 import me.ahoo.wow.query.schema.QueryValueSchema
-import me.ahoo.wow.query.schema.QueryValueType
-import me.ahoo.wow.query.schema.Temporal
-import me.ahoo.wow.query.schema.alternativesOrSelf
-import me.ahoo.wow.query.schema.isFreeObject
 import me.ahoo.wow.spi.json.WowJson
-import me.ahoo.wow.spi.json.query.EventFields
-import me.ahoo.wow.spi.json.query.EventStreamFields
 import tools.jackson.databind.node.JsonNodeFactory
 import tools.jackson.databind.node.ObjectNode
 import java.io.StringReader
@@ -42,9 +35,9 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.TimeSource
 
 /**
- * The mapping of the fields of a payload whose index does not map it dynamically (a snapshot's `state`, an event's
- * `body`), from the payload's logical schema, the Manifest's: Elasticsearch indexes a field only once its index maps
- * it, so these are its query indexes. The access attributes, which the index maps dynamically as it meets their
+ * The mapping of the fields of the payloads whose index does not map them dynamically (a snapshot's `state`, an
+ * event's `body`), from the payload's logical schema, the Manifest's: Elasticsearch indexes a field only once its index
+ * maps it, so these are its query indexes. The access attributes, which the index maps dynamically as it meets their
  * values, are mapped so too, up front ([ElasticsearchPayload.Access]).
  *
  * Each value maps by its logical type: a string to a `keyword` (capped at [ElasticsearchSnapshotIndex.KEYWORD_LIMIT]),
@@ -55,10 +48,17 @@ import kotlin.time.TimeSource
  * `flattened` field, an array to its items' mapping. A value of several types, or of none known, is not mapped: it
  * stays in `_source`, unindexed.
  *
- * [manage] adds the fields an index lacks and reports those it maps otherwise (a field's type cannot change), and adds
- * the `text` field to a string the index maps as a `keyword` once its schema marks it; once it added some, it indexes
- * the documents written before them again ([rewrite]), so they are found by the new fields too. A field the index maps
- * already is otherwise left as it is: a `text` field whose marker was removed stays, and is no longer searched.
+ * What an index lacks and what it maps otherwise is one plan of its mapping as read ([ElasticsearchIndexStatePlanner]),
+ * which the load of a schema ([load]), its management and its inspection ([manage]) share. Mapping puts the plan in one
+ * request and plans again on the mapping read back, so what is answered, and remembered, is what the index holds,
+ * never what was asked of it: an index that maps a field otherwise (a field's kind cannot change) is never remembered
+ * as settled (#10756), and is logged once with the remedy. A plan the index has no room for is refused before anything
+ * is written ([ElasticsearchFieldBudget], #10757).
+ *
+ * [manage] also adds the `text` field to a string the index maps as a `keyword` once its schema marks it; once it added
+ * some, it indexes the documents written before them again ([rewrite]), so they are found by the new fields too. A
+ * field the index maps already is otherwise left as it is: a `text` field whose marker was removed stays, and is no
+ * longer searched.
  *
  * The rewrite reads the index as last refreshed, so the index is refreshed first, and until its task has ended clean
  * the index owes it: [follow], which each query of the index calls, runs it again when it did not end so
@@ -70,8 +70,8 @@ import kotlin.time.TimeSource
 internal class ElasticsearchStateMappings(
     private val client: ElasticsearchAsyncClient,
     private val mappingResolver: ElasticsearchIndexMappingResolver,
-    /** Where the payload lies in each document. */
-    private val payload: ElasticsearchPayload,
+    /** Where each payload lies in a document: one index's payloads are mapped together, in one request. */
+    vararg payloads: ElasticsearchPayload,
     /** How many documents a second [rewrite] indexes again, `-1` for no limit. */
     private val rewriteRate: Int = DEFAULT_REWRITE_RATE,
     /** Times the looks at a rewrite's task ([ElasticsearchRewrites]); a test passes one it moves. */
@@ -79,11 +79,22 @@ internal class ElasticsearchStateMappings(
     /** Page size of the paged fallback rewrite ([ElasticsearchPagedRewrite]); tests may lower it to force paging. */
     rewritePageSize: Int = ElasticsearchPagedRewrite.DEFAULT_PAGE_SIZE,
 ) {
-    /** The logical schemas each index was found to map already, so a load maps nothing twice. */
-    private val managed = ConcurrentHashMap<String, LogicalQuerySchema>()
+    private val payloads: List<ElasticsearchPayload> = payloads.toList()
+
+    /** Below which paths a field newly mapped owes a rewrite of the earlier documents. */
+    private val rewritten: List<String> = this.payloads.filter { it.rewrites }.map { "${it.path}." }
+
+    /** The plan each index was read to hold whole, so a load maps nothing twice; no other plan is remembered. */
+    private val managed = ConcurrentHashMap<String, IndexStatePlan>()
 
     /** The indices [warnUnmappedAccess] warned of, each once. */
     private val warned = ConcurrentHashMap.newKeySet<String>()
+
+    /** What each index was last logged to map otherwise ([reportInvalid]). */
+    private val reported = ConcurrentHashMap<String, Set<InvalidField>>()
+
+    /** The budget each index was last logged to have no room for ([refusal]). */
+    private val refused = ConcurrentHashMap<String, FieldBudget>()
 
     private val pagedRewrite = ElasticsearchPagedRewrite(
         client = client,
@@ -104,49 +115,130 @@ internal class ElasticsearchStateMappings(
 
     /**
      * Maps the payload fields of [schema] that [index] lacks, when [create] (`auto`), else only reports them
-     * (`validate`): the fields it created, and those it found missing or mapped otherwise. When [create] and the
-     * index's mapping `_meta` persists an unfinished rewrite ([ElasticsearchIndices.META_REWRITE]), it is resumed even
-     * if no new fields are created (#8958).
+     * (`validate`): the fields it created, and those the index still lacks or maps otherwise, as read back. When
+     * [create] and the index's mapping `_meta` persists an unfinished rewrite ([ElasticsearchIndices.META_REWRITE]),
+     * it is resumed even if no new fields are created (#8958). Fails with an [IllegalStateException] that says how to
+     * raise the index's field limit when the fields do not fit it (#10757).
      */
     suspend fun manage(index: String, schema: LogicalQuerySchema, create: Boolean = true): ElasticsearchMappingReport {
-        if (managed[index] === schema) return ElasticsearchMappingReport()
-        val payloadValue = payload.value(schema) ?: return ElasticsearchMappingReport()
-        val existing = mappingResolver.refresh(index)
-        if (existing.provisional) return ElasticsearchMappingReport()
-        val plan = Plan(existing, payload.mergesVariants, payload.keywordLimit)
-        val properties = plan.properties(payload.path, payloadValue, ignoreFreeRoot = payload.mergesVariants)
-        val persistedOwed = if (payload.rewrites) existing.owedRewrites else emptyList()
-        if (plan.created.isEmpty() || !create) {
-            return reportExisting(index, schema, plan, create, persistedOwed)
-        }
-        val mapping = payload.mapping(properties)
-        val owedFields = if (payload.rewrites) (persistedOwed + plan.created).distinct() else plan.created.toList()
-        val put: suspend () -> Boolean = if (payload.rewrites) {
-            { putMappingWithRewrites(index, mapping, plan.created) }
-        } else {
-            { putMapping(index, mapping) }
-        }
-        // The rewrite is owed before the mapping is put: a mapping applied whose call failed owes it too.
-        if (payload.rewrites) rewrites.owe(index, owedFields, put) else put()
-        managed[index] = schema
-        return ElasticsearchMappingReport(created = plan.created, invalid = plan.invalid)
+        val settled = settle(index, schema, create) ?: return ElasticsearchMappingReport()
+        val plan = settled.plan
+        if (plan.stored.provisional) return ElasticsearchMappingReport()
+        // A field another node mapped otherwise meanwhile was lacking, and was not created: it is invalid.
+        val absent = (plan.missing + plan.invalidPaths).toSet()
+        return ElasticsearchMappingReport(
+            created = settled.lacking.filterNot { it in absent },
+            missing = plan.missing,
+            invalid = plan.invalidPaths,
+        )
     }
 
-    private suspend fun reportExisting(
+    /**
+     * The mapping of [index] a load of [schema] binds its fields to, once [manage]d the same way: the very mapping its
+     * plan judged. Null when [schema] holds none of the payloads: nothing was read.
+     */
+    suspend fun load(index: String, schema: LogicalQuerySchema, create: Boolean): ElasticsearchIndexMapping? =
+        settle(index, schema, create)?.plan?.stored
+
+    /** The plan [index] is left with, once what it lacked is mapped when [create]; null when [schema] maps nothing. */
+    private suspend fun settle(index: String, schema: LogicalQuerySchema, create: Boolean): Settled? {
+        managed[index]?.takeIf { it.schema === schema }?.let { return Settled(emptyList(), it) }
+        if (payloads.all { it.value(schema) == null }) return null
+        val first = read(index, schema)
+        // An index that does not exist yet lacks nothing: it is created, then mapped by a later load.
+        if (first.stored.provisional) return Settled(emptyList(), first)
+        val last = when {
+            !create -> first
+            first.missing.isEmpty() -> first.also { rewrites.resume(index, it.owed) }
+            else -> map(index, first)
+        }
+        if (create) refused.remove(index)
+        // Without [create] an owed rewrite was not resumed: a later call that may resume it must find it.
+        if (last.ready && (create || last.owed.isEmpty())) managed[index] = last
+        return Settled(first.missing, last)
+    }
+
+    /** The plan of [schema] on [index]'s mapping, read from the cluster now. */
+    private suspend fun read(index: String, schema: LogicalQuerySchema): IndexStatePlan =
+        ElasticsearchIndexStatePlanner.plan(schema, mappingResolver.refresh(index), payloads)
+            .also { reportInvalid(index, it.invalid) }
+
+    /**
+     * Maps what [first] found missing on [index], and answers the plan of the mapping read back. A request that is
+     * refused because another node mapped one of its fields otherwise meanwhile maps none of them, so it is planned
+     * again on the mapping as it is now, at most [MAX_REPLANS] times: that field is then invalid, and the others are
+     * mapped. A refusal the mapping read back does not explain is thrown.
+     */
+    private suspend fun map(index: String, first: IndexStatePlan): IndexStatePlan {
+        var plan = first
+        var replans = 0
+        while (true) {
+            requireRoom(index, plan.budget)
+            val failure = put(index, plan)
+            val next = read(index, plan.schema)
+            if (failure == null || next.stored.provisional || next.missing.isEmpty()) return next
+            if (ElasticsearchFailures.isFieldLimit(failure)) throw refusal(index, next.budget, failure)
+            if (replans++ == MAX_REPLANS || next.mapping == plan.mapping) throw failure
+            plan = next
+        }
+    }
+
+    /** Before the request, and before any rewrite is recorded as owed: a refused plan leaves nothing behind. */
+    private fun requireRoom(index: String, budget: FieldBudget) {
+        if (budget.exceeded) throw refusal(index, budget)
+    }
+
+    /** Puts [plan]'s mapping on [index]: null once put, or Elasticsearch's refusal of the request as it stands. */
+    private suspend fun put(index: String, plan: IndexStatePlan): ElasticsearchException? = try {
+        val mapping = checkNotNull(plan.mapping) { "The plan of [$index] maps nothing." }
+        if (plan.rewriting.isEmpty()) {
+            rewrites.resume(index, plan.owed)
+            putMapping(index, mapping)
+        } else {
+            // The rewrite is owed before the mapping is put: a mapping applied whose call failed owes it too.
+            rewrites.owe(index, plan.owed) { putMappingWithRewrites(index, mapping, plan.rewriting) }
+        }
+        null
+    } catch (failure: ElasticsearchException) {
+        if (!ElasticsearchFailures.hasStatus(failure, ElasticsearchFailures.BAD_REQUEST)) throw failure
+        failure
+    }
+
+    /**
+     * The refusal of fields [index] has no room for, logged once for each [budget] so the operator sees how to raise
+     * the limit. Thrown as an [IllegalStateException] so startup surfaces the remedy directly while query schema loads
+     * ([me.ahoo.wow.elasticsearch.query.schema.ElasticsearchQuerySchemaAdapter]) wrap it in a client-safe
+     * `QuerySchemaUnavailableException` that keeps cluster paths and settings out of HTTP responses.
+     */
+    private fun refusal(
         index: String,
-        schema: LogicalQuerySchema,
-        plan: Plan,
-        create: Boolean,
-        persistedOwed: List<String>,
-    ): ElasticsearchMappingReport {
-        if (create && persistedOwed.isNotEmpty()) {
-            rewrites.resume(index, persistedOwed)
+        budget: FieldBudget,
+        cause: ElasticsearchException? = null,
+    ): IllegalStateException {
+        val message = ElasticsearchFieldBudget.refusal(index, budget)
+        if (refused.put(index, budget) != budget) log.error { message }
+        return IllegalStateException(message, cause)
+    }
+
+    /**
+     * Logs the fields [index] maps otherwise than declared, with the remedy: once for each set of them, however often
+     * the index is read, and again when the set changes or comes back after the index held none.
+     */
+    private fun reportInvalid(index: String, invalid: List<InvalidField>) {
+        val fields = invalid.toSet()
+        if (fields.isEmpty()) {
+            reported.remove(index)
+            return
         }
-        val fullyManaged = plan.invalid.isEmpty() && plan.created.isEmpty()
-        if (fullyManaged && (create || persistedOwed.isEmpty())) {
-            managed[index] = schema
+        if (reported.put(index, fields) == fields) return
+        log.error {
+            "Elasticsearch index [$index] maps fields otherwise than their schema declares: " +
+                fields.joinToString { "${it.path} is mapped as ${it.mapped} and declared ${it.declared}" } +
+                ". Elasticsearch cannot change a field's kind in place, so no query filters, sorts or groups them by " +
+                "their declared kind until the index is rebuilt; its other fields are queried as before. " +
+                "It holds nothing the log does not: delete [${ElasticsearchIndices.concreteOf(index)}] and " +
+                "${ElasticsearchIndices.REBUILD}; ddl auto then creates it as declared."
         }
-        return ElasticsearchMappingReport(missing = plan.created, invalid = plan.invalid)
     }
 
     /**
@@ -191,7 +283,7 @@ internal class ElasticsearchStateMappings(
         repeat(MAX_META_MERGE_ATTEMPTS) {
             val after = mappingResolver.refresh(index)
             if (after.provisional || !requiredFields.all { it in after.fields }) return true
-            val concurrentFields = after.concurrentlyMapped(payload.path, beforeFields, excluded + kept)
+            val concurrentFields = after.concurrentlyMapped(beforeFields, excluded + kept)
             kept = kept + concurrentFields
             val needed = (after.owedRewrites + kept).distinct()
             if (needed.size == after.owedRewrites.size) return true
@@ -205,18 +297,16 @@ internal class ElasticsearchStateMappings(
     }
 
     /**
-     * Payload fields mapped in `this` under [payloadPath] that were absent in [beforeFields] and are not in
+     * Payload fields mapped in `this` below a [rewritten] payload that were absent in [beforeFields] and are not in
      * [excluded], omitting multi-fields whose newly mapped parent already carries the rewrite debt.
      */
     private fun ElasticsearchIndexMapping.concurrentlyMapped(
-        payloadPath: String,
         beforeFields: Set<String>,
         excluded: Set<String>,
     ): List<String> {
-        val prefix = "$payloadPath."
         val newlyMapped = fields.entries
             .filter { (path, field) ->
-                path.startsWith(prefix) && field.kind != Property.Kind.Object && path !in beforeFields
+                rewritten.any { path.startsWith(it) } && field.kind != Property.Kind.Object && path !in beforeFields
             }
             .mapTo(linkedSetOf()) { it.key }
         val coveredMultiFields = newlyMapped.flatMapTo(hashSetOf()) { path ->
@@ -242,8 +332,11 @@ internal class ElasticsearchStateMappings(
      * until the index maps it, and nothing else would tell the operator.
      */
     suspend fun warnUnmappedAccess(index: String, schema: LogicalQuerySchema, model: String) {
-        if (index in warned) return
-        val missing = manage(index, schema, create = false).missing
+        val access = payloads.filterIsInstance<ElasticsearchPayload.Access>()
+        if (index in warned || access.all { it.value(schema) == null }) return
+        val stored = mappingResolver.currentOrLoad(index)
+        if (stored.provisional) return
+        val missing = ElasticsearchIndexStatePlanner.plan(schema, stored, access).missing
         if (missing.isEmpty() || !warned.add(index)) return
         log.warn {
             "Elasticsearch index [$index] does not map the access attributes $missing, and its store's ddl maps " +
@@ -322,272 +415,19 @@ internal class ElasticsearchStateMappings(
     /** Whether [index] owes a rewrite of its earlier documents. */
     internal fun owes(index: String): Boolean = rewrites.owes(index)
 
-    /** One walk of a payload's schema against an index's existing mapping. */
-    private class Plan(
-        private val existing: ElasticsearchIndexMapping,
-        private val mergesVariants: Boolean,
-        private val keywordLimit: Int?,
-    ) {
-        val created = mutableListOf<String>()
-        val invalid = mutableListOf<String>()
-
-        /** The mapping of [value] at [path], with only what the index lacks. */
-        fun properties(path: String, value: QueryValueSchema, ignoreFreeRoot: Boolean = false): ObjectNode {
-            val properties = nodes.objectNode()
-            objectProperties(value, ignoreFreeRoot)
-                ?.forEach { (name, child) -> field("$path.$name", child)?.let { properties.set(name, it) } }
-            return nodes.objectNode().also { it.set("properties", properties) }
-        }
-
-        /** The mapping of the field [path] of [value], or null when the index has it all or it maps nothing. */
-        private fun field(path: String, value: QueryValueSchema): ObjectNode? {
-            val single = value.mappable(mergesVariants) ?: return null
-            return when {
-                single.kind == QueryValueKind.OBJECT && single.additionalProperties != null -> leaf(
-                    path,
-                    FLATTENED,
-                    flattened()
-                )
-                single.kind == QueryValueKind.OBJECT -> container(path, Property.Kind.Object, single)
-                single.kind == QueryValueKind.ARRAY -> {
-                    val items = checkNotNull(single.items).mappable(mergesVariants) ?: return null
-                    if (items.kind == QueryValueKind.OBJECT && items.additionalProperties == null) {
-                        container(path, Property.Kind.Nested, items)
-                    } else {
-                        field(path, items)
-                    }
-                }
-                single.kind == QueryValueKind.SCALAR -> scalar(path, single)
-                else -> null
-            }
-        }
-
-        private fun container(path: String, kind: Property.Kind, value: QueryValueSchema): ObjectNode? {
-            val mapped = existing.fields[path]
-            if (mapped != null && mapped.kind != kind) {
-                invalid += path
-                // Elasticsearch maps no object over a value: it would refuse the request, every other field with it.
-                if (mapped.kind !in CONTAINERS) return null
-            }
-            val children = properties(path, value)
-            val hasChildren = !children.path("properties").isEmpty
-            return when {
-                mapped != null && !hasChildren -> null
-                mapped != null -> children.also { if (mapped.kind == Property.Kind.Nested) it.put("type", "nested") }
-                else -> {
-                    if (kind == Property.Kind.Nested) created += path
-                    children.also { if (kind == Property.Kind.Nested) it.put("type", "nested") }
-                        .takeIf { hasChildren || kind == Property.Kind.Nested }
-                }
-            }
-        }
-
-        private fun scalar(path: String, value: QueryValueSchema): ObjectNode? {
-            val types = value.valueTypes
-            return when {
-                value.semanticType == Temporal.Date && types == setOf(QueryValueType.STRING) -> leaf(
-                    path,
-                    Property.Kind.Date,
-                    date()
-                )
-                types == setOf(QueryValueType.STRING) -> keywordLeaf(path, value.text)
-                types == setOf(QueryValueType.INTEGER) -> leaf(path, Property.Kind.Long, typed("long"))
-                types == setOf(QueryValueType.DECIMAL) || types == NUMBERS -> leaf(
-                    path,
-                    Property.Kind.Double,
-                    typed("double")
-                )
-                types == setOf(QueryValueType.BOOLEAN) -> leaf(path, Property.Kind.Boolean, typed("boolean"))
-                else -> null
-            }
-        }
-
-        private fun leaf(path: String, kind: Property.Kind, mapping: ObjectNode): ObjectNode? {
-            val mapped = existing.fields[path]
-            if (mapped == null) {
-                created += path
-                return mapping
-            }
-            if (mapped.kind != kind) invalid += path
-            return null
-        }
-
-        /**
-         * A string at [path]: a `keyword`, with its `text` field when [text]. An index that maps it as a `keyword`
-         * without the `text` field gets the field added, its `ignore_above` restated as found; one that maps the `text`
-         * field as anything but `text` reports it.
-         */
-        private fun keywordLeaf(path: String, text: Boolean): ObjectNode? {
-            val mapped = existing.fields[path] ?: return keyword(text, keywordLimit).also { created += path }
-            if (mapped.kind != Property.Kind.Keyword) {
-                invalid += path
-                return null
-            }
-            if (!text) return null
-            val textPath = "$path.$TEXT_FIELD"
-            val mappedText = existing.fields[textPath] ?: return keyword(true, mapped.ignoreAbove).also {
-                created += textPath
-            }
-            if (mappedText.kind != Property.Kind.Text) invalid += textPath
-            return null
-        }
-
-        private fun objectProperties(value: QueryValueSchema, ignoreFreeRoot: Boolean): Map<String, QueryValueSchema>? =
-            value.mappable(mergesVariants, ignoreFreeRoot)?.takeIf { it.kind == QueryValueKind.OBJECT }?.properties
-    }
+    /** What an index was found [lacking] at first, and the [plan] it is left with. */
+    private class Settled(val lacking: List<String>, val plan: IndexStatePlan)
 
     internal companion object {
         /** How many documents a second a rewrite indexes again by default (`reindex-requests-per-second`). */
         const val DEFAULT_REWRITE_RATE = 1000
         private const val MAX_META_MERGE_ATTEMPTS = 3
 
+        /** How often a mapping request that lost a race is planned again. */
+        private const val MAX_REPLANS = 3
+
         private val log = KotlinLogging.logger {}
         private val nodes: JsonNodeFactory = JsonNodeFactory.instance
-        private val NUMBERS = setOf(QueryValueType.INTEGER, QueryValueType.DECIMAL)
-        private val FLATTENED: Property.Kind = Property.Kind.Flattened
-        private val CONTAINERS = setOf(Property.Kind.Object, Property.Kind.Nested)
-
-        private fun typed(type: String): ObjectNode = nodes.objectNode().put("type", type)
-
-        /** The `text` field of a string marked as prose; full-text searches bind it by this name. */
-        const val TEXT_FIELD = "text"
-
-        /** A `keyword` capped at [ignoreAbove] when it is set, with a `text` field when [text]. */
-        private fun keyword(text: Boolean, ignoreAbove: Int?): ObjectNode = typed("keyword").also { keyword ->
-            ignoreAbove?.let { keyword.put("ignore_above", it) }
-            if (text) keyword.putObject("fields").set(TEXT_FIELD, typed("text"))
-        }
-
-        /**
-         * A `date`, which keeps milliseconds: a filter compares a date at its millisecond on every store, and a sort
-         * takes two instants within one as equal. Not a `date_nanos`, which holds about 1970 to 2262 only: any other
-         * date would lose its index without an error, as the indices ignore what a field cannot hold.
-         */
-        private fun date(): ObjectNode = typed("date").put("format", "strict_date_optional_time||epoch_millis")
-
-        private fun flattened(): ObjectNode = typed(
-            "flattened"
-        ).put("ignore_above", ElasticsearchSnapshotIndex.KEYWORD_LIMIT)
-    }
-}
-
-/**
- * The value one field maps: the one non-null alternative of this value; with [merge], the alternatives of the variants
- * of a union taken together when they map alike (objects as one object of all their properties, scalars of one type as
- * that scalar, arrays as an array of their items); null when they do not, or there is none. A free object
- * (`{"type": "object"}`, open with no declared properties) may hold values of any JSON type under any name, so it is
- * never merged with typed objects (#10196), unless it is a direct alternative at the payload root when
- * [ignoreFreeRoot] holds (an undescribed or system event's body).
- */
-internal fun QueryValueSchema.mappable(merge: Boolean, ignoreFreeRoot: Boolean = false): QueryValueSchema? {
-    val raw = if (ignoreFreeRoot && kind == QueryValueKind.UNION) {
-        alternatives.filterNot { it.isFreeObject }
-    } else {
-        listOf(this)
-    }
-    val branches = raw.flatMap { it.alternativesOrSelf() }.filter { it.kind != QueryValueKind.NULL }
-    branches.singleOrNull()?.let { return it }
-    if (!merge || branches.isEmpty()) return null
-    val first = branches.first()
-    return when {
-        branches.all { it.isMergeableObject } ->
-            QueryValueSchema(
-                QueryValueKind.OBJECT,
-                properties = branches.flatMap { it.properties.keys }.distinct().associateWith { name ->
-                    unionOf(branches.mapNotNull { it.properties[name] })
-                },
-            )
-        // One field for every variant: prose only when every variant says so.
-        branches.all {
-            it.kind == QueryValueKind.SCALAR && it.valueTypes == first.valueTypes &&
-                it.semanticType == first.semanticType
-        } -> branches.firstOrNull { !it.text } ?: first
-        branches.all { it.kind == QueryValueKind.ARRAY } ->
-            QueryValueSchema(QueryValueKind.ARRAY, items = unionOf(branches.map { checkNotNull(it.items) }))
-        else -> null
-    }
-}
-
-private val QueryValueSchema.isMergeableObject: Boolean
-    get() = kind == QueryValueKind.OBJECT && additionalProperties == null && !isFreeObject
-
-private fun unionOf(values: List<QueryValueSchema>): QueryValueSchema =
-    values.distinct().singleOrNull() ?: QueryValueSchema(QueryValueKind.UNION, alternatives = values.distinct())
-
-/**
- * Where the payload whose fields [ElasticsearchStateMappings] maps lies in a document: its dotted [path], its logical
- * [value] in a model's schema, and the mapping request that adds [properties][mapping] to it.
- */
-internal interface ElasticsearchPayload {
-    val path: String
-
-    /** Whether the variants of a union payload (the events' bodies) map together, each field once. */
-    val mergesVariants: Boolean
-
-    /** The `ignore_above` of the payload's strings, null for none: a longer string is kept unindexed. */
-    val keywordLimit: Int? get() = ElasticsearchSnapshotIndex.KEYWORD_LIMIT
-
-    /**
-     * Whether the documents written before a field was mapped may hold values of it, and are indexed again once it is
-     * ([ElasticsearchStateMappings.rewrite]): those of a payload the index does not map dynamically do.
-     */
-    val rewrites: Boolean get() = true
-
-    fun value(schema: LogicalQuerySchema): QueryValueSchema?
-
-    fun mapping(properties: ObjectNode): ObjectNode
-
-    /** A payload at the root of each document: a snapshot's `state`. */
-    open class Root(override val path: String) : ElasticsearchPayload {
-        override val mergesVariants: Boolean get() = false
-
-        override fun value(schema: LogicalQuerySchema): QueryValueSchema? = schema.root.properties[path]
-
-        override fun mapping(properties: ObjectNode): ObjectNode = JsonNodeFactory.instance.objectNode().also { root ->
-            root.putObject("properties").set(path, properties)
-        }
-    }
-
-    /**
-     * The access attributes at the root of each document, `access`, as its model declares them, an event stream's
-     * built-in owner and space among them (#7475). The index maps `access` dynamically, so it maps an attribute only
-     * once a document holds a value of it: until then a comparison of the attribute binds no field, and a policy's
-     * filter that compares it refuses the whole query. Mapped up front by their declared kinds, as the dynamic
-     * templates map their values: a string a `keyword` none dropped as over-long (so an attribute's presence is exact),
-     * an integer a `long`, a boolean a `boolean`, a multiple attribute as its items. No document is indexed again: one
-     * that held a value of an attribute would have mapped it.
-     */
-    class Access(path: String) : Root(path) {
-        override val keywordLimit: Int? get() = null
-
-        override val rewrites: Boolean get() = false
-    }
-
-    /**
-     * The bodies of a stream's events, `body` in each element of the nested `events`: one union of every event's body,
-     * each field mapped once for all the events that declare it alike; a field two events declare
-     * with different types is not mapped.
-     */
-    object EventBodies : ElasticsearchPayload {
-        private val TEMPLATE = QueryPathTemplate(
-            listOf(
-                QueryPathSegment.Property(EventStreamFields.EVENTS),
-                QueryPathSegment.Item,
-                QueryPathSegment.Property(EventFields.BODY),
-            ),
-        )
-
-        override val path: String = "${EventStreamFields.EVENTS}.${EventFields.BODY}"
-
-        override val mergesVariants: Boolean get() = true
-
-        override fun value(schema: LogicalQuerySchema): QueryValueSchema? = schema.values[TEMPLATE]
-
-        override fun mapping(properties: ObjectNode): ObjectNode = JsonNodeFactory.instance.objectNode().also { root ->
-            root.putObject("properties").putObject(EventStreamFields.EVENTS)
-                .put("type", "nested")
-                .putObject("properties").set(EventFields.BODY, properties)
-        }
     }
 }
 

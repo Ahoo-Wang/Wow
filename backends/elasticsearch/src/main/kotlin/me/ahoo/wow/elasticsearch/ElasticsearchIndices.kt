@@ -368,7 +368,7 @@ internal class ElasticsearchIndices(
                 "behind the alias [$alias]."
 
         /** How an index that was deleted is filled again: not by the generation its checkpoints or record are of. */
-        private const val REBUILD =
+        const val REBUILD =
             "rebuild it from the log by raising its generation (the store's sink.generation for an events index, " +
                 "snapshot.generation for a snapshot index, query.snapshot.generation for a query copy)"
 

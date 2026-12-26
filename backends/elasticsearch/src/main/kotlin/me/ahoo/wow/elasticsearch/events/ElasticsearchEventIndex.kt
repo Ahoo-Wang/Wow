@@ -34,7 +34,7 @@ import java.io.StringReader
  * - `events` is `nested`, each event `{name: keyword, revision: integer, body}`, so a predicate matches one event and
  *   an aggregation expands them (`expand("events")`).
  * - The bodies are **not** mapped dynamically (`dynamic: false`): a body field is indexed only once the index maps it,
- *   and the query side maps the fields of the events' schemas (`ElasticsearchPayloadMappings`), as a snapshot index's
+ *   and the query side maps the fields of the events' schemas (`ElasticsearchStateMappings`), as a snapshot index's
  *   state. An unmapped body field is kept in `_source` without failing the write, and a scalar of another type than
  *   its mapped field's is kept unindexed (`index.mapping.ignore_malformed`); Elasticsearch still refuses an object
  *   where a mapped field holds a value (or the reverse) or more than `index.mapping.nested_objects.limit` (10,000 by

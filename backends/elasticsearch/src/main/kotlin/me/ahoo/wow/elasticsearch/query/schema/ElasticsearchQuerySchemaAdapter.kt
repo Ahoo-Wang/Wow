@@ -51,20 +51,20 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The storage facts of one index (the Catalog's port): what its mapping proves about a logical model, per
- * path, read through [mappingResolver]. [beforeLoad] runs before each load, with the logical model: the queries map
- * the payload fields and the access attributes the index lacks there
- * ([me.ahoo.wow.elasticsearch.query.ElasticsearchStateMappings]).
+ * path. [managed] answers the mapping to read them of, given the logical model: the queries map the payload fields and
+ * the access attributes the index lacks there, and what they judged is what the model binds to
+ * ([me.ahoo.wow.elasticsearch.query.ElasticsearchStateMappings.load]). Where it answers none, nothing manages the
+ * index's fields, and [mappingResolver] reads the mapping.
  */
 internal class ElasticsearchQuerySchemaAdapter(
     private val indexName: String,
     private val mappingResolver: ElasticsearchIndexMappingResolver,
     private val model: QueryModel = QueryModel.SNAPSHOT,
-    private val beforeLoad: suspend (LogicalQuerySchema) -> Unit = {},
+    private val managed: suspend (LogicalQuerySchema) -> ElasticsearchIndexMapping? = { null },
 ) : QueryStorageAdapter {
     @Suppress("TooGenericExceptionCaught") // Any failure to read the mapping is the schema's unavailability.
     override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts = try {
-        beforeLoad(logicalSchema)
-        facts(logicalSchema, mappingResolver.currentOrLoad(indexName), model)
+        facts(logicalSchema, managed(logicalSchema) ?: mappingResolver.currentOrLoad(indexName), model)
     } catch (error: CancellationException) {
         throw error
     } catch (error: QuerySchemaUnavailableException) {
