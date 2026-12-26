@@ -73,6 +73,18 @@ internal class DateBuckets(private val unit: AggregationDateUnit, private val zo
     fun previous(start: Instant): Instant = start(start.minusMillis(1))
 
     /**
+     * The bucket boundary closest to [instant], breaking exact ties toward the containing bucket's [start].
+     * On-grid keys return themselves; off-grid keys (for example, when a backend's embedded tzdata disagrees with the
+     * JVM's) snap to the period boundary they represent.
+     */
+    fun nearest(instant: Instant): Instant {
+        val floor = start(instant)
+        if (floor == instant) return floor
+        val ceil = next(floor)
+        return if (Duration.between(instant, ceil) < Duration.between(floor, instant)) ceil else floor
+    }
+
+    /**
      * The bucket after [start]'s for a unit of fixed [length] that a transition can lengthen or shorten: steps of
      * [length] until one lands past [start]'s bucket, then back over any shorter bucket the last step went past.
      */

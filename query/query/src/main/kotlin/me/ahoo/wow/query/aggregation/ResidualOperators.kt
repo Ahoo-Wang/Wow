@@ -128,17 +128,27 @@ internal class DateHistogramFill(private val group: AggregationGroup.DateHistogr
         }
     }
 
-    /** The bucket keys strictly between the buckets [from] and [to], in stream direction. */
+    /**
+     * The bucket keys strictly between the buckets [from] and [to], in stream direction. Each endpoint snaps to its
+     * [DateBuckets.nearest] boundary so consecutive keys shifted off the JVM grid (for example, by tzdata drift
+     * between store and JVM) do not insert phantom empty rows while genuine gaps still fill strictly between [from]
+     * and [to].
+     */
     private fun gap(from: Long, to: Long): Sequence<Long> {
-        val step: (Instant) -> Instant = if (from < to) buckets::next else buckets::previous
-        val inside: (Long) -> Boolean = if (from < to) { key -> key < to } else { key -> key > to }
+        if (from == to) return emptySequence()
+        val ascending = from < to
+        val start = buckets.nearest(Instant.ofEpochMilli(from))
+        val end = buckets.nearest(Instant.ofEpochMilli(to))
+        if (start == end) return emptySequence()
+        val step: (Instant) -> Instant = if (ascending) buckets::next else buckets::previous
+        val inside: (Instant) -> Boolean = if (ascending) { at -> at < end } else { at -> at > end }
         // A step that does not move would fill forever: it is a defect of the buckets, not an empty gap.
         val moved: (Instant) -> Instant = { at ->
-            step(at).also { check(if (from < to) it > at else it < at) { "$buckets does not move past $at." } }
+            step(at).also { check(if (ascending) it > at else it < at) { "$buckets does not move past $at." } }
         }
-        return generateSequence(moved(Instant.ofEpochMilli(from)), moved)
-            .map { it.toEpochMilli() }
+        return generateSequence(moved(start), moved)
             .takeWhile(inside)
+            .map { it.toEpochMilli() }
     }
 }
 
