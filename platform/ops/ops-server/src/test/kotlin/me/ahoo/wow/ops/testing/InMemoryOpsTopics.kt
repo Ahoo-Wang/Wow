@@ -15,9 +15,11 @@
 
 package me.ahoo.wow.ops.testing
 
+import kotlinx.coroutines.runBlocking
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.runtime.node.SourceTopics
+import me.ahoo.wow.spi.Ddl
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -34,4 +36,35 @@ class InMemoryOpsTopics {
 
     @Bean
     fun sourceTopics(topics: InMemoryTopics): SourceTopics = SourceTopics.of(topics, producer = topics, intake = true)
+}
+
+/** Validated in-memory ops topics with only `wow.ops.commands` and `wow.ops.receipts` pre-created (fresh cluster). */
+@Configuration(proxyBeanMethods = false)
+class ValidateWithoutStateTopics {
+    @Bean
+    fun sourceTopics(@Value("\${wow.log.partitions:2}") partitions: Int): SourceTopics {
+        val topics = InMemoryTopics(partitions)
+        runBlocking { topics.create(mapOf("wow.ops.commands" to partitions, "wow.ops.receipts" to partitions)) }
+        return SourceTopics.of(topics, producer = topics, intake = true, admin = topics, ddl = Ddl.VALIDATE)
+    }
+}
+
+/** Validated in-memory ops topics with legacy `wow.ops.*.state` topics still present (upgraded cluster). */
+@Configuration(proxyBeanMethods = false)
+class ValidateWithLegacyStateTopics {
+    @Bean
+    fun sourceTopics(@Value("\${wow.log.partitions:2}") partitions: Int): SourceTopics {
+        val topics = InMemoryTopics(partitions)
+        runBlocking {
+            topics.create(
+                mapOf(
+                    "wow.ops.commands" to partitions,
+                    "wow.ops.receipts" to partitions,
+                    "wow.ops.parked.state" to partitions,
+                    "wow.ops.topology.state" to partitions,
+                ),
+            )
+        }
+        return SourceTopics.of(topics, producer = topics, intake = true, admin = topics, ddl = Ddl.VALIDATE)
+    }
 }

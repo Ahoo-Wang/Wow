@@ -62,7 +62,7 @@ ops 服务是运行在 MongoDB + Kafka（或 PostgreSQL）上、前置 CoSec 网
 
 1. 构建内置控制台的镜像（或使用官方发布镜像）。
 2. 准备 MongoDB 与 Kafka（改用 PostgreSQL 时在 `values.yaml` 后追加 `values-postgres.yaml`）。
-3. 预建 ops 上下文主题：`wow.ops.commands`、`wow.ops.receipts`、`wow.ops.parked.state` 与 `wow.ops.topology.state`，副本因子 `3` 且 `min.insync.replicas=2`（[Kafka › 持久性](./kafka#durability)）；`wow.ops.commands` 分区数必须与 ops 日志一致。
+3. 预建 ops 上下文主题：`wow.ops.commands` 与 `wow.ops.receipts`，副本因子 `3` 且 `min.insync.replicas=2`（[Kafka › 持久性](./kafka#durability)）；`wow.ops.commands` 分区数必须与 ops 日志一致。`ops.parked` 与 `ops.topology` 均不发布状态主题（在升级后的集群上，旧版本遗留的 `wow.ops.parked.state` 与 `wow.ops.topology.state` 不会阻塞 `wow.kafka.ddl: validate`，待全部 ops 副本完成滚动升级后可直接删除）。
 4. 在控制台与 ops 路由前部署 CoSec 网关，由网关校验令牌并透传 `CoSec-Identity`，ops 服务自身不持密钥（[保护部署](./security#put-the-gateway-in-front)）。
 
 同一 Kafka 集群下的各业务服务会在 `wow.kafka.topics.partition-refresh-interval` 内自动上报台账（不需要接入的服务设 `wow.ops.publish.enabled: false`）。确保各业务服务的命令主题在节点启动前已按日志分区数建好，以便 `wow.ledger.commands` 自动挂载（否则建好后需重启节点并重发先前动作）。

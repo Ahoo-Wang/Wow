@@ -329,6 +329,7 @@ class OpsTopologyTest {
             opsState["service"].asString().assert().isEqualTo("ops-service")
             opsState["context"]["aggregates"].values().map { it["name"].asString() }
                 .assert().containsExactly("parked", "topology")
+            opsState["context"]["published"].isEmpty.assert().isTrue()
             eventually("ops freshness recorded") {
                 val reads = ops.get(READS_PATH, Who.VIEWER).assertOk().json["contexts"].values()
                 reads.any { it["context"].asString() == "ops" && !it["lastReadAt"].isNull && it["failure"].isNull }
