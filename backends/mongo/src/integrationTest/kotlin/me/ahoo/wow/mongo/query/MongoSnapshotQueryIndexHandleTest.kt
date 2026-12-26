@@ -70,7 +70,7 @@ class MongoSnapshotQueryIndexHandleTest {
             val schema = QueryFixtures.schema(type, checkNotNull(queries.binding(type)).storage)
             val plan = QueryIndexPlan.of(schema, listOf(STATUS_INDEX))
             sent.clear()
-            val name = queries.manageIndexes(type, plan).created.single()
+            val name = checkNotNull(queries.indexes).manage(type, plan).created.single()
             name.assert().startsWith(STATUS_INDEX.name + QueryIndexNames.MARK)
             // The record is read as the index listing is: from the primary, not from a secondary.
             val record = sent.first { it.name == "find" && it.collection == MongoSnapshotStore.TABLES }

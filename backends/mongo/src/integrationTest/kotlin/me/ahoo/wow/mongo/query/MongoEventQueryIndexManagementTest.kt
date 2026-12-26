@@ -24,7 +24,7 @@ import me.ahoo.wow.mongo.log.MongoEventLog
 import me.ahoo.wow.mongo.log.MongoLogFixture
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
-import me.ahoo.wow.query.store.EventStoreQueries
+import me.ahoo.wow.query.store.StoreQueryBindings
 import me.ahoo.wow.query.store.StoreQueryOptions
 import me.ahoo.wow.query.tck.EventQueryIndexManagementSpec
 import me.ahoo.wow.spi.Ddl
@@ -66,8 +66,18 @@ class MongoEventQueryIndexManagementTest : EventQueryIndexManagementSpec() {
     override fun binding(type: AggregateType): QueryBackendBinding<QueryBackend> =
         checkNotNull(MongoEventQueryStorage(client, MongoLogFixture.DATABASE, type.context).binding(type))
 
-    override fun queries(ddl: Ddl): EventStoreQueries =
-        MongoQueries(store).events(StoreQueryOptions.of(ddl))
+    override fun queries(ddl: Ddl): StoreQueryBindings {
+        val configured = if (ddl == Ddl.AUTO) {
+            store
+        } else {
+            MongoStore(
+                StoreConfig.of("event-indexes", MongoStoreProvider.TYPE, ddl = ddl),
+                client,
+                MongoLogFixture.DATABASE,
+            )
+        }
+        return MongoQueries(configured).events(StoreQueryOptions.of(ddl))
+    }
 
     override fun holdBuild(): AutoCloseable {
         assumeFalse(sharded, "A build is held at a shard's failpoint, which a mongos does not set.")

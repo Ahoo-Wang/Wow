@@ -133,7 +133,7 @@ class ElasticsearchStateMappingsTest {
             ElasticsearchFixture.names,
             me.ahoo.wow.spi.Ddl.NONE,
         )
-        val report = queries.manageIndexes(type, schema(none, declaration).let { QueryIndexPlan.of(it, emptyList()) })
+        val report = queries.indexes.manage(type, schema(none, declaration).let { QueryIndexPlan.of(it, emptyList()) })
         report.invalid.assert().containsExactlyInAnyOrder("state.flat", "state.active")
         report.created.assert().contains("state.name", "state.day", "state.score", "state.labels", "state.codes", "state.matrix", "state.address.city", "state.parts", "state.parts.code", "state.flat.inner")
         report.created.assert().doesNotContain("state.either", "state.address.geo.lat")
@@ -156,7 +156,7 @@ class ElasticsearchStateMappingsTest {
             field("state.name") { types(QueryValueType.STRING) }
             field("state.extra") { types(QueryValueType.BOOLEAN) }
         }
-        validating.manageIndexes(type, QueryIndexPlan.of(schema(validating, wider), emptyList())).missing
+        validating.indexes.manage(type, QueryIndexPlan.of(schema(validating, wider), emptyList())).missing
             .assert().containsExactly("state.extra")
     }
 
@@ -259,7 +259,7 @@ class ElasticsearchStateMappingsTest {
     private suspend fun manage(declaration: QuerySchemaDeclaration): QueryIndexReport {
         val none = ElasticsearchSnapshotQueries(ElasticsearchFixture.client, ElasticsearchFixture.names, Ddl.NONE)
         return ElasticsearchSnapshotQueries(ElasticsearchFixture.client, ElasticsearchFixture.names)
-            .manageIndexes(type, QueryIndexPlan.of(schema(none, declaration), emptyList()))
+            .indexes.manage(type, QueryIndexPlan.of(schema(none, declaration), emptyList()))
     }
 
     @Test
@@ -312,7 +312,7 @@ class ElasticsearchStateMappingsTest {
             me.ahoo.wow.spi.Ddl.NONE,
         )
         val planned = schema(none, prose)
-        val report = queries.manageIndexes(type, QueryIndexPlan.of(planned, emptyList()))
+        val report = queries.indexes.manage(type, QueryIndexPlan.of(planned, emptyList()))
         report.created.assert().contains(
             "state.title",
             "state.code",
@@ -349,7 +349,7 @@ class ElasticsearchStateMappingsTest {
 
     @Test
     fun `the documents written before a field is mapped are indexed again by a throttled task`(): Unit = runBlocking {
-        ElasticsearchSnapshotQueries(ElasticsearchFixture.client, ElasticsearchFixture.names).prepare(type)
+        ElasticsearchSnapshotQueries(ElasticsearchFixture.client, ElasticsearchFixture.names).indexes.prepare(type)
         for (n in 1..3) {
             store.save(snapshot("r$n", """{"name":"N$n"}"""))
         }
@@ -375,7 +375,7 @@ class ElasticsearchStateMappingsTest {
     @Test
     fun `a list streams page after page past its batch`(): Unit = runBlocking {
         val queries = ElasticsearchSnapshotQueries(ElasticsearchFixture.client, ElasticsearchFixture.names)
-        queries.prepare(type)
+        queries.indexes.prepare(type)
         for (n in 1..5) {
             store.save(snapshot("t$n", """{"name":"N$n"}"""))
         }
@@ -394,7 +394,7 @@ class ElasticsearchStateMappingsTest {
     @Test
     fun `date and epoch-second fields group by calendar units and parts`(): Unit = runBlocking {
         val queries = ElasticsearchSnapshotQueries(ElasticsearchFixture.client, ElasticsearchFixture.names)
-        queries.prepare(type)
+        queries.indexes.prepare(type)
         val dates = querySchema {
             field("state.day") {
                 types(QueryValueType.STRING)

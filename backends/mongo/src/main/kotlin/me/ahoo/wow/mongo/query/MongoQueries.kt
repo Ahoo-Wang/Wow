@@ -20,10 +20,10 @@ import me.ahoo.wow.mongo.log.MongoEventLog
 import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.index.QueryIndexPlan
-import me.ahoo.wow.query.store.EventStoreQueries
 import me.ahoo.wow.query.store.QueryIndexReport
-import me.ahoo.wow.query.store.SnapshotStoreQueries
 import me.ahoo.wow.query.store.StoreQueries
+import me.ahoo.wow.query.store.StoreQueryBindings
+import me.ahoo.wow.query.store.StoreQueryIndexes
 import me.ahoo.wow.query.store.StoreQueryOptions
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -35,16 +35,16 @@ import java.util.concurrent.TimeUnit
  * context, opened once.
  */
 internal class MongoQueries(private val store: MongoStore) : StoreQueries {
-    override fun snapshots(options: StoreQueryOptions): SnapshotStoreQueries = MongoSnapshotQueries(store, options)
+    override fun snapshots(options: StoreQueryOptions): StoreQueryBindings = MongoSnapshotQueries(store, options)
 
-    override fun events(options: StoreQueryOptions): EventStoreQueries = MongoEventQueries(store, options)
+    override fun events(options: StoreQueryOptions): StoreQueryBindings = MongoEventQueries(store, options)
 }
 
 /**
  * The `events` queries of a MongoDB store: each context's log collections in place, read from the store's query
  * replica, and the indexes of their access attributes ([MongoQueryIndexes.planLog]).
  */
-private class MongoEventQueries(private val store: MongoStore, options: StoreQueryOptions) : EventStoreQueries {
+private class MongoEventQueries(private val store: MongoStore, options: StoreQueryOptions) : StoreQueryBindings {
     private val indexDdl = options.indexDdl
     private val preference = store.queryReadPreference
     private val storages = ConcurrentHashMap<String, MongoEventQueryStorage>()
@@ -60,23 +60,30 @@ private class MongoEventQueries(private val store: MongoStore, options: StoreQue
             )
         }.binding(key)
 
-    override val managesIndexes: Boolean get() = true
-
-    // The collection is made sure of on an aggregate type's first append; an index needs it now.
-    override fun prepare(type: AggregateType) {
-        logOf(type)?.createCollection(type.name)
-    }
-
-    override fun manageIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport =
-        MongoQueryIndexManagement.manage(builds, admin, indexDdl, collection(type), planOf(type, plan)) {
+    override val indexes: StoreQueryIndexes = object : StoreQueryIndexes {
+        // Creates the collection on `auto`; records existing collections in the registry under every `ddl`.
+        override fun prepare(type: AggregateType) {
             logOf(type)?.createCollection(type.name)
         }
 
-    override fun inspectIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport =
-        MongoQueryIndexManagement.manage(builds, admin, indexDdl, collection(type), planOf(type, plan), create = false)
+        override fun manage(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport =
+            MongoQueryIndexManagement.manage(builds, admin, indexDdl, collection(type), planOf(type, plan)) {
+                logOf(type)?.createCollection(type.name)
+            }
 
-    override fun dropUnplannedIndexes(type: AggregateType, plan: QueryIndexPlan): List<String> =
-        MongoQueryIndexManagement.dropUnplanned(builds, admin, indexDdl, collection(type), planOf(type, plan))
+        override fun inspect(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport =
+            MongoQueryIndexManagement.manage(
+                builds,
+                admin,
+                indexDdl,
+                collection(type),
+                planOf(type, plan),
+                create = false,
+            )
+
+        override fun dropUnplanned(type: AggregateType, plan: QueryIndexPlan): List<String> =
+            MongoQueryIndexManagement.dropUnplanned(builds, admin, indexDdl, collection(type), planOf(type, plan))
+    }
 
     /**
      * The database as the stores write it, primary and majority, without a call's bound: a build over a large log
@@ -99,7 +106,7 @@ private class MongoEventQueries(private val store: MongoStore, options: StoreQue
     private fun logOf(type: AggregateType): MongoEventLog? = store.openedLog(type.context) as? MongoEventLog
 }
 
-private class MongoSnapshotQueries(private val store: MongoStore, options: StoreQueryOptions) : SnapshotStoreQueries {
+private class MongoSnapshotQueries(private val store: MongoStore, options: StoreQueryOptions) : StoreQueryBindings {
     private val queryOptions = MongoQueryOptions(indexDdl = options.indexDdl)
     private val readPreference = store.queryReadPreference
     private val storages = ConcurrentHashMap<String, MongoSnapshotQueryStorage>()
@@ -119,16 +126,18 @@ private class MongoSnapshotQueries(private val store: MongoStore, options: Store
 
     override fun binding(key: AggregateType): QueryBackendBinding<QueryBackend>? = storage(key.context).binding(key)
 
-    override val managesIndexes: Boolean get() = true
+    override val indexes: StoreQueryIndexes = object : StoreQueryIndexes {
+        override fun prepare(type: AggregateType) = Unit
 
-    override fun manageIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport =
-        storage(type.context).manageIndexes(type.name, MongoQueryIndexes.plan(type.context, type.name, plan))
+        override fun manage(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport =
+            storage(type.context).manageIndexes(type.name, MongoQueryIndexes.plan(type.context, type.name, plan))
 
-    override fun inspectIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport =
-        storage(type.context).inspectIndexes(type.name, MongoQueryIndexes.plan(type.context, type.name, plan))
+        override fun inspect(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport =
+            storage(type.context).inspectIndexes(type.name, MongoQueryIndexes.plan(type.context, type.name, plan))
 
-    override fun dropUnplannedIndexes(type: AggregateType, plan: QueryIndexPlan): List<String> =
-        storage(type.context).dropUnplannedIndexes(type.name, MongoQueryIndexes.plan(type.context, type.name, plan))
+        override fun dropUnplanned(type: AggregateType, plan: QueryIndexPlan): List<String> =
+            storage(type.context).dropUnplannedIndexes(type.name, MongoQueryIndexes.plan(type.context, type.name, plan))
+    }
 }
 
 /** The database whose `$currentOp` and `killOp` index management reads and runs. */

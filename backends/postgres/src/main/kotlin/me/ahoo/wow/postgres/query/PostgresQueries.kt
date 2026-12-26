@@ -22,10 +22,10 @@ import me.ahoo.wow.query.backend.QueryBackend
 import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.error.QueryDatasetUnavailableException
 import me.ahoo.wow.query.index.QueryIndexPlan
-import me.ahoo.wow.query.store.EventStoreQueries
 import me.ahoo.wow.query.store.QueryIndexReport
-import me.ahoo.wow.query.store.SnapshotStoreQueries
 import me.ahoo.wow.query.store.StoreQueries
+import me.ahoo.wow.query.store.StoreQueryBindings
+import me.ahoo.wow.query.store.StoreQueryIndexes
 import me.ahoo.wow.query.store.StoreQueryOptions
 import me.ahoo.wow.spi.store.StorePool
 import java.lang.reflect.Method
@@ -39,16 +39,16 @@ import javax.sql.DataSource
  * store's [query DataSource][PostgresStore.queryDataSource]; the indexes are created through the store's own.
  */
 internal class PostgresQueries(private val store: PostgresStore) : StoreQueries {
-    override fun snapshots(options: StoreQueryOptions): SnapshotStoreQueries = PostgresSnapshotQueries(store, options)
+    override fun snapshots(options: StoreQueryOptions): StoreQueryBindings = PostgresSnapshotQueries(store, options)
 
-    override fun events(options: StoreQueryOptions): EventStoreQueries = PostgresEventQueries(store, options)
+    override fun events(options: StoreQueryOptions): StoreQueryBindings = PostgresEventQueries(store, options)
 }
 
 /**
  * The `events` queries of a PostgreSQL store: each context's log tables in place, read through the query DataSource,
  * and the indexes of their access attributes ([PostgresQueryIndexes.planLog]), created through the store's own.
  */
-private class PostgresEventQueries(private val store: PostgresStore, options: StoreQueryOptions) : EventStoreQueries {
+private class PostgresEventQueries(private val store: PostgresStore, options: StoreQueryOptions) : StoreQueryBindings {
     private val indexDdl = options.indexDdl
     private val unseen = PostgresUnseenTables(store)
     private val storages = ConcurrentHashMap<String, PostgresEventQueryStorage>()
@@ -58,25 +58,25 @@ private class PostgresEventQueries(private val store: PostgresStore, options: St
             PostgresEventQueryStorage(store.queryDataSource, it, missed = { type -> unseen.refuse(type, table(type)) })
         }.binding(key)
 
-    override val managesIndexes: Boolean get() = true
+    override val indexes: StoreQueryIndexes = object : StoreQueryIndexes {
+        // Creates the table on `auto`; runs format and log-registry checks under every `ddl`.
+        override fun prepare(type: AggregateType) {
+            (store.openedLog(type.context) as? PostgresEventLog)?.createTable(type.name)
+        }
 
-    // The table is created on an aggregate type's first append; an index needs it now.
-    override fun prepare(type: AggregateType) {
-        (store.openedLog(type.context) as? PostgresEventLog)?.createTable(type.name)
+        override fun manage(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport =
+            PostgresQueryIndexes.manage(store.dataSource, indexDdl, table(type), planFor(type, plan))
+
+        override fun inspect(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport =
+            PostgresQueryIndexes.inspect(store.dataSource, indexDdl, table(type), planFor(type, plan))
+
+        override fun dropUnplanned(type: AggregateType, plan: QueryIndexPlan): List<String> =
+            PostgresQueryIndexes.dropUnplanned(store.dataSource, indexDdl, table(type), planFor(type, plan))
     }
-
-    override fun manageIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport =
-        PostgresQueryIndexes.manage(store.dataSource, indexDdl, table(type), indexes(type, plan))
-
-    override fun inspectIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport =
-        PostgresQueryIndexes.inspect(store.dataSource, indexDdl, table(type), indexes(type, plan))
-
-    override fun dropUnplannedIndexes(type: AggregateType, plan: QueryIndexPlan): List<String> =
-        PostgresQueryIndexes.dropUnplanned(store.dataSource, indexDdl, table(type), indexes(type, plan))
 
     private fun table(type: AggregateType) = PostgresQueryIndexes.logTable(type.context, type.name)
 
-    private fun indexes(type: AggregateType, plan: QueryIndexPlan) =
+    private fun planFor(type: AggregateType, plan: QueryIndexPlan) =
         PostgresQueryIndexes.planLog(type.context, type.name, plan)
 }
 
@@ -124,7 +124,10 @@ private fun publicMethod(target: Any, name: String): Method =
         type.methods.firstOrNull { it.name == name && it.parameterCount == 0 }?.takeIf { Modifier.isPublic(type.modifiers) }
     } ?: throw NoSuchMethodException(name)
 
-private class PostgresSnapshotQueries(private val store: PostgresStore, options: StoreQueryOptions) : SnapshotStoreQueries {
+private class PostgresSnapshotQueries(
+    private val store: PostgresStore,
+    options: StoreQueryOptions,
+) : StoreQueryBindings {
     private val queryOptions = PostgresQueryOptions(indexDdl = options.indexDdl)
     private val unseen = PostgresUnseenTables(store)
     private val storages = ConcurrentHashMap<String, PostgresSnapshotQueryStorage>()
@@ -156,31 +159,31 @@ private class PostgresSnapshotQueries(private val store: PostgresStore, options:
 
     override fun binding(key: AggregateType): QueryBackendBinding<QueryBackend>? = storage(key.context).binding(key)
 
-    override val managesIndexes: Boolean get() = true
+    override val indexes: StoreQueryIndexes = object : StoreQueryIndexes {
+        // Creates the table on `auto`; runs format checks under every `ddl`.
+        override fun prepare(type: AggregateType) {
+            (store.snapshots(type.context) as? PostgresSnapshotStore)?.createTable(type.name)
+        }
 
-    // The table is created on an aggregate type's first write; an index needs it now.
-    override fun prepare(type: AggregateType) {
-        (store.snapshots(type.context) as? PostgresSnapshotStore)?.createTable(type.name)
+        override fun manage(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport =
+            if (removed(type)) {
+                QueryIndexReport.NONE
+            } else {
+                storage(type.context).manageIndexes(type.name, planFor(type, plan))
+            }
+
+        // Read from the catalog alone, which makes nothing: a table not made yet, or removed, holds no index.
+        override fun inspect(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport =
+            storage(type.context).inspectIndexes(type.name, planFor(type, plan))
+
+        override fun dropUnplanned(type: AggregateType, plan: QueryIndexPlan): List<String> =
+            storage(type.context).dropUnplannedIndexes(type.name, planFor(type, plan))
     }
 
     // A table removed under its record is not created again, nor indexed.
     private fun removed(type: AggregateType): Boolean =
         (store.snapshots(type.context) as? PostgresSnapshotStore)?.removed(type.name) == true
 
-    override fun manageIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport =
-        if (removed(type)) {
-            QueryIndexReport.NONE
-        } else {
-            storage(type.context).manageIndexes(type.name, indexes(type, plan))
-        }
-
-    // Read from the catalog alone, which makes nothing: a table not made yet, or removed, holds no index.
-    override fun inspectIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport =
-        storage(type.context).inspectIndexes(type.name, indexes(type, plan))
-
-    override fun dropUnplannedIndexes(type: AggregateType, plan: QueryIndexPlan): List<String> =
-        storage(type.context).dropUnplannedIndexes(type.name, indexes(type, plan))
-
-    private fun indexes(type: AggregateType, plan: QueryIndexPlan) =
+    private fun planFor(type: AggregateType, plan: QueryIndexPlan) =
         PostgresQueryIndexes.plan(type.context, type.name, plan)
 }

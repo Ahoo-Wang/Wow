@@ -18,12 +18,10 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.manifest.PublishedManifest
 import me.ahoo.wow.query.admission.QueryBulkhead
-import me.ahoo.wow.query.index.QueryIndexPlan
 import me.ahoo.wow.query.memory.InMemoryEventQueryStorage
-import me.ahoo.wow.query.store.EventStoreQueries
-import me.ahoo.wow.query.store.QueryIndexReport
 import me.ahoo.wow.query.store.QueryStores
 import me.ahoo.wow.query.store.StoreQueries
+import me.ahoo.wow.query.store.StoreQueryBindings
 import me.ahoo.wow.query.store.StoreQueryOptions
 import me.ahoo.wow.spi.access.AccessStamp
 import me.ahoo.wow.spi.access.AccessStamps
@@ -80,17 +78,9 @@ open class SearchStore(config: StoreConfig) : AcmeStore(config) {
 
 /** The queries of a `search` store: `events` only, over an index of their own, counting the bindings they give. */
 class SearchQueries : StoreQueries {
-    override fun events(options: StoreQueryOptions): EventStoreQueries {
+    override fun events(options: StoreQueryOptions): StoreQueryBindings {
         val index = InMemoryEventQueryStorage.of(InMemoryEventLog(1))
-        return object : EventStoreQueries {
-            override fun binding(key: AggregateType) = index.binding(key).also { bindings.incrementAndGet() }
-
-            override fun manageIndexes(type: AggregateType, plan: QueryIndexPlan) = QueryIndexReport.NONE
-
-            override fun inspectIndexes(type: AggregateType, plan: QueryIndexPlan) = QueryIndexReport.NONE
-
-            override fun dropUnplannedIndexes(type: AggregateType, plan: QueryIndexPlan) = emptyList<String>()
-        }
+        return StoreQueryBindings { key -> index.binding(key).also { bindings.incrementAndGet() } }
     }
 
     companion object {

@@ -35,9 +35,11 @@ import me.ahoo.wow.query.schema.operationValues
 import me.ahoo.wow.query.schema.storageFamilies
 import me.ahoo.wow.query.store.QueryIndexNames
 import me.ahoo.wow.query.store.QueryIndexReport
-import me.ahoo.wow.query.store.SnapshotStoreQueries
 import me.ahoo.wow.query.store.StoreQueries
+import me.ahoo.wow.query.store.StoreQueryBindings
+import me.ahoo.wow.query.store.StoreQueryIndexes
 import me.ahoo.wow.query.store.StoreQueryOptions
+import me.ahoo.wow.spi.Ddl
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -45,36 +47,40 @@ import java.util.concurrent.ConcurrentHashMap
  * facts of Acme's own [AcmeStorageAdapter], and the indexes the aggregates declare, which Acme keeps as names.
  */
 class AcmeQueries(private val storage: InMemoryQueryStorage) : StoreQueries {
-    private val indexes = ConcurrentHashMap<AggregateType, Set<String>>()
+    private val held = ConcurrentHashMap<AggregateType, Set<String>>()
 
-    override fun snapshots(options: StoreQueryOptions): SnapshotStoreQueries = object : SnapshotStoreQueries {
+    // region indexes
+    override fun snapshots(options: StoreQueryOptions): StoreQueryBindings = object : StoreQueryBindings {
         override fun binding(key: AggregateType): QueryBackendBinding<QueryBackend> =
             QueryBackendBinding.of(storage.binding(key).backend, AcmeStorageAdapter)
 
-        override val managesIndexes: Boolean get() = true
+        override val indexes: StoreQueryIndexes = AcmeIndexes(options.indexDdl)
+    }
 
-        // region indexes
-        override fun manageIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport {
+    private inner class AcmeIndexes(private val ddl: Ddl) : StoreQueryIndexes {
+        override fun prepare(type: AggregateType) = Unit
+
+        override fun manage(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport {
             // Builds what the plan names and the store lacks, at once, under `auto`; drops nothing.
-            if (!options.indexDdl.creates) return inspectIndexes(type, plan)
+            if (!ddl.creates) return inspect(type, plan)
             val planned = namesOf(plan)
-            val missing = planned - indexes[type].orEmpty()
-            indexes.merge(type, planned) { held, _ -> held + planned }
+            val missing = planned - held[type].orEmpty()
+            held.merge(type, planned) { current, _ -> current + planned }
             return report(type, planned, missing.toList(), missing.toList())
         }
 
-        override fun inspectIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport {
-            if (!options.indexDdl.checks) return QueryIndexReport.NONE
+        override fun inspect(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport {
+            if (!ddl.checks) return QueryIndexReport.NONE
             val planned = namesOf(plan)
-            return report(type, planned, emptyList(), (planned - indexes[type].orEmpty()).toList())
+            return report(type, planned, emptyList(), (planned - held[type].orEmpty()).toList())
         }
 
-        override fun dropUnplannedIndexes(type: AggregateType, plan: QueryIndexPlan): List<String> {
+        override fun dropUnplanned(type: AggregateType, plan: QueryIndexPlan): List<String> {
             // Nothing goes while a planned index is not there: a replacement first, then what it replaces.
-            if (!options.indexDdl.creates) return emptyList()
-            val found = inspectIndexes(type, plan)
+            if (!ddl.creates) return emptyList()
+            val found = inspect(type, plan)
             if (found.missing.isNotEmpty()) return emptyList()
-            indexes.computeIfPresent(type) { _, held -> held - found.unplanned.toSet() }
+            held.computeIfPresent(type) { _, current -> current - found.unplanned.toSet() }
             return found.unplanned
         }
 
@@ -85,7 +91,7 @@ class AcmeQueries(private val storage: InMemoryQueryStorage) : StoreQueries {
                 missing = missing,
                 invalid = emptyList(),
                 building = emptyList(),
-                unplanned = (indexes[type].orEmpty() - planned).filter(QueryIndexNames::isManaged),
+                unplanned = (held[type].orEmpty() - planned).filter(QueryIndexNames::isManaged),
             )
 
         /** Each planned index's managed name: its fingerprint is of its keys, Acme's whole definition of an index. */
@@ -98,8 +104,8 @@ class AcmeQueries(private val storage: InMemoryQueryStorage) : StoreQueries {
             }
             QueryIndexNames.managed("", index.name, index.keys.joinToString { it.field.path }, index.name)
         }
-        // endregion indexes
     }
+    // endregion indexes
 }
 
 /**

@@ -260,9 +260,8 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.query.spec.MetricSpec` | class | `wow-query` |
 | `me.ahoo.wow.query.store.QueryIndexNames` | object | `wow-query` |
 | `me.ahoo.wow.query.store.StoreQueries` | interface | `wow-query` |
-| `me.ahoo.wow.query.store.IndexedStoreQueries` | interface | `wow-query` |
-| `me.ahoo.wow.query.store.SnapshotStoreQueries` | interface | `wow-query` |
-| `me.ahoo.wow.query.store.EventStoreQueries` | interface | `wow-query` |
+| `me.ahoo.wow.query.store.StoreQueryBindings` | interface | `wow-query` |
+| `me.ahoo.wow.query.store.StoreQueryIndexes` | interface | `wow-query` |
 | `me.ahoo.wow.query.store.QueryIndexReport` | class | `wow-query` |
 | `me.ahoo.wow.query.store.QueryIndexBuild` | class | `wow-query` |
 | `me.ahoo.wow.query.store.StoreQueryOptions` | class | `wow-query` |

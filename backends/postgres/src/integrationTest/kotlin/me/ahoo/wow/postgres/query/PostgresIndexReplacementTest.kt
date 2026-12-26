@@ -33,8 +33,8 @@ import me.ahoo.wow.query.index.QueryIndexDeclaration
 import me.ahoo.wow.query.index.QueryIndexPlan
 import me.ahoo.wow.query.store.QueryIndexBuild
 import me.ahoo.wow.query.store.QueryIndexNames
-import me.ahoo.wow.query.store.SnapshotStoreQueries
 import me.ahoo.wow.query.store.StoreQueries
+import me.ahoo.wow.query.store.StoreQueryIndexes
 import me.ahoo.wow.query.store.StoreQueryOptions
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.log.EventRecord
@@ -59,9 +59,9 @@ class PostgresIndexReplacementTest {
     private val type = AggregateType("it_" + UUID.randomUUID().toString().replace("-", "").take(12), "order")
     private val table = PostgresSnapshotTables(type.context, type.name).snapshot
 
-    private fun queries(): SnapshotStoreQueries {
+    private fun indexes(): StoreQueryIndexes {
         val store = PostgresStore(StoreConfig("replacement", PostgresStoreProvider.TYPE), PostgresFixture.dataSource)
-        return checkNotNull(checkNotNull(store.facet<StoreQueries>()).snapshots(StoreQueryOptions.DEFAULT))
+        return checkNotNull(checkNotNull(store.facet<StoreQueries>()).snapshots(StoreQueryOptions.DEFAULT)?.indexes)
             .also { it.prepare(type) }
     }
 
@@ -72,10 +72,10 @@ class PostgresIndexReplacementTest {
 
     @Test
     fun `a changed definition should leave the index it replaces valid while it builds`(): Unit = runBlocking {
-        queries().manageIndexes(type, plan("state.status"))
+        indexes().manage(type, plan("state.status"))
         validWith("status").assert().isEqualTo(1)
         val holder = hold()
-        val building = async(Dispatchers.IO) { queries().manageIndexes(type, plan("state.createdAt")) }
+        val building = async(Dispatchers.IO) { indexes().manage(type, plan("state.createdAt")) }
         try {
             waitForConcurrentIndexStep()
             // The index the running nodes plan with still serves them.
@@ -89,25 +89,25 @@ class PostgresIndexReplacementTest {
 
     @Test
     fun `a build that finished without its node should not be built again`() {
-        val queries = queries()
-        queries.manageIndexes(type, plan("state.status"))
+        val indexes = indexes()
+        indexes.manage(type, plan("state.status"))
         val built = indexWith("status")
         // What a node killed between its build and anything after it leaves: the build, and nothing more.
         PostgresFixture.dataSource.connection.use { connection ->
             connection.createStatement().use { it.execute("COMMENT ON INDEX ${built.second} IS NULL") }
         }
-        queries.manageIndexes(type, plan("state.status"))
+        indexes.manage(type, plan("state.status"))
         indexWith("status").first.assert().isEqualTo(built.first)
     }
 
     @Test
     fun `a build another session runs should not be waited for`(): Unit = runBlocking {
-        val queries = queries()
+        val indexes = indexes()
         val holder = hold()
-        val building = async(Dispatchers.IO) { queries.manageIndexes(type, plan("state.status")) }
+        val building = async(Dispatchers.IO) { indexes.manage(type, plan("state.status")) }
         try {
             waitForConcurrentIndexStep()
-            atOnce { queries().manageIndexes(type, plan("state.status")) }
+            atOnce { indexes().manage(type, plan("state.status")) }
         } finally {
             holder.close()
         }
@@ -117,9 +117,9 @@ class PostgresIndexReplacementTest {
 
     @Test
     fun `a node's start and first snapshot write should not wait for a build on the table`(): Unit = runBlocking {
-        val queries = queries()
+        val indexes = indexes()
         val holder = hold()
-        val building = async(Dispatchers.IO) { queries.manageIndexes(type, plan("state.status")) }
+        val building = async(Dispatchers.IO) { indexes.manage(type, plan("state.status")) }
         try {
             waitForConcurrentIndexStep()
             atOnce {
@@ -184,8 +184,8 @@ class PostgresIndexReplacementTest {
 
     @Test
     fun `a planned index whose table another session's build lock holds should be answered as building`() {
-        val queries = queries()
-        val name = queries.inspectIndexes(type, plan("state.status")).missing.single()
+        val indexes = indexes()
+        val name = indexes.inspect(type, plan("state.status")).missing.single()
         // Another node's build lock, held between two of its steps: no build of it shows yet.
         PostgresFixture.dataSource.connection.use { holder ->
             holder.prepareStatement(
@@ -195,14 +195,14 @@ class PostgresIndexReplacementTest {
                 lock.setString(2, table)
                 lock.executeQuery().use { rows ->
                     rows.next()
-                    val report = queries.manageIndexes(type, plan("state.status"))
+                    val report = indexes.manage(type, plan("state.status"))
                     report.created.assert().isEmpty()
                     report.building.assert()
                         .containsExactly(QueryIndexBuild(name, "pid ${rows.getInt(2)}", null, null, null))
                 }
             }
         }
-        queries.manageIndexes(type, plan("state.status")).created.assert().containsExactly(name)
+        indexes.manage(type, plan("state.status")).created.assert().containsExactly(name)
     }
 
     @Test
@@ -218,11 +218,12 @@ class PostgresIndexReplacementTest {
             }
             HikariDataSource(config).use { pool ->
                 val store = PostgresStore(StoreConfig("timeouts", PostgresStoreProvider.TYPE), pool)
-                val queries =
-                    checkNotNull(checkNotNull(store.facet<StoreQueries>()).snapshots(StoreQueryOptions.DEFAULT))
-                queries.prepare(type)
+                val indexes = checkNotNull(
+                    checkNotNull(store.facet<StoreQueries>()).snapshots(StoreQueryOptions.DEFAULT)?.indexes,
+                )
+                indexes.prepare(type)
                 val holder = hold()
-                val building = async(Dispatchers.IO) { queries.manageIndexes(type, plan("state.status")) }
+                val building = async(Dispatchers.IO) { indexes.manage(type, plan("state.status")) }
                 try {
                     waitForConcurrentIndexStep()
                     // Past the session's statement_timeout, behind a transaction the build waits for.
@@ -246,10 +247,12 @@ class PostgresIndexReplacementTest {
     @Test
     fun `inspecting the indexes of a table not made yet should make nothing`() {
         val store = PostgresStore(StoreConfig("inspect", PostgresStoreProvider.TYPE), PostgresFixture.dataSource)
-        val queries = checkNotNull(checkNotNull(store.facet<StoreQueries>()).snapshots(StoreQueryOptions.DEFAULT))
+        val indexes = checkNotNull(
+            checkNotNull(store.facet<StoreQueries>()).snapshots(StoreQueryOptions.DEFAULT)?.indexes,
+        )
         val plan = plan("state.status")
-        queries.inspectIndexes(type, plan).missing.assert().hasSize(1)
-        queries.dropUnplannedIndexes(type, plan).assert().isEmpty()
+        indexes.inspect(type, plan).missing.assert().hasSize(1)
+        indexes.dropUnplanned(type, plan).assert().isEmpty()
         PostgresFixture.dataSource.connection.use { connection ->
             connection.prepareStatement("SELECT to_regclass(?) IS NULL").use { query ->
                 query.setString(1, table)

@@ -22,6 +22,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.http.ops.QueryIndexDrop
 import me.ahoo.wow.http.query.HttpQueries
+import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
@@ -31,6 +32,7 @@ import me.ahoo.wow.query.admission.QueryBudget
 import me.ahoo.wow.query.backend.QueryBackendStorages
 import me.ahoo.wow.query.engine.ManifestStateSchemas
 import me.ahoo.wow.query.index.QueryIndexPlan
+import me.ahoo.wow.query.memory.InMemoryEventQueryStorage
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
@@ -39,6 +41,8 @@ import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.store.QueryIndexBuild
 import me.ahoo.wow.query.store.QueryIndexReport
 import me.ahoo.wow.query.store.StoreQueries
+import me.ahoo.wow.query.store.StoreQueryBindings
+import me.ahoo.wow.query.store.StoreQueryIndexes
 import me.ahoo.wow.query.store.StoreQueryOptions
 import me.ahoo.wow.runtime.health.HealthStatus
 import me.ahoo.wow.runtime.node.ServiceNode
@@ -89,35 +93,50 @@ class HostQueryIndexesTest {
     }
 
     @Test
-    fun `an events backend should manage the indexes of the logs on the stores that manage them only`() {
-        val plan = QueryIndexPlan.of(runBlocking { catalogSchema() }, emptyList())
-        EventQueryBackend.NONE.managesIndexes.assert().isFalse()
-        EventQueryBackend.NONE.managesIndexes(ACCOUNT).assert().isFalse()
-        EventQueryBackend.NONE.manageIndexes(ACCOUNT, plan).assert().isEqualTo(QueryIndexReport.NONE)
-        // Given indexes and no say per type, every type's.
-        val every = EventQueryBackend(indexes = { _, _ -> QueryIndexReport.NONE }) { null }
-        every.managesIndexes(ACCOUNT).assert().isTrue()
+    fun `an events backend should expose routes and index capability only for stores that manage them`() {
+        val other = AggregateType(BANK, "other")
+        EventQueryBackend.NONE.routeOf(ACCOUNT).assert().isNull()
+        EventQueryBackend.NONE.storeOf(ACCOUNT).assert().isNull()
         val prepared = ArrayList<AggregateType>()
         val created = report(created = listOf("access_owner"))
-        val backend = EventQueryBackend(
-            prepare = { prepared += it },
-            indexes = { _, _ -> created },
-            manages = { it == ACCOUNT },
-        ) { null }
-        backend.managesIndexes(ACCOUNT).assert().isTrue()
-        backend.managesIndexes(AggregateType(BANK, "other")).assert().isFalse()
-        backend.prepare(ACCOUNT)
+        val indexed = object : StoreQueryBindings {
+            override fun binding(key: AggregateType) = null
+            override val indexes: StoreQueryIndexes = indexCap(
+                prepare = { prepared += it },
+                manage = { _, _ -> created },
+            )
+        }
+        val unindexed = StoreQueryBindings { null }
+        val backend = EventQueryBackend.routing { type ->
+            when (type) {
+                ACCOUNT -> StoreQueryRoute("pg", indexed, Ddl.AUTO)
+                other -> StoreQueryRoute("search", unindexed, Ddl.AUTO)
+                else -> null
+            }
+        }
+        val accountRoute = checkNotNull(backend.routeOf(ACCOUNT))
+        accountRoute.buildsIndexes.assert().isTrue()
+        backend.storeOf(ACCOUNT).assert().isEqualTo("pg")
+        val otherRoute = checkNotNull(backend.routeOf(other))
+        otherRoute.buildsIndexes.assert().isFalse()
+        otherRoute.queries.indexes.assert().isNull()
+        backend.storeOf(other).assert().isEqualTo("search")
+        val plan = QueryIndexPlan.of(runBlocking { catalogSchema() }, emptyList())
+        checkNotNull(accountRoute.queries.indexes).apply {
+            prepare(ACCOUNT)
+            manage(ACCOUNT, plan).assert().isEqualTo(created)
+        }
         prepared.assert().containsExactly(ACCOUNT)
-        backend.manageIndexes(ACCOUNT, plan).assert().isEqualTo(created)
     }
 
     @Test
-    fun `a backend without index management should report nothing`() {
-        SnapshotQueryBackend.NONE.managesIndexes.assert().isFalse()
-        SnapshotQueryBackend(InMemoryQueryStorage()).managesIndexes.assert().isFalse()
-        SnapshotQueryBackend(InMemoryQueryStorage())
-            .manageIndexes(ACCOUNT, QueryIndexPlan.of(runBlocking { catalogSchema() }, emptyList()))
-            .assert().isEqualTo(QueryIndexReport.NONE)
+    fun `a backend without host routes should report no route and manage no indexes`() {
+        SnapshotQueryBackend.NONE.routeOf(ACCOUNT).assert().isNull()
+        SnapshotQueryBackend.NONE.serves(ACCOUNT).assert().isFalse()
+        val applicationOwned = SnapshotQueryBackend(InMemoryQueryStorage())
+        applicationOwned.routeOf(ACCOUNT).assert().isNull()
+        applicationOwned.serves(ACCOUNT).assert().isTrue()
+        lifecycle(applicationOwned).manages.assert().isFalse()
     }
 
     private val account = AggregateManifest("account", state = StateManifest("#/\$defs/Account"))
@@ -132,7 +151,7 @@ class HostQueryIndexesTest {
         Job()
     }
 
-    private fun lifecycle(backend: SnapshotQueryBackend, ddlKeyOf: (String?) -> String = { "wow.ddl" }) =
+    private fun lifecycle(backend: SnapshotQueryBackend, ddlKeyOf: (String) -> String = { "wow.ddl" }) =
         QueryIndexesLifecycle(
             manifest,
             listOf(ACCOUNT),
@@ -146,11 +165,10 @@ class HostQueryIndexesTest {
 
     @Test
     fun `an index that validate finds missing or invalid should refuse the start, naming the store's ddl`() {
-        fun backend(report: QueryIndexReport) = SnapshotQueryBackend(
-            InMemoryQueryStorage(),
-            indexes = { _, _ -> report },
-            store = { "reads" },
-            ddl = { Ddl.VALIDATE },
+        fun backend(report: QueryIndexReport) = routedSnapshots(
+            indexCap(manage = { _, _ -> report }),
+            store = "reads",
+            ddl = Ddl.VALIDATE,
         )
         val validated = report(missing = listOf("ix_a"), invalid = listOf("ix_b"))
         val refused = assertThrows<WowConfigurationException> {
@@ -187,11 +205,10 @@ class HostQueryIndexesTest {
         val wowProvider = mockk<ObjectProvider<WowProperties>> {
             every { ifAvailable } returns dottedWow
         }
-        val dottedBackend = SnapshotQueryBackend(
-            InMemoryQueryStorage(),
-            indexes = { _, _ -> report(missing = listOf("ix_a"), invalid = listOf("ix_b")) },
-            store = { "main.store" },
-            ddl = { Ddl.VALIDATE },
+        val dottedBackend = routedSnapshots(
+            indexCap(manage = { _, _ -> report(missing = listOf("ix_a"), invalid = listOf("ix_b")) }),
+            store = "main.store",
+            ddl = Ddl.VALIDATE,
         )
         val queriedManifest = Manifest(
             contexts = listOf(
@@ -224,18 +241,19 @@ class HostQueryIndexesTest {
         val build = QueryIndexBuild("ix_a", "pid 7", "building index", 1, 4)
         val calls = mutableListOf<String>()
         var built = 0
-        val backend = SnapshotQueryBackend(
-            InMemoryQueryStorage(),
-            indexes = { _, _ ->
-                calls += "manage"
-                when (++built) {
-                    // Another node builds ix_a; ix_b, beside it, is left missing.
-                    1 -> report(missing = listOf("ix_b"), building = listOf(build))
-                    2 -> report(building = listOf(build))
-                    else -> report(created = listOf("ix_b"), missing = listOf("ix_b"))
-                }
-            },
-            inspect = { _, _ -> report(missing = listOf("ix_a", "ix_b")).also { calls += "inspect" } },
+        val backend = routedSnapshots(
+            indexCap(
+                manage = { _, _ ->
+                    calls += "manage"
+                    when (++built) {
+                        // Another node builds ix_a; ix_b, beside it, is left missing.
+                        1 -> report(missing = listOf("ix_b"), building = listOf(build))
+                        2 -> report(building = listOf(build))
+                        else -> report(created = listOf("ix_b"), missing = listOf("ix_b"))
+                    }
+                },
+                inspect = { _, _ -> report(missing = listOf("ix_a", "ix_b")).also { calls += "inspect" } },
+            ),
         )
         lifecycle(backend).apply {
             manages.assert().isTrue()
@@ -260,13 +278,14 @@ class HostQueryIndexesTest {
     @Test
     fun `a refused build keeps the node not ready with its reason, and is asked again until it stands`() {
         var asked = 0
-        val backend = SnapshotQueryBackend(
-            InMemoryQueryStorage(),
-            indexes = { _, _ ->
-                if (++asked < 3) error("MongoDB refuses the query index ix_a: it holds ops_a; drop ops_a.")
-                report(created = listOf("ix_a"), missing = listOf("ix_a"))
-            },
-            inspect = { _, _ -> report(missing = listOf("ix_a")) },
+        val backend = routedSnapshots(
+            indexCap(
+                manage = { _, _ ->
+                    if (++asked < 3) error("MongoDB refuses the query index ix_a: it holds ops_a; drop ops_a.")
+                    report(created = listOf("ix_a"), missing = listOf("ix_a"))
+                },
+                inspect = { _, _ -> report(missing = listOf("ix_a")) },
+            ),
         )
         lifecycle(backend).apply {
             start()
@@ -287,17 +306,18 @@ class HostQueryIndexesTest {
     fun `a drop judges by what it reads, so a store repaired after a refused build drops before the worker asks again`() {
         var repaired = false
         val dropped = mutableListOf<String>()
-        val backend = SnapshotQueryBackend(
-            InMemoryQueryStorage(),
-            indexes = { _, _ -> error("MongoDB refuses the query index ix_a: it holds ops_a; drop ops_a.") },
-            inspect = { _, _ ->
-                if (repaired) {
-                    report(unplanned = listOf("ix_old").filterNot { it in dropped })
-                } else {
-                    report(missing = listOf("ix_a"), unplanned = listOf("ix_old"))
-                }
-            },
-            drop = { _, _ -> listOf("ix_old").also { dropped += it } },
+        val backend = routedSnapshots(
+            indexCap(
+                manage = { _, _ -> error("MongoDB refuses the query index ix_a: it holds ops_a; drop ops_a.") },
+                inspect = { _, _ ->
+                    if (repaired) {
+                        report(unplanned = listOf("ix_old").filterNot { it in dropped })
+                    } else {
+                        report(missing = listOf("ix_a"), unplanned = listOf("ix_old"))
+                    }
+                },
+                drop = { _, _ -> listOf("ix_old").also { dropped += it } },
+            ),
         )
         lifecycle(backend).apply {
             start()
@@ -316,17 +336,18 @@ class HostQueryIndexesTest {
     fun `an unplanned index never makes the node not ready, and the drop takes it only once the plan stands`() {
         var stands = false
         val dropped = mutableListOf<String>()
-        val backend = SnapshotQueryBackend(
-            InMemoryQueryStorage(),
-            indexes = { _, _ -> report() },
-            inspect = { _, _ ->
-                if (stands) {
-                    report(unplanned = listOf("ix_old").filterNot { it in dropped })
-                } else {
-                    report(missing = listOf("ix_a"), unplanned = listOf("ix_old"))
-                }
-            },
-            drop = { _, _ -> listOf("ix_old").also { dropped += it } },
+        val backend = routedSnapshots(
+            indexCap(
+                manage = { _, _ -> report() },
+                inspect = { _, _ ->
+                    if (stands) {
+                        report(unplanned = listOf("ix_old").filterNot { it in dropped })
+                    } else {
+                        report(missing = listOf("ix_a"), unplanned = listOf("ix_old"))
+                    }
+                },
+                drop = { _, _ -> listOf("ix_old").also { dropped += it } },
+            ),
         )
         lifecycle(backend).apply {
             start()
@@ -346,12 +367,7 @@ class HostQueryIndexesTest {
 
     @Test
     fun `the drop and the readiness part are the host's only where it builds indexes under auto`() {
-        fun backend(ddl: Ddl) = SnapshotQueryBackend(
-            InMemoryQueryStorage(),
-            indexes = { _, _ -> report() },
-            inspect = { _, _ -> report() },
-            ddl = { ddl },
-        )
+        fun backend(ddl: Ddl) = routedSnapshots(indexCap(), ddl = ddl)
         val queries = QueryAutoConfiguration.NodeQueries()
         listOf(Ddl.VALIDATE, Ddl.NONE).forEach { ddl ->
             queries.wowQueryIndexDrops(lifecycle(backend(ddl))).assert().describedAs("$ddl").isNull()
@@ -360,28 +376,123 @@ class HostQueryIndexesTest {
         val auto = lifecycle(backend(Ddl.AUTO)).apply { start() }
         queries.wowQueryIndexDrops(auto)!!.drop(ACCOUNT).assert().isInstanceOf(QueryIndexDrop.Dropped::class.java)
         queries.wowQueryIndexesReadiness(auto)!!.health().status.assert().isEqualTo(HealthStatus.UP)
+        // A store without index management builds nothing under auto either.
+        val unindexed = lifecycle(routedSnapshots(indexes = null, ddl = Ddl.AUTO))
+        unindexed.manages.assert().isFalse()
+        queries.wowQueryIndexDrops(unindexed).assert().isNull()
+        queries.wowQueryIndexesReadiness(unindexed).assert().isNull()
         // An application's own backend manages its own indexes: nothing of the host's.
         lifecycle(SnapshotQueryBackend(InMemoryQueryStorage())).manages.assert().isFalse()
     }
 
     @Test
-    fun `a node whose indexes all stand launches no worker, and a stop ends the one it launched`() {
-        val backend = SnapshotQueryBackend(
-            InMemoryQueryStorage(),
-            indexes = { _, _ -> report() },
-            inspect = { _, _ -> report() },
+    fun `a node mixing an indexed store with an unindexed store manages and drops only the indexed one`() {
+        val ledger = AggregateType(BANK, "ledger")
+        val mixedManifest = Manifest(
+            contexts = listOf(
+                ContextManifest(
+                    BANK,
+                    aggregates = listOf(
+                        account,
+                        AggregateManifest("ledger", state = StateManifest("#/\$defs/Account")),
+                    ),
+                ),
+            ),
         )
+        val storage = InMemoryQueryStorage()
+        val indexedRoute = StoreQueryRoute(
+            "pg",
+            object : StoreQueryBindings {
+                override fun binding(key: AggregateType) = storage.binding(key)
+                override val indexes: StoreQueryIndexes = indexCap()
+            },
+            Ddl.AUTO,
+        )
+        val unindexedRoute = StoreQueryRoute("memory", StoreQueryBindings { storage.binding(it) }, Ddl.AUTO)
+        val backend = SnapshotQueryBackend.routing(listOf(ACCOUNT, ledger)) { type ->
+            if (type == ACCOUNT) indexedRoute else unindexedRoute
+        }
+        val mixed = QueryIndexesLifecycle(
+            mixedManifest,
+            listOf(ACCOUNT, ledger),
+            backend,
+            catalog,
+            EventQueryBackend.NONE,
+            emptyList(),
+            launch,
+        )
+        mixed.manages.assert().isTrue()
+        mixed.start()
+        mixed.reports.keys.assert().containsExactly(ACCOUNT)
+        mixed.drop(ACCOUNT).assert().isInstanceOf(QueryIndexDrop.Dropped::class.java)
+        mixed.drop(ledger).assert().isNull()
+    }
+
+    @Test
+    fun `an unindexed snapshot store paired with an indexed event log still manages and drops the log's indexes`() {
+        val steps = mutableListOf<String>()
+        var built = false
+        val dropped = mutableListOf<String>()
+        val eventStorage = InMemoryEventQueryStorage.of(InMemoryEventLog(1))
+        val eventBindings = object : StoreQueryBindings {
+            override fun binding(key: AggregateType) = eventStorage.binding(key)
+
+            override val indexes: StoreQueryIndexes = indexCap(
+                prepare = { steps += "prepare $it" },
+                manage = { type, _ ->
+                    steps += "manage $type"
+                    built = true
+                    report(created = listOf("ix_owner"), missing = listOf("ix_owner"), unplanned = listOf("ix_old_log"))
+                },
+                inspect = { type, _ ->
+                    steps += "inspect $type"
+                    if (built) {
+                        report(unplanned = listOf("ix_old_log").filterNot { it in dropped })
+                    } else {
+                        report(missing = listOf("ix_owner"), unplanned = listOf("ix_old_log"))
+                    }
+                },
+                drop = { _, _ -> listOf("ix_old_log").also { dropped += it } },
+            )
+        }
+        val eventBackend = EventQueryBackend.routing { StoreQueryRoute("pg", eventBindings, Ddl.AUTO) }
+        val eventCatalog = QuerySchemaCatalog(
+            QueryBackendStorages(InMemoryQueryStorage(), events = eventBackend.bindings),
+        )
+        val lifecycle = QueryIndexesLifecycle(
+            manifest,
+            listOf(ACCOUNT),
+            routedSnapshots(indexes = null, store = "memory", ddl = Ddl.AUTO),
+            eventCatalog,
+            eventBackend,
+            listOf(ACCOUNT),
+            launch,
+        )
+        val queries = QueryAutoConfiguration.NodeQueries()
+        lifecycle.manages.assert().isTrue()
+        queries.wowQueryIndexDrops(lifecycle).assert().isNotNull()
+        queries.wowQueryIndexesReadiness(lifecycle).assert().isNotNull()
+        lifecycle.start()
+        steps.assert().containsExactly("prepare $ACCOUNT", "inspect $ACCOUNT")
+        lifecycle.reports.assert().isEmpty()
+        lifecycle.eventReports.keys.assert().containsExactly(ACCOUNT)
+        lifecycle.readiness().status.assert().isEqualTo(HealthStatus.DOWN)
+        runBlocking { rounds.single()() }.assert().isFalse()
+        lifecycle.readiness().status.assert().isEqualTo(HealthStatus.UP)
+        (lifecycle.drop(ACCOUNT) as QueryIndexDrop.Dropped).names.assert().containsExactly("ix_old_log")
+        dropped.assert().containsExactly("ix_old_log")
+    }
+
+    @Test
+    fun `a node whose indexes all stand launches no worker, and a stop ends the one it launched`() {
+        val backend = routedSnapshots(indexCap())
         lifecycle(backend).apply {
             start()
             readiness().status.assert().isEqualTo(HealthStatus.UP)
         }
         rounds.assert().isEmpty()
         val job = Job()
-        val waiting = SnapshotQueryBackend(
-            InMemoryQueryStorage(),
-            indexes = { _, _ -> report() },
-            inspect = { _, _ -> report(missing = listOf("ix_a")) },
-        )
+        val waiting = routedSnapshots(indexCap(inspect = { _, _ -> report(missing = listOf("ix_a")) }))
         QueryIndexesLifecycle(
             manifest,
             listOf(ACCOUNT),
@@ -400,22 +511,11 @@ class HostQueryIndexesTest {
     }
 
     @Test
-    fun `a store in memory should manage no index, so it answers nothing and drops nothing`() {
+    fun `a store in memory exposes no index capability`() {
         val store = MemoryStore(StoreConfig("memory", StoreTypes.MEMORY), queries = InMemoryQueryStorage())
         val queries = checkNotNull(store.facet<StoreQueries>())
-        val plan = QueryIndexPlan.of(runBlocking { catalogSchema() }, emptyList())
-        listOfNotNull(queries.snapshots(StoreQueryOptions.DEFAULT)).single().apply {
-            managesIndexes.assert().isFalse()
-            manageIndexes(ACCOUNT, plan).assert().isEqualTo(QueryIndexReport.NONE)
-            inspectIndexes(ACCOUNT, plan).assert().isEqualTo(QueryIndexReport.NONE)
-            dropUnplannedIndexes(ACCOUNT, plan).assert().isEmpty()
-        }
-        listOfNotNull(queries.events(StoreQueryOptions.DEFAULT)).single().apply {
-            managesIndexes.assert().isFalse()
-            manageIndexes(ACCOUNT, plan).assert().isEqualTo(QueryIndexReport.NONE)
-            inspectIndexes(ACCOUNT, plan).assert().isEqualTo(QueryIndexReport.NONE)
-            dropUnplannedIndexes(ACCOUNT, plan).assert().isEmpty()
-        }
+        checkNotNull(queries.snapshots(StoreQueryOptions.DEFAULT)).indexes.assert().isNull()
+        checkNotNull(queries.events(StoreQueryOptions.DEFAULT)).indexes.assert().isNull()
     }
 
     @Test
@@ -446,11 +546,7 @@ class HostQueryIndexesTest {
             QueryModelCompiler.of(listOf(ManifestStateSchemas(manifest))),
         )
         val plans = mutableListOf<QueryIndexPlan>()
-        val backend = SnapshotQueryBackend(
-            InMemoryQueryStorage(),
-            indexes = { _, _ -> report() },
-            inspect = { _, plan -> report().also { plans += plan } },
-        )
+        val backend = routedSnapshots(indexCap(inspect = { _, plan -> report().also { plans += plan } }))
         QueryIndexesLifecycle(
             manifest,
             listOf(ACCOUNT),
@@ -473,14 +569,47 @@ class HostQueryIndexesTest {
         val manifest = Manifest(contexts = listOf(ContextManifest(BANK, aggregates = listOf(account))))
         val catalog = QuerySchemaCatalog(QueryBackendStorages(InMemoryQueryStorage()))
         val steps = mutableListOf<String>()
-        val backend = SnapshotQueryBackend(
-            InMemoryQueryStorage(),
-            prepare = { steps += "prepare $it" },
-            indexes = { _, _ -> report() },
-            inspect = { type, _ -> report().also { steps += "indexes $type" } },
+        val backend = routedSnapshots(
+            indexCap(
+                prepare = { steps += "prepare $it" },
+                inspect = { type, _ -> report().also { steps += "indexes $type" } },
+            ),
         )
         lifecycle(backend).start()
         steps.assert().containsExactly("prepare $ACCOUNT", "indexes $ACCOUNT")
+    }
+
+    @Test
+    fun `a date-string index key on a store without index management still refuses startup`() {
+        val dated = AggregateManifest("account", state = StateManifest("#/\$defs/Account"))
+        val datedManifest = Manifest(
+            contexts = listOf(ContextManifest(BANK, aggregates = listOf(dated))),
+            defs = mapOf(
+                "Account" to mapOf(
+                    "type" to "object",
+                    "properties" to mapOf(
+                        "createdAt" to mapOf("type" to "string", "format" to "date-time"),
+                    ),
+                    "x-wow-index" to listOf(mapOf("name" to "ix_created", "keys" to listOf("state.createdAt"))),
+                ),
+            ),
+        )
+        val datedCatalog = QuerySchemaCatalog(
+            QueryBackendStorages(InMemoryQueryStorage()),
+            QueryModelCompiler.of(listOf(ManifestStateSchemas(datedManifest))),
+        )
+        val routed = routedSnapshots(indexes = null, store = "memory")
+        assertThrows<IllegalArgumentException> {
+            QueryIndexesLifecycle(
+                datedManifest,
+                listOf(ACCOUNT),
+                routed,
+                datedCatalog,
+                EventQueryBackend.NONE,
+                emptyList(),
+                launch,
+            ).start()
+        }.message.assert().contains("state.createdAt")
     }
 
     @Test
@@ -509,6 +638,37 @@ class HostQueryIndexesTest {
         undeclared.declares(AggregateType(BANK, "other")).assert().isFalse()
         runBlocking { undeclared.load(context) }.assert().isEmpty()
         runBlocking { undeclared.load(context) }.assert().isEmpty()
+    }
+
+    private fun indexCap(
+        prepare: (AggregateType) -> Unit = {},
+        manage: (AggregateType, QueryIndexPlan) -> QueryIndexReport = { _, _ -> report() },
+        inspect: (AggregateType, QueryIndexPlan) -> QueryIndexReport = { _, _ -> report() },
+        drop: (AggregateType, QueryIndexPlan) -> List<String> = { _, _ -> emptyList() },
+    ): StoreQueryIndexes = object : StoreQueryIndexes {
+        override fun prepare(type: AggregateType) = prepare(type)
+
+        override fun manage(type: AggregateType, plan: QueryIndexPlan) = manage(type, plan)
+
+        override fun inspect(type: AggregateType, plan: QueryIndexPlan) = inspect(type, plan)
+
+        override fun dropUnplanned(type: AggregateType, plan: QueryIndexPlan) = drop(type, plan)
+    }
+
+    private fun routedSnapshots(
+        indexes: StoreQueryIndexes?,
+        store: String = "main",
+        ddl: Ddl = Ddl.AUTO,
+        types: List<AggregateType> = listOf(ACCOUNT),
+    ): SnapshotQueryBackend {
+        val storage = InMemoryQueryStorage()
+        val queries = object : StoreQueryBindings {
+            override fun binding(key: AggregateType) = storage.binding(key)
+
+            override val indexes: StoreQueryIndexes? = indexes
+        }
+        val route = StoreQueryRoute(store, queries, ddl)
+        return SnapshotQueryBackend.routing(types) { route }
     }
 
     private suspend fun catalogSchema() =

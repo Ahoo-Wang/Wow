@@ -30,6 +30,7 @@ import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.TrustedQueries
 import me.ahoo.wow.api.read.snapshots
+import me.ahoo.wow.http.ops.QueryIndexDrops
 import me.ahoo.wow.http.query.HttpQueries
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
 import me.ahoo.wow.query.QueryCaller
@@ -59,6 +60,7 @@ import me.ahoo.wow.spring.boot.MemorySnapshotQueries
 import me.ahoo.wow.spring.boot.ScannedEvents
 import me.ahoo.wow.spring.boot.WowProperties
 import me.ahoo.wow.spring.boot.memoryStore
+import me.ahoo.wow.spring.boot.observability.NodeReadinessPart
 import me.ahoo.wow.spring.boot.startHost
 import me.ahoo.wow.spring.boot.store.HostBackends
 import me.ahoo.wow.spring.boot.store.MemoryStore
@@ -326,6 +328,15 @@ class HostQueryTest {
             host.context.getBeanNamesForType(HttpQueries::class.java).assert().isEmpty()
             host.post("/bank/account/events/query", """{"kind":"list","filter":{"op":"id","value":"a"}}""")
                 .status.assert().isEqualTo(404)
+        }
+    }
+
+    @Test
+    fun `a memory host has no QueryIndexDrops bean and no queryIndexes readiness part`() {
+        startHost().use { host ->
+            host.context.getBeanProvider(QueryIndexDrops::class.java).ifAvailable.assert().isNull()
+            host.context.getBeansOfType(NodeReadinessPart::class.java).values.map { it.health().name }
+                .assert().doesNotContain("queryIndexes")
         }
     }
 

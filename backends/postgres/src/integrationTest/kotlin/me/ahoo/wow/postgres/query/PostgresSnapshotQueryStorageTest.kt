@@ -264,13 +264,38 @@ class PostgresSnapshotQueryStorageTest {
             connection.createStatement().use { it.execute("DROP TABLE ${table.snapshot}") }
         }
         val store = PostgresStore(StoreConfig("removed", PostgresStoreProvider.TYPE), PostgresFixture.dataSource)
-        val queries = checkNotNull(checkNotNull(store.facet<StoreQueries>()).snapshots(StoreQueryOptions.DEFAULT))
-        queries.prepare(type)
-        queries.manageIndexes(type, plan).assert().isEqualTo(QueryIndexReport.NONE)
+        val indexes = checkNotNull(
+            checkNotNull(store.facet<StoreQueries>()).snapshots(StoreQueryOptions.DEFAULT)?.indexes,
+        )
+        indexes.prepare(type)
+        indexes.manage(type, plan).assert().isEqualTo(QueryIndexReport.NONE)
         // Read from the catalog alone: the removed table holds no index, and nothing is made for it.
-        queries.inspectIndexes(type, plan).missing.assert().hasSize(1)
-        queries.dropUnplannedIndexes(type, plan).assert().isEmpty()
+        indexes.inspect(type, plan).missing.assert().hasSize(1)
+        indexes.dropUnplanned(type, plan).assert().isEmpty()
         PostgresFixture.dataSource.connection.use { PostgresFormat.tableExists(it, table.base) }.assert().isFalse()
+    }
+
+    @Test
+    fun `prepare under ddl none still refuses a snapshot table recorded in another format`() {
+        val type = newType()
+        PostgresSnapshotStore(PostgresFixture.dataSource, type.context).createTable(type.name)
+        val table = PostgresSnapshotTables(type.context, type.name)
+        PostgresFixture.dataSource.connection.use { connection ->
+            connection.prepareStatement("UPDATE ${PostgresFormat.TABLE} SET version = version + 1 WHERE structure = ?")
+                .use { update ->
+                    update.setString(1, table.base)
+                    update.executeUpdate().assert().isEqualTo(1)
+                }
+        }
+        val noneStore = PostgresStore(
+            StoreConfig("none-format", PostgresStoreProvider.TYPE, ddl = Ddl.NONE),
+            PostgresFixture.dataSource,
+        )
+        val noneIndexes = checkNotNull(
+            checkNotNull(noneStore.facet<StoreQueries>()).snapshots(StoreQueryOptions.of(Ddl.NONE))?.indexes,
+        )
+        runCatching { noneIndexes.prepare(type) }.exceptionOrNull()
+            .assert().isInstanceOf(IllegalStateException::class.java)
     }
 
     @Test

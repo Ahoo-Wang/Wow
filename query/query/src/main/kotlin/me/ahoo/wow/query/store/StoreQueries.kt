@@ -33,14 +33,25 @@ import me.ahoo.wow.spi.store.StorePool
  */
 @WowSpi
 interface StoreQueries {
-    /** The snapshot queries of the store, opened with [options], or null when its snapshots are not queried. */
-    fun snapshots(options: StoreQueryOptions): SnapshotStoreQueries? = null
+    /**
+     * The snapshot queries of the store, opened with [options], or null when its snapshots are not queried.
+     *
+     * **A table that is missing.** A query of a table removed under its record
+     * ([me.ahoo.wow.spi.snapshot.SnapshotRebuildStore]) is refused with
+     * [me.ahoo.wow.query.error.QueryDatasetUnavailableException], never answered as of an empty one, under every
+     * `ddl`; under `none` nothing is written to the record. Where no statement of the store misses a table, what
+     * manages its tables may find it instead, and a query looks only where nothing else does (`none`). One with no
+     * record was never made: it is answered as empty. The query TCK (`RemovedSnapshotTableSpec`) holds it.
+     */
+    fun snapshots(options: StoreQueryOptions): StoreQueryBindings? = null
 
     /**
-     * The `events` queries of the store's logs, opened with [options], or null when they are not queried; the host
-     * manages the indexes of the logs' access attributes when they do ([EventStoreQueries.managesIndexes]).
+     * The `events` queries of the store's logs, opened with [options], or null when they are not queried; a backend
+     * that manages the indexes of the log's access attributes — each attribute the aggregate declares and the built-in
+     * owner and space ([me.ahoo.wow.query.index.QueryIndexDeclaration.BUILT_IN_ACCESS]), so a query under an access
+     * policy is served by an index rather than a scan of the log — exposes them through [StoreQueryBindings.indexes].
      */
-    fun events(options: StoreQueryOptions): EventStoreQueries? = null
+    fun events(options: StoreQueryOptions): StoreQueryBindings? = null
 }
 
 /**
@@ -85,19 +96,32 @@ object StoreQueryBounds {
 }
 
 /**
- * The queries of one store's snapshots or event logs: the [binding] of each aggregate type's backend and storage
- * facts, and the index contract a backend that manages indexes ([managesIndexes]) keeps at startup and on operator
- * calls.
- *
- * **Its indexes.** The five index members hold one contract for each table or collection of the store, as
- * [StoreQueryOptions.indexDdl] says (`none`: nothing is built, dropped or answered), which the query TCK
- * (`QueryIndexManagementSpec`) holds for every store that builds indexes:
+ * The queries of one store's snapshots or event logs, as [StoreQueries] opened them: the [binding] of each aggregate
+ * type's backend and storage facts, and the [indexes] of a store that manages them.
+ */
+@WowSpi
+fun interface StoreQueryBindings : QueryBindings<AggregateType> {
+    /**
+     * The management of the indexes these queries run on, or null when the store manages none (an index a Sink writes,
+     * a store in memory). It says what the store can do, the same under every `ddl`: what the calls then do is
+     * [StoreQueryOptions.indexDdl]'s. Reading it reaches no store.
+     */
+    val indexes: StoreQueryIndexes? get() = null
+}
+
+/**
+ * The index management capability of a store's queries ([StoreQueryBindings.indexes]), holding one contract for each
+ * table or collection of the store, as [StoreQueryOptions.indexDdl] says (`none`: nothing is built, dropped or
+ * answered), which the query TCK (`QueryIndexManagementSpec`) holds for every store that builds indexes:
  *
  * - **Names.** Each planned index is a managed index ([QueryIndexNames]): its name carries its definition's
  *   fingerprint, so a changed definition is another index, and a valid index under a planned name is the planned one.
  *   Where a store holds one index of one specification, an index exactly as planned is the planned one whatever its
  *   name: it is not built again, never unplanned nor dropped, and a report names it as it stands.
- * - **`manageIndexes`.** Under `auto`, builds each planned index that is missing or invalid (dropping the invalid one
+ * - **[prepare].** Under `auto`, makes sure the type's storage exists before its plan is made of the storage's facts
+ *   and its indexes are built; under `validate`, creates nothing and may refuse storage that is missing or differs;
+ *   under `none`, creates nothing and may refuse storage recorded in another format.
+ * - **[manage].** Under `auto`, builds each planned index that is missing or invalid (dropping the invalid one
  *   first), one at a time, holding the reads and writes of the table or collection back for no longer than a short
  *   bound of the store's, or, where the store may not see its own step wait, for no longer than the transaction it
  *   waits behind, which only an operator opens: what it built is
@@ -105,78 +129,34 @@ object StoreQueryBounds {
  *   [invalid][QueryIndexReport.invalid]. A valid one is never built again; one another session builds (another node's,
  *   or a session's that outlived its node), or keeps this call from building, is not waited for where the store sees
  *   it: it is answered [building][QueryIndexReport.building], and the caller asks again. It never drops an index that
- *   stands. Under `validate`, builds nothing and answers as `inspectIndexes`.
- * - **`inspectIndexes`.** What stands, changing nothing and cheaply: each planned index missing, invalid or building
+ *   stands. Under `validate`, builds nothing and answers as [inspect].
+ * - **[inspect].** What stands, changing nothing and cheaply: each planned index missing, invalid or building
  *   (with the store's progress), and each managed index the plan does not name,
  *   [unplanned][QueryIndexReport.unplanned].
- * - **`dropUnplannedIndexes`.** Under `auto`, once every planned index is valid, drops each unplanned one, holding
+ * - **[dropUnplanned].** Under `auto`, once every planned index is valid, drops each unplanned one, holding
  *   the reads and writes back for no longer than that bound, and answers their names; nothing while a planned index
- *   is not valid or a build runs on the table or collection, and nothing under `validate`. An index whose name is not
- *   managed (an operator's own, a store's structure) is never dropped. Whether a running node still plans what it
- *   drops is its caller's to know.
- *
- * A store that does not manage indexes ([managesIndexes] false) inherits the no-index defaults and answers nothing.
+ *   is not valid or a build runs on the table or collection, and nothing under `validate` or `none`. An index whose
+ *   name is not managed (an operator's own, a store's structure) is never dropped. Whether a running node still plans
+ *   what it drops is its caller's to know.
  */
 @WowSpi
-interface IndexedStoreQueries : QueryBindings<AggregateType> {
-    /** Whether it manages the indexes ([manageIndexes]). */
-    val managesIndexes: Boolean get() = false
-
+interface StoreQueryIndexes {
     /**
-     * Makes sure [type]'s storage exists, so that its facts are the storage's own or an index has a table or
-     * collection to be on.
+     * Makes sure [type]'s storage exists under `auto`, before its plan is made of the storage's facts and its indexes
+     * are built; under `validate` creates nothing and may refuse missing or differing storage; under `none` creates
+     * nothing and may refuse storage recorded in another format.
      */
-    fun prepare(type: AggregateType) = Unit
+    fun prepare(type: AggregateType)
 
     /** Manages [plan], [type]'s indexes as the core planned them on its query model, as the contract above says. */
-    fun manageIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport {
-        if (!managesIndexes) return QueryIndexReport.NONE
-        throw UnsupportedOperationException(
-            "${javaClass.name} declares managesIndexes = true and must implement manageIndexes.",
-        )
-    }
+    fun manage(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport
 
     /** [type]'s indexes against [plan] as they stand, changing nothing, as the contract above says. */
-    fun inspectIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport {
-        if (!managesIndexes) return QueryIndexReport.NONE
-        throw UnsupportedOperationException(
-            "${javaClass.name} declares managesIndexes = true and must implement inspectIndexes.",
-        )
-    }
+    fun inspect(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport
 
     /** Drops [type]'s managed indexes [plan] does not name, once it is valid, as the contract above says. */
-    fun dropUnplannedIndexes(type: AggregateType, plan: QueryIndexPlan): List<String> {
-        if (!managesIndexes) return emptyList()
-        throw UnsupportedOperationException(
-            "${javaClass.name} declares managesIndexes = true and must implement dropUnplannedIndexes.",
-        )
-    }
+    fun dropUnplanned(type: AggregateType, plan: QueryIndexPlan): List<String>
 }
-
-/**
- * The snapshot queries of one store ([StoreQueries.snapshots]): the [binding] of each aggregate type's backend and
- * storage facts and, for a backend that manages the indexes an aggregate's `x-wow-index` declares, its
- * [IndexedStoreQueries] members.
- *
- * **A table that is missing.** A query of a table removed under its record
- * ([me.ahoo.wow.spi.snapshot.SnapshotRebuildStore]) is refused with
- * [me.ahoo.wow.query.error.QueryDatasetUnavailableException], never answered as of an empty one, under every `ddl`;
- * under `none` nothing is written to the record. Where no statement of the store misses a table, what manages its
- * tables may find it instead, and a query looks only where nothing else does (`none`). One with no record was never
- * made: it is answered as empty. The query TCK (`RemovedSnapshotTableSpec`) holds it.
- */
-@WowSpi
-interface SnapshotStoreQueries : IndexedStoreQueries
-
-/**
- * The `events` queries of one store's logs ([StoreQueries.events]): the [binding] of each aggregate type's backend
- * over its log and, for a backend that manages the indexes of the log's access attributes — each attribute the
- * aggregate declares and the built-in owner and space ([me.ahoo.wow.query.index.QueryIndexDeclaration.BUILT_IN_ACCESS]),
- * so a query under an access policy is served by an index rather than a scan of the log — its [IndexedStoreQueries]
- * members.
- */
-@WowSpi
-interface EventStoreQueries : IndexedStoreQueries
 
 /**
  * What managing or inspecting one aggregate's indexes found, by index name: the planned indexes it [created] (built by

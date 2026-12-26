@@ -179,7 +179,7 @@ object PostgresQueryIndexes {
 
     /**
      * Manages [indexes], those planned on [table], as [mode] says (the stores' contract,
-     * [me.ahoo.wow.query.store.SnapshotStoreQueries]): under `auto` builds each missing or invalid one, never one that
+     * [me.ahoo.wow.query.store.StoreQueryIndexes]): under `auto` builds each missing or invalid one, never one that
      * is valid or whose build runs, and answers what it built and what it then found. One it could not build because
      * another session holds the table's build lock is answered as building, by that session.
      */

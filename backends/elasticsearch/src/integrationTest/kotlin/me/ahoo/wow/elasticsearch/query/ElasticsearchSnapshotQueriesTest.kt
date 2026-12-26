@@ -165,7 +165,7 @@ class ElasticsearchSnapshotQueriesTest {
     @Test
     fun `a failure other than a missing index fails the query and the load`(): Unit = runBlocking {
         val queries = queries()
-        queries.prepare(type)
+        queries.indexes.prepare(type)
         store.save(snapshot("a", """{"name":"A"}"""))
         val schema = schema(queries)
         ElasticsearchFixture.client.indices().close { it.index(index) }.get()
@@ -181,18 +181,17 @@ class ElasticsearchSnapshotQueriesTest {
     @Test
     fun `startup prepares the index and maps the state, and a later field reindexes the documents`(): Unit = runBlocking {
         val queries = queries()
-        queries.managesIndexes.assert().isTrue()
-        queries.prepare(type)
+        queries.indexes.prepare(type)
         // A snapshot written before its state was mapped: indexed again once the mapping comes.
         store.save(
             snapshot("early", """{"name":"Early","amount":1.10,"quantity":1,"big":123456789012345678901234567890}""")
         ).written.assert().isTrue()
         // A schema compiled without mapping anything (`none`), as the host compiles one before it manages the indexes.
-        val report = queries.manageIndexes(type, QueryIndexPlan.of(schema(queries(Ddl.NONE)), emptyList()))
+        val report = queries.indexes.manage(type, QueryIndexPlan.of(schema(queries(Ddl.NONE)), emptyList()))
         report.created.assert().contains("state.name", "state.lines", "state.lines.sku")
         // What it mapped was missing, as every store reports what it built.
         report.missing.assert().containsAll(report.created)
-        queries.manageIndexes(type, QueryIndexPlan.of(schema(queries), emptyList()))
+        queries.indexes.manage(type, QueryIndexPlan.of(schema(queries), emptyList()))
             .assert().isEqualTo(QueryIndexReport.NONE)
         val schema = schema(queries)
         schema.field(QueryField("state.name"))?.binding(QueryCapability.EXACT_MATCH).assert().isNotNull()
@@ -225,21 +224,21 @@ class ElasticsearchSnapshotQueriesTest {
             },
         ).get()
         val validating = queries(Ddl.VALIDATE)
-        validating.prepare(type)
-        val report = validating.manageIndexes(type, QueryIndexPlan.of(schema(validating), emptyList()))
+        validating.indexes.prepare(type)
+        val report = validating.indexes.manage(type, QueryIndexPlan.of(schema(validating), emptyList()))
         report.created.assert().isEmpty()
         report.missing.assert().contains("state.status")
         report.invalid.assert().containsExactly("state.name")
         val none = queries(Ddl.NONE)
-        none.managesIndexes.assert().isFalse()
-        none.manageIndexes(type, QueryIndexPlan.of(schema(none), emptyList())).assert().isEqualTo(QueryIndexReport.NONE)
-        validating.inspectIndexes(type, QueryIndexPlan.of(schema(validating), emptyList())).assert().isEqualTo(report)
+        none.indexes.manage(type, QueryIndexPlan.of(schema(none), emptyList()))
+            .assert().isEqualTo(QueryIndexReport.NONE)
+        validating.indexes.inspect(type, QueryIndexPlan.of(schema(validating), emptyList())).assert().isEqualTo(report)
         // A field once mapped stays mapped: nothing to drop.
-        validating.dropUnplannedIndexes(type, QueryIndexPlan.of(schema(validating), emptyList())).assert().isEmpty()
-        none.prepare(type)
+        validating.indexes.dropUnplanned(type, QueryIndexPlan.of(schema(validating), emptyList())).assert().isEmpty()
+        none.indexes.prepare(type)
         schema(none).field(QueryField("state.status"))?.binding(QueryCapability.EXACT_MATCH).assert().isNull()
         // Auto adds what is missing and keeps the field mapped otherwise.
-        queries().manageIndexes(type, QueryIndexPlan.of(schema(queries()), emptyList())).invalid
+        queries().indexes.manage(type, QueryIndexPlan.of(schema(queries()), emptyList())).invalid
             .assert().containsExactly("state.name")
     }
 
@@ -249,7 +248,7 @@ class ElasticsearchSnapshotQueriesTest {
         // #7475: an index no snapshot of which holds a value of them, which dynamic mapping leaves unmapped.
         store.createIndex(type.name)
         val validating = queries(Ddl.VALIDATE)
-        validating.manageIndexes(type, QueryIndexPlan.of(schema(validating, ACCESS), emptyList())).missing
+        validating.indexes.manage(type, QueryIndexPlan.of(schema(validating, ACCESS), emptyList())).missing
             .assert().contains(*ACCESS_FIELDS)
         // Under none nothing maps them and no start check refuses them: a load warns once, naming them.
         val none = queries(Ddl.NONE)
@@ -260,7 +259,7 @@ class ElasticsearchSnapshotQueriesTest {
         warnings.size.assert().isEqualTo(1)
         warnings.single().assert().contains(*ACCESS_FIELDS).contains("every snapshot query")
         val queries = queries()
-        queries.manageIndexes(type, QueryIndexPlan.of(schema(queries(Ddl.NONE), ACCESS), emptyList())).created
+        queries.indexes.manage(type, QueryIndexPlan.of(schema(queries(Ddl.NONE), ACCESS), emptyList())).created
             .assert().contains(*ACCESS_FIELDS)
         val fields = ElasticsearchIndexMappingResolver(ElasticsearchFixture.client).refresh(index).fields
         fields.getValue("access.department").kind.assert().isEqualTo(Property.Kind.Keyword)
@@ -269,14 +268,14 @@ class ElasticsearchSnapshotQueriesTest {
         fields.getValue("access.sharedWith").kind.assert().isEqualTo(Property.Kind.Keyword)
         fields.getValue("access.pages").kind.assert().isEqualTo(Property.Kind.Long)
         fields.getValue("access.published").kind.assert().isEqualTo(Property.Kind.Boolean)
-        queries.manageIndexes(type, QueryIndexPlan.of(schema(queries, ACCESS), emptyList()))
+        queries.indexes.manage(type, QueryIndexPlan.of(schema(queries, ACCESS), emptyList()))
             .assert().isEqualTo(QueryIndexReport.NONE)
     }
 
     @Test
     fun `a page reaches only as far as the index's result window`(): Unit = runBlocking {
         val queries = queries()
-        queries.prepare(type)
+        queries.indexes.prepare(type)
         store.save(snapshot("a", """{"name":"A"}"""))
         val schema = schema(queries)
         schema.storage.paging.maxOffsetWindow.assert().isEqualTo(DEFAULT_MAX_RESULT_WINDOW)

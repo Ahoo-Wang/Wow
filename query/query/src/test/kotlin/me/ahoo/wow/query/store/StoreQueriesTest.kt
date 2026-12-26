@@ -15,20 +15,13 @@ package me.ahoo.wow.query.store
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.api.query.QueryValueKind
-import me.ahoo.wow.query.backend.QueryBackend
-import me.ahoo.wow.query.backend.QueryBackendBinding
-import me.ahoo.wow.query.index.QueryIndexPlan
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
-import me.ahoo.wow.query.schema.LogicalQuerySchema
-import me.ahoo.wow.query.schema.QueryValueSchema
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.store.Store
 import me.ahoo.wow.spi.store.StoreConfig
 import me.ahoo.wow.spi.store.StorePool
 import me.ahoo.wow.spi.store.facet
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.assertThrows
 
 /** The values and defaults of the store query SPI (review R3.3-1), and the bounds a store's pool gives its queries. */
 class StoreQueriesTest {
@@ -90,48 +83,13 @@ class StoreQueriesTest {
     }
 
     @Test
-    fun `snapshot queries manage no index unless they say so`() {
+    fun `store query bindings manage no index unless they expose indexes`() {
         val storage = InMemoryQueryStorage()
-        val queries: IndexedStoreQueries = object : SnapshotStoreQueries {
-            override fun binding(key: AggregateType): QueryBackendBinding<QueryBackend> = storage.binding(key)
-        }
-        val plan = emptyPlan()
-        queries.managesIndexes.assert().isFalse()
-        queries.prepare(type)
-        queries.manageIndexes(type, plan).assert().isEqualTo(QueryIndexReport.NONE)
-        queries.inspectIndexes(type, plan).assert().isEqualTo(QueryIndexReport.NONE)
-        queries.dropUnplannedIndexes(type, plan).assert().isEmpty()
+        val queries = StoreQueryBindings { key -> storage.binding(key) }
+        queries.indexes.assert().isNull()
         queries.binding(type)?.backend?.aggregateType.assert().isEqualTo(type)
+        StoreQueryBindings { null }.indexes.assert().isNull()
     }
-
-    @Test
-    fun `events queries manage no index unless they say so`() {
-        val queries: IndexedStoreQueries = object : EventStoreQueries {
-            override fun binding(key: AggregateType): QueryBackendBinding<QueryBackend>? = null
-        }
-        val plan = emptyPlan()
-        queries.managesIndexes.assert().isFalse()
-        queries.prepare(type)
-        queries.manageIndexes(type, plan).assert().isEqualTo(QueryIndexReport.NONE)
-        queries.inspectIndexes(type, plan).assert().isEqualTo(QueryIndexReport.NONE)
-        queries.dropUnplannedIndexes(type, plan).assert().isEmpty()
-    }
-
-    @Test
-    fun `indexed queries declaring managesIndexes must implement the index methods`() {
-        val queries: IndexedStoreQueries = object : SnapshotStoreQueries {
-            override fun binding(key: AggregateType): QueryBackendBinding<QueryBackend>? = null
-
-            override val managesIndexes: Boolean get() = true
-        }
-        val plan = emptyPlan()
-        assertThrows<UnsupportedOperationException> { queries.manageIndexes(type, plan) }
-        assertThrows<UnsupportedOperationException> { queries.inspectIndexes(type, plan) }
-        assertThrows<UnsupportedOperationException> { queries.dropUnplannedIndexes(type, plan) }
-    }
-
-    private fun emptyPlan(): QueryIndexPlan =
-        QueryIndexPlan(LogicalQuerySchema(QueryValueSchema(kind = QueryValueKind.OBJECT)), emptyList())
 
     @Test
     fun `an index report, a build and the options are values`() {

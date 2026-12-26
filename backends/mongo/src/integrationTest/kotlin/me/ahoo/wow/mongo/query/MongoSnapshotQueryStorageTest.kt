@@ -398,13 +398,13 @@ class MongoSnapshotQueryStorageTest {
             MongoLogFixture.client,
             MongoLogFixture.DATABASE,
         )
-        fun queries(ddl: Ddl) = checkNotNull(MongoQueries(mongo).snapshots(StoreQueryOptions.of(ddl)))
+        fun queryIndexes(ddl: Ddl) = checkNotNull(MongoQueries(mongo).snapshots(StoreQueryOptions.of(ddl)).indexes)
         val plan = QueryIndexPlan.of(schema, listOf(STATUS_INDEX))
-        queries(Ddl.AUTO).manageIndexes(type, plan).assert().isEqualTo(QueryIndexReport.NONE)
-        queries(Ddl.AUTO).inspectIndexes(type, plan).assert().isEqualTo(QueryIndexReport.NONE)
-        queries(Ddl.AUTO).dropUnplannedIndexes(type, plan).assert().isEmpty()
-        queries(Ddl.NONE).manageIndexes(type, plan).assert().isEqualTo(QueryIndexReport.NONE)
-        queries(Ddl.NONE).inspectIndexes(type, plan).assert().isEqualTo(QueryIndexReport.NONE)
+        queryIndexes(Ddl.AUTO).manage(type, plan).assert().isEqualTo(QueryIndexReport.NONE)
+        queryIndexes(Ddl.AUTO).inspect(type, plan).assert().isEqualTo(QueryIndexReport.NONE)
+        queryIndexes(Ddl.AUTO).dropUnplanned(type, plan).assert().isEmpty()
+        queryIndexes(Ddl.NONE).manage(type, plan).assert().isEqualTo(QueryIndexReport.NONE)
+        queryIndexes(Ddl.NONE).inspect(type, plan).assert().isEqualTo(QueryIndexReport.NONE)
         // A collection the store created has the scope indexes already.
         val fresh = newType()
         store(fresh).createCollection(fresh.name)

@@ -30,10 +30,10 @@ import me.ahoo.wow.query.backend.QueryBackendBinding
 import me.ahoo.wow.query.error.QueryDatasetUnavailableException
 import me.ahoo.wow.query.index.QueryIndexPlan
 import me.ahoo.wow.query.schema.QueryModel
-import me.ahoo.wow.query.store.EventStoreQueries
 import me.ahoo.wow.query.store.QueryIndexReport
-import me.ahoo.wow.query.store.SnapshotStoreQueries
 import me.ahoo.wow.query.store.StoreQueries
+import me.ahoo.wow.query.store.StoreQueryBindings
+import me.ahoo.wow.query.store.StoreQueryIndexes
 import me.ahoo.wow.query.store.StoreQueryOptions
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.json.query.SnapshotFields
@@ -47,7 +47,7 @@ import java.util.concurrent.ConcurrentHashMap
  * as the store's `ddl` says, and its events indices ([ElasticsearchEventQueries]).
  */
 internal class ElasticsearchQueries(private val store: ElasticsearchStore) : StoreQueries {
-    override fun snapshots(options: StoreQueryOptions): SnapshotStoreQueries =
+    override fun snapshots(options: StoreQueryOptions): StoreQueryBindings =
         ElasticsearchSnapshotQueries(
             store.queryClient,
             store.names,
@@ -62,7 +62,7 @@ internal class ElasticsearchQueries(private val store: ElasticsearchStore) : Sto
      * whose `events` queries the host routes to it (`wow.aggregates.[<context>.<aggregate>].query.events.store`); its
      * logs are elsewhere.
      */
-    override fun events(options: StoreQueryOptions): EventStoreQueries =
+    override fun events(options: StoreQueryOptions): StoreQueryBindings =
         ElasticsearchEventQueries(
             store.queryClient,
             store.names,
@@ -91,9 +91,9 @@ internal class ElasticsearchPool(private val store: ElasticsearchStore) : StoreP
 /**
  * The snapshot queries of one Elasticsearch store: each aggregate type's backend over its snapshot index, and the
  * mapping of its state fields and of its declared access attributes ([ElasticsearchPayload.Access]). Under `auto` an
- * index's fields are mapped as its schema is first loaded, and at startup ([manageIndexes]), which also creates a
- * missing index ([prepare]); under `validate` the missing ones are reported; under `none` nothing is touched, and a
- * load warns once of the access attributes an index lacks
+ * index's fields are mapped as its schema is first loaded, and at startup ([StoreQueryIndexes.manage]), which also
+ * creates a missing index ([StoreQueryIndexes.prepare]); under `validate` the missing ones are reported; under `none`
+ * nothing is touched, and a load warns once of the access attributes an index lacks
  * ([ElasticsearchStateMappings.warnUnmappedAccess]).
  */
 internal class ElasticsearchSnapshotQueries(
@@ -106,7 +106,7 @@ internal class ElasticsearchSnapshotQueries(
     private val store: String = ElasticsearchStoreProvider.TYPE,
     /** How the store manages its snapshot indices: where it makes none (`none`), the refusal's log says what to make. */
     private val storeDdl: Ddl = Ddl.AUTO,
-) : SnapshotStoreQueries {
+) : StoreQueryBindings {
     private val mappingResolver = ElasticsearchIndexMappingResolver(
         client,
         expectedLayout = ElasticsearchSnapshotIndex.KIND to ElasticsearchSnapshotIndex.FORMAT,
@@ -156,31 +156,31 @@ internal class ElasticsearchSnapshotQueries(
         )
     }
 
-    override val managesIndexes: Boolean get() = indexDdl.checks
-
-    override fun prepare(type: AggregateType) {
-        if (!indexDdl.creates) return
-        runBlocking {
-            // One missing under its table's record was removed: it is not created again (the store finds it so).
-            ElasticsearchIndices(client).ensure(
-                names.snapshots(type.context, type.name),
-                ElasticsearchSnapshotIndex.KIND,
-                ElasticsearchSnapshotIndex.FORMAT,
-                ElasticsearchSnapshotIndex.DEFINITION,
-                indexDdl,
-            ) { ElasticsearchSnapshotTables.removedUnder(client, names, type.context, type.name) }
+    override val indexes: StoreQueryIndexes = object : StoreQueryIndexes {
+        override fun prepare(type: AggregateType) {
+            if (!indexDdl.creates) return
+            runBlocking {
+                // One missing under its table's record was removed: it is not created again (the store finds it so).
+                ElasticsearchIndices(client).ensure(
+                    names.snapshots(type.context, type.name),
+                    ElasticsearchSnapshotIndex.KIND,
+                    ElasticsearchSnapshotIndex.FORMAT,
+                    ElasticsearchSnapshotIndex.DEFINITION,
+                    indexDdl,
+                ) { ElasticsearchSnapshotTables.removedUnder(client, names, type.context, type.name) }
+            }
         }
+
+        // Elasticsearch maps the model's values rather than indexing keys: the plan's logical definition is what it reads.
+        override fun manage(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport =
+            mappings(type, plan, indexDdl.creates)
+
+        override fun inspect(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport =
+            mappings(type, plan, create = false)
+
+        // A field once mapped stays mapped: Elasticsearch drops no field of an index, and nothing here is unplanned.
+        override fun dropUnplanned(type: AggregateType, plan: QueryIndexPlan): List<String> = emptyList()
     }
-
-    // Elasticsearch maps the model's values rather than indexing keys: the plan's logical definition is what it reads.
-    override fun manageIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport =
-        mappings(type, plan, indexDdl.creates)
-
-    override fun inspectIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport =
-        mappings(type, plan, create = false)
-
-    // A field once mapped stays mapped: Elasticsearch drops no field of an index, and nothing here is unplanned.
-    override fun dropUnplannedIndexes(type: AggregateType, plan: QueryIndexPlan): List<String> = emptyList()
 
     /**
      * The plan as the mapping of [type]'s index holds it, mapping what it lacks when [create]: the payload fields it
