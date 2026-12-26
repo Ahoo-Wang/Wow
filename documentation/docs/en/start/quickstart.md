@@ -282,7 +282,7 @@ Start the server:
 ./gradlew run
 ```
 
-The server listens on port `8080` (public HTTP API) and `9090` (loopback-only internal port in `dev`). In `dev`, requests without `Wow-User` run as anonymous so you can try routes immediately; outside `dev`, the host refuses to start without a real `CallerResolver` ([Serve and Call the HTTP API](../guide/http#who-the-caller-is)).
+The server listens on port `8080` (public HTTP API) and `9090` (loopback-only internal port in `dev`). In `dev`, requests without `Wow-User` run as anonymous so you can try routes immediately; outside `dev`, the host refuses to start without a real `CallerResolver` ([Serve and Call the HTTP API](../guide/http#who-the-caller-is)) and a statement of who authorizes its public port ([Say who authorizes](../operate/security#say-who-authorizes)).
 
 ## Send commands {#send-commands}
 

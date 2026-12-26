@@ -43,12 +43,14 @@ import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.runtime.admission.ServiceRouteAuthorizer
 import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.config.WowConfigurationException
+import me.ahoo.wow.spring.boot.node.ServiceNodeListener
 import me.ahoo.wow.spring.boot.node.WowModels
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.springframework.beans.factory.config.BeanPostProcessor
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Outside development, unless CoSec decides the requests, the public port starts only once the application states who
@@ -223,6 +225,20 @@ class HostPublicPortAuthorizationTest {
     }
 
     @Test
+    fun `lazy initialization still refuses an unstated public port at startup, before the node starts and after callers`() {
+        val lazy = arrayOf<Pair<String, Any>>(
+            "spring.main.lazy-initialization" to true,
+            "springdoc.api-docs.enabled" to false,
+        )
+        NodeStartProbe.started.set(false)
+        refusal(listOf(NodeStartProbe::class.java), *lazy)
+            .assertUnstated("commands, reads and service routes")
+        NodeStartProbe.started.get().assert().isFalse()
+        refusalOf { startHost(*deployed, *lazy, sources = sources(emptyList(), routes = true)) }
+            .reason.assert().startsWith("No CallerResolver bean")
+    }
+
+    @Test
     fun `CoSec's pipeline at the service's entrance states every kind`() {
         startCoSec(
             "cosec.jwt.enabled" to false,
@@ -264,6 +280,16 @@ class HostPublicPortAuthorizationTest {
     class Callers {
         @Bean
         fun callerResolver(): CallerResolver = CallerResolver.ANONYMOUS
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    class NodeStartProbe {
+        @Bean
+        fun serviceNodeListener(): ServiceNodeListener = ServiceNodeListener { started.set(true) }
+
+        companion object {
+            val started = AtomicBoolean(false)
+        }
     }
 
     @Configuration(proxyBeanMethods = false)

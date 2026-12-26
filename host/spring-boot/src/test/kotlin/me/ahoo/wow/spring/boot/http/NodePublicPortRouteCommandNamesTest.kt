@@ -191,8 +191,10 @@ class NodePublicPortRouteCommandNamesTest {
                 manifest = local,
                 node = node,
                 reads = StateReads.NONE,
-                callers = CallerResolver { Caller.of(tenantId = "t1", subject = "alice") },
-                authorization = PublicPortAuthorization(emptyList()),
+                authorization = PublicPortAuthorization(
+                    CallerResolver { Caller.of(tenantId = "t1", subject = "alice") },
+                    emptyList(),
+                ),
                 options = WowHttpOptions(),
                 queries = emptyProvider<HttpQueries>(),
                 masks = PayloadMasks(local),

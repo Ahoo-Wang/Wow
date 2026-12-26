@@ -14,6 +14,7 @@
 package me.ahoo.wow.spring.boot.http
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.http.query.HttpQueries
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.policy.ReadAuthorizer
@@ -26,11 +27,12 @@ import org.springframework.beans.factory.ListableBeanFactory
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.context.annotation.Lazy
 import org.springframework.core.env.Environment
 
 /**
- * Who authorizes what the public port serves, stated by the time it serves; [routes] are the node's
- * [ServiceRouteAuthorizer]s, in their order.
+ * Who authenticates ([callers]) and authorizes what the public port serves, stated by the time it starts; [routes] are
+ * the node's [ServiceRouteAuthorizer]s, in their order.
  *
  * Outside development, unless CoSec decides the requests ([CoSecDecision]), the application states an authorizer of
  * each kind the port serves, or the node does not start:
@@ -43,7 +45,10 @@ import org.springframework.core.env.Environment
  * The type's `ALLOW_ALL` as a bean states that a kind is open to everyone, or decided by another gateway.
  */
 @InternalWowApi
-class PublicPortAuthorization(val routes: List<ServiceRouteAuthorizer>) {
+class PublicPortAuthorization(
+    val callers: CallerResolver,
+    val routes: List<ServiceRouteAuthorizer>,
+) {
     @InternalWowApi
     companion object {
         /** Development is the one exemption, so its key is the one a refusal names. */
@@ -55,12 +60,13 @@ class PublicPortAuthorization(val routes: List<ServiceRouteAuthorizer>) {
             manifest: Manifest,
             environment: Environment,
             beans: ListableBeanFactory,
+            callers: CallerResolver,
             commands: ObjectProvider<CommandAuthorizer>,
             reads: ObjectProvider<ReadAuthorizer>,
             queries: ObjectProvider<HttpQueries>,
             routes: ObjectProvider<ServiceRouteAuthorizer>,
         ): PublicPortAuthorization {
-            val authorization = PublicPortAuthorization(routes.orderedStream().toList())
+            val authorization = PublicPortAuthorization(callers, routes.orderedStream().toList())
             if (development.active || CoSecDecision.decides(environment, beans)) {
                 return authorization
             }
@@ -128,17 +134,22 @@ class PublicPortAuthorization(val routes: List<ServiceRouteAuthorizer>) {
     private class Unstated(val kind: String, val bean: String, val note: String = "")
 }
 
-/** The node's [PublicPortAuthorization], which the public routes are built with. */
+/**
+ * The node's [PublicPortAuthorization], which the public routes are built with. Never lazy, so it runs at startup
+ * before the node starts whatever `spring.main.lazy-initialization` says (#6851), after [CallerResolver] is resolved.
+ */
 @Configuration(proxyBeanMethods = false)
 @InternalWowApi
 class NodePublicPortAuthorization {
     @Bean
+    @Lazy(false)
     @InternalWowApi
     fun wowPublicPortAuthorization(
         development: DevelopmentMode,
         manifest: Manifest,
         environment: Environment,
         beans: ListableBeanFactory,
+        callers: CallerResolver,
         commands: ObjectProvider<CommandAuthorizer>,
         reads: ObjectProvider<ReadAuthorizer>,
         queries: ObjectProvider<HttpQueries>,
@@ -148,6 +159,7 @@ class NodePublicPortAuthorization {
         manifest,
         environment,
         beans,
+        callers,
         commands,
         reads,
         queries,

@@ -24,7 +24,7 @@ outline: deep
 1. **在服务端模块应用 `me.ahoo.wow.service` 插件**（或新建独立的 `<context>-domain` 模块并作为依赖引入）。
 2. **复用现有数据库：** 引入 `me.ahoo.wow:wow-postgres`（自动复用现有 `DataSource` Bean 或 `spring.datasource.url`）或 `me.ahoo.wow:wow-mongo`（复用现有 `MongoClient` 或 `spring.mongodb.uri`）。Wow 只管理自身带上下文前缀的表或集合（`<context>__*`），不会干扰原有表结构（[在 Spring Boot 上运行](../guide/spring-boot#choose-a-backend)）。
 3. **与现有 HTTP 接口共存：** Wow 将聚合的命令与查询路由挂载在 WebFlux 的 `/<context>/<aggregate>/…` 路径下，原有 Controller 照常工作；已有领域服务继续作为普通 Spring Bean 注入到命令函数或 Saga 中。
-4. **对接现有鉴权体系：** 提供一个 `CallerResolver` Bean，将现有安全上下文（JWT、网关请求头或 CoSec）映射为 Wow 的调用方身份与租户/归属范围（[提供和调用 HTTP API](../guide/http#who-the-caller-is)）。
+4. **对接现有鉴权与授权体系：** 提供一个 `CallerResolver` Bean，将现有安全上下文（JWT、网关请求头或 CoSec）映射为 Wow 的调用方身份与租户/归属范围（[提供和调用 HTTP API](../guide/http#who-the-caller-is)）；在非开发环境下，若请求不由 CoSec 决定，还需说明公开端口由谁授权（[说明由谁授权](../operate/security#say-who-authorizes)）。
 5. **按上下文逐步演进：** 优先从并发冲突多、需要完整审计历史或跨步编排的核心域切入；老代码可通过 `CommandClient` 调用新聚合，平滑完成过渡。
 
 ## 方式二：生产级三模块布局（`api` / `domain` / `server`） {#option-2-production-multi-module-layout-api-domain-server}

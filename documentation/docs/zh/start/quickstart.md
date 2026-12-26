@@ -282,7 +282,7 @@ wow:
 ./gradlew run
 ```
 
-服务会在 `8080` 端口暴露公开 HTTP API，并在 `9090` 端口监听内部集群通信端口（`dev` 模式下仅绑定回环地址）。开发模式下不带 `Wow-User` 的请求默认视为匿名调用方，方便本地调试；非开发模式下，若未配置真正的 `CallerResolver`，宿主会直接拒绝启动（[提供和调用 HTTP API](../guide/http#who-the-caller-is)）。
+服务会在 `8080` 端口暴露公开 HTTP API，并在 `9090` 端口监听内部集群通信端口（`dev` 模式下仅绑定回环地址）。开发模式下不带 `Wow-User` 的请求默认视为匿名调用方，方便本地调试；非开发模式下，若未配置真正的 `CallerResolver`（[提供和调用 HTTP API](../guide/http#who-the-caller-is)）并说明公开端口由谁授权（[说明由谁授权](../operate/security#say-who-authorizes)），宿主会直接拒绝启动。
 
 ## 发送命令 {#send-commands}
 

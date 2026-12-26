@@ -87,7 +87,7 @@ Keep the CORS policy to your own pages' origins. Wow's clients send the type on 
 
 ## Say who authorizes {#say-who-authorizes}
 
-Outside a development profile (`wow.dev-profiles`), the public port starts only once the service states who authorizes each kind of request it serves: commands, reads and, where it declares one, the routes of a `@ServiceRoute`. Nothing is open to everyone by omission, and the node's refusal names every kind left unstated. Each of these states it:
+Outside a development profile (`wow.dev-profiles`), the public port starts only once the service states who authorizes each kind of request it serves: commands, reads and, where it declares one, the routes of a `@ServiceRoute`. None of those kinds is open to everyone by omission, and the node's refusal names every kind left unstated. (`GET /wow/ops/subscriptions`, action `wow:ops.subscriptions`, is also decided by `ServiceRouteAuthorizer` when `wow.http.ops.enabled: true`, even without a `@ServiceRoute`.) Each of these states it:
 
 | Who authorizes | What states it | Kinds |
 | --- | --- | --- |

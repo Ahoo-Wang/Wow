@@ -87,7 +87,7 @@ CORS 策略只放行你自己页面的来源。Wow 的客户端（包括生成�
 
 ## 说明由谁授权 {#say-who-authorizes}
 
-开发 profile（`wow.dev-profiles`）之外，只有服务说明了它处理的每一类请求由谁授权，公开端口才会启动：命令、读取，以及声明了 `@ServiceRoute` 时的服务路由。不会因为什么都没配就对所有人开放；节点拒绝启动时会一次列出所有还没说明的类别。下面任何一种都算说明：
+开发 profile（`wow.dev-profiles`）之外，只有服务说明了它处理的每一类请求由谁授权，公开端口才会启动：命令、读取，以及声明了 `@ServiceRoute` 时的服务路由。这几类都不会因为什么都没配就对所有人开放；节点拒绝启动时会一次列出所有还没说明的类别。（打开 `wow.http.ops.enabled: true` 时，`GET /wow/ops/subscriptions`（动作 `wow:ops.subscriptions`）即使服务没有 `@ServiceRoute` 也同样由 `ServiceRouteAuthorizer` 决定。）下面任何一种都算说明：
 
 | 由谁授权 | 怎样说明 | 覆盖哪些类别 |
 | --- | --- | --- |
