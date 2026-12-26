@@ -24,8 +24,9 @@ import java.sql.Connection
 import java.sql.ResultSet
 
 /**
- * The snapshot of [ref] in [store] and its tail, read with [sql] ([AggregateLogTable.tailWithSnapshot]):
- * the tail's streams decoded by [streamOf], the request keys before the snapshot taken at most [earlier].
+ * The snapshot of [ref] in [store] and the first page of its tail, read with [sql]
+ * ([AggregateLogTable.tailWithSnapshot]): the tail's streams decoded by [streamOf], the request keys before the
+ * snapshot taken at most [earlier].
  * Returns null when a snapshot row was present but unreadable on this version (its tail only covers versions from the
  * snapshot onward, so the caller replays from version 1).
  */

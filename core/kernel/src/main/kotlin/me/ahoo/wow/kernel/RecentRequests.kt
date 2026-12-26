@@ -111,9 +111,9 @@ internal class RecentRequests private constructor(private val capacity: Int, slo
         }
 
         /**
-         * The recent requests of an aggregate the kernel loaded with [tail]: its streams from a version on and the
-         * request keys before them, as many as [capacity] asked for; a replay's tail holds every stream and no key.
-         * Null when [capacity] is 0: none are kept.
+         * The recent requests of an aggregate the kernel loads with [tail]: the first page of its streams from a
+         * version on and the request keys before them, as many as [capacity] asked for; a tail from version 1 holds no
+         * key. The streams after the page are added as they are read. Null when [capacity] is 0: none are kept.
          */
         fun of(capacity: Int, tail: AggregateTail): RecentRequests? =
             if (capacity == 0) null else of(capacity, tail.earlier, tail.streams)

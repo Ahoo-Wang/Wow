@@ -45,8 +45,9 @@ class CommittedRequest @InternalWowApi constructor(
 }
 
 /**
- * What [EventLog.readTail] reads of one aggregate in one round trip: its [streams] from a version on,
- * in version order, and the request keys of its streams before that version, the latest first ([earlier]).
+ * What [EventLog.readTail] reads of one aggregate in one round trip: the first page of its [streams] from a version on,
+ * at most [VersionPages.SIZE] of them, in version order, and the request keys of its streams before that version, the
+ * latest first ([earlier]). A full page says that more streams may follow its last; a shorter one is the end.
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
@@ -72,7 +73,8 @@ class AggregateTail @InternalWowApi constructor(
 
 /**
  * What [SnapshotTailReader.readWithSnapshot] reads of one aggregate: its [snapshot], null when it has none, and
- * the [tail] after it, every stream of the aggregate when there is no snapshot.
+ * the first page of the [tail] after it, from version 1 when there is no snapshot: at most [VersionPages.SIZE] streams,
+ * a full page saying that more may follow ([AggregateTail]).
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */

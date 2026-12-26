@@ -278,9 +278,11 @@ internal class RequestCheck(
     /** How many request keys before its snapshot a load reads with the aggregate's tail: as many as are kept. */
     val earlier: Int get() = recentRequests
 
-    /** [loaded], read with [tail] (a replay's tail holds every stream), with the recent requests derived from it. */
-    fun derived(loaded: CachedState, tail: AggregateTail): CachedState =
-        loaded.also { it.requests = RecentRequests.of(recentRequests, tail) }
+    /**
+     * The recent requests of a load that read [tail], the first page of the aggregate's, null when none are kept: the
+     * load adds the streams after the page as it reads them, so they end as the latest of the whole tail.
+     */
+    fun recentOf(tail: AggregateTail): RecentRequests? = RecentRequests.of(recentRequests, tail)
 
     /** Empty recent-request ring populated incrementally during a streaming replay; null when [recentRequests] is 0. */
     fun emptyRecent(): RecentRequests? = RecentRequests.empty(recentRequests)

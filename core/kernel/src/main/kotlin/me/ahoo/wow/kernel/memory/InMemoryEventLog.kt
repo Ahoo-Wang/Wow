@@ -39,6 +39,7 @@ import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.log.RequestLookup
+import me.ahoo.wow.spi.log.VersionPages
 
 /**
  * An [EventLog] in memory, for tests and samples. Appends are serialized by one lock, so the sequence within a
@@ -205,13 +206,14 @@ class InMemoryEventLog(
         snapshot.filter { it.version in fromVersion..toVersion }.forEach { emit(it) }
     }
 
-    /** One read under the lock: the tail and the earlier request keys of the same moment. */
+    /** One read under the lock: the first page of the tail and the earlier request keys of the same moment. */
     override suspend fun readTail(ref: AggregateRef, fromVersion: Int, earlier: Int): AggregateTail {
         require(fromVersion >= 1) { "A stream has a version from 1." }
         require(earlier >= 0) { "At most a non-negative number of earlier requests." }
         val snapshot = lock.withLock { streams[ref]?.toList().orEmpty() }
         val (tail, before) = snapshot.partition { it.version >= fromVersion }
-        return AggregateTail(tail, before.asReversed().take(earlier).map(CommittedRequest::of))
+        val keys = before.asReversed().take(earlier).map(CommittedRequest::of)
+        return AggregateTail(tail.take(VersionPages.SIZE), keys)
     }
 
     override fun readEntries(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<LogEntry> = flow {

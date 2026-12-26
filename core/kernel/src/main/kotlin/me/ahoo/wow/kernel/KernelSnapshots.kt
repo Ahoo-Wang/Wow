@@ -40,10 +40,11 @@ private val logger = KotlinLogging.logger {}
 /**
  * How a cache miss reads an aggregate's snapshot and the tail after it: in one round trip through the reader
  * [readers] gives its type, the one of a store holding both ([me.ahoo.wow.spi.store.Store.snapshotTails]), else apart
- * ([readApart]). When reading apart finds no snapshot, returns null so the caller streams the log directly instead of
- * buffering the whole history; a one-round-trip reader without a snapshot instead returns a [SnapshotTail] with a null
- * snapshot and the streams it already fetched within [timeout]. When the reader fails, the read is done apart. When it
- * gives no answer within [timeout], it is cancelled and null is returned so the log is streamed alone: the reader's
+ * ([readApart]). Either gives the first page of the tail, and the caller reads on when it is full
+ * ([me.ahoo.wow.spi.log.AggregateTail]). When reading apart finds no snapshot, returns null so the caller streams the
+ * log directly; a one-round-trip reader without a snapshot instead returns a [SnapshotTail] with a null snapshot and
+ * the first page of the history, already fetched within [timeout]. When the reader fails, the read is done apart. When
+ * it gives no answer within [timeout], it is cancelled and null is returned so the log is streamed alone: the reader's
  * store is the log's, so reading the snapshot apart would wait on the same store again. Each is counted with
  * [ObservedEvent.StoreFellBack], `failed` or `timed-out`, and the first of each outage is logged as a warning
  * ([OutageWarnings]). A snapshot the caller `discards` is returned all the same, its load observed as discarded.
@@ -53,8 +54,10 @@ internal class SnapshotTailReads(
     private val readers: (AggregateType) -> SnapshotTailReader?,
     private val observer: Observer,
     private val timeout: Duration = KernelOptions.DEFAULT_SNAPSHOT_LOAD_TIMEOUT,
+    private val warnings: OutageWarnings = OutageWarnings("a read answers"),
 ) {
-    private val warnings = OutageWarnings("a read answers")
+    /** These reads, their tail read apart from [log], this log as one load reads it ([forLoad]). */
+    fun over(log: EventLog): SnapshotTailReads = SnapshotTailReads(log, readers, observer, timeout, warnings)
 
     suspend fun read(
         ref: AggregateRef,

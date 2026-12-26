@@ -41,7 +41,7 @@ class AggregateTailTest {
     }
 
     /** A log whose [EventLog.readTail] is the default, over [streams]. */
-    private fun log(): EventLog = mockk<EventLog>().also { log ->
+    private fun log(streams: List<EventStreamRecord> = this.streams): EventLog = mockk<EventLog>().also { log ->
         every { log.read(ref, any(), any()) } answers {
             streams.filter { it.version in secondArg<Int>()..thirdArg<Int>() }.asFlow()
         }
@@ -58,6 +58,23 @@ class AggregateTailTest {
         log().readTail(ref, 1, 3).earlier.assert().isEmpty()
         assertThrows<IllegalArgumentException> { log().readTail(ref, 0, 1) }
         assertThrows<IllegalArgumentException> { log().readTail(ref, 1, -1) }
+    }
+
+    @Test
+    fun `by default a tail is a page of streams, full past a version the log lost`(): Unit = runBlocking {
+        val lost = 7
+        val long = (1..VersionPages.SIZE + 5).filter { it != lost }
+            .map { streams.first().copyWith(version = it, requestId = "request-$it") }
+        // Cut at a range of versions, the page would be short: the end of the tail, to who reads it.
+        val page = long.take(VersionPages.SIZE)
+        page.last().version.assert().isEqualTo(VersionPages.SIZE + 1)
+        log(long).readTail(ref, 1, 1).assert().isEqualTo(AggregateTail.of(page, emptyList()))
+        log(long).readWithoutSnapshot(ref)
+            .assert().isEqualTo(SnapshotTail.of(null, AggregateTail.of(page, emptyList())))
+        log(long).readTail(ref, 6, 1).let { tail ->
+            tail.streams.assert().isEqualTo(long.drop(5))
+            tail.earlier.map { it.version }.assert().containsExactly(5)
+        }
     }
 
     @Test

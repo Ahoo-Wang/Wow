@@ -21,7 +21,7 @@ description: 为 Wow 添加一个存储后端：存储要实现的 SPI 端口、
 | `ReservationStore` | 已预留的唯一键：每个键一段文本，读出来与写进去的完全一样，并且只在它仍是先前读到的那一段时才替换。文本说的是什么由 Wow 自己解读，所以没有哪个存储来判断谁持有键。键以摘要指明：直接传入键的原文会被拒绝 | `ReservationStoreSpec`、`ReservationHoldsSpec` |
 | `TimerStore` | 为稍后安排的命令 | `TimerStoreSpec` |
 
-端口的抽象成员是后端必须实现的；带默认实现的成员是可选优化，默认实现本身是正确的，例如 `EventLog.appendAll`、`SnapshotStore.saveAll` 和 `SnapshotStore.loadAll`。每个 `SnapshotStore` 都必须提供原地重建控制面（`SnapshotStore.rebuilds`，一个负责表记录、待重建扫描、过期标记与标签 CAS 重写的 `SnapshotRebuildStore`）。以委托方式包装端口（`SnapshotStore by store`）并改变某个成员的包装类，也要改变对应的批量成员：它没有覆盖的成员会直接交给被委托对象。有一项能力是可选的，并且显式提供：把一个上下文的日志和快照放在同一个数据库、并能在一次往返中同时读出聚合的快照和其后尾部的存储，从 `Store.openSnapshotTails` 返回一个 `SnapshotTailReader`（节点只对日志和自己的快照都在这个存储上的聚合类型使用它）。没有它时，节点分开读取快照和尾部。某项能力失败时，节点以同样的方式退回，第一次记日志，每次都计数（`wow.store.fallbacks`）。
+端口的抽象成员是后端必须实现的；带默认实现的成员是可选优化，默认实现本身是正确的，例如 `EventLog.appendAll`、`SnapshotStore.saveAll` 和 `SnapshotStore.loadAll`。每个 `SnapshotStore` 都必须提供原地重建控制面（`SnapshotStore.rebuilds`，一个负责表记录、待重建扫描、过期标记与标签 CAS 重写的 `SnapshotRebuildStore`）。以委托方式包装端口（`SnapshotStore by store`）并改变某个成员的包装类，也要改变对应的批量成员：它没有覆盖的成员会直接交给被委托对象。有一项能力是可选的，并且显式提供：把一个上下文的日志和快照放在同一个数据库、并能在一次往返中同时读出聚合的快照和其后尾部的存储，从 `Store.openSnapshotTails` 返回一个 `SnapshotTailReader`（节点只对日志和自己的快照都在这个存储上的聚合类型使用它）。没有它时，节点分开读取快照和尾部。无论哪种方式，尾部都只是一页：至多 512 个流，按条数限制，绝不按版本范围限制，这样满页就说明后面可能还有，日志丢失的版本也仍会被发现。某项能力失败时，节点以同样的方式退回，第一次记日志，每次都计数（`wow.store.fallbacks`）。
 
 每个端口都建立在 [`Store`](https://github.com/Ahoo-Wang/Wow/blob/main/core/spi/src/main/kotlin/me/ahoo/wow/spi/store/Store.kt) 的四条规则上；不是 `durable` 的存储（内存中的）不受其约束：
 

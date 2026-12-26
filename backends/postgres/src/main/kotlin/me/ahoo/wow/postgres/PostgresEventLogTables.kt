@@ -14,6 +14,7 @@
 package me.ahoo.wow.postgres
 
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotTables
+import me.ahoo.wow.spi.log.VersionPages
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReferenceArray
 
@@ -583,18 +584,19 @@ internal class AggregateLogTable(val aggregate: String, val base: String, privat
         "ORDER BY version LIMIT ?"
 
     /**
-     * The tail of an aggregate from a version and the request keys of its latest streams before it, one statement:
-     * both branches scan the version key backwards from the aggregate's latest version; the second
-     * leaves the stream's other facts out (`part` 1, NULL in their columns).
+     * The first page of an aggregate's tail from a version and the request keys of its latest streams before it, one
+     * statement: both branches scan the version key from that version, the tail up and the keys down; the second leaves
+     * the stream's other facts out (`part` 1, NULL in their columns). The page is a number of rows, never a range of
+     * versions ([me.ahoo.wow.spi.log.EventLog.readTail]).
      */
-    val tail = "SELECT 0 AS part, $FACTS FROM $log WHERE aggregate_id = ? AND tenant_id = ? AND version >= ? " +
-        "UNION ALL (SELECT 1 AS part, $EARLIER_FACTS FROM $log WHERE aggregate_id = ? " +
-        "AND tenant_id = ? AND version < ? ORDER BY version DESC LIMIT ?) ORDER BY part, version"
+    val tail = "(SELECT 0 AS part, $FACTS FROM $log WHERE aggregate_id = ? AND tenant_id = ? AND version >= ? " +
+        "ORDER BY version LIMIT ${VersionPages.SIZE}) UNION ALL (SELECT 1 AS part, $EARLIER_FACTS FROM $log " +
+        "WHERE aggregate_id = ? AND tenant_id = ? AND version < ? ORDER BY version DESC LIMIT ?) ORDER BY part, version"
 
     /**
      * An aggregate's snapshot in [snapshot] and its [tail] from the snapshot's version, in one statement and so one
      * snapshot of the database: the snapshot row is `part` 2, its columns named `s_` plus those of
-     * [PostgresSnapshotTables.READ_COLUMNS]; without a snapshot the tail is every stream and no earlier keys follow.
+     * [PostgresSnapshotTables.READ_COLUMNS]; without a snapshot the tail is from version 1 and no earlier keys follow.
      * The parameters: the snapshot's tenant and id, the tail's id and tenant, the earlier keys' id, tenant and limit.
      */
     fun tailWithSnapshot(
@@ -612,8 +614,8 @@ internal class AggregateLogTable(val aggregate: String, val base: String, privat
         val factNulls = FACTS.split(",").joinToString(", ") { "NULL" }
         val read = PostgresSnapshotTables.READ_COLUMNS.joinToString(", ") { (name, type) -> "s.$name::$type" }
         return "WITH s AS (SELECT * FROM $snapshot WHERE tenant_id = ? AND aggregate_id = ?) " +
-            "SELECT 0 AS part, $FACTS, $typedNulls FROM $log WHERE aggregate_id = ? AND tenant_id = ? " +
-            "AND version >= coalesce((SELECT version FROM s), 1) " +
+            "(SELECT 0 AS part, $FACTS, $typedNulls FROM $log WHERE aggregate_id = ? AND tenant_id = ? " +
+            "AND version >= coalesce((SELECT version FROM s), 1) ORDER BY version LIMIT ${VersionPages.SIZE}) " +
             "UNION ALL (SELECT 1 AS part, $EARLIER_FACTS, $nulls FROM $log " +
             "WHERE aggregate_id = ? " +
             "AND tenant_id = ? AND version < (SELECT version FROM s) ORDER BY version DESC LIMIT ?) " +

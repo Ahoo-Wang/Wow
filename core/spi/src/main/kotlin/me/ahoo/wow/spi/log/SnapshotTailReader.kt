@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.spi.log
 
+import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.InternalWowApi
@@ -35,16 +36,19 @@ import me.ahoo.wow.spi.snapshot.SnapshotStore
 fun interface SnapshotTailReader {
     /**
      * [ref]'s snapshot and the tail after it with the request keys before it, as [EventLog.readTail] reads them from
-     * the snapshot's version, as one statement sees them; with no snapshot, every stream of [ref] and no earlier
-     * keys. A failure is thrown. The kernel cancels the read at its deadline, and the read ends for it at once; what
-     * the read holds is freed by the store's client.
+     * the snapshot's version, as one statement sees them; with no snapshot, the streams of [ref] from version 1 and no
+     * earlier keys. Either way at most [VersionPages.SIZE] streams, counted, never a range of versions: a full page
+     * says that more may follow, which the kernel reads on from the log ([EventLog.read]). A failure is thrown. The
+     * kernel cancels the read at its deadline, and the read ends for it at once; what the read holds is freed by the
+     * store's client.
      */
     suspend fun readWithSnapshot(ref: AggregateRef, earlier: Int): SnapshotTail
 }
 
 /**
  * [ref]'s snapshot in [snapshots] and the tail after it, read apart: [SnapshotStore.load], then [EventLog.readTail]
- * from the snapshot's version, or every stream of [ref] (a replay) and no earlier keys when there is no snapshot.
+ * from the snapshot's version, or [readWithoutSnapshot] when there is none: at most [VersionPages.SIZE] streams either
+ * way.
  */
 @InternalWowApi
 suspend fun EventLog.readSnapshotTailApart(ref: AggregateRef, snapshots: SnapshotStore, earlier: Int): SnapshotTail {
@@ -53,7 +57,10 @@ suspend fun EventLog.readSnapshotTailApart(ref: AggregateRef, snapshots: Snapsho
     return SnapshotTail(snapshot, readTail(ref, snapshot.version, earlier))
 }
 
-/** [ref] read with no snapshot: every stream of [ref] (a replay) and no earlier keys. */
+/**
+ * [ref] read with no snapshot: its streams from version 1, at most [VersionPages.SIZE] of them (the first page of a
+ * replay), and no earlier keys.
+ */
 @InternalWowApi
 suspend fun EventLog.readWithoutSnapshot(ref: AggregateRef): SnapshotTail =
-    SnapshotTail(null, AggregateTail(read(ref).toList(), emptyList()))
+    SnapshotTail(null, AggregateTail(read(ref).take(VersionPages.SIZE).toList(), emptyList()))

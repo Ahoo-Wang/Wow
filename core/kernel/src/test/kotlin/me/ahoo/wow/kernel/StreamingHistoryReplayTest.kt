@@ -13,11 +13,18 @@
 
 package me.ahoo.wow.kernel
 
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.single
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
@@ -30,19 +37,26 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.AggregateTail
+import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.SnapshotTail
 import me.ahoo.wow.spi.log.SnapshotTailReader
+import me.ahoo.wow.spi.log.VersionPages
+import me.ahoo.wow.spi.log.readSnapshotTailApart
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
+import me.ahoo.wow.spi.snapshot.SnapshotStore
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Verifies that [Kernel.load] (without a fitting snapshot) and [Kernel.replay] over a [Flow] fold streams
- * incrementally as they are emitted without materializing the full history into a list (#8893).
+ * incrementally as they are emitted without materializing the full history into a list (#8893), and that a load holds
+ * one page of a tail, with or without a snapshot, and folds what follows it as the log emits it (#10415).
  */
 class StreamingHistoryReplayTest {
     data class Increment(val by: Int = 1)
@@ -201,6 +215,235 @@ class StreamingHistoryReplayTest {
         logReads.assert().isZero()
     }
 
+    /** A log of [count] versions of [ref], each adding one. */
+    private suspend fun history(count: Int): InMemoryEventLog {
+        val log = InMemoryEventLog()
+        val first = seed(log, 1).single()
+        for (version in 2..count) {
+            log.append(first.copyWith(version = version, commandId = "cmd-$version", requestId = "req-$version"))
+                .assert().isInstanceOf(AppendOutcome.Committed::class.java)
+        }
+        return log
+    }
+
+    /** The snapshots of [log], holding [ref]'s at version [SNAPSHOT]. */
+    private suspend fun snapshotsOf(log: EventLog): InMemorySnapshotStore {
+        val own = log.read(ref, SNAPSHOT, SNAPSHOT).single()
+        val snapshot = EventCodec().snapshotOf(
+            model(),
+            ref,
+            Counter(SNAPSHOT),
+            SNAPSHOT,
+            own.scope,
+            firstEventTime = own.commitTime,
+            lastEventTime = own.commitTime,
+            operator = own.operator,
+        )
+        return InMemorySnapshotStore().apply { save(snapshot) }
+    }
+
+    /** [backing], recording the version each [read] of it starts at and the version it emitted last. */
+    private class ReadLog(private val backing: EventLog) : EventLog by backing {
+        val readsFrom = ArrayList<Int>()
+        var emitted = 0
+
+        override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> = flow {
+            readsFrom += fromVersion
+            backing.read(ref, fromVersion, toVersion).collect { stream ->
+                emitted = stream.version
+                emit(stream)
+            }
+        }
+    }
+
+    /**
+     * What a kernel read to load [ref] for one command: the versions its reads of the log started at, a tail's page
+     * aside, each fold's total with the version the log had emitted by then, and the state the command left cached.
+     */
+    private class Loaded(val readsFrom: List<Int>, val folds: List<Pair<Int, Int>>, val state: CachedState)
+
+    /** Loads [ref] for one command from [backing] and [snapshots], apart, or through the reader [joint] when given. */
+    private suspend fun load(
+        backing: EventLog,
+        snapshots: SnapshotStore = InMemorySnapshotStore(),
+        recentRequests: Int = Kernel.DEFAULT_RECENT_REQUESTS,
+        joint: SnapshotTailReader? = null,
+    ): Loaded {
+        val log = ReadLog(backing)
+        val folds = ArrayList<Pair<Int, Int>>()
+        val states = TrackingStateCache()
+        val kernel = Kernel(
+            log = log,
+            states = states,
+            snapshots = snapshots,
+            snapshotTailReaders = { joint },
+            options = KernelOptions(recentRequests = recentRequests),
+        )
+        kernel.execute(model { folds += it to log.emitted }, Command("cmd-next", "req-next", ref, Increment(1)))
+            .assert().isInstanceOf(CommandOutcome.Committed::class.java)
+        return Loaded(log.readsFrom, folds, checkNotNull(states.peek(ref)))
+    }
+
+    /** The one-round-trip read of [log] and [snapshots], as a store that holds both gives it. */
+    private fun jointReader(log: EventLog, snapshots: SnapshotStore = InMemorySnapshotStore()) =
+        SnapshotTailReader { aggregate, earlier -> log.readSnapshotTailApart(aggregate, snapshots, earlier) }
+
+    /**
+     * That the load of [LONG] versions folded each from [from] on once, in order: a page in hand, then the log read on
+     * once from [next], each stream folded before the next was emitted.
+     */
+    private fun Loaded.assertReadOn(from: Int, next: Int) {
+        readsFrom.assert().containsExactly(next)
+        folds.take(LONG - from + 1).assert()
+            .isEqualTo((from..LONG).map { version -> version to if (version < next) 0 else version })
+        state.version.assert().isEqualTo(LONG + 1)
+        state.state.assert().isEqualTo(Counter(LONG + 1))
+    }
+
+    @Test
+    fun `a one-round-trip read without a snapshot holds one page, and the log is read on after it`() = runTest {
+        val log = history(LONG)
+        load(log, joint = jointReader(log)).assertReadOn(from = 1, next = VersionPages.SIZE + 1)
+    }
+
+    @Test
+    fun `a one-round-trip read with an old snapshot holds one page of its tail, and the log is read on after it`() =
+        runTest {
+            val log = history(LONG)
+            val snapshots = snapshotsOf(log)
+            // The page starts with the snapshot's own stream, which is not folded again.
+            load(log, snapshots, joint = jointReader(log, snapshots))
+                .assertReadOn(from = SNAPSHOT + 1, next = SNAPSHOT + VersionPages.SIZE)
+        }
+
+    @Test
+    fun `an old snapshot read apart from its tail holds one page of it, and the log is read on after it`() = runTest {
+        val log = history(LONG)
+        load(log, snapshotsOf(log)).assertReadOn(from = SNAPSHOT + 1, next = SNAPSHOT + VersionPages.SIZE)
+    }
+
+    @Test
+    fun `a full page is read on after, one stream fewer is the end of the tail`() = runTest {
+        for (joint in listOf(true, false)) {
+            for (streams in listOf(VersionPages.SIZE, VersionPages.SIZE - 1)) {
+                val last = SNAPSHOT + streams - 1
+                val log = history(last)
+                val snapshots = snapshotsOf(log)
+                val loaded = load(log, snapshots, joint = if (joint) jointReader(log, snapshots) else null)
+                // The read past a page that ends the log finds nothing.
+                val readsFrom = if (streams == VersionPages.SIZE) listOf(last + 1) else emptyList<Int>()
+                loaded.readsFrom.assert().isEqualTo(readsFrom)
+                loaded.state.state.assert().isEqualTo(Counter(last + 1))
+            }
+        }
+    }
+
+    @Test
+    fun `a reader that gives more than a page costs one read that finds nothing, never a wrong state`() = runTest {
+        val log = history(LONG)
+        val whole = SnapshotTail.of(null, AggregateTail.of(log.read(ref).toList(), emptyList()))
+        load(log, joint = SnapshotTailReader { _, _ -> whole }).assertReadOn(from = 1, next = LONG + 1)
+    }
+
+    @Test
+    fun `the recent requests of a tail of several pages are its latest`() = runTest {
+        val late = 900
+        for (joint in listOf(true, false)) {
+            val log = history(LONG)
+            val snapshots = snapshotsOf(log)
+            val reader = if (joint) jointReader(log, snapshots) else null
+            val kept = 256
+            val state = load(log, snapshots, recentRequests = kept, joint = reader).state
+            state.recentVersionOf("req-next").assert().isEqualTo(LONG + 1)
+            state.recentVersionOf("req-$late").assert().isEqualTo(late)
+            // Those kept end with the command's own, so those of the first page are gone.
+            val oldest = LONG + 1 - kept + 1
+            state.recentVersionOf("req-$oldest").assert().isEqualTo(oldest)
+            state.recentVersionOf("req-${oldest - 1}").assert().isNull()
+            state.recentVersionOf("req-${VersionPages.SIZE}").assert().isNull()
+        }
+        // Room for all of them holds the keys before the snapshot, the page and what follows it.
+        val log = history(LONG)
+        val all = load(log, snapshotsOf(log), recentRequests = 2 * LONG).state
+        for (version in listOf(1, SNAPSHOT, VersionPages.SIZE, late, LONG)) {
+            all.recentVersionOf("req-$version").assert().isEqualTo(version)
+        }
+    }
+
+    @Test
+    fun `a version lost within a page or right after it fails the load, never ends the tail`() = runTest {
+        for (lost in listOf(VersionPages.SIZE, VersionPages.SIZE + 1)) {
+            val whole = history(LONG)
+            val broken = object : EventLog by whole {
+                override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
+                    whole.read(ref, fromVersion, toVersion).filter { it.version != lost }
+
+                override suspend fun readTail(ref: AggregateRef, fromVersion: Int, earlier: Int): AggregateTail =
+                    super.readTail(ref, fromVersion, earlier)
+            }
+            val snapshots = snapshotsOf(whole)
+            listOf<suspend () -> Loaded>(
+                { load(broken, joint = jointReader(broken)) },
+                { load(broken, snapshots, joint = jointReader(broken, snapshots)) },
+                { load(broken, snapshots) },
+            ).forEach { loading ->
+                val failure = assertThrows<NonContiguousHistoryException> { loading() }
+                failure.expected.assert().isEqualTo(lost)
+                failure.actual.assert().isEqualTo(lost + 1)
+            }
+        }
+    }
+
+    /** [log], whose every read of streams answers after [wait]. */
+    private fun slowLog(log: EventLog, wait: Duration): EventLog = object : EventLog by log {
+        override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
+            log.read(ref, fromVersion, toVersion).onStart { delay(wait) }
+
+        override suspend fun readTail(ref: AggregateRef, fromVersion: Int, earlier: Int): AggregateTail {
+            delay(wait)
+            return log.readTail(ref, fromVersion, earlier)
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `the reads of one load share one timeout, others have each their own`() = runTest {
+        val log = history(LONG)
+        val bounded = BoundedEventLog(slowLog(log, 600.milliseconds), 1.seconds, testScheduler.timeSource)
+        repeat(2) {
+            bounded.readTail(ref, 1, 0).streams.assert().hasSize(VersionPages.SIZE)
+            bounded.read(ref, VersionPages.SIZE + 1).toList().assert().hasSize(LONG - VersionPages.SIZE)
+        }
+        val started = currentTime
+        val shared = bounded.forLoad()
+        shared.readTail(ref, 1, 0).streams.assert().hasSize(VersionPages.SIZE)
+        val failure = assertThrows<StorageUnavailableException> { shared.read(ref, VersionPages.SIZE + 1).toList() }
+        failure.message.assert().contains("1s", "reading streams")
+        (currentTime - started).assert().isEqualTo(1_000L)
+        // A log with no timeout to share is read as it is.
+        log.forLoad().assert().isSameAs(log)
+    }
+
+    @Test
+    fun `a load read in parts fails once they outlast one log read timeout together`(): Unit = runBlocking {
+        // On the wall clock, as the kernel's timeout is: a machine that stalls only makes the reads slower yet.
+        val log = history(LONG)
+        val fitting = snapshotsOf(log)
+        // The page and the replay in place of a snapshot that does not fit; the page and what follows it.
+        val another = checkNotNull(fitting.load(ref)).copyWith(stateRevision = 99)
+        val misfit = InMemorySnapshotStore().apply { save(another) }
+        for (snapshots in listOf(misfit, fitting)) {
+            val kernel = Kernel(
+                log = slowLog(log, 300.milliseconds),
+                snapshots = snapshots,
+                options = KernelOptions(logReadTimeout = 500.milliseconds),
+            )
+            assertThrows<StorageUnavailableException> {
+                kernel.execute(model(), Command("cmd-next", "req-next", ref, Increment(1)))
+            }
+        }
+    }
+
     @Test
     fun `Kernel streaming replay returns null on empty flow and folds single and multi-stream histories`() = runTest {
         val backing = InMemoryEventLog()
@@ -312,5 +555,13 @@ class StreamingHistoryReplayTest {
         override fun put(ref: AggregateRef, state: CachedState) {
             map[ref] = state
         }
+    }
+
+    private companion object {
+        /** The versions of a history of more than two pages. */
+        const val LONG = 2 * VersionPages.SIZE + 5
+
+        /** The version of an old snapshot. */
+        const val SNAPSHOT = 10
     }
 }

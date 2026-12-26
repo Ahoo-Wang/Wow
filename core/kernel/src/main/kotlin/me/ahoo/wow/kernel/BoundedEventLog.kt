@@ -46,12 +46,25 @@ import kotlin.time.TimeSource
  * read, only time spent waiting on the upstream log counts toward [timeout]; downstream evolution and reflection work
  * in the collector is excluded. Caller cancellation still propagates unchanged. Writes (`append`, `appendAll`,
  * `voidRequest`, `claimCreation`) and infinite subscription [tail]s are delegated untouched.
+ *
+ * Each read has the whole [timeout], but those of one load, which share it ([forLoad]).
  */
-internal class BoundedEventLog(
+internal class BoundedEventLog private constructor(
     private val log: EventLog,
     private val timeout: Duration,
-    private val timeSource: TimeSource = TimeSource.Monotonic,
+    private val timeSource: TimeSource,
+    /** What the reads of one load share ([sharing]); null when each read has its own. */
+    private val shared: Budget?,
 ) : EventLog by log {
+    constructor(log: EventLog, timeout: Duration, timeSource: TimeSource = TimeSource.Monotonic) :
+        this(log, timeout, timeSource, shared = null)
+
+    /** This log with one [timeout] for all the reads made of it together, for the reads of one load ([forLoad]). */
+    fun sharing(): BoundedEventLog = BoundedEventLog(log, timeout, timeSource, Budget(timeout))
+
+    /** What a read that starts now may wait. */
+    private fun budget(): Budget = shared ?: Budget(timeout)
+
     /**
      * Never forwarded: [BoundedEventLog] bounds [read] and [positionOf] for command and `/state` paths, whereas
      * [AccessWalks.afterClaim] reads directly from the underlying log without these timeouts.
@@ -64,7 +77,7 @@ internal class BoundedEventLog(
     override fun readEntries(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<LogEntry> =
         boundedFlow("reading the entries of $ref") { log.readEntries(ref, fromVersion, toVersion) }
 
-    /** [upstream]'s items, each waited for within what is left of [timeout] ([read]). */
+    /** [upstream]'s items, each waited for within what is left of the read's [budget]. */
     private fun <T : Any> boundedFlow(action: String, upstream: () -> Flow<T>): Flow<T> = flow {
         val outcome: Outcome<Unit> = coroutineScope {
             val pull = Channel<Unit>(Channel.RENDEZVOUS)
@@ -91,14 +104,14 @@ internal class BoundedEventLog(
         pull: Channel<Unit>,
         items: Channel<Any>,
     ): Drained {
-        var remaining = timeout
+        val budget = budget()
         while (true) {
             val waited = timeSource.markNow()
-            val result = withTimeoutOrNull(remaining) {
+            val result = withTimeoutOrNull(budget.left) {
                 pull.send(Unit)
                 items.receiveCatching()
             } ?: return Drained(Outcome.Thrown(timedOut(action)), producerDone = false)
-            remaining -= waited.elapsedNow()
+            budget.left -= waited.elapsedNow()
             if (result.isClosed) {
                 currentCoroutineContext().ensureActive()
                 val outcome = result.exceptionOrNull()?.let { Outcome.Thrown(it) } ?: Outcome.Value(Unit)
@@ -161,7 +174,9 @@ internal class BoundedEventLog(
         bounded("reading the position of $ref@$version") { log.positionOf(ref, version) }
 
     private suspend inline fun <T> bounded(action: String, crossinline block: suspend () -> T): T {
-        val outcome = withTimeoutOrNull(timeout) {
+        val budget = budget()
+        val waited = timeSource.markNow()
+        val outcome = withTimeoutOrNull(budget.left) {
             try {
                 Outcome.Value(block())
             } catch (cancelled: CancellationException) {
@@ -174,10 +189,14 @@ internal class BoundedEventLog(
                 Outcome.Thrown(failure)
             }
         } ?: throw timedOut(action)
+        budget.left -= waited.elapsedNow()
         return outcome.unwrap()
     }
 
     private fun timedOut(action: String) = StorageUnavailableException("Timed out after $timeout while $action.")
+
+    /** What is [left] of the wait for the log, of one read or of all that share it; none once it is not positive. */
+    private class Budget(var left: Duration)
 
     /** Result of [drain], noting whether the upstream producer already terminated so [read] avoids cancelling it. */
     private class Drained(val outcome: Outcome<Unit>, val producerDone: Boolean)
@@ -198,3 +217,11 @@ internal class BoundedEventLog(
         }
     }
 }
+
+/**
+ * This log as one load of an aggregate reads it: what it reads, the first page of the tail, the streams after it, the
+ * replay in place of a snapshot that does not fit, waits for the log within one timeout together. A load read in parts
+ * then fails as unavailable within its caller's wait, where a timeout for each part would outlast it. A log without a
+ * timeout is itself.
+ */
+internal fun EventLog.forLoad(): EventLog = (this as? BoundedEventLog)?.sharing() ?: this
