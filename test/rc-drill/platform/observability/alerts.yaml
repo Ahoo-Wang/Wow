@@ -35,6 +35,9 @@ groups:
       - alert: WowReservationLosses
         # A commit lost a unique key it reserved: its aggregate is parked until an operator settles it.
         expr: sum by (service_name) (increase({__name__=~"wow_reservation_losses(_total)?"}[5m])) > 0
+      - alert: WowCommandHookFailures
+        # A decide function's onAppendFailure compensation or afterAppend action threw; each action is tried once.
+        expr: sum by (service_name) (increase({__name__=~"wow_command_hook_failures(_total)?"}[5m])) > 0
       - alert: WowNodeFatalErrors
         # A node met a fatal error of the JVM and handed its partitions off; it waits for its restart.
         expr: sum by (service_name, k8s_pod_name) (increase({__name__=~"wow_node_fatal_errors(_total)?"}[5m])) > 0

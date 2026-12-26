@@ -48,8 +48,11 @@ class KernelHookFailureObservabilityTest {
     data class ReserveThenReleaseCommit(val key: String)
     data class ReserveKey(val key: String)
     data class ReleaseKey(val key: String)
+    class SharedFailure(val code: Int, text: String) : RuntimeException(text)
+
     data class NestedFail(val after: Boolean)
-    data class FatalHook(val after: Boolean)
+    data class FatalHook(val after: Boolean, val secondFatal: Boolean = false)
+    data class RethrowSameCause(val cause: SharedFailure)
 
     data class Opened(val by: String)
     data class Touched(val seq: Int)
@@ -58,6 +61,8 @@ class KernelHookFailureObservabilityTest {
     class Box(val id: String) {
         var count = 0
     }
+
+    private var siblingRuns = 0
 
     private val model = aggregate<Box>("shop", "box") {
         initial { Box(it.id) }
@@ -111,12 +116,22 @@ class KernelHookFailureObservabilityTest {
         }
         decide<FatalHook> { state, cmd ->
             if (cmd.after) {
-                afterAppend { throw OutOfMemoryError("after oom") }
+                afterAppend { throw OutOfMemoryError("after oom 1") }
+                afterAppend { siblingRuns++ }
+                if (cmd.secondFatal) afterAppend { throw InternalError("after fatal 2") }
                 Decision.events(Touched(state.count + 1))
             } else {
-                onAppendFailure { throw OutOfMemoryError("undo oom") }
+                // Compensations run LIFO, so register the second fatal and sibling before the first fatal.
+                if (cmd.secondFatal) onAppendFailure { throw InternalError("undo fatal 2") }
+                onAppendFailure { siblingRuns++ }
+                onAppendFailure { throw OutOfMemoryError("undo oom 1") }
                 Decision.reject("denied", "oom")
             }
+        }
+        decide<RethrowSameCause> { _, cmd ->
+            onAppendFailure { siblingRuns++ }
+            onAppendFailure { throw cmd.cause }
+            throw cmd.cause
         }
         evolve<Opened> { }
         evolve<Touched> { count = it.seq }
@@ -198,6 +213,7 @@ class KernelHookFailureObservabilityTest {
     fun `a reservation store failing in abandon or release does not move the hook failure counter`() = runTest {
         val backing = InMemoryReservationStore()
         var failDeletes = false
+        var deleteFailures = 0
         val flaky = object : ReservationStore by backing {
             override suspend fun replace(
                 scope: ReservationScope,
@@ -206,6 +222,7 @@ class KernelHookFailureObservabilityTest {
                 after: String?,
             ): Boolean {
                 if (failDeletes && before != null && after == null) {
+                    deleteFailures++
                     throw IllegalStateException("reservation store down")
                 }
                 return backing.replace(scope, digest, before, after)
@@ -233,29 +250,87 @@ class KernelHookFailureObservabilityTest {
         kernel.execute(model, Command("c-rel", "r-rel", ref, ReleaseKey("k-rel")))
             .assert().isInstanceOf(CommandOutcome.Committed::class.java)
 
+        deleteFailures.assert().isEqualTo(3)
         observer.hookFailures.assert().isEmpty()
     }
 
     @Test
-    fun `nested failing hooks are counted and fatal JVM errors are rethrown without counting`() = runTest {
+    fun `nested failing hooks and fatal JVM errors are counted while preserving remaining hooks and subsequent fatals`() =
+        runTest {
+            val log = InMemoryEventLog()
+            val observer = RecordingObserver()
+            val kernel = Kernel(log, observer = observer)
+            kernel.execute(model, Command("c-open", "r-open", ref, Open("init")))
+
+            kernel.execute(model, Command("c-nc", "r-nc", ref, NestedFail(after = false)))
+            kernel.execute(model, Command("c-na", "r-na", ref, NestedFail(after = true)))
+            observer.hookFailures.assert().containsExactly(
+                CommandHookFailed(model.type, CommandHookFailed.Kind.COMPENSATION),
+                CommandHookFailed(model.type, CommandHookFailed.Kind.AFTER_APPEND),
+            )
+
+            observer.hookFailures.clear()
+            siblingRuns = 0
+            val undoFatal = runCatching {
+                kernel.execute(model, Command("c-fc", "r-fc", ref, FatalHook(after = false, secondFatal = true)))
+            }.exceptionOrNull()!!
+            undoFatal.assert().isInstanceOf(OutOfMemoryError::class.java)
+            undoFatal.suppressed.single().assert().isInstanceOf(InternalError::class.java)
+            siblingRuns.assert().isEqualTo(1)
+
+            val afterFatal = runCatching {
+                kernel.execute(model, Command("c-fa", "r-fa", ref, FatalHook(after = true, secondFatal = true)))
+            }.exceptionOrNull()!!
+            afterFatal.assert().isInstanceOf(OutOfMemoryError::class.java)
+            afterFatal.suppressed.single().assert().isInstanceOf(InternalError::class.java)
+            siblingRuns.assert().isEqualTo(2)
+
+            observer.hookFailures.assert().containsExactly(
+                CommandHookFailed(model.type, CommandHookFailed.Kind.COMPENSATION),
+                CommandHookFailed(model.type, CommandHookFailed.Kind.COMPENSATION),
+                CommandHookFailed(model.type, CommandHookFailed.Kind.AFTER_APPEND),
+                CommandHookFailed(model.type, CommandHookFailed.Kind.AFTER_APPEND),
+            )
+        }
+
+    @Test
+    fun `a fatal hook still runs sibling hooks and rethrows even when reporting to the observer throws`() = runTest {
+        val log = InMemoryEventLog()
+        val failingObserver = object : Observer by Observer.NONE {
+            override fun observed(event: ObservedEvent) {
+                if (event is CommandHookFailed) throw IllegalStateException("observer OOM")
+            }
+        }
+        val kernel = Kernel(log, observer = failingObserver)
+        kernel.execute(model, Command("c-open", "r-open", ref, Open("init")))
+
+        siblingRuns = 0
+        val fatal = runCatching {
+            kernel.execute(model, Command("c-obs", "r-obs", ref, FatalHook(after = false)))
+        }.exceptionOrNull()!!
+        fatal.assert().isInstanceOf(OutOfMemoryError::class.java)
+        fatal.suppressed.single().message.assert().isEqualTo("observer OOM")
+        siblingRuns.assert().isEqualTo(1)
+    }
+
+    @Test
+    fun `a compensation rethrowing the same cause instance still counts and runs remaining compensations`() = runTest {
         val log = InMemoryEventLog()
         val observer = RecordingObserver()
         val kernel = Kernel(log, observer = observer)
         kernel.execute(model, Command("c-open", "r-open", ref, Open("init")))
 
-        kernel.execute(model, Command("c-nc", "r-nc", ref, NestedFail(after = false)))
-        kernel.execute(model, Command("c-na", "r-na", ref, NestedFail(after = true)))
+        siblingRuns = 0
+        val cause = SharedFailure(1, "shared failure")
+        val thrown = runCatching {
+            kernel.execute(model, Command("c-self", "r-self", ref, RethrowSameCause(cause)))
+        }.exceptionOrNull()!!
+        thrown.assert().isSameAs(cause)
+        thrown.suppressed.assert().isEmpty()
+        siblingRuns.assert().isEqualTo(1)
         observer.hookFailures.assert().containsExactly(
             CommandHookFailed(model.type, CommandHookFailed.Kind.COMPENSATION),
-            CommandHookFailed(model.type, CommandHookFailed.Kind.AFTER_APPEND),
         )
-
-        observer.hookFailures.clear()
-        runCatching { kernel.execute(model, Command("c-fc", "r-fc", ref, FatalHook(after = false))) }
-            .exceptionOrNull().assert().isInstanceOf(OutOfMemoryError::class.java)
-        runCatching { kernel.execute(model, Command("c-fa", "r-fa", ref, FatalHook(after = true))) }
-            .exceptionOrNull().assert().isInstanceOf(OutOfMemoryError::class.java)
-        observer.hookFailures.assert().isEmpty()
     }
 
     private data class RunResult(

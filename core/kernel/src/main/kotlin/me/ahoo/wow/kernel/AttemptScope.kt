@@ -306,10 +306,10 @@ internal class AttemptScope(
         if (keepForCommit) return
         val undone = withContext(NonCancellable) { isolatedFailure(abandon) } ?: return
         if (isFatal(undone)) {
-            if (undone !== failure) undone.addSuppressed(failure)
+            undone.suppress(failure)
             throw undone
         }
-        failure.addSuppressed(undone)
+        failure.suppress(undone)
     }
 
     override fun release(namespace: String, key: String, tenancy: ReservationTenancy) {
@@ -395,41 +395,33 @@ internal class AttemptScope(
             compensations.orCloseLocked()
         } ?: return
         var fatal: Throwable? = null
+        var fatalCounted = 0
         withContext(NonCancellable) {
             while (true) {
                 // Taken off before it runs: one it registers is then the latest, and runs next (#11164).
                 val next = synchronized(lock) { registered.removeLastOrNull().orCloseLocked() } ?: break
                 val failure = isolatedFailure(next.action) ?: continue
                 if (isFatal(failure)) {
-                    fatal = fatal ?: failure
+                    if (next.counted) fatalCounted++
+                    if (fatal == null) fatal = failure else fatal.suppress(failure)
                 } else {
-                    if (next.counted) {
-                        observer.observed(
-                            CommandHookFailed(
-                                command.ref.type,
-                                CommandHookFailed.Kind.COMPENSATION,
-                            ),
-                        )
-                    }
-                    cause?.addSuppressed(failure) ?: logger.warn(failure) {
+                    if (next.counted) recordHookFailure(CommandHookFailed.Kind.COMPENSATION)
+                    cause?.suppress(failure) ?: logger.warn(failure) {
                         val why = reason?.let { " (${it.label})" }.orEmpty()
                         "A compensation of ${command.ref}'s command ${command.id} ($commandType) failed$why."
                     }
                 }
             }
         }
-        fatal?.let { error ->
-            cause?.takeIf { it !== error }?.let(error::addSuppressed)
-            throw error
-        }
+        fatal?.let { throwFatal(it, fatalCounted, CommandHookFailed.Kind.COMPENSATION, cause) }
     }
 
     /**
      * Runs the after-append actions uncancelled, in the order registered (including any registered by a running action,
      * #11164), each in its own coroutine scope so a failing child launched on `currentCoroutineContext()` cannot cancel
-     * sibling hooks or fail the committed command (#11061): a failure of a decide-registered action is logged with the
-     * command and aggregate and counted ([CommandHookFailed]), the events being committed; a fatal error
-     * of the JVM ([isFatal]) is thrown once they all ran (including hooks registered meanwhile).
+     * sibling hooks or fail the committed command (#11061): a failure of a decide-registered action is counted
+     * ([CommandHookFailed]), and a non-fatal one is logged with the command and aggregate, the events being committed;
+     * a fatal error of the JVM ([isFatal]) is thrown once they all ran (including hooks registered meanwhile).
      */
     suspend fun afterAppend() {
         val registered = synchronized(lock) {
@@ -437,21 +429,16 @@ internal class AttemptScope(
             afterAppendActions.orCloseLocked()
         } ?: return
         var fatal: Throwable? = null
+        var fatalCounted = 0
         withContext(NonCancellable) {
             while (true) {
                 val next = synchronized(lock) { registered.removeFirstOrNull().orCloseLocked() } ?: break
                 val failure = isolatedFailure(next.action) ?: continue
                 if (isFatal(failure)) {
-                    fatal = fatal ?: failure
+                    if (next.counted) fatalCounted++
+                    if (fatal == null) fatal = failure else fatal.suppress(failure)
                 } else {
-                    if (next.counted) {
-                        observer.observed(
-                            CommandHookFailed(
-                                command.ref.type,
-                                CommandHookFailed.Kind.AFTER_APPEND,
-                            ),
-                        )
-                    }
+                    if (next.counted) recordHookFailure(CommandHookFailed.Kind.AFTER_APPEND)
                     logger.warn(failure) {
                         "An after-append action of ${command.ref}'s command ${command.id} ($commandType) failed; " +
                             "the events are committed."
@@ -459,7 +446,24 @@ internal class AttemptScope(
                 }
             }
         }
-        fatal?.let { throw it }
+        fatal?.let { throwFatal(it, fatalCounted, CommandHookFailed.Kind.AFTER_APPEND) }
+    }
+
+    private fun recordHookFailure(kind: CommandHookFailed.Kind) {
+        observer.observed(CommandHookFailed(command.ref.type, kind))
+    }
+
+    private fun throwFatal(
+        fatal: Throwable,
+        fatalCounted: Int,
+        kind: CommandHookFailed.Kind,
+        cause: Throwable? = null,
+    ): Nothing {
+        repeat(fatalCounted) {
+            runCatching { recordHookFailure(kind) }.exceptionOrNull()?.let(fatal::suppress)
+        }
+        cause?.let(fatal::suppress)
+        throw fatal
     }
 }
 

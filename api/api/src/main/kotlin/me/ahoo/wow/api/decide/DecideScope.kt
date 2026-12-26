@@ -90,9 +90,9 @@ interface DecideScope {
     /**
      * Registers [compensation] to run when this attempt's events are surely not appended, latest first: one that a
      * running compensation registers runs next; one registered from [afterAppend] does not run. Each compensation is
-     * tried once; a non-fatal failure is logged (naming the command and aggregate) and counted, or joins the failure
-     * the compensation undoes, without stopping the remaining compensations. Fails with [Misuse.State] once the
-     * attempt has settled.
+     * tried once; a failure is counted, and a non-fatal one either joins the failure the compensation undoes or is
+     * logged (naming the command id, command type, aggregate and reason) without stopping the remaining compensations.
+     * Fails with [Misuse.State] once the attempt has settled.
      *
      * An act it undoes is keyed on this attempt alone: a Wow call sent with `requestId = attemptKey()`, a third-party
      * call with [attemptKey] as its idempotency key. A call keyed on the command, as a Wow client keys a call it sends
@@ -118,9 +118,9 @@ interface DecideScope {
     /**
      * Registers [action] to run once this attempt's events are appended, in the order registered: one that a running
      * action registers runs after those already registered; one registered from [onAppendFailure] does not run. Each
-     * action is tried once; a non-fatal failure is logged (naming the command and aggregate) and counted, not raised.
-     * Fails with [Misuse.State] once the attempt has settled (or during append when the decision registered no
-     * after-append action).
+     * action is tried once; a failure is counted, and a non-fatal one is logged (naming the command id, command type
+     * and aggregate), not raised. Fails with [Misuse.State] once the attempt has settled (or during append when the
+     * decision registered no after-append action).
      */
     fun afterAppend(action: suspend () -> Unit)
 

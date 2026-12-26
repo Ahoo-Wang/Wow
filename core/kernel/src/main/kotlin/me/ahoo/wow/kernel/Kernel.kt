@@ -461,10 +461,8 @@ class Kernel(
     }
 
     /**
-     * An attempt of [command] on [loaded], at this kernel's time read once, as for any command ([AttemptScopes.openDue]);
-     * null when that reading finds a scheduled command before its slot's due time (the clock stepped back while the
-     * state loaded), once it waited for the slot ([SlotWaits.awaitLate]). Inlined, so a command that is not scheduled makes no
-     * call for it.
+     * Opens an attempt of [command] on [loaded] ([AttemptScopes.openDue]), or waits for a late schedule slot
+     * ([SlotWaits.awaitLate]) and returns null. Inlined so unscheduled commands allocate no coroutine call.
      */
     @Suppress("NOTHING_TO_INLINE")
     private suspend inline fun attemptOn(
