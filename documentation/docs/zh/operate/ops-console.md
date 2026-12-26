@@ -105,7 +105,7 @@ wow:
 - **条目详情：** 展示错误类型（`state.errorType`，含 `skip-only`）与完整脱敏原因（不含堆栈或敏感业务值：[停放的聚合记录什么](../guide/failures#what-a-parked-aggregate-records)）、目标聚合与停放版本、已尝试次数与重试规格、最近一次运维操作及完整时间线。
 - **精准处置动作：** 支持单条与批量勾选操作，确认框会按服务、上下文与订阅汇总影响范围：
   - **重试**（填原因）：从停放版本起按序重放该聚合所有未处理事件（含后续新事件）。仅可跳过的条目不提供重试，ops 以 `409 ops.parked.skip-only` 拒绝。
-  - **跳过**（填原因）：越过停放事件——仅在确认无需该副作用或已另行补偿时使用。对于 `wow.transport-sink.<aggregate>` 的条目，其他服务永远收不到被跳过的版本且大多无法察觉这个缺口（[Kafka](./kafka#topics)）；尽量避免跳过它，若必须跳过，先列出被扣下的版本，从各服务 Manifest 基线的 `source.context` 与 `source.aggregates` 中找出所有读取方，并通知每一方核查。
+  - **跳过**（填原因）：越过停放事件——仅在确认无需该副作用或已另行补偿时使用。对于 `wow.transport-sink.<aggregate>` 的条目，其他服务永远收不到被跳过的版本且大多无法察觉这个缺口（[Kafka](./kafka#topics)）；尽量避免跳过它，若必须跳过，先列出被扣下的版本，从各服务 Manifest 基线的 `source.context` 与 `source.aggregates`（`source.aggregates` 为空时匹配 `source.context` 的全部聚合）找出所有 Wow 读取方，连同主题 ACL 中列出的外部消费者一并通知核查。
   - **标记为可恢复** 与 **应用重试规格**（最大重试次数、首次退避与认领租期，时长支持 `PT3M`、`3m`、`1h 30m`；非法数值在前后端均以 `400 wow.command.invalid` 或 `wow.command.malformed` 拦截）。
   - **过期停放防护：** 控制台动作均绑定当前展示的 `failedAt`。若聚合其间已解决并再次停放，ops 返回 `ops.parked.stale`、所属服务返回 `wow.ledger.stale`。直调 ops 跳过接口**必须**传入 `{"failedAt": <纪元毫秒>}`（缺失返回 `400 wow.command.malformed`）；重试、标记与规格接口可省略。
 - **拓扑（`/#/topology`）：** 基于 ops 定期拉取的 `Manifest` 快照（`POST /ops/topology/snapshot/query`）绘制交互式静态限界上下文拓扑，并通过 `GET /ops/topology-reads` 展示各上下文的读取新鲜度：
