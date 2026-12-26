@@ -1308,7 +1308,7 @@ describe('EmbeddedDashboard', () => {
       const found = document.querySelector<HTMLElement>(
         '[data-slot="embed-read-at"]',
       );
-      expect(found?.textContent).toMatch(/^Updated .*10:30/);
+      expect(found?.textContent).toMatch(/^Read at .*10:30/);
       return found!;
     });
     expect(readAt.getAttribute('dateTime')).toBe('2026-09-16T10:30:00.000Z');
@@ -1349,8 +1349,24 @@ describe('EmbeddedDashboard', () => {
     await waitFor(() =>
       expect(
         document.querySelector('[data-slot="embed-read-at"]')?.textContent,
-      ).toMatch(/10:30/),
+      ).toMatch(/^Read at .*10:30/),
     );
     expect(document.querySelector('[data-slot="refresh-now"]')).toBeNull();
+  });
+
+  it('labels the read timestamp truthfully in Chinese as well', async () => {
+    const clock = testEnvironment();
+    embed({
+      engine: engineOf(board(), clock.environment),
+      withRefresh: true,
+      locale: 'zh-CN',
+      messages: zhCN,
+    });
+    await chartRow('CN');
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-slot="embed-read-at"]')?.textContent,
+      ).toMatch(/^读取于 .*10:30/),
+    );
   });
 });

@@ -29,5 +29,5 @@ export const refreshZhCN = {
   'label.refresh.on': '这个视图每 {interval}自动刷新一次。',
   'label.refresh.panels':
     '仪表盘上的所有面板按这里的间隔一起刷新；面板所显示的视图自己保存的刷新间隔在这里不生效。',
-  'label.refresh.read-at': '更新于 {time}',
+  'label.refresh.read-at': '读取于 {time}',
 } satisfies Record<keyof typeof refreshMessages, string>;

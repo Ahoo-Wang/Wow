@@ -15,7 +15,7 @@
  * What a surface adds to how a time reads (`runtime/reading/time.ts`): the
  * short reading a table cell writes (`tableTime`), the clock a condition's
  * times are read on (`onItsClock`), and the two readings a file name and a
- * 「更新于」 line need (`isoDay`, `readingTime`) — every one through the same
+ * 「读取于」 line need (`isoDay`, `readingTime`) — every one through the same
  * cache of formatters (`format`), so a page of times builds each formatter
  * once.
  */
@@ -207,7 +207,7 @@ export function isoDay(date: Date, context: DisplayContext): string {
 }
 
 /**
- * When something was read, as a reader glances at it (「更新于 10:32」): the
+ * When something was read, as a reader glances at it (「读取于 10:32」): the
  * time of day on the surface's clock, in its language, and the date before
  * it once that was not today — a board left open overnight must not pass
  * yesterday's numbers off as this morning's.
