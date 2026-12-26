@@ -55,21 +55,4 @@ class BoundedContextsTest {
         result.exitCode.assert().isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)
         result.messages.assert().contains("KSP option wow.context: context name \"Store_Front\" is not valid")
     }
-
-    @Test
-    fun `report mode should not check the context name`() {
-        val upper = SourceFile.kotlin(
-            "Upper.kt",
-            """
-            package sample
-
-            import me.ahoo.wow.api.annotation.BoundedContext
-
-            @BoundedContext(name = "Upper")
-            object UpperContext
-            """.trimIndent(),
-        )
-        val (_, result) = compileModel("report", upper, cart)
-        result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
-    }
 }

@@ -3,8 +3,8 @@ description = "Wow symbol processing: aggregate models and Manifest fragments fr
 dependencies {
     implementation(project(":api"))
     implementation(project(":manifest"))
-    implementation("tools.jackson.module:jackson-module-kotlin")
     implementation(libs.ksp.symbol.processing.api)
+    testImplementation("tools.jackson.module:jackson-module-kotlin")
     testImplementation(libs.kotlin.compile.testing)
     testImplementation(libs.ksp.symbol.processing)
     // The tests compile the generated models; the 9.x types they reject are stubs (NineXStubs), never 9.x wow-api.

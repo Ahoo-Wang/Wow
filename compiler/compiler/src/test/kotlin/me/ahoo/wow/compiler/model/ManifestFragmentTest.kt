@@ -133,8 +133,8 @@ class ManifestFragmentTest {
     }
 
     @Test
-    fun `report mode should write no fragment`() {
-        val (compilation, result) = compileModel("report", context, cart)
+    fun `absent wow model option should write no fragment`() {
+        val (compilation, result) = compileModel(null, context, cart)
         result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
         fragments(compilation).assert().isEmpty()
     }

@@ -23,7 +23,7 @@ import org.junit.jupiter.api.Test
 /** Annotated aggregates compile into kernel models that run. */
 @OptIn(ExperimentalCompilerApi::class)
 class ModelSymbolProcessorTest {
-    private fun compile(mode: String, vararg sources: SourceFile): Pair<KotlinCompilation, JvmCompilationResult> =
+    private fun compile(mode: String?, vararg sources: SourceFile): Pair<KotlinCompilation, JvmCompilationResult> =
         compileModel(mode, ManifestFragmentFixtures.context, *sources)
 
     private val cart = SourceFile.kotlin(
@@ -245,16 +245,10 @@ import me.ahoo.wow.kernel.KernelOptions
     }
 
     @Test
-    fun `report mode generates nothing and lists what it could not bind`() {
-        val (compilation, result) = compile("report", cart)
+    fun `absent wow model option generates nothing`() {
+        val (compilation, result) = compile(null, cart)
         result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
         val files = compilation.workingDir.walkTopDown().filter { it.isFile }.toList()
         files.any { it.name == "CartModel.kt" }.assert().isFalse()
-        val report = files.single { it.name == "model-report.json" }.readText()
-        report.assert().contains("\"aggregates\" : [")
-            .contains("\"root\" : \"sample.Cart\"")
-            .contains("\"commands\" : 4")
-            .contains("\"problems\" : [ ]")
-            .contains("\"subscriptions\" : [ ]")
     }
 }

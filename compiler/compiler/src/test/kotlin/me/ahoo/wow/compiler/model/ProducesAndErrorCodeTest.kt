@@ -373,11 +373,6 @@ class ProducesAndErrorCodeTest {
         compilation.workingDir.walkTopDown()
             .none { it.isFile && it.parentFile.invariantSeparatorsPath.endsWith(Manifest.FRAGMENT_DIRECTORY) }
             .assert().isTrue()
-
-        // Report mode measures coverage only: the codes' problems do not fail it, and the valid ones are kept.
-        val (_, report) = compileModel("report", context, order, bad)
-        report.exitCode.assert().withFailMessage { report.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
-        report.messages.assert().doesNotContain("takes the framework's prefix")
     }
 
     @Test

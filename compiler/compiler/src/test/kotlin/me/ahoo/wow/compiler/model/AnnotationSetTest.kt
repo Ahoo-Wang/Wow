@@ -363,24 +363,6 @@ class AnnotationSetTest {
     )
 
     @Test
-    fun `projections, reactors and sagas are checked and reported`() {
-        val (compilation, result) = compileModel("report", processors)
-        result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
-        val report = compilation.workingDir.walkTopDown().single { it.name == "model-report.json" }.readText()
-        report.assert()
-            .contains("\"processor\" : \"sample.SummaryProjection\"")
-            .contains("\"kind\" : \"PROJECT\"")
-            .contains("\"summary.onEvent\"")
-            .contains("\"summary.onAny\"")
-            .contains("\"kind\" : \"REACT\"")
-            .contains("\"Notifier.onEvent\"")
-            .contains("\"kind\" : \"SAGA\"")
-            .contains("\"Notifying.onEvent\"")
-            .contains("\"Notifying.once\"")
-            .doesNotContain("\"problems\" : [ \"")
-    }
-
-    @Test
     fun `well-formed processors compile with their bindings`() {
         val (compilation, result) = compileModel("generate", ManifestFragmentFixtures.context, processors)
         result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
@@ -390,6 +372,18 @@ class AnnotationSetTest {
             "NotifierSubscriptions.kt",
             "NotifyingSubscriptions.kt",
         )
+        val fragment = compilation.workingDir.walkTopDown()
+            .single { it.extension == "json" && it.invariantSeparatorsPath.contains("META-INF/wow/manifest/") }
+            .readText()
+        fragment.assert()
+            .contains("\"summary.onEvent\"")
+            .contains("\"summary.onAny\"")
+            .contains("\"Notifier.onEvent\"")
+            .contains("\"Notifying.onEvent\"")
+            .contains("\"Notifying.once\"")
+            .contains("\"kind\" : \"projection\"")
+            .contains("\"kind\" : \"reactor\"")
+            .contains("\"kind\" : \"saga\"")
         result.classLoader.loadClass("sample.SummaryProjectionSubscriptionsKt")
             .getMethod("summaryProjectionHandlers", me.ahoo.wow.kernel.Dependencies::class.java)
             .assert().isNotNull()

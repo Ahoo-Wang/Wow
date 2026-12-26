@@ -49,7 +49,6 @@ import me.ahoo.wow.compiler.model.source.QueryPropertiesSource
 import me.ahoo.wow.compiler.model.source.SubscriptionSource
 import me.ahoo.wow.compiler.model.subscription.ModuleEvent
 import me.ahoo.wow.compiler.model.subscription.ModuleEvents
-import me.ahoo.wow.compiler.model.subscription.PeerTargets
 import me.ahoo.wow.compiler.model.subscription.ProcessorBases
 import me.ahoo.wow.compiler.model.subscription.ProcessorHandler
 import me.ahoo.wow.compiler.model.subscription.SagaTargets
@@ -94,9 +93,8 @@ import me.ahoo.wow.manifest.Manifest
  * `onSourcing`, after hooks annotated `@AfterCommand` or named `afterCommand`, `@CreateAggregate` commands and
  * suspending functions, `@AllowCreate`, functions returning a Reactor publisher (awaited through wow-reactor), and
  * parameters after the command, which become parameters of the generated factory (dependencies bound once, when
- * the host builds the model). Anything else is a problem: with `wow.model=generate` it fails the compilation; with
- * `wow.model=report` the processor generates nothing and writes `META-INF/wow/model-report.json`, from which the
- * model's coverage is measured. Without the option it does nothing.
+ * the host builds the model). Anything else is a problem that fails the compilation when `wow.model=generate`. Without
+ * the option it does nothing; any other value fails the compilation.
  *
  * The context is a parameter, which defaults to the module's when the compiler knows it (`wow.context`, else the
  * module's one `@BoundedContext`); the model then also gets an object of its names, `<Root>Model.TYPE`.
@@ -139,9 +137,8 @@ internal class ModelSymbolProcessor(
     private val logger: KSPLogger,
     private val manifest: ManifestOptions,
     private val queryLeaves: QueryLeaves = QueryLeaves.parse(null),
-    private val peerTargets: PeerTargets = PeerTargets.EMPTY,
 ) : SymbolProcessor {
-    enum class Mode { OFF, GENERATE, REPORT }
+    enum class Mode { OFF, GENERATE }
 
     /** Manifest fragment options ([module] and [context]) and the compilation's Kotlin [language] version. */
     internal data class ManifestOptions(
@@ -170,7 +167,7 @@ internal class ModelSymbolProcessor(
     private val routes = mutableListOf<ServiceRouteBinding>()
 
     /** The module's `@BoundedContext`s, and the context it is compiled for ([BoundedContexts]). */
-    private val contexts = BoundedContexts(mode == Mode.GENERATE, logger, manifest.context)
+    private val contexts = BoundedContexts(logger, manifest.context)
 
     /** Reads each aggregate root into its binding, claiming the upgrade functions it names. */
     private val analyzer =
@@ -267,7 +264,7 @@ internal class ModelSymbolProcessor(
         return functions.filterNot { it.isValid() }
     }
 
-    /** Analyzes each valid aggregate root and, in generate mode, emits its model, access and query properties. */
+    /** Analyzes each valid aggregate root and emits its model, access and query properties. */
     private fun analyzeRoots(roots: List<KSClassDeclaration>) {
         val analyzed = roots.map { root ->
             val state = RootStateResolver.stateOf(root)
@@ -301,13 +298,11 @@ internal class ModelSymbolProcessor(
                     reactorProblems(publishers),
             )
             bindings += binding
-            if (mode == Mode.GENERATE) {
-                binding.warnings.forEach { logger.warn("${binding.root}: $it", root) }
-                if (binding.problems.isEmpty()) {
-                    generate(binding, root)
-                } else {
-                    binding.problems.forEach { logger.error("${binding.root}: $it", root) }
-                }
+            binding.warnings.forEach { logger.warn("${binding.root}: $it", root) }
+            if (binding.problems.isEmpty()) {
+                generate(binding, root)
+            } else {
+                binding.problems.forEach { logger.error("${binding.root}: $it", root) }
             }
         }
     }
@@ -318,8 +313,8 @@ internal class ModelSymbolProcessor(
             .mapNotNull { it.containingFile }.distinct().toList()
 
     /**
-     * Collects the module's `@ServiceRoute` functions; in generate mode, their problems fail the compilation, and so
-     * does a name two of them take.
+     * Collects the module's `@ServiceRoute` functions; their problems fail the compilation, and so does a name two of
+     * them take.
      */
     private fun processRoutes(resolver: Resolver): List<KSAnnotated> {
         val functions = resolver.getSymbolsWithAnnotation(ServiceRouteResolver.SERVICE_ROUTE)
@@ -333,7 +328,7 @@ internal class ModelSymbolProcessor(
             )
             if (problems.isEmpty()) {
                 routes += binding
-            } else if (mode == Mode.GENERATE) {
+            } else {
                 problems.forEach { logger.error(it, function) }
             }
         }
@@ -367,9 +362,6 @@ internal class ModelSymbolProcessor(
 
     /** A `@MountedCommand` that names no aggregate of the module is mounted nowhere. */
     private fun reportUnclaimedMounted(): Boolean {
-        if (mode != Mode.GENERATE) {
-            return false
-        }
         val unclaimed = mountedCommands.filter { (binding, _) ->
             binding.command !in claimedMounted && binding.command !in reportedMounted
         }
@@ -388,8 +380,8 @@ internal class ModelSymbolProcessor(
     }
 
     /**
-     * Collects the module's `@ErrorCode` constants; in generate mode, their problems fail the
-     * compilation. A code two of them hold, once qualified ([errors]), fails it too.
+     * Collects the module's `@ErrorCode` constants; their problems fail the compilation. A code two of them hold, once
+     * qualified ([errors]), fails it too.
      */
     private fun processErrorCodes(resolver: Resolver): List<KSAnnotated> {
         val properties = resolver.getSymbolsWithAnnotation(ErrorCodeResolver.ERROR_CODE)
@@ -406,7 +398,7 @@ internal class ModelSymbolProcessor(
             )
             if (problems.isEmpty() && binding.error != null) {
                 errorCodes[binding.property] = binding
-            } else if (mode == Mode.GENERATE) {
+            } else {
                 problems.forEach { logger.error(it, property) }
             }
         }
@@ -431,9 +423,6 @@ internal class ModelSymbolProcessor(
      * an argument of its annotation without a value among them, are reported with it.
      */
     private fun reportUnclaimedUpgrades(): Boolean {
-        if (mode != Mode.GENERATE) {
-            return false
-        }
         val unclaimed = upgrades - claimedUpgrades - reportedUpgrades
         unclaimed.forEach { upgrade ->
             reportedUpgrades += upgrade
@@ -482,7 +471,7 @@ internal class ModelSymbolProcessor(
             }
         }
         val moduleEvents = ModuleEvents(events, bindings.flatMap { it.genericEvents }.toSet())
-        val sagaTargets = SagaTargets.of(contexts.context(), bindings, peerTargets)
+        val sagaTargets = SagaTargets.of(contexts.context(), bindings)
         val valid = processors.filter { it.isValid() }
         val processorFiles = valid.associateWith { processor ->
             val names = generateSequence<KSDeclaration>(processor) { it.parentDeclaration }
@@ -501,13 +490,11 @@ internal class ModelSymbolProcessor(
                     listOfNotNull(sharedFileProblem(processorFiles.getValue(processor), "processors")),
             )
             subscriptions += binding
-            if (mode == Mode.GENERATE) {
-                binding.warnings.forEach { logger.warn("${binding.processor}: $it", processor) }
-                if (binding.problems.isNotEmpty()) {
-                    binding.problems.forEach { logger.error("${binding.processor}: $it", processor) }
-                } else {
-                    generate(binding, processor)
-                }
+            binding.warnings.forEach { logger.warn("${binding.processor}: $it", processor) }
+            if (binding.problems.isNotEmpty()) {
+                binding.problems.forEach { logger.error("${binding.processor}: $it", processor) }
+            } else {
+                generate(binding, processor)
             }
         }
         return invalid to invalid
@@ -562,6 +549,7 @@ internal class ModelSymbolProcessor(
     }
 
     override fun finish() {
+        if (mode == Mode.OFF) return
         if (contexts.unread.isNotEmpty() || waiting.isNotEmpty()) {
             contexts.unread.forEach {
                 logger.error(
@@ -575,21 +563,12 @@ internal class ModelSymbolProcessor(
         if (reportUnclaimed()) {
             return
         }
-        if (mode == Mode.GENERATE) unbound.report(logger)
+        unbound.report(logger)
         val collected = listOf(bindings, subscriptions, errorCodes.values, routes)
         if (collected.all { it.isEmpty() }) {
             return
         }
-        // With the processor off, nothing was collected: the mode is report or generate.
-        if (mode == Mode.REPORT) {
-            codeGenerator.createNewFileByPath(
-                Dependencies(aggregating = true, sources = sources.toTypedArray()),
-                "META-INF/wow/model-report",
-                "json",
-            ).bufferedWriter().use { it.write(ModelReport.json(bindings, subscriptions)) }
-        } else {
-            writeManifestFragment()
-        }
+        writeManifestFragment()
     }
 
     /**
@@ -597,8 +576,9 @@ internal class ModelSymbolProcessor(
      * reports them, so that one build names every problem rather than the next build the rest (#9849).
      */
     override fun onError() {
+        if (mode == Mode.OFF) return
         if (contexts.unread.isNotEmpty() || waiting.isNotEmpty() || reportUnclaimed()) return
-        if (mode == Mode.GENERATE) unbound.report(logger)
+        unbound.report(logger)
     }
 
     /**
