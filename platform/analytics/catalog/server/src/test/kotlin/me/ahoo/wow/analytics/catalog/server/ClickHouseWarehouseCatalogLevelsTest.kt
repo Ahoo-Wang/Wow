@@ -20,14 +20,23 @@ import org.junit.jupiter.api.Test
 /** How the catalog reads a `wow_catalog` row's sensitivity level, which a Sink of any version wrote. */
 class ClickHouseWarehouseCatalogLevelsTest {
     @Test
-    fun `a level should be read by its wire name, and one this version does not know as confidential, warned once`() {
-        ClickHouseWarehouseCatalog.levelOf("state.phone", "display").assert().isEqualTo(SensitivityLevel.DISPLAY)
-        ClickHouseWarehouseCatalog.levelOf("state.phone", "confidential").assert()
+    fun `a level should be read by its wire name, and one this version does not know as confidential, bounded by source`() {
+        ClickHouseWarehouseCatalog.unknownLevels.clear()
+        ClickHouseWarehouseCatalog.levelOf("display", "db.t/wow_sink").assert().isEqualTo(SensitivityLevel.DISPLAY)
+        ClickHouseWarehouseCatalog.levelOf("confidential", "db.t/wow_sink").assert()
             .isEqualTo(SensitivityLevel.CONFIDENTIAL)
         // A later version's level, and a pre-release row's constant name: the strongest this version enforces.
         listOf("later", "DISPLAY").forEach { level ->
-            ClickHouseWarehouseCatalog.levelOf("state.phone", level).assert().isEqualTo(SensitivityLevel.CONFIDENTIAL)
+            ClickHouseWarehouseCatalog.levelOf(level, "db.t/wow_sink").assert().isEqualTo(SensitivityLevel.CONFIDENTIAL)
         }
-        ClickHouseWarehouseCatalog.unknownLevels.assert().contains("later", "DISPLAY")
+        // Deduplicated by catalog source (never storing raw level strings) and bounded at MAX_UNKNOWN_LEVELS.
+        ClickHouseWarehouseCatalog.unknownLevels.assert().containsExactly("db.t/wow_sink")
+
+        repeat(ClickHouseWarehouseCatalog.MAX_UNKNOWN_LEVELS + 50) { i ->
+            ClickHouseWarehouseCatalog.levelOf("unknown-$i", "db.t_$i/rogue").assert()
+                .isEqualTo(SensitivityLevel.CONFIDENTIAL)
+        }
+        ClickHouseWarehouseCatalog.unknownLevels.size.assert()
+            .isLessThanOrEqualTo(ClickHouseWarehouseCatalog.MAX_UNKNOWN_LEVELS)
     }
 }

@@ -162,56 +162,112 @@ class ClickHouseCatalogWritersIntegrationTest {
         ClickHouseCatalogProtocol.READ_SETTINGS.keys.assert().containsAll(modes)
     }
 
+    private fun insertCatalogRow(
+        uuid: String,
+        fingerprint: String,
+        access: String,
+        second: Int,
+        pathTypes: String = "",
+        sensitive: String = "[]",
+        by: Client = client,
+    ) {
+        execute(
+            "INSERT INTO $DB.wow_catalog (format, `database`, `table`, table_uuid, context, aggregate, `columns`, " +
+                "sensitive, fingerprint, access, path_types, written_at) VALUES " +
+                "(1, '$DB', '$TABLE', '$uuid', 'shop', 'order', [('id', 'String')], $sensitive, '$fingerprint', " +
+                "'$access', '$pathTypes', '2026-12-01 10:00:0$second')",
+            by = by,
+        )
+    }
+
     @Test
-    fun `malformed path_types row is refused per-row without blocking sibling policy claims while empty string syncs`(): Unit =
+    fun `malformed path_types and sensitive mask rows are refused per-row without blocking sibling policy claims`(): Unit =
         runBlocking {
             createCatalog("`database`, `table`, fingerprint, writer")
             execute("CREATE USER IF NOT EXISTS rogue_pt IDENTIFIED BY 'rogue_pt'")
             execute("GRANT INSERT ON $DB.wow_catalog TO rogue_pt")
             val catalog = ClickHouseWarehouseCatalog(client, "warehouse", listOf(DB))
             val table = checkNotNull(catalog.table(DB, TABLE))
-            val cols = "[('id', 'String')]"
 
             // Rolling-upgrade empty path_types syncs cleanly with empty pathTypes.
-            execute(
-                "INSERT INTO $DB.wow_catalog (format, `database`, `table`, table_uuid, context, aggregate, `columns`, " +
-                    "fingerprint, access, path_types, written_at) VALUES " +
-                    "(1, '$DB', '$TABLE', '${table.uuid}', 'shop', 'order', $cols, 'fp-empty', 'default', '', '2026-12-01 10:00:01')",
-            )
+            insertCatalogRow(table.uuid, "fp-empty", "default", second = 1)
             val clean = catalog.catalogRows(DB, TABLE)
             clean.single().pathTypes.assert().isEmpty()
-            clean.single().pathTypesProblem.assert().isNull()
+            clean.single().parseProblems.assert().isEmpty()
 
-            // An untrusted writer inserts a corrupted path_types row carrying a policy claim: catalogRows still
+            // Untrusted writer inserts malformed path_types & mask rows carrying policy claims: catalogRows still
             // returns every row so governedBy policy claims are not blocked.
             clientOf("rogue_pt", "rogue_pt").use { rogue ->
-                execute(
-                    "INSERT INTO $DB.wow_catalog (format, `database`, `table`, table_uuid, context, aggregate, `columns`, " +
-                        "fingerprint, access, path_types, written_at) VALUES " +
-                        "(1, '$DB', '$TABLE', '${table.uuid}', 'shop', 'order', $cols, 'fp-rogue-bad', 'policy', " +
-                        "'{corrupt-secret-token', '2026-12-01 10:00:02')",
+                insertCatalogRow(
+                    table.uuid,
+                    "fp-rogue-bad",
+                    "policy",
+                    second = 2,
+                    pathTypes = "{corrupt-secret-token",
+                    by = rogue,
+                )
+                insertCatalogRow(
+                    table.uuid,
+                    "fp-rogue-bad-mask",
+                    "policy",
+                    second = 4,
+                    sensitive = "[('state.phone', 'display', '{corrupt-mask-secret', '', 0)]",
                     by = rogue,
                 )
             }
-            // A trusted writer inserting a malformed path_types row becomes a RefusedRow in CatalogTrust.evaluate.
-            execute(
-                "INSERT INTO $DB.wow_catalog (format, `database`, `table`, table_uuid, context, aggregate, `columns`, " +
-                    "fingerprint, access, path_types, written_at) VALUES " +
-                    "(1, '$DB', '$TABLE', '${table.uuid}', 'shop', 'order', $cols, 'fp-trusted-bad', 'default', " +
-                    "'{trusted-secret-token', '2026-12-01 10:00:03')",
+            // Trusted writer inserting malformed path_types or sensitive mask becomes a RefusedRow.
+            insertCatalogRow(table.uuid, "fp-trusted-bad", "default", second = 3, pathTypes = "{trusted-secret-token")
+            insertCatalogRow(
+                table.uuid,
+                "fp-trusted-bad-mask",
+                "default",
+                second = 5,
+                sensitive = "[('state.ssn', 'confidential', '{trusted-mask-secret', '', 0)]",
             )
             val rows = catalog.catalogRows(DB, TABLE)
-            rows.size.assert().isEqualTo(3)
+            rows.size.assert().isEqualTo(5)
             val writers = TrustedWriters.of(mapOf(container.username to listOf("shop")))
             val verdict = CatalogTrust.evaluate(table, rows, writers) as CatalogTrust.Verdict.Trusted
             verdict.row.fingerprint.assert().isEqualTo("fp-empty")
-            val refusedTrusted = verdict.refusedTrusted.single()
-            refusedTrusted.row.fingerprint.assert().isEqualTo("fp-trusted-bad")
-            refusedTrusted.reason.assert()
+            val refusedByFp = verdict.refusedTrusted.associateBy { it.row.fingerprint }
+            refusedByFp.keys.assert().containsExactlyInAnyOrder("fp-trusted-bad", "fp-trusted-bad-mask")
+            refusedByFp.getValue("fp-trusted-bad").reason.assert()
                 .contains(DB, TABLE, container.username, "path_types")
                 .doesNotContain("trusted-secret-token")
+            refusedByFp.getValue("fp-trusted-bad-mask").reason.assert()
+                .contains(DB, TABLE, container.username, "sensitive", "mask")
+                .doesNotContain("trusted-mask-secret")
             CatalogTrust.governedBy(DB, TABLE, table.uuid, rows).single().assert()
                 .contains("rogue_pt", "access policy")
+        }
+
+    @Test
+    fun `untrusted row with 50k+ event_revisions map key does not abort catalogRows or hide policy claims`(): Unit =
+        runBlocking {
+            createCatalog("`database`, `table`, fingerprint, writer")
+            execute("CREATE USER IF NOT EXISTS rogue_huge IDENTIFIED BY 'rogue_huge'")
+            execute("GRANT INSERT ON $DB.wow_catalog TO rogue_huge")
+            val catalog = ClickHouseWarehouseCatalog(client, "warehouse", listOf(DB))
+            val table = checkNotNull(catalog.table(DB, TABLE))
+            insertCatalogRow(table.uuid, "fp-valid", "default", second = 1)
+            clientOf("rogue_huge", "rogue_huge").use { rogue ->
+                execute(
+                    "INSERT INTO $DB.wow_catalog (format, `database`, `table`, table_uuid, context, aggregate, `columns`, " +
+                        "event_revisions, fingerprint, access, written_at) VALUES " +
+                        "(1, '$DB', '$TABLE', '${table.uuid}', 'shop', 'order', [('id', 'String')], " +
+                        "map(repeat('e', 50001), toUInt32(1)), 'fp-rogue-huge-key', 'policy', '2026-12-01 10:00:06')",
+                    by = rogue,
+                )
+            }
+            val rows = catalog.catalogRows(DB, TABLE)
+            rows.size.assert().isEqualTo(2)
+            rows.first { it.fingerprint == "fp-rogue-huge-key" }.eventRevisions.assert()
+                .isEqualTo(mapOf("e".repeat(50_001) to 1))
+            val writers = TrustedWriters.of(mapOf(container.username to listOf("shop")))
+            val verdict = CatalogTrust.evaluate(table, rows, writers) as CatalogTrust.Verdict.Trusted
+            verdict.row.fingerprint.assert().isEqualTo("fp-valid")
+            CatalogTrust.governedBy(DB, TABLE, table.uuid, rows).single().assert()
+                .contains("rogue_huge", "access policy")
         }
 
     private companion object {

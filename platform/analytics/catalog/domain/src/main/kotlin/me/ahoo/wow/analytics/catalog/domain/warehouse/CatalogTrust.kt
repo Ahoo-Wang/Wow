@@ -89,14 +89,14 @@ internal data class AccessRuleSignature(
  * tighten sensitivity marks from newer refused rows.
  */
 object CatalogTrust {
-    /** A trusted writer's row of the current table that failed column validation, paired with its refusal [reason]. */
+    /** A trusted writer's row of the current table that failed row or column validation, paired with its refusal [reason]. */
     data class RefusedRow(val row: CatalogRow, val reason: String)
 
     /** What the rules made of a table's rows. */
     sealed interface Verdict {
         /**
          * [row] is the latest matching row; [trusted] are all matching rows of the table; [refusedTrusted] are any
-         * rows from trusted writers of this table that failed column validation.
+         * rows from trusted writers of this table that failed row or column validation.
          */
         data class Trusted(
             val row: CatalogRow,
@@ -106,7 +106,7 @@ object CatalogTrust {
 
         /**
          * No row passed, for [reasons]; [refusedTrusted] are any rows from trusted writers of this table that failed
-         * column validation.
+         * row or column validation.
          */
         data class Refused(
             val reasons: List<String>,
@@ -139,9 +139,9 @@ object CatalogTrust {
             val problem = when {
                 !trustedWriter -> "the writer ${row.writer} is not trusted for ${row.context}"
                 !sameTable -> "the row is of the table ${row.tableUuid}, not ${table.uuid}"
+                row.parseProblems.isNotEmpty() -> row.parseProblems.joinToString(" ")
                 row.columns.isEmpty() -> "the row lists no columns"
                 !matchesColumns(row, actual) -> "the row expects other columns than the table has"
-                row.pathTypesProblem != null -> row.pathTypesProblem
                 else -> null
             }
             if (problem != null) {
