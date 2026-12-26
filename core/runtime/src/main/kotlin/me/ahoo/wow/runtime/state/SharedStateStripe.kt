@@ -121,10 +121,6 @@ internal class SharedStateStripe(
         }
     }
 
-    fun get(ref: AggregateRef, version: Int): SerializedState? = lock.withLock {
-        slots[ref]?.get(version)?.view
-    }
-
     fun expect(ref: AggregateRef, pending: PendingState) = lock.withLock {
         // One expected again replaces it and those after it: they were decided on a state that did not commit.
         var earlier = expected[ref]

@@ -71,7 +71,7 @@ class HostClickHouseSinkTest {
             val sinks = context.getBean(ProvidedSinks::class.java).sinks.single()
             sinks.nameOf(PublishedManifest("account", "t")).assert().isEqualTo("wow.clickhouse-sink@2.account")
             // The Manifest publishes nothing: no sink reads any state.
-            sinks.factory.viewTypes(BANK, emptyList()).assert().isEmpty()
+            sinks.factory.stateReaders(BANK, emptyList()).assert().isEmpty()
         }
     }
 

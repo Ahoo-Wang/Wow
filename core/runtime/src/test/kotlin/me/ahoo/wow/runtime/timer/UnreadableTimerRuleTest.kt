@@ -298,7 +298,7 @@ class UnreadableTimerRuleTest {
                 parked.expireFrom.assert().isEqualTo(slot)
                 clock.advance(2.hours)
                 TogglingZone.known = true
-                runner.retry(order("o-1")).assert().isEqualTo(1)
+                runner.retry(order("o-1"), parkingId = null).assert().isEqualTo(1)
                 eventually { held().slot == 2L && held().status == TimerStatus.PENDING }
                 sent.assert().isEmpty()
                 held().outcome.assert().isEqualTo(TimerOutcomes.EXPIRED)
@@ -376,7 +376,7 @@ class UnreadableTimerRuleTest {
             parked.expireFrom.assert().isNull()
             // Hours past expiresAfter, an operator retries the send failure: expiry is judged from now, so it sends.
             clock.advance(3.hours)
-            runner.retry(order("o-1")).assert().isEqualTo(1)
+            runner.retry(order("o-1"), parkingId = null).assert().isEqualTo(1)
             eventually { held().slot == 2L && held().status == TimerStatus.PENDING }
             sent.assert().containsExactly(ScheduleContext(held().id, KEY, 1, slot, 0))
             held().outcome.assert().isEqualTo(TimerOutcomes.COMMITTED)
@@ -445,7 +445,7 @@ class UnreadableTimerRuleTest {
                 parkedOnceSpent("time zone", loaded)
                 // The zone's data reaches this node, as an upgraded node's would.
                 TogglingZone.known = true
-                runner.retry(order("o-1")).assert().isEqualTo(1)
+                runner.retry(order("o-1"), parkingId = null).assert().isEqualTo(1)
                 eventually { held().slot == 2L && held().status == TimerStatus.PENDING }
                 clock.advance(CLAIM * 3)
                 delay()
@@ -473,7 +473,7 @@ class UnreadableTimerRuleTest {
                 // Retried after 1 March and 1 April came.
                 clock.advance((at("2026-04-02T00:00:00Z") - clock.millis()).milliseconds)
                 TogglingZone.known = true
-                runner.retry(order("o-1")).assert().isEqualTo(1)
+                runner.retry(order("o-1"), parkingId = null).assert().isEqualTo(1)
                 eventually { held().slot == 4L && held().status == TimerStatus.PENDING }
                 clock.advance(CLAIM * 3)
                 delay()

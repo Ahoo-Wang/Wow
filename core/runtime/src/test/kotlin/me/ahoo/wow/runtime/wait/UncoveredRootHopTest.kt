@@ -179,7 +179,7 @@ class UncoveredRootHopTest {
 
     @Test
     fun `peer ContractDirectory enforces the same root covers rule without refusing cross-context or post-saga hops`() {
-        val peer = ContractDirectory.of(manifest).asSubscriptionDirectory()
+        val peer = ContractDirectory.of(manifest).over(SubscriptionDirectory.NONE, "")
         fun refusal(plan: WaitPlan, type: AggregateType = ORDER): String? =
             (WaitChain.of(plan, type, peer, MAX_HOPS) as? WaitChain.Invalid)?.reason
 

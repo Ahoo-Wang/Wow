@@ -129,7 +129,7 @@ class PlainValuesTest {
             notice.copyWith(kind = ParkedNotice.Kind.EXHAUSTED),
             "ParkedNotice("
         )
-        val retry = RetryPolicy.of(maxAttempts = 3)
-        checks(retry, RetryPolicy.of(maxAttempts = 3), retry.copyWith(timeout = 1.seconds), "RetryPolicy(")
+        val retry = RetryPolicy(maxAttempts = 3)
+        checks(retry, RetryPolicy(maxAttempts = 3), retry.copyWith(timeout = 1.seconds), "RetryPolicy(")
     }
 }

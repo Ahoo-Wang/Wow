@@ -429,7 +429,6 @@ class PublishedSinksTest {
         val models = listOf(orderModel(), cartModel())
         sinks.factory.stateReaders(SHOP, models).assert()
             .isEqualTo(mapOf("wow.transport-sink.order" to setOf(ORDER), "wow.transport-sink.cart" to setOf(CART)))
-        sinks.factory.viewTypes(SHOP, models).assert().containsExactly(ORDER, CART)
         sinks.factory.stateReaders("other", models).assert().isEmpty()
         sinks.toString().assert().isEqualTo("PublishedSinks(wow.transport-sink)")
         val node = node()

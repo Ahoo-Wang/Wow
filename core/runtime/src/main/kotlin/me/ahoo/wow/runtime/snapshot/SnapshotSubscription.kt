@@ -165,9 +165,6 @@ class SnapshotSubscription(
      */
     fun writeCounts(): SnapshotWriteCounts = writes.counts()
 
-    /** The saves waiting for a write now, for a test. */
-    internal val writesWaiting: Int get() = writes.waiting
-
     init {
         require(models.isNotEmpty()) { "A snapshot subscription needs the aggregate types it snapshots." }
         require(models.all { it.type.context == context }) { "Every snapshotted aggregate type is of $context." }

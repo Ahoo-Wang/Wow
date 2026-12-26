@@ -158,9 +158,6 @@ class SnapshotMaintenance(
         ::rebuildRequested,
     )
 
-    /** The table records last seen, by store and aggregate type. */
-    fun tables(): Map<Pair<String, AggregateType>, SnapshotTable> = tables.toMap()
-
     /** Whether [table] is claimed for this node's `(stateRevision, accessSchema)` of [type]. */
     internal fun matchesModel(type: AggregateType, table: SnapshotTable): Boolean =
         table.revision == revisionOf(type) && table.accessSchema == accessSchemas.getValue(type)
@@ -321,19 +318,7 @@ class SnapshotMaintenance(
         }
     }
 
-    /**
-     * Rebuilds the snapshot of [ref] from the log in each target of its type (an operator rebuild request).
-     * Gated on [ModelMembership.held], re-reads each store's table claim before rewriting via tag CAS.
-     */
-    suspend fun rebuild(ref: AggregateRef) {
-        val model = models[ref.type] ?: return
-        targetRebuilder.rebuildInTargets(model, ref)
-    }
-
-    /** An operator's retry of [ref] in [store] (defaulting to [SnapshotTargets.default]); true when rewritten here. */
-    suspend fun retry(ref: AggregateRef, store: String = targets.default): Boolean =
-        retry(store, ref, parkingId = null) == RetryOutcome.RESOLVED
-
+    /** An operator's retry of [ref] in [store], fenced to [parkingId] when given (#8996). */
     internal suspend fun retry(store: String, ref: AggregateRef, parkingId: String?): RetryOutcome {
         val model = models[ref.type] ?: return RetryOutcome.PARKED
         val storeSkips = skips[store] ?: return RetryOutcome.PARKED

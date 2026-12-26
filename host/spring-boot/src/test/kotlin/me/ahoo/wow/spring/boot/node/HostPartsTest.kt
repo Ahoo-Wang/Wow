@@ -197,11 +197,12 @@ class BackendSelectionTest {
         val providers = ModelProvider.load()
         val discovered = NodeService.bindings(providers, Dependencies.NONE, Manifest(), emptyList())
         discovered.assert().isInstanceOf(SubscriptionBindings::class.java)
-        discovered.viewTypes(BANK, models).assert().isEmpty()
+        discovered.stateReaders(BANK, models).assert().isEmpty()
         val application = object : SubscriptionFactory {
             override fun subscriptions(context: ContextNode) = emptyList<Subscription>()
 
-            override fun viewTypes(context: String, models: List<AggregateModel<*>>) = models.map { it.type }.toSet()
+            override fun stateReaders(context: String, models: List<AggregateModel<*>>) =
+                mapOf("app" to models.map { it.type }.toSet())
         }
         val both = NodeService.bindings(
             providers,
@@ -210,7 +211,7 @@ class BackendSelectionTest {
             listOf(application, application)
         )
         both.assert().isNotInstanceOf(SubscriptionBindings::class.java)
-        both.viewTypes(BANK, models).assert().containsExactly(AggregateType(BANK, "account"))
+        both.stateReaders(BANK, models).assert().isEqualTo(mapOf("app" to setOf(AggregateType(BANK, "account"))))
     }
 }
 

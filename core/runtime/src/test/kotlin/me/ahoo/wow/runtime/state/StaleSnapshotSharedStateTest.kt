@@ -129,7 +129,7 @@ class StaleSnapshotSharedStateTest {
         val stream = activeLog.read(ref, version, version).toList().single()
         activeLog.streamsRead = 0
         val read = reader.read(stream)
-        return read to views.get(ref, version)
+        return read to views.get(stream)
     }
 
     private fun SerializedState.items(): List<String> = codec.decodeState(bagModel, state).items

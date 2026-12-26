@@ -22,11 +22,11 @@ import kotlin.time.Duration.Companion.seconds
 /** The node's publishing values (finding R5.A-24): made by `of`, equal by their fields, copied and said by name. */
 class PublishingValuesTest {
     @Test
-    fun `the ledger's publishing is made by of, equal by its fields`() {
-        val publishing = LedgerPublishing.of("ops", 5.seconds)
-        publishing.assert().isEqualTo(publishing).isEqualTo(LedgerPublishing.of("ops", 5.seconds, false))
-            .isNotEqualTo(LedgerPublishing.of("ops", 5.seconds, true)).isNotEqualTo("ops")
-        publishing.hashCode().assert().isEqualTo(LedgerPublishing.of("ops", 5.seconds).hashCode())
+    fun `the ledger's publishing is equal by its fields`() {
+        val publishing = LedgerPublishing("ops", 5.seconds)
+        publishing.assert().isEqualTo(publishing).isEqualTo(LedgerPublishing("ops", 5.seconds, false))
+            .isNotEqualTo(LedgerPublishing("ops", 5.seconds, true)).isNotEqualTo("ops")
+        publishing.hashCode().assert().isEqualTo(LedgerPublishing("ops", 5.seconds).hashCode())
         publishing.toString().assert().isEqualTo("LedgerPublishing(context=ops, interval=5s, automatic=false)")
     }
 

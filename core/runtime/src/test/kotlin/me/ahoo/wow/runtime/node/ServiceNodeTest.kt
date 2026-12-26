@@ -35,9 +35,11 @@ import me.ahoo.wow.runtime.cluster.fastOptions
 import me.ahoo.wow.runtime.committed
 import me.ahoo.wow.runtime.contract.ContractDirectory
 import me.ahoo.wow.runtime.log.HandoffOptions
+import me.ahoo.wow.runtime.state.ReplayGate
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.eventually
+import me.ahoo.wow.runtime.wait.WaitDeadlines
 import me.ahoo.wow.runtime.wait.WaitOptions
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.Partitioner
@@ -63,15 +65,31 @@ class ServiceNodeTest : ServiceNodeFixtures() {
     @Test
     fun `each context's state cache is sized from the heap unless the host sizes it`() {
         // Work package B.O-4: a tenth of the heap in bytes, split between the node's contexts, or the configured capacity.
-        val sized = node("sized", BANK, "audit")
+        fun assembly(
+            name: String,
+            vararg contexts: String = arrayOf(BANK),
+            options: ServiceNodeOptions = fastNodeOptions(),
+        ) = NodeAssembly(
+            NODE_SERVICE,
+            name,
+            "$name.internal:9090",
+            contexts.map { accountModel(it, CopyOnWriteArrayList()) },
+            accountsManifest(*contexts, service = NODE_SERVICE),
+            InMemoryBackends(),
+            channel,
+            configured = options,
+            replayGate = ReplayGate.OPEN,
+            deadlines = WaitDeadlines.SHARDED,
+        )
+        val sized = assembly("sized", BANK, "audit")
         sized.stateCacheCapacity.assert().isNull()
         sized.stateCacheBytes.assert().isEqualTo(StateCacheSizing.maxBytes(contexts = 2, recentRequests = 256))
         val configured =
-            node("configured", options = fastNodeOptions().copyWith(stateCache = StateCacheOptions(capacity = 7)))
+            assembly("configured", options = fastNodeOptions().copyWith(stateCache = StateCacheOptions(capacity = 7)))
         configured.stateCacheCapacity.assert().isEqualTo(7)
         configured.stateCacheBytes.assert().isNull()
         val uncached =
-            node("uncached", options = fastNodeOptions().copyWith(stateCache = StateCacheOptions(capacity = 0)))
+            assembly("uncached", options = fastNodeOptions().copyWith(stateCache = StateCacheOptions(capacity = 0)))
         uncached.stateCacheCapacity.assert().isZero()
     }
 

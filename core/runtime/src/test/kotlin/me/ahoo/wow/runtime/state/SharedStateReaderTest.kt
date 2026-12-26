@@ -142,10 +142,10 @@ class SharedStateReaderTest {
         reader(SNAPSHOT).read(stream(1)).assert().isSameAs(view)
         add("pear")
         reader().read(stream(2))
-        views.get(ref, 1).assert().isSameAs(view)
+        views.at(ref, 1).assert().isSameAs(view)
         reader(SNAPSHOT).read(stream(2))
-        views.get(ref, 1).assert().isNull()
-        views.get(ref, 2).assert().isNotNull()
+        views.at(ref, 1).assert().isNull()
+        views.at(ref, 2).assert().isNotNull()
     }
 
     @Test
@@ -154,7 +154,7 @@ class SharedStateReaderTest {
             // The reader runs where the log hands each commit over: inside the append, before the executor records.
             val read = mutableListOf<SerializedState>()
             log.onCommitted = { stream ->
-                views.get(ref, stream.version).assert().isNull()
+                views.at(ref, stream.version).assert().isNull()
                 val streams = log.streamsRead
                 val loads = snapshots.loads
                 read += reader().read(stream)
@@ -187,7 +187,7 @@ class SharedStateReaderTest {
             add("apple", executor = elsewhere)
             add("pear", executor = elsewhere)
             log.onCommitted = {}
-            views.get(ref, 2)!!.items().assert().containsExactly("apple", "pear")
+            views.at(ref, 2)!!.items().assert().containsExactly("apple", "pear")
         }
 
     @Test
@@ -200,7 +200,7 @@ class SharedStateReaderTest {
         log.refuse = AppendOutcome.Rejected(IllegalStateException("The store refuses it."))
         runCatching { executor.execute(cart, command) }.exceptionOrNull()!!.message.assert().contains("refuses")
         views.get(log.appended!!).assert().isNull()
-        views.get(ref, 2).assert().isNull()
+        views.at(ref, 2).assert().isNull()
     }
 
     @Test
@@ -210,8 +210,8 @@ class SharedStateReaderTest {
         val entries = listOf(stream(1), stream(2))
         val loads = snapshots.loads
         log.streamsRead = 0
-        reader().read(entries[0]).assert().isSameAs(views.get(ref, 1))
-        reader().read(entries[1]).assert().isSameAs(views.get(ref, 2))
+        reader().read(entries[0]).assert().isSameAs(views.at(ref, 1))
+        reader().read(entries[1]).assert().isSameAs(views.at(ref, 2))
         log.streamsRead.assert().isEqualTo(0)
         snapshots.loads.assert().isEqualTo(loads)
     }
@@ -238,7 +238,7 @@ class SharedStateReaderTest {
         time += 2.seconds
         aging.put(CART.ref(TENANT, "bob"), SerializedState(1, "{}"))
         aging.size.assert().isEqualTo(1)
-        aging.get(ref, 1).assert().isNull()
+        aging.at(ref, 1).assert().isNull()
         log.streamsRead = 0
         reader(views = aging).read(entries[1]).items().assert().containsExactly("apple", "pear")
         snapshots.loads.assert().isEqualTo(loads + 1)
@@ -275,7 +275,7 @@ class SharedStateReaderTest {
             log.streamsRead.assert().isEqualTo(2)
             logReads.assert().isEqualTo(1)
             // The rebuilt state is shared: the other reader finds it as a view.
-            views.get(ref, 3)!!.items().assert().containsExactlyInAnyOrder("snapshot", "plum")
+            views.at(ref, 3)!!.items().assert().containsExactlyInAnyOrder("snapshot", "plum")
         }
 
     @Test

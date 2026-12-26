@@ -107,7 +107,7 @@ class TimerSkipStaleTest : TimerRunnerFixtures() {
 
             // Meanwhile a retry resolves F1, and the timer, sent again, fails again and parks its target at F2.
             clock.advance(1.seconds)
-            runner.retry(order("o-1")).assert().isEqualTo(1)
+            runner.retry(order("o-1"), parkingId = null).assert().isEqualTo(1)
             awaitUntil { status("pay").status == TimerStatus.PARKED && parkedAt() != null }
             val f2 = parkedAt()!!
             (f2 != f1).assert().isTrue()
@@ -137,7 +137,7 @@ class TimerSkipStaleTest : TimerRunnerFixtures() {
 
         // Meanwhile a retry resolves F1, and the timer, sent again, fires.
         answers.remove("pay")
-        runner.retry(order("o-1")).assert().isEqualTo(1)
+        runner.retry(order("o-1"), parkingId = null).assert().isEqualTo(1)
         awaitUntil { status("pay").status == TimerStatus.FIRED }
 
         proceed.complete(Unit)
@@ -164,7 +164,7 @@ class TimerSkipStaleTest : TimerRunnerFixtures() {
 
         // Meanwhile retry resolves F1, and the timer fails again and parks at F2.
         clock.advance(1.seconds)
-        runner.retry(order("o-1")).assert().isEqualTo(1)
+        runner.retry(order("o-1"), parkingId = null).assert().isEqualTo(1)
         awaitUntil { status("pay").status == TimerStatus.PARKED && parkedAt() == f1 + 1_000 }
         val f2 = parkedAt()!!
 
@@ -250,7 +250,7 @@ class TimerSkipStaleTest : TimerRunnerFixtures() {
             withTimeout(10.seconds) { readHeld.await() }
 
             clock.advance(1.seconds)
-            runner.retry(order("o-1")).assert().isEqualTo(1)
+            runner.retry(order("o-1"), parkingId = null).assert().isEqualTo(1)
             awaitUntil { status("pay").status == TimerStatus.PARKED && parkedAt() == f1 + 1_000 }
             val f2 = parkedAt()!!
 
@@ -282,7 +282,7 @@ class TimerSkipStaleTest : TimerRunnerFixtures() {
             withTimeout(10.seconds) { readHeld.await() }
 
             answers.remove("pay")
-            runner.retry(order("o-1")).assert().isEqualTo(1)
+            runner.retry(order("o-1"), parkingId = null).assert().isEqualTo(1)
             awaitUntil { status("pay").status == TimerStatus.FIRED }
 
             proceed.complete(Unit)

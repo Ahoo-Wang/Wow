@@ -23,6 +23,7 @@ import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.runtime.cancelledByFatal
 import me.ahoo.wow.runtime.carrying
 import me.ahoo.wow.runtime.overflown
+import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.runtime.subscription.RuntimeFailures
 import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.StorageUnavailableException
@@ -53,7 +54,7 @@ class MaintenanceSkipsTest {
             runBlocking { skips.attempt(ref) { throw StorageRefusedException("refused") } }
         }
         skips.attempt(ref) {}.assert().isTrue()
-        skips.retry(ref) { true }.assert().isTrue()
+        skips.retry(ref, parkingId = null) { true }.assert().isEqualTo(RetryOutcome.RESOLVED)
         skips.absent(ref).assert().isFalse()
         skips.skip(ref).assert().isTrue()
         skips.parked(ref).assert().isFalse()
@@ -66,19 +67,19 @@ class MaintenanceSkipsTest {
             val ref = type.ref("tenant", "a")
             ParkedAggregates(ledger).park(ParkedAggregate.of(parked, ref, 0, 1, "skipped", 1))
 
-            skips.retry(ref) { throw UnreplayableHistoryException(ref, IllegalStateException("again")) }
-                .assert().isFalse()
+            val unreplayable = UnreplayableHistoryException(ref, IllegalStateException("again"))
+            skips.retry(ref, parkingId = null) { throw unreplayable }.assert().isEqualTo(RetryOutcome.PARKED)
             (ledger.parked(parked, ref) != null).assert().isTrue()
             assertThrows<StorageUnavailableException> {
-                runBlocking { skips.retry(ref) { throw StorageUnavailableException("down") } }
+                runBlocking { skips.retry(ref, parkingId = null) { throw StorageUnavailableException("down") } }
             }
             assertThrows<CancellationException> {
-                runBlocking { skips.retry(ref) { throw CancellationException("stopping") } }
+                runBlocking { skips.retry(ref, parkingId = null) { throw CancellationException("stopping") } }
             }
-            skips.retry(ref) { false }.assert().isFalse()
+            skips.retry(ref, parkingId = null) { false }.assert().isEqualTo(RetryOutcome.PARKED)
             (ledger.parked(parked, ref) != null).assert().isTrue()
 
-            skips.retry(ref) { true }.assert().isTrue()
+            skips.retry(ref, parkingId = null) { true }.assert().isEqualTo(RetryOutcome.RESOLVED)
             (ledger.parked(parked, ref) != null).assert().isFalse()
         }
 
@@ -90,20 +91,22 @@ class MaintenanceSkipsTest {
         (carrying(fatal, refused) + UnreplayableHistoryException(ref, fatal)).forEach { failure ->
             skips.skippable(failure).assert().describedAs(failure.toString()).isFalse()
             runCatching { skips.attempt(ref) { throw failure } }.exceptionOrNull().assert().isSameAs(fatal)
-            runCatching { skips.retry(ref) { throw failure } }.exceptionOrNull().assert().isSameAs(fatal)
+            runCatching { skips.retry(ref, parkingId = null) { throw failure } }.exceptionOrNull().assert()
+                .isSameAs(fatal)
             (ledger.parked(parked, ref) != null).assert().isFalse()
         }
 
         val cancelled = cancelledByFatal()
         runCatching { skips.attempt(ref) { throw cancelled } }.exceptionOrNull().assert().isSameAs(cancelled)
-        runCatching { skips.retry(ref) { throw cancelled } }.exceptionOrNull().assert().isSameAs(cancelled)
+        runCatching { skips.retry(ref, parkingId = null) { throw cancelled } }.exceptionOrNull().assert()
+            .isSameAs(cancelled)
         (ledger.parked(parked, ref) != null).assert().isFalse()
 
         // A stack overflow is the aggregate's, however deep it is.
         val overflown = overflown(refused)
         skips.attempt(ref) { throw overflown }.assert().isFalse()
         (ledger.parked(parked, ref) != null).assert().isTrue()
-        skips.retry(ref) { throw overflown }.assert().isFalse()
+        skips.retry(ref, parkingId = null) { throw overflown }.assert().isEqualTo(RetryOutcome.PARKED)
     }
 
     @Test
@@ -187,7 +190,9 @@ class MaintenanceSkipsTest {
             val attempted = runCatching { skips.attempt(ref) { throw StorageUnavailableException("down") } }
             attempted.exceptionOrNull().assert().isInstanceOf(StorageUnavailableException::class.java)
             ParkedAggregates(ledger).park(ParkedAggregate.of(parked, ref, 0, 1, "skipped", 1))
-            val retried = runCatching { skips.retry(ref) { throw StorageUnavailableException("down") } }
+            val retried = runCatching {
+                skips.retry(ref, parkingId = null) { throw StorageUnavailableException("down") }
+            }
             retried.exceptionOrNull().assert().isInstanceOf(StorageUnavailableException::class.java)
             // A value refused for good is still unrecoverable by the rest: the aggregate is skipped.
             skips.attempt(type.ref("tenant", "b")) { throw StorageRefusedException("refused") }.assert().isFalse()

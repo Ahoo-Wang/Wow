@@ -116,10 +116,10 @@ class SnapshotMaintenanceTest {
         maintenance.membership.heartbeat()
         maintenance.rebuilding(type).assert().isTrue()
         val ref = commit("a", 3)
-        maintenance.rebuild(ref)
+        maintenance.rebuildForTest(ref)
         store.load(ref)!!.state.assert().contains("\"total\":3")
-        maintenance.rebuild(AggregateType(CONTEXT, "other").ref("tenant", "a"))
-        maintenance.rebuild(type.ref("tenant", "nothing"))
+        maintenance.rebuildForTest(AggregateType(CONTEXT, "other").ref("tenant", "a"))
+        maintenance.rebuildForTest(type.ref("tenant", "nothing"))
         store.load(type.ref("tenant", "nothing")).assert().isNull()
     }
 
@@ -141,7 +141,7 @@ class SnapshotMaintenanceTest {
             maintenance.membership.heartbeat()
             val ref = commit("a", 3)
 
-            maintenance.rebuild(ref)
+            maintenance.rebuildForTest(ref)
 
             reads.get().assert().isEqualTo(1)
             stores.values.forEach { it.load(ref)!!.state.assert().contains("\"total\":3") }
@@ -157,7 +157,7 @@ class SnapshotMaintenanceTest {
             .assert().isInstanceOf(AppendOutcome.Committed::class.java)
         val m = maintenance(1, store)
         m.membership.heartbeat()
-        m.rebuild(ref)
+        m.rebuildForTest(ref)
         val snapshot = store.load(ref)!!
         snapshot.version.assert().isEqualTo(2)
         snapshot.state.assert().contains("\"total\":3")
@@ -176,17 +176,17 @@ class SnapshotMaintenanceTest {
         val maintenance = maintenance(1, store)
         maintenance.membership.heartbeat()
         val ref = commit("a")
-        maintenance.rebuild(ref)
+        maintenance.rebuildForTest(ref)
         store.load(ref)!!.stateRevision.assert().isEqualTo(1)
         store.table(type)!!.let {
             it.revision.assert().isEqualTo(2)
             it.rebuilding.assert().isTrue()
             it.backfilled.assert().isFalse()
         }
-        maintenance.tables().keys.assert().containsExactly(SnapshotTargets.DEFAULT_STORE to type)
+        maintenance.rebuilding(type).assert().isTrue()
         // An aggregate the log holds nothing of has no snapshot to write.
         val nothing = type.ref("tenant", "nothing")
-        maintenance.rebuild(nothing)
+        maintenance.rebuildForTest(nothing)
         store.load(nothing).assert().isNull()
     }
 
@@ -404,8 +404,7 @@ class SnapshotMaintenanceTest {
             }
             maintenance.maintain()
             store.scans.assert().containsExactly(null, "a", "b", null)
-            val key = SnapshotTargets.DEFAULT_STORE to type
-            maintenance.tables().getValue(key).rebuilding.assert().isTrue()
+            maintenance.rebuilding(type).assert().isTrue()
             store.memory.table(type)!!.revision.assert().isEqualTo(3)
             // The lease is released: the node of the claimed revision may rebuild the table.
             val lease = LeaseGroup.of(
@@ -418,7 +417,7 @@ class SnapshotMaintenanceTest {
             store.scans.clear()
             maintenance.maintain()
             store.scans.assert().isEmpty()
-            maintenance.tables().getValue(key).revision.assert().isEqualTo(3)
+            store.memory.table(type)!!.revision.assert().isEqualTo(3)
             store.memory.table(type)!!.rebuilding.assert().isTrue()
         }
 
@@ -550,7 +549,7 @@ class SnapshotMaintenanceTest {
         val v1 = maintenance(1, store, node = "n-1")
         v1.membership.heartbeat()
         v1.prepare()
-        refs.forEach { v1.rebuild(it) }
+        refs.forEach { v1.rebuildForTest(it) }
         v1.stop()
 
         val v2 = maintenance(

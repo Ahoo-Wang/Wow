@@ -24,14 +24,12 @@ import me.ahoo.wow.kafka.KafkaPartitionedSource
 import me.ahoo.wow.kafka.KafkaTopicAdmin
 import me.ahoo.wow.kafka.KafkaTopicProducer
 import me.ahoo.wow.kafka.KafkaTransportProvider
-import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.PublishedManifest
 import me.ahoo.wow.manifest.ServiceInfo
 import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.query.mask.PayloadMasks
 import me.ahoo.wow.runtime.manifest.ManifestLoader
-import me.ahoo.wow.runtime.node.ContextNode
 import me.ahoo.wow.runtime.node.SourceTopics
 import me.ahoo.wow.runtime.node.SubscriptionFactory
 import me.ahoo.wow.runtime.sink.PublishedSinks
@@ -164,7 +162,7 @@ class HostKafkaSinkTest {
                 options.pollTimeout.assert().isEqualTo(50.milliseconds)
                 options.properties.assert().isEqualTo(mapOf("client.id" to "bank"))
                 // The Manifest publishes nothing: no sink reads any state.
-                sinks.factory.viewTypes(BANK, emptyList()).assert().isEmpty()
+                sinks.factory.stateReaders(BANK, emptyList()).assert().isEmpty()
             }
     }
 
@@ -257,12 +255,8 @@ class HostKafkaSinkTest {
         }
 
         @Bean
-        fun applicationSubscriptions(): SubscriptionFactory = object : SubscriptionFactory {
-            override fun subscriptions(context: ContextNode): List<Subscription> = listOf(
-                Subscription("Audit.onEvent", SubscriptionFilter(context.context)) { handled += it.ref.toString() },
-            )
-
-            override fun viewTypes(context: String, models: List<AggregateModel<*>>): Set<AggregateType> = emptySet()
+        fun applicationSubscriptions(): SubscriptionFactory = SubscriptionFactory { context ->
+            listOf(Subscription("Audit.onEvent", SubscriptionFilter(context.context)) { handled += it.ref.toString() })
         }
     }
 }

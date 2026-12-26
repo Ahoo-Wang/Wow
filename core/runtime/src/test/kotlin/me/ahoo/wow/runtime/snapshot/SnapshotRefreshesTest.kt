@@ -441,7 +441,7 @@ class SnapshotRefreshesTest {
         }
         maintenance(revision = 2, node = "newer").prepare()
         val older = maintenance(revision = 1, store = marked, node = "older").apply { prepare() }
-        older.tables().values.single().revision.assert().isEqualTo(2)
+        memory.table(ref.type)!!.revision.assert().isEqualTo(2)
         older.refresh(ref)
         memory.load(ref)!!.schemaFingerprint.assert().isEqualTo(OTHER)
         marks.get().assert().isZero()

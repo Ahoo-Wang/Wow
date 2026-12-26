@@ -158,15 +158,9 @@ class SharedStates(
      * Records the state of [committed], when some reader reads [model]'s aggregate type: the pending view of its
      * stream, when one was [expect]ed, else the state serialized now. With [expectedOnly], a stream with no pending
      * view records nothing, and its readers read the store: a batch member's [CommandOutcome.Committed.state] is the
-     * instance the members after it evolved further ([me.ahoo.wow.kernel.Kernel.executeBatch]), not its own.
-     */
-    fun record(model: AggregateModel<*>, committed: CommandOutcome.Committed, expectedOnly: Boolean = false) {
-        recordCommitted(model, committed, expectedOnly)
-    }
-
-    /**
-     * Same as [record], returning whether the aggregate's pending view for [committed] was cleared under the same lock
-     * (so the caller's single-command cleanup can skip a redundant [forget] lock acquisition).
+     * instance the members after it evolved further ([me.ahoo.wow.kernel.Kernel.executeBatch]), not its own. Returns
+     * whether the aggregate's pending view for [committed] was cleared under the same lock (so the caller's
+     * single-command cleanup can skip a redundant [forget] lock acquisition).
      */
     internal fun recordCommitted(
         model: AggregateModel<*>,
@@ -213,9 +207,6 @@ class SharedStates(
         val readers = readersOf[ref.type] ?: return
         Stripes.pick(stripes, ref).put(ref, view, readers)
     }
-
-    /** The view of [ref] taken at [version], or null when there is none at that version. */
-    fun get(ref: AggregateRef, version: Int): SerializedState? = Stripes.pick(stripes, ref).get(ref, version)
 
     /**
      * The view after [stream], a committed stream a reader holds: the one taken at its version, else the pending

@@ -64,7 +64,6 @@ class PartitionThrottleTest {
     @Test
     fun `backpressure halves the limit down to the minimum, successes raise it back`() {
         val throttle = throttle()
-        throttle.isThrottled.assert().isFalse()
         throttle.state.assert().isNull()
         throttle.backpressure(cart("x"))
         throttle.state!!.limit.assert().isEqualTo(4)
@@ -73,12 +72,12 @@ class PartitionThrottleTest {
         throttle.state!!.subscription.assert().isEqualTo("saga")
         // Nothing waits under the limit: back to full speed at once.
         throttle.succeeded()
-        throttle.isThrottled.assert().isFalse()
+        throttle.state.assert().isNull()
         throttle.succeeded()
         events.assert().containsExactly(true, false)
         throttle(minConcurrency = 3).apply { repeat(4) { backpressure(cart("x")) } }.state!!.limit.assert().isEqualTo(3)
         // A bound below the minimum is never throttled.
-        throttle(max = 1, minConcurrency = 2).apply { backpressure(cart("x")) }.isThrottled.assert().isFalse()
+        throttle(max = 1, minConcurrency = 2).apply { backpressure(cart("x")) }.state.assert().isNull()
     }
 
     @Test
@@ -107,7 +106,7 @@ class PartitionThrottleTest {
         }
         val lines = logged(lift) { throttle.backpressure(cart("x")) }
         lifted.assert().isTrue()
-        throttle.isThrottled.assert().isFalse()
+        throttle.state.assert().isNull()
         lines.filter { "throttles partition" in it }.assert().singleElement().satisfies({
             it.assert().contains("it runs at most 4 handlings at once")
         })

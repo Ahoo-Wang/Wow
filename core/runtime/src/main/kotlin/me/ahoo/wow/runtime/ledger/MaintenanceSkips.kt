@@ -142,18 +142,11 @@ class MaintenanceSkips(
     }
 
     /**
-     * An operator's retry of [ref]: runs [work], which answers whether it did all of it here; true when it did, and
-     * the entry is resolved. False when it did not (a snapshot left for the node of its table's revision, or written
-     * incomplete and left for one of a newer release, whose rewrite resolves the entry), or failed again in a way that
-     * skips the aggregate: its entry stays as it was parked. Any other failure is thrown.
-     */
-    suspend fun retry(ref: AggregateRef, work: suspend () -> Boolean): Boolean =
-        retry(ref, parkingId = null, work) == RetryOutcome.RESOLVED
-
-    /**
-     * Like [retry], fenced to [parkingId] when given (#8996): returns [RetryOutcome.STALE] when the ledger holds
-     * another parking, [RetryOutcome.NOT_PARKED] when none stands, [RetryOutcome.PARKED] when [work] did not complete
-     * or another parking arrived while it ran, and [RetryOutcome.RESOLVED] once resolved.
+     * An operator's retry of [ref], fenced to [parkingId] when given (#8996): runs [work], which answers whether it
+     * did all of it here; returns [RetryOutcome.STALE] when the ledger holds another parking,
+     * [RetryOutcome.NOT_PARKED] when none stands, [RetryOutcome.PARKED] when [work] did not complete, failed again in
+     * a skippable way, or another parking arrived while it ran, and [RetryOutcome.RESOLVED] once resolved. Any other
+     * failure is thrown.
      */
     @Suppress("TooGenericExceptionCaught") // Only a failure of the aggregate's own data leaves the entry as it is.
     internal suspend fun retry(

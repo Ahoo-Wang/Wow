@@ -17,6 +17,7 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.runtime.health.RoundFailure
+import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.spi.StorageUnavailableException
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -244,7 +245,7 @@ class IncompleteSnapshotRebuildTest : IncompleteSnapshotFixtures() {
         // Written before the model declared the attribute: what the rebuild is asked for.
         store.save(snapshotBy(newer, ref).copyWith(access = emptyMap(), epoch = 1)).written.assert().isTrue()
 
-        n.maintenance.rebuild(ref)
+        n.maintenance.rebuildForTest(ref)
 
         store.load(ref).assert()
             .isEqualTo(incompleteOf(ref).let { it.copyWith(epoch = 1, staleVersion = it.version) })
@@ -332,7 +333,8 @@ class IncompleteSnapshotRebuildTest : IncompleteSnapshotFixtures() {
             (ledger.parked(REWRITES, ref) != null).assert().isTrue()
             rebuilding().assert().isFalse()
 
-            n.maintenance.retry(ref).assert().isFalse()
+            n.maintenance.retry(SnapshotTargets.DEFAULT_STORE, ref, parkingId = null)
+                .assert().isEqualTo(RetryOutcome.PARKED)
             (ledger.parked(REWRITES, ref) != null).assert().isTrue()
             assertLeftFor("N+1", ref)
 

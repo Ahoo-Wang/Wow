@@ -49,8 +49,7 @@ import tools.jackson.databind.json.JsonMapper
  *
  * - whether a context is the service's own ([isLocal]), and its contract ([contextOf], [aggregateOf]);
  * - the stream a context publishes for an aggregate, with its topic and whether it carries the state ([publishedOf]);
- * - the full type name of a command a Manifest refers to by its schema, `#/$defs/<binary name>`, and
- *   back ([commandTypeOf], [schemaOf]);
+ * - the full type name of a command a Manifest refers to by its schema, `#/$defs/<binary name>` ([commandTypeOf]);
  * - the contexts the service's sagas call synchronously ([contextsCalled]);
  * - the subscriptions of a context and their kinds ([subscriptionOf]); as a [SubscriptionDirectory], it lets a wait
  *   chain name a subscription of another context, and [over] puts it behind the subscription runtime of the node's
@@ -97,9 +96,6 @@ class ContractDirectory @InternalWowApi constructor(
             it.name
         }
     }
-
-    /** Every context of [local] and of the [peers], in that order. */
-    val allContexts: List<ContextManifest> get() = manifests.flatMap { it.contexts }
 
     /** [local] and every peer Manifest, in that order. */
     internal val allManifests: List<Manifest> get() = manifests
@@ -173,9 +169,6 @@ class ContractDirectory @InternalWowApi constructor(
     @InternalWowApi
     fun aggregatesOfClass(className: String): List<AggregateType> =
         commands.aggregatesOfClass(className).map { AggregateType(it.substringBefore('.'), it.substringAfter('.')) }
-
-    /** The schema reference of the command type [commandType] (`ctx.agg.Command`), as its context's Manifest gives it. */
-    fun schemaOf(commandType: String): String? = commands.schemaOf(commandType)
 
     /** The JVM binary class name (`x-wow-class`) of the command type [commandType] (`ctx.agg.Command`). */
     @InternalWowApi
@@ -312,33 +305,6 @@ class ContractDirectory @InternalWowApi constructor(
                         commands.classNameOfSchema(reference) in LIFECYCLE_CLASSES
                     )
             )
-
-    /**
-     * This directory as a [SubscriptionDirectory] on its own, without a live runtime: a Manifest says nothing of a
-     * subscription's progress (`hasHandled` is false).
-     */
-    internal fun asSubscriptionDirectory(): SubscriptionDirectory = object : SubscriptionDirectory, SourcedHops {
-        override fun kindOf(context: String, subscription: String): FunctionKind? =
-            this@ContractDirectory.kindOf(context, subscription)
-
-        override fun covers(subscription: String, type: AggregateType): Boolean =
-            this@ContractDirectory.covers(subscription, type)
-
-        override fun hasContext(context: String): Boolean = this@ContractDirectory.hasContext(context)
-
-        override fun derivedContextsOf(context: String, subscription: String): Set<String>? =
-            this@ContractDirectory.derivedContextsOf(context, subscription)
-
-        override fun isSourcedOnly(context: String, subscription: String): Boolean = false
-
-        override fun sourceContextOf(context: String, subscription: String): String? =
-            this@ContractDirectory.sourceContextOf(context, subscription)
-
-        override fun isReceiptHandler(context: String, subscription: String): Boolean =
-            this@ContractDirectory.isReceiptHandler(context, subscription)
-
-        override suspend fun hasHandled(subscription: String, stream: EventStreamRecord): Boolean = false
-    }
 
     /**
      * This directory behind [runtime], the subscription directory of the node's [ownContext]: a hop of it is

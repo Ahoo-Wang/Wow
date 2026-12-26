@@ -586,9 +586,6 @@ class WaitCoordinator(
     /** Signals [result] to the node that waits on [wait], best effort ([InheritedWaits.signal]). */
     suspend fun signal(wait: WaitContext, result: CommandResult) = inherited.signal(wait, result)
 
-    internal fun handleLateCommitted(command: Command<*>, late: Any) =
-        committedFastPath.handleLateCommitted(command, late)
-
     private companion object {
         val logger = KotlinLogging.logger {}
     }

@@ -81,16 +81,16 @@ class SharedStatesHotPathTest {
         // Expect then recordCommitted clears pending and stores view.
         views.expect(model, s1, state1)
         views.recordCommitted(model, committed(s1, 1), expectedOnly = true).assert().isTrue()
-        views.get(s1.ref, 1)!!.state.assert().isEqualTo("""{"count":1}""")
+        views.at(s1.ref, 1)!!.state.assert().isEqualTo("""{"count":1}""")
         // Subsequent forget hits the zero-pending fast path.
         views.forget(s1.ref)
 
         // Without expect: expectedOnly returns false; fallback serializes and stores view.
         val s2 = stream("a", 2)
         views.recordCommitted(model, committed(s2, 2), expectedOnly = true).assert().isFalse()
-        views.get(s2.ref, 2).assert().isNull()
+        views.at(s2.ref, 2).assert().isNull()
         views.recordCommitted(model, committed(s2, 2), expectedOnly = false).assert().isTrue()
-        views.get(s2.ref, 2)!!.state.assert().isEqualTo("""{"count":2}""")
+        views.at(s2.ref, 2)!!.state.assert().isEqualTo("""{"count":2}""")
 
         // Unread type returns true immediately without storing.
         val otherModel = aggregate<Counter>("shop", "other") {
@@ -109,7 +109,7 @@ class SharedStatesHotPathTest {
             scope = Scope.NONE,
         )
         views.recordCommitted(otherModel, committed(otherStream, 1)).assert().isTrue()
-        views.get(otherStream.ref, 1).assert().isNull()
+        views.at(otherStream.ref, 1).assert().isNull()
     }
 
     @Test
@@ -128,19 +128,19 @@ class SharedStatesHotPathTest {
         views.getAndPass("r1", s1)!!.state.assert().isEqualTo("""{"count":1}""")
         views.getAndPass("r2", s1)!!.state.assert().isEqualTo("""{"count":1}""")
         // Both passed v1: kept as base in passed queue.
-        views.get(ref, 1).assert().isNotNull()
+        views.at(ref, 1).assert().isNotNull()
 
         // Putting v2 promotes Slot from inline single to TreeMap.
         views.put(ref, SerializedState(2, """{"count":2}"""))
         views.floor(ref, 2)!!.version.assert().isEqualTo(1)
         views.floor(ref, 1).assert().isNull()
-        views.get(ref, 2)!!.state.assert().isEqualTo("""{"count":2}""")
+        views.at(ref, 2)!!.state.assert().isEqualTo("""{"count":2}""")
 
         // Passing v2 on both readers evicts v1 and keeps v2.
         views.getAndPass("r1", s2)!!.version.assert().isEqualTo(2)
         views.getAndPass("r2", s2)!!.version.assert().isEqualTo(2)
-        views.get(ref, 1).assert().isNull()
-        views.get(ref, 2).assert().isNotNull()
+        views.at(ref, 1).assert().isNull()
+        views.at(ref, 2).assert().isNotNull()
         views.evictions.passed.assert().isEqualTo(1L)
 
         // Passing v3 directly on a single-entry slot clears it cleanly.
@@ -149,7 +149,7 @@ class SharedStatesHotPathTest {
         viewsSingle.floor(ref, 2)!!.version.assert().isEqualTo(1)
         viewsSingle.floor(ref, 1).assert().isNull()
         viewsSingle.pass("r1", ref, 3)
-        viewsSingle.get(ref, 1).assert().isNull()
+        viewsSingle.at(ref, 1).assert().isNull()
         viewsSingle.size.assert().isEqualTo(0)
         // Unknown reader is ignored cleanly.
         viewsSingle.put(ref, SerializedState(3, """{"count":3}"""))
@@ -174,16 +174,16 @@ class SharedStatesHotPathTest {
         views.put(b, SerializedState(1, """{"count":2}"""))
         // Adding c over capacity 2 should evict already-passed a before unpassed b.
         views.put(c, SerializedState(1, """{"count":3}"""))
-        views.get(a, 1).assert().isNull()
-        views.get(b, 1).assert().isNotNull()
-        views.get(c, 1).assert().isNotNull()
+        views.at(a, 1).assert().isNull()
+        views.at(b, 1).assert().isNotNull()
+        views.at(c, 1).assert().isNotNull()
 
         // Advancing past TTL expires remaining views on next put.
         time += 11.seconds
         views.put(a, SerializedState(2, """{"count":4}"""))
-        views.get(b, 1).assert().isNull()
-        views.get(c, 1).assert().isNull()
-        views.get(a, 2).assert().isNotNull()
+        views.at(b, 1).assert().isNull()
+        views.at(c, 1).assert().isNull()
+        views.at(a, 2).assert().isNotNull()
         views.evictions.ttl.assert().isEqualTo(2L)
     }
 

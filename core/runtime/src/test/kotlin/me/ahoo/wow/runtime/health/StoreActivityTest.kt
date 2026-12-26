@@ -59,7 +59,6 @@ class StoreActivityTest {
         now = 20
         activity.failed(IllegalStateException("down"))
         activity.failingSince.assert().isEqualTo(10L)
-        activity.lastFailure.assert().isEqualTo(20L)
         activity.lastError.assert().isEqualTo("IllegalStateException")
         activity.failuresWithin(1.minutes).assert().isEqualTo(2)
         now = 30

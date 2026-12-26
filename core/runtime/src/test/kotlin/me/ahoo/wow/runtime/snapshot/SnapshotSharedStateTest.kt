@@ -28,6 +28,7 @@ import me.ahoo.wow.api.subscribe.SystemSubscriptions
 import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.runtime.Executor
+import me.ahoo.wow.runtime.state.at
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.spi.subscription.Checkpoint
@@ -137,7 +138,7 @@ class SnapshotSharedStateTest : SnapshotSubscriptionFixtures() {
         runtime.stop()
         // The view is recorded as the command commits, before the stopped runtime reads the entry.
         val committed = executor.execute(counter, add("a", WaitPlan.COMMITTED)) as CommandOutcome.Committed
-        snapshots.views.get(ref("a"), 2).assert().isNotNull()
+        snapshots.views.at(ref("a"), 2).assert().isNotNull()
         log.reads.clear()
         val loads = store.loads.get()
 
@@ -154,7 +155,7 @@ class SnapshotSharedStateTest : SnapshotSubscriptionFixtures() {
         store.loads.get().assert().isEqualTo(loads)
         log.reads.assert().isEmpty()
         // Its only reader passed it: the earlier view is evicted, the latest kept as the next commit's base.
-        snapshots.views.get(ref("a"), 1).assert().isNull()
+        snapshots.views.at(ref("a"), 1).assert().isNull()
         snapshots.views.size.assert().isEqualTo(1)
         store.load(ref("a"))!!.lastEventTime.assert().isEqualTo(committed.stream.commitTime)
     }
@@ -166,7 +167,7 @@ class SnapshotSharedStateTest : SnapshotSubscriptionFixtures() {
         runtime.stop()
         // The view is recorded as the deletion commits, before the stopped runtime reads the entry.
         val deleted = executor.execute(counter, command("a", DeleteAggregate())) as CommandOutcome.Committed
-        snapshots.views.get(ref("a"), 2)!!.deleted.assert().isTrue()
+        snapshots.views.at(ref("a"), 2)!!.deleted.assert().isTrue()
         log.reads.clear()
         val loads = store.loads.get()
 

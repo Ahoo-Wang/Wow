@@ -178,7 +178,7 @@ class LeftOutFieldStatesTest {
         val committed = kernel.execute(older, Command("c-2", "r-2", ref, Place(5, 0))) as CommandOutcome.Committed
         reader.read(committed.stream).leftOut.assert().isEqualTo(lacking)
         val recording = SharedStates(codec, mapOf(READER to setOf(TYPE)))
-        recording.record(older, committed)
+        recording.recordCommitted(older, committed)
         recording.get(committed.stream)!!.leftOut.assert().isEqualTo(lacking)
         val expecting = SharedStates(codec, mapOf(READER to setOf(TYPE)))
         kernel.execute(older, Command("c-3", "r-3", ref, Place(5, 0))) { stream, state ->

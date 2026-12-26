@@ -159,7 +159,7 @@ class SnapshotClaimMovedTest {
         val table3 = claimAt(store, 3)
         store.save(codec.snapshotOf(model(3), ref, Counter(), 1, Scope.NONE, 0, 0).copyWith(epoch = table3.epoch))
             .written.assert().isTrue()
-        maintenance.rebuild(ref)
+        maintenance.rebuildForTest(ref)
         store.load(ref)!!.stateRevision.assert().isEqualTo(3)
         store.memory.table(type)!!.rebuilding.assert().isTrue()
         store.memory.pending(type, table3.epoch, limit = 10).map { it.ref }.assert().containsExactly(ref)
@@ -184,7 +184,7 @@ class SnapshotClaimMovedTest {
         maintenance.membership.heartbeat()
         maintenance.prepare()
         raise = true
-        maintenance.rebuild(ref)
+        maintenance.rebuildForTest(ref)
         // The older node saved a missing row at its epoch (1) after revision 3 finished, so epoch 1 < 2 is pending
         // and revision 3's table is marked rebuilding via SnapshotTableMarks / markTable.
         val table3 = store.memory.table(type)!!
@@ -248,7 +248,7 @@ class SnapshotClaimMovedTest {
             three.maintain()
             store.load(a)!!.stateRevision.assert().isEqualTo(3)
         }
-        two.rebuild(a)
+        two.rebuildForTest(a)
         // Tag-CAS rejected node-2's stale rewrite: rev 3 stayed untouched, and once node-2 drains rev 3 seals cleanly.
         store.load(a)!!.stateRevision.assert().isEqualTo(3)
         two.stop()
@@ -263,7 +263,7 @@ class SnapshotClaimMovedTest {
         two.membership.heartbeat()
         two.prepare()
         val ref = commit("a", 3)
-        two.rebuild(ref)
+        two.rebuildForTest(ref)
         store.load(ref)!!.stateRevision.assert().isEqualTo(2)
         val three = maintenance(3, store, node = "three")
         two.stop()

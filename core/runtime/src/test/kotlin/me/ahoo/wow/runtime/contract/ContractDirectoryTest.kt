@@ -144,9 +144,9 @@ class ContractDirectoryTest {
         directory.commandTypeOf("payment.payment.Pay").assert().isEqualTo("payment.payment.Pay")
         directory.commandTypeOf("payment.payment.Refund").assert().isNull()
         directory.commandTypeOf(Manifest.schemaRef("sample.Unknown")).assert().isNull()
-        directory.schemaOf("inventory.stock.ReserveStock")
+        directory.commands.schemaOf("inventory.stock.ReserveStock")
             .assert().isEqualTo(Manifest.schemaRef("sample.inventory.ReserveStock"))
-        directory.schemaOf("inventory.stock.Unknown").assert().isNull()
+        directory.commands.schemaOf("inventory.stock.Unknown").assert().isNull()
     }
 
     @Test
@@ -225,8 +225,8 @@ class ContractDirectoryTest {
 
     @Test
     fun `a Manifest should say nothing of a subscription's progress`(): Unit = runBlocking {
-        directory.asSubscriptionDirectory().hasHandled("StockProjector.onStock", mockk<EventStreamRecord>()).assert()
-            .isFalse()
+        directory.over(SubscriptionDirectory.NONE, "").hasHandled("StockProjector.onStock", mockk<EventStreamRecord>())
+            .assert().isFalse()
     }
 
     @Test
@@ -293,7 +293,7 @@ class ContractDirectoryTest {
             ContractFixtures.peers,
         )
         fun check(vararg hops: Hop): Any =
-            WaitChain.of(WaitPlan.of(*hops), cart, withLocalSaga.asSubscriptionDirectory(), 4).let {
+            WaitChain.of(WaitPlan.of(*hops), cart, withLocalSaga.over(SubscriptionDirectory.NONE, ""), 4).let {
                 (it as? WaitChain.Invalid)?.reason ?: it
             }
         val saga = Hop.handled("CartSaga.onCart")

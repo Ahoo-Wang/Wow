@@ -79,10 +79,6 @@ class StoreActivity internal constructor(
     var failingSince: Long = NONE
         private set
 
-    @Volatile
-    var lastFailure: Long = NONE
-        private set
-
     /** The class of the last failure's exception, never its message (it may name hosts). */
     @Volatile
     var lastError: String? = null
@@ -171,7 +167,6 @@ class StoreActivity internal constructor(
         if (failingSince == NONE) {
             failingSince = now
         }
-        lastFailure = now
         lastError = error::class.java.simpleName
         synchronized(recent) {
             if (recent.size == MAX_RECENT) {

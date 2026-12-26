@@ -117,7 +117,7 @@ class TimerRecoveryRaceTest : TimerRunnerFixtures() {
         // resolve runs. Only the operator's call is left to write the ledger after that.
         parked("old")
         val runner = TimerRunner(SHOP, store, heldResolve, firer, loop(maxAttempts = 1)).also { runners += it }
-        val operator = async { if (skip) runner.skip(order("o-1")) else runner.retry(order("o-1")) }
+        val operator = async { if (skip) runner.skip(order("o-1")) else runner.retry(order("o-1"), parkingId = null) }
         withTimeout(10.seconds) { atResolve.await() }
         answers["new"] = IllegalStateException("down")
         store.put(timer("new"))
@@ -151,7 +151,7 @@ class TimerRecoveryRaceTest : TimerRunnerFixtures() {
             withTimeout(10.seconds) { atParking.await() }
             val resolved = checkNotNull(entry())
             status("new").status.assert().isEqualTo(TimerStatus.FIRING)
-            runner.retry(order("o-1")).assert().isEqualTo(0)
+            runner.retry(order("o-1"), parkingId = null).assert().isEqualTo(0)
             entry().assert().isNull()
             ledgerDown = outage
             parkingWrite.complete(Unit)
@@ -185,7 +185,7 @@ class TimerRecoveryRaceTest : TimerRunnerFixtures() {
                 }
             }
             val runner = TimerRunner(SHOP, meanwhile, ledger, firer, loop(maxAttempts = 1)).also { runners += it }
-            runner.retry(order("o-1")).assert().isEqualTo(1)
+            runner.retry(order("o-1"), parkingId = null).assert().isEqualTo(1)
             // The clock stands still: the entry is another parking with strictly later failedAt all the same.
             val anew = checkNotNull(entry())
             anew.reason.assert().isEqualTo("${bare.id}: ")
@@ -312,7 +312,7 @@ class TimerRecoveryRaceTest : TimerRunnerFixtures() {
         runner.startPartition(0)
         withTimeout(10.seconds) { atParking.await() }
         val first = checkNotNull(entry()).parkingId
-        runner.retry(order("o-1")).assert().isEqualTo(0)
+        runner.retry(order("o-1"), parkingId = null).assert().isEqualTo(0)
         resolvedIds += first
         failNextPark = true
         parkingWrite.complete(Unit)
@@ -369,7 +369,7 @@ class TimerRecoveryRaceTest : TimerRunnerFixtures() {
             val tried = keeping
             ledgerDown = false
             // Finds no PARKED timer (the first PARKED write did not land yet) and resolves the entry.
-            runner.retry(order("o-1")).assert().isEqualTo(0)
+            runner.retry(order("o-1"), parkingId = null).assert().isEqualTo(0)
             entry().assert().isNull()
             awaitUntil(step = 1.seconds) { keeping > tried && entry() != null }
             // The delayed first PARKED write lands at last: the timer is PARKED and already has its later entry.

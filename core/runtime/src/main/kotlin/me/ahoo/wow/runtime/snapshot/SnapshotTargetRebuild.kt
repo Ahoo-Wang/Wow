@@ -41,16 +41,6 @@ internal class SnapshotTargetRebuild(
     private val tables: ConcurrentHashMap<Pair<String, AggregateType>, SnapshotTable>,
     private val matchesModel: (AggregateType, SnapshotTable) -> Boolean,
 ) {
-    /** Rebuilds [ref] in every target store of [model]'s type; true when every target was rewritten here. */
-    suspend fun rebuildInTargets(model: AggregateModel<*>, ref: AggregateRef): Boolean {
-        val once = replayOnce(model, ref)
-        var here = true
-        targets.placementOf(model.type).targets.forEach { name ->
-            here = rebuildTarget(name, ref, once) && here
-        }
-        return here
-    }
-
     /** Rebuilds [ref] in a single target [store]; true when that target was rewritten here. */
     suspend fun rebuildSingle(store: String, model: AggregateModel<*>, ref: AggregateRef): Boolean =
         rebuildTarget(store, ref, replayOnce(model, ref))

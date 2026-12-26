@@ -31,11 +31,13 @@ import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
+import me.ahoo.wow.runtime.subscription.SubscriptionStops
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.runtime.subscription.testOptions
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -65,14 +67,43 @@ class SnapshotStopTest : SnapshotSubscriptionFixtures() {
     )
 
     /** A runtime of the snapshot subscription alone: a window of [WINDOW], a stop timeout far above the test's bound. */
-    private fun snapshotRuntime() = SubscriptionRuntime(
-        testGroup("shop"),
-        log,
-        checkpoints,
-        InMemoryFailureLedger(),
-        listOf(small.subscription),
-        testOptions(maxInFlight = WINDOW, stopTimeout = 60.seconds),
-    ).also { runtimes += it }
+    private fun snapshotRuntime(
+        entered: AtomicInteger = AtomicInteger(),
+        abandoned: CompletableDeferred<Unit> = CompletableDeferred(),
+    ): SubscriptionRuntime {
+        val sub = small.subscription
+        val observed = Subscription.coalescing(
+            sub.name,
+            sub.filter,
+            sub.kind,
+            sub.decoder,
+            stops = object : SubscriptionStops {
+                override fun stopping(partitions: Set<Int>) {
+                    sub.stops?.stopping(partitions)
+                    abandoned.complete(Unit)
+                }
+
+                override fun stopped(partitions: Set<Int>) {
+                    sub.stops?.stopped(partitions)
+                }
+            },
+        ) { entry ->
+            entered.incrementAndGet()
+            try {
+                sub.handle(entry)
+            } finally {
+                entered.decrementAndGet()
+            }
+        }
+        return SubscriptionRuntime(
+            testGroup("shop"),
+            log,
+            checkpoints,
+            InMemoryFailureLedger(),
+            listOf(observed),
+            testOptions(maxInFlight = WINDOW, stopTimeout = 60.seconds),
+        ).also { runtimes += it }
+    }
 
     private fun ids() = (1..ENTRIES).map { "s$it" }
 
@@ -94,13 +125,15 @@ class SnapshotStopTest : SnapshotSubscriptionFixtures() {
         // ends with them, where it would wait 60 s, its timeout, for the saves given up, and the test bounds it at
         // 10 s. So the done prefix is at most four of the window's eight.
         val gate = CompletableDeferred<Unit>().also { store.gate = it }
-        val runtime = snapshotRuntime()
+        val entered = AtomicInteger()
+        val abandoned = CompletableDeferred<Unit>()
+        val runtime = snapshotRuntime(entered, abandoned)
         runtime.start(setOf(0))
         commitAll()
-        eventually { runtime.positions().single().inFlight == WINDOW }
-        eventually { small.writesWaiting > 0 }
+        eventually { entered.get() == WINDOW && store.writing.get() == 2 }
         val stopping = async(Dispatchers.Default) { runtime.stop() }
-        eventually { small.writesWaiting == 0 }
+        abandoned.await()
+        eventually { entered.get() == store.inFlightSnapshots.get() }
         store.gate = null
         gate.complete(Unit)
         withTimeout(10.seconds) { stopping.await() }
@@ -112,14 +145,15 @@ class SnapshotStopTest : SnapshotSubscriptionFixtures() {
     @Test
     fun `the next owner writes the snapshots a stop abandoned`(): Unit = runBlocking {
         val gate = CompletableDeferred<Unit>().also { store.gate = it }
-        val first = snapshotRuntime()
+        val entered = AtomicInteger()
+        val abandoned = CompletableDeferred<Unit>()
+        val first = snapshotRuntime(entered, abandoned)
         first.start(setOf(0))
         commitAll()
-        eventually { first.positions().single().inFlight == WINDOW }
-        // Saves waiting behind the held writes, as the test above waits for them, so the stop has some to give up.
-        eventually { small.writesWaiting > 0 }
+        eventually { entered.get() == WINDOW && store.writing.get() == 2 }
         val stopping = async(Dispatchers.Default) { first.stop() }
-        eventually { small.writesWaiting == 0 }
+        abandoned.await()
+        eventually { entered.get() == store.inFlightSnapshots.get() }
         store.gate = null
         gate.complete(Unit)
         withTimeout(10.seconds) { stopping.await() }
@@ -139,13 +173,15 @@ class SnapshotStopTest : SnapshotSubscriptionFixtures() {
         // wait behind them, waits for those handlings, up to 60 s, and is cancelled there: before it tells the
         // subscription that the partition stopped, which is what lets its saves in again.
         val gate = CompletableDeferred<Unit>().also { store.gate = it }
-        val runtime = snapshotRuntime()
+        val entered = AtomicInteger()
+        val abandoned = CompletableDeferred<Unit>()
+        val runtime = snapshotRuntime(entered, abandoned)
         runtime.start(setOf(0))
         commitAll()
-        eventually { runtime.positions().single().inFlight == WINDOW }
-        eventually { small.writesWaiting > 0 }
+        eventually { entered.get() == WINDOW && store.writing.get() == 2 }
         val stopping = launch(Dispatchers.Default) { runtime.stopPartition(0) }
-        eventually { small.writesWaiting == 0 }
+        abandoned.await()
+        eventually { entered.get() == store.inFlightSnapshots.get() }
         stopping.cancelAndJoin()
         store.gate = null
         gate.complete(Unit)
