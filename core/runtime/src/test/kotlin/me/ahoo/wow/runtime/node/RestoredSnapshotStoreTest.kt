@@ -52,6 +52,8 @@ import me.ahoo.wow.spi.state.StateEventRecord
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.time.Clock
+import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -69,6 +71,7 @@ class RestoredSnapshotStoreTest {
         log: InMemoryEventLog,
         snapshots: SnapshotTargets,
         subscriptions: SubscriptionFactory = SubscriptionFactory.NONE,
+        clock: Clock = Clock.systemUTC(),
     ): ServiceNode {
         val base = InMemoryBackends(PARTITIONS).backends(SHOP)
         val contextBackends = base.copyWith(log = log, snapshots = snapshots)
@@ -82,6 +85,7 @@ class RestoredSnapshotStoreTest {
             LoopbackClusterChannel(),
             options = fastNodeOptions(),
             subscriptions = subscriptions,
+            clock = clock,
         ).also { nodes += it }
     }
 
@@ -322,14 +326,19 @@ class RestoredSnapshotStoreTest {
 
             val laggingLog = InMemoryEventLog(PARTITIONS)
             log.read(ORDER.ref(TENANT, "o-1"), 1, 1).toList().forEach { laggingLog.append(it) }
-            val extra = node(laggingLog, primaryTargets(InMemorySnapshotStore()))
+            val extra = node(
+                laggingLog,
+                primaryTargets(InMemorySnapshotStore()),
+                clock = Clock.offset(Clock.systemUTC(), Duration.ofSeconds(10)),
+            )
             extra.start()
             extra.place("o-2")
             extra.stop()
 
-            // 2) Lagging store starts cleanly (o-1 is still in laggingLog and matches).
+            // 2) Lagging store starts cleanly (o-1 is still in laggingLog and matches) and catches up o-2.
             val lagging = node(laggingLog, primaryTargets(snapshots))
             lagging.start()
+            eventually { snapshots.load(ORDER.ref(TENANT, "o-2")) != null }
             lagging.stop()
 
             // 3) Empty store starts cleanly.
