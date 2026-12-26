@@ -14,24 +14,33 @@
 package me.ahoo.wow.manifest.tools.compat
 
 import me.ahoo.wow.manifest.tools.SchemaDirection
+import me.ahoo.wow.manifest.tools.compat.SchemaCompatibility.Companion.ALTERNATIVES
 import me.ahoo.wow.manifest.tools.compat.SchemaCompatibility.Companion.CONSTRAINTS
 import me.ahoo.wow.manifest.tools.compat.SchemaCompatibility.Companion.HANDLED
 import me.ahoo.wow.manifest.tools.compat.SchemaCompatibility.Companion.IGNORED
 import me.ahoo.wow.manifest.tools.compat.SchemaCompatibility.Companion.QUERY_SEMANTICS
 import me.ahoo.wow.manifest.tools.compat.SchemaCompatibility.Companion.SHAPES
 import me.ahoo.wow.manifest.tools.compat.SchemaCompatibility.Comparison
+import me.ahoo.wow.manifest.tools.schema.SchemaShapes.ALL_OF
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.CONST
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.ENUM
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.FORMAT
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.LOWER_BOUNDS
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.NULL
+import me.ahoo.wow.manifest.tools.schema.SchemaShapes.TYPE
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.UPPER_BOUNDS
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.ownOrObjectTypes
+import me.ahoo.wow.manifest.tools.schema.SchemaShapes.refKey
 import me.ahoo.wow.manifest.tools.schema.SchemaShapes.requireList
 import me.ahoo.wow.manifest.tools.schema.WireTypes
 
 /** The keywords no other rule reads: query semantics must not change; a validation keyword may only go. */
-internal fun Comparison.compareKeywords(path: String, old: Map<String, Any?>, new: Map<String, Any?>) {
+internal fun Comparison.compareKeywords(
+    path: String,
+    old: Map<String, Any?>,
+    new: Map<String, Any?>,
+    nullRefused: Boolean = false,
+) {
     (old.keys + new.keys).filter { it !in HANDLED && it !in IGNORED }.sorted().forEach { keyword ->
         val oldValue = old[keyword]
         val newValue = new[keyword]
@@ -43,7 +52,11 @@ internal fun Comparison.compareKeywords(path: String, old: Map<String, Any?>, ne
                 listOfNotNull(oldValue, newValue).all(WireTypes::isNumeric) -> Unit
             keyword in QUERY_SEMANTICS -> breaking(path, "$keyword changed from $oldValue to $newValue")
             newValue == null -> widened(path, "$keyword $oldValue lifted")
-            oldValue == null -> narrowed(path, "$keyword $newValue imposed", keyword in CONSTRAINTS)
+            oldValue == null -> narrowed(
+                path,
+                keepingNull("$keyword $newValue imposed", keyword == CONST && nullRefused),
+                keyword in CONSTRAINTS,
+            )
             else -> compareBound(path, keyword, oldValue, newValue)
         }
     }
@@ -164,4 +177,41 @@ private fun isIntegralNumber(value: Any): Boolean = value.javaClass in INTEGRAL_
 internal fun enumValueKey(value: Any?): Any? = when (value) {
     is Number -> value.toString().toBigDecimalOrNull()?.stripTrailingZeros() ?: value
     else -> value
+}
+
+/** Whether [old] takes `null` and [new] does not, in snapshots that stay (#10798); both as written ([admitsNull]). */
+internal fun Comparison.refusesNull(path: String, old: Any?, new: Any?): Boolean = rewriteRevision != null &&
+    admitsNull(path, old, schemas.baselineDefs, schemas.baselineSource) &&
+    !admitsNull(path, new, schemas.currentDefs, schemas.currentSource)
+
+/** Attaches [snapshotsKeepNull] when [nullRefused] holds and snapshots stay at [Comparison.rewriteRevision] (#10798). */
+internal fun Comparison.keepingNull(text: String, nullRefused: Boolean): String =
+    if (nullRefused && rewriteRevision != null) "$text: ${snapshotsKeepNull(rewriteRevision)}" else text
+
+/**
+ * Whether [schema], as written in [defs], accepts `null`: each keyword that limits a value's type does (its `$ref`'s
+ * definition, its `type`, `enum` and `const`, one alternative of `anyOf` / `oneOf`, every member of `allOf`); a schema
+ * that limits none takes any value. Read as written, not resolved, so a nullable reference to an enumeration
+ * (`anyOf: [{"type": "null"}, {"$ref": …}]`) accepts `null`. [seen] ends recursive refs.
+ */
+internal fun Comparison.admitsNull(
+    path: String,
+    schema: Any?,
+    defs: Map<String, Any?> = schemas.currentDefs,
+    source: String = schemas.currentSource,
+    seen: Set<String> = emptySet(),
+): Boolean {
+    val written = schema as? Map<*, *> ?: return schema != false
+    val key = refKey(written)
+    val type = written[TYPE]
+    return (key == null || key !in seen && admitsNull(path, defs[key] ?: true, defs, source, seen + key)) &&
+        (type == null || type == NULL || type is List<*> && NULL in type) &&
+        requireList(written, ENUM, source, path)?.contains(null) != false &&
+        (CONST !in written || written[CONST] == null) &&
+        ALTERNATIVES.all {
+            requireList(written, it, source, path)
+                ?.any { member -> admitsNull(path, member, defs, source, seen) } != false
+        } &&
+        requireList(written, ALL_OF, source, path).orEmpty()
+            .all { admitsNull(path, it, defs, source, seen) }
 }

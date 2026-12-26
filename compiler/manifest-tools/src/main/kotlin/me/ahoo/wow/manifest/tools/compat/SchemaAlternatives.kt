@@ -149,7 +149,10 @@ internal fun Comparison.compareAlternatives(
             val read = direction == SchemaDirection.STORED &&
                 attempts.any { tried -> tried.changes.none { it.kind == ChangeKind.UNREADABLE } }
             val at = "$path.$keyword[$index]"
-            val description = "alternative no longer accepted"
+            val isNull = types(
+                resolve(oldAlternatives[index], schemas.baselineDefs, source = schemas.baselineSource, path = at),
+            ) == setOf(NULL)
+            val description = keepingNull("alternative no longer accepted", isNull)
             if (read) breaking(at, description) else refused(at, description)
             // What is warned of, as the fields it gained that the stored snapshots stay without, is named all the same (#10332).
             changes += own?.changes.orEmpty().filter { it.isWarned && it !in changes }
@@ -191,15 +194,15 @@ private fun Comparison.sameSubtypes(
 /**
  * Which of [attempts], a baseline's alternative compared with each current one, accepts its values: an unchanged one
  * first, then the first that breaks nothing (of `[number, integer]`, `integer` is matched with `integer`, not with
- * `number`, which accepts it too, #6880), else its [own] ([sameSubtypes]), when its class breaks only by fields
- * that the stored snapshots stay without ([snapshotsStay]), or reads a stored value otherwise ([EventRead]): each
- * is named, breaking as it is, rather than the alternative reported as no longer accepted (#10332). Null for none.
+ * `number`, which accepts it too, #6880), else its [own] ([sameSubtypes]), when its class breaks only by changes
+ * naming the snapshot rewrite revision ([namesRewrite]), or reads a stored value otherwise ([EventRead]): each
+ * is named, breaking as it is, rather than the alternative reported as no longer accepted (#10332, #10798). Null for none.
  */
 private fun matching(attempts: List<Comparison>, own: Comparison?): Comparison? {
     val accepting = attempts.filter { tried -> tried.changes.all { it.kind == ChangeKind.ADDITIVE } }
     return accepting.firstOrNull { it.unchanged } ?: accepting.firstOrNull() ?: own?.takeIf { tried ->
         tried.changes.any { it.pinned } ||
-            tried.changes.all { it.kind == ChangeKind.ADDITIVE || SNAPSHOTS_STAY in it.description }
+            tried.changes.all { it.kind == ChangeKind.ADDITIVE || it.namesRewrite }
     }
 }
 
