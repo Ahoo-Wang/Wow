@@ -13,7 +13,9 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonPropertyDescription
+import com.fasterxml.jackson.annotation.JsonUnwrapped
 import com.tschuchort.compiletesting.KotlinCompilation
 import com.tschuchort.compiletesting.SourceFile
 import jakarta.validation.Constraint
@@ -114,6 +116,18 @@ class SgWithPropertiesField(
     @field:JsonPropertyDescription("Bag of labels")
     val properties: Map<String, String>,
 )
+
+data class SgAddr(val city: String)
+
+interface SgHasAddr {
+    @get:JsonUnwrapped
+    val addr: SgAddr
+}
+
+class SgPickup(val id: String) : SgHasAddr {
+    @get:JsonIgnore
+    override val addr: SgAddr get() = SgAddr("store")
+}
 
 interface SgHasPhone {
     @get:SgPhone
@@ -404,6 +418,11 @@ class ShadowSchemaGeneratorTest {
 
         SchemaIntrospector(javaClass.classLoader, models = WrittenModels())
             .complete(stateFragment(SgWithPropertiesField::class.java))
+        val pickup = SchemaIntrospector(javaClass.classLoader, models = WrittenModels())
+            .complete(stateFragment(SgPickup::class.java))
+        val pickupDef = pickup.defs.values.single() as Map<*, *>
+        pickupDef["allOf"].assert().isNull()
+        (pickupDef["properties"] as Map<*, *>).keys.assert().containsExactly("id")
         listOf(SgUserFromInterface::class.java, SgUserFromSuperclass::class.java).forEach { type ->
             val completed = SchemaIntrospector(javaClass.classLoader, models = WrittenModels())
                 .complete(stateFragment(type))
@@ -446,14 +465,23 @@ class ShadowSchemaGeneratorTest {
             (nonNullDef["required"] as List<*>).assert().describedAs("mode=$mode").contains("key")
         }
 
-        listOf(
-            "sg.JavaTitledState",
-            "sg.CompiledSubLabeledState",
-            "sg.BoundedOrderState",
-            "sg.PersonState",
-        ).forEach { name ->
+        listOf("sg.JavaTitledState", "sg.CompiledSubLabeledState").forEach { name ->
             SchemaIntrospector(loader, models = WrittenModels()).complete(stateFragment(loader.loadClass(name)))
         }
+        val bounded = SchemaIntrospector(loader, models = WrittenModels())
+            .complete(stateFragment(loader.loadClass("sg.BoundedOrderState")))
+        val boundedDef = bounded.defs.values.single() as Map<*, *>
+        ((boundedDef["properties"] as Map<*, *>)["key"] as Map<*, *>)["type"].assert()
+            .describedAs("mode=$mode").isEqualTo(expectedKeyType)
+        if (mode != "enable") {
+            (boundedDef["required"] as List<*>).assert().describedAs("mode=$mode").contains("key")
+        }
+        val person = SchemaIntrospector(loader, models = WrittenModels())
+            .complete(stateFragment(loader.loadClass("sg.PersonState")))
+        val personProps = (person.defs.values.single() as Map<*, *>)["properties"] as Map<*, *>
+        val displayName = personProps["displayName"] as Map<*, *>
+        displayName["description"].assert().describedAs("mode=$mode").isNull()
+        displayName["pattern"].assert().describedAs("mode=$mode").isNull()
 
         // Under -jvm-default=enable, an interface default getter with @QueryIndex compiles to a bridge on the state
         // class itself, so both victools and the walked-model generator accept it and emit identical x-wow-index.

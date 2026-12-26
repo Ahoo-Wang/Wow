@@ -23,6 +23,7 @@ import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.introspect.AnnotatedClass
 import tools.jackson.databind.introspect.AnnotatedField
 import tools.jackson.databind.introspect.AnnotatedMethod
+import java.lang.annotation.Inherited
 import java.lang.reflect.AnnotatedElement
 import java.lang.reflect.Field
 import java.lang.reflect.Method
@@ -86,15 +87,15 @@ internal class ObjectMembers(private val models: WrittenModels) {
     /** The unwrapped members of [type]: the fields as they are declared, then the getters by their property's name. */
     fun unwrappedOf(type: SchemaType): List<UnwrappedMember> {
         val fields = fieldsOf(type.raw).mapNotNull { field ->
-            unwrappingOf(listOf(field))?.let { UnwrappedMember(field.name, SchemaTypes.memberType(type, field), it) }
+            unwrappingOf(field)?.let { UnwrappedMember(field.name, SchemaTypes.memberType(type, field), it) }
         }
         val methods = (listOf(type.raw) + OverriddenMembers.supertypes(type.raw))
             .flatMap { it.declaredMethods.asList() }
             .filter { it.parameterCount == 0 && !it.isSynthetic && !Modifier.isStatic(it.modifiers) }
-        // A getter's own mark, else the one of a getter it overrides.
+        // A getter's own mark, or an @Inherited bundle on an overridden getter, matching classmate's rule.
         val getters = methods.groupBy { it.name }.toSortedMap().values.mapNotNull { overriding ->
             val getter = overriding.first()
-            unwrappingOf(overriding)
+            unwrappingOf(getter, overriding.drop(1))
                 ?.let { UnwrappedMember(propertyOf(getter), SchemaTypes.memberType(type, getter), it) }
         }
         return fields + getters.sortedBy { it.property }
@@ -160,10 +161,14 @@ internal class ObjectMembers(private val models: WrittenModels) {
         return config.classIntrospectorInstance().introspectClassAnnotations(config.constructType(raw))
     }
 
-    /** The enabled `@JsonUnwrapped` of the first of [members] that carries one; null for none. */
-    private fun unwrappingOf(members: List<AnnotatedElement>): JsonUnwrapped? =
-        members.firstNotNullOfOrNull { Annotations.of(it, JsonUnwrapped::class.java, Annotations.JACKSON) }
+    /** The enabled `@JsonUnwrapped` on [own], or in an `@Inherited` bundle on [overridden]; null for none. */
+    private fun unwrappingOf(own: AnnotatedElement, overridden: List<AnnotatedElement> = emptyList()): JsonUnwrapped? {
+        val inherited = overridden.flatMap { parent ->
+            parent.annotations.filter { it.annotationClass.java.isAnnotationPresent(Inherited::class.java) }
+        }
+        return Annotations.among(own.annotations.asList() + inherited, JsonUnwrapped::class.java, Annotations.JACKSON)
             ?.takeIf { it.enabled }
+    }
 
     /** The name of the property [getter] gives: its own without its `get` or `is`. */
     private fun propertyOf(getter: Method): String {
