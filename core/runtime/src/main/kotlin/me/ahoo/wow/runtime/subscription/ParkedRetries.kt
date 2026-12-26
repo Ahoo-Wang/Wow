@@ -303,8 +303,9 @@ internal class ParkedRetries(
 
     /**
      * Applies [change] decided on [entry], as read, at the revision the ledger holds it at: what the worker held
-     * back behind the parking since the read changed that alone ([FailureLedger.hold]). A busy aggregate's entries
-     * come one after another, and would put its retry or its request off as long. Null when anything else changed.
+     * back behind the parking since the read changed that and how far, no more ([FailureLedger.hold]). A busy
+     * aggregate's entries come one after another, and would put its retry or its request off as long. Null when
+     * anything else changed.
      */
     private suspend fun amend(
         entry: ParkedAggregate,
@@ -317,9 +318,8 @@ internal class ParkedRetries(
                 Parking.Absent -> return null
                 is Parking.Refused -> {
                     val held = outcome.held
-                    if (held.revision == revision || held.copyWith(revision = entry.revision) != entry) {
-                        return null
-                    }
+                    val asRead = held.copyWith(revision = entry.revision, heldThrough = entry.heldThrough)
+                    if (held.revision == revision || asRead != entry) return null
                     revision = held.revision
                 }
             }

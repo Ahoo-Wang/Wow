@@ -77,7 +77,8 @@ internal class ParkWrites(
     /**
      * Parks [sourced]'s aggregate at [fromVersion] (its own, or the one a gap before it misses), and at [fromPosition]
      * in a topic (defaults to [sourced]'s own position), after [failure], once the partition
-     * runs again ([PartitionPause]), retried until it is stored. Returns the entry, and whether the ledger changed
+     * runs again ([PartitionPause]), retried until it is stored. What completes with this write ends at the sequence
+     * [through] (defaults to [sourced]'s own). Returns the entry, and whether the ledger changed
      * ([ParkedAggregates.park]): the worker then holds the aggregate back and tells of the parking.
      */
     suspend fun park(
@@ -85,6 +86,7 @@ internal class ParkWrites(
         failure: Throwable,
         fromVersion: Int,
         fromPosition: Long? = source.sourcePosition(sourced),
+        through: Long = sourced.position.sequence,
     ): Pair<ParkedAggregate, Boolean> {
         val stream = sourced.stream
         val kind = classOf(failure)
@@ -100,6 +102,8 @@ internal class ParkWrites(
             // As 9.x records its RecoverableType: an unrecoverable failure is not retried automatically either.
             recoverable = if (unrecoverable) Recoverable.UNRECOVERABLE else Recoverable.UNKNOWN,
             fromIncarnation = source.incarnation,
+            // An earlier parking that takes this one's place holds all of it back too.
+            heldThrough = through,
         )
         val after = parkAfter(failure, kind, unrecoverable)
         if (failure is UnreadableScheduleRuleException) {
@@ -126,21 +130,21 @@ internal class ParkWrites(
                 }.afterOrNull
             }
             // Unchanged, another parking holds the failed entry back, unless it was resolved since: then it parks anew.
-        } while (stored == null && !holds(stream.ref))
+        } while (stored == null && !holds(stream.ref, through))
         return (stored ?: template) to (stored != null)
     }
 
     /**
-     * Whether the ledger parks [ref], told in the same write that this worker holds an entry back behind that parking
-     * ([FailureLedger.hold]): whoever resolves it then reads that entry first ([resolve]), so the checkpoint may pass
-     * it. False when the ledger parks it no more: nothing but this worker knows of the entry (#10760).
+     * Whether the ledger parks [ref], told in the same write that this worker holds entries back behind that parking,
+     * the last at the sequence [through] ([FailureLedger.hold]): whoever resolves it then reads them first ([resolve]),
+     * and whoever skips it discards them, so the checkpoint may pass them. False when the ledger parks it no more:
+     * nothing but this worker knows of them (#10760).
      *
      * Unlike a park, it does not wait for a paused partition to run: the entry keeps its place in the window until the
      * ledger is told, and a window full of such entries would let none in whose handling ends the pause.
      */
-    suspend fun holds(ref: AggregateRef): Boolean = retryForever(readRetry, { "hold back $ref for $subscription" }) {
-        ledger.hold(subscription, ref)
-    }
+    suspend fun holds(ref: AggregateRef, through: Long): Boolean =
+        retryForever(readRetry, { "hold back $ref for $subscription" }) { ledger.hold(subscription, ref, through) }
 
     /** Waits for a paused partition to run again, as a park and a repark do ([PartitionPause.awaitRunning]). */
     suspend fun awaitRunning() = pause.awaitRunning()
@@ -219,13 +223,14 @@ internal class ParkWrites(
     /**
      * Parks [parked]'s aggregate again from there, for its reason: this worker holds it back by [parked], and the ledger
      * parks it no more ([holds]), resolved behind the worker (#10760). Mints a fresh `parkingId`, starts automatic
-     * retries anew, and drops any request left for the resolved parking. Returns the entry stored; null when another
-     * writer's parks the aggregate by now.
+     * retries anew, and drops any request left for the resolved parking. What the ledger was told is held back went with
+     * that parking, so this one says anew how far the worker holds entries back: through the sequence [held], 0 for none
+     * ([ParkStates.heldThrough]). Returns the entry stored; null when another writer's parks the aggregate by now.
      *
      * Retried until it is stored; or tried [once], its failure thrown, for a caller that a stop of the partition does
      * not cancel, and that must not go on writing for it.
      */
-    suspend fun putBack(parked: ParkedAggregate, once: Boolean = false): ParkedAggregate? {
+    suspend fun putBack(parked: ParkedAggregate, held: Long, once: Boolean = false): ParkedAggregate? {
         val template = parked.copyWith(
             failedAt = maxOf(clock.millis(), parked.failedAt + 1),
             retries = 0,
@@ -236,6 +241,7 @@ internal class ParkWrites(
             // As read when the retry was queued: the ledger's own entry says what is skipped and awaited by now.
             skipped = null,
             awaited = null,
+            heldThrough = held.takeIf { it > 0L && parked.partition == partition },
             revision = 0,
         )
         val stored = if (once) {
@@ -416,17 +422,20 @@ internal class ParkWrites(
      *
      * What was skipped of the aggregate before stays in the ledger ([ParkedAggregates.handOver]): a restart below it
      * still passes over it (#10763). So does what the retry awaits the receipts of, for [AWAIT_TTL_MS] at most: the
-     * rejection of one of them then goes on with the retries made ([ParkedAggregates.takeOverRejection]). [removed] is
-     * told the parking that ended, as the ledger held it, when one did. Retried until the ledger answers: a retry that
-     * ended with the write's failure would handle everything again.
+     * rejection of one of them then goes on with the retries made ([ParkedAggregates.takeOverRejection]). Where
+     * [receiptsPark] the subscription's aggregates ([parkedByReceipts]), what was skipped is kept that long at least.
+     * [removed] is told the parking that ended, as the ledger held it, when one did. Retried until the ledger answers: a
+     * retry that ended with the write's failure would handle everything again.
      */
     suspend fun resolve(
         parked: ParkedAggregate,
         revision: Long?,
+        receiptsPark: Boolean = false,
         removed: (ParkedAggregate) -> Unit,
     ): ParkedAggregate? = retryForever(readRetry, { "resolve ${parked.ref} for $subscription" }) {
         val token = parked.tokenInPartition.let { if (revision != null) it.atRevision(revision) else it }
-        when (val outcome = entries.handOver(token, expiresAt = clock.millis() + AWAIT_TTL_MS)) {
+        val until = clock.millis() + AWAIT_TTL_MS
+        when (val outcome = entries.handOver(token, until, skippedUntil = until.takeIf { receiptsPark })) {
             is Parking.Changed -> {
                 outcome.before?.let(removed)
                 null
@@ -454,9 +463,10 @@ internal class ParkWrites(
 
     companion object {
         /**
-         * How long an entry whose parking ended waits for the receipts of what its last retry sent to other contexts.
-         * A target answers once it reads the command, so one silent for this long is not expected to answer any more; a
-         * rejection that comes later still parks the aggregate, its retries counted anew.
+         * How long an entry whose parking ended waits for the receipts of what its last retry sent to other contexts,
+         * and keeps what was skipped of the aggregate of a saga they may park again ([parkedByReceipts]). A target
+         * answers once it reads the command, so one silent for this long is not expected to answer any more; a rejection
+         * that comes later still parks the aggregate, its retries counted anew and what was skipped forgotten.
          */
         val AWAIT_TTL_MS: Long = 7.days.inWholeMilliseconds
 

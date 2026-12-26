@@ -18,6 +18,7 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.ledger.LedgerRequest
+import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
@@ -136,6 +137,9 @@ class DurableSkipTest {
     /** The entries held in their handler, as `y@1`, each until its gate opens. */
     private val holding = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
 
+    /** The entries whose handling started, as `x@1`. */
+    private val entered = ConcurrentHashMap.newKeySet<String>()
+
     /** While set, the ledger applies the next write that ends a parking, and its answer is lost. */
     private val answerLost = AtomicBoolean()
 
@@ -156,8 +160,8 @@ class DurableSkipTest {
         ): List<ParkedAggregate> =
             inner.due(subscription, partitions, now, after, limit).also { scans.incrementAndGet() }
 
-        override suspend fun hold(subscription: SubscriptionId, ref: AggregateRef): Boolean =
-            inner.hold(subscription, ref).also { if (it) told.incrementAndGet() }
+        override suspend fun hold(subscription: SubscriptionId, ref: AggregateRef, through: Long): Boolean =
+            inner.hold(subscription, ref, through).also { if (it) told.incrementAndGet() }
 
         override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
             if (before?.parked == false && after == null) storedAtCollection += stored()
@@ -179,23 +183,37 @@ class DurableSkipTest {
 
     private suspend fun handle(entry: SubscribedEntry) {
         val name = "${entry.ref.id}@${entry.version}"
+        entered += name
         holding[name]?.await()
         check(name !in failing) { "$name fails" }
         handled.record(entry)
     }
 
-    /** A node that starts on [feed], its scans every [scan]: an hour for a test in which no scan may act. */
+    private fun subscription(feed: Feed, coalescing: Boolean): Subscription {
+        val filter = SubscriptionFilter(feed.context)
+        return if (coalescing) {
+            Subscription.coalescing(NAME, filter, FunctionKind.SYSTEM) { entry -> handle(entry) }
+        } else {
+            Subscription(NAME, filter) { entry -> handle(entry) }
+        }
+    }
+
+    /**
+     * A node that starts on [feed], its scans every [scan]: an hour for a test in which no scan may act. One that is
+     * [coalescing] is handed the latest alone of the entries that wait together.
+     */
     private suspend fun start(
         feed: Feed,
         scan: Duration = 1.hours,
         maxInFlight: Int = 1_024,
         incarnation: String = "",
+        coalescing: Boolean = false,
     ): SubscriptionRuntime = SubscriptionRuntime(
         groupOf(incarnation),
         feed.source(),
         checkpoints,
         ledger,
-        listOf(Subscription(NAME, SubscriptionFilter(feed.context)) { entry -> handle(entry) }),
+        listOf(subscription(feed, coalescing)),
         testOptions(maxInFlight = maxInFlight, maxAttempts = 1, stopTimeout = 50.milliseconds).copyWith(
             parked = ParkedRetryOptions(ParkedRetrySpec(maxRetries = 2, initialBackoff = 1.hours), scanInterval = scan),
         ),
@@ -289,6 +307,103 @@ class DurableSkipTest {
             handled.versionsOf("x").assert().containsExactly(3, 3)
             handled.versionsOf("y").assert().containsExactly(1)
         }
+
+    @ParameterizedTest
+    @EnumSource(From::class)
+    fun `an entry held back before a restart is skipped with its parking though it is not read again yet`(from: From):
+        Unit = runBlocking {
+        val feed = feed(from)
+        holdY(feed)
+        val first = start(feed)
+        val through = parkX(first, feed)
+        checkNotNull(parked(feed)).heldThrough.assert().isEqualTo(through)
+        first.stop()
+        stored().assert().isEqualTo(0L)
+        failing.clear()
+
+        // With room for y1 and x1 alone, x2 is not read again before y1 is done.
+        val second = start(feed, maxInFlight = 2)
+        eventually { second.positions().single().inFlight == 2 }
+        second.skip(NAME, feed.ref("x")).assert().isTrue()
+        keepsOnly(SkippedRange.of(1, through), feed)
+
+        feed.append("x")
+        releaseY()
+        eventually { second.positions().single().watermark == feed.end }
+        handled.versionsOf("x").assert().containsExactly(3)
+    }
+
+    @ParameterizedTest
+    @EnumSource(From::class)
+    fun `what a later parking held back is skipped with the earlier one in its place, after a restart too`(from: From):
+        Unit = runBlocking {
+        val feed = feed(from)
+        holdY(feed)
+        val first = start(feed)
+        val sequences = (1..2).map { feed.append("x") }
+        eventually { handled.versionsOf("x") == listOf(1, 2) }
+        val through = parkX(first, feed, version = 3, held = 0)
+        // Another node reads a rejection of what x1 derived: x3 is held back by that parking now.
+        val rejected = ParkedAggregate.of(
+            idOf(feed),
+            feed.ref("x"),
+            0,
+            fromVersion = 1,
+            reason = "rejected late",
+            failedAt = System.currentTimeMillis(),
+            fromPosition = feed.positionAt(sequences[0]),
+        )
+        ParkedAggregates(inner).park(rejected).changed.assert().isTrue()
+        checkNotNull(parked(feed)).heldThrough.assert().isEqualTo(through)
+        first.stop()
+        stored().assert().isEqualTo(0L)
+        failing.clear()
+
+        val second = start(feed, maxInFlight = 2)
+        eventually { second.positions().single().inFlight == 2 }
+        second.skip(NAME, feed.ref("x")).assert().isTrue()
+        keepsOnly(SkippedRange.of(1, through), feed)
+
+        feed.append("x")
+        releaseY()
+        eventually { second.positions().single().watermark == feed.end }
+        handled.versionsOf("x").assert().containsExactly(1, 2, 4)
+    }
+
+    @Test
+    fun `entries that failed as one batch are skipped together, after a restart too`(): Unit = runBlocking {
+        val feed = feed(From.LOG)
+        holdY(feed)
+        val first = start(feed, coalescing = true)
+        holding["x@1"] = CompletableDeferred()
+        feed.append("x")
+        eventually { "x@1" in entered }
+        // They wait in the lane meanwhile, and the handler is then handed the latest for both.
+        failing += "x@3"
+        feed.append("x")
+        val through = feed.append("x")
+        taken(first, feed)
+        checkNotNull(holding.remove("x@1")).complete(Unit)
+        eventually { parked(feed) != null }
+        checkNotNull(parked(feed)).let {
+            it.fromVersion.assert().isEqualTo(2)
+            it.heldThrough.assert().isEqualTo(through)
+        }
+        first.stop()
+        stored().assert().isEqualTo(0L)
+        failing.clear()
+
+        // Room for y1, x1 and x2.
+        val second = start(feed, maxInFlight = 3, coalescing = true)
+        eventually { second.positions().single().inFlight == 3 }
+        second.skip(NAME, feed.ref("x")).assert().isTrue()
+        keepsOnly(SkippedRange.of(2, through), feed)
+
+        feed.append("x")
+        releaseY()
+        eventually { second.positions().single().watermark == feed.end }
+        handled.versionsOf("x").assert().containsExactly(1, 1, 4)
+    }
 
     @ParameterizedTest
     @EnumSource(From::class)

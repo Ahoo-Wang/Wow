@@ -49,7 +49,7 @@ import me.ahoo.wow.spi.subscription.SubscriptionId
  * distinct [ParkedAggregate.parkingId]. [replace] guards updates and deletes by `(parkingId, revision)` of `before`
  * and diffs `before` against `after` so unchanged columns — including unrecognized sub-fields inside `retry_spec`
  * written by a newer minor — are never rewritten. [hold] is an unconditional commutative write that bumps `revision`
- * alone in one round trip without touching other columns.
+ * and raises [ParkedAggregate.heldThrough] in one round trip without touching other columns.
  *
  * The owner of a partition reads only what is due there ([due]), and the gauges count the entries without reading
  * them ([count]): a ledger answers both from an index, on (subscription, partition, next attempt), so neither grows
@@ -64,7 +64,8 @@ import me.ahoo.wow.spi.subscription.SubscriptionId
  *   unrecognized stored wire name is kept defensively in [ParkedAggregate.unknownRecoverable] and written back
  *   unchanged unless explicitly replaced.
  * - Within the same `wow_format`, [replace] skips rewriting unchanged columns so unrecognized sub-fields of
- *   `retry_spec` survive whenever `before.retrySpec == after.retrySpec`; [hold] touches only `revision`.
+ *   `retry_spec` survive whenever `before.retrySpec == after.retrySpec`; [hold] touches only `revision` and how far
+ *   entries are held back.
  *
  * It keeps the rules every port of a [Store][me.ahoo.wow.spi.store.Store] keeps.
  */
@@ -100,16 +101,18 @@ interface FailureLedger {
     suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean
 
     /**
-     * Records that a worker holds back an entry behind whichever parking of [ref] stands for [subscription]:
-     * unconditionally increments `revision` by 1 in one round trip without touching any other column, invalidating
-     * concurrent revision-fenced resolves. An entry that parks nothing holds nothing back: it is left as it is, in the
-     * same step.
+     * Records that a worker holds back entries of [ref], the last of them at the sequence [through] of its partition,
+     * behind whichever parking of [ref] stands for [subscription]. In one round trip and one atomic step, touching no
+     * other column, it increments `revision` by 1, which invalidates concurrent revision-fenced resolves, and raises
+     * [ParkedAggregate.heldThrough] to [through]: a lower [through] leaves that as it is, and still counts as a change.
+     * An entry that parks nothing holds nothing back: it is left as it is, in the same step.
      *
-     * Throwing means the write's outcome is unknown; a backend never returns `false` when its write may have landed.
+     * A negative [through] is refused with [IllegalArgumentException]. Any other failure means the write's outcome is
+     * unknown; a backend never returns `false` when its write may have landed.
      *
      * @return true when a parked entry existed and its revision was incremented; false when [ref] is not parked.
      */
-    suspend fun hold(subscription: SubscriptionId, ref: AggregateRef): Boolean
+    suspend fun hold(subscription: SubscriptionId, ref: AggregateRef, through: Long): Boolean
 
     /**
      * Up to [limit] aggregates [subscription] has parked, ordered by aggregate (context, aggregate name, tenant, id,
@@ -131,8 +134,9 @@ interface FailureLedger {
      * [partitions], as a node that acquires a partition reads them.
      *
      * The same rule serves the entries that park nothing, so a caller tells them apart by [ParkedAggregate.parked]. One
-     * that only keeps what was skipped has no next attempt: every scan returns it, to take it off once the stored
-     * checkpoint has passed it. One that awaits receipts is returned once the time it waits is over.
+     * that keeps what was skipped until the stored checkpoint has passed it, and no longer, has no next attempt: every
+     * scan returns it, to take it off then. One that awaits receipts, or keeps what was skipped for a time besides, is
+     * returned once that time is over.
      *
      * Ordered by [ParkedAggregate.partition] ascending, then [ParkedAggregate.nextAttemptAt] ascending with `null`
      * (unscheduled) first, then aggregate ([list]'s code-point order), starting after [after] (exclusive; null from

@@ -157,8 +157,8 @@ abstract class FailureLedgerSpec {
     }
 
     @Test
-    fun `hold increments revision alone in one write and returns false when absent`(): Unit = runBlocking {
-        ledger.hold(subscription, ref("a")).assert().isFalse()
+    fun `hold increments revision and raises how far is held back, and returns false when absent`(): Unit = runBlocking {
+        ledger.hold(subscription, ref("a"), through = 4L).assert().isFalse()
         val stored = entry(ref("a"), 3).copyWith(
             retrySpec = SPEC,
             request = LedgerRequest.RETRY,
@@ -166,14 +166,22 @@ abstract class FailureLedgerSpec {
             revision = 0,
         )
         ledger.replace(null, stored).assert().isTrue()
-        ledger.hold(subscription, ref("a")).assert().isTrue()
-        ledger.parked(subscription, ref("a")).assert().isEqualTo(stored.at(1))
-        ledger.hold(subscription, ref("a")).assert().isTrue()
-        ledger.parked(subscription, ref("a")).assert().isEqualTo(stored.at(2))
+        // A lower sequence, or the same one again, changes the revision alone.
+        val last = Long.MAX_VALUE
+        listOf(0L to 0L, 4L to 4L, 2L to 4L, 4L to 4L, last to last).forEachIndexed { index, (through, held) ->
+            ledger.hold(subscription, ref("a"), through).assert().isTrue()
+            ledger.parked(subscription, ref("a")).assert()
+                .isEqualTo(stored.at(index + 1L).copyWith(heldThrough = held))
+        }
+        assertThrownBy<IllegalArgumentException> {
+            runBlocking { ledger.hold(subscription, ref("a"), through = -1L) }
+        }
+        val held = stored.at(5).copyWith(heldThrough = last)
+        ledger.parked(subscription, ref("a")).assert().isEqualTo(held)
         // A stale guard from before hold is refused.
         ledger.replace(stored, null).assert().isFalse()
-        ledger.replace(stored.at(2), null).assert().isTrue()
-        ledger.hold(subscription, ref("a")).assert().isFalse()
+        ledger.replace(held, null).assert().isTrue()
+        ledger.hold(subscription, ref("a"), through = 4L).assert().isFalse()
     }
 
     @Test
@@ -187,10 +195,11 @@ abstract class FailureLedgerSpec {
             ledger.parked(subscription, ref("u")).assert().isEqualTo(unknown)
             ledger.list(subscription).assert().containsExactly(unknown)
             ledger.due(subscription, listOf(0), ParkedAggregate.NEVER).assert().containsExactly(unknown)
-            ledger.hold(subscription, ref("u")).assert().isTrue()
-            ledger.parked(subscription, ref("u")).assert().isEqualTo(unknown.at(1))
-            val scheduled = unknown.at(1).copyWith(nextAttemptAt = FAILED_AT + 50, revision = 2)
-            ledger.replace(unknown.at(1), scheduled).assert().isTrue()
+            ledger.hold(subscription, ref("u"), through = 6L).assert().isTrue()
+            val held = unknown.at(1).copyWith(heldThrough = 6L)
+            ledger.parked(subscription, ref("u")).assert().isEqualTo(held)
+            val scheduled = held.copyWith(nextAttemptAt = FAILED_AT + 50, revision = 2)
+            ledger.replace(held, scheduled).assert().isTrue()
             ledger.parked(subscription, ref("u")).assert().isEqualTo(scheduled)
         }
 
@@ -234,8 +243,9 @@ abstract class FailureLedgerSpec {
         lostWrite(first) { it.replace(null, first) }
         val second = first.copyWith(reason = "second", revision = 1)
         lostWrite(second) { it.replace(first, second) }
-        lostWrite(second.at(2)) { it.hold(subscription, first.ref) }
-        lostWrite(null) { it.replace(second.at(2), null) }
+        val held = second.at(2).copyWith(heldThrough = 5L)
+        lostWrite(held) { it.hold(subscription, first.ref, through = 5L) }
+        lostWrite(null) { it.replace(held, null) }
     }
 
     private suspend fun lostWrite(expected: ParkedAggregate?, write: suspend (FailureLedger) -> Boolean) {
@@ -446,7 +456,7 @@ abstract class FailureLedgerSpec {
             scheduled.revision.assert().isEqualTo(1L)
 
             // Hold bumps revision without unscheduling, refusing stale conditional ops.
-            ledger.hold(subscription, ref("a")).assert().isTrue()
+            ledger.hold(subscription, ref("a"), through = 6L).assert().isTrue()
             ledger.parked(subscription, ref("a"))!!.nextAttemptAt.assert().isEqualTo(ParkedAggregate.NEVER)
             conditionalChanges(scheduled.revision, FAILED_AT, SPEC).forEach { op ->
                 op.run(entries, stored.token).changed.assert().describedAs(op.name).isFalse()
@@ -505,7 +515,7 @@ abstract class FailureLedgerSpec {
         leased.request.assert().isEqualTo(LedgerRequest.RETRY)
         entries.countRetry(leased.token, until, until - 1).changed.assert().isFalse()
         entries.takeRequest(leased.tokenAsRead).changed.assert().isTrue()
-        ledger.hold(subscription, leased.ref).assert().isTrue()
+        ledger.hold(subscription, leased.ref, through = 6L).assert().isTrue()
         entries.countRetry(leased.token, until + 1, until - 1).changed.assert().isFalse()
         val counts = coroutineScope {
             (1..CONCURRENT_PARKS).map { by ->

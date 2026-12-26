@@ -177,12 +177,12 @@ class ParkedAggregatesTest {
         val ledger = ScriptedLedger(stored = entry)
         val entries = ParkedAggregates(ledger)
         val leased = entries.claimRetry(entry.tokenAsRead, until = 200).afterOrNull!!
-        entries.hold(subscription, ref).assert().isTrue()
+        entries.hold(subscription, ref, through = 8L).assert().isTrue()
         // What stood before the count is told: the retry sees from its revision that an entry came in between.
         entries.countRetry(leased.token, until = 200, at = 150).assert().isEqualTo(
             Parking.Changed(
-                leased.copyWith(revision = 2),
-                entry.copyWith(retries = 1, lastRetryAt = 150, revision = 3),
+                leased.copyWith(revision = 2, heldThrough = 8L),
+                entry.copyWith(retries = 1, lastRetryAt = 150, revision = 3, heldThrough = 8L),
             ),
         )
     }

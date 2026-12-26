@@ -25,10 +25,12 @@ import me.ahoo.wow.spi.ledger.tokenInPartition
  * The skips of parked aggregates in their lanes for a [worker] ([LaneItem.Skip]), on its [ParkStates] under its
  * monitor.
  *
- * A skip discards what the parking held back here by then: the entry it is parked from, and those of the aggregate held
- * back behind it ([ParkStates.heldThrough]), never an entry taken later, nor one that waits in the lane without having
- * been held back. It leaves that range in the ledger in the parking's place ([ParkedAggregates.skipTo]), so a restart
- * below it passes over the same entries (#10763).
+ * A skip discards what the parking held back by then: the entry it is parked from, and those of the aggregate held back
+ * behind it, here ([ParkStates.heldThrough]) or, before a restart, by whoever told the ledger of them
+ * ([ParkedAggregate.heldThrough]); never an entry taken later, nor one that waits in the lane without having been held
+ * back. It leaves that range in the ledger in the parking's place ([ParkedAggregates.skipTo]), so a restart below it
+ * passes over the same entries (#10763). For a saga of the log it stays there as long as a late receipt may park the
+ * aggregate below it ([parkedByReceipts]), however far the checkpoint comes.
  */
 internal class ParkedSkipRun(private val worker: SubscriptionWorker) {
     private val entries = ParkedAggregates(worker.ledger)
@@ -82,17 +84,26 @@ internal class ParkedSkipRun(private val worker: SubscriptionWorker) {
         if (!worker.places.hasReadTo(row)) return null
         val from = worker.source.ordinalOf(row)
         val sequence = worker.places.sequenceOf(row) ?: 0L
-        val ended = entries.skipTo(row.tokenInPartition) { read ->
-            // An owner before, late past its lease, may move the parking on as its retry goes, past what is read here.
-            check(worker.source.ordinalOf(read) == from) { "The parking of $ref moved as it was skipped: try again." }
-            SkippedRange.of(from, maxOf(sequence, synchronized(worker) { worker.parking.heldThrough(ref) }))
-        }
+        val expiresAt = (worker.clock.millis() + ParkWrites.AWAIT_TTL_MS)
+            .takeIf { worker.subscription.parkedByReceipts(worker.source) }
+        val ended = entries.skipTo(row.tokenInPartition, expiresAt) { read -> skipRangeOf(ref, read, from, sequence) }
         return when (ended) {
             is Parking.Changed -> Done(ended.after?.skipped, ended.before)
             // Gone since the row was read, as by the write of an earlier skip that lands only now.
             Parking.Absent -> skippedBefore(ref, parkingId)
             is Parking.Refused -> null
         }
+    }
+
+    /** The range [ref]'s skip discards as [read] stands: what it is parked at, and what was held back behind it. */
+    private fun skipRangeOf(ref: AggregateRef, read: ParkedAggregate, from: Long, sequence: Long): SkippedRange {
+        // An owner before, late past its lease, may move the parking on as its retry goes, past what is read here.
+        check(worker.source.ordinalOf(read) == from) { "The parking of $ref moved as it was skipped: try again." }
+        // Sequences of another partition or incarnation would name other entries here.
+        val told = read.heldThrough?.takeIf {
+            read.partition == worker.partition && !worker.source.ofAnotherIncarnation(read)
+        } ?: 0L
+        return SkippedRange.of(from, maxOf(sequence, told, synchronized(worker) { worker.parking.heldThrough(ref) }))
     }
 
     /**

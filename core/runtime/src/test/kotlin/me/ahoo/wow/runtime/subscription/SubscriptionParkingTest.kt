@@ -471,7 +471,8 @@ class SubscriptionParkingTest {
             ledger.parked(
                 SubscriptionId("shop", "held"),
                 cart("x")
-            )?.copyWith(revision = 0).assert().isEqualTo(left?.copyWith(revision = 0))
+            )?.copyWith(revision = 0, heldThrough = null).assert()
+                .isEqualTo(left?.copyWith(revision = 0, heldThrough = null))
         }
         val resolved = ledger.parked(SubscriptionId("shop", "held"), cart("x")) == null
         appender.append("x")

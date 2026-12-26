@@ -28,7 +28,9 @@ import me.ahoo.wow.api.annotation.WowSpi
  * range is of no use once the stored checkpoint is at [through] or past it. The two are not measured alike, so neither
  * bounds the other: a topic that starts at an aggregate's version 500 holds it at sequence 1.
  *
- * It counts for the partition and the topic incarnation of the [ParkedAggregate] that carries it, and for no other.
+ * It counts for the partition and the topic incarnation of the [ParkedAggregate] that carries it, and for no other. So
+ * where a published topic gains partitions and an aggregate's later records go to another one, its next parking there
+ * drops the range of the partition it left: a restart below that range handles its entries there again.
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
@@ -49,7 +51,14 @@ class SkippedRange @InternalWowApi constructor(
 
     /**
      * The range of this one and [other]. What lies between the two was handled, since an aggregate's entries are
-     * handled in order: only a copy of it could still come, and passing over a copy loses nothing.
+     * handled in order: only a copy of it could still come, and passing over a copy loses nothing. In two cases more
+     * than a copy comes:
+     *
+     * - A snapshot that another durable commit covers is written with `synchronous_commit = off`. One written between two
+     *   skips is lost if the database crashes before the checkpoint is stored, and its entry is then passed over: the
+     *   snapshot stays behind until the aggregate's next commit overwrites it.
+     * - A command that an execution between the two sent to another context may be rejected only after the second skip.
+     *   Nothing tells that execution from one skipped, so the rejection parks nothing ([rejectedAt]).
      */
     @InternalWowApi
     fun mergedWith(other: SkippedRange?): SkippedRange =

@@ -145,6 +145,26 @@ class RejectedAtTest {
     }
 
     @Test
+    fun `a rejection of an execution an operator skipped changes nothing, and one before or after it parks`() {
+        // What was skipped is from version 7 on, up to the sequence 30.
+        val remains = handedOver(version = 2)
+        fun at(version: Int) = entry(fromVersion = version, parkingId = "rejected", failedAt = 200)
+        remains.rejectedAt(at(7), receipt, entrySequence = 8).assert().isNull()
+        remains.rejectedAt(at(9), receipt, entrySequence = 30).assert().isNull()
+        // Beside a parking of what came later, too.
+        remains.takenOverWith(entry(fromVersion = 40, parkingId = "park-40"))
+            .rejectedAt(at(9), receipt, entrySequence = 30).assert().isNull()
+
+        listOf(12 to 31L, 6 to 7L, 9 to null).forEach { (version, sequence) ->
+            val parked = remains.rejectedAt(at(version), receipt, sequence)!!
+            parked.fromVersion.assert().isEqualTo(version)
+            parked.skipped.assert().isEqualTo(remains.skipped)
+        }
+        // In another partition the range names other entries.
+        remains.rejectedAt(at(9).copyWith(partition = 1), receipt, entrySequence = 30)!!.skipped.assert().isNull()
+    }
+
+    @Test
     fun `a receipt whose place is not known is remembered by nothing`() {
         val marker = entry().copyWith(parked = false, skipped = SkippedRange.of(7, 30), revision = 4)
         marker.rejectedAt(rejection, null).assert()

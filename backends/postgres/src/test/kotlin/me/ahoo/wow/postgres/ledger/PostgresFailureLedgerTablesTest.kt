@@ -19,6 +19,7 @@ import io.mockk.verify
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.ledger.LedgerRequest
 import me.ahoo.wow.api.ledger.Recoverable
@@ -103,6 +104,7 @@ class PostgresFailureLedgerTablesTest {
             every { getBoolean("parked") } returns true
             every { getLong("skipped_from") } returns 0L
             every { getString("awaited") } returns null
+            every { getLong("held_through") } returns 0L
         }
 
         val unknown = PostgresFailureLedger.entryOf(rowWith("later-request", "later-mark"))
@@ -173,11 +175,18 @@ class PostgresFailureLedgerTablesTest {
                 .contains("AND parking_id = ? AND revision = ?")
         }
 
-        // Hold is a single HOT-eligible revision increment with no guard beyond the key.
-        captureSql { it.hold(subscription, ref) }.let { (sql, _) ->
+        // Hold is a single HOT-eligible update of the revision and what is held back, with no guard beyond the key.
+        captureSql { it.hold(subscription, ref, through = 41L) }.let { (sql, stmt) ->
             sql.assert()
                 .isEqualTo(PostgresFailureLedgerTables(PostgresFailureLedger.DEFAULT_TABLE).hold)
+                .contains("SET revision = revision + 1, held_through = GREATEST(COALESCE(held_through, -1), ?) WHERE")
                 .doesNotContain("retry_max_retries", "failed_at")
+            verify { stmt.setLong(1, 41L) }
+            verify { stmt.setString(3, subscription.context) }
+            verify { stmt.setString(8, ref.id) }
+        }
+        assertThrownBy<IllegalArgumentException> {
+            runBlocking { captureSql { it.hold(subscription, ref, through = -1L) } }
         }
     }
 

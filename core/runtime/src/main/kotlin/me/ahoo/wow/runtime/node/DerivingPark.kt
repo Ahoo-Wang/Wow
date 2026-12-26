@@ -41,6 +41,7 @@ import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.ledger.Parking
 import me.ahoo.wow.spi.ledger.ReceiptMark
+import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.redacted
 import me.ahoo.wow.spi.subscription.Member
@@ -66,7 +67,8 @@ import kotlin.time.Duration.Companion.seconds
  * for the earlier parking cleared. A retry of the aggregate running on another node, whose hand-over or repark names
  * the parking it ran from by its token, then leaves it parked (#8834); on this node the park waits for that retry to
  * end first. A copy of a rejection it answered, read again where the entry says one was answered or before it
- * ([ReceiptMark]), changes nothing. An entry that can only be skipped is left as it is: no retry of it runs.
+ * ([ReceiptMark]), changes nothing. An entry that can only be skipped is left as it is: no retry of it runs. So is one
+ * that says an operator skipped the execution, whichever of its commands is rejected later: it is not handled again.
  *
  * Returns false when the deriving subscription cannot be parked here (its handler is gone, its filter no longer covers
  * the source aggregate, or its source is not one of [context]'s logs), leaving the receipt to park under
@@ -83,8 +85,16 @@ internal class DerivingPark(
     /** How often the ledger is asked before the receipt's handling fails ([asked]). */
     private val asking: RetryPolicy = ASKING,
 ) {
-    /** The live log saga [subscription] whose execution derived a command, in the [partition] of its source aggregate. */
-    private class Deriving(val runtime: SubscriptionRuntime, val subscription: SubscriptionId, val partition: Int)
+    /**
+     * The live log saga [subscription] whose execution derived a command, in the [partition] of its source aggregate,
+     * which it reads from [log].
+     */
+    private class Deriving(
+        val runtime: SubscriptionRuntime,
+        val subscription: SubscriptionId,
+        val partition: Int,
+        val log: EventLog,
+    )
 
     /** The saga subscription of [context]'s own logs that made [execution], null when none does here any more. */
     private fun derivingOf(execution: ExecutionId): Deriving? {
@@ -98,6 +108,7 @@ internal class DerivingPark(
             runtime,
             SubscriptionId(context.context, name),
             Partitioner.partitionOf(execution.ref, group.log.partitions),
+            group.log,
         )
     }
 
@@ -147,14 +158,34 @@ internal class DerivingPark(
                     tell(deriving.runtime, stored, after, spent)
                 }
             }
-            // This very receipt parked it: the worker may not have been told before its handling was cut short.
-            is Parking.Refused -> {
-                val held = outcome.held
-                if (mark != null && held.parked && held.awaited?.receipt == mark) holdBack(deriving, held.ref)
-            }
+            is Parking.Refused -> leftAsItIs(deriving, rejected, outcome.held, mark)
             Parking.Absent -> error("ParkedAggregates.takeOverRejection never returns Parking.Absent.")
         }
         return true
+    }
+
+    /** The ledger's entry [held] did not change for [rejected], read at [mark]: a copy of one answered, or skipped. */
+    private suspend fun leftAsItIs(
+        deriving: Deriving,
+        rejected: CommandReceipt.Rejected<*>,
+        held: ParkedAggregate,
+        mark: ReceiptMark?,
+    ) {
+        val answered = held.awaited?.receipt
+        if (mark != null && answered?.covers(mark) == true) {
+            // This very receipt parked it: the worker may not have been told before its handling was cut short.
+            if (held.parked && answered == mark) holdBack(deriving, held.ref)
+            return
+        }
+        // A parking that can only be skipped is left as it is for that: an operator sees it.
+        if (held.parked && held.skipOnly) return
+        val version = rejected.executionId.version
+        if (held.skipped?.let { version >= it.from } == true) {
+            logger.warn {
+                "Subscription ${held.subscription} does not park ${held.ref} from version $version after a rejection " +
+                    "from ${rejected.ref}: an operator skipped that version, which is not handled again."
+            }
+        }
     }
 
     /**
@@ -184,7 +215,10 @@ internal class DerivingPark(
                     recoverable = Recoverable.UNKNOWN,
                     parkingId = id,
                 )
-                entries.takeOverRejection(entry, mark)
+                // Read only where the ledger skipped something of the aggregate from that version or before it.
+                entries.takeOverRejection(entry, mark) {
+                    deriving.log.positionOf(execution.ref, execution.version)?.sequence
+                }
             }
         }
         val after = (outcome as? Parking.Changed)?.after ?: return outcome

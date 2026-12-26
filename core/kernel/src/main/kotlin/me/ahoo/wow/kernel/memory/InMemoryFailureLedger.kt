@@ -78,11 +78,17 @@ class InMemoryFailureLedger : FailureLedger {
         return true
     }
 
-    override suspend fun hold(subscription: SubscriptionId, ref: AggregateRef): Boolean = lock.withLock {
-        val parked = subscriptions[subscription] ?: return@withLock false
-        val existing = parked[ref]?.takeIf { it.parked } ?: return@withLock false
-        parked[ref] = existing.copyWith(revision = existing.revision + 1)
-        true
+    override suspend fun hold(subscription: SubscriptionId, ref: AggregateRef, through: Long): Boolean {
+        require(through >= 0) { "A partition's sequence is never negative: $through." }
+        return lock.withLock {
+            val parked = subscriptions[subscription] ?: return false
+            val existing = parked[ref]?.takeIf { it.parked } ?: return false
+            parked[ref] = existing.copyWith(
+                revision = existing.revision + 1,
+                heldThrough = maxOf(existing.heldThrough ?: through, through),
+            )
+            true
+        }
     }
 
     override suspend fun list(

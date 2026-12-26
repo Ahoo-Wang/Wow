@@ -173,6 +173,7 @@ revision bigint NOT NULL DEFAULT 0,
             skipped_from bigint,
             skipped_through bigint,
             awaited text,
+            held_through bigint,
             CONSTRAINT "wow_failure_ledger__pkey" PRIMARY KEY (service, subscription_context, subscription, context, aggregate, tenant_id, aggregate_id)
         );
 

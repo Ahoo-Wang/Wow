@@ -25,7 +25,8 @@ import org.bson.conversions.Bson
 /**
  * How a document of the failure ledger holds whether its entry parks the aggregate, and what it keeps besides, or once
  * the parking ended ([ParkedAggregate.parked]): [PARKED] in every document, [SKIPPED] and [AWAITED] only in one that
- * skipped or awaits something. Both are written whole; a member this version does not know is passed over.
+ * skipped or awaits something, [HELD_THROUGH] only in one told of an entry its parking holds back. The two in the middle
+ * are written whole; a member this version does not know is passed over.
  */
 internal object MongoLedgerRemains {
     /** Whether the entry parks its aggregate, a boolean every document has. */
@@ -47,14 +48,21 @@ internal object MongoLedgerRemains {
     private const val POSITION = "position"
     private const val INCARNATION = "incarnation"
 
+    /** The last sequence held back behind the parking, a long. */
+    const val HELD_THROUGH = "held_through"
+
     /** The entries that park their aggregate: what a listing, a count and a hold see. */
     val IS_PARKED: Bson = Filters.eq(PARKED, true)
+
+    /** Raises [HELD_THROUGH] to [through], or sets it where the document has none; a higher one stays. */
+    fun heldThrough(through: Long): Bson = Updates.max(HELD_THROUGH, through)
 
     /** Adds to [fields], a document to insert, what [entry] holds besides its parking. */
     fun appendTo(fields: Document, entry: ParkedAggregate) {
         fields.append(PARKED, entry.parked)
         entry.skipped?.let { fields.append(SKIPPED, documentOf(it)) }
         entry.awaited?.let { fields.append(AWAITED, documentOf(it)) }
+        entry.heldThrough?.let { fields.append(HELD_THROUGH, it) }
     }
 
     /** What an update from [before] to [after] changes of it. */
@@ -62,6 +70,7 @@ internal object MongoLedgerRemains {
         if (before.parked != after.parked) add(Updates.set(PARKED, after.parked))
         if (before.skipped != after.skipped) add(setOrUnset(SKIPPED, after.skipped?.let { documentOf(it) }))
         if (before.awaited != after.awaited) add(setOrUnset(AWAITED, after.awaited?.let { documentOf(it) }))
+        if (before.heldThrough != after.heldThrough) add(setOrUnset(HELD_THROUGH, after.heldThrough))
     }
 
     fun skippedOf(document: Document): SkippedRange? = document.get(SKIPPED, Document::class.java)?.let {
@@ -78,7 +87,7 @@ internal object MongoLedgerRemains {
         )
     }
 
-    private fun setOrUnset(field: String, value: Document?): Bson =
+    private fun setOrUnset(field: String, value: Any?): Bson =
         if (value == null) Updates.unset(field) else Updates.set(field, value)
 
     private fun documentOf(skipped: SkippedRange): Document =

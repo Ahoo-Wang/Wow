@@ -693,6 +693,9 @@
             },
             "incarnation" : "topic-1"
           }
+        },
+        "held_through" : {
+          "$numberLong" : "130"
         }
       }
     }

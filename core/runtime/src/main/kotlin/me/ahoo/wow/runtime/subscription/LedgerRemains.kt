@@ -13,9 +13,19 @@
 
 package me.ahoo.wow.runtime.subscription
 
+import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
 import me.ahoo.wow.spi.ledger.tokenInPartitionAsRead
+
+/**
+ * Whether the receipt of a command it sent to another context may park an aggregate of this subscription, which reads
+ * [source], again: it is a saga of the context's log ([me.ahoo.wow.runtime.node.DerivingPark]). Long after the
+ * checkpoint passed them, a rejection then parks the aggregate below entries an operator skipped, so the ledger keeps
+ * what was skipped as long as one may come ([ParkWrites.AWAIT_TTL_MS]).
+ */
+internal fun Subscription.parkedByReceipts(source: EntrySource): Boolean =
+    kind == FunctionKind.SAGA && source.topic == null
 
 /**
  * Takes off what [entry], which parks nothing ([ParkedAggregate.parked]), keeps past its use, and the entry with it
@@ -23,7 +33,9 @@ import me.ahoo.wow.spi.ledger.tokenInPartitionAsRead
  *
  * - what an operator skipped, once no restart reads it again: the checkpoint [worker], which reads the entry's
  *   partition, has *stored* is at its end or past it. The watermark would not do: a crash before it is stored reads the
- *   source from the stored one. It is left as it is while no worker reads the partition here, and while the worker
+ *   source from the stored one. Nor before the entry's time ended by [now], when it has one: a receipt may park the
+ *   aggregate below it until then ([parkedByReceipts]), and a retry from there reads it again, wherever the checkpoint
+ *   is. It is left as it is while no worker reads the partition here, and while the worker
  *   still holds the aggregate back by a parking the ledger does not hold ([WorkerParkCoordinator.settleSkipped]). What
  *   was skipped of another incarnation of the topic names no entry of this one;
  * - the receipts awaited, once their time ended by [now].
@@ -31,8 +43,10 @@ import me.ahoo.wow.spi.ledger.tokenInPartitionAsRead
  * Only as read: one an operator, a park or another owner changed since stays as they left it.
  */
 internal suspend fun ParkedAggregates.collectRemains(entry: ParkedAggregate, worker: SubscriptionWorker?, now: Long) {
-    val skippedEnds = entry.skipped == null || worker?.readsNoMoreOf(entry) == true
-    val awaitedEnds = entry.awaited == null || entry.nextAttemptAt?.let { it <= now } == true
+    val until = entry.nextAttemptAt
+    val skippedEnds = entry.skipped == null ||
+        ((until == null || until <= now) && worker?.readsNoMoreOf(entry) == true)
+    val awaitedEnds = entry.awaited == null || (until != null && until <= now)
     val asRead = entry.tokenInPartitionAsRead
     when {
         skippedEnds && awaitedEnds -> collect(asRead)

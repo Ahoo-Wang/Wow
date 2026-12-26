@@ -48,6 +48,7 @@ internal class PostgresFailureLedgerTables(val name: String) {
             skipped_from bigint,
             skipped_through bigint,
             awaited text,
+            held_through bigint,
             CONSTRAINT "$primaryKey" PRIMARY KEY ($KEY)
         )
     """.trimIndent()
@@ -67,11 +68,11 @@ internal class PostgresFailureLedgerTables(val name: String) {
 
     /**
      * Inserts a new entry if absent: key (7), place (8), retry state (8), revision (1), and what it holds besides its
-     * parking (4).
+     * parking (5).
      */
     val insert = """
         INSERT INTO $table ($KEY, $PLACE, $RETRY_STATE, revision, $REMAINS)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT ($KEY) DO NOTHING
     """.trimIndent()
 
@@ -82,8 +83,12 @@ internal class PostgresFailureLedgerTables(val name: String) {
     fun update(assignments: List<String>): String =
         "UPDATE $table SET ${assignments.joinToString(", ")} WHERE $MATCH AND $GUARD"
 
-    /** Says that an entry is held back behind whichever parking is there: bumps revision alone (HOT-eligible). */
-    val hold = "UPDATE $table SET revision = revision + 1 WHERE $MATCH AND parked"
+    /**
+     * Says that entries are held back, the last at a sequence, behind whichever parking is there: bumps the revision and
+     * raises `held_through`, neither in an index (HOT-eligible). The sequence, then the key (7).
+     */
+    val hold = "UPDATE $table SET revision = revision + 1, " +
+        "held_through = GREATEST(COALESCE(held_through, -1), ?) WHERE $MATCH AND parked"
 
     /** An entry by its key, whether or not it parks its aggregate. */
     val row = "SELECT * FROM $table WHERE $MATCH"
@@ -223,9 +228,10 @@ internal class PostgresFailureLedgerTables(val name: String) {
 
         /**
          * Whether the entry parks its aggregate, the first ordinal and the last sequence of what was skipped (both null
-         * when nothing was), and what is awaited, a JSON object ([PostgresAwaitedReceipts]) no statement looks into.
+         * when nothing was), what is awaited, a JSON object ([PostgresAwaitedReceipts]) no statement looks into, and the
+         * last sequence held back behind its parking (null when it was told of none).
          */
-        private const val REMAINS = "parked, skipped_from, skipped_through, awaited"
+        private const val REMAINS = "parked, skipped_from, skipped_through, awaited, held_through"
 
         private val IDENTIFIER = Regex("[a-z_][a-z0-9_]{0,62}")
         private const val ORDER = "context, aggregate, tenant_id, aggregate_id"

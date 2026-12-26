@@ -101,7 +101,7 @@ internal class SubscriptionWorker(
     internal val source: EntrySource,
     internal val ledger: FailureLedger,
     internal val options: SubscriptionOptions,
-    private val clock: Clock,
+    internal val clock: Clock,
     internal val lanes: CoroutineScope,
     private val signals: SignalSender,
     checkpoint: Long,

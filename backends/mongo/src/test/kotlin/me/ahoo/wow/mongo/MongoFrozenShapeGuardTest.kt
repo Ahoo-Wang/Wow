@@ -690,6 +690,7 @@ class MongoFrozenShapeGuardTest {
             commands = linkedSetOf("cmd-2", "cmd-1"),
             receipt = ReceiptMark(partition = 4, position = 41, incarnation = "topic-1"),
         ),
+        heldThrough = 130,
     )
 
     private fun assertGolden(actual: String, file: Path) {

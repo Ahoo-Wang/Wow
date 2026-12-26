@@ -423,7 +423,7 @@ class ParkedRetryRunTest {
                 after += handled.versionsOf("x")
                 if (after.size == 1) {
                     meanwhile()
-                    inner.hold(ID, ref)
+                    inner.hold(ID, ref, through = 3L)
                 }
             },
         )
@@ -457,8 +457,7 @@ class ParkedRetryRunTest {
                 val counts = before != null && after != null && after.retries == before.retries + 1
                 if (counts && counted.compareAndSet(false, true)) {
                     // The retry has read x2 and x3 by now. Another worker of the partition holds x4 back.
-                    appender.append("x")
-                    inner.hold(ID, cart("x")).assert().isTrue()
+                    inner.hold(ID, cart("x"), appender.append("x")).assert().isTrue()
                 }
                 return inner.replace(before, after)
             }

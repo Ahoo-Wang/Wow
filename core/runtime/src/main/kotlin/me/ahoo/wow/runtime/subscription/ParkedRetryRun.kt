@@ -16,7 +16,6 @@ package me.ahoo.wow.runtime.subscription
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.api.aggregate.AggregateRef
-import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.runtime.subscription.AggregateLanes.Lane
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
@@ -215,9 +214,7 @@ internal class ParkedRetryRun(
          * A parking that is not this retry's any more is left as it is, [revision] too: [resolved] finds it.
          */
         private fun awaitsOf(entry: SourcedEntry): (suspend (Set<String>) -> Unit)? {
-            val awaits = subscription.kind == FunctionKind.SAGA && source.topic == null &&
-                source.ordinalOf(entry) == startOrdinal
-            if (!awaits) return null
+            if (!subscription.parkedByReceipts(source) || source.ordinalOf(entry) != startOrdinal) return null
             val automatic = item.leasedUntil != null && !item.replay
             return { commands ->
                 writes.awaitCommands(named(), entry.stream.version, retries, automatic, commands)?.let(::advanceTo)
@@ -253,7 +250,7 @@ internal class ParkedRetryRun(
          * handles once it is gone, so the retry reads on and tries again.
          */
         suspend fun resolved(): Boolean {
-            val left = writes.resolve(named(), revision) { removed = it }
+            val left = writes.resolve(named(), revision, subscription.parkedByReceipts(source)) { removed = it }
             if (left != null && left.partition == parked.partition && left.parkingId == parked.parkingId) {
                 revision = left.revision
                 return false
@@ -371,7 +368,10 @@ internal class ParkedRetryRun(
             named = null
             item.replay = true
         }
-        while (current == null) current = writes.putBack(from) ?: ledger.parked(subscription.id, ref)
+        while (current == null) {
+            val held = synchronized(lock) { parking.heldThrough(ref) }
+            current = writes.putBack(from, held) ?: ledger.parked(subscription.id, ref)
+        }
         if (named != null && current.parkingId != named) {
             restoreParked(ref, item, current.inPartitionOf(item.parked))
             item.result.complete(RetryOutcome.STALE)

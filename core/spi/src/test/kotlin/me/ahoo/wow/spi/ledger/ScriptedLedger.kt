@@ -47,10 +47,11 @@ internal class ScriptedLedger(
         }
     }
 
-    override suspend fun hold(subscription: SubscriptionId, ref: AggregateRef): Boolean {
+    override suspend fun hold(subscription: SubscriptionId, ref: AggregateRef, through: Long): Boolean {
         holds++
         val current = stored?.takeIf { it.parked } ?: return false
-        stored = current.copyWith(revision = current.revision + 1)
+        val held = maxOf(current.heldThrough ?: through, through)
+        stored = current.copyWith(revision = current.revision + 1, heldThrough = held)
         return true
     }
 

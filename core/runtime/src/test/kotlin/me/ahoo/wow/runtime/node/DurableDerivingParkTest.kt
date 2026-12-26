@@ -13,261 +13,38 @@
 
 package me.ahoo.wow.runtime.node
 
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateRef
-import me.ahoo.wow.api.client.CommandRequest
-import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
-import me.ahoo.wow.api.result.ErrorInfo
-import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.api.subscribe.CommandReceipt
-import me.ahoo.wow.api.subscribe.ExecutionId
-import me.ahoo.wow.kernel.ProcessorBinding
-import me.ahoo.wow.kernel.RejectionBinding
-import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.runtime.LoggedEvents
-import me.ahoo.wow.runtime.binding.SubscriptionBindings
-import me.ahoo.wow.runtime.cluster.CommandWire
-import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
 import me.ahoo.wow.runtime.command.AVAILABLE
-import me.ahoo.wow.runtime.command.CommandIntakeFixtures
-import me.ahoo.wow.runtime.command.CommandMessages
 import me.ahoo.wow.runtime.command.ConfirmOrder
 import me.ahoo.wow.runtime.command.INSUFFICIENT
-import me.ahoo.wow.runtime.command.ITEM
-import me.ahoo.wow.runtime.command.ORDER
-import me.ahoo.wow.runtime.command.OrderConfirmed
-import me.ahoo.wow.runtime.command.OrderPlaced
-import me.ahoo.wow.runtime.command.OrderState
-import me.ahoo.wow.runtime.command.PREFIX
 import me.ahoo.wow.runtime.command.Receipts
-import me.ahoo.wow.runtime.command.Reserve
 import me.ahoo.wow.runtime.command.SALES
-import me.ahoo.wow.runtime.command.SALES_SERVICE
-import me.ahoo.wow.runtime.command.STOCK
-import me.ahoo.wow.runtime.command.TENANT
-import me.ahoo.wow.runtime.command.UnhandledReceiptRejectionException
 import me.ahoo.wow.runtime.command.committingOrderSaga
-import me.ahoo.wow.runtime.command.orderModel
-import me.ahoo.wow.runtime.command.peer
-import me.ahoo.wow.runtime.command.receiptsRead
-import me.ahoo.wow.runtime.command.salesManifest
-import me.ahoo.wow.runtime.command.stockManifest
-import me.ahoo.wow.runtime.contract.ContractDirectory
 import me.ahoo.wow.runtime.subscription.ParkedNotice
-import me.ahoo.wow.runtime.subscription.ParkedNotifier
-import me.ahoo.wow.runtime.subscription.ParkedRetryOptions
 import me.ahoo.wow.runtime.subscription.RetryOutcome
-import me.ahoo.wow.runtime.subscription.RuntimeFailures
-import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.runtime.subscription.eventually
-import me.ahoo.wow.runtime.subscription.testOptions
-import me.ahoo.wow.runtime.timer.TestClock
-import me.ahoo.wow.spi.ledger.DueCursor
-import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAggregates
-import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.ledger.ReceiptMark
 import me.ahoo.wow.spi.log.Partitioner
-import me.ahoo.wow.spi.subscription.SubscriptionId
-import me.ahoo.wow.spi.transport.EnvelopeCodec
-import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.atomic.AtomicInteger
-import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
-import kotlin.time.Duration.Companion.seconds
 
 /**
  * What a parked retry of a cross-context command waits for is in the failure ledger, not in a node: its retries, the
  * commands without a receipt and the last rejection answered survive a restart, a hand-off and an answer the ledger
  * lost ([DerivingPark], [me.ahoo.wow.runtime.subscription.ParkedRetryRun], [Receipts]).
- *
- * Stock rejects the order's reservation, which parks the order under the saga that derived it. Its retries are due by
- * a clock only the test moves, and stock decides the reservation sent again once the test opens its gate.
  */
-class DurableDerivingParkTest : CommandIntakeFixtures() {
-    private val clock = TestClock(System.currentTimeMillis())
-    private val ledger = WatchedLedger(salesBackends.backends(SALES).ledger)
-    private val notices = CopyOnWriteArrayList<ParkedNotice>()
-    private val order: AggregateRef = ORDER.ref(TENANT, "o-1")
-
-    /** The versions of the order the saga handled, each as often as its handler ran. */
-    private val handled = CopyOnWriteArrayList<Int>()
-
-    /** The rejection the saga's `@OnRejected` handler accepts, when it has one. */
-    @Volatile
-    private var accepted = FrameworkCodes.AGGREGATE_NOT_FOUND
-
-    @AfterEach
-    fun openGates() {
-        stock.gates.values.forEach { it.complete(Unit) }
-    }
-
-    /** The order saga: it reserves the order's item as it is placed, and another one as it is confirmed. */
-    private fun reservingSaga(takesRejections: Boolean = false): ProcessorBinding<*> {
-        val onRejected = RejectionBinding.of("OrderSaga", "onReserveRejected", Reserve::class.java) { rejected, _ ->
-            rejected.accept(accepted)
-            emptyList()
-        }
-        return ProcessorBinding.saga(
-            "OrderSaga",
-            "onOrderPlaced",
-            OrderState::class.java,
-            rejections = if (takesRejections) listOf(onRejected) else emptyList(),
-            derives = listOf(Reserve::class.java),
-        ) { event, _ ->
-            handled += event.version
-            event.events.mapNotNull { body ->
-                when (body) {
-                    is OrderPlaced -> CommandRequest.to(ITEM.ref(TENANT, event.ref.id), Reserve(body.quantity))
-                    is OrderConfirmed -> CommandRequest.to(ITEM.ref(TENANT, CONFIRMED_ITEM), Reserve(1))
-                    else -> null
-                }
-            }
-        }
-    }
-
-    private fun optionsOf(maxRetries: Int, scanInterval: Duration): ParkedRetryOptions = ParkedRetryOptions(
-        ParkedRetrySpec(maxRetries = maxRetries, initialBackoff = 1.seconds, claimTtl = 1.seconds),
-        scanInterval = scanInterval,
-    )
-
-    /** A sales node over the shared stores, which a second one named otherwise takes over from once it is stopped. */
-    private suspend fun startedSales(
-        name: String = "sales-1",
-        saga: ProcessorBinding<*> = reservingSaga(),
-        maxRetries: Int = 3,
-    ): ServiceNode {
-        val subscription = testOptions(stopTimeout = 100.milliseconds)
-            .copyWith(parked = optionsOf(maxRetries, scanInterval = 10.milliseconds))
-        val node = ServiceNode(
-            SALES_SERVICE,
-            name,
-            "$name.internal:9090",
-            listOf(orderModel(cancelled)),
-            salesManifest(),
-            BackendFactory { context -> salesBackends.backends(context).copyWith(ledger = ledger) },
-            channel,
-            options = fastNodeOptions().copyWith(subscription = subscription),
-            subscriptions = SubscriptionBindings(mapOf(SALES to listOf(saga))),
-            contracts = ContractDirectory(salesManifest(), listOf(peer(stockManifest()))),
-            topics = SourceTopics(topics, PREFIX, topics),
-            clock = clock,
-            parkedNotifier = ParkedNotifier { notices += it },
-        )
-        nodes += node
-        channel.bind(node.address, node.forwardHandler)
-        node.start()
-        return node
-    }
-
-    /**
-     * How another sales node parks a rejection it reads while the first one runs: it has the ledger in common with it,
-     * and nothing else. Started before anything is parked, it reads none of the entries itself.
-     */
-    private suspend fun parkElsewhere(): DerivingPark {
-        val own = InMemoryBackends(PARTITIONS)
-        val options = optionsOf(maxRetries = 3, scanInterval = 1.hours)
-        val node = ServiceNode(
-            SALES_SERVICE,
-            "sales-elsewhere",
-            "sales-elsewhere.internal:9090",
-            listOf(orderModel()),
-            salesManifest(),
-            BackendFactory { context -> own.backends(context).copyWith(ledger = ledger) },
-            LoopbackClusterChannel(),
-            options = fastNodeOptions().copyWith(subscription = testOptions().copyWith(parked = options)),
-            subscriptions = SubscriptionBindings(mapOf(SALES to listOf(reservingSaga()))),
-            contracts = ContractDirectory(salesManifest(), listOf(peer(stockManifest()))),
-            topics = SourceTopics(InMemoryTopics(2), PREFIX, InMemoryTopics(2)),
-            clock = clock,
-        )
-        nodes += node
-        node.start()
-        return DerivingPark(
-            node.context(SALES),
-            options,
-            RuntimeFailures.DEFAULT,
-            clock,
-            ParkedNotifier { notices += it },
-        )
-    }
-
-    private suspend fun DerivingPark.parkRejectionOf(commandId: String, mark: ReceiptMark): Boolean {
-        val rejected = CommandReceipt.Rejected<Any>(
-            commandId = commandId,
-            commandType = "stock.item.Reserve",
-            ref = ITEM.ref(TENANT, order.id),
-            error = ErrorInfo(INSUFFICIENT, "Only $AVAILABLE left."),
-            causation = Causation("root", "${order.id}@1"),
-            executionId = ExecutionId(SALES, SAGA.name, order, 1),
-        )
-        return park(rejected, UnhandledReceiptRejectionException(SALES, rejected), mark)
-    }
-
-    private fun ServiceNode.sagas(): SubscriptionRuntime =
-        context(SALES).logGroups.first { order.type in it.types }.subscriptions
-
-    /** What the ledger holds of the order, parked or not. */
-    private suspend fun row(): ParkedAggregate? = ledger.inner.row(SAGA, order)
-
-    private fun kinds(): List<ParkedNotice.Kind> = notices.map { it.kind }
-
-    /** Places the order, which stock rejects; returns its parking, once the node's scan has seen it. */
-    private suspend fun ServiceNode.parkedOrder(): ParkedAggregate {
-        place(order.id, AVAILABLE + 1)
-        eventually { row()?.nextAttemptAt != null }
-        return checkNotNull(row())
-    }
-
-    /** Has stock decide no reservation of the order any more until the gate opens. */
-    private fun closeGate(): CompletableDeferred<Unit> =
-        CompletableDeferred<Unit>().also { stock.gates[order.id] = it }
-
-    /** Runs the retry due next to its end, while stock's gate is closed; returns what remains of the parking. */
-    private suspend fun handedOver(): ParkedAggregate {
-        clock.advance(1.minutes)
-        eventually { row()?.parked == false }
-        return checkNotNull(row())
-    }
-
-    /** The commands sent for [item], in order. */
-    private fun sent(item: String = order.id): List<CommandWire> = topics.messages(COMMANDS)
-        .map { CommandMessages.commandOf(EnvelopeCodec.decode(it.value)) }
-        .filter { it.ref.id == item }
-
-    /** Whether each command sent for [item] asked for the receipt of its commit. */
-    private fun askedForCommit(item: String = order.id): List<Boolean> = sent(item).map { it.replyTo!!.committed }
-
-    private suspend fun committedOf(item: String): Int =
-        stockBackends.backends(STOCK).log.read(ITEM.ref(TENANT, item)).toList().size
-
-    /** Waits until every receipt sent by now is handled. */
-    private suspend fun receiptsHandled() =
-        receiptsRead(topics, RECEIPTS, salesBackends.backends(SALES).checkpoints, SALES_SERVICE, SALES)
-
-    /** Waits until [write] has landed [times] times: a row read before says less than what the ledger was told. */
-    private suspend fun landed(write: LedgerWrite, times: Int = 1) =
-        eventually { ledger.landed.count { it == write } == times }
-
-    /** Waits until whole scans, begun from now on, have acted on what is due. */
-    private suspend fun scanned() {
-        val before = ledger.scans.get()
-        eventually { ledger.scans.get() >= before + 3 }
-    }
-
+internal class DurableDerivingParkTest : DurableDerivingParkFixtures() {
     @Test
     fun `(1) a first attempt should write nothing to the ledger and ask for no commit receipt`(): Unit = runBlocking {
         stockNode().start()
@@ -472,7 +249,7 @@ class DurableDerivingParkTest : CommandIntakeFixtures() {
         sales.parked.get(SAGA, order).assert().isNull()
         sales.parked.list(SAGA).entries.assert().isEmpty()
         ledger.count(SAGA, 10).assert().isEqualTo(0)
-        ledger.hold(SAGA, order).assert().isFalse()
+        ledger.hold(SAGA, order, through = 9L).assert().isFalse()
         row().assert().isEqualTo(remains)
     }
 
@@ -626,105 +403,5 @@ class DurableDerivingParkTest : CommandIntakeFixtures() {
             LedgerWrite.HAND_OVER,
             LedgerWrite.SETTLE,
         )
-    }
-}
-
-/** The item the order saga reserves as the order is confirmed. */
-private const val CONFIRMED_ITEM = "o-1-confirmed"
-private val SAGA = SubscriptionId(SALES, "OrderSaga.onOrderPlaced")
-
-/** What a write of the failure ledger does, as far as the tests above tell them apart. */
-private enum class LedgerWrite {
-    /** Parks an aggregate the ledger holds nothing of. */
-    PARK,
-
-    /** Has a parking await the commands its retry is about to send. */
-    AWAIT,
-
-    /** Ends a parking, leaving what it awaits, or nothing. */
-    HAND_OVER,
-
-    /** Awaits a command no more, taking the entry off when nothing else remains. */
-    SETTLE,
-
-    /** Parks the aggregate anew, in place of the entry there. */
-    TAKE_OVER,
-
-    /** Leases, counts or schedules a retry. */
-    OTHER,
-    ;
-
-    companion object {
-        fun of(before: ParkedAggregate?, after: ParkedAggregate?): LedgerWrite {
-            val awaited = before?.awaited?.commands.orEmpty().size
-            val awaits = after?.awaited?.commands.orEmpty().size
-            return when {
-                before == null -> PARK
-                after != null && after.parked && after.parkingId != before.parkingId -> TAKE_OVER
-                before.parked && after?.parked != true -> HAND_OVER
-                awaits > awaited -> AWAIT
-                awaits < awaited -> SETTLE
-                else -> OTHER
-            }
-        }
-    }
-}
-
-/** A write of the ledger held up before it is made: [awaitReached] once it is about to be, until [release]. */
-private class HeldWrite {
-    private val reached = CompletableDeferred<Unit>()
-    private val released = CompletableDeferred<Unit>()
-
-    suspend fun awaitReached() = withTimeout(10.seconds) { reached.await() }
-
-    fun release() {
-        released.complete(Unit)
-    }
-
-    suspend fun holdUp() {
-        reached.complete(Unit)
-        released.await()
-    }
-}
-
-/** [inner], whose writes a test sees land, holds up before they are made, or loses the answers of. */
-private class WatchedLedger(val inner: FailureLedger) : FailureLedger by inner {
-    /** The writes that landed, in order, but for [LedgerWrite.OTHER]. */
-    val landed = CopyOnWriteArrayList<LedgerWrite>()
-
-    /** How often the saga's due entries were read, once a scan or more. */
-    val scans = AtomicInteger()
-
-    /** The writes whose next one to land throws, its answer lost. */
-    val answersToLose: MutableSet<LedgerWrite> = ConcurrentHashMap.newKeySet()
-    private val held = ConcurrentHashMap<LedgerWrite, HeldWrite>()
-
-    fun loseAnswersOf(vararg writes: LedgerWrite) {
-        answersToLose.addAll(writes)
-    }
-
-    /** Holds up the next [write]. */
-    fun holdUp(write: LedgerWrite): HeldWrite = HeldWrite().also { held[write] = it }
-
-    override suspend fun replace(before: ParkedAggregate?, after: ParkedAggregate?): Boolean {
-        val write = LedgerWrite.of(before, after)
-        held.remove(write)?.holdUp()
-        val done = inner.replace(before, after)
-        if (done && write != LedgerWrite.OTHER) {
-            val lost = answersToLose.remove(write)
-            landed += write
-            if (lost) error("The connection broke before the answer.")
-        }
-        return done
-    }
-
-    override suspend fun due(
-        subscription: SubscriptionId,
-        partitions: Collection<Int>,
-        now: Long,
-        after: DueCursor?,
-        limit: Int,
-    ): List<ParkedAggregate> = inner.due(subscription, partitions, now, after, limit).also {
-        if (subscription == SAGA) scans.incrementAndGet()
     }
 }

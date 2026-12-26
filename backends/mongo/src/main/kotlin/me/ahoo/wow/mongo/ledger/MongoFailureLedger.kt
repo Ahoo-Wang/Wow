@@ -64,9 +64,9 @@ import kotlin.time.Duration.Companion.milliseconds
  * (under `ddl: none` the first insert makes sure of the key, [MongoUniqueKeys]), deletes under the two-field guard
  * `(parking_id, revision)`, or updates only the fields that changed between `before` and `after` under that same guard
  * (never touching `retry_spec` when unchanged, and updating known sub-fields in place when both specs are non-null so
- * unrecognized sub-fields written by a later minor survive); [hold] increments `revision` alone in one `updateOne`. No
- * collation is set: MongoDB then compares strings by their UTF-8 bytes, which is code point order, so [list] pages in
- * the order the contract asks for.
+ * unrecognized sub-fields written by a later minor survive); [hold] increments `revision` and raises `held_through` in
+ * one `updateOne`. No collation is set: MongoDB then compares strings by their UTF-8 bytes, which is code point order,
+ * so [list] pages in the order the contract asks for.
  *
  * Besides the key index, [TENANT_INDEX] on (service, subscription, tenant, then the key) answers a tenant's [list] in
  * its order, and [DUE_INDEX] on (service, subscription, partition, next attempt, then the key) answers [due] in its
@@ -220,9 +220,13 @@ class MongoFailureLedger(
         }
     }
 
-    override suspend fun hold(subscription: SubscriptionId, ref: AggregateRef): Boolean = dispatcher.mongo {
-        val parking = Filters.and(keyFilter(subscription, ref), MongoLedgerRemains.IS_PARKED)
-        ledger.updateOne(parking, NEXT_REVISION).matchedCount == 1L
+    override suspend fun hold(subscription: SubscriptionId, ref: AggregateRef, through: Long): Boolean {
+        require(through >= 0) { "A partition's sequence is never negative: $through." }
+        val held = Updates.combine(Updates.inc(REVISION, 1L), MongoLedgerRemains.heldThrough(through))
+        return dispatcher.mongo {
+            val parking = Filters.and(keyFilter(subscription, ref), MongoLedgerRemains.IS_PARKED)
+            ledger.updateOne(parking, held).matchedCount == 1L
+        }
     }
 
     override suspend fun list(
@@ -374,6 +378,7 @@ class MongoFailureLedger(
             parked = document.getBoolean(MongoLedgerRemains.PARKED),
             skipped = MongoLedgerRemains.skippedOf(document),
             awaited = MongoLedgerRemains.awaitedOf(document),
+            heldThrough = document.getLong(MongoLedgerRemains.HELD_THROUGH),
         )
     }
 
@@ -404,7 +409,8 @@ class MongoFailureLedger(
          * name (`subscription_context`), in the key and both indexes; it holds its partition, its next attempt and its
          * revision; an applied spec's claim TTL is `claim_ttl_millis`, an operator's request to retry `RETRY`;
          * `skip_only` is whether the source no longer holds what the entry is parked from; `parked` is whether it holds
-         * its aggregate back, `skipped` and `awaited` what it keeps besides ([MongoLedgerRemains]).
+         * its aggregate back, `held_through` how far, `skipped` and `awaited` what it keeps besides
+         * ([MongoLedgerRemains]).
          */
         const val FORMAT = 1
         const val LEDGER_KEY = "ledger_key"
@@ -443,9 +449,6 @@ class MongoFailureLedger(
 
         /** The entry's revision ([ParkedAggregate.revision]), a long. */
         const val REVISION = "revision"
-
-        /** Gives the entry the next revision. */
-        val NEXT_REVISION: Bson = Updates.inc(REVISION, 1L)
 
         /** The due scan's sort order: partition ascending, next attempt ascending (null first), then aggregate order. */
         private val DUE_SORT: Bson = Sorts.ascending(

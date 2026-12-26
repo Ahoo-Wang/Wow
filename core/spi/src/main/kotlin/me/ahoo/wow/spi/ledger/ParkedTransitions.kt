@@ -21,8 +21,9 @@ import me.ahoo.wow.api.ledger.Recoverable
  * This entry at [entry]'s place (parking id, partition, from version, reason, failure time, position, topic
  * incarnation, skip-only), keeping this entry's retry state at the next revision and unscheduled; an operator's
  * request survives only when [entry]'s [ParkedAggregate.parkingId] matches this entry's (re-home or advance), clearing
- * it whenever a new parking id replaces the prior parking. What was skipped stays skipped while [entry] is in the same
- * partition and topic incarnation ([skippedAt]), and what is awaited stays awaited.
+ * it whenever a new parking id replaces the prior parking. What was skipped stays skipped, and what was held back stays
+ * held back, while [entry] is in the same partition and topic incarnation ([skippedAt], [heldAt]); what is awaited stays
+ * awaited.
  */
 @InternalWowApi
 fun ParkedAggregate.placedAs(entry: ParkedAggregate): ParkedAggregate {
@@ -41,6 +42,7 @@ fun ParkedAggregate.placedAs(entry: ParkedAggregate): ParkedAggregate {
         nextAttemptAt = null,
         revision = revision + 1,
         skipped = skippedAt(entry),
+        heldThrough = furthest(heldAt(entry), entry.heldThrough),
     )
 }
 
@@ -59,8 +61,9 @@ fun ParkedAggregate.asAdopted(): ParkedAggregate = copyWith(
 /**
  * This standing entry merged with an adopted [entry] at the next revision, or null when [entry] changes nothing on
  * this entry: the reference semantics of [ParkedAggregates.adopt] on conflict (#8961). What either skipped stays
- * skipped, and this entry's awaited receipts come before [entry]'s. An [entry] that parks nothing adds only those, and
- * one that parks its aggregate takes over an entry that does not ([takenOverWith]).
+ * skipped, what either held back stays held back, and this entry's awaited receipts come before [entry]'s. An [entry]
+ * that parks nothing adds only what it skipped and awaits, and one that parks its aggregate takes over an entry that
+ * does not ([takenOverWith]).
  */
 @InternalWowApi
 fun ParkedAggregate.adoptedWith(entry: ParkedAggregate): ParkedAggregate? = when {
@@ -169,6 +172,7 @@ private fun ParkedAggregate.adoptEarlier(entry: ParkedAggregate): ParkedAggregat
     return copyWith(
         skipped = entry.skipped?.mergedWith(skippedAt(entry)) ?: skippedAt(entry),
         awaited = awaited ?: entry.awaited,
+        heldThrough = furthest(heldAt(entry), entry.heldThrough),
         parkingId = entry.parkingId,
         partition = entry.partition,
         fromVersion = entry.fromVersion,

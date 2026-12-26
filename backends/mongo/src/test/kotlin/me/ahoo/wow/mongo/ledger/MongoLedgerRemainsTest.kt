@@ -92,4 +92,15 @@ class MongoLedgerRemainsTest {
             .contains("\$unset", "skipped", "awaited")
             .doesNotContain("\$set", "parked")
     }
+
+    @Test
+    fun `how far entries are held back is a field of its own, left out while the ledger was told of none`() {
+        inserted(entry.copyWith(heldThrough = 41)).getLong(MongoLedgerRemains.HELD_THROUGH).assert().isEqualTo(41L)
+        inserted(entry).containsKey(MongoLedgerRemains.HELD_THROUGH).assert().isFalse()
+
+        val held = entry.copyWith(heldThrough = 41)
+        updated(held, held.copyWith(reason = "again")).assert().isNull()
+        updated(entry, held)!!.assert().contains("\$set", """"held_through": 41""").doesNotContain("parked")
+        updated(held, entry)!!.assert().contains("\$unset", "held_through").doesNotContain("\$set")
+    }
 }

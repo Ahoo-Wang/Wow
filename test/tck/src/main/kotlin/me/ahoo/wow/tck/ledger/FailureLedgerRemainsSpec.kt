@@ -98,6 +98,8 @@ abstract class FailureLedgerRemainsSpec {
             entry().copyWith(skipped = RANGE),
             entry().copyWith(awaited = answered),
             entry().copyWith(skipped = RANGE, awaited = extremes, nextAttemptAt = EXPIRES),
+            entry().copyWith(heldThrough = 0L),
+            entry().copyWith(skipped = RANGE, awaited = answered, heldThrough = Long.MAX_VALUE),
         ).forEach { stored ->
             ledger.replace(null, stored).assert().isTrue()
             row().assert().isEqualTo(stored)
@@ -141,7 +143,7 @@ abstract class FailureLedgerRemainsSpec {
 
         remains.forEach {
             ledger.parked(subscription, it.ref).assert().isNull()
-            ledger.hold(subscription, it.ref).assert().isFalse()
+            ledger.hold(subscription, it.ref, through = 9L).assert().isFalse()
             ledger.row(subscription, it.ref).assert().isEqualTo(it)
         }
         ledger.list(subscription).assert().containsExactly(first, second)
@@ -212,6 +214,45 @@ abstract class FailureLedgerRemainsSpec {
     }
 
     @Test
+    fun `how far a parking holds back is what a skip discards, and ends with the parking`(): Unit = runBlocking {
+        entries.park(entry())
+        ledger.hold(subscription, ref, through = 12L).assert().isTrue()
+        // An earlier failure in the same partition takes the parking's place, and holds back what it did.
+        val earlier = entry(fromVersion = 1)
+        entries.park(earlier).afterOrNull!!.heldThrough.assert().isEqualTo(12L)
+        ledger.parked(subscription, ref)!!.heldThrough.assert().isEqualTo(12L)
+
+        val skipped = entries.skipTo(earlier.token) { read ->
+            SkippedRange.of(1, checkNotNull(read.heldThrough))
+        }.afterOrNull!!
+        skipped.skipped.assert().isEqualTo(SkippedRange.of(1, 12))
+        skipped.heldThrough.assert().isNull()
+        row().assert().isEqualTo(skipped)
+
+        entries.park(entry(fromVersion = 13)).afterOrNull!!.heldThrough.assert().isNull()
+        row()!!.heldThrough.assert().isNull()
+    }
+
+    @Test
+    fun `what was skipped is kept for its time, though the receipt awaited beside it came`(): Unit =
+        runBlocking {
+            val parked = entry()
+            entries.park(parked)
+            entries.awaitCommands(parked.token, 2, 1, true, setOf("c-1")).changed.assert().isTrue()
+            // What another execution awaits is kept with it.
+            val both = entries.skipTo(parked.token, expiresAt = EXPIRES) { RANGE }.afterOrNull!!
+            both.awaited!!.commands.assert().containsExactly("c-1")
+            val skipped = entries.settleCommand(subscription, ref, "c-1").afterOrNull!!
+            skipped.assert().isEqualTo(both.copyWith(awaited = null, revision = 3))
+            row().assert().isEqualTo(skipped)
+
+            due(EXPIRES - 1).assert().isEmpty()
+            due(EXPIRES).assert().containsExactly(skipped)
+            entries.collect(skipped.tokenAsRead).removedOrNull.assert().isEqualTo(skipped)
+            row().assert().isNull()
+        }
+
+    @Test
     fun `a retry hands over what it awaits, and the last receipt takes the entry off`(): Unit = runBlocking {
         val parked = entry()
         entries.park(parked)
@@ -220,7 +261,7 @@ abstract class FailureLedgerRemainsSpec {
         awaiting.awaited.assert().isEqualTo(PENDING)
         ledger.parked(subscription, ref).assert().isEqualTo(awaiting)
 
-        ledger.hold(subscription, ref).assert().isTrue()
+        ledger.hold(subscription, ref, through = 9L).assert().isTrue()
         entries.handOver(awaiting.tokenAsRead, EXPIRES).changed.assert().isFalse()
         val handedOver = entries.handOver(parked.token, EXPIRES).afterOrNull!!
         handedOver.assert().isEqualTo(awaiting.copyWith(parked = false, nextAttemptAt = EXPIRES, revision = 4))
@@ -289,7 +330,7 @@ abstract class FailureLedgerRemainsSpec {
             entries.park(parked)
             val (skipped, held) = coroutineScope {
                 val skip = async(Dispatchers.Default) { entries.skipTo(parked.tokenAsRead) { RANGE }.changed }
-                val hold = async(Dispatchers.Default) { ledger.hold(subscription, ref) }
+                val hold = async(Dispatchers.Default) { ledger.hold(subscription, ref, through = 9L) }
                 skip.await() to hold.await()
             }
             skipped.assert().isNotEqualTo(held)

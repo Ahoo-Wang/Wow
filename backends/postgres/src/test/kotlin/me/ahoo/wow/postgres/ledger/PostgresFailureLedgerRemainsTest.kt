@@ -58,22 +58,26 @@ class PostgresFailureLedgerRemainsTest {
     }
 
     @Test
-    fun `an insert binds the four columns after the revision`(): Unit = runBlocking {
-        val entry = base.copyWith(parked = false, skipped = SkippedRange.of(3, 9), awaited = pending)
+    fun `an insert binds the five columns after the revision`(): Unit = runBlocking {
+        val entry = base.copyWith(skipped = SkippedRange.of(3, 9), awaited = pending, heldThrough = 12L)
         captured { it.replace(null, entry) }.let { (sql, statement) ->
-            sql.assert().contains("revision, parked, skipped_from, skipped_through, awaited)")
+            sql.assert().contains("revision, parked, skipped_from, skipped_through, awaited, held_through)")
             sql.count { it == '?' }.assert().isEqualTo(INSERTED)
-            verify { statement.setLong(INSERTED - 4, entry.revision) }
-            verify { statement.setBoolean(INSERTED - 3, false) }
-            verify { statement.setLong(INSERTED - 2, 3L) }
-            verify { statement.setLong(INSERTED - 1, 9L) }
-            verify { statement.setString(INSERTED, PostgresAwaitedReceipts.textOf(pending)) }
+            verify { statement.setLong(INSERTED - 5, entry.revision) }
+            verify { statement.setBoolean(INSERTED - 4, true) }
+            verify { statement.setLong(INSERTED - 3, 3L) }
+            verify { statement.setLong(INSERTED - 2, 9L) }
+            verify { statement.setString(INSERTED - 1, PostgresAwaitedReceipts.textOf(pending)) }
+            verify { statement.setLong(INSERTED, 12L) }
+        }
+        captured { it.replace(null, base.copyWith(parked = false, awaited = pending)) }.let { (_, statement) ->
+            verify { statement.setBoolean(INSERTED - 4, false) }
+            verify { statement.setNull(INSERTED - 3, Types.BIGINT) }
+            verify { statement.setNull(INSERTED - 2, Types.BIGINT) }
+            verify { statement.setNull(INSERTED, Types.BIGINT) }
         }
         captured { it.replace(null, base) }.let { (_, statement) ->
-            verify { statement.setBoolean(INSERTED - 3, true) }
-            verify { statement.setNull(INSERTED - 2, Types.BIGINT) }
-            verify { statement.setNull(INSERTED - 1, Types.BIGINT) }
-            verify { statement.setString(INSERTED, null) }
+            verify { statement.setString(INSERTED - 1, null) }
         }
     }
 
@@ -104,6 +108,16 @@ class PostgresFailureLedgerRemainsTest {
             verify { statement.setNull(1, Types.BIGINT) }
             verify { statement.setNull(2, Types.BIGINT) }
             verify { statement.setString(3, null) }
+        }
+
+        val held = base.copyWith(heldThrough = 12L)
+        captured { it.replace(held, held.copyWith(heldThrough = 40L, revision = 5L)) }.let { (sql, statement) ->
+            sql.assert().contains("SET held_through = ?, revision = ? WHERE")
+            verify { statement.setLong(1, 40L) }
+        }
+        captured { it.replace(held, base.copyWith(revision = 5L)) }.let { (sql, statement) ->
+            sql.assert().contains("SET held_through = ?, revision = ? WHERE")
+            verify { statement.setNull(1, Types.BIGINT) }
         }
     }
 
@@ -137,8 +151,8 @@ class PostgresFailureLedgerRemainsTest {
     }
 
     private companion object {
-        /** The parameters of an insert: the key, the place, the retry state, the revision, and these four. */
-        const val INSERTED = 28
+        /** The parameters of an insert: the key, the place, the retry state, the revision, and these five. */
+        const val INSERTED = 29
         val pending = AwaitedReceipts.of(3, 2, true, setOf("c-1"))
         val base = ParkedAggregate(
             subscription = SubscriptionId("shop", "projection"),

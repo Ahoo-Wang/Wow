@@ -112,17 +112,23 @@ internal class WorkerParkCoordinator(private val worker: SubscriptionWorker) {
 
     /**
      * Parks the aggregate at [sourced]'s version, and at its position in a topic; its later entries are skipped until
-     * the ledger entry is resolved.
+     * the ledger entry is resolved. Those that failed with it, as one batch, complete with it, the last of them at the
+     * sequence [through].
      */
-    suspend fun park(sourced: SourcedEntry, failure: Throwable, fromVersion: Int = sourced.stream.version) {
-        val (entry, changed) = worker.writes.park(sourced, failure, fromVersion)
+    suspend fun park(
+        sourced: SourcedEntry,
+        failure: Throwable,
+        fromVersion: Int = sourced.stream.version,
+        through: Long = sourced.position.sequence,
+    ) {
+        val (entry, changed) = worker.writes.park(sourced, failure, fromVersion, through = through)
         if (changed) tellParked(entry)
         // As a restart reads it back from the ledger: an undecodable message parks from the first version.
         synchronized(worker) {
             worker.parking.park(entry.ref, worker.source.ordinalOf(entry), entry)
             worker.parking.discard(entry.ref, entry.skipped)
-            // It completes now, and only the parking knows of it: a skip discards it too, parked from an earlier one.
-            worker.parking.heldAt(entry.ref, sourced.position.sequence, told = true)
+            // They complete now, and only the parking knows of them: a skip discards them too, parked from earlier.
+            worker.parking.heldAt(entry.ref, through, told = true)
         }
         worker.hops.parked(sourced, failure)
     }
@@ -312,7 +318,8 @@ internal class WorkerParkCoordinator(private val worker: SubscriptionWorker) {
             if (from == null || from.skipOnly) {
                 clear(holder, skip?.range)
             } else {
-                entry = worker.writes.putBack(from, once)
+                val held = synchronized(worker) { worker.parking.heldThrough(from.ref) }
+                entry = worker.writes.putBack(from, held, once)
                 entry?.let {
                     synchronized(worker) {
                         worker.parking.putBack(holder, it)

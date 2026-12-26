@@ -29,6 +29,7 @@ import io.mockk.slot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.spi.Ddl
@@ -143,19 +144,25 @@ class MongoFailureLedgerForwardCompatTest {
         }
 
     @Test
-    fun `hold sends a single revision increment without touching retry_spec or other fields`(): Unit = runBlocking {
+    fun `hold raises the revision and what is held back in one update, touching no other field`(): Unit = runBlocking {
         val filter = slot<Bson>()
         val update = slot<Bson>()
         val collection: MongoCollection<Document> = mockk {
             every { updateOne(capture(filter), capture(update)) } returns UpdateResult.acknowledged(1L, 1L, null)
         }
-        ledger(collection).hold(subscription, ref).assert().isTrue()
+        ledger(collection).hold(subscription, ref, through = 41L).assert().isTrue()
         filter.captured.toBsonDocument().toJson().assert()
             .contains(""""parked": true""")
             .doesNotContain("revision", "failed_at")
-        update.captured.toBsonDocument().toJson().assert()
-            .contains("\$inc", "revision")
-            .doesNotContain("retry_spec", "recoverable", "request")
+        update.captured.toBsonDocument().assert().isEqualTo(
+            BsonDocument.parse(
+                """{"${'$'}inc": {"revision": {"${'$'}numberLong": "1"}},""" +
+                    """ "${'$'}max": {"held_through": {"${'$'}numberLong": "41"}}}""",
+            ),
+        )
+        assertThrownBy<IllegalArgumentException> {
+            runBlocking { ledger(collection).hold(subscription, ref, through = -1L) }
+        }
     }
 
     @Test

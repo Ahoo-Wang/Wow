@@ -123,10 +123,26 @@ class ParkedAggregates(private val ledger: FailureLedger) {
      *
      * [Parking.Refused] says that nothing had to change. When the entry held remembers this very [receipt], an earlier
      * try of the caller landed though its answer was lost, or it is a copy of the last one answered.
+     *
+     * [sequenceOf] reads where the execution's stream lies in its partition, by which a rejection of one an operator
+     * skipped is told, and changes nothing. It is asked at most once, and only when the entry there skipped something
+     * from that version or an earlier one: a park of an aggregate without an entry never waits for it.
      */
-    suspend fun takeOverRejection(entry: ParkedAggregate, receipt: ReceiptMark?): Parking {
+    suspend fun takeOverRejection(
+        entry: ParkedAggregate,
+        receipt: ReceiptMark?,
+        sequenceOf: (suspend () -> Long?)? = null,
+    ): Parking {
         requireParked(entry)
-        return insertOr(entry.asRejected(receipt)) { current -> current.rejectedAt(entry, receipt) }
+        var asked = false
+        var sequence: Long? = null
+        return insertOr(entry.asRejected(receipt)) { current ->
+            if (!asked && current.skippedAt(entry)?.let { entry.fromVersion >= it.from } == true) {
+                sequence = sequenceOf?.invoke()
+                asked = true
+            }
+            current.rejectedAt(entry, receipt, sequence)
+        }
     }
 
     /**
@@ -150,14 +166,18 @@ class ParkedAggregates(private val ledger: FailureLedger) {
 
     /**
      * Ends [token]'s parking by an operator's skip of [rangeOf] the standing entry ([skippedTo]): the entry stays, to
-     * tell what was skipped to whoever reads the source below it, until [clearSkipped] or [collect].
+     * tell what was skipped to whoever reads the source below it, until [clearSkipped] or [collect]. [expiresAt] is
+     * until when a receipt may still park the aggregate, null where none does.
      *
      * [rangeOf] is asked again of each entry read, so it must give what is held back by then: an entry held back
      * behind the parking ([hold]) after it was asked fails the write, and one that comes after the write finds the
      * aggregate not parked, and is handled.
      */
-    suspend fun skipTo(token: ParkingToken, rangeOf: (ParkedAggregate) -> SkippedRange): Parking =
-        end(token) { current -> current.skippedTo(rangeOf(current)) }
+    suspend fun skipTo(
+        token: ParkingToken,
+        expiresAt: Long? = null,
+        rangeOf: (ParkedAggregate) -> SkippedRange,
+    ): Parking = end(token) { current -> current.skippedTo(rangeOf(current), expiresAt) }
 
     /**
      * Has [token]'s parking await the receipts of [commands] ([awaiting]), before a retry of its execution at [version]
@@ -174,11 +194,12 @@ class ParkedAggregates(private val ledger: FailureLedger) {
 
     /**
      * Ends [token]'s parking by a retry that handled all it held back ([handedOver]): deletes the entry when it
-     * neither skipped nor awaits anything, else leaves what remains, awaiting its receipts until [expiresAt]. Name the
-     * revision read before the source was last read, so an entry held back since keeps the parking.
+     * neither skipped nor awaits anything, else leaves what remains, awaiting its receipts until [expiresAt], and what
+     * was skipped kept until [skippedUntil] at least (null: until the checkpoint is past it). Name the revision read
+     * before the source was last read, so an entry held back since keeps the parking.
      */
-    suspend fun handOver(token: ParkingToken, expiresAt: Long): Parking =
-        end(token) { current -> current.handedOver(expiresAt) }
+    suspend fun handOver(token: ParkingToken, expiresAt: Long, skippedUntil: Long? = null): Parking =
+        end(token) { current -> current.handedOver(expiresAt, skippedUntil) }
 
     /**
      * Takes note that the receipt of [commandId] came and asks nothing more of [ref]: it is awaited no more, and an
@@ -195,8 +216,8 @@ class ParkedAggregates(private val ledger: FailureLedger) {
 
     /**
      * Takes off what [token]'s entry skipped (revision required), whether or not it parks its aggregate, and the entry
-     * with it when nothing else remains. Only once the stored checkpoint has passed the range, and no parking below it
-     * is left to retry.
+     * with it when nothing else remains. Only once the stored checkpoint has passed the range, no parking below it is
+     * left to retry, and none is expected ([ParkedAggregate.nextAttemptAt]).
      */
     suspend fun clearSkipped(token: ParkingToken): Parking {
         requireRevision(token)
@@ -233,8 +254,12 @@ class ParkedAggregates(private val ledger: FailureLedger) {
         )
     }
 
-    /** Records that a worker holds back an entry behind whichever parking stands ([FailureLedger.hold]). */
-    suspend fun hold(subscription: SubscriptionId, ref: AggregateRef): Boolean = ledger.hold(subscription, ref)
+    /**
+     * Records that a worker holds back entries, the last at the sequence [through], behind whichever parking stands
+     * ([FailureLedger.hold]).
+     */
+    suspend fun hold(subscription: SubscriptionId, ref: AggregateRef, through: Long): Boolean =
+        ledger.hold(subscription, ref, through)
 
     /** Marks [token]'s entry [recoverable], clearing schedule and any unknown mark. */
     suspend fun markRecoverable(token: ParkingToken, recoverable: Recoverable): Parking =
@@ -261,7 +286,7 @@ class ParkedAggregates(private val ledger: FailureLedger) {
      * Counts the retry leased [until] ([claimRetry]) as started [at], while the entry matches [token] and still carries
      * that lease, and takes the lease off, so one lease starts one run. Refused once another owner leased or counted a
      * retry, or an operator changed the entry: each clears or replaces the lease. A [token] without a revision lets a
-     * [hold] come in between, which changes the revision alone.
+     * [hold] come in between, which changes no more than the revision and how far entries are held back.
      */
     suspend fun countRetry(token: ParkingToken, until: Long, at: Long): Parking =
         change(token) { current -> current.countedRetry(until, at) }
@@ -316,7 +341,7 @@ class ParkedAggregates(private val ledger: FailureLedger) {
     /** Inserts [initial] when there is no entry, or stores what [merge] makes of the one there; null refuses. */
     private suspend fun insertOr(
         initial: ParkedAggregate,
-        merge: (ParkedAggregate) -> ParkedAggregate?,
+        merge: suspend (ParkedAggregate) -> ParkedAggregate?,
     ): Parking {
         if (ledger.replace(null, initial)) {
             return Parking.Changed(null, initial)

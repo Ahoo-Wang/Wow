@@ -49,8 +49,9 @@ import kotlin.time.Duration.Companion.milliseconds
  *
  * Every write is one autocommitted statement, whatever the autocommit default of the [dataSource]'s pool: [replace]
  * inserts if absent, deletes under the two-field guard `(parking_id, revision)`, or updates only the columns that
- * changed between `before` and `after` under that same guard; [hold] increments `revision` alone in one HOT-eligible
- * update. A table of another format, or without a format record, is refused ([PostgresFormat]): nothing is converted.
+ * changed between `before` and `after` under that same guard; [hold] increments `revision` and raises `held_through`
+ * in one HOT-eligible update. A table of another format, or without a format record, is refused ([PostgresFormat]):
+ * nothing is converted.
  * Key columns use the "C" collation, so [list] orders by code point on every database, whatever its default collation.
  *
  * JDBC calls run on [dispatcher], virtual threads by default (JDK 21).
@@ -205,13 +206,20 @@ class PostgresFailureLedger(
                 column("skipped_through") { setNullableLong(it, after.skipped?.through) }
             }
             if (before.awaited != after.awaited) column("awaited") { setString(it, storedAwaitedOf(after)) }
+            if (before.heldThrough != after.heldThrough) {
+                column("held_through") { setNullableLong(it, after.heldThrough) }
+            }
         }
     }
 
-    override suspend fun hold(subscription: SubscriptionId, ref: AggregateRef): Boolean = jdbc { connection ->
-        connection.prepareStatement(tables.hold).use { statement ->
-            statement.setKey(subscription, ref)
-            statement.executeUpdate() == 1
+    override suspend fun hold(subscription: SubscriptionId, ref: AggregateRef, through: Long): Boolean {
+        require(through >= 0) { "A partition's sequence is never negative: $through." }
+        return jdbc { connection ->
+            connection.prepareStatement(tables.hold).use { statement ->
+                statement.setLong(1, through)
+                statement.setKey(subscription, ref, first = 2)
+                statement.executeUpdate() == 1
+            }
         }
     }
 
@@ -399,12 +407,13 @@ class PostgresFailureLedger(
         setNullableLong(first + 4 + SPEC_COLUMNS, entry.nextAttemptAt)
     }
 
-    /** Binds whether [entry] parks its aggregate, and what it keeps besides, to four parameters from [first]. */
+    /** Binds whether [entry] parks its aggregate, and what it keeps besides, to five parameters from [first]. */
     private fun PreparedStatement.setRemains(first: Int, entry: ParkedAggregate) {
         setBoolean(first, entry.parked)
         setNullableLong(first + 1, entry.skipped?.from)
         setNullableLong(first + 2, entry.skipped?.through)
         setString(first + 3, storedAwaitedOf(entry))
+        setNullableLong(first + 4, entry.heldThrough)
     }
 
     /** Binds the two guard columns (`parking_id`, `revision`) from [first]. */
@@ -539,6 +548,7 @@ class PostgresFailureLedger(
                 parked = row.getBoolean("parked"),
                 skipped = skippedOf(row),
                 awaited = row.getString("awaited")?.let(PostgresAwaitedReceipts::awaitedOf),
+                heldThrough = row.nullableLong("held_through"),
             )
         }
     }

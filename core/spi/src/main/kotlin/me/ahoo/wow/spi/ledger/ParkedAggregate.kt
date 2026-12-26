@@ -68,9 +68,14 @@ import kotlin.time.Duration
  * [parked] is whether the entry holds its aggregate back. One that does not is what remains of a parking that ended:
  * what an operator skipped ([skipped]), what is awaited of the commands a retry sent ([awaited]), or both. It holds
  * nothing back and no operator sees it, and the partition's owner takes it off once it is of no more use: what was
- * skipped, once the stored checkpoint has passed it; what is awaited, at [nextAttemptAt] at the latest, for receipts
- * that never come ([nextAttemptAt] is null when nothing is awaited). It keeps the [parkingId] of the parking that
- * ended; the aggregate's next failure parks it under another. An entry that parks its aggregate may carry both as well.
+ * skipped, once the stored checkpoint has passed it and [nextAttemptAt] is over; what is awaited, at [nextAttemptAt] at
+ * the latest, for receipts that never come. [nextAttemptAt] is null when neither waits for a time: only a saga of the
+ * log keeps what was skipped for one, since a late receipt may park its aggregate below that, long after the checkpoint
+ * passed it. The entry keeps the [parkingId] of the parking that ended; the aggregate's next failure parks it under
+ * another. An entry that parks its aggregate may carry both as well.
+ *
+ * [heldThrough] is how far the parking held its aggregate's entries back, as the ledger was told ([FailureLedger.hold]):
+ * a skip discards them through there, also on an owner that has not read as far since it started.
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
@@ -120,6 +125,11 @@ class ParkedAggregate @InternalWowApi constructor(
     val skipped: SkippedRange? = null,
     /** What is awaited of the commands a retry of the aggregate sent to other contexts. */
     val awaited: AwaitedReceipts? = null,
+    /**
+     * The highest sequence this parking holds back in its [partition], of the topic's [fromIncarnation]; null when the
+     * ledger was told of none, and once the entry parks nothing.
+     */
+    val heldThrough: Long? = null,
 ) {
     init {
         require(parkingId.isNotBlank()) { "A parking id is never blank." }
@@ -149,6 +159,8 @@ class ParkedAggregate @InternalWowApi constructor(
         require(parked || skipped != null || awaited != null) {
             "An entry that does not park its aggregate holds what was skipped, what is awaited, or both."
         }
+        require(heldThrough == null || heldThrough >= 0) { "A partition's sequence is never negative." }
+        require(parked || heldThrough == null) { "Only a parking holds entries back." }
     }
 
     /** Whether [spec]'s retries are spent: the entry is not retried automatically any more (9.x: not retryable). */
@@ -202,6 +214,7 @@ class ParkedAggregate @InternalWowApi constructor(
         parked: Boolean = this.parked,
         skipped: SkippedRange? = this.skipped,
         awaited: AwaitedReceipts? = this.awaited,
+        heldThrough: Long? = this.heldThrough,
     ): ParkedAggregate =
         ParkedAggregate(
             subscription,
@@ -226,6 +239,7 @@ class ParkedAggregate @InternalWowApi constructor(
             parked,
             skipped,
             awaited,
+            heldThrough,
         )
 
     override fun toString(): String =
@@ -238,7 +252,8 @@ class ParkedAggregate @InternalWowApi constructor(
             (unknownRecoverable?.let { ", unknownRecoverable=$it" }.orEmpty()) +
             (if (parked) "" else ", parked=false") +
             (skipped?.let { ", skipped=$it" }.orEmpty()) +
-            (awaited?.let { ", awaited=$it" }.orEmpty()) + ")"
+            (awaited?.let { ", awaited=$it" }.orEmpty()) +
+            (heldThrough?.let { ", heldThrough=$it" }.orEmpty()) + ")"
 
     companion object {
         /** The [nextAttemptAt] of an entry that is not retried automatically: never due until it changes. */
@@ -277,6 +292,7 @@ class ParkedAggregate @InternalWowApi constructor(
             parked: Boolean = true,
             skipped: SkippedRange? = null,
             awaited: AwaitedReceipts? = null,
+            heldThrough: Long? = null,
         ): ParkedAggregate =
             ParkedAggregate(
                 subscription,
@@ -301,6 +317,7 @@ class ParkedAggregate @InternalWowApi constructor(
                 parked,
                 skipped,
                 awaited,
+                heldThrough,
             )
     }
 }

@@ -103,7 +103,7 @@ class ParkingRemainsTest {
         entry().parked.assert().isTrue()
         entry().skipped.assert().isNull()
         entry().awaited.assert().isNull()
-        entry().toString().assert().doesNotContain(", parked=", ", skipped=", ", awaited=")
+        entry().toString().assert().doesNotContain(", parked=", ", skipped=", ", awaited=", ", heldThrough=")
         assertThrownBy<IllegalArgumentException> { entry().copyWith(parked = false) }
 
         val both = marker().copyWith(awaited = pending, nextAttemptAt = 900)
@@ -112,6 +112,38 @@ class ParkingRemainsTest {
         (both == both.copyWith(parked = true)).assert().isFalse()
         (both == both.copyWith(skipped = null)).assert().isFalse()
         (both == both.copyWith(awaited = null)).assert().isFalse()
+    }
+
+    @Test
+    fun `only a parking says how far it holds back, by a sequence`() {
+        val held = entry().copyWith(heldThrough = 12L)
+        held.toString().assert().contains(", heldThrough=12)")
+        (held == held.copyWith()).assert().isTrue()
+        (held == held.copyWith(heldThrough = 13L)).assert().isFalse()
+        assertThrownBy<IllegalArgumentException> { entry().copyWith(heldThrough = -1L) }
+        assertThrownBy<IllegalArgumentException> { marker().copyWith(heldThrough = 12L) }
+    }
+
+    @Test
+    fun `how far entries are held back goes with a parking of the same place, and with no other`() {
+        val held = entry(fromVersion = 8).copyWith(heldThrough = 12L)
+        val earlier = entry(parkingId = "park-2")
+        held.placedAs(earlier).heldThrough.assert().isEqualTo(12L)
+        held.placedAs(earlier.copyWith(heldThrough = 9L)).heldThrough.assert().isEqualTo(12L)
+        held.placedAs(earlier.copyWith(heldThrough = 15L)).heldThrough.assert().isEqualTo(15L)
+        listOf(earlier.copyWith(partition = 1), earlier.copyWith(fromIncarnation = "topic-2")).forEach { elsewhere ->
+            held.placedAs(elsewhere).heldThrough.assert().isNull()
+            held.adoptedWith(elsewhere)!!.heldThrough.assert().isNull()
+            entry(fromVersion = 1).adoptedWith(elsewhere.copyWith(heldThrough = 9L)).assert().isNull()
+        }
+        held.adoptedWith(earlier.copyWith(heldThrough = 15L))!!.heldThrough.assert().isEqualTo(15L)
+        entry(fromVersion = 1).adoptedWith(held).assert()
+            .isEqualTo(entry(fromVersion = 1).copyWith(heldThrough = 12L, revision = 1))
+        held.adoptedWith(held.copyWith(heldThrough = 9L)).assert().isNull()
+
+        held.skippedTo(range).heldThrough.assert().isNull()
+        held.copyWith(awaited = pending).handedOver(expiresAt = 900)!!.heldThrough.assert().isNull()
+        marker().takenOverWith(earlier).heldThrough.assert().isNull()
     }
 
     @Test
@@ -136,6 +168,38 @@ class ParkingRemainsTest {
             ),
         )
         entry().copyWith(unknownRequest = "later").skippedTo(range).unknownRequest.assert().isNull()
+    }
+
+    @Test
+    fun `a skip takes off what was set for the retries of its parking alone`() {
+        val held = entry().copyWith(
+            retrySpec = ParkedRetrySpec.of(maxRetries = 5),
+            recoverable = Recoverable.UNRECOVERABLE,
+        )
+        // An earlier execution, parked in its place by a rejection, is retried by its own.
+        held.skippedTo(range).assert().isEqualTo(marker().copyWith(revision = 1))
+        entry().copyWith(unknownRecoverable = "later").skippedTo(range).unknownRecoverable.assert().isNull()
+    }
+
+    @Test
+    fun `a skip keeps the last receipt answered, and what another execution awaits while one may still come`() {
+        // Its own commands are awaited no more: it is not retried.
+        val own = entry().copyWith(awaited = pending)
+        own.skippedTo(range, expiresAt = 900).assert()
+            .isEqualTo(marker().copyWith(nextAttemptAt = 900, revision = 1))
+        own.copyWith(awaited = pending.copyWith(receipt = mark)).skippedTo(range, expiresAt = 900).assert()
+            .isEqualTo(marker().copyWith(awaited = answered, nextAttemptAt = 900, revision = 1))
+
+        val earlier = AwaitedReceipts.of(1, 2, true, setOf("a-1"), mark)
+        val later = AwaitedReceipts.of(8, 1, true, setOf("h-1"))
+        listOf(earlier, later).forEach { other ->
+            entry().copyWith(awaited = other).skippedTo(range, expiresAt = 900).assert()
+                .isEqualTo(marker().copyWith(awaited = other, nextAttemptAt = 900, revision = 1))
+        }
+        // With no time to wait until, nothing is awaited: the entry goes with what was skipped.
+        entry().copyWith(awaited = earlier).skippedTo(range).awaited.assert()
+            .isEqualTo(earlier.copyWith(commands = emptySet()))
+        entry().copyWith(awaited = later).skippedTo(range).awaited.assert().isNull()
     }
 
     @Test
@@ -169,6 +233,11 @@ class ParkingRemainsTest {
             .isEqualTo(marker())
         requested.copyWith(skipped = range, awaited = pending).handedOver(expiresAt = 900).assert()
             .isEqualTo(marker().copyWith(awaited = pending, nextAttemptAt = 900))
+
+        // Where a receipt may park the aggregate again, what was skipped is kept for its own time.
+        requested.copyWith(skipped = range).handedOver(expiresAt = 900, skippedUntil = 800).assert()
+            .isEqualTo(marker().copyWith(nextAttemptAt = 800))
+        entry().handedOver(expiresAt = 900, skippedUntil = 800).assert().isNull()
     }
 
     @Test
@@ -177,8 +246,11 @@ class ParkingRemainsTest {
         waiting(two).settled("c-2").assert().isEqualTo(waiting().copyWith(revision = 5))
         waiting().settled("c-1").assert().isNull()
         waiting(pending.copyWith(receipt = mark)).settled("c-1").assert().isNull()
-        // What was skipped stays, and waits for nothing any more.
-        waiting().copyWith(skipped = range).settled("c-1").assert().isEqualTo(marker().copyWith(revision = 5))
+        // What was skipped stays as long as before, and so does the last receipt answered.
+        waiting().copyWith(skipped = range).settled("c-1").assert()
+            .isEqualTo(marker().copyWith(nextAttemptAt = 900, revision = 5))
+        waiting(pending.copyWith(receipt = mark)).copyWith(skipped = range).settled("c-1").assert()
+            .isEqualTo(marker().copyWith(awaited = answered, nextAttemptAt = 900, revision = 5))
 
         val parked = entry().copyWith(nextAttemptAt = 500)
         parked.copyWith(awaited = pending).settled("c-1").assert().isEqualTo(parked.copyWith(revision = 1))
@@ -194,6 +266,8 @@ class ParkingRemainsTest {
         val both = waiting().copyWith(skipped = range)
         both.withoutSkipped().assert().isEqualTo(waiting().copyWith(revision = 5))
         both.withoutAwaited().assert().isEqualTo(marker().copyWith(revision = 5))
+        // A receipt answered is kept beside something, not for its own sake.
+        both.copyWith(awaited = answered).withoutSkipped().assert().isNull()
 
         val parked = entry().copyWith(skipped = range, awaited = pending, nextAttemptAt = 500)
         parked.withoutSkipped().assert().isEqualTo(parked.copyWith(skipped = null, revision = 1))

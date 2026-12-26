@@ -133,9 +133,9 @@ class LostLedgerAnswerTest {
             else -> inner.replace(before, after)
         }
 
-        override suspend fun hold(subscription: SubscriptionId, ref: AggregateRef): Boolean {
+        override suspend fun hold(subscription: SubscriptionId, ref: AggregateRef, through: Long): Boolean {
             beforeHold.getAndSet(null)?.invoke()
-            return inner.hold(subscription, ref)
+            return inner.hold(subscription, ref, through)
         }
     }
 

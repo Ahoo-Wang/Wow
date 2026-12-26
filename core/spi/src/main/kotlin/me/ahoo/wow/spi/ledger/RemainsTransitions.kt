@@ -14,13 +14,16 @@
 package me.ahoo.wow.spi.ledger
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.ledger.Recoverable
 
 /*
  * The transitions of what an entry keeps besides its parking, or after it ended (ParkedAggregate.parked): what was
  * skipped, and what is awaited. As those of ParkedTransitions.kt, each is pure and gives the entry its next revision.
  * One that may leave nothing to keep returns null then, and the entry is deleted.
  *
- * An entry that parks nothing has a next attempt exactly while it awaits receipts: when it stops waiting for them.
+ * An entry that parks nothing has a next attempt while a receipt may still come: when it stops waiting for those it
+ * awaits, and until when it keeps what was skipped though the checkpoint has passed it. A rejection that comes by then
+ * may park the aggregate below what was skipped, and its retry must still pass over that.
  */
 
 /**
@@ -28,7 +31,18 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  * incarnation is another, where the range names other entries.
  */
 internal fun ParkedAggregate.skippedAt(entry: ParkedAggregate): SkippedRange? =
-    skipped.takeIf { partition == entry.partition && fromIncarnation == entry.fromIncarnation }
+    skipped.takeIf { isPlacedAs(entry) }
+
+/** How far this entry held back, as far as it counts for a parking at [entry]'s place ([skippedAt]). */
+internal fun ParkedAggregate.heldAt(entry: ParkedAggregate): Long? = heldThrough.takeIf { isPlacedAs(entry) }
+
+/** Whether a sequence of this entry's names the same source entry at [entry]'s place. */
+private fun ParkedAggregate.isPlacedAs(entry: ParkedAggregate): Boolean =
+    partition == entry.partition && fromIncarnation == entry.fromIncarnation
+
+/** The later of two sequences or times, either of which may be missing. */
+internal fun furthest(one: Long?, other: Long?): Long? =
+    if (one == null || other == null) one ?: other else maxOf(one, other)
 
 /**
  * [entry]'s parking in the place of this entry, which parks nothing: as [entry] would be inserted, with its own retry
@@ -46,35 +60,49 @@ fun ParkedAggregate.takenOverWith(entry: ParkedAggregate): ParkedAggregate {
     )
 }
 
-/** This entry with what [entry] skipped and awaits besides its own, or null when that adds nothing. */
+/** This entry with what [entry] skipped, awaits and held back besides its own, or null when that adds nothing. */
 internal fun ParkedAggregate.withRemainsOf(entry: ParkedAggregate): ParkedAggregate? {
     val merged = entry.skippedAt(this)?.mergedWith(skipped) ?: skipped
     val takesAwaited = awaited == null && entry.awaited != null
-    if (merged == skipped && !takesAwaited) {
+    val held = furthest(heldThrough, entry.heldAt(this))
+    if (merged == skipped && !takesAwaited && held == heldThrough) {
         return null
     }
     return copyWith(
         skipped = merged,
         awaited = awaited ?: entry.awaited,
-        nextAttemptAt = if (!parked && takesAwaited) entry.nextAttemptAt else nextAttemptAt,
+        heldThrough = held,
+        nextAttemptAt = if (parked) nextAttemptAt else furthest(nextAttemptAt, entry.nextAttemptAt),
         revision = revision + 1,
     )
 }
 
 /**
  * This entry with its parking ended by an operator's skip of [range], which joins what was skipped before: it parks
- * nothing, drops the request, and awaits nothing, since nothing of the aggregate is retried from here any more.
+ * nothing, holds nothing back, and drops the request and what an operator set for the retries of that parking.
+ *
+ * [expiresAt] is until when a receipt may still park the aggregate, null for a subscription no receipt does: what was
+ * skipped is kept until then at least. The commands of the execution skipped are awaited no more, since it is not
+ * retried; those of another execution still are, with the retries it spent. The last receipt answered is kept, by which
+ * a copy of it is told.
  */
 @InternalWowApi
-fun ParkedAggregate.skippedTo(range: SkippedRange): ParkedAggregate = copyWith(
+fun ParkedAggregate.skippedTo(range: SkippedRange, expiresAt: Long? = null): ParkedAggregate = copyWith(
     parked = false,
     skipped = range.mergedWith(skipped),
-    awaited = null,
+    awaited = if (expiresAt != null && awaited?.version != fromVersion) awaited else awaited?.answeredAlone(),
+    heldThrough = null,
     request = null,
     unknownRequest = null,
-    nextAttemptAt = null,
+    retrySpec = null,
+    recoverable = Recoverable.UNKNOWN,
+    unknownRecoverable = null,
+    nextAttemptAt = expiresAt,
     revision = revision + 1,
 )
+
+/** What is left of this once none of its commands is awaited: the last receipt answered, null when there was none. */
+private fun AwaitedReceipts.answeredAlone(): AwaitedReceipts? = receipt?.let { copyWith(commands = emptySet()) }
 
 /**
  * This entry awaiting the receipts of [commands] too, which a retry of the execution at [version] is about to send,
@@ -103,10 +131,11 @@ fun ParkedAggregate.awaiting(
 /**
  * This entry with its parking ended by a retry that handled everything it held back: null when nothing remains, else
  * what does. While it awaits receipts it does so until [expiresAt]; the last receipt answered is not kept for its own
- * sake.
+ * sake. What was skipped before is kept until [skippedUntil] at least, as a skip keeps it ([skippedTo]): null for a
+ * subscription whose aggregates no receipt parks.
  */
 @InternalWowApi
-fun ParkedAggregate.handedOver(expiresAt: Long): ParkedAggregate? {
+fun ParkedAggregate.handedOver(expiresAt: Long, skippedUntil: Long? = null): ParkedAggregate? {
     val pending = awaited?.takeIf { it.commands.isNotEmpty() }
     if (pending == null && skipped == null) {
         return null
@@ -114,33 +143,37 @@ fun ParkedAggregate.handedOver(expiresAt: Long): ParkedAggregate? {
     return copyWith(
         parked = false,
         awaited = pending,
+        heldThrough = null,
         request = null,
         unknownRequest = null,
-        nextAttemptAt = expiresAt.takeIf { pending != null },
+        nextAttemptAt = if (pending != null) expiresAt else skippedUntil,
         revision = revision + 1,
     )
 }
 
 /**
- * This entry once the receipt of [commandId] came and asks nothing more of it. Null when nothing remains: it parked
- * nothing, and awaited that receipt alone.
+ * This entry once the receipt of [commandId] came and asks nothing more of it. Null when nothing remains: it parked and
+ * skipped nothing, and awaited that receipt alone. One that keeps what was skipped keeps it as long as before.
  */
 @InternalWowApi
 fun ParkedAggregate.settled(commandId: String): ParkedAggregate? {
     val pending = awaited?.commands.orEmpty() - commandId
-    if (pending.isEmpty() && !parked) {
-        return withoutAwaited()
+    if (pending.isEmpty() && !parked && skipped == null) {
+        return null
     }
-    val left = awaited?.takeIf { pending.isNotEmpty() || it.receipt != null }?.copyWith(commands = pending)
+    val left = if (pending.isEmpty()) awaited?.answeredAlone() else awaited?.copyWith(commands = pending)
     return copyWith(awaited = left, revision = revision + 1)
 }
 
-/** This entry with nothing skipped; null when nothing remains. */
+/**
+ * This entry with nothing skipped; null when nothing remains. The last receipt answered is not kept for its own sake by
+ * an entry that parks nothing, as when a retry hands over ([handedOver]).
+ */
 @InternalWowApi
 fun ParkedAggregate.withoutSkipped(): ParkedAggregate? =
-    if (parked || awaited != null) copyWith(skipped = null, revision = revision + 1) else null
+    if (parked || awaited?.commands?.isNotEmpty() == true) copyWith(skipped = null, revision = revision + 1) else null
 
-/** This entry awaiting nothing; null when nothing remains. */
+/** This entry awaiting nothing, its time for that over; null when nothing remains. */
 @InternalWowApi
 fun ParkedAggregate.withoutAwaited(): ParkedAggregate? = when {
     parked -> copyWith(awaited = null, revision = revision + 1)
@@ -151,7 +184,12 @@ fun ParkedAggregate.withoutAwaited(): ParkedAggregate? = when {
 /**
  * This entry once a command its aggregate's execution at [entry]'s version sent to another context was rejected, the
  * receipt read at [receipt] (null when that is not known); null when it changes nothing: a copy of a receipt answered,
- * [entry]'s own parking, or a parking that can only be skipped, which no retry runs from.
+ * an execution an operator skipped, [entry]'s own parking, or a parking that can only be skipped, which no retry runs
+ * from.
+ *
+ * [entrySequence] is where that execution's stream lies in its partition, by which one skipped is told from one that came
+ * after the skip; null when that is not known, and it is then taken for one not skipped. An execution between two
+ * ranges skipped apart counts as skipped with them ([SkippedRange.mergedWith]).
  *
  * - An entry that parks nothing is taken over by [entry] ([takenOverWith]). When it awaited this very execution,
  *   [entry] has the retries that execution spent, and what an operator set for them: its budget goes on.
@@ -163,8 +201,15 @@ fun ParkedAggregate.withoutAwaited(): ParkedAggregate? = when {
  * whose answer was lost.
  */
 @InternalWowApi
-fun ParkedAggregate.rejectedAt(entry: ParkedAggregate, receipt: ReceiptMark?): ParkedAggregate? {
+fun ParkedAggregate.rejectedAt(
+    entry: ParkedAggregate,
+    receipt: ReceiptMark?,
+    entrySequence: Long? = null,
+): ParkedAggregate? {
     if (receipt != null && awaited?.receipt?.covers(receipt) == true) {
+        return null
+    }
+    if (entrySequence != null && skippedAt(entry)?.covers(entry.fromVersion.toLong(), entrySequence) == true) {
         return null
     }
     val placed = when {

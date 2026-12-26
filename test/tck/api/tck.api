@@ -190,9 +190,11 @@ public abstract class me/ahoo/wow/tck/ledger/FailureLedgerRemainsSpec {
 	public final fun an entry that parks nothing is neither parked, listed, counted nor held ()V
 	protected abstract fun createLedger ()Lme/ahoo/wow/spi/ledger/FailureLedger;
 	public final fun every scan finds what was skipped, and what is awaited once its time is over ()V
+	public final fun how far a parking holds back is what a skip discards, and ends with the parking ()V
 	public final fun receipts that come at once each take their own command off ()V
 	public final fun what remains is taken off one by one, or at once, only as it was read ()V
 	public final fun what was skipped and what is awaited are stored and read back whole, parked or not ()V
+	public final fun what was skipped is kept for its time, though the receipt awaited beside it came ()V
 }
 
 public abstract class me/ahoo/wow/tck/ledger/FailureLedgerSpec {
@@ -204,7 +206,7 @@ public abstract class me/ahoo/wow/tck/ledger/FailureLedgerSpec {
 	public final fun concurrent parks of one aggregate keep the earliest from version ()V
 	protected abstract fun createLedger ()Lme/ahoo/wow/spi/ledger/FailureLedger;
 	public final fun due pages across partitions, unscheduled, scheduled ties, cursor boundaries, and timestamp extremes ()V
-	public final fun hold increments revision alone in one write and returns false when absent ()V
+	public final fun hold increments revision and raises how far is held back, and returns false when absent ()V
 	protected fun losingAnswer (Lkotlin/jvm/functions/Function0;)Lme/ahoo/wow/spi/ledger/FailureLedger;
 	public final fun of many concurrent inserts or guarded replaces on one key, exactly one lands ()V
 	public final fun parkedSubscriptions returns the subset holding at least one parked entry ()V

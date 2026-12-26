@@ -95,7 +95,7 @@ internal class HeldEntries(private val worker: SubscriptionWorker) {
             holder = parking.holderOf(ref)
         }
         // Not parked here any more: its own retry handled what waits.
-        val done = !tracked || worker.writes.holds(ref) ||
+        val done = !tracked || worker.writes.holds(ref, through) ||
             holder?.let { worker.parkCoordinator.putBack(it) } != null
         val waits = synchronized(worker) {
             val released = waiting[ref] !== entries
