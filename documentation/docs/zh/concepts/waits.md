@@ -32,10 +32,10 @@ flowchart LR
 
 ## 默认等待快照 {#the-default-is-the-snapshot}
 
-公开 HTTP 路由上，不带等待头的命令默认等待 **`snapshot`**。HTTP 响应返回时，聚合快照已经包含最新提交，紧随其后的列表或详情查询直接就能看到自己刚写的数据，完全不需要前端轮询。
+公开 HTTP 路由上，不带等待头的命令默认等待 **`snapshot`**。HTTP 响应返回时，聚合快照已经包含最新提交，紧随其后的列表或详情查询直接就能看到自己刚写的数据，完全不需要前端轮询——查询走只读副本或命中计数缓存时除外（见[写后即可查](./read-models#reading-your-own-writes)）。
 
 - **清晰可控的权衡**：等待 `snapshot` 只在日志追加后多等一次极快的本地订阅处理。若快照订阅积压导致超时，响应会返回 `wow.wait.timeout` **并明确告知已到达 `committed`**，调用方确知事实已落盘。如果聚合关闭了快照，默认自动退回 `committed`。
-- **独立查询副本**：若快照查询走的是 Elasticsearch 副本而非主快照库，改等 `queryable` 即可确保列表立即可见。
+- **独立查询副本**：若快照查询走的是 Elasticsearch 副本而非主快照库，改等 `queryable` 即可确保列表立即可见（在 Elasticsearch 上还需配置 `refresh: wait-for`，因为默认的 `refresh: none` 会延迟到下一次索引刷新，见[Elasticsearch](../operate/elasticsearch#reading-your-own-write)）。
 - **跨服务调用边界**：服务间通过命令主题或内部端口（service 模式）发送的命令默认在 `committed` 返回且不跨出提交阶段；若紧接着需要读最新状态，只需把返回的版本号作为最小版本传给状态查询即可（见[写后即可查](./read-models#reading-your-own-writes)）。
 
 ## 等待一条链 {#waiting-for-a-chain}

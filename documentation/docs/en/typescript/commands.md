@@ -110,8 +110,8 @@ The hops a plan is made of:
 | --- | --- |
 | `Hop.accepted()` | The command passed admission; the route answers 202 |
 | `Hop.committed()` | Its events are in the log |
-| `Hop.snapshot()` | The snapshot holds the commit, so a read sees it |
-| `Hop.queryable()` | The store the aggregate's snapshot queries read holds the commit, so a list reloaded next sees it; later than `snapshot` where those queries read a copy |
+| `Hop.snapshot()` | The snapshot holds the commit, so a state or list read from the primary sees it (a count may be cached: [Reading Your Own Writes](../concepts/read-models#reading-your-own-writes)) |
+| `Hop.queryable()` | The store the aggregate's snapshot queries read holds the commit, so a list reloaded next sees it, except when queries read a replica or a cached count ([Reading Your Own Writes](../concepts/read-models#reading-your-own-writes)); later than `snapshot` where those queries read a copy |
 | `Hop.handled('Processor.function')` | That subscription handled the commit |
 
 A plan follows the command further: through a saga's `handled` hop to the commands the saga sent, in their own contexts. Each context's contract holds its hops, `<Context>Contract.Wait`, typed with the names of its subscriptions. Checking a basket out, waiting until the order it submits is committed in the ordering context:

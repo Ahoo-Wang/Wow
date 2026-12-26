@@ -62,8 +62,13 @@ description: Wow 服务必须备份什么、改为重建什么，以及怎样恢
 3. **启动节点前，先清空该服务在 Redis 中的 `wow-cocache` 状态视图缓存**（涵盖 `wow.cocache.publish` 列出的全部类型，以及读方通过 `StateViewCache` 缓存的其他聚合类型）。
    - *原因：* `StateViewWriter`（`putIfNewer` / `invalidateIfNewer`）与 `StateViewLoader` 仅覆盖更旧的聚合版本。备份后已丢失历史留下的缓存条目或删除墓碑会成为版本屏障，在 TTL 过期前静默忽略恢复后产生的同版本或低版本提交，甚至隐藏存活聚合。
    - 在节点全停时清理 Redis，可确保属主 Sink 与本地 L2 缓存干净启动（[恢复之后](../guide/extensions/cocache#after-a-restore)）。若漏清 `wow.cocache.publish` 中的任意类型，节点会拒绝启动并列出待删键名（仅读方缓存的类型不会自动校验）。
-4. **启动节点。** 订阅将从恢复后的检查点继续消费，定时器按期触发，停放聚合保留在台账中。
-5. **重建外部派生存储并清空本地 L2 缓存。** 任何保留了备份后提交的外部读模型、检索索引或数仓都会领先于恢复后的日志，请按[恢复读模型](#recover-a-read-model)逐一重建。对所有读方节点（以及清理 Redis 时仍在运行的已恢复服务节点），通过重启或调用 CoCache 本地清空接口清理本地 L2 缓存（[恢复之后](../guide/extensions/cocache#after-a-restore)）。
+4. **启动节点前重建已发布的状态主题**（当本次恢复可能丢失了已提交事件，且有其他服务消费本服务的发布流时）。
+   - 先等到所有读取这些已发布状态主题的服务都读到末尾，且没有源自这些主题的停放条目：被删除主题的停放条目只能跳过。
+   - **仅删除**这些已发布状态主题并按相同分区数重新创建——**切勿删除其他主题**：命令主题中仍保存着命令摄入需要重新读取的命令。读取方服务会自动跟上重建后的主题（[读取其他上下文的事件流](./kafka#reading-other-contexts-streams)，*重新创建的主题与代*）。
+   - *留给下游负责人的事项：* 请告知消费这些发布流的下游上下文负责人：已保存丢失版本的下游读模型在重建前会拒绝同版本或更低版本的新提交；Saga 针对被复用的聚合版本向同一目标发送同一命令时，携带的是已丢失提交的请求 ID，会被当作重复请求应答。
+   - *代价：* 在发布者的检查点保持完整的前提下，系统不会重新发布恢复点之前的记录，因此从主题重建的读模型只能包含恢复点之后的记录。
+5. **启动节点。** 订阅将从恢复后的检查点继续消费，定时器按期触发，停放聚合保留在台账中。
+6. **重建外部派生存储并清空本地 L2 缓存。** 任何保留了备份后提交的外部读模型、检索索引或数仓都会领先于恢复后的日志，请按[恢复读模型](#recover-a-read-model)逐一重建。对所有读方节点（以及清理 Redis 时仍在运行的已恢复服务节点），通过重启或调用 CoCache 本地清空接口清理本地 L2 缓存（[恢复之后](../guide/extensions/cocache#after-a-restore)）。
 
 > [!WARNING]
 > **回档丢失提交的跨服务影响：** 备份时间点之后的提交会随之丢失，但调用方当时已收到成功应答，下游上下文也可能已从发布流消费了这些事件。请务必结合数据库持续归档（WAL / oplog PITR）恢复到最新可用时间点，并及时通知订阅该服务事件流的下游负责人。
@@ -76,10 +81,12 @@ description: Wow 服务必须备份什么、改为重建什么，以及怎样恢
 
 恢复步骤（请先确保**服务全部节点已停止**）：
 
-1. **优先做一致性恢复：** 从同一份一致的数据库备份同时恢复日志与检查点，清空该服务在 Redis 中的状态视图缓存，启动节点后重建外部读模型并清空读方本地 L2 缓存。
-2. **若没有配套检查点备份：** 先导出备份现有检查点，再**仅删除**错误日志列出的那些检查点，切勿多删（[操作步骤与生效验证](./kafka#move-or-drop-a-checkpoint-by-hand)）。受影响订阅随后在该分区按新订阅规则起步：投影从头回填，本服务日志的 Saga 与 Reactor 从末尾继续（恢复后的历史已处理过）。清空 Redis 状态视图缓存后启动节点，并重建可能仍反映已丢失提交的派生读模型（含清空本地 L2 缓存）。下述语句中的 `<group>` 取错误日志里的分组名并去掉开头的 `<service>/`：
+1. **优先做一致性恢复：** 从同一份一致的数据库备份同时恢复日志与检查点，然后从第 3 步起按[恢复数据库](#restore-a-database)执行。
+2. **若没有配套检查点备份：** 先导出备份现有检查点，再**仅删除**错误日志列出的那些检查点，切勿多删（[操作步骤与生效验证](./kafka#move-or-drop-a-checkpoint-by-hand)）。受影响订阅随后在该分区按新订阅规则起步：投影从头回填，本服务日志的 Saga 与 Reactor 从末尾继续（恢复后的历史已处理过）。若删除了错误中列出的 `wow.transport-sink.<aggregate>` 检查点，发布者会从该分区开头重新发布（重建后的主题上，下游 `JOIN` Saga 与 Reactor 会处理每一条重新发布的记录）；若不希望重放历史，在启动恢复后的服务节点前，为其配置 `wow.subscriptions.[<context>.wow.transport-sink.<aggregate>].start: end`，让已删除的检查点从恢复后的日志头部起步（恢复后日志中尚未发布过的提交将被跳过；检查点保存后移除该配置）。下述语句中的 `<group>` 取错误日志里的分组名并去掉开头的 `<service>/`：
    - **PostgreSQL：** `DELETE FROM wow_checkpoint WHERE service = '<service>' AND lease_group = '<group>' AND incarnation = '' AND subscription = '<subscription>' AND partition = <partition>`。
    - **MongoDB：** `db.wow_checkpoint.deleteMany({ service: "<service>", lease_group: "<group>", incarnation: "", subscription: "<subscription>", partition: <partition> })`。
+
+   随后从第 3 步起按[恢复数据库](#restore-a-database)执行。
 
 ## 测试恢复 {#test-the-restore}
 
