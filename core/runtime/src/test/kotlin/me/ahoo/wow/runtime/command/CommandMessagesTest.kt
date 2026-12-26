@@ -44,6 +44,7 @@ import me.ahoo.wow.runtime.cluster.CommandWire
 import me.ahoo.wow.runtime.cluster.ReplyTo
 import me.ahoo.wow.runtime.cluster.UnknownFormatException
 import me.ahoo.wow.runtime.contract.ContractDirectory
+import me.ahoo.wow.runtime.node.CommandTopics
 import me.ahoo.wow.runtime.node.ContextNode
 import me.ahoo.wow.runtime.node.SourceTopics
 import me.ahoo.wow.runtime.node.SubscriptionFactory
@@ -367,9 +368,9 @@ class CommandMessagesTest {
             topics.offsets(COMMANDS, partition).end.assert().isEqualTo(1L)
             // A context with no command topic yet: InMemoryTopics creates topics on first use, so test the check itself.
             assertThrows<IllegalStateException> {
-                runBlocking { CommandIntake.checkPartitions(COMMANDS, topics, STOCK, PARTITIONS + 1) }
+                runBlocking { CommandTopics.checkPartitions(COMMANDS, topics, STOCK, PARTITIONS + 1) }
             }.message.assert().contains("has $PARTITIONS partitions")
-            CommandIntake.checkPartitions(COMMANDS, topics, STOCK, PARTITIONS)
+            CommandTopics.checkPartitions(COMMANDS, topics, STOCK, PARTITIONS)
             assertThrows<IllegalArgumentException> {
                 CommandSender(
                     ContractDirectory(stockManifest()),

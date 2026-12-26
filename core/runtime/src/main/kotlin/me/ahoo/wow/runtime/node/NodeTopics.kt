@@ -90,7 +90,7 @@ internal object NodeTopics {
                 count == null -> "${requirement.topic} does not exist (${requirement.purpose})"
                 requirement.count == TopicRequirement.Count.EXACT && count != requirement.partitions ->
                     "${requirement.topic} has $count partitions, not ${requirement.partitions} " +
-                        "(${requirement.purpose})${autoCreateHint(count)}"
+                        "(${requirement.purpose})${autoCreateHint(count)}${grownHint(count, requirement.partitions)}"
 
                 requirement.count == TopicRequirement.Count.AT_LEAST && count < requirement.partitions ->
                     "${requirement.topic} has $count partitions, fewer than ${requirement.partitions} " +
@@ -145,6 +145,21 @@ internal object NodeTopics {
         } else {
             ""
         }
+
+    /**
+     * Hint appended to the refusal of a command topic whose [count] is past the [partitions] of its log: it is not to
+     * be created again before the commands it holds there are taken out of it.
+     */
+    internal fun grownHint(count: Int, partitions: Int): String =
+        if (count > partitions) {
+            " — a command topic cannot grow: no node reads the commands sent to its partitions $partitions and up, so " +
+                "recover them as $RECOVERY says"
+        } else {
+            ""
+        }
+
+    /** Where Wow's documentation says how a command topic gets its log's partitions back with no command lost. */
+    internal const val RECOVERY: String = "operate/kafka#recover-a-grown-command-topic"
 
     /** The key of the topics' DDL: whether the node creates the topics it misses. */
     private const val TOPIC_DDL: String = "wow.kafka.ddl"

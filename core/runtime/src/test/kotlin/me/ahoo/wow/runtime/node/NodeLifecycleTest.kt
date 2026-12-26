@@ -47,12 +47,14 @@ import me.ahoo.wow.runtime.timer.TimerLoop
 import me.ahoo.wow.runtime.wait.WaitCoordinator
 import me.ahoo.wow.runtime.wait.WaitRegistry
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
+import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.Lease
 import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.subscription.Member
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.time.Clock
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -342,6 +344,8 @@ class NodeLifecycleTest {
             every { topics } returns null
             every { ledgerPublisher } returns null
             every { intakes } returns emptyMap()
+            every { commandTopics } returns
+                CommandTopics("node-1", null, { false }, Observer.NONE, Clock.systemUTC())
             every { topicSubscriptions } returns emptyMap()
             every { applicationSubscriptions } returns contexts.values.associateWith { emptyList() }
             every { this@mockk.options } returns options

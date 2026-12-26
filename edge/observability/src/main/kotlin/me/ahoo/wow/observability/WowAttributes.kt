@@ -223,6 +223,13 @@ object WowMetrics {
         tags = listOf(CONTEXT),
     )
 
+    val COMMAND_TOPIC_MISMATCHES: MetricSpec = MetricSpec.counter(
+        "wow.command.topic.mismatches",
+        "The checks that found a running node's command topic with another partition count than its context's log: " +
+            "one each partition refresh until the topic is recovered.",
+        tags = listOf(TOPIC),
+    )
+
     val WAIT_TIMEOUTS: MetricSpec = MetricSpec.counter(
         "wow.wait.timeouts",
         "The waits that timed out, by the last stage they reached.",
@@ -572,8 +579,7 @@ object WowMetrics {
     /** Every metric above. */
     val ALL: List<MetricSpec> = listOf(
         COMMAND_DURATION, COMMAND_REFUSALS, COMMAND_REJECTIONS, COMMAND_HOOK_FAILURES, FORWARD_FAILURES, ROUTE_LOOKUPS,
-        ROUTE_READS,
-        WAIT_TIMEOUTS, SIGNAL_DROPS,
+        ROUTE_READS, COMMAND_TOPIC_MISMATCHES, WAIT_TIMEOUTS, SIGNAL_DROPS,
         EXECUTOR_IN_FLIGHT, EXECUTOR_LANES, APPEND_QUEUE_DEPTH, TAIL_READS, STATE_CACHE_LOOKUPS, STATE_CACHE_EVICTIONS,
         STATE_CACHE_INVALIDATIONS, SHARED_STATE_REBUILDS, SHARED_STATE_REBUILD_WAIT, STORE_FALLBACKS,
         SNAPSHOT_LOAD_DURATION, FENCE_NOTICES,

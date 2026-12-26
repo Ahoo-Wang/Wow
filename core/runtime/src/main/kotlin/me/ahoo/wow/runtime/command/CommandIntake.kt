@@ -39,7 +39,6 @@ import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.CommandWire
 import me.ahoo.wow.runtime.cluster.WireCommand
 import me.ahoo.wow.runtime.ledger.LedgerCommands
-import me.ahoo.wow.runtime.node.NodeTopics
 import me.ahoo.wow.runtime.node.ParkedOps
 import me.ahoo.wow.runtime.node.SourceTopics
 import me.ahoo.wow.runtime.subscription.HandledEntry
@@ -53,8 +52,6 @@ import me.ahoo.wow.runtime.wait.toError
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
-import me.ahoo.wow.spi.transport.PartitionedSource
-import me.ahoo.wow.spi.transport.TopicAdmin
 import me.ahoo.wow.spi.wait.WaitContext
 import java.time.Clock
 import java.util.concurrent.ConcurrentHashMap
@@ -523,25 +520,5 @@ class CommandIntake internal constructor(
 
         /** The default of [maxScheduleWait]: as long as a timer's claim holds (`wow.timers.claim-ttl`). */
         internal val DEFAULT_MAX_SCHEDULE_WAIT: Duration = 30.seconds
-
-        /**
-         * Fails unless [context]'s command topic in [source] has [partitions] partitions, its log's:
-         * the producers pick a command's partition by the log's partitioner over the topic's partitions, so any other
-         * count sends commands to partitions whose owner does not own their aggregates.
-         */
-        internal suspend fun checkPartitions(
-            topic: String,
-            source: PartitionedSource,
-            context: String,
-            partitions: Int,
-            admin: TopicAdmin? = null,
-        ) {
-            val count = admin?.partitions(setOf(topic))?.let { it[topic] ?: 0 } ?: source.partitions(topic).size
-            check(count == partitions) {
-                val found = if (count == 0) "does not exist" else "has $count partitions"
-                "The command topic $topic of context $context $found: it must have $partitions partitions, as many " +
-                    "as the context's log${NodeTopics.autoCreateHint(count)}. Create it so before the service starts."
-            }
-        }
     }
 }

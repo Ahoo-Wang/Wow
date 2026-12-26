@@ -28,9 +28,6 @@ import me.ahoo.wow.runtime.node.NodeSample
 import me.ahoo.wow.runtime.node.NodeSampler
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.node.runtimes
-import me.ahoo.wow.runtime.source.InvalidTopicPartitionsException
-import me.ahoo.wow.runtime.source.TopicSubscriptions
-import me.ahoo.wow.runtime.source.UnadoptedCheckpointsException
 import me.ahoo.wow.runtime.subscription.PausedPartition
 import me.ahoo.wow.runtime.subscription.StalledPartition
 import me.ahoo.wow.runtime.subscription.SubscriptionPauses
@@ -70,9 +67,8 @@ import kotlin.time.Duration.Companion.seconds
  *   [HealthOptions.storeDownAfter] with no success since.
  * - `secondaryStores`: each other placed store instance (an additional snapshot store, a query or search store), from
  *   its probe, as `stores` shows one; never part of readiness: its outage degrades the reads it serves, not the node.
- * - `topics`: each topic the node reads, by where it is in joining its lease group:
- *   `DOWN` while it is joining when [HealthOptions.topicsRequired], `DEGRADED` otherwise; `UP`, marked `standby`, while
- *   a node on standby has not joined it.
+ * - `topics`: each topic the node's subscriptions read, by where it is in joining its lease group, and each command
+ *   topic its intakes read, `DEGRADED`, never `DOWN`, while its partitions are not its log's ([TopicsHealth]).
  * - `subscriptions`: each subscription of each runtime, by its group and name, from the node's last sample
  *   ([NodeSampler]): its lag behind the head of its log or topic in the partitions it runs here, its parked entries
  *   (the service's, from the ledgers: each context's `snapshot` its own), the partitions it has paused
@@ -460,36 +456,7 @@ class NodeHealth(
         }
     }
 
-    private fun topics(): ComponentHealth = ComponentHealth.of(
-        TOPICS,
-        node.topicSubscriptions.map { (topic, subscriptions) ->
-            val state = subscriptions.joinState
-            val standby = state == TopicSubscriptions.JoinState.STOPPED && node.standby
-            val status = when (state) {
-                TopicSubscriptions.JoinState.READING -> HealthStatus.UP
-                TopicSubscriptions.JoinState.JOINING ->
-                    if (options.topicsRequired) HealthStatus.DOWN else HealthStatus.DEGRADED
-
-                TopicSubscriptions.JoinState.STOPPED -> if (standby) HealthStatus.UP else HealthStatus.DOWN
-            }
-            val details = linkedMapOf<String, Any?>(
-                "state" to state.name,
-                "subscriptions" to subscriptions.subscriptions.map { it.name },
-                "joinFailures" to subscriptions.joinFailures,
-            )
-            if (standby) {
-                details[STANDBY] = true
-            }
-            subscriptions.lastJoinFailure?.let { failure ->
-                details["lastJoinFailure"] = failure::class.java.simpleName
-                // A refusal the operator answers: unadopted checkpoints, or a non-Wow partition count.
-                if (failure is UnadoptedCheckpointsException || failure is InvalidTopicPartitionsException) {
-                    details["refusal"] = failure.message
-                }
-            }
-            ComponentHealth(topic, status, details)
-        },
-    )
+    private fun topics(): ComponentHealth = TopicsHealth.of(node, options)
 
     private fun subscriptions(): ComponentHealth = subscriptionsHealth.of(node.runtimes, lastSample)
 
@@ -578,7 +545,7 @@ class NodeHealth(
         const val STALLED_KERNEL: String = "kernel"
 
         /** The detail that marks a lease group or a topic a node on standby has not joined. */
-        private const val STANDBY = "standby"
+        internal const val STANDBY: String = "standby"
         private val TICK: Duration = 1.seconds
         private const val TICKS_PER_STALL = 4
         private val MIN_PROBE_TIMEOUT: Duration = 1.seconds

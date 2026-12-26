@@ -1,0 +1,450 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.runtime.node
+
+import ch.qos.logback.classic.Level
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.kernel.memory.InMemoryTopics
+import me.ahoo.wow.runtime.LoggedEvents
+import me.ahoo.wow.runtime.clockOf
+import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
+import me.ahoo.wow.runtime.command.PREFIX
+import me.ahoo.wow.runtime.command.STOCK
+import me.ahoo.wow.runtime.command.STOCK_SERVICE
+import me.ahoo.wow.runtime.command.StockItems
+import me.ahoo.wow.runtime.command.stockManifest
+import me.ahoo.wow.runtime.health.ComponentHealth
+import me.ahoo.wow.runtime.health.HealthOptions
+import me.ahoo.wow.runtime.health.HealthStatus
+import me.ahoo.wow.runtime.health.NodeHealth
+import me.ahoo.wow.runtime.health.TopicsHealth
+import me.ahoo.wow.runtime.source.TopicSubscriptions
+import me.ahoo.wow.runtime.subscription.eventually
+import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.observation.CommandTopicMismatch
+import me.ahoo.wow.spi.observation.ObservedEvent
+import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.transport.PartitionedSource
+import me.ahoo.wow.spi.transport.TransportUnavailableException
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import java.time.Instant
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * A command topic has its log's partitions, or the node says so: refused at the start, and `DEGRADED`, counted and
+ * logged while the node works, which stays ready and live.
+ */
+@OptIn(ExperimentalCoroutinesApi::class) // The watch's rounds and its clock follow the scheduler.
+class CommandTopicsTest {
+    /** The [topics] whose broker tells of each topic the count a test sets, 0 for a missing one, or fails to. */
+    private class ToldTopics(private val topics: InMemoryTopics) : PartitionedSource by topics {
+        @Volatile
+        var count: Int? = null
+
+        @Volatile
+        var failure: Exception? = null
+
+        /** The topic whose partitions are asked for and never told. */
+        @Volatile
+        var silent: String? = null
+        val reads = AtomicInteger()
+
+        override suspend fun partitions(topic: String): List<Int> {
+            reads.incrementAndGet()
+            if (topic == silent) {
+                awaitCancellation()
+            }
+            failure?.let { throw it }
+            return count?.let { count -> List(count) { it } } ?: topics.partitions(topic)
+        }
+    }
+
+    private val broker = InMemoryTopics(PARTITIONS)
+    private val source = ToldTopics(broker)
+    private val mismatches = CopyOnWriteArrayList<CommandTopicMismatch>()
+    private val observer = object : Observer {
+        override fun observed(event: ObservedEvent) {
+            if (event is CommandTopicMismatch) {
+                mismatches += event
+            }
+        }
+    }
+    private val nodes = CopyOnWriteArrayList<ServiceNode>()
+    private val samplers = CopyOnWriteArrayList<NodeSampler>()
+    private val healths = CopyOnWriteArrayList<NodeHealth>()
+
+    @AfterEach
+    fun stop(): Unit = runBlocking {
+        healths.forEach { it.close() }
+        samplers.forEach { it.close() }
+        nodes.forEach { it.stop() }
+    }
+
+    private fun TestScope.commandTopics(takesCommands: Boolean = true, interval: Duration = INTERVAL) = CommandTopics(
+        "stock-1",
+        SourceTopics(source, PREFIX, broker, partitionRefreshInterval = interval),
+        { takesCommands },
+        observer,
+        clockOf { testScheduler.currentTime },
+    )
+
+    /** The command topic of [STOCK], found right at a start and watched from now on. */
+    private suspend fun TestScope.watched(topics: CommandTopics = commandTopics()): CommandTopic {
+        topics.runs(STOCK, PARTITIONS).assert().isTrue()
+        topics.start(backgroundScope)
+        return topics.states.single()
+    }
+
+    /** One round of the watch. */
+    private fun TestScope.round() {
+        advanceTimeBy(INTERVAL)
+        runCurrent()
+    }
+
+    private fun LoggedEvents.at(level: Level): List<String> =
+        events.filter { it.level == level && COMMANDS in it.formattedMessage }.map { it.formattedMessage }
+
+    private fun stockNode(): ServiceNode = ServiceNode(
+        STOCK_SERVICE,
+        "stock-1",
+        "stock-1.internal:9090",
+        listOf(StockItems().model),
+        stockManifest(),
+        InMemoryBackends(PARTITIONS),
+        LoopbackClusterChannel(),
+        options = fastNodeOptions(),
+        topics = SourceTopics(source, PREFIX, broker, intake = true, partitionRefreshInterval = 20.milliseconds),
+        observer = observer,
+    ).also { nodes += it }
+
+    private fun healthOf(node: ServiceNode): NodeHealth {
+        val sampler = NodeSampler(node).also { samplers += it }
+        return NodeHealth(node, sampler, HealthOptions()).also { healths += it }
+    }
+
+    private val NodeHealth.topics: ComponentHealth get() = health().component(NodeHealth.TOPICS)!!
+    private val NodeHealth.commands: ComponentHealth get() = topics.component(COMMANDS)!!
+
+    @Test
+    fun `a context that takes commands is refused without its command topic, or on one that grew`(): Unit = runTest {
+        val topics = commandTopics()
+        source.count = 0
+        assertThrows<IllegalStateException> { topics.runs(STOCK, PARTITIONS) }.message.assert()
+            .contains("$COMMANDS of context $STOCK does not exist", "must have 4 partitions", "Create it so before")
+            .doesNotContain("cannot grow")
+        source.count = 8
+        assertThrows<IllegalStateException> { topics.runs(STOCK, PARTITIONS) }.message.assert()
+            .contains("has 8 partitions", "must have 4 partitions", "a command topic cannot grow", RECOVERY)
+            .doesNotContain("Create it so before", "num.partitions")
+        topics.states.assert().isEmpty()
+        source.count = null
+        topics.runs(STOCK, PARTITIONS).assert().isTrue()
+        topics.states.single().topic.assert().isEqualTo(COMMANDS)
+    }
+
+    @Test
+    fun `the topic DDL's refusal of a command topic that grew says so too, of one with too few it does not`(): Unit =
+        runTest {
+            suspend fun refusalOf(count: Int): String {
+                val admin = InMemoryTopics(1).also { it.create(COMMANDS, count) }
+                val topics = SourceTopics(admin, PREFIX, admin, admin = admin, ddl = Ddl.VALIDATE)
+                val required = TopicRequirement(COMMANDS, PARTITIONS, TopicRequirement.Count.EXACT, "of stock")
+                return assertThrows<IllegalStateException> {
+                    NodeTopics.prepare("stock-1", topics, listOf(required))
+                }.message!!
+            }
+            refusalOf(8).assert().contains("$COMMANDS has 8 partitions, not 4", "a command topic cannot grow", RECOVERY)
+                .doesNotContain("num.partitions")
+            // No log has six: the broker may have made it, and it is past the log all the same.
+            refusalOf(6).assert().contains("num.partitions", "a command topic cannot grow")
+            refusalOf(2).assert().contains("$COMMANDS has 2 partitions, not 4").doesNotContain("cannot grow")
+        }
+
+    @Test
+    fun `a context that takes the ledger's commands alone runs without them on a topic that grew, and warns`(): Unit =
+        runTest {
+            val topics = commandTopics(takesCommands = false)
+            source.count = 8
+            LoggedEvents.of<ServiceNode>().use { logged ->
+                topics.runs(STOCK, PARTITIONS).assert().isFalse()
+                logged.at(Level.WARN).single().assert()
+                    .contains("takes no ledger command of $STOCK", "has 8 partitions", "restarts", RECOVERY)
+            }
+            // It does not run, so nothing of it is watched.
+            topics.start(backgroundScope)
+            round()
+            topics.states.assert().isEmpty()
+            source.reads.get().assert().isEqualTo(1)
+            mismatches.assert().isEmpty()
+        }
+
+    @Test
+    fun `a topic that grows is an error once, a mismatch each round, and mended once its count is its log's`(): Unit =
+        runTest {
+            LoggedEvents.of<ServiceNode>().use { logged ->
+                val topic = watched()
+                round()
+                topic.mismatch.assert().isNull()
+                mismatches.assert().isEmpty()
+
+                source.count = 8
+                round()
+                logged.at(Level.ERROR).single().assert()
+                    .contains("has 8 partitions", "its log has 4", "a command topic cannot grow", RECOVERY)
+                repeat(2) { round() }
+                logged.at(Level.ERROR).assert().hasSize(1)
+                mismatches.assert().containsExactly(
+                    CommandTopicMismatch(COMMANDS, 8, 4),
+                    CommandTopicMismatch(COMMANDS, 8, 4),
+                    CommandTopicMismatch(COMMANDS, 8, 4),
+                )
+                topic.mismatch!!.partitions.assert().isEqualTo(8)
+                topic.mismatch!!.since.assert().isEqualTo(SECOND_ROUND)
+
+                source.count = null
+                repeat(2) { round() }
+                topic.mismatch.assert().isNull()
+                logged.at(Level.INFO).single().assert().contains("has the 4 partitions of its log again, after 8")
+                mismatches.assert().hasSize(3)
+
+                // Grown again later, it is told again, and since then.
+                source.count = 8
+                round()
+                logged.at(Level.ERROR).assert().hasSize(2)
+                topic.mismatch!!.since.assert().isEqualTo(Instant.ofEpochMilli(INTERVAL.inWholeMilliseconds * 7))
+            }
+        }
+
+    @Test
+    fun `each other count a wrong topic comes to is an error of its own, wrong since the first`(): Unit = runTest {
+        LoggedEvents.of<ServiceNode>().use { logged ->
+            val topic = watched()
+            round()
+            listOf(8, 16, 2, 0).forEach { count ->
+                source.count = count
+                repeat(2) { round() }
+                topic.mismatch!!.partitions.assert().isEqualTo(count)
+                topic.mismatch!!.since.assert().isEqualTo(SECOND_ROUND)
+            }
+            val errors = logged.at(Level.ERROR)
+            errors.assert().hasSize(4)
+            errors[1].assert().contains("has 16 partitions")
+            errors[2].assert().contains("has 2 partitions", "created again with fewer")
+            errors[3].assert().contains("does not exist", "no command reaches the context")
+            errors.forEach { it.assert().contains(RECOVERY) }
+            mismatches.map { it.partitions }.assert().containsExactly(8, 8, 16, 16, 2, 2, 0, 0)
+        }
+    }
+
+    @Test
+    fun `a broker that does not answer is one warning an outage, and what was known of the topic stands`(): Unit =
+        runTest {
+            LoggedEvents.of<ServiceNode>().use { logged ->
+                val topic = watched()
+                source.failure = TransportUnavailableException("The broker is away.")
+                repeat(3) { round() }
+                logged.at(Level.WARN).single().assert().contains("cannot read how many partitions")
+                topic.unreadable.assert().isTrue()
+                topic.mismatch.assert().isNull()
+                mismatches.assert().isEmpty()
+
+                source.failure = null
+                repeat(2) { round() }
+                topic.unreadable.assert().isFalse()
+                logged.at(Level.INFO).single().assert().contains("reads the partitions", "again")
+
+                // Wrong before the next outage: wrong through it, and counted by no round that read nothing.
+                source.count = 8
+                round()
+                val since = topic.mismatch!!.since
+                source.failure = TransportUnavailableException("The broker is away.")
+                repeat(3) { round() }
+                logged.at(Level.WARN).assert().hasSize(2)
+                topic.mismatch!!.partitions.assert().isEqualTo(8)
+                mismatches.assert().hasSize(1)
+
+                // Back, and as wrong as it was: no error of its own.
+                source.failure = null
+                round()
+                topic.mismatch!!.since.assert().isEqualTo(since)
+                logged.at(Level.ERROR).assert().hasSize(1)
+                mismatches.assert().hasSize(2)
+            }
+        }
+
+    @Test
+    fun `a read cancelled by itself is a read that failed, and the watch goes on`(): Unit = runTest {
+        LoggedEvents.of<ServiceNode>().use { logged ->
+            val topic = watched()
+            source.failure = CancellationException("The client gave up.")
+            round()
+            logged.at(Level.WARN).assert().hasSize(1)
+            source.failure = null
+            source.count = 8
+            round()
+            topic.mismatch!!.partitions.assert().isEqualTo(8)
+        }
+    }
+
+    @Test
+    fun `a stop while a topic is read ends its watch and says nothing`(): Unit = runTest {
+        LoggedEvents.of<ServiceNode>().use { logged ->
+            val topics = commandTopics()
+            topics.runs(STOCK, PARTITIONS)
+            val scope = CoroutineScope(backgroundScope.coroutineContext + Job())
+            topics.start(scope)
+            source.silent = COMMANDS
+            round()
+            val reads = source.reads.get()
+            reads.assert().isEqualTo(2)
+            scope.cancel()
+            repeat(2) { round() }
+            source.reads.get().assert().isEqualTo(reads)
+            logged.at(Level.WARN).assert().isEmpty()
+            topics.states.single().unreadable.assert().isFalse()
+        }
+    }
+
+    @Test
+    fun `each topic is watched on its own, so one whose broker is silent hides no other`(): Unit = runTest {
+        val topics = commandTopics()
+        topics.runs("other", PARTITIONS)
+        topics.runs(STOCK, PARTITIONS)
+        topics.start(backgroundScope)
+        source.silent = PREFIX + "wow.other.commands"
+        source.count = 8
+        round()
+        topics.states.map { it.mismatch?.partitions }.assert().containsExactly(null, 8)
+    }
+
+    @Test
+    fun `an infinite refresh interval watches nothing`(): Unit = runTest {
+        val topic = watched(commandTopics(interval = Duration.INFINITE))
+        source.count = 8
+        repeat(3) { round() }
+        source.reads.get().assert().isEqualTo(1)
+        topic.mismatch.assert().isNull()
+    }
+
+    @Test
+    fun `a wrong command topic never hides a topic that is down`(): Unit = runTest {
+        val topics = commandTopics()
+        watched(topics)
+        source.count = 8
+        round()
+        val stopped = mockk<TopicSubscriptions> {
+            every { joinState } returns TopicSubscriptions.JoinState.STOPPED
+            every { subscriptions } returns emptyList()
+            every { joinFailures } returns 0
+            every { lastJoinFailure } returns null
+        }
+        val node = mockk<ServiceNode> {
+            every { topicSubscriptions } returns mapOf("stream" to stopped)
+            every { commandTopics } returns topics
+            every { standby } returns false
+        }
+        val health = TopicsHealth.of(node, HealthOptions())
+        health.status.assert().isEqualTo(HealthStatus.DOWN)
+        health.component("stream")!!.status.assert().isEqualTo(HealthStatus.DOWN)
+        health.component(COMMANDS)!!.status.assert().isEqualTo(HealthStatus.DEGRADED)
+    }
+
+    @Test
+    fun `a running node shows its command topic degraded until it is mended, and stays ready and live`(): Unit =
+        runBlocking {
+            val node = stockNode()
+            val health = healthOf(node)
+            node.start()
+            eventually { health.readiness().status == HealthStatus.UP }
+            health.topics.status.assert().isEqualTo(HealthStatus.UP)
+            health.commands.details.assert()
+                .isEqualTo(mapOf("context" to STOCK, "partitions" to 4, "expectedPartitions" to 4))
+
+            source.count = 8
+            eventually { mismatches.size >= 2 }
+            health.topics.status.assert().isEqualTo(HealthStatus.DEGRADED)
+            val grown = health.commands
+            grown.status.assert().isEqualTo(HealthStatus.DEGRADED)
+            grown.details["partitions"].assert().isEqualTo(8)
+            grown.details["expectedPartitions"].assert().isEqualTo(4)
+            (Instant.parse(grown.details["since"] as String) <= Instant.now()).assert().isTrue()
+            health.readiness().status.assert().isEqualTo(HealthStatus.UP)
+            health.liveness().status.assert().isEqualTo(HealthStatus.UP)
+
+            source.count = 0
+            eventually { health.commands.details["partitions"] == 0 }
+            health.commands.status.assert().isEqualTo(HealthStatus.DEGRADED)
+            health.readiness().status.assert().isEqualTo(HealthStatus.UP)
+
+            source.count = null
+            eventually { health.commands.status == HealthStatus.UP }
+            health.topics.status.assert().isEqualTo(HealthStatus.UP)
+            health.commands.details.keys.assert().doesNotContain("since")
+        }
+
+    @Test
+    fun `a node on standby watches its command topic once it is activated`(): Unit = runBlocking {
+        val node = stockNode()
+        val health = healthOf(node)
+        node.start(standby = true)
+        health.commands.status.assert().isEqualTo(HealthStatus.UP)
+        health.commands.details["standby"].assert().isEqualTo(true)
+        val reads = source.reads.get()
+        source.count = 8
+        // Several rounds, were there any.
+        delay(200.milliseconds)
+        source.reads.get().assert().isEqualTo(reads)
+        mismatches.assert().isEmpty()
+
+        node.activate("operator")
+        eventually { mismatches.isNotEmpty() }
+        health.commands.status.assert().isEqualTo(HealthStatus.DEGRADED)
+        health.commands.details.keys.assert().doesNotContain("standby")
+        node.stop()
+        // Stopped, it watches no more.
+        val seen = mismatches.size
+        delay(100.milliseconds)
+        mismatches.assert().hasSize(seen)
+    }
+
+    private companion object {
+        const val PARTITIONS = 4
+        const val COMMANDS = PREFIX + "wow.$STOCK.commands"
+        const val RECOVERY = "operate/kafka#recover-a-grown-command-topic"
+        val INTERVAL = 30.seconds
+
+        /** When the second round reads the topics, by the scheduler's clock. */
+        val SECOND_ROUND: Instant = Instant.ofEpochMilli(INTERVAL.inWholeMilliseconds * 2)
+    }
+}

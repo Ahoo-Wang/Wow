@@ -26,6 +26,7 @@ import me.ahoo.wow.runtime.subscription.ParkedNotice
 import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
+import me.ahoo.wow.spi.observation.CommandTopicMismatch
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.ObservedOutcome
 import me.ahoo.wow.spi.observation.observe
@@ -162,5 +163,16 @@ class MetricsTest {
             .tags(WowMetrics.TOPIC, "orders", WowMetrics.OUTCOME, outcome).counter()!!.count()
         count(WowMetrics.PARKED_OUTCOME).assert().isEqualTo(1.0)
         count(WowMetrics.SKIPPED_OUTCOME).assert().isEqualTo(2.0)
+    }
+
+    @Test
+    fun `each check of a command topic of another partition count than its log's should be counted by topic`() {
+        telemetry.observer.observed(CommandTopicMismatch("wow.sales.commands", 8, 4))
+        telemetry.observer.observed(CommandTopicMismatch("wow.sales.commands", 8, 4))
+        telemetry.observer.observed(CommandTopicMismatch("wow.stock.commands", 0, 4))
+        fun count(topic: String) = telemetry.meters.find("wow.command.topic.mismatches")
+            .tags("messaging.destination.name", topic).counter()!!.count()
+        count("wow.sales.commands").assert().isEqualTo(2.0)
+        count("wow.stock.commands").assert().isEqualTo(1.0)
     }
 }

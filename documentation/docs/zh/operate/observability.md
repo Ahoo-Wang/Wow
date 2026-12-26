@@ -32,7 +32,7 @@ outline: deep
 | `stores` | 某个日志，或写入需要的某个存储（存放日志的存储、某个聚合类型自己的快照存储），持续失败了 `wow.health.stores.down-after`（15 秒），期间没有成功过 | 其中某个在 `wow.health.stores.window`（1 分钟）内失败过 |
 | `secondaryStores` | 从不：写入路径之外的每个存储实例（额外的快照存储、查询或搜索存储）按与 `stores` 相同的规则变为 `DOWN`，但它的故障只降级它所服务的读取，不影响节点，所以就绪检查不包含它 | 它在 `wow.health.stores.window`（1 分钟）内失败过 |
 | `ownership` | 它的租约存储不可用，或者在 `wow.health.ownership.handover-grace`（1 分钟）之后，节点仍没有拥有某个租约组中应得的任何分区 | 它在这么长时间内拥有的分区集合不是它应得的那份，租约存储最近失败过，或者节点已永久退出该组（`steppedOut`：遇到致命错误之后，或者它的租约续约结束之后），转发该组的命令 |
-| `topics` | 它读取的另一个上下文的某个主题仍在加入中（除非 `wow.health.topics.required: false`） | 在 `wow.health.topics.required: false` 时仍在加入中 |
+| `topics` | 它读取的另一个上下文的某个主题仍在加入中（除非 `wow.health.topics.required: false`） | 在 `wow.health.topics.required: false` 时仍在加入中；或者节点读取的命令主题的分区数不再与日志相同，列出 `context`、`partitions`（0 表示主题不存在）、`expectedPartitions` 和 `since`（[恢复被扩容的命令主题](./kafka#recover-a-grown-command-topic)） |
 | `subscriptions` | 从不 | 某个订阅落后了 `lag-degraded-at`（10,000）个条目，有 `parked-degraded-at`（100）个停放条目或比上一次采样时多，暂停了某个分区，在某个分区停滞（一次尝试已运行 `wow.subscription.stalled-after`，即 1 分钟，及以上，列在 `stalled` 下，带分区与 `stalledMillis`），在某个日志分区落后于头部且无在途条目达 1 分钟（列在 `waiting` 下，带分区与 `waitingMillis`；MongoDB 见[尾随停在没有块持有的序号上](./mongodb#a-tail-that-waits-at-a-sequence-no-block-holds)，PostgreSQL 见[管理 schema](./postgresql#manage-the-schema)），或者读不到：读取一直失败的分区列在 `failing` 下，带 `failingMillis` 与失败的类名，直到某次读取成功（没有条目可读、只是等待的读取，满 2 分钟算成功），需要你动手时还带 `remedy`；`unread` 表示读不到它的日志或主题的头部，因此落后多少未知 |
 | `schedules` | 从不 | 本节点因未声明某个非分片 `@OnSchedule` 任务（`SYSTEM` 或 `TENANT`）而持续重试其触发定时器（以 `<context>.<job>` 列在 `unknownJobs` 下）；待声明该任务的节点接手分区或所有已启用实例被停用后恢复 `UP` |
 | `loops` | 从不 | 节点某个后台循环的每一轮都在失败，已持续 `wow.health.stores.down-after`（15 秒），期间没有一轮成功：定时器、订阅检查点保存（`checkpoints`）与停放条目扫描（`parked scan`）、租约与成员关系的维持、快照的维护与刷新、访问标记的遍历、失败台账的发布、定时任务的启动，或节点的采样器。存储答得上探针时看不出这一点：它可能只拒绝某种写入，或缺少某张表。每个循环以 `<component>/<name>/<loop>` 列出，例如 `timer/timers/writes of sales`，带 `failingMillis`、`failures` 与 `lastError`（失败的类名），直到某一轮成功、循环停止，或它的分区被交出。有活才去尝试的循环，在最后一次失败之后最多再列 `wow.health.stores.window`（1 分钟）。节点日志说得更多：循环开始失败时一条带调用栈的 WARN，恢复时一条 INFO |
@@ -42,7 +42,7 @@ outline: deep
 
 降级的组件不会改变分组的状态：它的作用是让人看到并据此报警（包括 `sinks`，它从不让就绪探针失败）。存活探针从不因存储故障而失败，节点排空期间也不会失败，所以一次故障不会让所有节点同时重启。探针不能等待的东西（日志的头部、订阅的落后量、停放的条目），节点每隔 `wow.node.sample-interval`（10 秒）采样一次，所以探针能立即得到回答。同一次采样同时供健康与 gauge 使用，每个订阅按它的组和名字区分：每个上下文的 `snapshot` 订阅各自独立，有自己的停放计数，最多计到 `wow.node.max-parked`。
 
-响应除了状态之外还显示什么，由 Actuator 自己的设置决定（`management.endpoint.health.show-details`，默认 `never`）。详情包含计数、状态、名称和异常类名，从不包含消息或地址。探针的写法见 [Kubernetes](./kubernetes#probes)。
+响应除了状态之外还显示什么，由 Actuator 自己的设置决定（`management.endpoint.health.show-details`，默认 `never`）。详情包含计数、状态、时间、名称和异常类名，从不包含消息或地址。探针的写法见 [Kubernetes](./kubernetes#probes)。
 
 ### 致命错误 {#fatal-errors}
 
@@ -91,6 +91,7 @@ span 以属性的形式带着上下文、聚合、租户、命令和订阅（`wo
 | `wow.command.refusals` | Counter | 在内核接收之前就结束的命令：拒绝、繁忙的车道或节点、不可用的存储 |
 | `wow.command.rejections` | Counter | 被聚合拒绝的命令（带或不带事件），按拒绝的错误码：是业务结果，不是失败 |
 | `wow.command.hook.failures` | Counter | 决定函数注册的 `onAppendFailure` 补偿与 `afterAppend` 动作失败的次数，按种类区分（`compensation`、`after-append`） |
+| `wow.command.topic.mismatches` | Counter | 运行中的节点发现命令主题的分区数与日志不同的检查次数，按主题（[Kafka](./kafka#recover-a-grown-command-topic)） |
 | `wow.subscription.lag` | Timer | 从一次提交到订阅处理它；订阅的过滤条件跳过的提交（例如不含处理函数所写明事件的提交）没有 |
 | `wow.subscription.backlog` | Gauge | 日志或主题的分区中，位于订阅位置之后的条目数；订阅仍在查找起始时刻时大于 0 |
 | `wow.subscription.progress` | Gauge | 订阅的位置相对于分区头部的比例，0 到 1：重建的进度；订阅仍在查找起始时刻时为 0 |
@@ -141,6 +142,7 @@ Saga 的 `@OnRejected` 处理函数接受、未派生任何命令的拒绝，会
 | `wow.timer.delay` 持续增长 | 定时器触发得晚了 | 节点的负载、定时器的存储 |
 | `wow.timer.overdue` 持续增长 | 到期的定时器没有发出：它们的存储拒绝认领、目标失败或不应答（包括正等待退避重试的定时器），或者到期的速度超过发送的速度。`wow.timer.delay` 只在定时器发出时记录，所以看不出这一点。只有过了 `wow.timers.expires-after` 的定时器不计。该指标覆盖节点能读到的定时器（节点重启或分区交接后，退避超过 `wow.timers.lookahead` 的重试会在临近前瞻窗口时进入指标）：若读取一直失败且手头没有已知逾期的定时器，则不输出序列，并由 `loops` 中的 `reads of <context>` 点名；没有负责任何分区定时器的节点也没有这个序列 | `/actuator/health/wow` 的 `loops`，它指出一直失败的是什么；定时器的存储；节点日志 |
 | `wow.subscription.offset.gaps` 大于 0 | 某个订阅跳过了数据，或停在已过保留期的数据上 | 主题的保留期 |
+| `wow.command.topic.mismatches` 在增加 | 节点运行期间，某个命令主题增加了分区或被删除：发到新增分区的命令没有任何节点读取。读取该主题的每个节点在每次分区刷新（30 秒）时计数一次，直到主题恢复 | 节点的 ERROR 日志，其中写明主题和两个分区数；在任何节点重启之前[恢复该主题](./kafka#recover-a-grown-command-topic) |
 | `wow.reservation.losses` 大于 0 | 某次提交预留的唯一键，现在由另一个聚合持有，或者没有人持有；它的聚合停放在 `wow.reservation` 下 | 错误日志，它指明键的命名空间与双方聚合；[如何了结](./troubleshooting#a-commit-lost-its-reserved-key) |
 | `wow.command.hook.failures` 大于 0 | 决定函数的 `onAppendFailure` 补偿（`wow.kind=compensation`）或 `afterAppend` 动作（`wow.kind=after-append`）抛出异常；每个动作只尝试一次 | WARN 日志（写明命令 ID、命令类型、聚合与原因）或失败命令的错误日志；对未撤销成功的外部动作做对账或清理 |
 | `wow.node.fatal.errors` 大于 0 | 某个节点内存耗尽，或遇到了 JVM 的其他致命错误，已交出它的分区，等待重启 | 它的 ERROR 日志；堆的大小（[Kubernetes](./kubernetes#memory)） |

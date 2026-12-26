@@ -318,6 +318,9 @@ class ServiceNode @InternalWowApi constructor(
     @InternalWowApi
     val topicSubscriptions: Map<String, TopicSubscriptions> get() = assembly.topicSubscriptions
 
+    /** The command topics the node's intakes read, and whether each has its log's partitions. */
+    internal val commandTopics: CommandTopics get() = assembly.commandTopics
+
     /**
      * The parked entries of every subscription of the node, the built-in ones, the intakes' and those of other
      * contexts' topics included, as an operator lists and acts on them.

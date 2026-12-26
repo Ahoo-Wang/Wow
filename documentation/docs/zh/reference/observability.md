@@ -22,6 +22,7 @@ Wow 节点向监控报告的每个名字。类路径上有 `wow-observability` �
 | `wow.command.forward.failures` | Counter | `wow.context`, `wow.outcome` | 转发给分区所有者却没有得到结论的命令：`local`（在本地运行，从未到达所有者）、`busy`（所有者在途的转发已达上限；以繁忙拒绝，在哪里都不执行，所以也计入 `wow.command.refusals`）、`unknown`（可能已到达） |
 | `wow.command.route.lookups` | Counter | `wow.context`, `wow.outcome` | 路由中没有所有者的命令，按重新读取一次租约组路由的结果：`owner`（片刻前取得分区的所有者；命令发给它）、`none`（还没有所有者；在本地不持租约运行）、`failed`（读取失败或超时，或之前有一次失败且路由此后尚未重新读取成功；在本地不持租约运行）。无论结果如何，读取结束时等待已经超时的命令改为被撤回，以等待超时作答，没有执行 |
 | `wow.command.route.reads` | Counter | `wow.context` | 为这类命令读取租约组路由的次数：同一时刻最多一次、每 100 毫秒最多一次，每次限时 200 毫秒 |
+| `wow.command.topic.mismatches` | Counter | `messaging.destination.name` | 运行中的节点发现命令主题的分区数与所属上下文的日志不同的检查次数：在主题恢复之前，每次分区刷新计一次 |
 | `wow.wait.timeouts` | Counter | `wow.context`, `wow.aggregate.name`, `wow.stage` | 超时的等待，按它到达的最后阶段：`accepted`、`committed`、`handled`、`unknown` |
 | `wow.wait.signal.drops` | Counter | `wow.reason` | 发往其他节点、未发送就被丢弃的等待信号：`queue-full`、`closed`、`expired`、`refused`、`failed` |
 | `wow.executor.in_flight` | Gauge | `wow.context` | 上下文执行器中在途的命令 |
@@ -134,7 +135,7 @@ tracer 名为 `me.ahoo.wow`，版本为 Wow 的版本。从到达的东西开始
 | `stores` | `wow.health.stores.*`：`down-after`、`window` |
 | `secondaryStores` | `wow.health.stores.*`：`down-after`、`window`（不计入就绪） |
 | `ownership` | `wow.health.ownership.*`：`handover-grace` |
-| `topics` | `wow.health.topics.*`：`required` |
+| `topics` | `wow.health.topics.*`：`required`；命令主题的分区数与日志不同时为 `DEGRADED`（从不 `DOWN`），并带 `partitions`、`expectedPartitions` 和 `since` |
 | `subscriptions` | `wow.health.subscriptions.*`：`lag-degraded-at`、`parked-degraded-at`；停滞的分区：订阅的 stalled-after（[配置](./configuration#wow-subscription)） |
 | `schedules` | 本节点持续重试未声明的 `SYSTEM` 或 `TENANT` 任务触发时为 `DEGRADED`（从不 `DOWN`，不计入就绪；`unknownJobs` 列 `<context>.<job>`） |
 | `loops` | `wow.health.stores.*`：`down-after`、`window`；某个后台循环的每一轮都在失败时为 `DEGRADED`（从不 `DOWN`，不计入就绪；`<component>/<name>/<loop>` 带 `failingMillis`、`failures`、`lastError`） |
