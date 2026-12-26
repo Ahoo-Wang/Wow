@@ -573,7 +573,7 @@ class ClickHouseSqlCompilerTest {
         )
         val table = ClickHouseTable(TABLE.database, TABLE.name, TABLE.engine, columns)
         val dataset = me.ahoo.wow.query.dataset.QueryDataset.of(
-            me.ahoo.wow.api.aggregate.AggregateType("bi", "orders"),
+            me.ahoo.wow.api.read.DatasetName.of("bi", "orders"),
         ) {
             tenant("tenant_id")
             identity("id")

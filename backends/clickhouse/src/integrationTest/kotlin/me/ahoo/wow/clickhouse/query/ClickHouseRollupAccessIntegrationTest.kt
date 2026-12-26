@@ -40,6 +40,7 @@ import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.StartsWithFilter
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.backend.QueryBackendStorages
 import me.ahoo.wow.query.dataset.DatasetAccess
@@ -131,7 +132,7 @@ class ClickHouseRollupAccessIntegrationTest {
         allowUnmatched: Boolean = true,
         role: DatasetAccessSourceRole = DatasetAccessSourceRole.LEFT,
     ): DatasetQueryGateway {
-        val dataset = QueryDataset.of(AggregateType("bi", "rolled_up")) {
+        val dataset = QueryDataset.of(DatasetName.of("bi", "rolled_up")) {
             tenant("tenant_id")
             identity("order_id")
             lineage(QueryDatasetLineage.DECLARED)

@@ -18,10 +18,10 @@ package me.ahoo.wow.analytics.catalog.client
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetLineage
 import me.ahoo.wow.query.dataset.QueryDatasets
@@ -51,7 +51,7 @@ import java.util.concurrent.atomic.AtomicReference
  */
 class DatasetCatalogSubscriberTest {
     private fun fileDataset(name: String, title: String = "From File"): QueryDataset =
-        QueryDataset.of(AggregateType("shop", name)) {
+        QueryDataset.of(DatasetName.of("shop", name)) {
             tenant("tenant_id")
             title(title)
             field("tenant_id") {}
@@ -71,7 +71,7 @@ class DatasetCatalogSubscriberTest {
             subscriber.synced.assert().isTrue()
             subscriber.degraded.assert().isNull()
 
-            val served = datasets[AggregateType("shop", "orders")]!!
+            val served = datasets[DatasetName.of("shop", "orders")]!!
             served.title.assert().isEqualTo("Orders v1")
             served.backend.assert().isEqualTo("clickhouse")
             served.storage["table"].asString().assert().isEqualTo("wow_datasets.ds_shop_orders_v1")
@@ -100,7 +100,7 @@ class DatasetCatalogSubscriberTest {
             coldSubscriber.initialSync()
             coldSubscriber.servingLkg.assert().isTrue()
             coldSubscriber.degraded.assert().isEqualTo(DatasetCatalogSubscriber.DEGRADED_CATALOG_UNREACHABLE)
-            coldDatasets[AggregateType("shop", "orders")]!!.title.assert().isEqualTo("Orders v1")
+            coldDatasets[DatasetName.of("shop", "orders")]!!.title.assert().isEqualTo("Orders v1")
         }
     }
 
@@ -121,7 +121,7 @@ class DatasetCatalogSubscriberTest {
             // Incremental update to v2.
             responseBody.set(feedJson(2000L, incremental = true, datasetsJson = descriptorJson("orders", 2)))
             subscriber.sync().assert().isEqualTo(1)
-            datasets[AggregateType("shop", "orders")]!!.title.assert().isEqualTo("Orders v2")
+            datasets[DatasetName.of("shop", "orders")]!!.title.assert().isEqualTo("Orders v2")
 
             // A change the feed answers again, beside another or alone, is none (#9857).
             responseBody.set(
@@ -138,7 +138,7 @@ class DatasetCatalogSubscriberTest {
             val retiredJson = descriptorJson("orders", 2, status = "RETIRED")
             responseBody.set(feedJson(3000L, incremental = true, datasetsJson = retiredJson))
             subscriber.sync().assert().isEqualTo(1)
-            datasets[AggregateType("shop", "orders")].assert().isNull()
+            datasets[DatasetName.of("shop", "orders")].assert().isNull()
         }
     }
 
@@ -184,13 +184,13 @@ class DatasetCatalogSubscriberTest {
         fileFirst.sync().assert().isEqualTo(0)
         // A standing skip, seen again at the next sync.
         fileFirst.sync().assert().isEqualTo(0)
-        fileFirstDatasets[AggregateType("shop", "orders")]!!.title.assert().isEqualTo("From File")
+        fileFirstDatasets[DatasetName.of("shop", "orders")]!!.title.assert().isEqualTo("From File")
 
         // CATALOG_FIRST: catalog dataset replaces file dataset.
         val catalogFirstDatasets = QueryDatasets(listOf(fileDataset("orders", "From File")))
         val catalogFirst = sub(catalogFirstDatasets, DatasetPrecedence.CATALOG_FIRST)
         catalogFirst.sync().assert().isEqualTo(1)
-        catalogFirstDatasets[AggregateType("shop", "orders")]!!.title.assert().isEqualTo("From Catalog")
+        catalogFirstDatasets[DatasetName.of("shop", "orders")]!!.title.assert().isEqualTo("From Catalog")
 
         // REJECT_CONFLICT: conflict is rejected and file dataset remains untouched.
         val rejectDatasets = QueryDatasets(listOf(fileDataset("orders", "From File")))
@@ -199,8 +199,8 @@ class DatasetCatalogSubscriberTest {
         reject.sync().assert().isEqualTo(0)
         reject.sync().assert().isEqualTo(0)
         reject.synced.assert().isTrue()
-        rejectDatasets[AggregateType("shop", "orders")]!!.title.assert().isEqualTo("From File")
-        reject.refused.keys.assert().containsExactly(AggregateType("shop", "orders"))
+        rejectDatasets[DatasetName.of("shop", "orders")]!!.title.assert().isEqualTo("From File")
+        reject.refused.keys.assert().containsExactly(DatasetName.of("shop", "orders"))
     }
 
     @Test
@@ -312,9 +312,9 @@ class DatasetCatalogSubscriberTest {
         )
         subscriber.initialSync()
         subscriber.synced.assert().isTrue()
-        datasets[AggregateType("shop", "items")].assert().isNotNull()
-        datasets[AggregateType("shop", "orders")]!!.title.assert().isEqualTo("From File")
-        subscriber.refused.keys.assert().containsExactly(AggregateType("shop", "orders"))
+        datasets[DatasetName.of("shop", "items")].assert().isNotNull()
+        datasets[DatasetName.of("shop", "orders")]!!.title.assert().isEqualTo("From File")
+        subscriber.refused.keys.assert().containsExactly(DatasetName.of("shop", "orders"))
         Files.readString(DatasetCatalogLkgStore.pathFor(lkg, options)).assert()
             .contains("shop.items").doesNotContain("shop.orders")
         datasetCatalogHealth(subscriber).status.assert().isEqualTo(Status.UP)
@@ -337,10 +337,10 @@ class DatasetCatalogSubscriberTest {
             object : me.ahoo.wow.query.dataset.QueryDatasetListener {
                 override fun validate(change: me.ahoo.wow.query.dataset.QueryDatasetChange) {
                     check(
-                        change.dataset.name != AggregateType("shop", "orders")
+                        change.dataset.datasetName != DatasetName.of("shop", "orders")
                     ) { "shop.orders is no aggregate of this node." }
                     require(
-                        change.dataset.name != AggregateType("shop", "lines")
+                        change.dataset.datasetName != DatasetName.of("shop", "lines")
                     ) { "shop.lines takes an aggregate's name." }
                 }
 
@@ -356,14 +356,14 @@ class DatasetCatalogSubscriberTest {
         subscriber.initialSync()
         subscriber.synced.assert().isTrue()
         subscriber.degraded.assert().isNull()
-        datasets[AggregateType("shop", "items")].assert().isNotNull()
-        datasets[AggregateType("shop", "orders")].assert().isNull()
-        subscriber.refused[AggregateType("shop", "orders")].assert().contains("shop.orders is no aggregate")
-        subscriber.refused[AggregateType("shop", "lines")].assert().contains("takes an aggregate's name")
+        datasets[DatasetName.of("shop", "items")].assert().isNotNull()
+        datasets[DatasetName.of("shop", "orders")].assert().isNull()
+        subscriber.refused[DatasetName.of("shop", "orders")].assert().contains("shop.orders is no aggregate")
+        subscriber.refused[DatasetName.of("shop", "lines")].assert().contains("takes an aggregate's name")
         // Standing refusals at the next sync: still listed, nothing else changes.
         subscriber.sync()
         subscriber.refused.keys.assert()
-            .containsExactlyInAnyOrder(AggregateType("shop", "orders"), AggregateType("shop", "lines"))
+            .containsExactlyInAnyOrder(DatasetName.of("shop", "orders"), DatasetName.of("shop", "lines"))
     }
 
     @Test
@@ -388,7 +388,7 @@ class DatasetCatalogSubscriberTest {
                 ),
             )
             val datasets = QueryDatasets(listOf(fileDataset("orders", "From File")))
-            val name = AggregateType("shop", "orders")
+            val name = DatasetName.of("shop", "orders")
             val subscriber = DatasetCatalogSubscriber(
                 datasets,
                 DatasetCatalogOptions(
@@ -486,7 +486,7 @@ class DatasetCatalogSubscriberTest {
         nowMs.set(20_000L)
         nextFeed.set(PublicationFeed(cursor = 2L, datasets = listOf(d1)))
         subscriber.sync().assert().isEqualTo(1)
-        datasets[AggregateType("shop", "b")].assert().isNull()
+        datasets[DatasetName.of("shop", "b")].assert().isNull()
     }
 
     @Test
@@ -643,7 +643,7 @@ class DatasetCatalogSubscriberTest {
             degraded.details["servingLkg"].assert().isEqualTo(false)
             degraded.details["datasets"].assert().isEqualTo(1)
             degraded.details.containsKey("savedAt").assert().isFalse()
-            datasets[AggregateType("shop", "orders")].assert().isNotNull()
+            datasets[DatasetName.of("shop", "orders")].assert().isNotNull()
 
             allowRecovery.set(true)
             val recoverDeadline = System.currentTimeMillis() + 5_000L

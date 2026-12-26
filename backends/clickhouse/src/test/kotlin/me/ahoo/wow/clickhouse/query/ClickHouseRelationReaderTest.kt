@@ -29,6 +29,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.clickhouse.ClickHouseColumn
 import me.ahoo.wow.clickhouse.ClickHouseFailures
 import me.ahoo.wow.clickhouse.ObjectLookup
@@ -69,7 +70,7 @@ class ClickHouseRelationReaderTest {
 
     private fun dataset(
         table: String = "bi.orders",
-        name: AggregateType = AggregateType("analytics", "orders"),
+        name: DatasetName = DatasetName.of("analytics", "orders"),
         bindAccess: Boolean = false,
         deduplicate: String? = null,
     ): QueryDataset = QueryDataset.of(name) {
@@ -226,7 +227,7 @@ class ClickHouseRelationReaderTest {
             guard = ClickHouseSinkTableGuard(executor, checkpoints(advanced = false)),
             access = ClickHouseDatasetAccess(ds, "bi", storage),
         )
-        val relations = ClickHouseDatasetRelations(ds.name, Duration.ZERO, load = reader::read)
+        val relations = ClickHouseDatasetRelations(ds.datasetName, Duration.ZERO, load = reader::read)
         val adapter = ClickHouseQuerySchemaAdapter(ds, storage, relations, coldStart = coldStart)
         assertThrows<QuerySchemaUnavailableException> { ClickHouseQueryFixtures.schema(adapter, ds) }
             .message.assert().contains("bi.shop__order__state")
@@ -243,7 +244,7 @@ class ClickHouseRelationReaderTest {
             ClickHouseQuerySchemaAdapter(
                 ds,
                 storage,
-                ClickHouseDatasetRelations(ds.name, Duration.ZERO) {
+                ClickHouseDatasetRelations(ds.datasetName, Duration.ZERO) {
                     throw ClickHouseTableMissingException("bi", "shop__order__state_flat")
                 },
                 coldStart = coldStart,
@@ -263,7 +264,7 @@ class ClickHouseRelationReaderTest {
         runBlocking {
             val ds = dataset(
                 table = "bi.shop__order__state_flat",
-                name = AggregateType("analytics", "unbound_view_drop"),
+                name = DatasetName.of("analytics", "unbound_view_drop"),
                 bindAccess = false,
             )
             val storage = ClickHouseDatasetStorage.of(ds, "bi")
@@ -284,7 +285,7 @@ class ClickHouseRelationReaderTest {
                 countFailure = { if (dropped.get()) err60 else null },
             )
             val reader = ClickHouseRelationReader(ds, storage, executor, ClickHouseSinkTableGuard(executor, null))
-            val relations = ClickHouseDatasetRelations(ds.name, Duration.ofMinutes(5), load = reader::read)
+            val relations = ClickHouseDatasetRelations(ds.datasetName, Duration.ofMinutes(5), load = reader::read)
             val schema = ClickHouseQueryFixtures.schema(ClickHouseQuerySchemaAdapter(ds, storage, relations), ds)
             val backend = ClickHouseDatasetQueryBackend(ds, storage, executor, relations)
             val query = QueryAdmission.Trusted.count(CountQuery(MatchAllFilter), schema)
@@ -336,12 +337,12 @@ class ClickHouseRelationReaderTest {
                 countFailure = { if (localDropped.get()) err60 else null },
                 count = 2L,
             )
-            val ds = dataset(table = "bi.orders", name = AggregateType("analytics", "dist_drop"), bindAccess = true)
+            val ds = dataset(table = "bi.orders", name = DatasetName.of("analytics", "dist_drop"), bindAccess = true)
             val storage = ClickHouseDatasetStorage.of(ds, "bi")
             val access = ClickHouseDatasetAccess(ds, "bi", storage)
             val guard = ClickHouseSinkTableGuard(executor, null)
             val reader = ClickHouseRelationReader(ds, storage, executor, guard, access = access)
-            val relations = ClickHouseDatasetRelations(ds.name, Duration.ofMinutes(5), load = reader::read)
+            val relations = ClickHouseDatasetRelations(ds.datasetName, Duration.ofMinutes(5), load = reader::read)
             val schema = ClickHouseQueryFixtures.schema(ClickHouseQuerySchemaAdapter(ds, storage, relations), ds)
             val coldStart = ColdStartStatus(plainTable, AggregateType("shop", "order"), AggregateLogPresence.NONE)
             val backend = ClickHouseDatasetQueryBackend(ds, storage, executor, relations, access, coldStart = coldStart)
@@ -378,7 +379,7 @@ class ClickHouseRelationReaderTest {
         runBlocking {
             val ownDistDs = dataset(
                 table = "bi.shop__order__state",
-                name = AggregateType("analytics", "own_dist_final"),
+                name = DatasetName.of("analytics", "own_dist_final"),
                 deduplicate = "FINAL",
             )
             val ownDistStorage = ClickHouseDatasetStorage.of(ownDistDs, "bi")
@@ -390,7 +391,7 @@ class ClickHouseRelationReaderTest {
                 engineFull = "Distributed('c', 'bi', 'shop__order__state_local', sipHash64(tenant_id, aggregate_id))",
                 absentLocalTarget = "bi" to "shop__order__state_local",
             )
-            val ownDistRelations = ClickHouseDatasetRelations(ownDistDs.name, Duration.ZERO) {
+            val ownDistRelations = ClickHouseDatasetRelations(ownDistDs.datasetName, Duration.ZERO) {
                 ClickHouseDatasetRelation(absentDist)
             }
             val warnings = captureUnavailableWarnings {

@@ -47,7 +47,6 @@ import me.ahoo.wow.analytics.catalog.api.dataset.DatasetSource
 import me.ahoo.wow.analytics.catalog.api.dataset.DatasetStatus
 import me.ahoo.wow.analytics.catalog.api.dataset.PublishedDatasetAccessSource
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetState
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
@@ -57,6 +56,7 @@ import me.ahoo.wow.api.query.GreaterThanOrEqualFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.Snapshot
 import me.ahoo.wow.api.route.RouteCall
@@ -88,7 +88,7 @@ class DatasetPublicationWatcherTest {
         override fun withZone(zone: java.time.ZoneId?) = this
         override fun instant(): Instant = Instant.ofEpochMilli(now)
     }
-    private val file = QueryDataset.of(AggregateType("shop", "filed")) {
+    private val file = QueryDataset.of(DatasetName.of("shop", "filed")) {
         tenant("tenant_id")
         field("tenant_id") {}
     }
@@ -107,7 +107,7 @@ class DatasetPublicationWatcherTest {
             // The first read reads every dataset; its changes are not lag.
             queries.last().filter.operator.assert().isEqualTo(FilterOperator.MATCH_ALL)
             watcher.lag.assert().isEqualTo(Duration.ZERO)
-            val served = datasets[AggregateType("shop", "orders")]!!
+            val served = datasets[DatasetName.of("shop", "orders")]!!
             served.storage["table"].asString().assert().isEqualTo("wow_datasets.ds_shop_orders_v1")
             served.scope.tenant.assert().isEqualTo(QueryField("tenant_id"))
             served.scope.owner.assert().isEqualTo(QueryField("owner_id"))
@@ -132,7 +132,7 @@ class DatasetPublicationWatcherTest {
             watcher.syncAge().assert().isEqualTo(0.0)
             rows = listOf(row("orders", 2, at = now - 2_000))
             watcher.sync().assert().isEqualTo(1)
-            datasets[AggregateType("shop", "orders")]!!.storage["table"].asString().assert()
+            datasets[DatasetName.of("shop", "orders")]!!.storage["table"].asString().assert()
                 .isEqualTo("wow_datasets.ds_shop_orders_v2")
             watcher.lag.assert().isEqualTo(Duration.ofSeconds(2))
             now += 1_000
@@ -141,8 +141,8 @@ class DatasetPublicationWatcherTest {
             // A dataset file of the same name takes precedence; a retired dataset is no longer served.
             rows = listOf(row("filed", 1, at = now), row("orders", 2, at = now, retired = true))
             watcher.sync().assert().isEqualTo(1)
-            datasets[AggregateType("shop", "filed")].assert().isSameAs(file)
-            datasets[AggregateType("shop", "orders")].assert().isNull()
+            datasets[DatasetName.of("shop", "filed")].assert().isSameAs(file)
+            datasets[DatasetName.of("shop", "orders")].assert().isNull()
             watcher.sync().assert().isEqualTo(0)
 
             // A dataset gone from the snapshots leaves at the next full read.
@@ -152,7 +152,7 @@ class DatasetPublicationWatcherTest {
             watcher.sync().assert().isEqualTo(0)
             now += Duration.ofMinutes(5).toMillis()
             watcher.sync().assert().isEqualTo(1)
-            datasets[AggregateType("shop", "orders")].assert().isNull()
+            datasets[DatasetName.of("shop", "orders")].assert().isNull()
         }
 
     /** What the watcher warns of while [block] runs. */
@@ -182,7 +182,7 @@ class DatasetPublicationWatcherTest {
             }
             said.assert().hasSize(1)
             said.single().assert().contains("filed").contains("dataset file")
-            datasets[AggregateType("shop", "filed")].assert().isSameAs(file)
+            datasets[DatasetName.of("shop", "filed")].assert().isSameAs(file)
 
             // Retired, it gives way to no file; published again, it does, and that is said again.
             warnings {
@@ -239,14 +239,14 @@ class DatasetPublicationWatcherTest {
         runBlocking {
             rows = listOf(row("orders", 1, at = now, revision = true))
             watcher.sync().assert().isEqualTo(1)
-            datasets[AggregateType("shop", "orders")]!!.unavailable.assert().isNull()
+            datasets[DatasetName.of("shop", "orders")]!!.unavailable.assert().isNull()
             rows = listOf(row("orders", 1, at = now, revision = false))
             watcher.sync().assert().isEqualTo(1)
-            datasets[AggregateType("shop", "orders")]!!.unavailable.assert().isEqualTo("needs revision")
+            datasets[DatasetName.of("shop", "orders")]!!.unavailable.assert().isEqualTo("needs revision")
             watcher.sync().assert().isEqualTo(0)
             rows = listOf(row("orders", 1, at = now))
             watcher.sync().assert().isEqualTo(1)
-            datasets[AggregateType("shop", "orders")]!!.unavailable.assert().isNull()
+            datasets[DatasetName.of("shop", "orders")]!!.unavailable.assert().isNull()
         }
 
     @Test
@@ -277,6 +277,7 @@ class DatasetPublicationWatcherTest {
     fun `one refused publication should be logged and recorded while other publications, retirements and removals still apply`(): Unit =
         runBlocking {
             val ownAggregate = AnalyticsCatalogContract.Dataset.TYPE
+            val ownDataset = DatasetName.of(ownAggregate.context, ownAggregate.name)
             QuerySchemaCatalog(aggregates = listOf(ownAggregate), datasets = datasets)
 
             // First full sync: a refused dataset sits before a valid one.
@@ -287,14 +288,14 @@ class DatasetPublicationWatcherTest {
             )
             watcher.sync().assert().isEqualTo(2)
             watcher.synced.assert().isTrue()
-            datasets[ownAggregate].assert().isNull()
-            datasets[AggregateType("shop", "orders")].assert().isNotNull()
-            datasets[AggregateType("shop", "legacy")].assert().isNotNull()
-            watcher.refused.keys.assert().containsExactly(ownAggregate)
-            watcher.refused.getValue(ownAggregate).assert().contains("must not take the name of an aggregate")
+            datasets[ownDataset].assert().isNull()
+            datasets[DatasetName.of("shop", "orders")].assert().isNotNull()
+            datasets[DatasetName.of("shop", "legacy")].assert().isNotNull()
+            watcher.refused.keys.assert().containsExactly(ownDataset)
+            watcher.refused.getValue(ownDataset).assert().contains("must not take the name of an aggregate")
             val health = AnalyticsCatalogConfiguration().datasetPublicationsHealthIndicator(watcher).health(true)!!
             health.status.assert().isEqualTo(org.springframework.boot.health.contributor.Status.UP)
-            health.details["refused"].assert().isEqualTo(listOf(ownAggregate.toString()))
+            health.details["refused"].assert().isEqualTo(listOf(ownDataset.toString()))
 
             // Incremental sync advances past the watermark and still applies later publications and retirements.
             now += 5_000
@@ -305,16 +306,16 @@ class DatasetPublicationWatcherTest {
             )
             watcher.sync().assert().isEqualTo(2)
             queries.last().filter.operator.assert().isEqualTo(FilterOperator.GTE)
-            datasets[AggregateType("shop", "orders")]!!.storage["table"].asString().assert()
+            datasets[DatasetName.of("shop", "orders")]!!.storage["table"].asString().assert()
                 .isEqualTo("wow_datasets.ds_shop_orders_v2")
-            datasets[AggregateType("shop", "legacy")].assert().isNull()
-            watcher.refused.keys.assert().containsExactly(ownAggregate)
+            datasets[DatasetName.of("shop", "legacy")].assert().isNull()
+            watcher.refused.keys.assert().containsExactly(ownDataset)
 
             // Retiring the refused dataset clears it from refused; full reconcile removals also still run.
             now += Duration.ofMinutes(5).toMillis()
             rows = listOf(row("dataset", 1, at = now, context = AnalyticsCatalogContext.NAME, retired = true))
             watcher.sync().assert().isEqualTo(1)
-            datasets[AggregateType("shop", "orders")].assert().isNull()
+            datasets[DatasetName.of("shop", "orders")].assert().isNull()
             watcher.refused.assert().isEmpty()
         }
 
@@ -323,15 +324,15 @@ class DatasetPublicationWatcherTest {
         runBlocking {
             var rejectPut = true
             var rejectRemove = false
-            val flaky = AggregateType("shop", "flaky")
-            val sticky = AggregateType("shop", "sticky")
+            val flaky = DatasetName.of("shop", "flaky")
+            val sticky = DatasetName.of("shop", "sticky")
             datasets.listen(
                 object : QueryDatasetListener {
                     override fun validate(change: QueryDatasetChange) {
-                        if (rejectPut && change !is QueryDatasetChange.Removed && change.dataset.name == flaky) {
+                        if (rejectPut && change !is QueryDatasetChange.Removed && change.dataset.datasetName == flaky) {
                             error("listener refused put")
                         }
-                        if (rejectRemove && change is QueryDatasetChange.Removed && change.dataset.name == sticky) {
+                        if (rejectRemove && change is QueryDatasetChange.Removed && change.dataset.datasetName == sticky) {
                             error("listener refused remove")
                         }
                     }
@@ -365,12 +366,12 @@ class DatasetPublicationWatcherTest {
         runBlocking {
             rows = listOf(row("orders", 1, at = now))
             watcher.sync().assert().isEqualTo(1)
-            datasets[AggregateType("shop", "orders")].assert().isNotNull()
+            datasets[DatasetName.of("shop", "orders")].assert().isNotNull()
 
             now += 1_000
             rows = listOf(row("orders", 1, at = now, catalogHosted = false))
             watcher.sync().assert().isEqualTo(1)
-            datasets[AggregateType("shop", "orders")].assert().isNull()
+            datasets[DatasetName.of("shop", "orders")].assert().isNull()
 
             // Already removed: syncing again is a no-op.
             watcher.sync().assert().isEqualTo(0)
@@ -379,7 +380,7 @@ class DatasetPublicationWatcherTest {
     @Test
     fun `watcher propagates distribution tags and re-applies distribution-only changes without a new publish`(): Unit =
         runBlocking {
-            val orders = AggregateType("shop", "orders")
+            val orders = DatasetName.of("shop", "orders")
             rows = listOf(row("orders", 1, at = now, tags = setOf("insights", "crm")))
             watcher.sync().assert().isEqualTo(1)
             datasets[orders]!!.tags.assert().containsExactly("crm", "insights")
@@ -428,7 +429,7 @@ class DatasetPublicationWatcherTest {
     @Test
     fun `a node serves the newest publication or withholds the dataset when a newer version cannot be decoded`(): Unit =
         runBlocking {
-            val orders = AggregateType("shop", "orders")
+            val orders = DatasetName.of("shop", "orders")
             rows = listOf(row("orders", 1, at = now))
             watcher.sync().assert().isEqualTo(1)
             datasets[orders]!!.unavailable.assert().isNull()
@@ -474,8 +475,8 @@ class DatasetPublicationWatcherTest {
 
             // A brand-new dataset whose first publication is withheld gets an unavailable placeholder directly,
             // and a NEEDS_REVISION withheld dataset preserves NEEDS_REVISION as its unavailable reason.
-            val fresh = AggregateType("shop", "fresh_withheld")
-            val revising = AggregateType("shop", "revising_withheld")
+            val fresh = DatasetName.of("shop", "fresh_withheld")
+            val revising = DatasetName.of("shop", "revising_withheld")
             rows = listOf(
                 row("orders", 4, at = now),
                 row("fresh_withheld", 1, at = now, accessSources = unreadableAccess),
@@ -489,7 +490,7 @@ class DatasetPublicationWatcherTest {
     @Test
     fun `withholding falls back to removal when putting the unavailable dataset is refused by a listener`(): Unit =
         runBlocking {
-            val orders = AggregateType("shop", "orders")
+            val orders = DatasetName.of("shop", "orders")
             var rejectRemove = false
             datasets.listen(
                 object : QueryDatasetListener {
@@ -497,7 +498,7 @@ class DatasetPublicationWatcherTest {
                         if (change !is QueryDatasetChange.Removed && change.dataset.unavailable != null) {
                             error("unavailable refused")
                         }
-                        if (rejectRemove && change is QueryDatasetChange.Removed && change.dataset.name == orders) {
+                        if (rejectRemove && change is QueryDatasetChange.Removed && change.dataset.datasetName == orders) {
                             error("remove refused")
                         }
                     }
@@ -550,8 +551,8 @@ class DatasetPublicationWatcherTest {
     @Test
     fun `a failing publication in one dataset does not abort sync for later datasets in the same pass`(): Unit =
         runBlocking {
-            val bad = AggregateType("shop", "broken")
-            val good = AggregateType("shop", "healthy")
+            val bad = DatasetName.of("shop", "broken")
+            val good = DatasetName.of("shop", "healthy")
             val badMetric = listOf(
                 DatasetMetric(name = "p_bad", kind = DatasetMetricKind.PERCENTILE, field = "note", quantile = 1.5),
             )

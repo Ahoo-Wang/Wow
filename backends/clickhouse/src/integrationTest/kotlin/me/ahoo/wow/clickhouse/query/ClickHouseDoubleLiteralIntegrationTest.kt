@@ -16,7 +16,6 @@ package me.ahoo.wow.clickhouse.query
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AggregationExpressionOperator
 import me.ahoo.wow.api.query.AggregationFunction
@@ -29,6 +28,7 @@ import me.ahoo.wow.api.query.ExpressionFilter
 import me.ahoo.wow.api.query.HavingExpression
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.aggregate
 import me.ahoo.wow.query.backend.list
@@ -138,7 +138,7 @@ class ClickHouseDoubleLiteralIntegrationTest {
             "('$id', 't1', reinterpretAsFloat64(toUInt64(${value.toRawBits().toULong()})), 1.0)"
         }
         ClickHouseContainers.execute("INSERT INTO $database.$tableName VALUES $rows")
-        val dataset = QueryDataset.of(AggregateType("range", tableName)) {
+        val dataset = QueryDataset.of(DatasetName.of("range", tableName)) {
             tenant("tenant_id")
             identity("id")
             storage(WowJson.mapper.createObjectNode().put("table", "$database.$tableName"))

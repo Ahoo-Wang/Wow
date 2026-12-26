@@ -30,7 +30,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.clickhouse.query.ClickHouseDatasetBindings
 import me.ahoo.wow.clickhouse.query.ClickHouseExecutor
 import me.ahoo.wow.clickhouse.query.ClickHouseStatement
@@ -248,7 +248,7 @@ class ClickHouseTimeoutTest {
     }
 
     private suspend fun observedKillTimeout(config: Map<String, String>): Long {
-        val dataset = QueryDataset.of(AggregateType("tck", "orders")) {
+        val dataset = QueryDataset.of(DatasetName.of("tck", "orders")) {
             tenant("tenant_id")
             field("tenant_id") { types(QueryValueType.STRING) }
             storage(WowJson.mapper.readTree("""{"table":"orders"}""") as ObjectNode)

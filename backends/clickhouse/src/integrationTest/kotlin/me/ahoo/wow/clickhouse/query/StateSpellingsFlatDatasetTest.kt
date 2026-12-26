@@ -16,9 +16,9 @@ package me.ahoo.wow.clickhouse.query
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.clickhouse.sink.ClickHouseSinkIntegrationTest
 import me.ahoo.wow.clickhouse.sink.ClickHouseSinkOptions
 import me.ahoo.wow.clickhouse.sink.ClickHouseSinks
@@ -55,7 +55,7 @@ class StateSpellingsFlatDatasetTest {
     private val state =
         """{"status":"OPEN","total":99999999999999999.90,"wow_note":"n","pin":1234,"code":"s3cr3t","card.pin":5678}"""
 
-    private fun dataset(vararg fields: Pair<String, QueryValueType>) = QueryDataset.of(AggregateType("shop", "rows")) {
+    private fun dataset(vararg fields: Pair<String, QueryValueType>) = QueryDataset.of(DatasetName.of("shop", "rows")) {
         tenant("tenant_id")
         identity("aggregate_id")
         storage(WowJson.mapper.createObjectNode().put("table", "$DATABASE.shop__wallet__state_flat"))

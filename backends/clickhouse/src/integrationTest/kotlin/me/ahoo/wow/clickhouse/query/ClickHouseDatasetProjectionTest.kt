@@ -16,13 +16,13 @@ package me.ahoo.wow.clickhouse.query
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.CursorQuery
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.PagedQuery
 import me.ahoo.wow.api.query.Projection
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.cursor
 import me.ahoo.wow.query.backend.list
@@ -54,7 +54,7 @@ class ClickHouseDatasetProjectionTest {
         ClickHouseContainers.execute(
             "INSERT INTO $database.$table VALUES ('a', 't1', 'payload-a', 1.25), ('b', 't1', 'payload-b', 2.50)",
         )
-        val dataset = QueryDataset.of(AggregateType("projection", table)) {
+        val dataset = QueryDataset.of(DatasetName.of("projection", table)) {
             tenant("tenant_id")
             identity(identity)
             storage(WowJson.mapper.createObjectNode().put("table", "$database.$table"))

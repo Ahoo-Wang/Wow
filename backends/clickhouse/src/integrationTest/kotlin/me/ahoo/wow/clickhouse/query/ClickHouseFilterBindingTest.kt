@@ -16,7 +16,6 @@ package me.ahoo.wow.clickhouse.query
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.BetweenFilter
 import me.ahoo.wow.api.query.CursorQuery
 import me.ahoo.wow.api.query.EndsWithFilter
@@ -32,6 +31,7 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.StartsWithFilter
 import me.ahoo.wow.api.query.StringComparison
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.cursor
 import me.ahoo.wow.query.backend.list
@@ -65,7 +65,7 @@ class ClickHouseFilterBindingTest {
             "CREATE TABLE $database.$table (id String, tenant_id String, $columns) ENGINE = MergeTree ORDER BY id",
         )
         ClickHouseContainers.execute("INSERT INTO $database.$table VALUES $values")
-        val dataset = QueryDataset.of(AggregateType("binding", table)) {
+        val dataset = QueryDataset.of(DatasetName.of("binding", table)) {
             tenant("tenant_id")
             identity("id")
             storage(WowJson.mapper.createObjectNode().put("table", "$database.$table"))

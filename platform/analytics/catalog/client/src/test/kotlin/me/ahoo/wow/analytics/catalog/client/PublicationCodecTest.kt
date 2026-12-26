@@ -147,7 +147,7 @@ class PublicationCodecTest {
         )
         val fromDto = served(descriptor)
         val json = WowJson.mapper.writeValueAsString(descriptor)
-        json.assert().doesNotContain("etag", "attributes", "aggregateType")
+        json.assert().doesNotContain("etag", "attributes", "datasetName")
         val fromJson = decodeJson(json) as DecodedPublication.Servable
 
         fromDto.skippedMetrics.assert().containsExactly("median_amount")
@@ -172,11 +172,11 @@ class PublicationCodecTest {
         unreadableProtection.protection.assert().isTrue()
 
         val unavailableByStorage = PublicationCodec.unavailable(
-            descriptor.aggregateType,
+            descriptor.datasetName,
             descriptor.storage,
             "unavailable-reason",
         )
-        unavailableByStorage.name.assert().isEqualTo(descriptor.aggregateType)
+        unavailableByStorage.datasetName.assert().isEqualTo(descriptor.datasetName)
         unavailableByStorage.unavailable.assert().isEqualTo("unavailable-reason")
     }
 

@@ -14,14 +14,14 @@
 package me.ahoo.wow.analytics.catalog.client
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
 
 /** A publication of the catalog's feed this node could not read: the dataset it names, and why (#10158). */
-internal data class UnreadPublication(val name: AggregateType, val reason: String)
+internal data class UnreadPublication(val name: DatasetName, val reason: String)
 
 /**
  * The catalog's publication feed, each publication read on its own (#10158): one that does not read as a [Publication]
@@ -86,11 +86,11 @@ internal object CatalogFeedReading {
         return Read(feed.copy(datasets = readable), unread)
     }
 
-    /** The dataset [node] names: its context and its dataset, each a string that is not blank. */
-    private fun nameOf(node: JsonNode): AggregateType? {
+    /** The dataset [node] names: its context and its dataset, each a valid [DatasetName] segment. */
+    private fun nameOf(node: JsonNode): DatasetName? {
         val context = node.text("context")?.takeIf(String::isNotBlank) ?: return null
         val dataset = node.text("dataset")?.takeIf(String::isNotBlank) ?: return null
-        return AggregateType(context, dataset)
+        return datasetNameOrNull(context, dataset)
     }
 
     private fun JsonNode.text(field: String): String? = get(field)?.takeIf { it.isString }?.stringValue()

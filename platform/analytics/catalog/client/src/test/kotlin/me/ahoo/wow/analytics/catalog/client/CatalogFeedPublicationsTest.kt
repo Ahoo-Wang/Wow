@@ -17,8 +17,8 @@ package me.ahoo.wow.analytics.catalog.client
 
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
 import org.junit.jupiter.api.Test
@@ -34,8 +34,8 @@ class CatalogFeedPublicationsTest {
     fun `a publication that does not read is refused under its name, and the rest of the feed is served (#10158)`(
         @TempDir tempDir: Path,
     ) {
-        val lines = AggregateType("shop", "lines")
-        val totals = AggregateType("shop", "totals")
+        val lines = DatasetName.of("shop", "lines")
+        val totals = DatasetName.of("shop", "totals")
         val unreadable = """{"name":"shop.lines","context":"shop","dataset":"lines","catalogVersion":"two"}"""
         val nullItem = descriptorJson("totals", 1).replace(""""accessSources":[]""", """"accessSources":[null]""")
         val nameless = """{"name":"shop.","context":" ","dataset":"x"}"""
@@ -53,7 +53,7 @@ class CatalogFeedPublicationsTest {
 
             subscriber.synced.assert().isTrue()
             subscriber.degraded.assert().isNull()
-            datasets[AggregateType("shop", "orders")]!!.title.assert().isEqualTo("Orders v1")
+            datasets[DatasetName.of("shop", "orders")]!!.title.assert().isEqualTo("Orders v1")
             subscriber.refused.keys.assert().containsExactlyInAnyOrder(lines, totals)
             subscriber.refused.getValue(totals).assert().contains("holds null")
             listOf(lines, totals).forEach {
@@ -74,8 +74,8 @@ class CatalogFeedPublicationsTest {
     fun `a null in a map, a list that is none, a retirement and a name served before are each read as they say`(
         @TempDir tempDir: Path,
     ) {
-        val orders = AggregateType("shop", "orders")
-        val lines = AggregateType("shop", "lines")
+        val orders = DatasetName.of("shop", "orders")
+        val lines = DatasetName.of("shop", "lines")
         val responseBody = AtomicReference(feedJson(1000L, datasetsJson = descriptorJson("orders", 1)))
         withCatalogServer(responseBody) { port ->
             val options = testOptions(port, tempDir.resolve("catalog-lkg.json")).copy(reconcileInterval = Duration.ZERO)
@@ -124,16 +124,19 @@ class CatalogFeedPublicationsTest {
         val nested = descriptorJson("totals", 1).replace(""""accessSources":[]""", """"accessSources":[{"x":[null]}]""")
         val numbered = """{"name":"shop.x","context":1,"dataset":"x"}"""
         val unnamed = """{"name":"shop.x","context":"shop"}"""
-        read(feedJson(1L, datasetsJson = listOf(nested, numbered, unnamed).joinToString(","))).let { (feed, unread) ->
+        val invalidName = """{"name":"shop.1bad","context":"shop","dataset":"1bad"}"""
+        read(
+            feedJson(1L, datasetsJson = listOf(nested, numbered, unnamed, invalidName).joinToString(","))
+        ).let { (feed, unread) ->
             feed.datasets.assert().isEmpty()
-            unread.map { it.name }.assert().containsExactly(AggregateType("shop", "totals"))
+            unread.map { it.name }.assert().containsExactly(DatasetName.of("shop", "totals"))
         }
     }
 
     @Test
     fun `a publication that does not read is refused by the file's precedence, and a listener's refusal serves nothing`():
         Unit = runBlocking {
-        val orders = AggregateType("shop", "orders")
+        val orders = DatasetName.of("shop", "orders")
         val unread = listOf(UnreadPublication(orders, "a value of another type"))
         val feed = PublicationFeed(channel = "stable", cursor = 1L)
         fun subscriber(datasets: QueryDatasets, precedence: DatasetPrecedence) = DatasetCatalogSubscriber(
@@ -170,12 +173,12 @@ class CatalogFeedPublicationsTest {
             datasets[orders]!!.unavailable.assert().isEqualTo(DatasetCatalogSubscriber.UNREADABLE_PUBLICATION)
         }
         // A listener that refuses the unavailable dataset too: nothing is served under the name.
-        listOf<(AggregateType) -> Unit>({ check(it != orders) }, { require(it != orders) }).forEach { refuse ->
+        listOf<(DatasetName) -> Unit>({ check(it != orders) }, { require(it != orders) }).forEach { refuse ->
             val datasets = QueryDatasets()
             datasets.listen(
                 object : me.ahoo.wow.query.dataset.QueryDatasetListener {
                     override fun validate(change: me.ahoo.wow.query.dataset.QueryDatasetChange) =
-                        refuse(change.dataset.name)
+                        refuse(change.dataset.datasetName)
 
                     override fun apply(change: me.ahoo.wow.query.dataset.QueryDatasetChange) = Unit
                 },

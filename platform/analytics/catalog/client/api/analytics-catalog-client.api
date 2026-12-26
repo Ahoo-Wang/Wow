@@ -104,7 +104,7 @@ public final class me/ahoo/wow/analytics/catalog/client/PublicationAccessSource 
 public final class me/ahoo/wow/analytics/catalog/client/PublicationCodec {
 	public static final field INSTANCE Lme/ahoo/wow/analytics/catalog/client/PublicationCodec;
 	public final fun decode (Lme/ahoo/wow/analytics/catalog/client/Publication;)Lme/ahoo/wow/analytics/catalog/client/DecodedPublication;
-	public final fun unavailable (Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/analytics/catalog/client/PublicationStorage;Ljava/lang/String;)Lme/ahoo/wow/query/dataset/QueryDataset;
+	public final fun unavailable (Lme/ahoo/wow/api/read/DatasetName;Lme/ahoo/wow/analytics/catalog/client/PublicationStorage;Ljava/lang/String;)Lme/ahoo/wow/query/dataset/QueryDataset;
 }
 
 public final class me/ahoo/wow/analytics/catalog/client/PublicationEnumValue {

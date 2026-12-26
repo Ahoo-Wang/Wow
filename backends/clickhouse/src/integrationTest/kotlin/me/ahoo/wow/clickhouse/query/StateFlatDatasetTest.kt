@@ -20,7 +20,6 @@ import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.AggregationExpression
@@ -38,6 +37,7 @@ import me.ahoo.wow.api.query.Projection
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.TenantIdFilter
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.clickhouse.sink.ClickHouseSink
 import me.ahoo.wow.clickhouse.sink.ClickHouseSinkIntegrationTest
 import me.ahoo.wow.clickhouse.sink.ClickHouseSinkOptions
@@ -81,7 +81,7 @@ class StateFlatDatasetTest {
         ClickHouseDatasetOptions(database = database),
     )
 
-    private val dataset = QueryDataset.of(AggregateType("shop", "orders")) {
+    private val dataset = QueryDataset.of(DatasetName.of("shop", "orders")) {
         tenant("tenant_id")
         owner("owner_id")
         space("space_id")

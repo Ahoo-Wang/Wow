@@ -25,6 +25,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.clickhouse.ClickHouseFailures
 import me.ahoo.wow.clickhouse.ObjectLookup
 import me.ahoo.wow.clickhouse.sink.ClickHouseSinks
@@ -92,7 +93,7 @@ class ClickHouseDatasetVisibilityIntegrationTest {
     private fun stateDataset(
         db: String,
         table: String,
-        name: AggregateType = AggregateType("shop", "order_vis"),
+        name: DatasetName = DatasetName.of("shop", "order_vis"),
         bindAccess: Boolean = true,
     ): QueryDataset = QueryDataset.of(name) {
         tenant("tenant_id")
@@ -213,11 +214,16 @@ class ClickHouseDatasetVisibilityIntegrationTest {
                     .countBounded(QueryAdmission.Trusted.count(CountQuery(MatchAllFilter), flatSchemaShow))
                     .count.assert().isEqualTo(2L)
                 assertThrows<QueryDatasetUnavailableException> {
-                    compile(stateDataset(db, "custom_orders", AggregateType("shop", "custom_show_only")), bindings)
+                    compile(stateDataset(db, "custom_orders", DatasetName.of("shop", "custom_show_only")), bindings)
                 }.message.assert().contains("not readable")
                 assertThrows<QueryDatasetUnavailableException> {
                     compile(
-                        stateDataset(db, "show_only_table", AggregateType("shop", "show_only_own"), bindAccess = false),
+                        stateDataset(
+                            db,
+                            "show_only_table",
+                            DatasetName.of("shop", "show_only_own"),
+                            bindAccess = false
+                        ),
                         bindings,
                     )
                 }.message.assert().contains("not readable")
@@ -254,7 +260,7 @@ class ClickHouseDatasetVisibilityIntegrationTest {
         exec("INSERT INTO $db.src_orders VALUES ('t1', 'o1', 10), ('t1', 'o2', 20)")
         exec("CREATE VIEW $db.ds_bi_orders_v1 AS SELECT tenant_id, aggregate_id, amount FROM $db.src_orders")
 
-        val ds = stateDataset(db, "ds_bi_orders_v1", AggregateType("bi", "orders_view"), bindAccess = false)
+        val ds = stateDataset(db, "ds_bi_orders_v1", DatasetName.of("bi", "orders_view"), bindAccess = false)
         val bindings = ClickHouseDatasetBindings(
             admin,
             ClickHouseDatasetOptions(database = db, metadataTtl = Duration.ofMinutes(5)),
@@ -334,7 +340,7 @@ class ClickHouseDatasetVisibilityIntegrationTest {
                 val ds = stateDataset(
                     plainDb,
                     "outer_quoted_view",
-                    AggregateType("bi", "invoker_quoted"),
+                    DatasetName.of("bi", "invoker_quoted"),
                     bindAccess = false,
                 )
                 val bindings = ClickHouseDatasetBindings(

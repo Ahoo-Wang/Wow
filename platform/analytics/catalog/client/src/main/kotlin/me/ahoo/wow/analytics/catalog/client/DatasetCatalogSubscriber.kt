@@ -24,8 +24,8 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.spi.Fatals
@@ -55,16 +55,16 @@ internal class DatasetCatalogSubscriber(
         options.lkgPath?.let { DatasetCatalogLkgStore(DatasetCatalogLkgStore.pathFor(it, options)) }
 
     // The datasets the files declare, kept: one the catalog's replaced comes back when the catalog's leaves (#9805).
-    private val fileDatasets: Map<AggregateType, QueryDataset> = datasets.all.associateBy { it.name }
-    private val applied = linkedMapOf<AggregateType, Publication>()
-    private val refusedByName = linkedMapOf<AggregateType, String>()
-    private val skipped = HashSet<AggregateType>()
+    private val fileDatasets: Map<DatasetName, QueryDataset> = datasets.all.associateBy { it.datasetName }
+    private val applied = linkedMapOf<DatasetName, Publication>()
+    private val refusedByName = linkedMapOf<DatasetName, String>()
+    private val skipped = HashSet<DatasetName>()
 
     // Why each of [applied] refused for its protection is: served unavailable, or not at all, as long as it is applied.
-    private val withheld = HashMap<AggregateType, String>()
+    private val withheld = HashMap<DatasetName, String>()
 
     // The names served unavailable for a publication this node could not read, none of them applied (#10158).
-    private val unreadable = HashSet<AggregateType>()
+    private val unreadable = HashSet<DatasetName>()
 
     // Whether the LKG snapshot misses what was applied last: written again at the next sync.
     private var unsaved = false
@@ -94,7 +94,7 @@ internal class DatasetCatalogSubscriber(
         private set
 
     @Volatile
-    var refused: Map<AggregateType, String> = emptyMap()
+    var refused: Map<DatasetName, String> = emptyMap()
         private set
 
     val appliedCount: Int get() = applied.size
@@ -166,7 +166,11 @@ internal class DatasetCatalogSubscriber(
     private fun applySnapshot(snapshot: LkgSnapshot) {
         snapshot.datasets.forEach { publication ->
             if (publication.status != STATUS_RETIRED) {
-                applyPublication(publication)
+                if (datasetNameOrNull(publication.context, publication.dataset) == null) {
+                    logger.warn { "An LKG snapshot publication names no valid dataset; it is left out." }
+                } else {
+                    applyPublication(publication)
+                }
             }
         }
         cursor = maxOf(cursor, snapshot.cursor)
@@ -174,13 +178,13 @@ internal class DatasetCatalogSubscriber(
 
     private fun applyFeed(feed: PublicationFeed, unread: List<UnreadPublication>, full: Boolean): Int {
         var changes = 0
-        val seen = HashSet<AggregateType>()
+        val seen = HashSet<DatasetName>()
         unread.forEach { publication ->
             seen += publication.name
             if (refuseUnread(publication)) changes++
         }
         for (publication in feed.datasets) {
-            val name = publication.aggregateType
+            val name = publication.datasetName
             if (publication.status == STATUS_RETIRED) {
                 if (removeCatalogDataset(name)) changes++
                 continue
@@ -197,7 +201,7 @@ internal class DatasetCatalogSubscriber(
     }
 
     private fun applyPublication(publication: Publication): Boolean {
-        val name = publication.aggregateType
+        val name = publication.datasetName
         if (name in fileDatasets) {
             when (options.precedence) {
                 DatasetPrecedence.FILE_FIRST -> {
@@ -251,7 +255,7 @@ internal class DatasetCatalogSubscriber(
         }
 
     private fun put(publication: Publication, dataset: QueryDataset): Boolean {
-        val name = publication.aggregateType
+        val name = publication.datasetName
         try {
             datasets.put(dataset)
         } catch (refused: IllegalArgumentException) {
@@ -301,7 +305,7 @@ internal class DatasetCatalogSubscriber(
      * snapshot persists the withheld state across restarts.
      */
     private fun withhold(publication: Publication, unreadable: RuntimeException, protection: Boolean): Boolean {
-        val name = publication.aggregateType
+        val name = publication.datasetName
         val unavailableReason = if (protection) UNREADABLE_PROTECTION else UNREADABLE_PUBLICATION
         refuse(name, unreadable)
         val dataset = datasets[name]?.withUnavailable(unavailableReason)
@@ -322,7 +326,7 @@ internal class DatasetCatalogSubscriber(
     }
 
     /** Serves nothing under [name]: the node did not take the unavailable dataset either, for [refusal]. */
-    private fun drop(name: AggregateType, refusal: RuntimeException, logIfAbsent: Boolean): Boolean {
+    private fun drop(name: DatasetName, refusal: RuntimeException, logIfAbsent: Boolean): Boolean {
         val removed = datasets.remove(name)
         if (removed || logIfAbsent) {
             logger.warn(refusal) { "Dataset [$name] cannot be served unavailable: it is not served." }
@@ -336,7 +340,7 @@ internal class DatasetCatalogSubscriber(
      * sync's bookkeeping (#9804). Listener refusals on a decoded dataset leave the previously served version; decode
      * failures withhold the dataset via [withhold].
      */
-    private fun refuse(name: AggregateType, refusal: RuntimeException): Boolean {
+    private fun refuse(name: DatasetName, refusal: RuntimeException): Boolean {
         val message = "Dataset [$name] of the analytics catalog is refused: ${refusal.message}"
         if (refusedByName.put(name, message) != message) {
             publishRefused()
@@ -345,7 +349,7 @@ internal class DatasetCatalogSubscriber(
         return false
     }
 
-    private fun removeCatalogDataset(name: AggregateType): Boolean {
+    private fun removeCatalogDataset(name: DatasetName): Boolean {
         withheld.remove(name)
         val wasUnreadable = unreadable.remove(name)
         if (applied.remove(name) == null && !wasUnreadable) {

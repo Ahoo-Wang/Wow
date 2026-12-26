@@ -16,7 +16,6 @@ package me.ahoo.wow.clickhouse.query
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.AggregationGroup
@@ -24,6 +23,7 @@ import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.GreaterThanFilter
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.aggregate
 import me.ahoo.wow.query.dataset.QueryDataset
@@ -102,7 +102,7 @@ class ClickHouseAggregationNamesTest {
         ClickHouseContainers.execute(
             "INSERT INTO $database.$table VALUES ('a', 't1', 1, 7, 10, 100), ('b', 't1', 1, 11, 20, 200)",
         )
-        val dataset = QueryDataset.of(AggregateType("names", table)) {
+        val dataset = QueryDataset.of(DatasetName.of("names", table)) {
             tenant("tenant_id")
             identity("id")
             storage(WowJson.mapper.createObjectNode().put("table", "$database.$table"))

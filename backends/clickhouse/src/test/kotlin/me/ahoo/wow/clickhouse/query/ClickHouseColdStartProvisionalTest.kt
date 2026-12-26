@@ -133,7 +133,7 @@ class ClickHouseColdStartProvisionalTest {
         table: String = "crm__member__state_flat",
         deduplicate: String? = null,
         extra: QueryDatasetBuilder.() -> Unit = {},
-    ): QueryDataset = QueryDataset.of(AggregateType("crm", "member_flat")) {
+    ): QueryDataset = QueryDataset.of(DatasetName.of("crm", "member_flat")) {
         tenant("tenant_id")
         identity("aggregate_id")
         eventTime("commit_time")
@@ -377,7 +377,7 @@ class ClickHouseColdStartProvisionalTest {
             "crm__member__state_mv" to null,
             "crm__member__events_mv" to null,
         ).forEach { (table, deduplicate) ->
-            val dataset = QueryDataset.of(AggregateType("crm", table)) {
+            val dataset = QueryDataset.of(DatasetName.of("crm", table)) {
                 tenant("tenant_id")
                 identity("aggregate_id")
                 storage(

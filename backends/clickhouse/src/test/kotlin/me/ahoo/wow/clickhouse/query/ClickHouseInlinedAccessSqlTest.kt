@@ -49,6 +49,7 @@ import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Queryable
 import me.ahoo.wow.api.query.StartsWithFilter
 import me.ahoo.wow.api.query.TenantIdFilter
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.clickhouse.ClickHouseColumn
 import me.ahoo.wow.clickhouse.ClickHouseFailures
 import me.ahoo.wow.clickhouse.sink.ClickHouseSinks
@@ -131,7 +132,7 @@ class ClickHouseInlinedAccessSqlTest {
     )
 
     private fun wideDataset(vararg sources: QueryDatasetAccessSource): QueryDataset =
-        QueryDataset.of(AggregateType("bi", "orders")) {
+        QueryDataset.of(DatasetName.of("bi", "orders")) {
             tenant("tenant_id")
             identity("order_id")
             storage(WowJson.mapper.createObjectNode().put("table", "wow_datasets.ds_bi_orders_v1"))
@@ -177,7 +178,7 @@ class ClickHouseInlinedAccessSqlTest {
 
     @Test
     fun `single-aggregate _state_flat pushes predicate directly onto access columns without semi-join`() {
-        val dataset = QueryDataset.of(AggregateType("bi", "order_flat")) {
+        val dataset = QueryDataset.of(DatasetName.of("bi", "order_flat")) {
             tenant("tenant_id")
             identity("aggregate_id")
             access("shop.order", "aggregate_id")
@@ -520,7 +521,7 @@ class ClickHouseInlinedAccessSqlTest {
     @Test
     fun `declaring a field with reserved __access_ prefix is rejected by QueryDataset`() {
         assertThrows<IllegalArgumentException> {
-            QueryDataset.of(AggregateType("bi", "bad")) {
+            QueryDataset.of(DatasetName.of("bi", "bad")) {
                 tenant("tenant_id")
                 field("tenant_id") { types(QueryValueType.STRING) }
                 field("__access_o_department") { types(QueryValueType.STRING) }
@@ -717,7 +718,7 @@ private fun buildNonNullMaskFixture(
             ClickHouseColumn("__access_c_region", "Nullable(String)"),
         ),
     )
-    val dataset = QueryDataset.of(AggregateType("bi", "non_null_mask")) {
+    val dataset = QueryDataset.of(DatasetName.of("bi", "non_null_mask")) {
         tenant("tenant_id")
         identity("order_id")
         storage(WowJson.mapper.createObjectNode().put("table", "bi.ds_non_null"))
@@ -756,7 +757,8 @@ private fun buildNonNullMaskFixture(
 
 private fun schemaOf(dataset: QueryDataset, table: ClickHouseTable): QueryModelSchema {
     val storage = ClickHouseDatasetStorage.of(dataset, "wow")
-    val relations = ClickHouseDatasetRelations(dataset.name, Duration.ofMinutes(1)) { ClickHouseDatasetRelation(table) }
+    val relations =
+        ClickHouseDatasetRelations(dataset.datasetName, Duration.ofMinutes(1)) { ClickHouseDatasetRelation(table) }
     val adapter = ClickHouseQuerySchemaAdapter(dataset, storage, relations)
     return ClickHouseQueryFixtures.schema(adapter, dataset)
 }
@@ -830,7 +832,7 @@ private fun assertMissingAccessColumnFallback(
     fullState: ClickHouseTable,
     admit: (QueryDataset, ClickHouseTable, FilterExpression) -> AdmittedQuery<ListQuery>,
 ) {
-    val dataset = QueryDataset.of(AggregateType("bi", "order_missing_access_col")) {
+    val dataset = QueryDataset.of(DatasetName.of("bi", "order_missing_access_col")) {
         tenant("tenant_id")
         identity("aggregate_id")
         access("shop.order", "aggregate_id")
@@ -877,7 +879,7 @@ private fun assertMissingAccessColumnFallback(
         dataset = dataset,
         storage = storage,
         executor = ClickHouseExecutor(client),
-        relations = ClickHouseDatasetRelations(dataset.name, Duration.ofMinutes(1)) {
+        relations = ClickHouseDatasetRelations(dataset.datasetName, Duration.ofMinutes(1)) {
             ClickHouseDatasetRelation(resolved, access = StateRead.Readable(fullState))
         },
         access = access,
@@ -1095,7 +1097,7 @@ private fun assertAccessLoadEdgeCases(flatTable: ClickHouseTable) = runBlocking 
         dataset = crossDbDataset,
         storage = crossDbStorage,
         executor = executor,
-        relations = ClickHouseDatasetRelations(crossDbDataset.name, Duration.ZERO, load = crossReader::read),
+        relations = ClickHouseDatasetRelations(crossDbDataset.datasetName, Duration.ZERO, load = crossReader::read),
         access = ClickHouseDatasetAccess(crossDbDataset, "wow", crossDbStorage),
     )
     val schema = schemaOf(crossDbDataset, crossDbView)
@@ -1164,7 +1166,7 @@ private fun assertStateDeniedRecoveryOnGrant(flatTable: ClickHouseTable) = runBl
         dataset = dataset,
         storage = storage,
         executor = ClickHouseExecutor(restrictedStateFlatClient(staleColumns, DENIED_STATE_BACKING, executedSql)),
-        relations = ClickHouseDatasetRelations(dataset.name, Duration.ZERO) {
+        relations = ClickHouseDatasetRelations(dataset.datasetName, Duration.ZERO) {
             ClickHouseDatasetRelation(
                 table = staleView,
                 access = if (granted) StateRead.Readable(fullState) else StateRead.Hidden("wow", "shop__order__state"),
@@ -1215,7 +1217,7 @@ private fun assertRestrictedQueryTimeFailures(flatTable: ClickHouseTable) = runB
         dataset = bound,
         storage = storage,
         executor = ClickHouseExecutor(restrictedStateFlatClient(cols, emptySet(), queryFailure = unknownTable)),
-        relations = ClickHouseDatasetRelations(bound.name, Duration.ZERO) {
+        relations = ClickHouseDatasetRelations(bound.datasetName, Duration.ZERO) {
             ClickHouseDatasetRelation(flatTable, access = StateRead.Readable(fullState))
         },
         access = ClickHouseDatasetAccess(bound, "wow", storage),
@@ -1229,7 +1231,7 @@ private fun assertRestrictedQueryTimeFailures(flatTable: ClickHouseTable) = runB
         dataset = bound,
         storage = ClickHouseDatasetStorage("wow", "shop__order__state", ClickHouseDatasetStorage.Deduplicate.FINAL),
         executor = ClickHouseExecutor(restrictedStateFlatClient(cols, emptySet(), queryFailure = unknownTable)),
-        relations = ClickHouseDatasetRelations(bound.name, Duration.ZERO) {
+        relations = ClickHouseDatasetRelations(bound.datasetName, Duration.ZERO) {
             ClickHouseDatasetRelation(plainTable, access = StateRead.Readable(plainTable))
         },
         access = ClickHouseDatasetAccess(bound, "wow", storage),
@@ -1260,7 +1262,7 @@ private suspend fun assertQueryFailureMapped(
     }
 }
 
-private fun unboundStateFlatDataset(): QueryDataset = QueryDataset.of(AggregateType("bi", "order_flat_unbound")) {
+private fun unboundStateFlatDataset(): QueryDataset = QueryDataset.of(DatasetName.of("bi", "order_flat_unbound")) {
     tenant("tenant_id")
     identity("aggregate_id")
     storage(WowJson.mapper.createObjectNode().put("table", "wow.shop__order__state_flat"))
@@ -1283,7 +1285,7 @@ private fun boundStateFlatDataset(
     table: String = "wow.shop__order__state_flat",
 ): QueryDataset {
     val name = if (withMaskSource) "order_flat_masked_restricted" else "order_flat_restricted"
-    return QueryDataset.of(AggregateType("bi", name)) {
+    return QueryDataset.of(DatasetName.of("bi", name)) {
         tenant("tenant_id")
         identity("aggregate_id")
         access("shop.order", "aggregate_id")

@@ -30,13 +30,13 @@ import me.ahoo.wow.analytics.catalog.domain.warehouse.WarehouseTable
 import me.ahoo.wow.analytics.catalog.testing.MemoryDatasetWarehouse
 import me.ahoo.wow.analytics.catalog.testing.MemoryWarehouse
 import me.ahoo.wow.analytics.catalog.testing.MemoryWarehouseConfiguration
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.client.CommandRejectedException
 import me.ahoo.wow.api.client.wait
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.runtime.node.ServiceNode
@@ -250,7 +250,7 @@ class AnalyticsCatalogServerTest {
         node.datasetCommand(id, "publish-dataset", "{}", Who.EDITOR).assertOk()
         views.created.keys.assert().containsExactly("wow_datasets.ds_shop_invoices_870565cd6e_v1")
         val publishedArtifact = views.created["wow_datasets.ds_shop_invoices_870565cd6e_v1"]
-        val name = AggregateType("shop", "invoices")
+        val name = DatasetName.of("shop", "invoices")
         eventually("the dataset served") { datasets[name] != null }
         val served = datasets[name]!!
         served.storage["table"].asString().assert().isEqualTo("wow_datasets.ds_shop_invoices_870565cd6e_v1")

@@ -16,7 +16,6 @@ package me.ahoo.wow.clickhouse.query
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AggregationExpressionOperator
 import me.ahoo.wow.api.query.AggregationFunction
@@ -28,6 +27,7 @@ import me.ahoo.wow.api.query.DerivedExpression
 import me.ahoo.wow.api.query.HavingExpression
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.aggregate
 import me.ahoo.wow.query.dataset.QueryDataset
@@ -308,7 +308,7 @@ class ClickHouseAggregationRangeTest {
             ClickHouseContainers.execute("INSERT INTO $database.$table VALUES $rows")
         }
         val type = if (native.startsWith("Float")) QueryValueType.DECIMAL else QueryValueType.INTEGER
-        val dataset = QueryDataset.of(AggregateType("range", table)) {
+        val dataset = QueryDataset.of(DatasetName.of("range", table)) {
             tenant("tenant_id")
             identity("id")
             storage(WowJson.mapper.createObjectNode().put("table", "$database.$table"))

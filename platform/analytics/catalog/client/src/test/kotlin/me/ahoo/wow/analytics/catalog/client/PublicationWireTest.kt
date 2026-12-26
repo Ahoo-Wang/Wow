@@ -14,7 +14,7 @@
 package me.ahoo.wow.analytics.catalog.client
 
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.dataset.DatasetAccessSourceRole
 import me.ahoo.wow.query.dataset.DatasetJoinAccessMode
 import me.ahoo.wow.query.dataset.QueryDatasetLineage
@@ -75,7 +75,7 @@ class PublicationWireTest {
         publication.accessSources.single().alias.assert().isEqualTo("o")
         publication.metrics.single().name.assert().isEqualTo("gmv")
         val dataset = toQueryDataset(publication)
-        dataset.name.assert().isEqualTo(AggregateType("shop", "metrics"))
+        dataset.datasetName.assert().isEqualTo(DatasetName.of("shop", "metrics"))
         dataset.scope.tenantless.assert().isTrue()
         dataset.scope.owner?.path.assert().isEqualTo("owner_id")
         dataset.scope.space?.path.assert().isEqualTo("space_id")

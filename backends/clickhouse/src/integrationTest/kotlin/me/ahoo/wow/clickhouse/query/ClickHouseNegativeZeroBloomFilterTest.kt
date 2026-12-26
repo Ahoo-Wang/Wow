@@ -16,7 +16,6 @@ package me.ahoo.wow.clickhouse.query
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.CursorQuery
 import me.ahoo.wow.api.query.EqualFilter
@@ -26,6 +25,7 @@ import me.ahoo.wow.api.query.NorFilter
 import me.ahoo.wow.api.query.NotEqualFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.clickhouse.ObjectLookup
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.cursor
@@ -68,7 +68,7 @@ class ClickHouseNegativeZeroBloomFilterTest {
                 "INSERT INTO $database.$table (id, tenant_id, amount) VALUES ('$rowId', 't1', $sqlExpr)",
             )
         }
-        val dataset = QueryDataset.of(AggregateType("bloom", table)) {
+        val dataset = QueryDataset.of(DatasetName.of("bloom", table)) {
             tenant("tenant_id")
             identity("id")
             storage(WowJson.mapper.createObjectNode().put("table", "$database.$table"))
@@ -231,7 +231,7 @@ class ClickHouseNegativeZeroBloomFilterTest {
                 "SELECT toString(number), if(number = 0, reinterpretAsFloat64(toUInt64(${(-0.0).toRawBits().toULong()})), " +
                 "toFloat64(number)), 't1' FROM numbers(10000)",
         )
-        val dataset = QueryDataset.of(AggregateType("bloom", table)) {
+        val dataset = QueryDataset.of(DatasetName.of("bloom", table)) {
             tenant("tenant_id")
             identity("id")
             storage(WowJson.mapper.createObjectNode().put("table", "$database.$table"))

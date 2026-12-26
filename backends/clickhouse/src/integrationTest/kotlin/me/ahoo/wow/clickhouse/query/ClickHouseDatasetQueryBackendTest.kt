@@ -16,7 +16,6 @@ package me.ahoo.wow.clickhouse.query
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.AggregationDatePart
 import me.ahoo.wow.api.query.AggregationDateUnit
 import me.ahoo.wow.api.query.AggregationExpression
@@ -33,6 +32,7 @@ import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.clickhouse.ClickHouseFailures
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.CursorPosition
@@ -268,7 +268,7 @@ class ClickHouseDatasetQueryBackendTest : DatasetQueryBackendSpec() {
         }
 
     private fun epochUnitsDataset(units: List<Pair<String, TimeUnit>>): QueryDataset =
-        QueryDataset.of(AggregateType("tck", "epoch_units_ch")) {
+        QueryDataset.of(DatasetName.of("tck", "epoch_units_ch")) {
             tenant("tenant_id")
             identity("id")
             storage(WowJson.mapper.createObjectNode().put("table", "${ClickHouseContainers.DATABASE}.epoch_units_ch"))

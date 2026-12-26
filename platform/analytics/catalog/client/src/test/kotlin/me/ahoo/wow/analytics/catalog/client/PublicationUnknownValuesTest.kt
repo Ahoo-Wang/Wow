@@ -16,11 +16,11 @@
 package me.ahoo.wow.analytics.catalog.client
 
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.dataset.DatasetAccessSourceRole
 import me.ahoo.wow.query.dataset.DatasetJoinAccessMode
 import me.ahoo.wow.query.dataset.QueryDatasets
@@ -64,7 +64,7 @@ class PublicationUnknownValuesTest {
 
     @Test
     fun `a publication of an unknown status is not read, and only a retirement removes the dataset`() {
-        val orders = AggregateType("shop", "orders")
+        val orders = DatasetName.of("shop", "orders")
         val responseBody = AtomicReference(feedJson(1000L, datasetsJson = descriptorJson("orders", 1)))
         withCatalogServer(responseBody) { port ->
             val datasets = QueryDatasets()

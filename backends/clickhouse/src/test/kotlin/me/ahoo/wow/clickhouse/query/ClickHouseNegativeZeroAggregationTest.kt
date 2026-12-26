@@ -14,7 +14,6 @@
 package me.ahoo.wow.clickhouse.query
 
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AggregationExpressionOperator
 import me.ahoo.wow.api.query.AggregationGroup
@@ -28,6 +27,7 @@ import me.ahoo.wow.api.query.InFilter
 import me.ahoo.wow.api.query.NotEqualFilter
 import me.ahoo.wow.api.query.NotInFilter
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.clickhouse.ClickHouseColumn
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.GroupWindow
@@ -289,7 +289,7 @@ class ClickHouseNegativeZeroAggregationTest {
             ),
         )
 
-        val DATASET = QueryDataset.of(AggregateType("bi", "signed_zero_sql")) {
+        val DATASET = QueryDataset.of(DatasetName.of("bi", "signed_zero_sql")) {
             tenant("tenant_id")
             identity("id")
             storage(WowJson.mapper.createObjectNode().put("table", "bi.signed_zero_sql"))

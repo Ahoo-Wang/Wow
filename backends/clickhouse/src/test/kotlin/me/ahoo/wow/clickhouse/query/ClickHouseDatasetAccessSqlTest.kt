@@ -19,7 +19,6 @@ import io.mockk.mockk
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.ContainsAllFilter
 import me.ahoo.wow.api.query.ElementMatchFilter
@@ -38,6 +37,7 @@ import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.StartsWithFilter
 import me.ahoo.wow.api.query.TenantIdFilter
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.clickhouse.ClickHouseColumn
 import me.ahoo.wow.clickhouse.ObjectLookup
 import me.ahoo.wow.clickhouse.query.ClickHouseQueryFixtures.TABLE
@@ -77,7 +77,7 @@ class ClickHouseDatasetAccessSqlTest {
 
     @Test
     fun `a tenantless dataset should join on the id alone, in the default tenant`() {
-        val tenantless = QueryDataset.of(AggregateType("bi", "orders")) {
+        val tenantless = QueryDataset.of(DatasetName.of("bi", "orders")) {
             tenantless()
             identity("id")
             access("bi.document", "id")
@@ -176,7 +176,7 @@ class ClickHouseDatasetAccessSqlTest {
 
     @Test
     fun `a bound dataset should hold its aggregate ids in a String column`() {
-        fun bound(id: String) = QueryDataset.of(AggregateType("bi", "orders")) {
+        fun bound(id: String) = QueryDataset.of(DatasetName.of("bi", "orders")) {
             tenant("tenant_id")
             identity("id")
             access("bi.document", id)
@@ -248,7 +248,7 @@ class ClickHouseDatasetAccessSqlTest {
     @Test
     fun `inlined _state_flat query still validates backing _state FINAL support`() {
         val stateCols = STATE.columns.values.map { it.column }
-        val stateFlatDataset = QueryDataset.of(AggregateType("bi", "document_flat")) {
+        val stateFlatDataset = QueryDataset.of(DatasetName.of("bi", "document_flat")) {
             tenant("tenant_id")
             identity("aggregate_id")
             access("bi.document", "aggregate_id")
@@ -262,12 +262,7 @@ class ClickHouseDatasetAccessSqlTest {
                 nullable(false)
             }
         }
-        val stateFlatTable = ClickHouseTable(
-            database = "wow",
-            name = "bi__document__state_flat",
-            engine = "View",
-            columns = stateCols,
-        )
+        val stateFlatTable = ClickHouseTable("wow", "bi__document__state_flat", "View", stateCols)
         val unsupportedState = ClickHouseTable(
             database = "wow",
             name = "bi__document__state",
@@ -295,7 +290,11 @@ class ClickHouseDatasetAccessSqlTest {
             dataset = stateFlatDataset,
             storage = storage,
             executor = ClickHouseExecutor(mockk<Client>(relaxed = true)),
-            relations = ClickHouseDatasetRelations(stateFlatDataset.name, Duration.ofMinutes(1), load = reader::read),
+            relations = ClickHouseQueryFixtures.relations(
+                stateFlatDataset,
+                Duration.ofMinutes(1),
+                load = reader::read,
+            ),
             access = access,
         )
         val admitted = QueryAdmission.Trusted.list(ListQuery(MatchAllFilter), ClickHouseQueryFixtures.SCHEMA)
@@ -329,7 +328,7 @@ class ClickHouseDatasetAccessSqlTest {
             return ClickHouseQuerySchemaAdapter(
                 dataset = unboundDataset,
                 storage = storage,
-                relations = ClickHouseDatasetRelations(unboundDataset.name, Duration.ZERO, load = reader::read),
+                relations = ClickHouseDatasetRelations(unboundDataset.datasetName, Duration.ZERO, load = reader::read),
             )
         }
 
@@ -350,7 +349,7 @@ class ClickHouseDatasetAccessSqlTest {
     }
 
     private fun unboundStateFlatDataset(database: String, table: String) =
-        QueryDataset.of(AggregateType("bi", "sales_flat")) {
+        QueryDataset.of(DatasetName.of("bi", "sales_flat")) {
             tenant("tenant_id")
             identity("aggregate_id")
             storage(WowJson.mapper.readTree("""{"table":"$database.$table"}""") as ObjectNode)
@@ -410,7 +409,7 @@ class ClickHouseDatasetAccessSqlTest {
             ),
         )
 
-        val BOUND: QueryDataset = QueryDataset.of(AggregateType("bi", "orders")) {
+        val BOUND: QueryDataset = QueryDataset.of(DatasetName.of("bi", "orders")) {
             tenant("tenant_id")
             identity("id")
             access("bi.document", "id")

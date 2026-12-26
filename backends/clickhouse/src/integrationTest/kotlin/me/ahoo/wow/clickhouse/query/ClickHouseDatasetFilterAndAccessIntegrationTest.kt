@@ -46,6 +46,7 @@ import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.StartsWithFilter
 import me.ahoo.wow.api.query.StringComparison
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.clickhouse.sink.ClickHouseMaterializedView
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.QueryCaller
@@ -145,7 +146,7 @@ class ClickHouseDatasetFilterAndAccessIntegrationTest {
         name: String,
         sources: List<QueryDatasetAccessSource> = emptyList(),
         withScope: Boolean = false,
-    ): QueryDataset = QueryDataset.of(AggregateType("analytics", name)) {
+    ): QueryDataset = QueryDataset.of(DatasetName.of("analytics", name)) {
         tenant("tenant_id")
         if (withScope) {
             owner("owner_id")

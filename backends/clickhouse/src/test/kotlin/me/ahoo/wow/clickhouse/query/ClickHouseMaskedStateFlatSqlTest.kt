@@ -31,6 +31,7 @@ import me.ahoo.wow.api.query.MatchNoneFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Queryable
 import me.ahoo.wow.api.query.TenantIdFilter
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.clickhouse.ClickHouseColumn
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.admission.AdmittedQuery
@@ -75,7 +76,7 @@ class ClickHouseMaskedStateFlatSqlTest {
         ),
     )
 
-    private val dataset: QueryDataset = QueryDataset.of(AggregateType("bi", "order_flat_masked")) {
+    private val dataset: QueryDataset = QueryDataset.of(DatasetName.of("bi", "order_flat_masked")) {
         tenant("tenant_id")
         identity("aggregate_id")
         access("shop.order", "aggregate_id")

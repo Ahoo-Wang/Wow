@@ -16,7 +16,6 @@ package me.ahoo.wow.clickhouse.query
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.ContainsFilter
 import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.FilterExpression
@@ -25,6 +24,7 @@ import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.StartsWithFilter
 import me.ahoo.wow.api.query.StringComparison
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.list
 import me.ahoo.wow.query.dataset.QueryDataset
@@ -50,7 +50,7 @@ class ClickHouseIgnoreCasePatternTest {
             "CREATE TABLE $database.$table (id String, tenant_id String, name String) ENGINE = MergeTree ORDER BY id",
         )
         ClickHouseContainers.execute("INSERT INTO $database.$table VALUES ('r1', 't', 'Ann'), ('r2', 't', 'Bob')")
-        val dataset = QueryDataset.of(AggregateType("bound", table)) {
+        val dataset = QueryDataset.of(DatasetName.of("bound", table)) {
             tenant("tenant_id")
             identity("id")
             storage(WowJson.mapper.createObjectNode().put("table", "$database.$table"))

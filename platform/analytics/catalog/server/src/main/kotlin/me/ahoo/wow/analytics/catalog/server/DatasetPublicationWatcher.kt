@@ -32,8 +32,8 @@ import me.ahoo.wow.analytics.catalog.client.Publication
 import me.ahoo.wow.analytics.catalog.client.PublicationCodec
 import me.ahoo.wow.analytics.catalog.client.PublicationStorage
 import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetState
-import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.dsl.listQuery
+import me.ahoo.wow.api.read.DatasetName
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.Snapshot
 import me.ahoo.wow.api.read.snapshots
@@ -78,12 +78,12 @@ class DatasetPublicationWatcher(
         val withheld: Boolean = false,
     )
 
-    private val applied = HashMap<AggregateType, AppliedPublication>()
-    private val refusedVersions = HashMap<AggregateType, Pair<Int, String>>()
-    private val files: Set<AggregateType> = datasets.all.map { it.name }.toSet()
+    private val applied = HashMap<DatasetName, AppliedPublication>()
+    private val refusedVersions = HashMap<DatasetName, Pair<Int, String>>()
+    private val files: Set<DatasetName> = datasets.all.map { it.datasetName }.toSet()
 
     /** The [files] whose publication gives way to them, each said once while it does, not at every read. */
-    private val shadowing = HashSet<AggregateType>()
+    private val shadowing = HashSet<DatasetName>()
     private var watermark = 0L
     private var lastFull = 0L
     private var scope: CoroutineScope? = null
@@ -99,7 +99,7 @@ class DatasetPublicationWatcher(
 
     /** Datasets whose publication or removal this node refused, by name with the reason, cleared once resolved. */
     @Volatile
-    var refused: Map<AggregateType, String> = emptyMap()
+    var refused: Map<DatasetName, String> = emptyMap()
         private set
 
     val synced: Boolean get() = lastSuccess > 0
@@ -197,7 +197,7 @@ class DatasetPublicationWatcher(
         return ResolvedTarget(artifact, AppliedPublication(version, state.distribution.targets.tags), revision)
     }
 
-    private fun clearOrRemove(name: AggregateType): Boolean = if (name in applied) {
+    private fun clearOrRemove(name: DatasetName): Boolean = if (name in applied) {
         remove(name)
     } else {
         clearRefused(name)
@@ -206,7 +206,7 @@ class DatasetPublicationWatcher(
 
     @Suppress("LongParameterList") // Carries the row's resolved state into one isolated put.
     private fun put(
-        name: AggregateType,
+        name: DatasetName,
         serving: DatasetArtifact,
         target: AppliedPublication,
         revision: Boolean,
@@ -267,7 +267,7 @@ class DatasetPublicationWatcher(
      * If removal itself fails, [applied] keeps the entry so a later retirement or full reconcile retries removal.
      */
     private fun withhold(
-        name: AggregateType,
+        name: DatasetName,
         publication: Publication?,
         target: AppliedPublication,
         revision: Boolean,
@@ -306,7 +306,7 @@ class DatasetPublicationWatcher(
         }
     }
 
-    private fun remove(name: AggregateType): Boolean = try {
+    private fun remove(name: DatasetName): Boolean = try {
         val removed = datasets.remove(name)
         applied.remove(name)
         clearRefused(name)
@@ -321,12 +321,12 @@ class DatasetPublicationWatcher(
         false
     }
 
-    private fun recordRefused(name: AggregateType, version: Int, failure: Exception) {
+    private fun recordRefused(name: DatasetName, version: Int, failure: Exception) {
         val reason = failure.message?.takeIf { it.isNotBlank() } ?: failure::class.simpleName.orEmpty()
         recordRefused(name, version, reason, failure)
     }
 
-    private fun recordRefused(name: AggregateType, version: Int, reason: String, cause: Throwable?) {
+    private fun recordRefused(name: DatasetName, version: Int, reason: String, cause: Throwable?) {
         val entry = version to reason
         if (refusedVersions[name] != entry) {
             refusedVersions[name] = entry
@@ -340,7 +340,7 @@ class DatasetPublicationWatcher(
         }
     }
 
-    private fun clearRefused(name: AggregateType) {
+    private fun clearRefused(name: DatasetName) {
         if (refusedVersions.remove(name) != null) {
             publishRefused()
         }
@@ -399,7 +399,7 @@ class DatasetPublicationWatcher(
 
         private val logger = KotlinLogging.logger {}
 
-        private fun nameOf(state: DatasetState) = AggregateType(state.context, state.name)
+        private fun nameOf(state: DatasetState): DatasetName = DatasetName.of(state.context, state.name)
 
         /**
          * The dataset a query node serves for [artifact]: its version's view, its scope, its fields' protection, which
