@@ -232,6 +232,7 @@ class HostDatasetQueryTest {
         val causes = generateSequence<Throwable>(failure) { it.cause }.toList()
         causes.mapNotNull { it.message }.joinToString("\n").assert()
             .contains("shop.v2.sales.json")
+            .contains("{context}.{dataset}.json")
             .contains("Rename")
 
         val classpath = root.resolve("classpath")
@@ -245,6 +246,7 @@ class HostDatasetQueryTest {
                 HostDatasets.load(root.resolve("empty"), loader)
             }.message.assert()
                 .contains("shop.v2.sales.json")
+                .contains("{context}.{dataset}.json")
                 .contains("Rename")
         }
     }

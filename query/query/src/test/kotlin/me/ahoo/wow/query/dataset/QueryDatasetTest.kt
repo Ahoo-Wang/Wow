@@ -129,22 +129,35 @@ class QueryDatasetTest {
     }
 
     @Test
-    fun `datasets and dataset files accept DatasetName overloads and refuse invalid file names`(@TempDir config: Path) {
+    fun `datasets and dataset files accept DatasetName overloads and refuse invalid names`(@TempDir config: Path) {
         val ordersName = DatasetName.of("analytics", "orders")
         val datasets = QueryDatasets(listOf(orders()))
         datasets[ordersName].assert().isEqualTo(orders())
         datasets.remove(ordersName).assert().isTrue()
         datasets[ordersName].assert().isNull()
 
+        listOf(AggregateType("analytics", "2024_orders"), AggregateType("shop.v2", "sales")).forEach { bad ->
+            assertThrows<IllegalArgumentException> {
+                QueryDataset.of(bad) {
+                    tenant("t")
+                    field("t") {}
+                }
+            }
+        }
+
         write(config, "analytics.orders", """{ "scope": { "tenant": "t" }, "fields": { "t": {} } }""")
         val loader = files(config)
         loader.load(ordersName).datasetName.assert().isEqualTo(ordersName)
         loader.loadAll(listOf(ordersName))[ordersName].assert().isNotNull()
 
-        write(config, "shop.v2.sales", """{ "scope": { "tenant": "t" }, "fields": { "t": {} } }""")
-        assertThrows<IllegalArgumentException> { loader.loadDirectory() }.message.assert()
-            .contains("shop.v2.sales.json")
-            .contains("Rename")
+        listOf("orders", ".sales", "shop.1bad", "shop.v2.sales").forEach { stem ->
+            val dir = config.resolve("bad-$stem")
+            write(dir, stem, """{ "scope": { "tenant": "t" }, "fields": { "t": {} } }""")
+            assertThrows<IllegalArgumentException> { files(dir).loadDirectory() }.message.assert()
+                .contains("$stem.json")
+                .contains("{context}.{dataset}.json")
+                .contains("Rename")
+        }
     }
 
     @Test
